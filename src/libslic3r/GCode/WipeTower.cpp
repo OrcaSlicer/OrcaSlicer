@@ -41,6 +41,7 @@
 #include "libslic3r/Polyline.hpp"
 #include "libslic3r/MultiNozzleUtils.hpp"
 #include "libslic3r/TriangleMesh.hpp"
+#include "MaterialType.hpp"
 #include "Triangulation.hpp"
 #include "libslic3r/libslic3r.h"
 #include "libslic3r/Config.hpp"
@@ -5761,6 +5762,20 @@ void WipeTower::add_depth_to_block(int filament_id, int block_key, float depth, 
     }
 }
 
+// Orca: a filament may only build the tower structure when it is not meant to be removed again (soluble or
+// support filament) and when it bonds with the filament the tower is built from - anything else delaminates
+// from the layers above and below it. Matches how WipeTower2 ranks the filament that finishes a layer.
+bool WipeTower::is_tower_structure_filament(int filament_id, int tower_filament) const
+{
+    if (filament_id < 0 || tower_filament < 0 || (size_t) filament_id >= m_filpar.size())
+        return false;
+    if (m_filpar[filament_id].is_soluble || m_filpar[filament_id].is_support)
+        return false;
+    const std::string &material = m_filpar[filament_id].material;
+    const std::string &wall     = m_filpar[tower_filament].material;
+    return material == wall || MaterialType::compatibility(material, wall) == MaterialCompatibility::Compatible;
+}
+
 int WipeTower::get_filament_category(int filament_id) const
 {
     if (filament_id >= m_filament_categories.size())
@@ -7678,31 +7693,47 @@ int WipeTower::get_wall_filament_for_all_layer() const
 {
     std::map<int, int> category_counts;
     std::map<int, int> filament_counts;
-    int current_tool = m_current_tool;
-    for (const auto &layer : m_plan) {
-        if (layer.tool_changes.empty()){
-            filament_counts[current_tool]++;
-            category_counts[get_filament_category(current_tool)]++;
-            continue;
-        }
-        std::unordered_set<int> used_tools;
-        std::unordered_set<int> used_category;
-        for (size_t i = 0; i < layer.tool_changes.size(); ++i) {
-            if (i == 0) {
-                filament_counts[layer.tool_changes[i].old_tool]++;
-                category_counts[get_filament_category(layer.tool_changes[i].old_tool)]++;
-                used_tools.insert(layer.tool_changes[i].old_tool);
-                used_category.insert(get_filament_category(layer.tool_changes[i].old_tool));
+    // Orca: the tower structure is built from the filament used on most layers. A soluble or support filament
+    // is meant to be removed again and bonds with nothing, so building the tower from it makes it delaminate;
+    // skip those while counting, as the auto wipe tower filament does in ToolOrdering::insert_wipe_tower_extruder().
+    // Only when the print has nothing else to offer are they counted after all.
+    auto count_filaments = [&](bool skip_support_materials) {
+        category_counts.clear();
+        filament_counts.clear();
+        auto usable = [&](int tool) { return ! skip_support_materials || (! m_filpar[tool].is_soluble && ! m_filpar[tool].is_support); };
+        int current_tool = m_current_tool;
+        for (const auto &layer : m_plan) {
+            if (layer.tool_changes.empty()){
+                if (usable(current_tool)) {
+                    filament_counts[current_tool]++;
+                    category_counts[get_filament_category(current_tool)]++;
+                }
+                continue;
             }
-            if (!used_category.count(get_filament_category(layer.tool_changes[i].new_tool)))
-                category_counts[get_filament_category(layer.tool_changes[i].new_tool)]++;
-            if (!used_tools.count(layer.tool_changes[i].new_tool))
-                filament_counts[layer.tool_changes[i].new_tool]++;
-            used_tools.insert(layer.tool_changes[i].new_tool);
-            used_category.insert(get_filament_category(layer.tool_changes[i].new_tool));
+            std::unordered_set<int> used_tools;
+            std::unordered_set<int> used_category;
+            for (size_t i = 0; i < layer.tool_changes.size(); ++i) {
+                if (i == 0 && usable(layer.tool_changes[i].old_tool)) {
+                    filament_counts[layer.tool_changes[i].old_tool]++;
+                    category_counts[get_filament_category(layer.tool_changes[i].old_tool)]++;
+                    used_tools.insert(layer.tool_changes[i].old_tool);
+                    used_category.insert(get_filament_category(layer.tool_changes[i].old_tool));
+                }
+                if (! usable(layer.tool_changes[i].new_tool))
+                    continue;
+                if (!used_category.count(get_filament_category(layer.tool_changes[i].new_tool)))
+                    category_counts[get_filament_category(layer.tool_changes[i].new_tool)]++;
+                if (!used_tools.count(layer.tool_changes[i].new_tool))
+                    filament_counts[layer.tool_changes[i].new_tool]++;
+                used_tools.insert(layer.tool_changes[i].new_tool);
+                used_category.insert(get_filament_category(layer.tool_changes[i].new_tool));
+            }
+            current_tool = layer.tool_changes.empty()?current_tool:layer.tool_changes.back().new_tool;
         }
-        current_tool = layer.tool_changes.empty()?current_tool:layer.tool_changes.back().new_tool;
-    }
+    };
+    count_filaments(true);
+    if (filament_counts.empty())
+        count_filaments(false);
 
     // The wall spans every layer, including the ones a merged slab leaves empty, so it has to come from a
     // nozzle that can print the base layer height. Drop the others unless that would leave no candidate.
@@ -7730,10 +7761,28 @@ int WipeTower::get_wall_filament_for_all_layer() const
     //     return left.second > right.second;
     // });
 
+    // Orca: aggregate by material type before picking a filament, as the auto wipe tower filament does in
+    // ToolOrdering::insert_wipe_tower_extruder(). The same material is often loaded as several filaments (two
+    // ABS spools in different colours), and each of them on its own can be outweighed by a single filament of
+    // a material that the print really uses less.
+    std::map<std::string, int> type_counts;
+    for (auto iter = filament_counts.begin(); iter != filament_counts.end(); ++iter)
+        if (get_filament_category(iter->first) == selected_category)
+            type_counts[m_filpar[iter->first].material] += iter->second;
+
+    std::string selected_type;
+    int         selected_type_count = 0;
+    for (auto iter = type_counts.begin(); iter != type_counts.end(); ++iter)
+        if (iter->second > selected_type_count) {
+            selected_type       = iter->first;
+            selected_type_count = iter->second;
+        }
+
     int filament_id    = -1;
     int filament_count = 0;
     for (auto iter = filament_counts.begin(); iter != filament_counts.end(); ++iter) {
-        if (get_filament_category(iter->first) == selected_category && iter->second > filament_count) {
+        if (get_filament_category(iter->first) == selected_category && m_filpar[iter->first].material == selected_type &&
+            iter->second > filament_count) {
             filament_id    = iter->first;
             filament_count = iter->second;
         }
@@ -7772,26 +7821,33 @@ int WipeTower::get_wall_filament_for_layer(const WipeTowerInfo &layer, int layer
                filament_can_print_height(filament_id, layer_slab_height(layer_id, layer.height));
     };
 
-    int candidate_id = -1;
+    // Orca: the tower filament itself is best; failing that a filament that bonds with it, which can
+    // carry the structure without delaminating. Same adhesiveness category alone says nothing about
+    // bonding, so it is only the fallback the layer gets when it prints nothing compatible at all.
+    int  compatible_id = -1;
+    int  category_id   = -1;
+    auto consider      = [&](int tool) {
+        if (! fits_this_layer(tool))
+            return;
+        if (compatible_id == -1 && is_tower_structure_filament(tool, wall_filament))
+            compatible_id = tool;
+        if (category_id == -1 && m_filpar[tool].category == m_filpar[wall_filament].category)
+            category_id = tool;
+    };
     for (size_t idx = 0; idx < layer.tool_changes.size(); ++ idx) {
-        if (idx == 0) {
-            if (layer.tool_changes[idx].old_tool == wall_filament &&
-                is_valid_last_layer(int(layer.tool_changes[idx].old_tool), layer_id, layer.z))
+        if (idx == 0 && is_valid_last_layer(int(layer.tool_changes[idx].old_tool), layer_id, layer.z)) {
+            if (layer.tool_changes[idx].old_tool == wall_filament)
                 return wall_filament;
-            if (m_filpar[layer.tool_changes[idx].old_tool].category == m_filpar[wall_filament].category &&
-                is_valid_last_layer(int(layer.tool_changes[idx].old_tool), layer_id, layer.z) &&
-                fits_this_layer(int(layer.tool_changes[idx].old_tool)))
-                candidate_id = int(layer.tool_changes[idx].old_tool);
+            consider(int(layer.tool_changes[idx].old_tool));
         }
         if (layer.tool_changes[idx].new_tool == wall_filament && fits_this_layer(wall_filament))
             return wall_filament;
-        if (candidate_id == -1 &&
-            m_filpar[layer.tool_changes[idx].new_tool].category == m_filpar[wall_filament].category &&
-            fits_this_layer(int(layer.tool_changes[idx].new_tool)))
-            candidate_id = int(layer.tool_changes[idx].new_tool);
+        consider(int(layer.tool_changes[idx].new_tool));
     }
-    if (candidate_id != -1)
-        return candidate_id;
+    if (compatible_id != -1)
+        return compatible_id;
+    if (category_id != -1)
+        return category_id;
 
     int fallback_id = int(layer.tool_changes.front().new_tool);
     for (const WipeTowerInfo::ToolChange &tool_change : layer.tool_changes)
@@ -7812,15 +7868,35 @@ int WipeTower::block_fill_filament_base(
     const WipeTowerInfo &layer, int layer_id, const WipeTowerBlock &block, int wall_filament) const
 {
     int last_filament_change = -1;
+    int last_tower_change    = -1;
     int last_nozzle_change   = -1;
     for (const WipeTowerInfo::ToolChange &tool_change : layer.tool_changes) {
-        if (get_block_key(int(tool_change.new_tool), layer_id) == block.block_key)
+        if (get_block_key(int(tool_change.new_tool), layer_id) == block.block_key) {
             last_filament_change = int(tool_change.new_tool);
+            if (is_tower_structure_filament(last_filament_change, m_tower_filament))
+                last_tower_change = last_filament_change;
+        }
         if (tool_change.nozzle_change_depth > EPSILON &&
             is_need_ramming(int(tool_change.old_tool), int(tool_change.new_tool), layer_id) &&
             is_valid_last_layer(int(tool_change.old_tool), layer_id, layer.z) &&
             get_block_key(int(tool_change.old_tool), layer_id) == block.block_key)
             last_nozzle_change = int(tool_change.old_tool);
+    }
+
+    // Orca: the block is finished by a filament that bonds with the tower whenever the layer
+    // changed into one, rather than simply by the last filament that touched the block - that one
+    // may be the soluble support, which would leave the tower structure unable to stick together.
+    // A merged slab keeps the filament its height was planned for.
+    if (! merged_fill_active()) {
+        if (last_tower_change != -1)
+            return last_tower_change;
+        // Nothing that bonds with the tower changed into this block, but the layer started on the
+        // tower filament and has already printed the wall with it. Fill the rest of the block with
+        // that same filament - the fill merges into that wall - rather than leaving it to the
+        // incompatible filament that happened to purge here last.
+        if (! layer.tool_changes.empty() && int(layer.tool_changes.front().old_tool) == wall_filament &&
+            is_tower_structure_filament(wall_filament, m_tower_filament))
+            return wall_filament;
     }
 
     int fill_filament = last_filament_change != -1 ? last_filament_change : last_nozzle_change;
@@ -8092,6 +8168,7 @@ void WipeTower::generate_new(std::vector<std::vector<WipeTower::ToolChangeResult
         used = 0.f;
 
     int wall_filament = get_wall_filament_for_all_layer();
+    m_tower_filament  = wall_filament;
     if (m_use_gap_wall)
         get_all_wall_skip_points(wall_filament);
 
@@ -8248,7 +8325,8 @@ void WipeTower::generate_new(std::vector<std::vector<WipeTower::ToolChangeResult
                 // visit actually has loaded can lay it down. get_block_fill_filament() may swap in another
                 // filament when the planned one cannot print the band height; such a swap is only usable
                 // when this layer really visits the tower with it.
-                auto can_carry_band = [this, &layer_result, &finish_layer_tcr, &block](int filament_id) {
+                // The wall filament that starts the layer visits with the wall, whatever the block's category.
+                auto can_carry_band = [this, &layer_result, &finish_layer_tcr, &block, wall_idx](int filament_id) {
                     if (filament_id < 0)
                         return false;
                     if (std::any_of(layer_result.begin(), layer_result.end(),
@@ -8259,7 +8337,7 @@ void WipeTower::generate_new(std::vector<std::vector<WipeTower::ToolChangeResult
                     // been used dropped the PETG fill on every later PETG->PLA layer and the
                     // fallback then extruded it with PLA.
                     const bool own_category = get_filament_category(filament_id) == decode_block_category(block.block_key);
-                    if ((block.last_filament_change_id == -1 || own_category) &&
+                    if ((block.last_filament_change_id == -1 || own_category || filament_id == wall_idx) &&
                         std::any_of(layer_result.begin(), layer_result.end(),
                                     [filament_id](const ToolChangeResult &tcr) { return tcr.initial_tool == filament_id; }))
                         return true;
@@ -8345,7 +8423,7 @@ void WipeTower::generate_new(std::vector<std::vector<WipeTower::ToolChangeResult
 
                 const bool own_category_fill =
                     get_filament_category(finish_layer_filament) == decode_block_category(block.block_key);
-                if ((block.last_filament_change_id == -1 || own_category_fill) && !has_inserted) {
+                if ((block.last_filament_change_id == -1 || own_category_fill || finish_layer_filament == wall_idx) && !has_inserted) {
                     auto nc_iter = std::find_if(layer_result.begin(), layer_result.end(),
                                                 [&finish_layer_filament](const WipeTower::ToolChangeResult &item) { return item.initial_tool == finish_layer_filament; });
                     if (nc_iter != layer_result.end()) {
