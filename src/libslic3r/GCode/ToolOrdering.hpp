@@ -408,7 +408,7 @@ private:
     void                collect_in_layer_extruders(const std::vector<CustomGCode::Item> &codes);
     // The filaments of these layers print in the order of their codes.
     void                enforce_in_layer_order();
-    void                ensure_dontcare_support_extruders(const PrintObject &object);
+    void 				ensure_dontcare_support_extruders(const PrintObject &object);
     void 				fill_wipe_tower_partitions(const PrintConfig &config, coordf_t object_bottom_z, coordf_t max_layer_height);
     bool                insert_wipe_tower_extruder();
     void                mark_skirt_layers(const PrintConfig &config, coordf_t max_layer_height);
