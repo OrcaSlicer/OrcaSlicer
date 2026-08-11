@@ -35,6 +35,7 @@
 #include "libslic3r/Print.hpp"
 #include "libslic3r/LocalesUtils.hpp"
 #include <cstdlib>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <map>
@@ -55,6 +56,7 @@
 #include "slic3r/GUI/3DScene.hpp"
 #include "slic3r/GUI/Plater.hpp"
 #include "slic3r/GUI/GUI_ObjectLayers.hpp"
+#include <optional>
 #include <vector>
 #include <string>
 #include <sstream>
@@ -3061,6 +3063,57 @@ static void append_volume_and_layer_range_filaments(const ModelObject& object, i
     }
 }
 
+// Collect the support filaments an object prints with, expanding "Auto" (SUPPORT_FILAMENT_AUTO) exactly the way
+// PrintObject does, so a plate reports the filaments it will actually use. Skipping "Auto" here would make a
+// single-material object with an auto-picked support filament look like a single-filament plate, which in turn
+// suppresses the prime tower (and its arrange placement and AMS mapping).
+// The object config takes precedence, "Default" (0) falls back to the global (print preset) value.
+// full_config carries the filament-scope keys the resolver needs; it is fetched on demand because building it is
+// only worth it when some filament is actually set to "Auto".
+static void append_support_extruders(std::vector<int>                                 &plate_extruders,
+                                     const ModelObject                                &mo,
+                                     const DynamicPrintConfig                         &glb_config,
+                                     const std::function<const DynamicPrintConfig &()> &get_full_config,
+                                     int                                               filament_count     = std::numeric_limits<int>::max(),
+                                     int                                               stale_support_extr = 1)
+{
+    auto obj_or_global_int = [&](const char *key) {
+        const ConfigOption *opt = mo.config.option(key);
+        const int obj_value = opt != nullptr ? opt->getInt() : 0;
+        return obj_value != 0 ? printed_filament(obj_value, filament_count) :
+                                print_wide_filament(glb_config, key, filament_count, stale_support_extr);
+    };
+    auto obj_or_global_bool = [&](const char *key) {
+        const ConfigOption *opt = mo.config.option(key);
+        return opt != nullptr ? opt->getBool() : glb_config.opt_bool(key);
+    };
+
+    int interface_extruder = obj_or_global_int("support_interface_filament");
+    int base_extruder      = obj_or_global_int("support_filament");
+    // "Default" (0) irons with the interface filament, which is already accounted for.
+    int ironing_extruder   = obj_or_global_bool("support_ironing") ? obj_or_global_int("support_ironing_filament") : 0;
+
+    if (interface_extruder == SUPPORT_FILAMENT_AUTO || base_extruder == SUPPORT_FILAMENT_AUTO || ironing_extruder == SUPPORT_FILAMENT_AUTO) {
+        // Resolve in the same order as PrintObject::object_config_from_model_object: the base resolves last so
+        // that "Avoid interface filament for base" can keep it off the interface's chosen filament.
+        const DynamicPrintConfig &full_config   = get_full_config();
+        const size_t              num_extruders = full_config.option<ConfigOptionFloats>("filament_diameter")->size();
+        auto resolve = [&](int exclude_extruder) {
+            return PrintObject::resolve_auto_support_filament(mo, num_extruders, full_config, true, exclude_extruder);
+        };
+        if (interface_extruder == SUPPORT_FILAMENT_AUTO)
+            interface_extruder = resolve(0);
+        if (ironing_extruder == SUPPORT_FILAMENT_AUTO)
+            ironing_extruder = resolve(0);
+        if (base_extruder == SUPPORT_FILAMENT_AUTO)
+            base_extruder = resolve(obj_or_global_bool("support_interface_not_for_body") ? interface_extruder : 0);
+    }
+
+    for (int extruder : {interface_extruder, base_extruder, ironing_extruder})
+        if (extruder > 0)
+            plate_extruders.push_back(extruder);
+}
+
 std::vector<int> PartPlate::get_extruders(bool conside_custom_gcode, bool expand_mixed_slots) const
 {
 	std::vector<int> plate_extruders;
@@ -3089,8 +3142,17 @@ std::vector<int> PartPlate::get_extruders(bool conside_custom_gcode, const Dynam
 	// id at the last slot, while the slicer prints either with filament 1.
 	const int stale_feature_extr = reset_print_wide_ids ? 0 : 1;
 	const int stale_support_extr = reset_print_wide_ids ? filament_count : 1;
-	int glb_support_intf_extr = print_wide_filament(glb_config, "support_interface_filament", filament_count, stale_support_extr);
-	int glb_support_extr = print_wide_filament(glb_config, "support_filament", filament_count, stale_support_extr);
+	// Resolving an "Auto" support filament needs the filament-scope keys (type, soluble, colour), which a print
+	// preset alone does not carry; the CLI already passes a full config, otherwise the presets are asked - and
+	// only when some filament is actually set to "Auto", as building that config is not free.
+	std::optional<DynamicPrintConfig> auto_support_config;
+	auto get_full_config = [&glb_config, &auto_support_config]() -> const DynamicPrintConfig & {
+		if (glb_config.option("filament_diameter") != nullptr)
+			return glb_config;
+		if (!auto_support_config)
+			auto_support_config = wxGetApp().preset_bundle->full_config();
+		return *auto_support_config;
+	};
 	int glb_outer_wall_extr = print_wide_filament(glb_config, "outer_wall_filament_id", filament_count, stale_feature_extr);
 	int glb_inner_wall_extr = print_wide_filament(glb_config, "inner_wall_filament_id", filament_count, stale_feature_extr);
 	if (glb_outer_wall_extr == 0) glb_outer_wall_extr = glb_inner_wall_extr;
@@ -3126,27 +3188,8 @@ std::vector<int> PartPlate::get_extruders(bool conside_custom_gcode, const Dynam
 		else
 			obj_support = glb_support;
 
-        if (obj_support) {
-            int                 obj_support_intf_extr = 0;
-            const ConfigOption* support_intf_extr_opt = mo->config.option("support_interface_filament");
-            if (support_intf_extr_opt != nullptr)
-                obj_support_intf_extr = support_intf_extr_opt->getInt();
-            // "Auto" (< 0) resolves to a concrete filament per object at slicing time; not known here, so skip it.
-            if (obj_support_intf_extr > 0)
-                plate_extruders.push_back(printed_filament(obj_support_intf_extr, filament_count));
-            else if (obj_support_intf_extr == 0 && glb_support_intf_extr > 0)
-                plate_extruders.push_back(glb_support_intf_extr);
-
-            int                 obj_support_extr = 0;
-            const ConfigOption* support_extr_opt = mo->config.option("support_filament");
-            if (support_extr_opt != nullptr)
-                obj_support_extr = support_extr_opt->getInt();
-            // "Auto" (< 0) resolves to a concrete filament per object at slicing time; not known here, so skip it.
-            if (obj_support_extr > 0)
-                plate_extruders.push_back(printed_filament(obj_support_extr, filament_count));
-            else if (obj_support_extr == 0 && glb_support_extr > 0)
-                plate_extruders.push_back(glb_support_extr);
-        }
+        if (obj_support)
+            append_support_extruders(plate_extruders, *mo, glb_config, get_full_config, filament_count, stale_support_extr);
 
 		int obj_outer_wall_extr = 0;
 		if (const ConfigOption* wall_opt = mo->config.option("outer_wall_filament_id"); wall_opt != nullptr)
@@ -3257,8 +3300,6 @@ std::vector<int> PartPlate::get_extruders_under_cli(bool conside_custom_gcode, D
 
     // if 3mf file
     // The slicer prints a print-wide support or feature filament id past the last slot with filament 1.
-    int glb_support_intf_extr = print_wide_filament(full_config, "support_interface_filament", filament_count, 1);
-    int glb_support_extr = print_wide_filament(full_config, "support_filament", filament_count, 1);
 	int glb_outer_wall_extr = print_wide_filament(full_config, "outer_wall_filament_id", filament_count, 1);
 	int glb_inner_wall_extr = print_wide_filament(full_config, "inner_wall_filament_id", filament_count, 1);
 	if (glb_outer_wall_extr == 0) glb_outer_wall_extr = glb_inner_wall_extr;
@@ -3301,27 +3342,9 @@ std::vector<int> PartPlate::get_extruders_under_cli(bool conside_custom_gcode, D
             else
                 obj_support = glb_support;
 
-            if (obj_support) {
-                int obj_support_intf_extr = 0;
-                const ConfigOption* support_intf_extr_opt = object->config.option("support_interface_filament");
-                if (support_intf_extr_opt != nullptr)
-                    obj_support_intf_extr = support_intf_extr_opt->getInt();
-                // "Auto" (< 0) resolves to a concrete filament per object at slicing time; not known here, so skip it.
-                if (obj_support_intf_extr > 0)
-                    plate_extruders.push_back(printed_filament(obj_support_intf_extr, filament_count));
-                else if (obj_support_intf_extr == 0 && glb_support_intf_extr > 0)
-                    plate_extruders.push_back(glb_support_intf_extr);
-
-                int obj_support_extr = 0;
-                const ConfigOption* support_extr_opt = object->config.option("support_filament");
-                if (support_extr_opt != nullptr)
-                    obj_support_extr = support_extr_opt->getInt();
-                // "Auto" (< 0) resolves to a concrete filament per object at slicing time; not known here, so skip it.
-                if (obj_support_extr > 0)
-                    plate_extruders.push_back(printed_filament(obj_support_extr, filament_count));
-                else if (obj_support_extr == 0 && glb_support_extr > 0)
-                    plate_extruders.push_back(glb_support_extr);
-            }
+            if (obj_support)
+                append_support_extruders(plate_extruders, *object, full_config, [&full_config]() -> const DynamicPrintConfig & { return full_config; },
+                                         filament_count, 1);
 
 			int obj_outer_wall_extr = 0;
 			if (const ConfigOption* wall_opt = object->config.option("outer_wall_filament_id"); wall_opt != nullptr)
