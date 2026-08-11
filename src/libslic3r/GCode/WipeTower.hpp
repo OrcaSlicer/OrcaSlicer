@@ -877,8 +877,8 @@ private:
 	// A fill-in direction (positive Y, negative Y) alternates with each layer.
 	wipe_shape   	m_current_shape = SHAPE_NORMAL;
     size_t 	m_current_tool  = 0;
-    // Orca: the filament the tower structure is built from - the most used one, resolved once per print by
-    // get_wall_filament_for_all_layer(). -1 until generate_new() resolves it.
+    // Orca: the filament the tower structure is built from, resolved once per print by
+    // get_wall_filament_for_all_layer(). -1 until generate_new() runs.
     int     m_tower_filament = -1;
 	// BBS
     //const std::vector<std::vector<float>> wipe_volumes;
