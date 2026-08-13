@@ -3164,6 +3164,8 @@ std::vector<int> PartPlate::get_extruders(bool conside_custom_gcode, const Dynam
 	// PresetBundle::full_config() and the slicer both reset a print-wide brim filament id past the last slot to the default.
 	const int glb_brim_extr = print_wide_filament(glb_config, "brim_filament_id", filament_count, 0);
 	const bool glb_brim = glb_config.option("brim_type")->getInt() != int(BrimType::btNoBrim);
+	// full_config() caps a print-wide ironing filament id at the last slot; the slicer resets it to the default.
+	const int glb_ironing_extr = print_wide_filament(glb_config, "ironing_filament", filament_count, reset_print_wide_ids ? filament_count : 0);
 	bool glb_support = glb_config.opt_bool("enable_support");
     glb_support |= glb_config.opt_int("raft_layers") > 0;
 
@@ -3253,6 +3255,15 @@ std::vector<int> PartPlate::get_extruders(bool conside_custom_gcode, const Dynam
 			if (const int brim_extr = brim_opt != nullptr ? brim_opt->getInt() : glb_brim_extr; brim_extr != 0 && brim_extr <= filament_count)
 				plate_extruders.push_back(brim_extr);
 		}
+
+		// "Default" (0) irons with the filament of the surface below, which is already counted above.
+		int obj_ironing_extr = 0;
+		if (const ConfigOption* ironing_opt = mo->config.option("ironing_filament"); ironing_opt != nullptr)
+			obj_ironing_extr = ironing_opt->getInt();
+		if (obj_ironing_extr == 0)
+			obj_ironing_extr = glb_ironing_extr;
+		if (obj_ironing_extr > 0 && obj_ironing_extr <= filament_count)
+			plate_extruders.push_back(obj_ironing_extr);
 	}
 
 	if (conside_custom_gcode) {
@@ -3311,6 +3322,8 @@ std::vector<int> PartPlate::get_extruders_under_cli(bool conside_custom_gcode, D
 	// The slicer resets a print-wide brim filament id past the last slot to the default.
 	const int glb_brim_extr = print_wide_filament(full_config, "brim_filament_id", filament_count, 0);
 	const bool glb_brim = full_config.option("brim_type")->getInt() != int(BrimType::btNoBrim);
+	// The slicer resets a print-wide ironing filament id past the last slot to the default.
+	const int glb_ironing_extr = print_wide_filament(full_config, "ironing_filament", filament_count, 0);
 
     bool glb_support = full_config.opt_bool("enable_support");
     glb_support |= full_config.opt_int("raft_layers") > 0;
@@ -3408,6 +3421,15 @@ std::vector<int> PartPlate::get_extruders_under_cli(bool conside_custom_gcode, D
 				if (const int brim_extr = brim_opt != nullptr ? brim_opt->getInt() : glb_brim_extr; brim_extr != 0 && brim_extr <= filament_count)
 					plate_extruders.push_back(brim_extr);
 			}
+
+			// "Default" (0) irons with the filament of the surface below, which is already counted above.
+			int obj_ironing_extr = 0;
+			if (const ConfigOption* ironing_opt = object->config.option("ironing_filament"); ironing_opt != nullptr)
+				obj_ironing_extr = ironing_opt->getInt();
+			if (obj_ironing_extr == 0)
+				obj_ironing_extr = glb_ironing_extr;
+			if (obj_ironing_extr > 0 && obj_ironing_extr <= filament_count)
+				plate_extruders.push_back(obj_ironing_extr);
         }
     }
 
