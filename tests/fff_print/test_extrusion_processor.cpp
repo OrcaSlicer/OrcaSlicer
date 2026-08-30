@@ -482,6 +482,9 @@ TriangleMesh wavy_prism_mesh()
 }
 
 DynamicPrintConfig shallow_overhang_config(const char *wall_generator, double mild_overhang_speed)
+// Orca: Let the fixture independently toggle speed handling and optional preview metadata.
+std::string shallow_overhang_gcode(const char *wall_generator, double mild_overhang_speed, double top_offset = 0.5,
+                                   bool enable_overhang_speed = true, bool gcode_overhangs = false)
 {
     DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
     config.set_deserialize_strict({
@@ -504,6 +507,8 @@ DynamicPrintConfig shallow_overhang_config(const char *wall_generator, double mi
         {"enable_overhang_speed", "1"},
         {"allow_overhang_speedup", "1"}, // Speed-ups are opt-in, and most tests below exercise them
         {"enable_overhang_bridge_fan", "0"},
+        {"enable_overhang_speed", enable_overhang_speed ? "1" : "0"},
+        {"gcode_overhangs", gcode_overhangs ? "1" : "0"},
         {"slowdown_for_curled_perimeters", "0"},
         {"zaa_enabled", "0"},
         {"outer_wall_speed", shallow_outer_wall_speed},
@@ -542,6 +547,12 @@ std::vector<double> shallow_face_feed_rates(const std::string &gcode, bool overh
         const double middle_y = 0.5 * (self.y() + line.new_Y(self));
         return overhanging_face ? middle_y < 1. : middle_y > 9.;
     });
+}
+
+    Print print;
+    Model model;
+    init_print({shallow_overhang_mesh(top_offset)}, print, model, config, nullptr, false);
+    return gcode(print);
 }
 
 // Orca: Extract every emitted percentage without coupling the regression test to G-code line positions.
