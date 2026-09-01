@@ -38,7 +38,7 @@ if(WIN32)
     set(_install_cmd ${CMAKE_COMMAND} -E env ${_openssl_msvc_env} nmake install_sw )
 else()
     if(APPLE)
-        set(_conf_cmd export MACOSX_DEPLOYMENT_TARGET=${CMAKE_OSX_DEPLOYMENT_TARGET} && ./Configure -mmacosx-version-min=${CMAKE_OSX_DEPLOYMENT_TARGET})
+        set(_conf_cmd env "MACOSX_DEPLOYMENT_TARGET=${CMAKE_OSX_DEPLOYMENT_TARGET}" "CC=${DEP_CC}" ./Configure -mmacosx-version-min=${CMAKE_OSX_DEPLOYMENT_TARGET})
         # OPENSSLDIR is only where OpenSSL looks at runtime for cert.pem, certs/
         # and openssl.cnf; install_sw installs nothing there. Point it at the
         # system CA bundle, the one libcurl already uses here, so the bundled
