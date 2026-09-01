@@ -60,7 +60,7 @@ else()
         # OpenSSL, and Windows has no equivalent flag and no system OpenSSL to
         # collide with.
         set(_openssl_extra_cflags -fvisibility=hidden)
-        set(_conf_cmd env "CC=${CMAKE_C_COMPILER}" "LDFLAGS=${CMAKE_EXE_LINKER_FLAGS}" "./config")
+        set(_conf_cmd env "CC=${DEP_CC}" "LDFLAGS=${CMAKE_EXE_LINKER_FLAGS}" "./config")
     endif()
     set(_cross_comp_prefix_line "")
     set(_make_cmd make -j${NPROC})

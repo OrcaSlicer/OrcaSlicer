@@ -301,6 +301,14 @@ endif()
 
 endfunction(orcaslicer_add_cmake_project)
 
+# Autotools/configure based deps invoke the compiler directly, so
+# CMAKE_<LANG>_COMPILER_LAUNCHER never reaches them. Fold the launcher (a list,
+# possibly empty) into the CC/CXX strings for those.
+set(DEP_CC ${CMAKE_C_COMPILER_LAUNCHER} ${CMAKE_C_COMPILER})
+set(DEP_CXX ${CMAKE_CXX_COMPILER_LAUNCHER} ${CMAKE_CXX_COMPILER})
+string(REPLACE ";" " " DEP_CC "${DEP_CC}")
+string(REPLACE ";" " " DEP_CXX "${DEP_CXX}")
+
 
 if (MSVC)
     if ("${CMAKE_SYSTEM_PROCESSOR}" STREQUAL "AMD64")
