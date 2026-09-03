@@ -10042,7 +10042,7 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
 
             new_points = m_extrusion_quality_estimator.estimate_extrusion_quality(
                 path, overhang_overlap_levels, dynamic_overhang_speeds, ref_speed, speed, slow_curled_perimeters, fan_overlap_threshold,
-                allow_speedup ? static_cast<float>(volumetric_speed) : 0.f, static_cast<float>(contour_error));
+                allow_speedup ? static_cast<float>(volumetric_speed) : 0.f, static_cast<float>(contour_error), emit_overhangs);
             if (!NOZZLE_CONFIG(enable_overhang_speed))
                 for (ProcessedPoint &point : new_points)
                     point.speed = speed;
