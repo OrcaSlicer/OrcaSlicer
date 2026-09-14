@@ -2090,20 +2090,35 @@ void PrintConfigDef::init_fff_params()
     def->nullable = true;
     def->set_default_value(new ConfigOptionBoolsNullable{ false });
 
+    def = this->add("overhang_0_4_speed", coFloatsOrPercents);
+    def->label = "<10%";
+    def->category = L("Speed");
+    def->full_label = "<10%";
     // xgettext:no-c-format, no-boost-format
-    const char *overhang_speed_tooltip = L("Speeds for walls that overhang the layer below, by how much of their line width overhangs. "
-                                           "The speed blends from the wall speed at 10% to each speed in turn, and reaches each one at the "
-                                           "top of its range.\n"
-                                           "Above 87%, the last speed holds while \"Slow down for curled perimeters\" is on. Otherwise the "
-                                           "speed blends into the external bridge speed at 100%.\n"
-                                           "A percentage is taken of the outer wall speed for outer walls, and of the inner wall speed for "
-                                           "inner walls. 0 keeps the wall speed at that point.");
+    def->tooltip = L("Target speed when 10% of the wall line width is unsupported. Between 0% and 10%, "
+                     "speed is linearly interpolated from the actual wall speed to this value. "
+                     "For example, a wall speed of 60 mm/s and a target of 30 mm/s give 45 mm/s at 5% overhang. "
+                     "A value of 0 disables this initial interpolation. "
+                     "Values in % are relative to the reference wall speed. Targets above it allow faster overhangs, "
+                     "subject to volumetric flow, cooling and curled-perimeter slowdown.");
+    def->sidetext = L("mm/s or %");
+    def->ratio_over = "outer_wall_speed";
+    def->min = 0;
+    def->mode = comAdvanced;
+    def->nullable = true;
+    def->set_default_value(new ConfigOptionFloatsOrPercentsNullable{FloatOrPercent(0, false)});
 
     def = this->add("overhang_1_4_speed", coFloatsOrPercents);
     def->label = "10-25%";
     def->category = L("Speed");
-    def->full_label = "10-25%";
-    def->tooltip = overhang_speed_tooltip;
+    def->full_label = "10%";
+    // xgettext:no-c-format, no-boost-format
+    def->tooltip = L("Target speed when 25% of the wall line width is unsupported. Between 10% and 25%, "
+                     "speed is linearly interpolated from the preceding control point to this value. "
+                     "A value of 0 uses the wall speed at this control point, subject to existing speed limits. "
+                     "Adjacent targets can still change the speed between control points. "
+                     "Values in % are relative to the reference wall speed. Targets above it allow faster overhangs, "
+                     "subject to volumetric flow, cooling and curled-perimeter slowdown.");
     def->sidetext = L("mm/s or %");
     def->ratio_over = "outer_wall_speed";
     def->min = 0;
@@ -2114,8 +2129,14 @@ void PrintConfigDef::init_fff_params()
     def = this->add("overhang_2_4_speed", coFloatsOrPercents);
     def->label = "25-50%";
     def->category = L("Speed");
-    def->full_label = "25-50%";
-    def->tooltip = overhang_speed_tooltip;
+    def->full_label = "25%";
+    // xgettext:no-c-format, no-boost-format
+    def->tooltip = L("Target speed when 50% of the wall line width is unsupported. Between 25% and 50%, "
+                     "speed is linearly interpolated from the preceding control point to this value. "
+                     "A value of 0 uses the wall speed at this control point, subject to existing speed limits. "
+                     "Adjacent targets can still change the speed between control points. "
+                     "Values in % are relative to the reference wall speed. Targets above it allow faster overhangs, "
+                     "subject to volumetric flow, cooling and curled-perimeter slowdown.");
     def->sidetext = L("mm/s or %");
     def->ratio_over = "outer_wall_speed";
     def->min = 0;
@@ -2126,8 +2147,14 @@ void PrintConfigDef::init_fff_params()
     def = this->add("overhang_3_4_speed", coFloatsOrPercents);
     def->label = "50-75%";
     def->category = L("Speed");
-    def->full_label = "50-75%";
-    def->tooltip = overhang_speed_tooltip;
+    def->full_label = "50%";
+    // xgettext:no-c-format, no-boost-format
+    def->tooltip = L("Target speed when 75% of the wall line width is unsupported. Between 50% and 75%, "
+                     "speed is linearly interpolated from the preceding control point to this value. "
+                     "A value of 0 uses the wall speed at this control point, subject to existing speed limits. "
+                     "Adjacent targets can still change the speed between control points. "
+                     "Values in % are relative to the reference wall speed. Targets above it allow faster overhangs, "
+                     "subject to volumetric flow, cooling and curled-perimeter slowdown.");
     def->sidetext = L("mm/s or %");
     def->ratio_over = "outer_wall_speed";
     def->min = 0;
@@ -2138,8 +2165,17 @@ void PrintConfigDef::init_fff_params()
     def = this->add("overhang_4_4_speed", coFloatsOrPercents);
     def->label = "75-87%";
     def->category = L("Speed");
-    def->full_label = "75-87%";
-    def->tooltip = overhang_speed_tooltip;
+    def->full_label = "75%";
+    // xgettext:no-c-format, no-boost-format
+    def->tooltip = L("Target speed when 87% of the wall line width is unsupported. Between 75% and 87%, "
+                     "speed is linearly interpolated from the preceding control point to this value. "
+                     "With Slow down for curled perimeters disabled, speed is interpolated from this value at 87% "
+                     "to the external bridge speed at 100%; the bridge target is limited to the original path speed. "
+                     "With it enabled, this value is used throughout the 87% to 100% range. "
+                     "A value of 0 uses the wall speed at this control point, subject to existing speed limits. "
+                     "Adjacent targets can still change the speed between control points. "
+                     "Values in % are relative to the reference wall speed. Targets above it allow faster overhangs, "
+                     "subject to volumetric flow, cooling and curled-perimeter slowdown.");
     def->sidetext = L("mm/s or %");
     def->ratio_over = "outer_wall_speed";
     def->min = 0;
@@ -10504,6 +10540,7 @@ std::set<std::string> print_options_with_variant = {
     "internal_solid_infill_speed",
     "top_surface_speed",
     "enable_overhang_speed", //coBools
+    "overhang_0_4_speed",
     "overhang_1_4_speed",
     "overhang_2_4_speed",
     "overhang_3_4_speed",
