@@ -9,6 +9,7 @@
 #include "Print.hpp"
 #include "BeltTransform.hpp"
 #include "FilamentMixer.hpp"
+#include "PeriodicRecolor.hpp"
 #include "Slicing.hpp"
 #include "libslic3r.h"
 #include "PrintConfig.hpp"
@@ -1319,6 +1320,7 @@ void Print::update_shrinkage_compensation(size_t num_extruders, std::vector<int>
         const PrintObjectConfig object_config = PrintObject::object_config_from_model_object(m_default_object_config, *model_object, num_extruders, variant_index);
         if (PrintObject::has_support_material(object_config))
             append_support_extruders(object_config, (unsigned int)num_extruders, extruders);
+        PeriodicRecolorPatterns::from_doubles(object_config.periodic_recolor_patterns.values).collect_filaments(num_extruders, extruders);
         if (append_painted_everywhere_extruders(object_config, *model_object, extruders))
             continue;
         std::vector<const ModelVolume*> modifiers;
@@ -1354,6 +1356,30 @@ void Print::update_shrinkage_compensation(size_t num_extruders, std::vector<int>
         set_compensation(extruders.front());
 }
 
+// Orca: used filaments plus this print's pattern filaments. normalize_fdm_2() turns the prime tower off when it counts a single
+// filament, so a filament only a pattern uses must be counted. Read from the model's patterns, since object configs
+// are not refreshed from the incoming config yet.
+static std::vector<unsigned int> logical_filaments(const std::vector<unsigned int> &used_filaments,
+                                                   const Model                     &model,
+                                                   const DynamicPrintConfig        &full_config)
+{
+    // On the first apply() nothing is applied yet, so used_filaments is empty. Keep it empty: adding only pattern
+    // filaments would count one filament and switch the tower off.
+    if (used_filaments.empty())
+        return {};
+
+    std::vector<unsigned int> logical = used_filaments;
+    const auto *diameters = full_config.option<ConfigOptionFloats>("filament_diameter");
+    const size_t num_filaments = diameters != nullptr ? diameters->size() : 0;
+    for (const ModelObject *mo : model.objects)
+        // Objects on other plates, or not printable, have no printable instance and are not in this print.
+        if (std::any_of(mo->instances.begin(), mo->instances.end(),
+                        [](const ModelInstance *mi) { return mi->is_printable(); }))
+            periodic_recolor_patterns_of(mo->config.get()).collect_filaments(num_filaments, logical);
+    sort_remove_duplicates(logical);
+    return logical;
+}
+
 Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_config, bool extruder_applied)
 {
 #ifdef _DEBUG
@@ -1382,12 +1408,17 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
         }
     }
 
+    // Orca: pattern filaments count as used, both for normalize_fdm_2() below and for `used_filament_set`, whose
+    // filament_map change check skips unused slots and would miss a nozzle map change on a pattern-only filament.
+    const std::vector<unsigned int> logical = logical_filaments(used_filaments, model, new_full_config);
+    used_filament_set.insert(logical.begin(), logical.end());
+
     //new_full_config.normalize_fdm(used_filaments);
     new_full_config.normalize_fdm_1();
     // Orca: used_filaments and objects() still describe the previous model. The check after the
     // region update normalizes this copy again by the current ones.
     DynamicPrintConfig unnormalized_config = new_full_config;
-    t_config_option_keys changed_keys = new_full_config.normalize_fdm_2(num_object_instances(), used_filaments.size());
+    t_config_option_keys changed_keys = new_full_config.normalize_fdm_2(num_object_instances(), logical.size());
     if (changed_keys.size() > 0) {
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(", got changed_keys, size=%1%")%changed_keys.size();
         for (int i = 0; i < changed_keys.size(); i++)
@@ -2273,7 +2304,7 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
     }
 
     //BBS: check the config again
-    int new_used_filaments = this->extruders(true).size();
+    int new_used_filaments = logical_filaments(this->extruders(true), m_model, unnormalized_config).size();
     t_config_option_keys new_changed_keys = unnormalized_config.normalize_fdm_2(num_object_instances(), new_used_filaments);
     // Compare both passes with what was applied above, so a key disabled there can be enabled again.
     append(new_changed_keys, changed_keys);
