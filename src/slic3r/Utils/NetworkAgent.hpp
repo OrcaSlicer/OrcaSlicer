@@ -190,6 +190,7 @@ public:
     FilamentSyncMode get_filament_sync_mode() const;
     bool requires_upload_check() const;
     bool needs_status_pull_before_ready() const;
+    std::vector<PrinterSendOption> get_send_options(const std::string& dev_id) const;
     bool fetch_filament_info(std::string dev_id, FilamentSyncMode sync_mode = FilamentSyncMode::pull);
     CameraStreamMode get_camera_stream_mode() const;
     std::string get_local_camera_stream_url() const;
