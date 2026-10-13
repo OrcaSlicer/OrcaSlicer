@@ -54,7 +54,6 @@
 #include "libslic3r/CutUtils.hpp"
 #include "libslic3r/FlushVolCalc.hpp"
 
-#define FILAMENT_SYSTEM_COLORS_NUM      16
 
 class wxButton;
 class ScalableButton;
