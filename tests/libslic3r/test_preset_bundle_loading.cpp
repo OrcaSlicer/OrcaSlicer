@@ -8684,7 +8684,6 @@ TEST_CASE("A project with fewer filaments than tools keeps its filament slots", 
         // Slots the user added must survive a sync that reports empty trays at those positions.
         bundle.set_num_filaments(static_cast<unsigned>(tool_count), "#00FF00");
         REQUIRE(colors.size() == tool_count);
-        const std::string kept_color = colors[2];
 
         Preset &filament = add_inmemory_preset(bundle.filaments, "Test PLA");
         filament.filament_id = "GFSL00";
@@ -8710,13 +8709,14 @@ TEST_CASE("A project with fewer filaments than tools keeps its filament slots", 
         std::vector<std::pair<DynamicPrintConfig *, std::string>> unknowns;
         std::map<int, AMSMapInfo> maps;
         MergeFilamentInfo merge_info;
+        const std::vector<std::string> kept_colors(colors.begin() + 2, colors.end());
         CHECK(bundle.sync_ams_list(unknowns, false, maps, false, merge_info) == tool_count);
 
         REQUIRE(colors.size() == tool_count);
         CHECK(colors[0] == "#123456");
         CHECK(colors[1] == "#654321");
-        CHECK(colors[2] == kept_color);
-        CHECK(colors[3] == kept_color);
+        CHECK(colors[2] == kept_colors[0]);
+        CHECK(colors[3] == kept_colors[1]);
     }
 }
 
