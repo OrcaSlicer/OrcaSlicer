@@ -3929,6 +3929,33 @@ int CLI::run(int argc, char **argv)
         }
     }
 
+    // Every per-filament array is one value per loaded filament from here on: size the ones a project
+    // or a preset left short before anything indexes them, the way Print::apply does for the slice. The
+    // mixed-slot arrays are padded with their defaults first, so a mix in the first slot is not copied
+    // onto the padded ones; their loaded length is kept for the slot check further down.
+    // The filament count is read off filament_diameter, which a loaded filament preset may leave out: a
+    // missing diameter follows the first filament (the default when none has one), as the flush computation
+    // below has it, so the arrays are not cut to the filaments that carried one.
+    if (filament_count > 1) {
+        auto *diameters = m_print_config.option<ConfigOptionFloats>("filament_diameter", true);
+        if (diameters->values.size() < static_cast<size_t>(filament_count))
+            diameters->resize(filament_count);
+    }
+    std::vector<unsigned char> loaded_mixed_flags;
+    if (const auto *is_mixed_opt = m_print_config.option<ConfigOptionBools>("filament_is_mixed")) {
+        loaded_mixed_flags = is_mixed_opt->values;
+        const auto *diameters = m_print_config.option<ConfigOptionFloats>("filament_diameter");
+        const size_t padded   = std::max(loaded_mixed_flags.size(), diameters ? diameters->values.size() : size_t(0));
+        resize_mixed_filament_metadata(m_print_config, loaded_mixed_flags.size(), padded);
+    }
+    // A short palette takes white for the filaments without a colour, and their colour packs with it, as the
+    // padding below gives a palette it finds short; the cardinality would copy the first colour onto them.
+    for (const char *key : { "filament_colour", "filament_multi_colour" })
+        if (auto *colours = m_print_config.option<ConfigOptionStrings>(key);
+            colours != nullptr && colours->values.size() < static_cast<size_t>(filament_count))
+            colours->values.resize(filament_count, "#FFFFFF");
+    m_print_config.enforce_cardinality();
+
     //compute the flush volume
     ConfigOptionStrings *selected_filament_colors_option = m_extra_config.option<ConfigOptionStrings>("filament_colour");
     ConfigOptionStrings *project_filament_colors_option = m_print_config.option<ConfigOptionStrings>("filament_colour");
@@ -4323,7 +4350,14 @@ int CLI::run(int argc, char **argv)
     // filament ids aimed at it fall outside the filament count, are reset to the first filament
     // and the model silently prints in a single colour.
     if (const auto *is_mixed_opt = m_print_config.option<ConfigOptionBools>("filament_is_mixed")) {
-        const auto &is_mixed = is_mixed_opt->values;
+        // The sizing above cut the loaded flags to the filament count, so the loaded ones are checked too.
+        std::vector<unsigned char> is_mixed = is_mixed_opt->values;
+        for (size_t slot = 0; slot < loaded_mixed_flags.size(); ++slot)
+            if (loaded_mixed_flags[slot]) {
+                if (is_mixed.size() <= slot)
+                    is_mixed.resize(slot + 1, false);
+                is_mixed[slot] = true;
+            }
         for (size_t slot = static_cast<size_t>(std::max(filament_count, 0)); slot < is_mixed.size(); ++slot) {
             if (!is_mixed[slot])
                 continue;
@@ -4353,6 +4387,9 @@ int CLI::run(int argc, char **argv)
         //ORCA: an option no preset or project defines has just come in as its single default value, and a
         //      command line override may hold one value per filament.
         normalize_filament_values_to_variants(m_print_config);
+        // Those defaults and overrides are per-N arrays too: size them like the ones loaded earlier, so
+        // the exported project holds every array at its full length whichever way it was assembled.
+        m_print_config.enforce_cardinality();
     } else {
         boost::nowide::cerr << "invalid printer_technology " << std::endl;
         record_exit_reson(outfile_dir, CLI_INVALID_PRINTER_TECH, 0, cli_errors[CLI_INVALID_PRINTER_TECH], sliced_info);
