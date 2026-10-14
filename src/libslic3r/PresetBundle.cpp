@@ -1004,6 +1004,8 @@ PresetBundle& PresetBundle::operator=(const PresetBundle &rhs)
     physical_printers   = rhs.physical_printers;
 
     filament_presets    = rhs.filament_presets;
+    ams_multi_color_filment     = rhs.ams_multi_color_filment;
+    m_next_palette_colour       = rhs.m_next_palette_colour;
     project_config      = rhs.project_config;
     vendors             = rhs.vendors;
     obsolete_presets    = rhs.obsolete_presets;
@@ -4176,8 +4178,6 @@ void PresetBundle::update_selections(AppConfig &config, bool keep_project_filame
         }
     }
 
-    update_filament_count();
-
     std::vector<std::string> filament_colors;
     auto f_colors = config.get_printer_setting(initial_printer_profile_name, "filament_colors");
     if (keep) {
@@ -4348,8 +4348,6 @@ void PresetBundle::load_selections(AppConfig &config, const PresetPreferences& p
             break;
         this->filament_presets.emplace_back(remove_ini_suffix(f_name));
     }
-
-    update_filament_count();
 
     // Load data from AppConfig to ProjectConfig when Studio is initialized.
     std::vector<std::string> filament_colors;
@@ -4750,7 +4748,9 @@ void PresetBundle::update_num_filaments(unsigned int to_del_flament_id)
         with_slot_values(project_config.option(key, true), erase_or_resize);
     erase_or_resize(ams_multi_color_filment);
 
-    update_multi_material_filament_presets(to_del_flament_id);
+    // Drop the deleted filament's rows and columns; the update below only resizes the matrix.
+    resize_flush_volumes_matrix(project_config, filament_presets.size(), get_printer_extruder_count(), to_del_flament_id);
+    update_multi_material_filament_presets();
 }
 
 bool PresetBundle::is_mixed_filament(size_t idx) const
@@ -5772,18 +5772,6 @@ int PresetBundle::get_printer_extruder_count() const
     int count = int(nozzle_diameter->values.size());
 
     return count;
-}
-
-void PresetBundle::update_filament_count()
-{
-    if (printers.get_edited_preset().printer_technology() != ptFFF)
-        return;
-    // A filament slot is not a tool: a printer may run more materials than it has extruders
-    // (several filaments feeding the same path, e.g. an AMS behind one nozzle) or fewer (a tool
-    // left unused). Only an empty list needs a seed: one slot keeps the FFF UI and full_config()
-    // valid, and the user owns the rest.
-    if (filament_presets.empty())
-        filament_presets.emplace_back(filaments.first_visible().name);
 }
 
 bool PresetBundle::support_different_extruders() const
@@ -8952,7 +8940,7 @@ void PresetBundle::on_extruders_count_changed(int extruders_count)
     extruder_ams_counts.resize(extruders_count);
 }
 
-void PresetBundle::update_multi_material_filament_presets(size_t to_delete_filament_id)
+void PresetBundle::update_multi_material_filament_presets()
 {
     if (printers.get_edited_preset().printer_technology() != ptFFF)
         return;
@@ -8967,11 +8955,9 @@ void PresetBundle::update_multi_material_filament_presets(size_t to_delete_filam
         resize_filament_slot_arrays(1, std::string());
         num_filaments = 1;
     }
-    if (to_delete_filament_id == -1)
-        to_delete_filament_id = num_filaments;
 
     // The flush matrix is used to deduce the number of extruders in the wipe tower generator.
-    resize_flush_volumes_matrix(this->project_config, num_filaments, get_printer_extruder_count(), to_delete_filament_id);
+    resize_flush_volumes_matrix(this->project_config, num_filaments, get_printer_extruder_count());
 }
 
 // Rewrite a preset-name-list field (compatible_printers / compatible_prints) so references to a

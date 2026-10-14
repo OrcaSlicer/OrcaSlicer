@@ -597,12 +597,6 @@ public:
     int get_printer_extruder_count() const;
     bool support_different_extruders() const;
 
-    // Orca: Ensure filament_presets is not empty on FFF printers. The slot count is independent
-    // of the extruder count, so this only seeds a safe default when nothing is selected; a saved
-    // or imported list of any positive length is left as it is. Called from (load|update)_selections
-    // before the parallel project_config arrays are sized off filament_presets.size().
-    void update_filament_count();
-
     // Load user configuration and store it into the user profiles.
     // This method is called by the configuration wizard.
     void                        load_config_from_wizard(const std::string &name, DynamicPrintConfig config, Semver file_version)
@@ -673,7 +667,7 @@ public:
 
     // Read out the number of extruders from an active printer preset,
     // update size and content of filament_presets.
-    void                        update_multi_material_filament_presets(size_t to_delete_filament_id = size_t(-1));
+    void                        update_multi_material_filament_presets();
     // Mixed-color filament slots: virtual slots realized from 2-3 physical filaments.
     bool                        is_mixed_filament(size_t idx) const;
     std::vector<size_t>         physical_filament_config_indices() const;

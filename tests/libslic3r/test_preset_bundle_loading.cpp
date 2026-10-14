@@ -405,19 +405,17 @@ TEST_CASE("Filament slots are independent of the printer's extruder count", "[Pr
 
     SECTION("fewer slots than extruders are kept") {
         bundle.filament_presets.assign(2, "My PLA");
-        bundle.update_filament_count();
         bundle.update_multi_material_filament_presets();
         CHECK(bundle.filament_presets.size() == 2);
     }
     SECTION("more slots than extruders are kept") {
         bundle.filament_presets.assign(5, "My PLA");
-        bundle.update_filament_count();
         bundle.update_multi_material_filament_presets();
         CHECK(bundle.filament_presets.size() == 5);
     }
     SECTION("an empty list is seeded with one usable slot") {
         bundle.filament_presets.clear();
-        bundle.update_filament_count();
+        bundle.update_multi_material_filament_presets();
         REQUIRE(bundle.filament_presets.size() == 1);
         CHECK(bundle.filaments.find_preset(bundle.filament_presets.front(), false) != nullptr);
     }
@@ -6598,7 +6596,7 @@ TEST_CASE("A saved mix survives a restart on a multi-tool printer", "[Preset][Bu
     SECTION("and through the GUI startup calls that follow it") {
         // GUI_App::load_current_presets only ensures a slot exists; it never resizes the list
         // to the nozzle count.
-        bundle.update_filament_count();
+        bundle.update_multi_material_filament_presets();
         CHECK(bundle.filament_presets.size() == 5);
         CHECK(bundle.num_mixed_filaments() == 1);
 

@@ -9744,7 +9744,7 @@ void GUI_App::load_current_presets(bool active_preset_combox/*= false*/, bool ch
     // path, e.g. an AMS behind a single nozzle), so do not grow the list to the nozzle count here.
     // Only ensure the FFF combo boxes have one slot to bind to.
     if (printer_technology == ptFFF)
-        preset_bundle->update_filament_count();
+        preset_bundle->update_multi_material_filament_presets();
 	this->plater()->set_printer_technology(printer_technology);
     for (Tab *tab : tabs_list)
 		if (tab->supports_printer_technology(printer_technology)) {

@@ -78,7 +78,8 @@ tests and debugging.
 Three operations change the slot count. Growth goes through one private resize,
 `resize_filament_slot_arrays`, that walks `filament_slot_keys()` and seeds every new
 entry; removal walks the same list and erases one entry from each array. The project
-loader pads the six mixed-colour arrays of an older project with
+loader pads the seven mixed-colour arrays of an older project (`filament_is_mixed` and
+the six `filament_mixed_*`) with
 `resize_mixed_filament_metadata` before the selections size the rest.
 
 - `set_num_filaments(n, colour)` grows or shrinks at the raw tail. It is the right

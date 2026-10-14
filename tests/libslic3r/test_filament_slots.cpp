@@ -1,5 +1,6 @@
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <cstddef>
 #include <map>
@@ -15,7 +16,7 @@ using namespace Slic3r;
 
 namespace {
 
-// Give the edited printer n nozzles of a tool changer: the top-up adds one physical slot per nozzle.
+// Give the edited printer n nozzles of a tool changer.
 void set_nozzle_count(PresetBundle &bundle, size_t n)
 {
     Preset &printer = bundle.printers.get_edited_preset();
@@ -61,7 +62,8 @@ TEST_CASE("filament_slot_keys lists vector options only", "[Preset][Bundle][Fila
         CAPTURE(key);
         const ConfigOptionDef *def = print_config_def.get(key);
         REQUIRE(def != nullptr);
-        CHECK(def->default_value->is_vector());
+        // The slot resize visits strings, ints and bools only.
+        CHECK((def->type == coStrings || def->type == coInts || def->type == coBools));
     }
 }
 
@@ -81,50 +83,17 @@ TEST_CASE("A slot added without a colour takes the next palette colour", "[Prese
     CHECK(bundle.next_filament_colour() == "#ED1C24");
 }
 
-TEST_CASE("The nozzle-count top-up grows every slot array with the preset list", "[Preset][Bundle][FilamentSlots]")
+TEST_CASE("A printer with more nozzles than filaments adds no slots", "[Preset][Bundle][FilamentSlots]")
 {
     PresetBundle bundle;
     bundle.set_num_filaments(4u, "#FF0000");
     set_nozzle_count(bundle, 5);
     bundle.update_multi_material_filament_presets();
 
-    CHECK(bundle.num_filament_slots() == 5);
-    CHECK(bundle.num_physical_filaments() == 5);
+    CHECK(bundle.num_filament_slots() == 4);
     CHECK(bundle.filament_slots_consistent());
-    const auto &colours = strings(bundle, "filament_colour");
-    REQUIRE(colours.size() == 5);
-    CHECK(colours[4] != colours[0]);
-    CHECK(bundle.filament_presets[4] == bundle.filament_presets[3]);
-    CHECK(bundle.take_pending_slot_relocations().empty());
-
-    SECTION("and leaves a list that already reaches the nozzle count alone") {
-        bundle.update_multi_material_filament_presets();
-        CHECK(bundle.num_filament_slots() == 5);
-        CHECK(strings(bundle, "filament_colour") == colours);
-    }
-}
-
-TEST_CASE("The top-up inserts physical slots ahead of the mixed tail and reports the move", "[Preset][Bundle][FilamentSlots]")
-{
-    PresetBundle bundle;
-    bundle.set_num_filaments(5u, "#FF0000");
-    mixed_flags(bundle) = { false, false, false, false, true };
-    bundle.project_config.option<ConfigOptionStrings>("filament_mixed_components")->values = { "", "", "", "", "2,3" };
-    set_nozzle_count(bundle, 6);
-    bundle.update_multi_material_filament_presets();
-
-    CHECK(bundle.num_filament_slots() == 7);
-    CHECK(bundle.num_physical_filaments() == 6);
-    CHECK(bundle.num_mixed_filaments() == 1);
-    CHECK(bundle.filament_slots_consistent());
-    CHECK(bundle.is_mixed_filament(6));
-    CHECK_FALSE(bundle.is_mixed_filament(4));
-    CHECK_FALSE(bundle.is_mixed_filament(5));
-    CHECK(strings(bundle, "filament_mixed_components")[6] == "2,3");
-    CHECK(strings(bundle, "filament_colour")[6] == "#FF0000");
-
-    CHECK(bundle.take_pending_slot_relocations() == std::map<int, int>{ { 4, 6 } });
-    CHECK(bundle.take_pending_slot_relocations().empty());
+    // The flush matrix still has one block per nozzle, for the filaments that exist.
+    CHECK(bundle.project_config.option<ConfigOptionFloats>("flush_volumes_matrix")->values.size() == 4 * 4 * 5);
 }
 
 TEST_CASE("insert_filament_slot places the colour at the position and copies the preset before it", "[Preset][Bundle][FilamentSlots]")
@@ -151,33 +120,22 @@ TEST_CASE("insert_filament_slot places the colour at the position and copies the
     }
 }
 
-TEST_CASE("A bundle without selections keeps its default first colour through the top-up", "[Preset][Bundle][FilamentSlots]")
+TEST_CASE("A bundle without selections is seeded with one slot in its default colour", "[Preset][Bundle][FilamentSlots]")
 {
     // The arrays still hold the option defaults; the preset list is empty until load_selections.
     PresetBundle bundle;
     const std::string default_colour = strings(bundle, "filament_colour").front();
     REQUIRE(bundle.num_filament_slots() == 0);
 
-    SECTION("one nozzle") {
-        set_nozzle_count(bundle, 1);
-        bundle.update_multi_material_filament_presets();
-        CHECK(bundle.num_filament_slots() == 1);
-        CHECK(strings(bundle, "filament_colour") == std::vector<std::string>{ default_colour });
-        CHECK(bundle.filament_slots_consistent());
-    }
-    SECTION("more nozzles grow the arrays behind the default") {
-        set_nozzle_count(bundle, 3);
-        bundle.update_multi_material_filament_presets();
-        CHECK(bundle.num_filament_slots() == 3);
-        CHECK(bundle.filament_slots_consistent());
-        const auto &colours = strings(bundle, "filament_colour");
-        CHECK(colours[0] == default_colour);
-        CHECK(colours[1] != default_colour);
-        CHECK(colours[2] != colours[1]);
-    }
+    const size_t nozzles = GENERATE(size_t(1), size_t(3));
+    set_nozzle_count(bundle, nozzles);
+    bundle.update_multi_material_filament_presets();
+    CHECK(bundle.num_filament_slots() == 1);
+    CHECK(strings(bundle, "filament_colour") == std::vector<std::string>{ default_colour });
+    CHECK(bundle.filament_slots_consistent());
 }
 
-TEST_CASE("num_physical_filaments counts the preset list minus the mixed tail", "[Preset][Bundle][FilamentSlots]")
+TEST_CASE("num_physical_filaments counts the slots minus the mixed tail", "[Preset][Bundle][FilamentSlots]")
 {
     PresetBundle bundle;
     bundle.set_num_filaments(5u, "#FF0000");
@@ -197,8 +155,8 @@ TEST_CASE("num_physical_filaments counts the preset list minus the mixed tail", 
     }
 }
 
-// A printer feeding its filaments through shared nozzles maps any number of them onto its nozzles,
-// so the top-up never adds a slot it has not been given, whatever the nozzle count.
+// The slot count is independent of the nozzle count: a printer feeding its filaments through shared
+// nozzles keeps the slots it has, and the user may delete down to one.
 TEST_CASE("A single-extruder multi-material printer keeps the slots it has", "[Preset][Bundle][FilamentSlots]")
 {
     PresetBundle bundle;
@@ -211,12 +169,53 @@ TEST_CASE("A single-extruder multi-material printer keeps the slots it has", "[P
     bundle.update_multi_material_filament_presets();
     CHECK(bundle.num_filament_slots() == 2);
     CHECK(bundle.num_mixed_filaments() == 1);
-    CHECK(bundle.take_pending_slot_relocations().empty());
     CHECK(bundle.filament_slots_consistent());
 
     // One filament is enough for it: the user may delete down to one, and it stays deleted.
     bundle.update_num_filaments(1);
     CHECK(bundle.num_filament_slots() == 1);
-    CHECK(bundle.take_pending_slot_relocations().empty());
     CHECK(bundle.filament_slots_consistent());
+}
+
+TEST_CASE("Deleting a slot drops its pairs from the flush matrix", "[Preset][Bundle][FilamentSlots]")
+{
+    PresetBundle bundle;
+    bundle.set_num_filaments(3u, "#FF0000");
+    set_nozzle_count(bundle, 1);
+    bundle.update_multi_material_filament_presets();
+    bundle.project_config.option<ConfigOptionFloats>("flush_volumes_matrix", true)->values = { 0, 12, 13, 21, 0, 23, 31, 32, 0 };
+
+    bundle.update_num_filaments(1);
+    REQUIRE(bundle.num_filament_slots() == 2);
+    CHECK(bundle.project_config.option<ConfigOptionFloats>("flush_volumes_matrix")->values == std::vector<double>{ 0, 13, 31, 0 });
+}
+
+TEST_CASE("insert_filament_slot sizes arrays that run behind the preset list first", "[Preset][Bundle][FilamentSlots]")
+{
+    PresetBundle bundle;
+    bundle.set_num_filaments(3u, "#FF0000");
+    bundle.project_config.option<ConfigOptionStrings>("filament_colour")->values = { "#111111" };
+
+    const std::map<int, int> moved = bundle.insert_filament_slot(1, "#00FF00");
+    CHECK(bundle.num_filament_slots() == 4);
+    CHECK(strings(bundle, "filament_colour").size() == 4);
+    CHECK(strings(bundle, "filament_colour")[1] == "#00FF00");
+    CHECK(moved == std::map<int, int>{ { 1, 2 }, { 2, 3 } });
+    CHECK(bundle.filament_slots_consistent());
+}
+
+TEST_CASE("A new slot starts on nozzle 1 with a standard-flow nozzle map", "[Preset][Bundle][FilamentSlots]")
+{
+    PresetBundle bundle;
+    bundle.set_num_filaments(1u, "#FF0000");
+    bundle.project_config.option<ConfigOptionInts>("filament_map", true)->values        = { 2 };
+    bundle.project_config.option<ConfigOptionInts>("filament_nozzle_map", true)->values = { 7 };
+    bundle.project_config.option<ConfigOptionInts>("filament_volume_map", true)->values = { 1 };
+
+    bundle.set_num_filaments(2u);
+    const auto ints = [&bundle](const char *key) { return bundle.project_config.option<ConfigOptionInts>(key)->values; };
+    CHECK(ints("filament_map") == std::vector<int>{ 2, 1 });
+    CHECK(ints("filament_nozzle_map") == std::vector<int>{ 7, 0 });
+    CHECK(ints("filament_volume_map") == std::vector<int>{ 1, static_cast<int>(NozzleVolumeType::nvtStandard) });
+    CHECK(strings(bundle, "filament_colour_type") == std::vector<std::string>{ "1", "1" });
 }
