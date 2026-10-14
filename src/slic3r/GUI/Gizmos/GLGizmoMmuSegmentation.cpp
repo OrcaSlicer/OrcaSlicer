@@ -133,6 +133,9 @@ bool GLGizmoMmuSegmentation::on_init()
 
     m_desc["cursor_size"]      = _L("Brush size");
     m_desc["fill_spacing"]     = _L("Fill spacing");
+    m_desc["polygon_corners"]  = _L("Corners: %d");
+    m_desc["polygon_paint"]    = _L("Close and paint");
+    m_desc["polygon_erase"]    = _L("Close and erase");
     m_desc["cursor_type"]      = _L("Brush shape");
     m_desc["paint"]            = _L("Paint");
     m_desc["erase"]            = _L("Erase");
@@ -529,15 +532,15 @@ void GLGizmoMmuSegmentation::on_render_input_window(float x, float y, float bott
 
     m_imgui->text(m_desc.at("tool_type"));
 
-    std::array<wchar_t, 8> tool_ids;
-    tool_ids = { ImGui::CircleButtonIcon, ImGui::SphereButtonIcon, ImGui::TriangleButtonIcon, ImGui::HeightRangeIcon, ImGui::FillButtonIcon, ImGui::GapFillIcon, ImGui::LineToolIcon, ImGui::RectToolIcon };
-    std::array<wchar_t, 8> icons;
+    std::array<wchar_t, 9> tool_ids;
+    tool_ids = { ImGui::CircleButtonIcon, ImGui::SphereButtonIcon, ImGui::TriangleButtonIcon, ImGui::HeightRangeIcon, ImGui::FillButtonIcon, ImGui::GapFillIcon, ImGui::LineToolIcon, ImGui::RectToolIcon, ImGui::PolygonToolIcon };
+    std::array<wchar_t, 9> icons;
     if (m_is_dark_mode)
-        icons = { ImGui::CircleButtonDarkIcon, ImGui::SphereButtonDarkIcon, ImGui::TriangleButtonDarkIcon, ImGui::HeightRangeDarkIcon, ImGui::FillButtonDarkIcon, ImGui::GapFillDarkIcon, ImGui::LineToolDarkIcon, ImGui::RectToolDarkIcon };
+        icons = { ImGui::CircleButtonDarkIcon, ImGui::SphereButtonDarkIcon, ImGui::TriangleButtonDarkIcon, ImGui::HeightRangeDarkIcon, ImGui::FillButtonDarkIcon, ImGui::GapFillDarkIcon, ImGui::LineToolDarkIcon, ImGui::RectToolDarkIcon, ImGui::PolygonToolDarkIcon };
     else
-        icons = { ImGui::CircleButtonIcon, ImGui::SphereButtonIcon, ImGui::TriangleButtonIcon, ImGui::HeightRangeIcon, ImGui::FillButtonIcon, ImGui::GapFillIcon, ImGui::LineToolIcon, ImGui::RectToolIcon };
+        icons = { ImGui::CircleButtonIcon, ImGui::SphereButtonIcon, ImGui::TriangleButtonIcon, ImGui::HeightRangeIcon, ImGui::FillButtonIcon, ImGui::GapFillIcon, ImGui::LineToolIcon, ImGui::RectToolIcon, ImGui::PolygonToolIcon };
     // English, as the tools are named for automation; the tooltips translate them.
-    std::array<const char*, 8> tool_names = { L("Circle"), L("Sphere"), L("Triangle"), L("Height Range"), L("Fill"), L("Gap Fill"), L("Line"), L("Rectangle") };
+    std::array<const char*, 9> tool_names = { L("Circle"), L("Sphere"), L("Triangle"), L("Height Range"), L("Fill"), L("Gap Fill"), L("Line"), L("Rectangle"), L("Polygon") };
     for (int i = 0; i < tool_ids.size(); i++) {
         //std::string  str_label = std::string("");
         //std::wstring btn_name  = icons[i] + boost::nowide::widen(str_label);
@@ -624,10 +627,47 @@ void GLGizmoMmuSegmentation::on_render_input_window(float x, float y, float bott
         m_imgui->text(m_desc.at("fill_spacing"));
         ImGui::SameLine(sliders_left_width);
         ImGui::PushItemWidth(sliders_width);
-        m_imgui->bbl_slider_float_style("##fill_spacing", &m_rect_spacing_px, RectSpacingMin, RectSpacingMax, "%.0f", 1.0f, true);
+        m_imgui->bbl_slider_float_style("##fill_spacing", &m_fill_spacing_px, FillSpacingMin, FillSpacingMax, "%.0f", 1.0f, true);
         ImGui::SameLine(drag_left_width + sliders_left_width);
         ImGui::PushItemWidth(1.5 * slider_icon_width);
-        ImGui::BBLDragFloat("##fill_spacing_input", &m_rect_spacing_px, 1.f, 0.0f, 0.0f, "%.0f");
+        ImGui::BBLDragFloat("##fill_spacing_input", &m_fill_spacing_px, 1.f, 0.0f, 0.0f, "%.0f");
+    }
+    else if (m_current_tool == ImGui::PolygonToolIcon) {
+        m_cursor_type = TriangleSelector::CursorType::CIRCLE;
+        m_tool_type   = ToolType::POLYGON;
+
+        ImGui::AlignTextToFramePadding();
+        m_imgui->text(m_desc.at("cursor_size"));
+        ImGui::SameLine(sliders_left_width);
+        ImGui::PushItemWidth(sliders_width);
+        m_imgui->bbl_slider_float_style("##cursor_radius", &m_cursor_radius, CursorRadiusMin, CursorRadiusMax, "%.2f", 1.0f, true);
+        ImGui::SameLine(drag_left_width + sliders_left_width);
+        ImGui::PushItemWidth(1.5 * slider_icon_width);
+        ImGui::BBLDragFloat("##cursor_radius_input", &m_cursor_radius, 0.05f, 0.0f, 0.0f, "%.2f");
+
+        ImGui::AlignTextToFramePadding();
+        m_imgui->text(m_desc.at("fill_spacing"));
+        ImGui::SameLine(sliders_left_width);
+        ImGui::PushItemWidth(sliders_width);
+        m_imgui->bbl_slider_float_style("##fill_spacing", &m_fill_spacing_px, FillSpacingMin, FillSpacingMax, "%.0f", 1.0f, true);
+        ImGui::SameLine(drag_left_width + sliders_left_width);
+        ImGui::PushItemWidth(1.5 * slider_icon_width);
+        ImGui::BBLDragFloat("##fill_spacing_input", &m_fill_spacing_px, 1.f, 0.0f, 0.0f, "%.0f");
+
+        m_imgui->text(wxString::Format(m_desc.at("polygon_corners"), int(m_polygon_points.size())));
+        m_imgui->disabled_begin(m_polygon_points.size() < 3);
+        if (m_imgui->button(m_desc.at("polygon_paint"))) {
+            Plater::TakeSnapshot snapshot(wxGetApp().plater(), "Polygon paint", UndoRedo::SnapshotType::GizmoAction);
+            close_and_paint_polygon(true);
+            update_model_object();
+        }
+        ImGui::SameLine();
+        if (m_imgui->button(m_desc.at("polygon_erase"))) {
+            Plater::TakeSnapshot snapshot(wxGetApp().plater(), "Polygon erase", UndoRedo::SnapshotType::GizmoAction);
+            close_and_paint_polygon(false);
+            update_model_object();
+        }
+        m_imgui->disabled_end();
     }
     else if (m_current_tool == ImGui::TriangleButtonIcon) {
         m_cursor_type = TriangleSelector::CursorType::POINTER;
@@ -837,6 +877,8 @@ void GLGizmoMmuSegmentation::tool_changed(wchar_t old_tool, wchar_t new_tool)
         m_line_pending = false;
     if (old_tool == ImGui::RectToolIcon || new_tool == ImGui::RectToolIcon)
         m_rect_pending = false;
+    if (old_tool == ImGui::PolygonToolIcon || new_tool == ImGui::PolygonToolIcon)
+        m_polygon_points.clear();
 
     if ((old_tool == ImGui::GapFillIcon && new_tool == ImGui::GapFillIcon) ||
         (old_tool != ImGui::GapFillIcon && new_tool != ImGui::GapFillIcon))
