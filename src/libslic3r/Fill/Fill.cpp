@@ -9,6 +9,7 @@
 #include <map>
 #include <stdio.h>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 #include <queue>
@@ -30,6 +31,7 @@
 #include "libslic3r/BoundingBox.hpp"
 #include "ExtrusionEntity.hpp"
 #include "Fill.hpp"
+#include "FillVoronoi.hpp"
 #include "libslic3r/Fill/FillBase.hpp"
 #include "FillAdaptive.hpp"
 #include "FillRectilinear.hpp"
@@ -315,6 +317,8 @@ struct SurfaceFillParams
 
     // For Gyroid: when true, use the parameterized "optimized" wave.
     bool gyroid_optimized = false;
+    // Equal nominal point spacing allows perimeter-only regions to share infill.
+    double voronoi_point_spacing = 0.;
 
     // For TPMS: grade the density from the surface to the interior of the object.
     AdaptiveInfillMode     adaptive_infill_mode          = AdaptiveInfillMode::Disabled;
@@ -366,6 +370,7 @@ struct SurfaceFillParams
 		RETURN_COMPARE_NON_EQUAL(skin_infill_depth);
         RETURN_COMPARE_NON_EQUAL(infill_overhang_angle);
 		RETURN_COMPARE_NON_EQUAL(gyroid_optimized);
+        RETURN_COMPARE_NON_EQUAL(voronoi_point_spacing);
 		RETURN_COMPARE_NON_EQUAL(adaptive_infill_mode);
 		RETURN_COMPARE_NON_EQUAL(adaptive_infill_interior_density);
 		RETURN_COMPARE_NON_EQUAL(adaptive_infill_gradient);
@@ -404,6 +409,7 @@ struct SurfaceFillParams
                 this->center_of_surface_pattern == rhs.center_of_surface_pattern &&
                 this->separated_infills       == rhs.separated_infills &&
                 this->gyroid_optimized        == rhs.gyroid_optimized        &&
+                this->voronoi_point_spacing == rhs.voronoi_point_spacing &&
                 this->adaptive_infill_mode           == rhs.adaptive_infill_mode           &&
                 this->adaptive_infill_interior_density   == rhs.adaptive_infill_interior_density   &&
                 this->adaptive_infill_gradient  == rhs.adaptive_infill_gradient  &&
@@ -424,6 +430,28 @@ struct SurfaceFill {
     ExPolygons          no_overlap_expolygons;
 };
 
+// Point providers and physical support are configured before geometry and routing.
+static void configure_voronoi(Fill &fill, const SurfaceFill &surface_fill, const Layer &layer,
+                                    std::optional<ExPolygons> &floor_support, VoronoiInfillCache *cache)
+{
+    const auto &params = surface_fill.params;
+    if (params.pattern != ipVoronoi) return;
+    auto &voronoi = static_cast<FillVoronoi &>(fill);
+    voronoi.set_cache(*cache);
+    voronoi.point_spacing = params.voronoi_point_spacing;
+    voronoi.set_z_range(Vec2d(layer.object()->layers().front()->bottom_z(), layer.object()->layers().back()->print_z));
+    if (layer.lower_layer) {
+        // Perimeters are complete before parallel infill generation; lower-layer
+        // infill is not. Use bead footprints rather than solid slice outlines.
+        if (!floor_support) {
+            Polygons support;
+            for (const LayerRegion *region : layer.lower_layer->regions())
+                region->perimeters.polygons_covered_by_width(support, float(SCALED_EPSILON));
+            floor_support = union_ex(support);
+        }
+        voronoi.set_floor_support(&*floor_support);
+    }
+}
 
 // Detect narrow infill regions
 // Based on the anti-vibration algorithm from PrusaSlicer:
@@ -1027,6 +1055,8 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
                 params.infill_strategy = params.extrusion_role != erInternalInfill || !has_infill_strategy(params.pattern) ? InfillStrategy::Default :
                                          is_non_crossing_strategy(region_config.sparse_infill_strategy.value, params.multiline) ? InfillStrategy::NonCrossing : InfillStrategy::Crossing;
 
+                params.voronoi_point_spacing = params.pattern == ipVoronoi ? layer.object()->voronoi_site_spacing(layerm.region()) : 0.;
+
                 // Orca: Pass through separated_infills only where it can move the pattern.
                 params.separated_infills = region_config.separated_infills && is_separable_infill_pattern(params.pattern) &&
                                            params.extrusion_role != erTopSolidInfill && params.extrusion_role != erBottomSurface;
@@ -1368,7 +1398,7 @@ void export_group_fills_to_svg(const char *path, const std::vector<SurfaceFill> 
 #endif
 
 // friend to Layer
-void Layer::make_fills(const FillAdaptive::RegionOctrees* fill_octrees, FillLightning::Generator* lightning_generator)
+void Layer::make_fills(const FillAdaptive::RegionOctrees* fill_octrees, FillLightning::Generator* lightning_generator, VoronoiInfillCache *voronoi_cache)
 {
 	for (LayerRegion *layerm : m_regions)
 		layerm->fills.clear();
@@ -1389,9 +1419,15 @@ void Layer::make_fills(const FillAdaptive::RegionOctrees* fill_octrees, FillLigh
 	}
 #endif /* SLIC3R_DEBUG_SLICE_PROCESSING */
 
+    std::optional<VoronoiInfillCache> local_voronoi_cache;
+    if (!voronoi_cache && std::any_of(surface_fills.begin(), surface_fills.end(),
+            [](const SurfaceFill &fill) { return fill.params.pattern == ipVoronoi; }))
+        voronoi_cache = &local_voronoi_cache.emplace();
+    std::optional<ExPolygons> voronoi_floor_support;
     for (SurfaceFill &surface_fill : surface_fills) {
         // Create the filler object.
         std::unique_ptr<Fill> f = std::unique_ptr<Fill>(Fill::new_from_type(surface_fill.params.pattern));
+        configure_voronoi(*f, surface_fill, *this, voronoi_floor_support, voronoi_cache);
         f->set_bounding_box(bbox);
         f->layer_id = this->id();
         {
@@ -1577,7 +1613,7 @@ void Layer::make_fills(const FillAdaptive::RegionOctrees* fill_octrees, FillLigh
  * - For lightning/adaptive patterns, the respective generators are wired so their
  *   polylines match the final infill layout.
  */
-Polylines Layer::generate_sparse_infill_polylines_for_anchoring(const FillAdaptive::RegionOctrees* fill_octrees, FillLightning::Generator* lightning_generator) const
+Polylines Layer::generate_sparse_infill_polylines_for_anchoring(const FillAdaptive::RegionOctrees* fill_octrees, FillLightning::Generator* lightning_generator, VoronoiInfillCache *voronoi_cache) const
 {
     LockRegionParam skin_inner_param;
     std::vector<SurfaceFill> surface_fills = group_fills(*this, skin_inner_param);
@@ -1586,6 +1622,11 @@ Polylines Layer::generate_sparse_infill_polylines_for_anchoring(const FillAdapti
 
     Polylines sparse_infill_polylines{};
 
+    std::optional<VoronoiInfillCache> local_voronoi_cache;
+    if (!voronoi_cache && std::any_of(surface_fills.begin(), surface_fills.end(),
+            [](const SurfaceFill &fill) { return fill.params.pattern == ipVoronoi; }))
+        voronoi_cache = &local_voronoi_cache.emplace();
+    std::optional<ExPolygons> voronoi_floor_support;
     for (SurfaceFill &surface_fill : surface_fills) {
 		if (surface_fill.surface.surface_type != stInternal) {
 			continue;
@@ -1614,6 +1655,7 @@ Polylines Layer::generate_sparse_infill_polylines_for_anchoring(const FillAdapti
         case ipLateralHoneycomb:
         case ip3DHoneycomb:
         case ipGyroid:
+        case ipVoronoi:
         case ipTpmsD:
         case ipTpmsFK:
         case ipHilbertCurve:
@@ -1626,8 +1668,10 @@ Polylines Layer::generate_sparse_infill_polylines_for_anchoring(const FillAdapti
 
         // Create the filler object.
         std::unique_ptr<Fill> f = std::unique_ptr<Fill>(Fill::new_from_type(surface_fill.params.pattern));
+        configure_voronoi(*f, surface_fill, *this, voronoi_floor_support, voronoi_cache);
         f->set_bounding_box(bbox);
-        f->layer_id = this->id() - this->object()->get_layer(0)->id(); // We need to subtract raft layers.
+        f->layer_id = surface_fill.params.pattern == ipVoronoi ? this->id() :
+            this->id() - this->object()->get_layer(0)->id(); // Other patterns exclude raft layers.
         {
             const auto &rcfg = m_regions[surface_fill.region_id]->region().config();
             f->dont_alternate_fill_direction = rcfg.zaa_enabled && rcfg.zaa_dont_alternate_fill_direction;
@@ -1671,6 +1715,7 @@ Polylines Layer::generate_sparse_infill_polylines_for_anchoring(const FillAdapti
         params.resolution        = resolution;
         params.use_arachne       = false;
         params.layer_height      = layerm.layer()->height;
+        params.flow              = surface_fill.params.flow;
         params.lateral_lattice_angle_1   = surface_fill.params.lateral_lattice_angle_1;
         params.lateral_lattice_angle_2   = surface_fill.params.lateral_lattice_angle_2;
         params.infill_overhang_angle   = surface_fill.params.infill_overhang_angle;
