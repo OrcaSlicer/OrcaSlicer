@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <iterator>
 #include <cstddef>
+#include <vector>
 
 namespace Slic3r {
 
@@ -153,6 +154,15 @@ public:
     double min_mm3_per_mm() const override;
     double total_volume() const override { double volume=0.; for (const auto& ent : entities) volume+=ent->total_volume(); return volume; }
 
+    bool is_purge_inner_wall_candidate() const;
+    void split_purge_inner_walls();
+    struct PurgeInnerWall {
+        const ExtrusionEntityCollection *collection;
+    };
+    static std::vector<PurgeInnerWall> purge_inner_walls(const std::vector<const ExtrusionEntityCollection *> &collections);
+    bool is_existing_purge_wall() const;
+    int get_max_inset_idx() const;
+
     // Following methods shall never be called on an ExtrusionEntityCollection.
     Polyline as_polyline() const override {
         throw Slic3r::RuntimeError("Calling as_polyline() on a ExtrusionEntityCollection");
@@ -177,6 +187,16 @@ public:
 private:
     bool is_reverse{true};
 };
+
+template<typename F> void for_each_extrusion_leaf(const ExtrusionEntity &entity, F &&f)
+{
+    if (auto *collection = dynamic_cast<const ExtrusionEntityCollection *>(&entity)) {
+        for (const ExtrusionEntity *child : collection->entities)
+            for_each_extrusion_leaf(*child, f);
+    } else {
+        f(entity);
+    }
+}
 
 // Calls `f` for every ExtrusionPath in `entity`, descending into collections, loops and multi-paths.
 template<typename F> void for_each_extrusion_path(const ExtrusionEntity &entity, F &&f)

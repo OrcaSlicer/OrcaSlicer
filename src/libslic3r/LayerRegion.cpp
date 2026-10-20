@@ -168,6 +168,70 @@ void LayerRegion::make_perimeters(const SurfaceCollection &slices, const LayerRe
         g.process_arachne();
     else
         g.process_classic();
+
+    if (print_config.purge_into_inner_walls && !print_config.spiral_mode && print_config.print_sequence != PrintSequence::ByObject)
+        this->perimeters.split_purge_inner_walls();
+}
+
+void LayerRegion::apply_purge_extra_perimeters(int extra_loops)
+{
+    if (extra_loops <= 0)
+        return;
+    if (region().config().wall_loops.value < 1)
+        return;
+    for (Surface& surface : this->slices.surfaces) {
+        if (surface.surface_type == stInternal || surface.is_external()) {
+            int new_value = int(surface.extra_perimeters) + extra_loops;
+            if (new_value > 10000)
+                new_value = 10000;
+            surface.extra_perimeters = (unsigned short)new_value;
+        }
+    }
+}
+
+std::vector<float> LayerRegion::purge_extra_loop_cumulative_volumes(int already_added_loops, float volume_cap) const
+{
+    std::vector<float> cumulative;
+    const int wall_loops = region().config().wall_loops.value;
+    if (wall_loops < 1)
+        return cumulative;
+    const Flow perimeter_flow = this->flow(frPerimeter);
+    const coord_t spacing = perimeter_flow.scaled_spacing();
+    const double mm3_per_mm = perimeter_flow.mm3_per_mm();
+    if (spacing <= 0 || mm3_per_mm <= 0.)
+        return cumulative;
+
+    const int first_new_loop = wall_loops + (already_added_loops > 0 ? already_added_loops : 0);
+    std::vector<ExPolygons> currents;
+    for (const Surface& surface : this->slices.surfaces) {
+        if (!(surface.surface_type == stInternal || surface.is_external()))
+            continue;
+        ExPolygons current = offset_ex(surface.expolygon, -float((first_new_loop + 0.5) * double(spacing)));
+        if (!current.empty())
+            currents.emplace_back(std::move(current));
+    }
+
+    float running = 0.f;
+    for (int loop = 0; loop < 10000; ++loop) {
+        double loop_length = 0.;
+        for (const ExPolygons& current : currents) {
+            double current_length = 0.;
+            for (const ExPolygon &expolygon : current)
+                for (size_t i = 0; i < expolygon.num_contours(); ++i)
+                    current_length += expolygon.contour_or_hole(i).length();
+            loop_length += current_length;
+        }
+        if (loop_length <= 0.)
+            break; // solid everywhere
+        running += float(unscale_(loop_length) * mm3_per_mm);
+        cumulative.push_back(running);
+        if (running >= volume_cap)
+            break;
+        for (ExPolygons& current : currents)
+            if (!current.empty())
+                current = offset_ex(current, -float(spacing));
+    }
+    return cumulative;
 }
 
 #if 1

@@ -482,6 +482,9 @@ public:
     // storage could be optimized later.
     std::shared_ptr<const Polygon> untextured;
 
+    bool is_purge_inner_wall_candidate = false;
+    bool generated_for_purge = false;
+
     ExtrusionLoop(ExtrusionLoopRole role = elrDefault) : m_loop_role(role) {}
     ExtrusionLoop(const ExtrusionPaths &paths, ExtrusionLoopRole role = elrDefault) : paths(paths), m_loop_role(role) {}
     ExtrusionLoop(ExtrusionPaths &&paths, ExtrusionLoopRole role = elrDefault) : paths(std::move(paths)), m_loop_role(role) {}

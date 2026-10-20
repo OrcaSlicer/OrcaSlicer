@@ -97,7 +97,7 @@ static SettingsFactory::Bundle FREQ_SETTINGS_BUNDLE_FFF =
                                     "support_remove_small_overhang",
                                     "support_base_pattern_spacing", "support_expansion"}},
     //BBS
-    { L("Flush options")         , { "flush_into_infill", "flush_into_objects", "flush_into_support"} }
+    { L("Flush options")         , { "flush_into_infill", "flush_into_objects", "flush_into_support", "purge_into_inner_walls_preferred"} }
 };
 
 // pt_SLA
@@ -1259,7 +1259,9 @@ void MenuFactory::append_menu_items_flush_options(wxMenu* menu, size_t pos)
     if (item_id != wxNOT_FOUND)
         menu->Destroy(item_id);
 
-    bool show_flush_option_menu = false;
+    DynamicPrintConfig& global_config = wxGetApp().preset_bundle->prints.get_edited_preset().config;
+    const ConfigOption *purge_option = global_config.option("purge_into_inner_walls");
+    bool show_flush_option_menu = purge_option && purge_option->getBool();
     ObjectList* object_list = obj_list();
     const Selection& selection = get_selection();
     if (selection.get_object_idx() < 0)
@@ -1274,14 +1276,40 @@ void MenuFactory::append_menu_items_flush_options(wxMenu* menu, size_t pos)
     if (!show_flush_option_menu)
         return;
 
-    DynamicPrintConfig& global_config = wxGetApp().preset_bundle->prints.get_edited_preset().config;
     ModelConfig& select_object_config = object_list->object(selection.get_object_idx())->config;
 
     wxMenu* flush_options_menu = new wxMenu();
+    
     auto can_flush = [&global_config]() {
         auto option = global_config.option("enable_prime_tower");
         return option ? option->getBool() : false;
     };
+
+    auto can_purge_global = [&global_config]() {
+        auto option = global_config.option("purge_into_inner_walls");
+        return option ? option->getBool() : false;
+    };
+
+    append_menu_check_item(flush_options_menu, wxID_ANY, _L("Prioritize for purge into inner walls"), "",
+        [&select_object_config, &global_config](wxCommandEvent&) {
+            const ConfigOption* option = select_object_config.option("purge_into_inner_walls_preferred");
+            if (!option) {
+                option = global_config.option("purge_into_inner_walls_preferred");
+            }
+            const bool current = option ? option->getBool() : false;
+            select_object_config.set_key_value("purge_into_inner_walls_preferred", new ConfigOptionBool(!current));
+            wxGetApp().obj_settings()->UpdateAndShow(true);
+            wxGetApp().params_panel()->notify_object_config_changed();
+            wxGetApp().plater()->schedule_background_process();
+        }, menu, can_purge_global,
+        [&select_object_config, &global_config]() {
+            const ConfigOption* option = select_object_config.option("purge_into_inner_walls_preferred");
+            if (!option) {
+                option = global_config.option("purge_into_inner_walls_preferred");
+            }
+            return option ? option->getBool() : false;
+        }, m_parent);
+
     append_menu_check_item(flush_options_menu, wxID_ANY, _L("Flush into objects' infill"), "",
         [&select_object_config, &global_config](wxCommandEvent&) {
             const ConfigOption* option = select_object_config.option(FREQ_SETTINGS_BUNDLE_FFF["Flush options"][0]);

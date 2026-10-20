@@ -8,6 +8,9 @@
 #include <cstddef>
 #include <limits>
 #include <map>
+#include <memory>
+#include <utility>
+#include <vector>
 
 namespace Slic3r {
 
@@ -158,6 +161,89 @@ double ExtrusionEntityCollection::min_mm3_per_mm() const
     for (const ExtrusionEntity *entity : this->entities)
     	min_mm3_per_mm = std::min(min_mm3_per_mm, entity->min_mm3_per_mm());
     return min_mm3_per_mm;
+}
+
+bool ExtrusionEntityCollection::is_purge_inner_wall_candidate() const
+{
+    return !entities.empty() && std::all_of(entities.begin(), entities.end(), [](const ExtrusionEntity *entity) {
+        if (const auto *collection = dynamic_cast<const ExtrusionEntityCollection *>(entity))
+            return collection->is_purge_inner_wall_candidate();
+        const auto *loop = dynamic_cast<const ExtrusionLoop *>(entity);
+        return loop != nullptr && loop->is_purge_inner_wall_candidate && loop->inset_idx > 0 && !loop->paths.empty() &&
+               std::all_of(loop->paths.begin(), loop->paths.end(), [](const ExtrusionPath &path) {
+                   return path.role() == erPerimeter || path.role() == erOverhangPerimeter;
+               });
+    });
+}
+
+void ExtrusionEntityCollection::split_purge_inner_walls()
+{
+    ExtrusionEntityCollection separated;
+    const auto separate = [&separated](auto &&self, std::unique_ptr<ExtrusionEntity> entity) -> void {
+        if (auto *collection = dynamic_cast<ExtrusionEntityCollection *>(entity.get())) {
+            for (ExtrusionEntity *&child : collection->entities)
+                self(self, std::unique_ptr<ExtrusionEntity>(std::exchange(child, nullptr)));
+        } else {
+            auto wall = std::make_unique<ExtrusionEntityCollection>();
+            wall->entities.emplace_back(entity.get());
+            entity.release();
+            separated.entities.emplace_back(wall.get());
+            wall.release();
+        }
+    };
+    for (ExtrusionEntity *&entity : entities)
+        separate(separate, std::unique_ptr<ExtrusionEntity>(std::exchange(entity, nullptr)));
+    entities.swap(separated.entities);
+}
+
+std::vector<ExtrusionEntityCollection::PurgeInnerWall> ExtrusionEntityCollection::purge_inner_walls(
+    const std::vector<const ExtrusionEntityCollection *> &collections)
+{
+    std::vector<PurgeInnerWall> result;
+    for (const auto *collection : collections) {
+        if (collection == nullptr || collection->entities.size() != 1 || !collection->is_purge_inner_wall_candidate())
+            continue;
+        const auto *loop = dynamic_cast<const ExtrusionLoop *>(collection->entities.front());
+        if (loop == nullptr || std::any_of(loop->paths.begin(), loop->paths.end(), [](const ExtrusionPath &path) {
+                return path.polyline.points.size() < 2;
+            }))
+            continue;
+        bool closed = loop->paths.front().first_point() == loop->paths.back().last_point();
+        for (size_t i = 1; i < loop->paths.size() && closed; ++i)
+            closed = loop->paths[i - 1].last_point() == loop->paths[i].first_point();
+        if (!closed)
+            continue;
+        if (loop->polygon().points.size() >= 3)
+            result.push_back({collection});
+    }
+    return result;
+}
+
+bool ExtrusionEntityCollection::is_existing_purge_wall() const
+{
+    for (const ExtrusionEntity *entity : entities) {
+        if (const auto *collection = dynamic_cast<const ExtrusionEntityCollection *>(entity)) {
+            if (collection->is_existing_purge_wall())
+                return true;
+        } else if (const auto *loop = dynamic_cast<const ExtrusionLoop *>(entity)) {
+            if (loop->is_purge_inner_wall_candidate && !loop->generated_for_purge)
+                return true;
+        }
+    }
+    return false;
+}
+
+int ExtrusionEntityCollection::get_max_inset_idx() const
+{
+    int max_idx = -1;
+    for (const ExtrusionEntity *entity : entities) {
+        if (const auto *collection = dynamic_cast<const ExtrusionEntityCollection *>(entity))
+            max_idx = std::max(max_idx, collection->get_max_inset_idx());
+        else if (const auto *loop = dynamic_cast<const ExtrusionLoop *>(entity))
+            if (loop->is_purge_inner_wall_candidate)
+                max_idx = std::max(max_idx, loop->inset_idx);
+    }
+    return max_idx;
 }
 
 }

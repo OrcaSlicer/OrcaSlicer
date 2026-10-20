@@ -173,7 +173,8 @@ public:
 
   // next_loop is the wall printed after this one, if it is a loop.
   void place_seam(const Layer *layer, ExtrusionLoop &loop, const Point &last_pos, float& overhang,
-                  PlacedOuterWalls &placed_outer_walls, const ExtrusionLoop *next_loop = nullptr) const;
+                  PlacedOuterWalls &placed_outer_walls, const ExtrusionLoop *next_loop = nullptr,
+                  const std::optional<Point> &seam_override = std::nullopt) const;
 private:
   std::string m_precise_seam_warning;
 

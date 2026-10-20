@@ -256,6 +256,10 @@ static ExtrusionEntityCollection traverse_loops(const PerimeterGenerator &perime
         }
 
         ExtrusionLoop extrusion_loop(std::move(paths), loop_role);
+        if (!is_external && perimeter_generator.print_config->purge_into_inner_walls.getBool()) {
+            extrusion_loop.is_purge_inner_wall_candidate = true;
+            extrusion_loop.generated_for_purge = int(loop.depth) >= perimeter_generator.config->wall_loops.value;
+        }
         // ORCA: The centerline before fuzzy skin, for an external loop whose points it changed.
         if (is_external && polygon.points != loop.polygon.points)
             extrusion_loop.untextured = std::make_shared<const Polygon>(loop.polygon);
@@ -582,6 +586,11 @@ static ExtrusionEntityCollection traverse_extrusions(const PerimeterGenerator& p
                 extrusion_loop.inset_idx = extrusion->inset_idx;
                 if (textured)
                     extrusion_loop.untextured = std::make_shared<const Polygon>(std::move(untextured));
+
+                if (extrusion->inset_idx > 0 && perimeter_generator.print_config->purge_into_inner_walls.getBool()) {
+                    extrusion_loop.is_purge_inner_wall_candidate = true;
+                    extrusion_loop.generated_for_purge = int(extrusion->inset_idx) >= perimeter_generator.config->wall_loops.value;
+                }
                 if ((perimeter_generator.config->wall_direction == WallDirection::CounterClockwise) ==
                     (pg_extrusion.is_contour || pg_extrusions.size() == 2))
                     extrusion_loop.make_counter_clockwise();
