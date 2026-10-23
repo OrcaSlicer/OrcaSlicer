@@ -346,6 +346,7 @@ static t_config_enum_values s_keys_map_InfillPattern {
     { "tpmsd", ipTpmsD },
     { "tpmsfk", ipTpmsFK },
     { "tpmsp", ipTpmsP },
+    { "tpmsiwp", ipTpmsIWP },
     { "gyroid", ipGyroid },
     { "concentric", ipConcentric },
     { "spiralinset", ipSpiralInset },
@@ -4062,6 +4063,7 @@ void PrintConfigDef::init_fff_params()
     def->enum_values.push_back("tpmsd");
     def->enum_values.push_back("tpmsfk");
     def->enum_values.push_back("tpmsp");
+    def->enum_values.push_back("tpmsiwp");
     def->enum_values.push_back("gyroid");
     def->enum_values.push_back("concentric");
     def->enum_values.push_back("hilbertcurve");
@@ -4089,6 +4091,7 @@ void PrintConfigDef::init_fff_params()
     def->enum_labels.push_back(L("TPMS-D"));
     def->enum_labels.push_back(L("TPMS-FK"));
     def->enum_labels.push_back(L("TPMS-P"));
+    def->enum_labels.push_back(L("TPMS-IWP"));
     def->enum_labels.push_back(L("Gyroid"));
     def->enum_labels.push_back(L("Concentric"));
     def->enum_labels.push_back(L("Hilbert Curve"));
