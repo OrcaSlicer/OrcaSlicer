@@ -319,6 +319,11 @@ bool decouples_filaments_from_tools(const ConfigBase& printer_config, bool filam
     return semm == nullptr || !semm->getBool();
 }
 
+bool printer_has_viewable_filaments(const ConfigBase& printer_config, const std::string& reported_changer)
+{
+    return decouples_filaments_from_tools(printer_config, false) || !reported_changer.empty();
+}
+
 bool decouples_filaments_from_tools(const DynamicPrintConfig& printer_config)
 {
     const ConfigOptionString* model = printer_config.option<ConfigOptionString>("printer_model");
