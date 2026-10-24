@@ -32,6 +32,7 @@
 #include "libslic3r/ParameterUtils.hpp"
 #include <imgui.h>
 #include "libslic3r/Format/bbs_3mf.hpp"
+#include "libslic3r/FilamentCompaction.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/LocalesUtils.hpp"
 #include <cstdlib>
@@ -3674,6 +3675,11 @@ std::vector<int> PartPlate::get_used_filaments()
 		used_extruders_set.emplace(item.first + 1);
 
 	return std::vector(used_extruders_set.begin(), used_extruders_set.end());
+}
+
+int PartPlate::project_slot_of_tool(int tool) const
+{
+    return m_print != nullptr ? m_print->filament_compaction().project_slot_of_tool(tool) : tool;
 }
 
 bool PartPlate::check_filament_printable(const DynamicPrintConfig &config, wxString& error_message)
