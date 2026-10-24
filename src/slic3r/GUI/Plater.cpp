@@ -6828,7 +6828,15 @@ void Sidebar::show_SEMM_buttons()
     // enforce the >= 1 and MAXIMUM_EXTRUDER_NUMBER bounds themselves.
     p->m_bpButton_add_filament->Show(true);
     p->m_bpButton_del_filament->Show(is_multi_material);
-    p->m_flushing_volume_btn->Show(  is_seMM_multi);
+    // Orca: a device-resolved printer shows it only where filament swaps through a nozzle; a plain toolchanger never purges.
+    {
+        const auto& printer_cfg = wxGetApp().preset_bundle->printers.get_edited_preset().config;
+        const auto* nozzles     = printer_cfg.option<ConfigOptionFloats>("nozzle_diameter");
+        const bool  multi_nozzle = nozzles != nullptr && nozzles->size() > 1;
+        const bool  swaps = !decouples_filaments_from_tools(printer_cfg) || printer_cfg.opt_bool("single_extruder_multi_material") ||
+                            (multi_nozzle && !reported_changer_of(printer_cfg).empty());
+        p->m_flushing_volume_btn->Show(is_seMM_multi && swaps);
+    }
 
     if (is_multi_material) {
         for (auto &c : p->combos_filament)
