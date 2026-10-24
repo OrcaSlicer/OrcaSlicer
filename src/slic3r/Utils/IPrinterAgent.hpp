@@ -598,6 +598,11 @@ public:
      * The default returns an empty string.
      */
     virtual std::string get_printer_web_url(const std::string& dev_id) const { (void) dev_id; return {}; }
+
+    // Points REST calls at a printer without opening connect_printer()'s status stream. Returns
+    // true once dev_id is addressable (already bound counts).
+    virtual bool bind_device_connection(const std::string& dev_id, const std::string& address,
+                                        const std::string& access_code, bool use_ssl) { return false; }
 };
 
 } // namespace Slic3r
