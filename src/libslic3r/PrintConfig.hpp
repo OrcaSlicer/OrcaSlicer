@@ -2839,6 +2839,10 @@ double nozzle_diameter_for_filament(const PrintConfig& config, int filament_id, 
 // A profile has authored a map only when its length matches nozzle_count; otherwise the identity
 // is returned, the default upstream's printer sync starts from before it applies an authored map.
 ConfigOptionInts effective_physical_extruder_map(const ConfigOptionInts* explicit_pem, int nozzle_count);
+// True when the printer's loaded filaments are worth viewing and editing: one filament per nozzle
+// (>= 2 nozzles, not single_extruder_multi_material), or reported_changer names a filament changer.
+bool printer_has_viewable_filaments(const ConfigBase& printer_config, const std::string& reported_changer);
+
 // True when the project's filaments are decoupled from the printer's tools: enable_filament_mapping
 // on a non-Bambu printer with one filament per nozzle (>= 2 nozzles, not
 // single_extruder_multi_material).
