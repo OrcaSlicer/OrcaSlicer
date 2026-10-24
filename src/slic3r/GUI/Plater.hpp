@@ -813,7 +813,7 @@ public:
     // editor previews rather than a straight blend of two endpoints. A slot that is not a
     // gradient mixed filament gets an empty ramp. Cached; recomputed when the config changes.
     const std::vector<std::vector<wxColour>>& get_filament_gradient_ramps() const;
-    std::vector<std::string> get_colors_for_color_print(const GCodeProcessorResult* const result = nullptr) const;
+    std::vector<std::string> get_colors_for_color_print(const GCodeProcessorResult* const result, std::vector<std::string> filament_colors) const;
 
     void set_global_filament_map_mode(FilamentMapMode mode);
     void set_global_filament_map(const std::vector<int>& filament_map);
