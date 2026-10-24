@@ -4593,6 +4593,10 @@ void GUI_App::select_machine(const std::string& agent_id)
         DeviceManager::update_local_machine(*existing, app_config);
     }
     existing->local_use_ssl = conn.use_ssl;
+    // The machine's dev_ip may be stale from a previous session; the agent dials the preset's.
+    if (decouples_filaments_from_tools(session.profile().config))
+        session.bind_agent();
+
     select_dev(dev_id);
 }
 
