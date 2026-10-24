@@ -80,8 +80,11 @@ struct MoonrakerAmsTrayData {
 // AFC addresses lanes by name, Happy Hare gates by index; neither carries vendor or sub-type.
 namespace MoonrakerFilamentDialect {
 enum class Dialect { none, afc_lane_data, happy_hare };
+bool        dialect_supports_push(Dialect dialect);
 std::string dialect_name(Dialect dialect);
 int extruder_index_from_name(const std::string& name); // "extruder" -> 0, "extruder2" -> 2, else -1
+std::vector<std::string> afc_push_scripts(const IPrinterAgent::FilamentSlotInfo& info);
+std::string              happy_hare_push_script(const IPrinterAgent::FilamentSlotInfo& info);
 // Every lane names its unit and its slot in that unit, so no AFC_stepper query is needed.
 bool lane_data_has_topology(const nlohmann::json& lanes);
 // Fills in the unit, slot and extruder a lane_data entry leaves out or blank from its AFC_stepper status object.
@@ -148,6 +151,9 @@ public:
     // Pull-mode agent (on-demand filament sync)
     FilamentSyncMode get_filament_sync_mode() const override { return FilamentSyncMode::pull; }
     bool fetch_filament_info(std::string dev_id, FilamentSyncMode sync_mode = FilamentSyncMode::pull) override;
+    // Writes use the dialect the last fetch read.
+    bool supports_filament_push() const override;
+    bool push_filament_info(std::string dev_id, const FilamentSlotInfo& info) override;
     bool bind_device_connection(const std::string& dev_id, const std::string& address, const std::string& access_code, bool use_ssl) override;
     std::vector<MachineTopology::MaterialUnit> material_units() const override;
 

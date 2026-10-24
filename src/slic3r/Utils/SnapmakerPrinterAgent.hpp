@@ -49,6 +49,9 @@ public:
                                       const PresetCollection*   filaments,
                                       std::vector<AmsTrayData>& trays);
 
+    bool supports_filament_push() const override { return true; }
+    bool push_filament_info(std::string dev_id, const FilamentSlotInfo& info) override;
+
     // Combine filament_type + filament_sub_type into a unified type string
     static std::string combine_filament_type(const std::string& type, const std::string& sub_type);
 
