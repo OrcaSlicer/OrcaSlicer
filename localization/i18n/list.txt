@@ -306,6 +306,7 @@ src/slic3r/GUI/CalibrationBuiltinsHelpers.cpp
 src/slic3r/GUI/CalibrationDeviceCalibrations.cpp
 src/slic3r/GUI/CalibrationPrinterCalibrations.cpp
 src/slic3r/GUI/CalibrationRegistry.cpp
+src/slic3r/GUI/DevicePrintOptionsDialog.cpp
 src/slic3r/GUI/PrintHostDialogs.cpp
 src/slic3r/GUI/Gizmos/GLGizmoMeshBoolean.cpp
 src/slic3r/GUI/NetworkTestDialog.cpp

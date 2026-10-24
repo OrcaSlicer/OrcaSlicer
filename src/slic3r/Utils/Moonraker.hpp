@@ -60,6 +60,11 @@ protected:
     void set_auth(Http &http) const;
     std::string make_url(const std::string &path) const;
     bool start_print(wxString &error_msg, const std::string &filename, const std::string &plateindex) const;
+    // Orca: starts the print by running a caller-rendered gcode script instead of /printer/print/start.
+    bool start_print_with_script(wxString &error_msg, const std::string &script) const;
+    // Orca: POSTs `fields` as a JSON object to a printer endpoint; `action` names the request in logs.
+    bool post_json(wxString &error_msg, const std::string &path,
+                   const std::vector<std::pair<std::string, std::string>> &fields, const std::string &action) const;
 };
 
 }

@@ -528,6 +528,8 @@ public:
     std::vector<int> get_extruders_without_support(bool conside_custom_gcode = false) const;
     // get used filaments from gcode result, 1 based idx
     std::vector<int> get_used_filaments();
+    // The 1-based project filaments the sliced plate prints; get_used_filaments() gives G-code tools.
+    std::vector<int> get_device_filaments();
     // Orca: the 0-based project filament behind a G-code tool of this plate's last slice.
     int project_slot_of_tool(int tool) const;
     // Orca: the 0-based tool this plate prints a 0-based project filament from.

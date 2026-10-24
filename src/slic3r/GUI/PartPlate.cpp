@@ -3714,6 +3714,14 @@ std::vector<int> PartPlate::get_used_filaments()
 	return std::vector(used_extruders_set.begin(), used_extruders_set.end());
 }
 
+std::vector<int> PartPlate::get_device_filaments()
+{
+    std::set<int> filaments;
+    for (int tool : get_used_filaments())
+        filaments.insert(project_slot_of_tool(tool - 1) + 1);
+    return std::vector<int>(filaments.begin(), filaments.end());
+}
+
 int PartPlate::project_slot_of_tool(int tool) const
 {
     return m_print != nullptr ? m_print->filament_compaction().project_slot_of_tool(tool) : tool;
