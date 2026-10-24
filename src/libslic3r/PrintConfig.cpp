@@ -381,10 +381,20 @@ size_t filament_capacity(const ConfigBase& printer_config, size_t nozzle_count)
     return reported_changer_of(printer_config).empty() ? nozzle_count : filament_namespace_size(printer_config, nozzle_count);
 }
 
-bool decouples_filaments_from_tools(const DynamicPrintConfig& printer_config)
+static bool is_bambu_printer_model(const ConfigBase& printer_config)
 {
     const ConfigOptionString* model = printer_config.option<ConfigOptionString>("printer_model");
-    const bool bambu = model != nullptr && boost::algorithm::starts_with(model->value, "Bambu Lab");
+    return model != nullptr && boost::algorithm::starts_with(model->value, "Bambu Lab");
+}
+
+bool syncs_printer_slots(const DynamicPrintConfig& printer_config)
+{
+    return !is_bambu_printer_model(printer_config) && printer_has_viewable_filaments(printer_config, reported_changer_of(printer_config));
+}
+
+bool decouples_filaments_from_tools(const DynamicPrintConfig& printer_config)
+{
+    const bool bambu = is_bambu_printer_model(printer_config);
     return decouples_filaments_from_tools(printer_config, filament_map_assigns_tools(printer_config, Machine::from_bambu_flag(bambu).groups_filaments_onto_nozzles(), takes_filament_mapping(printer_config)));
 }
 
@@ -8502,7 +8512,7 @@ void PrintConfigDef::init_fff_params()
 
     def = this->add("device_changer", coString);
     def->label = L("Filament changer reported by the printer");
-    def->tooltip = L("The Klipper filament changer the materials sync found on the printer (AFC, Happy Hare, openACE). "
+    def->tooltip = L("The Klipper filament changer the materials sync found on the printer (AFC, Happy Hare). "
                      "Written by the sync, not by hand; it chooses how the filament map is sent at print time.");
     def->mode = comDevelop;
     def->set_default_value(new ConfigOptionString(""));

@@ -3060,6 +3060,9 @@ void apply_identity_filament_maps(DynamicPrintConfig& config);
 // True when the printer's loaded filaments are worth viewing and editing: one filament per nozzle
 // (>= 2 nozzles, not single_extruder_multi_material), or reported_changer names a filament changer.
 bool printer_has_viewable_filaments(const ConfigBase& printer_config, const std::string& reported_changer);
+// Whether the materials sync reads this printer's slots: one with viewable filaments, by the changer
+// its settings record, outside the Bambu family.
+bool syncs_printer_slots(const DynamicPrintConfig& printer_config);
 
 // One entry of lane_feeds, with the toolhead the lane feeds and the position on it, both 1-based, and position 0 for an
 // entry that names none.

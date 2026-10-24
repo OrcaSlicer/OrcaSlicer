@@ -4692,6 +4692,10 @@ void GUI_App::select_machine(const std::string& agent_id)
         m_device_manager->update_local_machine(*existing);
     }
     existing->local_use_ssl = conn.use_ssl;
+    // The machine's dev_ip may be stale from a previous session; the agent dials the preset's.
+    if (syncs_printer_slots(session.profile().config))
+        session.bind_agent();
+
     select_dev(dev_id);
 }
 
