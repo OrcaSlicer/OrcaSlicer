@@ -2833,3 +2833,42 @@ TEST_CASE("Print::validate warns when used filament slots exceed the configured 
         CHECK(has_slot_tool_warning(warnings, "3"));
     }
 }
+
+TEST_CASE("The model-level filament set is the set the slicer tools up", "[MultiFilament]") {
+    // Each case configures a filament for a feature that prints nothing.
+    using Items = std::vector<Slic3r::ConfigBase::SetDeserializeItem>;
+    const auto [name, items] = GENERATE(table<const char*, Items>({
+        { "infill filament with no infill",  { { "sparse_infill_filament_id", "3" }, { "sparse_infill_density", "0%" } } },
+        { "top filament with no top shells", { { "top_surface_filament_id", "4" }, { "top_shell_layers", "0" } } },
+        { "support filament, support off",   { { "enable_support", "0" }, { "support_filament", "4" } } },
+        { "raft with an interface filament", { { "raft_layers", "2" }, { "support_interface_filament", "3" } } },
+        { "prime tower filament",            { { "enable_prime_tower", "1" }, { "wipe_tower_filament", "4" }, { "outer_wall_filament_id", "2" } } },
+    }));
+
+    DYNAMIC_SECTION(name) {
+        DynamicPrintConfig config = multifilament_config(5, { { "layer_change_gcode", "G92 E0" } });
+        for (const auto &item : items)
+            config.set_deserialize_strict(item.opt_key, item.opt_value);
+        Model model;
+        Print print;
+        Slic3r::Test::init_print(std::vector<TriangleMesh>{ cube(20) }, print, model, config);
+
+        CHECK(Print::collect_model_filaments(model, print.full_print_config(), FeatureGate::Printed, true).all() ==
+              print.extruders(/*conside_custom_gcode=*/true));
+    }
+}
+
+TEST_CASE("A layer tool change and a height range join the model-level filament set", "[MultiFilament]") {
+    DynamicPrintConfig config = multifilament_config(5, { { "layer_change_gcode", "G92 E0" } });
+    Model model;
+    Print print;
+    Slic3r::Test::init_print(std::vector<TriangleMesh>{ cube(20) }, print, model, config);
+
+    model.plates_custom_gcodes[model.curr_plate_index].gcodes.push_back(
+        CustomGCode::Item{ 5., CustomGCode::Type::ToolChange, 5, "", "" });
+    model.objects.front()->layer_config_ranges[{ 2., 6. }].set("extruder", 4);
+    print.apply(model, print.full_print_config());
+
+    CHECK(Print::collect_model_filaments(model, print.full_print_config(), FeatureGate::Printed, true).all() ==
+          print.extruders(/*conside_custom_gcode=*/true));
+}
