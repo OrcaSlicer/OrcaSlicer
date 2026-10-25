@@ -1104,7 +1104,15 @@ bool NetworkAgent::needs_status_pull_before_ready() const
 bool NetworkAgent::fetch_filament_info(std::string dev_id, FilamentSyncMode sync_mode)
 {
     if (m_printer_agent) {
-        return m_printer_agent->fetch_filament_info(dev_id, sync_mode);
+        // Orca: printer replies are external input; a malformed one must degrade to "no filament
+        // info" rather than let an exception escape a CallAfter and abort the app.
+        try {
+            return m_printer_agent->fetch_filament_info(dev_id, sync_mode);
+        } catch (const std::exception& e) {
+            BOOST_LOG_TRIVIAL(error) << "NetworkAgent::fetch_filament_info: could not read the filament info the "
+                                        "printer sent (dev_id=" << dev_id << "): " << e.what();
+            return false;
+        }
     }
     return false;
 }

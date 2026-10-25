@@ -53,6 +53,47 @@ private:
     bool       m_failed  = false;
 };
 
+// One reported slot, before build_ams_payload turns it into a device-model tray.
+struct MoonrakerAmsTrayData {
+    int         slot_index = 0;      // 0-based index in the agent's slot order
+    bool        has_filament = false;
+    std::string tray_type;           // Material type (e.g., "PLA", "ASA")
+    std::string tray_color;          // Raw color (#RRGGBB, 0xRRGGBB, or RRGGBBAA)
+    std::vector<std::string> tray_colors; // Optional: every color of a multi-color spool, in order (same formats).
+                                          // Used when it holds two or more; otherwise tray_color is the only one.
+    bool        colors_gradient = false;  // With tray_colors: blend them as a gradient instead of drawing segments
+    std::string tray_info_idx;       // Filament ID (optional)
+    int         bed_temp = 0;        // Optional
+    int         nozzle_temp = 0;     // Optional
+    int         extruder_index = -1; // 0-based printer extruder the slot feeds, -1 when not reported
+    int         remain = -1;         // Filament left, 0..100; -1 when the printer does not report it
+    std::string tag_uid;             // Non-empty for NFC/RFID-tagged slots, which are never pushed
+    std::string slot_name;           // Printer's slot name (AFC lane key, e.g. "lane1"); "" = none
+    std::string unit;                // Changer unit's stable id ("Turtle_1"); "" = flat
+    std::string unit_label;          // Unit display name; falls back to the id
+    std::string head;                // Klipper extruder fed ("extruder1"); "" = unknown
+    int         slot = 0;            // Position within its unit
+    int         virtual_tool = -1;   // T<n> currently mapped to the slot; -1 = unknown
+};
+
+// Orca: filament-changer dialects a Moonraker printer reports slots in, and the g-code each takes.
+// AFC addresses lanes by name, Happy Hare gates by index; neither carries vendor or sub-type.
+namespace MoonrakerFilamentDialect {
+enum class Dialect { none, afc_lane_data, happy_hare };
+std::string dialect_name(Dialect dialect);
+int extruder_index_from_name(const std::string& name); // "extruder" -> 0, "extruder2" -> 2, else -1
+// Every lane names its unit and its slot in that unit, so no AFC_stepper query is needed.
+bool lane_data_has_topology(const nlohmann::json& lanes);
+// Fills in the unit, slot and extruder a lane_data entry leaves out or blank from its AFC_stepper status object.
+void complete_lane_data(nlohmann::json& lanes, const nlohmann::json& status);
+// One lane_data entry ("lane" = virtual tool, "unit", optional "unit_name", "slot", "extruder_index" or "extruder"), a
+// record defined together with the AFC developers; false when it has no lane index. tray_info_idx is the entry's own
+// filament_id, left to the caller when it has none.
+bool read_lane_data_entry(const std::string& key, const nlohmann::json& lane, MoonrakerAmsTrayData& tray);
+// Pairs of lane names that claim the same unit and slot, in lane order.
+std::vector<std::pair<std::string, std::string>> duplicate_unit_slots(const std::vector<MoonrakerAmsTrayData>& trays);
+} // namespace MoonrakerFilamentDialect
+
 class MoonrakerPrinterAgent : public IPrinterAgent
 {
 public:
@@ -218,21 +259,7 @@ protected:
         std::chrono::milliseconds filament_retry{std::chrono::seconds(10)}; // Wait before a failed lane_data read is tried again
     } ws_timings;
 
-    // Tray data for AMS payload building
-    struct AmsTrayData {
-        int         slot_index = 0;      // 0-based slot index
-        bool        has_filament = false;
-        std::string tray_type;           // Material type (e.g., "PLA", "ASA")
-        std::string tray_color;          // Raw color (#RRGGBB, 0xRRGGBB, or RRGGBBAA)
-        std::vector<std::string> tray_colors; // Optional: every color of a multi-color spool, in order (same formats).
-                                              // Used when it holds two or more; otherwise tray_color is the only one.
-        bool        colors_gradient = false;  // With tray_colors: blend them as a gradient instead of drawing segments
-        std::string tray_info_idx;       // Filament ID (optional)
-        int         bed_temp = 0;        // Optional
-        int         nozzle_temp = 0;     // Optional
-        int         extruder_index = -1; // 0-based printer extruder the slot feeds, -1 when not reported
-        int         remain = -1;         // Filament left, 0..100; -1 when the printer does not report it
-    };
+    using AmsTrayData = MoonrakerAmsTrayData;
 
     // Turns a lane_data response into one tray per lane. The preset of a lane without a filament_id is found by its
     // material among `filaments` when given. False when the response lists no lane.
@@ -244,7 +271,8 @@ protected:
 
     // Build ams JSON and call parser. An external spool, when given, becomes the printer's external
     // spool (vt_slot), so the print dialog can map filaments to it; without one the external spool is left as it is.
-    // `ams_type` picks how the device page draws each unit; an AMS-Lite unit shows no filament level.
+    // `ams_type` picks how the device page draws each unit; an AMS-Lite unit shows no filament level. A TOOLCHANGER unit
+    // holds one slot, so ams_count is the slot count; every other unit holds four.
     void build_ams_payload(int ams_count, int max_lane_index, const std::vector<AmsTrayData>& trays,
                            const AmsTrayData* external_spool = nullptr, DevAmsType ams_type = DevAmsType::AMS_LITE);
     // Name shown for a filament unit, or empty for the default name of its `ams_type`
@@ -336,8 +364,15 @@ protected:
     // Map filament type to OrcaFilamentLibrary preset ID for AMS sync compatibility
     static std::string map_filament_type_to_generic_id(const std::string& filament_type);
 
-    // GETs a Moonraker endpoint and parses its JSON answer, giving up once `cancelled` returns true. `http_status`, when
-    // given, is set to the status of the answer, or 0 without one.
+    // Blocking GET of a raw body; false on any non-200. Gives up once `cancelled` returns true. `http_status`, when given,
+    // is set to the status of the answer, or 0 without one.
+    bool fetch_body(const std::string&           url,
+                    const std::string&           api_key,
+                    std::string&                 response_body,
+                    std::string&                 error,
+                    const std::function<bool()>& cancelled   = {},
+                    unsigned*                    http_status = nullptr) const;
+    // The same for an endpoint that answers JSON, parsed
     bool get_json(const std::string&           url,
                   const std::string&           api_key,
                   const std::function<bool()>& cancelled,
@@ -351,6 +386,11 @@ private:
     int send_access_code(const std::string& dev_id);
 
     bool fetch_object_list(const std::string& base_url, const std::string& api_key, std::set<std::string>& objects, std::string& error) const;
+    // Older AFC leaves a lane's unit, slot and extruder to its AFC_stepper object; asks for those lane_data lacks.
+    void complete_afc_lane_data(const std::string&           base_url,
+                                const std::string&           api_key,
+                                const std::function<bool()>& cancelled,
+                                nlohmann::json&              lane_data) const;
     // Reads the lowest target of the chamber heater, which stays 0 when the printer does not tell
     void refresh_chamber_min_temp(const std::string& base_url, const std::string& api_key);
     // chamber_heater() with the lowest target read from the printer
@@ -401,6 +441,8 @@ private:
     bool fetch_hh_filament_info(std::vector<AmsTrayData>& trays, int& max_lane_index);
     bool fetch_moonraker_filament_data(std::vector<AmsTrayData>& trays, int& max_lane_index);
     bool fetch_creality_cfs_data(std::vector<AmsTrayData>& trays, int& max_lane_index);
+    // Dialect of the last successful fetch; published with the slots so a send can re-confirm it.
+    MoonrakerFilamentDialect::Dialect m_filament_dialect = MoonrakerFilamentDialect::Dialect::none;
 
     static std::string normalize_color_value(const std::string& color);
 

@@ -1,4 +1,5 @@
 #include "MoonrakerPrinterAgent.hpp"
+#include "DeviceJson.hpp"
 #include "MoonrakerFilamentSources.hpp"
 #include "AsioUtils.hpp"
 #include "CrealityCfs.hpp"
@@ -94,6 +95,8 @@
 #include <vector>
 #include <type_traits>
 #include <utility>
+#include <cstddef>
+#include <cstdio>
 
 namespace {
 
@@ -291,6 +294,104 @@ private:
 } // namespace
 
 namespace Slic3r {
+
+namespace MoonrakerFilamentDialect {
+
+std::string dialect_name(Dialect dialect)
+{
+    switch (dialect) {
+    case Dialect::afc_lane_data: return "afc";
+    case Dialect::happy_hare: return "happy_hare";
+    case Dialect::none: break;
+    }
+    return {};
+}
+
+int extruder_index_from_name(const std::string& name)
+{
+    static const std::string prefix = "extruder";
+    if (name == prefix)
+        return 0;
+    if (name.rfind(prefix, 0) != 0 || name.size() == prefix.size())
+        return -1;
+    const std::string digits = name.substr(prefix.size());
+    return std::all_of(digits.begin(), digits.end(), [](unsigned char c) { return std::isdigit(c) != 0; }) ? std::stoi(digits) : -1;
+}
+
+bool lane_data_has_topology(const nlohmann::json& lanes)
+{
+    if (!lanes.is_object() || lanes.empty())
+        return false;
+    return std::all_of(lanes.begin(), lanes.end(), [](const nlohmann::json& lane) {
+        int slot = 0;
+        return !lane.is_object() || (!json_string_or(lane, "unit", std::string()).empty() && json_int(lane, "slot", slot));
+    });
+}
+
+void complete_lane_data(nlohmann::json& lanes, const nlohmann::json& status)
+{
+    if (!lanes.is_object() || !status.is_object())
+        return;
+    const auto blank = [](const nlohmann::json& object, const char* key) {
+        const auto it = object.find(key);
+        return it == object.end() || it->is_null() || (it->is_string() && it->get_ref<const std::string&>().empty());
+    };
+    for (auto& [name, lane] : lanes.items()) {
+        const auto stepper = status.find("AFC_stepper " + name);
+        if (!lane.is_object() || stepper == status.end() || !stepper->is_object())
+            continue;
+        // The stepper's "lane" is the lane's position in its unit; lane_data's is the virtual tool.
+        for (const auto& [key, source] : {std::pair("unit", "unit"), std::pair("slot", "lane"), std::pair("extruder", "extruder")})
+            if (blank(lane, key) && !blank(*stepper, source))
+                lane[key] = (*stepper)[source];
+    }
+}
+
+bool read_lane_data_entry(const std::string& key, const nlohmann::json& lane, MoonrakerAmsTrayData& tray)
+{
+    if (!lane.is_object() || !json_int(lane, "lane", tray.virtual_tool) || tray.virtual_tool < 0)
+        return false;
+    tray.slot_index = tray.virtual_tool;
+    tray.slot_name  = key; // AFC addresses lanes by this name (SET_MAP / SET_COLOR / ...)
+    // Group by the stable id; unit_name is a label only, so renaming a unit doesn't regroup lanes.
+    tray.unit       = json_string_or(lane, "unit", std::string());
+    tray.unit_label = json_string_or(lane, "unit_name", std::string());
+    if (tray.unit_label.empty())
+        tray.unit_label = tray.unit;
+    // A lane outside any unit is numbered by its virtual tool.
+    if (!json_int(lane, "slot", tray.slot) && tray.unit.empty())
+        tray.slot = tray.virtual_tool;
+    tray.head = json_string_or(lane, "extruder", std::string());
+    if (!json_int(lane, "extruder_index", tray.extruder_index) || tray.extruder_index < 0)
+        tray.extruder_index = extruder_index_from_name(tray.head);
+    if (tray.head.empty() && tray.extruder_index >= 0)
+        tray.head = tray.extruder_index > 0 ? "extruder" + std::to_string(tray.extruder_index) : "extruder";
+    tray.tray_color   = json_string_or(lane, "color", std::string());
+    tray.tray_type    = json_string_or(lane, "material", std::string());
+    tray.bed_temp     = json_number_or(lane, "bed_temp", 0);
+    tray.nozzle_temp  = json_number_or(lane, "nozzle_temp", 0);
+    tray.has_filament = !tray.tray_type.empty();
+    // A lane's filament_id goes to AMS sync as the tray id, which matches it like a Bambu tray's
+    // and falls back to the material type when no compatible preset carries it. Only a string
+    // counts: Happy Hare writes Spoolman's numeric filament record id under the same key.
+    tray.tray_info_idx = json_string_or(lane, "filament_id", std::string());
+    return true;
+}
+
+std::vector<std::pair<std::string, std::string>> duplicate_unit_slots(const std::vector<MoonrakerAmsTrayData>& trays)
+{
+    std::vector<std::pair<std::string, std::string>> duplicates;
+    std::map<std::pair<std::string, int>, std::string> first_lane;
+    for (const MoonrakerAmsTrayData& tray : trays) {
+        if (tray.unit.empty())
+            continue;
+        const auto [it, inserted] = first_lane.emplace(std::make_pair(tray.unit, tray.slot), tray.slot_name);
+        if (!inserted)
+            duplicates.emplace_back(it->second, tray.slot_name);
+    }
+    return duplicates;
+}
+} // namespace MoonrakerFilamentDialect
 
 const std::string MoonrakerPrinterAgent_VERSION = "1.0.0";
 
@@ -687,9 +788,10 @@ void MoonrakerPrinterAgent::build_ams_payload(int ams_count, int max_lane_index,
     nlohmann::json ams_json = nlohmann::json::object();
     nlohmann::json ams_array = nlohmann::json::array();
 
-    // Calculate ams_exist_bits and tray_exist_bits
-    unsigned long ams_exist_bits = 0;
-    unsigned long tray_exist_bits = 0;
+    // Calculate ams_exist_bits and tray_exist_bits. The parser reads a toolchanger's units and slots
+    // without them, so a slot past the last bit is left out.
+    unsigned long long ams_exist_bits = 0;
+    unsigned long long tray_exist_bits = 0;
     bool          has_level       = false;
 
     // The filament fields of a tray, or of the external spool, that holds a spool
@@ -717,9 +819,11 @@ void MoonrakerPrinterAgent::build_ams_payload(int ams_count, int max_lane_index,
             tray_json["nozzle_temp_max"] = std::to_string(tray.nozzle_temp);
         }
     };
+    const bool toolchanger = ams_type == DevAmsType::TOOLCHANGER;
+    const auto exist_bit   = [](int index) { return index >= 0 && index < 63 ? 1ULL << index : 0ULL; };
 
     for (int ams_id = 0; ams_id < ams_count; ++ams_id) {
-        ams_exist_bits |= (1 << ams_id);
+        ams_exist_bits |= exist_bit(ams_id);
 
         nlohmann::json ams_unit = nlohmann::json::object();
         ams_unit["id"] = std::to_string(ams_id);
@@ -735,9 +839,13 @@ void MoonrakerPrinterAgent::build_ams_payload(int ams_count, int max_lane_index,
         }
 
         nlohmann::json tray_array = nlohmann::json::array();
-        int max_slot_in_this_ams = std::min(3, max_lane_index - ams_id * 4);
-        for (int slot_id = 0; slot_id <= max_slot_in_this_ams; ++slot_id) {
-            int slot_index = ams_id * 4 + slot_id;
+
+        // Orca: toolchanger tool n is unit n slot 0, global tray index n (DevFilaSystem::GetTrayIndexMap).
+        const int first_slot = toolchanger ? ams_id : ams_id * 4;
+        const int last_slot  = toolchanger ? ams_id : first_slot + std::min(3, max_lane_index - first_slot);
+
+        for (int slot_index = first_slot; slot_index <= last_slot; ++slot_index) {
+            const int slot_id = slot_index - first_slot;
 
             // Find tray with matching slot_index
             const AmsTrayData* tray = nullptr;
@@ -750,10 +858,18 @@ void MoonrakerPrinterAgent::build_ams_payload(int ams_count, int max_lane_index,
 
             nlohmann::json tray_json = nlohmann::json::object();
             tray_json["id"] = std::to_string(slot_id);
-            tray_json["tag_uid"] = "0000000000000000";
+            tray_json["tag_uid"] = (tray && !tray->tag_uid.empty()) ? tray->tag_uid : "0000000000000000";
+            // Empty slots keep their position so the grid draws them where the printer has them.
+            tray_json["slot_name"]    = tray ? tray->slot_name : std::string();
+            tray_json["unit"]         = tray ? tray->unit : std::string();
+            tray_json["unit_label"]   = tray ? tray->unit_label : std::string();
+            tray_json["head"]         = tray ? tray->head : std::string();
+            tray_json["slot"]         = tray ? tray->slot : slot_index;
+            tray_json["extruder"]     = tray ? tray->extruder_index : -1;
+            tray_json["virtual_tool"] = tray ? tray->virtual_tool : -1;
 
             if (tray && tray->has_filament) {
-                tray_exist_bits |= (1 << slot_index);
+                tray_exist_bits |= exist_bit(slot_index);
 
                 add_loaded_tray(tray_json, *tray);
                 // A spool that resolved to no preset (the printer cannot name it, or no preset
@@ -791,6 +907,7 @@ void MoonrakerPrinterAgent::build_ams_payload(int ams_count, int max_lane_index,
     tray_exist_ss << std::hex << std::uppercase << tray_exist_bits;
 
     ams_json["ams"] = ams_array;
+    ams_json["changer_dialect"] = MoonrakerFilamentDialect::dialect_name(m_filament_dialect);
     ams_json["ams_exist_bits"] = ams_exist_ss.str();
     ams_json["tray_exist_bits"] = tray_exist_ss.str();
 
@@ -912,32 +1029,35 @@ bool MoonrakerPrinterAgent::fetch_filament_info(std::string dev_id, FilamentSync
 
     switch (source) {
     case MoonrakerFilamentSource::Lanes:
+    case MoonrakerFilamentSource::EmptyLanes:
         BOOST_LOG_TRIVIAL(info) << "MoonrakerPrinterAgent::fetch_filament_info: Detected Moonraker filament system with "
                                 << (max_lane_index + 1) << " lanes";
-        break;
+        m_filament_dialect = MoonrakerFilamentDialect::Dialect::afc_lane_data;
+        // Lanes without filament keep their unit and position.
+        build_ams_payload(max_lane_index + 1, max_lane_index, lanes, nullptr, DevAmsType::TOOLCHANGER);
+        return true;
     case MoonrakerFilamentSource::HappyHare:
         BOOST_LOG_TRIVIAL(info) << "MoonrakerPrinterAgent::fetch_filament_info: Detected Happy Hare MMU with "
                                 << trays.size() << " loaded gates and " << (max_lane_index + 1) << " slots";
-        break;
+        m_filament_dialect = MoonrakerFilamentDialect::Dialect::happy_hare;
+        build_ams_payload(max_lane_index + 1, max_lane_index, trays, nullptr, DevAmsType::TOOLCHANGER);
+        return true;
     case MoonrakerFilamentSource::CrealityCfs:
         BOOST_LOG_TRIVIAL(info) << "MoonrakerPrinterAgent::fetch_filament_info: Detected Creality CFS with "
                                 << (max_lane_index + 1) << " slots";
-        break;
-    case MoonrakerFilamentSource::EmptyLanes:
-        BOOST_LOG_TRIVIAL(info) << "MoonrakerPrinterAgent::fetch_filament_info: Preserving empty lane_data topology with "
-                                << (max_lane_index + 1) << " lanes";
-        break;
-    case MoonrakerFilamentSource::None:
-        BOOST_LOG_TRIVIAL(info) << "MoonrakerPrinterAgent::fetch_filament_info: No MMU system detected";
-        // Still build an empty AMS payload so the push counters, is_support_send_to_sdcard
-        // and module_vers are set for a printer with no filament system; otherwise a printer
-        // without a status stream times out in the send dialogs.
-        build_ams_payload(0, 0, {});
-        return false;
+        m_filament_dialect = MoonrakerFilamentDialect::Dialect::none;
+        build_ams_payload((max_lane_index + 4) / 4, max_lane_index, trays);
+        return true;
+    case MoonrakerFilamentSource::None: break;
     }
 
-    build_ams_payload((max_lane_index + 4) / 4, max_lane_index, trays);
-    return true;
+    BOOST_LOG_TRIVIAL(info) << "MoonrakerPrinterAgent::fetch_filament_info: No MMU system detected";
+    m_filament_dialect = MoonrakerFilamentDialect::Dialect::none;
+    // Still build an empty AMS payload so the push counters, is_support_send_to_sdcard
+    // and module_vers are set for a printer with no filament system; otherwise a printer
+    // without a status stream times out in the send dialogs.
+    build_ams_payload(0, 0, {});
+    return false;
 }
 
 bool MoonrakerPrinterAgent::lane_filament_trays(const nlohmann::json&     lane_data,
@@ -956,11 +1076,13 @@ bool MoonrakerPrinterAgent::apply_lane_filament_info(const nlohmann::json& lane_
     int                      max_lane_index = 0;
     if (!lane_filament_trays(lane_data, bundle ? &bundle->filaments : nullptr, lanes, max_lane_index)) {
         store_lane_extruders({});
+        m_filament_dialect = MoonrakerFilamentDialect::Dialect::none;
         return false;
     }
 
     store_lane_extruders(lanes);
-    build_ams_payload((max_lane_index + 4) / 4, max_lane_index, lanes);
+    m_filament_dialect = MoonrakerFilamentDialect::Dialect::afc_lane_data;
+    build_ams_payload(max_lane_index + 1, max_lane_index, lanes, nullptr, DevAmsType::TOOLCHANGER);
     return true;
 }
 
@@ -1181,20 +1303,6 @@ std::string MoonrakerPrinterAgent::normalize_color_value(const std::string& colo
     return normalized;
 }
 
-// An index of a lane_data entry: AFC writes "lane" as a numeric string and "extruder_index" as a number, and documents
-// both as strings. -1 when it is missing or not a number.
-static int lane_data_index(const nlohmann::json& lane, const char* key)
-{
-    const auto index = lane.find(key);
-    if (index == lane.end())
-        return -1;
-    try {
-        return std::max(-1, std::stoi(index->is_string() ? index->get<std::string>() : index->dump()));
-    } catch (const std::exception&) {
-        return -1;
-    }
-}
-
 bool MoonrakerPrinterAgent::fetch_lane_data(const std::string&           base_url,
                                             const std::string&           api_key,
                                             const std::function<bool()>& cancelled,
@@ -1203,6 +1311,7 @@ bool MoonrakerPrinterAgent::fetch_lane_data(const std::string&           base_ur
     std::string error;
     unsigned    http_status = 0;
     if (get_json(join_url(base_url, "/server/database/item?namespace=lane_data"), api_key, cancelled, lane_data, error, &http_status)) {
+        complete_afc_lane_data(base_url, api_key, cancelled, lane_data);
         return true;
     }
     lane_data = nullptr;
@@ -1242,28 +1351,11 @@ bool MoonrakerPrinterAgent::parse_lane_data(const nlohmann::json&     json,
     max_lane_index = 0;
 
     for (const auto& [lane_key, lane_obj] : value.items()) {
-        if (!lane_obj.is_object()) {
-            continue;
-        }
-
-        // Extract lane index from the "lane" field (tool number, 0-based)
-        const int lane_index = lane_data_index(lane_obj, "lane");
-        if (lane_index < 0) {
-            continue;
-        }
-
         AmsTrayData tray;
-        tray.slot_index = lane_index;
-        tray.tray_color = safe_json_string(lane_obj, "color");
-        tray.tray_type = safe_json_string(lane_obj, "material");
-        tray.bed_temp = safe_json_int(lane_obj, "bed_temp");
-        tray.nozzle_temp = safe_json_int(lane_obj, "nozzle_temp");
-        tray.has_filament = !tray.tray_type.empty();
-        tray.extruder_index = lane_data_index(lane_obj, "extruder_index");
-        // A lane's filament_id goes to AMS sync as the tray id, which matches it like a Bambu tray's
-        // and falls back to the material type when no compatible preset carries it. Only a string
-        // counts: Happy Hare writes Spoolman's numeric filament record id under the same key.
-        tray.tray_info_idx = safe_json_string(lane_obj, "filament_id");
+        if (!MoonrakerFilamentDialect::read_lane_data_entry(lane_key, lane_obj, tray)) {
+            continue;
+        }
+        const int lane_index = tray.slot_index;
         if (tray.tray_info_idx.empty() && filaments)
             tray.tray_info_idx = filaments->filament_id_by_type(tray.tray_type);
         if (tray.tray_info_idx.empty())
@@ -1386,6 +1478,9 @@ bool MoonrakerPrinterAgent::fetch_hh_filament_info(std::vector<AmsTrayData>& tra
 
         AmsTrayData tray;
         tray.slot_index = gate_idx;
+        tray.slot         = gate_idx;
+        tray.extruder_index = 0; // one nozzle behind every gate
+        tray.virtual_tool = gate_idx;
         tray.tray_type = material;
         tray.tray_color = color;
         tray.nozzle_temp = nozzle_temp;
@@ -1674,40 +1769,7 @@ bool MoonrakerPrinterAgent::get_json(const std::string&           url,
                                      unsigned*                    http_status) const
 {
     std::string response_body;
-    bool        success = false;
-    std::string http_error;
-    unsigned    answer_status = 0;
-
-    auto http = Http::get(url);
-    if (!api_key.empty()) {
-        http.header("X-Api-Key", api_key);
-    }
-    http.timeout_connect(5)
-        .timeout_max(10)
-        .on_progress(cancel_when(cancelled))
-        .on_complete([&](std::string body, unsigned status) {
-            answer_status = status;
-            if (status == 200) {
-                response_body = body;
-                success       = true;
-            } else {
-                http_error = "HTTP error: " + std::to_string(status);
-            }
-        })
-        .on_error([&](std::string body, std::string err, unsigned status) {
-            answer_status = status;
-            http_error    = err;
-            if (status > 0) {
-                http_error += " (HTTP " + std::to_string(status) + ")";
-            }
-        })
-        .perform_sync();
-
-    if (http_status != nullptr) {
-        *http_status = answer_status;
-    }
-    if (!success) {
-        error = http_error.empty() ? "Connection failed" : http_error;
+    if (!fetch_body(url, api_key, response_body, error, cancelled, http_status)) {
         return false;
     }
 
@@ -1847,6 +1909,49 @@ bool MoonrakerPrinterAgent::send_gcode_sync(const std::string& dev_id, const std
     return true;
 }
 
+bool MoonrakerPrinterAgent::fetch_body(const std::string&           url,
+                                       const std::string&           api_key,
+                                       std::string&                 response_body,
+                                       std::string&                 error,
+                                       const std::function<bool()>& cancelled,
+                                       unsigned*                    http_status) const
+{
+    bool        success = false;
+    std::string http_error;
+    unsigned    answer_status = 0;
+
+    auto http = Http::get(url);
+    if (!api_key.empty()) {
+        http.header("X-Api-Key", api_key);
+    }
+    http.timeout_connect(5)
+        .timeout_max(10)
+        .on_progress(cancel_when(cancelled))
+        .on_complete([&](std::string body, unsigned status) {
+            answer_status = status;
+            if (status == 200) {
+                response_body = body;
+                success       = true;
+            } else {
+                http_error = "HTTP error: " + std::to_string(status);
+            }
+        })
+        .on_error([&](std::string body, std::string err, unsigned status) {
+            answer_status = status;
+            http_error    = err;
+            if (status > 0) {
+                http_error += " (HTTP " + std::to_string(status) + ")";
+            }
+        })
+        .perform_sync();
+
+    if (http_status != nullptr)
+        *http_status = answer_status;
+    if (!success)
+        error = http_error.empty() ? "Connection failed" : http_error;
+    return success;
+}
+
 bool MoonrakerPrinterAgent::fetch_object_list(const std::string&     base_url,
                                               const std::string&     api_key,
                                               std::set<std::string>& objects,
@@ -1936,6 +2041,30 @@ bool MoonrakerPrinterAgent::fetch_has_free_storage(const std::string&           
 
     has_free = result["disk_usage"]["free"].get<double>() > 0;
     return true;
+}
+
+void MoonrakerPrinterAgent::complete_afc_lane_data(const std::string&           base_url,
+                                                   const std::string&           api_key,
+                                                   const std::function<bool()>& cancelled,
+                                                   nlohmann::json&              lane_data) const
+{
+    if (!lane_data.is_object() || !lane_data.contains("result") || !lane_data["result"].is_object() ||
+        !lane_data["result"].contains("value"))
+        return;
+    nlohmann::json& lanes = lane_data["result"]["value"];
+    if (!lanes.is_object() || lanes.empty() || MoonrakerFilamentDialect::lane_data_has_topology(lanes))
+        return;
+    std::string query;
+    for (const auto& [name, lane] : lanes.items())
+        query += (query.empty() ? "" : "&") + Http::url_encode("AFC_stepper " + name);
+    nlohmann::json json;
+    std::string    error;
+    if (!get_json(join_url(base_url, "/printer/objects/query?" + query), api_key, cancelled, json, error)) {
+        BOOST_LOG_TRIVIAL(info) << "MoonrakerPrinterAgent::complete_afc_lane_data: " << error;
+        return;
+    }
+    if (json.contains("result") && json["result"].is_object() && json["result"].contains("status"))
+        MoonrakerFilamentDialect::complete_lane_data(lanes, json["result"]["status"]);
 }
 
 int MoonrakerPrinterAgent::send_version_info(const std::string& dev_id)
