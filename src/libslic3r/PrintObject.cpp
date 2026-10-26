@@ -4798,6 +4798,8 @@ std::vector<unsigned int> PrintObject::printing_extruders() const
     if (has_support_material()) {
         append_fixed_filament(config().support_filament.value);
         append_fixed_filament(config().support_interface_filament.value);
+        if (config().support_ironing)
+            append_fixed_filament(config().support_ironing_filament.value);
     }
     if ((has_brim() && !print()->config().belt_printer.value) || has_belt_brim())
         append_fixed_filament(config().brim_filament_id.value);
