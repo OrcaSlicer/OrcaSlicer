@@ -5,6 +5,7 @@ get_filename_component(_TEST_NAME ${CMAKE_CURRENT_LIST_DIR} NAME)
 target_sources(libslic3r_cgal PRIVATE texture_import_cgal.cpp)
 
 add_executable(${_TEST_NAME}_tests
+    test_tablet_paint.cpp
     test_project_slice_queue.cpp
     test_project_backup_state.cpp
     ${_TEST_NAME}_tests.cpp

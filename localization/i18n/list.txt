@@ -413,3 +413,5 @@ src/slic3r/GUI/ModelLibraryPanel.cpp
 
 src/slic3r/GUI/SliceComparisonDialog.cpp
 src/slic3r/Utils/SnapmakerPrintTask.cpp
+
+src/slic3r/GUI/TabletPaintDialog.cpp

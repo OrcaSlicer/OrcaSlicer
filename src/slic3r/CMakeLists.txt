@@ -309,6 +309,11 @@ set(SLIC3R_GUI_SOURCES
     GUI/HMS.hpp
     GUI/HMSPanel.cpp
     GUI/HMSPanel.hpp
+    GUI/TabletPaintDialog.cpp
+    GUI/TabletPaintDialog.hpp
+    Utils/TabletPaintServer.cpp
+    Utils/TabletPaintServer.hpp
+    Utils/TabletPaintQr.hpp
     GUI/HttpServer.cpp
     GUI/HttpServer.hpp
     GUI/I18N.cpp

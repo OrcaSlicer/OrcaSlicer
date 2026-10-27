@@ -578,6 +578,8 @@ set(lisbslic3r_sources
     TriangleMeshDeal.hpp
     TriangleMeshSlicer.cpp
     TriangleMeshSlicer.hpp
+    TabletPaint.cpp
+    TabletPaint.hpp
     TriangleSelector.cpp
     TriangleSelector.hpp
     TriangleSetSampling.cpp

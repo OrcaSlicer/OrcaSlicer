@@ -27,6 +27,12 @@ ROOT = Path(__file__).resolve().parents[1]
 # Each entry is (suite, tag, reviewed test sources). Keep filters narrow; do not
 # add transport integration tests just because they use the same feature name.
 GROUPS = {
+    "tablet-paint": [
+        ("libslic3r", "TabletPaint", ["tests/libslic3r/test_tablet_paint.cpp"]),
+        ("libslic3r", "TabletPaintProject", ["tests/libslic3r/test_3mf.cpp"]),
+        ("slic3rutils", "TabletPaintSession", ["tests/slic3rutils/test_tablet_paint_server.cpp"]),
+        ("fff_print", "TabletPaintSlice", ["tests/fff_print/test_multifilament.cpp"]),
+    ],
     "branding": [
         ("slic3rutils", "Branding", ["tests/slic3rutils/test_branding.cpp"]),
         ("slic3rutils", "DesignSystem", ["tests/slic3rutils/test_branding.cpp"]),
