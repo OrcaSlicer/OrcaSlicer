@@ -35,6 +35,16 @@ remain the integration checks; `quick` does not replace them.
 | Copilot context and suggested edits | [PluginHostWorkspace](../src/slic3r/plugin/host/PluginHostWorkspace.cpp), [PluginHostMeasure](../src/slic3r/plugin/host/PluginHostMeasure.cpp), [PluginHostPresets](../src/slic3r/plugin/host/PluginHostPresets.cpp) | UI-thread snapshots expose live settings, per-plate scene orientation and cached slice status, each plate's own filament slots with the ones its objects print with, and per-filament values resolved to the extruder variant slicing uses, paginated layer summaries and G-code moves. Detailed Print-layer metrics report unavailability separately from slice validity. Guarded Apply checks the originating context in the same UI callback as the write. The Python panel and MCP tools live in the sibling `orca-copilot` source checkout. | Targeted `[PluginWorkspace]` tests; Python fake-host and panel tests run with sockets blocked. No live model/printing qualification. |
 | Settings fields and presets | [PrintConfig](../src/libslic3r/PrintConfig.cpp), [Tab](../src/slic3r/GUI/Tab.cpp), [OptionsGroup](../src/slic3r/GUI/OptionsGroup.cpp), [Field](../src/slic3r/GUI/Field.cpp), [PresetBundle](../src/libslic3r/PresetBundle.cpp), [ParamsPanel](../src/slic3r/GUI/ParamsPanel.cpp) | Keep defaults, serialization, preset inheritance and compatibility consistent. A field edit must reach the named plate without overwriting inactive setups. Project → Stage → Plate → Object uses the same sidebar. Broader process defaults cascade through explicit lower overrides, with per-printer validation and one undo transaction. | [Settings UI reference](../.claude/skills/orca-wxwidgets/references/orca-settings-ui.md); `persistence` when plate settings are affected, plus targeted setting-specific tests. |
 
+## Tablet painting
+
+[TabletPaintDialog](../src/slic3r/GUI/TabletPaintDialog.cpp) owns selection,
+pairing and the single native Apply transaction. [TabletPaint](../src/libslic3r/TabletPaint.hpp)
+validates the native triangle trees; [TabletPaintServer](../src/slic3r/Utils/TabletPaintServer.hpp)
+serves the scoped session. The bundled editor is in `resources/web/tablet-paint/`.
+See [tablet painting](HLSD/tablet-painting.md) for limits and ownership. The
+`tablet-paint` verification group uses transport-free requests, project
+save/reopen and actual slice segmentation; it never opens a listener.
+
 ## Supporting work
 
 Local preset storage and optional vendor accounts are owned by `AppConfig`,

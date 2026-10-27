@@ -1,3 +1,4 @@
+#include "TabletPaintDialog.hpp"
 #include "MainFrame.hpp"
 #include "ModelLibraryPanel.hpp"
 
@@ -3512,6 +3513,11 @@ void MainFrame::init_menubar_as_editor()
         editMenu->AppendSeparator();
 
 #endif
+
+        append_menu_item(editMenu, wxID_ANY, _L("Paint on iPad…"),
+            _L("Paint the selected model with your Apple Pencil"),
+            [this](wxCommandEvent&) { paint_on_tablet(*m_plater); }, "", nullptr,
+            [this]() { return can_paint_on_tablet(*m_plater); }, this);
 
         // BBS Select All
         append_shortcut_item(editMenu, Shortcut::SelectAll, false, _L("Select All"),

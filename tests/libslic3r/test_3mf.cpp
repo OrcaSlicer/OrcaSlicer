@@ -1,3 +1,4 @@
+#include "libslic3r/TabletPaint.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <boost/filesystem/path.hpp>
@@ -2942,4 +2943,27 @@ SCENARIO("a rendered no-light thumbnail does not suppress the plate thumbnail", 
             }
         }
     }
+}
+
+TEST_CASE("Tablet paint survives saving and reopening a normal Porca project", "[TabletPaintProject]")
+{
+    Model source;
+    auto* object = source.add_object();
+    auto* volume = object->add_volume(make_cube(10., 10., 10.));
+    object->add_instance();
+    std::vector<std::string> trees(volume->mesh().its.indices.size(), "0");
+    trees[4] = "30008";
+    trees[5] = "8";
+    size_t budget = TabletPaint::max_nodes;
+    volume->mmu_segmentation_facets.set_data(TabletPaint::decode(trees, trees.size(), 2, budget));
+    ScopedTemporaryFile file(".3mf");
+    store_project(source, file.string(), SaveStrategy::Zip64 | SaveStrategy::Silence);
+    ScopedTemporaryDir backup("porca_tablet_loaded");
+    Model restored;
+    REQUIRE(load_project(file.string(), restored, backup));
+    REQUIRE(restored.objects.size() == 1);
+    REQUIRE(restored.objects.front()->volumes.size() == 1);
+    const auto* loaded = restored.objects.front()->volumes.front();
+    REQUIRE(TabletPaint::encode(loaded->mmu_segmentation_facets.get_data(), trees.size()) == trees);
+    REQUIRE(loaded->mesh().its.indices.size() == volume->mesh().its.indices.size());
 }

@@ -1,3 +1,4 @@
+#include "libslic3r/TabletPaint.hpp"
 #include <catch2/catch_all.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -2239,4 +2240,28 @@ TEST_CASE("Nozzle change ramming is symmetric for identical filaments", "[MultiF
         CHECK(medians.back() > 0.);
     }
     CHECK_THAT(medians[0], Catch::Matchers::WithinRel(medians[1], 0.01));
+}
+
+TEST_CASE("Tablet brush subdivisions become real filament regions when sliced", "[TabletPaintSlice]")
+{
+    auto config = multifilament_config(2, {{"enable_prime_tower", "0"}});
+    Print print;
+    Model model;
+    init_print({cube(10)}, print, model, config);
+    auto* volume = model.objects.front()->volumes.front();
+    std::vector<std::string> trees(volume->mesh().its.indices.size(), "0");
+    trees[4] = "30008";
+    trees[5] = "30008";
+    size_t budget = TabletPaint::max_nodes;
+    volume->mmu_segmentation_facets.set_data(TabletPaint::decode(trees, trees.size(), 2, budget));
+    print.apply(model, config);
+    auto* object = print.objects_mutable().front();
+    object->slice();
+    const auto segmentation = multi_material_segmentation_by_painting(*object, [] {});
+    bool second_filament = false;
+    for (const auto& layer : segmentation) {
+        REQUIRE(layer.size() == 2);
+        second_filament |= !layer[1].empty();
+    }
+    REQUIRE(second_filament);
 }
