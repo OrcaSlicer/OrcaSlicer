@@ -185,6 +185,12 @@ inline bool is_adaptive_infill_pattern(InfillPattern pattern)
     return pattern == ipGyroid || pattern == ipTpmsD || pattern == ipTpmsFK || pattern == ipTpmsP || pattern == ipTpmsIWP ||
            pattern == ipTpmsNeovius || pattern == ipTpmsFRD || pattern == ipTpmsLidinoid || pattern == ipTpmsSplitP;
 }
+// Orca: Infill patterns that change with the height, whose cells "sparse_infill_scale_z" stretches along Z.
+inline bool is_z_scaled_infill_pattern(InfillPattern pattern)
+{
+    return is_adaptive_infill_pattern(pattern) || pattern == ipCubic || pattern == ipQuarterCubic || pattern == ipCrossHatch ||
+           pattern == ip3DHoneycomb;
+}
 
 // Orca: whether the sparse infill lines run across each other or turn back where they cross.
 enum class InfillStrategy {
