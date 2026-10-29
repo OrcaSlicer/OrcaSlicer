@@ -3,6 +3,7 @@
 #include <initializer_list>
 #include <array>
 #include <map>
+#include <optional>
 #include <stdlib.h>
 #include <stdint.h>
 
@@ -2997,6 +2998,34 @@ static std::vector<coord_t> multiline_wall_shifts(const std::vector<coord_t> &ce
     return shifts;
 }
 
+// Orca: cells stretched across the layers or turned, which the trapezoids of the non-crossing strategy don't follow.
+static bool stretched_across_layers(const FillParams &params)
+{
+    return params.sparse_infill_scale[0] != 1. || params.sparse_infill_scale[1] != 1. || params.sparse_infill_rotation_x != 0.;
+}
+
+// Orca: the lines on the layer at z of a family of planes n . (p - refpt) + shift_per_z * z + c = k * spacing of the
+// regular cells, where n is the normal of its lines at angle and c is shift less shift_per_z * z, once the cells are
+// stretched by scale along the axes of the pattern at phi, then turned by rotation_x around its X axis. The lines keep
+// the form of the regular ones, with their normal at angle, spacing times the spacing and shift.
+struct TransformedSweep
+{
+    double angle;
+    double spacing;
+    double shift;
+};
+static TransformedSweep transform_sweep(double angle, double shift, double shift_per_z, double z, double phi, const std::array<double, 3> &scale,
+                                        double rotation_x)
+{
+    // The planes transform by the inverse transpose of the transform of the points, in the frame of the pattern.
+    const Vec3d  regular(std::cos(angle - phi) / scale[0], std::sin(angle - phi) / scale[1], shift_per_z / scale[2]);
+    const double c = std::cos(rotation_x);
+    const double s = std::sin(rotation_x);
+    const Vec3d  normal(regular.x(), c * regular.y() - s * regular.z(), s * regular.y() + c * regular.z());
+    const double length = std::hypot(normal.x(), normal.y());
+    return { std::atan2(normal.y(), normal.x()) + phi, 1. / length, (shift - shift_per_z * z + normal.z() * z) / length };
+}
+
 bool FillRectilinear::fill_surface_by_multilines(const Surface *surface, FillParams params, const std::initializer_list<SweepParams> &sweep_params, Polylines &polylines_out)
 {
     assert(sweep_params.size() >= 1);
@@ -3016,6 +3045,25 @@ bool FillRectilinear::fill_surface_by_multilines(const Surface *surface, FillPar
     std::pair<float, Point> rotate_vector = this->_infill_direction(surface);
     // Only the walls of the lateral patterns overlap: their two families run in one direction and slide over each other with z.
     const bool merge_walls = params.multiline > 1 && (params.pattern == ipLateralLattice || params.pattern == ipLateralHoneycomb);
+    const bool transformed = params.sparse_infill_scale != std::array<double, 3>{ 1., 1., 1. } || params.sparse_infill_rotation_x != 0.;
+    struct Family
+    {
+        float   angle;
+        coord_t spacing;
+        coord_t shift;
+    };
+    // The lines of a family on the layer, of the stretched and turned cells if any. Planes all but parallel to the layer
+    // cross it far apart and have none.
+    const auto family = [&](const SweepParams &sweep) -> std::optional<Family> {
+        const float angle = rotate_vector.first + sweep.angle_base;
+        if (!transformed)
+            return Family{ angle, line_spacing, coord_t(scale_(sweep.pattern_shift)) };
+        const TransformedSweep lines = transform_sweep(angle, sweep.pattern_shift, sweep.shift_per_z, this->z, this->pattern_axes_angle(),
+                                                       params.sparse_infill_scale, params.sparse_infill_rotation_x);
+        if (lines.spacing > 1000.)
+            return std::nullopt;
+        return Family{ float(lines.angle), coord_t(std::lround(line_spacing * lines.spacing)), coord_t(std::lround(scale_(lines.shift))) };
+    };
     for (auto sweep = sweep_params.begin(); sweep != sweep_params.end(); ++ sweep) {
         const auto same_direction = [sweep](const SweepParams &other) { return other.angle_base == sweep->angle_base; };
         // The lines of one direction never cross, so the lines of a multiline wall are parallel copies of its centerline,
@@ -3024,21 +3072,24 @@ bool FillRectilinear::fill_surface_by_multilines(const Surface *surface, FillPar
         // docs/HLSD/multiline-infill.md.
         if (merge_walls && std::any_of(sweep_params.begin(), sweep, same_direction))
             continue;
+        const std::optional<Family> lines = family(*sweep);
+        if (!lines)
+            continue;
         std::vector<coord_t> shifts;
         if (merge_walls) {
             for (auto other = sweep; other != sweep_params.end(); ++ other)
                 if (same_direction(*other))
-                    shifts.push_back(coord_t(scale_(other->pattern_shift)));
-            shifts = multiline_wall_shifts(shifts, params.multiline, line_width, line_spacing);
+                    if (const std::optional<Family> other_lines = family(*other))
+                        shifts.push_back(other_lines->shift);
+            shifts = multiline_wall_shifts(shifts, params.multiline, line_width, lines->spacing);
         } else
             for (int i = 0; i < params.multiline; ++ i)
-                shifts.push_back(coord_t(scale_(sweep->pattern_shift)) + coord_t(std::lround((i - 0.5 * (params.multiline - 1)) * line_width)));
+                shifts.push_back(lines->shift + coord_t(std::lround((i - 0.5 * (params.multiline - 1)) * line_width)));
         // Rotate polygons so that we can work with vertical lines here
-        const float               angle = rotate_vector.first + sweep->angle_base;
-        const ExPolygonWithOffset poly_with_offset(poly_with_offset_base, -angle);
+        const ExPolygonWithOffset poly_with_offset(poly_with_offset_base, -lines->angle);
         for (const coord_t shift : shifts)
-            make_fill_lines(poly_with_offset, rotate_vector.second.rotated(-angle), angle, line_width + coord_t(SCALED_EPSILON), line_spacing,
-                            shift, fill_lines);
+            make_fill_lines(poly_with_offset, rotate_vector.second.rotated(-lines->angle), lines->angle, line_width + coord_t(SCALED_EPSILON),
+                            lines->spacing, shift, fill_lines);
     }
 
     if (!fill_lines.empty()) {
@@ -3606,7 +3657,7 @@ Polylines FillGrid::fill_surface(const Surface *surface, const FillParams &param
 {
     Polylines polylines_out;
 
-    if (params.non_crossing()) {
+    if (params.non_crossing() && !stretched_across_layers(params)) {
         // Experimental trapezoidal grid
         if (!this->fill_surface_trapezoidal(
                  surface, params, polylines_out, 0))
@@ -3646,7 +3697,7 @@ Polylines FillLateralLattice::fill_surface(const Surface *surface, const FillPar
 
 Polylines FillTriangles::fill_surface(const Surface *surface, const FillParams &params){
     Polylines polylines_out;
-        if (params.non_crossing()) {
+        if (params.non_crossing() && !stretched_across_layers(params)) {
         // Experimental trapezoidal grid
         if (!this->fill_surface_trapezoidal(
                  surface, params, polylines_out, 1))
@@ -3666,7 +3717,7 @@ Polylines FillTriangles::fill_surface(const Surface *surface, const FillParams &
 Polylines FillStars::fill_surface(const Surface *surface, const FillParams &params)
 {
     Polylines polylines_out;
-    if (params.non_crossing()) {
+    if (params.non_crossing() && !stretched_across_layers(params)) {
         if (!this->fill_surface_trapezoidal(
                  surface, params, polylines_out, 2))
             BOOST_LOG_TRIVIAL(error) << "FillStars::fill_surface_trapezoidal() failed.";
@@ -3683,15 +3734,17 @@ Polylines FillStars::fill_surface(const Surface *surface, const FillParams &para
 Polylines FillCubic::fill_surface(const Surface *surface, const FillParams &params)
 {
     Polylines polylines_out;
-    if (params.non_crossing()) {
+    if (params.non_crossing() && !stretched_across_layers(params)) {
         if (!this->fill_surface_trapezoidal(surface, params, polylines_out, 3))
             BOOST_LOG_TRIVIAL(error) << "FillCubic::fill_surface_trapezoidal() failed.";
         return polylines_out;
     }
-    coordf_t dx = sqrt(0.5) * z / params.sparse_infill_scale[2];
+    // The three families of planes of the cube rise and fall by sqrt(1/2) per unit of height.
+    coordf_t dx = sqrt(0.5) * z;
+    const float rise = float(sqrt(0.5));
     if (! this->fill_surface_by_multilines(
             surface, params, 
-            { { 0.f, float(dx) }, { float(M_PI / 3.), - float(dx) }, { float(M_PI * 2. / 3.), float(dx) } },
+            { { 0.f, float(dx), rise }, { float(M_PI / 3.), - float(dx), -rise }, { float(M_PI * 2. / 3.), float(dx), rise } },
             polylines_out))
         BOOST_LOG_TRIVIAL(error) << "FillCubic::fill_surface() failed to fill a region.";
     return polylines_out; 
