@@ -2107,9 +2107,6 @@ void PreferencesDialog::create_items()
     //// GENERAL > Settings, Features, AI features
     add_preference_rows(g_sizer, "general");
 
-    //// GENERAL > Favorite Infill Patterns
-    g_sizer->Add(create_item_title(_L("Favorite Infill Patterns")), 1, wxEXPAND);
-    g_sizer->Add(create_item_favorite_patterns());
 
 #if 0
     g_sizer->Add(create_item_title(_L("Filament Grouping")), 1, wxEXPAND);
@@ -2186,6 +2183,16 @@ void PreferencesDialog::create_items()
 
     //// GRAPHICS > General, Realistic view, Outline, Anti-aliasing, FPS
     add_preference_rows(g_sizer, "graphics");
+    end_tab();
+
+    //////////////////////////
+    //// FAVORITES TAB
+    /////////////////////////////////////
+    g_sizer = add_tab(PreferencesTab::Favorites, _L("Favorites"));
+
+    //// FAVORITES > Sparse Infill Patterns
+    g_sizer->Add(create_item_title(_L("Sparse Infill Patterns")), 1, wxEXPAND);
+    g_sizer->Add(create_item_favorite_patterns());
     end_tab();
 
     //////////////////////////

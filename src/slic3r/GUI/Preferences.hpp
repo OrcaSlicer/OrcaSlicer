@@ -43,7 +43,7 @@ namespace Ops { struct Preference; }
 #define DESIGN_LEFT_MARGIN 25
 
 // The tabs other dialogs and window_open {window: "preferences"} open Preferences on.
-enum class PreferencesTab { General, Files, Behaviour, Control, Graphics, Online, Developer };
+enum class PreferencesTab { General, Files, Behaviour, Control, Graphics, Online, Developer, Favorites };
 
 class PreferencesDialog : public DPIDialog
 {
