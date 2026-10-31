@@ -21,6 +21,7 @@
 #include <wx/colour.h>
 #include <wx/dialog.h>
 #include <wx/anybutton.h>
+#include <wx/control.h>
 #include <wx/object.h>
 #include <wx/popupwin.h>
 #include <wx/panel.h>
@@ -544,11 +545,20 @@ wxBitmap* get_default_extruder_color_icon(bool thin_icon/* = false*/)
     auto win = (wxWindow*)Slic3r::GUI::wxGetApp().mainframe;
     wxClientDC cdc(win);
     wxMemoryDC dc(&cdc);
-    dc.SetFont(::Label::Body_12);
+    const wxString label = _L("default");
+    wxFont font = win->GetFont();
+#ifdef __WXMSW__
+    font.SetPointSize(lround(font.GetPointSize() * win->GetDPIScaleFactor()));
+#endif
+    wxBitmap measurement_bitmap(icon_width, icon_height);
+    dc.SelectObject(measurement_bitmap);
+    dc.SetFont(font);
+    const wxString display_label = wxControl::Ellipsize(label, dc, wxELLIPSIZE_END, icon_width);
+    dc.SelectObject(wxNullBitmap);
 
-    wxString label = _L("default");
     std::string bitmap_key = std::string("default_color") + "-h" + std::to_string(icon_height) + "-w" + std::to_string(icon_width)
-        + "-i" + label.ToStdString();
+        + "-i" + display_label.ToStdString() + "-f" + font.GetNativeFontInfoDesc().ToStdString()
+        + "-d" + std::to_string(win->GetDPIScaleFactor());
 
     wxBitmap* bitmap = bmp_cache.find(bitmap_key);
     if (bitmap == nullptr) {
@@ -558,13 +568,14 @@ wxBitmap* get_default_extruder_color_icon(bool thin_icon/* = false*/)
         wxColor clr(255, 255, 255, 0);
         bitmap = bmp_cache.insert(bitmap_key, wxBitmap(icon_width, icon_height));
         dc.SelectObject(*bitmap);
+        dc.SetFont(font);
         dc.SetBackground(wxBrush(clr));
         dc.Clear();
         dc.SetBrush(wxBrush(clr));
         dc.SetPen(*wxGREY_PEN);
-        auto size = dc.GetTextExtent(wxString(label));
+        auto size = dc.GetTextExtent(display_label);
         dc.SetTextForeground(clr.GetLuminance() < 0.51 ? *wxWHITE : *wxBLACK);
-        dc.DrawText(label, (icon_width - size.x) / 2, (icon_height - size.y) / 2);
+        dc.DrawText(display_label, (icon_width - size.x) / 2, (icon_height - size.y) / 2);
         dc.SelectObject(wxNullBitmap);
     }
 
