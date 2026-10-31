@@ -1050,17 +1050,14 @@ bool MoonrakerPrinterAgent::fetch_filament_info(std::string dev_id, FilamentSync
         [this](auto& out, int& index) { return fetch_hh_filament_info(out, index); },
         [this](auto& out, int& index) { return fetch_creality_cfs_data(out, index); });
 
-    const bool lanes_describe_printer = source == MoonrakerFilamentSource::Lanes || source == MoonrakerFilamentSource::EmptyLanes;
-    store_lane_extruders(lanes_describe_printer ? lanes : std::vector<AmsTrayData>());
+    if (source != MoonrakerFilamentSource::Lanes && source != MoonrakerFilamentSource::EmptyLanes)
+        store_lane_extruders({});
 
     switch (source) {
     case MoonrakerFilamentSource::Lanes:
     case MoonrakerFilamentSource::EmptyLanes:
-        BOOST_LOG_TRIVIAL(info) << "MoonrakerPrinterAgent::fetch_filament_info: Detected Moonraker filament system with "
-                                << (max_lane_index + 1) << " lanes";
-        m_filament_dialect = MoonrakerFilamentDialect::Dialect::afc_lane_data;
         // Lanes without filament keep their unit and position.
-        build_ams_payload(max_lane_index + 1, max_lane_index, lanes, nullptr, DevAmsType::TOOLCHANGER);
+        publish_afc_lanes(lanes, max_lane_index);
         return true;
     case MoonrakerFilamentSource::HappyHare:
         BOOST_LOG_TRIVIAL(info) << "MoonrakerPrinterAgent::fetch_filament_info: Detected Happy Hare MMU with "
@@ -1106,10 +1103,28 @@ bool MoonrakerPrinterAgent::apply_lane_filament_info(const nlohmann::json& lane_
         return false;
     }
 
+    publish_afc_lanes(lanes, max_lane_index);
+    return true;
+}
+
+bool MoonrakerPrinterAgent::fetch_afc_filament_info()
+{
+    nlohmann::json lane_data;
+    fetch_lane_data(device_info.base_url, device_info.api_key, {}, lane_data);
+    return apply_lane_filament_info(lane_data);
+}
+
+void MoonrakerPrinterAgent::publish_afc_lanes(const std::vector<AmsTrayData>& lanes, int max_lane_index)
+{
+    // Both lanes are kept: the printer still addresses each by name.
+    for (const auto& [first, second] : MoonrakerFilamentDialect::duplicate_unit_slots(lanes))
+        BOOST_LOG_TRIVIAL(warning) << "MoonrakerPrinterAgent::publish_afc_lanes: lanes " << first << " and " << second
+                                   << " report the same unit and slot";
+    BOOST_LOG_TRIVIAL(info) << "MoonrakerPrinterAgent::publish_afc_lanes: Detected Moonraker filament system with "
+                            << (max_lane_index + 1) << " lanes";
     store_lane_extruders(lanes);
     m_filament_dialect = MoonrakerFilamentDialect::Dialect::afc_lane_data;
     build_ams_payload(max_lane_index + 1, max_lane_index, lanes, nullptr, DevAmsType::TOOLCHANGER);
-    return true;
 }
 
 void MoonrakerPrinterAgent::store_lane_extruders(const std::vector<AmsTrayData>& lanes)

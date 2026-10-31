@@ -346,9 +346,7 @@ bool SnapmakerPrinterAgent::fetch_filament_info(std::string dev_id, FilamentSync
 
     // A printer fed by AFC lists its lanes in lane_data. With no filament in them, the stock status below may still
     // know the spool of each toolhead.
-    nlohmann::json lane_data;
-    fetch_lane_data(device_info.base_url, device_info.api_key, {}, lane_data);
-    if (apply_lane_filament_info(lane_data))
+    if (fetch_afc_filament_info())
         return true;
 
     // Not the status stream's copy, which outlives a lost connection: a sync with the printer off has to fail
@@ -550,6 +548,8 @@ bool SnapmakerPrinterAgent::parse_filament_status(const nlohmann::json&     stat
 
 bool SnapmakerPrinterAgent::push_filament_info(std::string dev_id, const FilamentSlotInfo& info)
 {
+    if (afc_active())
+        return MoonrakerPrinterAgent::push_filament_info(dev_id, info);
     if (!ensure_device_info(dev_id))
         return false;
 

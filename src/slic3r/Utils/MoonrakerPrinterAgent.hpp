@@ -235,6 +235,10 @@ protected:
                          const std::string&           api_key,
                          const std::function<bool()>& cancelled,
                          nlohmann::json&              lane_data) const;
+    // AFC owns the slots of any printer it runs on, so agents that read their vendor's own slots try
+    // it first. GETs lane_data and applies it as apply_lane_filament_info() does.
+    bool fetch_afc_filament_info();
+    bool afc_active() const { return m_filament_dialect == MoonrakerFilamentDialect::Dialect::afc_lane_data; }
 
     struct MoonrakerDeviceInfo
     {
@@ -446,6 +450,7 @@ private:
     // System-specific filament fetch methods
     bool fetch_hh_filament_info(std::vector<AmsTrayData>& trays, int& max_lane_index);
     bool fetch_moonraker_filament_data(std::vector<AmsTrayData>& trays, int& max_lane_index);
+    void publish_afc_lanes(const std::vector<AmsTrayData>& lanes, int max_lane_index);
     bool fetch_creality_cfs_data(std::vector<AmsTrayData>& trays, int& max_lane_index);
     // Dialect of the last successful fetch; published with the slots so a send can re-confirm it.
     MoonrakerFilamentDialect::Dialect m_filament_dialect = MoonrakerFilamentDialect::Dialect::none;
