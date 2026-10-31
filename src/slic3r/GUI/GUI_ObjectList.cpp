@@ -223,6 +223,24 @@ ObjectList::ObjectList(wxWindow* parent) :
     //BBS: add part plate related event
     //Bind(EVT_PARTPLATE_LIST_PLATE_SELECT, &ObjectList::on_select_plate, this);
 
+#ifdef __WXOSX__
+    Bind(wxEVT_LEFT_DOWN, [this](wxMouseEvent& event) {
+        wxDataViewItem item;
+        wxDataViewColumn* column = nullptr;
+        HitTest(event.GetPosition(), item, column);
+        if (item.IsOk() && column != nullptr && column->GetModelColumn() == colFilament) {
+            CallAfter([this, item] {
+                if (GetSelectedItemsCount() != 1 || GetSelection() != item)
+                    return;
+
+                open_filament_editor(item);
+            });
+        }
+
+        event.Skip();
+    });
+#endif
+
     // describe control behavior
     Bind(wxEVT_DATAVIEW_SELECTION_CHANGED, [this](wxDataViewEvent& event) {
         // detect the current mouse position here, to pass it to list_manipulation() method
@@ -230,10 +248,7 @@ ObjectList::ObjectList(wxWindow* parent) :
         if (!GetScreenRect().Contains(get_mouse_state().GetPosition())) {
             return;
         }
-#ifndef __WXOSX__
         const wxPoint mouse_pos = this->get_mouse_position_in_control();
-#endif
-
 #ifndef __APPLE__
         // On Windows and Linux:
         // It's not invoked KillFocus event for "temporary" panels (like "Manipulation panel", "Settings", "Layer ranges"),
@@ -267,20 +282,6 @@ ObjectList::ObjectList(wxWindow* parent) :
         else {
   	      	wxDataViewItem    new_selected_item  = event.GetItem();
             // BBS: use wxDataViewCtrl's internal mechanism
-#if 0
-#ifdef __WXMSW__
-			// Workaround for entering the column editing mode on Windows. Simulate keyboard enter when another column of the active line is selected.
-		    wxDataViewItem    item;
-		    wxDataViewColumn *col;
-		    this->HitTest(this->get_mouse_position_in_control(), item, col);
-		    new_selected_column = (col == nullptr) ? -1 : (int)col->GetModelColumn();
-	        if (new_selected_item == m_last_selected_item && m_last_selected_column != -1 && m_last_selected_column != new_selected_column) {
-	        	// Mouse clicked on another column of the active row. Simulate keyboard enter to enter the editing mode of the current column.
-	        	wxUIActionSimulator sim;
-				sim.Char(WXK_RETURN);
-	        }
-#endif //__WXMSW__
-#endif
 	        m_last_selected_item = new_selected_item;
         }
 #ifdef __WXMSW__
@@ -302,8 +303,9 @@ ObjectList::ObjectList(wxWindow* parent) :
             m_painted_modifier_id = ObjectID();
             selection_changed();
         }
+
 #ifndef __WXMSW__
-        set_tooltip_for_item(this->get_mouse_position_in_control());
+        set_tooltip_for_item(mouse_pos);
 #endif //__WXMSW__
 
 #ifndef __WXOSX__
@@ -466,7 +468,15 @@ void ObjectList::create_objects_ctrl()
         wxALIGN_CENTER_HORIZONTAL, 0);
 
     // column Extruder of the view control:
-    BitmapChoiceRenderer* bmp_choice_renderer = new BitmapChoiceRenderer();
+    BitmapChoiceRenderer* bmp_choice_renderer = new BitmapChoiceRenderer(wxOSX ? wxDATAVIEW_CELL_EDITABLE : wxDATAVIEW_CELL_ACTIVATABLE);
+#ifndef __WXOSX__
+    bmp_choice_renderer->set_activate_cell_function([this](const wxDataViewItem& item) {
+        CallAfter([this, item] {
+            if (GetSelectedItemsCount() == 1 && GetSelection() == item)
+                open_filament_editor(item);
+        });
+    });
+#endif
     const auto get_filament_context_item = [this]() {
 #ifdef __WXOSX__
         return m_filament_editor_item.IsOk() ? m_filament_editor_item : GetSelection();
@@ -504,18 +514,10 @@ void ObjectList::create_objects_ctrl()
         wxALIGN_CENTER_HORIZONTAL, 0);
 
 
-    // On macOS, bypass wxDataViewCtrl::EditItem() for this custom renderer to avoid
-    // native text editing of wxCustomRendererObject.
     this->Bind(wxEVT_DATAVIEW_ITEM_ACTIVATED, [this](wxDataViewEvent& event) {
-        if (event.GetColumn() == colFilament) {
-#ifdef __WXOSX__
-            start_filament_editor(event.GetItem());
-#else
-            // Trigger the editor opening manually
-            this->EditItem(event.GetItem(), GetColumn(colFilament));
-#endif
+        // Do not treat a double-click on the filament cell as an object-row activation.
+        if (event.GetColumn() == colFilament)
             return;
-        }
 
         // Double-clicking an object/part/instance row frames it in the 3D view,
         // matching the "Fit camera to scene or selected object" canvas button.
@@ -6987,6 +6989,22 @@ void ObjectList::ItemValueChanged(wxDataViewEvent &event)
     }
 }
 
+void ObjectList::open_filament_editor(const wxDataViewItem& item)
+{
+#ifdef __WXOSX__
+    start_filament_editor(item);
+#else
+    auto* column = GetColumn(colFilament);
+    auto* renderer = column->GetRenderer();
+    if (renderer->GetEditorCtrl())
+        return;
+    const wxDataViewCellMode mode = renderer->GetMode();
+    renderer->SetMode(wxDATAVIEW_CELL_EDITABLE);
+    EditItem(item, column);
+    renderer->SetMode(mode);
+#endif
+}
+
 #ifdef __WXOSX__
 bool ObjectList::is_live_model_item(wxDataViewItem item) const
 {
@@ -7044,9 +7062,8 @@ void GUI::ObjectList::OnStartEditing(wxDataViewEvent &event)
 
         event.Veto();
         CallAfter([this, item] {
-            if (!is_live_model_item(item))
-                return;
-            start_filament_editor(item);
+            if (is_live_model_item(item))
+                start_filament_editor(item);
         });
         return;
     }
