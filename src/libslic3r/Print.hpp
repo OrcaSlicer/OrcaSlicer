@@ -1406,6 +1406,10 @@ public:
     bool is_BBL_printer() const { return m_machine.is_bambu(); }
     const Machine& machine() const { return m_machine; }
     void set_machine(const Machine& machine) { m_machine = machine; }
+    // Whether the custom G-codes of the plate switch the tool by layer for objects printing with one, as apply() found
+    // them. The steps read this rather than the custom G-codes, which apply() replaces without stopping them unless the
+    // tool changes change.
+    bool has_custom_tool_overrides() const { return m_custom_tool_overrides; }
     WipeTowerType wipe_tower_type() const { return is_BBL_printer() ? WipeTowerType::Type1 : m_config.wipe_tower_type.value; }
     // The printer's multi-material hardware, built by apply() from the config and the reported capabilities. A reader
     // keeps the pointer while it reads, because apply() swaps in a new topology when the hardware changes.
@@ -1609,6 +1613,7 @@ private:
     Vec3d                                   m_shrinkage_compensation { Vec3d::Ones() };
     
     Machine m_machine;
+    bool m_custom_tool_overrides = false;
 
     // Ordered collections of extrusion paths to build skirt loops and brim.
     ExtrusionEntityCollection               m_skirt;
