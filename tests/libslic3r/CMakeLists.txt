@@ -54,6 +54,7 @@ add_executable(${_TEST_NAME}_tests
     test_discovery_policy.cpp
     test_preset_setting_id.cpp
     test_preset_diff.cpp
+    test_publish_settings.cpp
     test_vendor_cache.cpp
     test_preset_options.cpp
     test_edge_grid.cpp
@@ -65,6 +66,7 @@ add_executable(${_TEST_NAME}_tests
     test_adaptive_infill_field.cpp
     test_geometry.cpp
     test_kdtree.cpp
+    test_lightning.cpp
     test_imex_arrange.cpp
     test_imex_helpers.cpp
     test_imex_zones.cpp

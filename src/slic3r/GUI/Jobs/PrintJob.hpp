@@ -23,6 +23,7 @@ class PrintPrepareData
 {
 public:
     bool            is_from_plater = true;
+    bool            use_3mf = false;
     int             plate_idx;
     boost::filesystem::path _3mf_path;
     boost::filesystem::path _3mf_config_path;
