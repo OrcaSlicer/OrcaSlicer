@@ -1371,7 +1371,7 @@ int NetworkAgent::start_send_gcode_to_sdcard(PrintParams params, OnUpdateStatusF
     PrinterSessionTransfer transfer(lan ? session.token : nullptr);
     if (lan && !transfer) return BAMBU_NETWORK_ERR_CONNECTION_TO_PRINTER_FAILED;
     if (auto printer = lan ? session.agent : get_printer_agent()) {
-        if (auto* moonraker = dynamic_cast<MoonrakerPrinterAgent*>(printer.get()))
+        if (auto* moonraker = use_3mf ? dynamic_cast<MoonrakerPrinterAgent*>(printer.get()) : nullptr)
             return moonraker->start_send_gcode_to_sdcard(std::move(params), update_fn, cancel_fn, wait_fn, use_3mf);
         return printer->start_send_gcode_to_sdcard(std::move(params), update_fn, cancel_fn, wait_fn);
     }
@@ -1385,7 +1385,7 @@ int NetworkAgent::start_local_print(PrintParams params, OnUpdateStatusFn update_
     PrinterSessionTransfer transfer(lan ? session.token : nullptr);
     if (lan && !transfer) return BAMBU_NETWORK_ERR_CONNECTION_TO_PRINTER_FAILED;
     if (auto printer = lan ? session.agent : get_printer_agent()) {
-        if (auto* moonraker = dynamic_cast<MoonrakerPrinterAgent*>(printer.get()))
+        if (auto* moonraker = use_3mf ? dynamic_cast<MoonrakerPrinterAgent*>(printer.get()) : nullptr)
             return moonraker->start_local_print(std::move(params), update_fn, cancel_fn, use_3mf);
         return printer->start_local_print(std::move(params), update_fn, cancel_fn);
     }
