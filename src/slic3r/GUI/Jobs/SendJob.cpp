@@ -341,7 +341,7 @@ void SendJob::process(Ctl &ctl)
             // try to send local with record
             BOOST_LOG_TRIVIAL(info) << "send_job: try to send gcode to printer";
             ctl.update_status(curr_percent, _u8L("Sending G-code file over LAN"));
-            result = agent->start_send_gcode_to_sdcard(params, update_fn, cancel_fn, nullptr);
+            result = agent->start_send_gcode_to_sdcard(params, update_fn, cancel_fn, nullptr, job_data.use_3mf);
             if (result == BAMBU_NETWORK_ERR_FTP_UPLOAD_FAILED) {
                 params.comments = "upload_failed";
             } else {
@@ -365,7 +365,7 @@ void SendJob::process(Ctl &ctl)
                     if(this->has_sdcard) {
                         // means the sdcard is abnormal but can be used option is enabled
                          ctl.update_status(curr_percent, _u8L("Sending G-code file over LAN, but the Storage in the printer is abnormal and print-issues may be caused by this."));
-                         result = agent->start_send_gcode_to_sdcard(params, update_fn, cancel_fn, nullptr);
+                         result = agent->start_send_gcode_to_sdcard(params, update_fn, cancel_fn, nullptr, job_data.use_3mf);
                         break;
                     }
                     ctl.update_status(curr_percent, _u8L("The Storage in the printer is abnormal. Please replace it with a normal Storage before sending to printer."));
@@ -375,7 +375,7 @@ void SendJob::process(Ctl &ctl)
                     return;
                 case DevStorage::SdcardState::HAS_SDCARD_NORMAL:
                     ctl.update_status(curr_percent, _u8L("Sending G-code file over LAN"));
-                    result = agent->start_send_gcode_to_sdcard(params, update_fn, cancel_fn, nullptr);       
+                    result = agent->start_send_gcode_to_sdcard(params, update_fn, cancel_fn, nullptr, job_data.use_3mf);
                     break;
                 default:
                     ctl.update_status(curr_percent, _u8L("Encountered an unknown error with the Storage status. Please try again."));

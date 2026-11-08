@@ -26,6 +26,7 @@
 #include "IPrinterAgent.hpp"
 #include "BBLNetworkPlugin.hpp"
 #include "BBLPrinterAgent.hpp"
+#include "MoonrakerPrinterAgent.hpp"
 #include "NetworkAgentFactory.hpp"
 #include "bambu_networking.hpp"
 
@@ -1363,25 +1364,31 @@ int NetworkAgent::start_local_print_with_record(PrintParams params, OnUpdateStat
     return -1;
 }
 
-int NetworkAgent::start_send_gcode_to_sdcard(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn)
+int NetworkAgent::start_send_gcode_to_sdcard(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn, bool use_3mf)
 {
     const bool lan = params.connection_type == "lan";
     const auto session = m_printer_sessions.find(params.dev_id);
     PrinterSessionTransfer transfer(lan ? session.token : nullptr);
     if (lan && !transfer) return BAMBU_NETWORK_ERR_CONNECTION_TO_PRINTER_FAILED;
-    if (auto printer = lan ? session.agent : get_printer_agent())
-        return printer->start_send_gcode_to_sdcard(params, update_fn, cancel_fn, wait_fn);
+    if (auto printer = lan ? session.agent : get_printer_agent()) {
+        if (auto* moonraker = dynamic_cast<MoonrakerPrinterAgent*>(printer.get()))
+            return moonraker->start_send_gcode_to_sdcard(std::move(params), update_fn, cancel_fn, wait_fn, use_3mf);
+        return printer->start_send_gcode_to_sdcard(std::move(params), update_fn, cancel_fn, wait_fn);
+    }
     return -1;
 }
 
-int NetworkAgent::start_local_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn)
+int NetworkAgent::start_local_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, bool use_3mf)
 {
     const bool lan = params.connection_type == "lan";
     const auto session = m_printer_sessions.find(params.dev_id);
     PrinterSessionTransfer transfer(lan ? session.token : nullptr);
     if (lan && !transfer) return BAMBU_NETWORK_ERR_CONNECTION_TO_PRINTER_FAILED;
-    if (auto printer = lan ? session.agent : get_printer_agent())
-        return printer->start_local_print(params, update_fn, cancel_fn);
+    if (auto printer = lan ? session.agent : get_printer_agent()) {
+        if (auto* moonraker = dynamic_cast<MoonrakerPrinterAgent*>(printer.get()))
+            return moonraker->start_local_print(std::move(params), update_fn, cancel_fn, use_3mf);
+        return printer->start_local_print(std::move(params), update_fn, cancel_fn);
+    }
     return -1;
 }
 
