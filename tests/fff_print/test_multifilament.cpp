@@ -2918,13 +2918,105 @@ void with_mix(DynamicPrintConfig &config, const std::string &components)
 }
 } // namespace
 
+namespace {
+// "; nozzle <diameter> for <tool>" lines from a change_filament_gcode that reports the incoming tool's nozzle.
+std::set<std::string> nozzle_lines(const std::string &gcode)
+{
+    std::set<std::string> lines;
+    std::istringstream stream(gcode);
+    for (std::string line; std::getline(stream, line);)
+        if (line.rfind("; nozzle ", 0) == 0)
+            lines.insert(line);
+    return lines;
+}
+} // namespace
+
+// Upstream honours a manual filament map on any multi-extruder printer; decoupling keeps that.
+TEST_CASE("A plate's manual filament map decides the tool, and so the nozzle, of each filament", "[MultiFilament]") {
+    DynamicPrintConfig config = multifilament_config(3, {
+        { "nozzle_diameter",                "0.4,0.4,0.6" },
+        { "single_extruder_multi_material", "0" },
+        { "filament_map_mode",              "Manual" },
+        { "filament_map",                   "3,1,2" },
+        { "wall_filament",                  "1" },
+        { "sparse_infill_filament",         "2" },
+        { "solid_infill_filament",          "3" },
+        { "enable_prime_tower",             "1" },
+        { "change_filament_gcode",          "; nozzle {nozzle_diameter[next_extruder]} for {next_extruder}" },
+    });
+    Model model;
+    Print print;
+    Slic3r::Test::init_print({ TestMesh::cube_with_hole }, print, model, config);
+    // Filament 1 prints as T2 on the 0.6 nozzle, filaments 2 and 3 as T0 and T1.
+    const FilamentCompaction &compaction = print.filament_compaction();
+    CHECK(compaction.tool_of_slot(0) == 2);
+    CHECK(compaction.tool_of_slot(1) == 0);
+    CHECK(compaction.tool_of_slot(2) == 1);
+    const std::string gcode = Slic3r::Test::gcode(print);
+    CHECK(commanded_tools(gcode, 3) == std::set<int>{ 0, 1, 2 });
+    CHECK(nozzle_lines(gcode) == std::set<std::string>{ "; nozzle 0.4 for 0", "; nozzle 0.4 for 1", "; nozzle 0.6 for 2" });
+}
+
+// Snapmaker U1 0.4+0.6: tools 1 and 2 at 0.4 mm, 3 and 4 at 0.6 mm. A plate using filaments
+// 1, 2, 3 and 5 keeps 1-3 on their tools and prints filament 5 from the free 0.6 mm tool.
+TEST_CASE("A filament past the last tool prints from the free tool and its nozzle", "[MultiFilament]") {
+    DynamicPrintConfig config = multifilament_config(5, {
+        { "nozzle_diameter",                "0.4,0.4,0.6,0.6" },
+        { "single_extruder_multi_material", "0" },
+        { "outer_wall_filament_id",         1 },
+        { "sparse_infill_filament_id",      2 },
+        { "internal_solid_filament_id",     3 },
+        { "enable_prime_tower",             "0" },
+        { "layer_change_gcode",             "G92 E0" },
+        { "change_filament_gcode",          "; nozzle {nozzle_diameter[next_extruder]} for {next_extruder}" },
+    });
+    const std::vector<std::vector<Slic3r::ConfigBase::SetDeserializeItem>> overrides { { { "extruder", "5" } } };
+    Model model;
+    Print print;
+    Slic3r::Test::init_print(std::vector<TriangleMesh>{ mesh(TestMesh::cube_with_hole) }, print, model, config, &overrides);
+    CHECK(print.filament_compaction().tool_of_slot(4) == 3);
+    const std::string gcode = Slic3r::Test::gcode(print);
+    CHECK(commanded_tools(gcode, 5) == std::set<int>{ 0, 1, 2, 3 });
+    CHECK(nozzle_lines(gcode).count("; nozzle 0.6 for 3") == 1);
+}
+
+TEST_CASE("Two used filaments assigned to one tool are refused before slicing", "[MultiFilament][FilamentCompaction]") {
+    const DynamicPrintConfig config = four_tool_config({ { "filament_map_mode", "Manual" }, { "filament_map", "2,2,3,4,5,6,7,8" } });
+    const auto overrides = one_filament_each({ "1", "2" });
+    Model model;
+    Print print;
+    Slic3r::Test::init_print(std::vector<TriangleMesh>{ cube(20), cube(20) }, print, model, config, &overrides);
+    const std::string error = print.validate().string;
+    INFO(error);
+    CHECK(error.find("both assigned to tool 2") != std::string::npos);
+}
+
+TEST_CASE("A filament harder than its tool's nozzle is warned about", "[MultiFilament][FilamentCompaction]") {
+    // Filament 1 (55 HRC) prints from tool 1, a stainless steel nozzle.
+    const DynamicPrintConfig config = four_tool_config({ { "nozzle_type", "stainless_steel,hardened_steel,stainless_steel,stainless_steel" },
+                                                          { "required_nozzle_HRC", "55,0,0,0,0,0,0,0" } });
+    const auto overrides = one_filament_each({ "1" });
+    Model model;
+    Print print;
+    Slic3r::Test::init_print(std::vector<TriangleMesh>{ cube(20) }, print, model, config, &overrides);
+    std::vector<StringObjectException> warnings;
+    REQUIRE(print.validate(&warnings).string.empty());
+    std::vector<std::string> hardness;
+    for (const StringObjectException &w : warnings)
+        if (w.string.find("HRC") != std::string::npos)
+            hardness.push_back(w.string);
+    REQUIRE(hardness.size() == 1);
+    INFO(hardness.front());
+    CHECK(hardness.front().find("tool 1") != std::string::npos);
+}
+
 // normalize_fdm_1 must produce the maps Print::update_filament_maps_to_config() writes back after
 // slicing, or every reapply reports a diff.
-TEST_CASE("A toolchanger plate that fits its tools keeps their numbers and reapplies unchanged", "[MultiFilament]") {
+TEST_CASE("A toolchanger plate that fits its tools reapplies unchanged", "[MultiFilament]") {
     using Items = std::vector<Slic3r::ConfigBase::SetDeserializeItem>;
-    const auto [name, items] = GENERATE(table<const char*, Items>({
-        { "stray manual map", { { "filament_map_mode", "Manual" }, { "filament_map", "3,1,2,4,2" } } },
-        { "automatic map",    {} },
+    const auto [name, items, tools] = GENERATE(table<const char*, Items, std::set<int>>({
+        { "manual map",    { { "filament_map_mode", "Manual" }, { "filament_map", "3,1,2,4,2" } }, { 0, 2, 3 } },
+        { "automatic map", {}, { 0, 1, 3 } },
     }));
 
     DYNAMIC_SECTION(name) {
@@ -2942,7 +3034,7 @@ TEST_CASE("A toolchanger plate that fits its tools keeps their numbers and reapp
         Model model;
         Print print;
         Slic3r::Test::init_print({ TestMesh::cube_with_hole }, print, model, config);
-        CHECK(commanded_tools(Slic3r::Test::gcode(print), 5) == std::set<int>{ 0, 1, 3 });
+        CHECK(commanded_tools(Slic3r::Test::gcode(print), 5) == tools);
         CHECK((int) print.apply(model, config) == (int) PrintBase::APPLY_STATUS_UNCHANGED);
     }
 }
