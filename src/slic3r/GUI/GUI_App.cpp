@@ -4232,8 +4232,7 @@ void GUI_App::set_live_printer_agent(std::shared_ptr<IPrinterAgent> agent)
     // a standalone helper. Pass nullptr to clear the selection.
     if (DeviceManager* dev = getDeviceManager())
     {
-        // why: the swap tears the connection down, it is not the user leaving that printer, so it
-        // stays remembered under the outgoing agent and reconnects when that agent is live again
+        // Changing the visible agent does not forget the outgoing agent's selected printer.
         const std::string last_machine = dev->get_user_last_machine();
         dev->set_selected_machine(""); // Release the view; owned LAN sessions remain retained.
         dev->record_user_last_machine(last_machine);
