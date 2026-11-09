@@ -663,6 +663,7 @@ private:
     // Opt-in local toolbar styling; no timer is started for normal launches.
     wxTimer m_toolbar_style_timer;
     std::uint64_t m_toolbar_style_revision{0};
+    std::optional<float> m_fitted_toolbar_icon_scale;
     // True during the frame the timer requested, which is not counted.
     bool m_fps_overlay_tick{ false };
     LayersEditing m_layers_editing;

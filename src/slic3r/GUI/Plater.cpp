@@ -8153,6 +8153,7 @@ struct Plater::priv
 #endif // ENABLE_ENVIRONMENT_MAP
     Mouse3DController mouse3d_controller;
     bool mouse3d_active {false};
+    wxSize suspended_size;
     View3D* view3D;
     // BBS
     //GLToolbar view_toolbar;
@@ -16978,6 +16979,7 @@ void Plater::suspend_project()
     if (is_active_project()) checkpoint_project();
     p->background_process_timer.Stop();
     p->auto_reslice_timer.Stop();
+    p->suspended_size = GetSize();
     if (p->mouse3d_active) {
         p->mouse3d_controller.shutdown();
         p->mouse3d_active = false;
@@ -16990,9 +16992,9 @@ void Plater::resume_project()
         p->mouse3d_controller.init();
         p->mouse3d_active = true;
     }
-    // The retained workspace was resized while hidden. Refresh its AUI panes
-    // after mapping it, including Preview's canvas and summary placement.
-    p->update_sidebar(true);
+    // A retained workspace resized while hidden needs its AUI panes refreshed after
+    // mapping it, including Preview's canvas and summary placement.
+    p->update_sidebar(GetSize() != p->suspended_size);
     p->set_current_canvas_as_dirty();
     update_title_dirty_status();
 }
@@ -20658,6 +20660,19 @@ void Plater::select_view(const std::string& direction) { p->select_view(directio
 
 //BBS: add no_slice logic
 void Plater::select_view_3D(const std::string& name, bool no_slice) { p->select_view_3D(name, no_slice); }
+
+void Plater::show_retained_view(bool preview)
+{
+    wxPanel* panel = preview ? static_cast<wxPanel*>(p->preview) : static_cast<wxPanel*>(p->view3D);
+    // A retained project's object list and settings still match its selection, so a view
+    // it was already showing needs no selection refresh.
+    if (preview || p->current_panel != panel) {
+        p->select_view_3D(preview ? "Preview" : "3D", true);
+        return;
+    }
+    p->set_current_panel(panel, true);
+    p->apply_free_camera_correction(false);
+}
 
 void Plater::reload_paint_after_background_process_apply() {
     p->preview->set_reload_paint_after_background_process_apply(true);
