@@ -537,6 +537,8 @@ public:
     void select_view(const std::string& direction);
     //BBS: add no_slice logic
     void select_view_3D(const std::string& name, bool no_slice = true);
+    // Shows a retained project's Prepare or Preview view when its project becomes active.
+    void show_retained_view(bool preview);
 
     void reload_paint_after_background_process_apply();
     bool is_preview_shown() const;

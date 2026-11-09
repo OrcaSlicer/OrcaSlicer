@@ -11381,6 +11381,12 @@ void GLCanvas3D::_check_and_update_toolbar_icon_scale()
         return;
     }
 
+    // The fitted size is shared by the application, but each project's canvas can have its own
+    // width. Start from the size this canvas last fitted, so showing it again does not rebuild
+    // its icon textures for another canvas's size and then once more for its own.
+    if (m_fitted_toolbar_icon_scale && *m_fitted_toolbar_icon_scale != wxGetApp().toolbar_icon_scale())
+        wxGetApp().set_auto_toolbar_icon_scale(*m_fitted_toolbar_icon_scale);
+
     float scale = wxGetApp().toolbar_icon_scale() * get_scale();
     Size cnv_size = get_canvas_size();
 
@@ -11446,8 +11452,11 @@ void GLCanvas3D::_check_and_update_toolbar_icon_scale()
     new_scale /= get_scale();
     // Only a canvas with toolbars to fit sets the shared size: a collapse button alone (the Design
     // tab's canvas) always fits at the largest.
-    if (items_cnt > collapse_toolbar.get_visible_items_cnt() && fabs(new_scale - scale) > 0.05) // scale is changed by 5% and more
-        wxGetApp().set_auto_toolbar_icon_scale(new_scale);
+    if (items_cnt > collapse_toolbar.get_visible_items_cnt()) {
+        if (fabs(new_scale - scale) > 0.05) // scale is changed by 5% and more
+            wxGetApp().set_auto_toolbar_icon_scale(new_scale);
+        m_fitted_toolbar_icon_scale = wxGetApp().toolbar_icon_scale();
+    }
 }
 
 static void queue_stage_action(wxGLCanvas* canvas, std::function<void(Plater&)> action)

@@ -493,7 +493,7 @@ bool ProjectTabs::activate(std::size_t index)
         }
         attach_pages();
         m_frame.select_tab(m_workspaces[index]->view);
-        m_frame.m_plater->select_view_3D(incoming.view == TAB_ID_PREVIEW ? "Preview" : "3D", true);
+        m_frame.m_plater->show_retained_view(incoming.view == TAB_ID_PREVIEW);
         m_frame.m_plater->resume_project();
         m_frame.Layout();
         committed = true;
