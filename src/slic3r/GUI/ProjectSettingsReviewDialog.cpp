@@ -30,8 +30,9 @@ bool warn_about_project_settings(Plater& plater, const std::string& file_name, c
                                  bool check_gcode, bool can_cancel)
 {
     AppConfig& app_config = *wxGetApp().app_config;
-    check_gcode = check_gcode && app_config.get("no_warn_when_modified_gcodes") != "true";
-    const ProjectSettingsCheck check = check_project_settings(*wxGetApp().preset_bundle, file_name, settings, check_gcode);
+    const bool warn_modified_gcode = app_config.get("no_warn_when_modified_gcodes") != "true";
+    const ProjectSettingsCheck check = check_project_settings(*wxGetApp().preset_bundle, file_name, settings, check_gcode,
+                                                              warn_modified_gcode);
 
     const bool modified = !check.modified_gcode.empty();
     if (modified || !check.unknown_presets.empty()) {
@@ -47,7 +48,8 @@ bool warn_about_project_settings(Plater& plater, const std::string& file_name, c
         MessageDialog dialog(&plater, message, modified ? _L("Modified G-code") : _L("Customized Preset"),
                              can_cancel ? wxOK | wxCANCEL : wxOK);
         if (can_cancel) dialog.SetButtonLabel(wxID_OK, _L("Import"));
-        dialog.show_dsa_button();
+        // Only the modified G-code warning can be turned off.
+        if (modified) dialog.show_dsa_button();
         const int choice = dialog.ShowModal();
         if (dialog.get_checkbox_state()) app_config.set("no_warn_when_modified_gcodes", "true");
         if (can_cancel && choice != wxID_OK) return false;

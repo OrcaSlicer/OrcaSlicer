@@ -55,7 +55,8 @@ ProjectSettingsReview review_project_settings(const ConfigSubstitutionContext& s
 }
 
 ProjectSettingsCheck check_project_settings(PresetBundle& presets, const std::string& file_name,
-                                            const DynamicPrintConfig& settings, bool check_gcode)
+                                            const DynamicPrintConfig& settings, bool check_gcode,
+                                            bool warn_modified_gcode)
 {
     ProjectSettingsCheck check;
     // The values are checked as loaded; the presets are compared once normalized.
@@ -69,7 +70,7 @@ ProjectSettingsCheck check_project_settings(PresetBundle& presets, const std::st
     Preset::normalize(config);
     std::set<std::string> found;
     const int result = presets.validate_presets(file_name, config, found);
-    if (result == VALIDATE_PRESETS_MODIFIED_GCODES)
+    if (result == VALIDATE_PRESETS_MODIFIED_GCODES && warn_modified_gcode)
         check.modified_gcode.assign(found.begin(), found.end());
     else if (result == VALIDATE_PRESETS_PRINTER_NOT_FOUND || result == VALIDATE_PRESETS_FILAMENTS_NOT_FOUND)
         check.unknown_presets.assign(found.begin(), found.end());
