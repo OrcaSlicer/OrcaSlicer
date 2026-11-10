@@ -126,7 +126,7 @@ TEST_CASE("Repeated CC2 sightings and DHCP changes preserve saved identity profi
     CHECK(saved[0].preset==printer.preset);
     CHECK(saved[0].name==printer.name);
     CHECK(saved[0].port==8088);
-    CHECK(saved[0].address=="192.168.50.20");
+    CHECK(saved[0].address=="192.168.50.10"); // Another address only becomes pending in SavedPrinters.
     update.serial="OTHER-CC2";
     CHECK(merge_discovered_printer(saved,update));
     CHECK(saved.size()==2);

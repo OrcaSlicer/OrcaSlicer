@@ -53,6 +53,14 @@ struct SavedPrinterEdit
 // configuration; projects refer to a printer only through destination(). Each
 // operation keeps those sections consistent and returns the effects callers apply
 // to plates and device sessions. Not thread-safe; use from one thread.
+//
+// A saved printer's credentials go only to its saved address. Discovery replies
+// are unauthenticated and serials are not secret, so a sighting never changes a
+// saved printer's name, address, port, profile or credentials. A reply from the
+// saved address refreshes only the setup the printer reports; one from another
+// address is held as pending until the user confirms that exact address after
+// seeing it beside the saved one. Until then, checks and the connection derived
+// from the entry use the saved address.
 class SavedPrinters
 {
 public:
@@ -102,9 +110,20 @@ public:
     // its plates used. The alias remains so the printer keeps that identity if it
     // is added again; the panel serial remains in ElegooLink's shared cache.
     std::string remove(const DiscoveredPrinter& printer);
-    // Discovery saw an added printer again, e.g. at a new DHCP address. Its
-    // profile, code, pin and destination are kept. False when it is not saved.
-    bool repair_address(const DiscoveredPrinter& sighting);
+
+    // Discovery saw an added printer again. At its saved address the sighting
+    // refreshes only the reported setup (local control, LAN-only mode, whether a
+    // code is needed) and withdraws a pending address. Elsewhere, e.g. after a DHCP
+    // change, it writes nothing and its address becomes pending. True when the
+    // saved setup or the pending address changed.
+    bool record_sighting(const DiscoveredPrinter& sighting);
+    // The address a sighting proposed for this saved printer, until it is applied
+    // or the printer is added again, edited or removed.
+    std::optional<std::string> pending_address(const DiscoveredPrinter& printer) const;
+    // Plans the move to `address` after the user confirmed it, having seen it beside
+    // the saved one. Only the address changes. Invalid unless `address` is still the
+    // pending one, so a later sighting cannot redirect a confirmation.
+    SavedPrinterEdit plan_confirmed_address(const DiscoveredPrinter& printer, const std::string& address);
 
 private:
     AppConfig& m_config;
@@ -112,6 +131,7 @@ private:
     std::optional<std::map<std::string, std::string>> m_repaired;
     std::vector<DiscoveredPrinter> m_printers;
     std::map<std::string, std::size_t> m_by_key;
+    std::map<std::string, std::string> m_pending; // Key to an unverified address.
     bool m_valid = false;
 
     void set_panel_serial(const DiscoveredPrinter& printer, const std::string& serial);

@@ -140,16 +140,31 @@ TEST_CASE("A cloud-bound printer is found without promising a local connection",
     CHECK_FALSE(printer->local_control);
 }
 
-TEST_CASE("A saved printer follows its serial to a new address and retains its profile", "[DiscoveredPrinter]")
+TEST_CASE("A sighting at a new address keeps an added printer's name, address and profile", "[DiscoveredPrinter]")
 {
     auto first = *parse_bambu_printer_notice(notice, "192.168.1.20");
     first.preset = "Bambu Lab A2L 0.4 nozzle";
+    first.name = "Named by the user";
     std::vector<DiscoveredPrinter> printers{first};
     CHECK_FALSE(merge_discovered_printer(printers, *parse_bambu_printer_notice(notice, "192.168.1.21")));
     REQUIRE(printers.size() == 1);
-    CHECK(printers[0].address == "192.168.1.21");
+    CHECK(printers[0].address == first.address);
+    CHECK(printers[0].port == first.port);
+    CHECK(printers[0].name == first.name);
     CHECK(printers[0].preset == first.preset);
     CHECK(printers[0].key() == first.key());
+}
+
+TEST_CASE("A printer not added yet follows its latest sighting", "[DiscoveredPrinter]")
+{
+    const auto first = *parse_bambu_printer_notice(notice, "192.168.1.20");
+    auto moved = *parse_bambu_printer_notice(notice, "192.168.1.21");
+    moved.name = "Renamed on the printer";
+    std::vector<DiscoveredPrinter> printers{first};
+    CHECK_FALSE(merge_discovered_printer(printers, moved));
+    REQUIRE(printers.size() == 1);
+    CHECK(printers[0].address == "192.168.1.21");
+    CHECK(printers[0].name == moved.name);
 }
 
 TEST_CASE("A generic Flashforge rescan retains the explicitly selected model and nozzle", "[DiscoveredPrinter]")
@@ -165,7 +180,7 @@ TEST_CASE("A generic Flashforge rescan retains the explicitly selected model and
     REQUIRE(printers.size() == 1);
     CHECK(printers[0].model == saved.model);
     CHECK(printers[0].preset == saved.preset);
-    CHECK(printers[0].address == scanned.address);
+    CHECK(printers[0].address == saved.address);
 }
 
 TEST_CASE("Two vendors or serials remain separate devices at the same address", "[DiscoveredPrinter]")

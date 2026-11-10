@@ -284,7 +284,7 @@ viewed, releasing camera streams and page timers independently of native session
 
 `[ElegooDiscovery]` covers the pure CC2 parser and production scan loop with fake
 clock/transport: setup flags, malformed/unrelated/oversized/off-subnet replies,
-serial merging, DHCP updates, cancellation, deduplication, packet/result budgets
+serial merging that keeps a saved endpoint, cancellation, deduplication, packet/result budgets
 and concurrent completion accounting. No fake opens even loopback sockets.
 
 `[ElegooLink]` exercises actual saved-connection projection, host construction,

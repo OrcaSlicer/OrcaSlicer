@@ -591,6 +591,23 @@ void update_hidden_projects(const PrinterPlateUpdate& update)
     update_hidden_projects([update](Plater& project) { return update_printer_plates(project, update, true); });
 }
 
+// Writes a valid saved-printer change and applies its effects: a new connection
+// drops the old control session and machine record, and the printer's plates in
+// every open project follow it.
+void apply_printer_edit(const SavedPrinterEdit& change, const PrinterPlateUpdate& update)
+{
+    if (change.reconnect)
+        if (auto* agent = wxGetApp().getAgent()) agent->forget_printer_session(device_id(change.current));
+    if (!change.forget_device_id.empty())
+        if (auto* dev = wxGetApp().getDeviceManager()) dev->erase_local_machine(change.forget_device_id);
+    saved_store().apply(change);
+    printer_monitor().forget(change.current.key());
+    update_printer_plates(*wxGetApp().plater(), update, false);
+    wxGetApp().plater()->set_plater_dirty(true);
+    update_hidden_projects(update);
+    wxGetApp().app_config->save();
+}
+
 wxDEFINE_EVENT(EVT_PRINTER_SCAN, wxThreadEvent);
 // A printer the scan found, or its end and whether it could search the network.
 struct ScanUpdate {
@@ -704,7 +721,8 @@ private:
         const bool lan_mode = printer_family(p.vendor).reports_lan_mode;
         m_list->SetItem(row, 3, lan_mode && !p.local_control ? _L("Check LAN mode") :
             lan_mode && discovered_printer_requires_code(p) && saved_code(p).empty() ?
-                _L("Access code needed") : p.preset.empty() ? _L("Found") : _L("Added"));
+                _L("Access code needed") : p.preset.empty() ? _L("Found") :
+            saved_store().pending_address(p) ? _L("New address") : _L("Added"));
     }
     // Takes a valid printer: PrinterScan reports only valid sightings.
     void receive(DiscoveredPrinter p)
@@ -712,11 +730,12 @@ private:
         m_seen.insert(p.key());
         const auto existing = std::find_if(m_printers.begin(), m_printers.end(), [&p](const auto& item) { return same_discovered_printer(item, p); });
         const bool is_new = existing == m_printers.end();
-        const bool setup_changed = !is_new && (existing->local_control != p.local_control ||
-            existing->access_code_required != p.access_code_required || existing->lan_mode != p.lan_mode);
+        // An added printer answering elsewhere keeps its saved address until the user confirms
+        // the new one; a reply from the saved address refreshes the setup the printer reports.
+        const bool saved_changed = !is_new && saved_store().record_sighting(p);
+        const bool setup_changed = saved_changed || (!is_new && (existing->local_control != p.local_control ||
+            existing->access_code_required != p.access_code_required || existing->lan_mode != p.lan_mode));
         const long row = is_new ? long(m_printers.size()) : long(existing - m_printers.begin());
-        // Repair an added printer's address after DHCP changes, retaining its profile and code.
-        if (!is_new) saved_store().repair_address(p);
         merge_discovered_printer(m_printers, std::move(p));
         if (is_new) append_row(m_printers.back());
         else update_row(row, m_printers[size_t(row)]);
@@ -796,10 +815,13 @@ private:
         m_code->Show(needs_code && (!has_code || code_refused));
         m_code->Enable(needs_code && (!has_code || code_refused));
         m_add->SetLabel(p.preset.empty() ? _L("Add printer") : _L("Use printer"));
+        const auto pending = saved_store().pending_address(p);
         m_hint->SetLabel(!p.local_control ? (!family.reports_lan_mode ? _L("Enable LAN mode on the printer, then scan again.") :
                         !p.lan_mode.has_value() ? _L("Check that LAN-only mode is enabled on the printer, then scan again.") :
                         _L("Enable LAN-only mode on the printer when it is idle, then scan again.")) :
                         m_preset_names.empty() ? _L("Install this printer's profiles from Printer settings, then try again.") :
+                        pending ? format_wxstr(_L("This printer is saved with the address %1%. To use %2% instead, choose Use printer and confirm the change."),
+                                               from_u8(p.address), from_u8(*pending)) :
                         discovered_printer_requires_code(p) && !has_code ? _L("Enter the code shown in the printer's Network settings. Choose the actual printer model and installed nozzle above.") :
                                                  _L("Choose the actual printer model and installed nozzle before adding."));
         m_hint->Wrap(FromDIP(640));
@@ -877,11 +899,40 @@ void PrinterScanDialog::add()
     const int choice = m_presets->GetSelection();
     if (row < 0 || choice < 0) return;
     auto p = m_printers[size_t(row)];
+    // Read before the confirmation below: scan results keep arriving while it is
+    // open and can rebuild the profile list.
+    const auto chosen_preset = m_preset_names[size_t(choice)];
     const auto code = boost::trim_copy(into_u8(m_code->GetValue()));
     const auto& family = printer_family(p.vendor);
     if (!p.local_control || (discovered_printer_requires_code(p) && saved_code(p).empty() && !family.accepts_credential(code))) {
         update_add();
         return;
+    }
+    // Any device can answer with a saved printer's serial, and a typed address can
+    // be mistaken. Saved details go to another address only when the user confirms it.
+    if (const auto pending = saved_store().pending_address(p)) {
+        MessageDialog confirm(this, format_wxstr(_L("%1% is saved with a different address.\n\nSaved address: %2%\nNew address: %3%\n\n"
+                                                    "Use the new address only if you know it belongs to this printer."),
+                                                 from_u8(p.name), from_u8(p.address), from_u8(*pending)),
+                              _L("Change printer address?"), wxYES | wxNO | wxCANCEL | wxICON_QUESTION);
+        confirm.SetButtonLabel(wxID_YES, _L("Use new address"));
+        confirm.SetButtonLabel(wxID_NO, _L("Keep saved address"), true);
+        const int answer = confirm.ShowModal();
+        if (answer != wxID_YES && answer != wxID_NO) return;
+        if (answer == wxID_YES) {
+            // Only the address shown is confirmed, even if a later sighting replaced it.
+            const auto change = saved_store().plan_confirmed_address(p, *pending);
+            if (change.error != SavedPrinterEdit::Error::none) {
+                m_hint->SetLabel(saved_store().pending_address(p) != pending ?
+                    _L("The printer's address changed again. Check it, then choose Use printer again.") :
+                    _L("Could not use the new address. Scan again, or change it in Edit printer."));
+                return;
+            }
+            apply_printer_edit(change, {change.destination, change.updated});
+            p.address = change.updated.address;
+            m_printers[size_t(row)].address = p.address;
+            update_row(row, m_printers[size_t(row)]);
+        }
     }
     // Importing a legacy project can reset the plate mode. Adding a device
     // explicitly opts that project into independently configured beds again.
@@ -890,7 +941,7 @@ void PrinterScanDialog::add()
     if (own_plate >= 0) {
         // A portable project can remember this printer before it is saved locally.
         // Restore the connection without replacing that plate's edited print setup.
-        p.preset = m_preset_names[size_t(choice)];
+        p.preset = chosen_preset;
         if (family.model_from_profile) {
             const auto* chosen = wxGetApp().preset_bundle->printers.find_preset(p.preset);
             if (!chosen) return;
@@ -914,7 +965,7 @@ void PrinterScanDialog::add()
         keep_open_after_add();
         return;
     }
-    p.preset = m_preset_names[size_t(choice)];
+    p.preset = chosen_preset;
     auto& bundle = *wxGetApp().preset_bundle;
     auto* preset = bundle.printers.find_preset(p.preset);
     if (!preset) return;
@@ -1768,21 +1819,11 @@ wxPanel* create_scanned_devices_page(wxWindow* parent, LazyPage<MonitorPanel>* m
                 }
                 if (nozzle_changed) wxGetApp().plater()->take_snapshot(_u8L("Change printer nozzle"));
                 stop_inspecting(false, false);
-                if (change.reconnect) {
-                    if (auto* agent = wxGetApp().getAgent()) agent->forget_printer_session(device_id(*p));
-                    forget_web(p->key());
-                }
-                if (!change.forget_device_id.empty())
-                    if (auto* dev = wxGetApp().getDeviceManager()) dev->erase_local_machine(change.forget_device_id);
-                store.apply(change);
-                printer_monitor().forget(p->key());
+                if (change.reconnect) forget_web(p->key());
                 PrinterPlateUpdate update{change.destination, updated, p->name};
                 if (nozzle_changed && nozzle_preset) update.nozzle = nozzle_preset->config;
-                update_printer_plates(*wxGetApp().plater(), update, false);
-                wxGetApp().plater()->set_plater_dirty(true);
-                update_hidden_projects(update);
+                apply_printer_edit(change, update);
                 m_selected = updated.key();
-                wxGetApp().app_config->save();
                 dialog.EndModal(wxID_OK);
             }, wxID_OK);
             dialog.SetSizerAndFit(sizer); dialog.CentreOnParent(); wxGetApp().UpdateDlgDarkUI(&dialog);

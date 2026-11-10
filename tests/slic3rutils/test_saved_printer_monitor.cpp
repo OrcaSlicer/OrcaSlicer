@@ -300,6 +300,27 @@ TEST_CASE("A result is ignored when its printer changed or was forgotten during 
     CHECK(f.checks.started[1].certificate == f.store.certificate(*current));
 }
 
+TEST_CASE("A printer seen at an unconfirmed address is still checked at its saved address", "[SavedPrinterMonitor]")
+{
+    Fixture f;
+    const DiscoveredPrinter printer{"flashforge", "Adventurer", "Flashforge Adventurer 5M", "FIXTURE-FF", "192.0.2.50",
+                                    8899, true, "Flashforge Adventurer 5M 0.4 nozzle"};
+    f.store.add(printer, "check-code");
+    auto sighting = printer;
+    sighting.address = "192.0.2.51";
+    sighting.preset.clear();
+    REQUIRE(f.store.record_sighting(sighting));
+
+    // The check carries the saved code, so it goes only where the printer is saved.
+    f.tick();
+    REQUIRE(f.checks.started.size() == 1);
+    CHECK(f.checks.started[0].printer.address == printer.address);
+    CHECK(f.checks.started[0].code == "check-code");
+    f.deliver(timed_out);
+    CHECK(f.seconds_until_check() == 5);
+    CHECK(f.checks.started[1].printer.address == printer.address);
+}
+
 TEST_CASE("A removed printer's late result is dropped", "[SavedPrinterMonitor]")
 {
     Fixture f;

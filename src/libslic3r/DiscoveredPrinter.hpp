@@ -37,6 +37,8 @@ bool change_discovered_printer_connection(DiscoveredPrinter& printer, const std:
 
 std::optional<DiscoveredPrinter> parse_bambu_printer_notice(const std::string& notice, const std::string& sender);
 std::vector<DiscoveredPrinter> parse_snapmaker_printer_notice(const std::vector<unsigned char>& packet, const std::string& sender);
+// Folds a sighting into a list; true when it is a new printer. An added printer
+// (one with a profile) keeps its name, address and port.
 bool merge_discovered_printer(std::vector<DiscoveredPrinter>& printers, DiscoveredPrinter printer);
 bool same_discovered_printer(const DiscoveredPrinter& a, const DiscoveredPrinter& b);
 // Local aliases from discovery keys and native device IDs to portable destinations.
