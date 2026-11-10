@@ -673,6 +673,9 @@ public:
     // preset if the current print or filament preset is not compatible.
     void                        update_compatible(PresetSelectCompatibleType select_other_print_if_incompatible, PresetSelectCompatibleType select_other_filament_if_incompatible);
     void                        update_compatible(PresetSelectCompatibleType select_other_if_incompatible) { this->update_compatible(select_other_if_incompatible, select_other_if_incompatible); }
+    // Porca: whether `printer` can use the filament preset named `filament`, by that preset's own
+    // compatibility rules, without selecting anything. A filament that is not loaded does not fit.
+    bool                        filament_fits(const std::string &filament, const Preset &printer) const;
 
     // Rewrite compatible_printers / compatible_prints references that point at a renamed system
     // preset to the current name, mirroring Preset::normalize_inherits for the "inherits" field.

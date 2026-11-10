@@ -211,6 +211,25 @@ remaining settings. Opening a project and importing plates both offer a review o
 unavailable and adjusted settings before applying them, with Cancel and models-only
 alternatives. Models-only reading skips object, part and layer print overrides.
 
+A project's filament that no installed preset backs, typically because its vendor is
+not installed, carries temperatures and scripts tuned for the printer it came from.
+Orca clears the compatible printers of every filament loaded from a file, which would
+let it fit any printer. A project filament with no installed parent, no installed
+filament of the same name and no compatibility of its own instead takes the model and
+first nozzle of the printer loaded with it as its compatibility condition; a printer
+that names no model matches only others that name none. This applies both to a
+filament made from the project's settings and to the project's own copy of it, which
+reopening finds by name. On that printer the project opens as before. On another, the
+filament is incompatible: Orca's printer change replaces it as it replaces any
+incompatible filament, preferring the same type, and `PresetBundle::filament_fits`,
+which answers the printer-change review above, lists its slot. The condition is saved
+with the project, so reopening a file saved on another printer does not attach the
+filament to that printer. A file saved without the condition, as Orca saves it, gives
+such a filament the printer the file was saved with, which may already be one the
+filament was moved to. Installed filaments, filaments with an installed parent, a
+project's copy of an installed filament, and filaments imported from a configuration
+file rather than a project behave as in Orca.
+
 When a foreign project uses nil for a setting Porca stores as a non-nullable
 vector, project import resolves it. Native nullable settings keep their nil values.
 A nil object or part override for a non-nullable setting inherits the corresponding parent slot when the vector

@@ -92,7 +92,8 @@ GROUPS = {
         ("libslic3r", "ProjectRecovery", ["tests/libslic3r/test_project_recovery.cpp"]),
     ],
     "persistence": [
-        ("libslic3r", "ProjectCompatibility", ["tests/libslic3r/test_3mf.cpp"]),
+        ("libslic3r", "ProjectCompatibility", ["tests/libslic3r/test_3mf.cpp",
+                                               "tests/libslic3r/test_preset_bundle_loading.cpp"]),
         ("libslic3r", "PlatePrintSetup", ["tests/libslic3r/test_plate_print_setup.cpp",
                                           "tests/libslic3r/test_model.cpp"]),
         ("libslic3r", "ProjectPlateImport", ["tests/libslic3r/test_project_plate_import.cpp",
