@@ -6153,6 +6153,53 @@ void PresetBundle::convert_filament_preset_name(const std::string& machine_name,
         }
     }
 }
+
+// Porca: the compatibility of a filament no installed preset backs: the model and first nozzle of the
+// printer it came from. A printer that names no model matches only others that name none.
+static std::string source_printer_condition(const DynamicPrintConfig &printer)
+{
+    std::string model;
+    if (const auto *option = printer.option<ConfigOptionString>("printer_model"))
+        for (const char c : option->value) {
+            if (c == '"' || c == '\\')
+                model += '\\';
+            model += c;
+        }
+    std::string condition = "printer_model == \"" + model + "\"";
+    const auto *nozzles   = printer.option<ConfigOptionFloats>("nozzle_diameter");
+    if (nozzles != nullptr && !nozzles->values.empty())
+        condition += " and nozzle_diameter[0] == " + float_to_string_decimal_point(nozzles->values.front());
+    return condition;
+}
+
+// Porca: a project's filament that no installed preset backs, as its parent or by its name, carries the
+// tuning of the printer it came from, so unless it states its own compatibility it fits only that printer.
+// This covers a filament made from the project's settings and the project's own copy found by name, which
+// a file saved by Orca carries without a condition. A filament loaded from anything but a project or
+// G-code becomes a user preset and keeps Orca's rule.
+static void restrict_unbacked_filament(PresetCollection &filaments, Preset &loaded, const std::string &original_name,
+                                       const std::string &source_condition)
+{
+    const auto installed = [&filaments](const std::string &name) {
+        const Preset *preset = name.empty() ? nullptr : filaments.find_preset(name, false, true);
+        return preset != nullptr && !preset->is_external;
+    };
+    if (!loaded.is_project_embedded || installed(loaded.inherits()) || installed(original_name))
+        return;
+    const auto restrict = [&source_condition](Preset &preset) {
+        const auto  *listed    = preset.config.option<ConfigOptionStrings>("compatible_printers");
+        std::string &condition = preset.compatible_printers_condition();
+        if (!condition.empty() || (listed != nullptr && !listed->values.empty()))
+            return false;
+        condition = source_condition;
+        return true;
+    };
+    restrict(loaded);
+    // The selected filament is edited in a copy, which the file's own empty rule may have reached.
+    if (&filaments.get_selected_preset() == &loaded && restrict(filaments.get_edited_preset()))
+        filaments.update_saved_preset_from_current_preset();
+}
+
 // Load a config file from a boost property_tree. This is a private method called from load_config_file.
 // is_external == false on if called from ConfigWizard
 void PresetBundle::load_config_file_config(const std::string &name_or_path, bool is_external, DynamicPrintConfig &&config, Semver file_version, bool selected, PublishedConfig *published_config)
@@ -6332,6 +6379,8 @@ void PresetBundle::load_config_file_config(const std::string &name_or_path, bool
             old_filament_profile_names->values.resize(num_filaments, std::string());
 
             auto old_machine_profile_name = config.option<ConfigOptionString>("printer_settings_id", true);
+            // Porca: a filament whose vendor is not installed fits only the printer just loaded.
+            const std::string source_condition = source_printer_condition(this->printers.get_edited_preset().config);
 
             if (num_filaments <= 1) {
                 // Split the "compatible_printers_condition" and "inherits" values from the cummulative vectors to separate filament presets.
@@ -6352,6 +6401,7 @@ void PresetBundle::load_config_file_config(const std::string &name_or_path, bool
                     else
                         convert_filament_preset_name(old_machine_profile_name->value, inherits);
                     loaded = this->filaments.load_external_preset(name_or_path, name, old_filament_profile_names->values.front(), config, filament_different_keys_set, PresetCollection::LoadAndSelect::Always, file_version, filament_id).first;
+                    restrict_unbacked_filament(this->filaments, *loaded, old_filament_profile_names->values.front(), source_condition);
                 }
                 else {
                     // called from Config Wizard.
@@ -6414,8 +6464,9 @@ void PresetBundle::load_config_file_config(const std::string &name_or_path, bool
                         convert_filament_preset_name(old_machine_profile_name->value, old_filament_profile_names->values[i]);
                     else
                         convert_filament_preset_name(old_machine_profile_name->value, filament_inherit);
+                    const std::string original_name = (i < int(old_filament_profile_names->values.size())) ? old_filament_profile_names->values[i] : "";
                     auto [loaded, modified] = this->filaments.load_external_preset(name_or_path, name,
-                        (i < int(old_filament_profile_names->values.size())) ? old_filament_profile_names->values[i] : "",
+                        original_name,
                         std::move(cfg),
                         filament_different_keys_set,
                         i == 0 ?
@@ -6425,6 +6476,7 @@ void PresetBundle::load_config_file_config(const std::string &name_or_path, bool
                             PresetCollection::LoadAndSelect::OnlyIfModified,
                         file_version,
                         filament_id);
+                    restrict_unbacked_filament(this->filaments, *loaded, original_name, source_condition);
                     any_modified |= modified;
                     this->filament_presets[i] = loaded->name;
                 }
@@ -8928,6 +8980,13 @@ void PresetBundle::update_compatible(PresetSelectCompatibleType select_other_pri
     }
 
     BOOST_LOG_TRIVIAL(info) << boost::format("update_compatibility for all presets exit");
+}
+
+bool PresetBundle::filament_fits(const std::string &filament, const Preset &printer) const
+{
+    const Preset *preset = this->filaments.find_preset(filament, false);
+    return preset != nullptr &&
+           is_compatible_with_printer(this->filaments.get_preset_with_vendor_profile(*preset), this->printers.get_preset_with_vendor_profile(printer));
 }
 
 

@@ -49,6 +49,7 @@
 #include <regex>
 #include "libslic3r/libslic3r.h"
 #include "libslic3r/PublishSettings.hpp"
+#include "libslic3r/ProjectProcessSettings.hpp"
 #include <set>
 #include "libslic3r/TriangleSelector.hpp"
 #include <iterator>
@@ -3049,6 +3050,281 @@ TEST_CASE("A one-filament project for a shared-nozzle printer opens with one fil
 
     CHECK(bundle.filament_presets.size() == 1);
     CHECK(bundle.project_config.option<ConfigOptionStrings>("filament_colour")->values.size() == 1);
+}
+
+namespace {
+const std::string qidi_condition = "printer_model == \"Qidi X-Plus 4\" and nozzle_diameter[0] == 0.4";
+
+// Installed printers and filaments to open a Qidi project beside. No Qidi vendor bundle is installed.
+void install_printers_and_filaments(PresetBundle &bundle)
+{
+    const auto printer = [&bundle](const std::string &name, const std::string &model, double nozzle) {
+        DynamicPrintConfig config(bundle.printers.default_preset().config);
+        config.set_key_value("printer_model", new ConfigOptionString(model));
+        config.set_key_value("nozzle_diameter", new ConfigOptionFloats({nozzle}));
+        bundle.printers.load_preset(std::string(), name, config, false);
+    };
+    printer("My X-Plus 4", "Qidi X-Plus 4", 0.4);
+    printer("My X-Plus 4 0.6 nozzle", "Qidi X-Plus 4", 0.6);
+    printer("Bambu Lab X1 Carbon 0.4 nozzle", "Bambu Lab X1 Carbon", 0.4);
+    // Filaments for every printer.
+    for (const std::string type : {"PETG", "PLA"}) {
+        DynamicPrintConfig config(bundle.filaments.default_preset().config);
+        config.set_key_value("filament_type", new ConfigOptionStrings({type}));
+        bundle.filaments.load_preset(std::string(), "Generic " + type, config, false);
+    }
+}
+
+const Preset &installed_printer(const PresetBundle &bundle, const std::string &name)
+{
+    const Preset *printer = bundle.printers.find_preset(name, false);
+    REQUIRE(printer != nullptr);
+    return *printer;
+}
+
+// What a Qidi X-Plus 4 project opens with: Qidi filaments, one per slot, that tune their own start and
+// temperature.
+DynamicPrintConfig qidi_project_config(const std::vector<std::string> &filaments = {"Qidi PLA Rapido @Qidi X-Plus 4"})
+{
+    const size_t       count  = filaments.size();
+    DynamicPrintConfig config = published_pla_file_config();
+    config.set_key_value("printer_settings_id", new ConfigOptionString("Qidi X-Plus 4 0.4 nozzle"));
+    config.set_key_value("printer_model", new ConfigOptionString("Qidi X-Plus 4"));
+    config.set_key_value("nozzle_diameter", new ConfigOptionFloats({0.4}));
+    std::vector<int> self_index;
+    for (size_t slot = 1; slot <= count; ++slot)
+        self_index.push_back(int(slot));
+    config.opt<ConfigOptionFloats>("filament_diameter")->values          = std::vector<double>(count, 1.75);
+    config.opt<ConfigOptionInts>("filament_self_index")->values          = self_index;
+    config.opt<ConfigOptionStrings>("filament_extruder_variant")->values = std::vector<std::string>(count, "Direct Drive Standard");
+    config.opt<ConfigOptionStrings>("filament_colour")->values           = std::vector<std::string>(count, "#FF0000");
+    config.set_key_value("filament_settings_id", new ConfigOptionStrings(filaments));
+    config.set_key_value("filament_start_gcode", new ConfigOptionStrings(std::vector<std::string>(count, "; Qidi chamber start")));
+    config.set_key_value("nozzle_temperature", new ConfigOptionInts(std::vector<int>(count, 235)));
+    Preset::normalize(config);
+    return config;
+}
+
+// A saved project: its settings and the copies of presets it carries, as the file holds them.
+struct SavedProject
+{
+    DynamicPrintConfig                   config;
+    std::vector<std::unique_ptr<Preset>> presets;
+};
+
+SavedProject save_project(PresetBundle &bundle)
+{
+    SavedProject saved{bundle.full_config(), {}};
+    for (Preset *preset : bundle.get_current_project_embedded_presets())
+        saved.presets.emplace_back(preset);
+    return saved;
+}
+
+// The same project as a build that records no source printer, such as Orca, saves it.
+void forget_filament_compatibility(SavedProject &saved)
+{
+    saved.config.erase("compatible_machine_expression_group");
+    for (const auto &preset : saved.presets)
+        if (preset->type == Preset::TYPE_FILAMENT)
+            preset->compatible_printers_condition().clear();
+}
+
+// Reopens a project as the GUI does: the presets it carries first, then its settings.
+void reopen(PresetBundle &bundle, SavedProject &saved)
+{
+    std::vector<Preset *> presets;
+    for (const auto &preset : saved.presets)
+        presets.push_back(preset.get());
+    bundle.load_project_embedded_presets(presets, ForwardCompatibilitySubstitutionRule::Disable);
+    // Each filament the project names is its own copy, which the settings then find by name.
+    for (const std::string &filament : saved.config.option<ConfigOptionStrings>("filament_settings_id")->values)
+        REQUIRE(bundle.filaments.find_preset(filament, false) != nullptr);
+    bundle.load_config_model("qidi.3mf", DynamicPrintConfig(saved.config));
+}
+} // namespace
+
+TEST_CASE("A filament whose vendor is not installed fits only the printer it came from", "[Preset][Bundle][ProjectCompatibility]")
+{
+    PresetBundle bundle;
+    install_printers_and_filaments(bundle);
+    bundle.load_config_model("qidi.3mf", qidi_project_config());
+
+    const std::string filament = bundle.filament_presets.front();
+    REQUIRE(bundle.filaments.get_selected_preset().is_external);
+    CHECK(bundle.filaments.get_selected_preset().compatible_printers_condition() == qidi_condition);
+    // On its own printer, the project opens as before.
+    CHECK(bundle.filaments.get_selected_preset().is_compatible);
+    CHECK(bundle.filament_fits(filament, bundle.printers.get_selected_preset()));
+    CHECK(bundle.filament_fits(filament, installed_printer(bundle, "My X-Plus 4")));
+    CHECK_FALSE(bundle.filament_fits(filament, installed_printer(bundle, "My X-Plus 4 0.6 nozzle")));
+    CHECK_FALSE(bundle.filament_fits(filament, installed_printer(bundle, "Bambu Lab X1 Carbon 0.4 nozzle")));
+}
+
+TEST_CASE("Changing a foreign filament's printer to another vendor's selects an installed filament of its type",
+          "[Preset][Bundle][ProjectCompatibility]")
+{
+    PresetBundle bundle;
+    install_printers_and_filaments(bundle);
+    bundle.load_config_model("qidi.3mf", qidi_project_config());
+    REQUIRE(bundle.filaments.get_selected_preset().is_external);
+
+    bundle.printers.select_preset_by_name("Bambu Lab X1 Carbon 0.4 nozzle", true);
+    bundle.update_compatible(PresetSelectCompatibleType::Always);
+
+    CHECK(bundle.filament_presets.front() == "Generic PLA");
+}
+
+TEST_CASE("A foreign filament keeps the printer it came from when its project is saved on another printer and reopened",
+          "[Preset][Bundle][ProjectCompatibility]")
+{
+    PresetBundle bundle;
+    install_printers_and_filaments(bundle);
+    bundle.load_config_model("qidi.3mf", qidi_project_config());
+    const std::string filament = bundle.filament_presets.front();
+    // The printer changes without replacing the filament.
+    bundle.printers.select_preset_by_name("Bambu Lab X1 Carbon 0.4 nozzle", true);
+    bundle.update_compatible(PresetSelectCompatibleType::Never);
+    REQUIRE(bundle.filament_presets.front() == filament);
+    SavedProject saved = save_project(bundle);
+
+    PresetBundle reopened;
+    install_printers_and_filaments(reopened);
+    reopen(reopened, saved);
+
+    REQUIRE(reopened.printers.get_selected_preset().name == "Bambu Lab X1 Carbon 0.4 nozzle");
+    REQUIRE(reopened.filament_presets.front() == filament);
+    CHECK(reopened.filaments.get_selected_preset().compatible_printers_condition() == qidi_condition);
+    CHECK_FALSE(reopened.filaments.get_selected_preset().is_compatible);
+    CHECK_FALSE(reopened.filament_fits(filament, installed_printer(reopened, "Bambu Lab X1 Carbon 0.4 nozzle")));
+    CHECK(reopened.filament_fits(filament, installed_printer(reopened, "My X-Plus 4")));
+}
+
+TEST_CASE("A project's copy of a foreign filament saved without a source printer fits only the project's printer when reopened",
+          "[Preset][Bundle][ProjectCompatibility]")
+{
+    const bool edited_after_save = GENERATE(false, true);
+    CAPTURE(edited_after_save);
+    PresetBundle bundle;
+    install_printers_and_filaments(bundle);
+    bundle.load_config_model("qidi.3mf", qidi_project_config());
+    const std::string filament = bundle.filament_presets.front();
+    SavedProject      saved    = save_project(bundle);
+    forget_filament_compatibility(saved);
+    // The project's settings may hold edits its copy of the filament does not.
+    if (edited_after_save)
+        saved.config.option<ConfigOptionInts>("nozzle_temperature")->values = {240};
+
+    PresetBundle reopened;
+    install_printers_and_filaments(reopened);
+    reopen(reopened, saved);
+
+    REQUIRE(reopened.filament_presets.front() == filament);
+    REQUIRE(reopened.filaments.get_edited_preset().config.option<ConfigOptionInts>("nozzle_temperature")->get_at(0) ==
+            (edited_after_save ? 240 : 235));
+    CHECK(reopened.filaments.get_selected_preset().compatible_printers_condition() == qidi_condition);
+    CHECK(reopened.filaments.get_edited_preset().compatible_printers_condition() == qidi_condition);
+    // The restriction itself is not an edit.
+    CHECK(reopened.filaments.current_is_dirty() == edited_after_save);
+    CHECK_FALSE(reopened.filaments.saved_is_dirty());
+    CHECK(reopened.filament_fits(filament, installed_printer(reopened, "My X-Plus 4")));
+    CHECK_FALSE(reopened.filament_fits(filament, installed_printer(reopened, "Bambu Lab X1 Carbon 0.4 nozzle")));
+}
+
+TEST_CASE("Every filament of a multi-colour project whose vendor is not installed fits only the project's printer",
+          "[Preset][Bundle][ProjectCompatibility]")
+{
+    PresetBundle bundle;
+    install_printers_and_filaments(bundle);
+    // Slots load from the last: the second is loaded without being selected, the first is selected.
+    bundle.load_config_model("qidi.3mf", qidi_project_config({"Qidi PLA Rapido @Qidi X-Plus 4", "Qidi PLA Matte @Qidi X-Plus 4"}));
+    REQUIRE(bundle.filament_presets.size() == 2);
+    const auto check_slots = [](PresetBundle &bundle) {
+        for (const std::string &filament : bundle.filament_presets) {
+            CAPTURE(filament);
+            const Preset *preset = bundle.filaments.find_preset(filament, false);
+            REQUIRE(preset != nullptr);
+            CHECK(preset->compatible_printers_condition() == qidi_condition);
+            CHECK(bundle.filament_fits(filament, installed_printer(bundle, "My X-Plus 4")));
+            CHECK_FALSE(bundle.filament_fits(filament, installed_printer(bundle, "Bambu Lab X1 Carbon 0.4 nozzle")));
+        }
+    };
+    check_slots(bundle);
+
+    // The same holds when the project's own copies, saved without a source printer, are found by name.
+    SavedProject saved = save_project(bundle);
+    forget_filament_compatibility(saved);
+    PresetBundle reopened;
+    install_printers_and_filaments(reopened);
+    reopen(reopened, saved);
+    CHECK(reopened.filament_presets == bundle.filament_presets);
+    check_slots(reopened);
+}
+
+TEST_CASE("A project filament takes its printer's condition only when nothing installed or of its own restricts it",
+          "[Preset][Bundle][ProjectCompatibility]")
+{
+    struct Case
+    {
+        const char *label;
+        std::string inherits;
+        std::string own;
+        std::string expected;
+    };
+    const Case c = GENERATE(values<Case>({
+        {"no parent", "", "", qidi_condition},
+        {"a parent that is not installed", "Qidi PLA base", "", qidi_condition},
+        {"its own condition", "", "nozzle_diameter[0] == 0.2", "nozzle_diameter[0] == 0.2"},
+        // A filament with an installed parent keeps fitting every printer, as in Orca.
+        {"an installed parent", "Generic PLA", "", ""},
+    }));
+    CAPTURE(c.label);
+    PresetBundle bundle;
+    install_printers_and_filaments(bundle);
+    DynamicPrintConfig config = qidi_project_config();
+    config.set_key_value("inherits_group", new ConfigOptionStrings({"", c.inherits, ""}));
+    config.set_key_value("compatible_machine_expression_group", new ConfigOptionStrings({"", c.own, ""}));
+    bundle.load_config_model("qidi.3mf", std::move(config));
+
+    CHECK(bundle.filaments.get_edited_preset().compatible_printers_condition() == c.expected);
+}
+
+TEST_CASE("A project's copy of the user's own filament fits as that filament does in every slot",
+          "[Preset][Bundle][ProjectCompatibility]")
+{
+    PresetBundle bundle;
+    install_printers_and_filaments(bundle);
+    // A filament the user made without a parent, so it fits every printer.
+    bundle.filaments.load_preset(std::string(), "My Qidi PLA", bundle.filaments.default_preset().config, false);
+    // Both slots name it with settings that differ from the user's.
+    bundle.load_config_model("qidi.3mf", qidi_project_config({"My Qidi PLA", "My Qidi PLA"}));
+
+    REQUIRE(bundle.filament_presets.size() == 2);
+    // The first slot edits the user's filament; the second takes a copy that lives with the project.
+    REQUIRE(bundle.filament_presets[0] == "My Qidi PLA");
+    REQUIRE(bundle.filaments.find_preset(bundle.filament_presets[1], false)->is_project_embedded);
+    for (const std::string &filament : bundle.filament_presets) {
+        CAPTURE(filament);
+        CHECK(bundle.filaments.find_preset(filament, false)->compatible_printers_condition().empty());
+        CHECK(bundle.filament_fits(filament, installed_printer(bundle, "Bambu Lab X1 Carbon 0.4 nozzle")));
+    }
+}
+
+TEST_CASE("Moving a plate to another vendor's printer lists the filament whose vendor is not installed",
+          "[Preset][Bundle][ProjectCompatibility]")
+{
+    PresetBundle bundle;
+    install_printers_and_filaments(bundle);
+    bundle.load_config_model("qidi.3mf", qidi_project_config());
+    const DynamicPrintConfig plate = bundle.full_config();
+    const auto review_on = [&](const std::string &name) {
+        DynamicPrintConfig printer = plate;
+        printer.set_key_value("printer_settings_id", new ConfigOptionString(name));
+        const Preset &target = installed_printer(bundle, name);
+        return review_printer_change(plate, printer, [&](const std::string &filament) { return bundle.filament_fits(filament, target); });
+    };
+
+    CHECK(review_on("Bambu Lab X1 Carbon 0.4 nozzle").filaments == std::vector<size_t>{0});
+    CHECK(review_on("My X-Plus 4").filaments.empty());
 }
 
 // A "published" 3MF keeps the user's currently-selected presets and overlays only the
