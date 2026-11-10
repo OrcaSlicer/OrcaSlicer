@@ -7,6 +7,7 @@
 #include "libslic3r/ModelArrange.hpp"
 #include "libslic3r/IMEXArrange.hpp"
 #include "libslic3r/PlateCapacity.hpp"
+#include "libslic3r/PlateArrangeScope.hpp"
 
 #include "slic3r/GUI/PartPlate.hpp"
 #include "slic3r/GUI/GLCanvas3D.hpp"
@@ -564,7 +565,8 @@ void ArrangeJob::prepare_partplate() {
             continue;
         for (size_t inst_idx = 0; inst_idx < mo->instances.size(); ++inst_idx)
         {
-            bool             in_plate = plate->contain_instance(oidx, inst_idx) || plate->intersect_instance(oidx, inst_idx);
+            const bool       owned    = plate->contain_instance(oidx, inst_idx);
+            bool             in_plate = m_scope.packs(owned, !owned && plate->intersect_instance(oidx, inst_idx));
             ArrangePolygon&& ap = prepare_arrange_polygon(mo->instances[inst_idx], plate);
 
             ArrangePolygons& cont = mo->instances[inst_idx]->printable ?
@@ -638,7 +640,14 @@ void ArrangeJob::prepare()
         NotificationManager::NotificationLevel::RegularNotificationLevel, _u8L("Arranging..."));
     m_plater->get_notification_manager()->bbl_close_plateinfo_notification();
 
-    params = init_arrange_params(m_plater);
+    // Independent plates are arranged one at a time, each on its own bed; see PlateArrangeScope.
+    PartPlateList& plate_list = m_plater->get_partplate_list();
+    m_scope = plate_arrange_scope(plate_list.independent_setups(),
+                                  m_plater->get_prepare_state() == Job::JobPrepareState::PREPARE_STATE_DEFAULT,
+                                  plate_list.get_curr_plate_index());
+    if (m_scope.own_bed)
+        m_plate_origin = plate_list.get_plate(m_scope.plate)->get_origin().head<2>();
+    params = init_arrange_params(m_plater, m_scope.one_plate());
 
     //BBS update extruder params and speed table before arranging
     const Slic3r::DynamicPrintConfig& config = wxGetApp().preset_bundle->full_config();
@@ -649,12 +658,11 @@ void ArrangeJob::prepare()
     Model::setExtruderParams(config, numExtruders);
     Model::setPrintSpeedTable(config, print_config);
 
-    int state = m_plater->get_prepare_state();
-    if (state == Job::JobPrepareState::PREPARE_STATE_DEFAULT) {
+    if (!m_scope.one_plate()) {
         only_on_partplate = false;
         prepare_all();
     }
-    else if (state == Job::JobPrepareState::PREPARE_STATE_MENU) {
+    else {
         only_on_partplate = true;   // only arrange items on current plate
         prepare_partplate();
     }
@@ -777,6 +785,8 @@ void ArrangeJob::process(Ctl &ctl)
     arrangement::arrange(m_selected, m_unselected, bedpts, params);
     if (!ctl.was_canceled())
         imex.finish(m_selected, before, m_unselected, params);
+    if (m_scope.own_bed)
+        place_on_own_bed(m_selected, m_plate_origin);
 
     // sort by item id
     std::sort(m_selected.begin(), m_selected.end(), [](auto a, auto b) {return a.itemid < b.itemid; });
@@ -856,6 +866,15 @@ void ArrangeJob::finalize(bool canceled, std::exception_ptr &eptr) {
     }
     else
         plate_list.clear(false, false, true, -1);
+    // process() placed an independent plate's packed instances on its own bed. Every other
+    // instance stays where it is, so Orca's plate grid below is left nothing to place.
+    if (m_scope.own_bed) {
+        for (ArrangePolygon& ap : m_selected)
+            ap.apply();
+        m_selected.clear();
+        m_locked.clear();
+        m_unprintable.clear();
+    }
     //BBS: adjust the bed_index, create new plates, get the max bed_index
     for (ArrangePolygon& ap : m_selected) {
         //if (ap.bed_idx < 0) continue;  // bed_idx<0 means unarrangable
@@ -991,6 +1010,11 @@ double bed_stride_y(const Plater* plater) {
 // call before get selected and unselected
 arrangement::ArrangeParams init_arrange_params(Plater *p)
 {
+    return init_arrange_params(p, p->get_prepare_state() == Job::JobPrepareState::PREPARE_STATE_MENU);
+}
+
+arrangement::ArrangeParams init_arrange_params(Plater *p, bool one_plate)
+{
     arrangement::ArrangeParams         params;
     GLCanvas3D::ArrangeSettings       &settings     = p->canvas3D()->get_arrange_settings();
     auto                              &print        = wxGetApp().plater()->get_partplate_list().get_current_fff_print();
@@ -1025,8 +1049,7 @@ arrangement::ArrangeParams init_arrange_params(Plater *p)
         params.belt_tilt_slope = tilted ? float(1. / std::tan(Geometry::deg2rad(std::clamp(std::abs(angle), 5., 90.)))) : 0.f;
     }
 
-    int state = p->get_prepare_state();
-    if (state == Job::JobPrepareState::PREPARE_STATE_MENU) {
+    if (one_plate) {
         PartPlateList &plate_list = p->get_partplate_list();
         PartPlate *    plate      = plate_list.get_curr_plate();
         bool plate_same_as_global = true;
