@@ -27,10 +27,15 @@ PlatePrintReview::Submission PlatePrintReview::review()
         m_port.refuse(id, plate.ready ? Issue::NotSelected : Issue::Unsliced);
         return Submission::Stopped;
     }
-    if (m_destinations.count(plate.destination) && !m_port.confirm_repeat(id)) return Submission::Stopped;
-    const Submission result = m_port.submit(id);
-    if (result != Submission::Stopped) m_destinations.insert(plate.destination);
-    return result;
+    if (m_devices.count(plate.device) && !m_port.confirm_repeat(id)) return Submission::Stopped;
+    const Receipt receipt = m_port.submit(id);
+    if (receipt.submission != Submission::Stopped) {
+        // The printer that received the plate is used; so is the planned one, in
+        // case they differ, so neither takes another plate unconfirmed.
+        m_devices.insert(plate.device);
+        if (!receipt.device.empty()) m_devices.insert(receipt.device);
+    }
+    return receipt.submission;
 }
 
 PlatePrintReview::Next PlatePrintReview::reviewed(Submission submission)

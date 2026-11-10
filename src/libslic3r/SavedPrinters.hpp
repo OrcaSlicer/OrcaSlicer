@@ -72,6 +72,9 @@ public:
     std::string destination(const DiscoveredPrinter& printer);
     // The saved printer's destination, otherwise the native device's own alias.
     std::string destination_for_device(const std::string& device_id);
+    // The native device a destination names: its saved printer's device ID,
+    // otherwise the native device it aliases. Empty when it names none here.
+    std::string device_for_destination(const std::string& destination);
 
     std::string code(const DiscoveredPrinter& printer) const;
     std::string certificate(const DiscoveredPrinter& printer) const;

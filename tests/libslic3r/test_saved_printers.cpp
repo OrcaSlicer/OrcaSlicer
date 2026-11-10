@@ -84,6 +84,26 @@ TEST_CASE("Destinations resolve by local key and portable identity", "[SavedPrin
     CHECK(local_printer_destination(native, config) == "192.0.2.50");
 }
 
+TEST_CASE("A destination names its printer's native device", "[SavedPrinters]")
+{
+    AppConfig config;
+    SavedPrinters printers(config);
+    const auto serial = bambu(), address = moonraker();
+    printers.add(serial, "12345678");
+    printers.add(address, "");
+
+    // A serial-family printer is its serial, never its address; a host family is its host and port.
+    CHECK(printers.device_for_destination(printers.destination(serial)) == "FIXTURE-BAMBU");
+    CHECK(printers.device_for_destination(printers.destination(address)) == saved_printer_device_id(address));
+    CHECK(printers.device_for_destination(saved_printer_prefix + address.key()) == saved_printer_device_id(address));
+    // A native device that is not saved is reached through its local alias.
+    CHECK(printers.device_for_destination(printers.destination_for_device("FIXTURE-NATIVE")) == "FIXTURE-NATIVE");
+    // A printer that is not saved here names no device, so nothing can stand in for it.
+    CHECK(printers.device_for_destination(saved_printer_prefix + std::string("moonraker:192.0.2.99:7125")).empty());
+    CHECK(printers.device_for_destination("scanned-id:00000000-0000-0000-0000-000000000000").empty());
+    CHECK(printers.device_for_destination("").empty());
+}
+
 TEST_CASE("Adding a printer saves its code, panel serial and selection", "[SavedPrinters]")
 {
     AppConfig config;

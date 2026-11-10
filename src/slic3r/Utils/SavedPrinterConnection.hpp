@@ -1,6 +1,7 @@
 #pragma once
 
 #include "libslic3r/DiscoveredPrinter.hpp"
+#include "libslic3r/PlatePrintBatch.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/PrinterFamily.hpp"
 #include "libslic3r/SavedPrinters.hpp"
@@ -34,6 +35,13 @@ inline bool saved_printer_connection_matches(const DiscoveredPrinter& printer, c
         return config.opt_string("print_host").empty() && config.opt_string("printer_agent") == family.agent &&
                selected_device_id == id;
     return config.opt_string("print_host") == id;
+}
+// Where a plate with this destination may be sent: anywhere without one, otherwise
+// only to its printer's native device, by the same rule as the applied connection.
+inline PlateSendTarget plate_send_target(const std::string& destination, SavedPrinters& saved)
+{
+    if (destination.empty()) return {};
+    return {true, saved.device_for_destination(destination)};
 }
 inline void apply_saved_printer_connection(const DiscoveredPrinter& p, const std::string& code, DynamicPrintConfig& config)
 {

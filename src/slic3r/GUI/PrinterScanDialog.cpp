@@ -9,6 +9,7 @@
 #include "slic3r/Utils/Http.hpp"
 #include "libslic3r/DiscoveredPrinter.hpp"
 #include "libslic3r/DiscoveryPolicy.hpp"
+#include "libslic3r/PlatePrintBatch.hpp"
 #include "libslic3r/PrinterFamily.hpp"
 #include "libslic3r/SavedPrinters.hpp"
 #include "libslic3r/AppConfig.hpp"
@@ -978,6 +979,11 @@ bool saved_printer_matches_connection(const std::string& destination, const Dyna
         plater ? plater->sidebar().printer_combox()->get_selected_dev_id() : std::string{});
 }
 
+PlateSendTarget saved_printer_send_target(const std::string& destination)
+{
+    return plate_send_target(destination, saved_store());
+}
+
 SavedPrinterStatus saved_printer_status(const std::string& destination)
 {
     const auto printer = saved_printer(destination);
@@ -1096,12 +1102,9 @@ bool select_saved_printer_in_devices(const std::string& id)
 
 std::string restore_scanned_printer(const std::string& destination, DynamicPrintConfig& config)
 {
-    if (auto p = saved_printer(destination)) {
-        apply_connection(*p, config);
-        return device_id(*p);
-    }
-    if (boost::starts_with(destination, saved_printer_prefix)) return {};
-    return local_printer_destination(destination, *wxGetApp().app_config);
+    if (auto p = saved_printer(destination)) apply_connection(*p, config);
+    // The same device a send of this plate is pinned to.
+    return saved_store().device_for_destination(destination);
 }
 
 std::string scanned_printer_name(const std::string& destination)

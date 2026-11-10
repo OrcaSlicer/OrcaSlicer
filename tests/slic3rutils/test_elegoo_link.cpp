@@ -1,7 +1,9 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include "libslic3r/AppConfig.hpp"
 #include "libslic3r/DiscoveredPrinter.hpp"
+#include "libslic3r/PlatePrintBatch.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "slic3r/Utils/ElegooLink.hpp"
 #include "slic3r/Utils/ElegooLinkProtocol.hpp"
@@ -50,6 +52,39 @@ TEST_CASE("Saved Bambu delivery matches the assigned native device without an up
     config.set_key_value("print_host", new ConfigOptionString());
     config.set_key_value("printer_agent", new ConfigOptionString("orca"));
     CHECK_FALSE(saved_printer_connection_matches(printer, config, printer.serial));
+}
+
+TEST_CASE("A plate with a saved Bambu printer may be sent only to that printer", "[SavedPrinterConnection]")
+{
+    AppConfig app;
+    SavedPrinters saved(app);
+    DiscoveredPrinter printer{"bambu", "Workshop", "N1", "FIXTURE-BAMBU", "192.0.2.10", 0, true, "A1 mini"};
+    saved.add(printer, "fixture-code");
+
+    // The serial is the native device, never the address or the empty upload host.
+    const auto target = plate_send_target(saved.destination(printer), saved);
+    CHECK(target.pinned);
+    CHECK(target.device == "FIXTURE-BAMBU");
+    CHECK(target.allows("FIXTURE-BAMBU"));
+    CHECK_FALSE(target.allows("FIXTURE-OTHER"));
+    CHECK_FALSE(target.allows(""));
+    CHECK_FALSE(target.allows(printer.address));
+
+    SECTION("Its printer was removed from this computer: every device is refused")
+    {
+        const auto destination = saved.remove(printer);
+        const auto missing = plate_send_target(destination, saved);
+        CHECK(missing.pinned);
+        CHECK_FALSE(missing.allows("FIXTURE-BAMBU"));
+        CHECK_FALSE(missing.allows(""));
+    }
+    SECTION("A plate without a printer keeps every device")
+    {
+        const auto any = plate_send_target("", saved);
+        CHECK_FALSE(any.pinned);
+        CHECK(any.allows("FIXTURE-BAMBU"));
+        CHECK(any.allows("FIXTURE-OTHER"));
+    }
 }
 
 TEST_CASE("Saved host delivery retains its exact address and port checks", "[SavedPrinterConnection]")

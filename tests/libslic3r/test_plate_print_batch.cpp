@@ -3,8 +3,10 @@
 #include "libslic3r/PlatePrintBatch.hpp"
 #include "libslic3r/PlateSliceBatch.hpp"
 #include "libslic3r/ObjectID.hpp"
+#include <algorithm>
 #include <cstddef>
 #include <functional>
+#include <iterator>
 #include <map>
 #include <string>
 #include <utility>
@@ -57,17 +59,47 @@ TEST_CASE("Cancel or failed preparation prevents every remaining submission", "[
     REQUIRE(batch.state() == PlatePrintBatch::State::Stopped);
 }
 
+TEST_CASE("A plate with a printer is offered only that printer's device", "[PlatePrintBatch]")
+{
+    const std::vector<std::string> available {"FIXTURE-OTHER", "FIXTURE-BAMBU", "FIXTURE-SPARE"};
+    const auto offered = [&available](const PlateSendTarget& target) {
+        std::vector<std::string> devices;
+        std::copy_if(available.begin(), available.end(), std::back_inserter(devices),
+                     [&target](const std::string& device) { return target.allows(device); });
+        return devices;
+    };
+    SECTION("Its device is available")
+    {
+        REQUIRE(offered({true, "FIXTURE-BAMBU"}) == std::vector<std::string>{"FIXTURE-BAMBU"});
+    }
+    SECTION("Its device is unavailable: nothing is offered, so the send is refused")
+    {
+        REQUIRE(offered({true, "FIXTURE-OFFLINE"}).empty());
+    }
+    SECTION("Its printer names no device on this computer")
+    {
+        REQUIRE(offered({true, ""}).empty());
+        REQUIRE_FALSE(PlateSendTarget{true, ""}.allows(""));
+    }
+    SECTION("A plate without a printer keeps every available device")
+    {
+        REQUIRE(offered({}) == available);
+    }
+}
+
 namespace {
 using Next = PlatePrintReview::Next;
 using Submission = PlatePrintReview::Submission;
 using Issue = PlatePrintReview::Issue;
 
 // The single-plate delivery dialogs as the review sees them. Plates are ready
-// for their own destination unless a test changes them.
+// for their own device unless a test changes them; each dialog reports sending
+// to the plate's device unless `sent_to` names another.
 struct FakeDelivery final : PlatePrintReview::Port
 {
     std::map<ObjectID, PlatePrintReview::Plate> plates;
     std::map<ObjectID, Submission> results;
+    std::map<ObjectID, std::string> sent_to;
     std::function<void(ObjectID)> on_activate;
     bool ready_again {true};
     std::vector<ObjectID> activated;
@@ -88,21 +120,23 @@ struct FakeDelivery final : PlatePrintReview::Port
         repeats.push_back(plate);
         return ready_again;
     }
-    Submission submit(ObjectID plate) override
+    PlatePrintReview::Receipt submit(ObjectID plate) override
     {
         submitted.push_back(plate);
         const auto result = results.find(plate);
-        return result == results.end() ? Submission::Submitted : result->second;
+        const auto device = sent_to.find(plate);
+        return {result == results.end() ? Submission::Submitted : result->second,
+                device == sent_to.end() ? plates.at(plate).device : device->second};
     }
 };
 
-// Plates in workspace order with their destinations; each is ready and selected.
+// Plates in workspace order with their devices; each is ready and selected.
 std::vector<PlateSliceCandidate> deliveries(FakeDelivery& delivery, const std::vector<std::pair<std::size_t, std::string>>& plates)
 {
     std::vector<PlateSliceCandidate> candidates;
-    for (const auto& [id, destination] : plates) {
+    for (const auto& [id, device] : plates) {
         candidates.push_back({ObjectID(id), "", true, true});
-        delivery.plates[ObjectID(id)] = {true, true, true, destination};
+        delivery.plates[ObjectID(id)] = {true, true, true, device};
     }
     return candidates;
 }
@@ -197,6 +231,19 @@ TEST_CASE("Each further plate for a used printer asks for an empty bed once", "[
         REQUIRE(delivery.submitted == std::vector<ObjectID>{ObjectID(1), ObjectID(2)});
         REQUIRE(delivery.activated.size() == 3);
     }
+}
+
+TEST_CASE("The printer a dialog reports sending to needs an empty bed before its next plate", "[PlatePrintBatch]")
+{
+    FakeDelivery delivery;
+    PlatePrintReview review(delivery, deliveries(delivery, {{1, "a"}, {2, "b"}, {3, "c"}, {4, "a"}}), project);
+    // Plate 1's dialog sent it to printer b, not the planned a.
+    delivery.sent_to[ObjectID(1)] = "b";
+    REQUIRE(review_all(review) == Next::Finish);
+    // Plate 2 follows a job that reached b; plate 4's planned printer a is still
+    // treated as used, so no repeat goes unconfirmed.
+    REQUIRE(delivery.repeats == std::vector<ObjectID>{ObjectID(2), ObjectID(4)});
+    REQUIRE(review.submitted() == 4);
 }
 
 TEST_CASE("A plate's export preparation finishes before another plate is activated", "[PlatePrintBatch]")

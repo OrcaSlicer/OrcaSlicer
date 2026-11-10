@@ -1928,10 +1928,10 @@ bool SelectMachineDialog::is_selected_ams_drying(MachineObject* obj)
     return false;
 }
 
-void SelectMachineDialog::prepare(int print_plate_idx, const std::string& required_printer)
+void SelectMachineDialog::prepare(int print_plate_idx, const PlateSendTarget& target)
 {
     m_print_plate_idx = print_plate_idx;
-    m_required_printer = required_printer;
+    m_send_target = target;
 }
 
 void SelectMachineDialog::update_print_status_msg()
@@ -3552,6 +3552,11 @@ void SelectMachineDialog::on_send_print()
     MachineObject* obj_ = dev->get_selected_machine();
     assert(obj_->get_dev_id() == m_printer_last_select);
     if (obj_ == nullptr) { return; }
+    // The job and its connection details must both belong to a pinned plate's printer.
+    if (!m_send_target.allows(m_printer_last_select) || !m_send_target.allows(obj_->get_dev_id())) {
+        show_status(PrintDialogStatus::PrintStatusInvalidPrinter);
+        return;
+    }
 
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ", print_job: for send task, current printer id =  " << m_printer_last_select << std::endl;
     show_status(PrintDialogStatus::PrintStatusSending);
@@ -4039,11 +4044,10 @@ void SelectMachineDialog::update_user_printer()
 
     // update the machine list, and select a default machine
     _collect_sorted_machines(dev, m_list);
-    // A project/stage review must never fall back to another compatible printer.
-    if (!m_required_printer.empty())
-        m_list.erase(std::remove_if(m_list.begin(), m_list.end(), [this](const MachineObject* machine) {
-            return machine->get_dev_id() != m_required_printer;
-        }), m_list.end());
+    // A plate with a printer never falls back to another compatible printer.
+    m_list.erase(std::remove_if(m_list.begin(), m_list.end(), [this](const MachineObject* machine) {
+        return !m_send_target.allows(machine->get_dev_id());
+    }), m_list.end());
     m_printer_box->SetPrinters(m_list);
     if (!m_list.empty())
     {
@@ -4057,7 +4061,8 @@ void SelectMachineDialog::update_user_printer()
     {
         m_printer_last_select = "";
         update_select_layout(nullptr);
-        m_printer_box->GetPrinterComboBox()->SetValue(_L("No available printers"));
+        m_printer_box->GetPrinterComboBox()->SetValue(m_send_target.pinned ? _L("This plate's printer is not available")
+                                                                           : _L("No available printers"));
     }
 
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << "for send task, current printer id =  " << m_printer_last_select << std::endl;
