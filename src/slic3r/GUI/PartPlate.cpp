@@ -9136,19 +9136,26 @@ int PartPlateList::create_plate_from_gcode_file(const std::string& filename)
 	return ret;
 }
 
-void PartPlateList::get_sliced_result(std::vector<bool>& sliced_result, std::vector<std::string>& gcode_paths)
+void PartPlateList::get_sliced_result(std::vector<bool>& sliced_result, std::vector<std::string>& gcode_paths, PlateSliceSources& sources)
 {
 	sliced_result.resize(m_plate_list.size());
 	gcode_paths.resize(m_plate_list.size());
+	// Porca: plates without their own setup slice with the workspace's presets.
+	if (const PresetBundle* bundle = m_editing ? &m_editing->bundle() : m_plater ? wxGetApp().preset_bundle : nullptr)
+		sources.share([bundle] { PlatePrintSetup shared; shared.capture(*bundle); return shared.config; });
 
 	for (unsigned int i = 0; i < (unsigned int)m_plate_list.size(); ++i)
 	{
 		sliced_result[i] = m_plate_list[i]->m_slice_result_valid;
 		gcode_paths[i] = m_plate_list[i]->m_tmp_gcode_path;
+		if (m_plate_list[i]->m_slice_result_valid && m_model)
+			sources.record(m_plate_list[i]->m_print_index, int(i), m_plate_list[i]->m_print_setup.config, m_plate_list[i]->m_config,
+			               plate_model_state(*m_model, m_plate_list[i]->obj_to_instance_set));
 	}
 }
 //rebuild data which are not serialized after de-serialize
-int PartPlateList::rebuild_plates_after_deserialize(std::vector<bool>& previous_sliced_result, std::vector<std::string>& previous_gcode_paths)
+int PartPlateList::rebuild_plates_after_deserialize(std::vector<bool>& previous_sliced_result, std::vector<std::string>& previous_gcode_paths,
+                                                    const PlateSliceSources& previous_sources)
 {
 	int ret = 0;
 
@@ -9171,6 +9178,11 @@ int PartPlateList::rebuild_plates_after_deserialize(std::vector<bool>& previous_
 			if ((i >= previous_sliced_result.size()) || !previous_sliced_result[i])
 				m_plate_list[i]->update_slice_result_valid_state(false);
 		}
+		// Porca: the jump restored this plate's settings and objects, while its Print keeps the result sliced before it.
+		if (m_plate_list[i]->m_slice_result_valid && m_model &&
+			!previous_sources.keeps(m_plate_list[i]->m_print_index, int(i), m_plate_list[i]->m_print_setup.config, m_plate_list[i]->m_config,
+			                        plate_model_state(*m_model, m_plate_list[i]->obj_to_instance_set)))
+			m_plate_list[i]->update_slice_result_valid_state(false);
 		if ((i < previous_gcode_paths.size())
 			&& !previous_gcode_paths[i].empty()
 			&& (m_plate_list[i]->m_tmp_gcode_path != previous_gcode_paths[i])) {
@@ -9246,7 +9258,7 @@ int PartPlateList::rebuild_plates_after_deserialize(std::vector<bool>& previous_
 
 	//update the bed's position
 	Vec2d pos = compute_shape_position(m_current_plate, m_plate_cols);
-	m_plater->set_bed_position(pos);
+	if (m_plater) m_plater->set_bed_position(pos);
 
 	//not used
 	/*if (m_plate_width == 0)

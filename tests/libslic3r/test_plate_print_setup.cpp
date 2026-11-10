@@ -537,6 +537,154 @@ TEST_CASE("Plate setups preserve unsaved edits when captured and reactivated", "
     REQUIRE(second.config.option<ConfigOptionStrings>("filament_colour")->values[0] == "#0000FF");
 }
 
+TEST_CASE("A restored plate keeps its slice only while it holds the settings the slice was produced from", "[PlatePrintSetup]")
+{
+    DynamicPrintConfig setup;
+    setup.set_key_value("layer_height", new ConfigOptionFloat(0.2));
+    DynamicPrintConfig options;
+    options.set_key_value("spiral_mode", new ConfigOptionBool(false));
+    const PlateModelState objects {1, 2};
+    PlateSliceSources sources;
+    sources.record(7, 1, setup, options, objects);
+
+    CHECK(sources.keeps(7, 1, setup, options, objects));
+    auto finer = setup;
+    finer.set_key_value("layer_height", new ConfigOptionFloat(0.12));
+    CHECK_FALSE(sources.keeps(7, 1, finer, options, objects));
+    auto spiral = options;
+    spiral.set_key_value("spiral_mode", new ConfigOptionBool(true));
+    CHECK_FALSE(sources.keeps(7, 1, setup, spiral, objects));
+    CHECK_FALSE(sources.keeps(7, 1, setup, options, PlateModelState{1, 3}));
+    // Print 8 held no valid result before the jump.
+    CHECK_FALSE(sources.keeps(8, 1, setup, options, objects));
+}
+
+TEST_CASE("Connection details and other plates' tower positions do not change a plate's slice", "[PlatePrintSetup]")
+{
+    DynamicPrintConfig setup;
+    setup.set_key_value("layer_height", new ConfigOptionFloat(0.2));
+    setup.set_key_value("wipe_tower_x", new ConfigOptionFloats({10., 20.}));
+    setup.set_key_value("wipe_tower_y", new ConfigOptionFloats({30., 40.}));
+    const DynamicPrintConfig options;
+    PlateSliceSources sources;
+    sources.record(7, 1, setup, options, {});
+
+    // Another plate's tower moved, a plate was added and the printer's connection applied.
+    auto current = setup;
+    current.set_key_value("wipe_tower_x", new ConfigOptionFloats({15., 20., 60.}));
+    current.set_key_value("wipe_tower_y", new ConfigOptionFloats({35., 40., 70.}));
+    current.set_key_value("print_host", new ConfigOptionString("192.0.2.4"));
+    CHECK(sources.keeps(7, 1, current, options, {}));
+    // An earlier plate was removed: the same tower position is now at the plate's new index.
+    auto renumbered = setup;
+    renumbered.set_key_value("wipe_tower_x", new ConfigOptionFloats({20.}));
+    renumbered.set_key_value("wipe_tower_y", new ConfigOptionFloats({40.}));
+    CHECK(sources.keeps(7, 0, renumbered, options, {}));
+    auto moved = setup;
+    moved.set_key_value("wipe_tower_x", new ConfigOptionFloats({10., 25.}));
+    CHECK_FALSE(sources.keeps(7, 1, moved, options, {}));
+}
+
+TEST_CASE("A plate using the shared presets keeps its slice while its plate options and objects are unchanged", "[PlatePrintSetup]")
+{
+    DynamicPrintConfig options;
+    options.set_key_value("spiral_mode", new ConfigOptionBool(false));
+    const PlateModelState objects {1, 2};
+    int resolved = 0;
+    PlateSliceSources sources;
+    sources.share([&resolved] { ++resolved; return DynamicPrintConfig(); });
+    sources.record(7, 0, DynamicPrintConfig(), options, objects);
+
+    CHECK(sources.keeps(7, 0, DynamicPrintConfig(), options, objects));
+    auto spiral = options;
+    spiral.set_key_value("spiral_mode", new ConfigOptionBool(true));
+    CHECK_FALSE(sources.keeps(7, 0, DynamicPrintConfig(), spiral, objects));
+    CHECK_FALSE(sources.keeps(7, 0, DynamicPrintConfig(), options, PlateModelState{1}));
+    CHECK_FALSE(sources.keeps(8, 0, DynamicPrintConfig(), options, objects));
+    // The jump leaves the shared presets as they are, so they are not read.
+    CHECK(resolved == 0);
+}
+
+TEST_CASE("Giving plates their own setups or taking them away keeps only results sliced from the same settings", "[PlatePrintSetup]")
+{
+    DynamicPrintConfig shared;
+    shared.set_key_value("layer_height", new ConfigOptionFloat(0.2));
+    shared.set_key_value("wipe_tower_x", new ConfigOptionFloats({10., 20., 30.}));
+    shared.set_key_value("wipe_tower_y", new ConfigOptionFloats({40., 50., 60.}));
+    auto own = shared;
+    own.set_key_value("print_host", new ConfigOptionString("192.0.2.4"));
+    auto finer = shared;
+    finer.set_key_value("layer_height", new ConfigOptionFloat(0.12));
+    const DynamicPrintConfig options;
+    int resolved = 0;
+    PlateSliceSources sources;
+    sources.share([&] { ++resolved; return shared; });
+    // Before the jump plate 0 used the shared presets; plates 1 and 2 had their own setups.
+    sources.record(7, 0, DynamicPrintConfig(), options, {});
+    sources.record(8, 1, finer, options, {});
+    sources.record(9, 2, own, options, {});
+
+    // Plate 0 now holds its own copy of the shared settings; plates 1 and 2 use the shared presets.
+    CHECK(sources.keeps(7, 0, own, options, {}));
+    CHECK_FALSE(sources.keeps(8, 1, DynamicPrintConfig(), options, {}));
+    CHECK(sources.keeps(9, 2, DynamicPrintConfig(), options, {}));
+    CHECK(resolved == 1);
+
+    // Without the shared presets, such a jump clears the result.
+    PlateSliceSources unresolved;
+    unresolved.record(7, 0, DynamicPrintConfig(), options, {});
+    CHECK_FALSE(unresolved.keeps(7, 0, own, options, {}));
+}
+
+TEST_CASE("A plate's object state changes with what its objects give its slice", "[PlatePrintSetup]")
+{
+    Model model;
+    const auto add_object = [&model](double x) {
+        ModelObject* object = model.add_object();
+        object->add_volume(make_cube(10, 10, 10));
+        object->add_instance()->set_offset(Vec3d(x, 0., 0.));
+        return object;
+    };
+    ModelObject* elsewhere = add_object(300.);
+    ModelObject* object = add_object(50.);
+    const std::set<std::pair<int, int>> plate {{1, 0}};
+    const auto sliced = plate_model_state(model, plate);
+    REQUIRE_FALSE(sliced.empty());
+    CHECK(plate_model_state(model, plate) == sliced);
+
+    SECTION("an object on another plate is removed") {
+        model.delete_object(elsewhere);
+        CHECK(plate_model_state(model, {{0, 0}}) == sliced);
+    }
+    SECTION("the plate gains an object") {
+        CHECK(plate_model_state(model, {{0, 0}, {1, 0}}) != sliced);
+    }
+    SECTION("the instance moves") {
+        object->instances[0]->set_offset(Vec3d(60., 0., 0.));
+        CHECK(plate_model_state(model, plate) != sliced);
+    }
+    SECTION("the object's settings change") {
+        object->config.set("wall_loops", 4);
+        CHECK(plate_model_state(model, plate) != sliced);
+    }
+    SECTION("a height range is added") {
+        object->layer_config_ranges[{0., 2.}].set("layer_height", 0.1);
+        CHECK(plate_model_state(model, plate) != sliced);
+    }
+    SECTION("support paint changes") {
+        object->volumes[0]->supported_facets.touch();
+        CHECK(plate_model_state(model, plate) != sliced);
+    }
+    SECTION("the mesh is replaced") {
+        object->volumes[0]->set_new_unique_id();
+        CHECK(plate_model_state(model, plate) != sliced);
+    }
+    SECTION("a brim ear is added") {
+        object->brim_points.emplace_back(1.f, 2.f, 0.f, 3.f);
+        CHECK(plate_model_state(model, plate) != sliced);
+    }
+}
+
 TEST_CASE("Saved plate setups round trip exact settings and destination text", "[PlatePrintSetup]")
 {
     const auto original = setup(350, 0.6, 0.3, "#0000FF");

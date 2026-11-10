@@ -1,6 +1,7 @@
 // A real preset bundle and plate list behind a fake workspace port: no wx
 // application, GL context, saved printers, device manager or sockets.
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include "slic3r/GUI/PartPlate.hpp"
@@ -8,18 +9,25 @@
 #include "libslic3r/Config.hpp"
 #include "libslic3r/Format/bbs_3mf.hpp"
 #include "libslic3r/Model.hpp"
+#include "libslic3r/ObjectID.hpp"
 #include "libslic3r/PlatePrintSetup.hpp"
+#include "libslic3r/PlateSliceBatch.hpp"
+#include "libslic3r/PlateSliceRunner.hpp"
 #include "libslic3r/Point.hpp"
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/ProjectProcessSettings.hpp"
+#include "libslic3r/TriangleMesh.hpp"
 
+#include <cstddef>
 #include <functional>
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace Slic3r;
@@ -341,6 +349,187 @@ TEST_CASE("Undo restores the active plate's setup and selects its device only fo
     workspace.editing.restore(live);
     CHECK(workspace.port.choice == "device of " + bench);
     CHECK(workspace.port.control == "device of " + bench);
+}
+
+namespace {
+// The plates' slice inputs that an undo snapshot holds: settings, objects' places and plate membership.
+struct PlateSnapshot
+{
+    std::vector<PlatePrintSetup> setups;
+    std::vector<Vec3d> offsets;
+    std::vector<std::set<std::pair<int, int>>> members;
+};
+
+PlateSnapshot snapshot_of(Workspace& workspace)
+{
+    PlateSnapshot snapshot;
+    for (int i = 0; i < workspace.plates.get_plate_count(); ++i) {
+        auto* plate = workspace.plates.get_plate(i);
+        snapshot.setups.push_back(plate->print_setup());
+        auto& members = snapshot.members.emplace_back();
+        for (int object = 0; object < int(workspace.model.objects.size()); ++object)
+            if (plate->contain_instance(object, 0)) members.insert({object, 0});
+    }
+    for (const auto* object : workspace.model.objects) snapshot.offsets.push_back(object->instances[0]->get_offset());
+    return snapshot;
+}
+
+void place(Workspace& workspace, int object, int plate, const Vec3d& offset)
+{
+    for (int i = 0; i < workspace.plates.get_plate_count(); ++i) workspace.plates.get_plate(i)->remove_instance(object, 0);
+    workspace.model.objects[size_t(object)]->instances[0]->set_offset(offset);
+    REQUIRE(workspace.plates.get_plate(plate)->add_instance(object, 0, false) == 0);
+}
+
+// The jump as the undo stack performs it (StackImpl::load_snapshot): the results are
+// recorded before the model is replaced, then the model, every plate's membership,
+// setup and restored valid flag come from the snapshot while each Print keeps the
+// result sliced before the jump. The restored current plate is loaded afterwards.
+void jump(Workspace& workspace, const PlateSnapshot& snapshot, int current)
+{
+    auto& plates = workspace.plates;
+    // Plater::priv::undo_redo_to stores the active plate's live settings first.
+    workspace.editing.flush();
+    std::vector<bool> valid;
+    std::vector<std::string> gcode_paths;
+    PlateSliceSources sources;
+    plates.get_sliced_result(valid, gcode_paths, sources);
+    for (size_t i = 0; i < snapshot.offsets.size(); ++i) workspace.model.objects[i]->instances[0]->set_offset(snapshot.offsets[i]);
+    for (int i = 0; i < plates.get_plate_count(); ++i) {
+        auto* plate = plates.get_plate(i);
+        for (int object = 0; object < int(workspace.model.objects.size()); ++object) plate->remove_instance(object, 0);
+        for (const auto& member : snapshot.members[size_t(i)]) REQUIRE(plate->add_instance(member.first, member.second, false) == 0);
+        plate->print_setup() = snapshot.setups[size_t(i)];
+        plate->update_slice_result_valid_state(true);
+    }
+    REQUIRE(plates.rebuild_plates_after_deserialize(valid, gcode_paths, sources) == 0);
+    REQUIRE(plates.select_plate(current, true) == 0);
+}
+
+// Slices a project scope through a real runner whose port reads and sets the real
+// plates' results, and returns the plates that needed a worker.
+struct PlateListSlicer final : PlateSliceRunner::Port
+{
+    explicit PlateListSlicer(Slic3r::GUI::PartPlateList& plates) : plates(plates) {}
+    Slic3r::GUI::PartPlateList& plates;
+    PlateSliceRunner runner {*this};
+    std::vector<PlateSliceRunner::Job> jobs;
+    std::vector<std::function<void()>> deferred;
+
+    PartPlate* plate(ObjectID id) const
+    {
+        for (auto* candidate : plates.get_plate_list())
+            if (candidate->id() == id) return candidate;
+        return nullptr;
+    }
+    bool visible() const override { return true; }
+    std::string activate(ObjectID, bool) override { return {}; }
+    bool reusable(ObjectID id) const override { return plate(id)->is_slice_result_ready_for_print(); }
+    bool confirm(ObjectID, bool) override { return true; }
+    std::string start(const PlateSliceRunner::Job& job, bool, bool) override
+    {
+        jobs.push_back(job);
+        return {};
+    }
+    void defer(std::function<void()> task) override { deferred.push_back(std::move(task)); }
+    void changed() override {}
+    void failed(ObjectID, PlateSliceRunner::Failure, const std::string&) override {}
+
+    std::vector<ObjectID> slice_project()
+    {
+        std::vector<PlateSliceCandidate> candidates;
+        for (auto* candidate : plates.get_plate_list())
+            candidates.push_back({candidate->id(), candidate->stage_id(), !candidate->empty(), candidate->is_slice_result_ready_for_print()});
+        runner.begin(candidates, {SliceScope::Project, plates.get_curr_plate()->id(), ""}, false);
+        runner.advance();
+        for (size_t finished = 0; runner.running();) {
+            REQUIRE(finished < jobs.size());
+            const auto job = jobs[finished++];
+            REQUIRE(runner.finish(job, [&] {
+                plate(job.plate)->update_slice_result_valid_state(true);
+                return PlateSliceRunner::Outcome::Succeeded;
+            }));
+            auto tasks = std::move(deferred);
+            deferred.clear();
+            for (auto& task : tasks) task();
+        }
+        CHECK(runner.batch().state() == PlateSliceBatch::State::Completed);
+        std::vector<ObjectID> started;
+        for (const auto& job : jobs) started.push_back(job.plate);
+        return started;
+    }
+};
+
+// Objects Z on plate 0 and Y on plate 1; X on plate 0 unless moved.
+void add_objects(Workspace& workspace)
+{
+    for (const Vec3d& offset : {Vec3d(50., 50., 5.), Vec3d(350., 50., 5.), Vec3d(100., 100., 5.)}) {
+        ModelObject* object = workspace.model.add_object();
+        object->add_volume(make_cube(10, 10, 10));
+        object->add_instance()->set_offset(offset);
+    }
+    place(workspace, 0, 0, Vec3d(50., 50., 5.));
+    place(workspace, 1, 1, Vec3d(350., 50., 5.));
+    place(workspace, 2, 0, Vec3d(100., 100., 5.));
+}
+}
+
+TEST_CASE("Undo or redo keeps a plate's slice only when it restores the settings and objects the slice was produced from", "[PlateEditingContext]")
+{
+    Workspace workspace;
+    auto& plates = workspace.plates;
+    add_objects(workspace);
+    // Setups pass through the bundle whenever plates are switched. The fixture's
+    // hand-made setups are not a capture of it: the first pass adds the bundle's
+    // other keys and names the unknown filament preset per plate, and the second
+    // gives that preset its filament ID. A captured setup is stable from then on.
+    for (int pass = 0; pass < 2; ++pass) {
+        REQUIRE(plates.select_plate(1) == 0);
+        REQUIRE(plates.select_plate(0) == 0);
+    }
+    // An undo snapshot is taken with plate 0 active.
+    const auto snapshot = snapshot_of(workspace);
+    // Since then plate 1 became active and its layer height was edited, or X was
+    // dragged onto it, or nothing changed. Then the project was sliced.
+    enum class Since { Nothing, Settings, Objects };
+    const Since since = GENERATE(Since::Nothing, Since::Settings, Since::Objects);
+    REQUIRE(plates.select_plate(1) == 0);
+    if (since == Since::Settings) workspace.edit_layer(0.2);
+    if (since == Since::Objects) place(workspace, 2, 1, Vec3d(400., 100., 5.));
+    for (int i = 0; i < 2; ++i) plates.get_plate(i)->update_slice_result_valid_state(true);
+
+    jump(workspace, snapshot, 0);
+    // Plate 0 lost X in the undone drag; plate 1 had it or the undone layer height.
+    CHECK(plates.get_plate(0)->is_slice_result_ready_for_print() == (since != Since::Objects));
+    CHECK(plates.get_plate(1)->is_slice_result_ready_for_print() == (since == Since::Nothing));
+
+    // Slice project re-slices exactly the plates whose results the jump made stale.
+    std::vector<ObjectID> stale;
+    if (since == Since::Objects) stale.push_back(plates.get_plate(0)->id());
+    if (since != Since::Nothing) stale.push_back(plates.get_plate(1)->id());
+    PlateListSlicer slicer(plates);
+    CHECK(slicer.slice_project() == stale);
+    CHECK(slicer.runner.batch().total() == stale.size());
+}
+
+TEST_CASE("Undo that takes away plates' own setups keeps only results sliced from the settings the project then shares", "[PlateEditingContext]")
+{
+    Workspace workspace;
+    auto& plates = workspace.plates;
+    add_objects(workspace);
+    for (int pass = 0; pass < 2; ++pass) {
+        REQUIRE(plates.select_plate(1) == 0);
+        REQUIRE(plates.select_plate(0) == 0);
+    }
+    // The snapshot predates the plates' own setups; the bundle keeps plate 0's settings across the jump.
+    auto snapshot = snapshot_of(workspace);
+    for (auto& setup : snapshot.setups) setup = PlatePrintSetup();
+    for (int i = 0; i < 2; ++i) plates.get_plate(i)->update_slice_result_valid_state(true);
+
+    jump(workspace, snapshot, 0);
+    CHECK(plates.get_plate(0)->is_slice_result_ready_for_print());
+    // Plate 1 was sliced with its own 0.3 mm layers.
+    CHECK_FALSE(plates.get_plate(1)->is_slice_result_ready_for_print());
 }
 
 TEST_CASE("Assigning, clearing and restoring a destination keeps the printer choice in step", "[PlateEditingContext]")
