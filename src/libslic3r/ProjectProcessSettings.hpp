@@ -5,6 +5,7 @@
 
 #include <cstddef>
 #include <functional>
+#include <map>
 #include <optional>
 #include <string>
 #include <utility>
@@ -221,5 +222,34 @@ private:
     ProcessSettingsScopes m_catalog;
     bool m_writing {false};
 };
+
+// What a plate's own print setting does when the plate moves to another printer.
+enum class PrinterChangeRule {
+    Keep,  // How the part should print: walls, infill, supports, brim, seams, layer height.
+    Reset, // Tuned to a printer, nozzle or material: line widths, flow, speeds, compensation.
+};
+
+// One row for every setting a plate can keep as its own value. A setting without
+// a row resets.
+const std::vector<std::pair<std::string, PrinterChangeRule>>& printer_change_rules();
+
+// What moving a plate to another printer would change. Reviewing changes nothing.
+struct PrinterChangeReview
+{
+    std::vector<std::string> kept;  // Settings whose plate value stays on the new printer.
+    std::vector<std::string> reset; // Settings that take the new printer's value.
+    // What the kept values break on the new printer, by setting. Nothing is corrected.
+    std::map<std::string, std::string> invalid;
+    std::vector<size_t> filaments; // Filament slots the new printer cannot use.
+    bool empty() const { return kept.empty() && reset.empty() && invalid.empty() && filaments.empty(); }
+};
+
+// Reviews moving a plate with the effective settings `plate` to `printer`: the new
+// printer's settings with the process preset it would select. Imported values,
+// preset values and edits follow the same rules; only values that differ from the
+// new printer's are listed. The same printer profile and nozzles change nothing.
+// `fits` answers whether the new printer can use a filament preset.
+PrinterChangeReview review_printer_change(const DynamicPrintConfig& plate, const DynamicPrintConfig& printer,
+                                          const std::function<bool(const std::string&)>& fits);
 
 } // namespace Slic3r

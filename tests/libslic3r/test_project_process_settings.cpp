@@ -11,6 +11,9 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cstddef>
+#include <map>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -606,4 +609,169 @@ TEST_CASE("A saved catalog is checked against the project's stages and links", "
     CHECK_NOTHROW(ProjectProcessSettings::read_catalog(staged.serialize(), {stage}, {}));
     process.replace_catalog();
     CHECK(process.saved_catalog().empty());
+}
+
+namespace {
+// A plate's effective settings: its config with every value its cascade resolves to.
+DynamicPrintConfig effective(const PlatePrintSetup& setup)
+{
+    auto result = setup.config;
+    result.apply(setup.process.base());
+    result.apply(setup.process.overrides());
+    return result;
+}
+
+// A printer's complete settings, as a preset bundle builds them: every plate setting has its default.
+DynamicPrintConfig complete(const std::string& printer)
+{
+    auto config = on_printer(DynamicPrintConfig::full_print_config(), printer);
+    for (const auto& key : plate_process_edit_keys()) config.option(key, true);
+    return config;
+}
+
+// A printer with the process preset it would select, which matches none of a plate's own values.
+DynamicPrintConfig printer_b()
+{
+    auto config = complete("Printer B");
+    config.set_key_value("print_settings_id", new ConfigOptionString("Standard B"));
+    return config;
+}
+
+std::set<std::string> as_set(const std::vector<std::string>& keys) { return {keys.begin(), keys.end()}; }
+
+bool any_filament(const std::string&) { return true; }
+} // namespace
+
+TEST_CASE("Every setting a plate keeps as its own has one rule for moving to another printer", "[ProjectProcessSettings]")
+{
+    std::map<std::string, int> rows;
+    for (const auto& rule : printer_change_rules()) ++rows[rule.first];
+    for (const auto& key : plate_process_edit_keys()) {
+        INFO(key);
+        const auto row = rows.find(key);
+        REQUIRE(row != rows.end());
+        CHECK(row->second == 1);
+    }
+    for (const auto& row : rows) {
+        INFO(row.first);
+        CHECK(contains(plate_process_edit_keys(), row.first));
+    }
+}
+
+TEST_CASE("An imported plate moved to another printer keeps how the part prints and resets the printer's tuning",
+          "[ProjectProcessSettings]")
+{
+    Test::ProcessPlates plates;
+    ProjectProcessSettings process{plates};
+    PlatePrintSetup source;
+    source.config = complete("Printer A");
+    source.config.set_key_value("print_settings_id", new ConfigOptionString("Standard A"));
+    // How the part should print.
+    source.config.set_key_value("wall_loops", new ConfigOptionInt(4));
+    source.config.set_key_value("sparse_infill_density", new ConfigOptionPercent(35));
+    source.config.set_key_value("enable_support", new ConfigOptionBool(true));
+    source.config.set_key_value("brim_width", new ConfigOptionFloat(6));
+    source.config.set_key_value("seam_position", new ConfigOptionEnum<SeamPosition>(spRear));
+    source.config.set_key_value("layer_height", new ConfigOptionFloat(0.16));
+    // What printer A was tuned for.
+    source.config.set_key_value("outer_wall_line_width", new ConfigOptionFloatOrPercent(0.45, false));
+    source.config.set_key_value("outer_wall_flow_ratio", new ConfigOptionFloat(0.95));
+    source.config.set_key_value("accel_to_decel_factor", new ConfigOptionPercent(30));
+    source.config.set_key_value("slow_down_layers", new ConfigOptionInt(3));
+
+    const auto imported = process.derive({JobSetupSource::Kind::Import, source});
+    REQUIRE(imported.process.overrides().has("outer_wall_flow_ratio"));
+    const auto review = review_printer_change(effective(imported), printer_b(), any_filament);
+
+    CHECK(as_set(review.kept) == std::set<std::string>{"wall_loops", "sparse_infill_density", "enable_support", "brim_width",
+                                                        "seam_position", "layer_height"});
+    CHECK(as_set(review.reset) ==
+          std::set<std::string>{"outer_wall_line_width", "outer_wall_flow_ratio", "accel_to_decel_factor", "slow_down_layers"});
+    CHECK(review.invalid.empty());
+    CHECK(review.filaments.empty());
+}
+
+TEST_CASE("Assigning another printer to an opened plate is reviewed as importing it is", "[ProjectProcessSettings]")
+{
+    Test::ProcessPlates plates;
+    // The project's process preset is installed, so its values are not the plate's edits.
+    DynamicPrintConfig preset_values;
+    preset_values.set_key_value("sparse_infill_pattern", new ConfigOptionEnum<InfillPattern>(ipGyroid));
+    preset_values.set_key_value("outer_wall_line_width", new ConfigOptionFloatOrPercent(0.42, false));
+    auto opened = on_printer(Test::install_preset(plates, "Standard A", preset_values), "Printer A");
+    opened.set_key_value("wall_loops", new ConfigOptionInt(5));
+    opened.set_key_value("print_flow_ratio", new ConfigOptionFloat(0.97));
+    plates.add(opened);
+    ProjectProcessSettings process{plates};
+    const auto own = process.setup(0).process.overrides();
+    REQUIRE(own.has("wall_loops"));
+    REQUIRE_FALSE(own.has("sparse_infill_pattern"));
+
+    auto open_values = opened;
+    open_values.apply(resolved(process, 0));
+    const auto imported = process.derive({JobSetupSource::Kind::Import, plates.setups[0]});
+    const auto from_open = review_printer_change(open_values, printer_b(), any_filament);
+    const auto from_import = review_printer_change(effective(imported), printer_b(), any_filament);
+
+    CHECK(as_set(from_open.kept) == std::set<std::string>{"sparse_infill_pattern", "wall_loops"});
+    CHECK(as_set(from_open.reset) == std::set<std::string>{"outer_wall_line_width", "print_flow_ratio"});
+    CHECK(from_import.kept == from_open.kept);
+    CHECK(from_import.reset == from_open.reset);
+    CHECK(from_import.invalid == from_open.invalid);
+}
+
+TEST_CASE("A kept value the new printer cannot take is reported without being corrected", "[ProjectProcessSettings]")
+{
+    // A plate from a 0.6 mm nozzle printer, moved to a 0.4 mm nozzle that prints layers up to 0.28 mm.
+    auto plate = complete("Printer A");
+    plate.set_key_value("nozzle_diameter", new ConfigOptionFloats({0.6}));
+    plate.set_key_value("layer_height", new ConfigOptionFloat(0.32));
+    plate.set_key_value("line_width", new ConfigOptionFloatOrPercent(0.62, false));
+    auto printer = printer_b();
+    printer.set_key_value("nozzle_diameter", new ConfigOptionFloats({0.4}));
+    printer.set_key_value("max_layer_height", new ConfigOptionFloats({0.28}));
+
+    const auto review = review_printer_change(plate, printer, any_filament);
+    CHECK(contains(review.kept, "layer_height"));
+    REQUIRE(review.invalid.count("layer_height") == 1);
+    CHECK_FALSE(review.invalid.at("layer_height").empty());
+    // A reset value takes the new printer's own, so the plate's old width is no problem.
+    CHECK(contains(review.reset, "line_width"));
+    CHECK(review.invalid.count("line_width") == 0);
+}
+
+TEST_CASE("Assigning a plate's own printer and nozzle again changes nothing", "[ProjectProcessSettings]")
+{
+    auto plate = complete("Printer A");
+    plate.set_key_value("wall_loops", new ConfigOptionInt(6));
+    plate.set_key_value("print_flow_ratio", new ConfigOptionFloat(0.9));
+    plate.set_key_value("filament_settings_id", new ConfigOptionStrings({"PLA @Printer A"}));
+    // The printer's process preset differs from the plate's values.
+    auto printer = complete("Printer A");
+    bool asked = false;
+    const auto unusable = [&asked](const std::string&) {
+        asked = true;
+        return false;
+    };
+
+    CHECK(review_printer_change(plate, printer, unusable).empty());
+    CHECK_FALSE(asked);
+
+    // Another nozzle on the same printer profile is another printer.
+    printer.set_key_value("nozzle_diameter", new ConfigOptionFloats({0.6}));
+    const auto review = review_printer_change(plate, printer, unusable);
+    CHECK(contains(review.kept, "wall_loops"));
+    CHECK(contains(review.reset, "print_flow_ratio"));
+    CHECK(review.filaments == std::vector<size_t>{0});
+}
+
+TEST_CASE("Filaments the new printer cannot use are listed by slot", "[ProjectProcessSettings]")
+{
+    auto plate = complete("Printer A");
+    plate.set_key_value("filament_settings_id", new ConfigOptionStrings({"PLA @Printer A", "Generic PETG", "PLA @Printer A"}));
+
+    const auto review = review_printer_change(plate, printer_b(), [](const std::string& name) { return name == "Generic PETG"; });
+    CHECK(review.filaments == std::vector<size_t>{0, 2});
+    CHECK(review.kept.empty());
+    CHECK(review.reset.empty());
 }
