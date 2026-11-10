@@ -66,6 +66,19 @@ public:
     PlatePrintSetup effective_setup(int index) const;
     // The settings the scene shows for a plate, without storing or copying them.
     const DynamicPrintConfig& config(int index) const;
+    // Writes every plate's own prime tower position at its index into `config`, the
+    // form Print, upstream code and ordinary Orca projects read. Each plate's setup
+    // keeps only its own position, so store the active plate first. The plate at
+    // `own` instead keeps the position `config` already gives it, as a background
+    // slice does with the setup it captured. Shared-setup projects keep the
+    // positions they have.
+    void write_tower_positions(DynamicPrintConfig& config, int own = -1) const;
+    // A plate was added at `index` with a copied setup. Its own tower is the
+    // position the bundle gives that index, not its source plate's.
+    void adopt_tower_position(int index);
+    // The plate added at `copy` duplicates the plate at `source`: it takes that
+    // plate's setup and tower position along with its objects.
+    void duplicate_setup(int source, int copy);
     // Plates targeting `destination`, in plate order.
     std::vector<int> assigned_plates(const std::string& destination) const;
     // The bundle that holds the active plate's setup.
@@ -82,6 +95,8 @@ public:
     void load(bool control = true);
     // Undo or redo replaced the stored setups while the bundle kept `live`. The
     // device selection follows only a changed destination, as a switch would.
+    // Every plate's tower position is rewritten from the restored setups even
+    // when the active plate's setup is unchanged.
     void restore(const PlatePrintSetup& live);
     // The bundle is receiving a stored setup; its changes are not edits.
     bool loading() const { return m_loading; }

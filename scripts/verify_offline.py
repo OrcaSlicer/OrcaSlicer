@@ -100,6 +100,7 @@ GROUPS = {
                                              "tests/libslic3r/test_config.cpp"]),
         ("libslic3r", "ProjectProcessSettings", ["tests/libslic3r/test_project_process_settings.cpp"]),
         ("slic3rutils", "PlateEditingContext", ["tests/slic3rutils/test_plate_editing_context.cpp"]),
+        ("fff_print", "PlateTowerPosition", ["tests/fff_print/test_plate_print_setup.cpp"]),
     ],
     "production": [
         ("libslic3r", "ProductionLedger", ["tests/libslic3r/test_production_ledger.cpp",

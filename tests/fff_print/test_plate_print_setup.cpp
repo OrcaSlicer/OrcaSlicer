@@ -151,6 +151,33 @@ TEST_CASE("Editing another plate for the same printer preserves a completed plat
     REQUIRE_THAT(second_print.objects()[0]->config().layer_height.value, Catch::Matchers::WithinAbs(0.3, 1e-9));
 }
 
+TEST_CASE("A plate after the first slices with its own prime tower position", "[PlatePrintSetup][PlateTowerPosition]")
+{
+    // init_print turns on G-code comments; match it so an unchanged apply stays unchanged.
+    auto config = Test::multifilament_config(1, {{"gcode_comments", "1"}});
+    // Each plate's own position at its index, as the workspace hands Print every plate's tower.
+    const auto place = [&config](const Vec2d& first, const Vec2d& second, const Vec2d& third) {
+        set_plate_tower_positions(config, {first, second, third});
+    };
+    place(Vec2d(10., 40.), Vec2d(20., 50.), Vec2d(30., 60.));
+    Print print;
+    Model model;
+    print.set_plate_index(1);
+    Test::init_print({Test::cube(6)}, print, model, config);
+    CHECK_THAT(print.config().wipe_tower_x.get_at(1), Catch::Matchers::WithinAbs(20., 1e-9));
+    CHECK_THAT(print.config().wipe_tower_y.get_at(1), Catch::Matchers::WithinAbs(50., 1e-9));
+
+    // The other plates' positions leave this plate's slice as it is.
+    place(Vec2d(15., 45.), Vec2d(20., 50.), Vec2d(35., 65.));
+    CHECK(print.apply(model, config) == Print::APPLY_STATUS_UNCHANGED);
+
+    // Its own position changes it.
+    place(Vec2d(15., 45.), Vec2d(25., 55.), Vec2d(35., 65.));
+    CHECK(print.apply(model, config) != Print::APPLY_STATUS_UNCHANGED);
+    CHECK_THAT(print.config().wipe_tower_x.get_at(1), Catch::Matchers::WithinAbs(25., 1e-9));
+    CHECK_THAT(print.config().wipe_tower_y.get_at(1), Catch::Matchers::WithinAbs(55., 1e-9));
+}
+
 namespace {
 BoundingBoxf emitted_perimeter_bounds(const std::string& gcode)
 {

@@ -8,6 +8,7 @@
 #include "slic3r/GUI/PlateEditingContext.hpp"
 #include "libslic3r/Config.hpp"
 #include "libslic3r/Format/bbs_3mf.hpp"
+#include "libslic3r/Format/ProjectStrategy.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/ObjectID.hpp"
 #include "libslic3r/PlatePrintSetup.hpp"
@@ -18,7 +19,9 @@
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/ProjectProcessSettings.hpp"
+#include "libslic3r/Semver.hpp"
 #include "libslic3r/TriangleMesh.hpp"
+#include "test_utils.hpp"
 
 #include <cstddef>
 #include <functional>
@@ -598,4 +601,267 @@ TEST_CASE("The printer choice never changes a plate's destination by itself", "[
     CHECK(workspace.stored(0).destination == workshop);
     CHECK(workspace.stored(1).destination == bench);
     CHECK(workspace.port.choice == "device of " + workshop);
+}
+
+namespace {
+// Plates A, B and C, each with its own prime tower position.
+const std::vector<Vec2d> towers_abc {{10., 40.}, {20., 50.}, {30., 60.}};
+
+// Saves the setups as a project file holds them and opens the file again.
+std::vector<PlatePrintSetup> save_and_open(std::vector<PlatePrintSetup> setups)
+{
+    REQUIRE_FALSE(setups.empty());
+    ScopedTemporaryDir backup;
+    ScopedTemporaryFile file(".3mf");
+    Model model;
+    model.set_backup_path(backup.string());
+    std::vector<PlateData> plates(setups.size());
+    StoreParams params;
+    for (size_t i = 0; i < setups.size(); ++i) {
+        plates[i].plate_index = int(i);
+        plates[i].print_setup = std::move(setups[i]);
+        params.plate_data_list.push_back(&plates[i]);
+    }
+    params.path = file.string();
+    params.model = &model;
+    params.config = &plates.front().print_setup.config;
+    REQUIRE(store_bbs_3mf(params));
+
+    ScopedTemporaryDir opened_backup;
+    Model opened;
+    opened.set_backup_path(opened_backup.string());
+    DynamicPrintConfig project;
+    ConfigSubstitutionContext substitutions {ForwardCompatibilitySubstitutionRule::Disable};
+    PlateDataPtrs loaded;
+    std::vector<Preset*> presets;
+    bool bambu = false, orca = false;
+    Semver version;
+    const bool read = load_bbs_3mf(file.string().c_str(), &project, &substitutions, &opened, &loaded, &presets, &bambu,
+                                   &orca, &version, nullptr, LoadStrategy::LoadModel | LoadStrategy::LoadConfig);
+    std::vector<PlatePrintSetup> opened_setups;
+    for (const PlateData* plate : loaded) opened_setups.push_back(plate->print_setup);
+    release_PlateData_list(loaded);
+    for (Preset* preset : presets) delete preset;
+    REQUIRE(read);
+    REQUIRE(opened_setups.size() == plates.size());
+    return opened_setups;
+}
+
+// A project file saved by a Porca build from before each plate's setup kept only its
+// own prime tower position: every saved setup holds index-shaped arrays whose other
+// entries are stale.
+std::vector<PlatePrintSetup> pre_change_project()
+{
+    const std::vector<std::vector<double>> xs {{10., 91., 92.}, {95., 20., 96.}, {99., 89., 30.}};
+    const std::vector<std::vector<double>> ys {{40., 93., 94.}, {97., 50., 98.}, {88., 87., 60.}};
+    std::vector<PlatePrintSetup> setups {plate_setup(0.12, workshop, "Workshop"), plate_setup(0.2, bench, "Bench"),
+                                         plate_setup(0.3, "", "")};
+    for (size_t i = 0; i < setups.size(); ++i) {
+        setups[i].config.set_key_value("wipe_tower_x", new ConfigOptionFloats(xs[i]));
+        setups[i].config.set_key_value("wipe_tower_y", new ConfigOptionFloats(ys[i]));
+    }
+    return save_and_open(std::move(setups));
+}
+
+Vec2d tower_at(const DynamicPrintConfig& config, int index)
+{
+    const auto tower = plate_tower_position(config, index);
+    REQUIRE(tower);
+    return *tower;
+}
+
+// The arrays as Print and upstream code read them: one entry per plate.
+std::vector<Vec2d> towers_in(const DynamicPrintConfig& config, int plates)
+{
+    const auto* x = config.option<ConfigOptionFloats>("wipe_tower_x");
+    const auto* y = config.option<ConfigOptionFloats>("wipe_tower_y");
+    REQUIRE(x);
+    REQUIRE(y);
+    REQUIRE(x->values.size() == size_t(plates));
+    REQUIRE(y->values.size() == size_t(plates));
+    std::vector<Vec2d> towers;
+    for (size_t i = 0; i < size_t(plates); ++i) towers.emplace_back(x->values[i], y->values[i]);
+    return towers;
+}
+
+// Writes the editing bundle's tower arrays, as upstream code does.
+void write_bundle_towers(Workspace& workspace, const std::vector<Vec2d>& towers)
+{
+    auto& config = workspace.port.presets.project_config;
+    auto* x = config.option<ConfigOptionFloats>("wipe_tower_x");
+    auto* y = config.option<ConfigOptionFloats>("wipe_tower_y");
+    REQUIRE(x);
+    REQUIRE(y);
+    x->values.clear();
+    y->values.clear();
+    for (const Vec2d& tower : towers) {
+        x->values.push_back(tower.x());
+        y->values.push_back(tower.y());
+    }
+}
+
+// What each plate slices with: its setup as it stands, read at its index.
+std::vector<Vec2d> sliced_towers(Workspace& workspace)
+{
+    std::vector<Vec2d> towers;
+    for (int i = 0; i < workspace.plates.get_plate_count(); ++i)
+        towers.push_back(tower_at(workspace.editing.effective_setup(i).config, i));
+    return towers;
+}
+
+// What upstream code reads for every plate: the editing bundle at each index.
+std::vector<Vec2d> bundle_towers(Workspace& workspace)
+{
+    return towers_in(workspace.port.presets.project_config, workspace.plates.get_plate_count());
+}
+
+// What ordinary Orca reads from the saved project settings: one entry per plate.
+std::vector<Vec2d> project_towers(Workspace& workspace)
+{
+    workspace.editing.flush();
+    auto project = workspace.port.presets.full_config_secure();
+    workspace.editing.write_tower_positions(project);
+    return towers_in(project, workspace.plates.get_plate_count());
+}
+
+// Saves every plate's setup as PartPlateList::store_to_3mf_structure hands it to the
+// writer, and opens the file in a new workspace, which reads each plate's tower at
+// its index as earlier Porca builds do.
+std::vector<Vec2d> reopened_towers(Workspace& workspace)
+{
+    std::vector<PlatePrintSetup> saved;
+    for (int i = 0; i < workspace.plates.get_plate_count(); ++i) {
+        auto setup = workspace.editing.setup(i);
+        workspace.editing.write_tower_positions(setup.config);
+        saved.push_back(std::move(setup));
+    }
+    Workspace reopened(save_and_open(std::move(saved)));
+    return sliced_towers(reopened);
+}
+
+void check_towers(const std::vector<Vec2d>& actual, const std::vector<Vec2d>& expected)
+{
+    REQUIRE(actual.size() == expected.size());
+    for (size_t i = 0; i < expected.size(); ++i) {
+        CHECK_THAT(actual[i].x(), WithinAbs(expected[i].x(), 1e-9));
+        CHECK_THAT(actual[i].y(), WithinAbs(expected[i].y(), 1e-9));
+    }
+}
+
+// Slicing, the editing bundle, Orca's project settings and a save and reopen all
+// read each plate's own tower.
+void check_every_reader(Workspace& workspace, const std::vector<Vec2d>& expected)
+{
+    check_towers(sliced_towers(workspace), expected);
+    check_towers(bundle_towers(workspace), expected);
+    check_towers(project_towers(workspace), expected);
+    check_towers(reopened_towers(workspace), expected);
+}
+}
+
+TEST_CASE("A project saved before plates kept their own tower positions reopens with each plate's position", "[PlateEditingContext]")
+{
+    Workspace workspace(pre_change_project());
+    check_every_reader(workspace, towers_abc);
+    // Switching plates does not hand one plate another's position.
+    REQUIRE(workspace.plates.select_plate(2) == 0);
+    REQUIRE(workspace.plates.select_plate(1) == 0);
+    check_every_reader(workspace, towers_abc);
+}
+
+TEST_CASE("Deleting a plate keeps every surviving plate's own tower position", "[PlateEditingContext]")
+{
+    const int active = GENERATE(0, 2);
+    const int deleted = GENERATE(0, 1, 2);
+    CAPTURE(active, deleted);
+    Workspace workspace(pre_change_project());
+    REQUIRE(workspace.plates.select_plate(active) == 0);
+    REQUIRE(workspace.plates.delete_plate(deleted) == 0);
+    auto expected = towers_abc;
+    expected.erase(expected.begin() + deleted);
+    check_every_reader(workspace, expected);
+}
+
+TEST_CASE("Moving a plate keeps each plate's own tower position", "[PlateEditingContext]")
+{
+    const auto move = GENERATE(std::make_pair(2, 0), std::make_pair(0, 2), std::make_pair(0, 1));
+    CAPTURE(move.first, move.second);
+    Workspace workspace(pre_change_project());
+    REQUIRE(workspace.plates.move_plate_to_index(move.first, move.second) == 0);
+    auto expected = towers_abc;
+    const Vec2d moved = expected[size_t(move.first)];
+    expected.erase(expected.begin() + move.first);
+    expected.insert(expected.begin() + move.second, moved);
+    check_every_reader(workspace, expected);
+}
+
+TEST_CASE("A new plate takes the tower position placed for its bed, not its source plate's", "[PlateEditingContext]")
+{
+    Workspace workspace(pre_change_project());
+    REQUIRE(workspace.plates.select_plate(1) == 0);
+    // In the application, Orca places its default tower for the new bed at the new
+    // index just before the plate adopts it. A distinct position stands in for it.
+    const Vec2d placed(77., 88.);
+    auto bundle = towers_abc;
+    bundle.push_back(placed);
+    write_bundle_towers(workspace, bundle);
+    REQUIRE(workspace.plates.create_plate(false) == 3);
+    auto expected = towers_abc;
+    expected.push_back(placed);
+    check_every_reader(workspace, expected);
+    // The source plate keeps its own position.
+    REQUIRE(workspace.plates.select_plate(3) == 0);
+    check_every_reader(workspace, expected);
+}
+
+TEST_CASE("A duplicated plate keeps its source plate's settings and tower position", "[PlateEditingContext]")
+{
+    // The active plate and an inactive one.
+    const int source = GENERATE(1, 2);
+    CAPTURE(source);
+    Workspace workspace(pre_change_project());
+    REQUIRE(workspace.plates.select_plate(1) == 0);
+    // As PartPlateList::duplicate_plate does: add the plate, then copy its source.
+    REQUIRE(workspace.plates.create_plate(false) == 3);
+    workspace.editing.duplicate_setup(source, 3);
+    CHECK_THAT(workspace.stored_layer(3), WithinAbs(workspace.stored_layer(source), 1e-9));
+    auto expected = towers_abc;
+    expected.push_back(towers_abc[size_t(source)]);
+    check_every_reader(workspace, expected);
+}
+
+TEST_CASE("Undo or redo that leaves the active plate's settings unchanged still restores every plate's tower", "[PlateEditingContext]")
+{
+    Workspace workspace(pre_change_project());
+    REQUIRE(workspace.plates.select_plate(2) == 0);
+    const int loads = workspace.port.loads;
+    // Plater::priv::undo_redo_to stores the active plate's live settings before the jump.
+    const PlatePrintSetup live = workspace.editing.setup(2);
+    // The jump rebuilds the bundle's arrays from its own record. Undoing a plate's
+    // deletion changes their length, so every entry is reset to a fallback position
+    // and only the first entry that differs is restored.
+    write_bundle_towers(workspace, {towers_abc[0], Vec2d(40., 200.), Vec2d(40., 200.)});
+    workspace.editing.restore(live);
+    CHECK(workspace.port.loads == loads);
+    check_every_reader(workspace, towers_abc);
+}
+
+TEST_CASE("A plate sliced in the background reads the tower its captured setup gives it", "[PlateEditingContext]")
+{
+    const int plate = GENERATE(0, 1, 2);
+    CAPTURE(plate);
+    Workspace workspace(pre_change_project());
+    // A batch captures each plate's setup when it begins. Give the captured setup a
+    // position the stored one does not have, so the two can be told apart.
+    PlatePrintSetup captured = workspace.editing.setup(plate);
+    const Vec2d moved(33., 66.);
+    set_plate_tower_position(captured.config, moved);
+    // As Plater::priv::SliceScopePort::start slices a hidden project: the captured
+    // setup in a private bundle, whose arrays Print reads at its plate's index.
+    PresetBundle bundle;
+    captured.activate(bundle, "Slice");
+    workspace.editing.write_tower_positions(bundle.project_config, plate);
+    auto expected = towers_abc;
+    expected[size_t(plate)] = moved;
+    check_towers(towers_in(bundle.project_config, workspace.plates.get_plate_count()), expected);
 }

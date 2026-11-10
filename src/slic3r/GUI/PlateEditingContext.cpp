@@ -3,8 +3,10 @@
 #include "PartPlate.hpp"
 #include "libslic3r/Config.hpp"
 #include "libslic3r/PlatePrintSetup.hpp"
+#include "libslic3r/Point.hpp"
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/PresetBundle.hpp"
+#include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/ProjectProcessSettings.hpp"
 
 #include <boost/log/trivial.hpp>
@@ -42,6 +44,7 @@ void PlateEditingContext::flush()
         }
     }
     setup.capture(bundle);
+    keep_plate_tower_position(setup.config, index);
     // A project opened on another computer keeps the name of its intended printer.
     if (const auto name = m_port.printer_name(setup.destination)) setup.destination_name = *name;
 }
@@ -55,8 +58,10 @@ const PlatePrintSetup& PlateEditingContext::setup(int index)
 PlatePrintSetup PlateEditingContext::effective_setup(int index) const
 {
     auto setup = m_plates.get_plate(index)->print_setup();
-    if (m_plates.independent_setups() && index == m_plates.get_curr_plate_index() && !paused())
+    if (m_plates.independent_setups() && index == m_plates.get_curr_plate_index() && !paused()) {
         setup.capture(m_port.bundle());
+        keep_plate_tower_position(setup.config, index);
+    }
     return setup;
 }
 
@@ -64,6 +69,33 @@ const DynamicPrintConfig& PlateEditingContext::config(int index) const
 {
     return !m_plates.independent_setups() || index == m_plates.get_curr_plate_index() ?
         m_port.applied_config() : m_plates.get_plate(index)->print_setup().config;
+}
+
+void PlateEditingContext::write_tower_positions(DynamicPrintConfig& config, int own) const
+{
+    if (!m_plates.independent_setups()) return;
+    std::vector<std::optional<Vec2d>> positions;
+    for (int i = 0; i < m_plates.get_plate_count(); ++i)
+        positions.push_back(i == own ? plate_tower_position(config, i) :
+                                       plate_tower_position(m_plates.get_plate(i)->print_setup().config, i));
+    set_plate_tower_positions(config, positions);
+}
+
+void PlateEditingContext::adopt_tower_position(int index)
+{
+    auto& setup = m_plates.get_plate(index)->print_setup();
+    if (!m_plates.independent_setups() || setup.empty()) return;
+    auto& positions = m_port.bundle().project_config;
+    if (const auto tower = plate_tower_position(positions, index)) set_plate_tower_position(setup.config, *tower);
+    write_tower_positions(positions);
+}
+
+void PlateEditingContext::duplicate_setup(int source, int copy)
+{
+    auto duplicate = setup(source);
+    keep_plate_tower_position(duplicate.config, source);
+    m_plates.get_plate(copy)->print_setup() = std::move(duplicate);
+    write_tower_positions(m_port.bundle().project_config);
 }
 
 std::vector<int> PlateEditingContext::assigned_plates(const std::string& destination) const
@@ -100,6 +132,7 @@ void PlateEditingContext::load(bool control)
     m_loading = true;
     try {
         setup.activate(m_port.bundle(), "Plate " + std::to_string(index + 1));
+        write_tower_positions(m_port.bundle().project_config);
         show(control);
         m_port.end_load(setup);
     } catch (...) {
@@ -113,8 +146,14 @@ void PlateEditingContext::restore(const PlatePrintSetup& live)
 {
     if (!m_plates.independent_setups()) return;
     const auto& restored = m_plates.get_curr_plate()->print_setup();
-    if (restored.empty() || (restored.config == live.config && restored.destination == live.destination)) return;
-    load(restored.destination != live.destination);
+    if (restored.empty()) return;
+    if (restored.config != live.config || restored.destination != live.destination) {
+        load(restored.destination != live.destination);
+        return;
+    }
+    // The jump rebuilt the bundle's tower arrays from its own record, which resets
+    // entries when the plate count changed. The restored setups hold each plate's.
+    write_tower_positions(m_port.bundle().project_config);
 }
 
 void PlateEditingContext::show(bool control)

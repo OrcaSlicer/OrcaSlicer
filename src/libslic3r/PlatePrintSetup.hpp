@@ -89,6 +89,21 @@ template<class Archive> void serialize(Archive& ar, PlatePrintSetup& setup)
     ar(setup.config, setup.destination, setup.destination_name, setup.process);
 }
 
+// Upstream code reads a plate's prime tower position from the workspace's
+// wipe_tower_x/y arrays at the plate's index. A stored setup keeps only its own
+// plate's position, which reads the same at every index, so renumbering plates
+// never gives one plate another's tower. The index-shaped arrays are built only
+// where they are read: the editing bundle and saved files.
+
+// The position the plate at `index` reads; nothing when the config has no tower.
+std::optional<Vec2d> plate_tower_position(const DynamicPrintConfig& config, int index);
+// Makes `position` the plate's own, in the form a stored setup keeps.
+void set_plate_tower_position(DynamicPrintConfig& config, const Vec2d& position);
+// Keeps only the position the plate at `index` reads.
+void keep_plate_tower_position(DynamicPrintConfig& config, int index);
+// Each plate's own position at its index. A plate without one keeps its entry.
+void set_plate_tower_positions(DynamicPrintConfig& config, const std::vector<std::optional<Vec2d>>& positions);
+
 // What a plate's objects give its slice, by the identities and edit stamps Print
 // compares before it keeps a result: each instance on the plate, in project order,
 // with its placement, and its object's parts, settings, paint, variable layer
@@ -113,7 +128,7 @@ public:
     void record(int print, int plate, const DynamicPrintConfig& setup, const DynamicPrintConfig& options, PlateModelState objects);
     // Whether the plate at `plate`, holding Print `print`, keeps its result.
     // Connection details and other plates' tower positions do not change a result;
-    // the plate's own tower position does.
+    // the plate's own tower position does, whichever form its setup keeps it in.
     bool keeps(int print, int plate, const DynamicPrintConfig& setup, const DynamicPrintConfig& options,
                const PlateModelState& objects) const;
 

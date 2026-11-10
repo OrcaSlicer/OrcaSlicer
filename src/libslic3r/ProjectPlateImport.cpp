@@ -210,15 +210,8 @@ void prepare_project_plate_import(Model& model, std::vector<PlateData>& plates,
         plate.has_workspace_position = true;
         plate.workspace_position = destination;
         plate.plate_index = first_plate_index + p;
-        for (const char* key : {"wipe_tower_x", "wipe_tower_y"}) {
-            auto* values = plate.print_setup.config.option<ConfigOptionFloats>(key);
-            if (!values || values->values.empty()) continue;
-            const double value = values->get_at(p);
-            // resize() may reallocate; never pass it a reference into the vector.
-            const double fill = values->values.front();
-            values->values.resize(first_plate_index + plates.size(), fill);
-            values->values[first_plate_index + p] = value;
-        }
+        // The source project read this plate's tower at its index there.
+        keep_plate_tower_position(plate.print_setup.config, p);
         plate.has_workspace_stages = false;
         plate.workspace_stages.clear();
     }

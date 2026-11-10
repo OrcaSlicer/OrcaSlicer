@@ -22519,6 +22519,8 @@ int Plater::export_3mf(const boost::filesystem::path& output_path, SaveStrategy 
     PlateDataPtrs plate_data_list;
     p->partplate_list.store_to_3mf_structure(plate_data_list, (strategy & SaveStrategy::WithGcode || strategy & SaveStrategy::WithSliceInfo), export_plate_idx,
                                              strategy & SaveStrategy::WithStatistics);
+    // Ordinary Orca reads every plate's tower from the project settings by index.
+    p->editing.write_tower_positions(cfg);
 
     // Orca: non-BBL G-code isn't post-processed in place, so run the scripts on a copy before packing it.
     std::vector<std::string> pp_tmp_files;
@@ -23307,6 +23309,8 @@ std::string Plater::priv::SliceScopePort::start(const PlateSliceRunner::Job& wor
     }
     PresetBundle bundle(p.q->project_presets());
     setups.at(worker.plate.id).activate(bundle, "Slice");
+    // Print reads only the entry at its plate's index.
+    p.editing.write_tower_positions(bundle.project_config, plate->get_index());
     // Resolve against this plate's own printer, without touching the settings
     // editor, active plate, camera or another project's preset bundle.
     const auto maps = plate->get_real_filament_maps(bundle.project_config);

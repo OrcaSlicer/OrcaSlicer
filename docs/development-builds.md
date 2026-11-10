@@ -109,7 +109,7 @@ invoking the script from another directory does not change fixture isolation.
 | `devices` | Device session reuse, routing, invalidated callbacks and Moonraker workers with fake transports; saved-printer check/session scheduling and state with a fake clock; in-memory Flashforge reply parsing; Bambu sessions run in `porca_bambu_worker` child processes loaded with a fake SDK library and no network | `porca_unit_tests`, `slic3rutils_tests` (builds `porca_bambu_worker` and the fake SDK libraries) |
 | `layout` | Selection alignment math, density/rotation packing, exclusions, complete sets and cancellation | `libslic3r_tests`, `porca_unit_tests` |
 | `quick` | Pure panel allocation, scope estimates, filament totals, slice queue and discovery policy; no application library linkage | `porca_unit_tests` |
-| `persistence` | Plate setup capture/restore, credential stripping, 3MF round trips and compatibility | `libslic3r_tests` |
+| `persistence` | Plate setup capture/restore, credential stripping, 3MF round trips and compatibility, and each plate's prime tower position reaching Print | `libslic3r_tests`, `slic3rutils_tests`, `fff_print_tests` |
 | `production` | Production part counts, review correction and undo, and their 3MF round trip | `libslic3r_tests` |
 | `workspace` | Stage serialization, move/resize rules, physical bed display transforms | `libslic3r_tests`, `slic3rutils_tests` |
 | `preview` | Panel allocation, projection/picking math, overlay input, scope estimates and filament usage aggregation | `libslic3r_tests`, `slic3rutils_tests` |

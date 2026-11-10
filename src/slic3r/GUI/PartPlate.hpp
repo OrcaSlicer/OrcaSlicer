@@ -882,6 +882,9 @@ class PartPlateList : public ObjectBase
     // The first layout change fixes every bed's absolute position so later
     // additions, removals and moves cannot reflow the existing plates.
     void freeze_workspace_positions();
+    // Each plate's setup keeps only its own prime tower position, which
+    // renumbering plates leaves unchanged.
+    void keep_tower_positions();
     void workspace_layout_changed(bool beds_moved);
     std::vector<WorkspacePlateBounds> workspace_plate_bounds() const;
     std::vector<WorkspaceStage>::iterator find_stage(const std::string& id);
