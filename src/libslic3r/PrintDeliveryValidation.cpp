@@ -44,9 +44,9 @@ std::string value_after(const std::string& line, const std::string& key)
     return line.compare(0, prefix.size(), prefix) == 0 ? line.substr(prefix.size()) : std::string();
 }
 
-bool same_identity(const PrintDeliveryIdentity& a, const PrintDeliveryIdentity& b)
+bool same_setup(const PrintDeliveryIdentity& a, const PrintDeliveryIdentity& b)
 {
-    return !a.model.empty() && !a.nozzle.empty() && a.model == b.model && a.nozzle == b.nozzle;
+    return a.model == b.model && a.nozzle == b.nozzle;
 }
 
 bool parse_nozzle(std::string_view text, double& value)
@@ -99,31 +99,50 @@ PrintDeliveryIdentity read_gcode_delivery_identity(const std::string& path)
     return identity;
 }
 
-PrintDeliveryIssue check_flashforge_destination(const std::string& physical_model, const PrintDeliveryIdentity& profile)
+// The model a saved printer is saved as. A family whose model comes from the
+// profile choice records it with the printer; any other is known by its profile.
+std::string destination_model(const PrinterFamily& family, const std::string& physical_model,
+                              const PrintDeliveryIdentity& profile)
 {
-    // Discovery reports only the brand until the user confirms the model.
-    if (physical_model.empty() || physical_model == printer_family("flashforge").unconfirmed_model)
+    return family.model_from_profile ? physical_model : profile.model;
+}
+
+// Whether the saved printer names one known model and nozzle. An unknown model
+// is never guessed: the user confirms it by choosing the printer's profile.
+PrintDeliveryIssue check_destination(const PrinterFamily& family, const std::string& physical_model,
+                                     const PrintDeliveryIdentity& profile)
+{
+    const auto model = destination_model(family, physical_model, profile);
+    // Discovery can report only the brand until the user confirms the model.
+    if (model.empty() || (family.unconfirmed_model && model == family.unconfirmed_model))
         return PrintDeliveryIssue::unknown_destination_model;
-    if (physical_model != profile.model || profile.nozzle.empty())
+    if (model != profile.model || profile.nozzle.empty())
         return PrintDeliveryIssue::destination_profile_mismatch;
     return PrintDeliveryIssue::none;
 }
 
-// A single-nozzle Flashforge send must agree across the saved physical model,
-// saved profile, plate, editing context and already-generated G-code.
-PrintDeliveryIssue check_flashforge_delivery(const std::string& physical_model,
+// A saved printer accepts a plate whose printer, and the editing printer that
+// uploads it, use the model and nozzle of the printer's saved profile.
+PrintDeliveryIssue check_saved_delivery(const PrinterFamily& family, const std::string& physical_model,
     const PrintDeliveryIdentity& saved_profile,
     const PrintDeliveryIdentity& plate_setup,
-    const PrintDeliveryIdentity& editing_setup,
+    const PrintDeliveryIdentity& editing_setup)
+{
+    if (const auto issue = check_destination(family, physical_model, saved_profile); issue != PrintDeliveryIssue::none)
+        return issue;
+    if (!same_setup(saved_profile, plate_setup))
+        return PrintDeliveryIssue::plate_profile_mismatch;
+    if (!same_setup(plate_setup, editing_setup))
+        return PrintDeliveryIssue::editing_profile_mismatch;
+    return PrintDeliveryIssue::none;
+}
+
+// A single-nozzle Flashforge upload also needs already-generated G-code that
+// was sliced for the plate's setup.
+PrintDeliveryIssue check_flashforge_slice(const PrintDeliveryIdentity& plate_setup,
     const PrintDeliveryIdentity& sliced_gcode,
     bool slice_ready)
 {
-    if (const auto issue = check_flashforge_destination(physical_model, saved_profile); issue != PrintDeliveryIssue::none)
-        return issue;
-    if (!same_identity(saved_profile, plate_setup))
-        return PrintDeliveryIssue::plate_profile_mismatch;
-    if (!same_identity(plate_setup, editing_setup))
-        return PrintDeliveryIssue::editing_profile_mismatch;
     if (!slice_ready) return PrintDeliveryIssue::slice_not_ready;
     if (sliced_gcode.model.empty() || sliced_gcode.nozzle.empty())
         return PrintDeliveryIssue::slice_identity_unavailable;
@@ -198,13 +217,18 @@ bool is_snapmaker_u1_printer(const DynamicPrintConfig& config)
     return string_option(config, "printer_model") == "Snapmaker U1" && has_host(config, htMoonraker);
 }
 
+bool same_printer_setup(const DynamicPrintConfig& a, const DynamicPrintConfig& b)
+{
+    return same_setup(delivery_identity(a), delivery_identity(b));
+}
+
 bool flashforge_destination_confirmed(const std::string& physical_model, const DynamicPrintConfig& profile)
 {
-    return check_flashforge_destination(physical_model, delivery_identity(profile)) == PrintDeliveryIssue::none;
+    return check_destination(printer_family("flashforge"), physical_model, delivery_identity(profile)) == PrintDeliveryIssue::none;
 }
 
 PrintDeliveryPreflight preflight_print_delivery(const DynamicPrintConfig& printer, const PrintDeliveryPlate& plate,
-                                                const SavedFlashforgeDestination* saved_flashforge)
+                                                const SavedPrinterDestination* saved)
 {
     PrintDeliveryPreflight result;
     const auto refuse = [&result](PrintDeliveryIssue issue) {
@@ -212,17 +236,24 @@ PrintDeliveryPreflight preflight_print_delivery(const DynamicPrintConfig& printe
         return result;
     };
     // Saved-printer checks apply to plates sent to a saved printer. A plate
-    // without one keeps Orca's physical-printer upload through the preset's host.
+    // without one keeps Orca's physical-printer upload through the preset's host;
+    // a Flashforge upload is only ever to a saved Flashforge.
     const bool flashforge_host = has_host(printer, htFlashforge);
-    if (!plate.setup.destination.empty() && (flashforge_host || saved_flashforge)) {
-        if (!saved_flashforge || !flashforge_host || !saved_flashforge->connection_matches)
-            return refuse(PrintDeliveryIssue::flashforge_not_connected);
-        if (!saved_flashforge->profile) return refuse(PrintDeliveryIssue::flashforge_setup_unavailable);
+    if (!plate.setup.destination.empty() && (flashforge_host || saved)) {
+        if (!saved) return refuse(PrintDeliveryIssue::destination_not_connected);
+        const auto& family = printer_family(saved->family);
+        if (!saved->connection_matches || !has_host(printer, family.host_type))
+            return refuse(PrintDeliveryIssue::destination_not_connected);
+        if (!saved->profile) return refuse(PrintDeliveryIssue::destination_setup_unavailable);
+        const auto profile = delivery_identity(*saved->profile);
+        result.destination_identity = {destination_model(family, saved->physical_model, profile), profile.nozzle, profile.preset};
         // A plate without its own setup is sliced from the editing context.
         result.plate_identity = delivery_identity(plate.setup.empty() ? printer : plate.setup.config);
-        if (plate.ready_for_print) result.sliced_identity = read_gcode_delivery_identity(plate.gcode_path);
-        const auto issue = check_flashforge_delivery(saved_flashforge->physical_model, delivery_identity(*saved_flashforge->profile),
-            result.plate_identity, delivery_identity(printer), result.sliced_identity, plate.ready_for_print);
+        auto issue = check_saved_delivery(family, saved->physical_model, profile, result.plate_identity, delivery_identity(printer));
+        if (issue == PrintDeliveryIssue::none && flashforge_host) {
+            if (plate.ready_for_print) result.sliced_identity = read_gcode_delivery_identity(plate.gcode_path);
+            issue = check_flashforge_slice(result.plate_identity, result.sliced_identity, plate.ready_for_print);
+        }
         if (issue != PrintDeliveryIssue::none) return refuse(issue);
     }
 

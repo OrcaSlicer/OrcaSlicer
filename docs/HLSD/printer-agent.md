@@ -358,21 +358,43 @@ inside the Bambu agent and the Orca agent's v1 sink adapter can be removed as a 
   — Python bindings
 - [`MediaPlayCtrl`](../../src/slic3r/GUI/MediaPlayCtrl.cpp) — camera backend selection and playback lifecycle
 
-## Flashforge delivery identity
+## Saved printer delivery identity
+
+Each saved printer keeps the model and nozzle profile the user chose when saving
+it. Choosing a profile in the Prepare printer chooser clears the plate's
+destination (unless a slice is running or Devices is inspecting a printer), and
+choosing the saved printer there gives the plate that printer's model and nozzle.
+A nozzle correction in Edit printer rewrites the nozzle of each assigned plate
+that uses the same model and leaves a plate of another model as it is. Other
+choices also leave the destination on a plate whose profile can differ from the
+saved printer's: a profile chosen in the Printer Settings tab, and adding again
+a printer the project already has a plate for, which changes its saved profile
+but keeps that plate's edited settings. Activating such a plate still applies
+the saved connection to whatever profile the plate carries.
+
+Before any legacy upload dialog for a plate with a saved printer, the delivery
+preflight (`PrintDeliveryValidation`) reads the plate after the background
+process is up to date. It checks the plate's destination against the active
+connection and its family's host type, then requires the plate setup and the
+active editing setup to name the saved profile's printer model and nozzle
+variant, the same comparison the printer chooser uses to offer that printer's
+settings again. A family whose model comes from the profile choice
+(`PrinterFamily::model_from_profile`) must also have saved that model; one that
+discovery reports only by brand stays unknown until the user confirms it. An
+unknown model is never guessed: delivery is refused and the user confirms the
+printer in Add a printer, which offers only installed system profiles, each
+naming its model. A plate without a destination keeps Orca's upload through the
+preset's host. So does a plate whose destination is not saved on this computer,
+unless that host is a Flashforge: a Flashforge upload goes only to a saved
+Flashforge printer. With printer agents enabled, printing a single
+plate opens the native printer dialog instead, except for a Snapmaker U1 with a
+print host; that dialog pins the plate's printer but does not run this preflight.
 
 Flashforge LAN discovery identifies a reachable device but does not verify its
-physical model or installed nozzle. The user explicitly chooses the matching
-model and nozzle profile when saving it; a later generic discovery result keeps
-that choice. Changing a saved profile does not rewrite an existing plate's
-edited setup or make an earlier slice valid.
-
-Before the legacy Flashforge upload dialog or local API request, the delivery
-preflight (`PrintDeliveryValidation`) reads the plate after the background
-process is up to date. It checks the selected plate's destination against the
-active connection and compares the saved printer model and nozzle profile,
-plate setup, active editing setup and the settings footer of that plate's
-actual G-code. An unknown saved model,
-missing or stale G-code, or a known disagreement blocks delivery and directs the
-user to choose the correct setup and slice again. The guard never changes
-G-code or sends printer commands. A matching profile still does not verify the
-nozzle mounted on the physical printer.
+physical model or installed nozzle; a later generic discovery result keeps the
+user's choice. The Flashforge upload also requires a ready slice whose actual
+G-code settings footer names the plate's model, nozzle and preset. A missing or
+stale G-code, or any known disagreement, blocks delivery and directs the user to
+choose the correct printer and slice again. The guard never changes G-code or
+sends printer commands. A matching profile still does not verify the nozzle
+mounted on the physical printer.

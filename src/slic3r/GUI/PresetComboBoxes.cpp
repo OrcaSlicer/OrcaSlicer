@@ -62,6 +62,7 @@
 #endif
 
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/PrintDeliveryValidation.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/Color.hpp"
 
@@ -1385,9 +1386,8 @@ void PlaterPresetComboBox::update()
             const bool available = preset && preset->printer_technology() == ptFFF;
             const auto& active_config = m_collection->get_edited_preset().config;
             const bool assigned = destination == choice.destination;
-            const bool different_setup = assigned && available &&
-                (active_config.opt_string("printer_model") != preset->config.opt_string("printer_model") ||
-                 active_config.opt_string("printer_variant") != preset->config.opt_string("printer_variant"));
+            // The plate cannot be sent to this printer until its settings are chosen again.
+            const bool different_setup = assigned && available && !same_printer_setup(active_config, preset->config);
             const wxString update_hint = _L("Choose to use this printer's settings");
             const wxBitmap& picture = printer_picture(available ? preset : nullptr);
             const int row = Append(from_u8(choice.name), picture, available ? 0 : DD_ITEM_STYLE_DISABLED);

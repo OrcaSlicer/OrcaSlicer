@@ -23595,22 +23595,25 @@ void Plater::reslice_SLA_until_step(SLAPrintObjectStep step, const ModelObject &
     // and let the background processing start.
     this->p->restart_background_process(state | priv::UPDATE_BACKGROUND_PROCESS_FORCE_RESTART);
 }
-// Each delivery preflight issue keeps its established message; the Flashforge
-// messages name the plate's saved printer.
+// One message for each delivery preflight issue; the saved-printer messages name
+// the plate's saved printer.
 static wxString print_delivery_message(const PrintDeliveryPreflight& preflight, const SavedPrinterChoice* printer)
 {
     const wxString name = printer ? from_u8(printer->name) : wxString();
     switch (preflight.issue) {
-    case PrintDeliveryIssue::flashforge_not_connected:
-        return _L("This plate is not connected to its saved Flashforge printer. Choose the printer for this plate, then slice it again.");
-    case PrintDeliveryIssue::flashforge_setup_unavailable:
+    case PrintDeliveryIssue::destination_not_connected:
+        return _L("This plate is not connected to its saved printer. Choose the printer for this plate, then slice it again.");
+    case PrintDeliveryIssue::destination_setup_unavailable:
         return _L("This printer's setup is unavailable. Choose a supported printer and nozzle for this plate, then slice it again.");
     case PrintDeliveryIssue::unknown_destination_model:
         return format_wxstr(_L("Confirm %1%'s actual printer model and installed nozzle in Add a printer. Then choose it for this plate and slice again."), name);
     case PrintDeliveryIssue::destination_profile_mismatch:
-    case PrintDeliveryIssue::plate_profile_mismatch:
         return format_wxstr(_L("Can't send this plate to %1%. The printer is saved as %2%, but this plate uses %3% (%4% mm nozzle). Choose the correct printer and nozzle, then slice again."),
-            name, printer ? from_u8(printer->physical_model) : wxString(), from_u8(preflight.plate_identity.model), from_u8(preflight.plate_identity.nozzle));
+            name, from_u8(preflight.destination_identity.model), from_u8(preflight.plate_identity.model), from_u8(preflight.plate_identity.nozzle));
+    case PrintDeliveryIssue::plate_profile_mismatch:
+        return format_wxstr(_L("Can't send this plate to %1%. The printer is saved as %2% (%3% mm nozzle), but this plate uses %4% (%5% mm nozzle). Choose the correct printer and nozzle, then slice again."),
+            name, from_u8(preflight.destination_identity.model), from_u8(preflight.destination_identity.nozzle),
+            from_u8(preflight.plate_identity.model), from_u8(preflight.plate_identity.nozzle));
     case PrintDeliveryIssue::slice_profile_mismatch:
         return format_wxstr(_L("This plate was sliced for %1% (%2% mm nozzle), but its current setup is %3% (%4% mm). Choose the correct printer and nozzle, then slice again."),
             from_u8(preflight.sliced_identity.model), from_u8(preflight.sliced_identity.nozzle), from_u8(preflight.plate_identity.model), from_u8(preflight.plate_identity.nozzle));
@@ -23696,14 +23699,14 @@ bool Plater::send_gcode_legacy(int plate_idx, Export3mfProgressFn proFn)
     // and before any host is queried. Resolving the saved printer probes nothing.
     const auto& setup = delivery_plate->print_setup();
     const auto choices = saved_printer_choices();
-    const auto flashforge = std::find_if(choices.begin(), choices.end(), [&](const SavedPrinterChoice& choice) {
-        return choice.destination == setup.destination && choice.vendor == "flashforge";
+    const auto saved = std::find_if(choices.begin(), choices.end(), [&](const SavedPrinterChoice& choice) {
+        return !setup.destination.empty() && choice.destination == setup.destination;
     });
-    SavedFlashforgeDestination saved_flashforge;
-    if (flashforge != choices.end()) {
-        const Preset* saved_preset = wxGetApp().preset_bundle->printers.find_preset(flashforge->preset);
-        saved_flashforge = {flashforge->physical_model, saved_printer_matches_connection(setup.destination, *physical_printer_config),
-                            saved_preset ? &saved_preset->config : nullptr};
+    SavedPrinterDestination saved_destination;
+    if (saved != choices.end()) {
+        const Preset* saved_preset = wxGetApp().preset_bundle->printers.find_preset(saved->preset);
+        saved_destination = {saved->vendor, saved->physical_model, saved_printer_matches_connection(setup.destination, *physical_printer_config),
+                             saved_preset ? &saved_preset->config : nullptr};
     }
     PrintDeliveryPlate sent_plate{setup, plate_idx == PLATE_ALL_IDX ? PrintDeliveryScope::all_plates :
         delivery_plate_idx == get_partplate_list().get_curr_plate_index() ? PrintDeliveryScope::selected_plate :
@@ -23719,9 +23722,9 @@ bool Plater::send_gcode_legacy(int plate_idx, Export3mfProgressFn proFn)
         sent_plate.filament_volume_map = print->get_filament_volume_maps();
     }
     auto preflight = preflight_print_delivery(*physical_printer_config, sent_plate,
-                                              flashforge != choices.end() ? &saved_flashforge : nullptr);
+                                              saved != choices.end() ? &saved_destination : nullptr);
     if (preflight.issue != PrintDeliveryIssue::none) {
-        show_error(this, print_delivery_message(preflight, flashforge != choices.end() ? &*flashforge : nullptr), false);
+        show_error(this, print_delivery_message(preflight, saved != choices.end() ? &*saved : nullptr), false);
         return false;
     }
 

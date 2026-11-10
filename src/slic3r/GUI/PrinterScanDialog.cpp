@@ -17,6 +17,7 @@
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/PrintDeliveryValidation.hpp"
 #include "libslic3r/ProjectProcessSettings.hpp"
 #include "GUI_App.hpp"
 #include "GUI.hpp"
@@ -1004,8 +1005,7 @@ bool apply_saved_printer(const DiscoveredPrinter& p, bool new_job = false)
     // Reusing the same device retains edited settings when its model and nozzle still match.
     // An explicit choice of that device also repairs a plate carrying another printer's preset.
     const auto& active_config = bundle.printers.get_edited_preset().config;
-    const bool different_setup = active_config.opt_string("printer_model") != preset->config.opt_string("printer_model") ||
-                                 active_config.opt_string("printer_variant") != preset->config.opt_string("printer_variant");
+    const bool different_setup = !same_printer_setup(active_config, preset->config);
     if (plater->get_partplate_list().get_curr_plate()->print_setup().destination != destination || different_setup) {
         preset->is_visible = true;
         if (preset->vendor)
