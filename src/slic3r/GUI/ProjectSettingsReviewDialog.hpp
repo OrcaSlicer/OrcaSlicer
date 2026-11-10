@@ -5,14 +5,27 @@
 #include <wx/gdicmn.h>
 #include <wx/window.h>
 
+#include <string>
+
 class Button;
 class Label;
 class wxTextCtrl;
 
 namespace Slic3r {
+class DynamicPrintConfig;
 struct ProjectSettingsReview;
 
 namespace GUI {
+class Plater;
+
+// Opening a project and importing its plates both warn here, before the
+// settings read from file_name are used: printer and filament G-code that
+// differs from the installed presets (unless check_gcode is off or the person
+// asked not to be warned again) and invalid values. With can_cancel the G-code
+// warning offers Cancel, and false means it was chosen; nothing is reported
+// after that.
+bool warn_about_project_settings(Plater& plater, const std::string& file_name, const DynamicPrintConfig& settings,
+                                 bool check_gcode, bool can_cancel);
 
 // Asks how to import plates whose saved print settings can't all be restored.
 // ShowModal() returns wxID_YES to use the available settings, wxID_NO to import

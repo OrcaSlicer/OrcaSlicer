@@ -10813,21 +10813,8 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                         config.apply(static_cast<const ConfigBase &>(FullPrintConfig::defaults()));
                         // and place the loaded config over the base.
                         config += std::move(config_loaded);
-                        std::map<std::string, std::string> validity = config.validate();
-                        if (!validity.empty()) {
-                            BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ":" << __LINE__ << " " << boost::format("Param values in 3mf error: ");
-                            for (std::map<std::string, std::string>::iterator it=validity.begin(); it!=validity.end(); ++it)
-                                BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ":" << __LINE__ << " " << boost::format("%1%: %2%")%it->first %it->second;
-                            //
-                            NotificationManager *notify_manager = q->get_notification_manager();
-                            std::string error_message = _u8L("Invalid values found in the 3MF:");
-                            error_message += "\n";
-                            for (std::map<std::string, std::string>::iterator it=validity.begin(); it!=validity.end(); ++it)
-                                error_message += "-" + it->first + ": " + it->second + "\n";
-                            error_message += "\n";
-                            error_message += _u8L("Please correct them in the Param tabs");
-                            notify_manager->bbl_show_3mf_warn_notification(error_message);
-                        }
+                        // Importing plates shows the same warnings.
+                        warn_about_project_settings(*q, filename.string(), config, !published_config.published, false);
                     }
                     // BambuStudio projects routinely carry values Orca replaces; log them rather than showing a dialog on every open.
                     if (is_bambu_studio_project || reviewed_project_settings)
@@ -10914,40 +10901,6 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                                     diff_filament_settings   = Slic3r::escape_strings_cstyle(diff_filament_keys);
                                     diff_settings[index + 1] = diff_filament_settings;
                                 }
-                            }
-                        }
-
-                        auto choise = wxGetApp().app_config->get("no_warn_when_modified_gcodes");
-                        if (!published_config.published && (choise.empty() || choise != "true")) {
-                            // BBS: first validate the printer
-                            // validate the system profiles
-                            std::set<std::string> modified_gcodes;
-                            int validated = preset_bundle->validate_presets(filename.string(), config, modified_gcodes);
-                            if (validated == VALIDATE_PRESETS_MODIFIED_GCODES) {
-                                std::string warning_message;
-                                warning_message += "\n";
-                                for (std::set<std::string>::iterator it=modified_gcodes.begin(); it!=modified_gcodes.end(); ++it)
-                                    warning_message += "-" + *it + "\n";
-                                warning_message += "\n";
-                                //show_info(q, _L("The 3MF has the following modified G-code in filament or printer presets:") + warning_message + _L("Please confirm that all modified G-code is safe to prevent any damage to the machine!"), _L("Modified G-code"));
-                                MessageDialog dlg(q, _L("The 3MF has the following modified G-code in filament or printer presets:") + warning_message + _L("Please confirm that all modified G-code is safe to prevent any damage to the machine!"), _L("Modified G-code"));
-                                dlg.show_dsa_button();
-                                auto  res = dlg.ShowModal();
-                                if (dlg.get_checkbox_state())
-                                    wxGetApp().app_config->set("no_warn_when_modified_gcodes", "true");
-                            }
-                            else if ((validated == VALIDATE_PRESETS_PRINTER_NOT_FOUND) || (validated == VALIDATE_PRESETS_FILAMENTS_NOT_FOUND)) {
-                                std::string warning_message;
-                                warning_message += "\n";
-                                for (std::set<std::string>::iterator it=modified_gcodes.begin(); it!=modified_gcodes.end(); ++it)
-                                    warning_message += "-" + *it + "\n";
-                                warning_message += "\n";
-                                //show_info(q, _L("The 3MF has the following customized filament or printer presets:") + warning_message + _L("Please confirm that the G-code within these presets is safe to prevent any damage to the machine!"), _L("Customized Preset"));
-                                MessageDialog dlg(q, _L("The 3MF has the following customized filament or printer presets:") + from_u8(warning_message)+ _L("Please confirm that the G-code within these presets is safe to prevent any damage to the machine!"), _L("Customized Preset"));
-                                dlg.show_dsa_button();
-                                auto  res = dlg.ShowModal();
-                                if (dlg.get_checkbox_state())
-                                    wxGetApp().app_config->set("no_warn_when_modified_gcodes", "true");
                             }
                         }
 
@@ -20740,6 +20693,10 @@ bool Plater::import_project_plates(const fs::path& file_path, bool keep_settings
             if (dialog.ShowModal() != wxID_YES) return false;
             keep_settings = false;
         }
+        // The same warnings as opening the project, while Cancel still leaves the workspace untouched.
+        if (keep_settings && type != En3mfType::From_Prusa && !source_config.empty() &&
+            !warn_about_project_settings(*this, file_path.string(), source_config, true, true))
+            return false;
         auto fallback = p->editing.setup(p->partplate_list.get_curr_plate_index());
         fallback.capture(*wxGetApp().preset_bundle);
         if (!keep_settings) {
