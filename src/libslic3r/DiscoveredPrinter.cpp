@@ -243,14 +243,19 @@ bool merge_discovered_printer(std::vector<DiscoveredPrinter>& printers, Discover
     if (printer.serial.empty()) printer.serial = found->serial;
     if (printer.identity_key.empty()) printer.identity_key = found->identity_key;
     if (printer.vendor == "elegoo") {
-        // Discovery's UDP port is not the user's HTTP endpoint. Keep confirmed
-        // setup and user naming while accepting a new address for the same serial.
+        // Discovery's UDP port is not the user's HTTP endpoint. Keep confirmed setup.
         printer.port = found->port;
         if (!found->model.empty()) printer.model = found->model;
-        if (!found->preset.empty()) printer.name = found->name;
+    }
+    // An added printer keeps the name the user gave it and its saved endpoint: a
+    // reply does not prove identity, so SavedPrinters holds another address as pending.
+    if (!found->preset.empty()) {
+        printer.name = found->name;
+        printer.address = found->address;
+        printer.port = found->port;
     }
     // Discovery that reports only the brand keeps the model explicitly chosen
-    // by the user when a later scan refreshes the address.
+    // by the user when a later scan sees the printer again.
     if (printer_model_unconfirmed(printer) && !found->model.empty() && !printer_model_unconfirmed(*found))
         printer.model = found->model;
     *found = std::move(printer);

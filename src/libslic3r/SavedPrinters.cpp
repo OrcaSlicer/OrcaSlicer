@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cstring>
 #include <initializer_list>
+#include <optional>
 #include <string>
 #include <utility>
 
@@ -156,6 +157,7 @@ SavedPrinterAdd SavedPrinters::add(const DiscoveredPrinter& printer, const std::
 {
     const auto key = printer.key();
     m_config.set(saved_section, key, printer.serialize());
+    m_pending.erase(key); // The user chose the address just saved.
     set_panel_serial(printer, printer.serial);
     select(key);
     if (!code.empty()) {
@@ -204,6 +206,8 @@ void SavedPrinters::apply(const SavedPrinterEdit& edit)
     if (!edit.forget_device_id.empty()) m_config.erase_local_machine(edit.forget_device_id);
     const auto saved_code = code(edit.current), pin = certificate(edit.current);
     for (const auto* section : {saved_section, code_section, certificate_section}) m_config.erase(section, old_key);
+    m_pending.erase(old_key);
+    m_pending.erase(key);
     m_config.set(saved_section, key, edit.updated.serialize());
     set_panel_serial(edit.updated, edit.updated.serial);
     m_config.set(code_section, key, edit.code.empty() ? saved_code : edit.code);
@@ -214,22 +218,54 @@ void SavedPrinters::apply(const SavedPrinterEdit& edit)
 std::string SavedPrinters::remove(const DiscoveredPrinter& printer)
 {
     for (const auto* section : {saved_section, code_section, certificate_section}) m_config.erase(section, printer.key());
+    m_pending.erase(printer.key());
     m_config.erase_local_machine(saved_printer_device_id(printer));
     return destination(printer);
 }
 
-bool SavedPrinters::repair_address(const DiscoveredPrinter& sighting)
+bool SavedPrinters::record_sighting(const DiscoveredPrinter& sighting)
 {
     if (!DiscoveredPrinter::deserialize(sighting.serialize())) return false;
-    auto printers = list();
+    const auto& printers = list();
     const auto saved = std::find_if(printers.begin(), printers.end(), [&sighting](const DiscoveredPrinter& printer) {
         return same_discovered_printer(printer, sighting);
     });
-    if (saved == printers.end()) return false;
-    merge_discovered_printer(printers, sighting); // Updates *saved in place.
-    if (saved->preset.empty()) return false;
-    m_config.set(saved_section, saved->key(), saved->serialize());
-    return true;
+    // An entry without a profile has not been added; it has nothing to send yet.
+    if (saved == printers.end() || saved->preset.empty()) return false;
+    const auto key = saved->key();
+    if (sighting.address != saved->address) {
+        auto& pending = m_pending[key];
+        if (pending == sighting.address) return false;
+        pending = sighting.address;
+        return true;
+    }
+    bool changed = m_pending.erase(key) > 0;
+    if (saved->local_control != sighting.local_control || saved->lan_mode != sighting.lan_mode ||
+        saved->access_code_required != sighting.access_code_required) {
+        auto refreshed = *saved; // Copied: the write below invalidates the list.
+        refreshed.local_control = sighting.local_control;
+        refreshed.lan_mode = sighting.lan_mode;
+        refreshed.access_code_required = sighting.access_code_required;
+        m_config.set(saved_section, key, refreshed.serialize());
+        changed = true;
+    }
+    return changed;
+}
+
+std::optional<std::string> SavedPrinters::pending_address(const DiscoveredPrinter& printer) const
+{
+    const auto it = m_pending.find(printer.key());
+    return it == m_pending.end() ? std::nullopt : std::optional<std::string>(it->second);
+}
+
+SavedPrinterEdit SavedPrinters::plan_confirmed_address(const DiscoveredPrinter& printer, const std::string& address)
+{
+    const auto pending = pending_address(printer);
+    const auto current = find(saved_printer_prefix + printer.key());
+    if (!pending || *pending != address || !current) return {SavedPrinterEdit::Error::invalid, printer, printer};
+    auto updated = *current;
+    updated.address = address;
+    return plan_edit(*current, updated, "");
 }
 
 } // namespace Slic3r

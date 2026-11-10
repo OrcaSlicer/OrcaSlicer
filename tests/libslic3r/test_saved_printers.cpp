@@ -1,8 +1,10 @@
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include "libslic3r/AppConfig.hpp"
 #include "libslic3r/DiscoveredPrinter.hpp"
 #include "libslic3r/SavedPrinters.hpp"
 #include <map>
+#include <optional>
 #include <string>
 
 using namespace Slic3r;
@@ -21,6 +23,18 @@ DiscoveredPrinter elegoo()
 {
     return {"elegoo", "Carbon", "Elegoo Centauri Carbon 2", "FIXTURE-CC2", "192.0.2.30", 0, true,
             "Elegoo Centauri Carbon 2 0.4 nozzle"};
+}
+DiscoveredPrinter flashforge()
+{
+    return {"flashforge", "Adventurer", "Flashforge Adventurer 5M", "FIXTURE-FF", "192.0.2.50", 8899, true,
+            "Flashforge Adventurer 5M 0.4 nozzle"};
+}
+// What discovery reports for a saved printer: its identity at an address, never a profile.
+DiscoveredPrinter moved(DiscoveredPrinter printer, const std::string& address)
+{
+    printer.address = address;
+    printer.preset.clear();
+    return printer;
 }
 std::map<std::string, std::string> section(const AppConfig& config, const std::string& name)
 {
@@ -296,30 +310,163 @@ TEST_CASE("Codes and certificate pins stay out of project identifiers", "[SavedP
         }
 }
 
-TEST_CASE("Discovery at a new address repairs an added printer", "[SavedPrinters]")
+TEST_CASE("A sighting at another address changes nothing saved and leaves the address pending", "[SavedPrinters]")
+{
+    auto printer = GENERATE(bambu(), flashforge(), elegoo());
+    AppConfig config;
+    SavedPrinters printers(config);
+    printer.name = "Named by the user";
+    const auto destination = printers.add(printer, "12345678").destination;
+    const auto before = section(config, "scanned_printers");
+
+    // Anyone on the network can answer with a saved printer's serial.
+    auto sighting = moved(printer, "192.0.2.99");
+    sighting.name = "Name the reply carries";
+    sighting.local_control = false;
+    CHECK(printers.record_sighting(sighting));
+    CHECK_FALSE(printers.record_sighting(sighting)); // Repeating it changes nothing.
+
+    CHECK(section(config, "scanned_printers") == before);
+    REQUIRE(printers.list().size() == 1);
+    CHECK(printers.list().front().address == printer.address);
+    CHECK(printers.list().front().name == "Named by the user");
+    CHECK(printers.list().front().local_control);
+    CHECK(printers.code(printer) == "12345678");
+    CHECK(printers.destination(printers.list().front()) == destination);
+    const auto pending = printers.pending_address(printer);
+    REQUIRE(pending);
+    CHECK(*pending == "192.0.2.99");
+
+    // Seen at its saved address again, nothing is pending.
+    CHECK(printers.record_sighting(moved(printer, printer.address)));
+    CHECK_FALSE(printers.pending_address(printer));
+    CHECK(section(config, "scanned_printers") == before);
+}
+
+TEST_CASE("A sighting at the saved address refreshes only the setup the printer reports", "[SavedPrinters]")
 {
     AppConfig config;
     SavedPrinters printers(config);
-    const auto printer = bambu();
+    auto printer = bambu();
+    printer.name = "Named by the user";
+    printer.lan_mode = true;
+    printer.access_code_required = true;
+    const auto destination = printers.add(printer, "12345678").destination;
+
+    // LAN-only mode was switched off on the printer, which also renamed itself.
+    auto sighting = moved(printer, printer.address);
+    sighting.name = "Name the reply carries";
+    sighting.model = "Model the reply carries";
+    sighting.local_control = false;
+    sighting.lan_mode = false;
+    sighting.access_code_required = std::nullopt;
+    CHECK(printers.record_sighting(sighting));
+    CHECK_FALSE(printers.record_sighting(sighting));
+
+    auto expected = printer;
+    expected.local_control = false;
+    expected.lan_mode = false;
+    expected.access_code_required = std::nullopt;
+    REQUIRE(printers.list().size() == 1);
+    const auto saved = printers.list().front();
+    CHECK(saved.serialize() == expected.serialize());
+    CHECK(printers.code(saved) == "12345678");
+    CHECK(printers.destination(saved) == destination);
+    CHECK_FALSE(printers.pending_address(saved));
+
+    // Switching it back on is seen at the next scan.
+    CHECK(printers.record_sighting(moved(printer, printer.address)));
+    CHECK(printers.list().front().serialize() == printer.serialize());
+}
+
+TEST_CASE("A sighting of a printer that is not saved proposes nothing", "[SavedPrinters]")
+{
+    AppConfig config;
+    SavedPrinters printers(config);
+    printers.add(bambu(), "12345678");
+    const auto before = section(config, "scanned_printers");
+    auto unknown = moved(moonraker(), "192.0.2.21");
+    CHECK_FALSE(printers.record_sighting(unknown));
+    CHECK_FALSE(printers.pending_address(unknown));
+    unknown = moved(bambu(), "192.0.2.40");
+    unknown.serial = "FIXTURE-OTHER";
+    CHECK_FALSE(printers.record_sighting(unknown));
+    CHECK(section(config, "scanned_printers") == before);
+}
+
+TEST_CASE("A confirmed new address replaces only the saved address", "[SavedPrinters]")
+{
+    AppConfig config;
+    SavedPrinters printers(config);
+    auto printer = bambu();
+    printer.name = "Named by the user";
     const auto destination = printers.add(printer, "12345678").destination;
     printers.record_check(printer, "AA:BB", "");
+    auto sighting = moved(printer, "192.0.2.40");
+    sighting.name = "Name the reply carries";
+    REQUIRE(printers.record_sighting(sighting));
 
-    auto sighting = printer;
-    sighting.address = "192.0.2.40";
-    sighting.preset.clear(); // Discovery never chooses a profile.
-    CHECK(printers.repair_address(sighting));
+    const auto change = printers.plan_confirmed_address(printer, "192.0.2.40");
+    REQUIRE(change.error == SavedPrinterEdit::Error::none);
+    CHECK(change.destination == destination);
+    CHECK(change.reconnect);
+    CHECK(change.certificate_kept);
+    printers.apply(change);
+
+    auto expected = printer;
+    expected.address = "192.0.2.40";
     REQUIRE(printers.list().size() == 1);
-    CHECK(printers.list().front().address == "192.0.2.40");
-    CHECK(printers.list().front().preset == printer.preset);
-    CHECK(printers.code(printer) == "12345678");
-    CHECK(printers.certificate(printer) == "AA:BB");
-    CHECK(printers.destination(printers.list().front()) == destination);
+    const auto saved = printers.list().front();
+    CHECK(saved.serialize() == expected.serialize());
+    CHECK(saved.name == "Named by the user");
+    CHECK(printers.code(saved) == "12345678");
+    CHECK(printers.certificate(saved) == "AA:BB");
+    CHECK(printers.destination(saved) == destination);
+    CHECK_FALSE(printers.pending_address(saved));
+}
 
-    const auto before = section(config, "scanned_printers");
-    auto unknown = moonraker();
-    unknown.preset.clear();
-    CHECK_FALSE(printers.repair_address(unknown));
-    CHECK(section(config, "scanned_printers") == before);
+TEST_CASE("Only the pending address the user was shown can be confirmed", "[SavedPrinters]")
+{
+    AppConfig config;
+    SavedPrinters printers(config);
+    const auto printer = flashforge();
+    printers.add(printer, "12345678");
+    CHECK(printers.plan_confirmed_address(printer, "192.0.2.51").error == SavedPrinterEdit::Error::invalid);
+
+    // The user is shown 192.0.2.51; another device then claims the serial from 192.0.2.52.
+    REQUIRE(printers.record_sighting(moved(printer, "192.0.2.51")));
+    REQUIRE(printers.record_sighting(moved(printer, "192.0.2.52")));
+    CHECK(printers.plan_confirmed_address(printer, "192.0.2.51").error == SavedPrinterEdit::Error::invalid);
+    CHECK(printers.list().front().address == printer.address);
+
+    // A sighting at the saved address withdraws what was shown as well.
+    REQUIRE(printers.record_sighting(moved(printer, printer.address)));
+    CHECK(printers.plan_confirmed_address(printer, "192.0.2.52").error == SavedPrinterEdit::Error::invalid);
+
+    REQUIRE(printers.record_sighting(moved(printer, "192.0.2.52")));
+    const auto change = printers.plan_confirmed_address(printer, "192.0.2.52");
+    REQUIRE(change.error == SavedPrinterEdit::Error::none);
+    CHECK(change.updated.address == "192.0.2.52");
+}
+
+TEST_CASE("Adding, editing or removing a printer withdraws its pending address", "[SavedPrinters]")
+{
+    const auto action = GENERATE(as<std::string>{}, "add", "edit", "remove");
+    AppConfig config;
+    SavedPrinters printers(config);
+    const auto printer = flashforge();
+    printers.add(printer, "");
+    REQUIRE(printers.record_sighting(moved(printer, "192.0.2.51")));
+    if (action == "add") {
+        printers.add(printer, ""); // The user kept the saved address.
+    } else if (action == "edit") {
+        auto renamed = printer;
+        renamed.name = "Renamed";
+        printers.apply(printers.plan_edit(printer, renamed, ""));
+    } else {
+        printers.remove(printer);
+    }
+    CHECK_FALSE(printers.pending_address(printer));
 }
 
 TEST_CASE("Preset repair runs once for each stored change", "[SavedPrinters]")
