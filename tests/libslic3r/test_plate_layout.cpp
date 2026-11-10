@@ -348,6 +348,53 @@ TEST_CASE("Reversing tapered pieces nests them without flipping their print face
     verify(in, rotated);
 }
 
+TEST_CASE("Repeated narrow tails interlock across rows within a bounded search", "[PlateLayout]") {
+    PlateLayoutInput in;
+    in.bed = rectangle(12, -18, 105, 145);
+    // A broad 20 mm body with a 30 mm long, 4 mm wide tail. Alternating
+    // staggered rows fit four rows instead of two bounding-box rows.
+    in.shapes = {{{ExPolygon(Polygon({Point(0, 0), Point(scaled(20.), 0),
+        Point(scaled(20.), scaled(20.)), Point(scaled(12.), scaled(20.)),
+        Point(scaled(12.), scaled(50.)), Point(scaled(8.), scaled(50.)),
+        Point(scaled(8.), scaled(20.)), Point(0, scaled(20.))}))}, 0.}};
+    in.gap = 0.2;
+    in.allow_rotation = true;
+    in.max_attempts = 5000;
+    in.time_limit = 0.; // Deterministic work budget, independent of test host speed.
+    const auto result = compute_plate_layout(in);
+    REQUIRE(result.placements.size() >= 18);
+    verify(in, result);
+}
+
+TEST_CASE("Repeating rows keep clearance around fixed parts and protected bed areas", "[PlateLayout]") {
+    auto in = fixture();
+    in.shapes[0].clearance = 2.;
+    in.allow_rotation = true;
+    in.gap = 0.2;
+    in.excluded = rectangle(20, 0, 4, 40);
+    in.fixed.push_back({rectangle(4, 6, 5, 5), 3.});
+    const auto result = compute_plate_layout(in);
+    REQUIRE_FALSE(result.placements.empty());
+    verify(in, result);
+    std::vector<ExPolygons> envelopes {offset_ex(in.fixed[0].footprint, scaled(3.))};
+    for (const auto& placement : result.placements) {
+        const auto envelope = offset_ex(layout_footprint(in.shapes[0], placement), scaled(2.));
+        CHECK(diff_ex(envelope, in.bed).empty());
+        CHECK(intersection_ex(envelope, offset_ex(in.excluded, scaled(in.gap / 2.))).empty());
+        for (const auto& other : envelopes) CHECK(intersection_ex(envelope, other).empty());
+        envelopes.push_back(envelope);
+    }
+}
+
+TEST_CASE("Canceling contact search discards every proposed copy", "[PlateLayout]") {
+    auto in = fixture();
+    in.allow_rotation = true;
+    size_t checks = 0;
+    const auto result = compute_plate_layout(in, [&] { return ++checks >= 100; });
+    CHECK(result.canceled);
+    CHECK(result.placements.empty());
+}
+
 TEST_CASE("Optimization can use the inside edge of an L-shaped part", "[PlateLayout]") {
     auto in = fixture();
     in.bed = rectangle(0, 0, 20.6, 20.6);

@@ -1,6 +1,8 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
+#include <functional>
 #include <memory>
 #include <vector>
 #include "libslic3r/ProjectSliceQueue.hpp"
@@ -14,11 +16,12 @@ class Plater;
 
 // Owns document lifetimes. Shared mode pages stay on MainFrame; each document
 // retains its workspace and settings controls so switching never reloads a file.
-class ProjectTabs
+// It presents the open projects to the cross-project slice queue.
+class ProjectTabs : private Slic3r::ProjectSliceQueue::Port
 {
 public:
     explicit ProjectTabs(MainFrame& frame);
-    ~ProjectTabs();
+    ~ProjectTabs() override;
     wxWindow* window() const;
     bool creating() const { return m_creating; }
     bool changing() const { return m_creating || m_switching; }
@@ -38,11 +41,15 @@ public:
     bool confirm_save(const wxString& path, const Plater* owner) const;
     void saved(Plater* owner);
     std::vector<Plater*> workspaces() const;
+    // Runs now for the active project. A hidden project runs it after it is next
+    // activated, so its preset bundle and settings controls are not driven while hidden.
+    void run_when_active(Plater* owner, std::function<void()> task);
     void queue_slice(Plater* owner);
     void cancel_slice(Plater* owner);
     bool can_start_slice(const Plater* owner) const;
     bool restore_session();
     bool checkpoint(Plater* owner, bool force = false);
+    bool checkpoint_async(Plater* owner);
     bool prepare_recreation();
 
 private:
@@ -58,8 +65,10 @@ private:
     bool m_shutdown {false};
     bool m_recreating {false};
     Slic3r::ProjectSliceQueue m_slice_queue;
-    bool m_slice_started {false};
-    void pump_slice_queue();
+    std::uint64_t project_id(const Plater* owner) const;
+    bool batch_running(std::uint64_t project) const override;
+    bool worker_running(std::uint64_t except) const override;
+    void continue_batch(std::uint64_t project) override;
     void write_session(bool clean = false);
     void project_menu(Plater* owner);
     void project_list();

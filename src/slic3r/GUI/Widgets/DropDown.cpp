@@ -60,7 +60,7 @@
 // the dialog may not sit directly beside its anchor.
 class PrinterDropDownDialog final : public Slic3r::GUI::DPIDialog
 {
-    struct Row { int index; wxString heading; };
+    struct Row { int index; wxString heading; bool disclosure = false; };
     DropDown* m_owner;
     wxWeakRef<wxWindow> m_frame;
     TextInput* m_search;
@@ -73,6 +73,7 @@ class PrinterDropDownDialog final : public Slic3r::GUI::DPIDialog
     int m_hover = -1;
     bool m_opening = false;
     bool m_dismissing = false;
+    bool m_profiles_expanded = false;
     // Status providers read cached state and send no change notification, so an
     // open list repaints once a second while any row reports a status.
     wxTimer m_status_timer;
@@ -85,7 +86,7 @@ class PrinterDropDownDialog final : public Slic3r::GUI::DPIDialog
     {
         return wxColour(Slic3r::GUI::DesignSystem::color_hex(role, Slic3r::GUI::wxGetApp().dark_mode()));
     }
-    int height(const Row& row) const { return FromDIP(row.index < 0 ? 28 : 54); }
+    int height(const Row& row) const { return FromDIP(row.disclosure ? 38 : row.index < 0 ? 28 : 54); }
     int row_y(int row) const
     {
         int y = 0;
@@ -94,8 +95,9 @@ class PrinterDropDownDialog final : public Slic3r::GUI::DPIDialog
     }
     bool selectable(int row) const
     {
-        return m_owner && row >= 0 && row < int(m_rows.size()) && m_rows[row].index >= 0 &&
-               !(m_owner->items[m_rows[row].index].style & (DD_ITEM_STYLE_DISABLED | DD_ITEM_STYLE_SPLIT_ITEM));
+        return m_owner && row >= 0 && row < int(m_rows.size()) &&
+               (m_rows[row].disclosure || (m_rows[row].index >= 0 &&
+                !(m_owner->items[m_rows[row].index].style & (DD_ITEM_STYLE_DISABLED | DD_ITEM_STYLE_SPLIT_ITEM))));
     }
     int hit(const wxPoint& point) const
     {
@@ -134,6 +136,23 @@ class PrinterDropDownDialog final : public Slic3r::GUI::DPIDialog
     void choose(int row, bool action = false)
     {
         if (!selectable(row)) return;
+        if (m_rows[row].disclosure) {
+            // Re-layout after the input handler returns, keeping this popup open.
+            CallAfter([this] {
+                if (!m_owner || !IsShown()) return;
+                m_profiles_expanded = !m_profiles_expanded;
+                rebuild();
+                for (int i = 0; i < int(m_rows.size()); ++i)
+                    if (m_rows[i].disclosure) { m_active = i; break; }
+                if (m_profiles_expanded && m_active >= 0)
+                    m_list->Scroll(0, row_y(m_active) / FromDIP(4));
+                else
+                    ensure_visible();
+                m_list->SetFocus();
+                m_list->Refresh();
+            });
+            return;
+        }
         const int index = m_rows[row].index;
         const wxString identity = m_owner->items[index].text;
         wxWeakRef<DropDown> owner(m_owner);
@@ -174,6 +193,18 @@ class PrinterDropDownDialog final : public Slic3r::GUI::DPIDialog
         case WXK_ESCAPE: dismiss(true); return;
         case WXK_DOWN: if (list_focus) { step(1); return; } break;
         case WXK_UP: if (list_focus) { step(-1); return; } break;
+        case WXK_LEFT:
+        case WXK_RIGHT:
+            if (list_focus && m_active >= 0 && m_rows[m_active].disclosure) {
+                if (m_profiles_expanded != (event.GetKeyCode() == WXK_RIGHT)) choose(m_active);
+                return;
+            }
+            break;
+        case WXK_SPACE:
+            if (wxWindow::FindFocus() == m_list && m_active >= 0 && m_rows[m_active].disclosure) {
+                choose(m_active); return;
+            }
+            break;
         case WXK_RETURN:
         case WXK_NUMPAD_ENTER:
             // Let focused footer buttons handle their own command.
@@ -209,9 +240,25 @@ class PrinterDropDownDialog final : public Slic3r::GUI::DPIDialog
             if (y > visible_bottom) break;
             if (y + height(row) < visible_top) { y += height(row); continue; }
             if (row.index < 0) {
-                dc.SetFont(m_caption_font);
-                dc.SetTextForeground(color(ColorRole::InkMuted));
-                dc.DrawText(wxControl::Ellipsize(row.heading, dc, wxELLIPSIZE_END, width - FromDIP(20)), FromDIP(10), y + FromDIP(6));
+                if (row.disclosure) {
+                    dc.SetPen(wxPen(color(r == m_active ? ColorRole::Focus : ColorRole::Line), FromDIP(1)));
+                    dc.SetBrush(wxBrush(color(r == m_hover || r == m_active ? ColorRole::SurfaceHover : ColorRole::SurfaceRaised)));
+                    dc.DrawRoundedRectangle(FromDIP(1), y + FromDIP(2), width - FromDIP(2), height(row) - FromDIP(4), FromDIP(6));
+                    const int x = FromDIP(17), mid = y + height(row) / 2;
+                    dc.SetPen(wxPen(color(ColorRole::InkMuted), FromDIP(2)));
+                    if (m_profiles_expanded) {
+                        dc.DrawLine(x - FromDIP(4), mid - FromDIP(2), x, mid + FromDIP(2));
+                        dc.DrawLine(x, mid + FromDIP(2), x + FromDIP(4), mid - FromDIP(2));
+                    } else {
+                        dc.DrawLine(x - FromDIP(2), mid - FromDIP(4), x + FromDIP(2), mid);
+                        dc.DrawLine(x + FromDIP(2), mid, x - FromDIP(2), mid + FromDIP(4));
+                    }
+                }
+                dc.SetFont(row.disclosure ? m_body_font : m_caption_font);
+                dc.SetTextForeground(color(row.disclosure ? ColorRole::Ink : ColorRole::InkMuted));
+                const int left = FromDIP(row.disclosure ? 32 : 10);
+                dc.DrawText(wxControl::Ellipsize(row.heading, dc, wxELLIPSIZE_END, width - left - FromDIP(10)),
+                            left, y + FromDIP(row.disclosure ? 10 : 6));
                 y += height(row); continue;
             }
             const auto& item = m_owner->items[row.index];
@@ -356,8 +403,8 @@ public:
         m_list->SetName(_L("Choose printer"));
         layout->Add(m_list, 1, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(8));
         m_clear = new Button(this, _L("Clear search"));
-        m_edit = new Button(this, _L("Edit printer preset…"));
-        m_manage = new Button(this, _L("Select/remove printers…"));
+        m_edit = new Button(this, _L("Edit profile…"));
+        m_manage = new Button(this, _L("Add/remove profiles…"));
         for (Button* button : {m_clear, m_edit, m_manage}) {
             button->SetStyle(ButtonStyle::Regular, ButtonType::Expanded);
             button->SetCenter(false);
@@ -405,7 +452,8 @@ public:
             if (!IsShown() || !m_owner) { event.Skip(); return; }
             const int row = hit(event.GetPosition());
             if (selectable(row)) {
-                const bool action = m_owner->items[m_rows[row].index].action_icon.IsOk() && event.GetX() >= m_list->GetClientSize().x - FromDIP(40);
+                const bool action = !m_rows[row].disclosure && m_owner->items[m_rows[row].index].action_icon.IsOk() &&
+                    event.GetX() >= m_list->GetClientSize().x - FromDIP(40);
                 choose(row, action);
             }
             event.Skip();
@@ -458,38 +506,49 @@ public:
         const int old_index = m_active >= 0 && m_active < int(m_rows.size()) ? m_rows[m_active].index : m_owner->selection;
         m_rows.clear(); m_active = m_hover = -1;
         wxString pending_heading, last_group;
+        bool profiles = false;
+        int visible_choices = 0;
         for (int i = 0; i < int(m_owner->items.size()); ++i) {
             const auto& item = m_owner->items[i];
             if (i == m_owner->printer_footer_index) continue;
+            if (item.style & DD_ITEM_STYLE_COLLAPSIBLE) {
+                if (visible_choices == 0) {
+                    if (!pending_heading.empty()) m_rows.push_back({-1, pending_heading});
+                    m_rows.push_back({-1, query.empty() ? _L("No saved printers yet.") : _L("No printers match your search.")});
+                }
+                pending_heading.clear(); last_group.clear();
+                m_rows.push_back({-1, item.text, true});
+                profiles = true;
+                continue;
+            }
+            if (profiles && !m_profiles_expanded) continue;
             if (item.style & DD_ITEM_STYLE_SPLIT_ITEM) { pending_heading = item.text; continue; }
             const wxString match = (item.text + " " + item.popup_label + " " + item.alias + " " + item.group_label + " " + item.text_static_tips).Lower();
             if (!query.empty() && !match.Contains(query)) continue;
             if (!pending_heading.empty()) { m_rows.push_back({-1, pending_heading}); pending_heading.clear(); last_group.clear(); }
-            if (!item.group_label.empty() && item.group_key != last_group) {
+            if (!profiles && !item.group_label.empty() && item.group_key != last_group) {
                 m_rows.push_back({-1, item.group_label}); last_group = item.group_key;
             }
             m_rows.push_back({i, {}});
+            ++visible_choices;
             if (i == old_index) m_active = int(m_rows.size()) - 1;
         }
         if (!selectable(m_active)) { m_active = -1; step(1); }
         const int total = m_rows.empty() ? FromDIP(64) : row_y(int(m_rows.size()));
         m_list->SetVirtualSize(wxSize(std::max(1, m_list->GetClientSize().x), total));
-        m_clear->Show(m_rows.empty() && !query.empty());
-        m_edit->Show(bool(m_owner->printer_edit_action));
-        m_manage->Show(bool(m_owner->printer_manage_action));
+        m_clear->Show(!query.empty());
+        m_edit->Show(m_profiles_expanded && bool(m_owner->printer_edit_action));
+        m_manage->Show(m_profiles_expanded && bool(m_owner->printer_manage_action));
         Layout(); m_list->Refresh();
+        if (IsShown()) position_popup();
     }
     void refresh_style() { apply_theme(); }
-    void open()
+    void position_popup()
     {
-        if (!m_owner || IsShown() || !m_owner->GetParent()->IsShownOnScreen()) return;
-        apply_theme();
-        m_search->GetTextCtrl()->ChangeValue("");
-        rebuild();
         wxWindow* anchor = m_owner->printer_popup_anchor ? m_owner->printer_popup_anchor.get() : m_owner->GetParent();
         const wxRect screen = wxDisplay(anchor).GetClientArea();
         const int width = std::min(screen.width - FromDIP(16), std::max(anchor->GetSize().x, FromDIP(280)));
-        const int footer = FromDIP(60 + (m_edit->IsShown() ? 34 : 0) + (m_manage->IsShown() ? 34 : 0));
+        const int footer = FromDIP(60 + (m_clear->IsShown() ? 34 : 0) + (m_edit->IsShown() ? 34 : 0) + (m_manage->IsShown() ? 34 : 0));
         const int list_height = std::min(FromDIP(360), std::max(FromDIP(64), row_y(int(m_rows.size()))));
         const int height = std::min(screen.height - FromDIP(16), list_height + footer);
         SetMinSize(wxSize(width, height)); SetSize(wxSize(width, height));
@@ -508,6 +567,15 @@ public:
             auto shape = renderer->CreatePath();
             shape.AddRoundedRectangle(0, 0, width, height, FromDIP(12)); SetShape(shape);
         }
+    }
+    void open()
+    {
+        if (!m_owner || IsShown() || !m_owner->GetParent()->IsShownOnScreen()) return;
+        apply_theme();
+        m_profiles_expanded = false;
+        m_search->GetTextCtrl()->ChangeValue("");
+        rebuild();
+        position_popup();
         ensure_visible();
         m_opening = true;
         Show();

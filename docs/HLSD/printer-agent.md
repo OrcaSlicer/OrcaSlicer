@@ -179,8 +179,9 @@ The selected printer preset contains the printer-agent choice. If no explicit ch
 application preserves the existing default behavior: Bambu presets select the Bambu agent and other
 presets select the native Orca agent. When a preset is changed, `GUI_App` resolves the effective agent
 ID, obtains the corresponding cloud agent and device-scoped instance through the registry,
-and selects it in `NetworkAgent`. Devices inspection supplies an isolated config;
-it does not load that preset into Prepare.
+and selects it in `NetworkAgent`. While Devices inspects a saved printer,
+[ControlTarget](../../src/slic3r/Utils/ControlTarget.hpp) supplies that printer's
+own configuration and device ID instead; it does not load that preset into Prepare.
 
 The registry rejects conflicting agent IDs. This matters for Python plugins because an agent ID is the
 stable identity used by presets and device ownership; two enabled plugin capabilities must not claim
@@ -365,10 +366,12 @@ model and nozzle profile when saving it; a later generic discovery result keeps
 that choice. Changing a saved profile does not rewrite an existing plate's
 edited setup or make an earlier slice valid.
 
-Before the legacy Flashforge upload dialog or local API request, Porca checks
-the selected plate's destination against the active connection and compares the
-saved printer model and nozzle profile, plate setup, active editing setup and
-the settings footer of that plate's actual G-code. An unknown saved model,
+Before the legacy Flashforge upload dialog or local API request, the delivery
+preflight (`PrintDeliveryValidation`) reads the plate after the background
+process is up to date. It checks the selected plate's destination against the
+active connection and compares the saved printer model and nozzle profile,
+plate setup, active editing setup and the settings footer of that plate's
+actual G-code. An unknown saved model,
 missing or stale G-code, or a known disagreement blocks delivery and directs the
 user to choose the correct setup and slice again. The guard never changes
 G-code or sends printer commands. A matching profile still does not verify the

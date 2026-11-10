@@ -1,0 +1,14 @@
+{
+  "compilerOptions": {
+    "target":"ES2022", "lib":["ES2022","DOM","DOM.Iterable"], "module":"ESNext", "moduleResolution":"Bundler",
+    "allowImportingTsExtensions":true, "resolveJsonModule":true, "isolatedModules":true, "noEmit":true,
+    "strict":true, "skipLibCheck":true, "allowJs":true, "checkJs":false, "types":["vite/client","node"],
+    "baseUrl":".", "paths": {
+      "@strata/core/camera":["vendor/strata-core/camera/index.ts"], "@strata/core/space":["vendor/strata-core/space/index.ts"],
+      "@strata/core/three":["vendor/strata-core/three/index.ts"], "@strata/core/printers":["vendor/strata-core/printers/index.ts"],
+      "@strata/core/history":["vendor/strata-core/history.ts"]
+    }
+  },
+  "include":["main.ts","porca-runtime.ts","*.vue","vendor/paintmesh/**/*.ts","vendor/paintmesh/**/*.vue","vendor/strata-core/**/*.ts"],
+  "exclude":["vendor/paintmesh/components/Toolbar.vue","vendor/paintmesh/main.ts"]
+}

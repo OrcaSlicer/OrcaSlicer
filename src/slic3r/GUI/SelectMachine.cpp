@@ -1928,9 +1928,10 @@ bool SelectMachineDialog::is_selected_ams_drying(MachineObject* obj)
     return false;
 }
 
-void SelectMachineDialog::prepare(int print_plate_idx)
+void SelectMachineDialog::prepare(int print_plate_idx, const std::string& required_printer)
 {
     m_print_plate_idx = print_plate_idx;
+    m_required_printer = required_printer;
 }
 
 void SelectMachineDialog::update_print_status_msg()
@@ -4038,6 +4039,11 @@ void SelectMachineDialog::update_user_printer()
 
     // update the machine list, and select a default machine
     _collect_sorted_machines(dev, m_list);
+    // A project/stage review must never fall back to another compatible printer.
+    if (!m_required_printer.empty())
+        m_list.erase(std::remove_if(m_list.begin(), m_list.end(), [this](const MachineObject* machine) {
+            return machine->get_dev_id() != m_required_printer;
+        }), m_list.end());
     m_printer_box->SetPrinters(m_list);
     if (!m_list.empty())
     {

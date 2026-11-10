@@ -348,6 +348,8 @@ public:
 	}
 
 	void		on_change_OG(const t_config_option_key& opt_id, const boost::any& value) override;
+    // A specialized editor may handle returning a value to its named source.
+    std::function<bool(const std::string&)> m_revert_to_source;
 	void		back_to_initial_value(const std::string& opt_key) override;
 	void		back_to_sys_value(const std::string& opt_key) override;
 	void		back_to_config_value(const DynamicPrintConfig& config, const std::string& opt_key);

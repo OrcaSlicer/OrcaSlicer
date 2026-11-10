@@ -176,7 +176,7 @@ struct Http::priv
 
 	std::string curl_error(CURLcode curlcode);
 	std::string body_size_error();
-	void http_perform();
+	CURLcode http_perform();
 };
 
 // add a dummy log callback
@@ -445,7 +445,7 @@ std::string Http::priv::body_size_error()
 	return (boost::format("HTTP body data size exceeded limit (%1% bytes)") % limit).str();
 }
 
-void Http::priv::http_perform()
+CURLcode Http::priv::http_perform()
 {
 	::curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
 	::curl_easy_setopt(curl, CURLOPT_POSTREDIR, CURL_REDIR_POST_ALL);
@@ -495,7 +495,7 @@ void Http::priv::http_perform()
 		::curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE_LARGE, static_cast<curl_off_t>(0));
 	}
 
-	CURLcode res = ::curl_easy_perform(curl);
+	const CURLcode res = ::curl_easy_perform(curl);
 
     putFile.reset();
 
@@ -526,8 +526,7 @@ void Http::priv::http_perform()
 			if (completefn) { completefn(std::move(buffer), http_status); }
 			if (ipresolvefn) {
 				char* ct;
-				res = curl_easy_getinfo(curl, CURLINFO_PRIMARY_IP, &ct);
-				if ((CURLE_OK == res) && ct) {
+				if (curl_easy_getinfo(curl, CURLINFO_PRIMARY_IP, &ct) == CURLE_OK && ct) {
 					ipresolvefn(ct);
 				}
 			}
@@ -537,6 +536,7 @@ void Http::priv::http_perform()
 			if (errorfn) { errorfn(std::move(buffer), std::string(), http_status); }
 		}
 	}
+	return res;
 }
 
 Http::Http(const std::string &url) : p(new priv(url)) {
@@ -806,9 +806,9 @@ Http::Ptr Http::perform()
 	return self;
 }
 
-void Http::perform_sync()
+int Http::perform_sync()
 {
-	if (p) { p->http_perform(); }
+	return p ? p->http_perform() : CURLE_FAILED_INIT;
 }
 
 void Http::cancel()

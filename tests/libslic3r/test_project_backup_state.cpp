@@ -27,3 +27,24 @@ TEST_CASE("A recovery checkpoint preserves unsaved changes and a new edit needs 
     REQUIRE(state.dirty(11, true));
     REQUIRE_FALSE(state.dirty(99, true));
 }
+
+TEST_CASE("An older recovery write cannot acknowledge edits made while it runs", "[ProjectBackupState]")
+{
+    Slic3r::ProjectBackupState state;
+    const auto initial = state.revision(11);
+    state.changed(11);
+    const auto captured = state.revision(11);
+    REQUIRE(captured != initial);
+    state.changed(22);
+    REQUIRE(state.revision(11) == captured);
+    state.changed(11);
+    REQUIRE(state.revision(11) != captured);
+    state.clear(11, false);
+    state.clear(11, true);
+    // Clearing both baselines must not reuse a pre-edit revision.
+    REQUIRE(state.revision(11) != initial);
+    REQUIRE(state.revision(11) != captured);
+    state.forget(11);
+    state.changed(11);
+    REQUIRE(state.revision(11) != captured);
+}

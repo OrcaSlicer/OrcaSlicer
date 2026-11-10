@@ -28,6 +28,9 @@ struct DiscoveredPrinter
 
 std::optional<DiscoveredPrinter> parse_elegoo_printer_notice(const std::string& notice, const std::string& sender, unsigned port);
 bool discovered_printer_requires_code(const DiscoveredPrinter& printer);
+// The printer carries only its family's brand placeholder; the model comes from
+// the user's explicit profile choice.
+bool printer_model_unconfirmed(const DiscoveredPrinter& printer);
 
 bool change_discovered_printer_connection(DiscoveredPrinter& printer, const std::string& vendor,
                                           const std::string& profile_model);
@@ -36,6 +39,8 @@ std::optional<DiscoveredPrinter> parse_bambu_printer_notice(const std::string& n
 std::vector<DiscoveredPrinter> parse_snapmaker_printer_notice(const std::vector<unsigned char>& packet, const std::string& sender);
 bool merge_discovered_printer(std::vector<DiscoveredPrinter>& printers, DiscoveredPrinter printer);
 bool same_discovered_printer(const DiscoveredPrinter& a, const DiscoveredPrinter& b);
+// Local aliases from discovery keys and native device IDs to portable destinations.
+inline constexpr const char* printer_destination_section = "scanned_printer_destinations";
 // Legacy address-based project destinations resolve through a local, random ID.
 bool address_based_printer_destination(const std::string& destination);
 std::string portable_printer_destination(const std::string& destination, AppConfig& config);

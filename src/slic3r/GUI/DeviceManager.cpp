@@ -6,6 +6,8 @@
 #include "I18N.hpp"
 #include "libslic3r/Thread.hpp"
 #include "libslic3r/PresetBundle.hpp"
+#include "libslic3r/SavedPrinters.hpp"
+#include "slic3r/Utils/ControlTarget.hpp"
 #include "slic3r/Utils/Http.hpp"
 #include "slic3r/Utils/NetworkAgent.hpp"
 #include "slic3r/Utils/NetworkAgentFactory.hpp"
@@ -495,26 +497,8 @@ std::string MachineObject::get_ftp_folder()
 
 std::string MachineObject::dev_id_from_address(const std::string& host, const std::string& port)
 {
-    std::string result = host;
-    // Normalize host: strip protocol and path
-    if (result.find("http://") == 0)
-        result = result.substr(7);
-    else if (result.find("https://") == 0)
-        result = result.substr(8);
-    auto slash = result.find('/');
-    if (slash != std::string::npos)
-        result = result.substr(0, slash);
-
-    // Build full address (host:port)
-    if (!port.empty()) {
-        // Strip inline port if present (port comes from printhost_port)
-        auto colon = result.find(':');
-        if (colon != std::string::npos)
-            result = result.substr(0, colon);
-
-        result += ":" + port;
-    }
-    return result;
+    // Saved printers and the control target derive device IDs through the same rule.
+    return print_host_device_id(host, port);
 }
 
 bool MachineObject::HasRecentCloudMessage()
@@ -2699,8 +2683,7 @@ int MachineObject::connect()
     std::string ca_file;
 
     if (wxTheApp && GUI::wxGetApp().preset_bundle) {
-        const auto* inspected = GUI::scanned_printer_control_config();
-        const auto& config = inspected ? *inspected : GUI::wxGetApp().preset_bundle->printers.get_edited_preset().config;
+        const auto& config = *GUI::printer_control_target().config();
         if (port.empty())
             port = config.opt_string("printhost_port");
         ca_file = config.opt_string("printhost_cafile");

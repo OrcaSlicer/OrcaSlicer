@@ -95,8 +95,8 @@ class SettingsIndex
 
 public:
     void init(std::vector<InputInfo> input_values);
-    // Rebuild the given type's options; returns false when the index was never initialised.
-    bool apply(DynamicPrintConfig *config, Preset::Type type, ConfigOptionMode mode);
+    // Rebuild the given type's options, including when pages register after an empty init.
+    void apply(DynamicPrintConfig *config, Preset::Type type, ConfigOptionMode mode);
 
     void add_key(const std::string &opt_key, Preset::Type type, const wxString &group, const wxString &category,
                  const wxString &icon = wxEmptyString);

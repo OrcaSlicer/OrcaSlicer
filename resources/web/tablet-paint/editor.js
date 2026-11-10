@@ -1,4 +1,5 @@
 import {PaintModel,add,sub,mul,dot,cross,norm,leaves,pick} from './paint-model.js';
+import {connectedRegion} from './paintmesh-tools.js';
 const $=id=>document.getElementById(id), canvas=$('canvas');
 let model, scene, gl, program, vao, vertexCount=0, dirty=true, tool='brush',color=1,locked=false;
 let center=[0,0,0],extent=50,yaw=.65,pitch=.4,zoom=1,pan=[0,0],rotation=false;
@@ -62,11 +63,19 @@ function restore(parts){model.restore(parts);dirty=true;persist();buttons();}
 function diameter(event){return Number($('size').value)*($('pressure').checked&&event.pointerType==='pen'?Math.max(.15,event.pressure||.5):1);}
 function dab(event,x,y){
     const r=ray(x,y),hit=pick(model.bvh,r.origin,r.dir);if(!hit)return;
-    if(tool==='fill'){model.fillPart(hit.root.part,color);dirty=true;return;}
+    if(tool==='picker'){$('palette').children[(hit.node.state||scene.parts[hit.root.part].base||1)-1]?.click();return;}
+    if(tool==='part'){model.fillPart(hit.root.part,color);dirty=true;return;}
+    if(tool==='triangle'){hit.node.state=color;dirty=true;return;}
+    if(tool==='fill'){
+        const facets=[];model.parts[hit.root.part].forEach(root=>leaves(root,node=>facets.push(node)));
+        const base=scene.parts[hit.root.part].base||1;
+        connectedRegion(facets,hit.node,node=>node.state||base,Number($('fill-angle').value)).forEach(node=>node.state=color);
+        dirty=true;return;
+    }
     dirty=model.dab(hit.point,diameter(event)/2,tool==='erase'?0:color,axes().view)||dirty;
 }
 function coords(e){const rect=canvas.getBoundingClientRect();return [e.clientX-rect.left,e.clientY-rect.top];}
-function cursor(e){if(!model)return;const p=coords(e),size=diameter(e)*zoom/extent*canvas.clientHeight/2;$('cursor').hidden=e.pointerType==='touch'||tool==='fill'||rotation||locked;$('cursor').style.left=p[0]+'px';$('cursor').style.top=p[1]+'px';$('cursor').style.width=size+'px';$('cursor').style.height=size+'px';}
+function cursor(e){if(!model)return;const p=coords(e),size=diameter(e)*zoom/extent*canvas.clientHeight/2;$('cursor').hidden=e.pointerType==='touch'||!['brush','erase'].includes(tool)||rotation||locked;$('cursor').style.left=p[0]+'px';$('cursor').style.top=p[1]+'px';$('cursor').style.width=size+'px';$('cursor').style.height=size+'px';}
 function rollback(message){if(stroke){model.restore(JSON.parse(stroke.before));stroke=null;dirty=true;}notice(message);}
 canvas.addEventListener('pointerdown',e=>{
     if(!model||locked)return;
@@ -85,7 +94,7 @@ canvas.addEventListener('pointermove',e=>{
     if(e.pointerType==='pen')lastPenTime=Date.now();
     cursor(e);if(!model||locked||!pointers.has(e.pointerId))return;e.preventDefault();
     pointers.set(e.pointerId,{p:coords(e),type:e.pointerType});
-    if(stroke){if(stroke.id!==e.pointerId||tool==='fill')return;
+    if(stroke){if(stroke.id!==e.pointerId||['fill','part','picker'].includes(tool))return;
         try{const samples=e.getCoalescedEvents?.();for(const sample of samples?.length?samples:[e]){
             const p=coords(sample),old=stroke.last,dist=Math.hypot(p[0]-old[0],p[1]-old[1]);
             const spacing=Math.max(1,diameter(sample)*zoom/extent*canvas.clientHeight/8),steps=Math.min(100,Math.max(1,Math.ceil(dist/spacing)));
@@ -112,7 +121,14 @@ canvas.addEventListener('wheel',e=>{e.preventDefault();zoom=Math.max(.1,Math.min
 $('home').onclick=()=>{zoom=1;pan=[0,0];yaw=.65;pitch=.4;};
 $('rotate').onclick=()=>{rotation=!rotation;$('rotate').setAttribute('aria-pressed',String(rotation));};
 $('size').oninput=()=>{$('size-value').textContent=$('size').value+' mm';};
-document.querySelectorAll('[data-tool]').forEach(button=>button.onclick=()=>{tool=button.dataset.tool;document.querySelectorAll('[data-tool]').forEach(b=>b.setAttribute('aria-pressed',String(b===button)));});
+document.querySelectorAll('[data-tool]').forEach(button=>button.onclick=()=>{
+    if(stroke||locked)return;
+    tool=button.dataset.tool;rotation=false;$('rotate').setAttribute('aria-pressed','false');
+    document.querySelectorAll('[data-tool]').forEach(b=>b.setAttribute('aria-pressed',String(b===button)));
+    $('brush-options').hidden=!['brush','erase'].includes(tool);$('fill-options').hidden=tool!=='fill';
+    $('tool-help').textContent={brush:'Paint with your Pencil. Use your fingers to move the view.',erase:'Restore the original filament color under your Pencil.',fill:'Tap a connected area to fill it. Existing colors and sharp edges stop the fill.',triangle:'Paint the small triangle under your Pencil.',picker:'Tap the model to choose its filament color.',part:'Tap a part to color all of it.'}[tool];
+});
+$('fill-angle').oninput=()=>{$('fill-angle-value').textContent=$('fill-angle').value+'°';};
 $('undo').onclick=()=>{if(locked||stroke||!history.length)return;future.push(JSON.stringify(model.snapshot()));restore(JSON.parse(history.pop()));};
 $('redo').onclick=()=>{if(locked||stroke||!future.length)return;history.push(JSON.stringify(model.snapshot()));restore(JSON.parse(future.pop()));};
 $('save').onclick=()=>{if(!model)return;const blob=new Blob([draft()],{type:'application/json'}),url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download='Porca-paint-draft.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),3000);};
@@ -153,6 +169,7 @@ async function start(){
             if(initialStatus.state==='applied'){locked=true;$('name').textContent='Painting applied';notice(initialStatus.message);return;}
             scene=await request('scene');
         }
+        document.documentElement.dataset.porcaTheme=scene.theme==='light'?'light':'dark';
         fingerprint=signature(JSON.stringify(scene));model=new PaintModel(scene);initGL();
         center=mul(add(model.bvh.min,model.bvh.max),.5);extent=Math.max(1,Math.hypot(...sub(model.bvh.max,model.bvh.min))*.65);
         $('name').textContent=scene.name;$('save').disabled=false;

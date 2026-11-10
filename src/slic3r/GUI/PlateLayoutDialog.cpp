@@ -1,6 +1,7 @@
 #include "PlateLayoutDialog.hpp"
 #include "Plater.hpp"
 #include "PartPlate.hpp"
+#include "PlateEditingContext.hpp"
 #include "PrinterScanDialog.hpp"
 #include "Selection.hpp"
 #include "GLCanvas3D.hpp"
@@ -37,6 +38,7 @@
 #include "libslic3r/TriangleMesh.hpp"
 #include "libslic3r/TriangleMeshSlicer.hpp"
 #include "libslic3r/PlatePrintSetup.hpp"
+#include "libslic3r/ProjectProcessSettings.hpp"
 #include "libslic3r/PlateCapacity.hpp"
 #include "libslic3r/PrintDeliveryValidation.hpp"
 #include <stdexcept>
@@ -767,24 +769,11 @@ void apply_workspace_layout(Plater& plater, const WorkspaceLayoutTask& task)
         auto& setup = target->print_setup();
         const bool name_follows_printer = target->get_plate_name().empty() ||
             target->get_plate_name() == setup.destination_name;
-        // A job keeps its own setup, cascade and plate overrides. One moved to a
-        // different printer takes that printer's resolved settings: its cascade
-        // stays when the process preset stayed, and otherwise starts from the new
-        // process preset so only real differences become plate edits.
         const auto& source = plate.process_setup;
-        const bool reassigned = task.utilize_printers &&
-            config_string(plate.config, "printer_settings_id") != config_string(source.config, "printer_settings_id");
-        setup.config = reassigned ? plate.config : source.config;
-        if (!reassigned || config_string(plate.config, "print_settings_id") == config_string(source.config, "print_settings_id")) {
-            setup.process_base = source.process_base;
-            setup.process_overrides = source.process_overrides;
-        } else {
-            setup.process_base.clear();
-            setup.process_overrides.clear();
-            const auto* preset = wxGetApp().preset_bundle->prints.find_preset(config_string(setup.config, "print_settings_id"));
-            initialize_process_cascade(setup, preset ? preset->config : DynamicPrintConfig{}, plate.plate_overrides);
-        }
-        setup.process_scope_catalog.clear();
+        JobSetupSource job{JobSetupSource::Kind::Replan, source, plate.plate_overrides, setup};
+        if (task.utilize_printers && config_string(plate.config, "printer_settings_id") != config_string(source.config, "printer_settings_id"))
+            job.printer = plate.config;
+        setup = plates.process().derive(job);
         setup.destination = task.utilize_printers ? plate.assigned_destination : plate.destination;
         setup.destination_name = plate.assigned_name;
         if (plate.index < 0 || plate.anchor_printer >= 0 || name_follows_printer)
@@ -879,7 +868,7 @@ void apply_workspace_layout(Plater& plater, const WorkspaceLayoutTask& task)
             plates.set_plates_stage(members, stage);
         }
     }
-    plater.activate_plate_setup();
+    plater.editing().load();
     if (task.arrange_after_optimization)
         plates.arrange_workspace_plates();
     plater.update();
@@ -1532,7 +1521,7 @@ bool prepare_workspace_entry(Plater& plater, PartPlate& plate, const OptimizeOpt
 // Explains and returns nothing when the workspace cannot be planned.
 std::shared_ptr<WorkspaceLayoutTask> collect_workspace_task(Plater& plater, const OptimizeOptions& options)
 {
-    plater.capture_plate_setup();
+    plater.editing().flush();
     auto task = std::make_shared<WorkspaceLayoutTask>();
     task->snapshot = plater.model();
     task->editing_config = wxGetApp().preset_bundle->full_config();
@@ -1545,8 +1534,8 @@ std::shared_ptr<WorkspaceLayoutTask> collect_workspace_task(Plater& plater, cons
         for (const auto& printer : saved_printer_choices()) {
             const auto* preset = wxGetApp().preset_bundle->printers.find_preset(printer.preset);
             if (!preset) continue;
-            if (printer.vendor == "flashforge" && !confirmed_flashforge_profile(
-                printer.physical_model, preset->config.opt_string("printer_model"))) continue;
+            if (printer.vendor == "flashforge" && !flashforge_destination_confirmed(printer.physical_model, preset->config))
+                continue;
             task->available_printers.push_back(printer);
         }
         if (task->available_printers.empty()) {

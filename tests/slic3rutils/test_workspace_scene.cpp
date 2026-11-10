@@ -18,6 +18,7 @@
 #include "slic3r/GUI/Camera.hpp"
 #include "slic3r/GUI/PartPlate.hpp"
 #include "slic3r/GUI/PlateTransfer.hpp"
+#include "slic3r/GUI/WorkspaceGesture.hpp"
 #include "slic3r/GUI/WorkspaceStyle.hpp"
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/BuildVolume.hpp"
@@ -35,8 +36,10 @@
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/TriangleMesh.hpp"
 #include <algorithm>
+#include <cstddef>
 #include <initializer_list>
 #include <memory>
+#include <optional>
 #include <set>
 #include <cmath>
 #include <string>
@@ -46,6 +49,23 @@
 using namespace Slic3r;
 using namespace Slic3r::GUI;
 using Catch::Matchers::WithinAbs;
+
+namespace {
+// Records the undo steps a gesture takes and discards; no Plater or undo stack.
+struct FakeGesturePort : WorkspaceGesturePort
+{
+    std::vector<std::string> snapshots;
+    std::vector<size_t> discarded;
+    const DynamicPrintConfig* current {nullptr};
+    std::optional<size_t> take_snapshot(const std::string& name) override
+    {
+        snapshots.push_back(name);
+        return snapshots.size();
+    }
+    void discard_snapshot(size_t time) override { discarded.push_back(time); }
+    const DynamicPrintConfig* settings() const override { return current; }
+};
+}
 
 TEST_CASE("Preview depth bounds keep shared plate titles intact when orbiting", "[WorkspaceScene][PreviewTitleClipping][Regression]")
 {
@@ -505,13 +525,16 @@ TEST_CASE("Selected plates move together without changing their physical jobs", 
     const auto source_bounds = plates.stage_bounds(source);
     const auto destination = plates.create_stage("Destination", Vec2d(0., 1600.));
     REQUIRE_FALSE(destination.empty());
-    plates.begin_plate_drag(0);
-    REQUIRE(plates.move_plates(selected, Vec2d(-300., 1200.)));
+    FakeGesturePort port;
+    WorkspaceGesture gesture;
+    gesture.begin_plates(plates, port, 0, selected, Vec3d::Zero(), false, "Move plates");
+    REQUIRE(gesture.update(Vec3d(-300., 1200., 0.)));
     CHECK(plates.stage_bounds(source).min.isApprox(source_bounds.min));
     CHECK(plates.stage_bounds(source).max.isApprox(source_bounds.max));
     REQUIRE(plates.can_set_plates_stage(selected, destination));
-    REQUIRE(plates.set_plates_stage(selected, destination));
-    plates.end_plate_drag();
+    gesture.drop(destination);
+    gesture.end();
+    CHECK(port.snapshots == std::vector<std::string>{"Move plates"});
     CHECK(plates.get_plate(0)->stage_id() == destination);
     CHECK(plates.get_plate(1)->stage_id() == destination);
     CHECK(plates.get_plate(2)->stage_id().empty());
@@ -816,4 +839,236 @@ TEST_CASE("An inactive plate checks collision volumes from its own printer setup
     CHECK(plate->check_outside(0, 0));
     config.set_key_value("bed_exclude_volumes", new ConfigOptionString("30..40;15x15,40x15,40x40,15x40"));
     CHECK_FALSE(plate->check_outside(0, 0));
+}
+
+namespace {
+// Independent 200 mm plates at `origins`, each holding a cube 35 x 45 mm into its bed, with current slices.
+void load_gesture_plates(Slic3r::GUI::PartPlateList& plates, Model& model, const std::vector<Vec2d>& origins, bool positioned = true)
+{
+    const Pointfs bed{{0., 0.}, {200., 0.}, {200., 200.}, {0., 200.}};
+    auto config = DynamicPrintConfig::full_print_config();
+    config.set_key_value("printable_area", new ConfigOptionPoints(bed));
+    config.set_key_value("bed_exclude_area", new ConfigOptionPoints());
+    config.set_key_value("extruder_printable_area", new ConfigOptionPointsGroups());
+    config.set_key_value("extruder_printable_height", new ConfigOptionFloatsNullable());
+    std::vector<std::unique_ptr<PlateData>> stored;
+    PlateDataPtrs data;
+    for (size_t i = 0; i < origins.size(); ++i) {
+        auto* object = model.add_object();
+        object->add_volume(make_cube(10., 10., 10.));
+        object->add_instance()->set_offset(Vec3d(origins[i].x() + 35., origins[i].y() + 45., 7.));
+        auto plate = std::make_unique<PlateData>();
+        plate->plate_index = int(i);
+        plate->print_setup.config = config;
+        plate->has_workspace_position = positioned;
+        plate->workspace_position = origins[i];
+        plate->objects_and_instances.emplace_back(int(i), 0);
+        data.push_back(plate.get());
+        stored.push_back(std::move(plate));
+    }
+    plates.set_shapes(bed, {}, {}, {}, {}, "", 0.f, 0.f);
+    REQUIRE(plates.load_from_3mf_structure(data) == 0);
+    REQUIRE(plates.independent_setups());
+    for (int i = 0; i < plates.get_plate_count(); ++i)
+        plates.get_plate(i)->update_slice_result_valid_state(true);
+}
+}
+
+TEST_CASE("A plate drag takes one undo step on its first accepted motion", "[WorkspaceScene][WorkspaceGesture]")
+{
+    Model model;
+    Slic3r::GUI::PartPlateList plates(200, 200, 200., nullptr, &model, ptFFF);
+    load_gesture_plates(plates, model, {Vec2d(0., 0.), Vec2d(300., 0.)});
+    FakeGesturePort port;
+    WorkspaceGesture gesture;
+    const Vec3d anchor(100., 100., 0.);
+    gesture.begin_plates(plates, port, 0, {0}, anchor, false, "Move plate");
+    CHECK(gesture.moves_beds());
+    // Neither an unmoved pointer nor a refused move onto the neighbouring bed is an undo step.
+    CHECK_FALSE(gesture.update(anchor));
+    CHECK_FALSE(gesture.update(anchor + Vec3d(300., 0., 0.)));
+    CHECK(port.snapshots.empty());
+    for (double y : {50., 200., 400.})
+        CHECK(gesture.update(anchor + Vec3d(0., y, 0.)));
+    CHECK(port.snapshots == std::vector<std::string>{"Move plate"});
+    CHECK_THAT((plates.get_plate(0)->get_origin().head<2>() - Vec2d(0., 400.)).norm(), WithinAbs(0., 1e-9));
+    CHECK_THAT((model.objects[0]->instances[0]->get_offset() - Vec3d(35., 445., 7.)).norm(), WithinAbs(0., 1e-8));
+    gesture.drop("");
+    gesture.end();
+    CHECK(port.snapshots.size() == 1);
+    CHECK(port.discarded.empty());
+    CHECK_FALSE(gesture.moves_beds());
+    CHECK_FALSE(plates.get_plate(0)->is_slice_result_valid());
+    CHECK(plates.get_plate(1)->is_slice_result_valid());
+}
+
+TEST_CASE("Clicks and refused workspace gestures take no undo step", "[WorkspaceScene][WorkspaceGesture]")
+{
+    Model model;
+    Slic3r::GUI::PartPlateList plates(200, 200, 200., nullptr, &model, ptFFF);
+    load_gesture_plates(plates, model, {Vec2d(0., 0.), Vec2d(300., 0.)});
+    const auto origin = plates.get_plate(0)->get_origin();
+    FakeGesturePort port;
+    WorkspaceGesture gesture;
+    const Vec3d anchor(100., 100., 0.);
+    gesture.begin_plates(plates, port, 0, {0}, anchor, true, "Move plate");
+    CHECK(gesture.update_pending());
+    gesture.cancel();
+    gesture.end();
+    CHECK_FALSE(gesture.update_pending());
+
+    // A held grip moves nothing.
+    gesture.hold();
+    CHECK(gesture.kind() == WorkspaceGesture::Kind::Held);
+    CHECK_FALSE(gesture.update(anchor + Vec3d(0., 400., 0.)));
+    gesture.cancel();
+    gesture.end();
+
+    // A locked member refuses its stage's move, though the press still owns the gesture.
+    const auto stage = plates.create_stage("Stage", Vec2d(0., 0.), 0);
+    REQUIRE_FALSE(stage.empty());
+    plates.get_plate(0)->lock(true);
+    REQUIRE(gesture.begin_stage(plates, port, stage, -1, anchor, false, "Move stage"));
+    CHECK(gesture.blocked());
+    CHECK(gesture.moves_beds());
+    CHECK_FALSE(gesture.update(anchor + Vec3d(0., 400., 0.)));
+    gesture.cancel();
+    gesture.end();
+    CHECK_FALSE(gesture.begin_stage(plates, port, "missing", -1, anchor, false, "Move stage"));
+
+    CHECK(port.snapshots.empty());
+    CHECK(port.discarded.empty());
+    CHECK_THAT((plates.get_plate(0)->get_origin() - origin).norm(), WithinAbs(0., 1e-9));
+    CHECK(plates.get_plate(0)->is_slice_result_valid());
+}
+
+TEST_CASE("Cancelling a plate drag restores placement, layout bookkeeping and slice validity", "[WorkspaceScene][WorkspaceGesture]")
+{
+    const bool positioned = GENERATE(false, true);
+    Model model;
+    Slic3r::GUI::PartPlateList plates(200, 200, 200., nullptr, &model, ptFFF);
+    load_gesture_plates(plates, model, {Vec2d(0., 0.), Vec2d(300., 0.), Vec2d(600., 0.)}, positioned);
+    std::vector<Vec3d> origins;
+    std::vector<Vec3d> offsets;
+    for (int i = 0; i < plates.get_plate_count(); ++i) {
+        origins.push_back(plates.get_plate(i)->get_origin());
+        offsets.push_back(model.objects[i]->instances[0]->get_offset());
+        REQUIRE(plates.get_plate(i)->has_workspace_position() == positioned);
+    }
+    const auto settings = DynamicPrintConfig::full_print_config();
+    FakeGesturePort port;
+    port.current = &settings;
+    WorkspaceGesture gesture;
+    const Vec3d anchor(50., 50., 0.);
+    gesture.begin_plates(plates, port, 0, {0, 1}, anchor, false, "Move plates");
+    REQUIRE(gesture.update(anchor + Vec3d(0., 500., 0.)));
+    REQUIRE(gesture.update(anchor + Vec3d(50., 700., 0.)));
+    // The first move fixes every bed's free position and makes the moved slices stale.
+    for (int i = 0; i < plates.get_plate_count(); ++i)
+        CHECK(plates.get_plate(i)->has_workspace_position());
+    CHECK_FALSE(plates.get_plate(0)->is_slice_result_valid());
+    CHECK_FALSE(plates.get_plate(1)->is_slice_result_valid());
+
+    gesture.cancel();
+    gesture.end();
+    for (int i = 0; i < plates.get_plate_count(); ++i) {
+        CHECK_THAT((plates.get_plate(i)->get_origin() - origins[i]).norm(), WithinAbs(0., 1e-9));
+        CHECK_THAT((model.objects[i]->instances[0]->get_offset() - offsets[i]).norm(), WithinAbs(0., 1e-8));
+        CHECK(plates.get_plate(i)->has_workspace_position() == positioned);
+        CHECK(plates.get_plate(i)->is_slice_result_valid());
+    }
+    CHECK(port.snapshots.size() == 1);
+    CHECK(port.discarded == std::vector<size_t>{1});
+}
+
+TEST_CASE("A cancelled drag leaves moved slices stale when the settings changed meanwhile", "[WorkspaceScene][WorkspaceGesture]")
+{
+    Model model;
+    Slic3r::GUI::PartPlateList plates(200, 200, 200., nullptr, &model, ptFFF);
+    load_gesture_plates(plates, model, {Vec2d(0., 0.), Vec2d(300., 0.)});
+    const auto origin = plates.get_plate(0)->get_origin();
+    auto settings = DynamicPrintConfig::full_print_config();
+    FakeGesturePort port;
+    port.current = &settings;
+    WorkspaceGesture gesture;
+    gesture.begin_plates(plates, port, 0, {0}, Vec3d::Zero(), false, "Move plate");
+    REQUIRE(gesture.update(Vec3d(0., 400., 0.)));
+    settings.set_key_value("layer_height", new ConfigOptionFloat(settings.opt_float("layer_height") + 0.1));
+    gesture.cancel();
+    gesture.end();
+    CHECK_THAT((plates.get_plate(0)->get_origin() - origin).norm(), WithinAbs(0., 1e-9));
+    CHECK_FALSE(plates.get_plate(0)->is_slice_result_valid());
+    CHECK(plates.get_plate(1)->is_slice_result_valid());
+    CHECK(port.discarded == std::vector<size_t>{1});
+}
+
+TEST_CASE("Cancelling a stage drag or resize restores the stage and its members", "[WorkspaceScene][WorkspaceGesture]")
+{
+    const int corner = GENERATE(-1, 3);
+    Model model;
+    Slic3r::GUI::PartPlateList plates(200, 200, 200., nullptr, &model, ptFFF);
+    load_gesture_plates(plates, model, {Vec2d(0., 0.), Vec2d(1000., 0.)});
+    const auto stage = plates.create_stage("Stage", Vec2d(0., 0.), 0);
+    REQUIRE_FALSE(stage.empty());
+    const auto bounds = plates.stage_bounds(stage);
+    const auto origin = plates.get_plate(0)->get_origin();
+    FakeGesturePort port;
+    WorkspaceGesture gesture;
+    const Vec3d anchor = Vec3d::Zero();
+    REQUIRE(gesture.begin_stage(plates, port, stage, corner, anchor, false, corner < 0 ? "Move stage" : "Resize stage"));
+    CHECK(gesture.moves_beds() == (corner < 0));
+    REQUIRE(gesture.update(anchor + Vec3d(100., 300., 0.)));
+    REQUIRE(gesture.update(anchor + Vec3d(150., 350., 0.)));
+    if (corner < 0) {
+        CHECK_THAT((plates.get_plate(0)->get_origin() - origin - Vec3d(150., 350., 0.)).norm(), WithinAbs(0., 1e-9));
+        CHECK_FALSE(plates.get_plate(0)->is_slice_result_valid());
+    } else {
+        // Resizing changes only the frame, never a bed or its slice.
+        CHECK(plates.stages().front().frame.defined);
+        CHECK_THAT((plates.get_plate(0)->get_origin() - origin).norm(), WithinAbs(0., 1e-9));
+    }
+
+    gesture.cancel();
+    gesture.end();
+    CHECK_THAT(plates.stages().front().position.norm(), WithinAbs(0., 1e-9));
+    CHECK_FALSE(plates.stages().front().frame.defined);
+    CHECK_THAT((plates.stage_bounds(stage).min - bounds.min).norm(), WithinAbs(0., 1e-9));
+    CHECK_THAT((plates.stage_bounds(stage).max - bounds.max).norm(), WithinAbs(0., 1e-9));
+    CHECK_THAT((plates.get_plate(0)->get_origin() - origin).norm(), WithinAbs(0., 1e-9));
+    CHECK(plates.get_plate(0)->is_slice_result_valid());
+    CHECK(port.snapshots == std::vector<std::string>{corner < 0 ? "Move stage" : "Resize stage"});
+    CHECK(port.discarded == std::vector<size_t>{1});
+}
+
+TEST_CASE("Plates dropped into another stage leave their source stage's area in place", "[WorkspaceScene][WorkspaceGesture]")
+{
+    Model model;
+    Slic3r::GUI::PartPlateList plates(200, 200, 200., nullptr, &model, ptFFF);
+    load_gesture_plates(plates, model, {Vec2d(0., 0.), Vec2d(280., 0.)});
+    const auto source = plates.create_stage("Source", Vec2d(0., 0.), 0);
+    REQUIRE_FALSE(source.empty());
+    REQUIRE(plates.set_plate_stage(1, source));
+    const auto destination = plates.create_stage("Destination", Vec2d(0., 1600.));
+    REQUIRE_FALSE(destination.empty());
+    const auto area = plates.stage_bounds(source);
+    const auto same_area = [&]() {
+        const auto current = plates.stage_bounds(source);
+        return (current.min - area.min).norm() < 1e-9 && (current.max - area.max).norm() < 1e-9;
+    };
+    FakeGesturePort port;
+    WorkspaceGesture gesture;
+    const Vec3d anchor(380., 100., 0.);
+    gesture.begin_plates(plates, port, 1, {1}, anchor, false, "Move plate");
+    REQUIRE(gesture.update(anchor + Vec3d(-180., 1700., 0.)));
+    // The frame does not follow the bed being dragged out of it.
+    CHECK(same_area());
+    REQUIRE(plates.can_set_plates_stage({1}, destination));
+    gesture.drop(destination);
+    gesture.end();
+    CHECK(plates.get_plate(0)->stage_id() == source);
+    CHECK(plates.get_plate(1)->stage_id() == destination);
+    // After release the source keeps that area as its own frame instead of shrinking around plate 0.
+    CHECK(same_area());
+    CHECK(port.snapshots.size() == 1);
+    CHECK(port.discarded.empty());
 }

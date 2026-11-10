@@ -57,6 +57,8 @@ GROUPS = {
         ("porca_unit", "PluginAgentOwner", ["tests/slic3rutils/test_plugin_agent_owner.cpp"]),
         ("slic3rutils", "BambuDeviceSessions", ["tests/slic3rutils/test_bambu_device_sessions.cpp"]),
         ("porca_unit", "PrinterSessions", ["tests/slic3rutils/test_printer_sessions.cpp"]),
+        ("slic3rutils", "SavedPrinterMonitor", ["tests/slic3rutils/test_saved_printer_monitor.cpp"]),
+        ("slic3rutils", "ControlTarget", ["tests/slic3rutils/test_control_target.cpp"]),
         ("slic3rutils", "NetworkDiscovery", ["tests/slic3rutils/test_network_discovery.cpp"]),
         ("slic3rutils", "NetworkDeviceSessions", ["tests/slic3rutils/test_network_device_sessions.cpp"]),
         ("slic3rutils", "DeviceOwnership", ["tests/slic3rutils/test_device_manager_integration.cpp"]),
@@ -70,7 +72,9 @@ GROUPS = {
         ("libslic3r", "PlateMaterialTransfer", ["tests/libslic3r/test_plate_material_transfer.cpp",
                                                 "tests/libslic3r/test_plate_print_setup.cpp"]),
         ("porca_unit", "SelectionAlignment", ["tests/libslic3r/test_selection_alignment.cpp"]),
+        ("libslic3r", "WorkspaceLayout", ["tests/libslic3r/test_workspace_layout.cpp"]),
     ],
+    "print-batch": [("porca_unit", "PlatePrintBatch", ["tests/libslic3r/test_plate_print_batch.cpp"])],
     "quick": [
         ("porca_unit", "ProjectSliceQueue", ["tests/libslic3r/test_project_slice_queue.cpp"]),
         ("porca_unit", "ProjectBackupState", ["tests/libslic3r/test_project_backup_state.cpp"]),
@@ -79,8 +83,13 @@ GROUPS = {
         ("porca_unit", "PreviewEstimate", ["tests/slic3rutils/test_preview_estimate.cpp"]),
         ("porca_unit", "FilamentUsage", ["tests/libslic3r/test_filament_usage.cpp"]),
         ("porca_unit", "PlateSliceBatch", ["tests/libslic3r/test_plate_slice_batch.cpp"]),
+        ("porca_unit", "PlateSliceRunner", ["tests/libslic3r/test_plate_slice_runner.cpp"]),
         ("porca_unit", "ProductionLedger", ["tests/libslic3r/test_production_ledger.cpp"]),
         ("porca_unit", "DiscoveryPolicy", ["tests/libslic3r/test_discovery_policy.cpp"]),
+    ],
+    "recovery": [
+        ("porca_unit", "ProjectBackupState", ["tests/libslic3r/test_project_backup_state.cpp"]),
+        ("libslic3r", "ProjectRecovery", ["tests/libslic3r/test_project_recovery.cpp"]),
     ],
     "persistence": [
         ("libslic3r", "ProjectCompatibility", ["tests/libslic3r/test_3mf.cpp"]),
@@ -89,6 +98,8 @@ GROUPS = {
         ("libslic3r", "ProjectPlateImport", ["tests/libslic3r/test_project_plate_import.cpp",
                                              "tests/libslic3r/test_plate_print_setup.cpp",
                                              "tests/libslic3r/test_config.cpp"]),
+        ("libslic3r", "ProjectProcessSettings", ["tests/libslic3r/test_project_process_settings.cpp"]),
+        ("slic3rutils", "PlateEditingContext", ["tests/slic3rutils/test_plate_editing_context.cpp"]),
     ],
     "production": [
         ("libslic3r", "ProductionLedger", ["tests/libslic3r/test_production_ledger.cpp",
@@ -97,9 +108,11 @@ GROUPS = {
     "workspace": [
         ("libslic3r", "WorkspaceStages", ["tests/libslic3r/test_workspace_stages.cpp",
                                           "tests/libslic3r/test_plate_print_setup.cpp"]),
+        ("libslic3r", "WorkspaceLayout", ["tests/libslic3r/test_workspace_layout.cpp"]),
         ("slic3rutils", "WorkspaceStyle", ["tests/slic3rutils/test_workspace_style.cpp"]),
         ("slic3rutils", "PlateTransfer", ["tests/slic3rutils/test_workspace_scene.cpp"]),
         ("slic3rutils", "WorkspaceScene", ["tests/slic3rutils/test_workspace_scene.cpp"]),
+        ("slic3rutils", "WorkspaceGesture", ["tests/slic3rutils/test_workspace_scene.cpp"]),
         ("slic3rutils", "UndoRedo", ["tests/slic3rutils/test_undo_redo.cpp"]),
         ("slic3rutils", "Camera", ["tests/slic3rutils/test_camera.cpp"]),
         ("slic3rutils", "Shortcuts", ["tests/slic3rutils/test_shortcuts.cpp"]),
@@ -113,6 +126,8 @@ GROUPS = {
     ],
     "slicing": [
         ("libslic3r", "PlateSliceBatch", ["tests/libslic3r/test_plate_slice_batch.cpp"]),
+        ("libslic3r", "PlateSliceRunner", ["tests/libslic3r/test_plate_slice_runner.cpp"]),
+        ("libslic3r", "ProjectSliceQueue", ["tests/libslic3r/test_project_slice_queue.cpp"]),
     ],
     "formats": [("libslic3r", "3mf", ["tests/libslic3r/test_3mf.cpp", "tests/libslic3r/test_plate_print_setup.cpp"])],
     "exclusions": [
@@ -126,8 +141,12 @@ GROUPS = {
         ("libslic3r", "ElegooDiscovery", ["tests/libslic3r/test_elegoo_discovery.cpp"]),
         ("libslic3r", "DiscoveryPolicy", ["tests/libslic3r/test_discovery_policy.cpp"]),
         ("libslic3r", "DiscoveredPrinter", ["tests/libslic3r/test_discovered_printer.cpp"]),
+        ("libslic3r", "SavedPrinters", ["tests/libslic3r/test_saved_printers.cpp"]),
+        ("libslic3r", "PrinterFamily", ["tests/libslic3r/test_printer_family.cpp"]),
+        ("slic3rutils", "PrinterScan", ["tests/slic3rutils/test_printer_scan.cpp"]),
     ],
     "delivery": [
+        ("slic3rutils", "SavedPrinterConnection", ["tests/slic3rutils/test_elegoo_link.cpp"]),
         ("libslic3r", "PrintDelivery", ["tests/libslic3r/test_print_delivery_validation.cpp"]),
         ("libslic3r", "DiscoveredPrinter", ["tests/libslic3r/test_discovered_printer.cpp"]),
     ],

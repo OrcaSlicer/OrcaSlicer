@@ -82,8 +82,11 @@ endif ()
 
 include("version.inc")
 # User-facing application name. SLIC3R_APP_NAME and SLIC3R_APP_KEY keep the inherited
-# identity; the data directory and settings file names depend on SLIC3R_APP_KEY.
+# identity: the settings file name, translation catalogs and project metadata depend on it.
 set(SLIC3R_APP_DISPLAY_NAME "Porca")
+# Names the default per-user data directory, so Porca never shares settings, presets or
+# saved printers with an installed OrcaSlicer.
+set(SLIC3R_DATA_DIR_KEY "Porca")
 include(GNUInstallDirs)
 include(CMakeDependentOption)
 

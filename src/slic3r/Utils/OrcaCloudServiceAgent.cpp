@@ -59,7 +59,6 @@
 #include <wx/filename.h>
 #include <wx/filefn.h>
 #include <wx/secretstore.h>
-#include <wx/stdpaths.h>
 #include <wx/app.h>
 #include <wx/utils.h>
 
@@ -2669,14 +2668,13 @@ void OrcaCloudServiceAgent::compute_fallback_path()
 {
     if (!secret_fallback_path.empty())
         return;
-    // wxStandardPaths::GetUserDataDir() resolves the app data directory via
-    // wxAppConsoleBase::GetAppName(), which dereferences wxTheApp. In headless
-    // contexts (CLI, unit tests) there is no wxApp, so guard the call to avoid a
-    // null dereference. The path can still be provided explicitly through
-    // set_config_dir(); when it is left empty, file persistence is skipped.
-    if (wxTheApp == nullptr)
+    // Without a wxApp (CLI, unit tests) the GUI has not chosen a data directory, so
+    // file persistence is skipped unless set_config_dir() provided a path. The GUI
+    // sets data_dir() before creating agents; use it so the token stays in the same
+    // folder as the rest of the user's data.
+    if (wxTheApp == nullptr || data_dir().empty())
         return;
-    wxFileName fallback(wxStandardPaths::Get().GetUserDataDir(), "orca_refresh_token.sec");
+    wxFileName fallback(wxString::FromUTF8(data_dir()), "orca_refresh_token.sec");
     fallback.MakeAbsolute();
     secret_fallback_path = fallback.GetFullPath().ToStdString();
 }

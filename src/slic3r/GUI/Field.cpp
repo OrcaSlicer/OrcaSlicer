@@ -277,7 +277,7 @@ wxString get_formatted_tooltip_text(const ConfigOptionDef& opt, const t_config_o
             }
 
             if (!std::isnan(default_value))
-                tooltip += "\n\n" + _(L("Default")) + ": " + _(double_to_string(default_value)) + _(side_text);
+                tooltip += "\n\n" + format_wxstr(_L("Preset “%1%”"), from_u8(print_parent_preset->name)) + ": " + _(double_to_string(default_value)) + _(side_text);
 
             if (opt.min > -FLT_MAX && opt.max < FLT_MAX) {
                 tooltip += "\n" + _(L("Range")) + ": [" +
@@ -309,7 +309,7 @@ wxString get_formatted_tooltip_text(const ConfigOptionDef& opt, const t_config_o
                 }
             }
 
-            tooltip += "\n\n" + _(L("Default")) + ": " +
+            tooltip += "\n\n" + format_wxstr(_L("Preset “%1%”"), from_u8(print_parent_preset->name)) + ": " +
                 (default_value.empty() ? _(L("Empty string")) : _(default_value) + _(side_text));
         }
     }

@@ -1,0 +1,66 @@
+@import './theme.css';
+@font-face {font-family:Figtree; src:url('../../design-system/fonts/Figtree-Variable.woff2') format('woff2'); font-weight:300 900; font-display:swap;}
+@font-face {font-family:Nunito; src:url('../../design-system/fonts/Nunito-Variable.woff2') format('woff2'); font-weight:400 900; font-display:swap;}
+:root {
+  --bg:var(--porca-bg); --surface:var(--porca-surface); --surface-2:var(--porca-surface-raised); --surface-3:var(--porca-surface-raised);
+  --canvas:var(--porca-viewport); --inset:var(--porca-field); --hover:var(--porca-surface-hover);
+  --text-1:var(--porca-ink); --text-2:var(--porca-ink-muted); --text-3:var(--porca-ink-muted);
+  --border:var(--porca-line); --control-border:var(--porca-line-control); --scrim:var(--porca-scrim);
+  --accent:var(--porca-primary); --accent-hover:var(--porca-primary-hover); --accent-fg:var(--porca-on-primary);
+  --accent-muted:var(--porca-accent-soft); --info:var(--porca-info); --info-muted:var(--porca-info-soft);
+  --ok:var(--porca-success); --ok-muted:var(--porca-success-soft); --warn:var(--porca-warning); --warn-muted:var(--porca-warning-soft);
+  --err:var(--porca-danger); --err-muted:var(--porca-danger-soft);
+  --selection:var(--porca-accent-soft); --font-sans:Figtree,sans-serif; --font-mono:Figtree,sans-serif;
+  --r-sm:8px; --r-md:12px; --tracking-display:-.02em;
+}
+body,button,input,select {font-family:var(--font-sans);}
+button,summary {touch-action:manipulation;}
+button:focus-visible,summary:focus-visible {outline:2px solid var(--porca-focus); outline-offset:3px;}
+input,textarea {caret-color:var(--porca-focus);}
+::selection {background:var(--porca-accent-soft); color:var(--porca-ink);}
+* {scrollbar-color:var(--porca-ink-muted) transparent;}
+.porca-toolbar {display:flex; align-items:center; gap:16px; padding:10px max(16px,env(safe-area-inset-right)) 10px max(16px,env(safe-area-inset-left)); background:var(--porca-surface); border-bottom:1px solid var(--porca-line); flex:none;}
+.porca-toolbar img {object-fit:contain; flex:none;}
+[data-orca-theme=dark] .porca-toolbar img {filter:invert(1);}
+.porca-model-name {font-size:16px; font-weight:650; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0;}
+.porca-toolbar-actions {display:flex; align-items:center; gap:8px; margin-left:auto; flex:none;}
+.porca-toolbar .btn {min-height:44px; font-size:14px; font-weight:650; padding:10px 16px;}
+.porca-apply {min-width:144px;}
+.porca-draft-menu {position:relative;}
+.porca-draft-menu summary {list-style:none; display:flex; align-items:center; cursor:pointer;}
+.porca-draft-menu summary::-webkit-details-marker {display:none;}
+.porca-draft-menu>div {position:absolute; right:0; top:calc(100% + 8px); z-index:50; display:grid; gap:6px; padding:8px; min-width:180px; background:var(--surface); border:1px solid var(--border); border-radius:12px; box-shadow:0 8px 24px var(--porca-scrim);}
+.porca-session-status {flex:none; min-height:36px; padding:8px 16px; font-size:13px; line-height:1.5; background:var(--surface); color:var(--text-2);}
+.porca-session-status.session-error {background:var(--porca-warning-soft); color:var(--porca-warning);}
+.porca-controls-toggle {display:none;}
+.porca-palette {padding:16px; border-bottom:1px solid var(--border);}
+.porca-palette h2 {font-size:16px; font-weight:700; margin:0 0 12px;}
+.porca-filaments {display:grid; grid-template-columns:repeat(4,minmax(44px,1fr)); gap:8px;}
+.porca-filament {display:flex; align-items:center; justify-content:center; gap:6px; min-height:48px; background:var(--surface-2); border:1px solid var(--control-border); border-radius:8px; color:var(--text-1); font-size:14px; font-weight:650;}
+.porca-filament[aria-pressed=true] {border:2px solid var(--porca-focus); background:var(--porca-accent-soft);}
+.porca-swatch {width:22px; height:22px; flex:none; border-radius:50%; background:var(--filament-color); border:1px solid var(--porca-line-control);}
+.tool-rail {max-height:calc(100dvh - 160px); overflow-y:auto; overscroll-behavior:contain;}
+.tool-rail button {min-width:44px; min-height:44px;}
+.tool-options .option-chip,.tool-options .option-segmented button {min-height:40px;}
+.tool-options.assembly-dual-offset {margin-top:0;}
+.tool-options-camera-hint {display:none;}
+.porca-start-error {display:flex; align-items:flex-start; justify-content:center; flex-direction:column; gap:16px; padding:32px; max-width:640px; margin:auto; color:var(--porca-ink);}
+.porca-start-error h1 {font-family:Nunito,sans-serif; font-size:30px;}
+.porca-start-error p {line-height:1.6;}
+.recovery-status {background:var(--surface); color:var(--text-2); padding-bottom:max(6px,env(safe-area-inset-bottom));}
+@media (max-width:900px) {
+  .porca-toolbar {gap:8px; padding-inline:10px; flex-wrap:wrap;}
+  .porca-toolbar img {width:78px;}
+  .porca-model-name {flex:1; font-size:14px;}
+  .porca-toolbar-actions {gap:6px;}
+  .porca-toolbar .btn {padding-inline:10px;}
+}
+@media (max-width:900px) {
+  .porca-toolbar-actions {flex-basis:100%; justify-content:space-between;}
+  .porca-controls-toggle {display:flex; align-items:center;}
+  .porca-apply {min-width:132px;}
+  .porca-session-status {font-size:12px; padding-inline:10px;}
+}
+
+.option-chip.active,.option-segmented button.active,.inside-lines-toggle.active {background:var(--porca-accent-soft); color:var(--porca-accent-ink); border-color:var(--porca-focus);}
+.tool-rail .tool-btn.active {background:var(--porca-primary); color:var(--porca-on-primary); border-color:var(--porca-primary);}

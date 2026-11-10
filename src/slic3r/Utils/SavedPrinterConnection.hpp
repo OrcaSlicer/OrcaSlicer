@@ -2,6 +2,8 @@
 
 #include "libslic3r/DiscoveredPrinter.hpp"
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/PrinterFamily.hpp"
+#include "libslic3r/SavedPrinters.hpp"
 #include <string>
 #include <cmath>
 #include <initializer_list>
@@ -20,37 +22,32 @@ inline bool apply_confirmed_printer_nozzle(DynamicPrintConfig& plate, const Dyna
     plate.set_key_value("printer_settings_id", new ConfigOptionString(preset_name));
     return true;
 }
-// An IPv6 literal is bracketed wherever a port follows, as in a URL authority.
-inline std::string saved_printer_host(const std::string& address)
+// A native device routes through its selection, not print_host. An empty host
+// alone cannot establish identity: every saved device of its family shares that value.
+inline bool saved_printer_connection_matches(const DiscoveredPrinter& printer, const DynamicPrintConfig& config,
+                                             const std::string& selected_device_id)
 {
-    return address.find(':') == std::string::npos || address.front() == '[' ? address : "[" + address + "]";
-}
-// Pure connection projection: model/nozzle/material/slice settings are untouched.
-inline std::string saved_printer_device_id(const DiscoveredPrinter& p)
-{
-    if (p.vendor == "bambu") return p.serial;
-    if (p.vendor == "snapmaker") return saved_printer_host(p.address) + ":7125";
-    if (p.vendor == "moonraker") return saved_printer_host(p.address) + ":" + std::to_string(p.port ? p.port : 7125);
-    if ((p.vendor == "elegoo" || p.vendor == "octoprint") && p.port && p.port != 80)
-        return saved_printer_host(p.address) + ":" + std::to_string(p.port);
-    if (p.vendor == "elegoo") return saved_printer_host(p.address);
-    return p.address;
+    const auto id = saved_printer_device_id(printer);
+    if (id.empty()) return false;
+    const auto& family = printer_family(printer.vendor);
+    if (family.device_id == PrinterDeviceId::serial)
+        return config.opt_string("print_host").empty() && config.opt_string("printer_agent") == family.agent &&
+               selected_device_id == id;
+    return config.opt_string("print_host") == id;
 }
 inline void apply_saved_printer_connection(const DiscoveredPrinter& p, const std::string& code, DynamicPrintConfig& config)
 {
+    const auto& family = printer_family(p.vendor);
+    const bool native = family.device_id == PrinterDeviceId::serial;
     const auto id = saved_printer_device_id(p);
-    config.set_key_value("print_host", new ConfigOptionString(p.vendor == "bambu" ? "" : id));
-    config.set_key_value("print_host_webui", new ConfigOptionString(p.vendor == "bambu" ? "" : "http://" + id));
+    config.set_key_value("print_host", new ConfigOptionString(native ? "" : id));
+    config.set_key_value("print_host_webui", new ConfigOptionString(native ? "" : "http://" + id));
     config.set_key_value("printhost_port", new ConfigOptionString());
     config.set_key_value("printhost_apikey", new ConfigOptionString(code));
     for (const auto* key : {"printhost_user", "printhost_password", "printhost_cafile"})
         config.set_key_value(key, new ConfigOptionString());
-    config.set_key_value("flashforge_serial_number", new ConfigOptionString(p.vendor == "flashforge" ? p.serial : ""));
-    const std::string agent = p.vendor == "bambu" ? "bbl" : p.vendor == "snapmaker" ? "snapmaker" :
-                              p.vendor == "creality" ? "crealityprint" : p.vendor == "moonraker" ? "moonraker" : "orca";
-    config.set_key_value("printer_agent", new ConfigOptionString(agent));
-    const PrintHostType host = p.vendor == "elegoo" ? htElegooLink : p.vendor == "flashforge" ? htFlashforge :
-        p.vendor == "creality" ? htCrealityPrint : (p.vendor == "snapmaker" || p.vendor == "moonraker") ? htMoonraker : htOctoPrint;
-    config.set_key_value("host_type", new ConfigOptionEnum<PrintHostType>(host));
+    config.set_key_value("flashforge_serial_number", new ConfigOptionString(family.host_type == htFlashforge ? p.serial : ""));
+    config.set_key_value("printer_agent", new ConfigOptionString(family.agent));
+    config.set_key_value("host_type", new ConfigOptionEnum<PrintHostType>(family.host_type));
 }
 } // namespace Slic3r

@@ -2,7 +2,10 @@
 
 ## Purpose and scope
 
-"Focus mode" is an entry of the canvas menu in the bottom left corner of Prepare. Turned on (eye
+"Focus mode" is available in Prepare's View menu and the canvas menu in the bottom left corner.
+Shift+F toggles it while the Prepare canvas has focus; the binding is editable in Keyboard Shortcuts.
+All entry points use the same non-repeating action, and the menu labels follow the current binding.
+It cannot toggle during a model, plate or selection drag. Turned on (eye
 lit), the 3D view hides the inactive plates and shows the current plate alone, so a project with
 many plates can be worked on one plate at a time. Turned off, every plate is shown. It is a view
 setting: it changes nothing in the model, the slice or the project file, and it does not reach
@@ -14,7 +17,8 @@ disabled there.
 
 ## What is shown
 
-The current plate is drawn with its bed, label and icons; the other plates are not drawn at all. The
+The current plate is drawn with its bed, label and icons; the other plates and stage frames are not drawn at all.
+Hidden stage controls do not accept clicks. The
 world axes, which Prepare draws at the corner of the first plate, move to the corner of the current
 plate, where Preview draws them.
 

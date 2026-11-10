@@ -1,0 +1,104 @@
+/* Strata — spacing, radii, chrome, borders, shadows, motion.
+   Dense by default: 4px base grid, tight paddings, hairline borders. */
+
+:root {
+  /* spacing */
+  --sp-05: 2px;
+  --sp-1: 4px;
+  --sp-15: 6px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+  --sp-6: 24px;
+  --sp-8: 32px;
+  --sp-10: 40px;
+  --sp-12: 48px;
+
+  /* composition — page layouts use these roles instead of inventing spacing */
+  --page-inset: var(--sp-6);
+  --page-block: var(--sp-6);
+  --page-gap: var(--sp-6);
+  --region-gap: var(--sp-4);
+  --region-pad: var(--sp-4);
+  --row-pad-y: var(--sp-3);
+  --row-pad-x: var(--sp-4);
+  --inline-gap: var(--sp-2);
+  --micro-gap: var(--sp-1);
+
+  /* Focused forms stay readable; operational and record surfaces fill shell. */
+  --layout-form: 880px;
+
+  /* radii — sharp, sleek */
+  --r-sm: 3px;
+  --r-md: 5px;
+  --r-lg: 8px;
+  --r-full: 999px;
+  --r-panel: 6px;
+  --r-window: 12px;
+
+  /* shell grammar — one frame, five regions */
+  --topbar-h: 44px;            /* top strip, web */
+  --toolbar-h: 46px;           /* top strip, desktop (traffic lights) */
+  --traffic-inset: 78px;       /* desktop: column reserved for window controls */
+  --rail-w: 216px;
+  --rail-w-slim: 48px;
+  --sidebar-w: var(--rail-w);
+  --desktop-sidebar-w: 232px;  /* desktop source list */
+  --panel-w-min: 240px;
+  --panel-w-max: 360px;
+  --statusbar-h: 26px;
+  --palette-w: 560px;
+  --row-h: 44px;               /* rail / list rows, web + touch */
+  --row-h-dense: 32px;         /* desktop */
+
+  /* controls */
+  --control-h: 28px;
+  --control-h-lg: 36px;
+
+  /* borders */
+  --bw: 1px;
+
+  /* shadows — minimal; dark themes lean on borders, not shadows */
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.18);
+  --shadow-2: 0 4px 16px rgba(0, 0, 0, 0.28);
+  --shadow-overlay: 0 12px 40px rgba(0, 0, 0, 0.4);
+
+  /* motion — fast fades, no bounce */
+  --dur-fast: 120ms;
+  --dur-med: 200ms;
+  --ease: cubic-bezier(0.3, 0, 0.2, 1);
+}
+
+/* Comfortable keeps the larger target treatment available without making
+   every pointer-driven workspace pay the density cost. */
+[data-density="comfortable"] {
+  --control-h: 44px;
+  --control-h-lg: 44px;
+  --row-h: 44px;
+}
+
+/* Desktop density: 32px rows, controls stay 28. */
+[data-density="dense"] {
+  --row-h: var(--row-h-dense);
+}
+
+/* Touch input always gets the larger targets, even when this browser prefers
+   compact information density. */
+@media (pointer: coarse), (max-width: 760px) {
+  :root {
+    --control-h: 44px;
+    --control-h-lg: 44px;
+    --row-h: 44px;
+  }
+}
+
+@media (max-width: 720px) {
+  :root {
+    --page-inset: var(--sp-3);
+    --page-block: var(--sp-4);
+    --page-gap: var(--sp-4);
+    --region-pad: var(--sp-3);
+    --row-pad-x: var(--sp-3);
+  }
+}

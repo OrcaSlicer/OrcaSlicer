@@ -65,6 +65,8 @@ std::pair<bool, std::string> GLShadersManager::init()
         const size_t required_error_size = error.size();
         append_shader("prepare_plastic", {prefix + "phong.vs", prefix + "phong.fs"}, {"PORCA_PLASTIC"sv});
         append_shader("prepare_flat_receiver", {prefix + "flat.vs", prefix + "flat.fs"}, {"PORCA_SHADOW_RECEIVER"sv});
+        append_shader("prepare_plate", {prefix + "flat.vs", prefix + "flat.fs"}, {"PORCA_PLATE_SURFACE"sv});
+        append_shader("prepare_plate_receiver", {prefix + "flat.vs", prefix + "flat.fs"}, {"PORCA_PLATE_SURFACE"sv, "PORCA_SHADOW_RECEIVER"sv});
         append_shader("prepare_bed_receiver", {prefix + "hotbed.vs", prefix + "hotbed.fs"}, {"PORCA_SHADOW_RECEIVER"sv});
         error.resize(required_error_size);
     }

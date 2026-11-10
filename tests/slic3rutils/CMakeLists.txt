@@ -15,6 +15,9 @@ add_executable(${_TEST_NAME}_tests
     test_bambu_process_sessions.cpp
     test_plugin_agent_owner.cpp
     test_printer_sessions.cpp
+    test_saved_printer_monitor.cpp
+    test_printer_scan.cpp
+    test_control_target.cpp
     test_network_device_sessions.cpp
     test_printer_connection_status.cpp
     test_bed_exclusion_fields.cpp
@@ -31,12 +34,14 @@ add_executable(${_TEST_NAME}_tests
     test_filament_color_picker.cpp
     test_ams_materials_setting.cpp
     test_gcode_preview_colors.cpp
+    test_gcode_preview_segments.cpp
     test_device_progress.cpp
     test_job_progress.cpp
     test_device_manager_integration.cpp
     test_web_media_controller.cpp
     test_scene_raycaster.cpp
     test_workspace_scene.cpp
+    test_plate_editing_context.cpp
     test_imgui_input.cpp
     test_camera.cpp
     test_undo_redo.cpp
@@ -83,6 +88,7 @@ add_executable(${_TEST_NAME}_tests
     test_settings_scope.cpp
     test_speed_dial_dismiss.cpp
     test_speed_dial_position.cpp
+    test_settings_search.cpp
     test_texture_color_palette.cpp
     test_texture_island_view.cpp
     test_timelapse_codecs.cpp

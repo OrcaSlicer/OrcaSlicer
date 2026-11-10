@@ -239,7 +239,9 @@ src/libslic3r/PlaceholderParser.cpp
 src/libslic3r/Support/TreeSupport.cpp
 src/libslic3r/Model.cpp
 src/libslic3r/PlatePrintSetup.cpp
+src/libslic3r/PrinterFamily.cpp
 src/libslic3r/ProjectPlateImport.cpp
+src/libslic3r/ProjectProcessSettings.cpp
 src/libslic3r/Format/bbs_3mf.cpp
 src/libslic3r/Format/OBJ.cpp
 src/slic3r/GUI/CalibrationWizardPage.cpp

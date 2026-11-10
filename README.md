@@ -69,6 +69,16 @@ Porca builds on Orca's slicing, calibration, modeling and printer tools. The add
 - **Plan across saved printers.** Propose compatible destinations using bed size, printer profiles and material assignments. Group jobs into numbered stages with at most one job per printer in a stage. Favor fewer plates, or explicitly favor fewer stages when that needs extra plates.
 - **Keep material assignments meaningful when moving parts.** Match material identities and colors across palettes, review unresolved choices, and retain painted regions and part overrides. Cancel or undo the whole move.
 
+#### Fill plate example: 66 articulated dragons
+
+Make room for more copies without shrinking the model. Reversed, staggered rows let the dragons’ narrow tails share the space between them. In this example, Fill plate fits **66 full-size Articulated Baby Dragons on a Snapmaker U1**—seven more than the earlier 59-copy layout.
+
+Model: [Articulated Baby Dragon on MakerWorld](https://makerworld.com/en/models/2115807-articulated-baby-dragon#profileId-2289590).
+
+![Rendered packing result: 66 full-size articulated baby dragons in six interlocking rows on a Snapmaker U1 bed](docs/examples/dragon-fill-66.png)
+
+*270 × 270 mm bed; 100% scale (each dragon is approximately 23 × 57 × 21 mm); 0.2 mm gap; rotation and rearrangement enabled. The revised search found this layout within a 10-second search budget on the test Mac. This is a rendered result from the October 27, 2026 offline packing check. All copies passed geometry spacing and bed-containment checks. The example has no brim or support allowance and has not been sliced or printed. It is the best layout found, not a proven maximum.*
+
 ![The material-transfer dialog asks which destination filaments should replace the source assignments](docs/screenshots/material-transfer.jpg)
 
 *Review filament choices before moving parts to another plate. Slot numbers alone do not establish a material match.*

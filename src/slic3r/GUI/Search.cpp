@@ -172,7 +172,9 @@ bool OptionsSearcher::search(const std::string &search, bool force /* = false*/,
 
     found.clear();
 
-    bool         full_list = search.empty();
+    std::wstring wsearch = boost::nowide::widen(search);
+    boost::trim(wsearch);
+    bool         full_list = wsearch.empty();
     wxString sep       = L" : ";
 
     auto get_label = [this, &sep](const Option &opt, bool marked = true) {
@@ -225,8 +227,6 @@ bool OptionsSearcher::search(const std::string &search, bool force /* = false*/,
             continue;
         }
 
-        std::wstring wsearch = boost::nowide::widen(search);
-        boost::trim_left(wsearch);
         std::wstring label         = get_label(opt, false);
         std::wstring label_english = get_label_english(opt, false);
         int          score         = std::numeric_limits<int>::min();
@@ -289,8 +289,8 @@ void OptionsSearcher::init(std::vector<InputInfo> input_values)
 
 void OptionsSearcher::apply(DynamicPrintConfig *config, Preset::Type type, ConfigOptionMode mode)
 {
-    if (m_index.apply(config, type, mode))
-        search(search_line, true, search_type);
+    m_index.apply(config, type, mode);
+    search(search_line, true, search_type);
 }
 
 const Option &OptionsSearcher::get_option(size_t pos_in_filter) const
@@ -525,6 +525,7 @@ SearchDialog::SearchDialog(OptionsSearcher *searcher, Preset::Type type, wxWindo
     search_line->SetFont(GUI::wxGetApp().bold_font());
 #endif
 
+    m_bound_input = search_line;
     search_line->Bind(wxEVT_TEXT, &SearchDialog::OnInputText, this);
     search_line->Bind(wxEVT_LEFT_UP, &SearchDialog::OnLeftUpInTextCtrl, this);
     search_line2 = search_line->GetTextCtrl();
@@ -580,7 +581,13 @@ SearchDialog::SearchDialog(OptionsSearcher *searcher, Preset::Type type, wxWindo
     GUI::wxGetApp().UpdateDarkUIWin(this);
 }
 
-SearchDialog::~SearchDialog() {}
+SearchDialog::~SearchDialog()
+{
+    if (m_bound_input) {
+        m_bound_input->Unbind(wxEVT_TEXT, &SearchDialog::OnInputText, this);
+        m_bound_input->Unbind(wxEVT_LEFT_UP, &SearchDialog::OnLeftUpInTextCtrl, this);
+    }
+}
 
 void SearchDialog::Popup(wxWindow *focus /*= nullptr*/)
 {
@@ -594,7 +601,10 @@ void SearchDialog::Popup(wxWindow *focus /*= nullptr*/)
 
     //const std::string &line = searcher->search_string();
     //search_line->SetValue(line.empty() ? default_string : from_u8(line));
-    search_line2->SetValue(wxString(""));
+    // ChangeValue is silent: always run the query explicitly, even if the input
+    // was already empty or the previous search used another preset type.
+    search_line2->ChangeValue(wxEmptyString);
+    searcher->search("", true, search_type);
     //const std::string &line = searcher->search_string();
     //searcher->search(into_u8(line), true);
     PopupWindow::Popup(focus);
@@ -639,14 +649,19 @@ void SearchDialog::Dismiss()
 
 void SearchDialog::Die() 
 {
+    if (m_dismissing)
+        return;
+    m_dismissing = true;
     PopupWindow::Dismiss();
     wxCommandEvent event(wxCUSTOMEVT_EXIT_SEARCH);
     wxPostEvent(search_line, event);
+    Destroy();
 }
 
 void SearchDialog::OnInputText(wxCommandEvent &)
 {
-    search_line2->SetInsertionPointEnd();
+    if (m_dismissing)
+        return;
     wxString input_string = search_line2->GetValue();
     if (input_string == wxEmptyString) input_string.Clear();
     searcher->search(into_u8(input_string), true, search_type);

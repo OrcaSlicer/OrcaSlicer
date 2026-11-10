@@ -57,6 +57,7 @@ json capture(Plater& plater, int index)
         throw std::runtime_error("The selected model is no longer available.");
     const auto& object = *plater.model().objects[index];
     json scene{{"version", 1}, {"object", object.id().id}, {"name", object.name},
+               {"theme", wxGetApp().dark_mode() ? "dark" : "light"},
                {"colors", json::array()}, {"parts", json::array()}};
     auto colors = plater.get_extruders_colors();
     if (colors.empty() || colors.size() > 32) throw std::runtime_error("Tablet painting supports up to 32 filament colors.");
@@ -102,22 +103,26 @@ public:
         SetBackgroundColour(*wxWHITE);
         SetFont(Label::Body_14);
         auto* layout = new wxBoxSizer(wxVERTICAL);
-        auto* title = new wxStaticText(this, wxID_ANY, _L("Make room for your Pencil."));
-        title->SetFont(Label::Head_20);
-        layout->Add(title, 0, wxALL, FromDIP(20));
-        auto* instructions = new wxStaticText(this, wxID_ANY,
-            _L("Open the link on an iPad connected to the same trusted Wi-Fi. Paint with your Pencil, then tap Apply to Porca. Keep this window open until you finish."));
-        instructions->Wrap(FromDIP(440));
-        layout->Add(instructions, 0, wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(20));
+        m_title = new wxStaticText(this, wxID_ANY, _L("Paint on your iPad"));
+        m_title->SetFont(Label::Head_20);
+        layout->Add(m_title, 0, wxALL, FromDIP(20));
+        m_instructions = new wxStaticText(this, wxID_ANY,
+            _L("Connect your iPad to the same trusted Wi-Fi as this computer. Then show the code to open your model on the iPad."));
+        m_instructions->Wrap(FromDIP(440));
+        layout->Add(m_instructions, 0, wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(20));
         if (plater.model().objects[index]->instances.size() > 1) {
             auto* copies = new wxStaticText(this, wxID_ANY, _L("This paints every copy of the selected model."));
             layout->Add(copies, 0, wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(20));
         }
         m_interfaces = discovery_interfaces(); // Interface enumeration only: no probes or DNS.
+        m_options = new Button(this, _L("Connection options"));
+        m_options->SetStyle(ButtonStyle::Regular, ButtonType::Compact);
+        layout->Add(m_options, 0, wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(20));
         m_network = new ::ComboBox(this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxSize(FromDIP(440), -1), 0, nullptr, wxCB_READONLY);
         for (const auto& network : m_interfaces)
             m_network->Append(from_u8(network.name + " — " + boost::asio::ip::address_v4(network.address).to_string()));
         if (!m_interfaces.empty()) m_network->SetSelection(0);
+        m_network->Hide();
         layout->Add(m_network, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(20));
         m_link = new ::TextInput(this, wxEmptyString, wxEmptyString, wxEmptyString, wxDefaultPosition, wxSize(FromDIP(440), -1), wxTE_READONLY);
         m_link->Hide();
@@ -125,17 +130,28 @@ public:
         m_qr = new wxStaticBitmap(this, wxID_ANY, wxNullBitmap);
         m_qr->Hide();
         layout->Add(m_qr, 0, wxALIGN_CENTER | wxBOTTOM, FromDIP(16));
-        m_status = new wxStaticText(this, wxID_ANY, m_interfaces.empty() ? _L("Connect your computer to Wi-Fi or Ethernet to begin.") : _L("Your model stays on your local network. Closing this window ends access."));
+        m_status = new wxStaticText(this, wxID_ANY, m_interfaces.empty() ? _L("Connect your computer to Wi-Fi or Ethernet, then reopen this window.") : _L("Your model stays on your local network."));
         m_status->Wrap(FromDIP(440));
         layout->Add(m_status, 0, wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(20));
-        auto* buttons = new DialogButtons(this, {L("Start painting"), "Copy", "Close"}, L("Start painting"));
+        auto* buttons = new DialogButtons(this, {L("Show connection code"), L("Copy link"), "Close"}, L("Show connection code"));
         m_start = buttons->GetButtonFromIndex(0);
         m_copy = buttons->GetButtonFromIndex(1);
-        m_copy->Disable();
+        m_copy->Hide();
         m_start->Enable(!m_interfaces.empty());
         m_start->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { start(); });
         m_copy->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
-            if (wxTheClipboard->Open()) { wxTheClipboard->SetData(new wxTextDataObject(from_u8(m_url))); wxTheClipboard->Close(); }
+            if (wxTheClipboard->Open()) {
+                const bool copied = wxTheClipboard->SetData(new wxTextDataObject(from_u8(m_url)));
+                wxTheClipboard->Close();
+                status(copied ? _L("Link copied. Open it in Safari on your iPad.") : _L("The link could not be copied. Scan the code with your iPad camera instead."));
+            }
+        });
+        m_options->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
+            const bool show = !m_network->IsShown();
+            m_network->Show(show);
+            m_link->Show(show && !m_url.empty());
+            GetSizer()->SetSizeHints(this);
+            Fit();
         });
         buttons->GetButtonFromIndex(2)->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { EndModal(wxID_CLOSE); });
         layout->Add(buttons, 0, wxEXPAND);
@@ -146,7 +162,17 @@ public:
     }
     ~TabletPaintDialog() override { m_timer.Stop(); }
 private:
-    void on_dpi_changed(const wxRect&) override { if (!m_url.empty()) update_qr(); GetSizer()->SetSizeHints(this); }
+    void on_dpi_changed(const wxRect&) override {
+        m_network->Rescale(); m_link->Rescale();
+        m_start->Rescale(); m_copy->Rescale(); m_options->Rescale();
+        m_network->SetMinSize(wxSize(FromDIP(440), -1));
+        m_link->SetMinSize(wxSize(FromDIP(440), -1));
+        m_instructions->Wrap(-1); m_instructions->Wrap(FromDIP(440));
+        m_status->Wrap(-1); m_status->Wrap(FromDIP(440));
+        if (!m_url.empty()) update_qr();
+        GetSizer()->SetSizeHints(this);
+        Layout(); Refresh();
+    }
     void update_qr() {
         const auto modules = tablet_paint_qr(m_url);
         const int scale = std::max(1, FromDIP(180) / 45);
@@ -158,26 +184,24 @@ private:
         }
         m_qr->SetBitmap(wxBitmap(image));
     }
-    void status(const wxString& text) { m_status->SetLabel(text); m_status->Wrap(FromDIP(440)); GetSizer()->SetSizeHints(this); Layout(); }
+    void status(const wxString& text) { m_status->SetLabel(text); m_status->Wrap(-1); m_status->Wrap(FromDIP(440)); GetSizer()->SetSizeHints(this); Layout(); }
     void start() {
         try {
             const int selection = m_network->GetSelection();
             if (selection < 0 || size_t(selection) >= m_interfaces.size()) return;
-            std::map<std::string, std::string> assets;
-            for (const auto* name : {"index.html", "style.css", "paint-model.js", "editor.js"}) {
-                const auto path = boost::filesystem::path(resources_dir()) / "web" / "tablet-paint" / name;
-                std::ifstream input(path.string(), std::ios::binary);
-                if (!input) throw std::runtime_error("The tablet editor is missing. Reinstall Porca to restore it.");
-                assets[name] = std::string(std::istreambuf_iterator<char>(input), {});
-            }
+            auto assets = load_tablet_paint_assets((boost::filesystem::path(resources_dir()) / "web" / "tablet-paint").string());
             auto server = std::make_unique<TabletPaintServer>();
             const auto& network = m_interfaces[selection];
             m_url = server->start(network.address, network.netmask, m_scene.dump(), std::move(assets));
             m_server = std::move(server);
-            m_link->GetTextCtrl()->SetValue(from_u8(m_url)); m_link->Show();
+            m_link->GetTextCtrl()->SetValue(from_u8(m_url)); m_link->Show(m_network->IsShown());
             update_qr(); m_qr->Show();
-            m_start->Disable(); m_network->Disable(); m_copy->Enable();
-            status(_L("Scan the code with your iPad camera, or open the link in Safari. Waiting for you to connect…"));
+            m_start->Hide(); m_network->Disable(); m_copy->Show();
+            m_title->SetLabel(_L("Scan with your iPad"));
+            m_instructions->SetLabel(_L("Open Camera on your iPad and scan this code. Keep this window open while you paint."));
+            m_instructions->Wrap(FromDIP(440));
+            status(_L("Waiting for your iPad…"));
+            Fit();
             m_timer.Start(50);
         } catch (const std::exception& error) { status(from_u8(error.what())); }
     }
@@ -242,9 +266,9 @@ private:
     std::vector<DiscoveryInterface> m_interfaces;
     ::ComboBox* m_network;
     ::TextInput* m_link;
-    wxStaticText* m_status;
+    wxStaticText *m_status, *m_title, *m_instructions;
     wxStaticBitmap* m_qr;
-    Button *m_start, *m_copy;
+    Button *m_start, *m_copy, *m_options;
     std::string m_url;
     bool m_connected = false;
     std::unique_ptr<TabletPaintServer> m_server;

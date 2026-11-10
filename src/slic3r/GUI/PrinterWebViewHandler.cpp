@@ -5,6 +5,7 @@
 #include "I18N.hpp"
 #include "PrinterWebView.hpp"
 #include "PrinterScanDialog.hpp"
+#include "slic3r/Utils/ControlTarget.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/Widgets/WebView.hpp"
 #include "slic3r/Utils/PrintHost.hpp"
@@ -57,15 +58,6 @@ wxWebView* PrinterWebViewHandler::browser() const
 }
 
 namespace {
-
-DynamicPrintConfig* get_active_printer_config()
-{
-    if (auto* inspected = scanned_printer_control_config()) return inspected;
-    if (wxGetApp().preset_bundle == nullptr)
-        return nullptr;
-
-    return &wxGetApp().preset_bundle->printers.get_edited_preset().config;
-}
 
 std::string json_string(const json& node, const char* key)
 {
@@ -333,7 +325,7 @@ private:
 
 std::unique_ptr<PrinterWebViewHandler> create_printer_webview_handler(PrinterWebView& owner, const DynamicPrintConfig* config)
 {
-    auto cfg = config ? config : get_active_printer_config();
+    auto cfg = config ? config : printer_control_target().config();
     if(cfg == nullptr) return nullptr;
     
     const auto* option = cfg->option<ConfigOptionEnum<PrintHostType>>("host_type");

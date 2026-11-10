@@ -9,6 +9,7 @@
 #include "PlateCapacity.hpp"
 #include "Point.hpp"
 #include "PrintConfig.hpp"
+#include "WorkspaceLayout.hpp"
 #include "miniz_extension.hpp"
 #include "Utils.hpp"
 #include <miniz.h>

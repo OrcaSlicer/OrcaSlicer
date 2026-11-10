@@ -12,9 +12,12 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include "test_helpers.hpp"
 #include "libslic3r/PlatePrintSetup.hpp"
+#include "libslic3r/ProjectProcessSettings.hpp"
+#include "test_process_plates.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/GCodeReader.hpp"
+#include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/Point.hpp"
 #include "libslic3r/TriangleMesh.hpp"
@@ -23,6 +26,7 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#include <algorithm>
 
 using namespace Slic3r;
 
@@ -34,14 +38,20 @@ TEST_CASE("Cascaded layer heights reach toolpaths while object overrides remain 
         {"filament_nozzle_map", "0"}, {"enable_arc_fitting", "0"}, {"enable_support", "0"},
         {"enable_prime_tower", "0"}, {"skirt_loops", "0"}, {"brim_type", "no_brim"}
     });
-    PlatePrintSetup setup;
-    setup.config = config;
-    initialize_process_cascade(setup, config, {});
+    // An older project's plate in stage-a, following its project and stage settings.
+    Test::ProcessPlates plates;
+    config.set_key_value("print_settings_id", new ConfigOptionString("Cube"));
+    plates.presets["Cube"] = config;
+    plates.add(config, "stage-a");
+    ProjectProcessSettings process{plates};
     ProcessSettingsScopes parents;
     parents.project.set_key_value("layer_height", new ConfigOptionFloat(0.1));
     if (scope > 0) parents.stages["stage-a"].set_key_value("layer_height", new ConfigOptionFloat(0.3));
-    if (scope > 1) setup.process_overrides.set_key_value("layer_height", new ConfigOptionFloat(0.15));
-    config.apply(resolved_process_settings(setup, parents, "stage-a"));
+    process.replace_catalog(parents);
+    ConfigOptionFloat own(0.15);
+    if (scope > 1) REQUIRE(process.apply(process.prepare(ProcessSettingsTarget::Plate, 0, "layer_height", &own)));
+    else REQUIRE(process.refresh());
+    config = plates.setups[0].config;
     const double expected = scope == 0 ? 0.1 : scope == 1 ? 0.3 : 0.15;
     Print print;
     Model model;
@@ -271,4 +281,90 @@ TEST_CASE("Imported volumetric limits produce printable toolpaths without zero f
     });
     CHECK(saw_extrusion);
     CHECK_FALSE(nonpositive_feed);
+}
+
+TEST_CASE("Factory printer jobs still slice after another printer becomes active", "[PlatePrintSetup][VendorPresetParity]")
+{
+    struct RestoreResources {
+        std::string previous = resources_dir();
+        ~RestoreResources() { set_resources_dir(previous); }
+    } restore_resources;
+    set_resources_dir(boost::filesystem::path(PROFILES_DIR).parent_path().string());
+    // Measured from the manufacturers' factory coupon exports on 2026-11-01:
+    // wall centerline distance and filament E per mm of straight outer wall.
+    // Bambu Studio 02.08.04.57, ElegooSlicer 1.5.3.5, Flash Studio 1.7.18,
+    // Snapmaker Orca 2.4.1 and Creality Print V7.3.0.6157.
+    // These check emitted paths through Porca's own engine, with no OEM app.
+    const auto [vendor, machine, wall_spacing, outer_flow] = GENERATE(Catch::Generators::table<std::string, std::string, double, double>({
+        {"BBL", "Bambu Lab A1 mini 0.4 nozzle", .392, .03072727},
+        {"BBL", "Bambu Lab A1 0.4 nozzle", .392, .03072727},
+        {"BBL", "Bambu Lab X2D 0.4 nozzle", .392, .03072727},
+        {"BBL", "Bambu Lab A2L 0.4 nozzle", .392, .03072727},
+        {"Elegoo", "Elegoo Centauri Carbon 2 0.4 nozzle", .392, .02980541},
+        {"Flashforge", "Flashforge Adventurer 5M 0.4 Nozzle", .435, .03072727},
+        {"Snapmaker", "Snapmaker U1 (0.4 nozzle)", .392, .03028805},
+        {"Creality", "Creality SPARKX i7 0.4 nozzle", .392, .02978652}
+    }));
+    CAPTURE(vendor, machine);
+    PresetBundle library, bundle;
+    library.set_is_validation_mode(true);
+    library.load_vendor_configs_from_json(PROFILES_DIR, PresetBundle::ORCA_FILAMENT_LIBRARY,
+        PresetBundle::LoadSystem, ForwardCompatibilitySubstitutionRule::EnableSilent, nullptr, false);
+    bundle.set_is_validation_mode(true);
+    bundle.load_vendor_configs_from_json(PROFILES_DIR, vendor, PresetBundle::LoadSystem,
+        ForwardCompatibilitySubstitutionRule::EnableSilent, &library, false);
+    REQUIRE(bundle.error_count() == 0);
+    bundle.printers.select_preset_by_name(machine, true);
+    REQUIRE(bundle.select_printer_defaults());
+    // init_print enables diagnostic comments; retain that in the saved setup.
+    bundle.prints.get_edited_preset().config.set_key_value("gcode_comments", new ConfigOptionBool(true));
+    PlatePrintSetup job;
+    job.capture(bundle);
+    auto input = bundle.full_config(false);
+    input.erase("filament_map_2");
+    Print pending;
+    Model model;
+    pending.is_BBL_printer() = vendor == "BBL";
+    Test::init_print({Test::cube(8)}, pending, model, input);
+    REQUIRE(pending.validate().string.empty());
+
+    PlatePrintSetup other;
+    other.config = Test::multifilament_config(1, {
+        {"layer_height", "0.3"}, {"filament_type", "ABS"}, {"nozzle_temperature", "260"},
+        {"nozzle_diameter", "0.6"}, {"precise_outer_wall", "1"}
+    });
+    other.activate(bundle, "Another printer");
+    // The job has already captured its printer and material, even while the
+    // editing context belongs to a different printer.
+    GCodeProcessorResult emitted;
+    const std::string output = Test::gcode(pending, &emitted);
+    REQUIRE_FALSE(output.empty());
+    REQUIRE(pending.is_step_done(psGCodeExport));
+    CHECK(pending.default_region_config().precise_outer_wall.value == input.opt_bool("precise_outer_wall"));
+    BoundingBoxf outer, inner;
+    std::vector<double> outer_extrusion;
+    for (const auto& move : emitted.moves) {
+        if (move.type != EMoveType::Extrude || move.position.z() < 2. || move.position.z() > 3.) continue;
+        const Vec2d position(move.position.x(), move.position.y());
+        if (move.extrusion_role == erExternalPerimeter) {
+            outer.merge(position);
+            if (move.travel_dist > 2.) outer_extrusion.push_back(move.delta_extruder / move.travel_dist);
+        } else if (move.extrusion_role == erPerimeter) inner.merge(position);
+    }
+    REQUIRE(outer.defined);
+    REQUIRE(inner.defined);
+    CHECK_THAT(inner.min.x() - outer.min.x(), Catch::Matchers::WithinAbs(wall_spacing, .001));
+    CHECK_THAT(inner.min.y() - outer.min.y(), Catch::Matchers::WithinAbs(wall_spacing, .001));
+    REQUIRE_FALSE(outer_extrusion.empty());
+    std::sort(outer_extrusion.begin(), outer_extrusion.end());
+    CHECK_THAT(outer_extrusion[outer_extrusion.size() / 2], Catch::Matchers::WithinAbs(outer_flow, .00001));
+    job.activate(bundle, "Factory job");
+    auto restored = bundle.full_config(false);
+    restored.erase("filament_map_2");
+    std::ostringstream differences;
+    for (const auto& key : input.diff(restored))
+        differences << key << ": " << input.opt_serialize(key) << " -> " << restored.opt_serialize(key) << "\n";
+    INFO(differences.str());
+    CHECK(pending.apply(model, restored) == Print::APPLY_STATUS_UNCHANGED);
+    CHECK(pending.is_step_done(psGCodeExport));
 }

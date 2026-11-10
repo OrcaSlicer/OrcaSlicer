@@ -19,6 +19,7 @@
 #include "WebViewDialog.hpp"
 #include "slic3r/Utils/BBLCloudServiceAgent.hpp"
 #include "slic3r/Utils/CloudDeleteQueue.hpp"
+#include "slic3r/Utils/ControlTarget.hpp"
 #include "slic3r/Utils/NetworkAgent.hpp"
 #include "GUI_Init.hpp"
 #include "GUI_ObjectList.hpp"
@@ -2467,13 +2468,13 @@ void GUI_App::init_networking_callbacks()
                     auto sel = this->m_device_manager->get_selected_machine();
                     if (sel && sel->get_dev_id() == dev_id) {
                         obj->parse_json("cloud", msg);
-                        if (!scanned_printer_control_config()) GUI::wxGetApp().sidebar().load_ams_list(obj);
+                        if (printer_control_target().updates_prepare()) GUI::wxGetApp().sidebar().load_ams_list(obj);
                     } else {
                         obj->parse_json("cloud", msg, true);
                     }
                 }
 
-                if (!scanned_printer_control_config() && GUI::wxGetApp().plater())
+                if (printer_control_target().updates_prepare() && GUI::wxGetApp().plater())
                     GUI::wxGetApp().plater()->update_machine_sync_status();
             });
         };
@@ -2518,11 +2519,11 @@ void GUI_App::init_networking_callbacks()
                     // Orca: skip it if it doesn't support subscription based filament sync
                     if (this->m_device_manager->get_selected_machine() == obj &&
                         m_agent->get_filament_sync_mode() == FilamentSyncMode::subscription) {
-                        if (!scanned_printer_control_config()) GUI::wxGetApp().sidebar().load_ams_list(obj);
+                        if (printer_control_target().updates_prepare()) GUI::wxGetApp().sidebar().load_ams_list(obj);
                     }
                 }
 
-                if (!scanned_printer_control_config() && GUI::wxGetApp().plater())
+                if (printer_control_target().updates_prepare() && GUI::wxGetApp().plater())
                     GUI::wxGetApp().plater()->update_machine_sync_status();
                 });
         };
@@ -2734,10 +2735,12 @@ void GUI_App::init_app_config()
             set_data_dir(app_data_dir_path.string());
         }
         else{
-            std::string data_dir = wxStandardPaths::Get().GetUserDataDir().ToUTF8().data();
+            // The per-user application data folder, named by SLIC3R_DATA_DIR_KEY rather than by the
+            // wx application name, so Porca keeps its settings apart from an installed OrcaSlicer.
+            const boost::filesystem::path data_dir_path =
+                boost::filesystem::path(wxStandardPaths::Get().GetUserDataDir().ToUTF8().data()).parent_path() / SLIC3R_DATA_DIR_KEY;
             //BBS create folder if not exists
-            boost::filesystem::path data_dir_path(data_dir);
-            set_data_dir(data_dir);
+            set_data_dir(data_dir_path.string());
             if (!boost::filesystem::exists(data_dir_path)){
                 boost::filesystem::create_directory(data_dir_path);
             }
@@ -3254,7 +3257,7 @@ bool GUI_App::on_init_inner()
         wxString::Format(_L("Resources path does not exist or is not a directory: %s"), resources_dir));
 
 #ifdef __linux__
-    if (! check_old_linux_datadir(GetAppName())) {
+    if (! check_old_linux_datadir(SLIC3R_DATA_DIR_KEY)) {
         std::cerr << "Quitting, user chose to move their data to new location." << std::endl;
         return false;
     }
@@ -4245,7 +4248,7 @@ void GUI_App::set_live_printer_agent(std::shared_ptr<IPrinterAgent> agent)
     }
 
     m_agent->set_printer_agent(agent);
-    if (!scanned_printer_control_config()) sidebar().update_all_preset_comboboxes();
+    if (printer_control_target().updates_prepare()) sidebar().update_all_preset_comboboxes();
 }
 
 std::string GUI_App::resolve_printer_agent_id(const std::string& stored_id) const
@@ -4273,8 +4276,8 @@ void GUI_App::switch_printer_agent()
     if (!mainframe || !plater_)
         return;
 
-    const auto* inspected = scanned_printer_control_config();
-    const DynamicPrintConfig& config = inspected ? *inspected : preset_bundle->printers.get_edited_preset().config;
+    const auto& target = printer_control_target();
+    const DynamicPrintConfig& config = *target.config();
     const std::string effective_agent_id = resolve_printer_agent_id(config.opt_string("printer_agent"));
 
     // Check if agent is registered
@@ -4295,12 +4298,8 @@ void GUI_App::switch_printer_agent()
     std::shared_ptr<ICloudServiceAgent> cloud_agent = m_agent->get_cloud_agent(cloud_agent_id);
 
     // Create new printer agent via registry
-    const std::string device_key = effective_agent_id == BBL_PRINTER_AGENT_ID ?
-        (inspected ? scanned_printer_control_device_id() : sidebar().printer_combox()->get_selected_dev_id()) :
-        MachineObject::dev_id_from_address(config.opt_string("print_host"), config.opt_string("printhost_port"));
-    std::shared_ptr<IPrinterAgent> new_printer_agent =
-        NetworkAgentFactory::create_printer_agent_by_id(effective_agent_id, cloud_agent, log_dir,
-                                                       device_key);
+    std::shared_ptr<IPrinterAgent> new_printer_agent = NetworkAgentFactory::create_printer_agent_by_id(
+        effective_agent_id, cloud_agent, log_dir, target.device_id(effective_agent_id == BBL_PRINTER_AGENT_ID));
 
     if (!new_printer_agent) {
         BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << ": failed to create agent '" << effective_agent_id
@@ -4337,7 +4336,7 @@ void GUI_App::switch_printer_agent()
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": printer agent switched to " << effective_agent_id;
 
     // Start discovery so Python agents can populate the device list via SSDP callback
-    if (!inspected) m_agent->start_discovery(true, false);
+    if (!target.inspecting()) m_agent->start_discovery(true, false);
 
     // Auto-switch MachineObject (new agent has empty device_info, so always re-select)
     select_machine(effective_agent_id);
@@ -4365,17 +4364,16 @@ void GUI_App::select_machine(const std::string& agent_id)
         return;
     }
 
+    const auto& target = printer_control_target();
     // Restore the remembered Bambu printer only when neither Prepare nor Devices has a saved target.
     if (agent_id == BBL_PRINTER_AGENT_ID) {
-        if (!scanned_printer_control_config() && sidebar().printer_combox()->get_selected_dev_id().empty())
+        if (!target.inspecting() && target.device_id(true).empty())
             m_device_manager->restore_last_machine();
         return;
     }
 
-    // Get config source (preset or physical printer)
-    const auto& preset = preset_bundle->printers.get_edited_preset();
-    const DynamicPrintConfig* host_cfg = scanned_printer_control_config();
-    if (!host_cfg) host_cfg = &preset.config;
+    // Get config source (preset or inspected printer)
+    const DynamicPrintConfig* host_cfg = target.config();
 
     // Hands the machine to the Device tab's full selection flow (UI updates, callbacks, etc.).
     auto select_dev = [this](const std::string& dev_id) {
@@ -4402,8 +4400,8 @@ void GUI_App::select_machine(const std::string& agent_id)
     }
     std::string port = host_cfg->opt_string("printhost_port");
     std::string access_code = host_cfg->opt_string("printhost_apikey");
-    if (access_code.empty() && agent_id != MOONRAKER_PRINTER_AGENT_ID)
-        access_code = "88888888";
+    if (agent_id != MOONRAKER_PRINTER_AGENT_ID)
+        access_code = lan_access_code(access_code);
 
     // Generate dev_id from host and port
     std::string dev_id = MachineObject::dev_id_from_address(print_host, port);
@@ -4433,14 +4431,9 @@ void GUI_App::select_machine(const std::string& agent_id)
         machine.dev_name = dev_id;
         machine.printer_type = host_cfg->opt_string("printer_model");
         machine.printer_agent_id = agent_id;
-        auto access_code = host_cfg->opt_string("printhost_apikey");
-        // Orca expect non empty access code
-        if (access_code.empty()) {
-            access_code = "88888888";
-        }
 
         existing = m_device_manager->insert_local_device(
-            machine, "lan", "free", "", access_code);
+            machine, "lan", "free", "", lan_access_code(host_cfg->opt_string("printhost_apikey")));
 
         if (!existing) {
             BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << ": failed to create machine dev_id=" << dev_id;
@@ -4452,23 +4445,12 @@ void GUI_App::select_machine(const std::string& agent_id)
         existing->set_access_code(access_code);
     }
     existing->local_use_ssl = boost::istarts_with(print_host, "https://");
-    if (scanned_printer_control_config()) {
-        auto access_code = host_cfg->opt_string("printhost_apikey");
-        existing->set_access_code(access_code.empty() ? "88888888" : access_code, false);
-    }
-
-    // Use MonitorPanel::select_machine() to trigger full selection flow
-    // This reuses existing logic for machine switching (UI updates, callbacks, etc.)
-    if (scanned_printer_control_config()) {
+    if (target.inspecting()) {
+        existing->set_access_code(lan_access_code(host_cfg->opt_string("printhost_apikey")), false);
         // Inspection is synchronous: a queued selection could run after returning to Prepare.
         m_device_manager->set_selected_machine(dev_id);
-    } else if (MonitorPanel* monitor = MonitorPanel::if_built()) {
-        monitor->select_machine(dev_id);
-        BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": triggered select_machine for dev_id=" << dev_id;
-    } else if (m_device_manager->set_selected_machine(dev_id)) {
-        // The Device tab's own state is set when the tab is built.
-        MonitorPanel::on_machine_selected(m_device_manager->get_selected_machine());
-        BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": set_selected_machine dev_id=" << dev_id;
+    } else {
+        select_dev(dev_id);
     }
 }
 
@@ -5360,10 +5342,8 @@ bool GUI_App::is_user_login(const std::string& provider/* = ORCA_CLOUD_PROVIDER*
 
 std::string GUI_App::get_printer_cloud_provider() const
 {
-    const auto* inspected = scanned_printer_control_config();
-    const std::string agent_id = resolve_printer_agent_id(
-        inspected ? inspected->opt_string("printer_agent") :
-        preset_bundle ? preset_bundle->printers.get_edited_preset().config.opt_string("printer_agent") : std::string());
+    const auto* config = printer_control_target().config();
+    const std::string agent_id = resolve_printer_agent_id(config ? config->opt_string("printer_agent") : std::string());
     return agent_id == BBL_PRINTER_AGENT_ID ? BBL_CLOUD_PROVIDER : ORCA_CLOUD_PROVIDER;
 }
 
@@ -9097,9 +9077,7 @@ void GUI_App::open_preferences(PreferencesTab tab, const std::string& highlight_
         SETTING_OPENGL_FXAA_ENABLED, SETTING_OPENGL_FPS_CAP, SETTING_OPENGL_SHOW_FPS_OVERLAY, SETTING_OPENGL_SHOW_RENDER_TIMINGS,
         SETTING_OPENGL_SCENE_CACHE, SETTING_OPENGL_SKIP_IDENTICAL_FRAMES, SETTING_OPENGL_REALISTIC_SHADOWS,
         SETTING_OPENGL_ENHANCED_MATERIAL_SURFACE, SETTING_OPENGL_REALISTIC_MODE, SETTING_OPENGL_REALISTIC_PHONG,
-        SETTING_OPENGL_PHONG_SSAO,
-        SETTING_OPENGL_SCENE_CACHE, SETTING_OPENGL_SKIP_IDENTICAL_FRAMES, SETTING_OPENGL_REALISTIC_SHADOWS,
-        SETTING_OPENGL_REALISTIC_GLOSS
+        SETTING_OPENGL_PHONG_SSAO, SETTING_OPENGL_REALISTIC_PREVIEW, SETTING_OPENGL_REALISTIC_GLOSS
     };
     std::vector<std::string> previous_opengl_render_settings;
     for (const char* key : opengl_render_setting_keys)

@@ -30,6 +30,7 @@ class PrinterDropDownDialog;
 #define DD_ITEM_STYLE_SPLIT_ITEM  0x0001 // ----text----, text with horizontal line arounds
 #define DD_ITEM_STYLE_DISABLED    0x0002 // ----text----, text with horizontal line arounds
 #define DD_ITEM_STYLE_DIMMED      0x0004 // gray text, but still selectable
+#define DD_ITEM_STYLE_COLLAPSIBLE 0x0008 // optional section in the printer picker
 
 wxDECLARE_EVENT(EVT_DISMISS, wxCommandEvent);
 wxDECLARE_EVENT(EVT_DROPDOWN_ITEM_ACTION, wxCommandEvent);

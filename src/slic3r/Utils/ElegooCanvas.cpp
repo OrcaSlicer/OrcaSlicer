@@ -1,10 +1,16 @@
 #include "ElegooCanvas.hpp"
 #include <boost/asio.hpp>
-#include <boost/uuid/random_generator.hpp>
-#include <boost/uuid/uuid_io.hpp>
+#include <algorithm>
+#include <atomic>
 #include <chrono>
+#include <cstdint>
+#include <functional>
+#include <random>
+#include <stdexcept>
+#include <string>
 #include <thread>
 #include <utility>
+#include <vector>
 
 namespace Slic3r {
 namespace {
@@ -16,7 +22,7 @@ class CanvasSocket final : public ElegooCanvasTransport {
     bool committed = false;
     void check() {
         if ((!committed && canceled()) || std::chrono::steady_clock::now() >= deadline)
-            throw std::runtime_error(L("The printer stopped responding."));
+            throw std::runtime_error(timeout_message());
     }
     void transfer(uint8_t* data, size_t length, bool writing) {
         size_t offset = 0;
@@ -76,6 +82,13 @@ public:
     }
 };
 }
+std::string make_elegoo_client_id()
+{
+    // Match Elegoo's native desktop ID shape. Reserve consecutive IDs locally
+    // so simultaneous sync/start sessions do not choose the same random suffix.
+    static std::atomic<unsigned> next{std::random_device{}() % 9000};
+    return "1_PC_" + std::to_string(1000 + next.fetch_add(1, std::memory_order_relaxed) % 9000);
+}
 ElegooCanvasResult fetch_elegoo_canvas(const std::string& address, const std::string& serial,
                                       const std::string& secret, const std::function<bool()>& canceled)
 {
@@ -84,7 +97,7 @@ ElegooCanvasResult fetch_elegoo_canvas(const std::string& address, const std::st
         if (!elegoo_canvas_serial_valid(serial) || secret.size() > 256)
             return {{}, L("Check this printer's serial number and LAN access code.")};
         CanvasSocket socket(address, canceled);
-        return read_elegoo_canvas(socket, serial, secret, "porca_" + boost::uuids::to_string(boost::uuids::random_generator()()));
+        return read_elegoo_canvas(socket, serial, secret, make_elegoo_client_id());
     } catch (const std::exception& e) { return {{}, e.what()}; }
 }
 ElegooPrintStartResult send_elegoo_print_start(const std::string& address, const std::string& serial, const std::string& secret,
@@ -95,7 +108,7 @@ ElegooPrintStartResult send_elegoo_print_start(const std::string& address, const
         if (!elegoo_canvas_serial_valid(serial) || secret.size() > 256)
             return {false, L("Check this printer's serial number and LAN access code.")};
         CanvasSocket socket(address, canceled);
-        return start_elegoo_print(socket, serial, secret, "porca_" + boost::uuids::to_string(boost::uuids::random_generator()()), job);
+        return start_elegoo_print(socket, serial, secret, make_elegoo_client_id(), job);
     } catch (const std::exception& e) { return {false, e.what()}; }
 }
 }

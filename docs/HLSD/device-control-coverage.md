@@ -13,10 +13,26 @@ Bambu factories cache separate worker processes by device identity; Moonraker,
 Creality, Snapmaker and Qidi cache separate instances by host and port. Their
 connection/status workers remain owned by that instance when Devices changes
 selection or returns to Prepare. Saved native devices establish their sessions
-after initialization, starting at most one new attempt per second, independently
-of the selected view. Missing profiles, credentials or connection support remain
-actionable failures. Unsupported hosts retain bounded availability checks rather
-than being labeled connected.
+after initialization, independently of the selected view.
+[SavedPrinterMonitor](../../src/slic3r/Utils/SavedPrinterMonitor.hpp) schedules
+them: about once a second it visits saved printers in turn and opens at most one
+new attempt, only while no availability check is running. Missing
+profiles, credentials or connection support remain actionable failures.
+Unsupported hosts retain bounded availability checks rather than being labeled
+connected.
+
+A device has one native ID: its serial for Bambu, otherwise its print host
+without scheme or path, with a separate port replacing an inline one. A saved
+printer's connection stores that ID as its print host, so the background session,
+the visible transport and the machine record share one key.
+[ControlTarget](../../src/slic3r/Utils/ControlTarget.hpp) decides which device
+the visible view addresses: Prepare's destination or the inspected saved printer.
+That view opens its transport through Orca's preset-selection path rather than
+the background routine, which keeps ordinary preset selection unchanged; both
+reach `NetworkAgent` with the same saved connection parameters, so the view
+reuses the background attempt. The transport supplies the LAN username. Bambu
+sessions need the saved access code; another printer saved without one gets the
+same placeholder on both paths.
 
 An equal connection request reuses its attempt, including a pending connection
 or reported failure. Reconnect invalidates the previous token and resets that
@@ -90,6 +106,17 @@ connection failures, rejected credentials, pending control connection and stale
 telemetry are distinct. A silent Moonraker socket does not renew telemetry
 timestamps by replaying its cache. Reopening the inspected monitor does not
 renew its machine's timestamp either.
+
+The monitor reports one state per saved printer, with a reason: saved, checking,
+available, not ready, connecting, connected, printing, stale status, offline or
+rejected. One precedence applies. A control session's own state comes first,
+with its machine record deciding between connected, printing and stale status.
+Without a session, the machine selected for monitoring, which may be connected
+through an account, outranks an older check; if it has no status yet, it shows
+as waiting unless a check already failed. The latest availability check decides
+otherwise. Devices and the Prepare printer chooser map that state through the
+same labels; only the Devices list shortens control failures that the detail
+view explains.
 
 Moonraker server availability alone is insufficient for Connected: a recognizable
 server reply and a fresh nonempty status snapshot are both required. HTTPS hosts
@@ -231,7 +258,8 @@ actual uploads are unqualified.
 `Flashforge.cpp` implements authenticated `/detail` reads, material-slot parsing,
 HTTP upload and the older TCP upload path. It does not implement an
 `IPrinterAgent`, job controls, native camera, file browsing or control telemetry.
-The Flashforge identity guard before delivery remains required. The send dialog
+The Flashforge identity guard in the delivery preflight runs before the send
+dialog and remains required. The send dialog
 reuses the machine state from the `/detail` reply that lists material slots to
 show a busy printer or a finished print awaiting confirmation; it does not block
 uploading. A request refused with result code 2 is reported as a busy printer,
@@ -298,8 +326,8 @@ The Prepare filament-sync action uses a separate, bounded read-only MQTT request
 for an ElegooLink CC2 destination. It does not depend on the printer selected in
 Devices or reuse a Bambu `MachineObject`. The connection captures the active
 plate identity, edited setup and local connection before starting a cancellable
-UI job. Its ten-second session owns its socket, uses a unique client ID, verifies
-registration and the saved serial/model with method 1001, then requests method
+UI job. Its ten-second session owns its socket, uses a fresh native-format client
+ID, verifies registration and the saved serial/model with method 1001, then requests method
 2005. Only matching, non-retained responses can supply CANVAS data. This read
 sends no other method. It neither changes discovery nor establishes a
 persistent background-control session.
@@ -321,19 +349,34 @@ validation.
 The Add nozzle selector has no implicit first choice for an unknown Elegoo
 nozzle. A saved explicit profile is retained across sightings. Edit printer offers
 same-model nozzle profiles. An explicit correction updates only nozzle diameter,
-variant and printer-preset identity on that destination's plates, preserves other
-process/material edits, and invalidates those plates' slices. On activation,
+variant and printer-preset identity on that destination's plates in every open
+project, preserves other process/material edits, and invalidates those plates'
+slices. It waits while any affected project is slicing. On activation,
 Orca rebases unedited nozzle-dependent defaults to the selected preset; explicit
 edited settings retain their usual difference metadata. It does not change
 model placement or derive installed hardware from discovery or a profile name.
 
-The method 1001/1002/2005/1020 exchanges and CANVAS normalization follow private
-reference sources. Porca's fixtures are synthetic; no proprietary source or private
-hardware fixture is copied. The bundled Elegoo panel remains available for
-vendor controls, with the lifetime and persistent-control limits described
+The method 1001/1002/2005/1020 exchanges follow the manufacturer's
+[CC2 protocol](https://github.com/elegooofficial/elegoo-link/blob/main/src/lan/adapters/elegoo_fdm_cc2/elegoo_fdm_cc2_protocol.cpp)
+and [message adapter](https://github.com/elegooofficial/elegoo-link/blob/main/src/lan/adapters/elegoo_fdm_cc2/elegoo_fdm_cc2_message_adapter.cpp),
+with additional private references for CANVAS normalization. Porca's fixtures
+are synthetic; no proprietary source or private hardware fixture is copied.
+The bundled Elegoo panel remains available for vendor controls, with the lifetime
+and persistent-control limits described
 above.
 
 ## CC2 upload and print
+
+The native session uses the manufacturer's short `1_PC_####` client identity;
+concurrent sessions in one process reserve different suffixes. Subscription and
+publication request MQTT QoS 1, and each publication waits for its matching
+PUBACK as well as the application response. Either may arrive first. Neither
+delivery acknowledgement nor background availability establishes that a print
+started. Correlation accepts integer IDs and their decimal strings while
+retaining topic, identity and freshness checks. Registration accepts `ok` and
+the bundled panel's `already registered` success reply. Timeout messages name
+the unfinished connection, approval, identity, status or filament check without
+extending the absolute session deadline.
 
 ElegooLink uploads CC2 files over HTTP. When the user chooses Upload and Print,
 a separate start command follows once, after the whole upload succeeds. Upload
@@ -342,11 +385,14 @@ it. The start uses the same bounded session as filament sync with a fresh client
 ID: registration, the serial/model check with method 1001, then method 1002
 status. It sends method 1020 only when that status explicitly reports no attached
 CANVAS (`external_device.type` 0, `"0"` or empty) and the sliced plate uses
-exactly one filament. The request names the uploaded file on local storage, the
-chosen bed leveling and plate side (A textured, B smooth), and keeps time-lapse
-off. Like the vendor's single-material request it carries no slot map, so the
-printer uses the filament loaded at the print head. The printer itself refuses a
-start while busy.
+exactly one filament. The delivery preflight in `PrintDeliveryValidation` counts
+that filament with the same rule as the U1 task: only a slice ready for print
+counts, every filament it lists with positive volume is used, and a listed
+non-positive or non-finite volume leaves the count unknown. The request names
+the uploaded file on local storage, the chosen bed leveling and plate side
+(A textured, B smooth), and keeps time-lapse off. Like the vendor's
+single-material request it carries no slot map, so the printer uses the
+filament loaded at the print head. The printer itself refuses a start while busy.
 
 Porca has no confirmed mapping from plate filaments to CANVAS slots. Filament
 sync adds presets and colors without recording slots, and a reading goes stale

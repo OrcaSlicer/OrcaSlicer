@@ -49,6 +49,7 @@
 #include <boost/format.hpp>
 #include <boost/log/trivial.hpp>
 #include <miniz.h>
+#include <curl/curl.h>
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -1483,7 +1484,7 @@ bool MoonrakerPrinterAgent::get_json(const std::string& url, const std::string& 
     bool success = false;
     auto http = Http::get(url);
     if (!api_key.empty()) http.header("X-Api-Key", api_key);
-    http.timeout_connect(5)
+    const int curl_code = http.timeout_connect(5)
         .timeout_max(10)
         .on_progress([&cancelled, &error](Http::Progress, bool& cancel) {
             if (!cancelled || !cancelled()) return;
@@ -1504,6 +1505,9 @@ bool MoonrakerPrinterAgent::get_json(const std::string& url, const std::string& 
             error = status > 0 ? "HTTP error: " + std::to_string(status) : "Connection failed";
         })
         .perform_sync();
+    if (curl_code && error == "Connection failed")
+        error += std::string(" (") + curl_easy_strerror(static_cast<CURLcode>(curl_code)) +
+            ", curl " + std::to_string(curl_code) + ")";
     return success;
 }
 

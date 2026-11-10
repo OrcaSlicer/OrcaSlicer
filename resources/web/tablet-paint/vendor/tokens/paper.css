@@ -1,0 +1,48 @@
+/* Strata — paper edition. The light default and the site's print face.
+   Strata blue remains the accent across light and dark surfaces. */
+
+[data-theme="paper"] {
+  color-scheme: light;
+
+  --bg: #F7F6F3;
+  --surface: #FFFFFF;
+  --surface-2: #F2F0EB;
+  --surface-3: #EAE7E0;
+  --canvas: #EAE7E0;
+
+  --well: #EFEDE8;
+  --inset: #F7F6F3;
+  --line: #ECE9E2;
+  --edge-highlight: rgba(255, 255, 255, 0.6);
+  --edge-highlight-strong: rgba(255, 255, 255, 0.9);
+  --wash-selected: rgba(28, 27, 24, 0.06);
+
+  --border: #E3E0D8;
+  --control-border: #707885;
+  --artwork-paper: #f4f3ed;
+  --border-strong: #C9C5BA;
+
+  --text-1: #1C1B18;
+  --text-2: #5F5C55;
+  --text-3: #97938A;
+
+  --accent: #1B6DEB;
+  --accent-hover: #1558C4;
+  --accent-fg: #FFFFFF;
+  --accent-muted: rgba(27, 109, 235, 0.10);
+
+  --ok: #1D8A5A;
+  --warn: #A87710;
+  --err: #C2402F;
+  --info: #2F6FD0;
+  --ok-muted: rgba(29, 138, 90, 0.10);
+  --warn-muted: rgba(168, 119, 16, 0.12);
+  --err-muted: rgba(194, 64, 47, 0.10);
+  --info-muted: rgba(47, 111, 208, 0.10);
+
+  --hover: rgba(28, 27, 24, 0.045);
+  --press: rgba(28, 27, 24, 0.09);
+  --ring: #1558C4;
+  --selection: rgba(27, 109, 235, 0.18);
+  --scrim: rgba(28, 27, 24, 0.4);
+}

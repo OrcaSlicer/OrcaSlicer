@@ -1,0 +1,40 @@
+{
+  "kind": "rendered packing result",
+  "date": "2026-10-27",
+  "model": "Articulated Baby Dragon",
+  "model_source": "https://makerworld.com/en/models/2115807-articulated-baby-dragon#profileId-2289590",
+  "source_stl_sha256": "be9c85aceeb001b244ba5ec9662e2d94531c317be06b6511f300857a4fc403ca",
+  "source_result_sha256": "e1f1a9d7e1383300e28574869a458fe78ffdc749d535a9d417d771e24ecd322d",
+  "image_sha256": "cb25fabec1a1ae493d58936a1525fa632978d4f2dc225d1f6a53672582c9dfa1",
+  "printer": "Snapmaker U1",
+  "bed_size_mm": [
+    270,
+    270
+  ],
+  "scale_percent": 100,
+  "model_dimensions_mm": [
+    23.0348892212,
+    56.7892150879,
+    20.851442337
+  ],
+  "gap_mm": 0.2,
+  "copies": 66,
+  "rotation": true,
+  "rearrange_selected": true,
+  "search_budget_seconds": 10,
+  "earlier_layout_copies": 59,
+  "earlier_layout_search_budget_seconds": 240,
+  "verification": [
+    "Full projected-mesh pairwise spacing",
+    "Bed containment",
+    "Exported 3MF mesh transforms and count"
+  ],
+  "qualifications": [
+    "Best found within a bounded heuristic search; no proof of global optimum",
+    "No brim or support allowance",
+    "Not sliced or physically printed",
+    "Rendered from the STL and verified placements; not an application screenshot"
+  ],
+  "reproduction": "Select the model at original scale on a U1 plate. Fill plate: Max (0.2 mm), Allow rotating objects, Rearrange selected objects to fit more. Counts may vary with settings, platform and search budget.",
+  "model_credit": "Model title and source link supplied by the user; creator name not independently verified"
+}

@@ -1791,11 +1791,12 @@ public:
     // BBS
     static bool    obj_import_vertex_color_deal(const std::vector<unsigned char> &vertex_filament_ids, const unsigned char &first_extruder_id, Model *model);
     static bool    obj_import_face_color_deal(const std::vector<unsigned char> &face_filament_ids, const unsigned char &first_extruder_id, Model *model);
-    static double findMaxSpeed(const ModelObject* object);
+    static double findMaxSpeed(const ModelObject* object, const GlobalSpeedMap& speeds = printSpeedMap);
     static double getThermalLength(const ModelVolume* modelVolumePtr);
     static double getThermalLength(const std::vector<ModelVolume*> modelVolumePtrs);
     static Polygon getBedPolygon() { return Model::printSpeedMap.bed_poly; }
     //BBS static functions that update extruder params and speed table
+    static GlobalSpeedMap print_speed_table(const DynamicPrintConfig& config, const PrintConfig& print_config);
     static void setPrintSpeedTable(const DynamicPrintConfig& config, const PrintConfig& print_config);
     static void setExtruderParams(const DynamicPrintConfig& config, int extruders_count);
 

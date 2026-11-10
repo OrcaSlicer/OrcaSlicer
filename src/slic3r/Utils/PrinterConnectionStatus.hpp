@@ -19,6 +19,7 @@ struct PrinterLinkResult {
     PrinterLinkStatus status = PrinterLinkStatus::unreachable;
     PrinterLinkFailure failure = PrinterLinkFailure::request_failed;
     unsigned http_status = 0;
+    int curl_code = 0;
 };
 
 // Decode bounded responses without retaining server text, URLs or credentials.

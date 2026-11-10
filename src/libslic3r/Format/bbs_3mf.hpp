@@ -133,9 +133,12 @@ struct PlateData
     bool has_model_origin {false};
     Vec2d model_origin {Vec2d::Zero()};
     std::string stage_id;
-    // The first exported plate carries the project-wide catalog, including empty stages.
+    // The first exported plate carries the project-wide catalogs: every stage,
+    // including empty ones, and the serialized process settings catalog, which
+    // is stored inside its print setup.
     bool has_workspace_stages {false};
     std::vector<WorkspaceStage> workspace_stages;
+    std::string process_catalog;
     bool            is_support_used {false};
     bool            is_sliced_valid = false;
     bool            toolpath_outside {false};
@@ -310,6 +313,7 @@ extern void put_other_changes(std::size_t project_id = 0);
 extern void clear_other_changes(bool backup, std::size_t project_id = 0);
 
 extern bool has_other_changes(bool backup, std::size_t project_id = 0);
+extern std::size_t other_changes_revision(std::size_t project_id);
 
 class SaveObjectGaurd {
 public:

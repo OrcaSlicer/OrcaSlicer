@@ -103,7 +103,7 @@ struct SceneResult
 class SceneBenchmarkDialog : public DPIDialog
 {
 public:
-    SceneBenchmarkDialog();
+    explicit SceneBenchmarkDialog(bool current_preview);
     ~SceneBenchmarkDialog() override;
 
     bool is_running() const { return m_stage != Stage::Done; }
@@ -128,6 +128,7 @@ private:
     void show_report(const wxString& error);
     std::string report() const;
 
+    bool                              m_current_preview{ false };
     Stage                             m_stage{ Stage::Loading };
     std::unique_ptr<wxWindowDisabler> m_disabler;
     wxTimer                           m_timer;
@@ -157,9 +158,10 @@ private:
 
 SceneBenchmarkDialog* s_benchmark = nullptr;
 
-SceneBenchmarkDialog::SceneBenchmarkDialog()
+SceneBenchmarkDialog::SceneBenchmarkDialog(bool current_preview)
     : DPIDialog(static_cast<wxWindow*>(wxGetApp().mainframe), wxID_ANY, _L("Benchmark 3D Scene"), wxDefaultPosition, wxDefaultSize,
                 wxCAPTION | wxCLOSE_BOX)
+    , m_current_preview(current_preview)
     , m_timer(this)
 {
     s_benchmark = this;
@@ -168,7 +170,7 @@ SceneBenchmarkDialog::SceneBenchmarkDialog()
 
     auto* sizer = new wxBoxSizer(wxVERTICAL);
     sizer->SetMinSize(wxSize(FromDIP(360), -1));
-    m_status   = new Label(this, _L("Loading the benchmark model") + dots);
+    m_status   = new Label(this, (m_current_preview ? _L("Preparing to measure Preview") : _L("Loading the benchmark model")) + dots);
     m_progress = new ProgressBar(this, wxID_ANY, 100);
     m_progress->SetHeight(FromDIP(8));
     m_progress->SetMaxSize(wxSize(-1, FromDIP(8)));
@@ -231,17 +233,19 @@ void SceneBenchmarkDialog::on_timer(wxTimerEvent&)
         if (!plater->get_ui_job_worker().is_idle())
             return;
         m_timer.Stop();
-        GLCanvas3D* canvas = plater->get_view3D_canvas3D();
-        const BoundingBoxf3 box = canvas->volumes_bounding_box(true);
+        GLCanvas3D* canvas = m_current_preview ? plater->get_preview_canvas3D() : plater->get_view3D_canvas3D();
+        const BoundingBoxf3 box = m_current_preview ? canvas->get_gcode_viewer().get_paths_bounding_box() :
+                                                    canvas->volumes_bounding_box(true);
         if (!box.defined) {
-            finish(_L("The benchmark model could not be loaded."));
+            finish(m_current_preview ? _L("Open a sliced preview to measure it.") : _L("The benchmark model could not be loaded."));
             return;
         }
         m_target = box.center();
         const Size size = canvas->get_canvas_size();
         m_zoom = double(std::min(size.get_width(), size.get_height())) / (1.1 * box.size().norm());
-        plater->deselect_all();
-        begin_scene(canvas, Stage::Prepare);
+        if (!m_current_preview)
+            plater->deselect_all();
+        begin_scene(canvas, m_current_preview ? Stage::Preview : Stage::Prepare);
     } else if (m_stage == Stage::Slicing) {
         if (plater->is_background_process_slicing())
             return;
@@ -290,9 +294,10 @@ void SceneBenchmarkDialog::on_idle(wxIdleEvent& evt)
             evt.RequestMore();
         return;
     }
-    const int scene = m_stage == Stage::Prepare ? 0 : m_stage == Stage::Preview ? 1 : 2;
+    const int scene = (m_stage == Stage::Prepare ? 0 : m_stage == Stage::Preview ? 1 : 2) - (m_current_preview ? 1 : 0);
+    const int scene_count = m_current_preview ? 2 : 3;
     if (m_frame % 30 == 0)
-        m_progress->SetValue(int(100 * (scene * SCENE_FRAMES + m_frame) / (3 * SCENE_FRAMES)));
+        m_progress->SetValue(int(100 * (scene * SCENE_FRAMES + m_frame) / (scene_count * SCENE_FRAMES)));
     evt.RequestMore();
 }
 
@@ -494,7 +499,7 @@ std::string SceneBenchmarkDialog::report() const
         return collection.get_selected_preset_name() + (collection.get_edited_preset().is_dirty ? " (modified)" : "");
     };
     out << "Presets:    " << preset_name(presets.printers) << ", " << preset_name(presets.prints) << '\n'
-        << "Scene:      calibration sample, " << PASS_FRAMES << " frames per pass\n";
+        << "Scene:      " << (m_current_preview ? "current sliced preview, " : "calibration sample, ") << PASS_FRAMES << " frames per pass\n";
     const GCodeViewer& gcode_viewer = wxGetApp().plater()->get_preview_canvas3D()->get_gcode_viewer();
     if (gcode_viewer.has_data())
         out << "Toolpaths:  " << gcode_viewer.get_vertices_count() << " vertices, " << gcode_viewer.get_layers_count() << " layers\n";
@@ -544,7 +549,7 @@ std::string SceneBenchmarkDialog::report() const
 
 } // namespace
 
-void run_scene_benchmark()
+void run_scene_benchmark(bool current_preview)
 {
     Plater* plater = wxGetApp().plater();
     if (plater == nullptr || !wxGetApp().is_editor())
@@ -555,6 +560,16 @@ void run_scene_benchmark()
             return;
         }
         s_benchmark->Close();
+    }
+
+    if (current_preview) {
+        GLCanvas3D* canvas = plater->get_preview_canvas3D();
+        if (!canvas->get_gcode_viewer().has_data() || !canvas->get_wxglcanvas()->IsShownOnScreen()) {
+            show_info(wxGetApp().mainframe, _L("Open a sliced preview to measure it."));
+            return;
+        }
+        (new SceneBenchmarkDialog(true))->Show();
+        return;
     }
 
     MessageDialog confirm(wxGetApp().mainframe,
@@ -572,7 +587,7 @@ void run_scene_benchmark()
     const auto combo = std::find_if(models.begin(), models.end(),
                                     [](const MenuFactory::HandyModel& model) { return std::strcmp(model.key, "orcasliced_combo") == 0; });
     MenuFactory::load_handy_model(size_t(combo - models.begin()));
-    (new SceneBenchmarkDialog())->Show();
+    (new SceneBenchmarkDialog(false))->Show();
 }
 
 } // namespace GUI

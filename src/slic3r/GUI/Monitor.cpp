@@ -41,6 +41,7 @@
 #include "wxExtensions.hpp"
 #include "GUI_App.hpp"
 #include "PrinterScanDialog.hpp"
+#include "slic3r/Utils/ControlTarget.hpp"
 #include "GUI_ObjectList.hpp"
 #include "Plater.hpp"
 #include "MainFrame.hpp"
@@ -331,7 +332,7 @@ void MonitorPanel::on_select_printer(wxCommandEvent& event)
 {
     // Devices selects synchronously. Ignore a preset's queued selection that was
     // posted before entering inspection, so it cannot replace the visible target.
-    if (scanned_printer_control_config()) return;
+    if (printer_control_target().inspecting()) return;
     Slic3r::DeviceManager* dev = Slic3r::GUI::wxGetApp().getDeviceManager();
     const std::string requested_dev_id = event.GetString().ToStdString();
     BOOST_LOG_TRIVIAL(trace) << "Orca diagnostic: MonitorPanel::on_select_printer requested_dev_id="
@@ -359,7 +360,7 @@ void MonitorPanel::on_select_printer(wxCommandEvent& event)
 
 void MonitorPanel::on_machine_selected(MachineObject* obj)
 {
-    if (obj == nullptr || scanned_printer_control_config())
+    if (obj == nullptr || !printer_control_target().updates_prepare())
         return;
     obj->last_cali_version = -1;
     obj->reset_pa_cali_history_result();
@@ -503,7 +504,7 @@ bool MonitorPanel::Show(bool show)
             obj = dev->get_selected_machine();
             if (obj == nullptr) {
                 dev->load_last_machine();
-            } else if (!scanned_printer_control_config()) {
+            } else if (!printer_control_target().inspecting()) {
                 obj->reset_update_time();
             }
         }

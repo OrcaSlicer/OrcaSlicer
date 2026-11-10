@@ -53,7 +53,17 @@ public:
     // Called once, just before a printer command is sent. From then on only the
     // deadline ends the exchange, so a late cancel cannot hide its outcome.
     virtual void commit() {}
+    // Change the diagnostic, never extend the transport's absolute deadline.
+    void set_timeout_message(const char* message) { m_timeout_message = message; }
+    const char* timeout_message() const { return m_timeout_message; }
+private:
+    const char* m_timeout_message = L("The printer didn't respond while confirming the connection.");
 };
+std::string make_elegoo_client_id();
+inline bool elegoo_mqtt_number_matches(const nlohmann::json& value, int expected)
+{
+    return (value.is_number_integer() && value == expected) || (value.is_string() && value == std::to_string(expected));
+}
 inline void elegoo_mqtt_string(std::vector<uint8_t>& bytes, const std::string& value)
 {
     if (value.size() > 65535) throw std::runtime_error(L("Invalid printer connection details."));
@@ -116,13 +126,15 @@ public:
         elegoo_mqtt_string(connect, "MQTT");
         connect.insert(connect.end(), {4, 194, 0, 20});
         elegoo_mqtt_string(connect, client); elegoo_mqtt_string(connect, "elegoo"); elegoo_mqtt_string(connect, secret);
+        io.set_timeout_message(L("The printer didn't respond while confirming the connection."));
         io.send(16, connect); std::fill(connect.begin(), connect.end(), 0);
         auto ack = io.receive();
         if (ack.first == 32 && ack.second.size() == 2 && (ack.second[1] == 4 || ack.second[1] == 5))
             throw std::runtime_error(L("The printer rejected the LAN access code. Check its LAN-only settings."));
         if (ack.first != 32 || ack.second != std::vector<uint8_t>({0, 0})) throw std::runtime_error(L("The printer refused the connection."));
         std::vector<uint8_t> subscribe{0, 1};
-        for (const auto& topic : {m_response, registration}) { elegoo_mqtt_string(subscribe, topic); subscribe.push_back(0); }
+        for (const auto& topic : {m_response, registration}) { elegoo_mqtt_string(subscribe, topic); subscribe.push_back(1); }
+        io.set_timeout_message(L("The printer didn't respond while setting up the connection."));
         io.send(130, subscribe);
         // SUBACK may be interleaved with notifications. No retained messages are
         // accepted as a fresh registration, identity, status or material snapshot.
@@ -130,18 +142,24 @@ public:
         for (int i = 0; i < 64 && !subscribed; ++i) {
             auto packet = io.receive();
             if (packet.first == 144) {
-                if (packet.second != std::vector<uint8_t>({0, 1, 0, 0})) throw std::runtime_error(L("The printer refused the connection."));
+                // A broker may grant a lower QoS than requested.
+                if (packet.second.size() != 4 || packet.second[0] != 0 || packet.second[1] != 1 ||
+                    packet.second[2] > 1 || packet.second[3] > 1)
+                    throw std::runtime_error(L("The printer refused the connection."));
                 subscribed = true;
             }
         }
-        if (!subscribed) throw std::runtime_error(L("The printer did not respond."));
+        if (!subscribed) throw std::runtime_error(io.timeout_message());
+        io.set_timeout_message(L("The printer didn't respond while approving the connection."));
         publish(m_base + "api_register", {{"client_id", client}, {"request_id", registration_id}});
-        for (;;) {
+        bool registered = false;
+        while (!registered || !m_acknowledged) {
             const auto message = next();
             if (message.first != registration) continue;
-            if (message.second.value("client_id", std::string()) != client || message.second.value("error", std::string()) != "ok")
+            const auto error = message.second.value("error", std::string());
+            if (message.second.value("client_id", std::string()) != client || (error != "ok" && error != "already registered"))
                 throw std::runtime_error(L("The printer did not approve the connection. Close other printer apps and try again."));
-            break;
+            registered = true;
         }
         const auto result = request(1, 1001)["result"];
         if (!result.contains("error_code") || !result["error_code"].is_number_integer() || result["error_code"] != 0 || result.value("sn", std::string()) != serial ||
@@ -153,21 +171,35 @@ public:
     // Publishes one request and returns its reply, whose "result" is an object.
     nlohmann::json request(int id, int method, const nlohmann::json& params = nlohmann::json::object())
     {
+        switch (method) {
+        case 1001: m_io.set_timeout_message(L("The printer didn't respond while checking its identity.")); break;
+        case 1002: m_io.set_timeout_message(L("The printer didn't respond while checking its status.")); break;
+        case 2005: m_io.set_timeout_message(L("The printer didn't respond while reading loaded filaments.")); break;
+        default: m_io.set_timeout_message(L("The printer didn't confirm that the print started. Check the printer before sending it again.")); break;
+        }
         publish(m_request, {{"id", id}, {"method", method}, {"params", params}});
-        for (;;) {
+        nlohmann::json reply;
+        // The application reply can arrive before PUBACK. Keep it while waiting
+        // for delivery confirmation; never retransmit a request, especially 1020.
+        while (reply.is_null() || !m_acknowledged) {
             auto message = next();
             const auto& value = message.second;
             if (message.first == m_response && value.contains("result") && value["result"].is_object() &&
-                value.contains("id") && value["id"].is_number_integer() && value["id"] == id)
-                return std::move(message.second);
+                value.contains("id") && elegoo_mqtt_number_matches(value["id"], id) &&
+                (!value.contains("method") || elegoo_mqtt_number_matches(value["method"], method)) && reply.is_null())
+                reply = std::move(message.second);
         }
+        return reply;
     }
 
 private:
     void publish(const std::string& topic, const nlohmann::json& value)
     {
         std::vector<uint8_t> bytes; elegoo_mqtt_string(bytes, topic);
-        const auto text = value.dump(); bytes.insert(bytes.end(), text.begin(), text.end()); m_io.send(48, bytes);
+        ++m_packet_id; // SUBSCRIBE owns packet id 1; this bounded session cannot wrap.
+        bytes.push_back(uint8_t(m_packet_id >> 8)); bytes.push_back(uint8_t(m_packet_id));
+        m_acknowledged = false;
+        const auto text = value.dump(); bytes.insert(bytes.end(), text.begin(), text.end()); m_io.send(50, bytes);
     }
     // The next fresh JSON message within the session's packet budget. QoS 1
     // deliveries are acknowledged; retained messages are never returned.
@@ -176,6 +208,14 @@ private:
         while (m_packets < 256) {
             ++m_packets;
             auto packet = m_io.receive(); const auto h = packet.first; const auto& bytes = packet.second;
+            if (h == 64) {
+                if (bytes.size() != 2) throw std::runtime_error(L("The printer sent an invalid reply."));
+                if (((unsigned(bytes[0]) << 8) | bytes[1]) == m_packet_id) {
+                    m_acknowledged = true;
+                    return {};
+                }
+                continue;
+            }
             if ((h >> 4) != 3) continue;
             if (bytes.size() < 2) throw std::runtime_error(L("The printer sent an invalid reply."));
             const size_t size = (size_t(bytes[0]) << 8) | bytes[1];
@@ -190,11 +230,13 @@ private:
             auto value = nlohmann::json::parse(bytes.begin() + offset, bytes.end(), nullptr, false);
             if (value.is_object()) return {std::string(bytes.begin() + 2, bytes.begin() + 2 + size), std::move(value)};
         }
-        throw std::runtime_error(L("The printer did not respond."));
+        throw std::runtime_error(m_io.timeout_message());
     }
     ElegooCanvasTransport& m_io;
     const std::string m_base, m_request, m_response;
     int m_packets = 0;
+    uint16_t m_packet_id = 1;
+    bool m_acknowledged = false;
 };
 inline ElegooCanvasResult read_elegoo_canvas(ElegooCanvasTransport& io, const std::string& serial,
                                              const std::string& secret, const std::string& client)
@@ -278,7 +320,7 @@ inline ElegooPrintStartResult start_elegoo_print(ElegooCanvasTransport& io, cons
         sent = true;
         const auto reply = session.request(3, 1020, elegoo_print_start_params(job));
         const auto& result = reply["result"];
-        if ((!reply.contains("method") || reply["method"] == 1020) && result.contains("error_code") && result["error_code"].is_number_integer()) {
+        if (result.contains("error_code") && result["error_code"].is_number_integer()) {
             const int code = result["error_code"];
             if (code == 0) return {true, {}, true};
             return {false, elegoo_print_refusal(code), true, code};

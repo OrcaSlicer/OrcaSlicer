@@ -500,7 +500,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
 	Bind(wxEVT_TIMER, [this](auto& e) {
 		set_title_colour_after_set_title(GetHandle());
 		m_reset_title_text_colour_timer->Stop();
-	});
+	}, m_reset_title_text_colour_timer->GetId());
 	this->Bind(wxEVT_FULLSCREEN, [this](wxFullScreenEvent& e) {
 		set_tag_when_enter_full_screen(e.IsFullScreen());
 		if (!e.IsFullScreen()) {
@@ -806,16 +806,16 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             }
             else if (action == 1) {
                 if (m_project_tabs) {
-                    m_project_tabs->checkpoint(m_plater);
+                    m_project_tabs->checkpoint_async(m_plater);
                 } else if (!m_plater->up_to_date(false, true)) {
                     m_plater->export_3mf(m_plater->model().get_backup_path() + "/.3mf", SaveStrategy::Backup);
                     m_plater->up_to_date(true, true);
                 }
             }
          });
-        Bind(EVT_BACKUP_POST, [](wxCommandEvent& e) {
-            Slic3r::run_backup_ui_tasks();
-            });
+        m_backup_retry_timer.SetOwner(this);
+        Bind(wxEVT_TIMER, [this](wxTimerEvent&) { run_backup_ui_tasks_when_idle(); }, m_backup_retry_timer.GetId());
+        Bind(EVT_BACKUP_POST, [this](wxCommandEvent&) { run_backup_ui_tasks_when_idle(); });
 ;    }
     this->Bind(wxEVT_CHAR_HOOK, [this](wxKeyEvent &evt) {
 #ifdef __APPLE__
@@ -1372,9 +1372,25 @@ void MainFrame::update_edge_panels()
 }
 #endif
 
+void MainFrame::run_backup_ui_tasks_when_idle()
+{
+    if (!m_loaded || wxGetApp().is_closing()) return;
+    const auto* canvas = m_plater ? m_plater->get_current_canvas3D() : nullptr;
+    if (canvas && (canvas->is_workspace_dragging() || canvas->is_dragging() || canvas->is_mouse_dragging())) {
+        // Capture the committed or canceled placement, never an intermediate
+        // gesture state, even though archive writing now runs on a worker.
+        m_backup_retry_timer.StartOnce(150);
+        return;
+    }
+    m_backup_retry_timer.Stop();
+    Slic3r::run_backup_ui_tasks();
+}
+
 // Called when closing the application and when switching the application language.
 void MainFrame::shutdown()
 {
+    m_loaded = false;
+    m_backup_retry_timer.Stop();
     if (m_project_tabs) m_project_tabs->shutdown();
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << "MainFrame::shutdown enter";
     m_idle.stop();
@@ -2016,6 +2032,9 @@ void MainFrame::create_preset_tabs()
 
     m_param_panel->rebuild_panels();
     m_param_dialog->panel()->rebuild_panels();
+    // Each project owns its sidebar and search index. Populate it after all
+    // preset pages have registered their settings, including for new projects.
+    m_plater->sidebar().update_searcher();
     //m_tabpanel->AddPage(m_param_panel, "Parameters", "notebook_presets_active");
     //m_tabpanel->InsertPage(tpSettings, m_param_panel, _L("Parameters"), std::string("cog"));
 }
@@ -2288,6 +2307,7 @@ const char* print_select_type_key(MainFrame::PrintSelectType type)
 {
     switch (type) {
     case MainFrame::ePrintAll:            return "print_all";
+    case MainFrame::ePrintStage:          return "print_stage";
     case MainFrame::ePrintPlate:          return "print_plate";
     case MainFrame::eExportSlicedFile:    return "export_sliced_file";
     case MainFrame::eExportAllSlicedFile: return "export_all_sliced_file";
@@ -2305,7 +2325,8 @@ const char* print_select_type_key(MainFrame::PrintSelectType type)
 wxString print_select_type_label(MainFrame::PrintSelectType type)
 {
     switch (type) {
-    case MainFrame::ePrintAll:            return _L("Print all");
+    case MainFrame::ePrintAll:            return _L("Print project");
+    case MainFrame::ePrintStage:          return _L("Print stage");
     case MainFrame::ePrintPlate:          return _L("Print plate");
     case MainFrame::eExportSlicedFile:    return _L("Export plate sliced file");
     case MainFrame::eExportAllSlicedFile: return _L("Export all sliced file");
@@ -2325,6 +2346,14 @@ std::vector<MainFrame::PrintSelectType> MainFrame::available_print_actions() con
     std::vector<PrintSelectType> actions;
     const auto preset_bundle      = wxGetApp().preset_bundle;
     const bool use_printer_agents = wxGetApp().app_config->get_bool("use_printer_agents");
+
+    const bool independent = m_plater && m_plater->get_partplate_list().independent_setups() &&
+        !m_plater->only_gcode_mode();
+    if (independent) {
+        actions.push_back(ePrintAll);
+        if (!m_plater->get_partplate_list().get_curr_plate()->stage_id().empty())
+            actions.push_back(ePrintStage);
+    }
 
     if (preset_bundle && !preset_bundle->is_bbl_vendor() && !use_printer_agents) {
         // ThirdParty actions
@@ -2351,7 +2380,7 @@ std::vector<MainFrame::PrintSelectType> MainFrame::available_print_actions() con
     }
 
     actions.push_back(ePrintPlate);
-    if (support_print_all)
+    if (support_print_all && !independent)
         actions.push_back(ePrintAll);
     if (support_send) {
         actions.push_back(eSendToPrinter);
@@ -2523,7 +2552,7 @@ wxBoxSizer* MainFrame::create_side_tools()
             event.Skip();
             if (m_plater->slice_batch_running()) return;
             //this->m_plater->select_view_3D("Preview");
-            if (m_print_select == ePrintAll || m_print_select == ePrintPlate || m_print_select == ePrintMultiMachine)
+            if (m_print_select == ePrintAll || m_print_select == ePrintStage || m_print_select == ePrintPlate || m_print_select == ePrintMultiMachine)
             {
                 m_plater->apply_background_progress();
                 // check valid of print
@@ -2532,6 +2561,14 @@ wxBoxSizer* MainFrame::create_side_tools()
                 if (m_print_enable) {
                     if (m_print_select == ePrintAll)
                         wxPostEvent(m_plater, SimpleEvent(EVT_GLTOOLBAR_PRINT_ALL));
+                    if (m_print_select == ePrintStage) {
+                        const auto stage = m_plater->get_partplate_list().get_curr_plate()->stage_id();
+                        wxWeakRef<Plater> weak(m_plater);
+                        m_plater->CallAfter([weak, stage] {
+                            if (weak && !weak->IsBeingDeleted() && !wxGetApp().is_closing())
+                                weak->print_scope(Plater::SliceScope::Stage, stage);
+                        });
+                    }
                     if (m_print_select == ePrintPlate)
                         wxPostEvent(m_plater, SimpleEvent(EVT_GLTOOLBAR_PRINT_PLATE));
                     if(m_print_select == ePrintMultiMachine)
@@ -2657,6 +2694,10 @@ bool MainFrame::get_enable_print_status()
     PartPlateList &part_plate_list = m_plater->get_partplate_list();
     PartPlate *current_plate = part_plate_list.get_curr_plate();
     bool is_all_plates = wxGetApp().plater()->get_preview_canvas3D()->is_all_plates_selected();
+    if (m_print_select == ePrintStage)
+        return m_plater->can_print_scope(Plater::SliceScope::Stage, current_plate->stage_id());
+    if (m_print_select == ePrintAll && part_plate_list.independent_setups() && !m_plater->only_gcode_mode())
+        return m_plater->can_print_scope(Plater::SliceScope::Project);
     if (m_print_select == ePrintAll)
     {
         if (!part_plate_list.is_all_slice_results_ready_for_print())
@@ -3041,9 +3082,12 @@ wxMenu* MainFrame::generate_help_menu()
             dlg.ShowModal();
         });
 
-    if (wxGetApp().is_editor())
+    if (wxGetApp().is_editor()) {
+        append_menu_item(helpMenu, wxID_ANY, _L("Benchmark Current Preview"), _L("Measure navigation and moving through layers in the open sliced preview"),
+            [](wxCommandEvent&) { run_scene_benchmark(true); });
         append_menu_item(helpMenu, wxID_ANY, _L("Benchmark 3D Scene"), _L("Measure how fast the 3D scene renders in Prepare and Preview"),
             [](wxCommandEvent&) { run_scene_benchmark(); });
+    }
 
     helpMenu->AppendSeparator();
 
@@ -3639,6 +3683,14 @@ void MainFrame::init_menubar_as_editor()
             this, [this]() { return m_tabpanel->GetSelectedPageName() == TAB_ID_PREVIEW; },
             []() { return wxGetApp().show_gcode_window(); }, this);
         m_shortcut_menu_items.push_back({ gcode_window, Shortcut::ToggleGcodeWindow, _L("Show &G-code Window"), true });
+
+        wxMenuItem* focus_mode = append_menu_check_item(viewMenu, wxID_ANY,
+            shortcut_label(_L("Focus mode"), Shortcut::ToggleFocusMode, false),
+            _L("Hide other plates while you work on the current plate"),
+            [this](wxCommandEvent&) { m_plater->get_view3D_canvas3D()->toggle_focus_mode(); },
+            this, [this]() { return m_tabpanel->GetSelectedPageName() == TAB_ID_PREPARE; },
+            []() { return wxGetApp().focus_mode(); }, this);
+        m_shortcut_menu_items.push_back({ focus_mode, Shortcut::ToggleFocusMode, _L("Focus mode"), false });
 
         append_menu_check_item(
             viewMenu, wxID_ANY, _L("Show 3D Navigator"), _L("Show 3D navigator in Prepare and Preview scene."),

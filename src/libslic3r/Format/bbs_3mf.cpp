@@ -1788,6 +1788,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             plate->stage_id = it->second->stage_id;
             plate->has_workspace_stages = it->second->has_workspace_stages;
             plate->workspace_stages = it->second->workspace_stages;
+            plate->process_catalog = it->second->process_catalog;
 
             if (!plate->thumbnail_file.empty())
                 _extract_from_archive(archive, plate->thumbnail_file, [&pixels = plate_data_list[it->first - 1]->plate_thumbnail.pixels](auto &archive, auto const &stat) -> bool {
@@ -2514,6 +2515,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             plate_data_list[it->first-1]->stage_id = it->second->stage_id;
             plate_data_list[it->first-1]->has_workspace_stages = it->second->has_workspace_stages;
             plate_data_list[it->first-1]->workspace_stages = it->second->workspace_stages;
+            plate_data_list[it->first-1]->process_catalog = it->second->process_catalog;
 
             current_plate_data = plate_data_list[it->first - 1];
             BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ":" << __LINE__ << boost::format(", plate %1%, thumbnail_file=%2%, no_light_thumbnail_file=%3%")%it->first %plate_data_list[it->first-1]->thumbnail_file %plate_data_list[it->first-1]->no_light_thumbnail_file;
@@ -4810,7 +4812,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             else if (key == "orca_plate_print_setup") {
                 if (!m_load_config) return true;
                 m_has_porca_setup_metadata = true;
-                m_curr_plater->print_setup = PlatePrintSetup::deserialize(value);
+                m_curr_plater->print_setup = PlatePrintSetup::deserialize(value, &m_curr_plater->process_catalog);
             }
             else if (key == PLATER_NAME_ATTR) {
                 // Expat has already decoded character references once. Orca and Bambu
@@ -8682,7 +8684,7 @@ bool _BBS_3MF_Exporter::_add_model_config_file_to_archive(mz_zip_archive& archiv
                 stream << "    <" << METADATA_TAG << " " << KEY_ATTR << "=\"" << LOCK_ATTR << "\" " << VALUE_ATTR << "=\"" << std::boolalpha<< plate_data->locked<< "\"/>\n";
                 if (!plate_data->print_setup.empty())
                     stream << "    <metadata key=\"orca_plate_print_setup\" value=\""
-                           << xml_escape_double_quotes_attribute_value(plate_data->print_setup.serialize()) << "\"/>\n";
+                           << xml_escape_double_quotes_attribute_value(plate_data->print_setup.serialize(plate_data->process_catalog)) << "\"/>\n";
                 if (const auto frame = m_file_plate_origins.find(plate_data->plate_index); frame != m_file_plate_origins.end()) {
                     nlohmann::json layout{{"version", 1}, {"model_origin", {frame->second.x(), frame->second.y()}}};
                     if (plate_data->has_workspace_position)
@@ -9566,6 +9568,7 @@ public:
     void put_other_changes(std::size_t project_id) { m_project_changes.changed(project_id); }
     void clear_other_changes(bool backup, std::size_t project_id) { m_project_changes.clear(project_id, backup); }
     bool has_other_changes(bool backup, std::size_t project_id) const { return m_project_changes.dirty(project_id, backup); }
+    std::size_t other_changes_revision(std::size_t project_id) const { return m_project_changes.revision(project_id); }
 
 private:
     enum TaskType {
@@ -10090,6 +10093,11 @@ void clear_other_changes(bool backup, std::size_t project_id)
 bool has_other_changes(bool backup, std::size_t project_id)
 {
     return _BBS_Backup_Manager::get().has_other_changes(backup, project_id);
+}
+
+std::size_t other_changes_revision(std::size_t project_id)
+{
+    return _BBS_Backup_Manager::get().other_changes_revision(project_id);
 }
 
 SaveObjectGaurd::SaveObjectGaurd(ModelObject& object)
