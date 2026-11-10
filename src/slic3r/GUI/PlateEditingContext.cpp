@@ -2,6 +2,7 @@
 
 #include "PartPlate.hpp"
 #include "libslic3r/Config.hpp"
+#include "libslic3r/PlatePrintBatch.hpp"
 #include "libslic3r/PlatePrintSetup.hpp"
 #include "libslic3r/Point.hpp"
 #include "libslic3r/Preset.hpp"
@@ -104,6 +105,16 @@ std::vector<int> PlateEditingContext::assigned_plates(const std::string& destina
     for (int i = 0; i < m_plates.get_plate_count(); ++i)
         if (m_plates.get_plate(i)->print_setup().destination == destination) plates.push_back(i);
     return plates;
+}
+
+bool PlateEditingContext::accepts_filaments_from(const std::string& device_id) const
+{
+    if (!m_plates.independent_setups()) return true;
+    const auto& destination = m_plates.get_curr_plate()->print_setup().destination;
+    if (destination.empty()) return true;
+    // Only the device ID is needed; the edited connection stays as it is.
+    DynamicPrintConfig scratch;
+    return PlateSendTarget{true, m_port.connect(destination, scratch)}.allows(device_id);
 }
 
 bool PlateEditingContext::enable()

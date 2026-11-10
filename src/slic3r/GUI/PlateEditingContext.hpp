@@ -33,7 +33,8 @@ public:
     virtual std::string connect(const std::string& destination, DynamicPrintConfig& printer) = 0;
     // The saved printer's local name; nothing when the printer is missing here.
     virtual std::optional<std::string> printer_name(const std::string& destination) const = 0;
-    // The printer choice shows `device_id`; `control` also selects it for device control.
+    // The printer choice shows `device_id`; `control` also selects it for device
+    // control, or selects no device when this computer cannot select that one.
     virtual void select_device(const std::string& device_id, bool control) = 0;
     // The bundle holds a changed setup for `destination`: preset controls, the device
     // record and the printer choice follow, then the config is applied.
@@ -81,6 +82,11 @@ public:
     void duplicate_setup(int source, int copy);
     // Plates targeting `destination`, in plate order.
     std::vector<int> assigned_plates(const std::string& destination) const;
+    // Whether the filaments loaded on `device_id` may fill the active plate. A plate
+    // with a printer accepts only that printer's device on this computer, as its
+    // send is pinned, since the device selection can still name another printer.
+    // A plate without one, or a shared-setup project, accepts any selected device.
+    bool accepts_filaments_from(const std::string& device_id) const;
     // The bundle that holds the active plate's setup.
     PresetBundle& bundle() { return m_port.bundle(); }
 

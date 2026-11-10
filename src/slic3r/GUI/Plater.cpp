@@ -7467,6 +7467,10 @@ void Sidebar::sync_ams_list(bool is_from_big_sync_btn)
     wxBusyCursor cursor;
     // Force load ams list
     auto obj = wxGetApp().getDeviceManager()->get_selected_machine();
+    if (!p->plater->editing().accepts_filaments_from(obj ? obj->get_dev_id() : std::string())) {
+        show_info(this, _L("This plate's printer isn't connected, so its filaments can't be synced. Check it in Devices, then sync again."));
+        return;
+    }
     if (!obj)
         return;
     GUI::wxGetApp().sidebar().load_ams_list(obj);
@@ -24393,7 +24397,11 @@ std::optional<std::string> Plater::priv::EditingPort::printer_name(const std::st
 void Plater::priv::EditingPort::select_device(const std::string& device_id, bool control)
 {
     p.sidebar->printer_combox()->set_selected_dev_id(device_id);
-    if (auto* devices = wxGetApp().getDeviceManager(); devices && control) devices->set_selected_machine(device_id);
+    auto* devices = wxGetApp().getDeviceManager();
+    if (!devices || !control || devices->set_selected_machine(device_id) || !printer_control_target().updates_prepare()) return;
+    // The plate's printer is not selectable here yet; another printer must not stand in for it.
+    BOOST_LOG_TRIVIAL(warning) << "Plate device " << device_id << " could not be selected; selecting none";
+    devices->set_selected_machine("");
 }
 
 void Plater::priv::EditingPort::show(const std::string& destination, const std::string& device_id, bool control)
