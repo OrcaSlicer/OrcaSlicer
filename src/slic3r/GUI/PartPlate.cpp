@@ -6352,6 +6352,13 @@ void PartPlateList::enable_independent_setups()
     m_independent_setups = true;
     for (PartPlate* plate : m_plate_list)
         plate->print_setup().capture(*wxGetApp().preset_bundle);
+    keep_tower_positions();
+}
+
+void PartPlateList::keep_tower_positions()
+{
+    for (int i = 0; i < int(m_plate_list.size()); ++i)
+        keep_plate_tower_position(m_plate_list[i]->print_setup().config, i);
 }
 
 void PartPlateList::init()
@@ -7407,6 +7414,7 @@ int PartPlateList::create_plate(bool adjust_position)
 		// In GUI mode
         set_default_wipe_tower_pos_for_plate(new_index, true);
 	}
+    if (m_editing) m_editing->adopt_tower_position(new_index);
 
 	unprintable_plate.set_index(new_index+1);
 
@@ -7441,7 +7449,8 @@ int PartPlateList::duplicate_plate(int index)
     new_plate = get_plate(new_plate_index);
 
     if (m_independent_setups) {
-        new_plate->print_setup() = old_plate->print_setup();
+        if (m_editing) m_editing->duplicate_setup(index, new_plate_index);
+        else new_plate->print_setup() = old_plate->print_setup();
         new_plate->m_stage_id = old_plate->m_stage_id;
         new_plate->m_config = old_plate->m_config;
         Vec3d origin = new_plate->m_origin;
@@ -7553,10 +7562,11 @@ int PartPlateList::delete_plate(int index)
     const bool deleting_current = m_current_plate == index;
     if (m_independent_setups) {
         freeze_workspace_positions();
-        // The editing context belongs to the deleted plate. Keep its edits with
-        // that plate while m_current_plate still refers to it; no survivor may
-        // receive them.
-        if (deleting_current && m_editing) m_editing->flush();
+        // Store the editing context while m_current_plate still refers to its
+        // plate. A deleted active plate keeps its own edits; no survivor may
+        // receive them. Every survivor keeps its own tower through renumbering.
+        if (m_editing) m_editing->flush();
+        keep_tower_positions();
     }
 
 	if (m_plater) {
@@ -7601,6 +7611,9 @@ int PartPlateList::delete_plate(int index)
 		Vec2d pos = compute_shape_position(i, m_plate_cols);
 		plate->set_shape(m_shape, m_exclude_areas, m_extruder_areas, m_extruder_heights, pos, m_height_to_lid, m_height_to_rod);
 	}
+
+	// The editing bundle reads each survivor's tower at its new index.
+	if (m_independent_setups && m_editing) m_editing->write_tower_positions(m_editing->bundle().project_config);
 
 	//update current_plate if delete current
 	if (deleting_current && m_independent_setups) {
@@ -7959,6 +7972,7 @@ int PartPlateList::move_plate_to_index(int old_index, int new_index)
     if (m_independent_setups) {
         if (workspace_busy()) return -1;
         if (m_editing) m_editing->flush();
+        keep_tower_positions();
         freeze_workspace_positions();
         PartPlate* moved = m_plate_list[old_index];
         m_plate_list.erase(m_plate_list.begin() + old_index);
@@ -9344,6 +9358,9 @@ int PartPlateList::store_to_3mf_structure(PlateDataPtrs& plate_data_list, bool w
 			%(i+1) %plate_data_item->plate_thumbnail.width %plate_data_item->plate_thumbnail.height %plate_data_item->plate_thumbnail.pixels.size();
 		plate_data_item->config.apply(*m_plate_list[i]->config());
         plate_data_item->print_setup = m_plate_list[i]->print_setup();
+        // Saved as every Porca build reads it: each plate's own tower at its index.
+        if (m_editing && !plate_data_item->print_setup.empty())
+            m_editing->write_tower_positions(plate_data_item->print_setup.config);
         if (plate_data_list.empty()) plate_data_item->process_catalog = m_process.saved_catalog();
         plate_data_item->has_workspace_position = m_plate_list[i]->m_has_workspace_position;
         plate_data_item->workspace_position = m_plate_list[i]->m_workspace_position;
@@ -9780,6 +9797,7 @@ int PartPlateList::load_from_3mf_structure(PlateDataPtrs& plate_data_list, int f
             m_plate_list[i]->m_has_workspace_position = plate_data_list[i]->has_workspace_position;
             m_plate_list[i]->m_workspace_position = plate_data_list[i]->workspace_position;
         }
+        keep_tower_positions();
         update_all_plates_pos_and_size(false, false, false, false);
         calc_bounding_boxes();
     }

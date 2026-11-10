@@ -155,15 +155,44 @@ bool PlateSliceSources::keeps(int print, int plate, const DynamicPrintConfig& se
     const DynamicPrintConfig* before = sliced.setup.empty() ? shared() : &sliced.setup;
     const DynamicPrintConfig* after = setup.empty() ? shared() : &setup;
     if (!before || !after || !same_plate_layout_settings(*before, *after)) return false;
-    // Each plate slices with its own entry of the workspace's tower positions.
-    const auto tower = [](const DynamicPrintConfig& config, const char* key, int index) -> std::optional<double> {
-        const auto* positions = config.option<ConfigOptionFloats>(key);
-        if (!positions || index < 0 || size_t(index) >= positions->values.size()) return std::nullopt;
-        return positions->values[size_t(index)];
-    };
-    for (const char* key : {"wipe_tower_x", "wipe_tower_y"})
-        if (tower(*before, key, sliced.plate) != tower(*after, key, plate)) return false;
-    return true;
+    return plate_tower_position(*before, sliced.plate) == plate_tower_position(*after, plate);
+}
+
+namespace {
+constexpr std::array<const char*, 2> tower_keys {"wipe_tower_x", "wipe_tower_y"};
+}
+
+std::optional<Vec2d> plate_tower_position(const DynamicPrintConfig& config, int index)
+{
+    const auto* x = config.option<ConfigOptionFloats>(tower_keys[0]);
+    const auto* y = config.option<ConfigOptionFloats>(tower_keys[1]);
+    if (!x || !y || x->values.empty() || y->values.empty() || index < 0) return std::nullopt;
+    // As Print reads it: an index past the end reads the first entry.
+    return Vec2d(x->get_at(size_t(index)), y->get_at(size_t(index)));
+}
+
+void set_plate_tower_position(DynamicPrintConfig& config, const Vec2d& position)
+{
+    for (int axis = 0; axis < 2; ++axis)
+        if (auto* values = config.option<ConfigOptionFloats>(tower_keys[axis])) values->values = {position[axis]};
+}
+
+void keep_plate_tower_position(DynamicPrintConfig& config, int index)
+{
+    if (const auto position = plate_tower_position(config, index)) set_plate_tower_position(config, *position);
+}
+
+void set_plate_tower_positions(DynamicPrintConfig& config, const std::vector<std::optional<Vec2d>>& positions)
+{
+    if (positions.empty()) return;
+    for (int axis = 0; axis < 2; ++axis) {
+        auto* option = config.option<ConfigOptionFloats>(tower_keys[axis]);
+        if (!option || option->values.empty()) continue;
+        std::vector<double> values(positions.size());
+        for (size_t i = 0; i < positions.size(); ++i)
+            values[i] = positions[i] ? (*positions[i])[axis] : option->get_at(i);
+        option->values = std::move(values);
+    }
 }
 
 const std::vector<std::string>& plate_process_edit_keys()

@@ -39,6 +39,7 @@
 #include <algorithm>
 #include <utility>
 #include <limits>
+#include <optional>
 #include <miniz.h>
 #include <nlohmann/json.hpp>
 
@@ -583,6 +584,58 @@ TEST_CASE("Connection details and other plates' tower positions do not change a 
     auto moved = setup;
     moved.set_key_value("wipe_tower_x", new ConfigOptionFloats({10., 25.}));
     CHECK_FALSE(sources.keeps(7, 1, moved, options, {}));
+
+    // A setup keeping only its own position reads it at the plate's index, before and after.
+    auto own = setup;
+    own.set_key_value("wipe_tower_x", new ConfigOptionFloats({20.}));
+    own.set_key_value("wipe_tower_y", new ConfigOptionFloats({40.}));
+    sources.record(8, 1, own, options, {});
+    CHECK(sources.keeps(8, 2, own, options, {}));
+    auto own_moved = own;
+    own_moved.set_key_value("wipe_tower_x", new ConfigOptionFloats({25.}));
+    CHECK_FALSE(sources.keeps(8, 1, own_moved, options, {}));
+}
+
+TEST_CASE("A plate's kept tower position reads the same at every plate index", "[PlatePrintSetup]")
+{
+    // A setup saved before plates kept their own position: index-shaped, with
+    // stale entries for the other plates.
+    DynamicPrintConfig config;
+    config.set_key_value("wipe_tower_x", new ConfigOptionFloats({91., 20., 92.}));
+    config.set_key_value("wipe_tower_y", new ConfigOptionFloats({93., 50., 94.}));
+    const auto own = plate_tower_position(config, 1);
+    REQUIRE(own);
+    CHECK_THAT(own->x(), Catch::Matchers::WithinAbs(20., 1e-12));
+    CHECK_THAT(own->y(), Catch::Matchers::WithinAbs(50., 1e-12));
+
+    keep_plate_tower_position(config, 1);
+    for (int index : {0, 1, 2, 5}) {
+        const auto read = plate_tower_position(config, index);
+        REQUIRE(read);
+        CHECK_THAT(read->x(), Catch::Matchers::WithinAbs(20., 1e-12));
+        CHECK_THAT(read->y(), Catch::Matchers::WithinAbs(50., 1e-12));
+    }
+    CHECK_FALSE(plate_tower_position(DynamicPrintConfig(), 0));
+}
+
+TEST_CASE("Saved tower positions hold each plate's own position at its index", "[PlatePrintSetup]")
+{
+    DynamicPrintConfig config;
+    config.set_key_value("wipe_tower_x", new ConfigOptionFloats({7., 8., 9., 11.}));
+    config.set_key_value("wipe_tower_y", new ConfigOptionFloats({17., 18., 19., 21.}));
+    // The second plate has no position of its own, so it keeps its entry.
+    set_plate_tower_positions(config, {Vec2d(10., 40.), std::nullopt, Vec2d(30., 60.)});
+    const auto check = [&config](const char* key, const std::vector<double>& expected) {
+        const auto& values = config.option<ConfigOptionFloats>(key)->values;
+        REQUIRE(values.size() == expected.size());
+        for (size_t i = 0; i < expected.size(); ++i) CHECK_THAT(values[i], Catch::Matchers::WithinAbs(expected[i], 1e-12));
+    };
+    check("wipe_tower_x", {10., 8., 30.});
+    check("wipe_tower_y", {40., 18., 60.});
+
+    // Without plates there is nothing to place.
+    set_plate_tower_positions(config, {});
+    check("wipe_tower_x", {10., 8., 30.});
 }
 
 TEST_CASE("A plate using the shared presets keeps its slice while its plate options and objects are unchanged", "[PlatePrintSetup]")

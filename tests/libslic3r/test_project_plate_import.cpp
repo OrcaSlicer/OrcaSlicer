@@ -147,16 +147,19 @@ TEST_CASE("Each imported plate keeps its own prime tower position in the appende
     incoming.plates[1].print_setup.config.set_key_value("wipe_tower_y", new ConfigOptionFloats({70.}));
     constexpr int first = 3;
     prepare_project_plate_import(incoming.model, incoming.plates, incoming.plates[0].print_setup.config, Vec2d(1000., 0.), first);
-    // Each plate reads its tower at its own index in the combined project.
-    const auto tower = [&](size_t plate, const char* key) {
-        const auto& values = incoming.plates[plate].print_setup.config.option<ConfigOptionFloats>(key)->values;
-        REQUIRE(values.size() == first + incoming.plates.size());
-        return values[first + plate];
+    // Each plate reads its tower at its own index in the combined project, and
+    // keeps it when the combined project's plates are renumbered.
+    const auto tower = [&](size_t plate, int index) {
+        const auto position = plate_tower_position(incoming.plates[plate].print_setup.config, index);
+        REQUIRE(position);
+        return *position;
     };
-    CHECK_THAT(tower(0, "wipe_tower_x"), WithinAbs(10., 1e-12));
-    CHECK_THAT(tower(0, "wipe_tower_y"), WithinAbs(30., 1e-12));
-    CHECK_THAT(tower(1, "wipe_tower_x"), WithinAbs(20., 1e-12));
-    CHECK_THAT(tower(1, "wipe_tower_y"), WithinAbs(70., 1e-12));
+    for (int index : {first, first + 1, 0}) {
+        CHECK_THAT(tower(0, index).x(), WithinAbs(10., 1e-12));
+        CHECK_THAT(tower(0, index).y(), WithinAbs(30., 1e-12));
+        CHECK_THAT(tower(1, index).x(), WithinAbs(20., 1e-12));
+        CHECK_THAT(tower(1, index).y(), WithinAbs(70., 1e-12));
+    }
 }
 
 TEST_CASE("Imports stay within the project plate limit", "[ProjectPlateImport]")
