@@ -11,6 +11,7 @@
 #include "GUI_Colors.hpp"
 #include "Plater.hpp"
 #include "PartPlate.hpp"
+#include "PlateEditingContext.hpp"
 #include "BitmapCache.hpp"
 #include "Camera.hpp"
 #include "ViewportLighting.hpp"
@@ -724,8 +725,7 @@ void GLVolume::simple_render(GLShaderProgram* shader, ModelObjectPtrs& model_obj
             // Unassigned geometry must not borrow another plate's material identity.
             filament_config = nullptr;
             if (owner >= 0) {
-                filament_config = owner == plates.get_curr_plate_index() ? plater->config() :
-                    &plates.get_plate(owner)->print_setup().config;
+                filament_config = &plater->editing().config(owner);
                 const auto* colors = filament_config ? filament_config->option<ConfigOptionStrings>("filament_colour") : nullptr;
                 if (colors && !colors->values.empty()) {
                     extruder_colors.assign(colors->values.size(), ColorRGBA());

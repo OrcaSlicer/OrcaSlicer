@@ -1727,6 +1727,7 @@ void GCodeViewer::load_as_gcode(const GCodeProcessorResult& gcode_result, const 
     // send data to the viewer
     m_viewer.reset_default_extrusion_roles_colors();
     m_viewer.load(std::move(data));
+    BOOST_LOG_TRIVIAL(info) << "Preview GPU allocation: " << m_viewer.get_used_gpu_memory() << " bytes; analytical vertices: " << m_viewer.get_vertices_count();
     m_applied_toolpath_palette.clear();
     m_selected_line_type = -1;
 

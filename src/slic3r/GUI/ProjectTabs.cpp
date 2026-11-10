@@ -27,6 +27,10 @@
 #include "DesignTokens.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/Utils.hpp"
+#include "libslic3r/Format/ProjectRecovery.hpp"
+#include "slic3r/Utils/UndoRedo.hpp"
+#include "Jobs/BoostThreadWorker.hpp"
+#include "Jobs/Worker.hpp"
 #include <nlohmann/json.hpp>
 #include <fstream>
 #include <exception>
@@ -38,8 +42,12 @@
 #endif
 
 #include <algorithm>
+#include <functional>
 #include <utility>
+#include <vector>
 #include <boost/filesystem/operations.hpp>
+#include <boost/log/trivial.hpp>
+#include <boost/system/error_code.hpp>
 #include <wx/menu.h>
 #include <wx/dcbuffer.h>
 #include <wx/graphics.h>
@@ -292,6 +300,8 @@ struct ProjectTabs::Workspace
 #ifdef SLIC3R_CAD
     LazyPage<DesignPanel>* design {nullptr};
 #endif
+    // Changes made elsewhere for this project while it was hidden.
+    std::vector<std::function<void()>> when_active;
 };
 
 struct ProjectTabs::UI
@@ -300,6 +310,8 @@ struct ProjectTabs::UI
     wxScrolledWindow* scroll;
     wxBoxSizer* tabs;
     wxTimer timer;
+    // Recovery must not occupy the Plater worker whose busy state gates editing.
+    std::unique_ptr<Worker> recovery_worker;
     Button* add {nullptr};
     Button* list {nullptr};
     bool dark {false};
@@ -498,6 +510,13 @@ bool ProjectTabs::activate(std::size_t index)
         m_frame.Layout();
         committed = true;
         m_switching = false;
+        // The incoming plate setup was captured when this project was hidden. Apply
+        // deferred changes before an edit can capture it again.
+        for (auto& task : std::exchange(incoming.when_active, {})) {
+            try { task(); } catch (const std::exception& error) {
+                BOOST_LOG_TRIVIAL(error) << "Could not update the reopened project: " << error.what();
+            }
+        }
         refresh();
         return true;
     } catch (const std::exception& error) {
@@ -709,6 +728,7 @@ bool ProjectTabs::close(std::size_t index)
 
 void ProjectTabs::dispose(Workspace& workspace)
 {
+    if (m_ui->recovery_worker) m_ui->recovery_worker->wait_for_idle();
     workspace.plater->shutdown_project();
 #ifdef SLIC3R_CAD
     if (workspace.design) {
@@ -814,6 +834,13 @@ std::vector<Plater*> ProjectTabs::workspaces() const
     return result;
 }
 
+void ProjectTabs::run_when_active(Plater* owner, std::function<void()> task)
+{
+    if (owner && owner->is_active_project()) { task(); return; }
+    for (const auto& w : m_workspaces)
+        if (w->plater == owner) { w->when_active.push_back(std::move(task)); return; }
+}
+
 void ProjectTabs::layout_tabs()
 {
     if (m_shutdown || !m_ui->add || !m_ui->list) return;
@@ -852,7 +879,8 @@ void ProjectTabs::layout_tabs()
 void ProjectTabs::refresh()
 {
     if (m_shutdown || m_creating || m_switching || wxGetApp().is_closing()) return;
-    pump_slice_queue();
+    if (m_ui->recovery_worker) m_ui->recovery_worker->process_events();
+    m_slice_queue.pump(*this);
     bool layout_changed = false;
     bool selection_changed = false;
     for (std::size_t i = 0; i < m_workspaces.size(); ++i) {
@@ -934,49 +962,43 @@ void ProjectTabs::refresh()
     write_session();
 }
 
+std::uint64_t ProjectTabs::project_id(const Plater* owner) const
+{
+    const auto found = std::find_if(m_workspaces.begin(), m_workspaces.end(), [owner](const auto& w) { return w->plater == owner; });
+    return found == m_workspaces.end() ? 0 : (*found)->id;
+}
+
 void ProjectTabs::queue_slice(Plater* owner)
 {
-    for (const auto& w : m_workspaces)
-        if (w->plater == owner) { m_slice_queue.enqueue(w->id); return; }
+    if (const auto id = project_id(owner)) m_slice_queue.enqueue(id);
 }
 
 void ProjectTabs::cancel_slice(Plater* owner)
 {
-    for (const auto& w : m_workspaces) {
-        if (w->plater != owner) continue;
-        if (m_slice_queue.current().project == w->id) m_slice_started = false;
-        m_slice_queue.cancel(w->id);
-        return;
-    }
+    if (const auto id = project_id(owner)) m_slice_queue.cancel(id);
 }
 
 bool ProjectTabs::can_start_slice(const Plater* owner) const
 {
-    if (changing() || m_shutdown) return false;
-    const auto ticket = m_slice_queue.current();
-    for (const auto& w : m_workspaces) {
-        if (w->plater != owner && w->plater->slice_worker_running()) return false;
-        if (w->plater == owner && ticket.project && ticket.project != w->id) return false;
-    }
-    return true;
+    return !changing() && !m_shutdown && m_slice_queue.may_start(project_id(owner), *this);
 }
 
-void ProjectTabs::pump_slice_queue()
+bool ProjectTabs::batch_running(std::uint64_t project) const
 {
-    const auto ticket = m_slice_queue.current();
-    if (!ticket.project) return;
-    const auto found = std::find_if(m_workspaces.begin(), m_workspaces.end(),
-        [ticket](const auto& w) { return w->id == ticket.project; });
-    if (found == m_workspaces.end() || !(*found)->plater->slice_batch_running()) {
-        m_slice_queue.complete(ticket);
-        m_slice_started = false;
-        return;
-    }
-    if (m_slice_started) return;
+    return std::any_of(m_workspaces.begin(), m_workspaces.end(),
+        [project](const auto& w) { return w->id == project && w->plater->slice_batch_running(); });
+}
+
+bool ProjectTabs::worker_running(std::uint64_t except) const
+{
+    return std::any_of(m_workspaces.begin(), m_workspaces.end(),
+        [except](const auto& w) { return w->id != except && w->plater->slice_worker_running(); });
+}
+
+void ProjectTabs::continue_batch(std::uint64_t project)
+{
     for (const auto& w : m_workspaces)
-        if (w->plater->slice_worker_running()) return;
-    m_slice_started = true;
-    (*found)->plater->continue_queued_slice();
+        if (w->id == project) { w->plater->continue_queued_slice(); return; }
 }
 
 void ProjectTabs::project_list()
@@ -1040,6 +1062,9 @@ void ProjectTabs::move(Plater* owner, int direction)
 
 bool ProjectTabs::checkpoint(Plater* owner, bool force)
 {
+    // Explicit project switches and recreation require a completed checkpoint.
+    // Finish any automatic writer before another save can replace its archive.
+    if (m_ui->recovery_worker) m_ui->recovery_worker->wait_for_idle();
     if (!owner || !owner->is_active_project()) return false;
     const auto found = std::find_if(m_workspaces.begin(), m_workspaces.end(), [owner](const auto& w) { return w->plater == owner; });
     if (found == m_workspaces.end()) return false;
@@ -1052,6 +1077,48 @@ bool ProjectTabs::checkpoint(Plater* owner, bool force)
         if (rename_file(temporary.string(), path.string())) return false;
         owner->up_to_date(true, true);
         return true;
+    } catch (const std::exception&) { return false; }
+}
+
+bool ProjectTabs::checkpoint_async(Plater* owner)
+{
+    if (!owner || !owner->is_active_project() || m_shutdown || m_switching || m_creating) return false;
+    try {
+        if (!m_ui->recovery_worker)
+            m_ui->recovery_worker = std::make_unique<BoostThreadWorker>(nullptr, "project_recovery");
+        m_ui->recovery_worker->process_events();
+        // One writer bounds memory use and prevents concurrent replacement of a checkpoint.
+        if (!m_ui->recovery_worker->is_idle()) return true;
+        const auto found = std::find_if(m_workspaces.begin(), m_workspaces.end(), [owner](const auto& w) { return w->plater == owner; });
+        if (found == m_workspaces.end()) return false;
+        if (!owner->is_project_dirty() || owner->up_to_date(false, true)) return true;
+        auto snapshot = owner->prepare_recovery_snapshot();
+        const auto project = owner->model().id().id;
+        const auto timestamp = owner->undo_redo_stack_main().active_snapshot_time();
+        const auto revision = Slic3r::other_changes_revision(project);
+        const auto path = boost::filesystem::path((*found)->checkpoint);
+        auto written = std::make_shared<bool>(false);
+        return queue_job(*m_ui->recovery_worker,
+            [snapshot = std::move(snapshot), path, written](Job::Ctl& ctl) mutable {
+                ScopeGuard release([&snapshot] { snapshot.reset(); });
+                if (ctl.was_canceled()) return;
+                boost::system::error_code ec;
+                boost::filesystem::create_directories(path.parent_path(), ec);
+                if (ec) return;
+                const auto temporary = path.parent_path() / "checkpoint.tmp.3mf";
+                *written = snapshot->write(temporary.string(), [&ctl] { return ctl.was_canceled(); }) &&
+                    !ctl.was_canceled() && !rename_file(temporary.string(), path.string());
+            },
+            [this, owner, project, timestamp, revision, written](bool canceled, std::exception_ptr& error) {
+                const bool success = *written && !canceled && !error;
+                error = nullptr; // Leave the previous checkpoint intact and retry on the next backup tick.
+                if (!success || m_shutdown) return;
+                const auto current = std::find_if(m_workspaces.begin(), m_workspaces.end(), [owner](const auto& w) { return w->plater == owner; });
+                if (current != m_workspaces.end() && owner->model().id().id == project &&
+                    owner->undo_redo_stack_main().active_snapshot_time() == timestamp &&
+                    Slic3r::other_changes_revision(project) == revision)
+                    owner->up_to_date(true, true);
+            });
     } catch (const std::exception&) { return false; }
 }
 
@@ -1173,6 +1240,7 @@ bool ProjectTabs::restore_session()
 void ProjectTabs::shutdown()
 {
     if (m_shutdown) return;
+    if (m_ui->recovery_worker) m_ui->recovery_worker->wait_for_idle();
     write_session(!m_recreating);
     m_shutdown = true;
     m_ui->timer.Stop();

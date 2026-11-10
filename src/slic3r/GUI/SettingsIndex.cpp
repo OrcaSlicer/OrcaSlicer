@@ -141,20 +141,14 @@ void SettingsIndex::init(std::vector<InputInfo> input_values)
     sort_options();
 }
 
-bool SettingsIndex::apply(DynamicPrintConfig *config, Preset::Type type, ConfigOptionMode mode)
+void SettingsIndex::apply(DynamicPrintConfig *config, Preset::Type type, ConfigOptionMode mode)
 {
-    // m_all_modes is a separate consumer (the Speed Dial), so "nothing initialised yet" means both
-    // views are empty - the mode-filtered m_options can be empty while m_all_modes is not.
-    if (m_options.empty() && m_all_modes.empty()) return false;
-
     m_options.erase(std::remove_if(m_options.begin(), m_options.end(), [type](Option opt) { return opt.type == type; }), m_options.end());
     m_all_modes.erase(std::remove_if(m_all_modes.begin(), m_all_modes.end(), [type](Option opt) { return opt.type == type; }), m_all_modes.end());
 
     append_options(config, type, mode);
 
     sort_options();
-
-    return true;
 }
 
 const Option &SettingsIndex::get_option(const std::string &opt_key, Preset::Type type, int &variant_index) const

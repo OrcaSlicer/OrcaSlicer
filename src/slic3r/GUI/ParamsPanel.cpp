@@ -9,7 +9,7 @@
 ///////////////////////////////////////////////////////////////////////////
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/Preset.hpp"
-#include "libslic3r/PlatePrintSetup.hpp"
+#include "libslic3r/ProjectProcessSettings.hpp"
 #include "ParamsPanel.hpp"
 #include "Tab.hpp"
 #include "MainFrame.hpp"
@@ -754,15 +754,30 @@ void ParamsPanel::set_active_tab(wxPanel* tab)
             _L("This plate") : _L("Global"));
     }
     Tab* cur_tab = dynamic_cast<Tab *> (tab);
+    if (is_prepare_sidebar() && wxGetApp().plater()->get_partplate_list().independent_setups() &&
+        wxGetApp().sidebar().settings_scope() == ProcessSettingsScope::Object &&
+        wxGetApp().plater()->get_selection().is_empty()) {
+        // Keep the browser available without exposing the preceding plate's
+        // settings or falling back to native per-plate overrides. Retain the
+        // cached tab so idle prebuilding does not repeatedly open a default page.
+        Show(false);
+        m_top_panel->Hide();
+        wxGetApp().sidebar().show_object_list(true);
+        GetParent()->Layout();
+        return;
+    }
+    if (is_prepare_sidebar()) m_top_panel->Show();
     if (cur_tab == m_tab_print && wxGetApp().plater()->get_partplate_list().independent_setups() &&
-        wxGetApp().sidebar().settings_scope() <= ProcessSettingsScope::Stage) {
+        (wxGetApp().sidebar().settings_scope() != ProcessSettingsScope::Plate &&
+         wxGetApp().sidebar().settings_scope() != ProcessSettingsScope::Object)) {
         show_cascade_scope();
         return;
     }
 
     if (cur_tab == nullptr) {
         if (wxGetApp().plater()->get_partplate_list().independent_setups() &&
-            wxGetApp().sidebar().settings_scope() <= ProcessSettingsScope::Stage) {
+            (wxGetApp().sidebar().settings_scope() != ProcessSettingsScope::Plate &&
+         wxGetApp().sidebar().settings_scope() != ProcessSettingsScope::Object)) {
             show_cascade_scope();
             return;
         }
@@ -892,6 +907,7 @@ void ParamsPanel::show_cascade_scope()
     auto& plates = wxGetApp().plater()->get_partplate_list();
     if (!plates.independent_setups()) { m_mode_region->Show(); return; }
     const auto scope = wxGetApp().sidebar().settings_scope();
+    m_top_panel->Show();
     m_mode_region->Hide();
     if (scope == ProcessSettingsScope::Object) {
         set_scope_selection(m_mode_region, 1);
@@ -899,24 +915,14 @@ void ParamsPanel::show_cascade_scope()
     } else if (scope == ProcessSettingsScope::Plate) {
         set_scope_selection(m_mode_region, 0);
         set_active_tab(nullptr);
+        // Object fields share pooled controls with the plate editor. Restore
+        // their displayed values without bypassing the native activation path.
+        static_cast<Tab*>(m_tab_print)->reload_config();
         wxGetApp().sidebar().show_object_list(false);
     } else {
-        const auto& scopes = plates.process_scopes();
-        const auto scope_selection = plates.workspace_selection();
-        const auto stage = scope != ProcessSettingsScope::Stage || scope_selection.empty() ? std::string{} :
-            plates.get_plate(scope_selection.front())->stage_id();
-        DynamicPrintConfig overrides = scopes.project;
-        if (!stage.empty()) {
-            const auto found = scopes.stages.find(stage);
-            overrides = found == scopes.stages.end() ? DynamicPrintConfig{} : found->second;
-        }
-        // Native plate options do not take part in the Project and Stage values.
-        std::vector<PlateProcessCascade> cascade;
-        for (int i = 0; i < plates.get_plate_count(); ++i)
-            cascade.push_back({plates.process_setup(i), {}, plates.get_plate(i)->stage_id()});
-        const auto view = process_scope_view(cascade, scopes, stage);
+        const auto view = wxGetApp().sidebar().settings_scope_view();
         if (view.values.empty()) return;
-        m_tab_scope->load_scope(view.values, view.inherited, overrides, view.mixed, view.mixed_inherited);
+        m_tab_scope->load_scope(view.values, view.inherited, wxGetApp().sidebar().settings_scope_changes(), view.mixed, view.mixed_inherited);
         m_tab_scope->restore_last_select_item();
         wxGetApp().sidebar().show_object_list(false);
     }
@@ -931,6 +937,8 @@ void ParamsPanel::switch_to_global()
 
 void ParamsPanel::switch_to_object(bool with_tips)
 {
+    if (wxGetApp().plater()->get_partplate_list().independent_setups())
+        wxGetApp().sidebar().select_settings_scope(ProcessSettingsScope::Object);
     set_scope_selection(m_mode_region, 1);
     set_active_tab(nullptr);
     if (with_tips) {
@@ -969,6 +977,7 @@ void ParamsPanel::notify_object_config_changed()
 
 void ParamsPanel::switch_to_object_if_has_object_configs()
 {
+    if (wxGetApp().plater()->get_partplate_list().independent_setups()) return;
     if (m_has_object_config)
         set_scope_selection(m_mode_region, 1);
     set_active_tab(nullptr);

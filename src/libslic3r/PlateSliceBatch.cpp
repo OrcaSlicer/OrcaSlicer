@@ -7,23 +7,35 @@
 
 namespace Slic3r {
 
+bool PlateScope::contains(ObjectID id, const std::string& stage) const
+{
+    if (id.invalid()) return false;
+    switch (kind) {
+    case SliceScope::Project: return true;
+    case SliceScope::Plate: return id == plate;
+    case SliceScope::Stage: return !stage_id.empty() && stage == stage_id;
+    }
+    return false;
+}
+
+std::vector<ObjectID> PlateScope::jobs(const std::vector<PlateSliceCandidate>& candidates, bool include_valid) const
+{
+    std::vector<ObjectID> jobs;
+    std::set<ObjectID> seen;
+    for (const auto& candidate : candidates) {
+        if (!seen.insert(candidate.plate_id).second) continue;
+        if (contains(candidate.plate_id, candidate.stage_id) && candidate.printable && (include_valid || !candidate.result_valid))
+            jobs.push_back(candidate.plate_id);
+    }
+    return jobs;
+}
+
 void PlateSliceBatch::begin(const std::vector<PlateSliceCandidate>& candidates, SliceScope scope,
                             ObjectID active_plate, const std::string& stage_id, bool force)
 {
     ++m_generation;
-    m_state = State::Idle;
-    m_targets.clear();
     m_completed = 0;
-    m_total = 0;
-    std::set<ObjectID> seen;
-    for (const auto& candidate : candidates) {
-        if (candidate.plate_id.invalid() || !seen.insert(candidate.plate_id).second) continue;
-        const bool selected = scope == SliceScope::Project ||
-            (scope == SliceScope::Plate && candidate.plate_id == active_plate) ||
-            (scope == SliceScope::Stage && !stage_id.empty() && candidate.stage_id == stage_id);
-        if (selected && candidate.printable && (force || !candidate.result_valid))
-            m_targets.push_back(candidate.plate_id);
-    }
+    m_targets = PlateScope{scope, active_plate, stage_id}.jobs(candidates, force);
     m_total = m_targets.size();
     m_state = m_total == 0 ? State::Completed : State::Running;
 }

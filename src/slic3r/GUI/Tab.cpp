@@ -1,6 +1,8 @@
 //#include "slic3r/Utils/Serial.hpp"
 #include "Tab.hpp"
+#include <cfloat>
 #include "libslic3r/PlatePrintSetup.hpp"
+#include "libslic3r/ProjectProcessSettings.hpp"
 #include "DesignTokens.hpp"
 #include "Typography.hpp"
 #include "PresetHints.hpp"
@@ -100,6 +102,7 @@
 #include "slic3r/plugin/PluginManager.hpp"
 #include "Plater.hpp"
 #include "PartPlate.hpp"
+#include "PlateEditingContext.hpp"
 #include "ParamsDialog.hpp"
 #include "MainFrame.hpp"
 #include "format.hpp"
@@ -202,8 +205,8 @@ public:
     void set_change_count(std::size_t count, bool inherited = false)
     {
         if (m_reset) {
-            const wxString text = inherited ? (count == 0 ? _L("Uses inherited settings") : format_wxstr(
-                _L_PLURAL("%1% setting overridden on this plate", "%1% settings overridden on this plate", count), count)) :
+            const wxString text = inherited ? (count == 0 ? _L("No plate changes") : format_wxstr(
+                _L_PLURAL("%1% plate change", "%1% plate changes", count), count)) :
                 count == 0 ? _L("Matches preset") : format_wxstr(
                 _L_PLURAL("%1% change from preset", "%1% changes from preset", count), count);
             m_changes->SetLabel(text);
@@ -975,13 +978,9 @@ DynamicPrintConfig Tab::inherited_process_values() const
     auto* plater = wxGetApp().plater();
     if (m_type != Preset::TYPE_PRINT || !is_prepare_sidebar() || !plater || !plater->get_partplate_list().independent_setups())
         return {};
-    auto& plates = plater->get_partplate_list();
-    const auto* plate = plates.get_curr_plate();
-    if (!plate) return {};
-    // A plate without a cascade yet derives one from its preset, as editing does.
-    if (plate->print_setup().process_base.empty())
-        return inherited_process_settings(plates.process_setup(plates.get_curr_plate_index()), plates.process_scopes(), plate->stage_id());
-    return inherited_process_settings(plate->print_setup(), plates.process_scopes(), plate->stage_id());
+    const auto& plates = plater->get_partplate_list();
+    if (!plates.get_curr_plate()) return {};
+    return plates.process().inherited(plates.get_curr_plate_index());
 }
 
 bool Tab::has_changes_to_reset() const
@@ -1294,6 +1293,26 @@ void Tab::update_label_colours()
 
 void Tab::decorate()
 {
+    if (m_inherited_baseline)
+        m_tt_value_revert = format_wxstr(_L("Return to %1%."), wxGetApp().sidebar().settings_source_name());
+    else if (dynamic_cast<TabPrintScope*>(this))
+        m_tt_value_revert = wxGetApp().sidebar().settings_scope() == ProcessSettingsScope::Batch ?
+            _L("Remove this pending change.") : _L("Return to the print preset value.");
+    else
+        m_tt_value_revert = _L("Click to drop current modifications and reset to saved value.");
+    auto source_values = inherited_process_values();
+    wxString source_name;
+    std::vector<std::string> mixed_source;
+    const bool scope_editor = dynamic_cast<TabPrintScope*>(this) != nullptr;
+    const bool pending_batch = scope_editor && wxGetApp().sidebar().settings_scope() == ProcessSettingsScope::Batch;
+    if (!source_values.empty()) source_name = wxGetApp().sidebar().settings_source_name();
+    else if (scope_editor && wxGetApp().plater()->get_partplate_list().independent_setups()) {
+        const auto view = wxGetApp().sidebar().settings_scope_view();
+        source_values = view.inherited;
+        mixed_source = view.mixed_inherited;
+        const auto& setup = wxGetApp().plater()->get_partplate_list().get_curr_plate()->print_setup();
+        source_name = setup.config.has("print_settings_id") ? from_u8(setup.config.opt_string("print_settings_id")) : _L("the embedded print preset");
+    }
     for (const auto& opt : m_options_list)
     {
         Field*      field = nullptr;
@@ -1385,6 +1404,44 @@ void Tab::decorate()
             continue;
         }
 
+        // Fields are pooled and reused across printers. Refresh their source
+        // along with their value instead of retaining a previous plate's tooltip.
+        if (const auto* value = source_values.option(opt.first)) {
+            const auto* def = print_config_def.get(opt.first);
+            if (def) {
+                const bool mixed = std::find(mixed_source.begin(), mixed_source.end(), opt.first) != mixed_source.end();
+                wxString shown = mixed ? _L("Different values on these plates") : from_u8(value->serialize());
+                if (!mixed && value->type() == coBool) shown = value->getBool() ? _L("Enabled") : _L("Disabled");
+                if (!mixed && !def->sidetext.empty() && !shown.EndsWith("%") && value->type() != coBool)
+                    shown += " " + (def->sidetext == "mm or %" ? _L("mm") : _L(def->sidetext));
+                wxString field_source = source_name;
+                if (m_inherited_baseline) {
+                    const auto& plates = wxGetApp().plater()->get_partplate_list();
+                    const auto& setup = plates.get_curr_plate()->print_setup();
+                    const auto source = plates.process().source_of(plates.get_curr_plate_index(), opt.first);
+                    switch (source.layer) {
+                    case ProcessValueSource::Layer::Shared: field_source = from_u8(source.name); break;
+                    case ProcessValueSource::Layer::Stage: {
+                        const auto named = std::find_if(plates.stages().begin(), plates.stages().end(), [&](const auto& item) { return item.id == source.name; });
+                        field_source = named == plates.stages().end() ? _L("this stage's shared settings") : from_u8(named->name);
+                        break;
+                    }
+                    case ProcessValueSource::Layer::Project: field_source = _L("this project's shared settings"); break;
+                    case ProcessValueSource::Layer::Preset:
+                        field_source = setup.config.has("print_settings_id") ? from_u8(setup.config.opt_string("print_settings_id")) : _L("the embedded print preset");
+                    }
+                }
+                wxString tooltip = _L(def->tooltip) + "\n\n" + (pending_batch ?
+                    format_wxstr(_L("Before this edit: %1%"), shown) : format_wxstr(_L("From %1%: %2%"), field_source, shown));
+                if (value->type() != coBool && value->type() != coEnum && def->min > -FLT_MAX && def->max < FLT_MAX)
+                    tooltip += "\n" + format_wxstr(_L("Range: %1% to %2%"), double_to_string(def->min), double_to_string(def->max));
+                if (auto* window = field->getWindow()) {
+                    window->SetToolTip(tooltip);
+                    for (auto* child : window->GetChildren()) child->SetToolTip(tooltip);
+                }
+                if (auto* line = get_line(opt.first)) line->label_tooltip = tooltip;
+            }
+        }
         field->m_is_nonsys_value = is_nonsys_value;
         field->m_is_modified_value = is_modified_value;
         field->set_undo_bitmap(icon);
@@ -1457,6 +1514,14 @@ void Tab::update_changed_ui()
                 dirty_options.push_back(key);
     }
 
+    if (m_inherited_baseline) {
+        // Explicit values stay changes even where they equal the source, except on a following plate.
+        const auto& process = wxGetApp().plater()->get_partplate_list().get_curr_plate()->print_setup().process;
+        if (process.source() != ProcessSource::Following) {
+            const auto pins = process.overrides().keys();
+            dirty_options.insert(dirty_options.end(), pins.begin(), pins.end());
+        }
+    }
     if (auto* summary = process_summary(this)) {
         const std::set<std::string> changes(dirty_options.begin(), dirty_options.end());
         summary->set_change_count(changes.size(), m_inherited_baseline);
@@ -1869,7 +1934,7 @@ void Tab::update_undo_buttons()
     //m_undo_to_sys_btn-> SetBitmap_(m_is_nonsys_values   ? *m_bmp_non_system : m_bmp_value_lock);
 
     m_undo_btn->SetToolTip(!resettable ? m_ttg_white_bullet : m_inherited_baseline ?
-        _L("Click to return this plate's settings to their inherited values.") :
+        format_wxstr(_L("Return this plate’s changed print settings to %1%."), wxGetApp().sidebar().settings_source_name()) :
         _L("Click to reset all settings to the last saved preset."));
     //m_undo_to_sys_btn->SetToolTip(m_is_nonsys_values ? *m_ttg_non_system : m_ttg_value_lock);
 }
@@ -1888,6 +1953,16 @@ void Tab::on_roll_back_value(const bool to_sys /*= true*/)
         // BBS: restore all pages in preset
         if (!has_changes_to_reset()) return;
         os = osInitValue;
+    }
+
+    // An independent plate returns to the values it inherits from its preset and
+    // the settings it follows. Check them before any field changes.
+    const auto inherited = to_sys ? DynamicPrintConfig{} : inherited_process_values();
+    ProcessSettingsEdit reset;
+    if (!inherited.empty()) {
+        const auto& plates = wxGetApp().plater()->get_partplate_list();
+        reset = plates.process().prepare_reset(plates.get_curr_plate_index());
+        if (!wxGetApp().sidebar().check_process_edit(reset)) return;
     }
 
     m_postpone_update_ui = true;
@@ -1924,10 +1999,10 @@ void Tab::on_roll_back_value(const bool to_sys /*= true*/)
     }
 
     // BBS: restore all pages in preset
-    // An independent plate keeps the values it inherits from its project and stage.
-    if (const auto inherited = to_sys ? DynamicPrintConfig{} : inherited_process_values(); !inherited.empty()) {
+    if (!inherited.empty()) {
         m_config->apply(m_presets->get_selected_preset().config);
         m_config->apply(inherited);
+        wxGetApp().plater()->get_partplate_list().process().apply(std::move(reset));
     } else
         m_presets->discard_current_changes();
 
@@ -3015,7 +3090,7 @@ void Tab::on_value_change(const std::string& opt_key, const boost::any& value)
     // ORCA also update states of plates for plates toolbar. same method exist on Plater::priv::on_select_preset()
     auto* plater = wxGetApp().plater();
     auto& plate_list = plater->get_partplate_list();
-    if (!plater->activating_plate_setup()) {
+    if (!plater->editing().loading()) {
         if (plate_list.independent_setups())
             plate_list.get_curr_plate()->update_slice_result_valid_state(false);
         else
@@ -3231,7 +3306,7 @@ void Tab::on_presets_changed(bool refresh_sidebar)
     // ORCA also update states of plates for plates toolbar. same method exist on Plater::priv::on_select_preset()
     auto* plater = wxGetApp().plater();
     auto& plate_list = plater->get_partplate_list();
-    if (!plater->activating_plate_setup()) {
+    if (!plater->editing().loading()) {
         if (plate_list.independent_setups())
             plate_list.get_curr_plate()->update_slice_result_valid_state(false);
         else
@@ -4501,6 +4576,15 @@ void TabPrintScope::build()
     for (auto& page : m_pages) for (auto& group : page->m_optgroups) {
         group->m_get_sys_config = [this] { return m_inherited; };
         group->m_get_initial_config = [this] { return m_inherited; };
+        group->m_revert_to_source = [this](const std::string& key) {
+            const auto generation = wxGetApp().sidebar().settings_edit_generation();
+            CallAfter([key, generation] {
+                if (wxGetApp().is_closing() || generation != wxGetApp().sidebar().settings_edit_generation()) return;
+                wxGetApp().sidebar().apply_scope_setting(key, nullptr, true);
+                wxGetApp().sidebar().update_settings_scope(true);
+            });
+            return true;
+        };
     }
 }
 
@@ -4524,6 +4608,7 @@ void TabPrintScope::update_custom_dirty(std::vector<std::string>& dirty_options,
     // The baseline shown is the first plate's. When plates inherit different
     // values, a value set here changes at least one of them.
     dirty_options = concat(dirty_options, m_mixed_inherited);
+    dirty_options = concat(dirty_options, m_all_keys);
 }
 
 void TabPrintScope::update()
@@ -4554,8 +4639,9 @@ void TabPrintScope::on_value_change(const std::string& key, const boost::any&)
     std::shared_ptr<const ConfigOption> value(option ? option->clone() : nullptr);
     // Applying can report an error, take a snapshot and reload the print settings,
     // and rebinding the scope can rebuild this page. Finish the field event first.
-    CallAfter([this, key, value, inherit] {
-        if (IsBeingDeleted() || wxGetApp().is_closing()) return;
+    const auto generation = wxGetApp().sidebar().settings_edit_generation();
+    CallAfter([this, key, value, inherit, generation] {
+        if (IsBeingDeleted() || wxGetApp().is_closing() || generation != wxGetApp().sidebar().settings_edit_generation()) return;
         wxGetApp().sidebar().apply_scope_setting(key, value.get(), inherit);
         wxGetApp().sidebar().update_settings_scope(true);
     });
@@ -4563,8 +4649,9 @@ void TabPrintScope::on_value_change(const std::string& key, const boost::any&)
 
 void TabPrintScope::reset_model_config()
 {
-    CallAfter([this] {
-        if (IsBeingDeleted() || wxGetApp().is_closing()) return;
+    const auto generation = wxGetApp().sidebar().settings_edit_generation();
+    CallAfter([this, generation] {
+        if (IsBeingDeleted() || wxGetApp().is_closing() || generation != wxGetApp().sidebar().settings_edit_generation()) return;
         wxGetApp().sidebar().apply_scope_setting({}, nullptr, true);
         wxGetApp().sidebar().update_settings_scope(true);
     });
@@ -4736,14 +4823,12 @@ void TabPrintPlate::on_value_change(const std::string& opt_key, const boost::any
     // The skirt start angle is both a native plate option and a cascaded process
     // setting. Keep the plate's explicit value in step, or the next cascade refresh
     // would replace the native value. The snapshot above covers this change.
-    if (std::find(plate_process_edit_keys().begin(), plate_process_edit_keys().end(), k) != plate_process_edit_keys().end())
-        for (auto plate_item : m_object_configs) {
-            auto* plate = dynamic_cast<PartPlate*>(plate_item.first);
-            if (!plate || plate->print_setup().process_base.empty()) continue;
-            if (m_back_to_sys) plate->print_setup().process_overrides.erase(k);
-            else if (const auto* option = plate_item.second->option(k))
-                plate->print_setup().process_overrides.set_key_value(k, option->clone());
-        }
+    for (auto plate_item : m_object_configs) {
+        auto* plate = dynamic_cast<PartPlate*>(plate_item.first);
+        const auto* option = m_back_to_sys ? nullptr : plate_item.second->option(k);
+        if (plate && (m_back_to_sys || option))
+            wxGetApp().plater()->get_partplate_list().process().record_option(plate->get_index(), k, option);
+    }
     m_back_to_sys = false;
     for (auto plate_item : m_object_configs) {
         plate_item.second->touch();
@@ -10225,6 +10310,20 @@ ConfigOptionsGroupShp Page::new_optgroup(const wxString &title, const wxString &
 //!        });
     };
 
+    optgroup->m_revert_to_source = [tab](const std::string& key) {
+        auto* owner = static_cast<Tab*>(tab);
+        auto* plater = wxGetApp().plater();
+        if (owner->is_ui_update_postponed() || !owner->is_prepare_sidebar() || owner->type() != Preset::TYPE_PRINT || !plater ||
+            !plater->get_partplate_list().independent_setups() ||
+            std::find(plate_process_edit_keys().begin(), plate_process_edit_keys().end(), key) == plate_process_edit_keys().end()) return false;
+        const auto generation = wxGetApp().sidebar().settings_edit_generation();
+        owner->CallAfter([key, generation] {
+            if (wxGetApp().is_closing() || generation != wxGetApp().sidebar().settings_edit_generation()) return;
+            wxGetApp().sidebar().apply_scope_setting(key, nullptr, true);
+            wxGetApp().sidebar().update_settings_scope(true);
+        });
+        return true;
+    };
     optgroup->m_get_initial_config = [tab]() {
         auto* owner = static_cast<Tab*>(tab);
         DynamicPrintConfig config = owner->m_presets->get_selected_preset().config;

@@ -820,6 +820,7 @@ std::string OptionsGroup::pick_plugin(const ConfigOptionDef& opt)
 
 void ConfigOptionsGroup::back_to_initial_value(const std::string& opt_key)
 {
+    if (m_revert_to_source && m_revert_to_source(opt_key)) return;
     if (m_get_initial_config == nullptr)
         return;
     back_to_config_value(m_get_initial_config(), opt_key);

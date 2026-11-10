@@ -8,6 +8,7 @@
 #include "slic3r/Utils/ElegooCanvasPresets.hpp"
 #include "libslic3r/Config.hpp"
 #include "libslic3r/Preset.hpp"
+#include "libslic3r/SavedPrinters.hpp"
 #include "slic3r/Utils/PrintHost.hpp"
 #include "slic3r/Utils/SavedPrinterConnection.hpp"
 #include <memory>
@@ -30,6 +31,63 @@ DynamicPrintConfig configuration(const std::string& model)
     config.set_key_value("nozzle_diameter", new ConfigOptionFloats({0.4}));
     return config;
 }
+}
+
+TEST_CASE("Saved Bambu delivery matches the assigned native device without an upload host", "[SavedPrinterConnection]")
+{
+    DiscoveredPrinter printer{"bambu", "Workshop", "N1", "fixture-bambu", "192.0.2.10", 0, true, "A1 mini"};
+    auto config = configuration("Bambu Lab A1 mini");
+    apply_saved_printer_connection(printer, "fixture-code", config);
+    REQUIRE(config.opt_string("print_host").empty());
+    CHECK(saved_printer_connection_matches(printer, config, printer.serial));
+    CHECK_FALSE(saved_printer_connection_matches(printer, config, "other-bambu"));
+    CHECK_FALSE(saved_printer_connection_matches(printer, config, ""));
+    auto no_identity = printer;
+    no_identity.serial.clear();
+    CHECK_FALSE(saved_printer_connection_matches(no_identity, config, ""));
+    config.set_key_value("print_host", new ConfigOptionString("192.0.2.20"));
+    CHECK_FALSE(saved_printer_connection_matches(printer, config, printer.serial));
+    config.set_key_value("print_host", new ConfigOptionString());
+    config.set_key_value("printer_agent", new ConfigOptionString("orca"));
+    CHECK_FALSE(saved_printer_connection_matches(printer, config, printer.serial));
+}
+
+TEST_CASE("Saved host delivery retains its exact address and port checks", "[SavedPrinterConnection]")
+{
+    const auto vendor = GENERATE("snapmaker", "creality", "elegoo", "flashforge", "moonraker", "octoprint");
+    DiscoveredPrinter printer{vendor, "Workshop", "fixture-model", "fixture-serial", "192.0.2.10", 8088, true, "fixture-preset"};
+    auto config = configuration(printer.model);
+    apply_saved_printer_connection(printer, "fixture-code", config);
+    CHECK(saved_printer_connection_matches(printer, config, ""));
+    CHECK(saved_printer_connection_matches(printer, config, "another-native-device"));
+    config.set_key_value("print_host", new ConfigOptionString("192.0.2.20"));
+    CHECK_FALSE(saved_printer_connection_matches(printer, config, printer.serial));
+    config.set_key_value("print_host", new ConfigOptionString());
+    CHECK_FALSE(saved_printer_connection_matches(printer, config, printer.serial));
+}
+
+TEST_CASE("An applied saved connection keeps each family's agent, print host and web address", "[SavedPrinterConnection]")
+{
+    struct Expected { const char* vendor; const char* host; const char* agent; PrintHostType type; const char* serial; };
+    for (const auto& e : {Expected{"bambu", "", "bbl", htOctoPrint, ""},
+                          Expected{"snapmaker", "192.0.2.10:7125", "snapmaker", htMoonraker, ""},
+                          Expected{"flashforge", "192.0.2.10", "orca", htFlashforge, "fixture-serial"},
+                          Expected{"creality", "192.0.2.10", "crealityprint", htCrealityPrint, ""},
+                          Expected{"moonraker", "192.0.2.10:7125", "moonraker", htMoonraker, ""},
+                          Expected{"octoprint", "192.0.2.10", "orca", htOctoPrint, ""},
+                          Expected{"elegoo", "192.0.2.10", "orca", htElegooLink, ""},
+                          Expected{"unlisted", "192.0.2.10", "orca", htOctoPrint, ""}}) {
+        CAPTURE(e.vendor);
+        DiscoveredPrinter printer{e.vendor, "Workshop", "fixture-model", "fixture-serial", "192.0.2.10", 0, true, "fixture-preset"};
+        auto config = configuration(printer.model);
+        apply_saved_printer_connection(printer, "fixture-code", config);
+        CHECK(config.opt_string("print_host") == e.host);
+        CHECK(config.opt_string("print_host_webui") == (*e.host ? "http://" + std::string(e.host) : std::string()));
+        CHECK(config.opt_string("printer_agent") == e.agent);
+        CHECK(config.option<ConfigOptionEnum<PrintHostType>>("host_type")->value == e.type);
+        CHECK(config.opt_string("flashforge_serial_number") == e.serial);
+        CHECK(config.opt_string("printhost_apikey") == "fixture-code");
+    }
 }
 
 TEST_CASE("Correcting a saved CC2 connection retains its identity and portable setup", "[ElegooLink]")
@@ -230,9 +288,22 @@ public:
     std::deque<std::pair<uint8_t, std::vector<uint8_t>>> replies;
     std::vector<std::pair<uint8_t, std::vector<uint8_t>>> sent;
     int requests_at_commit = -1;
-    void send(uint8_t h, const std::vector<uint8_t>& b) override { sent.emplace_back(h, b); }
+    std::string client = "client";
+    bool acknowledge = true;
+    bool reply_before_ack = false;
+    unsigned withheld_packet_id = 0;
+    void send(uint8_t h, const std::vector<uint8_t>& b) override {
+        sent.emplace_back(h, b);
+        if (h == 50 && acknowledge) {
+            const size_t offset = 2 + (size_t(b[0]) << 8) + b[1];
+            if (((unsigned(b.at(offset)) << 8) | b.at(offset + 1)) == withheld_packet_id) return;
+            const std::pair<uint8_t, std::vector<uint8_t>> ack{64, {b.at(offset), b.at(offset + 1)}};
+            if (reply_before_ack && !replies.empty()) replies.insert(replies.begin() + 1, ack);
+            else replies.push_front(ack);
+        }
+    }
     std::pair<uint8_t, std::vector<uint8_t>> receive() override {
-        if (replies.empty()) throw std::runtime_error("fixture timeout");
+        if (replies.empty()) throw std::runtime_error(timeout_message());
         auto result = replies.front(); replies.pop_front(); return result;
     }
     void commit() override { requests_at_commit = int(requests().size()); }
@@ -240,8 +311,8 @@ public:
     std::vector<nlohmann::json> requests() const {
         std::vector<nlohmann::json> result;
         for (const auto& [h, body] : sent) {
-            if (h != 48) continue;
-            const size_t start = 2 + (size_t(body[0]) << 8) + body[1];
+            if ((h >> 4) != 3) continue;
+            const size_t start = 2 + (size_t(body[0]) << 8) + body[1] + (((h >> 1) & 3) ? 2 : 0);
             auto value = nlohmann::json::parse(body.begin() + start, body.end());
             if (value.contains("method")) result.push_back(std::move(value));
         }
@@ -254,22 +325,23 @@ public:
     }
     void message(const std::string& topic, const nlohmann::json& value, uint8_t header = 48) {
         std::vector<uint8_t> body; elegoo_mqtt_string(body, topic);
+        if (((header >> 1) & 3) == 1) body.insert(body.end(), {0, 77});
         const auto text = value.dump(); body.insert(body.end(), text.begin(), text.end()); replies.emplace_back(header, body);
     }
     void begin() {
-        replies.push_back({32, {0, 0}}); replies.push_back({144, {0, 1, 0, 0}});
-        message("elegoo/fixture-serial/client_req/register_response", {{"client_id", "client"}, {"error", "ok"}});
+        replies.push_back({32, {0, 0}}); replies.push_back({144, {0, 1, 1, 1}});
+        message("elegoo/fixture-serial/" + client + "_req/register_response", {{"client_id", client}, {"error", "ok"}});
     }
     void identity(const std::string& serial = "fixture-serial") {
-        message("elegoo/fixture-serial/client/api_response", {{"id", 1}, {"result", {{"error_code", 0}, {"sn", serial}, {"machine_model", "Centauri Carbon 2"}}}});
+        message("elegoo/fixture-serial/" + client + "/api_response", {{"id", 1}, {"result", {{"error_code", 0}, {"sn", serial}, {"machine_model", "Centauri Carbon 2"}}}});
     }
     void status(const nlohmann::json& external_device = {{"type", 0}}) {
         nlohmann::json result{{"error_code", 0}, {"machine_status", {{"status", 1}}}};
         if (!external_device.is_null()) result["external_device"] = external_device;
-        message("elegoo/fixture-serial/client/api_response", {{"id", 2}, {"result", result}});
+        message("elegoo/fixture-serial/" + client + "/api_response", {{"id", 2}, {"result", result}});
     }
     void start_reply(const nlohmann::json& result, uint8_t header = 48) {
-        message("elegoo/fixture-serial/client/api_response", {{"id", 3}, {"method", 1020}, {"result", result}}, header);
+        message("elegoo/fixture-serial/" + client + "/api_response", {{"id", 3}, {"method", 1020}, {"result", result}}, header);
     }
 };
 nlohmann::json canvas_fixture() {
@@ -486,6 +558,137 @@ TEST_CASE("Canceled CANVAS requests open no transport and empty slots retain no 
 namespace {
 ElegooPrintJob single_filament_job() { return {"plate_1.gcode", true, true, 1}; }
 }
+TEST_CASE("CC2 sessions use the native desktop identity and acknowledged MQTT delivery", "[ElegooLink]")
+{
+    CanvasFixture io;
+    io.client = make_elegoo_client_id();
+    REQUIRE(io.client.size() == 9);
+    CHECK(io.client.substr(0, 5) == "1_PC_");
+    CHECK(io.client.find_first_not_of("0123456789", 5) == std::string::npos);
+    CHECK(io.client != make_elegoo_client_id());
+    io.begin(); io.identity(); io.status(); io.start_reply({{"error_code", 0}}, 50);
+    const auto result = start_elegoo_print(io, "fixture-serial", "code", io.client, single_filament_job());
+    REQUIRE(result.started);
+    // CONNECT and registration must use the same short identity.
+    const auto& connect = io.sent.front().second;
+    REQUIRE(connect.size() >= 12 + io.client.size());
+    CHECK(connect[10] == 0);
+    CHECK(connect[11] == io.client.size());
+    CHECK(std::string(connect.begin() + 12, connect.begin() + 12 + io.client.size()) == io.client);
+    const auto& subscribe = io.sent[1].second;
+    size_t offset = 2; // SUBSCRIBE packet id
+    for (int i = 0; i < 2; ++i) {
+        const size_t size = (size_t(subscribe.at(offset)) << 8) | subscribe.at(offset + 1);
+        offset += 2 + size;
+        CHECK(subscribe.at(offset++) == 1); // request QoS 1 for each reply topic
+    }
+    unsigned expected_id = 2;
+    for (const auto& [header, body] : io.sent) {
+        if ((header >> 4) != 3) continue;
+        CHECK(header == 50); // QoS 1, no retain and no retransmission.
+        const size_t topic_size = (size_t(body[0]) << 8) | body[1];
+        const size_t offset = topic_size + 2;
+        CHECK(((unsigned(body.at(offset)) << 8) | body.at(offset + 1)) == expected_id++);
+        const auto value = nlohmann::json::parse(body.begin() + offset + 2, body.end());
+        if (value.contains("client_id")) {
+            CHECK(value["client_id"] == io.client);
+            CHECK(value["request_id"] == io.client + "_req");
+        }
+    }
+    CHECK(expected_id == 6); // registration, identity, status, one print start
+    CHECK(io.sent.back().first == 64); // acknowledge the printer's QoS 1 response
+}
+
+TEST_CASE("Application replies arriving before delivery acknowledgements remain usable", "[ElegooLink]")
+{
+    CanvasFixture io; io.reply_before_ack = true;
+    io.begin(); io.identity(); io.status(); io.start_reply({{"error_code", 0}}, 50);
+    const auto result = start_elegoo_print(io, "fixture-serial", "code", "client", single_filament_job());
+    CHECK(result.started);
+    CHECK(io.methods() == std::vector<int>{1001, 1002, 1020});
+}
+
+TEST_CASE("CC2 replies accept decimal string ids without accepting unrelated requests", "[ElegooLink]")
+{
+    CanvasFixture io; io.begin();
+    io.message("elegoo/fixture-serial/client/api_response", {{"id", "1"}, {"method", "1001"},
+        {"result", {{"error_code", 0}, {"sn", "fixture-serial"}, {"machine_model", "Centauri Carbon 2"}}}});
+    io.message("elegoo/fixture-serial/client/api_response", {{"id", "2"}, {"method", "1002"},
+        {"result", {{"error_code", 0}, {"external_device", {{"type", 0}}}}}});
+    for (const auto& id : {nlohmann::json("03"), nlohmann::json("3junk"), nlohmann::json(3.0), nlohmann::json(true), nlohmann::json("99")})
+        io.message("elegoo/fixture-serial/client/api_response", {{"id", id}, {"result", {{"error_code", 109}}}});
+    io.message("elegoo/fixture-serial/client/api_response", {{"id", "3"}, {"method", "1020"}, {"result", {{"error_code", 0}}}});
+    const auto result = start_elegoo_print(io, "fixture-serial", "code", "client", single_filament_job());
+    CHECK(result.started);
+    CHECK(io.methods() == std::vector<int>{1001, 1002, 1020});
+}
+
+TEST_CASE("A matching already registered reply permits the verified CC2 session", "[ElegooLink]")
+{
+    CanvasFixture io; io.begin();
+    io.replies.pop_back();
+    io.message("elegoo/fixture-serial/client_req/register_response", {{"client_id", "client"}, {"error", "already registered"}});
+    io.identity(); io.status(); io.start_reply({{"error_code", 0}});
+    CHECK(start_elegoo_print(io, "fixture-serial", "code", "client", single_filament_job()).started);
+}
+
+TEST_CASE("An absent print delivery acknowledgement never causes a repeated start", "[ElegooLink]")
+{
+    CanvasFixture io; io.withheld_packet_id = 5;
+    io.begin(); io.identity(); io.status();
+    // An acknowledgement for the preceding request cannot confirm the start.
+    io.replies.push_back({64, {0, 4}});
+    io.start_reply({{"error_code", 0}});
+    const auto result = start_elegoo_print(io, "fixture-serial", "code", "client", single_filament_job());
+    CHECK_FALSE(result.started);
+    CHECK(result.sent);
+    CHECK(result.error.find("didn't confirm") != std::string::npos);
+    CHECK(io.methods() == std::vector<int>{1001, 1002, 1020});
+}
+
+TEST_CASE("Unacknowledged registration cannot advance to identity status or printing", "[ElegooLink]")
+{
+    CanvasFixture io; io.withheld_packet_id = 2;
+    io.begin(); io.identity(); io.status(); io.start_reply({{"error_code", 0}});
+    const auto result = start_elegoo_print(io, "fixture-serial", "code", "client", single_filament_job());
+    CHECK_FALSE(result.started);
+    CHECK_FALSE(result.sent);
+    CHECK(result.error.find("approving the connection") != std::string::npos);
+    CHECK(io.methods().empty());
+}
+
+TEST_CASE("CC2 accepts a lower subscription quality and rejects a refused subscription", "[ElegooLink]")
+{
+    const auto grant = GENERATE(uint8_t(0), uint8_t(128));
+    CanvasFixture io; io.begin();
+    io.replies[1].second = {0, 1, grant, grant};
+    io.identity(); io.status(); io.start_reply({{"error_code", 0}});
+    const auto result = start_elegoo_print(io, "fixture-serial", "code", "client", single_filament_job());
+    CHECK(result.started == (grant == 0));
+    if (grant == 128) {
+        CHECK_FALSE(result.sent);
+        CHECK(io.methods().empty());
+    }
+}
+
+TEST_CASE("CC2 timeouts name the unfinished check and send no premature print command", "[ElegooLink]")
+{
+    CanvasFixture io;
+    std::string step;
+    SECTION("Connection") { step = "confirming the connection"; }
+    SECTION("Subscription") { io.replies.push_back({32, {0, 0}}); step = "setting up the connection"; }
+    SECTION("Registration") {
+        io.begin(); io.replies.pop_back(); step = "approving the connection";
+    }
+    SECTION("Identity") { io.begin(); step = "checking its identity"; }
+    SECTION("Status") { io.begin(); io.identity(); step = "checking its status"; }
+    const auto result = start_elegoo_print(io, "fixture-serial", "code", "client", single_filament_job());
+    CHECK_FALSE(result.started);
+    CHECK_FALSE(result.sent);
+    CHECK(io.requests_at_commit == -1);
+    CHECK(result.error.find(step) != std::string::npos);
+}
+
 TEST_CASE("Upload and print sends one start request for the uploaded file with the chosen options", "[ElegooLink]")
 {
     CanvasFixture io; io.begin(); io.identity(); io.status();

@@ -1,0 +1,5 @@
+/* Cascade order is intentional: studio remaps foundation; workspace specializes studio. */
+@import './styles/foundation.css';
+@import './styles/studio.css';
+@import './styles/workspace.css';
+@import './styles/strata.css';

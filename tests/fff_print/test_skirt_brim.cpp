@@ -44,6 +44,8 @@
 #include "libslic3r/Print.hpp"
 #include "libslic3r/BeltBrim.hpp"
 #include "libslic3r/Config.hpp"
+#include "libslic3r/Utils.hpp"
+#include <boost/filesystem/path.hpp>
 #include "libslic3r/ExtrusionEntity.hpp"
 #include "libslic3r/TriangleMesh.hpp"
 
@@ -66,6 +68,61 @@ static size_t brim_loop_count(Print &print)
     for (const auto &kv : print.get_brimMap())
         n += kv.second.items_count();
     return n;
+}
+
+TEST_CASE("Another plate cannot change a pending slice's automatic brim", "[SkirtBrim][PlatePrintSetup]")
+{
+    const auto previous_materials = Model::extruderParamsMap;
+    const auto previous_speeds = Model::printSpeedMap;
+    struct RestoreGlobals {
+        std::map<size_t, ExtruderParams> materials;
+        GlobalSpeedMap speeds;
+        ~RestoreGlobals() { Model::extruderParamsMap = materials; Model::printSpeedMap = speeds; }
+    } restore {previous_materials, previous_speeds};
+    struct RestoreResources {
+        std::string previous = resources_dir();
+        ~RestoreResources() { set_resources_dir(previous); }
+    } restore_resources;
+    set_resources_dir(boost::filesystem::path(PROFILES_DIR).parent_path().string());
+    const int changed_setting = GENERATE(0, 1, 2); // speed, material, bed
+    const bool change_material = changed_setting == 1;
+    CAPTURE(changed_setting);
+    auto config = multifilament_config(1, {
+        {"brim_type", "auto_brim"}, {"filament_type", "PLA"},
+        {"printable_area", "-1000x-1000,1000x-1000,1000x1000,-1000x1000"},
+        {"enable_prime_tower", "0"}, {"enable_support", "0"},
+        {"skirt_loops", "0"}, {"filament_nozzle_map", "0"},
+        {"layer_height", "0.3"}, {"initial_layer_print_height", "0.3"},
+        {"inner_wall_speed", "200"}, {"outer_wall_speed", "100"},
+        {"sparse_infill_speed", "200"}, {"internal_solid_infill_speed", "200"},
+        {"top_surface_speed", "100"}, {"support_speed", "100"}
+    });
+    if (change_material) config.set_deserialize_strict("filament_type", "ABS");
+    auto other = config;
+    if (change_material)
+        other.set_deserialize_strict("filament_type", "PLA");
+    else if (changed_setting == 2)
+        other.set_deserialize_strict("printable_area", "-4x-4,4x-4,4x4,-4x4");
+    else
+        for (const auto* speed : {"inner_wall_speed", "outer_wall_speed", "sparse_infill_speed", "internal_solid_infill_speed", "top_surface_speed", "support_speed"})
+            other.set_deserialize_strict(speed, "20");
+    // A tall narrow part needs an automatic brim. Prepare both jobs before
+    // changing the UI's legacy caches, as happens when switching plates.
+    TriangleMesh mesh = cube(8);
+    mesh.scale(change_material ? Vec3f(6.25f, 6.25f, 3.75f) : Vec3f(1.f, 1.f, 7.5f));
+    Print baseline, pending;
+    Model baseline_model, pending_model;
+    init_print({mesh}, baseline, baseline_model, config);
+    init_print({mesh}, pending, pending_model, config);
+    Model::setExtruderParams(config, 1);
+    Model::setPrintSpeedTable(config, baseline.config());
+    REQUIRE_FALSE(gcode(baseline).empty());
+    const size_t expected_loops = brim_loop_count(baseline);
+    REQUIRE(expected_loops > 0);
+    Model::setExtruderParams(other, 1);
+    Model::setPrintSpeedTable(other, pending.config());
+    REQUIRE_FALSE(gcode(pending).empty());
+    CHECK(brim_loop_count(pending) == expected_loops);
 }
 
 static bool brim_enters_first_layer_hole(Print &print)
@@ -321,6 +378,7 @@ TEST_CASE("Outer-only brim ears stay out of model holes", "[SkirtBrim]")
     DYNAMIC_SECTION("brim_ears_outer_only=" << outer_only) {
         Print print;
         init_and_process_print({ TestMesh::cube_with_concave_hole }, print, {
+            { "printable_area", "-1000x-1000,1000x-1000,1000x1000,-1000x1000" },
             { "skirt_loops",                0 },
             { "brim_type",                  "brim_ears" },
             { "brim_width",                 2 },
@@ -462,6 +520,7 @@ SCENARIO("Brim has the configured number of loops", "[SkirtBrim]") {
         WHEN("Brim is set to 6mm")  {
 	        Print print;
 	        init_and_process_print({cube(20)}, print, {
+                    { "printable_area", "-1000x-1000,1000x-1000,1000x1000,-1000x1000" },
                     { "brim_type",                "outer_only" },
                     { "initial_layer_line_width", 1 },
                     { "brim_width",               6 }
@@ -473,6 +532,7 @@ SCENARIO("Brim has the configured number of loops", "[SkirtBrim]") {
         WHEN("Brim is set to 6mm, extrusion width 0.5mm")  {
 	        Print print;
 	        init_and_process_print({cube(20)}, print, {
+                    { "printable_area", "-1000x-1000,1000x-1000,1000x1000,-1000x1000" },
                     { "brim_type",                "outer_only" },
                     { "brim_width",               6 },
                     { "initial_layer_line_width", 0.5 }
@@ -551,6 +611,7 @@ SCENARIO("Skirt and brim generation", "[SkirtBrim]") {
         DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
         config.set_num_extruders(4);
         config.set_deserialize_strict({
+            { "printable_area", "-1000x-1000,1000x-1000,1000x1000,-1000x1000" },
             { "initial_layer_print_height", 0.3 },
             // avoid altering speeds unexpectedly
             { "slow_down_for_layer_cooling", false },

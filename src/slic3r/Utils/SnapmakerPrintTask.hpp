@@ -1,5 +1,7 @@
 #pragma once
 
+#include "libslic3r/PrintDeliveryValidation.hpp" // SnapmakerPrintFilament, built by the delivery preflight
+
 #include <array>
 #include <string>
 #include <vector>
@@ -20,21 +22,6 @@ struct SnapmakerPrinterState {
     bool flow_calibration = false;
     bool supports_flow_calibration = false;
     std::array<bool, 4> calibrate_toolheads {{true, true, true, true}};
-};
-
-// IDs are the zero-based logical filament IDs emitted as T<n> in the sliced G-code.
-// These values come from the selected plate's completed slice, never the live editor.
-struct SnapmakerPrintFilament {
-    int id = -1;
-    int default_toolhead = -1;
-    std::string type;
-    std::string color;
-    double nozzle_diameter = 0.;
-    std::string volume_type;
-    double temperature = 0.;
-    double flow_ratio = 1.;
-    double max_volumetric_speed = 0.;
-    double used_mm = 0.;
 };
 
 struct SnapmakerPrintTask {

@@ -6,11 +6,55 @@
 #include <boost/beast/http.hpp>
 #include <nlohmann/json.hpp>
 #include <array>
+#include <atomic>
+#include <thread>
+#include <boost/asio/post.hpp>
+#include <algorithm>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <random>
 #include <stdexcept>
 #include <utility>
 
 namespace Slic3r {
+std::map<std::string, std::string> load_tablet_paint_assets(const std::string& directory)
+{
+    namespace fs = std::filesystem;
+    const auto root = fs::canonical(fs::u8path(directory));
+    std::ifstream manifest(root / "assets.json", std::ios::binary);
+    if (!manifest || fs::file_size(root / "assets.json") > 16384)
+        throw std::runtime_error("The tablet editor is missing. Reinstall Porca to restore it.");
+    const auto names = nlohmann::json::parse(manifest);
+    if (!names.is_array() || names.empty() || names.size() > 128)
+        throw std::runtime_error("The tablet editor has an invalid file list. Reinstall Porca to restore it.");
+    size_t bytes = 0;
+    std::map<std::string, std::string> assets;
+    for (const auto& item : names) {
+        const auto name = item.get<std::string>();
+        const auto filename = name.substr(name.find_last_of('/') == std::string::npos ? 0 : name.find_last_of('/') + 1);
+        if ((name != "index.html" && name != "compiled/" + filename) || filename.empty() ||
+            filename == "." || filename == ".." || !std::all_of(filename.begin(), filename.end(), [](unsigned char c) {
+                return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                    (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.';
+            }))
+            throw std::runtime_error("The tablet editor contains an invalid file name.");
+        const auto path = fs::canonical(root / fs::u8path(name));
+        const auto relative = path.lexically_relative(root);
+        if (relative.empty() || *relative.begin() == ".." || !fs::is_regular_file(path))
+            throw std::runtime_error("The tablet editor contains an invalid file path.");
+        const auto size = fs::file_size(path);
+        if (size > 8 * 1024 * 1024 || (bytes += size) > 32 * 1024 * 1024)
+            throw std::runtime_error("The tablet editor files are too large.");
+        std::ifstream input(path, std::ios::binary);
+        if (!input) throw std::runtime_error("The tablet editor is missing. Reinstall Porca to restore it.");
+        assets.emplace(name, std::string(std::istreambuf_iterator<char>(input), {}));
+    }
+    if (!assets.count("index.html") || !assets.count("compiled/editor.js") || !assets.count("compiled/editor.css"))
+        throw std::runtime_error("The tablet editor is incomplete. Reinstall Porca to restore it.");
+    return assets;
+}
+
 TabletPaintSession::TabletPaintSession(std::string token, std::string host, std::string scene,
                                      std::map<std::string, std::string> assets)
     : m_prefix("/" + token + "/"), m_host(std::move(host)), m_scene(std::move(scene)),
@@ -20,6 +64,7 @@ bool TabletPaintSession::expired() const { return std::chrono::steady_clock::now
 TabletPaintResponse TabletPaintSession::request(const std::string& method, const std::string& path,
     const std::string& host, const std::string& origin, const std::string& content_type, const std::string& body)
 {
+    std::lock_guard<std::mutex> lock(m_mutex);
     auto reply = [](unsigned status, const std::string& message) {
         return TabletPaintResponse{status, "application/json", nlohmann::json{{"message", message}}.dump()};
     };
@@ -32,8 +77,14 @@ TabletPaintResponse TabletPaintSession::request(const std::string& method, const
         if (route == "scene") { m_connected = true; return {200, "application/json", m_scene}; }
         if (route == "status") return {200, "application/json", nlohmann::json{{"state", m_status}, {"message", m_message}}.dump()};
         auto it = m_assets.find(route.empty() ? "index.html" : route);
-        if (it != m_assets.end()) return {200, route.empty() || route == "index.html" ? "text/html; charset=utf-8" :
-            route == "style.css" ? "text/css" : "text/javascript", it->second};
+        if (it != m_assets.end()) {
+            const auto dot = route.find_last_of('.');
+            const auto extension = dot == std::string::npos ? std::string{} : route.substr(dot);
+            const std::string type = route.empty() || extension == ".html" ? "text/html; charset=utf-8" :
+                extension == ".css" ? "text/css" : extension == ".js" ? "text/javascript" :
+                extension == ".woff2" ? "font/woff2" : extension == ".svg" ? "image/svg+xml" : "application/octet-stream";
+            return {200, type, it->second};
+        }
     } else if (method == "POST" && route == "apply") {
         if (origin != "http://" + m_host || content_type != "application/json")
             return reply(403, "Open the link from Porca.");
@@ -45,9 +96,10 @@ TabletPaintResponse TabletPaintSession::request(const std::string& method, const
     }
     return reply(404, "This painting session is unavailable.");
 }
-std::string TabletPaintSession::take_pending() { return std::exchange(m_pending, {}); }
+std::string TabletPaintSession::take_pending() { std::lock_guard<std::mutex> lock(m_mutex); return std::exchange(m_pending, {}); }
 void TabletPaintSession::finish(bool success, const std::string& message)
 {
+    std::lock_guard<std::mutex> lock(m_mutex);
     if (m_status != "applying") return;
     m_status = success ? "applied" : "rejected";
     m_message = message;
@@ -63,6 +115,9 @@ struct TabletPaintServer::Impl {
     std::unique_ptr<TabletPaintSession> session;
     unsigned address = 0, netmask = 0;
     std::shared_ptr<size_t> connections = std::make_shared<size_t>(0);
+    std::thread worker;
+    std::atomic<bool> failed{false};
+    bool expiry_posted = false; // Accessed only by the UI thread.
 
     struct Connection : std::enable_shared_from_this<Connection> {
         Impl& owner;
@@ -88,7 +143,7 @@ struct TabletPaintServer::Impl {
                 self->response.set(http::field::cache_control, "no-store");
                 self->response.set("Referrer-Policy", "no-referrer");
                 self->response.set("X-Content-Type-Options", "nosniff");
-                self->response.set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'");
+                self->response.set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self' blob: data:; img-src 'self' blob: data:; worker-src 'self' blob:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'");
                 self->response.keep_alive(false);
                 self->response.body() = std::move(result.body);
                 self->response.prepare_payload();
@@ -113,8 +168,10 @@ struct TabletPaintServer::Impl {
         });
     }
     ~Impl() {
-        // Destroy queued handlers while Connection::owner is still alive.
+        // Stop and join before releasing session state or owned sockets. Handlers
+        // never touch wx; only the UI thread takes/finishes a paint transaction.
         io.stop();
+        if (worker.joinable()) worker.join();
         beast::error_code ignored;
         acceptor.close(ignored);
     }
@@ -139,17 +196,24 @@ std::string TabletPaintServer::start(unsigned address, unsigned netmask, std::st
     }
     impl->session = std::make_unique<TabletPaintSession>(token, host, std::move(scene), std::move(assets));
     impl->accept();
+    impl->worker = std::thread([state = impl.get()] {
+        try { state->io.run(); }
+        catch (...) { state->failed = true; }
+    });
     m_impl = std::move(impl);
     return "http://" + host + "/" + token + "/";
 }
 void TabletPaintServer::poll()
 {
     if (!m_impl) return;
-    if (m_impl->session->expired()) {
-        beast::error_code ignored; m_impl->acceptor.close(ignored);
+    if (m_impl->failed) throw std::runtime_error("The painting connection stopped. Close this window and start a new session.");
+    if (m_impl->session->expired() && !m_impl->expiry_posted) {
+        m_impl->expiry_posted = true;
+        net::post(m_impl->io, [state = m_impl.get()] {
+            beast::error_code ignored;
+            state->acceptor.close(ignored);
+        });
     }
-    m_impl->io.restart();
-    for (int i = 0; i < 8 && m_impl->io.poll_one(); ++i) {}
 }
 TabletPaintSession* TabletPaintServer::session() { return m_impl ? m_impl->session.get() : nullptr; }
 } // namespace Slic3r

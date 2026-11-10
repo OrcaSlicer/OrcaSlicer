@@ -2,6 +2,7 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include "libslic3r/PlatePrintSetup.hpp"
+#include "libslic3r/WorkspaceLayout.hpp"
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/Point.hpp"
 #include <nlohmann/json.hpp>
@@ -116,47 +117,6 @@ TEST_CASE("Stage area retains the resized space while growing around moved membe
     REQUIRE_THAT(plates[1].origin.x(), Catch::Matchers::WithinAbs(240, 1e-9));
 }
 
-TEST_CASE("Resizing retains generous space for the beds and their controls without moving them", "[WorkspaceStages]")
-{
-    const WorkspaceStage stage{"stage", "Fit check", Vec2d(0, 0)};
-    const std::vector<WorkspacePlateBounds> plates {
-        {"stage", Vec2d(0, 0), BoundingBoxf(Vec2d(0, 0), Vec2d(180, 180)), true},
-        {"stage", Vec2d(240, 0), BoundingBoxf(Vec2d(240, 0), Vec2d(590, 350)), false}
-    };
-    const auto minimum = workspace_stage_minimum_bounds(stage, plates);
-    REQUIRE_THAT(minimum.min.x(), Catch::Matchers::WithinAbs(-60, 1e-9));
-    REQUIRE_THAT(minimum.min.y(), Catch::Matchers::WithinAbs(-60, 1e-9));
-    REQUIRE_THAT(minimum.max.x(), Catch::Matchers::WithinAbs(670, 1e-9));
-    REQUIRE_THAT(minimum.max.y(), Catch::Matchers::WithinAbs(450, 1e-9));
-    REQUIRE(can_resize_workspace_stage(stage, plates, minimum));
-    REQUIRE(can_resize_workspace_stage(stage, plates,
-        BoundingBoxf(minimum.min - Vec2d(100, 100), minimum.max + Vec2d(100, 100))));
-    REQUIRE_FALSE(can_resize_workspace_stage(stage, plates, BoundingBoxf(minimum.min + Vec2d(1, 0), minimum.max)));
-    REQUIRE_THAT(plates[0].origin.norm(), Catch::Matchers::WithinAbs(0, 1e-9));
-}
-
-TEST_CASE("Empty stages resize to smaller areas and keep their size when moved", "[WorkspaceStages]")
-{
-    WorkspaceStage stage{"stage", "Fit check", Vec2d(100, -200)};
-    const BoundingBoxf requested(Vec2d(-250, -600), Vec2d(0, -300));
-    REQUIRE(can_resize_workspace_stage(stage, {}, requested));
-    REQUIRE_FALSE(can_resize_workspace_stage(stage, {}, BoundingBoxf(requested.min, requested.min + Vec2d(199, 300))));
-    stage.frame = BoundingBoxf(requested.min - stage.position, requested.max - stage.position);
-    REQUIRE_THAT(workspace_stage_bounds(stage, {}).size().x(), Catch::Matchers::WithinAbs(250, 1e-9));
-    const Vec2d delta(50, -125);
-    stage.position += delta;
-    REQUIRE_THAT((workspace_stage_bounds(stage, {}).min - requested.min - delta).norm(), Catch::Matchers::WithinAbs(0, 1e-9));
-}
-
-TEST_CASE("Resize preflight rejects nonfinite undefined or excessive stage areas", "[WorkspaceStages]")
-{
-    const WorkspaceStage stage{"stage", "Fit check", Vec2d(0, 0)};
-    REQUIRE_FALSE(can_resize_workspace_stage(stage, {}, {}));
-    REQUIRE_FALSE(can_resize_workspace_stage(stage, {}, BoundingBoxf(Vec2d(0, 0), Vec2d(100001, 300))));
-    REQUIRE_FALSE(can_resize_workspace_stage(stage, {}, BoundingBoxf(Vec2d(0, 0), Vec2d(300, std::numeric_limits<double>::infinity()))));
-    REQUIRE_FALSE(can_resize_workspace_stage(stage, {}, BoundingBoxf(Vec2d(std::numeric_limits<double>::quiet_NaN(), 0), Vec2d(300, 300))));
-}
-
 TEST_CASE("Stage areas retain a twenty millimeter gap without blocking diagonal separation", "[WorkspaceStages]")
 {
     const BoundingBoxf current(Vec2d(0, 0), Vec2d(200, 244));
@@ -233,54 +193,6 @@ TEST_CASE("Area separation rejects undefined degenerate reversed and nonfinite r
     REQUIRE_FALSE(can_change_workspace_stage_area(invalid, valid, {}));
     REQUIRE_FALSE(can_change_workspace_stage_area(valid, invalid, {}));
     REQUIRE_FALSE(can_change_workspace_stage_area(valid, valid, {invalid}));
-}
-
-TEST_CASE("A group move preserves member spacing and permits heterogeneous beds", "[WorkspaceStages]")
-{
-    const std::vector<WorkspacePlateBounds> plates {
-        {"fit-check", Vec2d(0, 0), BoundingBoxf(Vec2d(0, 0), Vec2d(180, 180)), false},
-        {"fit-check", Vec2d(190, 0), BoundingBoxf(Vec2d(190, 0), Vec2d(540, 350)), false},
-        {"final-parts", Vec2d(1000, 0), BoundingBoxf(Vec2d(1000, 0), Vec2d(1250, 250)), true}
-    };
-    REQUIRE(can_move_workspace_stage(plates, "fit-check", Vec2d(0, 400)));
-    REQUIRE(can_move_workspace_stage(plates, "fit-check", Vec2d(-600, -400)));
-    // Every member is evaluated against outside beds before the caller mutates anything.
-    REQUIRE_FALSE(can_move_workspace_stage(plates, "fit-check", Vec2d(500, 0)));
-}
-
-TEST_CASE("A locked member blocks the whole stage while outside locks do not", "[WorkspaceStages]")
-{
-    std::vector<WorkspacePlateBounds> plates {
-        {"fit-check", Vec2d(0, 0), BoundingBoxf(Vec2d(0, 0), Vec2d(180, 180)), false},
-        {"fit-check", Vec2d(200, 0), BoundingBoxf(Vec2d(200, 0), Vec2d(380, 180)), true},
-        {"other", Vec2d(1000, 0), BoundingBoxf(Vec2d(1000, 0), Vec2d(1200, 200)), true}
-    };
-    REQUIRE_FALSE(can_move_workspace_stage(plates, "fit-check", Vec2d(0, 300)));
-    plates[1].locked = false;
-    REQUIRE(can_move_workspace_stage(plates, "fit-check", Vec2d(0, 300)));
-}
-
-TEST_CASE("Group move preflight rejects nonfinite excessive and stationary movement", "[WorkspaceStages]")
-{
-    const std::vector<WorkspacePlateBounds> plates {
-        {"fit-check", Vec2d(99900, 0), BoundingBoxf(Vec2d(99900, 0), Vec2d(100080, 180)), false}
-    };
-    REQUIRE_FALSE(can_move_workspace_stage(plates, "fit-check", Vec2d(101, 0)));
-    REQUIRE_FALSE(can_move_workspace_stage(plates, "fit-check", Vec2d(0, std::numeric_limits<double>::infinity())));
-    REQUIRE_FALSE(can_move_workspace_stage(plates, "fit-check", Vec2d(std::numeric_limits<double>::quiet_NaN(), 0)));
-    REQUIRE_FALSE(can_move_workspace_stage(plates, "fit-check", Vec2d::Zero()));
-    REQUIRE_FALSE(can_move_workspace_stage(plates, "", Vec2d(0, 100)));
-    REQUIRE(can_move_workspace_stage({}, "empty-stage", Vec2d(0, 100)));
-}
-
-TEST_CASE("Group moves retain a clearance from outside plates", "[WorkspaceStages]")
-{
-    const std::vector<WorkspacePlateBounds> plates {
-        {"stage", Vec2d(0, 0), BoundingBoxf(Vec2d(0, 0), Vec2d(180, 180)), false},
-        {"", Vec2d(300, 0), BoundingBoxf(Vec2d(300, 0), Vec2d(480, 180)), false}
-    };
-    REQUIRE(can_move_workspace_stage(plates, "stage", Vec2d(115, 0)));
-    REQUIRE_FALSE(can_move_workspace_stage(plates, "stage", Vec2d(116, 0)));
 }
 
 TEST_CASE("Automatic plate spacing leaves clearance for titles and controls", "[WorkspaceStages]")

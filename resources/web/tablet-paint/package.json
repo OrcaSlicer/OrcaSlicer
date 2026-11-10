@@ -1,0 +1,25 @@
+{
+  "name": "porca-tablet-paint",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node ../../../scripts/build_tablet_paint.mjs",
+    "test": "node --test *.test.mjs"
+  },
+  "dependencies": {
+    "vue": "3.5.43",
+    "three": "0.185.1",
+    "three-mesh-bvh": "0.9.13",
+    "fflate": "0.8.3",
+    "meshoptimizer": "1.1.1",
+    "lucide": "1.42.0"
+  },
+  "devDependencies": {
+    "vite": "7.3.6",
+    "@vitejs/plugin-vue": "6.0.9",
+    "vue-tsc": "3.3.12",
+    "typescript": "5.9.3",
+    "@types/three": "0.185.4",
+    "@types/node": "22.20.1"
+  }
+}

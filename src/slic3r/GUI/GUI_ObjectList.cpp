@@ -227,9 +227,13 @@ ObjectList::ObjectList(wxWindow* parent) :
     Bind(wxEVT_DATAVIEW_SELECTION_CHANGED, [this](wxDataViewEvent& event) {
         // detect the current mouse position here, to pass it to list_manipulation() method
         // if we detect it later, the user may have moved the mouse pointer while calculations are performed, and this would mess-up the HitTest() call performed into list_manipulation()
-        if (!GetScreenRect().Contains(wxGetMousePosition())) {
-            return;
-        }
+        const bool object_browser = wxGetApp().plater()->get_partplate_list().independent_setups() &&
+            wxGetApp().sidebar().settings_scope() == ProcessSettingsScope::Object;
+        // Objects can be chosen with the keyboard or accessibility actions while
+        // the pointer remains over the canvas. Internal synchronization is still
+        // excluded by the existing list-event guard.
+        if ((object_browser && m_prevent_list_events) ||
+            (!object_browser && !GetScreenRect().Contains(wxGetMousePosition()))) return;
 #ifndef __WXOSX__
         const wxPoint mouse_pos = this->get_mouse_position_in_control();
 #endif

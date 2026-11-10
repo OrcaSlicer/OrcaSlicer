@@ -161,49 +161,36 @@ std::string ProcessSettingsScopes::serialize() const
 {
     auto stage_values = nlohmann::json::object();
     for (const auto& [stage, config] : stages) stage_values[stage] = process_config_json(config);
-    return nlohmann::json{{"version", 1}, {"project", process_config_json(project)}, {"stages", stage_values}}.dump();
+    auto shared_values = nlohmann::json::object();
+    for (const auto& [id, setup] : shared) {
+        if (id.empty() || setup.name.empty()) unsupported_process_setting("shared setup name");
+        shared_values[id] = {{"name", setup.name}, {"printer", setup.printer}, {"nozzles", setup.nozzles},
+                             {"preset", setup.preset}, {"settings", process_config_json(setup.settings)}};
+    }
+    return nlohmann::json{{"version", shared.empty() ? 1 : 2}, {"project", process_config_json(project)},
+                          {"stages", stage_values}, {"shared", shared_values}}.dump();
 }
 ProcessSettingsScopes ProcessSettingsScopes::deserialize(const std::string& value)
 {
     if (value.empty()) return {};
     const auto data = nlohmann::json::parse(value);
-    if (data.at("version") != 1 || !data.at("stages").is_object() || data.at("stages").size() > 256)
+    if ((data.at("version") != 1 && data.at("version") != 2) || !data.at("stages").is_object() || data.at("stages").size() > 256)
         throw RuntimeError(_u8L("This project's print settings require a newer version of Porca."));
     ProcessSettingsScopes result;
     result.project = process_config_from_json(data.at("project"));
     for (const auto& item : data.at("stages").items()) result.stages[item.key()] = process_config_from_json(item.value());
-    return result;
-}
-
-void initialize_process_cascade(PlatePrintSetup& setup, const DynamicPrintConfig& preset,
-                                const DynamicPrintConfig& plate_options)
-{
-    if (!setup.process_base.empty()) return;
-    for (const auto& key : plate_process_edit_keys()) {
-        const auto* current = plate_options.option(key);
-        if (!current) current = setup.config.option(key);
-        if (!current) continue;
-        const auto* base = preset.option(key);
-        setup.process_base.set_key_value(key, (base ? base : current)->clone());
-        // Missing presets cannot establish which old values were intentional edits.
-        if (!base || plate_options.has(key) || *base != *current)
-            setup.process_overrides.set_key_value(key, current->clone());
+    if (data.at("version") == 2) {
+        const auto& shared = data.at("shared");
+        if (!shared.is_object() || shared.size() > 256) unsupported_process_setting("shared setups");
+        for (const auto& item : shared.items()) {
+            const auto& entry = item.value();
+            SharedProcessSetup setup{entry.at("name").get<std::string>(), entry.at("printer").get<std::string>(),
+                                     entry.at("nozzles").get<std::string>(), entry.at("preset").get<std::string>(),
+                                     process_config_from_json(entry.at("settings"))};
+            if (item.key().empty() || setup.name.empty()) unsupported_process_setting("shared setup name");
+            result.shared.emplace(item.key(), std::move(setup));
+        }
     }
-}
-DynamicPrintConfig inherited_process_settings(const PlatePrintSetup& setup,
-                                             const ProcessSettingsScopes& scopes, const std::string& stage)
-{
-    auto result = setup.process_base;
-    result.apply(scopes.project);
-    const auto found = scopes.stages.find(stage);
-    if (found != scopes.stages.end()) result.apply(found->second);
-    return result;
-}
-DynamicPrintConfig resolved_process_settings(const PlatePrintSetup& setup,
-                                            const ProcessSettingsScopes& scopes, const std::string& stage)
-{
-    auto result = inherited_process_settings(setup, scopes, stage);
-    result.apply(setup.process_overrides);
     return result;
 }
 
@@ -239,6 +226,22 @@ PlateProcessEdit prepare_plate_process_edit(const DynamicPrintConfig& config,
     // CLI validation reports dependent settings instead of silently correcting
     // them in a GUI prompt (for example, vase mode's walls, infill and supports).
     result.errors = effective.validate(true);
+    if (!result.errors.empty()) {
+        DynamicPrintConfig previous = config;
+        previous.apply(overrides);
+        const auto previous_errors = previous.validate(true);
+        // Printer/material profiles can already fail generic validation. An
+        // unrelated process edit must not force repairs to those values. Keep
+        // newly introduced errors and always validate a field being edited,
+        // even when its error text is unchanged.
+        for (auto it = result.errors.begin(); it != result.errors.end();) {
+            const auto old = previous_errors.find(it->first);
+            if (!changes.has(it->first) && old != previous_errors.end() && old->second == it->second)
+                it = result.errors.erase(it);
+            else
+                ++it;
+        }
+    }
     // These are the non-interactive counterpart of the dependency corrections in
     // ConfigManipulation::update_print_fff_config. Bulk edits must report the
     // conflict; opening a plate later must not silently change a reviewed value.
@@ -312,122 +315,7 @@ PlateProcessEdit prepare_plate_process_edit(const DynamicPrintConfig& config,
     return result;
 }
 
-PlateProcessEdit resolve_plate_process(const PlateProcessCascade& plate, const ProcessSettingsScopes& scopes)
-{
-    const auto values = resolved_process_settings(plate.setup, scopes, plate.stage);
-    DynamicPrintConfig changes;
-    for (const auto& key : values.keys()) {
-        const auto* current = plate.options.option(key);
-        if (!current) current = plate.setup.config.option(key);
-        if (!current || *current != *values.option(key)) changes.set_key_value(key, values.option(key)->clone());
-    }
-    auto result = prepare_plate_process_edit(plate.setup.config, plate.options, changes);
-    // A plate keeping its values is not checked; an older conflict is not this edit's.
-    if (changes.empty()) result.errors.clear();
-    return result;
-}
-
-ProcessCascadeEdit resolve_process_cascade(const std::vector<PlateProcessCascade>& plates,
-                                           const ProcessSettingsScopes& scopes)
-{
-    ProcessCascadeEdit result;
-    for (const auto& plate : plates) {
-        result.plates.push_back(resolve_plate_process(plate, scopes));
-        if (!result.plates.back().errors.empty()) {
-            result.failed = int(result.plates.size()) - 1;
-            break;
-        }
-    }
-    return result;
-}
-
-ProcessScopeReach process_scope_reach(const std::vector<PlateProcessCascade>& plates,
-                                      const ProcessSettingsScopes& scopes, const std::string& stage,
-                                      const std::string& key)
-{
-    ProcessScopeReach result;
-    for (const auto& plate : plates) {
-        if (!stage.empty() && plate.stage != stage) continue;
-        const auto lower = scopes.stages.find(plate.stage);
-        const bool own = plate.setup.process_overrides.has(key) ||
-            (stage.empty() && lower != scopes.stages.end() && lower->second.has(key));
-        if (own) ++result.overridden;
-        else ++result.inheriting;
-    }
-    return result;
-}
-
-ProcessScopeView process_scope_view(const std::vector<PlateProcessCascade>& plates,
-                                    const ProcessSettingsScopes& scopes, const std::string& stage)
-{
-    // The Project editor shows project defaults, not any stage's; its baseline is
-    // each plate's preset. A Stage editor's baseline includes the project defaults.
-    auto shown = scopes;
-    auto parent = scopes;
-    if (stage.empty()) {
-        shown.stages.clear();
-        parent = {};
-    } else
-        parent.stages.erase(stage);
-    // Only the first plate's complete settings are shown; the others are compared.
-    struct Member
-    {
-        const DynamicPrintConfig* config;
-        DynamicPrintConfig values;
-        DynamicPrintConfig inherited;
-    };
-    std::vector<Member> members;
-    for (const auto& plate : plates)
-        if (stage.empty() || plate.stage == stage)
-            members.push_back({&plate.setup.config, inherited_process_settings(plate.setup, shown, stage),
-                               inherited_process_settings(plate.setup, parent, stage)});
-    ProcessScopeView result;
-    if (members.empty()) return result;
-    auto mixed = [&members](bool baseline) {
-        // A setting outside a plate's cascade keeps the plate's configured value.
-        auto option = [baseline](const Member& member, const std::string& key) {
-            const auto* value = (baseline ? member.inherited : member.values).option(key);
-            return value ? value : member.config->option(key);
-        };
-        std::vector<std::string> keys;
-        for (const auto& key : plate_process_edit_keys()) {
-            const auto* first = option(members.front(), key);
-            if (first && std::any_of(members.begin(), members.end(), [&](const Member& member) {
-                const auto* value = option(member, key);
-                return !value || *value != *first;
-            })) keys.push_back(key);
-        }
-        return keys;
-    };
-    result.mixed = mixed(false);
-    result.mixed_inherited = mixed(true);
-    result.values = *members.front().config;
-    result.values.apply(members.front().values);
-    result.inherited = *members.front().config;
-    result.inherited.apply(members.front().inherited);
-    return result;
-}
-
-void record_plate_process_edits(PlatePrintSetup& setup, const DynamicPrintConfig& edited,
-                                const ProcessSettingsScopes& scopes, const std::string& stage)
-{
-    const auto parent = inherited_process_settings(setup, scopes, stage);
-    for (const auto& key : plate_process_edit_keys()) {
-        const auto* next = edited.option(key);
-        const auto* old = setup.config.option(key);
-        if (!next || !old || *next == *old) continue;
-        if (parent.has(key) && *next == *parent.option(key)) setup.process_overrides.erase(key);
-        else setup.process_overrides.set_key_value(key, next->clone());
-    }
-}
-
-void select_plate_process_preset(PlatePrintSetup& setup, const DynamicPrintConfig& preset)
-{
-    for (const auto& key : plate_process_edit_keys())
-        if (const auto* value = preset.option(key)) setup.process_base.set_key_value(key, value->clone());
-}
-
-std::string PlatePrintSetup::serialize() const
+std::string PlatePrintSetup::serialize(const std::string& process_catalog) const
 {
     // GUI import/capture migrates legacy destinations through the local ID map.
     // Reject unmigrated callers too, rather than publishing a connection address.
@@ -466,17 +354,20 @@ std::string PlatePrintSetup::serialize() const
         }
     }
     // Version 1 readers ignore every process field, so any of them requires version 2.
-    const bool cascade = !process_base.empty() || !process_overrides.empty() || !process_scope_catalog.empty();
-    return nlohmann::json{{"version", cascade ? 2 : 1},
-                          {"process_base", process_config_json(process_base)}, {"process_overrides", process_config_json(process_overrides)},
-                          {"process_scope_catalog", process_scope_catalog}, {"config", std::move(values)}, {"exact", std::move(exact)},
+    // Version 3 records the plate's source, which version 2 readers would ignore.
+    const bool cascade = !process.m_base.empty() || !process.m_overrides.empty() || !process_catalog.empty();
+    const bool follows = process.m_source == ProcessSource::Following;
+    return nlohmann::json{{"version", !follows ? 3 : cascade ? 2 : 1},
+                          {"process_base", process_config_json(process.m_base)}, {"process_overrides", process_config_json(process.m_overrides)},
+                          {"independent_process", !follows}, {"shared_process", process.m_shared},
+                          {"process_scope_catalog", process_catalog}, {"config", std::move(values)}, {"exact", std::move(exact)},
                           {"destination", destination}, {"destination_name", destination_name}}.dump();
 }
 
-PlatePrintSetup PlatePrintSetup::deserialize(const std::string& value)
+PlatePrintSetup PlatePrintSetup::deserialize(const std::string& value, std::string* process_catalog)
 {
     const auto data = nlohmann::json::parse(value);
-    if ((data.at("version") != 1 && data.at("version") != 2) || !data.at("config").is_object())
+    if ((data.at("version") != 1 && data.at("version") != 2 && data.at("version") != 3) || !data.at("config").is_object())
         throw RuntimeError(_u8L("This plate's printing setup requires a newer version of Porca."));
     PlatePrintSetup setup;
     const auto exact = data.value("exact", nlohmann::json::object());
@@ -527,11 +418,18 @@ PlatePrintSetup PlatePrintSetup::deserialize(const std::string& value)
         default: break;
         }
     }
-    if (data.at("version") == 2) {
-        setup.process_base = process_config_from_json(data.at("process_base"));
-        setup.process_overrides = process_config_from_json(data.at("process_overrides"));
-        setup.process_scope_catalog = data.value("process_scope_catalog", std::string());
-        ProcessSettingsScopes::deserialize(setup.process_scope_catalog);
+    if (data.at("version") >= 2) {
+        setup.process.m_base = process_config_from_json(data.at("process_base"));
+        setup.process.m_overrides = process_config_from_json(data.at("process_overrides"));
+        const auto catalog = data.value("process_scope_catalog", std::string());
+        ProcessSettingsScopes::deserialize(catalog);
+        if (process_catalog) *process_catalog = catalog;
+    }
+    if (data.at("version") == 3) {
+        const bool independent = data.at("independent_process").get<bool>();
+        setup.process.m_shared = data.at("shared_process").get<std::string>();
+        setup.process.m_source = !setup.process.m_shared.empty() ? ProcessSource::Linked :
+            independent ? ProcessSource::Independent : ProcessSource::Following;
     }
     setup.destination = data.value("destination", std::string());
     setup.destination_name = data.value("destination_name", std::string());
@@ -558,8 +456,10 @@ namespace {
 bool valid_workspace_frame(const BoundingBoxf& bounds)
 {
     return bounds.defined && bounds.min.allFinite() && bounds.max.allFinite() &&
-        bounds.min.cwiseAbs().maxCoeff() <= 100000.0 && bounds.max.cwiseAbs().maxCoeff() <= 100000.0 &&
-        bounds.size().minCoeff() >= 200.0;
+        bounds.min.cwiseAbs().maxCoeff() <= workspace_coordinate_limit &&
+        bounds.max.cwiseAbs().maxCoeff() <= workspace_coordinate_limit &&
+        bounds.size().minCoeff() >= workspace_stage_min_size;
+}
 }
 
 bool valid_workspace_stage(const WorkspaceStage& stage)
@@ -571,15 +471,14 @@ bool valid_workspace_stage(const WorkspaceStage& stage)
         }) && !stage.name.empty() && stage.name.size() <= 1024 &&
         stage.name.find_first_not_of(" \t\r\n") != std::string::npos &&
         stage.name.find('\0') == std::string::npos && stage.position.allFinite() &&
-        stage.position.cwiseAbs().maxCoeff() <= 100000.0 &&
+        stage.position.cwiseAbs().maxCoeff() <= workspace_coordinate_limit &&
         (!stage.frame.defined || (valid_workspace_frame(stage.frame) &&
             valid_workspace_frame(BoundingBoxf(stage.position + stage.frame.min, stage.position + stage.frame.max))));
-}
 }
 
 std::string serialize_workspace_stages(const std::vector<WorkspaceStage>& stages)
 {
-    if (stages.size() > 256) throw RuntimeError("Cannot save this project's stages.");
+    if (stages.size() > workspace_stage_capacity) throw RuntimeError("Cannot save this project's stages.");
     auto entries = nlohmann::json::array();
     std::set<std::string> ids;
     bool has_frames = false;
@@ -604,7 +503,7 @@ std::vector<WorkspaceStage> deserialize_workspace_stages(const std::string& valu
         (data.at("version") != 1 && data.at("version") != 2))
         throw RuntimeError("This project's stages require a newer version of Porca.");
     const auto& entries = data.at("stages");
-    if (!entries.is_array() || entries.size() > 256)
+    if (!entries.is_array() || entries.size() > workspace_stage_capacity)
         throw RuntimeError("Cannot restore this project's stages.");
     std::vector<WorkspaceStage> stages;
     std::set<std::string> ids;
@@ -629,93 +528,6 @@ std::vector<WorkspaceStage> deserialize_workspace_stages(const std::string& valu
         stages.push_back(std::move(stage));
     }
     return stages;
-}
-
-BoundingBoxf workspace_stage_minimum_bounds(const WorkspaceStage& stage,
-                                            const std::vector<WorkspacePlateBounds>& plates)
-{
-    BoundingBoxf bounds;
-    for (const auto& plate : plates)
-        if (plate.stage_id == stage.id) bounds.merge(plate.bounds);
-    if (!bounds.defined) return BoundingBoxf(stage.position, stage.position + Vec2d(200, 200));
-    bounds = BoundingBoxf(bounds.min - Vec2d::Constant(workspace_stage_margin),
-                          bounds.max + Vec2d(workspace_controls_clearance, workspace_title_clearance));
-    const Vec2d extra = (Vec2d(200, 200) - bounds.size()).cwiseMax(0.0) * 0.5;
-    return BoundingBoxf(bounds.min - extra, bounds.max + extra);
-}
-
-BoundingBoxf workspace_stage_bounds(const WorkspaceStage& stage,
-                                    const std::vector<WorkspacePlateBounds>& plates)
-{
-    const bool has_members = std::any_of(plates.begin(), plates.end(), [&](const WorkspacePlateBounds& plate) {
-        return plate.stage_id == stage.id;
-    });
-    if (!has_members)
-        return stage.frame.defined ? BoundingBoxf(stage.position + stage.frame.min, stage.position + stage.frame.max) :
-                                    BoundingBoxf(stage.position, stage.position + Vec2d(400, 300));
-    auto bounds = workspace_stage_minimum_bounds(stage, plates);
-    if (stage.frame.defined) bounds.merge(BoundingBoxf(stage.position + stage.frame.min, stage.position + stage.frame.max));
-    return bounds;
-}
-
-bool can_resize_workspace_stage(const WorkspaceStage& stage,
-                                const std::vector<WorkspacePlateBounds>& plates,
-                                const BoundingBoxf& bounds)
-{
-    if (!valid_workspace_stage(stage) || !valid_workspace_frame(bounds) ||
-        !valid_workspace_frame(BoundingBoxf(bounds.min - stage.position, bounds.max - stage.position)))
-        return false;
-    const bool has_members = std::any_of(plates.begin(), plates.end(), [&](const WorkspacePlateBounds& plate) {
-        return plate.stage_id == stage.id;
-    });
-    return !has_members || bounds.contains(workspace_stage_minimum_bounds(stage, plates));
-}
-
-bool can_move_workspace_stage(const std::vector<WorkspacePlateBounds>& plates,
-                              const std::string& stage_id, const Vec2d& delta)
-{
-    if (stage_id.empty() || !delta.allFinite() || delta.squaredNorm() < 1e-12) return false;
-    for (const auto& plate : plates) {
-        if (plate.stage_id != stage_id) continue;
-        const Vec2d origin = plate.origin + delta;
-        if (plate.locked || !origin.allFinite() || origin.cwiseAbs().maxCoeff() > 100000.0 ||
-            !plate.bounds.defined || !plate.bounds.min.allFinite() || !plate.bounds.max.allFinite()) return false;
-        const Vec2d min = plate.bounds.min + delta;
-        const Vec2d max = plate.bounds.max + delta;
-        for (const auto& other : plates) {
-            if (other.stage_id == stage_id) continue;
-            if (!other.bounds.defined || !other.bounds.min.allFinite() || !other.bounds.max.allFinite()) return false;
-            if (min.x() < other.bounds.max.x() + 5.0 && max.x() > other.bounds.min.x() - 5.0 &&
-                min.y() < other.bounds.max.y() + 5.0 && max.y() > other.bounds.min.y() - 5.0) return false;
-        }
-    }
-    return true;
-}
-
-bool can_change_workspace_stage_area(const BoundingBoxf& current, const BoundingBoxf& proposed,
-                                     const std::vector<BoundingBoxf>& others)
-{
-    const auto valid = [](const BoundingBoxf& bounds) {
-        return bounds.defined && bounds.min.allFinite() && bounds.max.allFinite() &&
-            bounds.size().allFinite() && bounds.size().minCoeff() > 0.;
-    };
-    if (!valid(current) || !valid(proposed)) return false;
-    const auto penetration = [](const BoundingBoxf& area, const BoundingBoxf& neighbor) {
-        // Minimum translation needed to separate the rectangles. Unlike their
-        // intersection area, this decreases when leaving a containing stage.
-        return std::max(0., std::min({area.max.x() - neighbor.min.x(), neighbor.max.x() - area.min.x(),
-                                     area.max.y() - neighbor.min.y(), neighbor.max.y() - area.min.y()}));
-    };
-    for (const auto& other : others) {
-        if (!valid(other)) return false;
-        const BoundingBoxf clearance(other.min - Vec2d::Constant(workspace_stage_gap),
-                                     other.max + Vec2d::Constant(workspace_stage_gap));
-        if (!valid(clearance)) return false;
-        const double before = penetration(current, clearance);
-        const double after = penetration(proposed, clearance);
-        if (after > 0. && (before <= 0. || after >= before)) return false;
-    }
-    return true;
 }
 
 } // namespace Slic3r

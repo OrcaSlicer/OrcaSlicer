@@ -156,6 +156,118 @@ private:
     std::vector<size_t> m_seen;
     size_t m_query = 0;
 };
+
+// Compare whole rows before the raster search commits individual pieces. Opposing
+// rows can have different separations (tails together versus heads together).
+// Contact probes only propose a pattern; every placement is checked against the
+// bed and all occupied envelopes, including non-adjacent rows and fixed parts.
+PlateLayoutResult repeating_rows(const PlateLayoutInput& input, const std::vector<Orientation>& variants,
+                                const std::vector<Occupied>& fixed, const BoundingBox& bed,
+                                std::chrono::steady_clock::time_point deadline,
+                                const std::function<bool()>& canceled)
+{
+    PlateLayoutResult best;
+    size_t attempts = 0;
+    bool interrupted = false;
+    const auto stopped = [&] {
+        if (canceled && canceled()) { best.canceled = interrupted = true; return true; }
+        if (++attempts > std::min(input.max_attempts, size_t(20000)) ||
+            std::chrono::steady_clock::now() >= deadline) {
+            best.search_limited = interrupted = true;
+            return true;
+        }
+        return false;
+    };
+    std::vector<ExPolygons> normalized;
+    for (const auto& variant : variants) {
+        normalized.push_back(variant.envelope);
+        for (auto& polygon : normalized.back()) polygon.translate(-variant.bounds.min);
+    }
+    for (size_t a = 0; a < variants.size(); ++a) {
+        // Orientations are stored in opposite pairs. Without rotation permission
+        // the single variant still benefits from staggering adjacent rows.
+        for (size_t b : {variants.size() > 1 ? a ^ size_t(1) : a, a}) {
+            const coord_t width = std::max(variants[a].bounds.size().x(), variants[b].bounds.size().x());
+            const coord_t height = std::max(variants[a].bounds.size().y(), variants[b].bounds.size().y());
+            if (width <= 0 || height <= 0 || width > bed.size().x() || height > bed.size().y()) continue;
+            for (double fraction : {0.5, 0., 0.25, 0.75, 0.125, 0.375, 0.625, 0.875}) {
+                const coord_t shift = coord_t(width * fraction);
+                const auto separated = [&](size_t lower, size_t upper, coord_t dx, coord_t dy) {
+                    // Only these columns can overlap when pitch >= envelope width.
+                    for (int column = -1; column <= 1; ++column) {
+                        if (stopped()) return false;
+                        ExPolygons moved = normalized[upper];
+                        for (auto& polygon : moved) polygon.translate(Point(dx + column * width, dy));
+                        if (!intersection_ex(normalized[lower], moved).empty()) return false;
+                    }
+                    return true;
+                };
+                const auto separation = [&](size_t lower, size_t upper, coord_t dx) {
+                    coord_t safe = height;
+                    // Descend from a separated position; concave shapes need not
+                    // have a globally monotone collision function.
+                    for (int sample = 1; sample <= 16; ++sample) {
+                        coord_t low = height * (16 - sample) / 16;
+                        if (separated(lower, upper, dx, low)) { safe = low; continue; }
+                        if (interrupted) return safe;
+                        while (safe - low > scaled(0.02)) {
+                            const coord_t mid = low + (safe - low) / 2;
+                            if (separated(lower, upper, dx, mid)) safe = mid; else low = mid;
+                            if (interrupted) return safe;
+                        }
+                        break;
+                    }
+                    return safe + scaled(0.005);
+                };
+                const coord_t first_gap = separation(a, b, shift);
+                const coord_t second_gap = separation(b, a, -shift);
+                if (interrupted) return best;
+                // Rows two steps apart face the same way and must also clear.
+                const coord_t period = std::max(height, first_gap + second_gap);
+                for (bool right_aligned : {false, true}) {
+                    PlateLayoutResult trial;
+                    auto occupied = fixed;
+                    OccupiedIndex nearby(bed, scaled(1.));
+                    for (const auto& obstacle : occupied) nearby.add(obstacle.bounds);
+                    for (coord_t y = 0; y + std::min(height, first_gap) <= bed.size().y(); y += period) {
+                        for (int row = 0; row < 2; ++row) {
+                            const auto& variant = variants[row == 0 ? a : b];
+                            const coord_t py = y + (row == 0 ? 0 : first_gap);
+                            if (py + variant.bounds.size().y() > bed.size().y()) continue;
+                            const coord_t start = row == 0 ? 0 : shift;
+                            for (coord_t x = start; x + variant.bounds.size().x() <= bed.size().x(); x += width) {
+                                if (stopped()) {
+                                    if (trial.placements.size() > best.placements.size())
+                                        best.placements = std::move(trial.placements);
+                                    return best;
+                                }
+                                const coord_t px = right_aligned ? bed.size().x() - x - variant.bounds.size().x() : x;
+                                const Point delta = bed.min + Point(px, py) - variant.bounds.min;
+                                ExPolygons envelope = variant.envelope;
+                                for (auto& polygon : envelope) polygon.translate(delta);
+                                const BoundingBox bounds = get_extents(envelope);
+                                if (nearby.any_near(bounds, [&](size_t i) {
+                                        return bounds.overlap(occupied[i].bounds) &&
+                                               !intersection_ex(envelope, occupied[i].polygons).empty();
+                                    }) || !diff_ex(envelope, input.bed).empty()) continue;
+                                trial.placements.push_back({0, delta.cast<double>() * SCALING_FACTOR, variant.angle});
+                                occupied.emplace_back(std::move(envelope));
+                                nearby.add(occupied.back().bounds);
+                                if (trial.placements.size() == input.max_copies) {
+                                    trial.search_limited = true;
+                                    return trial;
+                                }
+                            }
+                        }
+                    }
+                    if (trial.placements.size() > best.placements.size()) best = std::move(trial);
+                }
+            }
+            if (variants.size() == 1) break;
+        }
+    }
+    return best;
+}
 }
 
 PlateLayoutResult compute_plate_layout(const PlateLayoutInput& input,
@@ -211,6 +323,14 @@ PlateLayoutResult compute_plate_layout(const PlateLayoutInput& input,
     for (const auto& shape : input.fixed)
         if (!shape.footprint.empty())
             fixed.emplace_back(offset_ex(shape.footprint, scaled(std::max(input.gap / 2., shape.clearance) + 0.005)));
+    if (input.fill && input.shapes.size() == 1) {
+        const auto now = Clock::now();
+        // Reserve most of the wall-clock budget for the general raster search.
+        const auto row_deadline = deadline == Clock::time_point::max() ? deadline : now + (deadline - now) / 3;
+        best = repeating_rows(input, orientations.front(), fixed, bed_bounds, row_deadline, canceled);
+        if (best.canceled) { best.placements.clear(); return best; }
+        if (best.placements.size() == input.max_copies) return best;
+    }
     // CAD parts often have rectangular recesses. Their axis-aligned edges are
     // useful placement candidates that a coarse bed-wide raster can miss.
     const auto add_edge_coordinates = [](const ExPolygons& polygons, std::set<coord_t>* xs,
@@ -232,11 +352,19 @@ PlateLayoutResult compute_plate_layout(const PlateLayoutInput& input,
     // Compare an unchanged-direction pass with alternating-row and freely
     // rotated passes. All passes use the same polygon checks and budget; no
     // count threshold switches to unchecked bounding-box placement.
-    const int passes = optimize ? (input.allow_rotation ? 5 : 3) : input.allow_rotation ? 3 : 1;
+    const bool seed_rows = input.fill && input.shapes.size() == 1 && !best.placements.empty();
+    const int passes = (optimize ? (input.allow_rotation ? 5 : 3) : input.allow_rotation ? 3 : 1) + int(seed_rows);
     size_t attempts = 0;
     bool timed_out = false;
     double best_area = std::numeric_limits<double>::infinity();
-    for (int pass = 0; pass < passes && !timed_out; ++pass) {
+    for (int pass_index = 0; pass_index < passes && !timed_out; ++pass_index) {
+        const bool seeded = seed_rows && pass_index == 0;
+        const int pass = seeded ? 2 : pass_index - int(seed_rows);
+        const auto now = Clock::now();
+        // Dense meshes must not spend the whole fill budget on the first order.
+        // Keep the existing arrange/consolidation budget behavior unchanged.
+        const auto pass_deadline = input.fill && deadline != Clock::time_point::max()
+            ? now + (deadline - now) / (passes - pass_index) : deadline;
         std::vector<size_t> order(input.shapes.size());
         for (size_t i = 0; i < order.size(); ++i) order[i] = i;
         if (optimize && pass == (input.allow_rotation ? 3 : 1))
@@ -250,9 +378,15 @@ PlateLayoutResult compute_plate_layout(const PlateLayoutInput& input,
         else if (optimize && pass == (input.allow_rotation ? 4 : 2))
             std::reverse(order.begin(), order.end());
         auto occupied = fixed;
+        PlateLayoutResult trial;
+        if (seeded) {
+            trial.placements = best.placements;
+            for (const auto& placement : trial.placements)
+                occupied.emplace_back(offset_ex(layout_footprint(input.shapes[0], placement),
+                    scaled(std::max(input.gap / 2., input.shapes[0].clearance) + 0.005)));
+        }
         OccupiedIndex nearby(bed_bounds, step);
         for (const auto& obstacle : occupied) nearby.add(obstacle.bounds);
-        PlateLayoutResult trial;
         size_t next_source = 0;
         size_t row = 0;
         bool exhausted = false;
@@ -291,8 +425,9 @@ PlateLayoutResult compute_plate_layout(const PlateLayoutInput& input,
                 for (size_t k = 0; k < choices; ++k) {
                     ++attempts;
                     if (++pass_attempts > pass_budget) { trial.search_limited = true; exhausted = true; break; }
-                    if ((attempts & 63) == 0 && Clock::now() >= deadline) {
-                        trial.search_limited = timed_out = exhausted = true;
+                    if ((attempts & 63) == 0 && Clock::now() >= pass_deadline) {
+                        trial.search_limited = exhausted = true;
+                        timed_out = Clock::now() >= deadline;
                         break;
                     }
                     const size_t index = pass == 1 && input.allow_rotation ? (k + row % 2) % 2 :

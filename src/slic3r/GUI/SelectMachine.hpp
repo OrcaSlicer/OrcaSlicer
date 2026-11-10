@@ -373,6 +373,7 @@ private:
 
 protected:
     PrintFromType                       m_print_type{FROM_NORMAL};
+    std::string                         m_required_printer;
     AmsMapingPopup                      m_mapping_popup{ nullptr };
     AmsMapingTipPopup                   m_mapping_tip_popup{ nullptr };
     AmsTutorialPopup                    m_mapping_tutorial_popup{ nullptr };
@@ -485,7 +486,7 @@ public:
     void sending_mode();
     void finish_mode();
 	void sync_ams_mapping_result(std::vector<FilamentInfo>& result);
-    void prepare(int print_plate_idx);
+    void prepare(int print_plate_idx, const std::string& required_printer = {});
     void show_status(PrintDialogStatus status, std::vector<wxString> params = std::vector<wxString>(), wxString wiki_url = wxEmptyString);
     void sys_color_changed();
     void reset_timeout();

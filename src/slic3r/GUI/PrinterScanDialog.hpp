@@ -6,6 +6,7 @@
 class wxWindow;
 class wxPanel;
 namespace Slic3r {
+class ControlTarget;
 class DynamicPrintConfig;
 struct PrinterConnectionParams;
 namespace GUI {
@@ -21,15 +22,13 @@ struct SavedPrinterStatus {
     std::string label;
     Connection connection = Connection::unknown;
 };
-// UI-thread snapshot only; a successful periodic check is not a live connection.
+// UI-thread snapshot, labelled as Devices labels it. A successful periodic check
+// is availability, never a live control connection.
 SavedPrinterStatus saved_printer_status(const std::string& destination);
 // Read local saved devices and cached status; never starts discovery or a check.
 std::vector<SavedPrinterChoice> saved_printer_choices();
 // Checks the active upload connection against a saved destination without probing it.
 bool saved_printer_matches_connection(const std::string& destination, const DynamicPrintConfig& config);
-// Cached status only. A periodic check is availability, not a live control connection.
-// Busy, connecting, rejected and offline devices are excluded; no probes are started.
-bool saved_printer_available_for_planning(const std::string& destination);
 // Assigns only the active plate. Other plates and model positions are preserved.
 bool assign_saved_printer(const std::string& destination);
 // Call after choosing a model preset to remove the active job's device routing.
@@ -44,9 +43,10 @@ bool missing_scanned_printer(const std::string& destination);
 std::string restore_scanned_printer(const std::string& destination, DynamicPrintConfig& config);
 void ensure_scanned_printer(const std::string& destination);
 void start_scanned_printer_connections(wxWindow* owner);
-// Restored monitoring and device inspection use a copy instead of the active plate's preset.
-DynamicPrintConfig* scanned_printer_control_config();
-std::string scanned_printer_control_device_id();
+// What native monitoring and control address: Prepare's destination, or the
+// saved printer Devices is inspecting. UI thread only.
+ControlTarget& printer_control_target();
+// Fills a saved device's connection; the caller's transport supplies params.username.
 bool saved_printer_connection_params(const std::string& device_id, PrinterConnectionParams& params);
 wxPanel* create_scanned_devices_page(wxWindow* parent, LazyPage<MonitorPanel>* monitor);
 } // namespace GUI

@@ -6,10 +6,17 @@
 #include <boost/asio/error.hpp>
 #include "Http.hpp"
 #include "Bonjour.hpp"
+#include "CrealityHostDiscovery.hpp"
+#include "CrealityPrint.hpp"
 #include "DiscoveryNetwork.hpp"
+#include "Flashforge.hpp"
 #include "SystemBonjour.hpp"
 #include "libslic3r/DiscoveredPrinter.hpp"
 #include "libslic3r/DiscoveryPolicy.hpp"
+#include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/PrinterFamily.hpp"
+#include "libslic3r/SavedPrinters.hpp"
+#include <wx/string.h>
 #include <boost/asio/buffer.hpp>
 #include <boost/asio/io_context.hpp>
 #include <boost/asio/ip/udp.hpp>
@@ -251,13 +258,53 @@ bool scan_elegoo_printers(const std::shared_ptr<std::atomic<bool>>& cancelled, c
     return run_elegoo_discovery(transport, found);
 }
 
+bool scan_flashforge_printers(const std::shared_ptr<std::atomic<bool>>& cancelled, const PrinterFoundFn& found)
+{
+    std::vector<FlashforgeDiscoveredPrinter> printers;
+    wxString error;
+    const bool available = Flashforge::discover_printers(printers, error, 6000, 6000, 1, cancelled.get());
+    const auto& family = printer_family("flashforge");
+    for (const auto& p : printers) {
+        if (cancelled->load()) break;
+        // Discovery answers on the legacy control port, not the family's HTTP port.
+        found({family.id, p.name, family.unconfirmed_model, p.serial_number, p.ip_address, 8899, true, ""});
+    }
+    return available;
+}
+
+bool scan_creality_printers(const std::shared_ptr<std::atomic<bool>>& cancelled, const PrinterFoundFn& found)
+{
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(8);
+    const auto& family = printer_family("creality");
+    for (const auto& p : CrealityHostDiscovery::scan(false, cancelled.get())) {
+        if (cancelled->load() || std::chrono::steady_clock::now() >= deadline) break;
+        DiscoveredPrinter printer{family.id, p.hostname.empty() ? "Creality printer" : p.hostname,
+                                  "", p.mac, p.ip, family.default_port, true, ""};
+        // A bounded, read-only identity request; no upload or control command.
+        Http::get("http://" + p.ip + "/info").timeout_connect(1).timeout_max(1).size_limit(65536)
+            .on_progress([cancelled](Http::Progress, bool& abort) { abort = cancelled->load(); })
+            .on_complete([&printer](std::string body, unsigned) {
+                try {
+                    const auto j = nlohmann::json::parse(body);
+                    const auto code = j.value("model", std::string());
+                    printer.model = CrealityPrint::model_display_name(code);
+                    if (printer.model.empty()) printer.model = code;
+                    printer.serial = j.value("mac", std::string());
+                } catch (const nlohmann::json::exception&) {}
+            }).perform_sync();
+        found(std::move(printer));
+    }
+    return true;
+}
+
 PrinterLinkResult check_printer_connection(const DiscoveredPrinter& p, const std::string& code, const std::atomic<bool>* cancelled,
                                            std::string* serial, const std::string& certificate_pin, std::string* certificate)
 {
     if (cancelled && cancelled->load()) return {PrinterLinkStatus::unreachable, PrinterLinkFailure::cancelled};
     // As in MultiSlicer's printer_monitor.rs, each device is checked separately.
     // Authentication proves a connection; accepting a TCP socket alone does not.
-    if (p.vendor == "bambu") {
+    const auto& family = printer_family(p.vendor);
+    if (family.device_id == PrinterDeviceId::serial) { // Bambu LAN: MQTT over TLS.
         if (code.empty()) return {PrinterLinkStatus::refused, PrinterLinkFailure::missing_credentials};
         boost::system::error_code address_error;
         const auto address = boost::asio::ip::make_address(p.address, address_error);
@@ -293,7 +340,7 @@ PrinterLinkResult check_printer_connection(const DiscoveredPrinter& p, const std
             stream.lowest_layer().close(ignored);
         };
         timeout.async_wait([&](const boost::system::error_code& ec) { if (!ec && !finished) { result.failure = PrinterLinkFailure::timeout; finish(); } });
-        stream.lowest_layer().async_connect({address, static_cast<unsigned short>(p.port ? p.port : 8883)},
+        stream.lowest_layer().async_connect({address, static_cast<unsigned short>(family.port(p.port))},
             [&](const boost::system::error_code& ec) {
                 if (finished) return;
                 if (ec) {
@@ -337,7 +384,7 @@ PrinterLinkResult check_printer_connection(const DiscoveredPrinter& p, const std
         return result;
     }
     PrinterLinkResult result;
-    if (p.vendor == "elegoo") {
+    if (family.host_type == htElegooLink) {
         if (!p.local_control) return {PrinterLinkStatus::unreachable, PrinterLinkFailure::printer_not_ready};
         if (discovered_printer_requires_code(p) && code.empty()) return {PrinterLinkStatus::refused, PrinterLinkFailure::missing_credentials};
         const auto endpoint = saved_printer_device_id(p);
@@ -346,7 +393,7 @@ PrinterLinkResult check_printer_connection(const DiscoveredPrinter& p, const std
         auto request = Http::get("http://" + endpoint +
             (elegoo_printer_type(p.model) == ElegooPrinterType::CC2 ? "/system/info" : "/"));
         request.header("X-Token", elegoo_cc2_token(code));
-        request.timeout_connect(2).timeout_max(4).size_limit(65536)
+        const int curl_code = request.timeout_connect(2).timeout_max(4).size_limit(65536)
             .on_progress([cancelled](Http::Progress, bool& abort) { abort = cancelled && cancelled->load(); })
             .on_complete([&](std::string body, unsigned status) {
                 if (elegoo_printer_type(p.model) == ElegooPrinterType::CC2) {
@@ -358,25 +405,25 @@ PrinterLinkResult check_printer_connection(const DiscoveredPrinter& p, const std
                     // No CC identity reply is specified yet. As in ElegooLink's own
                     // test, this shows only that its upload service answered.
                     result = {PrinterLinkStatus::connected, PrinterLinkFailure::none};
-                else result = printer_http_response("elegoo", {}, status);
+                else result = printer_http_response(p.vendor, {}, status);
             }).on_error([&](std::string, std::string, unsigned status) {
-                result = printer_http_response("elegoo", {}, status);
+                result = printer_http_response(p.vendor, {}, status);
             }).perform_sync();
         if (cancelled && cancelled->load()) return {PrinterLinkStatus::unreachable, PrinterLinkFailure::cancelled};
+        result.curl_code = curl_code;
         return result;
     }
-    const std::string host = "http://" + p.address;
-    auto http = p.vendor == "flashforge" ? Http::post(host + ":8898/detail") :
-                Http::get((p.vendor == "snapmaker" || p.vendor == "moonraker") ?
-                           host + ":" + std::to_string(p.vendor == "snapmaker" ? 7125 : p.port ? p.port : 7125) + "/server/info" :
-                           p.vendor == "creality" ? host + "/info" :
-                           host + (p.port && p.port != 80 ? ":" + std::to_string(p.port) : "") + "/api/version");
-    if (p.vendor == "flashforge")
+    const unsigned port = family.port(p.port);
+    const std::string host = "http://" + p.address + (family.implies(port) ? "" : ":" + std::to_string(port));
+    auto http = family.host_type == htFlashforge ? Http::post(host + "/detail") :
+                Http::get(host + (family.host_type == htMoonraker ? "/server/info" :
+                                  family.host_type == htCrealityPrint ? "/info" : "/api/version"));
+    if (family.host_type == htFlashforge)
         http.header("Content-Type", "application/json").set_post_body(nlohmann::json{{"serialNumber", p.serial}, {"checkCode", code}}.dump());
     else if (!code.empty())
         http.header("X-Api-Key", code);
     http.on_progress([cancelled](Http::Progress, bool& abort) { if (cancelled && cancelled->load()) abort = true; });
-    http.timeout_connect(2).timeout_max(4).size_limit(65536)
+    const int curl_code = http.timeout_connect(2).timeout_max(4).size_limit(65536)
         .on_complete([&](std::string body, unsigned status) {
             result = printer_http_response(p.vendor, body, status);
         }).on_error([&](std::string, std::string, unsigned status) {
@@ -386,6 +433,7 @@ PrinterLinkResult check_printer_connection(const DiscoveredPrinter& p, const std
         }).perform_sync();
     if (cancelled && cancelled->load())
         return {PrinterLinkStatus::unreachable, PrinterLinkFailure::cancelled};
+    result.curl_code = curl_code;
     return result;
 }
 } // namespace Slic3r

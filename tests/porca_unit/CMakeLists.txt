@@ -5,6 +5,7 @@ add_executable(porca_unit_tests
     ../slic3rutils/test_snapmaker_print_task.cpp
     ../../src/slic3r/Utils/SnapmakerPrintTask.cpp
     ../libslic3r/test_project_slice_queue.cpp
+    ../libslic3r/test_plate_print_batch.cpp
     ../libslic3r/test_project_backup_state.cpp
     ../slic3rutils/test_model_library.cpp
     ../libslic3r/test_selection_alignment.cpp
@@ -17,11 +18,15 @@ add_executable(porca_unit_tests
     ../../src/libslic3r/SliceComparison.cpp
     ../libslic3r/test_filament_usage.cpp
     ../libslic3r/test_plate_slice_batch.cpp
+    ../libslic3r/test_plate_slice_runner.cpp
     ../libslic3r/test_production_ledger.cpp
     ../slic3rutils/test_preview_layout.cpp
+    ../slic3rutils/test_gcode_preview_segments.cpp
     ../slic3rutils/test_preview_estimate.cpp
     ../../src/libslic3r/FilamentUsage.cpp
+    ../../src/libslic3r/PlatePrintBatch.cpp
     ../../src/libslic3r/PlateSliceBatch.cpp
+    ../../src/libslic3r/PlateSliceRunner.cpp
     ../../src/libslic3r/ProductionLedger.cpp
 )
 target_include_directories(porca_unit_tests PRIVATE ${CMAKE_SOURCE_DIR}/src)

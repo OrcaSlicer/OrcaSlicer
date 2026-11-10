@@ -178,6 +178,8 @@ class MainFrame : public DPIFrame
 #endif
     bool     m_loaded {false};
     wxTimer* m_reset_title_text_colour_timer{ nullptr };
+    wxTimer m_backup_retry_timer;
+    void run_backup_ui_tasks_when_idle();
     IdleScheduler         m_idle;
     bool                  m_prebuild_started{ false };
     // Loads the Prepare canvas's GL resources while its page is hidden.
@@ -381,7 +383,8 @@ public:
         eSendToPrinterAll    = 6,
         eUploadGcode         = 7,
         eExportAllSlicedFile = 8,
-        ePrintMultiMachine   = 9
+        ePrintMultiMachine   = 9,
+        ePrintStage          = 10
     };
 
     void update_layout();

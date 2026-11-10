@@ -34,60 +34,101 @@ submission is rejected, including when the first response was lost.
 
 ## Local connection
 
-Opening the dialog only enumerates local interfaces. **Start painting** creates
-an HTTP listener on the explicitly selected eligible physical IPv4 interface
+Opening the dialog only enumerates local interfaces. **Show connection code** creates
+an HTTP listener on the preselected eligible physical IPv4 interface
 and an ephemeral port. The link and QR code include a random 128-bit capability.
+The main flow explains the shared Wi-Fi and camera steps. **Connection options**
+exposes the interface selector and, once started, the full link. No listener is
+started just by opening the dialog; copying a link appears only after it exists.
 Requests must carry that capability and the exact numeric Host; Apply also
 requires the matching Origin and JSON content type. Accepted peers must be on
 the chosen interface's subnet. Resources come from an explicit in-memory
 allowlist; the listener cannot browse files, invoke plugins or operate printers.
 
-The UI timer pumps a bounded number of asynchronous Asio/Beast completions.
-Reads and writes have deadlines, connections and request sizes are capped, and
-there is no detached worker or automatic discovery traffic. Closing the dialog
-destroys the listener and its sockets. Sessions expire after two hours. Responses
-are not cached, omit referrers and restrict scripts and connections to the same
-origin. HTTP is not encrypted: use a trusted local network. The capability is
+A single owned Asio/Beast worker serves the editor, with capped connections,
+request sizes and read/write deadlines. The session's request queue and status
+are protected by a mutex. The UI timer takes a pending painting and validates and
+applies it on the UI thread; the worker never touches wx or the native model.
+Closing the dialog stops and joins the worker before releasing sockets and session
+state. Sessions expire after two hours. Responses are not cached, omit referrers
+and restrict scripts and connections to local session assets and browser-held
+artwork. HTTP is not encrypted: use a trusted local network. The capability is
 not stored in project files or application configuration.
 
 ## Browser interaction
 
-The bundled editor has no CDN or package-runtime dependency. WebGL renders the
-model locally; an original-facet BVH accelerates picking and brush queries.
+The bundled editor uses the existing PaintMesh Vue application, WebGL viewer,
+painting tools, image projection, local history and editable project recovery.
+Its maintained source snapshot and Strata core are under
+`resources/web/tablet-paint/vendor/`; provenance is recorded there. Porca's entry
+point omits analytics and hosted integrations. Generated Porca tokens, Figtree
+and Nunito supply the theme. The captured desktop light/dark choice is applied
+before the viewer is created. Portrait screens use a controls drawer and compact
+tool options; landscape screens keep the palette alongside the model.
+
+`PorcaPaintBridge` exposes every existing native paint leaf as a temporary
+PaintMesh facet. It retains the original facet/leaf mapping, split orientation,
+base filament and mirrored winding. New PaintMesh subdivisions are grafted into
+those original trees on Apply, including the child permutations required by
+mirrored volumes. An untouched original facet returns its exact captured stream.
+The preview positions the whole model with its lowest point on the plane, preserving relative part placement. This parent display offset does not change source vertices or paint mappings. The native mesh, volume transforms and instance placement are never replaced.
+Erasing resolves to the owning volume's base filament, rather than assuming all
+volumes use filament 1. PaintMesh's encoder and image palette support all 32
+native slots, including extended continuation nibbles. Existing split depth limits
+further brush subdivisions; output still passes native depth/node/body validation.
+
 Pencil input paints, one finger orbits, and two fingers pan and zoom. Mouse input
-also works. Brush diameter is expressed in displayed millimeters. Pressure can
-optionally scale the diameter; erase restores the volume's base filament.
-**Fill part** colors the entire clicked printable volume, rather than doing
-angle-sensitive surface filling. Mirrored volumes preserve their outward-facing
-brush behavior.
+also works. PaintMesh provides brush, sphere, triangle, height range, connected
+fill, region, gap fill, lasso, picker, erase, symmetry and artwork projection.
+The captured native filament palette is fixed: an image maps to those colors.
+Assembly tools, mesh replacement/reduction and standalone print export are not
+exposed in a paired session. Artwork is baked into filament paint on Apply;
+editable image layers remain in PaintMesh drafts, not in the native project.
 
-Undo/redo stay local until Apply. Canceled pointers revert their current stroke.
-Drafts are saved to tab session storage when available, and can be downloaded
-and reopened against a matching model snapshot. A disconnected page retains its
-editable painting. A rejected Apply retains the draft. Applied sessions are
-finished; a new painting starts from a new desktop session. Seam paint, support
-paint, mixed-filament gradient visualization and live collaborative editing are
-outside this editor's supported interaction.
+An owned browser connection submits one transaction and checks its native status.
+While a submission is unresolved, painting is paused and Retry Apply sends the
+identical body. Network errors and rejected Apply retain the browser draft. A
+successful Apply finishes that pairing; a new painting starts from a new desktop
+session. Draft recovery is scoped to the pairing's private local browser key.
+Download draft saves an editable PaintMesh 3MF; Open draft validates its exact
+session mesh and filament palette before restoring it. Draft geometry is an
+editor working copy and is never imported over the native model.
 
-The session supports up to 32 filament colors, 250,000 original faces, one
-million subdivision nodes, depth 16 and a 16 MiB Apply request. Over-limit or
-unsupported data is reported rather than simplified silently. The browser
-retains up to 30 undo snapshots, trimming older snapshots when their aggregate
-size exceeds 20 MiB. Tablet UI copy is currently English.
+The native session supports 32 colors, 250,000 original faces, one million paint
+nodes, depth 16 and a 16 MiB Apply body. The editor also caps its expanded working
+mesh at 250,000 paint leaves, reporting over-limit existing paint instead of
+simplifying it. PaintMesh's native history and draft limits govern local edits.
+Seam/support painting and live collaboration are outside this editor's workflow.
+Tablet UI copy is currently English.
 
 ## Verification
 
-Build affected targets with the guarded wrapper, then run
-`python3 scripts/verify_offline.py tablet-paint` and
-`node --test resources/web/tablet-paint/paint-model.test.mjs`. These cover native
-encoding, malformed input, session authentication and idempotence through
-transport-free requests, actual 3MF persistence, slice segmentation, and local
-brush/erase/fill/history behavior. `tools/test_tablet_paint_webkit.swift` runs the shipped editor on macOS with
-fake HTTP responses and blocked network access, checking Pencil events, undo,
-redo and Apply. It writes the submitted native paint payload and a screenshot
-to a supplied output directory. The web editor also has a local-file
-`#offline-demo` fixture that never connects to Porca.
+The checked-in `compiled/` assets and `assets.json` are shipped by the native
+build; recipients do not need Node or a running web service. To change the editor,
+use the pinned dependencies in `resources/web/tablet-paint/package-lock.json`:
 
-Offline checks and desktop WebKit review do not establish a working LAN session,
-physical Apple Pencil behavior, iPad memory limits, firewall handling, or Windows
-and Linux runtime behavior. Those require separate permitted validation.
+```sh
+cd resources/web/tablet-paint
+npm ci
+npm run build
+npm test
+npx --no-install vue-tsc -p tsconfig.json
+```
+
+Dependency installation requires network permission where local restrictions
+apply. With dependencies already available, `scripts/build_tablet_paint.mjs`
+also accepts their absolute `node_modules` path. Bundling itself starts no server
+and installs or downloads nothing. The generated manifest names every allowed
+chunk/font; native serving cannot expose the source snapshot or arbitrary files.
+`THIRD-PARTY-NOTICES.txt` retains the bundled dependency licenses.
+
+Build affected native targets using the guarded wrapper, then run
+`python3 scripts/verify_offline.py tablet-paint` and
+`node --test resources/web/tablet-paint/*.test.mjs`. Coverage includes native
+encoding, 3MF persistence, slicing segmentation, malformed requests, concurrent
+Apply retries, bundled-file MIME/allowlist behavior, all split orientations,
+32-slot PaintMesh encoding, mirrored adaptive strokes, per-volume erase and
+unchanged-paint round trips. Native web interaction can be reviewed through an
+explicitly authorized local pairing; real iPad/Pencil input, iPad memory limits,
+firewall behavior and Windows/Linux runtime behavior require device-specific
+validation. Offline tests do not establish those outcomes.

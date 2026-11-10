@@ -187,7 +187,8 @@ public:
 	// Starts performing the request in a background thread
 	Ptr perform();
 	// Starts performing the request on the current thread
-	void perform_sync();
+	// Returns the libcurl result code. HTTP response status still goes to the callbacks.
+	int perform_sync();
 	// Cancels a request in progress
 	void cancel();
 

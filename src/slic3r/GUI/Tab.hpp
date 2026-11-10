@@ -370,8 +370,9 @@ public:
     bool 		completed() const { return m_completed; }
 	virtual bool supports_printer_technology(const PrinterTechnology tech) const = 0;
     bool        is_prepare_sidebar() const;
+    bool        is_ui_update_postponed() const { return m_postpone_update_ui; }
     void        apply_sidebar_style();
-    // Values the selected independent plate inherits from its project and stage.
+    // Values supplied by the selected plate's print preset or named shared source.
     // Prepare's print settings compare with and reset to them; empty elsewhere.
     DynamicPrintConfig inherited_process_values() const;
 

@@ -8,6 +8,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include "libslic3r/PlatePrintSetup.hpp"
 #include "libslic3r/ProjectPlateImport.hpp"
+#include "libslic3r/ProjectProcessSettings.hpp"
 #include "libslic3r/PlateCapacity.hpp"
 #include "libslic3r/DiscoveredPrinter.hpp"
 #include "libslic3r/AppConfig.hpp"
@@ -27,6 +28,8 @@
 #include <cstdlib>
 #include <cmath>
 #include "test_utils.hpp"
+#include "test_process_plates.hpp"
+#include <regex>
 #include <string>
 #include <sstream>
 #include <vector>
@@ -41,53 +44,24 @@
 
 using namespace Slic3r;
 
-TEST_CASE("Project stage and plate process settings cascade without losing local overrides", "[PlatePrintSetup][ProcessCascade]")
+namespace {
+// An older project's plate once its cascade is stored: its own preset as the
+// fallback, following existing project settings that match it.
+PlatePrintSetup with_cascade(PlatePrintSetup setup)
 {
-    auto preset = DynamicPrintConfig::full_print_config();
-    preset.set_key_value("wall_loops", new ConfigOptionInt(2));
-    PlatePrintSetup setup;
-    setup.config = preset;
-    setup.config.set_key_value("wall_loops", new ConfigOptionInt(4));
-    initialize_process_cascade(setup, preset, {});
-    CHECK(setup.process_base.opt_int("wall_loops") == 2);
-    CHECK(setup.process_overrides.opt_int("wall_loops") == 4);
-    ProcessSettingsScopes scopes;
-    scopes.project.set_key_value("wall_loops", new ConfigOptionInt(3));
-    scopes.stages["stage-a"].set_key_value("wall_loops", new ConfigOptionInt(5));
-    CHECK(inherited_process_settings(setup, scopes, "").opt_int("wall_loops") == 3);
-    CHECK(inherited_process_settings(setup, scopes, "stage-a").opt_int("wall_loops") == 5);
-    CHECK(resolved_process_settings(setup, scopes, "stage-a").opt_int("wall_loops") == 4);
-    setup.process_overrides.erase("wall_loops");
-    CHECK(resolved_process_settings(setup, scopes, "stage-a").opt_int("wall_loops") == 5);
-    CHECK(resolved_process_settings(setup, scopes, "stage-b").opt_int("wall_loops") == 3);
-    scopes.stages["stage-a"].erase("wall_loops");
-    CHECK(resolved_process_settings(setup, scopes, "stage-a").opt_int("wall_loops") == 3);
-    scopes.project.erase("wall_loops");
-    CHECK(resolved_process_settings(setup, scopes, "stage-a").opt_int("wall_loops") == 2);
-    CHECK(setup.config.opt_int("wall_loops") == 4);
+    Test::ProcessPlates plates;
+    setup.config.set_key_value("print_settings_id", new ConfigOptionString("Fixture"));
+    plates.presets["Fixture"] = setup.config;
+    plates.add(setup.config);
+    plates.setups[0] = std::move(setup);
+    ProjectProcessSettings process{plates};
+    ProcessSettingsScopes catalog;
+    catalog.project.set_key_value("wall_loops", plates.setups[0].config.option("wall_loops")->clone());
+    process.replace_catalog(catalog);
+    REQUIRE(process.refresh());
+    REQUIRE(plates.setups[0].process.initialized());
+    return plates.setups[0];
 }
-
-TEST_CASE("Cascade migration preserves existing edits and explicit plate values", "[PlatePrintSetup][ProcessCascade]")
-{
-    const auto preset = DynamicPrintConfig::full_print_config();
-    PlatePrintSetup setup;
-    setup.config = preset;
-    setup.config.set_key_value("wall_loops", new ConfigOptionInt(7));
-    DynamicPrintConfig local;
-    local.set_key_value("enable_support", new ConfigOptionBool(true));
-    initialize_process_cascade(setup, preset, local);
-    auto resolved = setup.config;
-    resolved.apply(resolved_process_settings(setup, {}, ""));
-    auto expected = setup.config;
-    expected.apply(local);
-    CHECK(resolved == expected);
-    CHECK(setup.process_overrides.opt_bool("enable_support"));
-    CHECK_FALSE(setup.process_base.has("nozzle_diameter"));
-    CHECK_FALSE(setup.process_base.has("filament_colour"));
-    CHECK_FALSE(setup.process_base.has("machine_start_gcode"));
-    const auto previous = setup.process_base;
-    initialize_process_cascade(setup, {}, {});
-    CHECK(setup.process_base == previous);
 }
 
 TEST_CASE("Cascading settings preserve exact values and reject unsupported metadata", "[PlatePrintSetup][ProcessCascade]")
@@ -98,13 +72,13 @@ TEST_CASE("Cascading settings preserve exact values and reject unsupported metad
     const auto restored = ProcessSettingsScopes::deserialize(scopes.serialize());
     CHECK(restored.project == scopes.project);
     CHECK(restored.stages.at("stage-a") == scopes.stages.at("stage-a"));
-    PlatePrintSetup setup;
-    setup.config = DynamicPrintConfig::full_print_config();
-    initialize_process_cascade(setup, setup.config, {});
-    setup.process_scope_catalog = scopes.serialize();
-    const auto roundtrip = PlatePrintSetup::deserialize(setup.serialize());
-    CHECK(roundtrip.process_base == setup.process_base);
-    CHECK(roundtrip.process_scope_catalog == setup.process_scope_catalog);
+    PlatePrintSetup plate;
+    plate.config = DynamicPrintConfig::full_print_config();
+    const auto setup = with_cascade(plate);
+    std::string catalog;
+    const auto roundtrip = PlatePrintSetup::deserialize(setup.serialize(scopes.serialize()), &catalog);
+    CHECK(roundtrip.process.base() == setup.process.base());
+    CHECK(catalog == scopes.serialize());
     CHECK(roundtrip.config == setup.config);
     CHECK_THROWS(ProcessSettingsScopes::deserialize(R"({"version":2,"project":{},"stages":{}})"));
     scopes.project.set_key_value("print_host", new ConfigOptionString("private"));
@@ -176,6 +150,57 @@ TEST_CASE("Bulk layer height checks use each plate's own nozzle limits", "[Plate
     CHECK(fine.opt_float("layer_height") == 0.2);
 }
 
+TEST_CASE("Brim edits preserve existing cut retraction values without rejecting the edit", "[PlatePrintSetup][PlateProcessEdit]")
+{
+    auto config = DynamicPrintConfig::full_print_config();
+    const double invalid_distance = print_config_def.get("retraction_distances_when_cut")->max + 1.;
+    config.set_key_value("retraction_distances_when_cut", new ConfigOptionFloats({invalid_distance}));
+    config.set_key_value("brim_type", new ConfigOptionEnum<BrimType>(btAutoBrim));
+    REQUIRE(config.validate(true).count("retraction_distances_when_cut") == 1);
+    DynamicPrintConfig overrides;
+    overrides.set_key_value("brim_type", new ConfigOptionEnum<BrimType>(btAutoBrim));
+    DynamicPrintConfig changes;
+    changes.set_key_value("brim_type", new ConfigOptionEnum<BrimType>(btNoBrim));
+
+    const auto result = prepare_plate_process_edit(config, overrides, changes);
+    REQUIRE(result.errors.empty());
+    CHECK(result.changed);
+    CHECK(result.config.opt_enum<BrimType>("brim_type") == btNoBrim);
+    CHECK(result.overrides.opt_enum<BrimType>("brim_type") == btNoBrim);
+    CHECK(*result.config.option("retraction_distances_when_cut") == *config.option("retraction_distances_when_cut"));
+    CHECK(config.opt_enum<BrimType>("brim_type") == btAutoBrim);
+    // Accepting an unrelated edit is not certification that the full setup is valid.
+    auto validated_config = result.config;
+    CHECK(validated_config.validate(true).count("retraction_distances_when_cut") == 1);
+}
+
+TEST_CASE("Existing profile errors do not hide newly introduced process conflicts", "[PlatePrintSetup][PlateProcessEdit]")
+{
+    auto config = DynamicPrintConfig::full_print_config();
+    config.set_key_value("retraction_distances_when_cut", new ConfigOptionFloats({28.}));
+    config.set_key_value("spiral_mode", new ConfigOptionBool(true));
+    config.set_key_value("wall_loops", new ConfigOptionInt(1));
+    config.set_key_value("sparse_infill_density", new ConfigOptionPercent(0));
+    config.set_key_value("top_shell_layers", new ConfigOptionInt(0));
+    config.set_key_value("enable_support", new ConfigOptionBool(false));
+    config.set_key_value("enforce_support_layers", new ConfigOptionInt(0));
+    DynamicPrintConfig changes;
+    changes.set_key_value("wall_loops", new ConfigOptionInt(3));
+    const auto result = prepare_plate_process_edit(config, {}, changes);
+    CHECK(result.errors.count("wall_loops") == 1);
+    CHECK(result.errors.count("retraction_distances_when_cut") == 0);
+}
+
+TEST_CASE("Editing an invalid process value still reports an unchanged validation error", "[PlatePrintSetup][PlateProcessEdit]")
+{
+    auto config = DynamicPrintConfig::full_print_config();
+    config.set_key_value("wall_loops", new ConfigOptionInt(-1));
+    REQUIRE(config.validate(true).count("wall_loops") == 1);
+    DynamicPrintConfig changes;
+    changes.set_key_value("wall_loops", new ConfigOptionInt(-1));
+    CHECK(prepare_plate_process_edit(config, {}, changes).errors.count("wall_loops") == 1);
+}
+
 TEST_CASE("Bulk process edits report dependent settings without correcting them", "[PlatePrintSetup][PlateProcessEdit]")
 {
     auto config = DynamicPrintConfig::full_print_config();
@@ -226,168 +251,6 @@ TEST_CASE("Bulk process edits reject values that native dependency checks would 
         changes.set_key_value("brim_type", new ConfigOptionEnum<BrimType>(static_cast<BrimType>(999)));
         CHECK(prepare_plate_process_edit(config, {}, changes).errors.count("brim_type") == 1);
     }
-}
-
-namespace {
-PlatePrintSetup cascade_setup(const DynamicPrintConfig& preset)
-{
-    PlatePrintSetup setup;
-    setup.config = preset;
-    initialize_process_cascade(setup, preset, {});
-    return setup;
-}
-}
-
-TEST_CASE("Switching a plate's process preset keeps its defaults and explicit values", "[PlatePrintSetup][ProcessCascade]")
-{
-    auto preset_a = DynamicPrintConfig::full_print_config();
-    preset_a.set_key_value("wall_loops", new ConfigOptionInt(2));
-    preset_a.set_key_value("top_shell_layers", new ConfigOptionInt(4));
-    auto preset_b = preset_a;
-    preset_b.set_key_value("wall_loops", new ConfigOptionInt(6));
-    preset_b.set_key_value("top_shell_layers", new ConfigOptionInt(5));
-    preset_b.set_key_value("bottom_shell_layers", new ConfigOptionInt(7));
-    ProcessSettingsScopes scopes;
-    scopes.project.set_key_value("wall_loops", new ConfigOptionInt(3));
-    auto setup = cascade_setup(preset_a);
-    // This explicit plate value matches the new preset and must stay explicit.
-    setup.process_overrides.set_key_value("top_shell_layers", new ConfigOptionInt(5));
-    setup.config.apply(resolved_process_settings(setup, scopes, ""));
-    REQUIRE(setup.config.opt_int("wall_loops") == 3);
-    const auto overrides = setup.process_overrides;
-
-    select_plate_process_preset(setup, preset_b);
-    CHECK(setup.process_overrides == overrides);
-    CHECK(setup.process_base.opt_int("wall_loops") == 6);
-    // The editor loads the raw preset; the cascade restores the plate's defaults.
-    PlateProcessCascade plate{setup, {}, ""};
-    plate.setup.config = preset_b;
-    const auto resolved = resolve_plate_process(plate, scopes);
-    REQUIRE(resolved.errors.empty());
-    CHECK(resolved.config.opt_int("wall_loops") == 3);
-    CHECK(resolved.config.opt_int("top_shell_layers") == 5);
-    CHECK(resolved.config.opt_int("bottom_shell_layers") == 7);
-    CHECK(resolved.overrides.empty());
-    CHECK(resolved_process_settings(setup, scopes, "").opt_int("wall_loops") == 3);
-}
-
-TEST_CASE("Plate edits become explicit values unless they return to the inherited value", "[PlatePrintSetup][ProcessCascade]")
-{
-    auto preset = DynamicPrintConfig::full_print_config();
-    preset.set_key_value("wall_loops", new ConfigOptionInt(2));
-    ProcessSettingsScopes scopes;
-    scopes.stages["stage-a"].set_key_value("wall_loops", new ConfigOptionInt(3));
-    auto setup = cascade_setup(preset);
-    setup.config.apply(resolved_process_settings(setup, scopes, "stage-a"));
-
-    auto edited = setup.config;
-    edited.set_key_value("wall_loops", new ConfigOptionInt(5));
-    record_plate_process_edits(setup, edited, scopes, "stage-a");
-    CHECK(setup.process_overrides.opt_int("wall_loops") == 5);
-
-    setup.config = edited;
-    edited.set_key_value("wall_loops", new ConfigOptionInt(3));
-    record_plate_process_edits(setup, edited, scopes, "stage-a");
-    CHECK_FALSE(setup.process_overrides.has("wall_loops"));
-
-    // An unchanged value keeps an explicit plate value equal to the inherited one.
-    setup.config = edited;
-    setup.process_overrides.set_key_value("wall_loops", new ConfigOptionInt(3));
-    record_plate_process_edits(setup, edited, scopes, "stage-a");
-    CHECK(setup.process_overrides.opt_int("wall_loops") == 3);
-}
-
-TEST_CASE("Project and stage editors report mixed values and mixed inherited settings", "[PlatePrintSetup][ProcessCascade]")
-{
-    auto two = DynamicPrintConfig::full_print_config();
-    two.set_key_value("wall_loops", new ConfigOptionInt(2));
-    auto four = two;
-    four.set_key_value("wall_loops", new ConfigOptionInt(4));
-    auto seven = two;
-    seven.set_key_value("wall_loops", new ConfigOptionInt(7));
-    const std::vector<PlateProcessCascade> plates{
-        {cascade_setup(two), {}, "stage-a"}, {cascade_setup(four), {}, "stage-a"}, {cascade_setup(seven), {}, ""}};
-    auto contains = [](const std::vector<std::string>& keys, const std::string& key) {
-        return std::find(keys.begin(), keys.end(), key) != keys.end();
-    };
-    ProcessSettingsScopes scopes;
-
-    auto view = process_scope_view(plates, scopes, "");
-    CHECK(contains(view.mixed, "wall_loops"));
-    CHECK(contains(view.mixed_inherited, "wall_loops"));
-    CHECK_FALSE(contains(view.mixed, "top_shell_layers"));
-
-    scopes.project.set_key_value("wall_loops", new ConfigOptionInt(3));
-    view = process_scope_view(plates, scopes, "");
-    CHECK(view.values.opt_int("wall_loops") == 3);
-    CHECK(view.inherited.opt_int("wall_loops") == 2);
-    CHECK_FALSE(contains(view.mixed, "wall_loops"));
-    CHECK(contains(view.mixed_inherited, "wall_loops"));
-
-    // A stage inherits the project value, and plates outside it are not shown.
-    scopes.stages["stage-a"].set_key_value("wall_loops", new ConfigOptionInt(5));
-    view = process_scope_view(plates, scopes, "stage-a");
-    CHECK(view.values.opt_int("wall_loops") == 5);
-    CHECK(view.inherited.opt_int("wall_loops") == 3);
-    CHECK_FALSE(contains(view.mixed_inherited, "wall_loops"));
-    // The Project editor shows project defaults, not a stage's.
-    CHECK(process_scope_view(plates, scopes, "").values.opt_int("wall_loops") == 3);
-    CHECK(process_scope_view(plates, scopes, "missing").values.empty());
-}
-
-TEST_CASE("Cascade resolution names the first plate that cannot take its values", "[PlatePrintSetup][ProcessCascade]")
-{
-    auto coarse = DynamicPrintConfig::full_print_config();
-    coarse.set_key_value("nozzle_diameter", new ConfigOptionFloats({0.6}));
-    coarse.set_key_value("min_layer_height", new ConfigOptionFloats({0.05}));
-    coarse.set_key_value("max_layer_height", new ConfigOptionFloats({0.45}));
-    for (const auto* key : {"outer_wall_line_width", "inner_wall_line_width", "sparse_infill_line_width",
-                           "internal_solid_infill_line_width", "bridge_line_width", "top_surface_line_width",
-                           "support_line_width", "initial_layer_line_width", "skin_infill_line_width", "skeleton_infill_line_width"})
-        coarse.set_key_value(key, new ConfigOptionFloatOrPercent(0., false));
-    auto fine = coarse;
-    fine.set_key_value("nozzle_diameter", new ConfigOptionFloats({0.2}));
-    fine.set_key_value("max_layer_height", new ConfigOptionFloats({0.15}));
-    REQUIRE_THAT(fine.opt_float("layer_height"), Catch::Matchers::WithinAbs(0.2, 1e-9));
-    std::vector<PlateProcessCascade> plates{{cascade_setup(coarse), {}, ""}, {cascade_setup(fine), {}, ""}};
-    ProcessSettingsScopes scopes;
-    scopes.project.set_key_value("layer_height", new ConfigOptionFloat(0.3));
-
-    auto resolved = resolve_process_cascade(plates, scopes);
-    CHECK(resolved.failed == 1);
-    CHECK(resolved.plates.at(1).errors.count("layer_height") == 1);
-    CHECK(resolved.plates.at(0).errors.empty());
-
-    // The fine plate keeps its own height and is no longer changed.
-    plates[1].setup.process_overrides.set_key_value("layer_height", new ConfigOptionFloat(0.1));
-    plates[1].setup.config.set_key_value("layer_height", new ConfigOptionFloat(0.1));
-    resolved = resolve_process_cascade(plates, scopes);
-    REQUIRE(resolved.failed == -1);
-    CHECK(resolved.plates.at(0).changed);
-    CHECK_FALSE(resolved.plates.at(1).changed);
-    CHECK_THAT(resolved.plates.at(0).config.opt_float("layer_height"), Catch::Matchers::WithinAbs(0.3, 1e-9));
-}
-
-TEST_CASE("Project and stage edits count inheriting plates and lower overrides", "[PlatePrintSetup][ProcessCascade]")
-{
-    const auto preset = DynamicPrintConfig::full_print_config();
-    std::vector<PlateProcessCascade> plates{
-        {cascade_setup(preset), {}, "stage-a"}, {cascade_setup(preset), {}, "stage-a"}, {cascade_setup(preset), {}, ""}};
-    plates[0].setup.process_overrides.set_key_value("wall_loops", new ConfigOptionInt(4));
-    ProcessSettingsScopes scopes;
-    scopes.project.set_key_value("wall_loops", new ConfigOptionInt(3));
-
-    auto reach = process_scope_reach(plates, scopes, "", "wall_loops");
-    CHECK(reach.inheriting == 2);
-    CHECK(reach.overridden == 1);
-
-    scopes.stages["stage-a"].set_key_value("wall_loops", new ConfigOptionInt(5));
-    reach = process_scope_reach(plates, scopes, "", "wall_loops");
-    CHECK(reach.inheriting == 1);
-    CHECK(reach.overridden == 2);
-    reach = process_scope_reach(plates, scopes, "stage-a", "wall_loops");
-    CHECK(reach.inheriting == 1);
-    CHECK(reach.overridden == 1);
 }
 
 TEST_CASE("New installations default to independent plates and preserve an explicit preference", "[PlatePrintSetup]")
@@ -513,38 +376,126 @@ void edit_plate_metadata(const std::string& path, const std::function<void(std::
 {
     edit_archive_entry(path, "Metadata/model_settings.config", edit);
 }
+
+std::string archive_entry(const std::string& path, const std::string& name)
+{
+    mz_zip_archive zip;
+    mz_zip_zero_struct(&zip);
+    REQUIRE(open_zip_reader(&zip, path));
+    std::string data;
+    mz_zip_archive_file_stat stat;
+    const int index = mz_zip_reader_locate_file(&zip, name.c_str(), nullptr, 0);
+    if (index >= 0 && mz_zip_reader_file_stat(&zip, mz_uint(index), &stat)) {
+        data.resize(size_t(stat.m_uncomp_size));
+        if (!mz_zip_reader_extract_to_mem(&zip, mz_uint(index), data.data(), data.size(), 0)) data.clear();
+    }
+    close_zip_reader(&zip);
+    REQUIRE_FALSE(data.empty());
+    return data;
+}
 }
 
 TEST_CASE("A saved 3MF retains project defaults and plate inheritance", "[PlatePrintSetup][ProcessCascade][3MF]")
 {
+    const bool named = GENERATE(false, true);
     ProjectFixture project;
-    auto& saved = project.plate.print_setup;
-    initialize_process_cascade(saved, saved.config, {});
-    ProcessSettingsScopes scopes;
-    scopes.project.set_key_value("wall_loops", new ConfigOptionInt(3));
-    saved.process_overrides.set_key_value("wall_loops", new ConfigOptionInt(6));
-    saved.process_scope_catalog = scopes.serialize();
+    auto& config = project.plate.print_setup.config;
+    config.set_key_value("printer_settings_id", new ConfigOptionString("Printer A"));
+    config.set_key_value("print_settings_id", new ConfigOptionString("Fixture"));
+    Test::ProcessPlates plates;
+    plates.presets["Fixture"] = config;
+    plates.add(config);
+    plates.add(config);
+    ProjectProcessSettings process{plates};
+    ProcessSettingsScopes catalog;
+    catalog.project.set_key_value("wall_loops", new ConfigOptionInt(3));
+    process.replace_catalog(catalog);
+    if (named) {
+        REQUIRE(process.apply(process.prepare_share(0, "Production \"A\" & fit")));
+        ConfigOptionInt four(4);
+        REQUIRE(process.apply(process.prepare(ProcessSettingsTarget::Shared, 0, "wall_loops", &four)));
+    }
+    ConfigOptionInt six(6);
+    REQUIRE(process.apply(process.prepare(ProcessSettingsTarget::Plate, 0, "wall_loops", &six)));
+    // A copied plate leaves the catalog with the project; only the first saved plate carries it.
+    plates.setups[1] = process.derive({JobSetupSource::Kind::Copy, plates.setups[0]});
+    const auto& saved = plates.setups[0];
+    project.plate.print_setup = saved;
+    project.plate.process_catalog = process.saved_catalog();
+    PlateData copy;
+    copy.plate_index = 1;
+    copy.print_setup = plates.setups[1];
+    copy.has_workspace_position = true;
+    copy.workspace_position = project.plate.workspace_position + Vec2d(400., 0.);
     ScopedTemporaryFile file(".3mf");
-    project.save(file.string());
+    project.save(file.string(), &copy);
     ScopedTemporaryDir backup;
     Model model;
     model.set_backup_path(backup.string());
-    DynamicPrintConfig config;
+    DynamicPrintConfig loaded_config;
     ConfigSubstitutionContext substitutions{ForwardCompatibilitySubstitutionRule::Disable};
     Imported imported;
     bool bambu = false, orca = false;
     Semver version;
-    REQUIRE(load_bbs_3mf(file.string().c_str(), &config, &substitutions, &model, &imported.plates,
+    REQUIRE(load_bbs_3mf(file.string().c_str(), &loaded_config, &substitutions, &model, &imported.plates,
         &imported.presets, &bambu, &orca, &version, nullptr, LoadStrategy::LoadModel | LoadStrategy::LoadConfig));
-    REQUIRE(imported.plates.size() == 1);
-    const auto& loaded = imported.plates.front()->print_setup;
-    const auto parents = ProcessSettingsScopes::deserialize(loaded.process_scope_catalog);
-    CHECK(loaded.process_base == saved.process_base);
-    CHECK(loaded.process_overrides == saved.process_overrides);
-    CHECK(resolved_process_settings(loaded, parents, "").opt_int("wall_loops") == 6);
-    auto inherit = loaded;
-    inherit.process_overrides.erase("wall_loops");
-    CHECK(resolved_process_settings(inherit, parents, "").opt_int("wall_loops") == 3);
+    REQUIRE(imported.plates.size() == 2);
+    const auto& loaded = *imported.plates.front();
+    CHECK(loaded.process_catalog == project.plate.process_catalog);
+    CHECK(imported.plates[1]->process_catalog.empty());
+    CHECK(loaded.print_setup.process.base() == saved.process.base());
+    CHECK(loaded.print_setup.process.source() == saved.process.source());
+    CHECK(loaded.print_setup.process.shared() == saved.process.shared());
+    CHECK(loaded.print_setup.process.overrides() == saved.process.overrides());
+
+    // Reopened, the plate resolves to its own value and then to the inherited one.
+    Test::ProcessPlates reopened;
+    reopened.add(loaded.print_setup.config);
+    reopened.setups[0] = loaded.print_setup;
+    ProjectProcessSettings restored{reopened};
+    restored.replace_catalog(ProjectProcessSettings::read_catalog(loaded.process_catalog, {}, {&loaded.print_setup}));
+    if (named) CHECK(restored.linked(0)->name == "Production \"A\" & fit");
+    auto values = restored.inherited(0);
+    values.apply(restored.setup(0).process.overrides());
+    CHECK(values.opt_int("wall_loops") == 6);
+    REQUIRE(restored.apply(restored.prepare(ProcessSettingsTarget::Plate, 0, "wall_loops", nullptr)));
+    CHECK(reopened.setups[0].config.opt_int("wall_loops") == (named ? 4 : 3));
+
+    // Saving the reopened plates writes identical process metadata and catalog.
+    // The printer and material settings are outside this record.
+    ScopedTemporaryFile again(".3mf");
+    std::vector<PlateData> resaved(2);
+    for (int i = 0; i < 2; ++i) {
+        resaved[i].plate_index = i;
+        resaved[i].print_setup = imported.plates[i]->print_setup;
+        resaved[i].process_catalog = imported.plates[i]->process_catalog;
+        resaved[i].objects_and_instances = imported.plates[i]->objects_and_instances;
+    }
+    StoreParams params;
+    params.path = again.string();
+    params.model = &model;
+    params.config = &loaded_config;
+    params.plate_data_list = {&resaved[0], &resaved[1]};
+    REQUIRE(store_bbs_3mf(params));
+    const auto metadata = [](const std::string& path) {
+        const auto text = archive_entry(path, "Metadata/model_settings.config");
+        const std::regex setup("key=\"orca_plate_print_setup\" value=\"([^\"]*)\"");
+        std::vector<std::string> values;
+        for (auto it = std::sregex_iterator(text.begin(), text.end(), setup); it != std::sregex_iterator(); ++it) {
+            std::string value = (*it)[1];
+            for (const auto& [entity, character] : {std::pair<std::string, std::string>{"&quot;", "\""}, {"&lt;", "<"}, {"&amp;", "&"}})
+                for (size_t at = value.find(entity); at != std::string::npos; at = value.find(entity, at + 1))
+                    value.replace(at, entity.size(), character);
+            auto json = nlohmann::json::parse(value);
+            json.erase("config");
+            json.erase("exact");
+            values.push_back(json.dump());
+        }
+        return values;
+    };
+    const auto first = metadata(file.string());
+    REQUIRE(first.size() == 2);
+    CHECK(metadata(again.string()) == first);
 }
 
 TEST_CASE("Switching plate setups restores independent printer and print settings", "[PlatePrintSetup]")
@@ -691,36 +642,36 @@ TEST_CASE("Unsupported saved plate setups fail without substituting settings", "
 
 TEST_CASE("Plate setups from a newer format version are rejected", "[PlatePrintSetup]")
 {
-    auto original = setup(180, 0.4, 0.12, "#FF0000");
-    initialize_process_cascade(original, original.config, {});
+    const auto original = with_cascade(setup(180, 0.4, 0.12, "#FF0000"));
     auto data = nlohmann::json::parse(original.serialize());
     REQUIRE(data.at("version") == 2);
     REQUIRE_NOTHROW(PlatePrintSetup::deserialize(data.dump()));
-    data["version"] = 3;
+    data["version"] = 4;
     CHECK_THROWS_AS(PlatePrintSetup::deserialize(data.dump()), RuntimeError);
 }
 
 TEST_CASE("Plate overrides without a process fallback survive a save", "[PlatePrintSetup][ProcessCascade]")
 {
-    auto original = setup(180, 0.4, 0.12, "#FF0000");
-    original.process_overrides.set_key_value("wall_loops", new ConfigOptionInt(5));
-    REQUIRE(original.process_base.empty());
-    REQUIRE(original.process_scope_catalog.empty());
+    auto data = nlohmann::json::parse(setup(180, 0.4, 0.12, "#FF0000").serialize());
+    REQUIRE(data.at("version") == 1);
+    data["version"] = 2;
+    data["process_overrides"]["wall_loops"] = {{"value", "5"}};
+    const auto original = PlatePrintSetup::deserialize(data.dump());
+    REQUIRE(original.process.base().empty());
+    REQUIRE(original.process.overrides().opt_int("wall_loops") == 5);
     const auto serialized = original.serialize();
     // Version 1 readers ignore process fields, so the overrides need version 2.
     CHECK(nlohmann::json::parse(serialized).at("version") == 2);
     const auto restored = PlatePrintSetup::deserialize(serialized);
-    CHECK(restored.process_overrides == original.process_overrides);
-    CHECK(restored.process_base.empty());
+    CHECK(restored.process.overrides() == original.process.overrides());
+    CHECK(restored.process.base().empty());
 }
 
 TEST_CASE("Malformed saved process settings report a restoration error", "[PlatePrintSetup][ProcessCascade]")
 {
-    auto original = setup(180, 0.4, 0.12, "#FF0000");
-    initialize_process_cascade(original, original.config, {});
-    original.process_overrides.set_key_value("wall_loops", new ConfigOptionInt(4));
-    const auto valid = nlohmann::json::parse(original.serialize());
-    REQUIRE_NOTHROW(PlatePrintSetup::deserialize(valid.dump()));
+    auto valid = nlohmann::json::parse(with_cascade(setup(180, 0.4, 0.12, "#FF0000")).serialize());
+    valid["process_overrides"]["wall_loops"] = {{"value", "4"}};
+    REQUIRE(PlatePrintSetup::deserialize(valid.dump()).process.overrides().opt_int("wall_loops") == 4);
     std::vector<nlohmann::json> malformed;
     malformed.push_back(4);
     malformed.push_back("4");
@@ -2050,3 +2001,43 @@ TEST_CASE("Transferred paint and independent printer palettes survive saving and
     CHECK_THAT(imported.plates[0]->print_setup.config.option<ConfigOptionFloats>("nozzle_diameter")->values[0], Catch::Matchers::WithinAbs(0.4, 1e-9));
     CHECK_THAT(imported.plates[1]->print_setup.config.option<ConfigOptionFloats>("nozzle_diameter")->values[0], Catch::Matchers::WithinAbs(0.6, 1e-9));
 }
+
+TEST_CASE("Shared print metadata round trips without flattening legacy settings", "[PlatePrintSetup][SharedProcess]")
+{
+    Test::ProcessPlates plates;
+    auto config = Test::install_preset(plates, "Normal");
+    config.set_key_value("printer_settings_id", new ConfigOptionString("Printer A"));
+    plates.add(config);
+    ProjectProcessSettings process{plates};
+    REQUIRE(Test::store_cascades(process));
+    ProcessSettingsScopes scopes;
+    scopes.project.set_key_value("wall_loops", new ConfigOptionInt(3));
+    process.replace_catalog(scopes);
+    REQUIRE(process.apply(process.prepare_share(0, "Fine parts")));
+    ConfigOptionFloat fine(0.123456789123);
+    REQUIRE(process.apply(process.prepare(ProcessSettingsTarget::Shared, 0, "layer_height", &fine)));
+    const auto& plate = plates.setups[0];
+    const auto& id = plate.process.shared();
+    std::string catalog;
+    const auto restored = PlatePrintSetup::deserialize(plate.serialize(process.saved_catalog()), &catalog);
+    const auto catalogue = ProcessSettingsScopes::deserialize(catalog);
+    CHECK(restored.process.source() == ProcessSource::Linked);
+    CHECK(restored.process.shared() == id);
+    CHECK(restored.process.base() == plate.process.base());
+    CHECK(restored.process.overrides() == plate.process.overrides());
+    CHECK(catalogue.shared.at(id).name == "Fine parts");
+    CHECK(catalogue.shared.at(id).settings.opt_float("layer_height") == 0.123456789123);
+    CHECK(catalogue.project == scopes.project);
+    CHECK(nlohmann::json::parse(plate.serialize()).at("version") == 3);
+    CHECK(nlohmann::json::parse(catalog).at("version") == 2);
+    auto invalid = nlohmann::json::parse(catalog);
+    invalid["shared"][id]["settings"]["print_host"] = {{"value", "private"}};
+    CHECK_THROWS(ProcessSettingsScopes::deserialize(invalid.dump()));
+    // A link always resolves as one, even if a file does not mark the plate independent.
+    auto unmarked = nlohmann::json::parse(plate.serialize());
+    unmarked["independent_process"] = false;
+    const auto linked = PlatePrintSetup::deserialize(unmarked.dump());
+    CHECK(linked.process.source() == ProcessSource::Linked);
+    CHECK(nlohmann::json::parse(linked.serialize()).at("independent_process") == true);
+}
+

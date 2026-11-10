@@ -1379,8 +1379,7 @@ void PlaterPresetComboBox::update()
         std::string destination = plater && plater->get_partplate_list().independent_setups()
             ? plater->get_partplate_list().get_curr_plate()->print_setup().destination
             : scanned_printer_destination(m_selected_dev_id);
-        if (!choices.empty())
-            set_label_marker(Append(_L("Your printers"), wxNullBitmap, DD_ITEM_STYLE_SPLIT_ITEM));
+        set_label_marker(Append(_L("Your printers"), wxNullBitmap, DD_ITEM_STYLE_SPLIT_ITEM));
         for (const auto& choice : choices) {
             const auto* preset = m_collection->find_preset(choice.preset);
             const bool available = preset && preset->printer_technology() == ptFFF;
@@ -1594,9 +1593,8 @@ void PlaterPresetComboBox::update()
     auto  add_presets       = [this, &preset_descriptions, &printer_popup_labels, &printer_popup_subtitles, &filament_orders, &preset_filament_vendors, &first_vendors, &preset_filament_types, &preset_aliases, &preset_bundle_ids, &preset_bundle_names, &first_types, &selected_in_ams]
             (std::map<wxString, wxBitmap *> const &presets, wxString const &selected, std::string const &group, wxString const &groupName) {
         if (!presets.empty()) {
-            const wxString heading = HasPrinterPopupStyle() && m_type == Preset::TYPE_PRINTER && group == "System presets"
-                ? _L("Printer models") : _L(group);
-            set_label_marker(Append(heading, wxNullBitmap, DD_ITEM_STYLE_SPLIT_ITEM));
+            if (!(HasPrinterPopupStyle() && m_type == Preset::TYPE_PRINTER))
+                set_label_marker(Append(_L(group), wxNullBitmap, DD_ITEM_STYLE_SPLIT_ITEM));
             if (m_type == Preset::TYPE_FILAMENT || m_type == Preset::TYPE_PRINTER) {
                 std::vector<std::map<wxString, wxBitmap *>::value_type const*> list(presets.size(), nullptr);
                 std::transform(presets.begin(), presets.end(), list.begin(), [](auto & pair) { return &pair; });
@@ -1689,6 +1687,9 @@ void PlaterPresetComboBox::update()
         }
     };
 
+    if (HasPrinterPopupStyle() && m_type == Preset::TYPE_PRINTER)
+        set_label_marker(Append(_L("Profiles"), wxNullBitmap, DD_ITEM_STYLE_SPLIT_ITEM | DD_ITEM_STYLE_COLLAPSIBLE));
+
     //BBS: add project embedded preset logic
     add_presets(project_embedded_presets, selected_user_preset, L("Project-inside presets"), _L("Project") + " ");
     // ORCA add sorting support for vendor / type for user presets
@@ -1752,7 +1753,7 @@ void PlaterPresetComboBox::update()
             const int create_index = Append(separator(L("Create printer")), *bmp);
             set_label_marker(create_index, LABEL_ITEM_WIZARD_ADD_PRINTERS);
             if (HasPrinterPopupStyle()) {
-                SetPrinterPopupItemLabel(create_index, _L("Create printer…"));
+                SetPrinterPopupItemLabel(create_index, _L("Create profile…"));
                 SetItemSubtitle(create_index, wxEmptyString);
             }
         }

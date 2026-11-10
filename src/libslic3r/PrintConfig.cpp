@@ -6163,7 +6163,9 @@ void PrintConfigDef::init_fff_params()
     def->tooltip = L("Experimental feature: Retraction length before cutting off during filament change.");
     def->mode = comDevelop;
     def->min = 10;
-    def->max = 18;
+    // The SPARKX i7 factory profile uses 28 mm; accepting the profile must not
+    // require shortening its cutter retraction to the older Bambu limit.
+    def->max = 28;
     def->set_default_value(new ConfigOptionFloats {18});
 
     def = this->add("long_retractions_when_ec", coBools);

@@ -42,11 +42,20 @@ set(lisbslic3r_sources
     PlateMaterialTransfer.hpp
     PlatePrintSetup.cpp
     PlatePrintSetup.hpp
+    WorkspaceLayout.cpp
+    WorkspaceLayout.hpp
     PlateCapacity.hpp
     ProjectPlateImport.cpp
     ProjectPlateImport.hpp
+    ProjectProcessSettings.cpp
+    ProjectProcessSettings.hpp
+    PlatePrintBatch.cpp
+    PlatePrintBatch.hpp
     PlateSliceBatch.cpp
     PlateSliceBatch.hpp
+    PlateSliceRunner.cpp
+    PlateSliceRunner.hpp
+    ProjectSliceQueue.hpp
     ProductionLedger.cpp
     ProductionLedger.hpp
     SliceComparison.cpp
@@ -59,6 +68,10 @@ set(lisbslic3r_sources
     PrintDeliveryValidation.hpp
     DiscoveredPrinter.hpp
     ElegooDiscovery.hpp
+    PrinterFamily.cpp
+    PrinterFamily.hpp
+    SavedPrinters.cpp
+    SavedPrinters.hpp
     Arachne/BeadingStrategy/BeadingStrategy.cpp
     Arachne/BeadingStrategy/BeadingStrategyFactory.cpp
     Arachne/BeadingStrategy/BeadingStrategyFactory.hpp
@@ -247,6 +260,8 @@ set(lisbslic3r_sources
     Format/DRC.hpp
     Format/bbs_3mf.cpp
     Format/bbs_3mf.hpp
+    Format/ProjectRecovery.cpp
+    Format/ProjectRecovery.hpp
     Format/ProjectStrategy.hpp
     format.hpp
     Format/OBJ.cpp

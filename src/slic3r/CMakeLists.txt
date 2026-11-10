@@ -103,6 +103,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/CameraUtils.hpp
     GUI/CloneDialog.cpp
     GUI/CloneDialog.hpp
+    GUI/PlateEditingContext.cpp
+    GUI/PlateEditingContext.hpp
     GUI/PlateLayoutDialog.cpp
     GUI/PlateLayoutDialog.hpp
     GUI/PlateTransfer.cpp
@@ -124,10 +126,16 @@ set(SLIC3R_GUI_SOURCES
     GUI/PrinterScanDialog.cpp
     GUI/PrinterScanDialog.hpp
     Utils/PrinterDiscovery.cpp
+    Utils/ControlTarget.cpp
+    Utils/ControlTarget.hpp
     Utils/PrinterConnectionStatus.cpp
     Utils/PrinterConnectionStatus.hpp
     Utils/PrinterSessionRegistry.hpp
     Utils/PrinterDiscovery.hpp
+    Utils/PrinterScan.cpp
+    Utils/PrinterScan.hpp
+    Utils/SavedPrinterMonitor.cpp
+    Utils/SavedPrinterMonitor.hpp
     GUI/CreatePresetsDialog.cpp
     GUI/CreatePresetsDialog.hpp
     GUI/DailyTips.cpp
@@ -251,6 +259,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/Gizmos/GLGizmoUtils.hpp
     GUI/ViewportLighting.cpp
     GUI/ViewportLightingGL.cpp
+    GUI/WorkspaceGesture.cpp
+    GUI/WorkspaceGesture.hpp
     GUI/WorkspaceStyle.hpp
     GUI/ViewportLighting.hpp
     GUI/StudioEnvironment.cpp

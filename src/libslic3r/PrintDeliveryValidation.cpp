@@ -1,5 +1,10 @@
 #include "PrintDeliveryValidation.hpp"
+#include "Config.hpp"
 #include "LocalesUtils.hpp"
+#include "PlatePrintSetup.hpp"
+#include "PrintConfig.hpp"
+#include "PrinterFamily.hpp"
+#include "libslic3r.h"
 
 #include <boost/nowide/fstream.hpp>
 
@@ -13,6 +18,25 @@
 
 namespace Slic3r {
 namespace {
+
+std::string string_option(const DynamicPrintConfig& config, const char* key)
+{
+    const auto* option = config.option<ConfigOptionString>(key);
+    return option ? option->value : std::string();
+}
+
+bool has_host(const DynamicPrintConfig& config, PrintHostType type)
+{
+    // Loaded presets store enums generically; both forms report the value.
+    const ConfigOption* host = config.option("host_type");
+    return host && host->getInt() == int(type);
+}
+
+PrintDeliveryIdentity delivery_identity(const DynamicPrintConfig& config)
+{
+    return {string_option(config, "printer_model"), string_option(config, "printer_variant"),
+            string_option(config, "printer_settings_id")};
+}
 
 std::string value_after(const std::string& line, const std::string& key)
 {
@@ -52,13 +76,7 @@ bool same_sliced_nozzle(const std::string& variant, const std::string& sliced)
     }
 }
 
-} // namespace
-
-bool confirmed_flashforge_profile(const std::string& physical_model, const std::string& profile_model)
-{
-    return !physical_model.empty() && physical_model != "Flashforge" && physical_model == profile_model;
-}
-
+// Reads the settings footer of the actual G-code selected for delivery.
 PrintDeliveryIdentity read_gcode_delivery_identity(const std::string& path)
 {
     // UTF-8 paths, including non-ASCII Windows paths, need the nowide stream.
@@ -81,6 +99,18 @@ PrintDeliveryIdentity read_gcode_delivery_identity(const std::string& path)
     return identity;
 }
 
+PrintDeliveryIssue check_flashforge_destination(const std::string& physical_model, const PrintDeliveryIdentity& profile)
+{
+    // Discovery reports only the brand until the user confirms the model.
+    if (physical_model.empty() || physical_model == printer_family("flashforge").unconfirmed_model)
+        return PrintDeliveryIssue::unknown_destination_model;
+    if (physical_model != profile.model || profile.nozzle.empty())
+        return PrintDeliveryIssue::destination_profile_mismatch;
+    return PrintDeliveryIssue::none;
+}
+
+// A single-nozzle Flashforge send must agree across the saved physical model,
+// saved profile, plate, editing context and already-generated G-code.
 PrintDeliveryIssue check_flashforge_delivery(const std::string& physical_model,
     const PrintDeliveryIdentity& saved_profile,
     const PrintDeliveryIdentity& plate_setup,
@@ -88,10 +118,8 @@ PrintDeliveryIssue check_flashforge_delivery(const std::string& physical_model,
     const PrintDeliveryIdentity& sliced_gcode,
     bool slice_ready)
 {
-    if (physical_model.empty() || physical_model == "Flashforge")
-        return PrintDeliveryIssue::unknown_destination_model;
-    if (!confirmed_flashforge_profile(physical_model, saved_profile.model) || saved_profile.nozzle.empty())
-        return PrintDeliveryIssue::destination_profile_mismatch;
+    if (const auto issue = check_flashforge_destination(physical_model, saved_profile); issue != PrintDeliveryIssue::none)
+        return issue;
     if (!same_identity(saved_profile, plate_setup))
         return PrintDeliveryIssue::plate_profile_mismatch;
     if (!same_identity(plate_setup, editing_setup))
@@ -103,6 +131,111 @@ PrintDeliveryIssue check_flashforge_delivery(const std::string& physical_model,
         (!plate_setup.preset.empty() && !sliced_gcode.preset.empty() && plate_setup.preset != sliced_gcode.preset))
         return PrintDeliveryIssue::slice_profile_mismatch;
     return PrintDeliveryIssue::none;
+}
+
+// The one used-filament rule for every destination. GCodeProcessor keys
+// total_volumes_per_extruder by logical filament (despite its name) and adds an
+// entry only when a model, support, wipe-tower or flush move contributes a
+// non-zero volume; ordinary G-code contributes only positive volumes. A listed
+// filament is therefore a used one. A listed total that is not positive and
+// finite (only malformed custom G-code, such as a negative purge length, yields
+// one) contradicts that, so the used set is unknown rather than guessed from
+// the remaining entries. A slice that is not ready for print has no used set.
+bool used_filaments_known(const PrintDeliveryPlate& plate)
+{
+    return plate.ready_for_print && std::all_of(plate.volumes.begin(), plate.volumes.end(),
+        [](const auto& used) { return std::isfinite(used.second) && used.second > 0.; });
+}
+
+const char* nozzle_volume_name(int type)
+{
+    return type == nvtStandard ? "standard" : type == nvtHighFlow ? "high_flow" : "";
+}
+
+// The slice-time settings of each used filament, taken from the plate's own Print.
+std::vector<SnapmakerPrintFilament> snapmaker_filaments(const PrintDeliveryPlate& plate)
+{
+    const auto& config = *plate.sliced_config;
+    const auto* types = config.option<ConfigOptionStrings>("filament_type");
+    const auto* colors = config.option<ConfigOptionStrings>("filament_colour");
+    const auto* diameters = config.option<ConfigOptionFloats>("nozzle_diameter");
+    const auto* temperatures = config.option<ConfigOptionInts>("nozzle_temperature");
+    const auto* filament_diameters = config.option<ConfigOptionFloats>("filament_diameter");
+    const auto* ratios = config.option<ConfigOptionFloats>("filament_flow_ratio");
+    const auto* speeds = config.option<ConfigOptionFloats>("filament_max_volumetric_speed");
+    const auto* nozzle_volumes = config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type");
+    std::vector<SnapmakerPrintFilament> filaments;
+    for (const auto& [id, volume] : plate.volumes) {
+        SnapmakerPrintFilament f;
+        f.id = int(id);
+        // As Print::get_extruder_id: an unmapped filament prints with the first extruder.
+        f.default_toolhead = id < plate.filament_map.size() ? plate.filament_map[id] - 1 : 0;
+        const bool known_toolhead = f.default_toolhead >= 0;
+        if (types && !types->values.empty()) f.type = types->get_at(id);
+        if (colors && !colors->values.empty()) f.color = colors->get_at(id);
+        if (diameters && known_toolhead && size_t(f.default_toolhead) < diameters->values.size())
+            f.nozzle_diameter = diameters->values[f.default_toolhead];
+        if (temperatures && !temperatures->values.empty()) f.temperature = temperatures->get_at(id);
+        if (ratios && !ratios->values.empty()) f.flow_ratio = ratios->get_at(id);
+        if (speeds && !speeds->values.empty()) f.max_volumetric_speed = speeds->get_at(id);
+        if (id < plate.filament_volume_map.size())
+            f.volume_type = nozzle_volume_name(plate.filament_volume_map[id]);
+        else if (nozzle_volumes && known_toolhead && size_t(f.default_toolhead) < nozzle_volumes->values.size())
+            f.volume_type = nozzle_volume_name(nozzle_volumes->values[f.default_toolhead]);
+        if (filament_diameters && !filament_diameters->values.empty()) {
+            const double diameter = filament_diameters->get_at(id);
+            if (diameter > 0.) f.used_mm = volume / (PI * diameter * diameter * 0.25);
+        }
+        filaments.push_back(std::move(f));
+    }
+    return filaments;
+}
+
+} // namespace
+
+bool is_snapmaker_u1_printer(const DynamicPrintConfig& config)
+{
+    return string_option(config, "printer_model") == "Snapmaker U1" && has_host(config, htMoonraker);
+}
+
+bool flashforge_destination_confirmed(const std::string& physical_model, const DynamicPrintConfig& profile)
+{
+    return check_flashforge_destination(physical_model, delivery_identity(profile)) == PrintDeliveryIssue::none;
+}
+
+PrintDeliveryPreflight preflight_print_delivery(const DynamicPrintConfig& printer, const PrintDeliveryPlate& plate,
+                                                const SavedFlashforgeDestination* saved_flashforge)
+{
+    PrintDeliveryPreflight result;
+    const auto refuse = [&result](PrintDeliveryIssue issue) {
+        result.issue = issue;
+        return result;
+    };
+    // Saved-printer checks apply to plates sent to a saved printer. A plate
+    // without one keeps Orca's physical-printer upload through the preset's host.
+    const bool flashforge_host = has_host(printer, htFlashforge);
+    if (!plate.setup.destination.empty() && (flashforge_host || saved_flashforge)) {
+        if (!saved_flashforge || !flashforge_host || !saved_flashforge->connection_matches)
+            return refuse(PrintDeliveryIssue::flashforge_not_connected);
+        if (!saved_flashforge->profile) return refuse(PrintDeliveryIssue::flashforge_setup_unavailable);
+        // A plate without its own setup is sliced from the editing context.
+        result.plate_identity = delivery_identity(plate.setup.empty() ? printer : plate.setup.config);
+        if (plate.ready_for_print) result.sliced_identity = read_gcode_delivery_identity(plate.gcode_path);
+        const auto issue = check_flashforge_delivery(saved_flashforge->physical_model, delivery_identity(*saved_flashforge->profile),
+            result.plate_identity, delivery_identity(printer), result.sliced_identity, plate.ready_for_print);
+        if (issue != PrintDeliveryIssue::none) return refuse(issue);
+    }
+
+    const bool known = used_filaments_known(plate);
+    result.used_filaments = known ? int(plate.volumes.size()) : 0;
+    if (!is_snapmaker_u1_printer(printer)) return result;
+    // The U1 task describes one plate's G-code, exported from the selected plate.
+    if (plate.scope == PrintDeliveryScope::other_plate) return refuse(PrintDeliveryIssue::u1_plate_not_selected);
+    if (plate.scope == PrintDeliveryScope::all_plates || !known || !plate.sliced_config)
+        return refuse(PrintDeliveryIssue::u1_slice_unavailable);
+    if (plate.volumes.size() > 4) return refuse(PrintDeliveryIssue::u1_too_many_filaments);
+    result.u1_filaments = snapmaker_filaments(plate);
+    return result;
 }
 
 } // namespace Slic3r

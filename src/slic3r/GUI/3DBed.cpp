@@ -1,6 +1,7 @@
 #include "libslic3r/libslic3r.h"
 
 #include "3DBed.hpp"
+#include "BambuBedSurface.hpp"
 #include "ViewportLighting.hpp"
 #include "WorkspaceStyle.hpp"
 #include "PartPlate.hpp"
@@ -386,6 +387,7 @@ bool Bed3D::set_shape(const Pointfs& printable_area, const double printable_heig
 //BBS: add api to set position for partplate related bed
 void Bed3D::set_position(Vec2d& position)
 {
+    if (position == m_position) return;
     set_shape(m_bed_shape, m_build_volume.printable_height(), m_extruder_shapes, m_extruder_heights, m_model_filename, false, position, false);
 }
 
@@ -417,6 +419,7 @@ void Bed3D::on_change_color_mode(bool is_dark)
 bool Bed3D::render_model_only(const Transform3d& view_matrix, const Transform3d& projection_matrix, const ShadowRenderContext* shadow)
 {
     m_workspace_sheet = true;
+    m_surface_grain = 0.f;
     if (m_model_filename.empty()) return false;
     if (!m_shared_model || m_shared_model->get_filename() != m_model_filename) {
         m_shared_model = shared_bed_mesh(m_model_filename);
@@ -460,7 +463,18 @@ void Bed3D::render_internal(GLCanvas3D& canvas, const Transform3d& view_matrix, 
 
     m_workspace_sheet = !canvas.is_design_canvas() &&
         (canvas.get_canvas_type() == GLCanvas3D::CanvasView3D || canvas.get_canvas_type() == GLCanvas3D::CanvasPreview);
-    m_model.set_color(m_workspace_sheet ? WorkspaceStyle::bed_color(m_is_dark, true) :
+    m_workspace_color = WorkspaceStyle::bed_color(m_is_dark, true);
+    m_surface_grain = 0.f;
+    if (m_workspace_sheet && wxGetApp().preset_bundle && wxGetApp().preset_bundle->is_bbl_vendor()) {
+        const PartPlate* plate = wxGetApp().plater()->get_partplate_list().get_curr_plate();
+        if (plate) {
+            if (const auto surface = bambu_bed_surface(plate->get_bed_type(true))) {
+                m_workspace_color = surface->color;
+                m_surface_grain = surface->grain;
+            }
+        }
+    }
+    m_model.set_color(m_workspace_sheet ? m_workspace_color :
         (m_is_dark ? DEFAULT_MODEL_COLOR_DARK : DEFAULT_MODEL_COLOR));
 
     switch (m_type)
@@ -778,8 +792,14 @@ void Bed3D::render_mesh(GLModel& mesh, const Transform3d& view_matrix, const Tra
     const Transform3d& render_projection = shadow != nullptr ? projection_matrix : camera.get_projection_matrix();
     GLShaderProgram* shader = wxGetApp().get_shader(m_workspace_sheet ? (shadow != nullptr ? "prepare_flat_receiver" : "flat") :
         (shadow != nullptr ? "prepare_bed_receiver" : "hotbed"));
+    GLShaderProgram* surface_shader = m_workspace_sheet && m_surface_grain > 0.f
+        ? wxGetApp().get_shader(shadow != nullptr ? "prepare_plate_receiver" : "prepare_plate") : nullptr;
+    if (surface_shader != nullptr)
+        shader = surface_shader;
     if (shader != nullptr) {
         shader->start_using();
+        if (surface_shader != nullptr)
+            shader->set_uniform("surface_grain", m_surface_grain);
         if (!m_workspace_sheet) shader->set_uniform("emission_factor", 0.0f);
         if (shadow != nullptr)
             shadow->set_uniforms(*shader);
@@ -886,8 +906,14 @@ void Bed3D::render_default(bool bottom, const Transform3d& view_matrix, const Tr
     update_bed_triangles();
 
     GLShaderProgram* shader = wxGetApp().get_shader(shadow != nullptr ? "prepare_flat_receiver" : "flat");
+    GLShaderProgram* surface_shader = m_workspace_sheet && m_surface_grain > 0.f
+        ? wxGetApp().get_shader(shadow != nullptr ? "prepare_plate_receiver" : "prepare_plate") : nullptr;
+    if (surface_shader != nullptr)
+        shader = surface_shader;
     if (shader != nullptr) {
         shader->start_using();
+        if (surface_shader != nullptr)
+            shader->set_uniform("surface_grain", m_surface_grain);
 
         shader->set_uniform("view_model_matrix", view_matrix);
         shader->set_uniform("projection_matrix", projection_matrix);
@@ -908,7 +934,7 @@ void Bed3D::render_default(bool bottom, const Transform3d& view_matrix, const Tr
             glsafe(::glDepthMask(GL_FALSE));
             ColorRGBA color = m_is_dark ? DEFAULT_MODEL_COLOR_DARK : DEFAULT_MODEL_COLOR;   // ORCA add dark mode support
             color = ColorRGBA(color[0] * 0.8f, color[1] * 0.8f,color[2] * 0.8f, color[3]);  // ORCA shift color a darker tone to fix difference between flat / gouraud_light shader
-            if (m_workspace_sheet) color = WorkspaceStyle::bed_color(m_is_dark, true);
+            if (m_workspace_sheet) color = m_workspace_color;
             m_triangles.set_color(color);
             m_triangles.render();
             glsafe(::glDepthMask(GL_TRUE));

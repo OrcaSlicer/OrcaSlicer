@@ -12,6 +12,8 @@
 #include "libslic3r/Point.hpp"
 #include "libslic3r/Config.hpp"
 #include "libslic3r/PlatePrintSetup.hpp"
+#include "libslic3r/ProjectProcessSettings.hpp"
+#include "libslic3r/WorkspaceLayout.hpp"
 #include "libslic3r/DiscoveredPrinter.hpp"
 #include "libslic3r/Exception.hpp"
 #include "libslic3r/PrintConfig.hpp"
@@ -51,6 +53,7 @@
 #include <tuple>
 #include <utility>
 #include "slic3r/GUI/MeshUtils.hpp"
+#include "slic3r/GUI/PlateEditingContext.hpp"
 #include "slic3r/GUI/GLTexture.hpp"
 #include "slic3r/GUI/GLShader.hpp"
 #include "slic3r/GUI/OpenGLManager.hpp"
@@ -138,6 +141,7 @@
 #include "slic3r/GUI/GLCanvas3D.hpp"
 #include "slic3r/GUI/GLModel.hpp"
 #include "WorkspaceStyle.hpp"
+#include "BambuBedSurface.hpp"
 #include <nlohmann/json.hpp>
 
 class wxFont;
@@ -2513,6 +2517,10 @@ void PartPlate::render_grid(bool bottom) {
     if (!bottom) {
         color = WorkspaceStyle::color(DesignSystem::ColorRole::InkMuted, m_partplate_list->m_is_dark);
         color.a(m_selected ? 0.30f : 0.08f);
+        if (m_selected && wxGetApp().preset_bundle && wxGetApp().preset_bundle->is_bbl_vendor()) {
+            if (const auto surface = bambu_bed_surface(get_bed_type(true)))
+                color = surface->grid;
+        }
     }
     m_gridlines.set_color(color);
     m_gridlines.render();
@@ -4494,7 +4502,7 @@ void PartPlate::generate_floating_plate_name_texture(GLCanvas3D& canvas)
 {
     const BoundingBoxf bed = get_extents(m_shape);
     if (!bed.defined) return;
-    const int width = int(std::clamp(bed.size().x(), 180.0, 280.0));
+    const int width = int(std::clamp(bed.size().x(), workspace_title_min_width, workspace_title_max_width));
     const bool independent = m_partplate_list->independent_setups();
     const auto& config = independent ? m_print_setup.config : wxGetApp().preset_bundle->printers.get_edited_preset().config;
     static const std::string no_printer;
@@ -6351,10 +6359,10 @@ void PartPlateList::init()
     m_independent_setups = false;
     reset_production_ready_keys();
     m_stages.clear();
-    m_process_scopes = {};
+    m_process.replace_catalog();
     m_workspace_selection.clear();
     m_workspace_selection_explicit = false;
-    m_plate_drag_stage_bounds.clear();
+    m_pinned_stage_frames = nullptr;
 	m_intialized = false;
 	PartPlate* first_plate = NULL;
 	first_plate = new PartPlate(this, Vec3d(0.0, 0.0, 0.0), m_plate_width, m_plate_depth, m_plate_height, m_plater, m_model, true, printer_technology);
@@ -6430,25 +6438,44 @@ void PartPlateList::clear_workspace_selection()
     if (m_plater && m_intialized) m_plater->sidebar().update_settings_scope();
 }
 
-void PartPlateList::begin_plate_drag(int index)
+bool PartPlateList::workspace_busy() const
 {
-    m_plate_drag_stage_bounds.clear();
-    if (!m_independent_setups || index < 0 || index >= int(m_plate_list.size())) return;
-    auto indices = workspace_selection();
-    if (!is_workspace_selected(index)) indices = {index};
-    for (int i : indices) {
-        const auto& id = m_plate_list[i]->stage_id();
-        if (!id.empty() && m_plate_drag_stage_bounds.count(id) == 0)
-            m_plate_drag_stage_bounds.emplace(id, stage_bounds(id));
-    }
+    return m_plater && m_plater->is_background_process_slicing();
 }
 
-void PartPlateList::end_plate_drag()
+WorkspaceLayout PartPlateList::workspace_layout() const
 {
-    m_plate_drag_stage_bounds.clear();
-    calc_bounding_boxes();
-    if (m_plater && m_plater->get_view3D_canvas3D())
-        m_plater->get_view3D_canvas3D()->set_as_dirty();
+    return WorkspaceLayout(workspace_plate_bounds(), m_stages,
+                           m_pinned_stage_frames ? *m_pinned_stage_frames : std::map<std::string, BoundingBoxf>{});
+}
+
+std::vector<WorkspaceStage>::iterator PartPlateList::find_stage(const std::string& id)
+{
+    return std::find_if(m_stages.begin(), m_stages.end(), [&](const WorkspaceStage& stage) { return stage.id == id; });
+}
+
+std::optional<WorkspaceOrigins> PartPlateList::accept_bed_moves(std::optional<WorkspaceOrigins> origins) const
+{
+    if (!origins || !m_independent_setups || workspace_busy() ||
+        std::any_of(origins->begin(), origins->end(), [this](const std::pair<int, Vec2d>& entry) {
+            return !setup_bed_is_valid(m_plate_list[entry.first]->print_setup().config);
+        }))
+        return std::nullopt;
+    return origins;
+}
+
+void PartPlateList::apply_plate_origins(const WorkspaceOrigins& origins)
+{
+    freeze_workspace_positions();
+    for (const auto& [index, position] : origins) {
+        auto* plate = m_plate_list[index];
+        if ((position - plate->m_origin.head<2>()).squaredNorm() < 1e-12) continue;
+        plate->m_workspace_position = position;
+        Vec3d origin(position.x(), position.y(), 0.);
+        plate->set_pos_and_size(origin, plate->m_width, plate->m_depth, plate->m_height, true, false);
+        set_shape_from_setup(*plate, plate->print_setup().config, position);
+        plate->update_slice_result_valid_state(false);
+    }
 }
 
 bool PartPlateList::move_plate(int index, const Vec2d& position)
@@ -6459,99 +6486,17 @@ bool PartPlateList::move_plate(int index, const Vec2d& position)
 
 std::optional<Vec2d> PartPlateList::new_stage_plate_position(const Vec2d& anchor) const
 {
-    if (!m_independent_setups || m_plate_list.empty() || (m_plater && m_plater->is_background_process_slicing()))
-        return std::nullopt;
+    if (!m_independent_setups || m_plate_list.empty() || workspace_busy()) return std::nullopt;
     // A moved plate takes its bed from its setup, which a new plate copies from the current one.
-    const PartPlate* source = get_curr_plate();
-    const auto* area = source->print_setup().config.option<ConfigOptionPoints>("printable_area");
+    const auto* area = get_curr_plate()->print_setup().config.option<ConfigOptionPoints>("printable_area");
     if (!area || area->values.size() < 3) return std::nullopt;
-    const BoundingBoxf bed(area->values);
-    if (!bed.defined || !bed.min.allFinite() || !bed.max.allFinite()) return std::nullopt;
-    // The candidate starts on the current bed, which it overlaps, so only a
-    // translation onto free space is accepted.
-    const Vec2d origin = source->m_origin.head<2>();
-    auto bounds = workspace_plate_bounds();
-    for (auto& plate : bounds) plate.stage_id.clear();
-    bounds.push_back({"new-plate", origin, BoundingBoxf(bed.min + origin, bed.max + origin), false});
-    const Vec2d size = bed.size();
-    for (int row = 0; row < 16; ++row)
-        for (int column = 0; column < 4; ++column) {
-            const Vec2d position = anchor + Vec2d(column * (size.x() + 80.0), -row * (size.y() + 100.0));
-            if (can_move_workspace_stage(bounds, "new-plate", position - origin)) return position;
-        }
-    return std::nullopt;
+    return workspace_layout().new_plate_slot(anchor, BoundingBoxf(area->values));
 }
 
-namespace {
-BoundingBoxf stage_bounds_with_labels(const WorkspaceStage& stage, const std::vector<WorkspacePlateBounds>& plates);
-}
-
-std::vector<std::pair<int, Vec2d>> PartPlateList::workspace_arrangement(const std::vector<int>& removed) const
+WorkspaceOrigins PartPlateList::workspace_arrangement(const std::vector<int>& removed) const
 {
-    if (!m_independent_setups || (m_plater && m_plater->is_background_process_slicing())) return {};
-
-    // Keep locked beds and stage members in place. The movable beds form rows
-    // below those fixed bounds, so the final layout cannot intersect them.
-    std::vector<int> movable;
-    double left = 0.0;
-    double top = 0.0;
-    bool has_fixed = false;
-    for (int i = 0; i < int(m_plate_list.size()); ++i) {
-        if (std::find(removed.begin(), removed.end(), i) != removed.end()) continue;
-        const auto* plate = m_plate_list[i];
-        if (!plate->is_locked() && plate->stage_id().empty()) {
-            movable.push_back(i);
-        } else {
-            const auto& box = plate->m_bounding_box;
-            if (!has_fixed) left = box.min.x();
-            else left = std::min(left, box.min.x());
-            top = std::max(top, box.max.y());
-            has_fixed = true;
-        }
-    }
-    const auto all_bounds = workspace_plate_bounds();
-    std::vector<WorkspacePlateBounds> remaining_bounds;
-    remaining_bounds.reserve(all_bounds.size());
-    for (size_t i = 0; i < all_bounds.size(); ++i)
-        if (std::find(removed.begin(), removed.end(), int(i)) == removed.end())
-            remaining_bounds.push_back(all_bounds[i]);
-    for (const auto& stage : m_stages) {
-        const auto bounds = stage_bounds_with_labels(stage, remaining_bounds);
-        if (!bounds.defined) continue;
-        if (!has_fixed) left = bounds.min.x();
-        else left = std::min(left, bounds.min.x());
-        top = std::max(top, bounds.max.y());
-        has_fixed = true;
-    }
-    if (movable.empty()) return {};
-
-    constexpr double x_gap = 80.0; // room for the controls beside each bed
-    constexpr double y_gap = 105.0; // room for its title above the bed
-    const int columns = std::max(1, int(std::ceil(std::sqrt(double(movable.size())))));
-    double row_y = has_fixed ? top + y_gap : 0.0;
-    double row_height = 0.0;
-    double x = has_fixed ? left : 0.0;
-    std::vector<std::pair<int, Vec2d>> destinations;
-    destinations.reserve(movable.size());
-    for (size_t n = 0; n < movable.size(); ++n) {
-        if (n != 0 && n % columns == 0) {
-            x = has_fixed ? left : 0.0;
-            row_y += row_height + y_gap;
-            row_height = 0.0;
-        }
-        const auto* plate = m_plate_list[movable[n]];
-        const auto& cfg = plate->print_setup().config;
-        if (!setup_bed_is_valid(cfg)) return {};
-        const auto& box = plate->m_bounding_box;
-        if (!box.min.allFinite() || !box.max.allFinite()) return {};
-        const Vec2d origin = plate->m_origin.head<2>();
-        const Vec2d destination = Vec2d(x, row_y) - (box.min.head<2>() - origin);
-        if (!destination.allFinite() || destination.cwiseAbs().maxCoeff() > 100000.) return {};
-        destinations.emplace_back(movable[n], destination);
-        x += box.max.x() - box.min.x() + x_gap;
-        row_height = std::max(row_height, box.max.y() - box.min.y());
-    }
-    return destinations;
+    const auto destinations = accept_bed_moves(workspace_layout().arrangement(removed));
+    return destinations ? *destinations : WorkspaceOrigins{};
 }
 
 void PartPlateList::freeze_workspace_positions()
@@ -6565,61 +6510,25 @@ void PartPlateList::freeze_workspace_positions()
 bool PartPlateList::arrange_workspace_plates()
 {
     const auto destinations = workspace_arrangement();
-    if (destinations.empty()) return false;
-    const bool changed = std::any_of(destinations.begin(), destinations.end(), [&](const std::pair<int, Vec2d>& entry) {
-        return (entry.second - m_plate_list[entry.first]->m_origin.head<2>()).squaredNorm() > 1e-12;
-    });
-    if (!changed) return false;
-
-    freeze_workspace_positions();
-    for (const auto& [index, position] : destinations) {
-        auto* plate = m_plate_list[index];
-        if ((position - plate->m_origin.head<2>()).squaredNorm() < 1e-12) continue;
-        plate->m_workspace_position = position;
-        Vec3d origin(position.x(), position.y(), 0.0);
-        plate->set_pos_and_size(origin, plate->m_width, plate->m_depth, plate->m_height, true, false);
-        const auto& cfg = plate->print_setup().config;
-        set_shape_from_setup(*plate, cfg, position);
-        plate->update_slice_result_valid_state(false);
-    }
+    if (std::none_of(destinations.begin(), destinations.end(), [&](const std::pair<int, Vec2d>& entry) {
+            return (entry.second - m_plate_list[entry.first]->m_origin.head<2>()).squaredNorm() > 1e-12;
+        }))
+        return false;
+    apply_plate_origins(destinations);
     workspace_layout_changed(true);
     return true;
 }
 
 bool PartPlateList::can_move_plates(const std::vector<int>& indices, const Vec2d& delta) const
 {
-    if (!m_independent_setups || indices.empty() || !delta.allFinite() || delta.squaredNorm() < 1e-12 ||
-        (m_plater && m_plater->is_background_process_slicing())) return false;
-    auto bounds = workspace_plate_bounds();
-    for (auto& bed : bounds) bed.stage_id.clear();
-    std::vector<bool> moving(m_plate_list.size(), false);
-    for (int i : indices) {
-        if (i < 0 || i >= int(m_plate_list.size()) || moving[i] ||
-            (m_plate_list[i]->get_origin().head<2>() + delta).cwiseAbs().maxCoeff() > 100000.) return false;
-        const auto& cfg = m_plate_list[i]->print_setup().config;
-        if (!setup_bed_is_valid(cfg)) return false;
-        moving[i] = true;
-        bounds[i].stage_id = "moving-plates";
-    }
-    // Validate the whole translation before touching a bed. Members may move
-    // through one another's old positions, but never through stationary beds.
-    return can_move_workspace_stage(bounds, "moving-plates", delta);
+    return accept_bed_moves(workspace_layout().move_plates(indices, delta)).has_value();
 }
 
 bool PartPlateList::move_plates(const std::vector<int>& indices, const Vec2d& delta)
 {
-    if (!can_move_plates(indices, delta)) return false;
-    freeze_workspace_positions();
-    for (int i : indices) {
-        auto* plate = m_plate_list[i];
-        const Vec2d position = plate->m_origin.head<2>() + delta;
-        plate->m_workspace_position = position;
-        Vec3d origin(position.x(), position.y(), 0.);
-        plate->set_pos_and_size(origin, plate->m_width, plate->m_depth, plate->m_height, true, false);
-        const auto& cfg = plate->print_setup().config;
-        set_shape_from_setup(*plate, cfg, position);
-        plate->update_slice_result_valid_state(false);
-    }
+    const auto origins = accept_bed_moves(workspace_layout().move_plates(indices, delta));
+    if (!origins) return false;
+    apply_plate_origins(*origins);
     workspace_layout_changed(true);
     return true;
 }
@@ -6660,50 +6569,19 @@ void PartPlateList::workspace_layout_changed(bool beds_moved)
         m_plater->update_title_dirty_status();
 }
 
-namespace {
-BoundingBoxf stage_bounds_with_labels(const WorkspaceStage& stage, const std::vector<WorkspacePlateBounds>& plates);
-}
-
-PlatePrintSetup PartPlateList::process_setup(int index) const
+const DynamicPrintConfig* PartPlateList::ProcessPlates::process_preset(const std::string& name) const
 {
-    auto setup = m_plate_list.at(index)->print_setup();
-    if (setup.empty() || !setup.process_base.empty()) return setup;
-    const auto* preset = wxGetApp().preset_bundle->prints.find_preset(setup.config.has("print_settings_id") ? setup.config.opt_string("print_settings_id") : std::string{});
-    initialize_process_cascade(setup, preset ? preset->config : DynamicPrintConfig{}, *m_plate_list[index]->config());
-    return setup;
-}
-
-bool PartPlateList::refresh_process_cascade()
-{
-    if (m_process_scopes.project.empty() && m_process_scopes.stages.empty()) return true;
-    std::vector<PlateProcessCascade> cascade;
-    for (size_t i = 0; i < m_plate_list.size(); ++i)
-        cascade.push_back({process_setup(int(i)), *m_plate_list[i]->config(), m_plate_list[i]->stage_id()});
-    auto resolved = resolve_process_cascade(cascade, m_process_scopes);
-    if (resolved.failed >= 0) return false;
-    for (size_t i = 0; i < m_plate_list.size(); ++i) {
-        auto& edit = resolved.plates[i];
-        cascade[i].setup.config = std::move(edit.config);
-        m_plate_list[i]->print_setup() = std::move(cascade[i].setup);
-        *m_plate_list[i]->config() = std::move(edit.overrides);
-        if (edit.changed) m_plate_list[i]->update_slice_result_valid_state(false);
-    }
-    return true;
+    // The editing context's bundle is the application's; plate lists without one have no presets.
+    const PresetBundle* bundle = list.m_editing ? &list.m_editing->bundle() : list.m_plater ? wxGetApp().preset_bundle : nullptr;
+    const auto* preset = bundle ? bundle->prints.find_preset(name) : nullptr;
+    return preset ? &preset->config : nullptr;
 }
 
 std::string PartPlateList::create_stage(const std::string& name, const Vec2d& position, int member_index)
 {
-    if (printer_technology != ptFFF || member_index < -1 || member_index >= int(m_plate_list.size()) ||
-        (m_plater && m_plater->is_background_process_slicing())) return {};
+    if (printer_technology != ptFFF || workspace_busy()) return {};
     WorkspaceStage stage{boost::uuids::to_string(boost::uuids::random_generator()()), name, position};
-    auto stages = m_stages;
-    stages.push_back(stage);
-    try { serialize_workspace_stages(stages); }
-    catch (const std::exception&) { return {}; }
-    auto plates = workspace_plate_bounds();
-    if (member_index >= 0) plates[member_index].stage_id = stage.id;
-    const auto area = stage_bounds_with_labels(stage, plates);
-    if (!stage_area_is_available(stage.id, area, area)) return {};
+    if (!workspace_layout().can_add_stage(stage, member_index)) return {};
     enable_independent_setups();
     m_stages.push_back(stage);
     if (member_index >= 0) m_plate_list[member_index]->m_stage_id = stage.id;
@@ -6713,13 +6591,11 @@ std::string PartPlateList::create_stage(const std::string& name, const Vec2d& po
 
 bool PartPlateList::rename_stage(const std::string& id, const std::string& name)
 {
-    if (m_plater && m_plater->is_background_process_slicing()) return false;
-    auto stage = std::find_if(m_stages.begin(), m_stages.end(), [&](const WorkspaceStage& value) { return value.id == id; });
-    if (stage == m_stages.end() || stage->name == name) return false;
+    auto stage = find_stage(id);
+    if (workspace_busy() || stage == m_stages.end() || stage->name == name) return false;
     WorkspaceStage renamed = *stage;
     renamed.name = name;
-    try { serialize_workspace_stages({renamed}); }
-    catch (const std::exception&) { return false; }
+    if (!valid_workspace_stage(renamed)) return false;
     stage->name = name;
     workspace_layout_changed(false);
     return true;
@@ -6727,51 +6603,17 @@ bool PartPlateList::rename_stage(const std::string& id, const std::string& name)
 
 bool PartPlateList::remove_stage(const std::string& id)
 {
-    if (m_plater && m_plater->is_background_process_slicing()) return false;
-    auto stage = std::find_if(m_stages.begin(), m_stages.end(), [&](const WorkspaceStage& value) { return value.id == id; });
-    if (stage == m_stages.end()) return false;
+    auto stage = find_stage(id);
+    if (workspace_busy() || stage == m_stages.end()) return false;
     std::vector<int> members;
     for (int i = 0; i < int(m_plate_list.size()); ++i)
         if (m_plate_list[i]->m_stage_id == id) members.push_back(i);
     if (!members.empty() && !can_set_plates_stage(members, "")) return false;
     if (!members.empty()) set_plates_stage(members, "");
     m_stages.erase(stage);
-    m_process_scopes.stages.erase(id);
+    m_process.forget_stage(id);
     workspace_layout_changed(false);
     return true;
-}
-
-namespace {
-BoundingBoxf stage_minimum_bounds_with_labels(const WorkspaceStage& stage, const std::vector<WorkspacePlateBounds>& plates)
-{
-    auto bounds = workspace_stage_minimum_bounds(stage, plates);
-    for (const auto& plate : plates) {
-        if (plate.stage_id != stage.id || !plate.bounds.defined) continue;
-        // Display margins do not alter printable areas or physical collisions.
-        bounds.merge(Vec2d(plate.bounds.min.x() + std::clamp(plate.bounds.size().x(), 180.0, 280.0) + 80.0,
-            plate.bounds.max.y() + FLOATING_PLATE_LABEL_GAP + FLOATING_PLATE_LABEL_HEIGHT + 38.0));
-    }
-    return bounds;
-}
-
-BoundingBoxf stage_bounds_with_labels(const WorkspaceStage& stage, const std::vector<WorkspacePlateBounds>& plates)
-{
-    auto bounds = workspace_stage_bounds(stage, plates);
-    if (std::any_of(plates.begin(), plates.end(), [&](const WorkspacePlateBounds& plate) { return plate.stage_id == stage.id; }))
-        bounds.merge(stage_minimum_bounds_with_labels(stage, plates));
-    return bounds;
-}
-
-}
-
-bool PartPlateList::stage_area_is_available(const std::string& id, const BoundingBoxf& current, const BoundingBoxf& proposed) const
-{
-    std::vector<BoundingBoxf> others;
-    others.reserve(m_stages.size());
-    for (const auto& stage : m_stages)
-        if (stage.id != id) others.push_back(WorkspaceStyle::stage_display_area(stage_bounds(stage.id)));
-    return can_change_workspace_stage_area(WorkspaceStyle::stage_display_area(current),
-        WorkspaceStyle::stage_display_area(proposed), others);
 }
 
 bool PartPlateList::can_set_plate_stage(int index, const std::string& id) const
@@ -6781,25 +6623,8 @@ bool PartPlateList::can_set_plate_stage(int index, const std::string& id) const
 
 bool PartPlateList::can_set_plates_stage(const std::vector<int>& indices, const std::string& id) const
 {
-    if (!m_independent_setups || indices.empty() || (m_plater && m_plater->is_background_process_slicing())) return false;
-    auto plates = workspace_plate_bounds();
-    for (int index : indices) {
-        if (index < 0 || index >= int(plates.size())) return false;
-        plates[index].stage_id = id;
-    }
-    for (int index : indices) {
-        if (m_process_scopes.project.empty() && m_process_scopes.stages.empty()) continue;
-        if (!resolve_plate_process({process_setup(index), *m_plate_list[index]->config(), id}, m_process_scopes).errors.empty())
-            return false;
-    }
-    if (id.empty()) return true;
-    auto stage = std::find_if(m_stages.begin(), m_stages.end(), [&](const WorkspaceStage& value) { return value.id == id; });
-    if (stage == m_stages.end()) return false;
-    const auto current = stage_bounds(id);
-    const auto proposed = stage_bounds_with_labels(*stage, plates);
-    if (current.defined && proposed.defined && current.min.isApprox(proposed.min, 1e-9) && current.max.isApprox(proposed.max, 1e-9))
-        return true;
-    return stage_area_is_available(id, current, proposed);
+    if (!m_independent_setups || workspace_busy() || !workspace_layout().can_assign(indices, id)) return false;
+    return std::all_of(indices.begin(), indices.end(), [&](int index) { return m_process.accepts_stage(index, id); });
 }
 
 bool PartPlateList::set_plate_stage(int index, const std::string& id)
@@ -6816,8 +6641,8 @@ bool PartPlateList::set_plates_stage(const std::vector<int>& indices, const std:
         m_plate_list[index]->m_stage_id = id;
     }
     if (changed) {
-        refresh_process_cascade();
-        if (m_plater) m_plater->activate_plate_setup();
+        m_process.refresh();
+        if (m_editing) m_editing->load();
         workspace_layout_changed(false);
     }
     return changed;
@@ -6837,38 +6662,23 @@ std::vector<WorkspacePlateBounds> PartPlateList::workspace_plate_bounds() const
 
 BoundingBoxf PartPlateList::stage_bounds(const std::string& id) const
 {
-    auto stage = std::find_if(m_stages.begin(), m_stages.end(), [&](const WorkspaceStage& value) { return value.id == id; });
-    if (stage == m_stages.end()) return {};
-    if (const auto frozen = m_plate_drag_stage_bounds.find(id); frozen != m_plate_drag_stage_bounds.end())
-        return frozen->second;
-    return stage_bounds_with_labels(*stage, workspace_plate_bounds());
+    return workspace_layout().stage_bounds(id);
 }
 
 BoundingBoxf PartPlateList::stage_minimum_bounds(const std::string& id) const
 {
-    auto stage = std::find_if(m_stages.begin(), m_stages.end(), [&](const WorkspaceStage& value) { return value.id == id; });
-    if (stage == m_stages.end()) return {};
-    return stage_minimum_bounds_with_labels(*stage, workspace_plate_bounds());
+    return workspace_layout().stage_minimum_bounds(id);
 }
 
 bool PartPlateList::can_resize_stage(const std::string& id, const BoundingBoxf& bounds) const
 {
-    if (!m_independent_setups || (m_plater && m_plater->is_background_process_slicing())) return false;
-    auto stage = std::find_if(m_stages.begin(), m_stages.end(), [&](const WorkspaceStage& value) { return value.id == id; });
-    if (stage == m_stages.end() || !can_resize_workspace_stage(*stage, workspace_plate_bounds(), bounds)) return false;
-    const bool has_members = std::any_of(m_plate_list.begin(), m_plate_list.end(),
-        [&](const PartPlate* plate) { return plate->stage_id() == id; });
-    if (has_members && !bounds.contains(stage_minimum_bounds(id))) return false;
-    if (!stage_area_is_available(id, stage_bounds(id), bounds)) return false;
-    const BoundingBoxf frame(bounds.min - stage->position, bounds.max - stage->position);
-    if (stage->frame.defined && stage->frame.min.isApprox(frame.min, 1e-9) && stage->frame.max.isApprox(frame.max, 1e-9)) return false;
-    return true;
+    return m_independent_setups && !workspace_busy() && workspace_layout().can_resize_stage(id, bounds);
 }
 
 bool PartPlateList::resize_stage(const std::string& id, const BoundingBoxf& bounds)
 {
     if (!can_resize_stage(id, bounds)) return false;
-    auto stage = std::find_if(m_stages.begin(), m_stages.end(), [&](const WorkspaceStage& value) { return value.id == id; });
+    auto stage = find_stage(id);
     stage->frame = BoundingBoxf(bounds.min - stage->position, bounds.max - stage->position);
     workspace_layout_changed(false);
     return true;
@@ -6876,13 +6686,11 @@ bool PartPlateList::resize_stage(const std::string& id, const BoundingBoxf& boun
 
 bool PartPlateList::restore_stage_frame(const std::string& id, const BoundingBoxf& frame)
 {
-    if (m_plater && m_plater->is_background_process_slicing()) return false;
-    auto stage = std::find_if(m_stages.begin(), m_stages.end(), [&](const WorkspaceStage& value) { return value.id == id; });
-    if (stage == m_stages.end()) return false;
+    auto stage = find_stage(id);
+    if (workspace_busy() || stage == m_stages.end()) return false;
     WorkspaceStage restored = *stage;
     restored.frame = frame;
-    try { serialize_workspace_stages({restored}); }
-    catch (const std::exception&) { return false; }
+    if (!valid_workspace_stage(restored)) return false;
     stage->frame = frame;
     workspace_layout_changed(false);
     return true;
@@ -6890,30 +6698,7 @@ bool PartPlateList::restore_stage_frame(const std::string& id, const BoundingBox
 
 bool PartPlateList::can_move_stage(const std::string& id, const Vec2d& position) const
 {
-    return can_move_stage_internal(id, position, true);
-}
-
-bool PartPlateList::can_move_stage_internal(const std::string& id, const Vec2d& position, bool check_stage_area) const
-{
-    if (!m_independent_setups || !position.allFinite() || position.cwiseAbs().maxCoeff() > 100000.0 ||
-        (m_plater && m_plater->is_background_process_slicing())) return false;
-    auto stage = std::find_if(m_stages.begin(), m_stages.end(), [&](const WorkspaceStage& value) { return value.id == id; });
-    if (stage == m_stages.end()) return false;
-    const Vec2d delta = position - stage->position;
-    WorkspaceStage moved = *stage;
-    moved.position = position;
-    try { serialize_workspace_stages({moved}); }
-    catch (const std::exception&) { return false; }
-    const auto plates = workspace_plate_bounds();
-    if (!can_move_workspace_stage(plates, id, delta)) return false;
-    for (const auto* plate : m_plate_list) {
-        if (plate->stage_id() != id) continue;
-        const auto& cfg = plate->print_setup().config;
-        if (!setup_bed_is_valid(cfg)) return false;
-    }
-    const BoundingBoxf current = stage_bounds(id);
-    const BoundingBoxf proposed(current.min + delta, current.max + delta);
-    return !check_stage_area || stage_area_is_available(id, current, proposed);
+    return accept_bed_moves(workspace_layout().move_stage(id, position)).has_value();
 }
 
 bool PartPlateList::move_stage(const std::string& id, const Vec2d& position)
@@ -6926,24 +6711,13 @@ bool PartPlateList::restore_stage_position(const std::string& id, const Vec2d& p
     return move_stage_internal(id, position, false);
 }
 
-bool PartPlateList::move_stage_internal(const std::string& id, const Vec2d& position, bool check_stage_area)
+bool PartPlateList::move_stage_internal(const std::string& id, const Vec2d& position, bool keep_separation)
 {
-    if (!can_move_stage_internal(id, position, check_stage_area)) return false;
-    auto stage = std::find_if(m_stages.begin(), m_stages.end(), [&](const WorkspaceStage& value) { return value.id == id; });
-    const Vec2d delta = position - stage->position;
-    // All members retain their spacing; preflight has already checked their
-    // setup, locks, other physical beds, and the proposed stage area.
-    freeze_workspace_positions();
-    for (auto* plate : m_plate_list) {
-        if (plate->m_stage_id != id) continue;
-        plate->m_workspace_position += delta;
-        Vec3d origin(plate->m_workspace_position.x(), plate->m_workspace_position.y(), 0.0);
-        plate->set_pos_and_size(origin, plate->m_width, plate->m_depth, plate->m_height, true, false);
-        const auto& cfg = plate->print_setup().config;
-        set_shape_from_setup(*plate, cfg, plate->m_workspace_position);
-        plate->update_slice_result_valid_state(false);
-    }
-    stage->position = position;
+    // All members retain their spacing and bed-relative models.
+    const auto origins = accept_bed_moves(workspace_layout().move_stage(id, position, keep_separation));
+    if (!origins) return false;
+    apply_plate_origins(*origins);
+    find_stage(id)->position = position;
     workspace_layout_changed(true);
     return true;
 }
@@ -7421,7 +7195,7 @@ void PartPlateList::clear(bool delete_plates, bool release_print_list, bool exce
         m_workspace_selection.clear();
         m_workspace_selection_explicit = false;
     }
-    m_plate_drag_stage_bounds.clear();
+    m_pinned_stage_frames = nullptr;
 	for (unsigned int i = 0; i < (unsigned int)m_plate_list.size(); ++i)
 	{
 		PartPlate* plate = m_plate_list[i];
@@ -7442,7 +7216,7 @@ void PartPlateList::clear(bool delete_plates, bool release_print_list, bool exce
 		//also delete print related to the plate
 		m_plate_list.clear();
         m_stages.clear();
-        m_process_scopes = {};
+        m_process.replace_catalog();
 		m_current_plate = 0;
 	}
 
@@ -7594,17 +7368,8 @@ int PartPlateList::create_plate(bool adjust_position)
 		m_print_index++;
 	}
 
-    if (m_independent_setups && !m_plate_list.empty() && m_plater && !m_plater->is_loading_project()) {
-        m_plater->capture_plate_setup();
-        plate->print_setup() = get_curr_plate()->print_setup();
-        auto& setup = plate->print_setup();
-        if (!setup.process_base.empty()) {
-            const auto values = resolved_process_settings(setup, m_process_scopes, "");
-            const auto resolved = prepare_plate_process_edit(setup.config, {}, values);
-            if (resolved.errors.empty()) setup.config = resolved.config;
-            else setup.process_overrides.apply_only(setup.config, plate_process_edit_keys());
-            setup.process_scope_catalog.clear();
-        }
+    if (m_independent_setups && !m_plate_list.empty() && m_editing && !m_editing->paused()) {
+        plate->print_setup() = m_process.derive({JobSetupSource::Kind::Copy, m_editing->setup(m_current_plate)});
         const PartPlate* source = get_curr_plate();
         plate->set_pos_and_size(origin, source->m_width, source->m_depth, source->m_height, false, false);
     }
@@ -7791,7 +7556,7 @@ int PartPlateList::delete_plate(int index)
         // The editing context belongs to the deleted plate. Keep its edits with
         // that plate while m_current_plate still refers to it; no survivor may
         // receive them.
-        if (deleting_current && m_plater) m_plater->capture_plate_setup();
+        if (deleting_current && m_editing) m_editing->flush();
     }
 
 	if (m_plater) {
@@ -8006,8 +7771,7 @@ std::set<int> PartPlateList::get_extruders(bool conside_custom_gcode) const
 int PartPlateList::select_plate(int index, bool discard_live_setup)
 {
     if (index < 0 || index >= int(m_plate_list.size())) return -1;
-    if (!discard_live_setup && m_plater && m_intialized && !m_plater->is_loading_project() &&
-        !m_plater->prepare_plate_setup_switch(index)) return -1;
+    if (!discard_live_setup && m_editing && m_intialized && !m_editing->prepare_switch(index)) return -1;
 	std::unique_lock<std::mutex> local_lock(m_plates_mutex);
 	if (m_plate_list.empty() || index >= m_plate_list.size()) {
 		return -1;
@@ -8046,10 +7810,16 @@ int PartPlateList::select_plate(int index, bool discard_live_setup)
 
     local_lock.unlock();
     const bool switched = previous_index != index || discard_live_setup;
-    if (switched && m_independent_setups && m_intialized && m_plater && !m_plater->is_loading_project())
-        m_plater->activate_plate_setup();
+    if (switched && m_independent_setups && m_intialized && m_editing && !m_editing->paused())
+        m_editing->load();
 
     if (switched && m_intialized && m_plater != nullptr && !m_plater->is_loading_project()) {
+        if (wxGetApp().focus_mode() && m_plater->is_view3D_shown()) {
+            auto& camera = m_plater->get_camera();
+            Vec3d target = camera.get_target();
+            target.head<2>() = m_plate_list[index]->get_center_origin().head<2>();
+            camera.set_target(target);
+        }
         LifecycleEventContext ctx;
         ctx.name = m_plate_list[index]->get_plate_name();
         ctx.index = index;
@@ -8187,8 +7957,8 @@ int PartPlateList::move_plate_to_index(int old_index, int new_index)
     if (old_index < 0 || new_index < 0 || old_index >= int(m_plate_list.size()) ||
         new_index >= int(m_plate_list.size())) return -1;
     if (m_independent_setups) {
-        if (m_plater && m_plater->is_background_process_slicing()) return -1;
-        if (m_plater) m_plater->capture_plate_setup();
+        if (workspace_busy()) return -1;
+        if (m_editing) m_editing->flush();
         freeze_workspace_positions();
         PartPlate* moved = m_plate_list[old_index];
         m_plate_list.erase(m_plate_list.begin() + old_index);
@@ -8200,7 +7970,7 @@ int PartPlateList::move_plate_to_index(int old_index, int new_index)
         m_current_plate = new_index;
         moved->set_selected();
         if (m_model) m_model->curr_plate_index = new_index;
-        if (m_plater) m_plater->activate_plate_setup();
+        if (m_editing) m_editing->load();
         workspace_layout_changed(true);
         return 0;
     }
@@ -9153,7 +8923,7 @@ void PartPlateList::calc_bounding_boxes()
         const BoundingBoxf bed = get_extents(plate->get_shape());
         if (!bed.defined) continue;
         const double scale = 1.;
-        const double width = int(std::clamp(bed.size().x(), 180.0, 280.0)) * scale;
+        const double width = int(std::clamp(bed.size().x(), workspace_title_min_width, workspace_title_max_width)) * scale;
         const double bottom = bed.max.y() + FLOATING_PLATE_LABEL_GAP;
         m_bounding_box.merge(Vec3d(bed.min.x(), bottom, WorkspaceStyle::chrome_z));
         m_bounding_box.merge(Vec3d(bed.min.x() + width,
@@ -9541,7 +9311,8 @@ int PartPlateList::rebuild_plates_after_arrangement(bool recycle_plates, bool ex
 
 int PartPlateList::store_to_3mf_structure(PlateDataPtrs& plate_data_list, bool with_slice_info, int plate_idx, bool with_statistics)
 {
-    if (m_independent_setups && m_plater) m_plater->capture_plate_setup();
+    // Storing a process preset switch also rewrites the plate's own options, which are read first.
+    if (m_editing) m_editing->flush();
 	int ret = 0;
 
 	plate_data_list.clear();
@@ -9561,8 +9332,7 @@ int PartPlateList::store_to_3mf_structure(PlateDataPtrs& plate_data_list, bool w
 			%(i+1) %plate_data_item->plate_thumbnail.width %plate_data_item->plate_thumbnail.height %plate_data_item->plate_thumbnail.pixels.size();
 		plate_data_item->config.apply(*m_plate_list[i]->config());
         plate_data_item->print_setup = m_plate_list[i]->print_setup();
-        plate_data_item->print_setup.process_scope_catalog = plate_data_list.empty() &&
-            (!m_process_scopes.project.empty() || !m_process_scopes.stages.empty()) ? m_process_scopes.serialize() : std::string{};
+        if (plate_data_list.empty()) plate_data_item->process_catalog = m_process.saved_catalog();
         plate_data_item->has_workspace_position = m_plate_list[i]->m_has_workspace_position;
         plate_data_item->workspace_position = m_plate_list[i]->m_workspace_position;
         plate_data_item->has_model_origin = printer_technology == ptFFF;
@@ -9680,8 +9450,7 @@ int PartPlateList::store_to_3mf_structure(PlateDataPtrs& plate_data_list, bool w
 void PartPlateList::append_project_plates(const Model& incoming, const std::vector<PlateData>& plates)
 {
     if (!m_model || printer_technology != ptFFF || plates.empty() ||
-        m_plate_list.size() + plates.size() > MAX_PLATES_COUNT ||
-        (m_plater && m_plater->is_background_process_slicing()))
+        m_plate_list.size() + plates.size() > MAX_PLATES_COUNT || workspace_busy())
         throw RuntimeError("These plates cannot be added to the current project.");
     const int first_plate = int(m_plate_list.size());
     const int first_object = int(m_model->objects.size());
@@ -9722,19 +9491,8 @@ void PartPlateList::append_project_plates(const Model& incoming, const std::vect
             auto plate = std::make_unique<PartPlate>(this, origin, int(area.size().x()), int(area.size().y()),
                 cfg.opt_float("printable_height"), m_plater, m_model, true, ptFFF);
             plate->set_index(first_plate + i);
-            plate->print_setup() = saved.print_setup;
-            // Imported jobs keep their resolved intent rather than adopting the
-            // importing project's defaults through foreign inheritance links.
-            if (!plate->print_setup().empty()) {
-                auto& setup = plate->print_setup();
-                initialize_process_cascade(setup, {}, saved.config);
-                setup.process_overrides.apply_only(setup.config, plate_process_edit_keys());
-                setup.process_overrides.apply(saved.config);
-                for (const auto& key : setup.process_overrides.keys())
-                    if (std::find(plate_process_edit_keys().begin(), plate_process_edit_keys().end(), key) == plate_process_edit_keys().end())
-                        setup.process_overrides.erase(key);
-                setup.process_scope_catalog.clear();
-            }
+            // The source project's catalog stays behind with its links.
+            plate->print_setup() = m_process.derive({JobSetupSource::Kind::Import, saved.print_setup, saved.config});
             plate->m_has_workspace_position = true;
             plate->m_workspace_position = saved.workspace_position;
             plate->m_locked = saved.locked;
@@ -9827,25 +9585,22 @@ int PartPlateList::load_from_3mf_structure(PlateDataPtrs& plate_data_list, int f
             throw RuntimeError(_u8L("This project's plate arrangement is damaged and can't be opened."));
         }
     }
-	clear(true, true);
-    reset_production_ready_keys();
-    m_stages = std::move(stages);
-    m_process_scopes = {};
-    bool has_process_catalog = false;
+    std::string saved_catalog;
+    std::vector<const PlatePrintSetup*> saved_setups;
     for (const auto* plate : plate_data_list) {
-        if (plate->print_setup.process_scope_catalog.empty()) continue;
-        if (has_process_catalog) {
+        saved_setups.push_back(&plate->print_setup);
+        if (plate->process_catalog.empty()) continue;
+        if (!saved_catalog.empty()) {
             BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << ": more than one plate stores the print settings scopes";
             throw RuntimeError(_u8L("This project's print settings are damaged and can't be opened."));
         }
-        m_process_scopes = ProcessSettingsScopes::deserialize(plate->print_setup.process_scope_catalog);
-        has_process_catalog = true;
+        saved_catalog = plate->process_catalog;
     }
-    for (const auto& entry : m_process_scopes.stages)
-        if (std::none_of(m_stages.begin(), m_stages.end(), [&](const auto& stage) { return stage.id == entry.first; })) {
-            BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << ": print settings belong to missing stage " << entry.first;
-            throw RuntimeError(_u8L("This project's print settings are damaged and can't be opened."));
-        }
+    auto catalog = ProjectProcessSettings::read_catalog(saved_catalog, stages, saved_setups);
+    clear(true, true);
+    reset_production_ready_keys();
+    m_stages = std::move(stages);
+    m_process.replace_catalog(std::move(catalog));
     m_independent_setups = std::any_of(plate_data_list.begin(), plate_data_list.end(),
         [](const PlateData* plate) { return !plate->print_setup.empty(); });
 	set_filament_count(filament_count);

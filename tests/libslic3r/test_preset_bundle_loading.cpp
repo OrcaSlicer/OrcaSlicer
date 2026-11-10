@@ -60,6 +60,112 @@
 
 using namespace Slic3r;
 
+TEST_CASE("Factory printer presets retain the first-party wall and material settings", "[VendorPresetParity]")
+{
+    // Reference: local first-party factory exports, 2026-11-01. These are
+    // loaded presets, not ConfigDef defaults: an omitted vendor value must not
+    // silently inherit an Orca value that changes the emitted paths.
+    const boost::filesystem::path profiles = boost::filesystem::path(TEST_DATA_DIR).parent_path().parent_path() / "resources" / "profiles";
+    PresetBundle library;
+    library.set_is_validation_mode(true);
+    library.load_vendor_configs_from_json(profiles.string(), PresetBundle::ORCA_FILAMENT_LIBRARY,
+        PresetBundle::LoadSystem, ForwardCompatibilitySubstitutionRule::EnableSilent, nullptr, false);
+
+    const auto vendor = GENERATE(std::string("BBL"), std::string("Elegoo"), std::string("Snapmaker"),
+                                 std::string("Flashforge"), std::string("Creality"));
+    CAPTURE(vendor);
+    PresetBundle bundle;
+    bundle.set_is_validation_mode(true);
+    bundle.load_vendor_configs_from_json(profiles.string(), vendor, PresetBundle::LoadSystem,
+        ForwardCompatibilitySubstitutionRule::EnableSilent, &library, false);
+    REQUIRE(bundle.error_count() == 0);
+
+    const auto process = [&](const std::string& name) -> const DynamicPrintConfig& {
+        const auto* preset = bundle.prints.find_preset(name);
+        REQUIRE(preset != nullptr);
+        return preset->config;
+    };
+    if (vendor == "BBL") {
+        for (const auto* target : {"A1", "A1M", "X2D", "A2L"}) {
+            CAPTURE(target);
+            const auto& config = process(std::string("0.20mm Standard @BBL ") + target);
+            CHECK_FALSE(config.opt_bool("precise_outer_wall"));
+            CHECK_FALSE(config.opt_bool("accel_to_decel_enable"));
+            CHECK(config.opt_serialize("seam_gap") == "15%");
+            CHECK(config.opt_serialize("internal_solid_infill_pattern") == "rectilinear");
+        }
+    } else if (vendor == "Elegoo") {
+        const auto& config = process("0.20mm Standard @Elegoo CC2 0.4 nozzle");
+        CHECK_FALSE(config.opt_bool("precise_outer_wall"));
+        const auto* material = bundle.filaments.find_preset("Elegoo PETG PRO @ECC2");
+        REQUIRE(material != nullptr);
+        CHECK(material->config.opt_serialize("nozzle_temperature") == "240");
+        CHECK(material->config.opt_serialize("nozzle_temperature_initial_layer") == "240");
+        const auto* machine = bundle.printers.find_preset("Elegoo Centauri Carbon 2 0.4 nozzle");
+        REQUIRE(machine != nullptr);
+        CHECK(machine->config.opt_bool("support_multi_bed_types"));
+        CHECK(machine->config.opt_serialize("machine_load_filament_time") == "51");
+    } else if (vendor == "Snapmaker") {
+        const auto& config = process("0.20 Standard @Snapmaker U1 (0.4 nozzle)");
+        CHECK_FALSE(config.opt_bool("precise_outer_wall"));
+        CHECK(config.opt_serialize("wall_generator") == "classic");
+        CHECK(config.opt_serialize("sparse_infill_pattern") == "grid");
+        const auto* material = bundle.filaments.find_preset("Snapmaker PLA");
+        REQUIRE(material != nullptr);
+        CHECK(material->config.opt_serialize("temperature_vitrification") == "65");
+        CHECK(material->config.opt_serialize("nozzle_temperature") == "215");
+    } else if (vendor == "Flashforge") {
+        const auto& config = process("0.20mm Standard @Flashforge AD5M 0.4 Nozzle");
+        CHECK_FALSE(config.opt_bool("enable_prime_tower"));
+        CHECK(config.opt_serialize("sparse_infill_pattern") == "grid");
+        const auto* machine = bundle.printers.find_preset("Flashforge Adventurer 5M 0.4 Nozzle");
+        REQUIRE(machine != nullptr);
+        CHECK(machine->config.opt_serialize("retraction_speed") == "30");
+        CHECK(machine->config.opt_serialize("deretraction_speed") == "30");
+    } else {
+        const auto& config = process("0.20mm Standard @Creality SPARKX i7 0.4 nozzle");
+        CHECK(config.opt_serialize("bridge_speed") == "30");
+        CHECK(config.opt_serialize("internal_bridge_speed") == "80");
+        const auto* machine = bundle.printers.find_preset("Creality SPARKX i7 0.4 nozzle");
+        REQUIRE(machine != nullptr);
+        auto full = DynamicPrintConfig::full_print_config();
+        full.apply(machine->config);
+        CHECK(full.validate().count("retraction_distances_when_cut") == 0);
+    }
+
+    const std::map<std::string, std::string> machines {
+        {"BBL", "Bambu Lab A1 mini 0.4 nozzle"}, {"Elegoo", "Elegoo Centauri Carbon 2 0.4 nozzle"},
+        {"Snapmaker", "Snapmaker U1 (0.4 nozzle)"}, {"Flashforge", "Flashforge Adventurer 5M 0.4 Nozzle"},
+        {"Creality", "Creality SPARKX i7 0.4 nozzle"}
+    };
+    bundle.printers.select_preset_by_name(machines.at(vendor), true);
+    const auto& machine = bundle.printers.get_selected_preset();
+    const auto expected_process = machine.config.opt_string("default_print_profile");
+    const auto expected_materials = machine.config.option<ConfigOptionStrings>("default_filament_profile")->values;
+    bundle.prints.get_edited_preset().config.set_key_value("precise_outer_wall", new ConfigOptionBool(true));
+    bundle.project_config.set_key_value("flush_multiplier", new ConfigOptionFloats({0.15}));
+    bundle.filament_presets = {"Previous plate material"};
+    REQUIRE(bundle.select_printer_defaults());
+    CHECK(bundle.prints.get_selected_preset_name() == expected_process);
+    CHECK(bundle.filament_presets.front() == expected_materials.front());
+    CHECK(bundle.prints.get_selected_preset().is_compatible);
+    CHECK(bundle.filaments.get_selected_preset().is_compatible);
+    if (vendor == "Snapmaker") {
+        CHECK(bundle.filament_presets.front() == "Snapmaker PLA SnapSpeed @U1");
+        CHECK(bundle.filaments.get_selected_preset().config.opt_int("textured_plate_temp", 0) > 0);
+        // An existing preset is not sufficient: legacy Snapmaker PLA excludes U1.
+        auto& invalid = bundle.printers.get_selected_preset().config;
+        const auto saved = invalid.option<ConfigOptionStrings>("default_filament_profile")->values;
+        invalid.set_key_value("default_filament_profile", new ConfigOptionStrings({"Snapmaker PLA"}));
+        CHECK_FALSE(bundle.select_printer_defaults());
+        CHECK(bundle.filament_presets.front() == "Snapmaker PLA SnapSpeed @U1");
+        invalid.set_key_value("default_filament_profile", new ConfigOptionStrings(saved));
+    }
+    CHECK(bundle.prints.get_edited_preset().config == bundle.prints.get_selected_preset().config);
+    if (vendor == "BBL" || vendor == "Elegoo")
+        CHECK(bundle.project_config.opt_serialize("flush_multiplier") == "1");
+}
+
 namespace {
 
 namespace fs = boost::filesystem;

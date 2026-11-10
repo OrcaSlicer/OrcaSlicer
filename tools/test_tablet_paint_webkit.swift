@@ -20,6 +20,7 @@ window.addEventListener('error',e=>window.__errors.push(e.message||'Resource fai
 window.addEventListener('unhandledrejection',e=>window.__errors.push(String(e.reason)));
 window.WebSocket=function(){throw Error('Network disabled')};window.EventSource=window.WebSocket;
 window.fetch=async(path,options={})=>{
+  path=new URL(String(path),location.href).pathname.split('/').pop();
   let data;
   if(path==='scene')data={version:1,object:1,name:'Offline painting review',colors:['#ef927e','#79a9b5','#f3e7cf'],parts:[{id:1,name:'Cube',base:1,vertices:[[-15,-15,-15],[15,-15,-15],[15,15,-15],[-15,15,-15],[-15,-15,15],[15,-15,15],[15,15,15],[-15,15,15]],faces:[[0,2,1],[0,3,2],[4,5,6],[4,6,7],[0,1,5],[0,5,4],[1,2,6],[1,6,5],[2,3,7],[2,7,6],[3,0,4],[3,4,7]],trees:Array(12).fill('0')}]};
   else if(path==='status')data={state:window.__submitted?'applied':'ready',message:'Applied in offline test'};
@@ -35,7 +36,9 @@ class Delegate: NSObject, WKNavigationDelegate {
     }
 }
 let delegate = Delegate()
-let view = WKWebView(frame: NSRect(x:0,y:0,width:1194,height:834),configuration:config)
+let reviewWidth = CommandLine.arguments.count > 3 ? Double(CommandLine.arguments[3])! : 1194
+let reviewHeight = CommandLine.arguments.count > 4 ? Double(CommandLine.arguments[4])! : 834
+let view = WKWebView(frame: NSRect(x:0,y:0,width:reviewWidth,height:reviewHeight),configuration:config)
 view.navigationDelegate = delegate
 let window = NSWindow(contentRect:view.frame,styleMask:[.titled,.closable],backing:.buffered,defer:false)
 window.title="Porca tablet painting — offline review"
@@ -51,18 +54,34 @@ DispatchQueue.main.asyncAfter(deadline:.now()+4){
     let script="""
     (()=>{
       const assert=(value,message)=>{if(!value)throw Error(message)};
-      assert(document.querySelectorAll('#palette button').length===3,'Editor did not load');
-      document.querySelectorAll('#palette button')[1].click();
-      const cv=document.getElementById('canvas'),r=cv.getBoundingClientRect();
+      assert(document.querySelectorAll('.porca-filament').length===3,'Editor did not load');
+      document.querySelectorAll('.porca-filament')[1].click();
+      const cv=document.querySelector('.paint-canvas'),r=cv.getBoundingClientRect();
       cv.setPointerCapture=()=>{}; // Synthetic events have no system pointer capture.
       const event=type=>new PointerEvent(type,{pointerId:9,pointerType:'pen',clientX:r.left+r.width*.38,clientY:r.top+r.height*.50,pressure:.6,buttons:1,bubbles:true});
       cv.dispatchEvent(event('pointerdown'));cv.dispatchEvent(event('pointerup'));
-      assert(!document.getElementById('undo').disabled,'Pencil did not paint');
-      document.getElementById('undo').click();
-      assert(!document.getElementById('redo').disabled,'Undo did not preserve redo');
-      document.getElementById('redo').click();
-      assert(!document.getElementById('undo').disabled,'Redo did not restore painting');
-      document.getElementById('apply').click();
+      assert(!document.querySelector('button[title="Undo (⌘Z)"]').disabled,'Pencil did not paint');
+      document.querySelector('button[title="Undo (⌘Z)"]').click();
+      assert(!document.querySelector('button[title="Redo (⌘⇧Z)"]').disabled,'Undo did not preserve redo');
+      document.querySelector('button[title="Redo (⌘⇧Z)"]').click();
+      assert(!document.querySelector('button[title="Undo (⌘Z)"]').disabled,'Redo did not restore painting');
+      assert(getComputedStyle(document.documentElement).getPropertyValue('--porca-primary').trim()==='#FF7B7B','Porca theme was lost');
+      document.querySelectorAll('.porca-filament')[0].click();
+      document.querySelector('button[aria-label^="Eyedropper"]').click();
+      cv.dispatchEvent(event('pointerdown'));cv.dispatchEvent(event('pointerup'));
+      assert(document.querySelectorAll('.porca-filament')[1].getAttribute('aria-pressed')==='true','Picker did not recover the painted filament');
+      document.querySelector('button[aria-label^="Fill —"]').click();
+      assert(document.querySelector('.tool-options'),'Fill options missing');
+      document.querySelectorAll('.porca-filament')[2].click();
+      cv.dispatchEvent(event('pointerdown'));cv.dispatchEvent(event('pointerup'));
+      document.querySelector('button[aria-label^="Triangle —"]').click();
+      document.querySelectorAll('.porca-filament')[0].click();
+      cv.dispatchEvent(event('pointerdown'));cv.dispatchEvent(event('pointerup'));
+      document.querySelector('button[title="Undo (⌘Z)"]').click();
+      document.querySelector('button[aria-label^="Brush —"]').click();
+      assert(document.querySelector('.tool-options'),'Brush options missing');
+      assert(document.documentElement.scrollWidth<=innerWidth,'Editor overflows horizontally');
+      document.querySelector('.porca-apply').click();
       return true;
     })();
     """
@@ -72,7 +91,7 @@ DispatchQueue.main.asyncAfter(deadline:.now()+4){
             let check="""
             (()=>{if(window.__errors.length)throw Error(window.__errors.join('; '));
             if(!window.__submitted?.parts[0].trees.some(tree=>tree!=='0'))throw Error('Apply omitted the painting');
-            if(document.getElementById('apply').textContent!=='Applied ✓')throw Error('Apply did not finish');
+            if(document.querySelector('.porca-apply').textContent.trim()!=='Applied')throw Error('Apply did not finish');
             return JSON.stringify(window.__submitted);})();
             """
             view.evaluateJavaScript(check){ value,error in
@@ -81,7 +100,7 @@ DispatchQueue.main.asyncAfter(deadline:.now()+4){
                 view.takeSnapshot(with:nil){ image,error in
                     guard let image=image,let data=image.tiffRepresentation,let bitmap=NSBitmapImageRep(data:data),let png=bitmap.representation(using:.png,properties:[:]) else {print(error as Any);exit(1)}
                     try! png.write(to:output.appendingPathComponent("webkit-editor.png"))
-                    print("PASS: shipped WebKit editor paints, undoes, redoes and applies through fake transport; no network requests.")
+                    print("PASS: shipped WebKit editor paints, fills, picks colors, undoes, redoes and applies with Porca tokens through fake transport; no network requests.")
                     exit(0)
                 }
             }

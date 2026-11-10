@@ -7,7 +7,7 @@ before and after, and user reports of a slow viewport need a way to say how slow
 overlay and the render timings overlay show live values while someone drags the camera,
 which varies from run to run with the model, the path of the mouse and the view.
 
-The benchmark renders a fixed model along a fixed camera path in both 3D views, so two
+The benchmark renders either a calibration model or the currently loaded sliced preview along a fixed camera path, so two
 runs on the same machine differ only by the code or the settings, and prints a report that
 can be pasted into an issue.
 
@@ -20,7 +20,11 @@ OrcaSliced Combo handy model and arranges it. A small dialog in a corner of the 
 then shows the progress; every other window is disabled until the run ends, so a click
 cannot change the scene being measured. Cancel or Esc stops the run.
 
-The run goes through these stages, driven by a timer while it waits and by idle events
+Help > Benchmark Current Preview uses the loaded toolpaths directly, without replacing the
+project or slicing again. It runs the Preview and Layers scenes with an orbit target and
+zoom fitted to the toolpath bounds. The camera and layer slider are restored afterwards.
+
+The calibration run goes through these stages, driven by a timer while it waits and by idle events
 while it renders:
 
 1. Loading: waits until the UI job worker is idle, so the arrange job has moved the
@@ -57,6 +61,10 @@ redraws the whole scene. While `GLCanvas3D::set_benchmarking()` is on, the canva
 render from its own idle handler, so no other frame is drawn in between, and it skips the
 picking pass and the FPS and render timings overlays, which depend on the mouse and on
 preferences. The FPS cap does not apply, since it only paces idle redraws.
+
+Scene caching follows the normal canvas policy: frames with camera, layer or other
+scene changes invalidate the cache without resolving and copying the framebuffer.
+The first overlay-only redraw captures the settled scene for later overlay updates.
 
 VSync is turned off for the scene through `wxGLCanvas::SetSwapInterval(0)`, so the frame
 rate is what the GPU and CPU can reach rather than the display's refresh rate, and the

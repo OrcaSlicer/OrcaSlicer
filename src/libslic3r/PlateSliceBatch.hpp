@@ -18,6 +18,22 @@ struct PlateSliceCandidate
     bool result_valid {false};
 };
 
+// One plate, a named stage or the whole project. Slicing, printing and scoped
+// reports share this membership rule.
+struct PlateScope
+{
+    SliceScope kind {SliceScope::Plate};
+    ObjectID plate;
+    std::string stage_id;
+
+    // A plate scope without a plate, or a stage scope without a stage, is empty.
+    bool contains(ObjectID id, const std::string& stage) const;
+    // Distinct printable members in candidate (workspace) order; the first
+    // occurrence of a repeated ID owns it. Valid results are included only
+    // when `include_valid` is set.
+    std::vector<ObjectID> jobs(const std::vector<PlateSliceCandidate>& candidates, bool include_valid) const;
+};
+
 // Pure queue state; the GUI resolves each stable plate ID and owns the worker.
 class PlateSliceBatch
 {

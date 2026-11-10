@@ -1,5 +1,6 @@
 #include "StatusPanel.hpp"
 #include "PrinterScanDialog.hpp"
+#include "slic3r/Utils/ControlTarget.hpp"
 #include "I18N.hpp"
 #include "IPrinterAgent.hpp"
 #include "Widgets/Label.hpp"
@@ -3222,8 +3223,9 @@ void StatusPanel::update(MachineObject *obj)
     // These audited adapters translate basic G-code and job controls, but not
     // Bambu's options, calibration, fan-channel or AMS actuation protocols.
     // Devices exposes their printer website for those vendor-specific controls.
+    // The registry's native_device_tab is a different fact: only Qidi clears it.
     const auto& owner = obj->printer_agent_id;
-    const bool translated_controls = scanned_printer_control_config() &&
+    const bool translated_controls = printer_control_target().inspecting() &&
         (owner == "moonraker" || owner == "crealityprint" || owner == "snapmaker" || owner == "qidi");
     const bool changed = m_calibration_btn->IsShown() == translated_controls;
     m_calibration_btn->Show(!translated_controls);

@@ -48,6 +48,7 @@
 #include "FrameProfiler.hpp"
 #include "IMToolbar.hpp"
 #include "slic3r/GUI/3DBed.hpp"
+#include "slic3r/GUI/WorkspaceGesture.hpp"
 #include "libslic3r/Slicing.hpp"
 
 #include <float.h>
@@ -866,41 +867,19 @@ private:
     //BBS:add plate related logic
     mutable std::vector<int> m_hover_volume_idxs;
     std::vector<int> m_hover_plate_idxs;
-    int m_plate_drag_index {-1};
-    std::vector<int> m_plate_drag_indices;
-    Vec3d m_plate_drag_origin {Vec3d::Zero()};
-    Vec3d m_plate_drag_anchor {Vec3d::Zero()};
-    bool m_plate_drag_snapshot {false};
-    std::map<std::string, BoundingBoxf> m_plate_drag_source_bounds;
-    std::string m_stage_drag_id;
+    // The Plater undo stack and this canvas's settings, for workspace gestures.
+    struct WorkspaceGestureHost : WorkspaceGesturePort
+    {
+        const GLCanvas3D& canvas;
+        explicit WorkspaceGestureHost(const GLCanvas3D& owner) : canvas(owner) {}
+        std::optional<size_t> take_snapshot(const std::string& name) override;
+        void discard_snapshot(size_t time) override;
+        const DynamicPrintConfig* settings() const override { return canvas.m_config; }
+    };
+    WorkspaceGestureHost m_workspace_gesture_host {*this};
+    WorkspaceGesture m_workspace_gesture;
     std::string m_stage_action_pressed;
     StageControl::Kind m_stage_action_kind {StageControl::Actions};
-    Vec2d m_stage_drag_origin {Vec2d::Zero()};
-    Vec3d m_stage_drag_anchor {Vec3d::Zero()};
-    bool m_stage_drag_blocked {false};
-    bool m_stage_drag_snapshot {false};
-    int m_stage_resize_corner {-1};
-    BoundingBoxf m_stage_resize_origin;
-    BoundingBoxf m_stage_resize_original_frame;
-    struct WorkspaceDragPlateState {
-        ObjectID id;
-        Vec3d origin;
-        bool affected;
-        bool has_workspace_position;
-        Vec2d workspace_position;
-        bool slice_valid;
-        bool apply_invalid;
-        float slice_percent;
-        // Captured for affected plates only; empty for stationary ones.
-        DynamicPrintConfig setup_config;
-        DynamicPrintConfig plate_config;
-    };
-    std::vector<WorkspaceDragPlateState> m_workspace_drag_plate_states;
-    bool m_workspace_drag_pending_update {false};
-    // The drag's undo snapshot, removed again when the drag is cancelled and rolled back.
-    std::optional<size_t> m_workspace_drag_snapshot_time;
-    DynamicPrintConfig m_workspace_drag_canvas_config;
-    bool m_workspace_drag_has_canvas_config {false};
     // A focus loss cancelled the gesture; the rollback runs after the focus event.
     bool m_workspace_drag_cancel_pending {false};
     // Some volume or plate raycaster may still be hidden with the inactive plates.
@@ -1255,6 +1234,7 @@ public:
     void zoom_to_gcode();
     //BBS -1 for current plate
     void zoom_to_plate(int plate_idx = -1);
+    void toggle_focus_mode();
     void select_view(const std::string& direction);
     //BBS: add part plate related logic
     void select_plate();
@@ -1382,7 +1362,7 @@ public:
     void mirror_selection(Axis axis);
 
     void reload_scene(bool refresh_immediately, bool force_full_scene_refresh = false);
-    bool is_workspace_dragging() const { return m_plate_drag_index >= 0 || (!m_stage_drag_id.empty() && m_stage_resize_corner < 0); }
+    bool is_workspace_dragging() const { return m_workspace_gesture.moves_beds(); }
     //Orca: shell preview improvement
     void set_shell_transparence(float alpha = 0.2f);
     void load_shells(const Print& print, bool force_previewing = false);
@@ -1407,7 +1387,6 @@ public:
     void _cancel_workspace_drag();
     // Runs a cancellation requested by a focus loss, unless the gesture already ended.
     void _finish_cancelled_workspace_drag();
-    void _capture_workspace_drag_state(const std::string& stage_id, int plate_index);
     // Sends a key-up for each modifier still held, whose own key-up is sent to the window that takes the focus.
     void release_held_modifiers();
     // Runs the Plater/Preview shortcut bound to chord, swallowing auto-repeats of one-shot
@@ -1664,7 +1643,7 @@ private:
     // These read the hover state _picking_pass() sets.
     SceneCache::Key _scene_cache_key(const Camera& camera) const;
     bool _can_reuse_cached_scene(const Camera& camera) const;
-    void _capture_scene_cache(const Camera& camera);
+    void _capture_scene_cache(const Camera& camera, bool scene_changed);
     void _render_background();
     void _render_bed(const Transform3d& view_matrix, const Transform3d& projection_matrix, bool bottom, bool show_axes);
     // Build the light-space depth shadow map (consumed by gouraud/phong for object & self shadows)

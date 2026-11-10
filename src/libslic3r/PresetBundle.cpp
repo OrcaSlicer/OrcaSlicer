@@ -8595,6 +8595,44 @@ void PresetBundle::on_extruders_count_changed(int extruders_count)
     extruder_ams_counts.resize(extruders_count);
 }
 
+bool PresetBundle::select_printer_defaults()
+{
+    const auto& printer = printers.get_selected_preset();
+    const auto* process = printer.config.option<ConfigOptionString>("default_print_profile");
+    const auto* materials = printer.config.option<ConfigOptionStrings>("default_filament_profile");
+    if (!process || !materials || materials->values.empty()) return false;
+    const auto* default_process = prints.find_preset(process->value, false, true);
+    const auto active_printer = printers.get_preset_with_vendor_profile(printer);
+    if (!default_process || !is_compatible_with_printer(prints.get_preset_with_vendor_profile(*default_process), active_printer))
+        return false;
+    const auto active_process = prints.get_preset_with_vendor_profile(*default_process);
+    for (const auto& name : materials->values) {
+        const auto* material = filaments.find_preset(name, false, true);
+        if (!material) return false;
+        const auto candidate = filaments.get_preset_with_vendor_profile(*material);
+        if (!is_compatible_with_printer(candidate, active_printer) || !is_compatible_with_print(candidate, active_process, active_printer))
+            return false;
+    }
+
+    const auto process_name = process->value;
+    const auto material_names = materials->values;
+    prints.select_preset_by_name(process_name, true);
+    filaments.select_preset_by_name(material_names.front(), true);
+    filament_presets = material_names;
+    project_config.clear();
+    project_config.apply_only(FullPrintConfig::defaults(), s_project_options);
+    // These manufacturers' first-party project defaults use full purge volumes.
+    // Apply this only to an explicitly new job; loading a project retains its
+    // saved multiplier, including an intentional Orca calibration.
+    if (printer.vendor && (printer.vendor->id == "BBL" || printer.vendor->id == "Elegoo"))
+        project_config.set_key_value("flush_multiplier", new ConfigOptionFloats({1.}));
+    project_config.set_key_value("curr_bed_type", new ConfigOptionEnum<BedType>(printers.get_selected_preset().get_default_bed_type(this)));
+    update_compatible(PresetSelectCompatibleType::Never);
+    update_multi_material_filament_presets();
+    update_filament_count();
+    return true;
+}
+
 void PresetBundle::update_multi_material_filament_presets(size_t to_delete_filament_id)
 {
     if (printers.get_edited_preset().printer_technology() != ptFFF)
