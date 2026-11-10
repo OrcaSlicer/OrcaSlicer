@@ -4,12 +4,18 @@
 #include "BoundingBox.hpp"
 #include "Point.hpp"
 #include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <optional>
+#include <set>
 #include <string>
 #include <map>
+#include <utility>
 #include <vector>
 
 namespace Slic3r {
 
+class Model;
 class PresetBundle;
 
 // Workspace display clearances, in millimetres. A bed's side controls sit to
@@ -82,6 +88,49 @@ template<class Archive> void serialize(Archive& ar, PlatePrintSetup& setup)
 {
     ar(setup.config, setup.destination, setup.destination_name, setup.process);
 }
+
+// What a plate's objects give its slice, by the identities and edit stamps Print
+// compares before it keeps a result: each instance on the plate, in project order,
+// with its placement, and its object's parts, settings, paint, variable layer
+// heights, height ranges and brim ears. `instances` holds (object, instance) indices.
+using PlateModelState = std::vector<std::uint64_t>;
+PlateModelState plate_model_state(const Model& model, const std::set<std::pair<int, int>>& instances);
+
+// What each valid slice result was produced from, by the Print that holds it. Undo
+// and redo restore every plate's settings and objects while each Print keeps the
+// result sliced before the jump, so a restored plate keeps that result only when it
+// holds what the result was produced from.
+class PlateSliceSources
+{
+public:
+    // Resolves the settings of plates without their own setup: the workspace's
+    // presets, which a jump leaves as they are. Without it, a jump that gives plates
+    // their own setups or takes them away clears their results.
+    void share(std::function<DynamicPrintConfig()> shared) { m_shared = std::move(shared); }
+    // Print `print` holds a valid result sliced on the plate at `plate` from its own
+    // setup (empty when it uses the shared presets), its plate options (bed type,
+    // sequences, filament maps) and its objects.
+    void record(int print, int plate, const DynamicPrintConfig& setup, const DynamicPrintConfig& options, PlateModelState objects);
+    // Whether the plate at `plate`, holding Print `print`, keeps its result.
+    // Connection details and other plates' tower positions do not change a result;
+    // the plate's own tower position does.
+    bool keeps(int print, int plate, const DynamicPrintConfig& setup, const DynamicPrintConfig& options,
+               const PlateModelState& objects) const;
+
+private:
+    const DynamicPrintConfig* shared() const;
+
+    struct Source
+    {
+        int plate {-1};
+        DynamicPrintConfig setup;
+        DynamicPrintConfig options;
+        PlateModelState objects;
+    };
+    std::map<int, Source> m_sources;
+    std::function<DynamicPrintConfig()> m_shared;
+    mutable std::optional<DynamicPrintConfig> m_shared_config;
+};
 
 struct SharedProcessSetup
 {

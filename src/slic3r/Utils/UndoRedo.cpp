@@ -29,6 +29,7 @@
 #include <cereal/archives/adapters.hpp>
 
 #include <libslic3r/ObjectID.hpp>
+#include <libslic3r/PlatePrintSetup.hpp>
 #include <libslic3r/Utils.hpp>
 
 #include "slic3r/GUI/3DScene.hpp"
@@ -1048,6 +1049,11 @@ void StackImpl::load_snapshot(size_t timestamp, Slic3r::Model& model, Slic3r::GU
 		throw Slic3r::RuntimeError((boost::format("Snapshot with timestamp %1% does not exist") % timestamp).str());
 
 	m_active_snapshot_time = timestamp;
+	// Porca: record each valid result's objects before the model is replaced.
+	std::vector<bool> previous_slice_result;
+	std::vector<std::string> previous_gcode_paths;
+	Slic3r::PlateSliceSources previous_sources;
+	plate_list.get_sliced_result(previous_slice_result, previous_gcode_paths, previous_sources);
 	// BBS: reuse objects for backup, objects should clear children before load them
 	model.collect_reusable_objects(m_reusable_objects);
 	// model.clear_objects();
@@ -1065,13 +1071,9 @@ void StackImpl::load_snapshot(size_t timestamp, Slic3r::Model& model, Slic3r::GU
 	//BBS:load the partplater related data
 	{
 		//Slic3r::GUI::PartPlateList& plate_list = GUI::wxGetApp().plater()->get_partplate_list();
-		std::vector<bool> previous_slice_result;
-		std::vector<std::string> previous_gcode_paths;
-		plate_list.get_sliced_result(previous_slice_result, previous_gcode_paths);
-
 		plate_list.reset(false);
 		this->load_mutable_object<Slic3r::GUI::PartPlateList>(plate_list.id(), plate_list);
-		plate_list.rebuild_plates_after_deserialize(previous_slice_result, previous_gcode_paths);
+		plate_list.rebuild_plates_after_deserialize(previous_slice_result, previous_gcode_paths, previous_sources);
 	}
 	this->m_active_snapshot_time = timestamp;
 	assert(this->valid());

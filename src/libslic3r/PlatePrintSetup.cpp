@@ -5,14 +5,22 @@
 #include "Preset.hpp"
 #include "DiscoveredPrinter.hpp"
 #include "BoundingBox.hpp"
+#include "BrimEarsPoint.hpp"
 #include "I18N.hpp"
+#include "Model.hpp"
+#include "PlateLayout.hpp"
 #include "Point.hpp"
+#include "PrintConfig.hpp"
 #include <boost/log/trivial.hpp>
 #include <nlohmann/json.hpp>
 #include <string>
 #include <vector>
 #include <cstddef>
+#include <cstdint>
+#include <cstring>
 #include <limits>
+#include <map>
+#include <optional>
 #include <utility>
 #include <algorithm>
 #include <array>
@@ -66,6 +74,96 @@ void PlatePrintSetup::activate(PresetBundle& bundle, const std::string& plate_na
     if (empty())
         throw RuntimeError("The plate has no printing setup.");
     bundle.load_config_model(plate_name, config);
+}
+
+PlateModelState plate_model_state(const Model& model, const std::set<std::pair<int, int>>& instances)
+{
+    PlateModelState state;
+    const auto add = [&state](auto value) {
+        static_assert(sizeof(value) <= sizeof(std::uint64_t));
+        std::uint64_t word = 0;
+        std::memcpy(&word, &value, sizeof(value));
+        state.push_back(word);
+    };
+    const auto add_matrix = [&add](const Transform3d& transform) {
+        for (Eigen::Index i = 0; i < transform.matrix().size(); ++i) add(transform.matrix().data()[i]);
+    };
+    // ModelConfigObject keeps its own timestamp() private; ModelConfig's is the same stamp.
+    const auto stamp = [](const ModelConfig& config) { return config.timestamp(); };
+    std::set<const ModelObject*> described;
+    for (const auto& [object_index, instance_index] : instances) {
+        if (object_index < 0 || size_t(object_index) >= model.objects.size()) continue;
+        const ModelObject& object = *model.objects[size_t(object_index)];
+        if (instance_index < 0 || size_t(instance_index) >= object.instances.size()) continue;
+        const ModelInstance& instance = *object.instances[size_t(instance_index)];
+        add(object.id().id);
+        add(instance.id().id);
+        add(instance.printable);
+        add_matrix(instance.get_transformation().get_matrix());
+        if (!described.insert(&object).second) continue;
+        add(object.printable);
+        add(stamp(object.config));
+        add(object.layer_height_profile.timestamp());
+        for (int axis = 0; axis < 3; ++axis) add(object.origin_translation[axis]);
+        add(object.layer_config_ranges.size());
+        for (const auto& [range, config] : object.layer_config_ranges) {
+            add(range.first);
+            add(range.second);
+            add(stamp(config));
+        }
+        add(object.brim_points.size());
+        for (const BrimPoint& point : object.brim_points) {
+            for (int axis = 0; axis < 3; ++axis) add(point.pos[axis]);
+            add(point.head_front_radius);
+        }
+        // A replaced mesh gives its part a new identity.
+        add(object.volumes.size());
+        for (const ModelVolume* volume : object.volumes) {
+            add(volume->id().id);
+            add(int(volume->type()));
+            add_matrix(volume->get_matrix());
+            add(stamp(volume->config));
+            for (const FacetsAnnotation* paint : {&volume->supported_facets, &volume->seam_facets, &volume->mmu_segmentation_facets,
+                                                  &volume->fuzzy_skin_facets})
+                add(paint->timestamp());
+        }
+    }
+    return state;
+}
+
+void PlateSliceSources::record(int print, int plate, const DynamicPrintConfig& setup, const DynamicPrintConfig& options,
+                               PlateModelState objects)
+{
+    m_sources[print] = {plate, setup, options, std::move(objects)};
+}
+
+const DynamicPrintConfig* PlateSliceSources::shared() const
+{
+    if (!m_shared_config && m_shared) m_shared_config = m_shared();
+    return m_shared_config ? &*m_shared_config : nullptr;
+}
+
+bool PlateSliceSources::keeps(int print, int plate, const DynamicPrintConfig& setup, const DynamicPrintConfig& options,
+                              const PlateModelState& objects) const
+{
+    // A Print that held no valid result before the jump has nothing to keep.
+    const auto found = m_sources.find(print);
+    if (found == m_sources.end()) return false;
+    const Source& sliced = found->second;
+    if (sliced.objects != objects || sliced.options != options) return false;
+    if (sliced.setup.empty() && setup.empty()) return true;
+    const DynamicPrintConfig* before = sliced.setup.empty() ? shared() : &sliced.setup;
+    const DynamicPrintConfig* after = setup.empty() ? shared() : &setup;
+    if (!before || !after || !same_plate_layout_settings(*before, *after)) return false;
+    // Each plate slices with its own entry of the workspace's tower positions.
+    const auto tower = [](const DynamicPrintConfig& config, const char* key, int index) -> std::optional<double> {
+        const auto* positions = config.option<ConfigOptionFloats>(key);
+        if (!positions || index < 0 || size_t(index) >= positions->values.size()) return std::nullopt;
+        return positions->values[size_t(index)];
+    };
+    for (const char* key : {"wipe_tower_x", "wipe_tower_y"})
+        if (tower(*before, key, sliced.plate) != tower(*after, key, plate)) return false;
+    return true;
 }
 
 const std::vector<std::string>& plate_process_edit_keys()

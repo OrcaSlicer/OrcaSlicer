@@ -1256,9 +1256,11 @@ public:
     void print() const;
 
     //get the all the sliced result
-    void get_sliced_result(std::vector<bool>& sliced_result, std::vector<std::string>& gcode_paths);
+    // Porca: `sources` records the settings each valid result was produced from.
+    void get_sliced_result(std::vector<bool>& sliced_result, std::vector<std::string>& gcode_paths, PlateSliceSources& sources);
     //retruct plates structures after de-serialize
-    int rebuild_plates_after_deserialize(std::vector<bool>& previous_sliced_result, std::vector<std::string>& previous_gcode_paths);
+    int rebuild_plates_after_deserialize(std::vector<bool>& previous_sliced_result, std::vector<std::string>& previous_gcode_paths,
+                                         const PlateSliceSources& previous_sources);
 
     //retruct plates structures after auto-arrangement
     int rebuild_plates_after_arrangement(bool recycle_plates = true, bool except_locked = false, int plate_index = -1);

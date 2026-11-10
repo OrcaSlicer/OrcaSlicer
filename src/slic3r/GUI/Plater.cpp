@@ -23205,7 +23205,8 @@ void Plater::priv::start_slice_scope(SliceScope scope, const std::string& stage_
         [&](const WorkspaceStage& stage) { return stage.id == stage_id; })) return;
     try {
         // Store the active plate's pending edits before deciding that a cached
-        // result can be reused. Inactive plates were applied when switched away.
+        // result can be reused. Inactive plates were applied when switched away,
+        // and undo or redo cleared any result whose settings or objects they replaced.
         editing.flush();
         const auto state = update_background_process(true);
         if (state & UPDATE_BACKGROUND_PROCESS_REFRESH_SCENE) view3D->reload_scene(false);
