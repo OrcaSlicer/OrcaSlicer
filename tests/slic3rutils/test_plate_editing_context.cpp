@@ -50,6 +50,8 @@ struct FakeEditingPort final : PlateEditingPort
     std::map<std::string, std::string> names {{workshop, "Workshop"}, {bench, "Bench"}};
     bool project_loading {false};
     bool can_switch_plates {true};
+    // Devices this computer cannot select for control, such as one without its access code.
+    std::set<std::string> unselectable;
     std::string choice;
     std::string control;
     int loads {0};
@@ -76,7 +78,7 @@ struct FakeEditingPort final : PlateEditingPort
     void select_device(const std::string& device_id, bool selects_control) override
     {
         choice = device_id;
-        if (selects_control) control = device_id;
+        if (selects_control) control = unselectable.count(device_id) ? std::string() : device_id;
     }
     void show(const std::string&, const std::string& device_id, bool selects_control) override
     {
@@ -601,6 +603,48 @@ TEST_CASE("The printer choice never changes a plate's destination by itself", "[
     CHECK(workspace.stored(0).destination == workshop);
     CHECK(workspace.stored(1).destination == bench);
     CHECK(workspace.port.choice == "device of " + workshop);
+}
+
+TEST_CASE("A plate's filaments sync only from its own printer, never from another selected one", "[PlateEditingContext]")
+{
+    Workspace workspace;
+    REQUIRE(workspace.plates.select_plate(1) == 0);
+    // The selection stayed on the workshop printer while the active plate targets the bench.
+    workspace.port.control = "device of " + workshop;
+    CHECK_FALSE(workspace.editing.accepts_filaments_from(workspace.port.control));
+    CHECK_FALSE(workspace.editing.accepts_filaments_from(""));
+    CHECK(workspace.editing.accepts_filaments_from("device of " + bench));
+    // Checking never changes the edited connection.
+    CHECK(workspace.port.presets.printers.get_edited_preset().config.opt_string("print_host") == "host of " + bench);
+}
+
+TEST_CASE("After a plate switch the selection follows its printer, or filament sync refuses", "[PlateEditingContext]")
+{
+    const bool selectable = GENERATE(true, false);
+    Workspace workspace;
+    CHECK(workspace.editing.accepts_filaments_from(workspace.port.control));
+    if (!selectable) workspace.port.unselectable.insert("device of " + bench);
+    REQUIRE(workspace.plates.select_plate(1) == 0);
+    CHECK(workspace.port.choice == "device of " + bench);
+    CHECK(workspace.port.control == (selectable ? "device of " + bench : std::string()));
+    CHECK(workspace.editing.accepts_filaments_from(workspace.port.control) == selectable);
+    CHECK_FALSE(workspace.editing.accepts_filaments_from("device of " + workshop));
+}
+
+TEST_CASE("A plate whose printer is not saved on this computer syncs filaments from no device", "[PlateEditingContext]")
+{
+    Workspace workspace({plate_setup(0.12, workshop, "Workshop"), plate_setup(0.3, "saved-printer:elsewhere", "Studio")});
+    REQUIRE(workspace.plates.select_plate(1) == 0);
+    CHECK_FALSE(workspace.editing.accepts_filaments_from(""));
+    CHECK_FALSE(workspace.editing.accepts_filaments_from("device of " + workshop));
+}
+
+TEST_CASE("A plate without a printer syncs filaments from the selected device", "[PlateEditingContext]")
+{
+    Workspace workspace;
+    workspace.editing.clear_destination(false);
+    CHECK(workspace.editing.accepts_filaments_from("device of " + workshop));
+    CHECK(workspace.editing.accepts_filaments_from("device of " + bench));
 }
 
 namespace {
