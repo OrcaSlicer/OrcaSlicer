@@ -32,6 +32,10 @@ Once a plate's filaments are numbered to tools, the filament-to-extruder map is 
   highest taken one holds an unused filament, or a filler column the printer is never told
   about. Used mixed slots are numbered after the physical tools. The model and config are
   renumbered on a copy, so everything downstream of `apply` sees tool numbers.
+- A mixed filament's components trace the same paths at a share of the layer height, so they
+  must sit on nozzles of one diameter: `validate` refuses a plate that puts them on different
+  diameters, and the mixed slot slices at its components' diameter
+  (`nozzle_diameter_for_filament`).
 - `validate` refuses two used filaments pinned to one tool, and a plate whose part filaments
   alone outnumber the nozzles; it warns when a filament's `required_nozzle_HRC` exceeds its
   tool's `nozzle_type`. After tool ordering, `process` refuses a plate whose commanded tools
