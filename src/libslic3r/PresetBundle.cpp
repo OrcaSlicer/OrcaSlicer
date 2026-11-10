@@ -3172,7 +3172,8 @@ int PresetBundle::validate_presets(const std::string &file_name, DynamicPrintCon
         return ret;
     }
 
-    for(unsigned int index = 1; index < filament_count; index ++)
+    // Orca: the entries are the print, each filament, then the printer; inspect them all.
+    for(size_t index = 0; index < different_values.size(); index ++)
     {
         std::string different_settingss = different_values[index];
 

@@ -391,8 +391,46 @@ TEST_CASE("Imported settings report start G-code changed from the installed fila
     CHECK(changed.modified_gcode == std::vector<std::string>{"filament_start_gcode"});
     CHECK(changed.unknown_presets.empty());
     CHECK(changed.invalid_values.empty());
-    // When the person asked not to be warned, only the values are checked.
+    // Without the G-code checks, only the values are checked.
     CHECK(check_project_settings(presets, "project.3mf", source, false).modified_gcode.empty());
+    // The person asked not to be warned about modified G-code.
+    CHECK(check_project_settings(presets, "project.3mf", source, true, false).modified_gcode.empty());
+}
+
+TEST_CASE("Imported settings report start G-code changed from the installed printer", "[ProjectPlateImport]")
+{
+    PresetBundle presets;
+    DynamicPrintConfig settings = installed_project_settings();
+    settings.set_key_value("machine_start_gcode", new ConfigOptionString("G28\nM104 S300 ; edited"));
+    // The print, two filaments, then the printer.
+    settings.set_key_value("different_settings_to_system",
+                           new ConfigOptionStrings({"", "", "", "machine_start_gcode;printable_height"}));
+    const auto check = check_project_settings(presets, "project.3mf", import_project_settings(settings), true);
+    CHECK(check.modified_gcode == std::vector<std::string>{"machine_start_gcode"});
+    CHECK(check.unknown_presets.empty());
+}
+
+TEST_CASE("Imported settings report G-code changed from the last installed filament", "[ProjectPlateImport]")
+{
+    PresetBundle presets;
+    DynamicPrintConfig settings = installed_project_settings();
+    settings.set_key_value("filament_end_gcode", new ConfigOptionStrings({"; filament end", "M104 S0 ; edited"}));
+    settings.set_key_value("different_settings_to_system", new ConfigOptionStrings({"", "", "filament_end_gcode", ""}));
+    const auto check = check_project_settings(presets, "project.3mf", import_project_settings(settings), true);
+    CHECK(check.modified_gcode == std::vector<std::string>{"filament_end_gcode"});
+    CHECK(check.unknown_presets.empty());
+}
+
+TEST_CASE("Imported settings changed only outside G-code report nothing", "[ProjectPlateImport]")
+{
+    PresetBundle presets;
+    DynamicPrintConfig settings = installed_project_settings();
+    // Every entry, the print and the printer included, differs from its installed preset.
+    settings.set_key_value("different_settings_to_system",
+                           new ConfigOptionStrings({"layer_height", "nozzle_temperature", "filament_flow_ratio", "printable_height"}));
+    const auto check = check_project_settings(presets, "project.3mf", import_project_settings(settings), true);
+    CHECK(check.modified_gcode.empty());
+    CHECK(check.unknown_presets.empty());
 }
 
 TEST_CASE("Imported settings report a printer that is not based on an installed one", "[ProjectPlateImport]")
@@ -400,9 +438,13 @@ TEST_CASE("Imported settings report a printer that is not based on an installed 
     PresetBundle presets;
     DynamicPrintConfig settings = installed_project_settings();
     settings.set_key_value("printer_settings_id", new ConfigOptionString("Workshop printer"));
-    const auto check = check_project_settings(presets, "project.3mf", import_project_settings(settings), true);
+    const DynamicPrintConfig source = import_project_settings(settings);
+    const auto check = check_project_settings(presets, "project.3mf", source, true);
     CHECK(check.unknown_presets == std::vector<std::string>{"Workshop printer"});
     CHECK(check.modified_gcode.empty());
+    // Turning off the modified G-code warning does not hide a printer no installed one backs.
+    CHECK(check_project_settings(presets, "project.3mf", source, true, false).unknown_presets ==
+          std::vector<std::string>{"Workshop printer"});
 }
 
 TEST_CASE("Imported settings report invalid values", "[ProjectPlateImport]")

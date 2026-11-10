@@ -19,11 +19,11 @@ namespace GUI {
 class Plater;
 
 // Opening a project and importing its plates both warn here, before the
-// settings read from file_name are used: printer and filament G-code that
-// differs from the installed presets (unless check_gcode is off or the person
-// asked not to be warned again) and invalid values. With can_cancel the G-code
-// warning offers Cancel, and false means it was chosen; nothing is reported
-// after that.
+// settings read from file_name are used: printer and filament presets that no
+// installed one backs, G-code changed from the installed presets (unless the
+// person asked not to be warned again), both only when check_gcode is set, and
+// invalid values. With can_cancel the G-code warning offers Cancel, and false
+// means it was chosen; nothing is reported after that.
 bool warn_about_project_settings(Plater& plater, const std::string& file_name, const DynamicPrintConfig& settings,
                                  bool check_gcode, bool can_cancel);
 

@@ -212,7 +212,9 @@ unavailable and adjusted settings before applying them, with Cancel and models-o
 alternatives. Models-only reading skips object, part and layer print overrides.
 Both then run one check of the shared settings, `check_project_settings`: printer
 and filament G-code that differs from the installed presets, or comes from presets
-no installed one backs, needs confirmation, and invalid values are reported. Import
+no installed one backs, needs confirmation, and invalid values are reported. The
+print, every filament and the printer are compared. Turning off the changed G-code
+warning does not hide presets that no installed one backs. Import
 runs it before adding anything, so cancelling the G-code warning leaves the
 workspace untouched; opening has already replaced the workspace and only confirms.
 Per-plate setups are not part of this check.

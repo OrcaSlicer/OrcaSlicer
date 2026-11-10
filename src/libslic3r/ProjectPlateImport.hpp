@@ -40,9 +40,12 @@ struct ProjectSettingsCheck {
 };
 
 // Checks the settings read from a project file over the defaults, as opening it
-// applies them. The G-code checks run only when check_gcode is set.
+// applies them. The G-code checks run only when check_gcode is set. Turning off
+// warn_modified_gcode, as the person can, leaves modified_gcode empty but still
+// reports unknown_presets.
 ProjectSettingsCheck check_project_settings(PresetBundle& presets, const std::string& file_name,
-                                            const DynamicPrintConfig& settings, bool check_gcode);
+                                            const DynamicPrintConfig& settings, bool check_gcode,
+                                            bool warn_modified_gcode = true);
 
 // Read only the physical source bed, even when full settings cannot be restored.
 Pointfs read_project_bed_shape(const std::string& path);
