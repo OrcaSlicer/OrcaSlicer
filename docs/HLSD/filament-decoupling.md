@@ -35,6 +35,10 @@ prints filament *k* on tool *k*, so its `filament_map` becomes the identity
   ordering, `process` refuses one whose commanded tools do; when they fit but an unprinted
   filament took a lower number than a printed one, the caller (Plater, the CLI) reslices once
   with the unprinted ones numbered last.
+- A mixed filament's components trace the same paths at a share of the layer height, so they must
+  print through nozzles of one diameter: `validate` refuses a plate that puts them on different
+  diameters, and the mixed slot slices at its components' diameter
+  (`nozzle_diameter_for_filament`).
 
 ## Project numbers in the interface
 
