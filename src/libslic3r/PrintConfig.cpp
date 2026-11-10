@@ -181,6 +181,15 @@ std::vector<int> starting_filament_map(const PrintConfig& config)
 
 double nozzle_diameter_for_filament(const PrintConfig& config, int filament_id, bool assigns_tools)
 {
+    // Orca: a mixed filament's own column sits past the nozzles and would fall back to nozzle 1. It
+    // prints through its components' nozzles, which Print::validate requires to be of one diameter,
+    // so its diameter is its first component's.
+    if (filament_id >= 1 && size_t(filament_id - 1) < config.filament_is_mixed.size() && config.filament_is_mixed.values[filament_id - 1] &&
+        size_t(filament_id - 1) < config.filament_mixed_components.size()) {
+        for (unsigned int component : parse_mixed_components(config.filament_mixed_components.values[filament_id - 1]))
+            if (component >= 1 && (size_t(component - 1) >= config.filament_is_mixed.size() || !config.filament_is_mixed.values[component - 1]))
+                return nozzle_diameter_for_filament(config, int(component), assigns_tools);
+    }
     // Multi nozzle diameter mode: the filament's chosen nozzle diameter wins. The map is only filled
     // in that mode; an empty or multi-valued ("0.4;0.6") entry means not chosen.
     if (filament_id >= 1) {
