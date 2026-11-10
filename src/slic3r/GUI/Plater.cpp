@@ -8867,6 +8867,7 @@ struct Plater::priv
     void on_action_print_all(SimpleEvent&);
     bool m_print_scope_running {false};
     bool m_print_scope_native_success {false};
+    std::string m_print_scope_sent_device;
     void on_action_export_gcode(SimpleEvent&);
     void on_action_send_gcode(SimpleEvent&);
     void on_action_export_sliced_file(SimpleEvent&);
@@ -15305,7 +15306,10 @@ void Plater::priv::open_machine_select_dialog(int plate_idx, PrintFromType print
     if (!m_select_machine_dlg)
         m_select_machine_dlg = new SelectMachineDialog(q);
     m_select_machine_dlg->set_print_type(print_type);
-    m_select_machine_dlg->prepare(plate_idx, m_print_scope_running ? config.opt_string("print_host") : std::string{});
+    // Porca: a plate with a printer is sent only to that printer.
+    const PartPlate* plate = print_type == PrintFromType::FROM_NORMAL && plate_idx >= 0 && partplate_list.independent_setups()
+        ? partplate_list.get_plate(plate_idx) : nullptr;
+    m_select_machine_dlg->prepare(plate_idx, plate ? saved_printer_send_target(plate->print_setup().destination) : PlateSendTarget{});
     m_select_machine_dlg->ShowModal();
 }
 
@@ -22951,7 +22955,8 @@ void Plater::print_scope(SliceScope scope, const std::string& stage_id)
             if (!plater.p->partplate_list.independent_setups()) return {ready, true, true, config.opt_string("print_host")};
             const std::string& destination = target->print_setup().destination;
             const bool missing = missing_scanned_printer(destination);
-            return {ready, !destination.empty() && !missing, !missing && saved_printer_matches_connection(destination, config), destination};
+            return {ready, !destination.empty() && !missing, !missing && saved_printer_matches_connection(destination, config),
+                    saved_printer_send_target(destination).device};
         }
         bool activate(ObjectID id) override
         {
@@ -22987,18 +22992,22 @@ void Plater::print_scope(SliceScope scope, const std::string& stage_id)
                 title, wxYES_NO | wxICON_WARNING);
             return ready.ShowModal() == wxID_YES;
         }
-        PlatePrintReview::Submission submit(ObjectID id) override
+        PlatePrintReview::Receipt submit(ObjectID id) override
         {
             using Submission = PlatePrintReview::Submission;
             const int index = plate(id)->get_index();
             const auto& config = wxGetApp().preset_bundle->printers.get_edited_preset().config;
             plater.p->background_process.set_finished_event(finished_event);
+            const std::string host = config.opt_string("print_host");
             const bool native = wxGetApp().preset_bundle->use_bbl_network() ||
-                (config.opt_string("print_host").empty() && wxGetApp().app_config->get_bool("use_printer_agents"));
-            if (!native) return plater.send_gcode_legacy(index, nullptr) ? Submission::Preparing : Submission::Stopped;
+                (host.empty() && wxGetApp().app_config->get_bool("use_printer_agents"));
+            // An upload goes to the active connection, which inspect() matched to the plate's printer.
+            if (!native) return {plater.send_gcode_legacy(index, nullptr) ? Submission::Preparing : Submission::Stopped, host};
             plater.p->m_print_scope_native_success = false;
+            plater.p->m_print_scope_sent_device.clear();
             plater.p->open_machine_select_dialog(index);
-            return plater.p->m_print_scope_native_success ? Submission::Submitted : Submission::Stopped;
+            return {plater.p->m_print_scope_native_success ? Submission::Submitted : Submission::Stopped,
+                    plater.p->m_print_scope_sent_device};
         }
     };
     const wxString title = scope == SliceScope::Stage ? _L("Print stage") : _L("Print project");
@@ -23966,6 +23975,7 @@ void Plater::print_job_finished(wxCommandEvent &evt)
     }
     if (p->m_print_scope_running) {
         p->m_print_scope_native_success = true;
+        p->m_print_scope_sent_device = into_u8(evt.GetString());
         p->hide_select_machine_dlg();
         return;
     }

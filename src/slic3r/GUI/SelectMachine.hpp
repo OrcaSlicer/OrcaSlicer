@@ -2,6 +2,7 @@
 #define slic3r_GUI_SelectMachine_hpp_
 
 #include <string>
+#include "libslic3r/PlatePrintBatch.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include <vector>
 #include "libslic3r/ProjectTask.hpp"
@@ -373,7 +374,7 @@ private:
 
 protected:
     PrintFromType                       m_print_type{FROM_NORMAL};
-    std::string                         m_required_printer;
+    PlateSendTarget                     m_send_target;
     AmsMapingPopup                      m_mapping_popup{ nullptr };
     AmsMapingTipPopup                   m_mapping_tip_popup{ nullptr };
     AmsTutorialPopup                    m_mapping_tutorial_popup{ nullptr };
@@ -486,7 +487,7 @@ public:
     void sending_mode();
     void finish_mode();
 	void sync_ams_mapping_result(std::vector<FilamentInfo>& result);
-    void prepare(int print_plate_idx, const std::string& required_printer = {});
+    void prepare(int print_plate_idx, const PlateSendTarget& target = {});
     void show_status(PrintDialogStatus status, std::vector<wxString> params = std::vector<wxString>(), wxString wiki_url = wxEmptyString);
     void sys_color_changed();
     void reset_timeout();

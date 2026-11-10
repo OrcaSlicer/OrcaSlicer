@@ -108,12 +108,19 @@ The modal review activates each plate's setup and uses its single-plate printer
 dialog, including the existing material, toolhead and calibration choices. Native
 Bambu delivery checks the selected native device ID against the saved assignment
 and restricts its selector to that printer; its empty upload host is not a missing
-connection. Configured third-party hosts use
+connection. Whenever a plate of an independent project that has a printer opens
+the native printer dialog, in a review or on its own, `PlateSendTarget` pins the
+dialog to that printer's native device ID (`SavedPrinters::device_for_destination`,
+by the `saved_printer_device_id` rule): the dialog lists only that device and
+refuses the send while it is unavailable or not saved on this computer, rather
+than offering another printer. Plates without a printer and shared-setup projects
+keep Orca's full list. Configured third-party hosts use
 their native upload dialogs. Cancel stops the remaining reviews, without recalling
 jobs already submitted. Local export preparation must finish before another plate
 is activated, with a private completion event separating the batch from older
-background work. Each further plate for a destination already used in the
-review requires its own ready/empty-bed confirmation. `PlatePrintReview` owns
+background work. Each further plate for a printer already used in the review,
+as planned for an earlier plate or as reported by the dialog that sent it,
+requires its own ready/empty-bed confirmation. `PlatePrintReview` owns
 this order and these checks, stops and waits; Plater supplies the plate facts,
 activation and existing dialogs through its port. This is a guided submission sequence, not unattended scheduling of
 physical prints. Upload-only choices and host capability restrictions remain in

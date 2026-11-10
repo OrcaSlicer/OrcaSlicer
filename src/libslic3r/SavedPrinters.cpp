@@ -117,6 +117,13 @@ std::string SavedPrinters::destination_for_device(const std::string& device_id)
     return portable_printer_destination(device_id, m_config);
 }
 
+std::string SavedPrinters::device_for_destination(const std::string& destination)
+{
+    if (const auto printer = find(destination)) return saved_printer_device_id(*printer);
+    if (destination.rfind(saved_printer_prefix, 0) == 0) return {};
+    return local_printer_destination(destination, m_config);
+}
+
 std::string SavedPrinters::code(const DiscoveredPrinter& printer) const { return m_config.get(code_section, printer.key()); }
 
 std::string SavedPrinters::certificate(const DiscoveredPrinter& printer) const

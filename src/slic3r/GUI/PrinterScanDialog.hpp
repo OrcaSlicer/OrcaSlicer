@@ -8,6 +8,7 @@ class wxPanel;
 namespace Slic3r {
 class ControlTarget;
 class DynamicPrintConfig;
+struct PlateSendTarget;
 struct PrinterConnectionParams;
 namespace GUI {
 class MonitorPanel;
@@ -29,6 +30,8 @@ SavedPrinterStatus saved_printer_status(const std::string& destination);
 std::vector<SavedPrinterChoice> saved_printer_choices();
 // Checks the active upload connection against a saved destination without probing it.
 bool saved_printer_matches_connection(const std::string& destination, const DynamicPrintConfig& config);
+// The native device a plate with this destination may be sent to; reads local data only.
+PlateSendTarget saved_printer_send_target(const std::string& destination);
 // Assigns only the active plate. Other plates and model positions are preserved.
 bool assign_saved_printer(const std::string& destination);
 // Call after choosing a model preset to remove the active job's device routing.

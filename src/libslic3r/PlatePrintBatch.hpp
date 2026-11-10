@@ -10,6 +10,20 @@
 
 namespace Slic3r {
 
+// The native devices a plate's printer dialog may send it to. A plate without a
+// printer keeps every device the dialog offers. A plate with one is pinned to its
+// printer's native device (see saved_printer_device_id()): the dialog offers only
+// that device and refuses the send while it is unidentified or unavailable,
+// instead of offering another printer.
+struct PlateSendTarget
+{
+    bool pinned {false};
+    // The printer's native device ID; empty when it names no device on this computer.
+    std::string device;
+
+    bool allows(const std::string& device_id) const { return !pinned || (!device.empty() && device_id == device); }
+};
+
 // Tracks reviewed submissions, not physical print completion. Transport ownership
 // remains with the existing single-plate delivery path.
 class PlatePrintBatch
@@ -56,8 +70,9 @@ private:
 // existing single-plate delivery dialogs behind the port. Cancel stops the
 // remaining plates without recalling earlier submissions. A plate whose export
 // is still being prepared finishes first: no other plate is activated until it
-// does. Each further plate for a destination already used in this review needs
-// its own ready, empty-bed confirmation.
+// does. Each further plate for a printer already used in this review, whether
+// planned for an earlier plate or reported by the dialog that sent it, needs its
+// own ready, empty-bed confirmation.
 class PlatePrintReview
 {
 public:
@@ -72,7 +87,13 @@ public:
         bool ready {false};    // its current slice can be sent
         bool assigned {false}; // it names an available destination
         bool selected {false}; // once activated, the active connection is that destination
-        std::string destination;
+        std::string device;    // the printer it is sent to: its native device or upload host
+    };
+    // The outcome of a plate's own delivery dialog.
+    struct Receipt
+    {
+        Submission submission {Submission::Stopped};
+        std::string device; // the printer the dialog sent the plate to; empty when unreported
     };
     class Port
     {
@@ -82,9 +103,9 @@ public:
         // Selects the plate and its setup. False stops the review.
         virtual bool activate(ObjectID plate) = 0;
         virtual void refuse(ObjectID plate, Issue issue) = 0;
-        // An earlier plate of this review was submitted to the same destination.
+        // An earlier plate of this review was submitted to the same printer.
         virtual bool confirm_repeat(ObjectID plate) = 0;
-        virtual Submission submit(ObjectID plate) = 0;
+        virtual Receipt submit(ObjectID plate) = 0;
     };
 
     PlatePrintReview(Port& port, const std::vector<PlateSliceCandidate>& candidates, const PlateScope& scope)
@@ -112,7 +133,7 @@ private:
 
     Port& m_port;
     PlatePrintBatch m_batch;
-    std::set<std::string> m_destinations;
+    std::set<std::string> m_devices;
     bool m_stop_after_current {false};
 };
 
