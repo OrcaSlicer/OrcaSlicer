@@ -10,8 +10,13 @@
 #include <boost/uuid/uuid_io.hpp>
 
 #include <algorithm>
+#include <cstddef>
 #include <exception>
+#include <functional>
+#include <map>
+#include <string>
 #include <utility>
+#include <vector>
 
 namespace Slic3r {
 
@@ -174,6 +179,114 @@ void reject(ProcessSettingsEdit& edit, int plate, const PlateProcessEdit& resolv
     edit.plate = plate;
     edit.key = resolved.errors.begin()->first;
     edit.error = resolved.errors.begin()->second;
+}
+
+// How the part should print. A kept value is checked against the new printer;
+// layer height stays only within its nozzle's limits.
+constexpr const char* printer_change_kept[] = {
+    // Walls
+    "wall_loops", "alternate_extra_wall", "detect_thin_wall", "wall_generator", "wall_sequence", "wall_direction",
+    "is_infill_first", "only_one_wall_top", "only_one_wall_first_layer", "precise_outer_wall",
+    "extra_perimeters_on_overhangs", "overhang_reverse", "overhang_reverse_internal_only", "overhang_reverse_threshold",
+    "detect_overhang_wall", "unsupported_wall_last", "make_overhang_printable", "make_overhang_printable_angle",
+    "make_overhang_printable_hole_size", "reduce_crossing_wall", "max_travel_detour_distance",
+    // Top and bottom shells
+    "top_shell_layers", "top_shell_thickness", "bottom_shell_layers", "bottom_shell_thickness", "top_surface_pattern",
+    "bottom_surface_pattern", "top_surface_density", "bottom_surface_density", "top_surface_fill_order",
+    "bottom_surface_fill_order", "top_surface_expansion", "top_surface_expansion_direction", "top_surface_expansion_margin",
+    "top_layer_direction", "bottom_layer_direction", "center_of_surface_pattern", "top_color_penetration_layers",
+    "bottom_color_penetration_layers", "ensure_vertical_shell_thickness", "interface_shells", "infill_complete_top",
+    "top_bottom_infill_wall_overlap",
+    // Infill
+    "sparse_infill_density", "sparse_infill_pattern", "sparse_infill_smooth_factor", "internal_solid_infill_pattern",
+    "infill_direction", "solid_infill_direction", "align_infill_direction_to_model", "symmetric_infill_y_axis",
+    "infill_shift_step", "infill_overhang_angle", "infill_anchor", "infill_anchor_max", "infill_combination",
+    "infill_combination_max_layer_height", "infill_wall_overlap", "infill_lock_depth", "minimum_sparse_infill_area",
+    "fill_multiline", "gyroid_optimized", "lateral_lattice_angle_1", "lateral_lattice_angle_2", "lightning_overhang_angle",
+    "lightning_prune_angle", "lightning_straightening_angle", "adaptive_infill_mode", "adaptive_infill_gradient",
+    "adaptive_infill_interior_density", "separated_infills", "skin_infill_density", "skin_infill_depth",
+    "skeleton_infill_density", "detect_narrow_internal_solid_infill", "gap_fill_target",
+    // Bridges
+    "bridge_angle", "internal_bridge_angle", "relative_bridge_angle", "bridge_density", "internal_bridge_density",
+    "thick_bridges", "thick_internal_bridges", "enable_extra_bridge_layer", "dont_filter_internal_bridges",
+    "counterbore_hole_bridging",
+    // Layers and shape
+    "layer_height", "precise_z_height", "slicing_mode", "slice_closing_radius", "hole_to_polyhole",
+    "hole_to_polyhole_max_edges", "hole_to_polyhole_threshold", "hole_to_polyhole_twisted", "zaa_enabled", "zaa_min_z",
+    "zaa_minimize_perimeter_height", "zaa_dont_alternate_fill_direction",
+    // Seams
+    "seam_position", "seam_gap", "staggered_inner_seams", "seam_slope_type", "seam_slope_conditional",
+    "seam_slope_entire_loop", "seam_slope_inner_walls", "seam_slope_min_length", "seam_slope_start_height",
+    "seam_slope_steps", "scarf_angle_threshold", "scarf_overhang_threshold",
+    // Ironing and fuzzy skin
+    "ironing_type", "ironing_pattern", "ironing_angle", "ironing_angle_fixed", "ironing_expansion", "ironing_inset",
+    "fuzzy_skin", "fuzzy_skin_mode", "fuzzy_skin_noise_type", "fuzzy_skin_first_layer", "fuzzy_skin_thickness",
+    "fuzzy_skin_point_distance", "fuzzy_skin_scale", "fuzzy_skin_octaves", "fuzzy_skin_persistence",
+    "fuzzy_skin_ripples_per_layer", "fuzzy_skin_ripple_offset", "fuzzy_skin_layers_between_ripple_offset",
+    // Supports and raft
+    "enable_support", "support_type", "support_style", "support_threshold_angle", "support_threshold_overlap",
+    "support_on_build_plate_only", "support_critical_regions_only", "support_remove_small_overhang", "bridge_no_support", "max_bridge_length", "support_angle", "support_base_pattern",
+    "support_base_pattern_spacing", "support_expansion", "support_object_xy_distance", "support_object_first_layer_gap",
+    "support_top_z_distance", "support_bottom_z_distance", "support_interface_top_layers", "support_interface_bottom_layers",
+    "support_interface_pattern", "support_interface_spacing", "support_bottom_interface_spacing",
+    "support_interface_loop_pattern", "support_interface_not_for_body", "support_ironing", "support_ironing_pattern",
+    "independent_support_layer_height", "raft_layers", "raft_contact_distance", "raft_expansion", "raft_first_layer_density",
+    "raft_first_layer_expansion", "tree_support_wall_count", "tree_support_tip_diameter", "tree_support_top_rate",
+    "tree_support_angle_slow", "tree_support_branch_angle", "tree_support_branch_angle_organic",
+    "tree_support_branch_distance", "tree_support_branch_distance_organic", "tree_support_branch_diameter",
+    "tree_support_branch_diameter_organic", "tree_support_branch_diameter_angle", "tree_support_auto_brim",
+    "tree_support_brim_width",
+    // Brim and skirt
+    "brim_type", "brim_width", "brim_object_gap", "brim_ears_detection_length", "brim_ears_max_angle",
+    "brim_ears_outer_only", "brim_use_efc_outline", "combine_brims", "extra_brim_width", "skirt_start_angle",
+    // Multi-material structure and purging
+    "interlocking_beam", "interlocking_beam_layer_count", "interlocking_beam_width", "interlocking_boundary_avoidance",
+    "interlocking_depth", "interlocking_orientation", "mmu_segmented_region_interlocking_depth",
+    "mmu_segmented_region_max_width", "flush_into_infill", "flush_into_objects", "flush_into_support",
+};
+
+// Tuned to a printer, nozzle or material: the new printer's process preset decides.
+constexpr const char* printer_change_reset[] = {
+    // Line widths
+    "line_width", "initial_layer_line_width", "outer_wall_line_width", "inner_wall_line_width", "top_surface_line_width",
+    "sparse_infill_line_width", "internal_solid_infill_line_width", "support_line_width", "bridge_line_width",
+    "skin_infill_line_width", "skeleton_infill_line_width",
+    // First layer
+    "initial_layer_print_height", "initial_layer_min_bead_width", "elefant_foot_compensation",
+    "elefant_foot_compensation_layers", "elefant_foot_layers_density",
+    // Flow
+    "print_flow_ratio", "set_other_flow_ratios", "first_layer_flow_ratio", "outer_wall_flow_ratio", "inner_wall_flow_ratio",
+    "overhang_flow_ratio", "sparse_infill_flow_ratio", "internal_solid_infill_flow_ratio", "bottom_solid_infill_flow_ratio",
+    "gap_fill_flow_ratio", "support_flow_ratio", "support_interface_flow_ratio", "bridge_flow", "internal_bridge_flow",
+    "brim_flow_ratio", "scarf_joint_flow_ratio", "ironing_flow", "support_ironing_flow",
+    "small_area_infill_flow_compensation", "ironing_spacing", "support_ironing_spacing",
+    // Speed, acceleration and wipes
+    "accel_to_decel_enable", "accel_to_decel_factor", "slow_down_layers", "ironing_speed", "scarf_joint_speed",
+    "wipe_speed", "role_based_wipe_speed", "wipe_on_loops", "wipe_before_external_loop", "wipe_inward",
+    "wipe_inward_distance",
+    // Dimensional compensation
+    "xy_hole_compensation", "xy_contour_compensation",
+    // Wall generator tuning and resolution
+    "min_bead_width", "min_feature_size", "min_length_factor", "wall_distribution_count", "wall_transition_angle",
+    "wall_transition_filter_deviation", "wall_transition_length", "wall_maximum_deviation", "wall_maximum_resolution",
+    "min_width_top_surface", "filter_out_gap_fill",
+    // Toolchanger and belt printer hardware
+    "toolchange_ordering", "toolchange_cyclic_first_layer", "belt_purge_tower_object", "belt_purge_tower_width",
+    "leading_brim_length",
+};
+
+PrinterChangeRule printer_change_rule(const std::string& key)
+{
+    static const std::map<std::string, PrinterChangeRule> rules(printer_change_rules().begin(), printer_change_rules().end());
+    const auto found = rules.find(key);
+    return found == rules.end() ? PrinterChangeRule::Reset : found->second;
+}
+
+bool same_printer(const DynamicPrintConfig& plate, const DynamicPrintConfig& printer)
+{
+    const auto name = option_text(plate, "printer_settings_id");
+    return !name.empty() && name == option_text(printer, "printer_settings_id") &&
+        option_text(plate, "nozzle_diameter") == option_text(printer, "nozzle_diameter");
 }
 } // namespace
 
@@ -654,6 +767,41 @@ PlatePrintSetup ProjectProcessSettings::derive(const JobSetupSource& source) con
     }
     }
     return source.setup;
+}
+
+const std::vector<std::pair<std::string, PrinterChangeRule>>& printer_change_rules()
+{
+    static const auto rules = [] {
+        std::vector<std::pair<std::string, PrinterChangeRule>> result;
+        for (const char* key : printer_change_kept) result.emplace_back(key, PrinterChangeRule::Keep);
+        for (const char* key : printer_change_reset) result.emplace_back(key, PrinterChangeRule::Reset);
+        return result;
+    }();
+    return rules;
+}
+
+PrinterChangeReview review_printer_change(const DynamicPrintConfig& plate, const DynamicPrintConfig& printer,
+                                          const std::function<bool(const std::string&)>& fits)
+{
+    PrinterChangeReview review;
+    if (same_printer(plate, printer)) return review;
+    DynamicPrintConfig kept;
+    for (const auto& key : plate_process_edit_keys()) {
+        const auto* value = plate.option(key);
+        const auto* current = printer.option(key);
+        if (!value || (current && *value == *current)) continue;
+        if (printer_change_rule(key) == PrinterChangeRule::Keep) {
+            review.kept.push_back(key);
+            kept.set_key_value(key, value->clone());
+        } else
+            review.reset.push_back(key);
+    }
+    // The same checks as an edit: only problems the kept values bring are reported.
+    if (!kept.empty()) review.invalid = prepare_plate_process_edit(printer, {}, kept).errors;
+    if (const auto* filaments = plate.option<ConfigOptionStrings>("filament_settings_id"))
+        for (size_t slot = 0; slot < filaments->values.size(); ++slot)
+            if (!fits(filaments->values[slot])) review.filaments.push_back(slot);
+    return review;
 }
 
 } // namespace Slic3r
