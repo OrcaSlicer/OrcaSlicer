@@ -1,10 +1,12 @@
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include "libslic3r/Config.hpp"
 #include "libslic3r/PlatePrintSetup.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/PrintDeliveryValidation.hpp"
+#include "libslic3r/PrinterFamily.hpp"
 #include "libslic3r/libslic3r.h"
 #include "test_utils.hpp"
 
@@ -15,6 +17,7 @@
 #include <limits>
 #include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace Slic3r;
@@ -78,7 +81,7 @@ struct FlashforgeSend
             boost::nowide::ofstream file(sent.gcode_path.c_str(), std::ios::binary);
             file << gcode;
         }
-        const SavedFlashforgeDestination saved_printer{physical_model, connected, profile_available ? &profile : nullptr};
+        const SavedPrinterDestination saved_printer{"flashforge", physical_model, connected, profile_available ? &profile : nullptr};
         return preflight_print_delivery(printer, sent, saved_choice ? &saved_printer : nullptr);
     }
 };
@@ -112,11 +115,11 @@ TEST_CASE("Flashforge delivery requires one confirmed model across the saved pri
 TEST_CASE("A saved Flashforge plate needs its own connection and saved setup", "[PrintDelivery]")
 {
     FlashforgeSend send(ad5m);
-    auto expected = PrintDeliveryIssue::flashforge_not_connected;
+    auto expected = PrintDeliveryIssue::destination_not_connected;
     SECTION("Another connection") { send.connected = false; }
     SECTION("Another host type") { send.host = htOctoPrint; }
     SECTION("A Flashforge host for a printer that is not saved as Flashforge") { send.saved_choice = false; }
-    SECTION("Saved setup missing") { send.profile_available = false; expected = PrintDeliveryIssue::flashforge_setup_unavailable; }
+    SECTION("Saved setup missing") { send.profile_available = false; expected = PrintDeliveryIssue::destination_setup_unavailable; }
     SECTION("No saved destination keeps the preset's upload host") {
         send.destination.clear();
         send.saved_choice = false;
@@ -174,6 +177,142 @@ TEST_CASE("Planning uses a saved Flashforge only with a confirmed model and nozz
     CHECK_FALSE(flashforge_destination_confirmed("Flashforge", printer_config(ad5x, htFlashforge)));
     CHECK_FALSE(flashforge_destination_confirmed(ad5m.model, printer_config(ad5x, htFlashforge)));
     CHECK_FALSE(flashforge_destination_confirmed(ad5m.model, printer_config({ad5m.model, "", ad5m.preset}, htFlashforge)));
+}
+
+namespace {
+
+// A ready plate sent to a saved printer of another family, over that family's
+// connection. The saved profile, plate and editing printer start out in
+// agreement; each case changes one fact.
+struct SavedSend
+{
+    std::string family;
+    std::string physical_model;
+    PrintDeliveryIdentity saved, plate, editing;
+    bool connected = true;
+    bool profile_available = true;
+    bool ready = true;
+    DynamicPrintConfig sliced;
+
+    SavedSend(std::string family, const PrintDeliveryIdentity& identity, std::string physical_model)
+        : family(std::move(family)), physical_model(std::move(physical_model)), saved(identity), plate(identity), editing(identity)
+    {}
+
+    PrintDeliveryPreflight run() const
+    {
+        const auto host = printer_family(family).host_type;
+        const auto profile = printer_config(saved, host);
+        const auto printer = printer_config(editing, host);
+        PlatePrintSetup setup;
+        setup.destination = family + ":fixture";
+        setup.config = printer_config(plate, host);
+        PrintDeliveryPlate sent{setup};
+        sent.ready_for_print = ready;
+        sent.volumes = {{0, 100.}};
+        sent.sliced_config = &sliced;
+        // No G-code footer: only a Flashforge upload reads one.
+        const SavedPrinterDestination destination{family, physical_model, connected, profile_available ? &profile : nullptr};
+        return preflight_print_delivery(printer, sent, &destination);
+    }
+};
+
+struct FamilyPrinters
+{
+    PrintDeliveryIdentity printer, other_model;
+    std::string physical_model; // As discovery or the profile choice saved it.
+};
+
+FamilyPrinters family_printers(const std::string& family)
+{
+    if (family == "moonraker")
+        return {{"Voron 2.4 350", "0.4", "Voron 2.4 350 0.4 nozzle"}, {"Voron Trident 300", "0.4", "Voron Trident 300 0.4 nozzle"}, ""};
+    if (family == "creality")
+        return {{"Creality K1C", "0.4", "Creality K1C 0.4 nozzle"}, {"Creality K1 Max", "0.4", "Creality K1 Max 0.4 nozzle"}, "K1C"};
+    if (family == "elegoo")
+        return {{"Elegoo Centauri Carbon 2", "0.4", "Elegoo Centauri Carbon 2 0.4 nozzle"},
+                {"Elegoo Centauri Carbon", "0.4", "Elegoo Centauri Carbon 0.4 nozzle"}, "Elegoo Centauri Carbon 2"};
+    return {{"Snapmaker U1", "0.4", "Snapmaker U1 (0.4 nozzle)"}, {"Snapmaker J1", "0.4", "Snapmaker J1 (0.4 nozzle)"}, "U1"};
+}
+
+} // namespace
+
+TEST_CASE("A plate sent to a saved printer must use that printer's model and nozzle", "[PrintDelivery]")
+{
+    const std::string family = GENERATE(as<std::string>{}, "moonraker", "creality", "elegoo", "snapmaker");
+    const auto printers = family_printers(family);
+    SavedSend send(family, printers.printer, printers.physical_model);
+    PrintDeliveryIdentity changed = printers.printer;
+    auto expected = PrintDeliveryIssue::none;
+    SECTION("Agreement") {}
+    SECTION("Plate set up for another model") {
+        changed = printers.other_model;
+        send.plate = send.editing = changed;
+        expected = PrintDeliveryIssue::plate_profile_mismatch;
+    }
+    SECTION("Plate set up for another nozzle") {
+        changed.nozzle = "0.6";
+        send.plate = send.editing = changed;
+        expected = PrintDeliveryIssue::plate_profile_mismatch;
+    }
+    SECTION("Another preset of the same model and nozzle") {
+        changed.preset = "My " + changed.preset;
+        send.plate = send.editing = changed;
+    }
+    SECTION("Editing another model") {
+        send.editing = printers.other_model;
+        expected = PrintDeliveryIssue::editing_profile_mismatch;
+    }
+    SECTION("Another connection") { send.connected = false; expected = PrintDeliveryIssue::destination_not_connected; }
+    SECTION("Saved printer profile not installed") {
+        send.profile_available = false;
+        expected = PrintDeliveryIssue::destination_setup_unavailable;
+    }
+    INFO(family);
+    const auto result = send.run();
+    CHECK(result.issue == expected);
+    if (expected == PrintDeliveryIssue::plate_profile_mismatch) {
+        // The message names what the printer is saved as and what the plate uses.
+        CHECK(result.destination_identity.model == printers.printer.model);
+        CHECK(result.destination_identity.nozzle == printers.printer.nozzle);
+        CHECK(result.plate_identity.model == changed.model);
+        CHECK(result.plate_identity.nozzle == changed.nozzle);
+    }
+}
+
+TEST_CASE("Only a Flashforge upload needs a ready slice with a matching G-code footer", "[PrintDelivery]")
+{
+    SavedSend send("moonraker", family_printers("moonraker").printer, "");
+    send.ready = false;
+    CHECK(send.run().issue == PrintDeliveryIssue::none);
+}
+
+TEST_CASE("A saved printer whose model is unknown cannot be confirmed for any plate", "[PrintDelivery]")
+{
+    SECTION("A saved profile without a model") {
+        // Even a plate that names no model either is not guessed to match.
+        SavedSend send("moonraker", {"", "0.4", "Unnamed Klipper printer"}, "");
+        CHECK(send.run().issue == PrintDeliveryIssue::unknown_destination_model);
+    }
+    SECTION("A profile-chosen model that was never saved") {
+        SavedSend send("elegoo", family_printers("elegoo").printer, "");
+        CHECK(send.run().issue == PrintDeliveryIssue::unknown_destination_model);
+    }
+    SECTION("A profile-chosen model that disagrees with its profile") {
+        SavedSend send("elegoo", family_printers("elegoo").printer, "Elegoo Centauri Carbon");
+        const auto result = send.run();
+        CHECK(result.issue == PrintDeliveryIssue::destination_profile_mismatch);
+        CHECK(result.destination_identity.model == "Elegoo Centauri Carbon");
+    }
+}
+
+TEST_CASE("Printer setups agree only on the same model and nozzle variant", "[PrintDelivery]")
+{
+    const PrintDeliveryIdentity k1c{"Creality K1C", "0.4", "Creality K1C 0.4 nozzle"};
+    const auto config = printer_config(k1c, htCrealityPrint);
+    CHECK(same_printer_setup(config, printer_config({k1c.model, k1c.nozzle, "My K1C"}, htOctoPrint)));
+    CHECK_FALSE(same_printer_setup(config, printer_config({k1c.model, "0.6", k1c.preset}, htCrealityPrint)));
+    CHECK_FALSE(same_printer_setup(config, printer_config({"Creality K1 Max", k1c.nozzle, k1c.preset}, htCrealityPrint)));
+    CHECK(same_printer_setup(DynamicPrintConfig(), DynamicPrintConfig()));
 }
 
 namespace {

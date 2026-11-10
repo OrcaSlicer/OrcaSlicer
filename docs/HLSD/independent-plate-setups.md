@@ -115,7 +115,8 @@ by the `saved_printer_device_id` rule): the dialog lists only that device and
 refuses the send while it is unavailable or not saved on this computer, rather
 than offering another printer. Plates without a printer and shared-setup projects
 keep Orca's full list. Configured third-party hosts use
-their native upload dialogs. Cancel stops the remaining reviews, without recalling
+their native upload dialogs, which a plate reaches only while it uses its saved
+printer's model and nozzle ([delivery identity](printer-agent.md#saved-printer-delivery-identity)). Cancel stops the remaining reviews, without recalling
 jobs already submitted. Local export preparation must finish before another plate
 is activated, with a private completion event separating the batch from older
 background work. Each further plate for a printer already used in the review,

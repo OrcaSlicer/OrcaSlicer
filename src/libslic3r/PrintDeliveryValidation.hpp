@@ -33,13 +33,14 @@ struct SnapmakerPrintFilament {
 
 enum class PrintDeliveryIssue {
     none,
-    // A plate sent to a saved Flashforge printer.
-    flashforge_not_connected,
-    flashforge_setup_unavailable,
+    // A plate sent to a saved printer.
+    destination_not_connected,
+    destination_setup_unavailable,
     unknown_destination_model,
     destination_profile_mismatch,
     plate_profile_mismatch,
     editing_profile_mismatch,
+    // A Flashforge upload's G-code.
     slice_not_ready,
     slice_identity_unavailable,
     slice_profile_mismatch,
@@ -63,17 +64,19 @@ struct PrintDeliveryPlate {
     std::string gcode_path;                    // the G-code selected for delivery
 };
 
-// The plate's saved destination when it is a Flashforge, as the GUI resolves it
-// without probing the printer.
-struct SavedFlashforgeDestination {
-    std::string physical_model;                  // "Flashforge" until the model is confirmed
+// The plate's saved printer, as the GUI resolves it without probing the printer.
+struct SavedPrinterDestination {
+    std::string family;                          // its PrinterFamily ID
+    std::string physical_model;                  // the model saved with it, e.g. "Flashforge" until confirmed
     bool connection_matches = false;             // the upload connection is this printer's
     const DynamicPrintConfig* profile = nullptr; // its saved printer preset; nullptr when unavailable
 };
 
 struct PrintDeliveryPreflight {
     PrintDeliveryIssue issue = PrintDeliveryIssue::none;
-    // The Flashforge identities a mismatch message names.
+    // The identities a mismatch message names: the saved printer's model and
+    // nozzle, the plate's, and those of its Flashforge G-code.
+    PrintDeliveryIdentity destination_identity;
     PrintDeliveryIdentity plate_identity;
     PrintDeliveryIdentity sliced_identity;
     // Filaments a ready slice uses; 0 when unknown. A CC2 print starts
@@ -85,10 +88,17 @@ struct PrintDeliveryPreflight {
 
 // Decides whether the plate may reach its destination's send dialog and which
 // vendor job it carries. `printer` is the editing printer config whose host
-// receives the upload. Reads only these facts and the selected G-code footer;
-// it never contacts a printer.
+// receives the upload; `saved` is the plate's saved printer, or nullptr when its
+// destination names none on this computer. A plate sent to a saved printer must
+// use that printer's connection and its saved model and nozzle. Reads only these
+// facts and the selected G-code footer; it never contacts a printer.
 PrintDeliveryPreflight preflight_print_delivery(const DynamicPrintConfig& printer, const PrintDeliveryPlate& plate,
-                                                const SavedFlashforgeDestination* saved_flashforge);
+                                                const SavedPrinterDestination* saved);
+
+// Whether two printer configs name the same printer model and nozzle variant.
+// A plate whose printer differs from its saved printer's profile cannot be sent
+// to it until that printer's settings are chosen again.
+bool same_printer_setup(const DynamicPrintConfig& a, const DynamicPrintConfig& b);
 
 // The Moonraker connection and printer model that select the U1 print setup.
 bool is_snapmaker_u1_printer(const DynamicPrintConfig& config);
