@@ -11,6 +11,7 @@
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/Point.hpp"
 #include "libslic3r/Config.hpp"
+#include "libslic3r/PlateArrangeScope.hpp"
 #include "libslic3r/PlatePrintSetup.hpp"
 #include "libslic3r/ProjectProcessSettings.hpp"
 #include "libslic3r/WorkspaceLayout.hpp"
@@ -8634,15 +8635,16 @@ bool PartPlateList::preprocess_exclude_areas(arrangement::ArrangePolygons &unsel
     // explicit collision-volume blockers. The two settings are additive.
     if (!m_exclude_areas.empty()) {
 		//has exclude areas
-		PartPlate *plate = m_plate_list[0];
+		// In the arranged printer's bed coordinates: plate 0 may sit elsewhere or hold another printer.
+		const std::vector<BoundingBoxf> exclude_boxes = bed_exclude_area_boxes(m_exclude_areas);
 
-		for (int index = 0; index < plate->m_exclude_bounding_box.size(); index ++)
+		for (int index = 0; index < exclude_boxes.size(); index ++)
 		{
 			Polygon ap({
-				{scaled(plate->m_exclude_bounding_box[index].min.x()), scaled(plate->m_exclude_bounding_box[index].min.y())},
-				{scaled(plate->m_exclude_bounding_box[index].max.x()), scaled(plate->m_exclude_bounding_box[index].min.y())},
-				{scaled(plate->m_exclude_bounding_box[index].max.x()), scaled(plate->m_exclude_bounding_box[index].max.y())},
-				{scaled(plate->m_exclude_bounding_box[index].min.x()), scaled(plate->m_exclude_bounding_box[index].max.y())}
+				{scaled(exclude_boxes[index].min.x()), scaled(exclude_boxes[index].min.y())},
+				{scaled(exclude_boxes[index].max.x()), scaled(exclude_boxes[index].min.y())},
+				{scaled(exclude_boxes[index].max.x()), scaled(exclude_boxes[index].max.y())},
+				{scaled(exclude_boxes[index].min.x()), scaled(exclude_boxes[index].max.y())}
 				});
 
 			for (int j = 0; j < num_plates; j++)

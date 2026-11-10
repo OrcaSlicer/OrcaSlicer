@@ -113,6 +113,8 @@ set(lisbslic3r_sources
     ArcFitter.hpp
     Arrange.cpp
     Arrange.hpp
+    PlateArrangeScope.cpp
+    PlateArrangeScope.hpp
     PlateLayout.cpp
     PlateLayout.hpp
     SelectionAlignment.hpp

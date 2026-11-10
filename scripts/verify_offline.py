@@ -73,6 +73,7 @@ GROUPS = {
                                                 "tests/libslic3r/test_plate_print_setup.cpp"]),
         ("porca_unit", "SelectionAlignment", ["tests/libslic3r/test_selection_alignment.cpp"]),
         ("libslic3r", "WorkspaceLayout", ["tests/libslic3r/test_workspace_layout.cpp"]),
+        ("libslic3r", "PlateArrangeScope", ["tests/libslic3r/test_plate_arrange_scope.cpp"]),
     ],
     "print-batch": [("porca_unit", "PlatePrintBatch", ["tests/libslic3r/test_plate_print_batch.cpp"])],
     "quick": [
