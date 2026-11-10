@@ -8,6 +8,8 @@
 #include "PlatePrintSetup.hpp"
 #include "PlateCapacity.hpp"
 #include "Point.hpp"
+#include "Preset.hpp"
+#include "PresetBundle.hpp"
 #include "PrintConfig.hpp"
 #include "WorkspaceLayout.hpp"
 #include "miniz_extension.hpp"
@@ -50,6 +52,28 @@ ProjectSettingsReview review_project_settings(const ConfigSubstitutionContext& s
         changed.insert({label.empty() ? readable(def->opt_key) : I18N::translate(label), substitution.old_value, used});
     }
     return {{unavailable.begin(), unavailable.end()}, {changed.begin(), changed.end()}};
+}
+
+ProjectSettingsCheck check_project_settings(PresetBundle& presets, const std::string& file_name,
+                                            const DynamicPrintConfig& settings, bool check_gcode)
+{
+    ProjectSettingsCheck check;
+    // The values are checked as loaded; the presets are compared once normalized.
+    DynamicPrintConfig config;
+    config.apply(static_cast<const ConfigBase&>(FullPrintConfig::defaults()));
+    // Move a copy in: the copying operator+= leaves options that both configs
+    // hold at their default values.
+    config += DynamicPrintConfig(settings);
+    check.invalid_values = config.validate();
+    if (!check_gcode) return check;
+    Preset::normalize(config);
+    std::set<std::string> found;
+    const int result = presets.validate_presets(file_name, config, found);
+    if (result == VALIDATE_PRESETS_MODIFIED_GCODES)
+        check.modified_gcode.assign(found.begin(), found.end());
+    else if (result == VALIDATE_PRESETS_PRINTER_NOT_FOUND || result == VALIDATE_PRESETS_FILAMENTS_NOT_FOUND)
+        check.unknown_presets.assign(found.begin(), found.end());
+    return check;
 }
 
 void relocate_plate_models(Model& model, PlateData& plate, const Vec2d& source, const Vec2d& target)

@@ -4,12 +4,18 @@
 #include "GUI.hpp"
 #include "GUI_App.hpp"
 #include "I18N.hpp"
+#include "NotificationManager.hpp"
+#include "Plater.hpp"
 #include "Typography.hpp"
 #include "format.hpp"
 #include "Widgets/Button.hpp"
 #include "Widgets/Label.hpp"
+#include "libslic3r/AppConfig.hpp"
+#include "libslic3r/PresetBundle.hpp"
+#include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/ProjectPlateImport.hpp"
 
+#include <boost/log/trivial.hpp>
 #include <wx/colour.h>
 #include <wx/defs.h>
 #include <wx/event.h>
@@ -19,6 +25,45 @@
 
 namespace Slic3r {
 namespace GUI {
+
+bool warn_about_project_settings(Plater& plater, const std::string& file_name, const DynamicPrintConfig& settings,
+                                 bool check_gcode, bool can_cancel)
+{
+    AppConfig& app_config = *wxGetApp().app_config;
+    check_gcode = check_gcode && app_config.get("no_warn_when_modified_gcodes") != "true";
+    const ProjectSettingsCheck check = check_project_settings(*wxGetApp().preset_bundle, file_name, settings, check_gcode);
+
+    const bool modified = !check.modified_gcode.empty();
+    if (modified || !check.unknown_presets.empty()) {
+        wxString list = "\n";
+        for (const std::string& item : modified ? check.modified_gcode : check.unknown_presets)
+            list += "-" + from_u8(item) + "\n";
+        list += "\n";
+        const wxString message = modified ?
+            _L("The 3MF has the following modified G-code in filament or printer presets:") + list +
+                _L("Please confirm that all modified G-code is safe to prevent any damage to the machine!") :
+            _L("The 3MF has the following customized filament or printer presets:") + list +
+                _L("Please confirm that the G-code within these presets is safe to prevent any damage to the machine!");
+        MessageDialog dialog(&plater, message, modified ? _L("Modified G-code") : _L("Customized Preset"),
+                             can_cancel ? wxOK | wxCANCEL : wxOK);
+        if (can_cancel) dialog.SetButtonLabel(wxID_OK, _L("Import"));
+        dialog.show_dsa_button();
+        const int choice = dialog.ShowModal();
+        if (dialog.get_checkbox_state()) app_config.set("no_warn_when_modified_gcodes", "true");
+        if (can_cancel && choice != wxID_OK) return false;
+    }
+
+    if (!check.invalid_values.empty()) {
+        std::string message = _u8L("Invalid values found in the 3MF:") + "\n";
+        for (const auto& [key, problem] : check.invalid_values) {
+            BOOST_LOG_TRIVIAL(info) << "Invalid value in " << file_name << ": " << key << ": " << problem;
+            message += "-" + key + ": " + problem + "\n";
+        }
+        message += "\n" + _u8L("Please correct them in the Param tabs");
+        plater.get_notification_manager()->bbl_show_3mf_warn_notification(message);
+    }
+    return true;
+}
 
 ProjectSettingsReviewDialog::ProjectSettingsReviewDialog(wxWindow* parent, const ProjectSettingsReview& review)
     : MsgDialog(parent, _L("Import project"), wxEmptyString, wxYES | wxNO | wxCANCEL | wxICON_WARNING)

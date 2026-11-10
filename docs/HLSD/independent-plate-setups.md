@@ -210,6 +210,12 @@ mapping. An unsupported value is isolated to its setting instead of aborting the
 remaining settings. Opening a project and importing plates both offer a review of
 unavailable and adjusted settings before applying them, with Cancel and models-only
 alternatives. Models-only reading skips object, part and layer print overrides.
+Both then run one check of the shared settings, `check_project_settings`: printer
+and filament G-code that differs from the installed presets, or comes from presets
+no installed one backs, needs confirmation, and invalid values are reported. Import
+runs it before adding anything, so cancelling the G-code warning leaves the
+workspace untouched; opening has already replaced the workspace and only confirms.
+Per-plate setups are not part of this check.
 
 A project's filament that no installed preset backs, typically because its vendor is
 not installed, carries temperatures and scripts tuned for the printer it came from.
