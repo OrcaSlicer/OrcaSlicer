@@ -11606,12 +11606,17 @@ void resize_flush_volumes_matrix(DynamicPrintConfig &config, size_t num_filament
     if (to_delete_filament_id == size_t(-1))
         to_delete_filament_id = num_filaments;
 
-    // The old layout is read off the matrix itself: one block per nozzle, each old_filaments^2 cells.
+    // The old layout is read off the matrix itself: one block per nozzle, each old_filaments^2 cells. A matrix
+    // that is not that shape for the multiplier count has no per-nozzle blocks to read, so it is one block.
     const std::vector<double> old_matrix   = config.option<ConfigOptionFloats>("flush_volumes_matrix", true)->values;
     std::vector<double>      &multipliers  = config.option<ConfigOptionFloats>("flush_multiplier", true)->values;
     const size_t stored_nozzle_nums        = multipliers.size();
-    const size_t old_nozzle_nums           = std::max<size_t>(stored_nozzle_nums, 1);
-    const size_t old_number_of_filaments   = size_t(std::sqrt(double(old_matrix.size()) / double(old_nozzle_nums)) + EPSILON);
+    size_t old_nozzle_nums                 = std::max<size_t>(stored_nozzle_nums, 1);
+    size_t old_number_of_filaments         = size_t(std::sqrt(double(old_matrix.size()) / double(old_nozzle_nums)) + EPSILON);
+    if (old_number_of_filaments * old_number_of_filaments * old_nozzle_nums != old_matrix.size()) {
+        old_nozzle_nums         = 1;
+        old_number_of_filaments = static_cast<size_t>(std::sqrt(static_cast<double>(old_matrix.size())) + EPSILON);
+    }
     if (multipliers.size() != nozzle_nums)
         multipliers.resize(nozzle_nums, 1.);
 
@@ -11622,14 +11627,13 @@ void resize_flush_volumes_matrix(DynamicPrintConfig &config, size_t num_filament
 
     // Two values per filament: the flush it needs after another filament and before one.
     std::vector<double> &filaments = config.option<ConfigOptionFloats>("flush_volumes_vector", true)->values;
+    if (filaments.size() % 2 != 0)
+        filaments.pop_back(); // a value without its pair
     while (filaments.size() < 2 * num_filaments) {
         filaments.push_back(filaments.size() > 1 ? filaments[0] : 140.);
         filaments.push_back(filaments.size() > 1 ? filaments[1] : 140.);
     }
-    while (filaments.size() > 2 * num_filaments) {
-        filaments.pop_back();
-        filaments.pop_back();
-    }
+    filaments.resize(2 * num_filaments);
 
     const size_t        old_matrix_size = old_number_of_filaments * old_number_of_filaments;
     const size_t        new_matrix_size = num_filaments * num_filaments;
