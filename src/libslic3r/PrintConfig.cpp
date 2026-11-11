@@ -3996,9 +3996,11 @@ void PrintConfigDef::init_fff_params()
     def->set_default_value(new ConfigOptionStrings());
     def->cli = ConfigOptionDef::nocli;
 
-    // Project metadata only. Bambu Studio stores one "option:count,count,..." entry per device option.
+    // Project only: per variable-length filament option, the number of values each filament owns.
     def = this->add("filament_dev_value_count", coStrings);
-    def->set_default_value(new ConfigOptionStrings());
+    def->label = "Filament device value count";
+    def->tooltip = "Filament device value count";
+    def->set_default_value(new ConfigOptionStrings {});
     def->cli = ConfigOptionDef::nocli;
 
     def = this->add("filament_vendor", coStrings);
