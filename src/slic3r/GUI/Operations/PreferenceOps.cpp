@@ -527,7 +527,7 @@ std::vector<Preference> build_table()
     t.checkbox("check_stable_update_only", L("Check for stable updates only"));
     t.checkbox("sync_user_preset", L("Auto sync user presets (Printer/Filament/Process)"));
     t.choice("sync_ams_filament_mode", L("Filament sync mode"), {{"0", L("Filament & Color")}, {"1", L("Color only")}},
-             {L("Choose whether sync updates both filament preset and color, or only color.")});
+             {L("Choose whether syncing filaments from the printer updates both filament preset and color, or only color. Also offered in the sync dialog's advanced settings.")});
     t.checkbox("sync_system_preset", L("Update built-in presets automatically."));
     t.checkbox(SETTING_USE_ENCRYPTED_TOKEN_FILE, L("Use encrypted file for token storage"),
                {L("Store authentication tokens in an encrypted file instead of the system keychain. (Requires restart)")})
