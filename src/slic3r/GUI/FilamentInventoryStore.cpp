@@ -176,7 +176,8 @@ DeviceSyncOutcome sync_filament_inventory_from_printer(FilamentInventories& stor
         outcome.status = Status::NothingReported;
         return outcome;
     }
-    inv.ensure_slot_count(reported);
+    // A lane the printer no longer reports (a changer unit removed) must not linger as a slot.
+    inv.resize_slots(reported);
     size_t slot_idx = 0;
     bool   applied  = false;
     for (const auto& [tray_index, slot_id] : tray_map) {

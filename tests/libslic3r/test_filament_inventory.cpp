@@ -250,3 +250,22 @@ TEST_CASE("derive_filament_subtype strips vendor and type tokens from a display 
     CHECK(derive_filament_subtype("Generic PLA-CF", "Generic", "PLA-CF") == "");
     CHECK(derive_filament_subtype("", "Generic", "PLA") == "");
 }
+
+TEST_CASE("resize_slots drops the slots a printer no longer reports and pads up to the ones it does", "[FilamentInventory]") {
+    FilamentInventory inv;
+    inv.ensure_slot_count(5);
+    inv.slots[3] = {7, "#FF0000", "PLA"};
+    inv.slots[4] = {8, "#00FF00", "PETG"}; // an openACE lane the printer no longer reports
+
+    inv.resize_slots(4);
+    REQUIRE(inv.slots.size() == 4);
+    CHECK(inv.slots[3].id == 7);
+    CHECK(inv.find(8) == nullptr);
+
+    inv.resize_slots(6);
+    REQUIRE(inv.slots.size() == 6);
+    CHECK(inv.slots[3].id == 7);
+    CHECK(inv.slots[5].empty());
+    CHECK(inv.slots[5].slot == 5);
+    CHECK(inv.slots[5].extruder == 5);
+}

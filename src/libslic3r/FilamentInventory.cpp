@@ -147,6 +147,12 @@ void FilamentInventory::ensure_slot_count(size_t n)
     }
 }
 
+void FilamentInventory::resize_slots(size_t n)
+{
+    ensure_slot_count(n);
+    slots.resize(n);
+}
+
 const PhysicalFilament* FilamentInventory::find(int id) const
 {
     if (id <= 0)
