@@ -69,6 +69,13 @@ std::string resolve_slot_preset(const PhysicalFilament &pf, const PresetCollecti
     return std::string();
 }
 
+void forget_printer_inventory(const std::string& printer_preset_name)
+{
+    FilamentInventories store = load_filament_inventories();
+    if (store.by_preset.erase(printer_preset_name) > 0)
+        save_filament_inventories(store);
+}
+
 FilamentInventory& load_active_printer_inventory(FilamentInventories &store)
 {
     const Preset &printer = active_printer_session().profile();

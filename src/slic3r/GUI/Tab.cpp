@@ -106,6 +106,7 @@
 
 #include "Widgets/ComboBox.hpp"
 #include "PlateFilamentNozzles.hpp"
+#include "FilamentInventoryStore.hpp"
 #include "Widgets/Label.hpp"
 #include "Widgets/MultiNozzleSync.hpp"
 #include "Widgets/SwitchButton.hpp"
@@ -8660,6 +8661,9 @@ void Tab::delete_preset(Ops::Prompts prompts)
     // delete selected preset from printers and printer, if it's needed
     if (m_type == Preset::TYPE_PRINTER && !physical_printers.empty())
         physical_printers.delete_preset_from_printers(current_preset.name);
+    // The printer's cached slots are keyed by preset name; they go with the preset.
+    if (m_type == Preset::TYPE_PRINTER)
+        forget_printer_inventory(current_preset.name);
 
     // Select will handle of the preset dependencies, of saving & closing the depending profiles, and
     // finally of deleting the preset.

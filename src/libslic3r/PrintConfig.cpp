@@ -222,7 +222,9 @@ std::string reported_changer_of(const ConfigBase& printer_config)
 bool seed_printer_from_report(DynamicPrintConfig& printer_config, const std::string& reported_dialect, int reported_tool_count)
 {
     bool changed = false;
-    if (!reported_dialect.empty() && reported_changer_of(printer_config) != reported_dialect) {
+    // An empty dialect is the printer's answer that it runs no changer (the sync only reaches here
+    // with a report in hand), so it clears a cached one; a count of 0 is a failed probe and keeps it.
+    if (reported_changer_of(printer_config) != reported_dialect) {
         printer_config.set_key_value("device_changer", new ConfigOptionString(reported_dialect));
         changed = true;
     }

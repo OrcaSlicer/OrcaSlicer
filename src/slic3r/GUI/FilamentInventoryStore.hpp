@@ -19,6 +19,10 @@ void                save_filament_inventories(const FilamentInventories& store);
 // to its addressable tool count.
 FilamentInventory& load_active_printer_inventory(FilamentInventories& store);
 
+// Drops the record of a deleted printer preset, so a preset created later under the same name
+// starts from what the printer reports rather than from the deleted preset's slots.
+void forget_printer_inventory(const std::string& printer_preset_name);
+
 size_t addressable_tool_count_of(const Preset& printer_preset);
 
 // One reported tray in physical-filament terms. Agents normalize into DevAmsTray; resolution

@@ -2228,10 +2228,11 @@ TEST_CASE("A reported changer is cached beside the vendor protocol, never over i
     CHECK(filament_mapping_protocol_of(config) == FilamentMappingProtocol::fmpNone);
     CHECK(decouples_filaments_from_tools(config));
     CHECK_FALSE(seed_printer_from_report(config, "afc", 0));
-    // "" (nothing reported) never clears the cached changer.
     CHECK(seed_printer_from_report(config, "happy_hare", 0));
+    // A report without a changer (the changer was removed from the printer) clears the cached one.
+    CHECK(seed_printer_from_report(config, "", 0));
+    CHECK(reported_changer_of(config).empty());
     CHECK_FALSE(seed_printer_from_report(config, "", 0));
-    CHECK(reported_changer_of(config) == "happy_hare");
 
     DynamicPrintConfig vendor = DynamicPrintConfig::full_print_config();
     vendor.set_deserialize_strict({ { "filament_mapping_protocol", "wondermaker" } });
