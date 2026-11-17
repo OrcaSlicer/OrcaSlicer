@@ -24,8 +24,13 @@ without it keeps its vendor's behaviour.
 
 The two hidden options are develop-mode entries written by `seed_printer_from_report` as a
 modification of the edited preset, which the user saves or discards like any other change.
-Caching them in the profile is what lets slicing run offline against the last known printer;
-the send path re-reads the printer and re-validates before starting.
+A sync that reports no changer clears `device_changer`: the printer answered, and its answer
+is that the changer is gone, so the next slice and send use the vendor's own protocol again.
+A tool count of 0 means the probe failed, and the cached count stays. Caching them in the
+profile is what lets slicing run offline against the last known printer; the send path
+re-reads the printer and re-validates before starting. The inventory record is keyed by the
+preset's name and is deleted with the preset, so a preset created later under the same name
+starts from what the printer reports.
 
 A Moonraker lane's topology is read from the `lane_data` record, whose fields were defined
 together with the AFC developers: `lane` (the index, which is the lane's virtual tool), `unit`,
