@@ -47,6 +47,8 @@ struct FilamentInventory
 
     // Pads up to n slots; never drops any.
     void ensure_slot_count(size_t n);
+    // Pads up to n slots and drops any beyond: the printer's current slot list is the whole truth.
+    void resize_slots(size_t n);
 };
 
 // Inventories keyed by printer preset name, since connection settings are per preset too.
