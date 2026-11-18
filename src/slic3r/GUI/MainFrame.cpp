@@ -116,6 +116,7 @@
 #include "BindDialog.hpp"
 #include "../Utils/MacDarkMode.hpp"
 #include "../Utils/NetworkAgentFactory.hpp"
+#include "../Utils/PresetUpdater.hpp"
 #include "../Utils/PrintHost.hpp"
 
 #include "GUI_App.hpp"
@@ -755,6 +756,9 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
         // Prevent queued selection/UI refresh work from running as normal during reset.
         wxGetApp().set_closing(true);
         wxGetApp().start_exit_watchdog();
+        // The preset sync threads use the plater, which is deleted with this window.
+        if (PresetUpdater* updater = wxGetApp().get_preset_updater())
+            updater->stop();
 
         m_plater->reset();
         this->shutdown();
