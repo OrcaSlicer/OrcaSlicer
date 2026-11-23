@@ -804,6 +804,7 @@ private:
     mutable GLToolbar m_assemble_view_toolbar;
     mutable IMReturnToolbar m_return_toolbar;
     std::optional<PreviewOverlayLayout> m_preview_layout;
+    float                               m_plate_toolbar_right{0.f};
     mutable float m_sc{1};
     mutable float m_return_toolbar_right{0.f};
     // Filament bar: the cursor is still where a scroll arrow was when it hid, {left, right}.
