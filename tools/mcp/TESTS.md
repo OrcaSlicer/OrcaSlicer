@@ -116,7 +116,7 @@ below the table. `start()` reads each setting, changes only those that differ, a
 | Plate type | a new folder's for the printer: High Temp Plate on the Klipper printer, Cool Plate on the X1 Carbon | `project_set_settings {values: {curr_bed_type: ...}}` |
 | Preferences | a new folder's value for every key `preferences_get` lists, except those it marks refused | one `preferences_set` with the keys that differ |
 | Mode | Simple | `settings_set_mode {mode: "simple"}` |
-| Display switches | labels, overhangs, outline and wireframe off; gridlines, axes, the navigator and the G-code window on; perspective | `view_set` |
+| Display switches | labels, overhangs, outline and wireframe off; gridlines, axes and the G-code window on; perspective | `view_set` |
 | Window layout | the default: the sidebar 390 px wide and unfolded | `view_set {layout: "default"}` |
 | Preview | the legend unfolded, section view off | `view_set {legend_collapsed: false, section: {on: false}}` |
 | Sidebar | Global, not Objects; the Run Script panel hidden | the switch's `widget_set_value`; the panel's toggle |

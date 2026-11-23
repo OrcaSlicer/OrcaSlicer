@@ -1300,8 +1300,8 @@ class SlicePreviewTest:
         self.idle()
         W =self.c.call("app_state")["view"]["sidebar_width"]
         self.t.check(f"{s}: the start width is at least 390", W >= 390, W)
-        START = {"gridlines", "axes", "navigator", "gcode_window"}
-        SWITCHES = ["labels", "overhangs", "outline", "wireframe", "gridlines", "axes", "navigator", "gcode_window"]
+        START = {"gridlines", "axes", "gcode_window"}
+        SWITCHES = ["labels", "overhangs", "outline", "wireframe", "gridlines", "axes", "gcode_window"]
 
         def V(on=START, projection="perspective", section=False, sidebar_collapsed=False, legend_collapsed=False,
               sidebar_width=W):
@@ -1342,14 +1342,13 @@ class SlicePreviewTest:
         for name, key in [("overhangs", "show_overhang"), ("outline", "show_outline"), ("wireframe", None)]:
             switch(3, name, key, False)
         switch(4, "gridlines", "show_plate_gridlines", True)
-        for name, key in [("axes", "show_axes"), ("navigator", "show_3d_navigator")]:
-            switch(5, name, key, True)
-        three = ("gridlines", "axes", "navigator")
-        reply = self.run("view_set", **{k: False for k in three})
-        self.t.equal(f"{s} 6: the reply", [reply.get(k) for k in three], [False] * 3)
-        view_is(f"{s} 6", V(on=START - set(three)))
-        reply = self.run("view_set", **{k: True for k in three})
-        self.t.equal(f"{s} 7: the reply", [reply.get(k) for k in three], [True] * 3)
+        switch(5, "axes", "show_axes", True)
+        both = ("gridlines", "axes")
+        reply = self.run("view_set", **{k: False for k in both})
+        self.t.equal(f"{s} 6: the reply", [reply.get(k) for k in both], [False] * 2)
+        view_is(f"{s} 6", V(on=START - set(both)))
+        reply = self.run("view_set", **{k: True for k in both})
+        self.t.equal(f"{s} 7: the reply", [reply.get(k) for k in both], [True] * 2)
         view_is(f"{s} 7", V())
         capture_is(f"{s} 7", True)
         reply = self.run("view_set", projection="orthographic")

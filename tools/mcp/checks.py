@@ -156,7 +156,7 @@ SLOT_COLOURS = ["#26A69A", "#00C1AE", "#F4E2C1", "#ED1C24", "#00FF7F", "#F26722"
                 "#ED1E79", "#2EBDEF", "#345B2F", "#800080", "#FA8173", "#800000", "#F7B763", "#A4C41E"]
 FLUSH_MULTIPLIER, PRIME_VOLUME_MODE = 0.3, "Default"
 VIEW = {"labels": False, "overhangs": False, "outline": False, "wireframe": False, "gridlines": True, "axes": True,
-        "navigator": True, "gcode_window": True, "projection": "perspective", "legend_collapsed": False}
+        "gcode_window": True, "projection": "perspective", "legend_collapsed": False}
 WINDOW_SIZE = [1600, 900]
 RUN_SCRIPT_TOGGLE = "orca_command:toggle_run_script_panel:orca"
 

@@ -484,7 +484,7 @@ void register_app_tools(CommandCatalog& catalog, [[maybe_unused]] bool cad)
         "Lab's), `network_plugin` (installed, loaded, version, error: the Bambu network plug-in as the app found it) and "
         "`config_folder` (presets, app configuration and logs). The view outside the Design tab (view: `sidebar_collapsed`, "
         "`sidebar_width`, `legend_collapsed`, `gcode_window`, projection, section and the display switches labels, overhangs, "
-        "outline, wireframe, gridlines, axes and navigator, under the names `view_set` takes them). "
+        "outline, wireframe, gridlines and axes, under the names `view_set` takes them). "
         "The project: current tab and mode, printer technology, name, path and unsaved changes, "
         "selected printer/process/filament presets, plates (count, current), object count, the selection (objects, the "
         "instances `[[object, instance]]` they are selected in and, when parts rather than whole instances are selected, "

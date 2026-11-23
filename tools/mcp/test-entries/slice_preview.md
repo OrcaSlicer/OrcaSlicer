@@ -348,8 +348,8 @@ at the export's path. Those of plate 5 and -1 say "Plate 5 does not exist (the p
 
 A 30 mm sphere "ball" (`object_add_primitive {shape: "sphere", size: [30]}`), selected, and `view_set {camera:
 "iso", orbit: [0, -25]}`, the iso direction lowered to 20° above the bed (To settle). `app_state.view` is written as
-the switches that are on; at the start, those the baseline sets, the app's defaults: `gridlines`, `axes`, `navigator`
-and `gcode_window`, with `projection` `perspective`, `section.on` false, `sidebar_collapsed` and `legend_collapsed`
+the switches that are on; at the start, those the baseline sets, the app's defaults: `gridlines`, `axes` and
+`gcode_window`, with `projection` `perspective`, `section.on` false, `sidebar_collapsed` and `legend_collapsed`
 false. C0 is `capture()` at the start. After every step `app_state.view` is compared with the row whole, and the reply
 gives the switch's value as the row does.
 
@@ -359,9 +359,9 @@ gives the switch's value as the row does.
 | 2 | `view_set {labels: false}` | start | `conf("show_labels")` `false` |
 | 3 | the same, on then off, for `overhangs` (`show_overhang`), `outline` (`show_outline`) and `wireframe` (not kept) | as 1 and 2 for each | |
 | 4 | `view_set {gridlines: false}`, then `{gridlines: true}` | start − `gridlines`, then start | as 1 and 2, the other way round: `conf("show_plate_gridlines")` `false`, then `true` |
-| 5 | the same for `axes` (`show_axes`) and `navigator` (`show_3d_navigator`) | as 4 for each | |
-| 6 | `view_set {gridlines: false, axes: false, navigator: false}` | start − all three | the reply gives all three false |
-| 7 | `view_set {gridlines: true, axes: true, navigator: true}` | start | `capture()` is C0, byte for byte: each switch of steps 1 to 6, turned back, draws the view as before |
+| 5 | the same for `axes` (`show_axes`) | as 4 | |
+| 6 | `view_set {gridlines: false, axes: false}` | start − both | the reply gives both false |
+| 7 | `view_set {gridlines: true, axes: true}` | start | `capture()` is C0, byte for byte: each switch of steps 1 to 6, turned back, draws the view as before |
 | 8 | `view_set {projection: "orthographic"}` | start, `projection` `orthographic` | `app_state.camera.type` `ortho`; `capture()` differs from C0 |
 | 9 | `view_set {projection: "perspective"}` | start | `app_state.camera.type` `perspective` |
 | 10 | `view_set {section: {on: true}}` | start, `section.on` true | tab `prepare`; `capture()` differs from C0 |
