@@ -98,6 +98,7 @@ public:
     void SetKoefForLabels(const double koef) { m_label_koef = koef; }
     void SetSliderValues(const std::vector<double> &values);
     void SetSliderAlternateValues(const std::vector<double> &values) { m_alternate_values = values; }
+    const std::vector<double> &GetSliderAlternateValues() const { return m_alternate_values; }
 
     CustomGCode::Info GetTicksValues() const;
     // The codes by layer index (tick), as the menus show them.
