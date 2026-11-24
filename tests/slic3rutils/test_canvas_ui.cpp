@@ -14,10 +14,12 @@
 #include "slic3r/GUI/CanvasUi/NumberField.hpp"
 #include "slic3r/GUI/CanvasUi/PositionField.hpp"
 #include "slic3r/GUI/CanvasUi/Tabs.hpp"
+#include "slic3r/GUI/CanvasUi/TextArea.hpp"
 #include "slic3r/GUI/CanvasUi/ToggleGroup.hpp"
 #include "slic3r/GUI/CanvasUi/CanvasFrame.hpp"
 #include "slic3r/GUI/CanvasUi/Context.hpp"
 #include "slic3r/GUI/CanvasUi/Corners.hpp"
+#include "slic3r/GUI/CanvasUi/DockedBar.hpp"
 #include "slic3r/GUI/CanvasUi/Font.hpp"
 #include "slic3r/GUI/CanvasUi/Tokens.hpp"
 #include "slic3r/GUI/CanvasUi/FontMeasure.hpp"
@@ -37,6 +39,7 @@
 #include "slic3r/GUI/CanvasUi/Popover.hpp"
 #include "slic3r/GUI/CanvasUi/ScrollArea.hpp"
 #include "slic3r/GUI/CanvasUi/SettingsForm.hpp"
+#include "slic3r/GUI/CanvasUi/Slider.hpp"
 #include "slic3r/GUI/CanvasUi/Table.hpp"
 #include "slic3r/GUI/CanvasUi/Theme.hpp"
 #include "slic3r/GUI/CanvasUi/Types.hpp"
@@ -1682,4 +1685,94 @@ TEST_CASE("A zone under a popover or out of its window's clip sees no pointer", 
     frames.frame(ImVec2(500.f, 50.f), true, draw);
     CHECK_FALSE(outside.hovered);
     CHECK_FALSE(outside.pressed);
+}
+
+TEST_CASE("A docked bar fills its rectangle square, without a shadow, with a divider along its top", "[CanvasUi]")
+{
+    Frames frames;
+    frames.frame(ImVec2(-1.f, -1.f), false, []() {
+        const CanvasUi::Theme& theme = CanvasUi::Context::current()->theme();
+        {
+            const CanvasUi::DockedBar bar("##bar", CanvasUi::Rect(0.f, 480.f, 800.f, 600.f));
+        }
+        const ImGuiWindow* window = ImGui::FindWindowByName("##bar");
+        REQUIRE(window != nullptr);
+        CHECK_THAT(window->Pos.x, WithinAbs(0.f, 1e-6));
+        CHECK_THAT(window->Pos.y, WithinAbs(480.f, 1e-6));
+        CHECK_THAT(window->Size.x, WithinAbs(800.f, 1e-6));
+        CHECK_THAT(window->WindowRounding, WithinAbs(0.f, 1e-6));
+
+        const ImDrawList& list = *window->DrawList;
+        REQUIRE(list.VtxBuffer.Size > 0);
+        CHECK(list.VtxBuffer[0].col == ImGui::GetColorU32(CanvasUi::im(theme.card)));
+        CHECK(list.VtxBuffer.back().col == ImGui::GetColorU32(CanvasUi::im(theme.card_border)));
+        float top = FLT_MAX;
+        for (const ImDrawVert& v : list.VtxBuffer)
+            top = std::min(top, v.pos.y);
+        CHECK(top >= 480.f - 1.f);
+    });
+}
+
+TEST_CASE("A slider takes the value under a press on its track and follows a drag", "[CanvasUi]")
+{
+    Frames frames;
+    float  value = 0.f;
+    const auto draw = [&]() { return CanvasUi::slider("##zoom", value, 0.f, 1.f); };
+    const CanvasUi::Metrics m;
+    const float             middle = 0.5f * CanvasUi::slider_height(m);
+    const float             left   = 0.5f * m.slider_thumb;
+    const float             right  = m.slider_width - 0.5f * m.slider_thumb;
+
+    CHECK(frames.click(ImVec2(0.5f * (left + right), middle), draw));
+    CHECK_THAT(value, WithinAbs(0.5f, 1e-3));
+
+    frames.frame(ImVec2(left + 1.f, middle), true, draw);
+    frames.frame(ImVec2(right + 50.f, middle + 30.f), true, draw);
+    CHECK_THAT(value, WithinAbs(1.f, 1e-6));
+    frames.frame(ImVec2(right + 50.f, middle + 30.f), false, draw);
+}
+
+TEST_CASE("A press off the slider changes nothing", "[CanvasUi]")
+{
+    Frames frames;
+    float  value = 0.25f;
+    CHECK_FALSE(frames.click(ImVec2(300.f, 200.f), [&]() { return CanvasUi::slider("##zoom", value, 0.f, 1.f); }));
+    CHECK_THAT(value, WithinAbs(0.25f, 1e-6));
+}
+
+TEST_CASE("A slider draws the same under the pointer as away from it", "[CanvasUi]")
+{
+    Frames frames;
+    float  value = 0.5f;
+    int    away = 0, over = 0;
+    const auto count = [&](int& vertices) {
+        return [&]() {
+            ImDrawList& list  = *ImGui::GetWindowDrawList();
+            const int   start = list.VtxBuffer.Size;
+            CanvasUi::slider("##zoom", value, 0.f, 1.f);
+            vertices = list.VtxBuffer.Size - start;
+        };
+    };
+    frames.frame(ImVec2(-1.f, -1.f), false, count(away));
+    frames.frame(ImVec2(56.f, 12.f), false, count(over));
+    CHECK(away > 0);
+    CHECK(over == away);
+}
+
+TEST_CASE("A text area takes the keyboard when asked and keeps what is typed", "[CanvasUi]")
+{
+    Frames                    frames;
+    std::string               text;
+    CanvasUi::TextAreaOptions options;
+    options.size  = CanvasUi::Size(200.f, 80.f);
+    options.focus = true;
+    bool changed  = false;
+    const auto draw = [&]() { changed |= CanvasUi::text_area("##code", text, options); };
+    frames.frame(ImVec2(-1.f, -1.f), false, draw);
+    frames.frame(ImVec2(-1.f, -1.f), false, draw);
+    ImGui::GetIO().AddInputCharacter('M');
+    ImGui::GetIO().AddInputCharacter('1');
+    frames.frame(ImVec2(-1.f, -1.f), false, draw);
+    CHECK(changed);
+    CHECK(text == "M1");
 }

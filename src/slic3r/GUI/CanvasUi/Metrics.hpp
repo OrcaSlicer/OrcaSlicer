@@ -69,6 +69,9 @@ struct Metrics
     // From the ends of a tabs bar to its tabs and to its reset button.
     float tabs_bar_left{px(space<4>())};
     float tabs_bar_right{px(space<6>())};
+    float slider_width{px(space<112>())};
+    float slider_track{px(space<4>())};
+    float slider_thumb{px(space<14>())};
     float switch_width{px(space<28>())};
     float switch_height{px(space<16>())};
     float switch_text_padding{whole_px(space<4>())};

@@ -29,7 +29,9 @@ const char* icon_name(Icon icon)
 {
     static constexpr std::array<const char*, size_t(Icon::Count)> names = {
         "home", "rotate_left", "rotate_right", "cube", "eye", "eye_off", "fit", "check", "chevrons_up", "chevrons_down", "sliders", "reset",
-        "clock", "chevron_down", "triangle_alert", "info_circle", "arrow_right"};
+        "clock", "chevron_down", "triangle_alert", "info_circle", "arrow_right", "skip_back", "skip_forward", "chevron_left",
+        "chevron_right", "chevron_up", "play", "stop_square", "pause", "diamond", "magnet", "minus", "plus", "move_horizontal",
+        "layers", "ellipsis", "droplet"};
     return names[size_t(icon)];
 }
 

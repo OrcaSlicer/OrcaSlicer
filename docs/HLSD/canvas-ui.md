@@ -54,6 +54,8 @@ monospace font is loaded at `MONO_FONT_SIZES` (11, 12, 14). Colours stay with th
 - **Panel**: what the layout places over the scene, such as the legend, the navigator or the G-code
   panel (`GCodePanel`, shown to users as the G-code window). A panel is built from components on a card.
 - **Card**: the surface of a panel.
+- **Docked bar**: the surface of a block that is part of the scene's frame rather than a panel over it: the
+  preview timeline along the bottom of the canvas. The scene stands over it and is not drawn under it.
 - **Popup**: a menu or a tooltip.
 - **Tokens**: the colours of the light and the dark theme by role (`Theme`), the scales of sizes
   (`Tokens.hpp`) and the sizes of components taken from them (`Metrics`).
@@ -96,13 +98,14 @@ only the ones above it.
    learn how tall its content came out.
 3. **Components** (`Button`, `ToggleGroup`, `Tabs`, `Field`, `NumberField`, `PositionField`, `Zone`, on the
    shared `ComponentParts`): the button — default, secondary or ghost, in the default, small or icon
-   size, with an icon before the label when asked, pressed and marked as opening a popup when it is a
-   toolbar button — the toggle group, folder tabs, fields with a toggle group or a switch, the number
-   field, and the position field, "current / total" of a long list
+   size, with an icon before the label when asked, pressed and marked as opening a popup, with or without a label —
+   the toggle group, folder tabs, fields with a toggle group or a switch, the number
+   field, the value slider, the text area, and the position field, "current / total" of a long list
    that turns into a number field to jump with when clicked. Each is an immediate-mode function that takes an id, its
    value when it has one, and a struct of options, and returns whether the user changed or pressed it; the tabs bar
    returns what happened to it. A pressed button has the selection tint and a `primary` outline: the tint alone
-   differs from the card too little to tell.
+   differs from the card too little to tell. A button held under the mouse takes the selection tint without the outline,
+   so the press shows before the release, and keeps its tooltip back while held.
    A component's `Availability` tells whether it can be used and, when not, why: a disabled component ignores
    the mouse and shows its reason, when it has one, in a tooltip. Its
    text and marks are `disabled_foreground`. A `zone` is the hit target of an area a panel paints by hand: it
@@ -120,6 +123,10 @@ only the ones above it.
    type or a filament is drawn in — hollow for something hidden, numbered, over a checkerboard when
    see-through — with a ring when it stands too close to what is under it. `Alert` is an
    info or a warning callout with a title, wrapped text and small action buttons, measured by `alert_height()`.
+   `slider` picks a value between two ends on a track: a press anywhere on the track moves the thumb there and a
+   drag follows the pointer; it looks the same whether hovered or not. `text_area` edits several lines in place,
+   in the monospaced code face when it holds code, and can take the keyboard in the frame it first appears, as the
+   G-code of a mark does when its popover opens.
 4. **Surfaces, painting and popups.** `Card` opens a panel as one scope: the opaque fill, the outline, the
    rounding, the padding, the text colour, the gap between stacked components and an ImGui id scope.
    The card draws its fill before the content and its outline after it, so fills across the card never
@@ -130,6 +137,10 @@ only the ones above it.
    `Clip` and `SharpFills` scopes for clipping and seamless fills. `Painter::background()` paints under
    every panel, as the navigator's cube is when it stands on the scene above the toolbar's card.
    A card does not scroll with the wheel. A zero width or height fits that side to the content.
+   `DockedBar` is the surface of a block along the bottom edge of the canvas, across its whole width: the same
+   opaque fill as a card but square, without a shadow and without an outline along the canvas edges, with a
+   divider of one outline on the side of the scene. A shadow there would fall on nothing but the scene's own
+   frame, and rounded corners against the canvas edges would leave slivers of the scene showing at them.
    Rounded rectangles are drawn from one outline, `rounded_rect_outline()`, with the same number of
    points whatever the radius and the corners, so a shadow joins it point by point; ImGui's own
    rounding is left only to the scrollbar and the frame of the number field. Row backgrounds go through
@@ -228,7 +239,7 @@ ImGui or `ImGuiWrapper` include, a toolkit-internal header (`ComponentParts.hpp`
 ImGui name (`ImGui…`, `Im[A-Z]…`, `IM_…`), and on a GUI file in any subfolder outside the toolkit that includes a toolkit
 header but is not on the list. Only the files that hold the toolkit's frame, fonts and icons or lay out beside the panels
 while drawing through `ImGuiWrapper` are exempt, by name, each with its reason in the check: the canvas, the ImGui
-wrapper, the OpenGL manager, and the preview with its rails. The context keeps
+wrapper, the OpenGL manager, and the preview with its classic sliders. The context keeps
 to the toolkit what panels must not reach: the double click it counts for `Pointer` and `zone`, the icons, and the making of
 fonts from ImGui's faces. It checks itself first on the examples in `cmake/modules/canvas_panels_check/`, and runs at build
 time rather than in a test, because the test run has only the built tests, not the sources. What a panel needs and the toolkit lacks
@@ -236,7 +247,7 @@ is added to the toolkit first, with its size function and a test. Keeping ImGui 
 what lets one place decide how every panel paints, measures and reacts, and lets the corners, the
 shadows or ImGui itself change without touching the panels. The navigator, the G-code panel, the legend, the
 print summary and the statistics of all plates follow this rule, and so do their geometry, text and layout files and
-the files that tie them to the preview; the rails and the move panel are drawn through `ImGuiWrapper`. Interface colours are theme roles, among them the bar of a
+the files that tie them to the preview; the classic sliders and their position window are drawn through `ImGuiWrapper`. Interface colours are theme roles, among them the bar of a
 list's current row, a position indicator, the ring around a mark that contrasts too little, the text
 of an option or a tab not selected and of a disabled component, the tabs list and the shadow below
 opened settings. Colours
@@ -247,7 +258,7 @@ navigator and the syntax colours of the G-code panel keep their own.
 
 - All canvases draw into one ImGui context, so ImGui windows are shared by name across them: a
   panel shown on two canvases keeps one position, scroll and open popup.
-- The ImGui widgets of `ImGuiWrapper` draw the gizmos, the notifications, the rails and the move panel;
+- The ImGui widgets of `ImGuiWrapper` draw the gizmos, the notifications and the classic sliders with their position window;
   they do not take the toolkit's theme or metrics.
 - A press or a release over any ImGui window draws the scene again: widgets of `ImGuiWrapper`
   change the scene without asking for a frame, so the canvas cannot tell a toolkit click from theirs.

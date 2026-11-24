@@ -29,6 +29,22 @@ enum class Icon : unsigned char {
     TriangleAlert,
     Info,
     ArrowRight,
+    SkipBack,
+    SkipForward,
+    ChevronLeft,
+    ChevronRight,
+    ChevronUp,
+    Play,
+    Stop,
+    Pause,
+    Diamond,
+    Magnet,
+    Minus,
+    Plus,
+    MoveHorizontal,
+    Layers,
+    Ellipsis,
+    Droplet,
     Count
 };
 

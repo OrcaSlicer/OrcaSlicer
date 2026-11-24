@@ -477,6 +477,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/CanvasUi/ComponentParts.hpp
     GUI/CanvasUi/Corners.cpp
     GUI/CanvasUi/Corners.hpp
+    GUI/CanvasUi/DockedBar.cpp
+    GUI/CanvasUi/DockedBar.hpp
     GUI/CanvasUi/CanvasFrame.cpp
     GUI/CanvasUi/CanvasFrame.hpp
     GUI/CanvasUi/Context.cpp
@@ -520,12 +522,16 @@ set(SLIC3R_GUI_SOURCES
     GUI/CanvasUi/SettingsForm.cpp
     GUI/CanvasUi/SettingsForm.hpp
     GUI/CanvasUi/Shadow.cpp
+    GUI/CanvasUi/Slider.cpp
+    GUI/CanvasUi/Slider.hpp
     GUI/CanvasUi/Swatch.cpp
     GUI/CanvasUi/Swatch.hpp
     GUI/CanvasUi/Table.cpp
     GUI/CanvasUi/Table.hpp
     GUI/CanvasUi/Tabs.cpp
     GUI/CanvasUi/Tabs.hpp
+    GUI/CanvasUi/TextArea.cpp
+    GUI/CanvasUi/TextArea.hpp
     GUI/CanvasUi/Theme.cpp
     GUI/CanvasUi/Theme.hpp
     GUI/CanvasUi/ToggleGroup.cpp
