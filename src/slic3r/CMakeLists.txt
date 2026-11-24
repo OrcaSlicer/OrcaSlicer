@@ -45,6 +45,8 @@ set(SLIC3R_CANVAS_PANEL_SOURCES
     GUI/PrintSummaryPanel.hpp
     GUI/MovePanelLayout.cpp
     GUI/MovePanelLayout.hpp
+    GUI/TimelineModel.cpp
+    GUI/TimelineModel.hpp
 )
 
 set(SLIC3R_GUI_SOURCES

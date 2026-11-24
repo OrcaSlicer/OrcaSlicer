@@ -1,0 +1,337 @@
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
+
+#include "slic3r/GUI/TimelineModel.hpp"
+
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
+using namespace Slic3r::GUI;
+using Catch::Matchers::WithinAbs;
+
+namespace {
+
+// Each layer is a list of move durations; every move is one vertex, layers rise by 0.2 mm.
+TimelineModel make_model(const std::vector<std::vector<float>> &layers, const std::vector<float> &z = {})
+{
+    TimelineMoves moves;
+    uint32_t      vertex = 0;
+    for (size_t l = 0; l < layers.size(); ++l) {
+        moves.layer_first_moves.push_back(moves.durations.size());
+        moves.layer_z.push_back(z.empty() ? 0.2f * float(l + 1) : z[l]);
+        for (size_t m = 0; m < layers[l].size(); ++m) {
+            moves.durations.push_back(layers[l][m]);
+            moves.last_vertices.push_back(vertex++);
+            moves.roles.push_back(uint8_t(m % 2));
+        }
+    }
+    TimelineModel model;
+    model.set(moves);
+    return model;
+}
+
+TimelineModel uniform_model(size_t layers, size_t moves_per_layer, float move_time)
+{
+    return make_model(std::vector<std::vector<float>>(layers, std::vector<float>(moves_per_layer, move_time)));
+}
+
+} // namespace
+
+TEST_CASE("Time and move map onto each other across the whole print", "[TimelineModel]")
+{
+    const TimelineModel model = make_model({{1.f, 2.f}, {3.f, 4.f}});
+
+    CHECK_THAT(model.total_time(), WithinAbs(10.0, 1e-9));
+    CHECK_THAT(model.move_start(2), WithinAbs(3.0, 1e-9));
+    CHECK_THAT(model.move_end(2), WithinAbs(6.0, 1e-9));
+    CHECK(model.move_at_time(0.5) == 0);
+    CHECK(model.move_at_time(3.5) == 2);
+    CHECK(model.move_at_time(100.0) == 3);
+    CHECK(model.layer_of(1) == 0);
+    CHECK(model.layer_of(2) == 1);
+    CHECK(model.layer_last_move(0) == 1);
+    CHECK_THAT(model.layer_start(1), WithinAbs(3.0, 1e-9));
+    CHECK(model.move_of_vertex(3) == 3);
+}
+
+TEST_CASE("An arc's vertices belong to the one move of its G-code line", "[TimelineModel]")
+{
+    TimelineMoves moves;
+    moves.layer_first_moves = {0};
+    moves.layer_z           = {0.2f};
+    moves.durations         = {1.f, 2.f};
+    moves.last_vertices     = {0, 5};
+    moves.roles             = {0, 0};
+    TimelineModel model;
+    model.set(moves);
+
+    CHECK(model.move_of_vertex(3) == 1);
+    CHECK(model.move_of_vertex(5) == 1);
+}
+
+TEST_CASE("Consecutive moves of one line type form one span of the layer", "[TimelineModel]")
+{
+    TimelineMoves moves;
+    moves.layer_first_moves = {0};
+    moves.layer_z           = {0.2f};
+    moves.durations         = {1.f, 1.f, 1.f, 1.f};
+    moves.last_vertices     = {0, 1, 2, 3};
+    moves.roles             = {4, 4, 7, 4};
+    TimelineModel model;
+    model.set(moves);
+
+    const std::vector<TimelineRoleSpan> spans = model.role_spans(0);
+    REQUIRE(spans.size() == 3);
+    CHECK(spans[0].role == 4);
+    CHECK(spans[0].end_move == 2);
+    CHECK(spans[1].role == 7);
+    CHECK(spans[2].first_move == 3);
+}
+
+TEST_CASE("Layers printed object after object keep their print order", "[TimelineModel]")
+{
+    const TimelineModel model = make_model({{1.f}, {1.f}, {1.f}, {1.f}}, {0.2f, 0.4f, 0.2f, 0.4f});
+
+    CHECK(model.layers_count() == 4);
+    CHECK_THAT(model.layer_start(2), WithinAbs(2.0, 1e-9));
+    CHECK(model.layer_nearest_z(0.4f) == 1);
+}
+
+TEST_CASE("No clip on the ribbon is narrower than the clip minimum", "[TimelineModel]")
+{
+    std::vector<std::vector<float>> layers;
+    for (size_t l = 0; l < 6250; ++l)
+        layers.push_back({l % 2 == 0 ? 5.f : 300.f});
+    const TimelineModel model = make_model(layers);
+
+    RibbonScaleParams params;
+    params.pixels_per_second = 0.01;
+    params.clip_min_width    = 12.0;
+    params.move_detail_width = 1e9;
+    RibbonScale scale;
+    scale.build(model, params);
+
+    for (size_t l = 0; l < model.layers_count(); ++l)
+        REQUIRE(scale.layer_width(l) >= 12.0 - 1e-9);
+    CHECK(scale.move_at_x(scale.layer_x(4180) + 1.0) == model.layer_first_move(4180));
+}
+
+TEST_CASE("A layer longer than the minimum keeps its width in time", "[TimelineModel]")
+{
+    const TimelineModel model = make_model({{40.f}, {4.f}});
+
+    RibbonScaleParams params;
+    params.pixels_per_second = 10.0;
+    params.clip_min_width    = 60.0;
+    params.move_detail_width = 1e9;
+    RibbonScale scale;
+    scale.build(model, params);
+
+    CHECK_THAT(scale.layer_width(0), WithinAbs(400.0, 1e-9));
+    CHECK_THAT(scale.layer_width(1), WithinAbs(60.0, 1e-9));
+}
+
+TEST_CASE("A short move is not narrower than the move minimum where the layer shows its moves", "[TimelineModel]")
+{
+    const TimelineModel model = make_model({{0.01f, 20.f, 20.f}});
+
+    RibbonScaleParams params;
+    params.pixels_per_second = 50.0;
+    params.move_min_width    = 4.0;
+    params.move_detail_width = 3.0;
+    RibbonScale scale;
+    scale.build(model, params);
+
+    REQUIRE(scale.layer_shows_moves(0));
+    CHECK(scale.move_width(0) >= 4.0);
+    CHECK(scale.move_at_x(scale.move_x(0) + 1.0) == 0);
+}
+
+TEST_CASE("Time maps onto the ribbon and back to the same move", "[TimelineModel]")
+{
+    const TimelineModel model = make_model({{5.f, 0.01f, 1.f}, {300.f}, {2.f, 2.f}});
+
+    RibbonScaleParams params;
+    params.pixels_per_second = 2.0;
+    params.clip_min_width    = 30.0;
+    params.move_min_width    = 3.0;
+    params.move_detail_width = 1.0;
+    RibbonScale scale;
+    scale.build(model, params);
+
+    for (size_t m = 0; m < model.moves_count(); ++m) {
+        const double mid = 0.5 * (model.move_start(m) + model.move_end(m));
+        CHECK(model.move_at_time(scale.time_at_x(scale.x_of_time(mid))) == m);
+    }
+    CHECK_THAT(scale.x_of_time(model.total_time()), WithinAbs(scale.width(), 1e-9));
+}
+
+TEST_CASE("A step past the last move of a layer goes to the first move of the next", "[TimelineModel]")
+{
+    const TimelineModel model = uniform_model(3, 4, 1.f);
+    TimelineCursor      cursor;
+    cursor.show_all(model);
+    cursor.set_playhead(model, model.layer_last_move(0));
+
+    cursor.step_moves(model, 1);
+
+    CHECK(cursor.playhead() == model.layer_first_move(1));
+    CHECK(cursor.playhead_layer(model) == 1);
+}
+
+TEST_CASE("A layer step puts the playhead on the last move of the layer", "[TimelineModel]")
+{
+    const TimelineModel model = uniform_model(10, 4, 1.f);
+    TimelineCursor      cursor;
+    cursor.set_playhead(model, model.layer_first_move(2) + 1);
+
+    cursor.step_layers(model, 1);
+    CHECK(cursor.playhead() == model.layer_last_move(3));
+
+    cursor.step_layers(model, 5);
+    CHECK(cursor.playhead() == model.layer_last_move(8));
+
+    cursor.step_layers(model, 5);
+    CHECK(cursor.playhead() == model.layer_last_move(9));
+}
+
+TEST_CASE("The range start follows the playhead below it", "[TimelineModel]")
+{
+    const TimelineModel model = uniform_model(150, 2, 1.f);
+    TimelineCursor      cursor;
+    cursor.show_all(model);
+    cursor.set_playhead(model, model.layer_last_move(119));
+    cursor.set_in_layer(model, 93);
+    CHECK(cursor.in_layer() == 93);
+
+    cursor.set_playhead(model, model.layer_last_move(79));
+    CHECK(cursor.in_layer() == 79);
+
+    cursor.reset_in_layer(model);
+    CHECK(cursor.in_layer() == 0);
+}
+
+TEST_CASE("The range start cannot pass the playhead", "[TimelineModel]")
+{
+    const TimelineModel model = uniform_model(20, 2, 1.f);
+    TimelineCursor      cursor;
+    cursor.set_playhead(model, model.layer_last_move(5));
+
+    cursor.set_in_layer(model, 12);
+
+    CHECK(cursor.in_layer() == 5);
+}
+
+TEST_CASE("Single layer mode keeps the range on the playhead's layer and gives back the start", "[TimelineModel]")
+{
+    const TimelineModel model = uniform_model(150, 2, 1.f);
+    TimelineCursor      cursor;
+    cursor.show_all(model);
+    cursor.set_playhead(model, model.layer_last_move(95));
+    cursor.set_in_layer(model, 10);
+
+    cursor.set_single_layer(model, true);
+    CHECK(cursor.in_layer() == 95);
+
+    cursor.step_layers(model, 1);
+    CHECK(cursor.in_layer() == 96);
+
+    cursor.set_single_layer(model, false);
+    CHECK(cursor.in_layer() == 10);
+
+    cursor.set_single_layer(model, true);
+    cursor.set_playhead(model, model.layer_last_move(4));
+    cursor.set_single_layer(model, false);
+    CHECK(cursor.in_layer() == 4);
+}
+
+TEST_CASE("A new result keeps the playhead and the range start at their heights", "[TimelineModel]")
+{
+    const TimelineModel before = uniform_model(150, 3, 1.f);
+    TimelineCursor      cursor;
+    cursor.show_all(before);
+    cursor.set_playhead(before, before.layer_first_move(95) + 1);
+    cursor.set_in_layer(before, 40);
+    const TimelineAnchor anchor = cursor.anchor(before);
+
+    const TimelineModel after = uniform_model(150, 5, 1.f);
+    cursor.restore(after, anchor);
+
+    CHECK(cursor.playhead() == after.layer_last_move(95));
+    CHECK(cursor.in_layer() == 40);
+}
+
+TEST_CASE("A new result keeps a playhead at the end and a range start at the beginning there", "[TimelineModel]")
+{
+    const TimelineModel before = uniform_model(100, 3, 1.f);
+    TimelineCursor      cursor;
+    cursor.show_all(before);
+    const TimelineAnchor anchor = cursor.anchor(before);
+
+    const TimelineModel after = uniform_model(120, 3, 1.f);
+    cursor.restore(after, anchor);
+
+    CHECK(cursor.playhead() == after.moves_count() - 1);
+    CHECK(cursor.in_layer() == 0);
+}
+
+TEST_CASE("Playback covers print time at the chosen multiple of real time", "[TimelineModel]")
+{
+    const TimelineModel model = uniform_model(10, 10, 4.f);
+    TimelineCursor      cursor;
+    cursor.set_playhead(model, 0);
+    TimelinePlayback playback;
+    playback.set_speed(100.0);
+
+    playback.start(model, cursor);
+    playback.advance(model, cursor, 1.0);
+
+    CHECK(cursor.playhead() == model.move_at_time(104.0));
+    CHECK(cursor.playhead_layer(model) == 2);
+    CHECK(playback.playing());
+}
+
+TEST_CASE("Playback stops on the last move of the print", "[TimelineModel]")
+{
+    const TimelineModel model = uniform_model(3, 3, 1.f);
+    TimelineCursor      cursor;
+    cursor.set_playhead(model, 0);
+    TimelinePlayback playback;
+    playback.set_speed(1000.0);
+
+    playback.start(model, cursor);
+    playback.advance(model, cursor, 1.0);
+
+    CHECK(cursor.playhead() == model.moves_count() - 1);
+    CHECK_FALSE(playback.playing());
+}
+
+TEST_CASE("Playback started at the end begins at the first move of the range start", "[TimelineModel]")
+{
+    const TimelineModel model = uniform_model(10, 3, 1.f);
+    TimelineCursor      cursor;
+    cursor.show_all(model);
+    cursor.set_in_layer(model, 4);
+    TimelinePlayback playback;
+
+    playback.start(model, cursor);
+
+    CHECK(cursor.playhead() == model.layer_first_move(4));
+    CHECK(playback.playing());
+}
+
+TEST_CASE("The ruler steps on round times with room between the divisions", "[TimelineModel]")
+{
+    const double              hour_and_half = 5400.0;
+    const std::vector<double> ticks         = time_ruler_ticks(hour_and_half, 1900.0, 150.0);
+
+    REQUIRE(ticks.size() >= 2);
+    CHECK_THAT(ticks[1] - ticks[0], WithinAbs(600.0, 1e-9));
+    CHECK(ticks.back() <= hour_and_half);
+
+    const std::vector<double> day = time_ruler_ticks(24.0 * 3600.0 + 1872.0, 1900.0, 150.0);
+    REQUIRE(day.size() >= 2);
+    CHECK_THAT(day[1] - day[0], WithinAbs(2.0 * 3600.0, 1e-9));
+}
