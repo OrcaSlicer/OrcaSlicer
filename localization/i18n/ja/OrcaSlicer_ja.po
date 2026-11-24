@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Orca Slicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-11-17 13:42+0100\n"
+"POT-Creation-Date: 2026-11-26 21:50+0200\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -513,6 +513,7 @@ msgstr "サポートをブロックする"
 msgid "Erase"
 msgstr "消去"
 
+#. TRN Variable layer height tool: the plain wheel resizes the edit area only with the cursor on a layer height bar.
 msgid "Mouse wheel"
 msgstr "マウスホイール"
 
@@ -701,6 +702,47 @@ msgstr "ファジー壁面ペイントを終了"
 # AI Translated
 msgid "Paint-on fuzzy skin editing"
 msgstr "ファジー壁面ペイントの編集"
+
+msgid "Painted modifier"
+msgstr ""
+
+msgid "Modifier"
+msgstr "モディファイア"
+
+msgid "New painted modifier"
+msgstr ""
+
+#. TRN - Input label. Be short as possible
+#. Size in emboss direction
+#. TRN - Input label. Be short as possible
+msgid "Depth"
+msgstr "深さ"
+
+msgid ""
+"How far the painted area reaches into the part, measured from the painted surface.\n"
+"0 reaches across the whole part, up to the nearest unpainted surface."
+msgstr ""
+
+msgid "The part this modifier was painted on has been removed."
+msgstr ""
+
+msgid "Paint the modifier area"
+msgstr ""
+
+msgid "Erase the modifier area"
+msgstr ""
+
+msgid "Change painted modifier depth"
+msgstr ""
+
+msgid "Entering painted modifier"
+msgstr ""
+
+msgid "Leaving painted modifier"
+msgstr ""
+
+msgid "Painted modifier editing"
+msgstr ""
 
 msgid "Move"
 msgstr "移動"
@@ -969,12 +1011,6 @@ msgid "Shape"
 msgstr "形状"
 
 #. TRN - Input label. Be short as possible
-#. Size in emboss direction
-#. TRN - Input label. Be short as possible
-msgid "Depth"
-msgstr "深さ"
-
-#. TRN - Input label. Be short as possible
 #. Angle between Y axis and text line direction.
 #. TRN - Input label. Be short as possible
 msgid "Rotation"
@@ -1133,8 +1169,9 @@ msgstr "カット後"
 msgid "Cut to parts"
 msgstr "パーツに分割"
 
-msgid "Reset cutting plane and remove connectors"
-msgstr "カット面をリセットし、コネクターを削除"
+#. TRN: Part assignments are the upper/lower cut groups changed by right-clicking parts.
+msgid "Reset the cutting plane, remove connectors, and clear part assignments."
+msgstr ""
 
 # AI Translated
 msgid "Reset Cut"
@@ -1437,9 +1474,6 @@ msgstr "カット"
 
 msgid "Click to change part type into negative volume."
 msgstr "クリックすると、パーツタイプをマイナスボリュームに変更します。"
-
-msgid "Modifier"
-msgstr "モディファイア"
 
 msgid "Click to change part type into modifier."
 msgstr "クリックすると、パーツタイプをモディファイアに変更します。"
@@ -2238,6 +2272,7 @@ msgstr "変更された値があります、ご確認ください："
 msgid "Process"
 msgstr "プロセス"
 
+#. TRN The caption over the filament of the move of the playhead on the preview timeline: its colour, number and material.
 msgid "Filament"
 msgstr "フィラメント"
 
@@ -2986,6 +3021,9 @@ msgstr "サポート増強器を追加"
 msgid "Add Precise Seam"
 msgstr "精密継ぎ目を追加"
 
+msgid "Add Painted Modifier"
+msgstr ""
+
 msgid "Add text"
 msgstr "テキストの追加"
 
@@ -3095,6 +3133,9 @@ msgstr "提案"
 
 msgid "Text"
 msgstr "テキスト"
+
+msgid "Add a modifier whose shape is painted on the part"
+msgstr ""
 
 # AI Translated
 # Needs human review: Rewrote a person's translation: Modifier rendered 修正 (correction) instead of the glossary term モディファイア
@@ -3368,6 +3409,15 @@ msgstr "オブジェクトの向きを自動的に調整する"
 
 msgid "Paste Process Settings"
 msgstr "プロセス設定を貼り付け"
+
+msgid "Edit Painting"
+msgstr ""
+
+msgid "Paint the area of the selected painted modifier"
+msgstr ""
+
+msgid "Delete the selected painted modifier"
+msgstr ""
 
 msgid "Edit"
 msgstr "編集"
@@ -3767,6 +3817,7 @@ msgstr "高さ範囲の設定"
 msgid "Delete selected"
 msgstr "選択項目を削除"
 
+#. TRN The caption over the layer of the playhead on the preview timeline.
 msgid "Layer"
 msgstr "積層"
 
@@ -3778,6 +3829,13 @@ msgstr "最初に選択したのがオブジェクトの場合、次に選択で
 
 msgid "If the first selected item is a part, the second should be a part in the same object."
 msgstr "最初に選択したのがパーツの場合、次に選択できるのは同じオブジェクトのパーツのみです。"
+
+#, boost-format
+msgid "Painted modifier %1%"
+msgstr ""
+
+msgid "Add painted modifier"
+msgstr ""
 
 msgid "The type of the last solid object part cannot be changed."
 msgstr "オブジェクトの最後のパーツはタイプを変更できません。"
@@ -3928,14 +3986,17 @@ msgstr "一時停止"
 msgid "Template"
 msgstr "テンプレート"
 
-# AI Translated
-#. TRN Where a mark on the layer slider stands: its layer number and its height in millimeters.
-#, boost-format
-msgid "%1% · %2% mm"
-msgstr "%1% · %2% mm"
-
 msgid "Custom"
 msgstr "カスタム"
+
+msgid "Pause:"
+msgstr "一時停止:"
+
+msgid "Custom Template:"
+msgstr "カスタムテンプレート:"
+
+msgid "Custom G-code:"
+msgstr "カスタムG-code:"
 
 msgid "Custom G-code"
 msgstr "カスタム G-code"
@@ -5617,6 +5678,9 @@ msgstr "「ジャイロイド」「TPMS-D」「TPMS-FK」のいずれかのイ�
 msgid "Select Gyroid infill with nonzero sparse infill density and disable adaptive density to use this setting."
 msgstr "この設定を使用するには、「ジャイロイド」インフィルを選択して「スパース インフィル密度」を0以外にし、「アダプティブ密度」を無効にしてください。"
 
+msgid "Select the Grid, Triangles, Tri-hexagon, Cubic, Quarter Cubic, Adaptive Cubic or Support Cubic sparse infill pattern with nonzero sparse infill density to use this setting."
+msgstr ""
+
 # AI Translated
 msgid "The selected sparse infill pattern does not support multiline infill."
 msgstr "選択したスパース インフィル パターンは「マルチラインフィル」に対応していません。"
@@ -5665,9 +5729,8 @@ msgstr "この設定には、「上面密度」が0以外の上面シェルが�
 msgid "Set bottom shell layers above zero to use this setting."
 msgstr "この設定を使用するには、「底面層数」を0より大きい値に設定してください。"
 
-# AI Translated
-msgid "Use nonzero sparse infill density and an infill pattern and multiline setting that support infill smoothing."
-msgstr "「スパース インフィル密度」を0以外にし、インフィルの平滑化に対応したインフィルパターンと「マルチラインフィル」の設定を使用してください。"
+msgid "Use nonzero sparse infill density and an infill pattern, multiline and strategy setting that support infill smoothing."
+msgstr ""
 
 # AI Translated
 msgid "Set top surface expansion above zero to use this setting."
@@ -5700,6 +5763,12 @@ msgstr "「上面厚さ」を編集するには、スパイラルモードを無
 # AI Translated
 msgid "Disable spiral vase mode and set bottom shell layers above zero to edit bottom shell thickness."
 msgstr "「底面厚さ」を編集するには、スパイラルモードを無効にし、「底面層数」を0より大きい値に設定してください。"
+
+msgid "Disable volumetric speeds to use this setting."
+msgstr ""
+
+msgid "Enable volumetric speeds to use this setting."
+msgstr ""
 
 # AI Translated
 msgid "Set default acceleration above zero to edit acceleration for individual extrusion roles."
@@ -5973,6 +6042,9 @@ msgstr "この設定を使用するには、「ツール交換の順序」で「
 # Needs human review: Unsettled glossary term (⚠) "Prime tower / Wipe tower": this entry uses "プライムタワー"; align it once the term is settled.
 msgid "Enable the prime tower and either disable purging in the prime tower or disable single extruder multimaterial mode."
 msgstr "プライムタワーを有効にし、「プライムタワーでフラッシュ」とシングル押出機・マルチマテリアルモードのどちらかを無効にしてください。"
+
+msgid "The Type 1 prime tower takes the prime volume from each filament, on its Multimaterial page."
+msgstr ""
 
 # AI Translated
 # Needs human review: Unsettled glossary term (⚠) "Prime tower / Wipe tower": this entry uses "プライムタワー"; align it once the term is settled.
@@ -6654,6 +6726,9 @@ msgstr "無効なパターンです。N、N#K、またはオプション#K付き
 msgid "Invalid format. Expected vector format: \"%1%\""
 msgstr "形式が無効です。次のベクトル形式で入力してください: \"%1%\""
 
+msgid "The excluded bed area is invalid. It must be a simple, non-self-intersecting polygon."
+msgstr ""
+
 # AI Translated
 msgid "System agents"
 msgstr "システムエージェント"
@@ -6687,9 +6762,6 @@ msgstr "設定 (%d)"
 
 msgid "Pick"
 msgstr "ピック"
-
-msgid "Summary"
-msgstr "サマリー"
 
 msgid "Layer Height"
 msgstr "積層ピッチ"
@@ -6849,37 +6921,11 @@ msgstr "PA: "
 msgid "mm/s"
 msgstr "mm/s"
 
-# AI Translated
-msgctxt "Move details"
-msgid "LINE"
-msgstr "線"
-
-# AI Translated
-#. TRN Width × height of the extrusion line.
-msgid "W × H"
-msgstr "幅 × 高さ"
-
-# AI Translated
-msgctxt "Move details"
-msgid "MOTION"
-msgstr "モーション"
-
 msgid "mm/s²"
 msgstr "mm/s²"
 
-# AI Translated
-msgctxt "Move details"
-msgid "EXTRUSION"
-msgstr "押出"
-
 msgid "mm³/s"
 msgstr "mm³/s"
-
-# AI Translated
-# Needs human review: Heading of the move-details tooltip over temperature and fan speed rows; check 温度 reads right as a section title above the 温度 row.
-msgctxt "Move details"
-msgid "THERMAL"
-msgstr "温度"
 
 msgid "Flow rate"
 msgstr "フロー率"
@@ -6889,33 +6935,15 @@ msgstr "フロー率"
 msgid "Fan speed"
 msgstr "ファン回転速度"
 
-# AI Translated
-#, boost-format
-msgid "Move %1% of %2%"
-msgstr "移動 %1% / %2%"
-
+#. TRN The caption over the print time of the playhead on the preview timeline.
 msgid "Time"
 msgstr "時間"
 
-# AI Translated
-msgid "Speed profile"
-msgstr "速度プロファイル"
+msgid "Speed: "
+msgstr "速度: "
 
-# AI Translated
-#. TRN Title of the speed chart of a move: its length in millimeters and its duration in seconds.
-#, boost-format
-msgid "Actual speed profile · %1% mm · %2% s"
-msgstr "実際の速度プロファイル · %1% mm · %2% s"
-
-# AI Translated
-msgid "No speed profile for this move"
-msgstr "この移動には速度プロファイルがありません"
-
-# AI Translated
-#, boost-format
-msgid "%1% more"
-msgid_plural "%1% more"
-msgstr[0] "さらに%1%件"
+msgid "Actual speed profile"
+msgstr "実際の速度プロファイル"
 
 # AI Translated
 msgid "Automatic"
@@ -6925,41 +6953,744 @@ msgstr "自動"
 msgid "Last used"
 msgstr "前回使用"
 
-msgid "Statistics of All Plates"
-msgstr "全プレートの統計"
+# AI Translated
+msgctxt "Move details"
+msgid "Line"
+msgstr "線"
 
-msgid "Display"
-msgstr "表示"
+# AI Translated
+#. TRN Width × height of the extrusion line.
+msgid "W × H"
+msgstr "幅 × 高さ"
 
-msgid "Flushed"
-msgstr "フラッシュ"
+# AI Translated
+msgctxt "Move details"
+msgid "Motion"
+msgstr "動作"
 
-msgid "Tower"
-msgstr "タワー"
+# AI Translated
+msgctxt "Move details"
+msgid "Extrusion"
+msgstr "押出"
 
-msgid "Total"
-msgstr "合計"
+# AI Translated
+# Needs human review: the title of the group of the move's temperature and fan values; check that it reads as a short group heading
+msgctxt "Move details"
+msgid "Thermal"
+msgstr "温度と冷却"
 
-msgid "Total time"
-msgstr "総時間"
+# AI Translated
+#. TRN Title of the speed chart of a move: its length in millimeters and its duration in seconds.
+#, boost-format
+msgid "Actual speed profile · %1% mm · %2% s"
+msgstr "実際の速度プロファイル · %1% mm · %2% s"
 
-msgid "Total cost"
-msgstr "合計コスト"
+msgid "Seams"
+msgstr "継ぎ目"
+
+msgid "Filament changes"
+msgstr "フィラメント交換"
 
 msgid "Automatically re-slice according to the optimal filament grouping, and the grouping results will be displayed after slicing."
 msgstr "最適なフィラメントグルーピングに従って自動的に再スライスし、スライス後にグルーピング結果が表示されます。"
 
-msgid "Filament Grouping"
-msgstr "フィラメントグルーピング"
+# AI Translated
+#. TRN Days and hours of a time in a column of the preview legend, as "2d3h".
+#, boost-format
+msgctxt "Legend time"
+msgid "%1%d%2%h"
+msgstr "%1%d%2%h"
 
-msgid "Please place filaments on the printer based on grouping result."
-msgstr "グルーピング結果に基づいてプリンターにフィラメントを配置してください。"
+# AI Translated
+#. TRN Hours and minutes of a time in a column of the preview legend, as "1h20m".
+#, boost-format
+msgctxt "Legend time"
+msgid "%1%h%2%m"
+msgstr "%1%h%2%m"
 
-msgid "Tips:"
-msgstr "ヒント:"
+# AI Translated
+#. TRN Minutes and seconds of a time in a column of the preview legend, as "25m56s".
+#, boost-format
+msgctxt "Legend time"
+msgid "%1%m%2%s"
+msgstr "%1%m%2%s"
 
-msgid "Current grouping of slice result is not optimal."
-msgstr "現在のスライス結果のグルーピングは最適ではありません。"
+# AI Translated
+#. TRN Seconds of a time in a column of the preview legend, as "42s".
+#. TRN Seconds of the print time in the print summary and the statistics of all plates, as "42s".
+#, boost-format
+msgctxt "Legend time"
+msgid "%1%s"
+msgstr "%1%s"
+
+# AI Translated
+# Needs human review: Time units in the legend kept as Latin h/m/s abbreviations: the time column is narrow and the same %1%s msgid serves both the column and the print summary. Check whether 時間/分/秒 should be used instead.
+#. TRN A time under one second in the preview legend.
+msgctxt "Legend time"
+msgid "<1s"
+msgstr "<1s"
+
+# AI Translated
+#. TRN Days and hours of the print time in the print summary and the statistics of all plates, as "2d 3h".
+#, boost-format
+msgctxt "Legend time"
+msgid "%1%d %2%h"
+msgstr "%1%d %2%h"
+
+# AI Translated
+#. TRN Hours and minutes of the print time in the print summary and the statistics of all plates, as "1h 27m".
+#, boost-format
+msgctxt "Legend time"
+msgid "%1%h %2%m"
+msgstr "%1%h %2%m"
+
+# AI Translated
+#. TRN Minutes and seconds of the print time in the print summary and the statistics of all plates, as "25m 56s".
+#, boost-format
+msgctxt "Legend time"
+msgid "%1%m %2%s"
+msgstr "%1%m %2%s"
+
+# AI Translated
+#. TRN A mass in grams in the preview legend.
+#, boost-format
+msgctxt "Legend unit"
+msgid "%1% g"
+msgstr "%1% g"
+
+# AI Translated
+#, boost-format
+msgctxt "Legend unit"
+msgid "%1% kg"
+msgstr "%1% kg"
+
+# AI Translated
+#, boost-format
+msgctxt "Legend unit"
+msgid "%1% oz"
+msgstr "%1% oz"
+
+# AI Translated
+#. TRN A length in metres in the preview legend.
+#, boost-format
+msgctxt "Legend unit"
+msgid "%1% m"
+msgstr "%1% m"
+
+# AI Translated
+#, boost-format
+msgctxt "Legend unit"
+msgid "%1% mm"
+msgstr "%1% mm"
+
+# AI Translated
+#, boost-format
+msgctxt "Legend unit"
+msgid "%1% in"
+msgstr "%1% in"
+
+# AI Translated
+#. TRN How a filament's row of the preview legend or the print summary acts on a click.
+msgctxt "Legend"
+msgid "Click shows every filament again."
+msgstr "クリックすると、すべてのフィラメントの表示に戻ります。"
+
+# AI Translated
+msgctxt "Legend"
+msgid "Click keeps only this filament in colour."
+msgstr "クリックすると、このフィラメントだけをカラー表示します。"
+
+# AI Translated
+msgctxt "G-code window"
+msgid "View"
+msgstr "表示"
+
+# AI Translated
+msgctxt "G-code window"
+msgid "Highlighting"
+msgstr "ハイライト"
+
+# AI Translated
+msgctxt "G-code window"
+msgid "Auto"
+msgstr "自動"
+
+# AI Translated
+#. TRN The number of G-code lines the window shows.
+msgctxt "G-code window"
+msgid "Lines"
+msgstr "行数"
+
+# AI Translated
+msgctxt "G-code window"
+msgid "Font size"
+msgstr "フォントサイズ"
+
+# AI Translated
+msgctxt "G-code window"
+msgid "Current line"
+msgstr "現在の行"
+
+# AI Translated
+msgctxt "G-code window"
+msgid "Center"
+msgstr "中央"
+
+# AI Translated
+msgctxt "G-code window"
+msgid "Upper third"
+msgstr "上から3分の1"
+
+# AI Translated
+msgctxt "G-code window"
+msgid "Long lines"
+msgstr "長い行"
+
+# AI Translated
+#. TRN Long G-code lines: cut at the window's edge, or continued on the next row.
+msgctxt "G-code window"
+msgid "Clip"
+msgstr "切り詰め"
+
+# AI Translated
+msgctxt "G-code window"
+msgid "Wrap"
+msgstr "折り返し"
+
+# AI Translated
+msgctxt "G-code window"
+msgid "Comments"
+msgstr "コメント"
+
+# AI Translated
+msgctxt "G-code window"
+msgid "All"
+msgstr "すべて"
+
+# AI Translated
+#. TRN Show only the tag comments Orca writes, such as ;TYPE: or ;WIPE_START.
+msgctxt "G-code window"
+msgid "Tags"
+msgstr "タグ"
+
+# AI Translated
+#. TRN Show no comments.
+msgctxt "G-code window"
+msgid "None"
+msgstr "なし"
+
+# AI Translated
+msgctxt "G-code window"
+msgid "Align parameters in columns"
+msgstr "パラメーターを列で揃える"
+
+# AI Translated
+msgctxt "G-code window"
+msgid "Color axis letters"
+msgstr "軸の文字を色分け"
+
+# AI Translated
+#. TRN A coloured stripe left of each line, in the colour of its line type.
+msgctxt "G-code window"
+msgid "Line type stripe"
+msgstr "線種の色帯"
+
+# AI Translated
+msgctxt "G-code window"
+msgid "Shade lines not yet printed"
+msgstr "未印刷の行を薄く表示"
+
+# AI Translated
+#. TRN The number of settings of the G-code window that differ from their defaults.
+#, boost-format
+msgctxt "G-code window"
+msgid "Changed: %1%"
+msgstr "変更: %1%"
+
+# AI Translated
+msgctxt "G-code window"
+msgid "Reset"
+msgstr "リセット"
+
+# AI Translated
+msgctxt "G-code window"
+msgid "Copy line"
+msgstr "行をコピー"
+
+# AI Translated
+msgctxt "G-code window"
+msgid "Copy visible lines"
+msgstr "表示中の行をコピー"
+
+# AI Translated
+msgid "G-code"
+msgstr "G-code"
+
+# AI Translated
+msgctxt "G-code window"
+msgid "Expand"
+msgstr "展開する"
+
+# AI Translated
+msgctxt "G-code window"
+msgid "Collapse"
+msgstr "折りたたむ"
+
+# AI Translated
+msgctxt "G-code window"
+msgid "Settings"
+msgstr "設定"
+
+# AI Translated
+#. TRN A group of the preview legend's modes: line types and filaments.
+msgctxt "Legend modes"
+msgid "Categories"
+msgstr "カテゴリ"
+
+# AI Translated
+#. TRN A group of the preview legend's modes: speed, acceleration and jerk.
+msgctxt "Legend modes"
+msgid "Motion"
+msgstr "モーション"
+
+# AI Translated
+msgctxt "Legend modes"
+msgid "Extrusion"
+msgstr "押出"
+
+# AI Translated
+msgctxt "Legend modes"
+msgid "Cooling and heat"
+msgstr "冷却と温度"
+
+# AI Translated
+#. TRN A group of the preview legend's modes: the time of layers.
+msgctxt "Legend modes"
+msgid "Time"
+msgstr "時間"
+
+# AI Translated
+#. TRN The scale of layer times in the preview legend: linear or logarithmic.
+msgctxt "Legend"
+msgid "Linear"
+msgstr "線形"
+
+# AI Translated
+msgctxt "Legend"
+msgid "Log"
+msgstr "対数"
+
+# AI Translated
+#. TRN Speeds or flows in the preview legend: as the G-code asks for them, or as the printer reaches them.
+msgctxt "Legend"
+msgid "Planned"
+msgstr "計画"
+
+# AI Translated
+msgctxt "Legend"
+msgid "Actual"
+msgstr "実際"
+
+# AI Translated
+#. TRN Where a value of the preview legend occurs: on one layer.
+#, boost-format
+msgctxt "Legend"
+msgid "layer %1%"
+msgstr "積層 %1%"
+
+# AI Translated
+#. TRN Where a value of the preview legend occurs: on a range of layers.
+#, boost-format
+msgctxt "Legend"
+msgid "layers %1%–%2%"
+msgstr "積層 %1%–%2%"
+
+# AI Translated
+#. TRN The filament a line type of the preview legend takes: its length and its mass.
+#, boost-format
+msgctxt "Legend"
+msgid "Filament: %1%, %2%"
+msgstr "フィラメント: %1%、%2%"
+
+# AI Translated
+#. TRN The time a line type or a move takes in the preview legend, and its share of the print time.
+#, boost-format
+msgctxt "Legend"
+msgid "Time: %1%, %2% of the print"
+msgstr "時間: %1%、印刷全体の%2%"
+
+# AI Translated
+#, boost-format
+msgctxt "Legend"
+msgid "Distance: %1%"
+msgstr "距離: %1%"
+
+# AI Translated
+#, boost-format
+msgctxt "Legend"
+msgid "Count: %1%"
+msgstr "回数: %1%"
+
+# AI Translated
+#. TRN How a row of the preview legend's line types acts on a click.
+msgctxt "Legend"
+msgid "Click hides or shows it, Alt+click shows only it."
+msgstr "クリックで表示/非表示を切り替え、Alt+クリックでこれだけを表示します。"
+
+# AI Translated
+msgctxt "Legend"
+msgid "Time"
+msgstr "時間"
+
+# AI Translated
+msgctxt "Legend unit"
+msgid "oz"
+msgstr "oz"
+
+# AI Translated
+msgctxt "Legend unit"
+msgid "g"
+msgstr "g"
+
+# AI Translated
+msgctxt "Legend unit"
+msgid "in"
+msgstr "in"
+
+# AI Translated
+msgctxt "Legend unit"
+msgid "m"
+msgstr "m"
+
+# AI Translated
+msgctxt "Legend"
+msgid "Line type"
+msgstr "線種"
+
+# AI Translated
+#. TRN A switch of the preview legend: whether travel moves are drawn and count in the scale.
+msgctxt "Legend"
+msgid "Include travel"
+msgstr "移動を含める"
+
+# AI Translated
+msgctxt "Legend"
+msgid "on every move"
+msgstr "すべての移動で"
+
+# AI Translated
+#. TRN Under the only value of a mode in the preview legend, when its range is the visible layers.
+msgctxt "Legend"
+msgid "Constant in the visible layers, so there is no scale"
+msgstr "表示中の積層では一定のため、スケールはありません"
+
+# AI Translated
+msgctxt "Legend"
+msgid "Constant in this file, so there is no scale"
+msgstr "このファイルでは一定のため、スケールはありません"
+
+# AI Translated
+msgctxt "Legend"
+msgid "Value"
+msgstr "値"
+
+# AI Translated
+#. TRN The heading of the values column of the preview legend with their unit, as "Value, °C".
+#, boost-format
+msgctxt "Legend"
+msgid "Value, %1%"
+msgstr "値 (%1%)"
+
+# AI Translated
+msgctxt "Legend"
+msgid "Layers"
+msgstr "積層"
+
+# AI Translated
+# Needs human review: Legend section listing travel, retraction, wipe and seam moves; 動作 is used instead of 移動 because Travel is already 移動. Check it reads right.
+msgctxt "Legend"
+msgid "Moves"
+msgstr "動作"
+
+# AI Translated
+msgctxt "Legend"
+msgid "weight · length"
+msgstr "重量 · 長さ"
+
+# AI Translated
+#, boost-format
+msgctxt "Legend"
+msgid "Extruder %1%"
+msgstr "押出機 %1%"
+
+# AI Translated
+#. TRN Why the last column of the preview legend's line types cannot be turned off.
+msgctxt "Legend"
+msgid "The line types keep at least one column"
+msgstr "線種には少なくとも1列が必要です"
+
+# AI Translated
+msgctxt "Legend"
+msgid "Time column"
+msgstr "時間列"
+
+# AI Translated
+msgctxt "Legend"
+msgid "Share column"
+msgstr "割合列"
+
+# AI Translated
+msgctxt "Legend"
+msgid "Weight column"
+msgstr "重量列"
+
+# AI Translated
+msgctxt "Legend"
+msgid "Length column"
+msgstr "長さ列"
+
+# AI Translated
+#. TRN A setting of the preview legend: bars of the print time at each value above the bar of a scale.
+msgctxt "Legend"
+msgid "Histogram on scales"
+msgstr "スケールにヒストグラムを表示"
+
+# AI Translated
+#. TRN A setting of the preview legend: a row under the mouse keeps its paths in colour in the 3D view and hides the rest.
+msgctxt "Legend"
+msgid "Highlight in 3D on hover"
+msgstr "ホバー時に3Dでハイライト"
+
+# AI Translated
+#. TRN A setting of the preview legend: what the scale of a mode spans, the whole print or the layers the slider shows.
+msgctxt "Legend"
+msgid "Scale range"
+msgstr "スケール範囲"
+
+# AI Translated
+msgctxt "Legend"
+msgid "Whole print"
+msgstr "印刷全体"
+
+# AI Translated
+msgctxt "Legend"
+msgid "Visible layers"
+msgstr "表示中の積層"
+
+# AI Translated
+#. TRN A setting of the preview legend: the colours of the scales; perceptual ones read evenly, also to colour-blind eyes.
+msgctxt "Legend"
+msgid "Palette"
+msgstr "パレット"
+
+# AI Translated
+msgctxt "Legend"
+msgid "Classic"
+msgstr "クラシック"
+
+# AI Translated
+# Needs human review: Perceptually uniform colour palette (reads evenly, also for colour-blind users); check the term.
+msgctxt "Legend"
+msgid "Perceptual"
+msgstr "知覚均等"
+
+# AI Translated
+#. TRN The number of settings of the preview legend that differ from their defaults.
+#, boost-format
+msgctxt "Legend"
+msgid "Changed: %1%"
+msgstr "変更: %1%"
+
+# AI Translated
+msgctxt "Legend"
+msgid "Reset"
+msgstr "リセット"
+
+# AI Translated
+msgctxt "Legend"
+msgid "Expand"
+msgstr "展開する"
+
+# AI Translated
+msgctxt "Legend"
+msgid "Collapse"
+msgstr "折りたたむ"
+
+# AI Translated
+#. TRN The tooltip of the preview legend's count of line types and moves hidden; a click shows them.
+#, boost-format
+msgctxt "Legend"
+msgid "Hidden: %1%"
+msgstr "非表示: %1%"
+
+# AI Translated
+msgctxt "Legend"
+msgid "Click shows them all again."
+msgstr "クリックするとすべて再表示します。"
+
+# AI Translated
+#. TRN Why the preview legend's count of hidden line types cannot be pressed.
+msgctxt "Legend"
+msgid "Nothing is hidden"
+msgstr "非表示の項目はありません"
+
+# AI Translated
+msgctxt "Legend"
+msgid "Legend settings"
+msgstr "凡例の設定"
+
+# AI Translated
+#. TRN In the menu of a row of the preview legend: hide every other line type.
+#, boost-format
+msgctxt "Legend"
+msgid "Show only %1%"
+msgstr "%1%のみ表示"
+
+# AI Translated
+msgctxt "Legend"
+msgid "Alt+click"
+msgstr "Alt+クリック"
+
+# AI Translated
+msgctxt "Legend"
+msgid "Hide"
+msgstr "非表示"
+
+# AI Translated
+msgctxt "Legend"
+msgid "Show"
+msgstr "表示"
+
+# AI Translated
+msgctxt "Legend"
+msgid "Click"
+msgstr "クリック"
+
+# AI Translated
+msgctxt "Legend"
+msgid "Show all line types"
+msgstr "すべての線種を表示"
+
+# AI Translated
+msgctxt "Legend"
+msgid "Hide all moves"
+msgstr "すべての動作を非表示"
+
+# AI Translated
+msgctxt "Legend"
+msgid "Copy statistics"
+msgstr "統計をコピー"
+
+# AI Translated
+#. TRN Under the preview legend's scale of layer times: the values kept in colour, and their share of the layers, as "77%".
+#, boost-format
+msgctxt "Legend"
+msgid "Highlight %1% · %2% of the layers"
+msgstr "ハイライト %1% · 全積層の%2%"
+
+# AI Translated
+#. TRN Under the preview legend's scale: the values kept in colour, and their share of the print time, as "77%".
+#, boost-format
+msgctxt "Legend"
+msgid "Highlight %1% · %2% of the time"
+msgstr "ハイライト %1% · 時間の%2%"
+
+# AI Translated
+#. TRN Under the preview legend's scale of flow. %1% is a share of the print time, as "23%".
+#, boost-format
+msgctxt "Legend"
+msgid "%1% of the print runs at the filament limit: speed there is capped by flow, not by the speed settings."
+msgstr "印刷の%1%はフィラメントの上限に達しています。その部分の速度は、速度設定ではなく体積速度によって制限されます。"
+
+# AI Translated
+#. TRN Under the preview legend's scale of flow, when no move reaches the filament's maximum volumetric speed from its profile.
+msgctxt "Legend"
+msgid "No part of the print reaches the filament limit."
+msgstr "印刷のどこもフィラメントの上限に達していません。"
+
+# AI Translated
+#, boost-format
+msgid "%1% layer is under %2% and was slowed down for cooling."
+msgid_plural "%1% layers are under %2% and were slowed down for cooling."
+msgstr[0] "%1%層が%2%未満のため、冷却のために減速しました。"
+
+# AI Translated
+#, boost-format
+msgid "%1% layer was slowed down for cooling."
+msgid_plural "%1% layers were slowed down for cooling."
+msgstr[0] "%1%層が冷却のために減速しました。"
+
+# AI Translated
+#. TRN A bar of the preview legend's histogram of layer times: how many layers took that long, and their share of the layers.
+#, boost-format
+msgid "%1% layer, %2% of the layers"
+msgid_plural "%1% layers, %2% of the layers"
+msgstr[0] "%1%層、全積層の%2%"
+
+# AI Translated
+#. TRN A bar of the preview legend's histogram: the print time at these values, and its share.
+#, boost-format
+msgctxt "Legend"
+msgid "%1%, %2% of the time"
+msgstr "%1%、印刷時間の%2%"
+
+# AI Translated
+# Needs human review: Rewrote a person's translation: New legend string: the person's 最大体積速度 with the value placeholder appended; nothing else changed.
+#. TRN A line on the preview legend's scale of flow: the filament's maximum volumetric speed from its profile.
+#, boost-format
+msgctxt "Legend"
+msgid "Max volumetric speed %1%"
+msgstr "最大体積速度 %1%"
+
+# AI Translated
+#. TRN A line on the preview legend's scale of layer times: the time under which a layer is slowed down for cooling.
+#, boost-format
+msgctxt "Legend"
+msgid "Layer time %1%"
+msgstr "積層時間 %1%"
+
+# AI Translated
+#. TRN The filament a limit of the profile belongs to, after the limit on the preview legend's scale, as "filament 2".
+#, boost-format
+msgctxt "Legend"
+msgid "filament %1%"
+msgstr "フィラメント %1%"
+
+# AI Translated
+#. TRN The filaments a limit of the profile belongs to, after the limit on the preview legend's scale, as "filaments 1, 3".
+#, boost-format
+msgctxt "Legend"
+msgid "filaments %1%"
+msgstr "フィラメント %1%"
+
+# AI Translated
+#. TRN A limit on the preview legend's scale and the filaments it belongs to, as "Max volumetric speed 12 · filaments 1, 3".
+#, boost-format
+msgctxt "Legend"
+msgid "%1% · %2%"
+msgstr "%1% · %2%"
+
+# AI Translated
+# Needs human review: Lower/upper bound fields of the legend's highlight range (From/To); check 下限/上限 fits.
+msgctxt "Legend"
+msgid "From"
+msgstr "下限"
+
+# AI Translated
+msgctxt "Legend"
+msgid "To"
+msgstr "上限"
+
+# AI Translated
+msgctxt "Legend"
+msgid "Apply"
+msgstr "適用"
+
+# AI Translated
+#. TRN The title of the box with the exact values the preview legend keeps in colour.
+msgctxt "Legend"
+msgid "Highlight range"
+msgstr "ハイライト範囲"
 
 # AI Translated
 #, boost-format
@@ -6997,43 +7728,459 @@ msgid "Increase %1%g filament and save %2% change compared to a printer with one
 msgid_plural "Increase %1%g filament and save %2% changes compared to a printer with one nozzle."
 msgstr[0] "シングルノズルのプリンターと比べて、フィラメントは%1%g増えますが、交換回数は%2%回減ります。"
 
-msgid "Set to Optimal"
-msgstr "最適に設定"
+msgid "Color change"
+msgstr "色変更"
 
-msgid "Regroup filament"
-msgstr "フィラメントを再グルーピング"
-
-msgid "Usage"
-msgstr "使用量"
-
-msgid "Jerk (mm/s)"
-msgstr "Jerk (mm/s)"
-
-msgid "Seams"
-msgstr "継ぎ目"
-
-msgid "Filament changes"
-msgstr "フィラメント交換"
-
-msgid "Options"
-msgstr "オプション"
-
-msgid "Cost"
+# AI Translated
+#. TRN The cost of the print's filament in the print summary, after its time, weight and length.
+msgctxt "Print summary"
+msgid "cost"
 msgstr "コスト"
+
+# AI Translated
+#, boost-format
+msgctxt "Print summary"
+msgid "Model filament: %1%"
+msgstr "モデルフィラメント: %1%"
+
+# AI Translated
+#. TRN The time estimate in the print summary: for the printer's normal or its silent mode.
+msgctxt "Print summary"
+msgid "Normal"
+msgstr "通常"
+
+# AI Translated
+msgctxt "Print summary"
+msgid "Stealth"
+msgstr "静音"
+
+# AI Translated
+#. TRN In the print summary: the time the printer prepares, and the time it prints the model.
+#, boost-format
+msgctxt "Print summary"
+msgid "Prepare %1% · printing %2%"
+msgstr "準備 %1% · 印刷 %2%"
+
+# AI Translated
+#. TRN A part of a filament's use in the print summary, with its mass.
+#, boost-format
+msgctxt "Print summary"
+msgid "model %1%"
+msgstr "モデル %1%"
+
+# AI Translated
+#, boost-format
+msgctxt "Print summary"
+msgid "support %1%"
+msgstr "サポート %1%"
+
+# AI Translated
+#. TRN The filament flushed when changing to it, with its mass, in the print summary.
+#, boost-format
+msgctxt "Print summary"
+msgid "flush %1%"
+msgstr "フラッシュ %1%"
+
+# AI Translated
+#. TRN The filament the prime tower takes, with its mass, in the print summary.
+#, boost-format
+msgctxt "Print summary"
+msgid "tower %1%"
+msgstr "タワー %1%"
+
+# AI Translated
+#. TRN The heading of the filaments in the print summary, with how many there are.
+#, boost-format
+msgctxt "Print summary"
+msgid "Filaments · %1%"
+msgstr "フィラメント · %1%"
+
+msgid "Total"
+msgstr "合計"
+
+# AI Translated
+msgctxt "Print summary"
+msgid "Changes"
+msgstr "交換"
 
 # AI Translated
 # Needs human review: Rewrote a person's translation: Glossary Tool change is ツール交換, as in the sibling legend item Tool Change.
 msgid "Tool changes"
 msgstr "ツール交換"
 
-msgid "Color change"
-msgstr "色変更"
+# AI Translated
+msgctxt "Print summary"
+msgid "Events"
+msgstr "イベント"
 
 # AI Translated
-# Needs human review: Rewrote a person's translation: msgctxt Noun: a time-estimate row, not the verb 造形する.
-msgctxt "Noun"
-msgid "Print"
-msgstr "造形"
+msgctxt "Print summary"
+msgid "Layer"
+msgstr "積層"
+
+# AI Translated
+msgctxt "Print summary"
+msgid "Time"
+msgstr "時間"
+
+# AI Translated
+#. TRN Clicking an event of the print summary moves the layer slider to its layer.
+msgctxt "Print summary"
+msgid "Go to its layer"
+msgstr "この積層へ移動"
+
+msgid "Please place filaments on the printer based on grouping result."
+msgstr "グルーピング結果に基づいてプリンターにフィラメントを配置してください。"
+
+# AI Translated
+#. TRN Opens the wiki page about grouping filaments over the two nozzles.
+msgctxt "Print summary"
+msgid "How grouping works"
+msgstr "グルーピングの仕組み"
+
+msgid "Current grouping of slice result is not optimal."
+msgstr "現在のスライス結果のグルーピングは最適ではありません。"
+
+msgid "Set to Optimal"
+msgstr "最適に設定"
+
+msgid "Regroup filament"
+msgstr "フィラメントを再グルーピング"
+
+# AI Translated
+msgctxt "Print summary"
+msgid "Profiles in this file"
+msgstr "このファイルのプロファイル"
+
+# AI Translated
+#, boost-format
+msgctxt "Print summary"
+msgid "Filament %1%"
+msgstr "フィラメント %1%"
+
+# AI Translated
+msgctxt "Print summary"
+msgid "Expand"
+msgstr "展開する"
+
+# AI Translated
+msgctxt "Print summary"
+msgid "Collapse"
+msgstr "折りたたむ"
+
+# AI Translated
+msgctxt "Print summary"
+msgid "Print summary"
+msgstr "印刷サマリー"
+
+# AI Translated
+msgid "Speed profile"
+msgstr "速度プロファイル"
+
+# AI Translated
+msgid "No speed profile for this move"
+msgstr "この移動には速度プロファイルがありません"
+
+# AI Translated
+#. TRN The button of the position card that lists the groups of properties left out for lack of room: their count.
+#, boost-format
+msgid "%1% more"
+msgid_plural "%1% more"
+msgstr[0] "さらに%1%件"
+
+# AI Translated
+msgid "Hide the move's properties"
+msgstr "移動のプロパティを隠す"
+
+# AI Translated
+msgid "Show the move's properties"
+msgstr "移動のプロパティを表示"
+
+# AI Translated
+msgid "Start of the shown layers"
+msgstr "表示する積層の開始"
+
+# AI Translated
+#. TRN While a range is swept over the overview of the preview timeline: the layers it covers and when they print.
+#, boost-format
+msgid "Layers %1%–%2% · %3% → %4%"
+msgstr "積層 %1%–%2% · %3% → %4%"
+
+# AI Translated
+#. TRN In the tooltip over the overview of the preview timeline: when the layer starts and how long it lasts.
+#, boost-format
+msgid "Starts at %1%, lasts %2%"
+msgstr "開始 %1%、所要 %2%"
+
+# AI Translated
+# Needs human review: the left nozzle by one letter beside its filaments; check the letter
+#. TRN The left nozzle, by its first letter, beside its filaments on the preview timeline.
+msgctxt "Nozzle"
+msgid "L"
+msgstr "左"
+
+# AI Translated
+# Needs human review: the right nozzle by one letter beside its filaments; check the letter
+#. TRN The right nozzle, by its first letter, beside its filaments on the preview timeline.
+msgctxt "Nozzle"
+msgid "R"
+msgstr "右"
+
+# AI Translated
+#. TRN A mark of the preview timeline that runs the template custom G-code of the printer before its layer.
+msgid "Custom Template"
+msgstr "カスタムテンプレート"
+
+# AI Translated
+#. TRN The speed of the playback of the print in the preview, as a multiple of real time: "10×".
+#, boost-format
+msgid "%1%×"
+msgstr "%1%×"
+
+# AI Translated
+#. TRN Whole days on the time ruler of the preview timeline, as "2d".
+#, boost-format
+msgctxt "Legend time"
+msgid "%1%d"
+msgstr "%1%d"
+
+# AI Translated
+#. TRN Whole hours on the time ruler of the preview timeline, as "3h".
+#, boost-format
+msgctxt "Legend time"
+msgid "%1%h"
+msgstr "%1%h"
+
+# AI Translated
+#. TRN Whole minutes on the time ruler of the preview timeline, as "10m".
+#, boost-format
+msgctxt "Legend time"
+msgid "%1%m"
+msgstr "%1%m"
+
+# AI Translated
+#. TRN A layer of the print on the preview timeline: its number from 1 and its height, as "Layer 96 · Z 7.80 mm".
+#, boost-format
+msgid "Layer %1% · Z %2% mm"
+msgstr "積層 %1% · Z %2% mm"
+
+# AI Translated
+#. TRN Over the field of the first layer of the range shown, in the popover of the preview timeline.
+msgctxt "Timeline range"
+msgid "First layer"
+msgstr "開始積層"
+
+# AI Translated
+#. TRN Over the field of the last layer of the range shown, in the popover of the preview timeline.
+msgctxt "Timeline range"
+msgid "Last layer"
+msgstr "終了積層"
+
+# AI Translated
+#. TRN Under the fields of the range of layers on the preview timeline: what they take.
+msgid "A layer number, or a height as 7.8mm"
+msgstr "積層番号、または 7.8mm のような高さ"
+
+# AI Translated
+#. TRN A switch of the popover of the range of layers on the preview timeline.
+msgid "One layer only"
+msgstr "1積層のみ"
+
+# AI Translated
+#. TRN A button of the popover of the range of layers on the preview timeline: shows every layer.
+msgid "Whole print"
+msgstr "印刷全体"
+
+# AI Translated
+#. TRN The title of the popover of the range of layers shown in the preview.
+msgid "Shown layers"
+msgstr "表示する積層"
+
+# AI Translated
+#. TRN Why the field of the first layer is unavailable in the popover of the range on the preview timeline.
+msgid "Only the last layer is shown."
+msgstr "最後の積層のみ表示されています。"
+
+# AI Translated
+#. TRN The prompt of the popover of the preview timeline that moves the playhead to a move of its layer: the
+#. number of moves of the layer.
+#, boost-format
+msgid "Please enter the move number (1–%1%):"
+msgstr "移動番号を入力してください (1–%1%):"
+
+# AI Translated
+#. TRN The prompt of the popover of the preview timeline that moves the playhead to a layer: the number of
+#. layers.
+#, boost-format
+msgid "Please enter the layer number (1–%1%):"
+msgstr "積層番号を入力してください (1–%1%):"
+
+# AI Translated
+msgid "Jump to move"
+msgstr "移動にジャンプ"
+
+# AI Translated
+#. TRN When a mark of the preview timeline runs: before its layer is printed.
+#, boost-format
+msgid "Runs before layer %1% starts"
+msgstr "積層 %1% の開始前に実行"
+
+# AI Translated
+#, boost-format
+msgid "Filament %1%"
+msgstr "フィラメント %1%"
+
+# AI Translated
+msgid "The filament cannot be changed in this print."
+msgstr "この印刷ではフィラメントを変更できません。"
+
+# AI Translated
+#. TRN A button of the preview timeline: moves the playhead one move back.
+msgid "Previous move"
+msgstr "前の移動"
+
+# AI Translated
+# Needs human review: Rewrote a person's translation: a move of the toolhead on the preview timeline, not a mode
+#. TRN A button of the preview timeline: moves the playhead one move forward.
+msgid "Next move"
+msgstr "次の移動"
+
+# AI Translated
+#. TRN A toggle of the preview timeline: the playhead and the range start stick to the ends of layers.
+msgid "Snap to layers"
+msgstr "積層にスナップ"
+
+msgid "Zoom in"
+msgstr "ズームイン"
+
+# AI Translated
+# Needs human review: Rewrote a person's translation: Did not pair with Zoom in (ズームイン).
+msgid "Zoom out"
+msgstr "ズームアウト"
+
+# AI Translated
+#. TRN A button of the preview timeline: zooms the ribbon so that the layer of the playhead fills it.
+msgid "Fit the layer"
+msgstr "積層に合わせる"
+
+# AI Translated
+msgid "Playback speed"
+msgstr "再生速度"
+
+# AI Translated
+#. TRN The label of the playhead on the preview timeline: its layer and height, as "96 · 19.20".
+#, boost-format
+msgid "%1% · %2%"
+msgstr "%1% · %2%"
+
+# AI Translated
+#. TRN The share of a line type in the time of a layer, in the tooltip of the preview timeline: "Outer wall 30%".
+#, no-c-format, no-boost-format
+msgid "%1% %2%%%"
+msgstr "%1% %2%%%"
+
+# AI Translated
+#. TRN The last line of the tooltip of a layer on the ribbon of the preview timeline.
+msgid "Double-click: one layer only"
+msgstr "ダブルクリック：1積層のみ"
+
+# AI Translated
+#. TRN The caption over the move of the playhead in its layer on the preview timeline.
+msgctxt "Timeline"
+msgid "Move"
+msgstr "移動"
+
+#. TRN The caption over the range of layers shown in the preview, on the timeline.
+msgid "Layers"
+msgstr "積層"
+
+# AI Translated
+#. TRN A button of the preview timeline: opens the menu of the marks it adds before the layer of the playhead.
+msgid "Add mark"
+msgstr "マークを追加"
+
+# AI Translated
+#. TRN The share of the print time up to the playhead on the preview timeline, as "21%".
+#, no-c-format, no-boost-format
+msgid "%1%%%"
+msgstr "%1%%%"
+
+# AI Translated
+msgid "Show the ribbon"
+msgstr "リボンを表示"
+
+# AI Translated
+msgid "Hide the ribbon"
+msgstr "リボンを隠す"
+
+# AI Translated
+msgid "Zoom of the ribbon"
+msgstr "リボンのズーム"
+
+# AI Translated
+#. TRN The range of layers shown in the preview under the caption "Layers" on the timeline: "21–96".
+#, boost-format
+msgid "%1%–%2%"
+msgstr "%1%–%2%"
+
+# AI Translated
+#. TRN A button of the preview timeline: moves the playhead to the last move of the layer below.
+msgid "Previous layer"
+msgstr "前の積層"
+
+msgid "Stop"
+msgstr "中止"
+
+msgid "Play"
+msgstr "再生"
+
+# AI Translated
+msgid "Next layer"
+msgstr "次の積層"
+
+# AI Translated
+#. TRN The tooltip of the mark of the layer of the playhead on the preview timeline: the type of the mark, as "Pause: before this layer".
+#, boost-format
+msgid "%1%: before this layer"
+msgstr "%1%: この積層の前"
+
+# AI Translated
+msgid "Marks cannot be changed in a print by object."
+msgstr "オブジェクトごとの印刷ではマークを変更できません。"
+
+# AI Translated
+msgid "Marks cannot be changed in a G-code file."
+msgstr "G-codeファイルのマークは変更できません。"
+
+# AI Translated
+msgid "This layer already has a mark. Delete it to add another one."
+msgstr "この積層にはすでにマークがあります。別のマークを追加するには、まず削除してください。"
+
+# AI Translated
+#. TRN The tooltip of the button of the preview timeline that adds a mark before the layer of the playhead.
+msgid "Add a mark before this layer"
+msgstr "この積層の前にマークを追加"
+
+msgid "Flushed"
+msgstr "フラッシュ"
+
+msgid "Tower"
+msgstr "タワー"
+
+msgid "Statistics of All Plates"
+msgstr "全プレートの統計"
+
+# AI Translated
+#, boost-format
+msgctxt "Legend"
+msgid "Filament %1%"
+msgstr "フィラメント %1%"
+
+msgid "Total time"
+msgstr "総時間"
+
+msgid "Total cost"
+msgstr "合計コスト"
 
 msgid ""
 "An object is placed in the left/right nozzle-only area or exceeds the printable height of the left nozzle.\n"
@@ -7071,6 +8218,16 @@ msgstr "半径"
 msgid "Keep min"
 msgstr "最小値を維持"
 
+#. TRN Variable layer height tool, checkbox shown with several objects selected: give each object its own
+#. layer heights instead of one profile they all share.
+msgid "Each object separately"
+msgstr ""
+
+#. TRN Variable layer height tool: each selected object has a layer height bar at the right edge of the 3D view.
+#. Painting over an object in the 3D view, or over its bar, edits the layer heights of that object.
+msgid "Paint over an object or its bar to edit its layers."
+msgstr ""
+
 msgid "Add detail"
 msgstr "詳細を追加"
 
@@ -7085,6 +8242,13 @@ msgstr "スムージング"
 
 msgid "Increase/decrease edit area"
 msgstr "編集領域を拡大/縮小"
+
+msgid "Increase/decrease edit area on the bar"
+msgstr ""
+
+#. TRN "Adaptive", "Smooth" and "Reset" are the buttons of the variable layer height tool.
+msgid "Variable layer height: only the three tallest selected objects have a bar. The others still take Adaptive, Smooth and Reset."
+msgstr ""
 
 msgid "Sequence"
 msgstr "順番"
@@ -7233,48 +8397,6 @@ msgstr "押出しキャリブレーション領域を避ける"
 msgid "Align to Y axis"
 msgstr "Y軸に整列"
 
-msgctxt "Axis"
-msgid "Y"
-msgstr "Y"
-
-# AI Translated
-msgctxt "Axis"
-msgid "Z"
-msgstr "Z"
-
-msgctxt "Axis"
-msgid "X"
-msgstr "X"
-
-# AI Translated
-msgctxt "Camera View"
-msgid "Front"
-msgstr "正面"
-
-msgctxt "Camera View"
-msgid "Back"
-msgstr "背面"
-
-# AI Translated
-#. TRN To be shown in the main menu View->Top
-msgctxt "Camera View"
-msgid "Top"
-msgstr "トップ"
-
-# AI Translated
-#. TRN To be shown in the main menu View->Bottom
-msgctxt "Camera View"
-msgid "Bottom"
-msgstr "底面"
-
-msgctxt "Camera View"
-msgid "Left"
-msgstr "左"
-
-msgctxt "Camera View"
-msgid "Right"
-msgstr "右"
-
 msgid "Add plate"
 msgstr "プレートを追加"
 
@@ -7334,49 +8456,6 @@ msgstr "キャンバスツールバー"
 msgid "Section view"
 msgstr "断面ビュー"
 
-msgid "Overhangs"
-msgstr "オーバーハング"
-
-msgid "Outline"
-msgstr "アウトライン"
-
-# AI Translated
-msgid "Wireframe"
-msgstr "ワイヤフレーム"
-
-# AI Translated
-#. TRN View toggle that draws models see-through, so hidden parts show.
-msgid "X-Ray"
-msgstr "X線"
-
-# AI Translated
-msgid "Realistic View"
-msgstr "リアルビュー"
-
-msgid "Perspective"
-msgstr "パースペクティブ"
-
-msgid "Axes"
-msgstr "軸"
-
-msgid "Gridlines"
-msgstr "グリッドライン"
-
-# AI Translated
-msgid "Focus mode"
-msgstr "フォーカスモード"
-
-msgid "Labels"
-msgstr "ラベル"
-
-# AI Translated
-msgid "Center of mass"
-msgstr "重心"
-
-# AI Translated
-msgid "Show raw G-code (belt only)"
-msgstr "生のG-codeを表示 (ベルトプリンターのみ)"
-
 # AI Translated
 msgid "Move section plane"
 msgstr "断面平面を移動"
@@ -7400,6 +8479,9 @@ msgstr "アイコンを中クリック"
 # AI Translated
 msgid "Set viewing angle"
 msgstr "視点の角度を設定"
+
+msgid "Follow camera"
+msgstr ""
 
 msgid "Paint Toolbar"
 msgstr "ペイント ツールバー"
@@ -7492,6 +8574,286 @@ msgstr "ここをクリックして再グルーピング"
 # Needs human review: Rewrote a person's translation: The catalog renders flushing volume(s) as フラッシュ量, including the Flushing volumes dialog this link opens.
 msgid "Flushing Volume"
 msgstr "フラッシュ量"
+
+# AI Translated
+msgctxt "Navigator"
+msgid "Available only in Prepare"
+msgstr "準備タブでのみ使用できます"
+
+# AI Translated
+msgctxt "Navigator"
+msgid "Not available in Preview"
+msgstr "プレビューでは使用できません"
+
+# AI Translated
+msgctxt "Navigator"
+msgid "Not available in Assembly View"
+msgstr "組立てビューでは使用できません"
+
+# AI Translated
+msgctxt "Navigator"
+msgid "Not available in Design"
+msgstr "デザインタブでは使用できません"
+
+# AI Translated
+msgctxt "Navigator"
+msgid "Model"
+msgstr "モデル"
+
+msgid "Overhangs"
+msgstr "オーバーハング"
+
+msgid "Outline"
+msgstr "アウトライン"
+
+# AI Translated
+msgid "Wireframe"
+msgstr "ワイヤフレーム"
+
+# AI Translated
+#. TRN View toggle that draws models see-through, so hidden parts show.
+msgid "X-Ray"
+msgstr "X線"
+
+# AI Translated
+msgctxt "Navigator"
+msgid "Realistic view"
+msgstr "リアルビュー"
+
+# AI Translated
+msgctxt "Navigator"
+msgid "Scene"
+msgstr "シーン"
+
+# AI Translated
+msgctxt "Navigator"
+msgid "Preview"
+msgstr "プレビュー"
+
+msgid "Axes"
+msgstr "軸"
+
+msgid "Gridlines"
+msgstr "グリッドライン"
+
+msgid "Labels"
+msgstr "ラベル"
+
+# AI Translated
+msgid "Center of mass"
+msgstr "重心"
+
+# AI Translated
+msgid "Focus mode"
+msgstr "フォーカスモード"
+
+# AI Translated
+msgctxt "Navigator"
+msgid "Navigator background"
+msgstr "ナビゲーターの背景"
+
+# AI Translated
+msgctxt "Navigator"
+msgid "Belt printer"
+msgstr "ベルトプリンター"
+
+# AI Translated
+msgid "Show raw G-code (belt only)"
+msgstr "生のG-codeを表示 (ベルトプリンターのみ)"
+
+# AI Translated
+msgctxt "Navigator"
+msgid "Default view"
+msgstr "デフォルトビュー"
+
+# AI Translated
+msgctxt "Navigator"
+msgid "Reset home view"
+msgstr "ホームビューをリセット"
+
+# AI Translated
+#. TRN Why "Reset home view" is unavailable: no view was set as home.
+msgctxt "Navigator"
+msgid "No home view is set"
+msgstr "ホームビューが設定されていません"
+
+msgid "Perspective"
+msgstr "パースペクティブ"
+
+# AI Translated
+msgid "Orthographic"
+msgstr "直交投影"
+
+# AI Translated
+msgctxt "Navigator"
+msgid "Auto perspective"
+msgstr "自動パースペクティブ"
+
+# AI Translated
+msgctxt "Navigator"
+msgid "Set current view as home"
+msgstr "現在のビューをホームに設定"
+
+# AI Translated
+msgctxt "Navigator"
+msgid "Home view"
+msgstr "ホームビュー"
+
+# AI Translated
+msgctxt "Navigator"
+msgid "Rotate left by 90°"
+msgstr "左に90°回転"
+
+# AI Translated
+msgctxt "Navigator"
+msgid "Rotate right by 90°"
+msgstr "右に90°回転"
+
+# AI Translated
+msgctxt "Navigator"
+msgid "Views"
+msgstr "ビュー"
+
+# AI Translated
+msgctxt "Navigator"
+msgid "Fit view"
+msgstr "全体表示"
+
+# AI Translated
+msgctxt "Navigator"
+msgid "Display"
+msgstr "表示"
+
+msgctxt "Camera View"
+msgid "Right"
+msgstr "右"
+
+msgctxt "Camera View"
+msgid "Left"
+msgstr "左"
+
+# AI Translated
+msgctxt "Camera View"
+msgid "Rear"
+msgstr "背面"
+
+# AI Translated
+msgctxt "Camera View"
+msgid "Front"
+msgstr "正面"
+
+# AI Translated
+#. TRN To be shown in the main menu View->Top
+msgctxt "Camera View"
+msgid "Top"
+msgstr "トップ"
+
+# AI Translated
+#. TRN To be shown in the main menu View->Bottom
+msgctxt "Camera View"
+msgid "Bottom"
+msgstr "底面"
+
+# AI Translated
+msgctxt "Navigator"
+msgid "Front right"
+msgstr "右前"
+
+# AI Translated
+msgctxt "Navigator"
+msgid "Front left"
+msgstr "左前"
+
+# AI Translated
+msgctxt "Navigator"
+msgid "Rear right"
+msgstr "右後ろ"
+
+# AI Translated
+msgctxt "Navigator"
+msgid "Rear left"
+msgstr "左後ろ"
+
+# AI Translated
+# Needs human review: Navigator cube edge and corner names use 上/下 rather than the face names トップ/底面 (glossary Top/Bottom (Camera View)), in one scheme: left/right, then front/rear, then top/bottom (右前上, 左後ろ下, 前上). Check the whole set reads naturally as tooltips.
+msgctxt "Navigator"
+msgid "Top front"
+msgstr "前上"
+
+# AI Translated
+msgctxt "Navigator"
+msgid "Top rear"
+msgstr "後ろ上"
+
+# AI Translated
+msgctxt "Navigator"
+msgid "Top left"
+msgstr "左上"
+
+# AI Translated
+msgctxt "Navigator"
+msgid "Top right"
+msgstr "右上"
+
+# AI Translated
+msgctxt "Navigator"
+msgid "Bottom front"
+msgstr "前下"
+
+# AI Translated
+msgctxt "Navigator"
+msgid "Bottom rear"
+msgstr "後ろ下"
+
+# AI Translated
+msgctxt "Navigator"
+msgid "Bottom left"
+msgstr "左下"
+
+# AI Translated
+msgctxt "Navigator"
+msgid "Bottom right"
+msgstr "右下"
+
+# AI Translated
+msgctxt "Navigator"
+msgid "Top front right"
+msgstr "右前上"
+
+# AI Translated
+msgctxt "Navigator"
+msgid "Top front left"
+msgstr "左前上"
+
+# AI Translated
+msgctxt "Navigator"
+msgid "Top rear right"
+msgstr "右後ろ上"
+
+# AI Translated
+msgctxt "Navigator"
+msgid "Top rear left"
+msgstr "左後ろ上"
+
+# AI Translated
+msgctxt "Navigator"
+msgid "Bottom front right"
+msgstr "右前下"
+
+# AI Translated
+msgctxt "Navigator"
+msgid "Bottom front left"
+msgstr "左前下"
+
+# AI Translated
+msgctxt "Navigator"
+msgid "Bottom rear right"
+msgstr "右後ろ下"
+
+# AI Translated
+msgctxt "Navigator"
+msgid "Bottom rear left"
+msgstr "左後ろ下"
 
 msgid "Calibration step selection"
 msgstr "キャリブレーション項目を選択"
@@ -7722,11 +9084,6 @@ msgstr "底面"
 msgid "Front View"
 msgstr "正面"
 
-# AI Translated
-msgctxt "Camera View"
-msgid "Rear"
-msgstr "背面"
-
 msgid "Rear View"
 msgstr "背面"
 
@@ -7911,6 +9268,22 @@ msgstr "G-codeウィンドウを表示(&G)"
 
 msgid "Show G-code window in Preview scene."
 msgstr "プレビューシーンにG-codeウィンドウを表示します。"
+
+# AI Translated
+msgid "Show Legend"
+msgstr "凡例を表示"
+
+# AI Translated
+msgid "Show the legend in Preview scene."
+msgstr "プレビューシーンに凡例を表示します。"
+
+# AI Translated
+msgid "Show Print Summary"
+msgstr "印刷サマリーを表示"
+
+# AI Translated
+msgid "Show the print summary in Preview scene."
+msgstr "プレビューシーンに印刷サマリーを表示します。"
 
 msgid "Show Gridlines"
 msgstr "グリッドラインを表示"
@@ -8168,6 +9541,46 @@ msgstr ""
 msgid "Synchronization"
 msgstr "同期"
 
+# AI Translated
+msgid "Legend on the Left"
+msgstr "凡例を左に表示"
+
+# AI Translated
+msgid "Show the legend at the left edge of the Preview scene."
+msgstr "プレビューシーンの左端に凡例を表示します。"
+
+# AI Translated
+msgid "G-code Window on the Left"
+msgstr "G-codeウィンドウを左に表示"
+
+# AI Translated
+msgid "Show the G-code window at the left edge of the Preview scene."
+msgstr "プレビューシーンの左端にG-codeウィンドウを表示します。"
+
+# AI Translated
+msgid "Print Summary on the Left"
+msgstr "印刷サマリーを左に表示"
+
+# AI Translated
+msgid "Show the print summary at the left edge of the Preview scene."
+msgstr "プレビューシーンの左端に印刷サマリーを表示します。"
+
+# AI Translated
+msgid "G-code Window Above the Legend"
+msgstr "G-codeウィンドウを凡例の上に表示"
+
+# AI Translated
+msgid "When the legend and the G-code window are on the same side, show the G-code window first."
+msgstr "凡例とG-codeウィンドウが同じ側にある場合、G-codeウィンドウを上に表示します。"
+
+# AI Translated
+msgid "Preview Layout"
+msgstr "プレビューのレイアウト"
+
+# AI Translated
+msgid "Choose where the legend, the print summary and the G-code window stand in the Preview scene."
+msgstr "プレビューシーンでの凡例、印刷サマリー、G-codeウィンドウの位置を選択します。"
+
 msgid "The device cannot handle more conversations. Please retry later."
 msgstr "デバイスはこれ以上の通信を処理できません。後で再試行してください。"
 
@@ -8374,9 +9787,6 @@ msgstr ""
 msgid "Download waiting..."
 msgstr "ダウンロード待ち"
 
-msgid "Play"
-msgstr "再生"
-
 msgid "Open Folder"
 msgstr "フォルダを開く"
 
@@ -8564,9 +9974,6 @@ msgstr "進捗"
 msgid "Parts Skip"
 msgstr "パーツスキップ"
 
-msgid "Stop"
-msgstr "中止"
-
 msgid "Layer: N/A"
 msgstr "レイヤー: N/A"
 
@@ -8648,6 +10055,11 @@ msgstr "造形を取消し"
 
 msgid "Are you sure you want to stop this print?"
 msgstr "この印刷を停止してもよろしいですか？"
+
+# AI Translated
+msgctxt "Axis"
+msgid "Z"
+msgstr "Z"
 
 msgid "The printer is busy with another print job."
 msgstr "プリンターはビジーです。"
@@ -9418,9 +10830,6 @@ msgstr "カットコネクタ"
 msgid "Instance %d"
 msgstr "インスタンス %d"
 
-msgid "Layers"
-msgstr "積層"
-
 # AI Translated
 #. TRN Object list item: plate number, then instance number
 #, c-format, boost-format
@@ -9446,6 +10855,24 @@ msgstr ""
 
 msgid "Error loading shaders"
 msgstr "シェーダーの読込みにエラーが発生しました"
+
+#. TRN The OpenGL context could not be made current, so nothing can be drawn in the 3D view.
+msgid "OpenGL could not be activated for the 3D view, so it cannot be shown."
+msgstr ""
+
+#. TRN %1% is the name of a graphics card or display adapter as Windows reports it, such as "Microsoft Basic Display Adapter".
+#, boost-format
+msgid "The window is on a display driven by \"%1%\"."
+msgstr ""
+
+msgid "Make sure the display adapter driving this window's display is enabled and its driver is installed and up to date."
+msgstr ""
+
+msgid "If the computer has more than one graphics card, connecting the monitor to another one may help."
+msgstr ""
+
+msgid "If the problem remains, close any overlay or screen capture software and try again."
+msgstr ""
 
 # AI Translated
 # Needs human review: Rewrote a person's translation: Top shell layers named トップ (camera/alignment sense) while its pair Bottom is 底面
@@ -9733,10 +11160,6 @@ msgid "Tools"
 msgstr "ツール"
 
 # AI Translated
-msgid "G-code"
-msgstr "G-code"
-
-# AI Translated
 msgid "How the mode is labeled in the plate's IDEX/IQEX mode selector. Required — a mode with no name cannot be selected."
 msgstr "プレートのIDEX/IQEXモードセレクターに表示されるモード名です。必須項目で、名前のないモードは選択できません。"
 
@@ -9940,6 +11363,9 @@ msgstr "フィラメント使用量 (g)"
 
 msgid "Used Materials"
 msgstr "素材使用量"
+
+msgid "Cost"
+msgstr "コスト"
 
 msgid "Estimated time"
 msgstr "予測時間"
@@ -10298,6 +11724,9 @@ msgstr "プリンター情報を同期してプリセットを自動的に切り
 # AI Translated
 msgid "This project contains a model made in the Design tab and no other geometry. Enable \"CAD feature (experimental)\" in Preferences and restart to see and edit it; it is kept when the project is saved."
 msgstr "このプロジェクトには、デザインタブで作成されたモデルのみが含まれ、他のジオメトリはありません。表示して編集するには、設定で「CAD機能 (実験的)」を有効にして再起動してください。このモデルはプロジェクトの保存時に保持されます。"
+
+msgid "The invalid area has been removed, so please define it again using a valid polygon."
+msgstr ""
 
 msgid "Your object appears to be too large, do you want to scale it down to fit the print bed automatically?"
 msgstr "オブジェクトが大きすぎのようです、ベッドに合わせてスケールしますか？"
@@ -10964,6 +12393,9 @@ msgstr "体積: %1% mm³\n"
 msgid "Triangles: %1%\n"
 msgstr "三角形: %1% 個\n"
 
+msgid "Tips:"
+msgstr "ヒント:"
+
 # AI Translated
 msgid "Use \"Fix Model\" to repair the mesh."
 msgstr "メッシュを修復するには「モデルを修復」を使用してください。"
@@ -11214,6 +12646,9 @@ msgstr "CAD機能 (実験的)"
 # AI Translated
 msgid "With this option enabled, the Design tab is shown, where models can be built and edited parametrically. This feature is experimental and still under development."
 msgstr "このオプションを有効にすると、デザインタブが表示され、モデルをパラメトリックに作成・編集できます。この機能は実験的なもので、現在も開発中です。"
+
+msgid "Filament Grouping"
+msgstr "フィラメントグルーピング"
 
 msgid "Pop up to select filament grouping mode"
 msgstr "フィラメントグルーピングモード選択のポップアップ"
@@ -11513,6 +12948,44 @@ msgstr ""
 "開いた後でも、プレビューで表示タイプを切り替えられます。"
 
 # AI Translated
+msgid "Preview navigation"
+msgstr "プレビューのナビゲーション"
+
+# AI Translated
+msgid ""
+"How to move through the sliced preview.\n"
+"Classic: the layer slider on the right and the move slider at the bottom.\n"
+"Timeline: one bar at the bottom on the print-time axis, with an overview of the whole print, a zoomed ribbon around the current move, playback of the print and the marks of the layers."
+msgstr ""
+"プレビュー内の移動方法。\n"
+"クラシック：右に積層スライダー、下に移動スライダー。\n"
+"タイムライン：印刷時間の軸に沿った下部の1本のバー。印刷全体の概要、現在の移動の周りを拡大したリボン、印刷の再生、積層のマークを備えます。"
+
+msgid "Classic"
+msgstr "クラシック"
+
+# AI Translated
+msgid "Timeline"
+msgstr "タイムライン"
+
+msgid "Simplify preview while dragging"
+msgstr ""
+
+msgid ""
+"What the sliced preview draws while you drag the camera or a preview slider, or zoom with the mouse wheel, so that large prints stay responsive. The full toolpaths are restored as soon as you let go.\n"
+"Off: the full toolpaths.\n"
+"Solid model: the sliced objects and the prime tower as solid shapes in the colors of the current view, cut to the visible layer range, with its bottom and top layers and the supports drawn as toolpaths. Negative volumes are not cut out. A print made object by object, or one on a belt printer, keeps its full toolpaths.\n"
+"Shell only: every layer without its sparse infill, internal solid infill, internal bridges and gap fill, which lie under the walls and skins. Walls, top and bottom surfaces, bridges, supports and the prime tower are drawn whole, so the print looks the same from outside.\n"
+"The bottom and top layers of the visible range are always drawn whole; a layer with no infill of its own, as with infill combination, takes the layers down to the nearest one with infill along."
+msgstr ""
+
+msgid "Solid model"
+msgstr ""
+
+msgid "Shell only"
+msgstr ""
+
+# AI Translated
 msgid "Dim lower layers"
 msgstr "下の積層を暗くする"
 
@@ -11732,6 +13205,10 @@ msgid "Draw the toolpaths of filaments whose color is partly transparent as see-
 msgstr "色が部分的に透明なフィラメントのツールパスを、3Dビューでオブジェクトを描画する場合と同様に、透けて見えるように描画します。オフにすると、すべてのフィラメントを不透明で描画します。"
 
 # AI Translated
+msgid "Realistic View"
+msgstr "リアルビュー"
+
+# AI Translated
 msgid "Phong shading"
 msgstr "フォンシェーディング"
 
@@ -11794,6 +13271,27 @@ msgid ""
 msgstr ""
 "リアルビューで、プレビューのツールパスを光沢のあるプラスチックのようにハイライト表示します。\n"
 "オフの場合、半透明のフィラメントはつや消しになり、不透明なものは通常ビューのハイライトのままです。"
+
+msgid "Persistent"
+msgstr ""
+
+msgid "When Outline is enabled in the 3D canvas menu, outlines visible objects even when they are not selected."
+msgstr ""
+
+msgid "The configured outline color is invalid."
+msgstr ""
+
+msgid "Persistent color"
+msgstr ""
+
+msgid "Choose the color of the persistent outlines of unselected objects."
+msgstr ""
+
+msgid "Selection color"
+msgstr ""
+
+msgid "Choose the color of the outlines of selected objects."
+msgstr ""
 
 # AI Translated
 # Needs human review: Rewrote a person's translation: Left untranslated
@@ -12404,16 +13902,16 @@ msgstr "ユーザープリセット"
 msgid "Preset Inside Project"
 msgstr "プロジェクトプリセット"
 
-# AI Translated
-msgid "Copies all inherited values from the parent into this preset and removes the parent relationship. Presets compatible only with the parent may become unsupported."
-msgstr "親プリセットから継承したすべての値をこのプリセットにコピーし、親との継承関係を解除します。親プリセットとのみ互換性のあるプリセットは、サポートされなくなる場合があります。"
-
 msgid "Detach from parent"
 msgstr "親から分離"
 
 # AI Translated
 msgid "Save without parent"
 msgstr "親なしで保存"
+
+# AI Translated
+msgid "Copies all inherited values from the parent into this preset and removes the parent relationship. Presets compatible only with the parent may become unsupported."
+msgstr "親プリセットから継承したすべての値をこのプリセットにコピーし、親との継承関係を解除します。親プリセットとのみ互換性のあるプリセットは、サポートされなくなる場合があります。"
 
 # AI Translated
 msgid "Unique preset"
@@ -13590,6 +15088,9 @@ msgstr "壁面"
 msgid "Top/bottom shells"
 msgstr "上面/底面シェル"
 
+msgid "Speed definition"
+msgstr ""
+
 msgid "First layer speed"
 msgstr "1層目の速度"
 
@@ -13606,6 +15107,9 @@ msgstr "オーバーハングとは、壁の線幅のうち支持されていな
 
 msgid "Set speed for external and internal bridges"
 msgstr "外部および内部ブリッジの速度を設定"
+
+msgid "Set volumetric speed for external and internal bridges"
+msgstr ""
 
 msgid "Travel speed"
 msgstr "移動速度"
@@ -13828,6 +15332,9 @@ msgstr "フィラメント終了G-code"
 msgid "Wipe tower parameters"
 msgstr "ワイプタワーのパラメータ"
 
+msgid "Prime volume"
+msgstr "プライム量"
+
 msgid "Multi Filament"
 msgstr "マルチフィラメント"
 
@@ -13915,6 +15422,12 @@ msgstr "選択したプリンターは庫内温度の制御に対応していま
 # AI Translated
 msgid "Set nonzero volumetric speed coefficients before enabling adaptive volumetric speed."
 msgstr "アダプティブ体積速度を有効にする前に、「最大体積速度の多項式係数」を0以外の値に設定してください。"
+
+msgid "Select wipe tower Type 1 in the printer settings to use this setting."
+msgstr ""
+
+msgid "Select wipe tower Type 1 on a printer whose extruder holds more than one nozzle to use this setting."
+msgstr ""
 
 # AI Translated
 msgid "Enable multitool ramming to edit this setting."
@@ -14459,6 +15972,11 @@ msgctxt "Nozzle flow type"
 msgid "XHF"
 msgstr "XHF"
 
+#. TRN Printer settings extruder tab: the extruder's name, e.g. "Extruder 2", and its nozzle flow tag, e.g. "HF".
+#, c-format, boost-format
+msgid "%s: %s"
+msgstr ""
+
 # AI Translated
 msgid "No modifications need to be copied."
 msgstr "コピーが必要な変更はありません。"
@@ -14476,6 +15994,11 @@ msgstr "%sのパラメータを変更"
 #, c-format, boost-format
 msgid "Do you want to modify the following parameters of the %s to that of the %s?"
 msgstr "%sの以下のパラメータを%sの値に変更しますか？"
+
+#. TRN %1% is the extruder (or nozzle variant) the values are copied from, %2% the list of those they are copied to, as the switch names them, e.g. "T2 HF, T3 HF".
+#, boost-format
+msgid "Do you want to copy the following parameters of %1% to %2%?"
+msgstr ""
 
 msgid "Click to reset current value and attach to the global value."
 msgstr "現在値をデフォルト値に戻します。"
@@ -14632,6 +16155,15 @@ msgid ""
 msgstr ""
 "\n"
 "変更したプリセットの値を破棄することも、変更した値を新しいプロジェクトに引き継ぐこともできます"
+
+msgid "Click the compare button to see the full value."
+msgstr ""
+
+msgid "Process settings"
+msgstr ""
+
+msgid "Compare the full values"
+msgstr ""
 
 # AI Translated
 # Needs human review: Rewrote a person's translation: Extruder rendered エクストルーダー instead of the glossary 押出機
@@ -15287,6 +16819,18 @@ msgid "Scroll slider 5x faster"
 msgstr "スライダーを5倍速でスクロール"
 
 # AI Translated
+msgid "Step the timeline 5x faster"
+msgstr "タイムラインを5倍の幅で移動"
+
+# AI Translated
+msgid "Scroll the timeline 5x faster"
+msgstr "タイムラインを5倍速でスクロール"
+
+# AI Translated
+msgid "Zoom the ribbon of the timeline"
+msgstr "タイムラインのリボンをズーム"
+
+# AI Translated
 msgid "Not customizable"
 msgstr "カスタマイズ不可"
 
@@ -15420,10 +16964,6 @@ msgstr "CA 証明書ファイルを開く"
 msgid "HTTPS CA file is optional. It is only needed if you use HTTPS with a self-signed certificate."
 msgstr "HTTPS CAファイルはオプションです。自己署名証明書を使用する場合のみ必要です。"
 
-# AI Translated
-msgid "This system uses HTTPS certificates from the system Certificate Store or Keychain. To use a custom CA file, import it there."
-msgstr "このシステムでは、システムの証明書ストアまたはキーチェーンのHTTPS証明書を使用します。カスタムCAファイルを使用するには、そこにインポートしてください。"
-
 msgid "Printer model"
 msgstr "プリンターモデル"
 
@@ -15442,6 +16982,10 @@ msgstr "接続"
 
 msgid "Manual Setup"
 msgstr "手動セットアップ"
+
+# AI Translated
+msgid "This system uses HTTPS certificates from the system Certificate Store or Keychain. To use a custom CA file, import it there."
+msgstr "このシステムでは、システムの証明書ストアまたはキーチェーンのHTTPS証明書を使用します。カスタムCAファイルを使用するには、そこにインポートしてください。"
 
 msgid "IP and Access Code Verified! You may close the window"
 msgstr "IPとアクセスコードが確認されました！ウィンドウを閉じてください"
@@ -16031,6 +17575,9 @@ msgstr "プライムタワーが除外エリアに近すぎます。印刷中に
 msgid "Prime tower is too close to the clumping detection area. There may be collisions when printing."
 msgstr "プライムタワーがクランピング検出エリアに近すぎます。印刷中に衝突が発生する可能性があります。"
 
+msgid "The extruder printable areas share no common area, so the prime tower cannot be printed.\n"
+msgstr ""
+
 # AI Translated
 # Needs human review: Unsettled glossary term (⚠) "Prime tower / Wipe tower": this entry uses "プライムタワー"; align it once the term is settled.
 msgid "Prime tower is partially outside the printable area, and it cannot be printed.\n"
@@ -16047,6 +17594,23 @@ msgstr "推奨ノズル温度範囲が無効です。下限は上限より低く
 # AI Translated
 msgid "If you still want to print, you can enable the option in Preferences / Behaviour / Prepare / Remove mixed temperature restriction."
 msgstr "それでも印刷する場合は、「設定 / 動作 / 準備 / 混合温度制限を解除」のオプションを有効にできます。"
+
+msgid "A prime tower requires that all objects have the same layer height."
+msgstr "プライムタワーを使用するには、全てのオブジェクトが同じ積層ピッチを使う必要があります。"
+
+msgid "A prime tower requires that all objects are printed over the same number of raft layers."
+msgstr "プライムタワーを使用するには、全てのオブジェクトが同じラフト層数を使う必要があります。"
+
+# AI Translated
+# Needs human review: Unsettled glossary term (⚠) "Prime tower / Wipe tower": this entry uses "プライムタワー"; align it once the term is settled.
+msgid "The prime tower is only supported for multiple objects if they are printed with the same support_top_z_distance."
+msgstr "プライムタワーは、複数のオブジェクトが同じsupport_top_z_distanceで印刷される場合にのみ対応しています。"
+
+msgid "A prime tower requires that all objects are sliced with the same layer height."
+msgstr "プライムタワーを使用するには、全てのオブジェクトが同じ積層ピッチを使う必要があります。"
+
+msgid "The prime tower is only supported if all objects have the same variable layer height."
+msgstr "プライムタワーを使用するには、全てのオブジェクトが同じ可変積層ピッチを持つ必要があります。"
 
 msgid "No extrusions under current settings."
 msgstr "現在の設定では造形しません。"
@@ -16135,6 +17699,10 @@ msgstr "ベルトパージタワーが有効ですが、プロジェクトにパ
 msgid "The project contains multiple managed belt purge towers. Reload the plate or toggle the belt purge tower off and on to regenerate it."
 msgstr "プロジェクトに管理対象のベルトパージタワーが複数含まれています。プレートを再読み込みするか、ベルトパージタワーをオフにしてから再度オンにして再生成してください。"
 
+#. TRN "Precise Z height" is a print setting, "prime tower" the tower that purges the nozzle between filaments.
+msgid "Precise Z height is not applied: with the prime tower, objects of different heights that use variable layer height have to share their layers."
+msgstr ""
+
 msgid "Enabling both precise Z height and the prime tower may cause slicing errors."
 msgstr "正確なZ高さとプライムタワーの両方を有効にするとスライスエラーが発生する可能性があります。"
 
@@ -16155,6 +17723,11 @@ msgstr "複数の素材の場合、スパイラルモードを使用できませ
 msgid "Spiral vase mode needs no sparse infill, one wall loop and no top shell layers, but the object %1% uses other values, so it will not print as a continuous spiral."
 msgstr "スパイラルモードにはスパース インフィルなし、壁面層数1、上面層数0が必要ですが、オブジェクト %1% の設定値はこれと異なるため、連続したスパイラルとして造形されません。"
 
+#. TRN %1% is the object name.
+#, boost-format
+msgid "The sparse infill of the object %1% uses the Crossing strategy with more than 3 lines. Its walls overlap over a large area at every crossing, which can over-extrude there and make the nozzle scrape the infill. Use the Non-crossing strategy or fewer lines."
+msgstr ""
+
 #, boost-format
 msgid "While the object %1% itself fits the build volume, it exceeds the maximum build volume height because of material shrinkage compensation."
 msgstr "オブジェクト %1% 自体はビルドボリュームに適合していますが、材料の収縮補正のため、ビルドボリュームの最大の高さを超えています。"
@@ -16174,6 +17747,9 @@ msgstr "オブジェクト %1% がビルドボリュームの最大高さを超�
 # Needs human review: Rewrote a person's translation: The setting was named differently from its label (可変積層ピッチ).
 msgid "Variable layer height is not supported with Organic supports."
 msgstr "可変積層ピッチはオーガニックサポートではサポートされていません。"
+
+msgid "The brim filament cannot be a mixed filament."
+msgstr ""
 
 # AI Translated
 # Needs human review: Unsettled glossary term (⚠) "Prime tower / Wipe tower": this entry uses "ワイプタワー"; align it once the term is settled.
@@ -16208,23 +17784,6 @@ msgstr "[アダプティブ積層ピッチ]を使用する時に、プライム�
 
 msgid "A prime tower requires any “support gap” to be a multiple of layer height."
 msgstr "プライムタワーを使用するにはサポートとのギャップが積層ピッチの整数倍である必要があります。"
-
-msgid "A prime tower requires that all objects have the same layer height."
-msgstr "プライムタワーを使用するには、全てのオブジェクトが同じ積層ピッチを使う必要があります。"
-
-msgid "A prime tower requires that all objects are printed over the same number of raft layers."
-msgstr "プライムタワーを使用するには、全てのオブジェクトが同じラフト層数を使う必要があります。"
-
-# AI Translated
-# Needs human review: Unsettled glossary term (⚠) "Prime tower / Wipe tower": this entry uses "プライムタワー"; align it once the term is settled.
-msgid "The prime tower is only supported for multiple objects if they are printed with the same support_top_z_distance."
-msgstr "プライムタワーは、複数のオブジェクトが同じsupport_top_z_distanceで印刷される場合にのみ対応しています。"
-
-msgid "A prime tower requires that all objects are sliced with the same layer height."
-msgstr "プライムタワーを使用するには、全てのオブジェクトが同じ積層ピッチを使う必要があります。"
-
-msgid "The prime tower is only supported if all objects have the same variable layer height."
-msgstr "プライムタワーを使用するには、全てのオブジェクトが同じ可変積層ピッチを持つ必要があります。"
 
 msgid "One or more object were assigned an extruder that the printer does not have."
 msgstr "1つ以上のオブジェクトに、プリンターにない押出機が割り当てられました。"
@@ -17394,15 +18953,16 @@ msgstr "壁の線幅の87%が支持されていないときの目標速度です
 msgid ""
 "Speed of the externally visible bridge extrusions.\n"
 "\n"
-"In addition, if Slow down for curled perimeters is disabled, it will be the print speed of overhang walls that are supported by less than 13%, whether they are part of a bridge or an overhang."
-msgstr ""
-"外部から見えるブリッジ押出の速度です。\n"
+"In addition, if Slow down for curled perimeters is disabled, it will be the print speed of overhang walls that are supported by less than 13%, whether they are part of a bridge or an overhang.\n"
 "\n"
-"さらに、「カールした外周のスローダウン」が無効な場合、ブリッジかオーバーハングかに関わらず、支持率13%未満のオーバーハング壁の印刷速度になります。"
+"The resulting speed is limited by the filament's \"Max volumetric speed\" and \"Max external volumetric speed\"."
+msgstr ""
 
-# AI Translated
-msgid "Speed of internal bridges. If the value is expressed as a percentage, it will be calculated based on the bridge_speed. Default value is 150%."
-msgstr "内部ブリッジの速度です。値を%で指定した場合、bridge_speedを基準に計算されます。デフォルト値は150%です。"
+msgid ""
+"Speed of internal bridges. If the value is expressed as a percentage, it will be calculated based on the bridge_speed. Default value is 150%.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
+msgstr ""
 
 # AI Translated
 # Needs human review: Rewrote a person's translation: Ungrammatical.
@@ -17506,6 +19066,11 @@ msgstr "ブリムを結合"
 # AI Translated
 msgid "Combine multiple brims into one when they are close to each other. This can improve brim adhesion."
 msgstr "複数のブリムが互いに近接している場合に1つに結合します。ブリムの密着性を高められます。"
+
+msgid ""
+"Filament to print the brim.\n"
+"\"Default\" prints it with the first filament that prints the object on the first layer."
+msgstr ""
 
 msgid "Brim ears"
 msgstr "ブリムイヤー"
@@ -17990,15 +19555,20 @@ msgstr "内部ソリッドインフィルのラインパターン：「狭い内
 msgid "Line width of outer wall. If expressed as a %, it will be computed over the nozzle diameter."
 msgstr "外壁の線幅です。%で指定した場合、ノズル径に対して計算されます。"
 
-msgid "This is the printing speed for the outer walls of parts. These are generally printed slower than inner walls for higher quality."
-msgstr "外壁の造形速度です。普段は内壁より遅い速度を指定し、仕上がりが良くなります。"
+msgid ""
+"This is the printing speed for the outer walls of parts. These are generally printed slower than inner walls for higher quality.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\" and \"Max external volumetric speed\"."
+msgstr ""
 
 msgid "Small perimeters"
 msgstr "小さな外周"
 
-# AI Translated
-msgid "This separate setting will affect the speed of perimeters having radius <= small_perimeter_threshold (usually holes). If expressed as percentage (for example: 80%) it will be calculated on the outer wall speed setting above."
-msgstr "この個別の設定は、半径がsmall_perimeter_threshold以下の外周 (通常は穴) の速度に影響します。パーセント (例: 80%) で指定した場合、上の外壁速度の設定を基準に計算されます。"
+msgid ""
+"This separate setting will affect the speed of perimeters having radius <= small_perimeter_threshold (usually holes). If expressed as percentage (for example: 80%) it will be calculated on the outer wall speed setting above.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\" and, on outer walls, \"Max external volumetric speed\"."
+msgstr ""
 
 msgid "Small perimeters threshold"
 msgstr "小さな外周のしきい値"
@@ -18011,9 +19581,11 @@ msgstr "小さな外周の長さのしきい値を設定します。デフォル
 msgid "Small support perimeters"
 msgstr "小さなサポート外周"
 
-# AI Translated
-msgid "Same as \"Small perimeters\", but for supports. This separate setting will affect the speed of support for areas <= `small_support_perimeter_threshold`. If expressed as a percentage (for example: 80%), it will be calculated on the support or support interface speed setting above."
-msgstr "「小さな外周」と同様ですが、サポート用です。この個別の設定は、`small_support_perimeter_threshold`以下の領域のサポート速度に影響します。パーセント (例: 80%) で指定した場合、上のサポートまたはサポート接触面の速度設定を基準に計算されます。"
+msgid ""
+"Same as \"Small perimeters\", but for supports. This separate setting will affect the speed of support for areas <= `small_support_perimeter_threshold`. If expressed as a percentage (for example: 80%), it will be calculated on the support or support interface speed setting above.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
+msgstr ""
 
 # AI Translated
 msgid "Small support perimeters threshold"
@@ -18022,6 +19594,82 @@ msgstr "小さなサポート外周のしきい値"
 # AI Translated
 msgid "This sets the threshold for small support perimeter length. The default threshold is 0mm."
 msgstr "小さなサポート外周の長さのしきい値を設定します。デフォルトのしきい値は0mmです。"
+
+msgid "Volumetric speeds"
+msgstr ""
+
+msgid ""
+"Set the speed of each feature as a volumetric flow (mm³/s) instead of a linear speed (mm/s). Each line is then printed at its feature's flow divided by the line's cross section, so lines of different width or height extrude the same flow. A volumetric speed expressed as a percentage is calculated on the filament's \"Max volumetric speed\", which still limits every speed, as \"Max external volumetric speed\" does for the visible features.\n"
+"\n"
+"Small perimeter, overhang, ironing and travel speeds keep their own settings, applied over the resulting speeds. Calibration prints ignore this option."
+msgstr ""
+
+msgid ""
+"Volumetric flow of this feature when volumetric speeds are enabled. If expressed as a percentage, it is calculated on the filament's \"Max volumetric speed\".\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
+msgstr ""
+
+msgid ""
+"Volumetric flow of this feature when volumetric speeds are enabled. If expressed as a percentage, it is calculated on the filament's \"Max volumetric speed\".\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\" and, on outer walls, \"Max external volumetric speed\"."
+msgstr ""
+
+msgid ""
+"Volumetric flow of this feature when volumetric speeds are enabled. If expressed as a percentage, it is calculated on the filament's \"Max volumetric speed\".\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\" and \"Max external volumetric speed\"."
+msgstr ""
+
+msgid ""
+"Volumetric flow of this feature when volumetric speeds are enabled. If expressed as a percentage, it is calculated on the filament's \"Max volumetric speed\".\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\" and, unless the surface is ironed, \"Max external volumetric speed\"."
+msgstr ""
+
+msgid "First layer volumetric speed"
+msgstr ""
+
+msgid "mm³/s or %"
+msgstr ""
+
+msgid "First layer infill"
+msgstr "1層目インフィル"
+
+msgid "First layer infill volumetric speed"
+msgstr ""
+
+# AI Translated
+msgid "Outer wall volumetric speed"
+msgstr "外壁の体積速度"
+
+msgid "Inner wall volumetric speed"
+msgstr ""
+
+msgid "Sparse infill volumetric speed"
+msgstr ""
+
+msgid "Internal solid infill volumetric speed"
+msgstr ""
+
+msgid "Top surface volumetric speed"
+msgstr ""
+
+msgid "Gap infill volumetric speed"
+msgstr ""
+
+msgid "Support volumetric speed"
+msgstr ""
+
+msgid "Support interface volumetric speed"
+msgstr ""
+
+msgid "External bridge volumetric speed"
+msgstr ""
+
+msgid "Internal bridge volumetric speed"
+msgstr ""
 
 msgid "Walls printing order"
 msgstr "壁の印刷順序"
@@ -18374,6 +20022,15 @@ msgstr "フィラメントフラッシュ時の体積速度。0は最大体積�
 
 msgid "This setting is the volume of filament that can be melted and extruded per second. Printing speed is limited by max volumetric speed, in case of too high and unreasonable speed setting. This value cannot be zero."
 msgstr "この設定は、単位時間で押出できるフィラメントの体積を示します。造形速度はこのパラメータにも制限されています。0に設定できません。"
+
+msgid "Max external volumetric speed"
+msgstr ""
+
+msgid ""
+"Lower volumetric speed limit for the visible external features: outer walls, external bridges and overhang walls, and top surfaces that are not ironed. It applies on top of the max volumetric speed. 0 means no extra limit.\n"
+"\n"
+"Set it to the highest flow at which this material still prints glossy, to keep the surface finish while the rest of the print runs at the max volumetric speed."
+msgstr ""
 
 msgid "Filament load time"
 msgstr "フィラメントロード時間"
@@ -18820,6 +20477,22 @@ msgstr "マルチラインフィル"
 msgid "Using multiple lines for the infill pattern, if supported by infill pattern."
 msgstr "充填パターンが対応している場合は、複数のラインを使って充填します。"
 
+msgid "Sparse infill strategy"
+msgstr ""
+
+msgid ""
+"How the lines of the Grid, Triangles, Tri-hexagon, Cubic, Quarter Cubic, Adaptive Cubic and Support Cubic patterns meet.\n"
+" - Default: crossing with a single line, non-crossing with multiline infill.\n"
+" - Crossing: the lines run straight across each other. With multiline infill, the lines of two walls overlap where they cross.\n"
+" - Non-crossing: the lines turn back where they meet instead of crossing, so the walls touch without overlapping."
+msgstr ""
+
+msgid "Crossing"
+msgstr ""
+
+msgid "Non-crossing"
+msgstr ""
+
 # AI Translated
 msgid "Adaptive density (experimental)"
 msgstr "アダプティブ密度 (実験的)"
@@ -19079,16 +20752,17 @@ msgstr "1層目の高さ"
 msgid "Height of the first layer. Making the first layer height thicker can improve build plate adhesion."
 msgstr "1層目の高さです。高さを大きくすればプレートとの接着性が良くなります。"
 
-# AI Translated
-msgid "This is the speed for the walls and brim of the first layer."
-msgstr "1層目の壁とブリムの造形速度です。"
+msgid ""
+"This is the speed for the walls and brim of the first layer.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\" and, on outer walls, \"Max external volumetric speed\"."
+msgstr ""
 
-msgid "First layer infill"
-msgstr "1層目インフィル"
-
-# AI Translated
-msgid "This is the speed for the first layer except for walls and brim, such as infill, gap fill and support."
-msgstr "1層目の壁とブリムを除く部分 (インフィル、隙間充填、サポートなど) の造形速度です。"
+msgid ""
+"This is the speed for the first layer except for walls and brim, such as infill, gap fill and support.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
+msgstr ""
 
 # AI Translated
 msgid "First layer travel speed"
@@ -19306,9 +20980,6 @@ msgstr ""
 "Voronoi: 表面をボロノイセルに分割し、それぞれをランダムな量だけ変位させます。パッチワーク状のテクスチャになります。\n"
 "Ripple: 元のパスの左右に波打つ一様なさざ波パターンです。繰り返しパターンで、織物のような見た目になります。"
 
-msgid "Classic"
-msgstr "クラシック"
-
 msgid "Perlin"
 msgstr "Perlin"
 
@@ -19404,10 +21075,11 @@ msgstr "積層と外周"
 msgid "Don't print gap fill with a length is smaller than the threshold specified (in mm). This setting applies to top, bottom and solid infill and, if using the classic perimeter generator, to wall gap fill."
 msgstr "指定したしきい値 (mm) より短い隙間充填を印刷しません。この設定は上面、底面、ソリッドインフィルに適用され、クラシック壁面生成器を使用している場合は壁面の隙間充填にも適用されます。"
 
-# AI Translated
-# Needs human review: Rewrote a person's translation: ギャップ for the glossary Gap fill (隙間充填).
-msgid "This is the speed for gap infill. Gaps usually have irregular line width and should be printed more slowly."
-msgstr "隙間充填時の速度です。隙間の幅が不規則なので、遅くするのが推奨です。"
+msgid ""
+"This is the speed for gap infill. Gaps usually have irregular line width and should be printed more slowly.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
+msgstr ""
 
 msgid "Precise Z height"
 msgstr "正確なZの高さ"
@@ -19981,8 +21653,11 @@ msgstr "上面/底面ソリッドインフィルと壁面の重なり"
 msgid "Top solid infill area is enlarged slightly to overlap with wall for better bonding and to minimize the appearance of pinholes where the top infill meets the walls. A value of 25-30% is a good starting point, minimizing the appearance of pinholes. The percentage value is relative to the inner wall line width."
 msgstr "上面ソリッドインフィルの領域をわずかに広げて壁面と重ねることで、接着を改善し、上面インフィルと壁面の境目にできるピンホールを目立たなくします。25〜30%が良い出発点で、ピンホールを目立たなくできます。パーセント値は内壁の線幅に対する相対値です。"
 
-msgid "This is the speed for internal sparse infill."
-msgstr "スパース インフィルの造形速度です。"
+msgid ""
+"This is the speed for internal sparse infill.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
+msgstr ""
 
 msgid "Inherits profile"
 msgstr "プロファイルを継承"
@@ -20089,8 +21764,11 @@ msgstr "アイロン時の線間隔です。"
 msgid "The distance to keep from the edges. A value of 0 sets this to half of the nozzle diameter."
 msgstr "縁から空ける距離です。0にすると、ノズル径の半分に設定されます。"
 
-msgid "This is the print speed for ironing lines."
-msgstr "アイロン時の造形速度です。"
+msgid ""
+"This is the print speed for ironing lines.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
+msgstr ""
 
 msgid "Ironing angle offset"
 msgstr "アイロン角度オフセット"
@@ -20428,6 +22106,10 @@ msgstr "3HUMP_EI"
 msgid "DAA"
 msgstr "DAA"
 
+msgctxt "Axis"
+msgid "X"
+msgstr "X"
+
 # AI Translated
 msgid ""
 "Resonant frequency for the X axis input shaper.\n"
@@ -20442,6 +22124,10 @@ msgstr ""
 
 msgid "Hz"
 msgstr "Hz"
+
+msgctxt "Axis"
+msgid "Y"
+msgstr "Y"
 
 # AI Translated
 msgid ""
@@ -20749,8 +22435,11 @@ msgstr ""
 msgid "Line width of inner wall. If expressed as a %, it will be computed over the nozzle diameter."
 msgstr "内壁の線幅です。%で指定した場合、ノズル径に対して計算されます。"
 
-msgid "This is the speed for inner walls."
-msgstr "内壁の造形速度です。"
+msgid ""
+"This is the speed for inner walls.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
+msgstr ""
 
 msgid "This is the number of walls per layer."
 msgstr "壁面の層数です。"
@@ -21303,6 +22992,15 @@ msgstr ""
 "\n"
 "「外側/内側」や「内側/外側/内側」の印刷順序では、リトラクション回復の直後に外周が印刷される可能性が高いため、この設定が有効です。"
 
+msgid "Retract after outer wall"
+msgstr ""
+
+msgid ""
+"Always retract when the nozzle leaves an outer wall, even if the travel is shorter than the travel distance threshold.\n"
+"\n"
+"Without a retraction, a very short travel, for example to gap infill inside a thin wall, can drag the end of the outer wall inward and leave a visible dent at the seam."
+msgstr ""
+
 msgid "Wipe speed"
 msgstr "拭き上げ速度"
 
@@ -21432,10 +23130,11 @@ msgstr ""
 msgid "Line width of internal solid infill. If expressed as a %, it will be computed over the nozzle diameter."
 msgstr "内部ソリッドインフィルの線幅です。%で指定した場合、ノズル径に対して計算されます。"
 
-# AI Translated
-# Needs human review: Rewrote a person's translation: dropped "not including the top or bottom surface"
-msgid "This is the speed for internal solid infill, not including the top or bottom surface."
-msgstr "上面と底面を除く、内部ソリッド インフィルの造形速度です。"
+msgid ""
+"This is the speed for internal solid infill, not including the top or bottom surface.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
+msgstr ""
 
 msgid "This enables spiraling, which smooths out the Z moves of the outer contour and turns a solid model into a single walled print with solid bottom layers. The final generated model has no seam."
 msgstr "スパイラルモードでは、輪郭面を一筆書きで造形します。Z方向の移動に段差がないので、継ぎ目はありません。"
@@ -22006,8 +23705,11 @@ msgstr "底部接触面間隔"
 msgid "This is the spacing of bottom interface lines. 0 means solid interface."
 msgstr "底部接触面を造形する時の線の距離です。0はソリッド接触面です。"
 
-msgid "This is the speed for support interfaces."
-msgstr "サポート接触面の造形速度です。"
+msgid ""
+"This is the speed for support interfaces.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
+msgstr ""
 
 msgid "Base pattern"
 msgstr "基本パターン"
@@ -22053,8 +23755,11 @@ msgstr "通常サポート拡大"
 msgid "Expand (+) or shrink (-) the horizontal span of normal support."
 msgstr "+/-でサポートの水平サイズを調整します。"
 
-msgid "This is the speed for support."
-msgstr "サポートの造形速度です。"
+msgid ""
+"This is the speed for support.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
+msgstr ""
 
 # AI Translated
 msgid ""
@@ -22453,8 +24158,11 @@ msgstr "アクティブなフィラメントの押出ロールが変更された
 msgid "Line width for top surfaces. If expressed as a %, it will be computed over the nozzle diameter."
 msgstr "上面の線幅です。%で指定した場合、ノズル径に対して計算されます。"
 
-msgid "This is the speed for solid top surface infill."
-msgstr "上面のインフィルの造形速度です。"
+msgid ""
+"This is the speed for solid top surface infill.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\" and, unless the surface is ironed, \"Max external volumetric speed\"."
+msgstr ""
 
 # AI Translated
 # Needs human review: Rewrote a person's translation: トップ面 for Top; glossary Top = 上面, and the pair Bottom shell layers is 底面層数.
@@ -22589,9 +24297,6 @@ msgstr "フラッシュ倍率 (高速モード)"
 # AI Translated
 msgid "The flush multiplier used in fast purge mode."
 msgstr "高速フラッシュモードで使用するフラッシュ倍率です。"
-
-msgid "Prime volume"
-msgstr "プライム量"
 
 # AI Translated
 # Needs human review: Rewrote a person's translation: described as the flush volume; the setting is the prime volume
@@ -24254,10 +25959,6 @@ msgid "Retraction length still applied to the incoming extruder from when it was
 msgstr "切り替え後の押出機に、パーキング時から適用されたままのリトラクション長さです。"
 
 # AI Translated
-msgid "Outer wall volumetric speed"
-msgstr "外壁の体積速度"
-
-# AI Translated
 msgid "Volumetric speed used for the outer wall."
 msgstr "外壁に使用する体積速度。"
 
@@ -25673,6 +27374,14 @@ msgstr ""
 "スケールオプションを有効にすると（推奨）、現在のノズル径と適切な積層ピッチに合わせてサイズが動的に調整され、テストの精度と読み取りやすさが向上します。\n"
 "参照モデルをそのままの状態で造形したい場合のみ、スケールを無効にしてください。"
 
+msgid "Filament: "
+msgstr ""
+
+#. TRN %1% is a filament preset name, %2% the number of the extruder that prints it.
+#, boost-format
+msgid "%1% (Extruder %2%)"
+msgstr ""
+
 msgid "PA Calibration"
 msgstr "PAキャリブレーション"
 
@@ -25740,27 +27449,6 @@ msgstr "ベルトプリンターではまだ使用できません。代わりに
 
 msgid "Temperature calibration"
 msgstr "温度キャリブレーション"
-
-msgid "PLA"
-msgstr "PLA"
-
-msgid "ABS/ASA"
-msgstr "ABS/ASA"
-
-msgid "PETG"
-msgstr "PETG"
-
-msgid "PCTG"
-msgstr "PCTG"
-
-msgid "TPU"
-msgstr "TPU"
-
-msgid "PA-CF"
-msgstr "PA-CF"
-
-msgid "PET-CF"
-msgstr "PET-CF"
 
 msgid "Test model"
 msgstr "テストモデル"
@@ -30299,6 +31987,18 @@ msgid "Constraints"
 msgstr "拘束"
 
 # AI Translated
+msgid "No constraints yet"
+msgstr "まだ拘束がありません"
+
+# AI Translated
+msgid "Zoom to selection"
+msgstr "選択項目にズーム"
+
+# AI Translated
+msgid "Delete constraint"
+msgstr "拘束を削除"
+
+# AI Translated
 msgid "Feature tree"
 msgstr "フィーチャーツリー"
 
@@ -30331,10 +32031,6 @@ msgstr "下へ移動"
 # AI Translated
 msgid "Show / hide"
 msgstr "表示 / 非表示"
-
-# AI Translated
-msgid "Zoom to selection"
-msgstr "選択項目にズーム"
 
 # AI Translated
 msgid "Check interference — find overlapping bodies"
@@ -30511,6 +32207,11 @@ msgstr[0] "自由度 %d"
 #, c-format, boost-format
 msgid "Sketch %d"
 msgstr "スケッチ%d"
+
+#. TRN %1% is the name of the sketch being edited, as its Feature tree row shows it.
+#, boost-format
+msgid "Editing: %1%   ·   N = look normal to the plane   ·   Confirm or Cancel in the toolbar"
+msgstr ""
 
 # AI Translated
 #, c-format, boost-format
@@ -31201,9 +32902,8 @@ msgstr "角をドラッグしてスケール、中心をドラッグして移動
 msgid "  ·  Esc goes back to Select"
 msgstr "  ·  Escで選択ツールに戻る"
 
-# AI Translated
-msgid "  ·  click a constraint badge to remove it"
-msgstr "  ·  拘束バッジをクリックして削除"
+msgid "  ·  click a constraint badge to select it"
+msgstr ""
 
 # AI Translated
 #, c-format, boost-format
@@ -31665,13 +33365,10 @@ msgstr "拘束"
 msgid "Constraints (%d)"
 msgstr "拘束 (%d)"
 
-# AI Translated
-msgid "No constraints yet"
-msgstr "まだ拘束がありません"
-
-# AI Translated
-msgid "Delete constraint"
-msgstr "拘束を削除"
+#. TRN Design tab status line. %1% names the selected sketch constraint, e.g. "Horizontal E0·P0 — E0·P1".
+#, boost-format
+msgid "%1% selected — Delete removes it"
+msgstr ""
 
 # AI Translated
 msgid "Constraint deleted"
@@ -33011,26 +34708,24 @@ msgid "Gizmo texture displacement painting"
 msgstr "テクスチャ変位ペイント"
 
 # AI Translated
-# Needs human review: Rewrote a person's translation: Translated identically to the Move-down shortcut.
-msgid "Vertical slider - Move active thumb Up"
-msgstr "垂直スライダー (上)"
+msgid "First move of the layer"
+msgstr "積層の最初の移動"
 
 # AI Translated
-# Needs human review: Rewrote a person's translation: Translated identically to the Move-up shortcut.
-msgid "Vertical slider - Move active thumb Down"
-msgstr "垂直スライダー (下)"
+msgid "Last move of the layer"
+msgstr "積層の最後の移動"
 
-msgid "Horizontal slider - Move active thumb Left"
-msgstr "水平スライダー (左)"
+# AI Translated
+msgid "Timeline - Play or stop"
+msgstr "タイムライン - 再生/停止"
 
-msgid "Horizontal slider - Move active thumb Right"
-msgstr "水平スライダー (右)"
+# AI Translated
+msgid "Timeline - Show the layers from the current one"
+msgstr "タイムライン - 現在の積層から表示"
 
-msgid "Horizontal slider - Move to start position"
-msgstr "水平スライダー - 開始位置に移動"
-
-msgid "Horizontal slider - Move to last position"
-msgstr "水平スライダー - 最後の位置に移動"
+# AI Translated
+msgid "Timeline - Show the layers from the first one"
+msgstr "タイムライン - 最初の積層から表示"
 
 msgid "Camera view - Default"
 msgstr "デフォルト"
@@ -33057,14 +34752,6 @@ msgstr "右側"
 msgid "Camera view - Current plate"
 msgstr "現在のプレート"
 
-msgid "Zoom in"
-msgstr "ズームイン"
-
-# AI Translated
-# Needs human review: Rewrote a person's translation: Did not pair with Zoom in (ズームイン).
-msgid "Zoom out"
-msgstr "ズームアウト"
-
 # AI Translated
 msgid "Show/Hide wireframe"
 msgstr "ワイヤフレームの表示/非表示"
@@ -33072,8 +34759,17 @@ msgstr "ワイヤフレームの表示/非表示"
 msgid "On/Off G-code window"
 msgstr "G-codeウィンドウのオン/オフ"
 
-msgid "On/Off one layer mode of the vertical slider"
-msgstr "垂直スライダーの1レイヤーモードのオン/オフ"
+# AI Translated
+msgid "On/Off legend"
+msgstr "凡例のオン/オフ"
+
+# AI Translated
+msgid "On/Off print summary"
+msgstr "印刷サマリーのオン/オフ"
+
+# AI Translated
+msgid "One layer only on/off"
+msgstr "1積層のみ オン/オフ"
 
 msgid "Switch between Prepare/Preview"
 msgstr "準備/プレビュー間の切り替え"
@@ -33149,12 +34845,15 @@ msgid "Gizmos"
 msgstr "ギズモ"
 
 # AI Translated
-msgid "Sliders"
-msgstr "スライダー"
+msgid "Layers and moves"
+msgstr "積層と移動"
 
 # AI Translated
 msgid "Painting tools"
 msgstr "ペイントツール"
+
+msgid "Display"
+msgstr "表示"
 
 # AI Translated
 msgid "Application"
@@ -36130,15 +37829,6 @@ msgid "Layer %1%"
 msgstr "レイヤー%1%"
 
 # AI Translated
-#, boost-format
-msgid "%1% mm"
-msgstr "%1% mm"
-
-# AI Translated
-msgid "Single layer"
-msgstr "1積層のみ表示"
-
-# AI Translated
 msgid "Average island scale"
 msgstr "UVアイランドのスケールを平均化"
 
@@ -37903,9 +39593,44 @@ msgctxt "Permission category"
 msgid "Events"
 msgstr "イベント"
 
-# AI Translated
-msgid "Enter an absolute path on this computer. Add /* at the end to include the folder and everything below it; no other wildcard is accepted. A read/write grant can create files through open(), but it does not cover create or delete events such as os.mkdir and os.remove. Without Full access, each such event outside allowed folders needs its own approval, which is never saved. When a plugin runs in the background, these events are denied without asking."
-msgstr "このコンピューター上の絶対パスを入力してください。末尾に/*を追加すると、そのフォルダーとその配下のすべてが含まれます。これ以外のワイルドカードは受け付けられません。読み取り/書き込み権限があればopen()でファイルを作成できますが、os.mkdirやos.removeなどの作成イベントや削除イベントは対象外です。「フルアクセス」がない場合、許可されたフォルダーの外で発生するこれらのイベントには1件ごとに個別の承認が必要で、この承認が保存されることはありません。プラグインがバックグラウンドで実行されている場合、これらのイベントは確認なしで拒否されます。"
+msgid "Enter an absolute path on this computer. Add /* at the end to include the folder and everything below it; no other wildcard is accepted. A read/write grant can create files through open(), but does not cover create or delete events such as os.mkdir and os.remove."
+msgstr ""
+
+msgctxt "Permission access"
+msgid "Create"
+msgstr ""
+
+msgctxt "Permission access"
+msgid "Delete"
+msgstr ""
+
+msgid "File system: Create"
+msgstr ""
+
+msgid "File system: Delete"
+msgstr ""
+
+msgid "Choose none, selected folders, or all folders. Enter an absolute folder path to allow operations directly inside it, or add /* to include all nested folders. No other wildcard is accepted. Delete access allows deleting files and folders inside the granted scope; deleting the granted folder itself requires access to its parent. Some folders are allowed automatically, while protected paths remain blocked. Other operations may require approval. A background operation needing approval is denied first; after approval, a retry may succeed."
+msgstr ""
+
+msgctxt "Permission access"
+msgid "None"
+msgstr ""
+
+msgid "Selected folders"
+msgstr ""
+
+msgid "All folders"
+msgstr ""
+
+msgid "Absolute folder path"
+msgstr ""
+
+msgid "Add a folder to save selected-folder access. No selected folders are saved until you add one."
+msgstr ""
+
+msgid "The wildcard is ignored when combined with folder paths. Remove it or choose all folders."
+msgstr ""
 
 # AI Translated
 msgid "C:\\path\\to\\directory\\*"
@@ -37919,13 +39644,11 @@ msgstr "/path/to/directory/*"
 msgid "Enter a full http:// or https:// URL; only its scheme and host are saved, so the grant covers every port, path, and query on that host. A network socket grant also accepts a bare host name or IP address, with or without a port, and covers every port on that host. Other schemes are not accepted. Grants in either list are checked for HTTP and socket access."
 msgstr "完全なhttp://またはhttps:// URLを入力してください。保存されるのはスキームとホストのみのため、この権限はそのホストのすべてのポート、パス、クエリに適用されます。ネットワークソケット権限では、ホスト名またはIPアドレスのみの入力も受け付けられ (ポートの有無は問いません)、そのホストのすべてのポートに適用されます。その他のスキームは受け付けられません。どちらのリストの権限も、HTTPアクセスとソケットアクセスの確認に使用されます。"
 
-# AI Translated
-msgid "Enter the exact value recorded by the audit. It may be a Python representation of the command."
-msgstr "監査で記録された値を正確に入力してください。コマンドのPython表現である場合があります。"
+msgid "Executable grants cover all arguments. CommandLine: entries cover only the exact command line."
+msgstr ""
 
-# AI Translated
-msgid "Exact audited value"
-msgstr "監査された正確な値"
+msgid "Executable or command name"
+msgstr ""
 
 # AI Translated
 msgid "Allow this plugin to create threads."
@@ -38038,6 +39761,21 @@ msgstr "追加"
 #, c-format, boost-format
 msgid "Add value to %s"
 msgstr "%sに値を追加"
+
+#. TRN %s is the original permission value that was removed outside this dialog.
+#, c-format, boost-format
+msgid "The original value is no longer granted: %s. Add the edited value or discard it."
+msgstr ""
+
+#. TRN %s is the original permission value before the user's unsaved edit.
+#, c-format, boost-format
+msgid "Unsaved edit of: %s"
+msgstr ""
+
+#. TRN %s is the original permission value whose unsaved edit will be discarded.
+#, c-format, boost-format
+msgid "Discard edit of %s"
+msgstr ""
 
 # AI Translated
 msgctxt "Permission value"
@@ -38177,14 +39915,42 @@ msgstr ""
 msgid "Invalid permission save request."
 msgstr "権限の保存リクエストが無効です。"
 
+#, c-format, boost-format
+msgid ""
+"Allow \"%s\" to delete entries in all folders?\n"
+"\n"
+"This includes deleting existing files and folders accessible to your account. Protected paths remain blocked. Only allow this for a plugin you trust."
+msgstr ""
+
+#, c-format, boost-format
+msgid ""
+"Allow \"%s\" to create entries in all folders?\n"
+"\n"
+"This includes creating files and folders accessible to your account. Protected paths remain blocked. Only allow this for a plugin you trust."
+msgstr ""
+
+# AI Translated
+msgid "Failed to save permissions."
+msgstr "権限を保存できませんでした。"
+
 # AI Translated
 #, boost-format
 msgid "Cannot save \"%1%\": %2%"
 msgstr "「%1%」を保存できません: %2%"
 
-# AI Translated
-msgid "Failed to save permissions."
-msgstr "権限を保存できませんでした。"
+#, boost-format
+msgid ""
+"Allow \"%1%\" to delete entries throughout \"%2%\"?\n"
+"\n"
+"This covers the entire filesystem, drive, or network share named by this path, including existing files and folders in nested folders. Protected paths remain blocked. Only allow this for a plugin you trust."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Allow \"%1%\" to create entries throughout \"%2%\"?\n"
+"\n"
+"This covers the entire filesystem, drive, or network share named by this path, including nested folders. Protected paths remain blocked. Only allow this for a plugin you trust."
+msgstr ""
 
 # AI Translated
 #, c-format, boost-format
@@ -38345,11 +40111,6 @@ msgstr "プラグインが見つかりません。"
 # AI Translated
 msgid "Refusing to clear a plugin cache outside the local plugin directory."
 msgstr "ローカルのプラグインディレクトリ外にあるプラグインキャッシュは消去できません。"
-
-# AI Translated
-#, boost-format
-msgid "Failed to clear plugin cache: %1%"
-msgstr "プラグインキャッシュを消去できませんでした: %1%"
 
 # AI Translated
 msgid "Plugin failed to load."
@@ -39058,6 +40819,20 @@ msgstr "このヒントを再度表示しない"
 msgid "Tip: You can review and change this plugin's saved permissions in the Plugins dialog, on the Permissions tab."
 msgstr "ヒント: このプラグインの保存済みの権限は、プラグインダイアログの「権限」タブで確認および変更できます。"
 
+#, c-format, boost-format
+msgid ""
+"Plugin \"%s\" is requesting to create files anywhere on this computer.\n"
+"\n"
+"Paths the host denies stay blocked."
+msgstr ""
+
+#, c-format, boost-format
+msgid ""
+"Plugin \"%s\" is requesting to delete files anywhere on this computer.\n"
+"\n"
+"Paths the host denies stay blocked."
+msgstr ""
+
 # AI Translated
 #, c-format, boost-format
 msgid ""
@@ -39068,6 +40843,58 @@ msgstr ""
 "プラグイン「%s」がPython監査イベント「%s」の許可を要求しています。\n"
 "\n"
 "この操作には、監査フックで表示できる対象がありません。"
+
+#, c-format, boost-format
+msgid ""
+"Plugin \"%s\" is requesting to create files in the following folder:\n"
+"%s\n"
+"\n"
+"Approval covers creating entries directly inside the listed folder. Only a target ending in /* or \\* also includes that folder's subfolders, at any depth. An exact folder target covers the entries directly inside that folder only. A target that is a filesystem, drive, or network share root, such as /*, C:\\*, or \\\\server\\share\\*, covers that entire filesystem, drive, or network share."
+msgid_plural ""
+"Plugin \"%s\" is requesting to create files in the following folders:\n"
+"%s\n"
+"\n"
+"Approval covers creating entries directly inside each listed folder. Only targets ending in /* or \\* also include their folder's subfolders, at any depth. Exact folder targets cover the entries directly inside that folder only. A target that is a filesystem, drive, or network share root, such as /*, C:\\*, or \\\\server\\share\\*, covers that entire filesystem, drive, or network share."
+msgstr[0] ""
+
+#, c-format, boost-format
+msgid ""
+"Plugin \"%s\" is requesting to delete files in the following folder:\n"
+"%s\n"
+"\n"
+"Approval covers deleting entries directly inside the listed folder. Only a target ending in /* or \\* also includes that folder's subfolders, at any depth. An exact folder target covers the entries directly inside that folder only. A target that is a filesystem, drive, or network share root, such as /*, C:\\*, or \\\\server\\share\\*, covers that entire filesystem, drive, or network share."
+msgid_plural ""
+"Plugin \"%s\" is requesting to delete files in the following folders:\n"
+"%s\n"
+"\n"
+"Approval covers deleting entries directly inside each listed folder. Only targets ending in /* or \\* also include their folder's subfolders, at any depth. Exact folder targets cover the entries directly inside that folder only. A target that is a filesystem, drive, or network share root, such as /*, C:\\*, or \\\\server\\share\\*, covers that entire filesystem, drive, or network share."
+msgstr[0] ""
+
+#, c-format, boost-format
+msgid ""
+"Plugin \"%s\" is requesting to create files in the following folder:\n"
+"%s\n"
+"\n"
+"Approval covers creating entries directly inside the listed folder. Only a target ending in /* or \\* also includes that folder's subfolders, at any depth. An exact folder target covers the entries directly inside that folder only."
+msgid_plural ""
+"Plugin \"%s\" is requesting to create files in the following folders:\n"
+"%s\n"
+"\n"
+"Approval covers creating entries directly inside each listed folder. Only targets ending in /* or \\* also include their folder's subfolders, at any depth. Exact folder targets cover the entries directly inside that folder only."
+msgstr[0] ""
+
+#, c-format, boost-format
+msgid ""
+"Plugin \"%s\" is requesting to delete files in the following folder:\n"
+"%s\n"
+"\n"
+"Approval covers deleting entries directly inside the listed folder. Only a target ending in /* or \\* also includes that folder's subfolders, at any depth. An exact folder target covers the entries directly inside that folder only."
+msgid_plural ""
+"Plugin \"%s\" is requesting to delete files in the following folders:\n"
+"%s\n"
+"\n"
+"Approval covers deleting entries directly inside each listed folder. Only targets ending in /* or \\* also include their folder's subfolders, at any depth. Exact folder targets cover the entries directly inside that folder only."
+msgstr[0] ""
 
 # AI Translated
 #, c-format, boost-format
@@ -39093,41 +40920,31 @@ msgstr[0] ""
 "プラグイン「%s」が以下のファイルの読み取り/書き込みを要求しています:\n"
 "%s"
 
-# AI Translated
 #, c-format, boost-format
 msgid ""
-"Plugin \"%s\" is requesting to create the following file:\n"
+"Plugin \"%s\" is requesting to create files in the following folder:\n"
 "%s\n"
 "\n"
-"This approval applies only to this operation and is not remembered."
+"Approval covers creating entries directly inside the listed folder. It does not cover its subfolders."
 msgid_plural ""
-"Plugin \"%s\" is requesting to create the following files:\n"
+"Plugin \"%s\" is requesting to create files in the following folders:\n"
 "%s\n"
 "\n"
-"This approval applies only to this operation and is not remembered."
+"Approval covers creating entries directly inside each listed folder. It does not cover their subfolders."
 msgstr[0] ""
-"プラグイン「%s」が以下のファイルの作成を要求しています:\n"
-"%s\n"
-"\n"
-"この承認は今回の操作にのみ適用され、記憶されません。"
 
-# AI Translated
 #, c-format, boost-format
 msgid ""
-"Plugin \"%s\" is requesting to delete the following file:\n"
+"Plugin \"%s\" is requesting to delete files in the following folder:\n"
 "%s\n"
 "\n"
-"This approval applies only to this operation and is not remembered."
+"Approval covers deleting entries directly inside the listed folder. It does not cover its subfolders."
 msgid_plural ""
-"Plugin \"%s\" is requesting to delete the following files:\n"
+"Plugin \"%s\" is requesting to delete files in the following folders:\n"
 "%s\n"
 "\n"
-"This approval applies only to this operation and is not remembered."
+"Approval covers deleting entries directly inside each listed folder. It does not cover their subfolders."
 msgstr[0] ""
-"プラグイン「%s」が以下のファイルの削除を要求しています:\n"
-"%s\n"
-"\n"
-"この承認は今回の操作にのみ適用され、記憶されません。"
 
 # AI Translated
 #, c-format, boost-format
@@ -39155,36 +40972,96 @@ msgstr ""
 "\n"
 "承認すると、一覧のホストへの直接のネットワーク接続が許可されます。ポートは制限されません。"
 
-# AI Translated
+#, c-format, boost-format
+msgid ""
+"Plugin \"%s\" is requesting to run the following exact command line:\n"
+"%s\n"
+"\n"
+"Approval is saved for this exact command line, including its arguments, and covers only it. A different command line, including different arguments, asks again. The full command line is shown and saved, so it may contain sensitive values."
+msgid_plural ""
+"Plugin \"%s\" is requesting to run the following exact command lines:\n"
+"%s\n"
+"\n"
+"Approval is saved for each exact command line, including its arguments, and covers only that line. A different command line, including different arguments, asks again. The full command lines are shown and saved, so they may contain sensitive values."
+msgstr[0] ""
+
+#, c-format, boost-format
+msgid ""
+"Plugin \"%s\" is requesting to run the following commands:\n"
+"%s\n"
+"\n"
+"Approval covers the listed executables with any arguments. A listed exact command line is saved with its arguments and covers only that command line. Exact command lines are shown and saved in full, so they may contain sensitive values. Approving a shell allows it to run any command."
+msgid_plural ""
+"Plugin \"%s\" is requesting to run the following commands:\n"
+"%s\n"
+"\n"
+"Approval covers the listed executables with any arguments. Each listed exact command line is saved with its arguments and covers only that command line. Exact command lines are shown and saved in full, so they may contain sensitive values. Approving a shell allows it to run any command."
+msgstr[0] ""
+
 #, c-format, boost-format
 msgid ""
 "Plugin \"%s\" is requesting to run the following command:\n"
-"%s"
+"%s\n"
+"\n"
+"Approval covers any arguments. Approving a shell allows it to run any command."
 msgid_plural ""
 "Plugin \"%s\" is requesting to run the following commands:\n"
-"%s"
+"%s\n"
+"\n"
+"Approval covers any arguments. Approving a shell allows it to run any command."
 msgstr[0] ""
-"プラグイン「%s」が以下のコマンドの実行を要求しています:\n"
-"%s"
 
 # AI Translated
 #, c-format, boost-format
 msgid "Plugin \"%s\" is requesting permission to create a thread."
 msgstr "プラグイン「%s」がスレッドの作成の許可を要求しています。"
 
-# AI Translated
 #, c-format, boost-format
 msgid ""
 "Plugin \"%s\" is requesting to replace the running application with:\n"
-"%s"
+"%s\n"
+"\n"
+"Approval covers any arguments. Approving a shell allows it to run any command."
 msgstr ""
-"プラグイン「%s」が、実行中のアプリケーションを次のものに置き換えるよう要求しています:\n"
-"%s"
 
 # AI Translated
 #, c-format, boost-format
 msgid "Plugin \"%s\" is requesting permission for the Python audit event \"%s\"."
 msgstr "プラグイン「%s」がPython監査イベント「%s」の許可を要求しています。"
+
+#. TRN %1% is the path the plugin tried to create or delete; %2% is the folder saved as a
+#. grant if the user approves.
+#, boost-format
+msgid ""
+"Target: %1%\n"
+"Saved folder: %2%"
+msgstr ""
+
+#, boost-format
+msgid ""
+"Plugin \"%1%\" is requesting to create the following entry:\n"
+"%2%\n"
+"\n"
+"If you approve, the folder shown with this target is saved as a grant for future operations. The grant covers creating entries directly inside that folder. It does not cover the subfolders inside that folder."
+msgid_plural ""
+"Plugin \"%1%\" is requesting to create the following entries:\n"
+"%2%\n"
+"\n"
+"If you approve, the folder shown with each target is saved as a grant for future operations. Each grant covers creating entries directly inside its folder. It does not cover the subfolders inside that folder."
+msgstr[0] ""
+
+#, boost-format
+msgid ""
+"Plugin \"%1%\" is requesting to delete the following entry:\n"
+"%2%\n"
+"\n"
+"If you approve, the folder shown with this target is saved as a grant for future operations. The grant covers deleting entries directly inside that folder. It does not cover the subfolders inside that folder."
+msgid_plural ""
+"Plugin \"%1%\" is requesting to delete the following entries:\n"
+"%2%\n"
+"\n"
+"If you approve, the folder shown with each target is saved as a grant for future operations. Each grant covers deleting entries directly inside its folder. It does not cover the subfolders inside that folder."
+msgstr[0] ""
 
 # AI Translated
 msgid "Plugin permission request"
@@ -39194,56 +41071,37 @@ msgstr "プラグインの権限リクエスト"
 msgid "Plugin permissions"
 msgstr "プラグインの権限"
 
-# AI Translated
-#, c-format, boost-format
+#, boost-format
 msgid ""
-"Plugin \"%s\" tried to perform a file operation that requires permission.\n"
+"Plugin \"%1%\" is requesting to recursively delete the following folder:\n"
+"%2%\n"
 "\n"
-"The operation was denied. Use an allowed location or enable Full access for this plugin if you trust it."
+"This target is a filesystem, drive, or network share root. Approval covers that entire filesystem, drive, or network share, and applies to the next matching attempt within one minute after you approve. The current attempt has already been denied. It is not saved as a permission and cannot be reused for another operation. Protected paths stay blocked."
 msgstr ""
-"プラグイン「%s」が権限を必要とするファイル操作を実行しようとしました。\n"
-"\n"
-"この操作は拒否されました。許可された場所を使用するか、このプラグインを信頼できる場合は「フルアクセス」を有効にしてください。"
 
-# AI Translated
-#, c-format, boost-format
+#, boost-format
 msgid ""
-"Plugin \"%s\" tried to create the following file:\n"
-"%s\n"
+"Plugin \"%1%\" is requesting to recursively delete the following folder:\n"
+"%2%\n"
 "\n"
-"The operation was denied. Use an allowed location or enable Full access for this plugin if you trust it."
-msgid_plural ""
-"Plugin \"%s\" tried to create the following files:\n"
-"%s\n"
-"\n"
-"The operation was denied. Use an allowed location or enable Full access for this plugin if you trust it."
-msgstr[0] ""
-"プラグイン「%s」が以下のファイルを作成しようとしました:\n"
-"%s\n"
-"\n"
-"この操作は拒否されました。許可された場所を使用するか、このプラグインを信頼できる場合は「フルアクセス」を有効にしてください。"
+"This target is a filesystem, drive, or network share root. Approval covers that entire filesystem, drive, or network share while this operation runs. It is not saved as a permission and cannot be reused for another operation. Protected paths stay blocked."
+msgstr ""
 
-# AI Translated
-#, c-format, boost-format
+#, boost-format
 msgid ""
-"Plugin \"%s\" tried to delete the following file:\n"
-"%s\n"
+"Plugin \"%1%\" is requesting to recursively delete the following folder:\n"
+"%2%\n"
 "\n"
-"The operation was denied. Use an allowed location or enable Full access for this plugin if you trust it."
-msgid_plural ""
-"Plugin \"%s\" tried to delete the following files:\n"
-"%s\n"
-"\n"
-"The operation was denied. Use an allowed location or enable Full access for this plugin if you trust it."
-msgstr[0] ""
-"プラグイン「%s」が以下のファイルを削除しようとしました:\n"
-"%s\n"
-"\n"
-"この操作は拒否されました。許可された場所を使用するか、このプラグインを信頼できる場合は「フルアクセス」を有効にしてください。"
+"Approval covers deleting the entries in this folder and everything inside it, and applies to the next matching attempt within one minute after you approve. The current attempt has already been denied. It is not saved as a permission and cannot be reused for another operation. Protected paths stay blocked."
+msgstr ""
 
-# AI Translated
-msgid "Plugin operation denied"
-msgstr "プラグインの操作が拒否されました"
+#, boost-format
+msgid ""
+"Plugin \"%1%\" is requesting to recursively delete the following folder:\n"
+"%2%\n"
+"\n"
+"Approval covers deleting the entries in this folder and everything inside it while this operation runs. It is not saved as a permission and cannot be reused for another operation. Protected paths stay blocked."
+msgstr ""
 
 # AI Translated
 msgid "The preset stores invalid plugin capability configuration JSON."
@@ -39461,6 +41319,12 @@ msgid "Resource texture directory could not be read"
 msgstr "リソーステクスチャのディレクトリを読み取れませんでした"
 
 # AI Translated
+#. TRN %1% is the system error message.
+#, boost-format
+msgid "Failed to clear plugin cache: %1%"
+msgstr "プラグインキャッシュを消去できませんでした: %1%"
+
+# AI Translated
 #, boost-format
 msgid "Slicing pipeline plugin '%1%' error: %2%"
 msgstr "スライスパイプラインプラグイン「%1%」のエラー: %2%"
@@ -39490,6 +41354,11 @@ msgstr "Pythonインタープリターが初期化されていません: %1%"
 #, boost-format
 msgid "Plugin manifest is invalid: %1%"
 msgstr "プラグインのマニフェストが無効です: %1%"
+
+#. TRN %1% is the uv/installation error detail.
+#, boost-format
+msgid "Failed to install plugin wheel: %1%"
+msgstr ""
 
 # AI Translated
 #, boost-format
@@ -39588,6 +41457,9 @@ msgstr "重複するプラグインキーが見つかりました: %1%"
 msgid "Plugin load is still in progress"
 msgstr "プラグインの読み込みはまだ進行中です"
 
+msgid "Plugin update is in progress."
+msgstr ""
+
 # AI Translated
 #, boost-format
 msgid "Plugin is invalid: %1%"
@@ -39625,24 +41497,49 @@ msgid "Subscribed cloud plugin was not returned by OrcaCloud."
 msgstr "購読済みのクラウドプラグインがOrcaCloudから返されませんでした。"
 
 # AI Translated
-msgid "Failed to download cloud plugin."
-msgstr "クラウドプラグインのダウンロードに失敗しました。"
-
-# AI Translated
 msgid "Failed to install cloud plugin."
 msgstr "クラウドプラグインのインストールに失敗しました。"
+
+# AI Translated
+msgid "Failed to download cloud plugin."
+msgstr "クラウドプラグインのダウンロードに失敗しました。"
 
 # AI Translated
 msgid "Only cloud plugins can be updated."
 msgstr "更新できるのはクラウドプラグインのみです。"
 
+msgid "A plugin update is already in progress."
+msgstr ""
+
 # AI Translated
 msgid "No update is available for this plugin."
 msgstr "このプラグインに利用可能な更新はありません。"
 
+msgid "Sign in to OrcaCloud to update this plugin."
+msgstr ""
+
+# AI Translated
+#, boost-format
+msgid "Failed to read plugin install state: %1%"
+msgstr "プラグインのインストール状態を読み取れませんでした: %1%"
+
+msgid "The cloud account changed while the plugin was updating. Please try again."
+msgstr ""
+
 # AI Translated
 msgid "Refusing to delete a plugin outside the known plugin directories."
 msgstr "既知のプラグインディレクトリ外にあるプラグインは削除できません。"
+
+#, boost-format
+msgid "The previous version also failed to reload: %1%"
+msgstr ""
+
+msgid "The previous plugin files could not be restored."
+msgstr ""
+
+#, boost-format
+msgid "Updated the plugin, but failed to reload it: %1%"
+msgstr ""
 
 # AI Translated
 msgid "Refusing to update a plugin outside the known plugin directories."
@@ -39652,11 +41549,6 @@ msgstr "既知のプラグインディレクトリ外にあるプラグインは
 #, boost-format
 msgid "Cannot keep plugin local: local plugin key already exists: %1%"
 msgstr "プラグインをローカルのまま保持できません: ローカルのプラグインキーが既に存在します: %1%"
-
-# AI Translated
-#, boost-format
-msgid "Failed to read plugin install state: %1%"
-msgstr "プラグインのインストール状態を読み取れませんでした: %1%"
 
 # AI Translated
 #, boost-format
@@ -40658,1148 +42550,391 @@ msgstr ""
 "ABSのような反りやすい素材を印刷する場合、ヒートベッドの温度を適切に上げることで、反りが発生する確率を下げることができることをご存知ですか？"
 
 # AI Translated
-msgctxt "G-code window"
-msgid "Collapse"
-msgstr "折りたたむ"
-
-# AI Translated
-msgctxt "G-code window"
-msgid "Expand"
-msgstr "展開する"
-
-# AI Translated
-msgctxt "G-code window"
-msgid "Settings"
-msgstr "設定"
-
-# AI Translated
-msgctxt "G-code window"
-msgid "View"
-msgstr "表示"
-
-# AI Translated
-#. TRN The number of G-code lines the window shows.
-msgctxt "G-code window"
-msgid "Lines"
-msgstr "行数"
-
-# AI Translated
-msgctxt "G-code window"
-msgid "Auto"
-msgstr "自動"
-
-# AI Translated
-msgctxt "G-code window"
-msgid "Font size"
-msgstr "フォントサイズ"
-
-# AI Translated
-msgctxt "G-code window"
-msgid "Current line"
-msgstr "現在の行"
-
-# AI Translated
-msgctxt "G-code window"
-msgid "Center"
-msgstr "中央"
-
-# AI Translated
-msgctxt "G-code window"
-msgid "Upper third"
-msgstr "上から3分の1"
-
-# AI Translated
-msgctxt "G-code window"
-msgid "Long lines"
-msgstr "長い行"
-
-# AI Translated
-#. TRN Long G-code lines: cut at the window's edge, or continued on the next row.
-msgctxt "G-code window"
-msgid "Clip"
-msgstr "切り詰め"
-
-# AI Translated
-msgctxt "G-code window"
-msgid "Wrap"
-msgstr "折り返し"
-
-# AI Translated
-msgctxt "G-code window"
-msgid "Comments"
-msgstr "コメント"
-
-# AI Translated
-msgctxt "G-code window"
-msgid "All"
-msgstr "すべて"
-
-# AI Translated
-#. TRN Show only the tag comments Orca writes, such as ;TYPE: or ;WIPE_START.
-msgctxt "G-code window"
-msgid "Tags"
-msgstr "タグ"
-
-# AI Translated
-#. TRN Show no comments.
-msgctxt "G-code window"
-msgid "None"
-msgstr "なし"
-
-# AI Translated
-msgctxt "G-code window"
-msgid "Highlighting"
-msgstr "ハイライト"
-
-# AI Translated
-msgctxt "G-code window"
-msgid "Align parameters in columns"
-msgstr "パラメーターを列で揃える"
-
-# AI Translated
-msgctxt "G-code window"
-msgid "Color axis letters"
-msgstr "軸の文字を色分け"
-
-# AI Translated
-#. TRN A coloured stripe left of each line, in the colour of its line type.
-msgctxt "G-code window"
-msgid "Line type stripe"
-msgstr "線種の色帯"
-
-# AI Translated
-msgctxt "G-code window"
-msgid "Shade lines not yet printed"
-msgstr "未印刷の行を薄く表示"
-
-# AI Translated
-msgctxt "G-code window"
-msgid "Reset"
-msgstr "リセット"
-
-# AI Translated
-#. TRN The number of settings of the G-code window that differ from their defaults.
 #, boost-format
-msgctxt "G-code window"
-msgid "Changed: %1%"
-msgstr "変更: %1%"
-
-# AI Translated
-msgctxt "G-code window"
-msgid "Copy line"
-msgstr "行をコピー"
-
-# AI Translated
-msgctxt "G-code window"
-msgid "Copy visible lines"
-msgstr "表示中の行をコピー"
-
-# AI Translated
-msgid "Legend on the Left"
-msgstr "凡例を左に表示"
-
-# AI Translated
-msgid "Show the legend at the left edge of the Preview scene."
-msgstr "プレビューシーンの左端に凡例を表示します。"
-
-# AI Translated
-msgid "G-code Window on the Left"
-msgstr "G-codeウィンドウを左に表示"
-
-# AI Translated
-msgid "Show the G-code window at the left edge of the Preview scene."
-msgstr "プレビューシーンの左端にG-codeウィンドウを表示します。"
-
-# AI Translated
-msgid "G-code Window Above the Legend"
-msgstr "G-codeウィンドウを凡例の上に表示"
-
-# AI Translated
-msgid "When the legend and the G-code window are on the same side, show the G-code window first."
-msgstr "凡例とG-codeウィンドウが同じ側にある場合、G-codeウィンドウを上に表示します。"
-
-# AI Translated
-msgid "Preview Layout"
-msgstr "プレビューのレイアウト"
-
-# AI Translated
-msgctxt "Navigator"
-msgid "Default view"
-msgstr "デフォルトビュー"
-
-# AI Translated
-msgctxt "Navigator"
-msgid "Realistic view"
-msgstr "リアルビュー"
-
-# AI Translated
-msgctxt "Navigator"
-msgid "Auto perspective"
-msgstr "自動パースペクティブ"
-
-# AI Translated
-msgctxt "Navigator"
-msgid "Front right"
-msgstr "右前"
-
-# AI Translated
-msgctxt "Navigator"
-msgid "Front left"
-msgstr "左前"
-
-# AI Translated
-msgctxt "Navigator"
-msgid "Rear right"
-msgstr "右後ろ"
-
-# AI Translated
-msgctxt "Navigator"
-msgid "Rear left"
-msgstr "左後ろ"
-
-# AI Translated
-# Needs human review: Navigator cube edge and corner names use 上/下 rather than the face names トップ/底面 (glossary Top/Bottom (Camera View)), in one scheme: left/right, then front/rear, then top/bottom (右前上, 左後ろ下, 前上). Check the whole set reads naturally as tooltips.
-msgctxt "Navigator"
-msgid "Top front"
-msgstr "前上"
-
-# AI Translated
-msgctxt "Navigator"
-msgid "Top rear"
-msgstr "後ろ上"
-
-# AI Translated
-msgctxt "Navigator"
-msgid "Top left"
-msgstr "左上"
-
-# AI Translated
-msgctxt "Navigator"
-msgid "Top right"
-msgstr "右上"
-
-# AI Translated
-msgctxt "Navigator"
-msgid "Bottom front"
-msgstr "前下"
-
-# AI Translated
-msgctxt "Navigator"
-msgid "Bottom rear"
-msgstr "後ろ下"
-
-# AI Translated
-msgctxt "Navigator"
-msgid "Bottom left"
-msgstr "左下"
-
-# AI Translated
-msgctxt "Navigator"
-msgid "Bottom right"
-msgstr "右下"
-
-# AI Translated
-msgctxt "Navigator"
-msgid "Top front right"
-msgstr "右前上"
-
-# AI Translated
-msgctxt "Navigator"
-msgid "Top front left"
-msgstr "左前上"
-
-# AI Translated
-msgctxt "Navigator"
-msgid "Top rear right"
-msgstr "右後ろ上"
-
-# AI Translated
-msgctxt "Navigator"
-msgid "Top rear left"
-msgstr "左後ろ上"
-
-# AI Translated
-msgctxt "Navigator"
-msgid "Bottom front right"
-msgstr "右前下"
-
-# AI Translated
-msgctxt "Navigator"
-msgid "Bottom front left"
-msgstr "左前下"
-
-# AI Translated
-msgctxt "Navigator"
-msgid "Bottom rear right"
-msgstr "右後ろ下"
-
-# AI Translated
-msgctxt "Navigator"
-msgid "Bottom rear left"
-msgstr "左後ろ下"
-
-# AI Translated
-msgid "Orthographic"
-msgstr "直交投影"
-
-# AI Translated
-msgctxt "Navigator"
-msgid "Set current view as home"
-msgstr "現在のビューをホームに設定"
-
-# AI Translated
-msgctxt "Navigator"
-msgid "Reset home view"
-msgstr "ホームビューをリセット"
-
-# AI Translated
-#. TRN Why "Reset home view" is unavailable: no view was set as home.
-msgctxt "Navigator"
-msgid "No home view is set"
-msgstr "ホームビューが設定されていません"
-
-# AI Translated
-msgctxt "Navigator"
-msgid "Home view"
-msgstr "ホームビュー"
-
-# AI Translated
-msgctxt "Navigator"
-msgid "Rotate left by 90°"
-msgstr "左に90°回転"
-
-# AI Translated
-msgctxt "Navigator"
-msgid "Rotate right by 90°"
-msgstr "右に90°回転"
-
-# AI Translated
-msgctxt "Navigator"
-msgid "Views"
-msgstr "ビュー"
-
-# AI Translated
-msgctxt "Navigator"
-msgid "Fit view"
-msgstr "全体表示"
-
-# AI Translated
-msgctxt "Navigator"
-msgid "Display"
-msgstr "表示"
-
-# AI Translated
-msgctxt "Navigator"
-msgid "Available only in Prepare"
-msgstr "準備タブでのみ使用できます"
-
-# AI Translated
-msgctxt "Navigator"
-msgid "Not available in Preview"
-msgstr "プレビューでは使用できません"
-
-# AI Translated
-msgctxt "Navigator"
-msgid "Not available in Assembly View"
-msgstr "組立てビューでは使用できません"
-
-# AI Translated
-msgctxt "Navigator"
-msgid "Not available in Design"
-msgstr "デザインタブでは使用できません"
-
-# AI Translated
-msgctxt "Navigator"
-msgid "Model"
-msgstr "モデル"
-
-# AI Translated
-msgctxt "Navigator"
-msgid "Scene"
-msgstr "シーン"
-
-# AI Translated
-msgctxt "Navigator"
-msgid "Navigator background"
-msgstr "ナビゲーターの背景"
-
-# AI Translated
-msgctxt "Navigator"
-msgid "Belt printer"
-msgstr "ベルトプリンター"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-msgctxt "Legend"
-msgid "Actual"
-msgstr "実際"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-msgctxt "Legend"
-msgid "Alt+click"
-msgstr "Alt+クリック"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-msgctxt "Legend"
-msgid "Click"
-msgstr "クリック"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-msgctxt "Legend"
-msgid "Click hides or shows it, Alt+click shows only it."
-msgstr "クリックで表示/非表示を切り替え、Alt+クリックでこれだけを表示します。"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-msgctxt "Legend"
-msgid "Collapse"
-msgstr "折りたたむ"
-
-# AI Translated
-#. TRN Under the only value of a mode in the preview legend, when its range is the visible layers.
-#: src/slic3r/GUI/LegendPanel.cpp
-msgctxt "Legend"
-msgid "Constant in the visible layers, so there is no scale"
-msgstr "表示中の積層では一定のため、スケールはありません"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-msgctxt "Legend"
-msgid "Constant in this file, so there is no scale"
-msgstr "このファイルでは一定のため、スケールはありません"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-msgctxt "Legend"
-msgid "Copy statistics"
-msgstr "統計をコピー"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-#, boost-format
-msgctxt "Legend"
-msgid "Count: %1%"
-msgstr "回数: %1%"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-#, boost-format
-msgctxt "Legend"
-msgid "Distance: %1%"
-msgstr "距離: %1%"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-msgctxt "Legend"
-msgid "Expand"
-msgstr "展開する"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-#, boost-format
-msgctxt "Legend"
-msgid "Extruder %1%"
-msgstr "押出機 %1%"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-#, boost-format
-msgctxt "Legend"
-msgid "Filament %1%"
-msgstr "フィラメント %1%"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-#, boost-format
-msgctxt "Legend"
-msgid "Filament: %1%, %2%"
-msgstr "フィラメント: %1%、%2%"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-#, boost-format
-msgctxt "Legend"
-msgid "Hidden: %1%"
-msgstr "非表示: %1%"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-msgctxt "Legend"
-msgid "Hide"
-msgstr "非表示"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-msgctxt "Legend"
-msgid "Hide all moves"
-msgstr "すべての動作を非表示"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-msgctxt "Legend"
-msgid "Include travel"
-msgstr "移動を含める"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-#, boost-format
-msgctxt "Legend"
-msgid "layer %1%"
-msgstr "積層 %1%"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-msgctxt "Legend"
-msgid "Layers"
-msgstr "積層"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-#, boost-format
-msgctxt "Legend"
-msgid "layers %1%–%2%"
-msgstr "積層 %1%–%2%"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-msgctxt "Legend"
-msgid "Linear"
-msgstr "線形"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-msgctxt "Legend"
-msgid "Line type"
-msgstr "線種"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-msgctxt "Legend"
-msgid "Log"
-msgstr "対数"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-msgctxt "Legend modes"
-msgid "Categories"
-msgstr "カテゴリ"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-msgctxt "Legend modes"
-msgid "Cooling and heat"
-msgstr "冷却と温度"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-msgctxt "Legend modes"
-msgid "Extrusion"
-msgstr "押出"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-msgctxt "Legend modes"
-msgid "Motion"
-msgstr "モーション"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-msgctxt "Legend modes"
-msgid "Time"
-msgstr "時間"
-
-# AI Translated
-# Needs human review: Legend section listing travel, retraction, wipe and seam moves; 動作 is used instead of 移動 because Travel is already 移動. Check it reads right.
-#: src/slic3r/GUI/LegendPanel.cpp
-msgctxt "Legend"
-msgid "Moves"
-msgstr "動作"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-msgctxt "Legend"
-msgid "on every move"
-msgstr "すべての移動で"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-msgctxt "Legend"
-msgid "Planned"
-msgstr "計画"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-msgctxt "Legend"
-msgid "Show"
-msgstr "表示"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-msgctxt "Legend"
-msgid "Show all line types"
-msgstr "すべての線種を表示"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-#, boost-format
-msgctxt "Legend"
-msgid "Show only %1%"
-msgstr "%1%のみ表示"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-msgctxt "Legend"
-msgid "Time"
-msgstr "時間"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-#, boost-format
-msgctxt "Legend"
-msgid "Time: %1%, %2% of the print"
-msgstr "時間: %1%、印刷全体の%2%"
-
-# AI Translated
-# Needs human review: Time units in the legend kept as Latin h/m/s abbreviations: the time column is narrow and the same %1%s msgid serves both the column and the print summary. Check whether 時間/分/秒 should be used instead.
-#: src/slic3r/GUI/LegendPanel.cpp
-msgctxt "Legend time"
-msgid "<1s"
-msgstr "<1s"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-#, boost-format
-msgctxt "Legend time"
-msgid "%1%d %2%h"
-msgstr "%1%d %2%h"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-#, boost-format
-msgctxt "Legend time"
-msgid "%1%d%2%h"
-msgstr "%1%d%2%h"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-#, boost-format
-msgctxt "Legend time"
-msgid "%1%h %2%m"
-msgstr "%1%h %2%m"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-#, boost-format
-msgctxt "Legend time"
-msgid "%1%h%2%m"
-msgstr "%1%h%2%m"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-#, boost-format
-msgctxt "Legend time"
-msgid "%1%m %2%s"
-msgstr "%1%m %2%s"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-#, boost-format
-msgctxt "Legend time"
-msgid "%1%m%2%s"
-msgstr "%1%m%2%s"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-#, boost-format
-msgctxt "Legend time"
-msgid "%1%s"
-msgstr "%1%s"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-#, boost-format
-msgctxt "Legend unit"
-msgid "%1% g"
-msgstr "%1% g"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-#, boost-format
-msgctxt "Legend unit"
-msgid "%1% in"
-msgstr "%1% in"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-#, boost-format
-msgctxt "Legend unit"
-msgid "%1% kg"
-msgstr "%1% kg"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-#, boost-format
-msgctxt "Legend unit"
-msgid "%1% m"
-msgstr "%1% m"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-#, boost-format
-msgctxt "Legend unit"
-msgid "%1% mm"
-msgstr "%1% mm"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-#, boost-format
-msgctxt "Legend unit"
-msgid "%1% oz"
-msgstr "%1% oz"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-msgctxt "Legend unit"
-msgid "g"
-msgstr "g"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-msgctxt "Legend unit"
-msgid "oz"
-msgstr "oz"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-msgctxt "Legend"
-msgid "Value"
-msgstr "値"
-
-# AI Translated
-#. TRN The heading of the values column of the preview legend with their unit, as "Value, °C".
-#: src/slic3r/GUI/LegendPanel.cpp
-msgctxt "Legend"
-msgid "Value, %1%"
-msgstr "値 (%1%)"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-msgctxt "Legend"
-msgid "weight · length"
-msgstr "重量 · 長さ"
-
-# AI Translated
-#: src/slic3r/GUI/PrintSummaryPanel.cpp
-msgctxt "Print summary"
-msgid "cost"
-msgstr "コスト"
-
-# AI Translated
-#: src/slic3r/GUI/PrintSummaryPanel.cpp
-#, boost-format
-msgctxt "Print summary"
-msgid "Model filament: %1%"
-msgstr "モデルフィラメント: %1%"
-
-# AI Translated
-#: src/slic3r/GUI/PrintSummaryPanel.cpp
-msgctxt "Print summary"
-msgid "Normal"
-msgstr "通常"
-
-# AI Translated
-#: src/slic3r/GUI/PrintSummaryPanel.cpp
-msgctxt "Print summary"
-msgid "Stealth"
-msgstr "静音"
-
-# AI Translated
-#: src/slic3r/GUI/PrintSummaryPanel.cpp
-#, boost-format
-msgctxt "Print summary"
-msgid "Prepare %1% · printing %2%"
-msgstr "準備 %1% · 印刷 %2%"
-
-# AI Translated
-#: src/slic3r/GUI/PrintSummaryPanel.cpp
-#, boost-format
-msgctxt "Print summary"
-msgid "model %1%"
-msgstr "モデル %1%"
-
-# AI Translated
-#: src/slic3r/GUI/PrintSummaryPanel.cpp
-#, boost-format
-msgctxt "Print summary"
-msgid "support %1%"
-msgstr "サポート %1%"
-
-# AI Translated
-#: src/slic3r/GUI/PrintSummaryPanel.cpp
-#, boost-format
-msgctxt "Print summary"
-msgid "flush %1%"
-msgstr "フラッシュ %1%"
-
-# AI Translated
-#: src/slic3r/GUI/PrintSummaryPanel.cpp
-#, boost-format
-msgctxt "Print summary"
-msgid "tower %1%"
-msgstr "タワー %1%"
-
-# AI Translated
-#: src/slic3r/GUI/PrintSummaryPanel.cpp
-#, boost-format
-msgctxt "Print summary"
-msgid "Filaments · %1%"
-msgstr "フィラメント · %1%"
-
-# AI Translated
-#: src/slic3r/GUI/PrintSummaryPanel.cpp
-msgctxt "Print summary"
-msgid "Changes"
-msgstr "交換"
-
-# AI Translated
-#: src/slic3r/GUI/PrintSummaryPanel.cpp
-msgctxt "Print summary"
-msgid "Events"
-msgstr "イベント"
-
-# AI Translated
-#: src/slic3r/GUI/PrintSummaryPanel.cpp
-msgctxt "Print summary"
-msgid "Layer"
-msgstr "積層"
-
-# AI Translated
-#: src/slic3r/GUI/PrintSummaryPanel.cpp
-msgctxt "Print summary"
-msgid "Time"
-msgstr "時間"
-
-# AI Translated
-#: src/slic3r/GUI/PrintSummaryPanel.cpp
-msgctxt "Print summary"
-msgid "Go to its layer"
-msgstr "この積層へ移動"
-
-# AI Translated
-#: src/slic3r/GUI/PrintSummaryPanel.cpp
-msgctxt "Print summary"
-msgid "How grouping works"
-msgstr "グルーピングの仕組み"
-
-# AI Translated
-#: src/slic3r/GUI/PrintSummaryPanel.cpp
-msgctxt "Print summary"
-msgid "Profiles in this file"
-msgstr "このファイルのプロファイル"
-
-# AI Translated
-#: src/slic3r/GUI/PrintSummaryPanel.cpp
-#, boost-format
-msgctxt "Print summary"
-msgid "Filament %1%"
-msgstr "フィラメント %1%"
-
-# AI Translated
-#: src/slic3r/GUI/PrintSummaryPanel.cpp
-msgctxt "Print summary"
-msgid "Expand"
-msgstr "展開する"
-
-# AI Translated
-#: src/slic3r/GUI/PrintSummaryPanel.cpp
-msgctxt "Print summary"
-msgid "Collapse"
-msgstr "折りたたむ"
-
-# AI Translated
-#: src/slic3r/GUI/PrintSummaryPanel.cpp
-msgctxt "Print summary"
-msgid "Print summary"
-msgstr "印刷サマリー"
-
-# AI Translated
-#: src/slic3r/GUI/PreviewLayoutMenu.cpp
-msgid "Print Summary on the Left"
-msgstr "印刷サマリーを左に表示"
-
-# AI Translated
-#: src/slic3r/GUI/MainFrame.cpp
-msgid "Show the print summary at the left edge of the Preview scene."
-msgstr "プレビューシーンの左端に印刷サマリーを表示します。"
-
-# AI Translated
-#: src/slic3r/GUI/PreviewLayoutMenu.cpp
-msgid "Choose where the legend, the print summary and the G-code window stand in the Preview scene."
-msgstr "プレビューシーンでの凡例、印刷サマリー、G-codeウィンドウの位置を選択します。"
-
-# AI Translated
-#: src/slic3r/GUI/MainFrame.cpp
-msgid "Show Legend"
-msgstr "凡例を表示"
-
-# AI Translated
-#: src/slic3r/GUI/MainFrame.cpp
-msgid "Show the legend in Preview scene."
-msgstr "プレビューシーンに凡例を表示します。"
-
-# AI Translated
-#: src/slic3r/GUI/MainFrame.cpp
-msgid "Show Print Summary"
-msgstr "印刷サマリーを表示"
-
-# AI Translated
-#: src/slic3r/GUI/MainFrame.cpp
-msgid "Show the print summary in Preview scene."
-msgstr "プレビューシーンに印刷サマリーを表示します。"
-
-# AI Translated
-#: src/slic3r/GUI/Shortcuts.cpp
-msgid "On/Off legend"
-msgstr "凡例のオン/オフ"
-
-# AI Translated
-#: src/slic3r/GUI/Shortcuts.cpp
-msgid "On/Off print summary"
-msgstr "印刷サマリーのオン/オフ"
-
-# AI Translated
-#. TRN How a filament's row of the preview legend or the print summary acts on a click.
-msgctxt "Legend"
-msgid "Click shows every filament again."
-msgstr "クリックすると、すべてのフィラメントの表示に戻ります。"
-
-# AI Translated
-msgctxt "Legend"
-msgid "Click keeps only this filament in colour."
-msgstr "クリックすると、このフィラメントだけをカラー表示します。"
-
-# AI Translated
-msgctxt "Legend unit"
-msgid "in"
-msgstr "in"
-
-# AI Translated
-msgctxt "Legend unit"
-msgid "m"
-msgstr "m"
-
-# AI Translated
-#. TRN A bar of the preview legend's histogram of layer times: how many layers took that long, and their share of the layers.
-#, boost-format
-msgid "%1% layer, %2% of the layers"
-msgid_plural "%1% layers, %2% of the layers"
-msgstr[0] "%1%層、全積層の%2%"
-
-# AI Translated
-#. TRN A bar of the preview legend's histogram: the print time at these values, and its share.
-#, boost-format
-msgctxt "Legend"
-msgid "%1%, %2% of the time"
-msgstr "%1%、印刷時間の%2%"
-
-# AI Translated
-msgctxt "Legend"
-msgid "Reset"
-msgstr "リセット"
-
-# AI Translated
-#. TRN Under the preview legend's scale of layer times: the values kept in colour, and their share of the layers, as "77%".
-#, boost-format
-msgctxt "Legend"
-msgid "Highlight %1% · %2% of the layers"
-msgstr "ハイライト %1% · 全積層の%2%"
-
-# AI Translated
-#. TRN Under the preview legend's scale: the values kept in colour, and their share of the print time, as "77%".
-#, boost-format
-msgctxt "Legend"
-msgid "Highlight %1% · %2% of the time"
-msgstr "ハイライト %1% · 時間の%2%"
-
-# AI Translated
-# Needs human review: Rewrote a person's translation: New legend string: the person's 最大体積速度 with the value placeholder appended; nothing else changed.
-#. TRN A line on the preview legend's scale of flow: the filament's maximum volumetric speed from its profile.
-#, boost-format
-msgctxt "Legend"
-msgid "Max volumetric speed %1%"
-msgstr "最大体積速度 %1%"
-
-# AI Translated
-#. TRN A line on the preview legend's scale of layer times: the time under which a layer is slowed down for cooling.
-#, boost-format
-msgctxt "Legend"
-msgid "Layer time %1%"
-msgstr "積層時間 %1%"
-
-# AI Translated
-#. TRN The filament a limit of the profile belongs to, after the limit on the preview legend's scale, as "filament 2".
-#, boost-format
-msgctxt "Legend"
-msgid "filament %1%"
-msgstr "フィラメント %1%"
-
-# AI Translated
-#. TRN The filaments a limit of the profile belongs to, after the limit on the preview legend's scale, as "filaments 1, 3".
-#, boost-format
-msgctxt "Legend"
-msgid "filaments %1%"
-msgstr "フィラメント %1%"
-
-# AI Translated
-#. TRN A limit on the preview legend's scale and the filaments it belongs to, as "Max volumetric speed 12 · filaments 1, 3".
-#, boost-format
-msgctxt "Legend"
-msgid "%1% · %2%"
-msgstr "%1% · %2%"
-
-# AI Translated
-#. TRN Under the preview legend's scale of flow. %1% is a share of the print time, as "23%".
-#, boost-format
-msgctxt "Legend"
-msgid "%1% of the print runs at the filament limit: speed there is capped by flow, not by the speed settings."
-msgstr "印刷の%1%はフィラメントの上限に達しています。その部分の速度は、速度設定ではなく体積速度によって制限されます。"
-
-# AI Translated
-#. TRN Under the preview legend's scale of flow, when no move reaches the filament's maximum volumetric speed from its profile.
-msgctxt "Legend"
-msgid "No part of the print reaches the filament limit."
-msgstr "印刷のどこもフィラメントの上限に達していません。"
+#~ msgid "%1% · Layer %2% · %3%"
+#~ msgstr "%1% · 積層 %2% · %3%"
 
 # AI Translated
 #, boost-format
-msgid "%1% layer is under %2% and was slowed down for cooling."
-msgid_plural "%1% layers are under %2% and were slowed down for cooling."
-msgstr[0] "%1%層が%2%未満のため、冷却のために減速しました。"
+#~ msgid ""
+#~ "Layer %1%  Z %2% mm\n"
+#~ "Starts at %3%, lasts %4%"
+#~ msgstr ""
+#~ "積層 %1%  Z %2% mm\n"
+#~ "開始 %3%、所要 %4%"
 
 # AI Translated
 #, boost-format
-msgid "%1% layer was slowed down for cooling."
-msgid_plural "%1% layers were slowed down for cooling."
-msgstr[0] "%1%層が冷却のために減速しました。"
+#~ msgid "Layer %1% · %2% mm · %3%"
+#~ msgstr "積層 %1% · %2% mm · %3%"
 
 # AI Translated
-msgctxt "Legend"
-msgid "Time column"
-msgstr "時間列"
-
-# AI Translated
-msgctxt "Legend"
-msgid "Share column"
-msgstr "割合列"
-
-# AI Translated
-msgctxt "Legend"
-msgid "Weight column"
-msgstr "重量列"
-
-# AI Translated
-msgctxt "Legend"
-msgid "Length column"
-msgstr "長さ列"
-
-# AI Translated
-#. TRN A setting of the preview legend: bars of the print time at each value above the bar of a scale.
-msgctxt "Legend"
-msgid "Histogram on scales"
-msgstr "スケールにヒストグラムを表示"
-
-# AI Translated
-#. TRN A setting of the preview legend: a row under the mouse keeps its paths in colour in the 3D view and hides the rest.
-msgctxt "Legend"
-msgid "Highlight in 3D on hover"
-msgstr "ホバー時に3Dでハイライト"
-
-# AI Translated
-#. TRN A setting of the preview legend: what the scale of a mode spans, the whole print or the layers the slider shows.
-msgctxt "Legend"
-msgid "Scale range"
-msgstr "スケール範囲"
-
-# AI Translated
-msgctxt "Legend"
-msgid "Whole print"
-msgstr "印刷全体"
-
-# AI Translated
-msgctxt "Legend"
-msgid "Visible layers"
-msgstr "表示中の積層"
-
-# AI Translated
-#. TRN A setting of the preview legend: the colours of the scales; perceptual ones read evenly, also to colour-blind eyes.
-msgctxt "Legend"
-msgid "Palette"
-msgstr "パレット"
-
-# AI Translated
-msgctxt "Legend"
-msgid "Classic"
-msgstr "クラシック"
-
-# AI Translated
-# Needs human review: Perceptually uniform colour palette (reads evenly, also for colour-blind users); check the term.
-msgctxt "Legend"
-msgid "Perceptual"
-msgstr "知覚均等"
-
-# AI Translated
-#. TRN The number of settings of the preview legend that differ from their defaults.
 #, boost-format
-msgctxt "Legend"
-msgid "Changed: %1%"
-msgstr "変更: %1%"
+#~ msgid "Layer %1% · Z %2%"
+#~ msgstr "積層 %1% · Z %2%"
 
 # AI Translated
-#. TRN Why the last column of the preview legend's line types cannot be turned off.
-msgctxt "Legend"
-msgid "The line types keep at least one column"
-msgstr "線種には少なくとも1列が必要です"
+#~ msgctxt "Move details"
+#~ msgid "LINE"
+#~ msgstr "線"
 
 # AI Translated
-msgctxt "Legend"
-msgid "Legend settings"
-msgstr "凡例の設定"
+#~ msgctxt "Move details"
+#~ msgid "MOTION"
+#~ msgstr "モーション"
 
 # AI Translated
-# Needs human review: Lower/upper bound fields of the legend's highlight range (From/To); check 下限/上限 fits.
-msgctxt "Legend"
-msgid "From"
-msgstr "下限"
+#~ msgctxt "Move details"
+#~ msgid "EXTRUSION"
+#~ msgstr "押出"
 
 # AI Translated
-msgctxt "Legend"
-msgid "To"
-msgstr "上限"
+# Needs human review: Heading of the move-details tooltip over temperature and fan speed rows; check 温度 reads right as a section title above the 温度 row.
+#~ msgctxt "Move details"
+#~ msgid "THERMAL"
+#~ msgstr "温度"
 
 # AI Translated
-msgctxt "Legend"
-msgid "Apply"
-msgstr "適用"
+#, boost-format
+#~ msgid "Layer %1% / %2%"
+#~ msgstr "積層 %1% / %2%"
 
 # AI Translated
-#. TRN The title of the box with the exact values the preview legend keeps in colour.
-msgctxt "Legend"
-msgid "Highlight range"
-msgstr "ハイライト範囲"
+#, boost-format
+#~ msgid "Move %1% / %2%"
+#~ msgstr "移動 %1% / %2%"
 
 # AI Translated
-msgctxt "Legend"
-msgid "Click shows them all again."
-msgstr "クリックするとすべて再表示します。"
+#, boost-format
+#~ msgid "Layers %1%–%2%"
+#~ msgstr "積層 %1%–%2%"
 
 # AI Translated
-#. TRN Why the preview legend's count of hidden line types cannot be pressed.
-msgctxt "Legend"
-msgid "Nothing is hidden"
-msgstr "非表示の項目はありません"
+#~ msgid "Snap to layers and marks"
+#~ msgstr "積層とマークにスナップ"
+
+# AI Translated
+#~ msgid "Single layer"
+#~ msgstr "1積層のみ表示"
+
+# AI Translated
+#~ msgid "Pause before this layer"
+#~ msgstr "この積層の前で一時停止"
+
+# AI Translated
+#~ msgid "Change filament before this layer"
+#~ msgstr "この積層の前でフィラメントを変更"
+
+# AI Translated
+#~ msgid "Custom G-code before this layer"
+#~ msgstr "この積層の前のカスタム G-code"
+
+# AI Translated
+#~ msgid "Timeline - Next layer"
+#~ msgstr "タイムライン - 次の積層"
+
+# AI Translated
+#~ msgid "Timeline - Previous layer"
+#~ msgstr "タイムライン - 前の積層"
+
+# AI Translated
+#~ msgid "Timeline - Previous move"
+#~ msgstr "タイムライン - 前の移動"
+
+# AI Translated
+#~ msgid "Timeline - Next move"
+#~ msgstr "タイムライン - 次の移動"
+
+# AI Translated
+#~ msgid "Timeline - First move of the layer"
+#~ msgstr "タイムライン - 積層の最初の移動"
+
+# AI Translated
+#~ msgid "Timeline - Last move of the layer"
+#~ msgstr "タイムライン - 積層の最後の移動"
+
+# AI Translated
+#~ msgid "On/Off single layer mode of the timeline"
+#~ msgstr "タイムラインの1積層表示モードのオン/オフ"
+
+#~ msgid "Reset cutting plane and remove connectors"
+#~ msgstr "カット面をリセットし、コネクターを削除"
+
+# AI Translated
+#, boost-format
+#~ msgid "%1% · %2% mm"
+#~ msgstr "%1% · %2% mm"
+
+# AI Translated
+#~ msgid "Use nonzero sparse infill density and an infill pattern and multiline setting that support infill smoothing."
+#~ msgstr "「スパース インフィル密度」を0以外にし、インフィルの平滑化に対応したインフィルパターンと「マルチラインフィル」の設定を使用してください。"
+
+#~ msgid "Summary"
+#~ msgstr "サマリー"
+
+# AI Translated
+#, boost-format
+#~ msgid "Move %1% of %2%"
+#~ msgstr "移動 %1% / %2%"
+
+#~ msgid "Usage"
+#~ msgstr "使用量"
+
+#~ msgid "Jerk (mm/s)"
+#~ msgstr "Jerk (mm/s)"
+
+#~ msgid "Options"
+#~ msgstr "オプション"
+
+# AI Translated
+# Needs human review: Rewrote a person's translation: msgctxt Noun: a time-estimate row, not the verb 造形する.
+#~ msgctxt "Noun"
+#~ msgid "Print"
+#~ msgstr "造形"
+
+#~ msgctxt "Camera View"
+#~ msgid "Back"
+#~ msgstr "背面"
+
+# AI Translated
+#~ msgid ""
+#~ "Speed of the externally visible bridge extrusions.\n"
+#~ "\n"
+#~ "In addition, if Slow down for curled perimeters is disabled, it will be the print speed of overhang walls that are supported by less than 13%, whether they are part of a bridge or an overhang."
+#~ msgstr ""
+#~ "外部から見えるブリッジ押出の速度です。\n"
+#~ "\n"
+#~ "さらに、「カールした外周のスローダウン」が無効な場合、ブリッジかオーバーハングかに関わらず、支持率13%未満のオーバーハング壁の印刷速度になります。"
+
+# AI Translated
+#~ msgid "Speed of internal bridges. If the value is expressed as a percentage, it will be calculated based on the bridge_speed. Default value is 150%."
+#~ msgstr "内部ブリッジの速度です。値を%で指定した場合、bridge_speedを基準に計算されます。デフォルト値は150%です。"
+
+#~ msgid "This is the printing speed for the outer walls of parts. These are generally printed slower than inner walls for higher quality."
+#~ msgstr "外壁の造形速度です。普段は内壁より遅い速度を指定し、仕上がりが良くなります。"
+
+# AI Translated
+#~ msgid "This separate setting will affect the speed of perimeters having radius <= small_perimeter_threshold (usually holes). If expressed as percentage (for example: 80%) it will be calculated on the outer wall speed setting above."
+#~ msgstr "この個別の設定は、半径がsmall_perimeter_threshold以下の外周 (通常は穴) の速度に影響します。パーセント (例: 80%) で指定した場合、上の外壁速度の設定を基準に計算されます。"
+
+# AI Translated
+#~ msgid "Same as \"Small perimeters\", but for supports. This separate setting will affect the speed of support for areas <= `small_support_perimeter_threshold`. If expressed as a percentage (for example: 80%), it will be calculated on the support or support interface speed setting above."
+#~ msgstr "「小さな外周」と同様ですが、サポート用です。この個別の設定は、`small_support_perimeter_threshold`以下の領域のサポート速度に影響します。パーセント (例: 80%) で指定した場合、上のサポートまたはサポート接触面の速度設定を基準に計算されます。"
+
+# AI Translated
+#~ msgid "This is the speed for the walls and brim of the first layer."
+#~ msgstr "1層目の壁とブリムの造形速度です。"
+
+# AI Translated
+#~ msgid "This is the speed for the first layer except for walls and brim, such as infill, gap fill and support."
+#~ msgstr "1層目の壁とブリムを除く部分 (インフィル、隙間充填、サポートなど) の造形速度です。"
+
+# AI Translated
+# Needs human review: Rewrote a person's translation: ギャップ for the glossary Gap fill (隙間充填).
+#~ msgid "This is the speed for gap infill. Gaps usually have irregular line width and should be printed more slowly."
+#~ msgstr "隙間充填時の速度です。隙間の幅が不規則なので、遅くするのが推奨です。"
+
+#~ msgid "This is the speed for internal sparse infill."
+#~ msgstr "スパース インフィルの造形速度です。"
+
+#~ msgid "This is the print speed for ironing lines."
+#~ msgstr "アイロン時の造形速度です。"
+
+#~ msgid "This is the speed for inner walls."
+#~ msgstr "内壁の造形速度です。"
+
+# AI Translated
+# Needs human review: Rewrote a person's translation: dropped "not including the top or bottom surface"
+#~ msgid "This is the speed for internal solid infill, not including the top or bottom surface."
+#~ msgstr "上面と底面を除く、内部ソリッド インフィルの造形速度です。"
+
+#~ msgid "This is the speed for support interfaces."
+#~ msgstr "サポート接触面の造形速度です。"
+
+#~ msgid "This is the speed for support."
+#~ msgstr "サポートの造形速度です。"
+
+#~ msgid "This is the speed for solid top surface infill."
+#~ msgstr "上面のインフィルの造形速度です。"
+
+#~ msgid "PLA"
+#~ msgstr "PLA"
+
+#~ msgid "ABS/ASA"
+#~ msgstr "ABS/ASA"
+
+#~ msgid "PETG"
+#~ msgstr "PETG"
+
+#~ msgid "PCTG"
+#~ msgstr "PCTG"
+
+#~ msgid "TPU"
+#~ msgstr "TPU"
+
+#~ msgid "PA-CF"
+#~ msgstr "PA-CF"
+
+#~ msgid "PET-CF"
+#~ msgstr "PET-CF"
+
+# AI Translated
+#~ msgid "  ·  click a constraint badge to remove it"
+#~ msgstr "  ·  拘束バッジをクリックして削除"
+
+# AI Translated
+# Needs human review: Rewrote a person's translation: Translated identically to the Move-down shortcut.
+#~ msgid "Vertical slider - Move active thumb Up"
+#~ msgstr "垂直スライダー (上)"
+
+# AI Translated
+# Needs human review: Rewrote a person's translation: Translated identically to the Move-up shortcut.
+#~ msgid "Vertical slider - Move active thumb Down"
+#~ msgstr "垂直スライダー (下)"
+
+#~ msgid "Horizontal slider - Move active thumb Left"
+#~ msgstr "水平スライダー (左)"
+
+#~ msgid "Horizontal slider - Move active thumb Right"
+#~ msgstr "水平スライダー (右)"
+
+#~ msgid "Horizontal slider - Move to start position"
+#~ msgstr "水平スライダー - 開始位置に移動"
+
+#~ msgid "Horizontal slider - Move to last position"
+#~ msgstr "水平スライダー - 最後の位置に移動"
+
+#~ msgid "On/Off one layer mode of the vertical slider"
+#~ msgstr "垂直スライダーの1レイヤーモードのオン/オフ"
+
+# AI Translated
+#~ msgid "Sliders"
+#~ msgstr "スライダー"
+
+# AI Translated
+#, boost-format
+#~ msgid "%1% mm"
+#~ msgstr "%1% mm"
+
+# AI Translated
+#~ msgid "Enter an absolute path on this computer. Add /* at the end to include the folder and everything below it; no other wildcard is accepted. A read/write grant can create files through open(), but it does not cover create or delete events such as os.mkdir and os.remove. Without Full access, each such event outside allowed folders needs its own approval, which is never saved. When a plugin runs in the background, these events are denied without asking."
+#~ msgstr "このコンピューター上の絶対パスを入力してください。末尾に/*を追加すると、そのフォルダーとその配下のすべてが含まれます。これ以外のワイルドカードは受け付けられません。読み取り/書き込み権限があればopen()でファイルを作成できますが、os.mkdirやos.removeなどの作成イベントや削除イベントは対象外です。「フルアクセス」がない場合、許可されたフォルダーの外で発生するこれらのイベントには1件ごとに個別の承認が必要で、この承認が保存されることはありません。プラグインがバックグラウンドで実行されている場合、これらのイベントは確認なしで拒否されます。"
+
+# AI Translated
+#~ msgid "Enter the exact value recorded by the audit. It may be a Python representation of the command."
+#~ msgstr "監査で記録された値を正確に入力してください。コマンドのPython表現である場合があります。"
+
+# AI Translated
+#~ msgid "Exact audited value"
+#~ msgstr "監査された正確な値"
+
+# AI Translated
+#, c-format, boost-format
+#~ msgid ""
+#~ "Plugin \"%s\" is requesting to create the following file:\n"
+#~ "%s\n"
+#~ "\n"
+#~ "This approval applies only to this operation and is not remembered."
+#~ msgid_plural ""
+#~ "Plugin \"%s\" is requesting to create the following files:\n"
+#~ "%s\n"
+#~ "\n"
+#~ "This approval applies only to this operation and is not remembered."
+#~ msgstr[0] ""
+#~ "プラグイン「%s」が以下のファイルの作成を要求しています:\n"
+#~ "%s\n"
+#~ "\n"
+#~ "この承認は今回の操作にのみ適用され、記憶されません。"
+
+# AI Translated
+#, c-format, boost-format
+#~ msgid ""
+#~ "Plugin \"%s\" is requesting to delete the following file:\n"
+#~ "%s\n"
+#~ "\n"
+#~ "This approval applies only to this operation and is not remembered."
+#~ msgid_plural ""
+#~ "Plugin \"%s\" is requesting to delete the following files:\n"
+#~ "%s\n"
+#~ "\n"
+#~ "This approval applies only to this operation and is not remembered."
+#~ msgstr[0] ""
+#~ "プラグイン「%s」が以下のファイルの削除を要求しています:\n"
+#~ "%s\n"
+#~ "\n"
+#~ "この承認は今回の操作にのみ適用され、記憶されません。"
+
+# AI Translated
+#, c-format, boost-format
+#~ msgid ""
+#~ "Plugin \"%s\" is requesting to run the following command:\n"
+#~ "%s"
+#~ msgid_plural ""
+#~ "Plugin \"%s\" is requesting to run the following commands:\n"
+#~ "%s"
+#~ msgstr[0] ""
+#~ "プラグイン「%s」が以下のコマンドの実行を要求しています:\n"
+#~ "%s"
+
+# AI Translated
+#, c-format, boost-format
+#~ msgid ""
+#~ "Plugin \"%s\" is requesting to replace the running application with:\n"
+#~ "%s"
+#~ msgstr ""
+#~ "プラグイン「%s」が、実行中のアプリケーションを次のものに置き換えるよう要求しています:\n"
+#~ "%s"
+
+# AI Translated
+#, c-format, boost-format
+#~ msgid ""
+#~ "Plugin \"%s\" tried to perform a file operation that requires permission.\n"
+#~ "\n"
+#~ "The operation was denied. Use an allowed location or enable Full access for this plugin if you trust it."
+#~ msgstr ""
+#~ "プラグイン「%s」が権限を必要とするファイル操作を実行しようとしました。\n"
+#~ "\n"
+#~ "この操作は拒否されました。許可された場所を使用するか、このプラグインを信頼できる場合は「フルアクセス」を有効にしてください。"
+
+# AI Translated
+#, c-format, boost-format
+#~ msgid ""
+#~ "Plugin \"%s\" tried to create the following file:\n"
+#~ "%s\n"
+#~ "\n"
+#~ "The operation was denied. Use an allowed location or enable Full access for this plugin if you trust it."
+#~ msgid_plural ""
+#~ "Plugin \"%s\" tried to create the following files:\n"
+#~ "%s\n"
+#~ "\n"
+#~ "The operation was denied. Use an allowed location or enable Full access for this plugin if you trust it."
+#~ msgstr[0] ""
+#~ "プラグイン「%s」が以下のファイルを作成しようとしました:\n"
+#~ "%s\n"
+#~ "\n"
+#~ "この操作は拒否されました。許可された場所を使用するか、このプラグインを信頼できる場合は「フルアクセス」を有効にしてください。"
+
+# AI Translated
+#, c-format, boost-format
+#~ msgid ""
+#~ "Plugin \"%s\" tried to delete the following file:\n"
+#~ "%s\n"
+#~ "\n"
+#~ "The operation was denied. Use an allowed location or enable Full access for this plugin if you trust it."
+#~ msgid_plural ""
+#~ "Plugin \"%s\" tried to delete the following files:\n"
+#~ "%s\n"
+#~ "\n"
+#~ "The operation was denied. Use an allowed location or enable Full access for this plugin if you trust it."
+#~ msgstr[0] ""
+#~ "プラグイン「%s」が以下のファイルを削除しようとしました:\n"
+#~ "%s\n"
+#~ "\n"
+#~ "この操作は拒否されました。許可された場所を使用するか、このプラグインを信頼できる場合は「フルアクセス」を有効にしてください。"
+
+# AI Translated
+#~ msgid "Plugin operation denied"
+#~ msgstr "プラグインの操作が拒否されました"
 
 # AI Translated
 #~ msgid "Choose where the legend and the G-code window stand in the Preview scene."
@@ -41810,21 +42945,6 @@ msgstr "非表示の項目はありません"
 #~ msgid "filament %1%"
 #~ msgid_plural "filaments %1%"
 #~ msgstr[0] "フィラメント %1%"
-
-#~ msgid "Pause:"
-#~ msgstr "一時停止:"
-
-#~ msgid "Custom Template:"
-#~ msgstr "カスタムテンプレート:"
-
-#~ msgid "Custom G-code:"
-#~ msgstr "カスタムG-code:"
-
-#~ msgid "Speed: "
-#~ msgstr "速度: "
-
-#~ msgid "Actual speed profile"
-#~ msgstr "実際の速度プロファイル"
 
 #~ msgid "Total estimation"
 #~ msgstr "予測合計"

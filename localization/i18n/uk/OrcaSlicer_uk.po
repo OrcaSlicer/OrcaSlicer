@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: orcaslicerua\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-11-17 13:42+0100\n"
+"POT-Creation-Date: 2026-11-26 21:50+0200\n"
 "PO-Revision-Date: 2026-07-17 16:25+0300\n"
 "Last-Translator: Andrij Mizyk <andm1zyk@proton.me>\n"
 "Language-Team: Ukrainian\n"
@@ -493,6 +493,7 @@ msgid "Erase"
 msgstr "Стерти"
 
 # AI Translated
+#. TRN Variable layer height tool: the plain wheel resizes the edit area only with the cursor on a layer height bar.
 msgid "Mouse wheel"
 msgstr "Коліщатко миші"
 
@@ -663,6 +664,47 @@ msgstr "Вихід з малювання шорсткої поверхні"
 
 msgid "Paint-on fuzzy skin editing"
 msgstr "Зміна малювання шорсткої поверхні"
+
+msgid "Painted modifier"
+msgstr ""
+
+msgid "Modifier"
+msgstr "Модифікатор"
+
+msgid "New painted modifier"
+msgstr ""
+
+#. TRN - Input label. Be short as possible
+#. Size in emboss direction
+#. TRN - Input label. Be short as possible
+msgid "Depth"
+msgstr "Глибина"
+
+msgid ""
+"How far the painted area reaches into the part, measured from the painted surface.\n"
+"0 reaches across the whole part, up to the nearest unpainted surface."
+msgstr ""
+
+msgid "The part this modifier was painted on has been removed."
+msgstr ""
+
+msgid "Paint the modifier area"
+msgstr ""
+
+msgid "Erase the modifier area"
+msgstr ""
+
+msgid "Change painted modifier depth"
+msgstr ""
+
+msgid "Entering painted modifier"
+msgstr ""
+
+msgid "Leaving painted modifier"
+msgstr ""
+
+msgid "Painted modifier editing"
+msgstr ""
 
 msgid "Move"
 msgstr "Перемістити"
@@ -920,12 +962,6 @@ msgid "Shape"
 msgstr "Форма"
 
 #. TRN - Input label. Be short as possible
-#. Size in emboss direction
-#. TRN - Input label. Be short as possible
-msgid "Depth"
-msgstr "Глибина"
-
-#. TRN - Input label. Be short as possible
 #. Angle between Y axis and text line direction.
 #. TRN - Input label. Be short as possible
 msgid "Rotation"
@@ -1076,8 +1112,9 @@ msgstr "Після вирізування"
 msgid "Cut to parts"
 msgstr "Розрізати на частини"
 
-msgid "Reset cutting plane and remove connectors"
-msgstr "Скиньте площину різання та зніміть зʼєднання"
+#. TRN: Part assignments are the upper/lower cut groups changed by right-clicking parts.
+msgid "Reset the cutting plane, remove connectors, and clear part assignments."
+msgstr ""
 
 msgid "Reset Cut"
 msgstr "Скинути розрізання"
@@ -1376,9 +1413,6 @@ msgstr "Вирізати"
 
 msgid "Click to change part type into negative volume."
 msgstr "Клацніть, щоб змінити тип частини на відʼємний обʼєм."
-
-msgid "Modifier"
-msgstr "Модифікатор"
 
 msgid "Click to change part type into modifier."
 msgstr "Натисніть, щоб змінити тип деталі на модифікаторі."
@@ -2123,6 +2157,7 @@ msgstr "Деякі значення було замінено. Будь ласк
 msgid "Process"
 msgstr "Процес"
 
+#. TRN The caption over the filament of the move of the playhead on the preview timeline: its colour, number and material.
 msgid "Filament"
 msgstr "Філамент"
 
@@ -2833,6 +2868,9 @@ msgstr "Додати примусові підтримки"
 msgid "Add Precise Seam"
 msgstr "Додати точний шов"
 
+msgid "Add Painted Modifier"
+msgstr ""
+
 msgid "Add text"
 msgstr "Додати текст"
 
@@ -2935,6 +2973,9 @@ msgstr "Пропозиція"
 
 msgid "Text"
 msgstr "Текст"
+
+msgid "Add a modifier whose shape is painted on the part"
+msgstr ""
 
 msgid "Height Range Modifier"
 msgstr "Модифікатор діапазону висоти шарів"
@@ -3191,6 +3232,15 @@ msgstr "Автоматично орієнтуйте обʼєкт для покр
 
 msgid "Paste Process Settings"
 msgstr "Вставити налаштування процесу"
+
+msgid "Edit Painting"
+msgstr ""
+
+msgid "Paint the area of the selected painted modifier"
+msgstr ""
+
+msgid "Delete the selected painted modifier"
+msgstr ""
 
 msgid "Edit"
 msgstr "Змінити"
@@ -3578,6 +3628,7 @@ msgstr "Налаштування для діапазону висот шарів
 msgid "Delete selected"
 msgstr "Видалити вибране"
 
+#. TRN The caption over the layer of the playhead on the preview timeline.
 msgid "Layer"
 msgstr "Шар"
 
@@ -3589,6 +3640,13 @@ msgstr "Якщо перший вибраний елемент є обʼєкто�
 
 msgid "If the first selected item is a part, the second should be a part in the same object."
 msgstr "Якщо перший обраний елемент є частиною, другий має бути частиною того ж обʼєкту."
+
+#, boost-format
+msgid "Painted modifier %1%"
+msgstr ""
+
+msgid "Add painted modifier"
+msgstr ""
 
 msgid "The type of the last solid object part cannot be changed."
 msgstr "Тип останньої твердотільної частини обʼєкта не можна змінювати."
@@ -3740,14 +3798,17 @@ msgstr "Пауза"
 msgid "Template"
 msgstr "Шаблон"
 
-# AI Translated
-#. TRN Where a mark on the layer slider stands: its layer number and its height in millimeters.
-#, boost-format
-msgid "%1% · %2% mm"
-msgstr "%1% · %2% мм"
-
 msgid "Custom"
 msgstr "Власний"
+
+msgid "Pause:"
+msgstr "Пауза:"
+
+msgid "Custom Template:"
+msgstr "Власний шаблон:"
+
+msgid "Custom G-code:"
+msgstr "Власний G-code:"
 
 msgid "Custom G-code"
 msgstr "Власний G-code"
@@ -5394,6 +5455,9 @@ msgstr "Увімкніть адаптивну щільність для запо
 msgid "Select Gyroid infill with nonzero sparse infill density and disable adaptive density to use this setting."
 msgstr "Виберіть заповнення «Гіроїд» з ненульовою щільністю часткового заповнення та вимкніть адаптивну щільність, щоб використовувати цей параметр."
 
+msgid "Select the Grid, Triangles, Tri-hexagon, Cubic, Quarter Cubic, Adaptive Cubic or Support Cubic sparse infill pattern with nonzero sparse infill density to use this setting."
+msgstr ""
+
 # AI Translated
 msgid "The selected sparse infill pattern does not support multiline infill."
 msgstr "Вибраний шаблон часткового заповнення не підтримує багатолінійне заповнення."
@@ -5442,9 +5506,8 @@ msgstr "Цей параметр потребує верхньої оболонк
 msgid "Set bottom shell layers above zero to use this setting."
 msgstr "Задайте значення «Шари нижньої оболонки» більше нуля, щоб використовувати цей параметр."
 
-# AI Translated
-msgid "Use nonzero sparse infill density and an infill pattern and multiline setting that support infill smoothing."
-msgstr "Задайте ненульову щільність часткового заповнення та виберіть шаблон заповнення і багатолінійність, що підтримують згладжування заповнення."
+msgid "Use nonzero sparse infill density and an infill pattern, multiline and strategy setting that support infill smoothing."
+msgstr ""
 
 # AI Translated
 msgid "Set top surface expansion above zero to use this setting."
@@ -5477,6 +5540,12 @@ msgstr "Вимкніть режим «Спіральна ваза» і зада�
 # AI Translated
 msgid "Disable spiral vase mode and set bottom shell layers above zero to edit bottom shell thickness."
 msgstr "Вимкніть режим «Спіральна ваза» і задайте значення «Шари нижньої оболонки» більше нуля, щоб змінити товщину нижньої оболонки."
+
+msgid "Disable volumetric speeds to use this setting."
+msgstr ""
+
+msgid "Enable volumetric speeds to use this setting."
+msgstr ""
 
 # AI Translated
 msgid "Set default acceleration above zero to edit acceleration for individual extrusion roles."
@@ -5765,6 +5834,9 @@ msgstr "Виберіть порядок зміни інструментів «Ц
 # Needs human review: Glossary cell for Prime tower / Wipe tower is unsettled; used «підготовча вежа» as the Prime tower label does.
 msgid "Enable the prime tower and either disable purging in the prime tower or disable single extruder multimaterial mode."
 msgstr "Увімкніть підготовчу вежу та вимкніть очищення на підготовчій вежі або режим мультиматеріального друку з одним екструдером."
+
+msgid "The Type 1 prime tower takes the prime volume from each filament, on its Multimaterial page."
+msgstr ""
 
 # AI Translated
 # Needs human review: Glossary cell for Prime tower / Wipe tower is unsettled; used «підготовча вежа» as the Prime tower label does.
@@ -6432,6 +6504,9 @@ msgstr "Некоректний шаблон. Використовуйте N, N#K
 msgid "Invalid format. Expected vector format: \"%1%\""
 msgstr "Невірний формат. Очікуваний векторний формат: \"%1%\""
 
+msgid "The excluded bed area is invalid. It must be a simple, non-self-intersecting polygon."
+msgstr ""
+
 # AI Translated
 msgid "System agents"
 msgstr "Системні агенти"
@@ -6465,9 +6540,6 @@ msgstr "Налаштувати (%d)"
 
 msgid "Pick"
 msgstr "Обрати"
-
-msgid "Summary"
-msgstr "Підсумок"
 
 msgid "Layer Height"
 msgstr "Висота шару"
@@ -6618,36 +6690,11 @@ msgstr "PA: "
 msgid "mm/s"
 msgstr "мм/с"
 
-# AI Translated
-msgctxt "Move details"
-msgid "LINE"
-msgstr "ЛІНІЯ"
-
-# AI Translated
-#. TRN Width × height of the extrusion line.
-msgid "W × H"
-msgstr "Ш × В"
-
-# AI Translated
-msgctxt "Move details"
-msgid "MOTION"
-msgstr "РУХ"
-
 msgid "mm/s²"
 msgstr "мм/с²"
 
-# AI Translated
-msgctxt "Move details"
-msgid "EXTRUSION"
-msgstr "ЕКСТРУЗІЯ"
-
 msgid "mm³/s"
 msgstr "мм³/с"
-
-# AI Translated
-msgctxt "Move details"
-msgid "THERMAL"
-msgstr "ТЕМПЕРАТУРА"
 
 msgid "Flow rate"
 msgstr "Потік"
@@ -6655,37 +6702,15 @@ msgstr "Потік"
 msgid "Fan speed"
 msgstr "Швидкість вентилятора"
 
-# AI Translated
-#, boost-format
-msgid "Move %1% of %2%"
-msgstr "Рух %1% з %2%"
-
+#. TRN The caption over the print time of the playhead on the preview timeline.
 msgid "Time"
 msgstr "Час"
 
-# AI Translated
-msgid "Speed profile"
-msgstr "Профіль швидкості"
+msgid "Speed: "
+msgstr "Швидкість: "
 
-# AI Translated
-#. TRN Title of the speed chart of a move: its length in millimeters and its duration in seconds.
-#, boost-format
-msgid "Actual speed profile · %1% mm · %2% s"
-msgstr "Фактичний профіль швидкості · %1% мм · %2% с"
-
-# AI Translated
-msgid "No speed profile for this move"
-msgstr "Для цього руху немає профілю швидкості"
-
-# AI Translated
-# Needs human review: Button that opens the move-detail groups (LINE, MOTION…) that did not fit; the noun «група» is added, check it reads right on the button.
-#, boost-format
-msgid "%1% more"
-msgid_plural "%1% more"
-msgstr[0] "Ще %1% група"
-msgstr[1] "Ще %1% групи"
-msgstr[2] "Ще %1% груп"
-msgstr[3] "Ще %1% групи"
+msgid "Actual speed profile"
+msgstr "Фактичний профіль швидкості"
 
 # AI Translated
 msgid "Automatic"
@@ -6695,43 +6720,750 @@ msgstr "Автоматично"
 msgid "Last used"
 msgstr "Останній використаний"
 
-msgid "Statistics of All Plates"
-msgstr "Статистика всіх пластин"
+# AI Translated
+msgctxt "Move details"
+msgid "Line"
+msgstr "Лінія"
 
-msgid "Display"
-msgstr "Відображати"
+# AI Translated
+#. TRN Width × height of the extrusion line.
+msgid "W × H"
+msgstr "Ш × В"
 
-msgid "Flushed"
-msgstr "Промито"
+# AI Translated
+msgctxt "Move details"
+msgid "Motion"
+msgstr "Рух"
 
-msgid "Tower"
-msgstr "Вежа"
+# AI Translated
+msgctxt "Move details"
+msgid "Extrusion"
+msgstr "Екструзія"
 
-msgid "Total"
-msgstr "Всього"
+# AI Translated
+# Needs human review: the title of the group of the move's temperature and fan values; check that it reads as a short group heading
+msgctxt "Move details"
+msgid "Thermal"
+msgstr "Нагрів і обдув"
 
-msgid "Total time"
-msgstr "Загальний час"
+# AI Translated
+#. TRN Title of the speed chart of a move: its length in millimeters and its duration in seconds.
+#, boost-format
+msgid "Actual speed profile · %1% mm · %2% s"
+msgstr "Фактичний профіль швидкості · %1% мм · %2% с"
 
-msgid "Total cost"
-msgstr "Загальна ціна"
+msgid "Seams"
+msgstr "Шви"
+
+msgid "Filament changes"
+msgstr "Зміни філаменту"
 
 # AI Translated
 msgid "Automatically re-slice according to the optimal filament grouping, and the grouping results will be displayed after slicing."
 msgstr "Автоматично повторно нарізати відповідно до оптимального групування філаментів; результати групування буде показано після нарізки."
 
-msgid "Filament Grouping"
-msgstr "Групування філаменту"
+# AI Translated
+#. TRN Days and hours of a time in a column of the preview legend, as "2d3h".
+#, boost-format
+msgctxt "Legend time"
+msgid "%1%d%2%h"
+msgstr "%1%д%2%год"
 
 # AI Translated
-msgid "Please place filaments on the printer based on grouping result."
-msgstr "Розмістіть філаменти на принтері відповідно до результату групування."
+#. TRN Hours and minutes of a time in a column of the preview legend, as "1h20m".
+#, boost-format
+msgctxt "Legend time"
+msgid "%1%h%2%m"
+msgstr "%1%год%2%хв"
 
-msgid "Tips:"
-msgstr "Поради:"
+# AI Translated
+#. TRN Minutes and seconds of a time in a column of the preview legend, as "25m56s".
+#, boost-format
+msgctxt "Legend time"
+msgid "%1%m%2%s"
+msgstr "%1%хв%2%с"
 
-msgid "Current grouping of slice result is not optimal."
-msgstr "Поточне групування результату нарізання не оптимальне."
+# AI Translated
+#. TRN Seconds of a time in a column of the preview legend, as "42s".
+#. TRN Seconds of the print time in the print summary and the statistics of all plates, as "42s".
+#, boost-format
+msgctxt "Legend time"
+msgid "%1%s"
+msgstr "%1%с"
+
+# AI Translated
+#. TRN A time under one second in the preview legend.
+msgctxt "Legend time"
+msgid "<1s"
+msgstr "<1с"
+
+# AI Translated
+#. TRN Days and hours of the print time in the print summary and the statistics of all plates, as "2d 3h".
+#, boost-format
+msgctxt "Legend time"
+msgid "%1%d %2%h"
+msgstr "%1% д %2% год"
+
+# AI Translated
+#. TRN Hours and minutes of the print time in the print summary and the statistics of all plates, as "1h 27m".
+#, boost-format
+msgctxt "Legend time"
+msgid "%1%h %2%m"
+msgstr "%1% год %2% хв"
+
+# AI Translated
+#. TRN Minutes and seconds of the print time in the print summary and the statistics of all plates, as "25m 56s".
+#, boost-format
+msgctxt "Legend time"
+msgid "%1%m %2%s"
+msgstr "%1% хв %2% с"
+
+# AI Translated
+#. TRN A mass in grams in the preview legend.
+#, boost-format
+msgctxt "Legend unit"
+msgid "%1% g"
+msgstr "%1% г"
+
+# AI Translated
+#, boost-format
+msgctxt "Legend unit"
+msgid "%1% kg"
+msgstr "%1% кг"
+
+# AI Translated
+#, boost-format
+msgctxt "Legend unit"
+msgid "%1% oz"
+msgstr "%1% унц."
+
+# AI Translated
+#. TRN A length in metres in the preview legend.
+#, boost-format
+msgctxt "Legend unit"
+msgid "%1% m"
+msgstr "%1% м"
+
+# AI Translated
+#, boost-format
+msgctxt "Legend unit"
+msgid "%1% mm"
+msgstr "%1% мм"
+
+# AI Translated
+#, boost-format
+msgctxt "Legend unit"
+msgid "%1% in"
+msgstr "%1% дюйм"
+
+# AI Translated
+#. TRN How a filament's row of the preview legend or the print summary acts on a click.
+msgctxt "Legend"
+msgid "Click shows every filament again."
+msgstr "Клацання знову показує всі філаменти."
+
+# AI Translated
+msgctxt "Legend"
+msgid "Click keeps only this filament in colour."
+msgstr "Клацання залишає кольоровим лише цей філамент."
+
+# AI Translated
+msgctxt "G-code window"
+msgid "View"
+msgstr "Вигляд"
+
+# AI Translated
+msgctxt "G-code window"
+msgid "Highlighting"
+msgstr "Підсвічування"
+
+# AI Translated
+msgctxt "G-code window"
+msgid "Auto"
+msgstr "Авто"
+
+# AI Translated
+#. TRN The number of G-code lines the window shows.
+msgctxt "G-code window"
+msgid "Lines"
+msgstr "Рядків"
+
+# AI Translated
+msgctxt "G-code window"
+msgid "Font size"
+msgstr "Розмір шрифту"
+
+# AI Translated
+msgctxt "G-code window"
+msgid "Current line"
+msgstr "Поточний рядок"
+
+# AI Translated
+msgctxt "G-code window"
+msgid "Center"
+msgstr "По центру"
+
+# AI Translated
+msgctxt "G-code window"
+msgid "Upper third"
+msgstr "У верхній третині"
+
+# AI Translated
+msgctxt "G-code window"
+msgid "Long lines"
+msgstr "Довгі рядки"
+
+# AI Translated
+#. TRN Long G-code lines: cut at the window's edge, or continued on the next row.
+msgctxt "G-code window"
+msgid "Clip"
+msgstr "Обрізати"
+
+# AI Translated
+msgctxt "G-code window"
+msgid "Wrap"
+msgstr "Переносити"
+
+# AI Translated
+msgctxt "G-code window"
+msgid "Comments"
+msgstr "Коментарі"
+
+# AI Translated
+msgctxt "G-code window"
+msgid "All"
+msgstr "Усі"
+
+# AI Translated
+#. TRN Show only the tag comments Orca writes, such as ;TYPE: or ;WIPE_START.
+msgctxt "G-code window"
+msgid "Tags"
+msgstr "Службові"
+
+# AI Translated
+#. TRN Show no comments.
+msgctxt "G-code window"
+msgid "None"
+msgstr "Немає"
+
+# AI Translated
+msgctxt "G-code window"
+msgid "Align parameters in columns"
+msgstr "Вирівнювати параметри в стовпці"
+
+# AI Translated
+msgctxt "G-code window"
+msgid "Color axis letters"
+msgstr "Кольорові літери осей"
+
+# AI Translated
+#. TRN A coloured stripe left of each line, in the colour of its line type.
+msgctxt "G-code window"
+msgid "Line type stripe"
+msgstr "Смуга типу лінії"
+
+# AI Translated
+msgctxt "G-code window"
+msgid "Shade lines not yet printed"
+msgstr "Затіняти ще не надруковані рядки"
+
+# AI Translated
+#. TRN The number of settings of the G-code window that differ from their defaults.
+#, boost-format
+msgctxt "G-code window"
+msgid "Changed: %1%"
+msgstr "Змінено: %1%"
+
+# AI Translated
+msgctxt "G-code window"
+msgid "Reset"
+msgstr "Скинути"
+
+# AI Translated
+msgctxt "G-code window"
+msgid "Copy line"
+msgstr "Копіювати рядок"
+
+# AI Translated
+msgctxt "G-code window"
+msgid "Copy visible lines"
+msgstr "Копіювати видимі рядки"
+
+# AI Translated
+msgid "G-code"
+msgstr "G-code"
+
+# AI Translated
+msgctxt "G-code window"
+msgid "Expand"
+msgstr "Розгорнути"
+
+# AI Translated
+msgctxt "G-code window"
+msgid "Collapse"
+msgstr "Згорнути"
+
+# AI Translated
+msgctxt "G-code window"
+msgid "Settings"
+msgstr "Налаштування"
+
+# AI Translated
+#. TRN A group of the preview legend's modes: line types and filaments.
+msgctxt "Legend modes"
+msgid "Categories"
+msgstr "Категорії"
+
+# AI Translated
+#. TRN A group of the preview legend's modes: speed, acceleration and jerk.
+msgctxt "Legend modes"
+msgid "Motion"
+msgstr "Рух"
+
+# AI Translated
+msgctxt "Legend modes"
+msgid "Extrusion"
+msgstr "Екструзія"
+
+# AI Translated
+msgctxt "Legend modes"
+msgid "Cooling and heat"
+msgstr "Охолодження й нагрів"
+
+# AI Translated
+#. TRN A group of the preview legend's modes: the time of layers.
+msgctxt "Legend modes"
+msgid "Time"
+msgstr "Час"
+
+# AI Translated
+#. TRN The scale of layer times in the preview legend: linear or logarithmic.
+msgctxt "Legend"
+msgid "Linear"
+msgstr "Лінійна"
+
+# AI Translated
+msgctxt "Legend"
+msgid "Log"
+msgstr "Логарифм."
+
+# AI Translated
+# Needs human review: Segmented toggle for speeds/flows: as G-code plans them («План») or as the printer reaches them («Факт»).
+#. TRN Speeds or flows in the preview legend: as the G-code asks for them, or as the printer reaches them.
+msgctxt "Legend"
+msgid "Planned"
+msgstr "План"
+
+# AI Translated
+msgctxt "Legend"
+msgid "Actual"
+msgstr "Факт"
+
+# AI Translated
+#. TRN Where a value of the preview legend occurs: on one layer.
+#, boost-format
+msgctxt "Legend"
+msgid "layer %1%"
+msgstr "шар %1%"
+
+# AI Translated
+#. TRN Where a value of the preview legend occurs: on a range of layers.
+#, boost-format
+msgctxt "Legend"
+msgid "layers %1%–%2%"
+msgstr "шари %1%–%2%"
+
+# AI Translated
+#. TRN The filament a line type of the preview legend takes: its length and its mass.
+#, boost-format
+msgctxt "Legend"
+msgid "Filament: %1%, %2%"
+msgstr "Філамент: %1%, %2%"
+
+# AI Translated
+#. TRN The time a line type or a move takes in the preview legend, and its share of the print time.
+#, boost-format
+msgctxt "Legend"
+msgid "Time: %1%, %2% of the print"
+msgstr "Час: %1%, %2% усього друку"
+
+# AI Translated
+#, boost-format
+msgctxt "Legend"
+msgid "Distance: %1%"
+msgstr "Відстань: %1%"
+
+# AI Translated
+#, boost-format
+msgctxt "Legend"
+msgid "Count: %1%"
+msgstr "Кількість: %1%"
+
+# AI Translated
+#. TRN How a row of the preview legend's line types acts on a click.
+msgctxt "Legend"
+msgid "Click hides or shows it, Alt+click shows only it."
+msgstr "Клацання приховує або показує, Alt+клацання залишає лише його."
+
+# AI Translated
+msgctxt "Legend"
+msgid "Time"
+msgstr "Час"
+
+# AI Translated
+msgctxt "Legend unit"
+msgid "oz"
+msgstr "унц."
+
+# AI Translated
+msgctxt "Legend unit"
+msgid "g"
+msgstr "г"
+
+# AI Translated
+msgctxt "Legend unit"
+msgid "in"
+msgstr "дюйм"
+
+# AI Translated
+msgctxt "Legend unit"
+msgid "m"
+msgstr "м"
+
+# AI Translated
+msgctxt "Legend"
+msgid "Line type"
+msgstr "Тип лінії"
+
+# AI Translated
+#. TRN A switch of the preview legend: whether travel moves are drawn and count in the scale.
+msgctxt "Legend"
+msgid "Include travel"
+msgstr "Враховувати переміщення"
+
+# AI Translated
+msgctxt "Legend"
+msgid "on every move"
+msgstr "для всіх рухів"
+
+# AI Translated
+#. TRN Under the only value of a mode in the preview legend, when its range is the visible layers.
+msgctxt "Legend"
+msgid "Constant in the visible layers, so there is no scale"
+msgstr "У видимих шарах значення одне, тому шкали немає"
+
+# AI Translated
+msgctxt "Legend"
+msgid "Constant in this file, so there is no scale"
+msgstr "У цьому файлі значення одне, тому шкали немає"
+
+# AI Translated
+msgctxt "Legend"
+msgid "Value"
+msgstr "Значення"
+
+# AI Translated
+#. TRN The heading of the values column of the preview legend with their unit, as "Value, °C".
+#, boost-format
+msgctxt "Legend"
+msgid "Value, %1%"
+msgstr "Значення, %1%"
+
+# AI Translated
+msgctxt "Legend"
+msgid "Layers"
+msgstr "Шари"
+
+# AI Translated
+msgctxt "Legend"
+msgid "Moves"
+msgstr "Рухи"
+
+# AI Translated
+msgctxt "Legend"
+msgid "weight · length"
+msgstr "маса · довжина"
+
+# AI Translated
+#, boost-format
+msgctxt "Legend"
+msgid "Extruder %1%"
+msgstr "Екструдер %1%"
+
+# AI Translated
+#. TRN Why the last column of the preview legend's line types cannot be turned off.
+msgctxt "Legend"
+msgid "The line types keep at least one column"
+msgstr "Для типів ліній має лишатися хоча б один стовпець"
+
+# AI Translated
+msgctxt "Legend"
+msgid "Time column"
+msgstr "Стовпець часу"
+
+# AI Translated
+msgctxt "Legend"
+msgid "Share column"
+msgstr "Стовпець частки"
+
+# AI Translated
+msgctxt "Legend"
+msgid "Weight column"
+msgstr "Стовпець маси"
+
+# AI Translated
+msgctxt "Legend"
+msgid "Length column"
+msgstr "Стовпець довжини"
+
+# AI Translated
+#. TRN A setting of the preview legend: bars of the print time at each value above the bar of a scale.
+msgctxt "Legend"
+msgid "Histogram on scales"
+msgstr "Гістограма на шкалах"
+
+# AI Translated
+#. TRN A setting of the preview legend: a row under the mouse keeps its paths in colour in the 3D view and hides the rest.
+msgctxt "Legend"
+msgid "Highlight in 3D on hover"
+msgstr "Підсвічувати в 3D при наведенні"
+
+# AI Translated
+#. TRN A setting of the preview legend: what the scale of a mode spans, the whole print or the layers the slider shows.
+msgctxt "Legend"
+msgid "Scale range"
+msgstr "Діапазон шкали"
+
+# AI Translated
+msgctxt "Legend"
+msgid "Whole print"
+msgstr "Увесь друк"
+
+# AI Translated
+msgctxt "Legend"
+msgid "Visible layers"
+msgstr "Видимі шари"
+
+# AI Translated
+#. TRN A setting of the preview legend: the colours of the scales; perceptual ones read evenly, also to colour-blind eyes.
+msgctxt "Legend"
+msgid "Palette"
+msgstr "Палітра"
+
+# AI Translated
+msgctxt "Legend"
+msgid "Classic"
+msgstr "Класична"
+
+# AI Translated
+msgctxt "Legend"
+msgid "Perceptual"
+msgstr "Перцептивна"
+
+# AI Translated
+#. TRN The number of settings of the preview legend that differ from their defaults.
+#, boost-format
+msgctxt "Legend"
+msgid "Changed: %1%"
+msgstr "Змінено: %1%"
+
+# AI Translated
+msgctxt "Legend"
+msgid "Reset"
+msgstr "Скинути"
+
+# AI Translated
+msgctxt "Legend"
+msgid "Expand"
+msgstr "Розгорнути"
+
+# AI Translated
+msgctxt "Legend"
+msgid "Collapse"
+msgstr "Згорнути"
+
+# AI Translated
+#. TRN The tooltip of the preview legend's count of line types and moves hidden; a click shows them.
+#, boost-format
+msgctxt "Legend"
+msgid "Hidden: %1%"
+msgstr "Приховано: %1%"
+
+# AI Translated
+msgctxt "Legend"
+msgid "Click shows them all again."
+msgstr "Клацання знову показує все."
+
+# AI Translated
+#. TRN Why the preview legend's count of hidden line types cannot be pressed.
+msgctxt "Legend"
+msgid "Nothing is hidden"
+msgstr "Нічого не приховано"
+
+# AI Translated
+msgctxt "Legend"
+msgid "Legend settings"
+msgstr "Налаштування легенди"
+
+# AI Translated
+#. TRN In the menu of a row of the preview legend: hide every other line type.
+#, boost-format
+msgctxt "Legend"
+msgid "Show only %1%"
+msgstr "Показати лише «%1%»"
+
+# AI Translated
+msgctxt "Legend"
+msgid "Alt+click"
+msgstr "Alt+клацання"
+
+# AI Translated
+msgctxt "Legend"
+msgid "Hide"
+msgstr "Приховати"
+
+# AI Translated
+msgctxt "Legend"
+msgid "Show"
+msgstr "Показати"
+
+# AI Translated
+msgctxt "Legend"
+msgid "Click"
+msgstr "Клацання"
+
+# AI Translated
+msgctxt "Legend"
+msgid "Show all line types"
+msgstr "Показати всі типи ліній"
+
+# AI Translated
+msgctxt "Legend"
+msgid "Hide all moves"
+msgstr "Приховати всі рухи"
+
+# AI Translated
+msgctxt "Legend"
+msgid "Copy statistics"
+msgstr "Копіювати статистику"
+
+# AI Translated
+#. TRN Under the preview legend's scale of layer times: the values kept in colour, and their share of the layers, as "77%".
+#, boost-format
+msgctxt "Legend"
+msgid "Highlight %1% · %2% of the layers"
+msgstr "Виділено %1% · %2% від усіх шарів"
+
+# AI Translated
+#. TRN Under the preview legend's scale: the values kept in colour, and their share of the print time, as "77%".
+#, boost-format
+msgctxt "Legend"
+msgid "Highlight %1% · %2% of the time"
+msgstr "Виділено %1% · %2% усього часу"
+
+# AI Translated
+#. TRN Under the preview legend's scale of flow. %1% is a share of the print time, as "23%".
+#, boost-format
+msgctxt "Legend"
+msgid "%1% of the print runs at the filament limit: speed there is capped by flow, not by the speed settings."
+msgstr "%1% друку йде на межі філаменту: швидкість там обмежує потік, а не налаштування швидкості."
+
+# AI Translated
+#. TRN Under the preview legend's scale of flow, when no move reaches the filament's maximum volumetric speed from its profile.
+msgctxt "Legend"
+msgid "No part of the print reaches the filament limit."
+msgstr "Друк ніде не досягає межі філаменту."
+
+# AI Translated
+#, boost-format
+msgid "%1% layer is under %2% and was slowed down for cooling."
+msgid_plural "%1% layers are under %2% and were slowed down for cooling."
+msgstr[0] "%1% шар триває менше ніж %2%, тому його сповільнено для охолодження."
+msgstr[1] "%1% шари тривають менше ніж %2%, тому їх сповільнено для охолодження."
+msgstr[2] "%1% шарів тривають менше ніж %2%, тому їх сповільнено для охолодження."
+msgstr[3] "%1% шару тривають менше ніж %2%, тому їх сповільнено для охолодження."
+
+# AI Translated
+#, boost-format
+msgid "%1% layer was slowed down for cooling."
+msgid_plural "%1% layers were slowed down for cooling."
+msgstr[0] "%1% шар сповільнено для охолодження."
+msgstr[1] "%1% шари сповільнено для охолодження."
+msgstr[2] "%1% шарів сповільнено для охолодження."
+msgstr[3] "%1% шару сповільнено для охолодження."
+
+# AI Translated
+#. TRN A bar of the preview legend's histogram of layer times: how many layers took that long, and their share of the layers.
+#, boost-format
+msgid "%1% layer, %2% of the layers"
+msgid_plural "%1% layers, %2% of the layers"
+msgstr[0] "%1% шар, %2% від усіх шарів"
+msgstr[1] "%1% шари, %2% від усіх шарів"
+msgstr[2] "%1% шарів, %2% від усіх шарів"
+msgstr[3] "%1% шару, %2% від усіх шарів"
+
+# AI Translated
+#. TRN A bar of the preview legend's histogram: the print time at these values, and its share.
+#, boost-format
+msgctxt "Legend"
+msgid "%1%, %2% of the time"
+msgstr "%1%, %2% усього часу"
+
+# AI Translated
+#. TRN A line on the preview legend's scale of flow: the filament's maximum volumetric speed from its profile.
+#, boost-format
+msgctxt "Legend"
+msgid "Max volumetric speed %1%"
+msgstr "Максимальна обʼємна швидкість %1%"
+
+# AI Translated
+#. TRN A line on the preview legend's scale of layer times: the time under which a layer is slowed down for cooling.
+#, boost-format
+msgctxt "Legend"
+msgid "Layer time %1%"
+msgstr "Час шару %1%"
+
+# AI Translated
+#. TRN The filament a limit of the profile belongs to, after the limit on the preview legend's scale, as "filament 2".
+#, boost-format
+msgctxt "Legend"
+msgid "filament %1%"
+msgstr "філамент %1%"
+
+# AI Translated
+#. TRN The filaments a limit of the profile belongs to, after the limit on the preview legend's scale, as "filaments 1, 3".
+#, boost-format
+msgctxt "Legend"
+msgid "filaments %1%"
+msgstr "філаменти %1%"
+
+# AI Translated
+#. TRN A limit on the preview legend's scale and the filaments it belongs to, as "Max volumetric speed 12 · filaments 1, 3".
+#, boost-format
+msgctxt "Legend"
+msgid "%1% · %2%"
+msgstr "%1% · %2%"
+
+# AI Translated
+msgctxt "Legend"
+msgid "From"
+msgstr "Від"
+
+# AI Translated
+msgctxt "Legend"
+msgid "To"
+msgstr "До"
+
+# AI Translated
+msgctxt "Legend"
+msgid "Apply"
+msgstr "Застосувати"
+
+# AI Translated
+#. TRN The title of the box with the exact values the preview legend keeps in colour.
+msgctxt "Legend"
+msgid "Highlight range"
+msgstr "Діапазон виділення"
 
 # AI Translated
 #, boost-format
@@ -6787,39 +7519,460 @@ msgstr[1] "Збільшує витрату філаменту на %1%г, але
 msgstr[2] "Збільшує витрату філаменту на %1%г, але економить %2% змін порівняно з принтером з одним соплом."
 msgstr[3] "Збільшує витрату філаменту на %1%г, але економить %2% зміни порівняно з принтером з одним соплом."
 
+msgid "Color change"
+msgstr "Зміна кольору"
+
+# AI Translated
+#. TRN The cost of the print's filament in the print summary, after its time, weight and length.
+msgctxt "Print summary"
+msgid "cost"
+msgstr "вартість"
+
+# AI Translated
+#, boost-format
+msgctxt "Print summary"
+msgid "Model filament: %1%"
+msgstr "Філамент моделі: %1%"
+
+# AI Translated
+#. TRN The time estimate in the print summary: for the printer's normal or its silent mode.
+msgctxt "Print summary"
+msgid "Normal"
+msgstr "Звичайний"
+
+# AI Translated
+msgctxt "Print summary"
+msgid "Stealth"
+msgstr "Тихий"
+
+# AI Translated
+#. TRN In the print summary: the time the printer prepares, and the time it prints the model.
+#, boost-format
+msgctxt "Print summary"
+msgid "Prepare %1% · printing %2%"
+msgstr "Підготовка %1% · друк %2%"
+
+# AI Translated
+#. TRN A part of a filament's use in the print summary, with its mass.
+#, boost-format
+msgctxt "Print summary"
+msgid "model %1%"
+msgstr "модель %1%"
+
+# AI Translated
+#, boost-format
+msgctxt "Print summary"
+msgid "support %1%"
+msgstr "підтримки %1%"
+
+# AI Translated
+#. TRN The filament flushed when changing to it, with its mass, in the print summary.
+#, boost-format
+msgctxt "Print summary"
+msgid "flush %1%"
+msgstr "промивка %1%"
+
+# AI Translated
+#. TRN The filament the prime tower takes, with its mass, in the print summary.
+#, boost-format
+msgctxt "Print summary"
+msgid "tower %1%"
+msgstr "вежа %1%"
+
+# AI Translated
+#. TRN The heading of the filaments in the print summary, with how many there are.
+#, boost-format
+msgctxt "Print summary"
+msgid "Filaments · %1%"
+msgstr "Філаменти · %1%"
+
+msgid "Total"
+msgstr "Всього"
+
+# AI Translated
+msgctxt "Print summary"
+msgid "Changes"
+msgstr "Зміни"
+
+msgid "Tool changes"
+msgstr "Зміна інструменту"
+
+# AI Translated
+msgctxt "Print summary"
+msgid "Events"
+msgstr "Події"
+
+# AI Translated
+msgctxt "Print summary"
+msgid "Layer"
+msgstr "Шар"
+
+# AI Translated
+msgctxt "Print summary"
+msgid "Time"
+msgstr "Час"
+
+# AI Translated
+#. TRN Clicking an event of the print summary moves the layer slider to its layer.
+msgctxt "Print summary"
+msgid "Go to its layer"
+msgstr "Перейти до шару події"
+
+# AI Translated
+msgid "Please place filaments on the printer based on grouping result."
+msgstr "Розмістіть філаменти на принтері відповідно до результату групування."
+
+# AI Translated
+#. TRN Opens the wiki page about grouping filaments over the two nozzles.
+msgctxt "Print summary"
+msgid "How grouping works"
+msgstr "Як працює групування"
+
+msgid "Current grouping of slice result is not optimal."
+msgstr "Поточне групування результату нарізання не оптимальне."
+
 msgid "Set to Optimal"
 msgstr "Встановити до оптимального"
 
 msgid "Regroup filament"
 msgstr "Перегрупувати філамент"
 
-msgid "Usage"
-msgstr "Використання"
+# AI Translated
+msgctxt "Print summary"
+msgid "Profiles in this file"
+msgstr "Профілі в цьому файлі"
 
-msgid "Jerk (mm/s)"
-msgstr "Jerk (mm/s)"
+# AI Translated
+#, boost-format
+msgctxt "Print summary"
+msgid "Filament %1%"
+msgstr "Філамент %1%"
 
-msgid "Seams"
-msgstr "Шви"
+# AI Translated
+msgctxt "Print summary"
+msgid "Expand"
+msgstr "Розгорнути"
 
-msgid "Filament changes"
-msgstr "Зміни філаменту"
+# AI Translated
+msgctxt "Print summary"
+msgid "Collapse"
+msgstr "Згорнути"
 
-msgid "Options"
-msgstr "Параметри"
+# AI Translated
+msgctxt "Print summary"
+msgid "Print summary"
+msgstr "Підсумок друку"
 
-msgid "Cost"
-msgstr "Ціна"
+# AI Translated
+msgid "Speed profile"
+msgstr "Профіль швидкості"
 
-msgid "Tool changes"
-msgstr "Зміна інструменту"
+# AI Translated
+msgid "No speed profile for this move"
+msgstr "Для цього руху немає профілю швидкості"
 
-msgid "Color change"
-msgstr "Зміна кольору"
+# AI Translated
+# Needs human review: Button that opens the move-detail groups (LINE, MOTION…) that did not fit; the noun «група» is added, check it reads right on the button.
+#. TRN The button of the position card that lists the groups of properties left out for lack of room: their count.
+#, boost-format
+msgid "%1% more"
+msgid_plural "%1% more"
+msgstr[0] "Ще %1% група"
+msgstr[1] "Ще %1% групи"
+msgstr[2] "Ще %1% груп"
+msgstr[3] "Ще %1% групи"
 
-msgctxt "Noun"
-msgid "Print"
-msgstr "Друк"
+# AI Translated
+msgid "Hide the move's properties"
+msgstr "Сховати властивості руху"
+
+# AI Translated
+msgid "Show the move's properties"
+msgstr "Показати властивості руху"
+
+# AI Translated
+msgid "Start of the shown layers"
+msgstr "Початок показаних шарів"
+
+# AI Translated
+#. TRN While a range is swept over the overview of the preview timeline: the layers it covers and when they print.
+#, boost-format
+msgid "Layers %1%–%2% · %3% → %4%"
+msgstr "Шари %1%–%2% · %3% → %4%"
+
+# AI Translated
+#. TRN In the tooltip over the overview of the preview timeline: when the layer starts and how long it lasts.
+#, boost-format
+msgid "Starts at %1%, lasts %2%"
+msgstr "Початок %1%, тривалість %2%"
+
+# AI Translated
+# Needs human review: the left nozzle by one letter beside its filaments; check the letter
+#. TRN The left nozzle, by its first letter, beside its filaments on the preview timeline.
+msgctxt "Nozzle"
+msgid "L"
+msgstr "Л"
+
+# AI Translated
+# Needs human review: the right nozzle by one letter beside its filaments; check the letter
+#. TRN The right nozzle, by its first letter, beside its filaments on the preview timeline.
+msgctxt "Nozzle"
+msgid "R"
+msgstr "П"
+
+# AI Translated
+#. TRN A mark of the preview timeline that runs the template custom G-code of the printer before its layer.
+msgid "Custom Template"
+msgstr "Власний шаблон"
+
+# AI Translated
+#. TRN The speed of the playback of the print in the preview, as a multiple of real time: "10×".
+#, boost-format
+msgid "%1%×"
+msgstr "%1%×"
+
+# AI Translated
+#. TRN Whole days on the time ruler of the preview timeline, as "2d".
+#, boost-format
+msgctxt "Legend time"
+msgid "%1%d"
+msgstr "%1%д"
+
+# AI Translated
+#. TRN Whole hours on the time ruler of the preview timeline, as "3h".
+#, boost-format
+msgctxt "Legend time"
+msgid "%1%h"
+msgstr "%1%год"
+
+# AI Translated
+#. TRN Whole minutes on the time ruler of the preview timeline, as "10m".
+#, boost-format
+msgctxt "Legend time"
+msgid "%1%m"
+msgstr "%1%хв"
+
+# AI Translated
+#. TRN A layer of the print on the preview timeline: its number from 1 and its height, as "Layer 96 · Z 7.80 mm".
+#, boost-format
+msgid "Layer %1% · Z %2% mm"
+msgstr "Шар %1% · Z %2% мм"
+
+# AI Translated
+#. TRN Over the field of the first layer of the range shown, in the popover of the preview timeline.
+msgctxt "Timeline range"
+msgid "First layer"
+msgstr "Перший шар"
+
+# AI Translated
+#. TRN Over the field of the last layer of the range shown, in the popover of the preview timeline.
+msgctxt "Timeline range"
+msgid "Last layer"
+msgstr "Останній шар"
+
+# AI Translated
+#. TRN Under the fields of the range of layers on the preview timeline: what they take.
+msgid "A layer number, or a height as 7.8mm"
+msgstr "Номер шару або висота, наприклад 7.8mm"
+
+# AI Translated
+#. TRN A switch of the popover of the range of layers on the preview timeline.
+msgid "One layer only"
+msgstr "Лише один шар"
+
+# AI Translated
+#. TRN A button of the popover of the range of layers on the preview timeline: shows every layer.
+msgid "Whole print"
+msgstr "Увесь друк"
+
+# AI Translated
+#. TRN The title of the popover of the range of layers shown in the preview.
+msgid "Shown layers"
+msgstr "Показані шари"
+
+# AI Translated
+#. TRN Why the field of the first layer is unavailable in the popover of the range on the preview timeline.
+msgid "Only the last layer is shown."
+msgstr "Показано лише останній шар."
+
+# AI Translated
+#. TRN The prompt of the popover of the preview timeline that moves the playhead to a move of its layer: the
+#. number of moves of the layer.
+#, boost-format
+msgid "Please enter the move number (1–%1%):"
+msgstr "Введіть номер руху (1–%1%):"
+
+# AI Translated
+#. TRN The prompt of the popover of the preview timeline that moves the playhead to a layer: the number of
+#. layers.
+#, boost-format
+msgid "Please enter the layer number (1–%1%):"
+msgstr "Введіть номер шару (1–%1%):"
+
+# AI Translated
+msgid "Jump to move"
+msgstr "Перейти до руху"
+
+# AI Translated
+#. TRN When a mark of the preview timeline runs: before its layer is printed.
+#, boost-format
+msgid "Runs before layer %1% starts"
+msgstr "Виконується перед початком шару %1%"
+
+# AI Translated
+#, boost-format
+msgid "Filament %1%"
+msgstr "Філамент %1%"
+
+# AI Translated
+msgid "The filament cannot be changed in this print."
+msgstr "У цьому друці філамент змінити не можна."
+
+# AI Translated
+#. TRN A button of the preview timeline: moves the playhead one move back.
+msgid "Previous move"
+msgstr "Попередній рух"
+
+# AI Translated
+# Needs human review: Rewrote a person's translation: a move of the toolhead on the preview timeline, not a mode
+#. TRN A button of the preview timeline: moves the playhead one move forward.
+msgid "Next move"
+msgstr "Наступний рух"
+
+# AI Translated
+#. TRN A toggle of the preview timeline: the playhead and the range start stick to the ends of layers.
+msgid "Snap to layers"
+msgstr "Прив’язка до шарів"
+
+msgid "Zoom in"
+msgstr "Приблизити"
+
+msgid "Zoom out"
+msgstr "Віддалити"
+
+# AI Translated
+#. TRN A button of the preview timeline: zooms the ribbon so that the layer of the playhead fills it.
+msgid "Fit the layer"
+msgstr "Вписати шар"
+
+# AI Translated
+msgid "Playback speed"
+msgstr "Швидкість відтворення"
+
+# AI Translated
+#. TRN The label of the playhead on the preview timeline: its layer and height, as "96 · 19.20".
+#, boost-format
+msgid "%1% · %2%"
+msgstr "%1% · %2%"
+
+# AI Translated
+#. TRN The share of a line type in the time of a layer, in the tooltip of the preview timeline: "Outer wall 30%".
+#, no-c-format, no-boost-format
+msgid "%1% %2%%%"
+msgstr "%1% %2%%%"
+
+# AI Translated
+#. TRN The last line of the tooltip of a layer on the ribbon of the preview timeline.
+msgid "Double-click: one layer only"
+msgstr "Подвійне клацання — лише один шар"
+
+# AI Translated
+#. TRN The caption over the move of the playhead in its layer on the preview timeline.
+msgctxt "Timeline"
+msgid "Move"
+msgstr "Рух"
+
+#. TRN The caption over the range of layers shown in the preview, on the timeline.
+msgid "Layers"
+msgstr "Шари"
+
+# AI Translated
+#. TRN A button of the preview timeline: opens the menu of the marks it adds before the layer of the playhead.
+msgid "Add mark"
+msgstr "Додати мітку"
+
+# AI Translated
+#. TRN The share of the print time up to the playhead on the preview timeline, as "21%".
+#, no-c-format, no-boost-format
+msgid "%1%%%"
+msgstr "%1%%%"
+
+# AI Translated
+msgid "Show the ribbon"
+msgstr "Показати стрічку"
+
+# AI Translated
+msgid "Hide the ribbon"
+msgstr "Сховати стрічку"
+
+# AI Translated
+msgid "Zoom of the ribbon"
+msgstr "Масштаб стрічки"
+
+# AI Translated
+#. TRN The range of layers shown in the preview under the caption "Layers" on the timeline: "21–96".
+#, boost-format
+msgid "%1%–%2%"
+msgstr "%1%–%2%"
+
+# AI Translated
+#. TRN A button of the preview timeline: moves the playhead to the last move of the layer below.
+msgid "Previous layer"
+msgstr "Попередній шар"
+
+msgid "Stop"
+msgstr "Стоп"
+
+msgid "Play"
+msgstr "Відтворити"
+
+# AI Translated
+msgid "Next layer"
+msgstr "Наступний шар"
+
+# AI Translated
+#. TRN The tooltip of the mark of the layer of the playhead on the preview timeline: the type of the mark, as "Pause: before this layer".
+#, boost-format
+msgid "%1%: before this layer"
+msgstr "%1%: перед цим шаром"
+
+# AI Translated
+msgid "Marks cannot be changed in a print by object."
+msgstr "Під час друку по об’єктах мітки не можна змінити."
+
+# AI Translated
+msgid "Marks cannot be changed in a G-code file."
+msgstr "Мітки G-code-файлу не можна змінити."
+
+# AI Translated
+msgid "This layer already has a mark. Delete it to add another one."
+msgstr "Цей шар уже має мітку. Видаліть її, щоб додати іншу."
+
+# AI Translated
+#. TRN The tooltip of the button of the preview timeline that adds a mark before the layer of the playhead.
+msgid "Add a mark before this layer"
+msgstr "Додати мітку перед цим шаром"
+
+msgid "Flushed"
+msgstr "Промито"
+
+msgid "Tower"
+msgstr "Вежа"
+
+msgid "Statistics of All Plates"
+msgstr "Статистика всіх пластин"
+
+# AI Translated
+#, boost-format
+msgctxt "Legend"
+msgid "Filament %1%"
+msgstr "Філамент %1%"
+
+msgid "Total time"
+msgstr "Загальний час"
+
+msgid "Total cost"
+msgstr "Загальна ціна"
 
 # AI Translated
 msgid ""
@@ -6856,6 +8009,16 @@ msgstr "Радіус"
 msgid "Keep min"
 msgstr "Зберегти мінімальну висоту"
 
+#. TRN Variable layer height tool, checkbox shown with several objects selected: give each object its own
+#. layer heights instead of one profile they all share.
+msgid "Each object separately"
+msgstr ""
+
+#. TRN Variable layer height tool: each selected object has a layer height bar at the right edge of the 3D view.
+#. Painting over an object in the 3D view, or over its bar, edits the layer heights of that object.
+msgid "Paint over an object or its bar to edit its layers."
+msgstr ""
+
 msgid "Add detail"
 msgstr "Додати деталі"
 
@@ -6870,6 +8033,13 @@ msgstr "Згладжування"
 
 msgid "Increase/decrease edit area"
 msgstr "Збільшення/зменшення області редагування"
+
+msgid "Increase/decrease edit area on the bar"
+msgstr ""
+
+#. TRN "Adaptive", "Smooth" and "Reset" are the buttons of the variable layer height tool.
+msgid "Variable layer height: only the three tallest selected objects have a bar. The others still take Adaptive, Smooth and Reset."
+msgstr ""
 
 msgid "Sequence"
 msgstr "Послідовність"
@@ -7018,48 +8188,6 @@ msgstr "Уникайте області калібрування екструз�
 msgid "Align to Y axis"
 msgstr "Розташувати вздовж осі Y"
 
-msgctxt "Axis"
-msgid "Y"
-msgstr "Y"
-
-# AI Translated
-msgctxt "Axis"
-msgid "Z"
-msgstr "Z"
-
-msgctxt "Axis"
-msgid "X"
-msgstr "X"
-
-# AI Translated
-msgctxt "Camera View"
-msgid "Front"
-msgstr "Перед"
-
-msgctxt "Camera View"
-msgid "Back"
-msgstr "Ззаду"
-
-# AI Translated
-#. TRN To be shown in the main menu View->Top
-msgctxt "Camera View"
-msgid "Top"
-msgstr "Верх"
-
-# AI Translated
-#. TRN To be shown in the main menu View->Bottom
-msgctxt "Camera View"
-msgid "Bottom"
-msgstr "Низ"
-
-msgctxt "Camera View"
-msgid "Left"
-msgstr "Ліво"
-
-msgctxt "Camera View"
-msgid "Right"
-msgstr "Право"
-
 msgid "Add plate"
 msgstr "Додати пластину"
 
@@ -7117,49 +8245,6 @@ msgstr "Панель полотна"
 msgid "Section view"
 msgstr "Вигляд у розрізі"
 
-msgid "Overhangs"
-msgstr "Нависання"
-
-msgid "Outline"
-msgstr "Контур"
-
-# AI Translated
-msgid "Wireframe"
-msgstr "Каркас"
-
-# AI Translated
-#. TRN View toggle that draws models see-through, so hidden parts show.
-msgid "X-Ray"
-msgstr "Рентген"
-
-msgid "Realistic View"
-msgstr "Реалістичний вигляд"
-
-msgid "Perspective"
-msgstr "Перспектива"
-
-msgid "Axes"
-msgstr "Осі"
-
-msgid "Gridlines"
-msgstr "Лінії сітки"
-
-# AI Translated
-# Needs human review: No glossary rendering yet (Ukrainian cell empty); check the term for hiding the interface to concentrate on the 3D canvas.
-msgid "Focus mode"
-msgstr "Режим фокусу"
-
-msgid "Labels"
-msgstr "Підписи"
-
-# AI Translated
-msgid "Center of mass"
-msgstr "Центр мас"
-
-# AI Translated
-msgid "Show raw G-code (belt only)"
-msgstr "Показати необроблений G-code (лише стрічкові принтери)"
-
 # AI Translated
 msgid "Move section plane"
 msgstr "Перемістити площину розрізу"
@@ -7183,6 +8268,9 @@ msgstr "Клацання середньою кнопкою на значку"
 # AI Translated
 msgid "Set viewing angle"
 msgstr "Задати кут огляду"
+
+msgid "Follow camera"
+msgstr ""
 
 msgid "Paint Toolbar"
 msgstr "Панель інструментів малювання"
@@ -7283,6 +8371,287 @@ msgstr "Клацніть тут, щоб перегрупувати"
 # AI Translated
 msgid "Flushing Volume"
 msgstr "Обʼєм промивки"
+
+# AI Translated
+msgctxt "Navigator"
+msgid "Available only in Prepare"
+msgstr "Доступно лише в «Підготовці»"
+
+# AI Translated
+msgctxt "Navigator"
+msgid "Not available in Preview"
+msgstr "Недоступно в «Перегляді»"
+
+# AI Translated
+msgctxt "Navigator"
+msgid "Not available in Assembly View"
+msgstr "Недоступно у «Вигляді збирання»"
+
+# AI Translated
+msgctxt "Navigator"
+msgid "Not available in Design"
+msgstr "Недоступно в «Конструюванні»"
+
+# AI Translated
+msgctxt "Navigator"
+msgid "Model"
+msgstr "Модель"
+
+msgid "Overhangs"
+msgstr "Нависання"
+
+msgid "Outline"
+msgstr "Контур"
+
+# AI Translated
+msgid "Wireframe"
+msgstr "Каркас"
+
+# AI Translated
+#. TRN View toggle that draws models see-through, so hidden parts show.
+msgid "X-Ray"
+msgstr "Рентген"
+
+# AI Translated
+msgctxt "Navigator"
+msgid "Realistic view"
+msgstr "Реалістичний вигляд"
+
+# AI Translated
+msgctxt "Navigator"
+msgid "Scene"
+msgstr "Сцена"
+
+# AI Translated
+msgctxt "Navigator"
+msgid "Preview"
+msgstr "Перегляд"
+
+msgid "Axes"
+msgstr "Осі"
+
+msgid "Gridlines"
+msgstr "Лінії сітки"
+
+msgid "Labels"
+msgstr "Підписи"
+
+# AI Translated
+msgid "Center of mass"
+msgstr "Центр мас"
+
+# AI Translated
+# Needs human review: No glossary rendering yet (Ukrainian cell empty); check the term for hiding the interface to concentrate on the 3D canvas.
+msgid "Focus mode"
+msgstr "Режим фокусу"
+
+# AI Translated
+msgctxt "Navigator"
+msgid "Navigator background"
+msgstr "Фон навігатора"
+
+# AI Translated
+msgctxt "Navigator"
+msgid "Belt printer"
+msgstr "Стрічковий принтер"
+
+# AI Translated
+msgid "Show raw G-code (belt only)"
+msgstr "Показати необроблений G-code (лише стрічкові принтери)"
+
+# AI Translated
+msgctxt "Navigator"
+msgid "Default view"
+msgstr "Типовий вигляд"
+
+# AI Translated
+msgctxt "Navigator"
+msgid "Reset home view"
+msgstr "Скинути початковий вигляд"
+
+# AI Translated
+#. TRN Why "Reset home view" is unavailable: no view was set as home.
+msgctxt "Navigator"
+msgid "No home view is set"
+msgstr "Початковий вигляд не задано"
+
+msgid "Perspective"
+msgstr "Перспектива"
+
+# AI Translated
+# Needs human review: Radio item paired with the existing «Перспектива»; check «Ортогональна проєкція» fits the pair.
+msgid "Orthographic"
+msgstr "Ортогональна проєкція"
+
+# AI Translated
+msgctxt "Navigator"
+msgid "Auto perspective"
+msgstr "Авто-перспектива"
+
+# AI Translated
+msgctxt "Navigator"
+msgid "Set current view as home"
+msgstr "Зробити поточний вигляд початковим"
+
+# AI Translated
+msgctxt "Navigator"
+msgid "Home view"
+msgstr "Початковий вигляд"
+
+# AI Translated
+msgctxt "Navigator"
+msgid "Rotate left by 90°"
+msgstr "Повернути ліворуч на 90°"
+
+# AI Translated
+msgctxt "Navigator"
+msgid "Rotate right by 90°"
+msgstr "Повернути праворуч на 90°"
+
+# AI Translated
+msgctxt "Navigator"
+msgid "Views"
+msgstr "Вигляди"
+
+# AI Translated
+msgctxt "Navigator"
+msgid "Fit view"
+msgstr "Вписати"
+
+# AI Translated
+msgctxt "Navigator"
+msgid "Display"
+msgstr "Відображення"
+
+msgctxt "Camera View"
+msgid "Right"
+msgstr "Право"
+
+msgctxt "Camera View"
+msgid "Left"
+msgstr "Ліво"
+
+# AI Translated
+msgctxt "Camera View"
+msgid "Rear"
+msgstr "Ззаду"
+
+# AI Translated
+msgctxt "Camera View"
+msgid "Front"
+msgstr "Перед"
+
+# AI Translated
+#. TRN To be shown in the main menu View->Top
+msgctxt "Camera View"
+msgid "Top"
+msgstr "Верх"
+
+# AI Translated
+#. TRN To be shown in the main menu View->Bottom
+msgctxt "Camera View"
+msgid "Bottom"
+msgstr "Низ"
+
+# AI Translated
+msgctxt "Navigator"
+msgid "Front right"
+msgstr "Спереду праворуч"
+
+# AI Translated
+msgctxt "Navigator"
+msgid "Front left"
+msgstr "Спереду ліворуч"
+
+# AI Translated
+msgctxt "Navigator"
+msgid "Rear right"
+msgstr "Ззаду праворуч"
+
+# AI Translated
+msgctxt "Navigator"
+msgid "Rear left"
+msgstr "Ззаду ліворуч"
+
+# AI Translated
+msgctxt "Navigator"
+msgid "Top front"
+msgstr "Зверху спереду"
+
+# AI Translated
+msgctxt "Navigator"
+msgid "Top rear"
+msgstr "Зверху ззаду"
+
+# AI Translated
+msgctxt "Navigator"
+msgid "Top left"
+msgstr "Зверху ліворуч"
+
+# AI Translated
+msgctxt "Navigator"
+msgid "Top right"
+msgstr "Зверху праворуч"
+
+# AI Translated
+msgctxt "Navigator"
+msgid "Bottom front"
+msgstr "Знизу спереду"
+
+# AI Translated
+msgctxt "Navigator"
+msgid "Bottom rear"
+msgstr "Знизу ззаду"
+
+# AI Translated
+msgctxt "Navigator"
+msgid "Bottom left"
+msgstr "Знизу ліворуч"
+
+# AI Translated
+msgctxt "Navigator"
+msgid "Bottom right"
+msgstr "Знизу праворуч"
+
+# AI Translated
+msgctxt "Navigator"
+msgid "Top front right"
+msgstr "Зверху спереду праворуч"
+
+# AI Translated
+msgctxt "Navigator"
+msgid "Top front left"
+msgstr "Зверху спереду ліворуч"
+
+# AI Translated
+msgctxt "Navigator"
+msgid "Top rear right"
+msgstr "Зверху ззаду праворуч"
+
+# AI Translated
+msgctxt "Navigator"
+msgid "Top rear left"
+msgstr "Зверху ззаду ліворуч"
+
+# AI Translated
+msgctxt "Navigator"
+msgid "Bottom front right"
+msgstr "Знизу спереду праворуч"
+
+# AI Translated
+msgctxt "Navigator"
+msgid "Bottom front left"
+msgstr "Знизу спереду ліворуч"
+
+# AI Translated
+msgctxt "Navigator"
+msgid "Bottom rear right"
+msgstr "Знизу ззаду праворуч"
+
+# AI Translated
+msgctxt "Navigator"
+msgid "Bottom rear left"
+msgstr "Знизу ззаду ліворуч"
 
 msgid "Calibration step selection"
 msgstr "Вибір кроку калібрування"
@@ -7511,11 +8880,6 @@ msgstr "Вигляд знизу"
 msgid "Front View"
 msgstr "Вигляд спереду"
 
-# AI Translated
-msgctxt "Camera View"
-msgid "Rear"
-msgstr "Ззаду"
-
 msgid "Rear View"
 msgstr "Вигляд ззаду"
 
@@ -7694,6 +9058,22 @@ msgstr "Показати вікно G-code"
 
 msgid "Show G-code window in Preview scene."
 msgstr "Показати вікно G-code у сцені попереднього перегляду"
+
+# AI Translated
+msgid "Show Legend"
+msgstr "Показати легенду"
+
+# AI Translated
+msgid "Show the legend in Preview scene."
+msgstr "Показати легенду в сцені попереднього перегляду."
+
+# AI Translated
+msgid "Show Print Summary"
+msgstr "Показати підсумок друку"
+
+# AI Translated
+msgid "Show the print summary in Preview scene."
+msgstr "Показати підсумок друку в сцені попереднього перегляду."
 
 msgid "Show Gridlines"
 msgstr "Показати лінії сітки"
@@ -7942,6 +9322,47 @@ msgstr ""
 msgid "Synchronization"
 msgstr "Синхронізація"
 
+# AI Translated
+msgid "Legend on the Left"
+msgstr "Легенда ліворуч"
+
+# AI Translated
+msgid "Show the legend at the left edge of the Preview scene."
+msgstr "Показувати легенду біля лівого краю сцени попереднього перегляду."
+
+# AI Translated
+msgid "G-code Window on the Left"
+msgstr "Вікно G-code ліворуч"
+
+# AI Translated
+msgid "Show the G-code window at the left edge of the Preview scene."
+msgstr "Показувати вікно G-code біля лівого краю сцени попереднього перегляду."
+
+# AI Translated
+msgid "Print Summary on the Left"
+msgstr "Підсумок друку ліворуч"
+
+# AI Translated
+msgid "Show the print summary at the left edge of the Preview scene."
+msgstr "Показувати підсумок друку біля лівого краю сцени попереднього перегляду."
+
+# AI Translated
+msgid "G-code Window Above the Legend"
+msgstr "Вікно G-code над легендою"
+
+# AI Translated
+msgid "When the legend and the G-code window are on the same side, show the G-code window first."
+msgstr "Якщо легенда й вікно G-code з одного боку, показувати вікно G-code першим."
+
+# AI Translated
+# Needs human review: View menu submenu name for placing the preview panels; check «Компонування перегляду» reads naturally.
+msgid "Preview Layout"
+msgstr "Компонування перегляду"
+
+# AI Translated
+msgid "Choose where the legend, the print summary and the G-code window stand in the Preview scene."
+msgstr "Виберіть, де в сцені попереднього перегляду розташувати легенду, підсумок друку та вікно G-code."
+
 msgid "The device cannot handle more conversations. Please retry later."
 msgstr "Пристрій не може обробляти більше розмов. Будь ласка, спробуйте пізніше."
 
@@ -8148,9 +9569,6 @@ msgstr ""
 msgid "Download waiting..."
 msgstr "Очікування завантаження..."
 
-msgid "Play"
-msgstr "Відтворити"
-
 msgid "Open Folder"
 msgstr "Відкрити папку"
 
@@ -8335,9 +9753,6 @@ msgstr "Хід друку"
 msgid "Parts Skip"
 msgstr "Пропуск частин"
 
-msgid "Stop"
-msgstr "Стоп"
-
 msgid "Layer: N/A"
 msgstr "Шар: немає даних"
 
@@ -8419,6 +9834,11 @@ msgstr "Скасувати друк"
 
 msgid "Are you sure you want to stop this print?"
 msgstr "Ви дійсно хочете зупинити друк?"
+
+# AI Translated
+msgctxt "Axis"
+msgid "Z"
+msgstr "Z"
 
 msgid "The printer is busy with another print job."
 msgstr "Принтер зайнятий іншим завданням друку."
@@ -9185,9 +10605,6 @@ msgstr "Вирізати зʼєднання"
 msgid "Instance %d"
 msgstr "Екземпляр %d"
 
-msgid "Layers"
-msgstr "Шари"
-
 # AI Translated
 #. TRN Object list item: plate number, then instance number
 #, c-format, boost-format
@@ -9214,6 +10631,24 @@ msgstr ""
 
 msgid "Error loading shaders"
 msgstr "Помилка завантаження шейдерів"
+
+#. TRN The OpenGL context could not be made current, so nothing can be drawn in the 3D view.
+msgid "OpenGL could not be activated for the 3D view, so it cannot be shown."
+msgstr ""
+
+#. TRN %1% is the name of a graphics card or display adapter as Windows reports it, such as "Microsoft Basic Display Adapter".
+#, boost-format
+msgid "The window is on a display driven by \"%1%\"."
+msgstr ""
+
+msgid "Make sure the display adapter driving this window's display is enabled and its driver is installed and up to date."
+msgstr ""
+
+msgid "If the computer has more than one graphics card, connecting the monitor to another one may help."
+msgstr ""
+
+msgid "If the problem remains, close any overlay or screen capture software and try again."
+msgstr ""
 
 msgctxt "Layers"
 msgid "Top"
@@ -9504,10 +10939,6 @@ msgid "Tools"
 msgstr "Інструменти"
 
 # AI Translated
-msgid "G-code"
-msgstr "G-code"
-
-# AI Translated
 msgid "How the mode is labeled in the plate's IDEX/IQEX mode selector. Required — a mode with no name cannot be selected."
 msgstr "Назва режиму в перемикачі режимів IDEX/IQEX пластини. Обовʼязкове поле — режим без назви неможливо вибрати."
 
@@ -9711,6 +11142,9 @@ msgstr "Використання філаменту (g)"
 
 msgid "Used Materials"
 msgstr "Використовувані матеріали"
+
+msgid "Cost"
+msgstr "Ціна"
 
 msgid "Estimated time"
 msgstr "Розрахунковий час"
@@ -10077,6 +11511,9 @@ msgstr "Бажаєте синхронізувати інформацію про 
 # AI Translated
 msgid "This project contains a model made in the Design tab and no other geometry. Enable \"CAD feature (experimental)\" in Preferences and restart to see and edit it; it is kept when the project is saved."
 msgstr "Цей проєкт містить модель, створену на вкладці «Конструювання», і жодної іншої геометрії. Увімкніть «Функція CAD (експериментальна)» у налаштуваннях і перезапустіть програму, щоб побачити та редагувати її; під час збереження проєкту вона не втрачається."
+
+msgid "The invalid area has been removed, so please define it again using a valid polygon."
+msgstr ""
 
 # AI Translated
 # Needs human review: Fixed a line break that split the question: dropped the stray 'підігрів' (heated) and moved 'автоматично' next to 'зменшити'. Check that the question reads naturally.
@@ -10738,6 +12175,9 @@ msgstr "Обʼєм: %1% мм³\n"
 msgid "Triangles: %1%\n"
 msgstr "Трикутники: %1%\n"
 
+msgid "Tips:"
+msgstr "Поради:"
+
 msgid "Use \"Fix Model\" to repair the mesh."
 msgstr "Використовуйте \"Виправити модель\", щоб виправити сітку."
 
@@ -10987,6 +12427,9 @@ msgstr "Функція CAD (експериментальна)"
 # AI Translated
 msgid "With this option enabled, the Design tab is shown, where models can be built and edited parametrically. This feature is experimental and still under development."
 msgstr "Якщо цю опцію увімкнено, показується вкладка «Конструювання», де можна параметрично створювати та редагувати моделі. Ця функція експериментальна й досі в розробці."
+
+msgid "Filament Grouping"
+msgstr "Групування філаменту"
 
 # AI Translated
 msgid "Pop up to select filament grouping mode"
@@ -11295,6 +12738,44 @@ msgstr ""
 "Пізніше тип перегляду можна змінити в перегляді."
 
 # AI Translated
+msgid "Preview navigation"
+msgstr "Навігація в перегляді"
+
+# AI Translated
+msgid ""
+"How to move through the sliced preview.\n"
+"Classic: the layer slider on the right and the move slider at the bottom.\n"
+"Timeline: one bar at the bottom on the print-time axis, with an overview of the whole print, a zoomed ribbon around the current move, playback of the print and the marks of the layers."
+msgstr ""
+"Як переміщатися переглядом.\n"
+"Класичний: повзунок шарів праворуч і повзунок рухів унизу.\n"
+"Часова шкала: одна смуга внизу за віссю часу друку з оглядом усього друку, збільшеною стрічкою навколо поточного руху, відтворенням друку та мітками шарів."
+
+msgid "Classic"
+msgstr "Класичний"
+
+# AI Translated
+msgid "Timeline"
+msgstr "Часова шкала"
+
+msgid "Simplify preview while dragging"
+msgstr ""
+
+msgid ""
+"What the sliced preview draws while you drag the camera or a preview slider, or zoom with the mouse wheel, so that large prints stay responsive. The full toolpaths are restored as soon as you let go.\n"
+"Off: the full toolpaths.\n"
+"Solid model: the sliced objects and the prime tower as solid shapes in the colors of the current view, cut to the visible layer range, with its bottom and top layers and the supports drawn as toolpaths. Negative volumes are not cut out. A print made object by object, or one on a belt printer, keeps its full toolpaths.\n"
+"Shell only: every layer without its sparse infill, internal solid infill, internal bridges and gap fill, which lie under the walls and skins. Walls, top and bottom surfaces, bridges, supports and the prime tower are drawn whole, so the print looks the same from outside.\n"
+"The bottom and top layers of the visible range are always drawn whole; a layer with no infill of its own, as with infill combination, takes the layers down to the nearest one with infill along."
+msgstr ""
+
+msgid "Solid model"
+msgstr ""
+
+msgid "Shell only"
+msgstr ""
+
+# AI Translated
 msgid "Dim lower layers"
 msgstr "Затемнювати нижні шари"
 
@@ -11511,6 +12992,9 @@ msgstr "Напівпрозорі філаменти"
 msgid "Draw the toolpaths of filaments whose color is partly transparent as see-through, as the 3D view draws their objects. Turn it off to draw every filament opaque."
 msgstr "Малює траєкторії філаментів із частково прозорим кольором напівпрозорими, як 3D-вигляд малює їхні обʼєкти. Вимкніть, щоб малювати кожен філамент непрозорим."
 
+msgid "Realistic View"
+msgstr "Реалістичний вигляд"
+
 msgid "Phong shading"
 msgstr "Затінення Phong"
 
@@ -11569,6 +13053,27 @@ msgid ""
 msgstr ""
 "Додає траєкторіям у «Перегляді» відблиски глянцевого пластику в реалістичному вигляді.\n"
 "Якщо вимкнено, напівпрозорий філамент матовий, а непрозорий зберігає відблиск звичайного вигляду."
+
+msgid "Persistent"
+msgstr ""
+
+msgid "When Outline is enabled in the 3D canvas menu, outlines visible objects even when they are not selected."
+msgstr ""
+
+msgid "The configured outline color is invalid."
+msgstr ""
+
+msgid "Persistent color"
+msgstr ""
+
+msgid "Choose the color of the persistent outlines of unselected objects."
+msgstr ""
+
+msgid "Selection color"
+msgstr ""
+
+msgid "Choose the color of the outlines of selected objects."
+msgstr ""
 
 msgid "Anti-aliasing"
 msgstr "Згладжування"
@@ -12147,16 +13652,16 @@ msgid "Preset Inside Project"
 msgstr "Налаштування проекту всередині"
 
 # AI Translated
-msgid "Copies all inherited values from the parent into this preset and removes the parent relationship. Presets compatible only with the parent may become unsupported."
-msgstr "Копіює в цей пресет усі значення, успадковані від батьківського пресета, і видаляє звʼязок успадкування. Пресети, сумісні лише з батьківським, можуть стати непідтримуваними."
-
-# AI Translated
 msgid "Detach from parent"
 msgstr "Відʼєднати від батьківського"
 
 # AI Translated
 msgid "Save without parent"
 msgstr "Зберегти без батьківського"
+
+# AI Translated
+msgid "Copies all inherited values from the parent into this preset and removes the parent relationship. Presets compatible only with the parent may become unsupported."
+msgstr "Копіює в цей пресет усі значення, успадковані від батьківського пресета, і видаляє звʼязок успадкування. Пресети, сумісні лише з батьківським, можуть стати непідтримуваними."
 
 # AI Translated
 msgid "Unique preset"
@@ -13343,6 +14848,9 @@ msgstr "Стінки"
 msgid "Top/bottom shells"
 msgstr "Верхня/нижня оболонка"
 
+msgid "Speed definition"
+msgstr ""
+
 msgid "First layer speed"
 msgstr "Швидкість першого шару"
 
@@ -13359,6 +14867,9 @@ msgstr "Нависання — це частка ширини лінії сті�
 
 msgid "Set speed for external and internal bridges"
 msgstr "Встановіть швидкість для зовнішніх та внутрішніх мостів"
+
+msgid "Set volumetric speed for external and internal bridges"
+msgstr ""
 
 msgid "Travel speed"
 msgstr "Швидкість переміщення"
@@ -13585,6 +15096,9 @@ msgstr "G-code кінця філаменту"
 msgid "Wipe tower parameters"
 msgstr "Параметри вежі протирання"
 
+msgid "Prime volume"
+msgstr "Основний обʼєм"
+
 # AI Translated
 msgid "Multi Filament"
 msgstr "Кілька філаментів"
@@ -13670,6 +15184,12 @@ msgstr "Вибраний принтер не підтримує керуванн
 # AI Translated
 msgid "Set nonzero volumetric speed coefficients before enabling adaptive volumetric speed."
 msgstr "Задайте ненульові коефіцієнти обʼємної швидкості, перш ніж вмикати адаптивну обʼємну швидкість."
+
+msgid "Select wipe tower Type 1 in the printer settings to use this setting."
+msgstr ""
+
+msgid "Select wipe tower Type 1 on a printer whose extruder holds more than one nozzle to use this setting."
+msgstr ""
 
 # AI Translated
 msgid "Enable multitool ramming to edit this setting."
@@ -14214,6 +15734,11 @@ msgctxt "Nozzle flow type"
 msgid "XHF"
 msgstr "XHF"
 
+#. TRN Printer settings extruder tab: the extruder's name, e.g. "Extruder 2", and its nozzle flow tag, e.g. "HF".
+#, c-format, boost-format
+msgid "%s: %s"
+msgstr ""
+
 msgid "No modifications need to be copied."
 msgstr "Немає змін для копіювання."
 
@@ -14229,6 +15754,11 @@ msgstr "Змінити параметри %s"
 #, c-format, boost-format
 msgid "Do you want to modify the following parameters of the %s to that of the %s?"
 msgstr "Бажаєте змінити такі параметри %s на параметри %s?"
+
+#. TRN %1% is the extruder (or nozzle variant) the values are copied from, %2% the list of those they are copied to, as the switch names them, e.g. "T2 HF, T3 HF".
+#, boost-format
+msgid "Do you want to copy the following parameters of %1% to %2%?"
+msgstr ""
 
 msgid "Click to reset current value and attach to the global value."
 msgstr "Натисніть, щоб скинути поточне значення та приєднати його до глобальногозначення."
@@ -14378,6 +15908,15 @@ msgid ""
 msgstr ""
 "\n"
 "Ви можете відкинути попередньо встановлені значення, які ви змінили, або перенести змінені значення до нового проекту"
+
+msgid "Click the compare button to see the full value."
+msgstr ""
+
+msgid "Process settings"
+msgstr ""
+
+msgid "Compare the full values"
+msgstr ""
 
 msgid "Extruder count"
 msgstr "Кількість екструдерів"
@@ -15024,6 +16563,18 @@ msgid "Scroll slider 5x faster"
 msgstr "Прокручування повзунка в 5 разів швидше"
 
 # AI Translated
+msgid "Step the timeline 5x faster"
+msgstr "Крок часової шкали в 5 разів більший"
+
+# AI Translated
+msgid "Scroll the timeline 5x faster"
+msgstr "Прокрутка часової шкали в 5 разів швидше"
+
+# AI Translated
+msgid "Zoom the ribbon of the timeline"
+msgstr "Масштаб стрічки часової шкали"
+
+# AI Translated
 msgid "Not customizable"
 msgstr "Не налаштовується"
 
@@ -15151,10 +16702,6 @@ msgstr "Відкрити файл сертифіката ЦС"
 msgid "HTTPS CA file is optional. It is only needed if you use HTTPS with a self-signed certificate."
 msgstr "Файл HTTPS CA є необов'язковим. Він необхідний лише під час використання HTTPS із сертифікатом."
 
-# AI Translated
-msgid "This system uses HTTPS certificates from the system Certificate Store or Keychain. To use a custom CA file, import it there."
-msgstr "Ця система використовує HTTPS-сертифікати із системного сховища сертифікатів або Keychain. Щоб використати власний файл CA, імпортуйте його туди."
-
 msgid "Printer model"
 msgstr "Модель принтера"
 
@@ -15172,6 +16719,10 @@ msgstr "Підключити"
 
 msgid "Manual Setup"
 msgstr "Ручне налаштування"
+
+# AI Translated
+msgid "This system uses HTTPS certificates from the system Certificate Store or Keychain. To use a custom CA file, import it there."
+msgstr "Ця система використовує HTTPS-сертифікати із системного сховища сертифікатів або Keychain. Щоб використати власний файл CA, імпортуйте його туди."
 
 msgid "IP and Access Code Verified! You may close the window"
 msgstr "IP-адреса та доступний код перевірено! Ви можете закрити вікно"
@@ -15755,6 +17306,9 @@ msgstr "Підготовча вежа розташована надто близ
 msgid "Prime tower is too close to the clumping detection area. There may be collisions when printing."
 msgstr "Підготовча вежа розташована надто близько до зони виявлення налипання, під час друку можливі зіткнення."
 
+msgid "The extruder printable areas share no common area, so the prime tower cannot be printed.\n"
+msgstr ""
+
 # AI Translated
 # Needs human review: Unsettled glossary term (⚠) "Prime tower / Wipe tower": this entry uses "підготовча вежа"; align it once the term is settled.
 msgid "Prime tower is partially outside the printable area, and it cannot be printed.\n"
@@ -15771,6 +17325,25 @@ msgstr "Некоректний рекомендований діапазон т�
 # AI Translated
 msgid "If you still want to print, you can enable the option in Preferences / Behaviour / Prepare / Remove mixed temperature restriction."
 msgstr "Якщо ви все одно хочете друкувати, можете увімкнути опцію в Налаштування / Поведінка / Підготовка / Вилучити обмеження змішаної температури."
+
+msgid "A prime tower requires that all objects have the same layer height."
+msgstr "Підготовча вежа вимагає, щоб усі обʼєкти мали однакову висоту шару"
+
+msgid "A prime tower requires that all objects are printed over the same number of raft layers."
+msgstr "Підготовча вежа вимагає, щоб усі обʼєкти друкувалися на однаковій кількості шарів підкладки"
+
+# AI Translated
+# Needs human review: Unsettled glossary term (⚠) "Prime tower / Wipe tower": this entry uses "підготовча вежа"; align it once the term is settled.
+msgid "The prime tower is only supported for multiple objects if they are printed with the same support_top_z_distance."
+msgstr "Підготовча вежа підтримується для кількох обʼєктів, лише якщо вони друкуються з однаковим support_top_z_distance."
+
+# AI Translated
+# Needs human review: Unsettled glossary term (⚠) "Prime tower / Wipe tower": this entry uses "підготовча вежа"; align it once the term is settled.
+msgid "A prime tower requires that all objects are sliced with the same layer height."
+msgstr "Підготовча вежа вимагає, щоб усі обʼєкти були нарізані з однаковою висотою шару."
+
+msgid "The prime tower is only supported if all objects have the same variable layer height."
+msgstr "Підготовча вежа підтримується лише в тому випадку, якщо всі обʼєкти мають однакову змінну висоту шару"
 
 msgid "No extrusions under current settings."
 msgstr "Немає екструзій під час поточних налаштувань."
@@ -15856,6 +17429,10 @@ msgstr "Вежу очищення на стрічці увімкнено, але
 msgid "The project contains multiple managed belt purge towers. Reload the plate or toggle the belt purge tower off and on to regenerate it."
 msgstr "Проєкт містить кілька керованих веж очищення на стрічці. Перезавантажте пластину або вимкніть і знову увімкніть вежу очищення на стрічці, щоб створити її заново."
 
+#. TRN "Precise Z height" is a print setting, "prime tower" the tower that purges the nozzle between filaments.
+msgid "Precise Z height is not applied: with the prime tower, objects of different heights that use variable layer height have to share their layers."
+msgstr ""
+
 # AI Translated
 # Needs human review: Unsettled glossary term (⚠) "Prime tower / Wipe tower": this entry uses "підготовча вежа"; align it once the term is settled.
 msgid "Enabling both precise Z height and the prime tower may cause slicing errors."
@@ -15879,6 +17456,11 @@ msgstr "Режим спіральної вази не працює, якщо о�
 msgid "Spiral vase mode needs no sparse infill, one wall loop and no top shell layers, but the object %1% uses other values, so it will not print as a continuous spiral."
 msgstr "Для режиму «Спіральна ваза» потрібні нульове часткове заповнення, одна стінка й відсутність шарів верхньої оболонки, але обʼєкт %1% має інші значення, тому він не друкуватиметься безперервною спіраллю."
 
+#. TRN %1% is the object name.
+#, boost-format
+msgid "The sparse infill of the object %1% uses the Crossing strategy with more than 3 lines. Its walls overlap over a large area at every crossing, which can over-extrude there and make the nozzle scrape the infill. Use the Non-crossing strategy or fewer lines."
+msgstr ""
+
 #, boost-format
 msgid "While the object %1% itself fits the build volume, it exceeds the maximum build volume height because of material shrinkage compensation."
 msgstr "Обʼєкт %1% влазить в робочий обʼєм, але він перевищує максимальну висоту робочого обʼєму із-за компенсації усадки матеріалу."
@@ -15896,6 +17478,9 @@ msgstr "Обʼєкт %1% перевищує максимальну висоту 
 
 msgid "Variable layer height is not supported with Organic supports."
 msgstr "Змінна висота шару не підтримується з Органічними підтримками."
+
+msgid "The brim filament cannot be a mixed filament."
+msgstr ""
 
 # AI Translated
 # Needs human review: Unsettled glossary term (⚠) "Prime tower / Wipe tower": this entry uses "вежа протирання"; align it once the term is settled.
@@ -15924,25 +17509,6 @@ msgstr "Підготовча вежа не підтримується при в�
 # Needs human review: Unsettled glossary term (⚠) "Prime tower / Wipe tower": this entry uses "підготовча вежа"; align it once the term is settled.
 msgid "A prime tower requires any “support gap” to be a multiple of layer height."
 msgstr "Підготовча вежа вимагає, щоб «опорний зазор» був кратним висоті шару."
-
-msgid "A prime tower requires that all objects have the same layer height."
-msgstr "Підготовча вежа вимагає, щоб усі обʼєкти мали однакову висоту шару"
-
-msgid "A prime tower requires that all objects are printed over the same number of raft layers."
-msgstr "Підготовча вежа вимагає, щоб усі обʼєкти друкувалися на однаковій кількості шарів підкладки"
-
-# AI Translated
-# Needs human review: Unsettled glossary term (⚠) "Prime tower / Wipe tower": this entry uses "підготовча вежа"; align it once the term is settled.
-msgid "The prime tower is only supported for multiple objects if they are printed with the same support_top_z_distance."
-msgstr "Підготовча вежа підтримується для кількох обʼєктів, лише якщо вони друкуються з однаковим support_top_z_distance."
-
-# AI Translated
-# Needs human review: Unsettled glossary term (⚠) "Prime tower / Wipe tower": this entry uses "підготовча вежа"; align it once the term is settled.
-msgid "A prime tower requires that all objects are sliced with the same layer height."
-msgstr "Підготовча вежа вимагає, щоб усі обʼєкти були нарізані з однаковою висотою шару."
-
-msgid "The prime tower is only supported if all objects have the same variable layer height."
-msgstr "Підготовча вежа підтримується лише в тому випадку, якщо всі обʼєкти мають однакову змінну висоту шару"
 
 msgid "One or more object were assigned an extruder that the printer does not have."
 msgstr "Одному або декільком об’єктам було призначено екструдер, якого принтер не має."
@@ -17041,14 +18607,16 @@ msgstr "Цільова швидкість, коли 87% ширини лінії 
 msgid ""
 "Speed of the externally visible bridge extrusions.\n"
 "\n"
-"In addition, if Slow down for curled perimeters is disabled, it will be the print speed of overhang walls that are supported by less than 13%, whether they are part of a bridge or an overhang."
-msgstr ""
-"Швидкість екструзії мостів, які видно ззовні.\n"
+"In addition, if Slow down for curled perimeters is disabled, it will be the print speed of overhang walls that are supported by less than 13%, whether they are part of a bridge or an overhang.\n"
 "\n"
-"Крім того, якщо параметр «Уповільнення для нависаючих периметрів» вимкнено, ця швидкість буде використовуватися для друку стінок з нависанням, які підтримуються менш ніж на 13%, незалежно від того, чи є вони частиною мосту або звичайного нависання."
+"The resulting speed is limited by the filament's \"Max volumetric speed\" and \"Max external volumetric speed\"."
+msgstr ""
 
-msgid "Speed of internal bridges. If the value is expressed as a percentage, it will be calculated based on the bridge_speed. Default value is 150%."
-msgstr "Швидкість внутрішніх мостів. Якщо значення вказано у відсотках, воно буде розраховане на основі bridge_speed. Значення за замовчуванням: 150%."
+msgid ""
+"Speed of internal bridges. If the value is expressed as a percentage, it will be calculated based on the bridge_speed. Default value is 150%.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
+msgstr ""
 
 msgid "This is the distance from the model to the outermost brim line."
 msgstr "Відстань від моделі до останньої зовнішньої лінії кайми"
@@ -17149,6 +18717,11 @@ msgstr "Обʼєднувати кайми"
 # AI Translated
 msgid "Combine multiple brims into one when they are close to each other. This can improve brim adhesion."
 msgstr "Обʼєднувати кілька кайм в одну, коли вони розташовані близько одна до одної. Це може покращити зчеплення кайми."
+
+msgid ""
+"Filament to print the brim.\n"
+"\"Default\" prints it with the first filament that prints the object on the first layer."
+msgstr ""
 
 msgid "Brim ears"
 msgstr "Вушка кайми"
@@ -17609,16 +19182,20 @@ msgstr "Шаблон ліній внутрішнього суцільного з
 msgid "Line width of outer wall. If expressed as a %, it will be computed over the nozzle diameter."
 msgstr "Ширина лінії зовнішньої стінки. Якщо виражена у %, буде розрахована по діаметру сопла."
 
-# AI Translated
-msgid "This is the printing speed for the outer walls of parts. These are generally printed slower than inner walls for higher quality."
-msgstr "Швидкість друку зовнішніх стінок деталей. Зазвичай їх друкують повільніше за внутрішні стінки для вищої якості."
+msgid ""
+"This is the printing speed for the outer walls of parts. These are generally printed slower than inner walls for higher quality.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\" and \"Max external volumetric speed\"."
+msgstr ""
 
 msgid "Small perimeters"
 msgstr "Маленькі периметри"
 
-# AI Translated
-msgid "This separate setting will affect the speed of perimeters having radius <= small_perimeter_threshold (usually holes). If expressed as percentage (for example: 80%) it will be calculated on the outer wall speed setting above."
-msgstr "Це окреме налаштування впливає на швидкість периметрів, що мають радіус <= small_perimeter_threshold (зазвичай отворів). Якщо задано у відсотках (наприклад, 80%), воно обчислюється відносно наведеного вище налаштування швидкості зовнішньої стінки."
+msgid ""
+"This separate setting will affect the speed of perimeters having radius <= small_perimeter_threshold (usually holes). If expressed as percentage (for example: 80%) it will be calculated on the outer wall speed setting above.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\" and, on outer walls, \"Max external volumetric speed\"."
+msgstr ""
 
 msgid "Small perimeters threshold"
 msgstr "Поріг малих периметрів"
@@ -17630,9 +19207,11 @@ msgstr "При цьому встановлюється поріг для нев�
 msgid "Small support perimeters"
 msgstr "Малі периметри підтримок"
 
-# AI Translated
-msgid "Same as \"Small perimeters\", but for supports. This separate setting will affect the speed of support for areas <= `small_support_perimeter_threshold`. If expressed as a percentage (for example: 80%), it will be calculated on the support or support interface speed setting above."
-msgstr "Те саме, що й «Маленькі периметри», але для підтримок. Це окреме налаштування впливає на швидкість підтримок для областей <= `small_support_perimeter_threshold`. Якщо задано у відсотках (наприклад, 80%), воно обчислюється відносно наведеного вище налаштування швидкості підтримок або інтерфейсу підтримок."
+msgid ""
+"Same as \"Small perimeters\", but for supports. This separate setting will affect the speed of support for areas <= `small_support_perimeter_threshold`. If expressed as a percentage (for example: 80%), it will be calculated on the support or support interface speed setting above.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
+msgstr ""
 
 # AI Translated
 msgid "Small support perimeters threshold"
@@ -17641,6 +19220,82 @@ msgstr "Поріг малих периметрів підтримок"
 # AI Translated
 msgid "This sets the threshold for small support perimeter length. The default threshold is 0mm."
 msgstr "Задає поріг довжини малого периметра підтримок. Типовий поріг — 0 мм."
+
+msgid "Volumetric speeds"
+msgstr ""
+
+msgid ""
+"Set the speed of each feature as a volumetric flow (mm³/s) instead of a linear speed (mm/s). Each line is then printed at its feature's flow divided by the line's cross section, so lines of different width or height extrude the same flow. A volumetric speed expressed as a percentage is calculated on the filament's \"Max volumetric speed\", which still limits every speed, as \"Max external volumetric speed\" does for the visible features.\n"
+"\n"
+"Small perimeter, overhang, ironing and travel speeds keep their own settings, applied over the resulting speeds. Calibration prints ignore this option."
+msgstr ""
+
+msgid ""
+"Volumetric flow of this feature when volumetric speeds are enabled. If expressed as a percentage, it is calculated on the filament's \"Max volumetric speed\".\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
+msgstr ""
+
+msgid ""
+"Volumetric flow of this feature when volumetric speeds are enabled. If expressed as a percentage, it is calculated on the filament's \"Max volumetric speed\".\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\" and, on outer walls, \"Max external volumetric speed\"."
+msgstr ""
+
+msgid ""
+"Volumetric flow of this feature when volumetric speeds are enabled. If expressed as a percentage, it is calculated on the filament's \"Max volumetric speed\".\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\" and \"Max external volumetric speed\"."
+msgstr ""
+
+msgid ""
+"Volumetric flow of this feature when volumetric speeds are enabled. If expressed as a percentage, it is calculated on the filament's \"Max volumetric speed\".\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\" and, unless the surface is ironed, \"Max external volumetric speed\"."
+msgstr ""
+
+msgid "First layer volumetric speed"
+msgstr ""
+
+msgid "mm³/s or %"
+msgstr ""
+
+msgid "First layer infill"
+msgstr "Заповнення першого шару"
+
+msgid "First layer infill volumetric speed"
+msgstr ""
+
+# AI Translated
+msgid "Outer wall volumetric speed"
+msgstr "Обʼємна швидкість зовнішньої стінки"
+
+msgid "Inner wall volumetric speed"
+msgstr ""
+
+msgid "Sparse infill volumetric speed"
+msgstr ""
+
+msgid "Internal solid infill volumetric speed"
+msgstr ""
+
+msgid "Top surface volumetric speed"
+msgstr ""
+
+msgid "Gap infill volumetric speed"
+msgstr ""
+
+msgid "Support volumetric speed"
+msgstr ""
+
+msgid "Support interface volumetric speed"
+msgstr ""
+
+msgid "External bridge volumetric speed"
+msgstr ""
+
+msgid "Internal bridge volumetric speed"
+msgstr ""
 
 msgid "Walls printing order"
 msgstr "Послідовність друку стінок"
@@ -17987,6 +19642,15 @@ msgstr "Обʼємна швидкість під час промивки філ�
 
 msgid "This setting is the volume of filament that can be melted and extruded per second. Printing speed is limited by max volumetric speed, in case of too high and unreasonable speed setting. This value cannot be zero."
 msgstr "Це налаштування визначає, скільки обсягу нитки може бути розплавлено та екструдовано за секунду. Швидкість друку обмежена максимальною обʼємною швидкістю, у разі надто високого та необґрунтованого налаштування швидкості. Не може бути нулем"
+
+msgid "Max external volumetric speed"
+msgstr ""
+
+msgid ""
+"Lower volumetric speed limit for the visible external features: outer walls, external bridges and overhang walls, and top surfaces that are not ironed. It applies on top of the max volumetric speed. 0 means no extra limit.\n"
+"\n"
+"Set it to the highest flow at which this material still prints glossy, to keep the surface finish while the rest of the print runs at the max volumetric speed."
+msgstr ""
 
 msgid "Filament load time"
 msgstr "Час завантаження філаменту"
@@ -18421,6 +20085,22 @@ msgstr "Багатолінійне заповнення"
 msgid "Using multiple lines for the infill pattern, if supported by infill pattern."
 msgstr "Використання кількох ліній для шаблону заповнення, якщо шаблон це підтримує."
 
+msgid "Sparse infill strategy"
+msgstr ""
+
+msgid ""
+"How the lines of the Grid, Triangles, Tri-hexagon, Cubic, Quarter Cubic, Adaptive Cubic and Support Cubic patterns meet.\n"
+" - Default: crossing with a single line, non-crossing with multiline infill.\n"
+" - Crossing: the lines run straight across each other. With multiline infill, the lines of two walls overlap where they cross.\n"
+" - Non-crossing: the lines turn back where they meet instead of crossing, so the walls touch without overlapping."
+msgstr ""
+
+msgid "Crossing"
+msgstr ""
+
+msgid "Non-crossing"
+msgstr ""
+
 # AI Translated
 msgid "Adaptive density (experimental)"
 msgstr "Адаптивна щільність (експериментально)"
@@ -18667,16 +20347,17 @@ msgstr "Висота першого шару"
 msgid "Height of the first layer. Making the first layer height thicker can improve build plate adhesion."
 msgstr "Висота першого шару. Невелике збільшення висоти першого шару може покращити прилипання до робочої пластини"
 
-# AI Translated
-msgid "This is the speed for the walls and brim of the first layer."
-msgstr "Швидкість периметрів і кайми першого шару."
+msgid ""
+"This is the speed for the walls and brim of the first layer.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\" and, on outer walls, \"Max external volumetric speed\"."
+msgstr ""
 
-msgid "First layer infill"
-msgstr "Заповнення першого шару"
-
-# AI Translated
-msgid "This is the speed for the first layer except for walls and brim, such as infill, gap fill and support."
-msgstr "Швидкість першого шару, за винятком периметрів і кайми, як-от заповнення, заповнення прогалин і підтримки."
+msgid ""
+"This is the speed for the first layer except for walls and brim, such as infill, gap fill and support.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
+msgstr ""
 
 msgid "First layer travel speed"
 msgstr "Швидкість переміщення першого шару"
@@ -18876,9 +20557,6 @@ msgstr ""
 "Вороного: розділяє поверхню на комірки Вороного і зміщує кожну на випадкову величину. Створює клаптикову текстуру.\n"
 "Ripple: рівномірний хвилястий візерунок, що коливається ліворуч і праворуч від початкового шляху. Повторюваний візерунок з плетеним виглядом."
 
-msgid "Classic"
-msgstr "Класичний"
-
 msgid "Perlin"
 msgstr "Перлін"
 
@@ -18965,8 +20643,11 @@ msgstr "Шари та периметри"
 msgid "Don't print gap fill with a length is smaller than the threshold specified (in mm). This setting applies to top, bottom and solid infill and, if using the classic perimeter generator, to wall gap fill."
 msgstr "Не друкувати заповнення прогалин, якщо їхня довжина менша за вказаний поріг (у мм). Це налаштування застосовується до верхнього, нижнього та суцільного заповнення, а також, при використанні класичного генератора периметрів, до заповнення проміжків у стінках."
 
-msgid "This is the speed for gap infill. Gaps usually have irregular line width and should be printed more slowly."
-msgstr "Швидкість заповнення зазору. Зазор зазвичай має неправильну ширину лінії та має друкуватися повільніше"
+msgid ""
+"This is the speed for gap infill. Gaps usually have irregular line width and should be printed more slowly.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
+msgstr ""
 
 msgid "Precise Z height"
 msgstr "Точна висота Z"
@@ -19520,8 +21201,11 @@ msgstr "Накладання суцільного заповнення на ст
 msgid "Top solid infill area is enlarged slightly to overlap with wall for better bonding and to minimize the appearance of pinholes where the top infill meets the walls. A value of 25-30% is a good starting point, minimizing the appearance of pinholes. The percentage value is relative to the inner wall line width."
 msgstr "Площа верхнього суцільного заповнення злегка збільшується, щоб накладатися на стінку для кращого зчеплення та зменшення прогалин у місцях прилягання верхнього заповнення до стінок. Значення 25-30% є хорошим початком для мінімізації таких прогалин. Значення у відсотках відносно ширини лінії внутрішньої стінки."
 
-msgid "This is the speed for internal sparse infill."
-msgstr "Швидкість внутрішнього часткового заповнення"
+msgid ""
+"This is the speed for internal sparse infill.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
+msgstr ""
 
 msgid "Inherits profile"
 msgstr "Успадковує профіль"
@@ -19624,9 +21308,11 @@ msgstr "Відстань між лініями розгладжування"
 msgid "The distance to keep from the edges. A value of 0 sets this to half of the nozzle diameter."
 msgstr "Відстань до збереження від країв. Значення 0 встановлює її рівною половині діаметра сопла"
 
-# AI Translated
-msgid "This is the print speed for ironing lines."
-msgstr "Швидкість друку ліній розгладжування"
+msgid ""
+"This is the print speed for ironing lines.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
+msgstr ""
 
 # AI Translated
 msgid "Ironing angle offset"
@@ -19965,6 +21651,10 @@ msgstr "3HUMP_EI"
 msgid "DAA"
 msgstr "DAA"
 
+msgctxt "Axis"
+msgid "X"
+msgstr "X"
+
 # AI Translated
 msgid ""
 "Resonant frequency for the X axis input shaper.\n"
@@ -19979,6 +21669,10 @@ msgstr ""
 
 msgid "Hz"
 msgstr "Гц"
+
+msgctxt "Axis"
+msgid "Y"
+msgstr "Y"
 
 # AI Translated
 msgid ""
@@ -20265,8 +21959,11 @@ msgstr ""
 msgid "Line width of inner wall. If expressed as a %, it will be computed over the nozzle diameter."
 msgstr "Ширина лінії внутрішньої стінки. Якщо виражається у %, вона буде розрахована по діаметру сопла."
 
-msgid "This is the speed for inner walls."
-msgstr "Швидкість внутрішнього периметра"
+msgid ""
+"This is the speed for inner walls.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
+msgstr ""
 
 msgid "This is the number of walls per layer."
 msgstr "Кількість стінок кожного шару"
@@ -20749,6 +22446,15 @@ msgstr ""
 "\n"
 "Це корисно під час друку із зовнішнім/внутрішнім або внутрішнім/зовнішнім/внутрішнім друком стінок, оскільки в цих режимах, найімовірніше, зовнішній периметр буде надруковано одразу після руху втягування."
 
+msgid "Retract after outer wall"
+msgstr ""
+
+msgid ""
+"Always retract when the nozzle leaves an outer wall, even if the travel is shorter than the travel distance threshold.\n"
+"\n"
+"Without a retraction, a very short travel, for example to gap infill inside a thin wall, can drag the end of the outer wall inward and leave a visible dent at the seam."
+msgstr ""
+
 msgid "Wipe speed"
 msgstr "Швидкість протирання"
 
@@ -20866,8 +22572,11 @@ msgstr ""
 msgid "Line width of internal solid infill. If expressed as a %, it will be computed over the nozzle diameter."
 msgstr "Ширина лінії внутрішнього суцільного заповнення. Якщо виражена у %, вона буде розрахована по діаметру сопла."
 
-msgid "This is the speed for internal solid infill, not including the top or bottom surface."
-msgstr "Швидкість внутрішнього твердого заповнення, а не верхньої та нижньої поверхні"
+msgid ""
+"This is the speed for internal solid infill, not including the top or bottom surface.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
+msgstr ""
 
 # AI Translated
 msgid "This enables spiraling, which smooths out the Z moves of the outer contour and turns a solid model into a single walled print with solid bottom layers. The final generated model has no seam."
@@ -21401,9 +23110,11 @@ msgstr "Інтервал нижнього шару підтримки"
 msgid "This is the spacing of bottom interface lines. 0 means solid interface."
 msgstr "Відстань між нижніми інтерфейсними лініями. Нуль означає суцільний інтерфейс"
 
-# AI Translated
-msgid "This is the speed for support interfaces."
-msgstr "Швидкість друку інтерфейсу підтримок"
+msgid ""
+"This is the speed for support interfaces.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
+msgstr ""
 
 msgid "Base pattern"
 msgstr "Основний шаблон"
@@ -21450,8 +23161,11 @@ msgstr "Нормальне розширення підтримки"
 msgid "Expand (+) or shrink (-) the horizontal span of normal support."
 msgstr "Розширити (+) або зменшити (-) горизонтальний проліт підтримки"
 
-msgid "This is the speed for support."
-msgstr "Швидкість підтримки"
+msgid ""
+"This is the speed for support.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
+msgstr ""
 
 msgid ""
 "Style and shape of the support.\n"
@@ -21834,8 +23548,11 @@ msgstr "Цей G-code вставляється при зміні ролі екс
 msgid "Line width for top surfaces. If expressed as a %, it will be computed over the nozzle diameter."
 msgstr "Ширина лінії для верхніх поверхонь. Якщо виражено у %, вона буде розрахована по діаметру сопла."
 
-msgid "This is the speed for solid top surface infill."
-msgstr "Швидкість суцільного заповнення верхньої поверхні"
+msgid ""
+"This is the speed for solid top surface infill.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\" and, unless the surface is ironed, \"Max external volumetric speed\"."
+msgstr ""
 
 msgid "Top shell layers"
 msgstr "Шари верхньої оболонки"
@@ -21959,9 +23676,6 @@ msgstr "Множник змиву (швидкий режим)"
 
 msgid "The flush multiplier used in fast purge mode."
 msgstr "Множник змиву використовується у режимі швидкого очищення."
-
-msgid "Prime volume"
-msgstr "Основний обʼєм"
 
 msgid "This is the volume of material to prime the extruder with on the tower."
 msgstr "Обʼєм матеріалу для підготовки екструдера на вежі."
@@ -23481,10 +25195,6 @@ msgid "Retraction length still applied to the incoming extruder from when it was
 msgstr "Довжина втягування, яка досі застосована до екструдера, що вводиться, з моменту його паркування."
 
 # AI Translated
-msgid "Outer wall volumetric speed"
-msgstr "Обʼємна швидкість зовнішньої стінки"
-
-# AI Translated
 msgid "Volumetric speed used for the outer wall."
 msgstr "Обʼємна швидкість, що використовується для зовнішньої стінки."
 
@@ -24873,6 +26583,14 @@ msgstr ""
 "Коли увімкнено масштабування (рекомендовано), розмір моделі динамічно підлаштовується під діаметр вашого поточного сопла та відповідну висоту шару, завдяки чому тест є точним і легко читається.\n"
 "Вимикайте масштабування, лише якщо хочете надрукувати еталонну модель точно в первісному вигляді."
 
+msgid "Filament: "
+msgstr ""
+
+#. TRN %1% is a filament preset name, %2% the number of the extruder that prints it.
+#, boost-format
+msgid "%1% (Extruder %2%)"
+msgstr ""
+
 # AI Translated
 msgid "PA Calibration"
 msgstr "Калібрування ВТ (PA)"
@@ -24948,27 +26666,6 @@ msgstr "Поки що недоступно на стрічкових принт�
 
 msgid "Temperature calibration"
 msgstr "Калібрування температури"
-
-msgid "PLA"
-msgstr "PLA"
-
-msgid "ABS/ASA"
-msgstr "ABS/ASA"
-
-msgid "PETG"
-msgstr "PETG"
-
-msgid "PCTG"
-msgstr "PCTG"
-
-msgid "TPU"
-msgstr "TPU"
-
-msgid "PA-CF"
-msgstr "PA-CF"
-
-msgid "PET-CF"
-msgstr "PET-CF"
 
 msgid "Test model"
 msgstr "Тестова модель"
@@ -29378,6 +31075,18 @@ msgid "Constraints"
 msgstr "Обмеження"
 
 # AI Translated
+msgid "No constraints yet"
+msgstr "Обмежень ще немає"
+
+# AI Translated
+msgid "Zoom to selection"
+msgstr "Масштабувати до вибраного"
+
+# AI Translated
+msgid "Delete constraint"
+msgstr "Видалити обмеження"
+
+# AI Translated
 msgid "Feature tree"
 msgstr "Дерево елементів"
 
@@ -29410,10 +31119,6 @@ msgstr "Перемістити вниз"
 # AI Translated
 msgid "Show / hide"
 msgstr "Показати / приховати"
-
-# AI Translated
-msgid "Zoom to selection"
-msgstr "Масштабувати до вибраного"
 
 # AI Translated
 msgid "Check interference — find overlapping bodies"
@@ -29602,6 +31307,11 @@ msgstr[3] "%d ступеня свободи"
 #, c-format, boost-format
 msgid "Sketch %d"
 msgstr "Ескіз %d"
+
+#. TRN %1% is the name of the sketch being edited, as its Feature tree row shows it.
+#, boost-format
+msgid "Editing: %1%   ·   N = look normal to the plane   ·   Confirm or Cancel in the toolbar"
+msgstr ""
 
 # AI Translated
 #, c-format, boost-format
@@ -30325,9 +32035,8 @@ msgstr "Перетягніть кут, щоб масштабувати, цент
 msgid "  ·  Esc goes back to Select"
 msgstr "  ·  Esc — повернутися до вибору"
 
-# AI Translated
-msgid "  ·  click a constraint badge to remove it"
-msgstr "  ·  клацніть значок обмеження, щоб вилучити його"
+msgid "  ·  click a constraint badge to select it"
+msgstr ""
 
 # AI Translated
 #, c-format, boost-format
@@ -30798,13 +32507,10 @@ msgstr "Обмеження"
 msgid "Constraints (%d)"
 msgstr "Обмеження (%d)"
 
-# AI Translated
-msgid "No constraints yet"
-msgstr "Обмежень ще немає"
-
-# AI Translated
-msgid "Delete constraint"
-msgstr "Видалити обмеження"
+#. TRN Design tab status line. %1% names the selected sketch constraint, e.g. "Horizontal E0·P0 — E0·P1".
+#, boost-format
+msgid "%1% selected — Delete removes it"
+msgstr ""
 
 # AI Translated
 msgid "Constraint deleted"
@@ -32156,23 +33862,25 @@ msgstr "Краєчки Gizmo"
 msgid "Gizmo texture displacement painting"
 msgstr "Gizmo малювання текстурного зміщення"
 
-msgid "Vertical slider - Move active thumb Up"
-msgstr "Вертикальний повзунок - рух активного великого пальця вгору"
+# AI Translated
+msgid "First move of the layer"
+msgstr "Перший рух шару"
 
-msgid "Vertical slider - Move active thumb Down"
-msgstr "Вертикальний повзунок - Перемістити активний палець вниз"
+# AI Translated
+msgid "Last move of the layer"
+msgstr "Останній рух шару"
 
-msgid "Horizontal slider - Move active thumb Left"
-msgstr "Горизонтальний повзунок - Перемістити активний палець вліво"
+# AI Translated
+msgid "Timeline - Play or stop"
+msgstr "Часова шкала — пуск або стоп"
 
-msgid "Horizontal slider - Move active thumb Right"
-msgstr "Горизонтальний повзунок - Перемістити активний палець праворуч"
+# AI Translated
+msgid "Timeline - Show the layers from the current one"
+msgstr "Часова шкала — показувати шари від поточного"
 
-msgid "Horizontal slider - Move to start position"
-msgstr "Горизонтальний повзунок - Перемістити в початкове положення"
-
-msgid "Horizontal slider - Move to last position"
-msgstr "Горизонтальний повзунок - Перемістити в останню позицію"
+# AI Translated
+msgid "Timeline - Show the layers from the first one"
+msgstr "Часова шкала — показувати шари від першого"
 
 msgid "Camera view - Default"
 msgstr "Вигляд камери - Типовий"
@@ -32199,12 +33907,6 @@ msgstr "Кут камери - Правий бік"
 msgid "Camera view - Current plate"
 msgstr "Вигляд камери - Поточна пластина"
 
-msgid "Zoom in"
-msgstr "Приблизити"
-
-msgid "Zoom out"
-msgstr "Віддалити"
-
 # AI Translated
 msgid "Show/Hide wireframe"
 msgstr "Показати/приховати каркас"
@@ -32212,8 +33914,17 @@ msgstr "Показати/приховати каркас"
 msgid "On/Off G-code window"
 msgstr "Увімкнення/вимкнення вікна G-code"
 
-msgid "On/Off one layer mode of the vertical slider"
-msgstr "Увімкнення/вимкнення одношарового режиму вертикального повзунка"
+# AI Translated
+msgid "On/Off legend"
+msgstr "Увімкнення/вимкнення легенди"
+
+# AI Translated
+msgid "On/Off print summary"
+msgstr "Увімкнення/вимкнення підсумку друку"
+
+# AI Translated
+msgid "One layer only on/off"
+msgstr "Увімк./вимк. лише один шар"
 
 msgid "Switch between Prepare/Preview"
 msgstr "Переключення між Підготовка/Попередній перегляд"
@@ -32289,12 +34000,15 @@ msgid "Gizmos"
 msgstr "Gizmo"
 
 # AI Translated
-msgid "Sliders"
-msgstr "Повзунки"
+msgid "Layers and moves"
+msgstr "Шари та рухи"
 
 # AI Translated
 msgid "Painting tools"
 msgstr "Інструменти малювання"
+
+msgid "Display"
+msgstr "Відображати"
 
 # AI Translated
 msgid "Application"
@@ -35292,15 +37006,6 @@ msgid "Layer %1%"
 msgstr "Шар %1%"
 
 # AI Translated
-#, boost-format
-msgid "%1% mm"
-msgstr "%1% мм"
-
-# AI Translated
-msgid "Single layer"
-msgstr "Один шар"
-
-# AI Translated
 msgid "Average island scale"
 msgstr "Вирівняти масштаб островів"
 
@@ -37095,9 +38800,44 @@ msgctxt "Permission category"
 msgid "Events"
 msgstr "Події"
 
-# AI Translated
-msgid "Enter an absolute path on this computer. Add /* at the end to include the folder and everything below it; no other wildcard is accepted. A read/write grant can create files through open(), but it does not cover create or delete events such as os.mkdir and os.remove. Without Full access, each such event outside allowed folders needs its own approval, which is never saved. When a plugin runs in the background, these events are denied without asking."
-msgstr "Введіть абсолютний шлях на цьому компʼютері. Додайте /* в кінці, щоб включити папку й усе, що в ній міститься; інші символи підстановки не приймаються. Дозвіл на читання та запис дає змогу створювати файли через open(), але не охоплює події створення й видалення, такі як os.mkdir і os.remove. Якщо «Повний доступ» не ввімкнено, кожна така подія поза дозволеними папками потребує окремого дозволу, який ніколи не зберігається. Коли плагін працює у фоновому режимі, ці події відхиляються без запиту."
+msgid "Enter an absolute path on this computer. Add /* at the end to include the folder and everything below it; no other wildcard is accepted. A read/write grant can create files through open(), but does not cover create or delete events such as os.mkdir and os.remove."
+msgstr ""
+
+msgctxt "Permission access"
+msgid "Create"
+msgstr ""
+
+msgctxt "Permission access"
+msgid "Delete"
+msgstr ""
+
+msgid "File system: Create"
+msgstr ""
+
+msgid "File system: Delete"
+msgstr ""
+
+msgid "Choose none, selected folders, or all folders. Enter an absolute folder path to allow operations directly inside it, or add /* to include all nested folders. No other wildcard is accepted. Delete access allows deleting files and folders inside the granted scope; deleting the granted folder itself requires access to its parent. Some folders are allowed automatically, while protected paths remain blocked. Other operations may require approval. A background operation needing approval is denied first; after approval, a retry may succeed."
+msgstr ""
+
+msgctxt "Permission access"
+msgid "None"
+msgstr ""
+
+msgid "Selected folders"
+msgstr ""
+
+msgid "All folders"
+msgstr ""
+
+msgid "Absolute folder path"
+msgstr ""
+
+msgid "Add a folder to save selected-folder access. No selected folders are saved until you add one."
+msgstr ""
+
+msgid "The wildcard is ignored when combined with folder paths. Remove it or choose all folders."
+msgstr ""
 
 # AI Translated
 msgid "C:\\path\\to\\directory\\*"
@@ -37111,13 +38851,11 @@ msgstr "/path/to/directory/*"
 msgid "Enter a full http:// or https:// URL; only its scheme and host are saved, so the grant covers every port, path, and query on that host. A network socket grant also accepts a bare host name or IP address, with or without a port, and covers every port on that host. Other schemes are not accepted. Grants in either list are checked for HTTP and socket access."
 msgstr "Введіть повну URL-адресу http:// або https://; зберігаються лише її схема та хост, тому дозвіл охоплює всі порти, шляхи й запити на цьому хості. Дозвіл для мережевих сокетів також приймає просто назву хоста або IP-адресу, з портом чи без нього, і охоплює всі порти цього хоста. Інші схеми не приймаються. Дозволи з будь-якого списку перевіряються для доступу через HTTP і через сокети."
 
-# AI Translated
-msgid "Enter the exact value recorded by the audit. It may be a Python representation of the command."
-msgstr "Введіть точне значення, записане аудитом. Це може бути представлення команди у форматі Python."
+msgid "Executable grants cover all arguments. CommandLine: entries cover only the exact command line."
+msgstr ""
 
-# AI Translated
-msgid "Exact audited value"
-msgstr "Точне значення з аудиту"
+msgid "Executable or command name"
+msgstr ""
 
 # AI Translated
 msgid "Allow this plugin to create threads."
@@ -37230,6 +38968,21 @@ msgstr "Додати"
 #, c-format, boost-format
 msgid "Add value to %s"
 msgstr "Додати значення до «%s»"
+
+#. TRN %s is the original permission value that was removed outside this dialog.
+#, c-format, boost-format
+msgid "The original value is no longer granted: %s. Add the edited value or discard it."
+msgstr ""
+
+#. TRN %s is the original permission value before the user's unsaved edit.
+#, c-format, boost-format
+msgid "Unsaved edit of: %s"
+msgstr ""
+
+#. TRN %s is the original permission value whose unsaved edit will be discarded.
+#, c-format, boost-format
+msgid "Discard edit of %s"
+msgstr ""
 
 # AI Translated
 msgctxt "Permission value"
@@ -37369,14 +39122,42 @@ msgstr ""
 msgid "Invalid permission save request."
 msgstr "Недійсний запит на збереження дозволів."
 
+#, c-format, boost-format
+msgid ""
+"Allow \"%s\" to delete entries in all folders?\n"
+"\n"
+"This includes deleting existing files and folders accessible to your account. Protected paths remain blocked. Only allow this for a plugin you trust."
+msgstr ""
+
+#, c-format, boost-format
+msgid ""
+"Allow \"%s\" to create entries in all folders?\n"
+"\n"
+"This includes creating files and folders accessible to your account. Protected paths remain blocked. Only allow this for a plugin you trust."
+msgstr ""
+
+# AI Translated
+msgid "Failed to save permissions."
+msgstr "Не вдалося зберегти дозволи."
+
 # AI Translated
 #, boost-format
 msgid "Cannot save \"%1%\": %2%"
 msgstr "Неможливо зберегти «%1%»: %2%"
 
-# AI Translated
-msgid "Failed to save permissions."
-msgstr "Не вдалося зберегти дозволи."
+#, boost-format
+msgid ""
+"Allow \"%1%\" to delete entries throughout \"%2%\"?\n"
+"\n"
+"This covers the entire filesystem, drive, or network share named by this path, including existing files and folders in nested folders. Protected paths remain blocked. Only allow this for a plugin you trust."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Allow \"%1%\" to create entries throughout \"%2%\"?\n"
+"\n"
+"This covers the entire filesystem, drive, or network share named by this path, including nested folders. Protected paths remain blocked. Only allow this for a plugin you trust."
+msgstr ""
 
 # AI Translated
 #, c-format, boost-format
@@ -37537,11 +39318,6 @@ msgstr "Плагін не знайдено."
 # AI Translated
 msgid "Refusing to clear a plugin cache outside the local plugin directory."
 msgstr "Відмовлено в очищенні кешу плагіна поза локальним каталогом плагінів."
-
-# AI Translated
-#, boost-format
-msgid "Failed to clear plugin cache: %1%"
-msgstr "Не вдалося очистити кеш плагіна: %1%"
 
 # AI Translated
 msgid "Plugin failed to load."
@@ -38269,6 +40045,20 @@ msgstr "Більше не показувати цю пораду"
 msgid "Tip: You can review and change this plugin's saved permissions in the Plugins dialog, on the Permissions tab."
 msgstr "Порада: ви можете переглянути та змінити збережені дозволи цього плагіна в діалоговому вікні «Плагіни» на вкладці «Дозволи»."
 
+#, c-format, boost-format
+msgid ""
+"Plugin \"%s\" is requesting to create files anywhere on this computer.\n"
+"\n"
+"Paths the host denies stay blocked."
+msgstr ""
+
+#, c-format, boost-format
+msgid ""
+"Plugin \"%s\" is requesting to delete files anywhere on this computer.\n"
+"\n"
+"Paths the host denies stay blocked."
+msgstr ""
+
 # AI Translated
 #, c-format, boost-format
 msgid ""
@@ -38279,6 +40069,70 @@ msgstr ""
 "Плагін «%s» запитує дозвіл на подію аудиту Python «%s».\n"
 "\n"
 "Ця операція не надає цілі, яку може показати обробник аудиту."
+
+#, c-format, boost-format
+msgid ""
+"Plugin \"%s\" is requesting to create files in the following folder:\n"
+"%s\n"
+"\n"
+"Approval covers creating entries directly inside the listed folder. Only a target ending in /* or \\* also includes that folder's subfolders, at any depth. An exact folder target covers the entries directly inside that folder only. A target that is a filesystem, drive, or network share root, such as /*, C:\\*, or \\\\server\\share\\*, covers that entire filesystem, drive, or network share."
+msgid_plural ""
+"Plugin \"%s\" is requesting to create files in the following folders:\n"
+"%s\n"
+"\n"
+"Approval covers creating entries directly inside each listed folder. Only targets ending in /* or \\* also include their folder's subfolders, at any depth. Exact folder targets cover the entries directly inside that folder only. A target that is a filesystem, drive, or network share root, such as /*, C:\\*, or \\\\server\\share\\*, covers that entire filesystem, drive, or network share."
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+msgstr[3] ""
+
+#, c-format, boost-format
+msgid ""
+"Plugin \"%s\" is requesting to delete files in the following folder:\n"
+"%s\n"
+"\n"
+"Approval covers deleting entries directly inside the listed folder. Only a target ending in /* or \\* also includes that folder's subfolders, at any depth. An exact folder target covers the entries directly inside that folder only. A target that is a filesystem, drive, or network share root, such as /*, C:\\*, or \\\\server\\share\\*, covers that entire filesystem, drive, or network share."
+msgid_plural ""
+"Plugin \"%s\" is requesting to delete files in the following folders:\n"
+"%s\n"
+"\n"
+"Approval covers deleting entries directly inside each listed folder. Only targets ending in /* or \\* also include their folder's subfolders, at any depth. Exact folder targets cover the entries directly inside that folder only. A target that is a filesystem, drive, or network share root, such as /*, C:\\*, or \\\\server\\share\\*, covers that entire filesystem, drive, or network share."
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+msgstr[3] ""
+
+#, c-format, boost-format
+msgid ""
+"Plugin \"%s\" is requesting to create files in the following folder:\n"
+"%s\n"
+"\n"
+"Approval covers creating entries directly inside the listed folder. Only a target ending in /* or \\* also includes that folder's subfolders, at any depth. An exact folder target covers the entries directly inside that folder only."
+msgid_plural ""
+"Plugin \"%s\" is requesting to create files in the following folders:\n"
+"%s\n"
+"\n"
+"Approval covers creating entries directly inside each listed folder. Only targets ending in /* or \\* also include their folder's subfolders, at any depth. Exact folder targets cover the entries directly inside that folder only."
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+msgstr[3] ""
+
+#, c-format, boost-format
+msgid ""
+"Plugin \"%s\" is requesting to delete files in the following folder:\n"
+"%s\n"
+"\n"
+"Approval covers deleting entries directly inside the listed folder. Only a target ending in /* or \\* also includes that folder's subfolders, at any depth. An exact folder target covers the entries directly inside that folder only."
+msgid_plural ""
+"Plugin \"%s\" is requesting to delete files in the following folders:\n"
+"%s\n"
+"\n"
+"Approval covers deleting entries directly inside each listed folder. Only targets ending in /* or \\* also include their folder's subfolders, at any depth. Exact folder targets cover the entries directly inside that folder only."
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+msgstr[3] ""
 
 # AI Translated
 #, c-format, boost-format
@@ -38322,71 +40176,37 @@ msgstr[3] ""
 "Плагін «%s» запитує дозвіл на читання/запис таких файлів:\n"
 "%s"
 
-# AI Translated
 #, c-format, boost-format
 msgid ""
-"Plugin \"%s\" is requesting to create the following file:\n"
+"Plugin \"%s\" is requesting to create files in the following folder:\n"
 "%s\n"
 "\n"
-"This approval applies only to this operation and is not remembered."
+"Approval covers creating entries directly inside the listed folder. It does not cover its subfolders."
 msgid_plural ""
-"Plugin \"%s\" is requesting to create the following files:\n"
+"Plugin \"%s\" is requesting to create files in the following folders:\n"
 "%s\n"
 "\n"
-"This approval applies only to this operation and is not remembered."
+"Approval covers creating entries directly inside each listed folder. It does not cover their subfolders."
 msgstr[0] ""
-"Плагін «%s» запитує дозвіл на створення такого файлу:\n"
-"%s\n"
-"\n"
-"Цей дозвіл діє лише для цієї операції та не запамʼятовується."
 msgstr[1] ""
-"Плагін «%s» запитує дозвіл на створення таких файлів:\n"
-"%s\n"
-"\n"
-"Цей дозвіл діє лише для цієї операції та не запамʼятовується."
 msgstr[2] ""
-"Плагін «%s» запитує дозвіл на створення таких файлів:\n"
-"%s\n"
-"\n"
-"Цей дозвіл діє лише для цієї операції та не запамʼятовується."
 msgstr[3] ""
-"Плагін «%s» запитує дозвіл на створення таких файлів:\n"
-"%s\n"
-"\n"
-"Цей дозвіл діє лише для цієї операції та не запамʼятовується."
 
-# AI Translated
 #, c-format, boost-format
 msgid ""
-"Plugin \"%s\" is requesting to delete the following file:\n"
+"Plugin \"%s\" is requesting to delete files in the following folder:\n"
 "%s\n"
 "\n"
-"This approval applies only to this operation and is not remembered."
+"Approval covers deleting entries directly inside the listed folder. It does not cover its subfolders."
 msgid_plural ""
-"Plugin \"%s\" is requesting to delete the following files:\n"
+"Plugin \"%s\" is requesting to delete files in the following folders:\n"
 "%s\n"
 "\n"
-"This approval applies only to this operation and is not remembered."
+"Approval covers deleting entries directly inside each listed folder. It does not cover their subfolders."
 msgstr[0] ""
-"Плагін «%s» запитує дозвіл на видалення такого файлу:\n"
-"%s\n"
-"\n"
-"Цей дозвіл діє лише для цієї операції та не запамʼятовується."
 msgstr[1] ""
-"Плагін «%s» запитує дозвіл на видалення таких файлів:\n"
-"%s\n"
-"\n"
-"Цей дозвіл діє лише для цієї операції та не запамʼятовується."
 msgstr[2] ""
-"Плагін «%s» запитує дозвіл на видалення таких файлів:\n"
-"%s\n"
-"\n"
-"Цей дозвіл діє лише для цієї операції та не запамʼятовується."
 msgstr[3] ""
-"Плагін «%s» запитує дозвіл на видалення таких файлів:\n"
-"%s\n"
-"\n"
-"Цей дозвіл діє лише для цієї операції та не запамʼятовується."
 
 # AI Translated
 #, c-format, boost-format
@@ -38414,45 +40234,111 @@ msgstr ""
 "\n"
 "Дозвіл охоплює низькорівневі мережеві зʼєднання з переліченими хостами. Він не обмежує порти."
 
-# AI Translated
+#, c-format, boost-format
+msgid ""
+"Plugin \"%s\" is requesting to run the following exact command line:\n"
+"%s\n"
+"\n"
+"Approval is saved for this exact command line, including its arguments, and covers only it. A different command line, including different arguments, asks again. The full command line is shown and saved, so it may contain sensitive values."
+msgid_plural ""
+"Plugin \"%s\" is requesting to run the following exact command lines:\n"
+"%s\n"
+"\n"
+"Approval is saved for each exact command line, including its arguments, and covers only that line. A different command line, including different arguments, asks again. The full command lines are shown and saved, so they may contain sensitive values."
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+msgstr[3] ""
+
+#, c-format, boost-format
+msgid ""
+"Plugin \"%s\" is requesting to run the following commands:\n"
+"%s\n"
+"\n"
+"Approval covers the listed executables with any arguments. A listed exact command line is saved with its arguments and covers only that command line. Exact command lines are shown and saved in full, so they may contain sensitive values. Approving a shell allows it to run any command."
+msgid_plural ""
+"Plugin \"%s\" is requesting to run the following commands:\n"
+"%s\n"
+"\n"
+"Approval covers the listed executables with any arguments. Each listed exact command line is saved with its arguments and covers only that command line. Exact command lines are shown and saved in full, so they may contain sensitive values. Approving a shell allows it to run any command."
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+msgstr[3] ""
+
 #, c-format, boost-format
 msgid ""
 "Plugin \"%s\" is requesting to run the following command:\n"
-"%s"
+"%s\n"
+"\n"
+"Approval covers any arguments. Approving a shell allows it to run any command."
 msgid_plural ""
 "Plugin \"%s\" is requesting to run the following commands:\n"
-"%s"
+"%s\n"
+"\n"
+"Approval covers any arguments. Approving a shell allows it to run any command."
 msgstr[0] ""
-"Плагін «%s» запитує дозвіл на виконання такої команди:\n"
-"%s"
 msgstr[1] ""
-"Плагін «%s» запитує дозвіл на виконання таких команд:\n"
-"%s"
 msgstr[2] ""
-"Плагін «%s» запитує дозвіл на виконання таких команд:\n"
-"%s"
 msgstr[3] ""
-"Плагін «%s» запитує дозвіл на виконання таких команд:\n"
-"%s"
 
 # AI Translated
 #, c-format, boost-format
 msgid "Plugin \"%s\" is requesting permission to create a thread."
 msgstr "Плагін «%s» запитує дозвіл на створення потоку."
 
-# AI Translated
 #, c-format, boost-format
 msgid ""
 "Plugin \"%s\" is requesting to replace the running application with:\n"
-"%s"
+"%s\n"
+"\n"
+"Approval covers any arguments. Approving a shell allows it to run any command."
 msgstr ""
-"Плагін «%s» запитує заміну запущеного застосунку на:\n"
-"%s"
 
 # AI Translated
 #, c-format, boost-format
 msgid "Plugin \"%s\" is requesting permission for the Python audit event \"%s\"."
 msgstr "Плагін «%s» запитує дозвіл на подію аудиту Python «%s»."
+
+#. TRN %1% is the path the plugin tried to create or delete; %2% is the folder saved as a
+#. grant if the user approves.
+#, boost-format
+msgid ""
+"Target: %1%\n"
+"Saved folder: %2%"
+msgstr ""
+
+#, boost-format
+msgid ""
+"Plugin \"%1%\" is requesting to create the following entry:\n"
+"%2%\n"
+"\n"
+"If you approve, the folder shown with this target is saved as a grant for future operations. The grant covers creating entries directly inside that folder. It does not cover the subfolders inside that folder."
+msgid_plural ""
+"Plugin \"%1%\" is requesting to create the following entries:\n"
+"%2%\n"
+"\n"
+"If you approve, the folder shown with each target is saved as a grant for future operations. Each grant covers creating entries directly inside its folder. It does not cover the subfolders inside that folder."
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+msgstr[3] ""
+
+#, boost-format
+msgid ""
+"Plugin \"%1%\" is requesting to delete the following entry:\n"
+"%2%\n"
+"\n"
+"If you approve, the folder shown with this target is saved as a grant for future operations. The grant covers deleting entries directly inside that folder. It does not cover the subfolders inside that folder."
+msgid_plural ""
+"Plugin \"%1%\" is requesting to delete the following entries:\n"
+"%2%\n"
+"\n"
+"If you approve, the folder shown with each target is saved as a grant for future operations. Each grant covers deleting entries directly inside its folder. It does not cover the subfolders inside that folder."
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+msgstr[3] ""
 
 # AI Translated
 msgid "Plugin permission request"
@@ -38462,86 +40348,37 @@ msgstr "Запит дозволу плагіна"
 msgid "Plugin permissions"
 msgstr "Дозволи плагіна"
 
-# AI Translated
-#, c-format, boost-format
+#, boost-format
 msgid ""
-"Plugin \"%s\" tried to perform a file operation that requires permission.\n"
+"Plugin \"%1%\" is requesting to recursively delete the following folder:\n"
+"%2%\n"
 "\n"
-"The operation was denied. Use an allowed location or enable Full access for this plugin if you trust it."
+"This target is a filesystem, drive, or network share root. Approval covers that entire filesystem, drive, or network share, and applies to the next matching attempt within one minute after you approve. The current attempt has already been denied. It is not saved as a permission and cannot be reused for another operation. Protected paths stay blocked."
 msgstr ""
-"Плагін «%s» спробував виконати файлову операцію, яка потребує дозволу.\n"
-"\n"
-"Операцію відхилено. Використайте дозволене розташування або ввімкніть «Повний доступ» для цього плагіна, якщо довіряєте йому."
 
-# AI Translated
-#, c-format, boost-format
+#, boost-format
 msgid ""
-"Plugin \"%s\" tried to create the following file:\n"
-"%s\n"
+"Plugin \"%1%\" is requesting to recursively delete the following folder:\n"
+"%2%\n"
 "\n"
-"The operation was denied. Use an allowed location or enable Full access for this plugin if you trust it."
-msgid_plural ""
-"Plugin \"%s\" tried to create the following files:\n"
-"%s\n"
-"\n"
-"The operation was denied. Use an allowed location or enable Full access for this plugin if you trust it."
-msgstr[0] ""
-"Плагін «%s» спробував створити такий файл:\n"
-"%s\n"
-"\n"
-"Операцію відхилено. Використайте дозволене розташування або ввімкніть «Повний доступ» для цього плагіна, якщо довіряєте йому."
-msgstr[1] ""
-"Плагін «%s» спробував створити такі файли:\n"
-"%s\n"
-"\n"
-"Операцію відхилено. Використайте дозволене розташування або ввімкніть «Повний доступ» для цього плагіна, якщо довіряєте йому."
-msgstr[2] ""
-"Плагін «%s» спробував створити такі файли:\n"
-"%s\n"
-"\n"
-"Операцію відхилено. Використайте дозволене розташування або ввімкніть «Повний доступ» для цього плагіна, якщо довіряєте йому."
-msgstr[3] ""
-"Плагін «%s» спробував створити такі файли:\n"
-"%s\n"
-"\n"
-"Операцію відхилено. Використайте дозволене розташування або ввімкніть «Повний доступ» для цього плагіна, якщо довіряєте йому."
+"This target is a filesystem, drive, or network share root. Approval covers that entire filesystem, drive, or network share while this operation runs. It is not saved as a permission and cannot be reused for another operation. Protected paths stay blocked."
+msgstr ""
 
-# AI Translated
-#, c-format, boost-format
+#, boost-format
 msgid ""
-"Plugin \"%s\" tried to delete the following file:\n"
-"%s\n"
+"Plugin \"%1%\" is requesting to recursively delete the following folder:\n"
+"%2%\n"
 "\n"
-"The operation was denied. Use an allowed location or enable Full access for this plugin if you trust it."
-msgid_plural ""
-"Plugin \"%s\" tried to delete the following files:\n"
-"%s\n"
-"\n"
-"The operation was denied. Use an allowed location or enable Full access for this plugin if you trust it."
-msgstr[0] ""
-"Плагін «%s» спробував видалити такий файл:\n"
-"%s\n"
-"\n"
-"Операцію відхилено. Використайте дозволене розташування або ввімкніть «Повний доступ» для цього плагіна, якщо довіряєте йому."
-msgstr[1] ""
-"Плагін «%s» спробував видалити такі файли:\n"
-"%s\n"
-"\n"
-"Операцію відхилено. Використайте дозволене розташування або ввімкніть «Повний доступ» для цього плагіна, якщо довіряєте йому."
-msgstr[2] ""
-"Плагін «%s» спробував видалити такі файли:\n"
-"%s\n"
-"\n"
-"Операцію відхилено. Використайте дозволене розташування або ввімкніть «Повний доступ» для цього плагіна, якщо довіряєте йому."
-msgstr[3] ""
-"Плагін «%s» спробував видалити такі файли:\n"
-"%s\n"
-"\n"
-"Операцію відхилено. Використайте дозволене розташування або ввімкніть «Повний доступ» для цього плагіна, якщо довіряєте йому."
+"Approval covers deleting the entries in this folder and everything inside it, and applies to the next matching attempt within one minute after you approve. The current attempt has already been denied. It is not saved as a permission and cannot be reused for another operation. Protected paths stay blocked."
+msgstr ""
 
-# AI Translated
-msgid "Plugin operation denied"
-msgstr "Операцію плагіна відхилено"
+#, boost-format
+msgid ""
+"Plugin \"%1%\" is requesting to recursively delete the following folder:\n"
+"%2%\n"
+"\n"
+"Approval covers deleting the entries in this folder and everything inside it while this operation runs. It is not saved as a permission and cannot be reused for another operation. Protected paths stay blocked."
+msgstr ""
 
 # AI Translated
 msgid "The preset stores invalid plugin capability configuration JSON."
@@ -38759,6 +40596,12 @@ msgid "Resource texture directory could not be read"
 msgstr "Не вдалося прочитати теку текстур ресурсу"
 
 # AI Translated
+#. TRN %1% is the system error message.
+#, boost-format
+msgid "Failed to clear plugin cache: %1%"
+msgstr "Не вдалося очистити кеш плагіна: %1%"
+
+# AI Translated
 #, boost-format
 msgid "Slicing pipeline plugin '%1%' error: %2%"
 msgstr "Помилка плагіна конвеєра нарізки '%1%': %2%"
@@ -38788,6 +40631,11 @@ msgstr "Інтерпретатор Python не ініціалізовано: %1%
 #, boost-format
 msgid "Plugin manifest is invalid: %1%"
 msgstr "Маніфест плагіна недійсний: %1%"
+
+#. TRN %1% is the uv/installation error detail.
+#, boost-format
+msgid "Failed to install plugin wheel: %1%"
+msgstr ""
 
 # AI Translated
 #, boost-format
@@ -38888,6 +40736,9 @@ msgstr "Виявлено дубльований ключ плагіна: %1%"
 msgid "Plugin load is still in progress"
 msgstr "Завантаження плагіна ще триває"
 
+msgid "Plugin update is in progress."
+msgstr ""
+
 # AI Translated
 #, boost-format
 msgid "Plugin is invalid: %1%"
@@ -38925,24 +40776,49 @@ msgid "Subscribed cloud plugin was not returned by OrcaCloud."
 msgstr "OrcaCloud не повернув плагін, на який оформлено підписку."
 
 # AI Translated
-msgid "Failed to download cloud plugin."
-msgstr "Не вдалося завантажити хмарний плагін."
-
-# AI Translated
 msgid "Failed to install cloud plugin."
 msgstr "Не вдалося встановити хмарний плагін."
+
+# AI Translated
+msgid "Failed to download cloud plugin."
+msgstr "Не вдалося завантажити хмарний плагін."
 
 # AI Translated
 msgid "Only cloud plugins can be updated."
 msgstr "Оновлювати можна лише хмарні плагіни."
 
+msgid "A plugin update is already in progress."
+msgstr ""
+
 # AI Translated
 msgid "No update is available for this plugin."
 msgstr "Для цього плагіна немає оновлень."
 
+msgid "Sign in to OrcaCloud to update this plugin."
+msgstr ""
+
+# AI Translated
+#, boost-format
+msgid "Failed to read plugin install state: %1%"
+msgstr "Не вдалося прочитати стан установлення плагіна: %1%"
+
+msgid "The cloud account changed while the plugin was updating. Please try again."
+msgstr ""
+
 # AI Translated
 msgid "Refusing to delete a plugin outside the known plugin directories."
 msgstr "Відмовлено у видаленні плагіна поза відомими каталогами плагінів."
+
+#, boost-format
+msgid "The previous version also failed to reload: %1%"
+msgstr ""
+
+msgid "The previous plugin files could not be restored."
+msgstr ""
+
+#, boost-format
+msgid "Updated the plugin, but failed to reload it: %1%"
+msgstr ""
 
 # AI Translated
 msgid "Refusing to update a plugin outside the known plugin directories."
@@ -38952,11 +40828,6 @@ msgstr "Відмовлено в оновленні плагіна поза ві�
 #, boost-format
 msgid "Cannot keep plugin local: local plugin key already exists: %1%"
 msgstr "Не вдається залишити плагін локальним: локальний ключ плагіна вже існує: %1%"
-
-# AI Translated
-#, boost-format
-msgid "Failed to read plugin install state: %1%"
-msgstr "Не вдалося прочитати стан установлення плагіна: %1%"
 
 # AI Translated
 #, boost-format
@@ -39945,1154 +41816,451 @@ msgstr ""
 "Чи знаєте ви, що при друку матеріалами, схильними до деформації, такими як ABS, відповідне підвищення температури столу може зменшити ймовірність деформації?"
 
 # AI Translated
-msgctxt "G-code window"
-msgid "Collapse"
-msgstr "Згорнути"
-
-# AI Translated
-msgctxt "G-code window"
-msgid "Expand"
-msgstr "Розгорнути"
-
-# AI Translated
-msgctxt "G-code window"
-msgid "Settings"
-msgstr "Налаштування"
-
-# AI Translated
-msgctxt "G-code window"
-msgid "View"
-msgstr "Вигляд"
-
-# AI Translated
-#. TRN The number of G-code lines the window shows.
-msgctxt "G-code window"
-msgid "Lines"
-msgstr "Рядків"
-
-# AI Translated
-msgctxt "G-code window"
-msgid "Auto"
-msgstr "Авто"
-
-# AI Translated
-msgctxt "G-code window"
-msgid "Font size"
-msgstr "Розмір шрифту"
-
-# AI Translated
-msgctxt "G-code window"
-msgid "Current line"
-msgstr "Поточний рядок"
-
-# AI Translated
-msgctxt "G-code window"
-msgid "Center"
-msgstr "По центру"
-
-# AI Translated
-msgctxt "G-code window"
-msgid "Upper third"
-msgstr "У верхній третині"
-
-# AI Translated
-msgctxt "G-code window"
-msgid "Long lines"
-msgstr "Довгі рядки"
-
-# AI Translated
-#. TRN Long G-code lines: cut at the window's edge, or continued on the next row.
-msgctxt "G-code window"
-msgid "Clip"
-msgstr "Обрізати"
-
-# AI Translated
-msgctxt "G-code window"
-msgid "Wrap"
-msgstr "Переносити"
-
-# AI Translated
-msgctxt "G-code window"
-msgid "Comments"
-msgstr "Коментарі"
-
-# AI Translated
-msgctxt "G-code window"
-msgid "All"
-msgstr "Усі"
-
-# AI Translated
-#. TRN Show only the tag comments Orca writes, such as ;TYPE: or ;WIPE_START.
-msgctxt "G-code window"
-msgid "Tags"
-msgstr "Службові"
-
-# AI Translated
-#. TRN Show no comments.
-msgctxt "G-code window"
-msgid "None"
-msgstr "Немає"
-
-# AI Translated
-msgctxt "G-code window"
-msgid "Highlighting"
-msgstr "Підсвічування"
-
-# AI Translated
-msgctxt "G-code window"
-msgid "Align parameters in columns"
-msgstr "Вирівнювати параметри в стовпці"
-
-# AI Translated
-msgctxt "G-code window"
-msgid "Color axis letters"
-msgstr "Кольорові літери осей"
-
-# AI Translated
-#. TRN A coloured stripe left of each line, in the colour of its line type.
-msgctxt "G-code window"
-msgid "Line type stripe"
-msgstr "Смуга типу лінії"
-
-# AI Translated
-msgctxt "G-code window"
-msgid "Shade lines not yet printed"
-msgstr "Затіняти ще не надруковані рядки"
-
-# AI Translated
-msgctxt "G-code window"
-msgid "Reset"
-msgstr "Скинути"
-
-# AI Translated
-#. TRN The number of settings of the G-code window that differ from their defaults.
 #, boost-format
-msgctxt "G-code window"
-msgid "Changed: %1%"
-msgstr "Змінено: %1%"
-
-# AI Translated
-msgctxt "G-code window"
-msgid "Copy line"
-msgstr "Копіювати рядок"
-
-# AI Translated
-msgctxt "G-code window"
-msgid "Copy visible lines"
-msgstr "Копіювати видимі рядки"
-
-# AI Translated
-msgid "Legend on the Left"
-msgstr "Легенда ліворуч"
-
-# AI Translated
-msgid "Show the legend at the left edge of the Preview scene."
-msgstr "Показувати легенду біля лівого краю сцени попереднього перегляду."
-
-# AI Translated
-msgid "G-code Window on the Left"
-msgstr "Вікно G-code ліворуч"
-
-# AI Translated
-msgid "Show the G-code window at the left edge of the Preview scene."
-msgstr "Показувати вікно G-code біля лівого краю сцени попереднього перегляду."
-
-# AI Translated
-msgid "G-code Window Above the Legend"
-msgstr "Вікно G-code над легендою"
-
-# AI Translated
-msgid "When the legend and the G-code window are on the same side, show the G-code window first."
-msgstr "Якщо легенда й вікно G-code з одного боку, показувати вікно G-code першим."
-
-# AI Translated
-# Needs human review: View menu submenu name for placing the preview panels; check «Компонування перегляду» reads naturally.
-msgid "Preview Layout"
-msgstr "Компонування перегляду"
-
-# AI Translated
-msgctxt "Navigator"
-msgid "Default view"
-msgstr "Типовий вигляд"
-
-# AI Translated
-msgctxt "Navigator"
-msgid "Realistic view"
-msgstr "Реалістичний вигляд"
-
-# AI Translated
-msgctxt "Navigator"
-msgid "Auto perspective"
-msgstr "Авто-перспектива"
-
-# AI Translated
-msgctxt "Navigator"
-msgid "Front right"
-msgstr "Спереду праворуч"
-
-# AI Translated
-msgctxt "Navigator"
-msgid "Front left"
-msgstr "Спереду ліворуч"
-
-# AI Translated
-msgctxt "Navigator"
-msgid "Rear right"
-msgstr "Ззаду праворуч"
-
-# AI Translated
-msgctxt "Navigator"
-msgid "Rear left"
-msgstr "Ззаду ліворуч"
-
-# AI Translated
-msgctxt "Navigator"
-msgid "Top front"
-msgstr "Зверху спереду"
-
-# AI Translated
-msgctxt "Navigator"
-msgid "Top rear"
-msgstr "Зверху ззаду"
-
-# AI Translated
-msgctxt "Navigator"
-msgid "Top left"
-msgstr "Зверху ліворуч"
-
-# AI Translated
-msgctxt "Navigator"
-msgid "Top right"
-msgstr "Зверху праворуч"
-
-# AI Translated
-msgctxt "Navigator"
-msgid "Bottom front"
-msgstr "Знизу спереду"
-
-# AI Translated
-msgctxt "Navigator"
-msgid "Bottom rear"
-msgstr "Знизу ззаду"
-
-# AI Translated
-msgctxt "Navigator"
-msgid "Bottom left"
-msgstr "Знизу ліворуч"
-
-# AI Translated
-msgctxt "Navigator"
-msgid "Bottom right"
-msgstr "Знизу праворуч"
-
-# AI Translated
-msgctxt "Navigator"
-msgid "Top front right"
-msgstr "Зверху спереду праворуч"
-
-# AI Translated
-msgctxt "Navigator"
-msgid "Top front left"
-msgstr "Зверху спереду ліворуч"
-
-# AI Translated
-msgctxt "Navigator"
-msgid "Top rear right"
-msgstr "Зверху ззаду праворуч"
-
-# AI Translated
-msgctxt "Navigator"
-msgid "Top rear left"
-msgstr "Зверху ззаду ліворуч"
-
-# AI Translated
-msgctxt "Navigator"
-msgid "Bottom front right"
-msgstr "Знизу спереду праворуч"
-
-# AI Translated
-msgctxt "Navigator"
-msgid "Bottom front left"
-msgstr "Знизу спереду ліворуч"
-
-# AI Translated
-msgctxt "Navigator"
-msgid "Bottom rear right"
-msgstr "Знизу ззаду праворуч"
-
-# AI Translated
-msgctxt "Navigator"
-msgid "Bottom rear left"
-msgstr "Знизу ззаду ліворуч"
-
-# AI Translated
-# Needs human review: Radio item paired with the existing «Перспектива»; check «Ортогональна проєкція» fits the pair.
-msgid "Orthographic"
-msgstr "Ортогональна проєкція"
-
-# AI Translated
-msgctxt "Navigator"
-msgid "Set current view as home"
-msgstr "Зробити поточний вигляд початковим"
-
-# AI Translated
-msgctxt "Navigator"
-msgid "Reset home view"
-msgstr "Скинути початковий вигляд"
-
-# AI Translated
-#. TRN Why "Reset home view" is unavailable: no view was set as home.
-msgctxt "Navigator"
-msgid "No home view is set"
-msgstr "Початковий вигляд не задано"
-
-# AI Translated
-msgctxt "Navigator"
-msgid "Home view"
-msgstr "Початковий вигляд"
-
-# AI Translated
-msgctxt "Navigator"
-msgid "Rotate left by 90°"
-msgstr "Повернути ліворуч на 90°"
-
-# AI Translated
-msgctxt "Navigator"
-msgid "Rotate right by 90°"
-msgstr "Повернути праворуч на 90°"
-
-# AI Translated
-msgctxt "Navigator"
-msgid "Views"
-msgstr "Вигляди"
-
-# AI Translated
-msgctxt "Navigator"
-msgid "Fit view"
-msgstr "Вписати"
-
-# AI Translated
-msgctxt "Navigator"
-msgid "Display"
-msgstr "Відображення"
-
-# AI Translated
-msgctxt "Navigator"
-msgid "Available only in Prepare"
-msgstr "Доступно лише в «Підготовці»"
-
-# AI Translated
-msgctxt "Navigator"
-msgid "Not available in Preview"
-msgstr "Недоступно в «Перегляді»"
-
-# AI Translated
-msgctxt "Navigator"
-msgid "Not available in Assembly View"
-msgstr "Недоступно у «Вигляді збирання»"
-
-# AI Translated
-msgctxt "Navigator"
-msgid "Not available in Design"
-msgstr "Недоступно в «Конструюванні»"
-
-# AI Translated
-msgctxt "Navigator"
-msgid "Model"
-msgstr "Модель"
-
-# AI Translated
-msgctxt "Navigator"
-msgid "Scene"
-msgstr "Сцена"
-
-# AI Translated
-msgctxt "Navigator"
-msgid "Navigator background"
-msgstr "Фон навігатора"
-
-# AI Translated
-msgctxt "Navigator"
-msgid "Belt printer"
-msgstr "Стрічковий принтер"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-msgctxt "Legend"
-msgid "Actual"
-msgstr "Факт"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-msgctxt "Legend"
-msgid "Alt+click"
-msgstr "Alt+клацання"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-msgctxt "Legend"
-msgid "Click"
-msgstr "Клацання"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-msgctxt "Legend"
-msgid "Click hides or shows it, Alt+click shows only it."
-msgstr "Клацання приховує або показує, Alt+клацання залишає лише його."
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-msgctxt "Legend"
-msgid "Collapse"
-msgstr "Згорнути"
-
-# AI Translated
-#. TRN Under the only value of a mode in the preview legend, when its range is the visible layers.
-#: src/slic3r/GUI/LegendPanel.cpp
-msgctxt "Legend"
-msgid "Constant in the visible layers, so there is no scale"
-msgstr "У видимих шарах значення одне, тому шкали немає"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-msgctxt "Legend"
-msgid "Constant in this file, so there is no scale"
-msgstr "У цьому файлі значення одне, тому шкали немає"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-msgctxt "Legend"
-msgid "Copy statistics"
-msgstr "Копіювати статистику"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-#, boost-format
-msgctxt "Legend"
-msgid "Count: %1%"
-msgstr "Кількість: %1%"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-#, boost-format
-msgctxt "Legend"
-msgid "Distance: %1%"
-msgstr "Відстань: %1%"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-msgctxt "Legend"
-msgid "Expand"
-msgstr "Розгорнути"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-#, boost-format
-msgctxt "Legend"
-msgid "Extruder %1%"
-msgstr "Екструдер %1%"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-#, boost-format
-msgctxt "Legend"
-msgid "Filament %1%"
-msgstr "Філамент %1%"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-#, boost-format
-msgctxt "Legend"
-msgid "Filament: %1%, %2%"
-msgstr "Філамент: %1%, %2%"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-#, boost-format
-msgctxt "Legend"
-msgid "Hidden: %1%"
-msgstr "Приховано: %1%"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-msgctxt "Legend"
-msgid "Hide"
-msgstr "Приховати"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-msgctxt "Legend"
-msgid "Hide all moves"
-msgstr "Приховати всі рухи"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-msgctxt "Legend"
-msgid "Include travel"
-msgstr "Враховувати переміщення"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-#, boost-format
-msgctxt "Legend"
-msgid "layer %1%"
-msgstr "шар %1%"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-msgctxt "Legend"
-msgid "Layers"
-msgstr "Шари"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-#, boost-format
-msgctxt "Legend"
-msgid "layers %1%–%2%"
-msgstr "шари %1%–%2%"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-msgctxt "Legend"
-msgid "Linear"
-msgstr "Лінійна"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-msgctxt "Legend"
-msgid "Line type"
-msgstr "Тип лінії"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-msgctxt "Legend"
-msgid "Log"
-msgstr "Логарифм."
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-msgctxt "Legend modes"
-msgid "Categories"
-msgstr "Категорії"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-msgctxt "Legend modes"
-msgid "Cooling and heat"
-msgstr "Охолодження й нагрів"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-msgctxt "Legend modes"
-msgid "Extrusion"
-msgstr "Екструзія"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-msgctxt "Legend modes"
-msgid "Motion"
-msgstr "Рух"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-msgctxt "Legend modes"
-msgid "Time"
-msgstr "Час"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-msgctxt "Legend"
-msgid "Moves"
-msgstr "Рухи"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-msgctxt "Legend"
-msgid "on every move"
-msgstr "для всіх рухів"
-
-# AI Translated
-# Needs human review: Segmented toggle for speeds/flows: as G-code plans them («План») or as the printer reaches them («Факт»).
-#: src/slic3r/GUI/LegendPanel.cpp
-msgctxt "Legend"
-msgid "Planned"
-msgstr "План"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-msgctxt "Legend"
-msgid "Show"
-msgstr "Показати"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-msgctxt "Legend"
-msgid "Show all line types"
-msgstr "Показати всі типи ліній"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-#, boost-format
-msgctxt "Legend"
-msgid "Show only %1%"
-msgstr "Показати лише «%1%»"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-msgctxt "Legend"
-msgid "Time"
-msgstr "Час"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-#, boost-format
-msgctxt "Legend"
-msgid "Time: %1%, %2% of the print"
-msgstr "Час: %1%, %2% усього друку"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-msgctxt "Legend time"
-msgid "<1s"
-msgstr "<1с"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-#, boost-format
-msgctxt "Legend time"
-msgid "%1%d %2%h"
-msgstr "%1% д %2% год"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-#, boost-format
-msgctxt "Legend time"
-msgid "%1%d%2%h"
-msgstr "%1%д%2%год"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-#, boost-format
-msgctxt "Legend time"
-msgid "%1%h %2%m"
-msgstr "%1% год %2% хв"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-#, boost-format
-msgctxt "Legend time"
-msgid "%1%h%2%m"
-msgstr "%1%год%2%хв"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-#, boost-format
-msgctxt "Legend time"
-msgid "%1%m %2%s"
-msgstr "%1% хв %2% с"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-#, boost-format
-msgctxt "Legend time"
-msgid "%1%m%2%s"
-msgstr "%1%хв%2%с"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-#, boost-format
-msgctxt "Legend time"
-msgid "%1%s"
-msgstr "%1%с"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-#, boost-format
-msgctxt "Legend unit"
-msgid "%1% g"
-msgstr "%1% г"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-#, boost-format
-msgctxt "Legend unit"
-msgid "%1% in"
-msgstr "%1% дюйм"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-#, boost-format
-msgctxt "Legend unit"
-msgid "%1% kg"
-msgstr "%1% кг"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-#, boost-format
-msgctxt "Legend unit"
-msgid "%1% m"
-msgstr "%1% м"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-#, boost-format
-msgctxt "Legend unit"
-msgid "%1% mm"
-msgstr "%1% мм"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-#, boost-format
-msgctxt "Legend unit"
-msgid "%1% oz"
-msgstr "%1% унц."
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-msgctxt "Legend unit"
-msgid "g"
-msgstr "г"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-msgctxt "Legend unit"
-msgid "oz"
-msgstr "унц."
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-msgctxt "Legend"
-msgid "Value"
-msgstr "Значення"
-
-# AI Translated
-#. TRN The heading of the values column of the preview legend with their unit, as "Value, °C".
-#: src/slic3r/GUI/LegendPanel.cpp
-msgctxt "Legend"
-msgid "Value, %1%"
-msgstr "Значення, %1%"
-
-# AI Translated
-#: src/slic3r/GUI/LegendPanel.cpp
-msgctxt "Legend"
-msgid "weight · length"
-msgstr "маса · довжина"
-
-# AI Translated
-#: src/slic3r/GUI/PrintSummaryPanel.cpp
-msgctxt "Print summary"
-msgid "cost"
-msgstr "вартість"
-
-# AI Translated
-#: src/slic3r/GUI/PrintSummaryPanel.cpp
-#, boost-format
-msgctxt "Print summary"
-msgid "Model filament: %1%"
-msgstr "Філамент моделі: %1%"
-
-# AI Translated
-#: src/slic3r/GUI/PrintSummaryPanel.cpp
-msgctxt "Print summary"
-msgid "Normal"
-msgstr "Звичайний"
-
-# AI Translated
-#: src/slic3r/GUI/PrintSummaryPanel.cpp
-msgctxt "Print summary"
-msgid "Stealth"
-msgstr "Тихий"
-
-# AI Translated
-#: src/slic3r/GUI/PrintSummaryPanel.cpp
-#, boost-format
-msgctxt "Print summary"
-msgid "Prepare %1% · printing %2%"
-msgstr "Підготовка %1% · друк %2%"
-
-# AI Translated
-#: src/slic3r/GUI/PrintSummaryPanel.cpp
-#, boost-format
-msgctxt "Print summary"
-msgid "model %1%"
-msgstr "модель %1%"
-
-# AI Translated
-#: src/slic3r/GUI/PrintSummaryPanel.cpp
-#, boost-format
-msgctxt "Print summary"
-msgid "support %1%"
-msgstr "підтримки %1%"
-
-# AI Translated
-#: src/slic3r/GUI/PrintSummaryPanel.cpp
-#, boost-format
-msgctxt "Print summary"
-msgid "flush %1%"
-msgstr "промивка %1%"
-
-# AI Translated
-#: src/slic3r/GUI/PrintSummaryPanel.cpp
-#, boost-format
-msgctxt "Print summary"
-msgid "tower %1%"
-msgstr "вежа %1%"
-
-# AI Translated
-#: src/slic3r/GUI/PrintSummaryPanel.cpp
-#, boost-format
-msgctxt "Print summary"
-msgid "Filaments · %1%"
-msgstr "Філаменти · %1%"
-
-# AI Translated
-#: src/slic3r/GUI/PrintSummaryPanel.cpp
-msgctxt "Print summary"
-msgid "Changes"
-msgstr "Зміни"
-
-# AI Translated
-#: src/slic3r/GUI/PrintSummaryPanel.cpp
-msgctxt "Print summary"
-msgid "Events"
-msgstr "Події"
-
-# AI Translated
-#: src/slic3r/GUI/PrintSummaryPanel.cpp
-msgctxt "Print summary"
-msgid "Layer"
-msgstr "Шар"
-
-# AI Translated
-#: src/slic3r/GUI/PrintSummaryPanel.cpp
-msgctxt "Print summary"
-msgid "Time"
-msgstr "Час"
-
-# AI Translated
-#: src/slic3r/GUI/PrintSummaryPanel.cpp
-msgctxt "Print summary"
-msgid "Go to its layer"
-msgstr "Перейти до шару події"
-
-# AI Translated
-#: src/slic3r/GUI/PrintSummaryPanel.cpp
-msgctxt "Print summary"
-msgid "How grouping works"
-msgstr "Як працює групування"
-
-# AI Translated
-#: src/slic3r/GUI/PrintSummaryPanel.cpp
-msgctxt "Print summary"
-msgid "Profiles in this file"
-msgstr "Профілі в цьому файлі"
-
-# AI Translated
-#: src/slic3r/GUI/PrintSummaryPanel.cpp
-#, boost-format
-msgctxt "Print summary"
-msgid "Filament %1%"
-msgstr "Філамент %1%"
-
-# AI Translated
-#: src/slic3r/GUI/PrintSummaryPanel.cpp
-msgctxt "Print summary"
-msgid "Expand"
-msgstr "Розгорнути"
-
-# AI Translated
-#: src/slic3r/GUI/PrintSummaryPanel.cpp
-msgctxt "Print summary"
-msgid "Collapse"
-msgstr "Згорнути"
-
-# AI Translated
-#: src/slic3r/GUI/PrintSummaryPanel.cpp
-msgctxt "Print summary"
-msgid "Print summary"
-msgstr "Підсумок друку"
-
-# AI Translated
-#: src/slic3r/GUI/PreviewLayoutMenu.cpp
-msgid "Print Summary on the Left"
-msgstr "Підсумок друку ліворуч"
-
-# AI Translated
-#: src/slic3r/GUI/MainFrame.cpp
-msgid "Show the print summary at the left edge of the Preview scene."
-msgstr "Показувати підсумок друку біля лівого краю сцени попереднього перегляду."
-
-# AI Translated
-#: src/slic3r/GUI/PreviewLayoutMenu.cpp
-msgid "Choose where the legend, the print summary and the G-code window stand in the Preview scene."
-msgstr "Виберіть, де в сцені попереднього перегляду розташувати легенду, підсумок друку та вікно G-code."
-
-# AI Translated
-#: src/slic3r/GUI/MainFrame.cpp
-msgid "Show Legend"
-msgstr "Показати легенду"
-
-# AI Translated
-#: src/slic3r/GUI/MainFrame.cpp
-msgid "Show the legend in Preview scene."
-msgstr "Показати легенду в сцені попереднього перегляду."
-
-# AI Translated
-#: src/slic3r/GUI/MainFrame.cpp
-msgid "Show Print Summary"
-msgstr "Показати підсумок друку"
-
-# AI Translated
-#: src/slic3r/GUI/MainFrame.cpp
-msgid "Show the print summary in Preview scene."
-msgstr "Показати підсумок друку в сцені попереднього перегляду."
-
-# AI Translated
-#: src/slic3r/GUI/Shortcuts.cpp
-msgid "On/Off legend"
-msgstr "Увімкнення/вимкнення легенди"
-
-# AI Translated
-#: src/slic3r/GUI/Shortcuts.cpp
-msgid "On/Off print summary"
-msgstr "Увімкнення/вимкнення підсумку друку"
-
-# AI Translated
-#. TRN How a filament's row of the preview legend or the print summary acts on a click.
-msgctxt "Legend"
-msgid "Click shows every filament again."
-msgstr "Клацання знову показує всі філаменти."
-
-# AI Translated
-msgctxt "Legend"
-msgid "Click keeps only this filament in colour."
-msgstr "Клацання залишає кольоровим лише цей філамент."
-
-# AI Translated
-msgctxt "Legend unit"
-msgid "in"
-msgstr "дюйм"
-
-# AI Translated
-msgctxt "Legend unit"
-msgid "m"
-msgstr "м"
-
-# AI Translated
-#. TRN A bar of the preview legend's histogram of layer times: how many layers took that long, and their share of the layers.
-#, boost-format
-msgid "%1% layer, %2% of the layers"
-msgid_plural "%1% layers, %2% of the layers"
-msgstr[0] "%1% шар, %2% від усіх шарів"
-msgstr[1] "%1% шари, %2% від усіх шарів"
-msgstr[2] "%1% шарів, %2% від усіх шарів"
-msgstr[3] "%1% шару, %2% від усіх шарів"
-
-# AI Translated
-#. TRN A bar of the preview legend's histogram: the print time at these values, and its share.
-#, boost-format
-msgctxt "Legend"
-msgid "%1%, %2% of the time"
-msgstr "%1%, %2% усього часу"
-
-# AI Translated
-msgctxt "Legend"
-msgid "Reset"
-msgstr "Скинути"
-
-# AI Translated
-#. TRN Under the preview legend's scale of layer times: the values kept in colour, and their share of the layers, as "77%".
-#, boost-format
-msgctxt "Legend"
-msgid "Highlight %1% · %2% of the layers"
-msgstr "Виділено %1% · %2% від усіх шарів"
-
-# AI Translated
-#. TRN Under the preview legend's scale: the values kept in colour, and their share of the print time, as "77%".
-#, boost-format
-msgctxt "Legend"
-msgid "Highlight %1% · %2% of the time"
-msgstr "Виділено %1% · %2% усього часу"
-
-# AI Translated
-#. TRN A line on the preview legend's scale of flow: the filament's maximum volumetric speed from its profile.
-#, boost-format
-msgctxt "Legend"
-msgid "Max volumetric speed %1%"
-msgstr "Максимальна обʼємна швидкість %1%"
-
-# AI Translated
-#. TRN A line on the preview legend's scale of layer times: the time under which a layer is slowed down for cooling.
-#, boost-format
-msgctxt "Legend"
-msgid "Layer time %1%"
-msgstr "Час шару %1%"
-
-# AI Translated
-#. TRN The filament a limit of the profile belongs to, after the limit on the preview legend's scale, as "filament 2".
-#, boost-format
-msgctxt "Legend"
-msgid "filament %1%"
-msgstr "філамент %1%"
-
-# AI Translated
-#. TRN The filaments a limit of the profile belongs to, after the limit on the preview legend's scale, as "filaments 1, 3".
-#, boost-format
-msgctxt "Legend"
-msgid "filaments %1%"
-msgstr "філаменти %1%"
-
-# AI Translated
-#. TRN A limit on the preview legend's scale and the filaments it belongs to, as "Max volumetric speed 12 · filaments 1, 3".
-#, boost-format
-msgctxt "Legend"
-msgid "%1% · %2%"
-msgstr "%1% · %2%"
-
-# AI Translated
-#. TRN Under the preview legend's scale of flow. %1% is a share of the print time, as "23%".
-#, boost-format
-msgctxt "Legend"
-msgid "%1% of the print runs at the filament limit: speed there is capped by flow, not by the speed settings."
-msgstr "%1% друку йде на межі філаменту: швидкість там обмежує потік, а не налаштування швидкості."
-
-# AI Translated
-#. TRN Under the preview legend's scale of flow, when no move reaches the filament's maximum volumetric speed from its profile.
-msgctxt "Legend"
-msgid "No part of the print reaches the filament limit."
-msgstr "Друк ніде не досягає межі філаменту."
+#~ msgid "%1% · Layer %2% · %3%"
+#~ msgstr "%1% · шар %2% · %3%"
 
 # AI Translated
 #, boost-format
-msgid "%1% layer is under %2% and was slowed down for cooling."
-msgid_plural "%1% layers are under %2% and were slowed down for cooling."
-msgstr[0] "%1% шар триває менше ніж %2%, тому його сповільнено для охолодження."
-msgstr[1] "%1% шари тривають менше ніж %2%, тому їх сповільнено для охолодження."
-msgstr[2] "%1% шарів тривають менше ніж %2%, тому їх сповільнено для охолодження."
-msgstr[3] "%1% шару тривають менше ніж %2%, тому їх сповільнено для охолодження."
+#~ msgid ""
+#~ "Layer %1%  Z %2% mm\n"
+#~ "Starts at %3%, lasts %4%"
+#~ msgstr ""
+#~ "Шар %1%  Z %2% мм\n"
+#~ "Початок о %3%, триває %4%"
 
 # AI Translated
 #, boost-format
-msgid "%1% layer was slowed down for cooling."
-msgid_plural "%1% layers were slowed down for cooling."
-msgstr[0] "%1% шар сповільнено для охолодження."
-msgstr[1] "%1% шари сповільнено для охолодження."
-msgstr[2] "%1% шарів сповільнено для охолодження."
-msgstr[3] "%1% шару сповільнено для охолодження."
+#~ msgid "Layer %1% · %2% mm · %3%"
+#~ msgstr "Шар %1% · %2% мм · %3%"
 
 # AI Translated
-msgctxt "Legend"
-msgid "Time column"
-msgstr "Стовпець часу"
-
-# AI Translated
-msgctxt "Legend"
-msgid "Share column"
-msgstr "Стовпець частки"
-
-# AI Translated
-msgctxt "Legend"
-msgid "Weight column"
-msgstr "Стовпець маси"
-
-# AI Translated
-msgctxt "Legend"
-msgid "Length column"
-msgstr "Стовпець довжини"
-
-# AI Translated
-#. TRN A setting of the preview legend: bars of the print time at each value above the bar of a scale.
-msgctxt "Legend"
-msgid "Histogram on scales"
-msgstr "Гістограма на шкалах"
-
-# AI Translated
-#. TRN A setting of the preview legend: a row under the mouse keeps its paths in colour in the 3D view and hides the rest.
-msgctxt "Legend"
-msgid "Highlight in 3D on hover"
-msgstr "Підсвічувати в 3D при наведенні"
-
-# AI Translated
-#. TRN A setting of the preview legend: what the scale of a mode spans, the whole print or the layers the slider shows.
-msgctxt "Legend"
-msgid "Scale range"
-msgstr "Діапазон шкали"
-
-# AI Translated
-msgctxt "Legend"
-msgid "Whole print"
-msgstr "Увесь друк"
-
-# AI Translated
-msgctxt "Legend"
-msgid "Visible layers"
-msgstr "Видимі шари"
-
-# AI Translated
-#. TRN A setting of the preview legend: the colours of the scales; perceptual ones read evenly, also to colour-blind eyes.
-msgctxt "Legend"
-msgid "Palette"
-msgstr "Палітра"
-
-# AI Translated
-msgctxt "Legend"
-msgid "Classic"
-msgstr "Класична"
-
-# AI Translated
-msgctxt "Legend"
-msgid "Perceptual"
-msgstr "Перцептивна"
-
-# AI Translated
-#. TRN The number of settings of the preview legend that differ from their defaults.
 #, boost-format
-msgctxt "Legend"
-msgid "Changed: %1%"
-msgstr "Змінено: %1%"
+#~ msgid "Layer %1% · Z %2%"
+#~ msgstr "Шар %1% · Z %2%"
 
 # AI Translated
-#. TRN Why the last column of the preview legend's line types cannot be turned off.
-msgctxt "Legend"
-msgid "The line types keep at least one column"
-msgstr "Для типів ліній має лишатися хоча б один стовпець"
+#~ msgctxt "Move details"
+#~ msgid "LINE"
+#~ msgstr "ЛІНІЯ"
 
 # AI Translated
-msgctxt "Legend"
-msgid "Legend settings"
-msgstr "Налаштування легенди"
+#~ msgctxt "Move details"
+#~ msgid "MOTION"
+#~ msgstr "РУХ"
 
 # AI Translated
-msgctxt "Legend"
-msgid "From"
-msgstr "Від"
+#~ msgctxt "Move details"
+#~ msgid "EXTRUSION"
+#~ msgstr "ЕКСТРУЗІЯ"
 
 # AI Translated
-msgctxt "Legend"
-msgid "To"
-msgstr "До"
+#~ msgctxt "Move details"
+#~ msgid "THERMAL"
+#~ msgstr "ТЕМПЕРАТУРА"
 
 # AI Translated
-msgctxt "Legend"
-msgid "Apply"
-msgstr "Застосувати"
+#, boost-format
+#~ msgid "Layer %1% / %2%"
+#~ msgstr "Шар %1% / %2%"
 
 # AI Translated
-#. TRN The title of the box with the exact values the preview legend keeps in colour.
-msgctxt "Legend"
-msgid "Highlight range"
-msgstr "Діапазон виділення"
+#, boost-format
+#~ msgid "Move %1% / %2%"
+#~ msgstr "Рух %1% / %2%"
 
 # AI Translated
-msgctxt "Legend"
-msgid "Click shows them all again."
-msgstr "Клацання знову показує все."
+#, boost-format
+#~ msgid "Layers %1%–%2%"
+#~ msgstr "Шари %1%–%2%"
 
 # AI Translated
-#. TRN Why the preview legend's count of hidden line types cannot be pressed.
-msgctxt "Legend"
-msgid "Nothing is hidden"
-msgstr "Нічого не приховано"
+#~ msgid "Snap to layers and marks"
+#~ msgstr "Прив’язка до шарів і міток"
+
+# AI Translated
+#~ msgid "Single layer"
+#~ msgstr "Один шар"
+
+# AI Translated
+#~ msgid "Pause before this layer"
+#~ msgstr "Пауза перед цим шаром"
+
+# AI Translated
+#~ msgid "Change filament before this layer"
+#~ msgstr "Змінити філамент перед цим шаром"
+
+# AI Translated
+#~ msgid "Custom G-code before this layer"
+#~ msgstr "Власний G-code перед цим шаром"
+
+# AI Translated
+#~ msgid "Timeline - Next layer"
+#~ msgstr "Часова шкала — наступний шар"
+
+# AI Translated
+#~ msgid "Timeline - Previous layer"
+#~ msgstr "Часова шкала — попередній шар"
+
+# AI Translated
+#~ msgid "Timeline - Previous move"
+#~ msgstr "Часова шкала — попередній рух"
+
+# AI Translated
+#~ msgid "Timeline - Next move"
+#~ msgstr "Часова шкала — наступний рух"
+
+# AI Translated
+#~ msgid "Timeline - First move of the layer"
+#~ msgstr "Часова шкала — перший рух шару"
+
+# AI Translated
+#~ msgid "Timeline - Last move of the layer"
+#~ msgstr "Часова шкала — останній рух шару"
+
+# AI Translated
+#~ msgid "On/Off single layer mode of the timeline"
+#~ msgstr "Увімк./вимк. режим одного шару на часовій шкалі"
+
+#~ msgid "Reset cutting plane and remove connectors"
+#~ msgstr "Скиньте площину різання та зніміть зʼєднання"
+
+# AI Translated
+#, boost-format
+#~ msgid "%1% · %2% mm"
+#~ msgstr "%1% · %2% мм"
+
+# AI Translated
+#~ msgid "Use nonzero sparse infill density and an infill pattern and multiline setting that support infill smoothing."
+#~ msgstr "Задайте ненульову щільність часткового заповнення та виберіть шаблон заповнення і багатолінійність, що підтримують згладжування заповнення."
+
+#~ msgid "Summary"
+#~ msgstr "Підсумок"
+
+# AI Translated
+#, boost-format
+#~ msgid "Move %1% of %2%"
+#~ msgstr "Рух %1% з %2%"
+
+#~ msgid "Usage"
+#~ msgstr "Використання"
+
+#~ msgid "Jerk (mm/s)"
+#~ msgstr "Jerk (mm/s)"
+
+#~ msgid "Options"
+#~ msgstr "Параметри"
+
+#~ msgctxt "Noun"
+#~ msgid "Print"
+#~ msgstr "Друк"
+
+#~ msgctxt "Camera View"
+#~ msgid "Back"
+#~ msgstr "Ззаду"
+
+# AI Translated
+#~ msgid ""
+#~ "Speed of the externally visible bridge extrusions.\n"
+#~ "\n"
+#~ "In addition, if Slow down for curled perimeters is disabled, it will be the print speed of overhang walls that are supported by less than 13%, whether they are part of a bridge or an overhang."
+#~ msgstr ""
+#~ "Швидкість екструзії мостів, які видно ззовні.\n"
+#~ "\n"
+#~ "Крім того, якщо параметр «Уповільнення для нависаючих периметрів» вимкнено, ця швидкість буде використовуватися для друку стінок з нависанням, які підтримуються менш ніж на 13%, незалежно від того, чи є вони частиною мосту або звичайного нависання."
+
+#~ msgid "Speed of internal bridges. If the value is expressed as a percentage, it will be calculated based on the bridge_speed. Default value is 150%."
+#~ msgstr "Швидкість внутрішніх мостів. Якщо значення вказано у відсотках, воно буде розраховане на основі bridge_speed. Значення за замовчуванням: 150%."
+
+# AI Translated
+#~ msgid "This is the printing speed for the outer walls of parts. These are generally printed slower than inner walls for higher quality."
+#~ msgstr "Швидкість друку зовнішніх стінок деталей. Зазвичай їх друкують повільніше за внутрішні стінки для вищої якості."
+
+# AI Translated
+#~ msgid "This separate setting will affect the speed of perimeters having radius <= small_perimeter_threshold (usually holes). If expressed as percentage (for example: 80%) it will be calculated on the outer wall speed setting above."
+#~ msgstr "Це окреме налаштування впливає на швидкість периметрів, що мають радіус <= small_perimeter_threshold (зазвичай отворів). Якщо задано у відсотках (наприклад, 80%), воно обчислюється відносно наведеного вище налаштування швидкості зовнішньої стінки."
+
+# AI Translated
+#~ msgid "Same as \"Small perimeters\", but for supports. This separate setting will affect the speed of support for areas <= `small_support_perimeter_threshold`. If expressed as a percentage (for example: 80%), it will be calculated on the support or support interface speed setting above."
+#~ msgstr "Те саме, що й «Маленькі периметри», але для підтримок. Це окреме налаштування впливає на швидкість підтримок для областей <= `small_support_perimeter_threshold`. Якщо задано у відсотках (наприклад, 80%), воно обчислюється відносно наведеного вище налаштування швидкості підтримок або інтерфейсу підтримок."
+
+# AI Translated
+#~ msgid "This is the speed for the walls and brim of the first layer."
+#~ msgstr "Швидкість периметрів і кайми першого шару."
+
+# AI Translated
+#~ msgid "This is the speed for the first layer except for walls and brim, such as infill, gap fill and support."
+#~ msgstr "Швидкість першого шару, за винятком периметрів і кайми, як-от заповнення, заповнення прогалин і підтримки."
+
+#~ msgid "This is the speed for gap infill. Gaps usually have irregular line width and should be printed more slowly."
+#~ msgstr "Швидкість заповнення зазору. Зазор зазвичай має неправильну ширину лінії та має друкуватися повільніше"
+
+#~ msgid "This is the speed for internal sparse infill."
+#~ msgstr "Швидкість внутрішнього часткового заповнення"
+
+# AI Translated
+#~ msgid "This is the print speed for ironing lines."
+#~ msgstr "Швидкість друку ліній розгладжування"
+
+#~ msgid "This is the speed for inner walls."
+#~ msgstr "Швидкість внутрішнього периметра"
+
+#~ msgid "This is the speed for internal solid infill, not including the top or bottom surface."
+#~ msgstr "Швидкість внутрішнього твердого заповнення, а не верхньої та нижньої поверхні"
+
+# AI Translated
+#~ msgid "This is the speed for support interfaces."
+#~ msgstr "Швидкість друку інтерфейсу підтримок"
+
+#~ msgid "This is the speed for support."
+#~ msgstr "Швидкість підтримки"
+
+#~ msgid "This is the speed for solid top surface infill."
+#~ msgstr "Швидкість суцільного заповнення верхньої поверхні"
+
+#~ msgid "PLA"
+#~ msgstr "PLA"
+
+#~ msgid "ABS/ASA"
+#~ msgstr "ABS/ASA"
+
+#~ msgid "PETG"
+#~ msgstr "PETG"
+
+#~ msgid "PCTG"
+#~ msgstr "PCTG"
+
+#~ msgid "TPU"
+#~ msgstr "TPU"
+
+#~ msgid "PA-CF"
+#~ msgstr "PA-CF"
+
+#~ msgid "PET-CF"
+#~ msgstr "PET-CF"
+
+# AI Translated
+#~ msgid "  ·  click a constraint badge to remove it"
+#~ msgstr "  ·  клацніть значок обмеження, щоб вилучити його"
+
+#~ msgid "Vertical slider - Move active thumb Up"
+#~ msgstr "Вертикальний повзунок - рух активного великого пальця вгору"
+
+#~ msgid "Vertical slider - Move active thumb Down"
+#~ msgstr "Вертикальний повзунок - Перемістити активний палець вниз"
+
+#~ msgid "Horizontal slider - Move active thumb Left"
+#~ msgstr "Горизонтальний повзунок - Перемістити активний палець вліво"
+
+#~ msgid "Horizontal slider - Move active thumb Right"
+#~ msgstr "Горизонтальний повзунок - Перемістити активний палець праворуч"
+
+#~ msgid "Horizontal slider - Move to start position"
+#~ msgstr "Горизонтальний повзунок - Перемістити в початкове положення"
+
+#~ msgid "Horizontal slider - Move to last position"
+#~ msgstr "Горизонтальний повзунок - Перемістити в останню позицію"
+
+#~ msgid "On/Off one layer mode of the vertical slider"
+#~ msgstr "Увімкнення/вимкнення одношарового режиму вертикального повзунка"
+
+# AI Translated
+#~ msgid "Sliders"
+#~ msgstr "Повзунки"
+
+# AI Translated
+#, boost-format
+#~ msgid "%1% mm"
+#~ msgstr "%1% мм"
+
+# AI Translated
+#~ msgid "Enter an absolute path on this computer. Add /* at the end to include the folder and everything below it; no other wildcard is accepted. A read/write grant can create files through open(), but it does not cover create or delete events such as os.mkdir and os.remove. Without Full access, each such event outside allowed folders needs its own approval, which is never saved. When a plugin runs in the background, these events are denied without asking."
+#~ msgstr "Введіть абсолютний шлях на цьому компʼютері. Додайте /* в кінці, щоб включити папку й усе, що в ній міститься; інші символи підстановки не приймаються. Дозвіл на читання та запис дає змогу створювати файли через open(), але не охоплює події створення й видалення, такі як os.mkdir і os.remove. Якщо «Повний доступ» не ввімкнено, кожна така подія поза дозволеними папками потребує окремого дозволу, який ніколи не зберігається. Коли плагін працює у фоновому режимі, ці події відхиляються без запиту."
+
+# AI Translated
+#~ msgid "Enter the exact value recorded by the audit. It may be a Python representation of the command."
+#~ msgstr "Введіть точне значення, записане аудитом. Це може бути представлення команди у форматі Python."
+
+# AI Translated
+#~ msgid "Exact audited value"
+#~ msgstr "Точне значення з аудиту"
+
+# AI Translated
+#, c-format, boost-format
+#~ msgid ""
+#~ "Plugin \"%s\" is requesting to create the following file:\n"
+#~ "%s\n"
+#~ "\n"
+#~ "This approval applies only to this operation and is not remembered."
+#~ msgid_plural ""
+#~ "Plugin \"%s\" is requesting to create the following files:\n"
+#~ "%s\n"
+#~ "\n"
+#~ "This approval applies only to this operation and is not remembered."
+#~ msgstr[0] ""
+#~ "Плагін «%s» запитує дозвіл на створення такого файлу:\n"
+#~ "%s\n"
+#~ "\n"
+#~ "Цей дозвіл діє лише для цієї операції та не запамʼятовується."
+#~ msgstr[1] ""
+#~ "Плагін «%s» запитує дозвіл на створення таких файлів:\n"
+#~ "%s\n"
+#~ "\n"
+#~ "Цей дозвіл діє лише для цієї операції та не запамʼятовується."
+#~ msgstr[2] ""
+#~ "Плагін «%s» запитує дозвіл на створення таких файлів:\n"
+#~ "%s\n"
+#~ "\n"
+#~ "Цей дозвіл діє лише для цієї операції та не запамʼятовується."
+#~ msgstr[3] ""
+#~ "Плагін «%s» запитує дозвіл на створення таких файлів:\n"
+#~ "%s\n"
+#~ "\n"
+#~ "Цей дозвіл діє лише для цієї операції та не запамʼятовується."
+
+# AI Translated
+#, c-format, boost-format
+#~ msgid ""
+#~ "Plugin \"%s\" is requesting to delete the following file:\n"
+#~ "%s\n"
+#~ "\n"
+#~ "This approval applies only to this operation and is not remembered."
+#~ msgid_plural ""
+#~ "Plugin \"%s\" is requesting to delete the following files:\n"
+#~ "%s\n"
+#~ "\n"
+#~ "This approval applies only to this operation and is not remembered."
+#~ msgstr[0] ""
+#~ "Плагін «%s» запитує дозвіл на видалення такого файлу:\n"
+#~ "%s\n"
+#~ "\n"
+#~ "Цей дозвіл діє лише для цієї операції та не запамʼятовується."
+#~ msgstr[1] ""
+#~ "Плагін «%s» запитує дозвіл на видалення таких файлів:\n"
+#~ "%s\n"
+#~ "\n"
+#~ "Цей дозвіл діє лише для цієї операції та не запамʼятовується."
+#~ msgstr[2] ""
+#~ "Плагін «%s» запитує дозвіл на видалення таких файлів:\n"
+#~ "%s\n"
+#~ "\n"
+#~ "Цей дозвіл діє лише для цієї операції та не запамʼятовується."
+#~ msgstr[3] ""
+#~ "Плагін «%s» запитує дозвіл на видалення таких файлів:\n"
+#~ "%s\n"
+#~ "\n"
+#~ "Цей дозвіл діє лише для цієї операції та не запамʼятовується."
+
+# AI Translated
+#, c-format, boost-format
+#~ msgid ""
+#~ "Plugin \"%s\" is requesting to run the following command:\n"
+#~ "%s"
+#~ msgid_plural ""
+#~ "Plugin \"%s\" is requesting to run the following commands:\n"
+#~ "%s"
+#~ msgstr[0] ""
+#~ "Плагін «%s» запитує дозвіл на виконання такої команди:\n"
+#~ "%s"
+#~ msgstr[1] ""
+#~ "Плагін «%s» запитує дозвіл на виконання таких команд:\n"
+#~ "%s"
+#~ msgstr[2] ""
+#~ "Плагін «%s» запитує дозвіл на виконання таких команд:\n"
+#~ "%s"
+#~ msgstr[3] ""
+#~ "Плагін «%s» запитує дозвіл на виконання таких команд:\n"
+#~ "%s"
+
+# AI Translated
+#, c-format, boost-format
+#~ msgid ""
+#~ "Plugin \"%s\" is requesting to replace the running application with:\n"
+#~ "%s"
+#~ msgstr ""
+#~ "Плагін «%s» запитує заміну запущеного застосунку на:\n"
+#~ "%s"
+
+# AI Translated
+#, c-format, boost-format
+#~ msgid ""
+#~ "Plugin \"%s\" tried to perform a file operation that requires permission.\n"
+#~ "\n"
+#~ "The operation was denied. Use an allowed location or enable Full access for this plugin if you trust it."
+#~ msgstr ""
+#~ "Плагін «%s» спробував виконати файлову операцію, яка потребує дозволу.\n"
+#~ "\n"
+#~ "Операцію відхилено. Використайте дозволене розташування або ввімкніть «Повний доступ» для цього плагіна, якщо довіряєте йому."
+
+# AI Translated
+#, c-format, boost-format
+#~ msgid ""
+#~ "Plugin \"%s\" tried to create the following file:\n"
+#~ "%s\n"
+#~ "\n"
+#~ "The operation was denied. Use an allowed location or enable Full access for this plugin if you trust it."
+#~ msgid_plural ""
+#~ "Plugin \"%s\" tried to create the following files:\n"
+#~ "%s\n"
+#~ "\n"
+#~ "The operation was denied. Use an allowed location or enable Full access for this plugin if you trust it."
+#~ msgstr[0] ""
+#~ "Плагін «%s» спробував створити такий файл:\n"
+#~ "%s\n"
+#~ "\n"
+#~ "Операцію відхилено. Використайте дозволене розташування або ввімкніть «Повний доступ» для цього плагіна, якщо довіряєте йому."
+#~ msgstr[1] ""
+#~ "Плагін «%s» спробував створити такі файли:\n"
+#~ "%s\n"
+#~ "\n"
+#~ "Операцію відхилено. Використайте дозволене розташування або ввімкніть «Повний доступ» для цього плагіна, якщо довіряєте йому."
+#~ msgstr[2] ""
+#~ "Плагін «%s» спробував створити такі файли:\n"
+#~ "%s\n"
+#~ "\n"
+#~ "Операцію відхилено. Використайте дозволене розташування або ввімкніть «Повний доступ» для цього плагіна, якщо довіряєте йому."
+#~ msgstr[3] ""
+#~ "Плагін «%s» спробував створити такі файли:\n"
+#~ "%s\n"
+#~ "\n"
+#~ "Операцію відхилено. Використайте дозволене розташування або ввімкніть «Повний доступ» для цього плагіна, якщо довіряєте йому."
+
+# AI Translated
+#, c-format, boost-format
+#~ msgid ""
+#~ "Plugin \"%s\" tried to delete the following file:\n"
+#~ "%s\n"
+#~ "\n"
+#~ "The operation was denied. Use an allowed location or enable Full access for this plugin if you trust it."
+#~ msgid_plural ""
+#~ "Plugin \"%s\" tried to delete the following files:\n"
+#~ "%s\n"
+#~ "\n"
+#~ "The operation was denied. Use an allowed location or enable Full access for this plugin if you trust it."
+#~ msgstr[0] ""
+#~ "Плагін «%s» спробував видалити такий файл:\n"
+#~ "%s\n"
+#~ "\n"
+#~ "Операцію відхилено. Використайте дозволене розташування або ввімкніть «Повний доступ» для цього плагіна, якщо довіряєте йому."
+#~ msgstr[1] ""
+#~ "Плагін «%s» спробував видалити такі файли:\n"
+#~ "%s\n"
+#~ "\n"
+#~ "Операцію відхилено. Використайте дозволене розташування або ввімкніть «Повний доступ» для цього плагіна, якщо довіряєте йому."
+#~ msgstr[2] ""
+#~ "Плагін «%s» спробував видалити такі файли:\n"
+#~ "%s\n"
+#~ "\n"
+#~ "Операцію відхилено. Використайте дозволене розташування або ввімкніть «Повний доступ» для цього плагіна, якщо довіряєте йому."
+#~ msgstr[3] ""
+#~ "Плагін «%s» спробував видалити такі файли:\n"
+#~ "%s\n"
+#~ "\n"
+#~ "Операцію відхилено. Використайте дозволене розташування або ввімкніть «Повний доступ» для цього плагіна, якщо довіряєте йому."
+
+# AI Translated
+#~ msgid "Plugin operation denied"
+#~ msgstr "Операцію плагіна відхилено"
 
 # AI Translated
 #~ msgid "Choose where the legend and the G-code window stand in the Preview scene."
@@ -41107,21 +42275,6 @@ msgstr "Нічого не приховано"
 #~ msgstr[1] "філаменти %1%"
 #~ msgstr[2] "філаменти %1%"
 #~ msgstr[3] "філаменти %1%"
-
-#~ msgid "Pause:"
-#~ msgstr "Пауза:"
-
-#~ msgid "Custom Template:"
-#~ msgstr "Власний шаблон:"
-
-#~ msgid "Custom G-code:"
-#~ msgstr "Власний G-code:"
-
-#~ msgid "Speed: "
-#~ msgstr "Швидкість: "
-
-#~ msgid "Actual speed profile"
-#~ msgstr "Фактичний профіль швидкості"
 
 #~ msgid "Total estimation"
 #~ msgstr "Загальна оцінка"
