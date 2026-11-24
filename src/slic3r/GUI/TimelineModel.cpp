@@ -253,7 +253,8 @@ void TimelinePlayback::advance(const TimelineModel &model, TimelineCursor &curso
 {
     if (!m_playing || model.empty())
         return;
-    m_time += real_seconds * m_speed;
+    // A frame after the preview was hidden, as on another tab, goes on from where it stopped.
+    m_time += std::clamp(real_seconds, 0.0, MAX_STEP_SECONDS) * m_speed;
     if (m_time >= model.total_time()) {
         cursor.set_playhead(model, model.moves_count() - 1);
         m_playing = false;

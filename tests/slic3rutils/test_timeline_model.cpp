@@ -1,11 +1,19 @@
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include "libslic3r/CustomGCode.hpp"
+#include "slic3r/GUI/CanvasUi/Types.hpp"
+#include "slic3r/GUI/PreviewTimeline.hpp"
+#include "slic3r/GUI/TimelineMarks.hpp"
 #include "slic3r/GUI/TimelineModel.hpp"
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
+#include <string>
+#include <utility>
 #include <vector>
 
 using namespace Slic3r::GUI;
@@ -30,6 +38,29 @@ TimelineModel make_model(const std::vector<std::vector<float>> &layers, const st
     TimelineModel model;
     model.set(moves);
     return model;
+}
+
+TimelineMoves uniform_moves(size_t layers, size_t moves_per_layer, float move_time)
+{
+    TimelineMoves moves;
+    for (size_t l = 0; l < layers; ++l) {
+        moves.layer_first_moves.push_back(moves.durations.size());
+        moves.layer_z.push_back(0.2f * float(l + 1));
+        for (size_t m = 0; m < moves_per_layer; ++m) {
+            moves.durations.push_back(move_time);
+            moves.last_vertices.push_back(uint32_t(moves.durations.size() - 1));
+            moves.roles.push_back(0);
+        }
+    }
+    return moves;
+}
+
+Slic3r::CustomGCode::Info marks_info(std::vector<Slic3r::CustomGCode::Item> items)
+{
+    Slic3r::CustomGCode::Info info;
+    info.mode   = Slic3r::CustomGCode::MultiAsSingle;
+    info.gcodes = std::move(items);
+    return info;
 }
 
 TimelineModel uniform_model(size_t layers, size_t moves_per_layer, float move_time)
@@ -283,14 +314,31 @@ TEST_CASE("Playback covers print time at the chosen multiple of real time", "[Ti
     TimelineCursor      cursor;
     cursor.set_playhead(model, 0);
     TimelinePlayback playback;
-    playback.set_speed(100.0);
+    playback.set_speed(90.0);
 
     playback.start(model, cursor);
-    playback.advance(model, cursor, 1.0);
+    for (int frame = 0; frame < 10; ++frame)
+        playback.advance(model, cursor, 0.1);
 
-    CHECK(cursor.playhead() == model.move_at_time(104.0));
+    // From the end of the first move, at 4 s, through 90 s of the print: the move from 92 s to 96 s.
+    CHECK(cursor.playhead() == 23);
     CHECK(cursor.playhead_layer(model) == 2);
     CHECK(playback.playing());
+}
+
+TEST_CASE("A frame after a pause in drawing moves playback on by one step at most", "[TimelineModel]")
+{
+    const TimelineModel model = uniform_model(10, 10, 4.f);
+    TimelineCursor      cursor;
+    cursor.set_playhead(model, 0);
+    TimelinePlayback playback;
+    playback.set_speed(10.0);
+
+    playback.start(model, cursor);
+    playback.advance(model, cursor, 10.0);
+
+    CHECK_THAT(playback.time(), WithinAbs(4.0 + 10.0 * TimelinePlayback::MAX_STEP_SECONDS, 1e-9));
+    CHECK(cursor.playhead() == 1);
 }
 
 TEST_CASE("Playback stops on the last move of the print", "[TimelineModel]")
@@ -302,7 +350,7 @@ TEST_CASE("Playback stops on the last move of the print", "[TimelineModel]")
     playback.set_speed(1000.0);
 
     playback.start(model, cursor);
-    playback.advance(model, cursor, 1.0);
+    playback.advance(model, cursor, 0.1);
 
     CHECK(cursor.playhead() == model.moves_count() - 1);
     CHECK_FALSE(playback.playing());
@@ -334,4 +382,67 @@ TEST_CASE("The ruler steps on round times with room between the divisions", "[Ti
     const std::vector<double> day = time_ruler_ticks(24.0 * 3600.0 + 1872.0, 1900.0, 150.0);
     REQUIRE(day.size() >= 2);
     CHECK_THAT(day[1] - day[0], WithinAbs(2.0 * 3600.0, 1e-9));
+}
+
+TEST_CASE("A filament change survives a plate printed by object shown before its own", "[TimelineModel]")
+{
+    using namespace Slic3r::CustomGCode;
+    TimelineMarks marks;
+    marks.set_layers_z({0.2, 0.4, 0.6});
+    marks.set_extruder_colors({"#FF0000", "#00FF00"});
+    marks.set_sequential(true);
+    marks.set_mode(MultiAsSingle, -1, true, false);
+    marks.set(marks_info({}), false);
+    marks.take_change();
+
+    marks.set_mode(MultiAsSingle, -1, true, false);
+    marks.set_sequential(false);
+    marks.set(marks_info({Item{0.4, ToolChange, 2, "#00FF00", ""}}), false);
+
+    REQUIRE(marks.info().gcodes.size() == 1);
+    CHECK(marks.info().gcodes.front().type == ToolChange);
+    CHECK_FALSE(marks.take_change().has_value());
+}
+
+TEST_CASE("A print by object or in spiral vase drops the marks as the layer slider does", "[TimelineModel]")
+{
+    using namespace Slic3r::CustomGCode;
+    TimelineMarks marks;
+    marks.set_layers_z({0.2, 0.4, 0.6});
+    marks.set_extruder_colors({"#FF0000"});
+
+    const bool by_object = GENERATE(true, false);
+    marks.set_mode(SingleExtruder, -1, true, !by_object);
+    marks.set_sequential(by_object);
+    marks.set(marks_info({Item{0.4, PausePrint, 1, "", ""}}), false);
+
+    CHECK(marks.info().gcodes.empty());
+    CHECK(marks.take_change() == std::optional<Type>(Unknown));
+}
+
+TEST_CASE("A mark with a colour that does not read leaves out the digits it cannot read", "[TimelineModel]")
+{
+    using namespace Slic3r::CustomGCode;
+    TimelineMarks marks;
+    marks.set_layers_z({0.2, 0.4});
+    marks.set_extruder_colors({"#FF0000"});
+    marks.set_mode(SingleExtruder, -1, true, false);
+    marks.set(marks_info({Item{0.4, ColorChange, 1, "#GG0000", ""}}), false);
+
+    const Slic3r::GUI::CanvasUi::Color color = marks.color(marks.at(1));
+    CHECK(color == Slic3r::GUI::CanvasUi::Color(0.f, 0.f, 0.f));
+}
+
+TEST_CASE("The single layer mode stays on through a new result with the same moves", "[TimelineModel]")
+{
+    PreviewTimeline timeline;
+    timeline.set_moves(uniform_moves(5, 3, 1.f));
+    timeline.jump_to_layer(2);
+    timeline.toggle_single_layer();
+
+    timeline.set_moves(uniform_moves(5, 3, 1.f));
+
+    CHECK(timeline.single_layer());
+    CHECK(timeline.in_layer() == 2);
+    CHECK(timeline.playhead_layer() == 2);
 }

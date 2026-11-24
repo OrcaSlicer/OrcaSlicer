@@ -129,7 +129,10 @@ private:
 class TimelinePlayback
 {
 public:
+    static constexpr double MAX_STEP_SECONDS = 0.1;
+
     bool   playing() const { return m_playing; }
+    double time() const { return m_time; }
     double speed() const { return m_speed; }
     void   set_speed(double speed) { m_speed = speed; }
 

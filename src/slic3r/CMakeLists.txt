@@ -45,6 +45,13 @@ set(SLIC3R_CANVAS_PANEL_SOURCES
     GUI/PrintSummaryPanel.hpp
     GUI/MovePanelLayout.cpp
     GUI/MovePanelLayout.hpp
+    GUI/PreviewPositionCard.cpp
+    GUI/PreviewPositionCard.hpp
+    GUI/PreviewTimeline.cpp
+    GUI/PreviewTimeline.hpp
+    GUI/PreviewTimelineDraw.cpp
+    GUI/TimelineMarks.cpp
+    GUI/TimelineMarks.hpp
     GUI/TimelineModel.cpp
     GUI/TimelineModel.hpp
 )
@@ -452,6 +459,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/IdleScheduler.hpp
     GUI/ImageGrid.cpp
     GUI/ImageGrid.h
+    GUI/IMSlider.cpp
+    GUI/IMSlider.hpp
     GUI/ImGuiWrapper.cpp
     GUI/FilamentPickerDialog.cpp
     GUI/FilamentPickerDialog.hpp
@@ -462,8 +471,6 @@ set(SLIC3R_GUI_SOURCES
     GUI/SyncAmsInfoDialog.cpp
     GUI/SyncAmsInfoDialog.hpp
     GUI/ImGuiWrapper.hpp
-    GUI/IMSlider.cpp
-    GUI/IMSlider.hpp
     GUI/CanvasUi/Alert.cpp
     GUI/CanvasUi/Alert.hpp
     GUI/CanvasUi/Availability.hpp

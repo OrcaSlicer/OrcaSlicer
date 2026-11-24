@@ -1169,8 +1169,8 @@ private:
 public:
     //BBS
     GCodeViewer& get_gcode_viewer() { return m_gcode_viewer; }
-    // Hands the layers and moves sliders' positions to the toolpaths, which otherwise take them when the canvas next
-    // draws. Returns whether either slider had moved.
+    // Gives the toolpaths the layers and the move the sliders or the timeline changed to, which they otherwise take when
+    // the canvas next draws. Returns whether they had changed.
     bool apply_gcode_sliders();
     void init_gcode_viewer(ConfigOptionMode mode, Slic3r::PresetBundle* preset_bundle) { m_gcode_viewer.init(mode, preset_bundle); }
     void reset_gcode_toolpaths() { _set_shown_canvas_current(); m_gcode_viewer.reset(); }
@@ -1442,8 +1442,8 @@ public:
     void reset_gcode_layers_times_cache() { m_gcode_layers_times_cache.clear(); }
     void set_volumes_z_range(const std::array<double, 2>& range) { m_volumes.set_range(range[0] - 1e-6, range[1] + 1e-6); }
     size_t get_gcode_extruders_count() { return m_gcode_viewer.get_extruders_count(); }
-    // Hands the layer slider's tick edits, if any, to the plater (EVT_CUSTOMEVT_TICKSCHANGED), which writes
-    // them into the plate's custom G-codes. Each Preview frame calls it; so does MCP after editing ticks.
+    // Hands the marks edited on the layer slider or the timeline, if any, to the plater (EVT_CUSTOMEVT_TICKSCHANGED), which
+    // writes them into the plate's custom G-codes. Each Preview frame calls it; so does MCP after editing ticks.
     void send_layer_ticks_changes();
 
     std::vector<int> load_object(const ModelObject& model_object, int obj_idx, std::vector<int> instance_idxs);
@@ -1739,7 +1739,7 @@ private:
     bool _is_frame_skipping_enabled() const;
     void _render_fps_overlay(int fps) const;
     void _render_fxaa_pass(unsigned int width, unsigned int height);
-    void _render_ssao_pass(unsigned int width, unsigned int height);
+    void _render_ssao_pass(const std::array<int, 4>& viewport);
     // scene_dirty is false only for a frame that its requester knows to be overlay-only.
     void _render_frame(bool scene_dirty, bool only_init = false);
     void _render_scene(const Camera& camera, const Size& cnv_size);
@@ -1786,6 +1786,10 @@ private:
     void _render_gcode_translucent(int canvas_width, int canvas_height);
     // Realistic view: binds, or unbinds, the shadow map the toolpaths read on texture unit 4. False without a map.
     bool _bind_gcode_shadow_map(bool bind) const;
+    // The height of the timeline docked along the bottom of the preview, zero where there is none.
+    float preview_timeline_height() const;
+    // Whether what the classic sliders changed was applied.
+    bool  _apply_classic_sliders();
     void _update_preview_layout(const Size& cnv_size);
     void _render_gcode_overlay(int canvas_width, int canvas_height);
     // decides whether the preview draws its reduced set this frame and returns whether what the scene

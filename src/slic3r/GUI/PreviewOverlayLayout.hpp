@@ -15,43 +15,31 @@ struct PreviewOverlayInput
     float canvas_height{0.f};
     float scale{1.f};
     float corner_right{0.f};
-    float pill_height{0.f};
-    float pill_width{0.f};
     float plates_right{0.f};
     float corner_height{0.f};
     float top_left_reserved{0.f};
+    float timeline_height{0.f};
+    // The classic sliders stand over the scene: the layer slider along the right edge, the move slider along the bottom.
+    float right_reserved{0.f};
+    float bottom_reserved{0.f};
 };
 
+// Where the overlays of the preview stand: the timeline docked along the bottom of the canvas, and everything else
+// inside the scene over it.
 struct PreviewOverlayLayout
 {
     float scale{1.f};
-    float band{0.f};
-    float handle_radius{0.f};
-    float track_thickness{0.f};
     float gap{0.f};
     // The header of a panel of a column, which a panel above it leaves room for.
     float panel_header{0.f};
 
-    CanvasUi::Rect right_band;
-    CanvasUi::Rect bottom_band;
+    CanvasUi::Rect scene;
+    CanvasUi::Rect timeline;
 
-    float       side_rail_x{0.f};
-    float       side_rail_top{0.f};
-    float       side_rail_bottom{0.f};
-    CanvasUi::Rect top_pill;
-    CanvasUi::Rect bottom_pill;
-    // The squares at both ends of the right band, above and below the layer rail.
-    CanvasUi::Rect top_toggle_square;
-    CanvasUi::Rect bottom_toggle_square;
-
-    float bottom_rail_y{0.f};
-    float bottom_rail_left{0.f};
-    float bottom_rail_right{0.f};
-
+    // The room of the position card: from the corner to the right edge, along the bottom of the scene.
     float band_left{0.f};
     float band_right{0.f};
     float band_bottom{0.f};
-    float band_center{0.f};
 
     float overlay_right{0.f};
     float column_top{0.f};

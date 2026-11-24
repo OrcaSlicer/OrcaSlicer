@@ -24,6 +24,7 @@
 #include "libslic3r/Config.hpp"
 #include <wx/timer.h>
 #include "slic3r/GUI/IMSlider.hpp"
+#include "slic3r/GUI/PreviewTimeline.hpp"
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/ObjectID.hpp"
@@ -183,6 +184,7 @@
 #include "libslic3r/SLA/Pad.hpp"
 #include "libslic3r/TextConfiguration.hpp"
 #include "libslic3r/TriangleMesh.hpp"
+#include "libslic3r/CustomGCode.hpp"
 #include "slic3r/GUI/3DBed.hpp"
 #include "slic3r/GUI/FrameProfiler.hpp"
 #include "slic3r/GUI/GLSelectionRectangle.hpp"
@@ -2381,10 +2383,8 @@ void GLCanvas3D::on_change_color_mode(bool is_dark, bool reinit) {
     // DailyTips Window
     wxGetApp().plater()->get_dailytips()->on_change_color_mode(is_dark);
     // Preview Slider
-    IMSlider* m_layers_slider = get_gcode_viewer().get_layers_slider();
-    IMSlider* m_moves_slider = get_gcode_viewer().get_moves_slider();
-    m_layers_slider->on_change_color_mode(is_dark);
-    m_moves_slider->on_change_color_mode(is_dark);
+    get_gcode_viewer().get_layers_slider()->on_change_color_mode(is_dark);
+    get_gcode_viewer().get_moves_slider()->on_change_color_mode(is_dark);
     // Partplate
     wxGetApp().plater()->get_partplate_list().on_change_color_mode(is_dark);
     // Plates toolbar - Reload All Stats button images
@@ -3112,16 +3112,16 @@ static constexpr float CANVAS_TOOLBAR_PADDING = 2.f;
 static constexpr float CANVAS_TOOLBAR_BUTTON  = 36.f;
 static constexpr float CANVAS_TOOLBAR_SPACING = 6.f;
 
+float GLCanvas3D::preview_corner_offset() const
+{
+    return m_preview_layout ? m_preview_layout->corner_offset(float(get_canvas_size().get_height())) : 0.f;
+}
+
 // What the one layer mode and preview menu buttons take at the bottom-right corner of the sliced preview.
 float GLCanvas3D::get_preview_toolbar_height() const
 {
     const int buttons = 2;
     return CANVAS_TOOLBAR_MARGIN + 2.f * CANVAS_TOOLBAR_PADDING + buttons * CANVAS_TOOLBAR_BUTTON + (buttons - 1) * CANVAS_TOOLBAR_SPACING;
-}
-
-float GLCanvas3D::preview_corner_offset() const
-{
-    return m_preview_layout ? m_preview_layout->corner_offset(float(get_canvas_size().get_height())) : 0.f;
 }
 
 float GLCanvas3D::get_ui_scale() const
@@ -3265,7 +3265,10 @@ void GLCanvas3D::_render_frame(bool scene_dirty, bool only_init)
     // and the viewport was set incorrectly, leading to tripping glAsserts further down
     // the road (in apply_projection). That's why the minimum size is forced to 10.
     Camera& camera = wxGetApp().plater()->get_camera();
-    camera.set_viewport(0, 0, std::max(10u, (unsigned int)cnv_size.get_width()), std::max(10u, (unsigned int)cnv_size.get_height()));
+    // The scene stands over the timeline docked at the bottom of the preview, not under it.
+    const unsigned int timeline = (unsigned int)std::lround(preview_timeline_height());
+    camera.set_viewport(0, (int)timeline, std::max(10u, (unsigned int)cnv_size.get_width()),
+                        std::max(10u, (unsigned int)cnv_size.get_height() - std::min(timeline, (unsigned int)cnv_size.get_height())));
     camera.apply_viewport();
 
     if (camera.requires_zoom_to_bed) {
@@ -3455,7 +3458,15 @@ void GLCanvas3D::_render_frame(bool scene_dirty, bool only_init)
     if (m_canvas_type != ECanvasType::CanvasAssembleView) {
         float right_margin = SLIDER_DEFAULT_RIGHT_MARGIN;
         float bottom_margin = SLIDER_DEFAULT_BOTTOM_MARGIN;
-        if (m_preview_layout) {
+        if (m_canvas_type == ECanvasType::CanvasPreview && m_gcode_viewer.has_data() && m_gcode_viewer.classic_sliders()) { // ORCA only shift position of notifiations when sliders / gcode_viewer exist
+            float scale_factor = get_scale();
+#ifdef WIN32
+            int dpi = get_dpi_for_window(wxGetApp().GetTopWindow());
+            scale_factor *= (float) dpi / (float) DPI_DEFAULT;
+#endif // WIN32
+            right_margin = SLIDER_RIGHT_MARGIN * scale_factor * GCODE_VIEWER_SLIDER_SCALE;
+            bottom_margin = SLIDER_BOTTOM_MARGIN * scale_factor * GCODE_VIEWER_SLIDER_SCALE;
+        } else if (m_preview_layout) {
             float              bottom = m_preview_layout->overlays_bottom;
             const CanvasUi::Rect& panel  = m_gcode_viewer.get_move_panel_rect();
             if (panel.width() > 0.f)
@@ -3492,7 +3503,10 @@ void GLCanvas3D::_render_frame(bool scene_dirty, bool only_init)
         // A reused scene under an unchanged overlay is the frame already on screen.
         if (signature.has_value() && signature == m_presented_signature)
             return;
+        const std::array<int, 4>& viewport = camera.get_viewport();
+        glsafe(::glViewport(0, 0, viewport[0] + viewport[2], viewport[1] + viewport[3]));
         m_scene_cache.render(m_background);
+        camera.apply_viewport();
     }
 
     _render_overlay_toolbars();
@@ -3696,7 +3710,7 @@ void GLCanvas3D::_render_scene(const Camera& camera, const Size& cnv_size)
     m_frame_profiler.mark("gizmos");
 
     if (_is_ssao_enabled()) {
-        _render_ssao_pass(static_cast<unsigned int>(cnv_size.get_width()), static_cast<unsigned int>(cnv_size.get_height()));
+        _render_ssao_pass(camera.get_viewport());
         m_frame_profiler.mark("ssao");
     }
 
@@ -3709,7 +3723,9 @@ void GLCanvas3D::_render_scene(const Camera& camera, const Size& cnv_size)
     m_center_of_mass.render(*this);
 
     if (_is_fxaa_enabled()) {
+        glsafe(::glViewport(0, 0, cnv_size.get_width(), cnv_size.get_height()));
         _render_fxaa_pass(static_cast<unsigned int>(cnv_size.get_width()), static_cast<unsigned int>(cnv_size.get_height()));
+        camera.apply_viewport();
         m_frame_profiler.mark("fxaa");
     }
 
@@ -4986,13 +5002,19 @@ bool GLCanvas3D::handle_forwarded_shortcut(const KeyChord& chord, bool repeat)
 bool GLCanvas3D::handle_shortcut(const KeyChord& chord)
 {
     const ShortcutContext                       context = m_canvas_type == CanvasPreview ? ShortcutContext::Preview : ShortcutContext::Plater;
-    const std::optional<ShortcutRegistry::Match> match   = wxGetApp().shortcuts().match(context, chord);
+    const bool                  timeline = context == ShortcutContext::Preview && !get_gcode_viewer().classic_sliders();
+    const std::vector<Shortcut> ignored  = context == ShortcutContext::Preview && !timeline ? timeline_only_shortcuts() : std::vector<Shortcut>{};
+    const std::optional<ShortcutRegistry::Match> match   = wxGetApp().shortcuts().match(context, chord, ignored);
     if (!match.has_value())
         return false;
     const Shortcut shortcut = match->shortcut;
     const int      held     = match->step_modifiers;
     if (m_key_down.repeat && !shortcut_info(shortcut).repeatable)
         return true;
+    if (timeline && get_gcode_viewer().timeline().handle_shortcut(shortcut, held != 0)) {
+        m_dirty = true;
+        return true;
+    }
 
     const bool painting = dynamic_cast<GLGizmoPainterBase*>(m_gizmos.get_current()) != nullptr;
     const bool can_edit = m_canvas_type == CanvasView3D || m_canvas_type == CanvasAssembleView;
@@ -5372,15 +5394,21 @@ void GLCanvas3D::on_mouse_wheel(wxMouseEvent& evt)
 
     // A marker's details move with the view, so zooming can bring them under the mouse, where the wheel keeps zooming.
     if (wxGetApp().imgui()->update_mouse_data(evt) && !m_center_of_mass.details_hovered()) {
-        bool slider_moved = false;
-        if (m_canvas_type == CanvasPreview && m_preview_layout) {
-            slider_moved |= get_gcode_viewer().get_layers_slider()->on_mouse_wheel(evt);
-            slider_moved |= get_gcode_viewer().get_moves_slider()->on_mouse_wheel(evt);
+        if (m_canvas_type == CanvasPreview && get_gcode_viewer().classic_sliders()) {
+            get_gcode_viewer().get_layers_slider()->on_mouse_wheel(evt);
+            get_gcode_viewer().get_moves_slider()->on_mouse_wheel(evt);
+            render();
+            m_dirty = true;
+            return;
         }
-        // A slider changes what the scene shows. Any other ImGui window only scrolls, which ImGui takes inside
+        bool timeline_moved = false;
+        if (m_canvas_type == CanvasPreview && m_preview_layout && evt.GetWheelRotation() != 0)
+            timeline_moved = get_gcode_viewer().timeline().on_wheel(CanvasUi::Point(float(evt.GetX()), float(evt.GetY())),
+                                                                  evt.GetWheelRotation() > 0 ? 1.f : -1.f, evt.ShiftDown(), evt.CmdDown());
+        // The timeline changes what the scene shows. Any other ImGui window only scrolls, which ImGui takes inside
         // the frame the step opened, so that frame is drawn now; left for the idle frame, the steps that come
         // before it would overwrite one another.
-        if (slider_moved) {
+        if (timeline_moved) {
             m_dirty = true;
             wxWakeUpIdle();
         } else {
@@ -5451,8 +5479,9 @@ void GLCanvas3D::on_mouse_wheel(wxMouseEvent& evt)
     }
     else {
         auto cnv_size = get_canvas_size();
+        const std::array<int, 4>& viewport = wxGetApp().plater()->get_camera().get_viewport();
         float z{0.f};
-        auto screen_center_3d_pos = _mouse_to_3d({ cnv_size.get_width() * 0.5, cnv_size.get_height() * 0.5 }, &z);
+        auto screen_center_3d_pos = _mouse_to_3d({ viewport[0] + viewport[2] * 0.5, cnv_size.get_height() - viewport[1] - viewport[3] * 0.5 }, &z);
         auto mouse_3d_pos = _mouse_to_3d({evt.GetX(), evt.GetY()}, &z);
         Vec3d displacement = mouse_3d_pos - screen_center_3d_pos;
 
@@ -9707,8 +9736,10 @@ void GLCanvas3D::_render_fxaa_pass(unsigned int width, unsigned int height)
     glsafe(::glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA));
 }
 
-void GLCanvas3D::_render_ssao_pass(unsigned int width, unsigned int height)
+void GLCanvas3D::_render_ssao_pass(const std::array<int, 4>& viewport)
 {
+    const unsigned int width  = static_cast<unsigned int>(viewport[2]);
+    const unsigned int height = static_cast<unsigned int>(viewport[3]);
     if (width == 0 || height == 0)
         return;
 
@@ -9742,9 +9773,9 @@ void GLCanvas3D::_render_ssao_pass(unsigned int width, unsigned int height)
     }
 
     glsafe(::glBindTexture(GL_TEXTURE_2D, m_ssao_color_texture_id));
-    glsafe(::glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, width, height));
+    glsafe(::glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, viewport[0], viewport[1], width, height));
     glsafe(::glBindTexture(GL_TEXTURE_2D, m_ssao_depth_texture_id));
-    glsafe(::glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, width, height));
+    glsafe(::glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, viewport[0], viewport[1], width, height));
 
     const Camera& camera = wxGetApp().plater()->get_camera();
 
@@ -9758,6 +9789,7 @@ void GLCanvas3D::_render_ssao_pass(unsigned int width, unsigned int height)
     shader->set_uniform("depth_texture", 1);
     shader->set_uniform("inv_tex_size", Vec2f(1.0f / static_cast<float>(width), 1.0f / static_cast<float>(height)));
     shader->set_uniform("z_far", camera.get_far_z());
+    shader->set_uniform("viewport_origin", std::array<int, 2>{viewport[0], viewport[1]});
     // The shader reconstructs the surface normal from the depth buffer, there being no normal
     // target to read: it unprojects a pixel back into view space, then measures the result
     // against world +Z expressed in view space to tell a top surface from a wall.
@@ -9795,8 +9827,9 @@ void GLCanvas3D::_render_ssao_pass(unsigned int width, unsigned int height)
 SceneCache::Key GLCanvas3D::_scene_cache_key(const Camera& camera) const
 {
     SceneCache::Key key;
+    // The whole canvas: a resolving blit cannot start at the scene's offset over the timeline.
     const std::array<int, 4>& viewport = camera.get_viewport();
-    key.size = { { (unsigned int)viewport[2], (unsigned int)viewport[3] } };
+    key.size = { { (unsigned int)(viewport[0] + viewport[2]), (unsigned int)(viewport[1] + viewport[3]) } };
     key.view_matrix = camera.get_view_matrix();
     key.projection_matrix = camera.get_projection_matrix();
     // Hover reaches the scene only through the sinking contour a hovered volume draws over
@@ -11026,6 +11059,14 @@ bool GLCanvas3D::_bind_gcode_shadow_map(bool bind) const
     return true;
 }
 
+float GLCanvas3D::preview_timeline_height() const
+{
+    if (m_canvas_type != ECanvasType::CanvasPreview || !m_render_preview || !m_gcode_viewer.has_overlay() || m_gcode_viewer.timeline().empty() ||
+        m_gcode_viewer.classic_sliders())
+        return 0.f;
+    return std::round(m_gcode_viewer.timeline().height(get_ui_scale()));
+}
+
 void GLCanvas3D::_update_preview_layout(const Size& cnv_size)
 {
     m_preview_layout.reset();
@@ -11033,14 +11074,17 @@ void GLCanvas3D::_update_preview_layout(const Size& cnv_size)
         return;
 
     const float  sc   = get_ui_scale();
-    const ImVec2 pill = m_gcode_viewer.get_layers_slider()->pill_size(sc);
     PreviewOverlayInput input;
     input.canvas_width      = float(cnv_size.get_width());
     input.canvas_height     = float(cnv_size.get_height());
     input.scale             = sc;
     input.corner_right      = get_canvas_toolbar_right();
-    input.pill_height       = pill.y;
-    input.pill_width        = pill.x;
+    input.timeline_height   = preview_timeline_height();
+    if (m_gcode_viewer.classic_sliders()) {
+        const float slider_scale = get_ui_scale() * GCODE_VIEWER_SLIDER_SCALE;
+        input.right_reserved     = SLIDER_RIGHT_MARGIN * slider_scale;
+        input.bottom_reserved    = SLIDER_BOTTOM_MARGIN * slider_scale;
+    }
     input.plates_right      = m_plate_toolbar_right;
     input.corner_height     = navigator_corner_height();
     input.top_left_reserved = is_collapse_toolbar_on_left() ? get_collapse_toolbar_height() : 0.f;
@@ -11049,51 +11093,87 @@ void GLCanvas3D::_update_preview_layout(const Size& cnv_size)
 
 void GLCanvas3D::_render_gcode_overlay(int canvas_width, int canvas_height)
 {
+    if (m_gcode_viewer.classic_sliders()) {
+        // ORCA: keep the layers slider above the buttons in the bottom-right corner
+        m_gcode_viewer.get_layers_slider()->set_bottom_margin(get_preview_toolbar_height() * get_ui_scale());
+        if (m_preview_layout)
+            m_gcode_viewer.render_overlay(canvas_width, canvas_height, *m_preview_layout);
+        // Before apply_gcode_sliders(), which redraws after a click on the one layer mode button
+        if (m_gcode_viewer.has_data())
+            _render_preview_toolbar();
+        send_layer_ticks_changes();
+        // A slider dragged in this overlay moved after the scene was drawn; the next frame shows the move.
+        if (apply_gcode_sliders())
+            post_event(SimpleEvent(EVT_GLCANVAS_UPDATE));
+        return;
+    }
+    PreviewTimeline& timeline = m_gcode_viewer.timeline();
+    const float      height   = timeline.height(get_ui_scale());
+
     if (m_preview_layout)
         m_gcode_viewer.render_overlay(canvas_width, canvas_height, *m_preview_layout);
-    // Before apply_gcode_sliders(), which redraws after a click on the one layer mode button
-    if (m_gcode_viewer.has_data())
-        _render_preview_toolbar();
 
     send_layer_ticks_changes();
-
-    // A slider dragged in this overlay moved after the scene was drawn; the next frame shows the move.
+    m_gcode_viewer.store_timeline_settings();
+    if (timeline.height(get_ui_scale()) != height)
+        request_extra_frame();
     if (apply_gcode_sliders())
         post_event(SimpleEvent(EVT_GLCANVAS_UPDATE));
 }
 
 bool GLCanvas3D::apply_gcode_sliders()
 {
-    IMSlider *layers_slider = m_gcode_viewer.get_layers_slider();
-    IMSlider *moves_slider  = m_gcode_viewer.get_moves_slider();
-    bool      moved         = false;
+    if (m_gcode_viewer.classic_sliders())
+        return _apply_classic_sliders();
+    if (!m_gcode_viewer.has_data())
+        return false;
+    PreviewTimeline& timeline       = m_gcode_viewer.timeline();
+    const bool       layers_changed = timeline.take_layers_change();
+    const bool       move_changed   = timeline.take_move_change();
+    if (timeline.empty() || (!layers_changed && !move_changed))
+        return false;
+    if (layers_changed) {
+        set_volumes_z_range({timeline.layer_z(timeline.in_layer()), timeline.layer_z(timeline.playhead_layer())});
+        m_gcode_viewer.set_layers_z_range({static_cast<unsigned int>(timeline.in_layer()), static_cast<unsigned int>(timeline.playhead_layer())});
+    }
+    m_gcode_viewer.update_sequential_view_current(static_cast<unsigned int>(m_gcode_viewer.get_gcode_view_enabled_range()[0]),
+                                                  timeline.playhead_vertex());
+    return true;
+}
 
+bool GLCanvas3D::_apply_classic_sliders()
+{
+    IMSlider*  layers_slider = m_gcode_viewer.get_layers_slider();
+    IMSlider*  moves_slider  = m_gcode_viewer.get_moves_slider();
+    const bool changed       = layers_slider->is_dirty() || moves_slider->is_dirty();
     if (layers_slider->is_dirty()) {
         set_volumes_z_range({layers_slider->GetLowerValueD(), layers_slider->GetHigherValueD()});
-        if (m_gcode_viewer.has_data()) {
+        if (m_gcode_viewer.has_data())
             m_gcode_viewer.set_layers_z_range({static_cast<unsigned int>(layers_slider->GetLowerValue()), static_cast<unsigned int>(layers_slider->GetHigherValue())});
-        }
         layers_slider->set_as_dirty(false);
-        moved = true;
     }
-
     if (moves_slider->is_dirty()) {
         moves_slider->set_as_dirty(false);
         m_gcode_viewer.update_sequential_view_current((moves_slider->GetLowerValueD() - 1.0), static_cast<unsigned int>(moves_slider->GetHigherValueD() - 1.0));
-        moved = true;
     }
-    return moved;
+    return changed;
 }
 
 void GLCanvas3D::send_layer_ticks_changes()
 {
-    IMSlider* layers_slider = m_gcode_viewer.get_layers_slider();
+    std::optional<int> type;
+    IMSlider*          layers_slider = m_gcode_viewer.get_layers_slider();
     if (layers_slider->is_need_post_tick_event()) {
-        wxCommandEvent evt(EVT_CUSTOMEVT_TICKSCHANGED, m_canvas->GetId());
-        evt.SetInt((int)layers_slider->get_post_tick_event_type());
-        wxPostEvent(m_canvas, evt);
+        type = int(layers_slider->get_post_tick_event_type());
         layers_slider->reset_post_tick_event();
     }
+    if (const std::optional<CustomGCode::Type> marks = m_gcode_viewer.timeline().marks().take_change())
+        type = int(*marks);
+    if (!type)
+        return;
+    wxCommandEvent evt(EVT_CUSTOMEVT_TICKSCHANGED, m_canvas->GetId());
+    evt.SetInt(*type);
+    wxPostEvent(m_canvas, evt);
 }
 
 void GLCanvas3D::_render_selection()
@@ -13241,7 +13321,7 @@ Vec3d GLCanvas3D::_mouse_to_3d(const Point& mouse_pos, float* z)
         const Camera& camera = wxGetApp().plater()->get_camera();
         const Vec4i32 viewport(camera.get_viewport().data());
         Vec3d out;
-        igl::unproject(Vec3d(mouse_pos.x(), viewport[3] - mouse_pos.y(), *z), camera.get_view_matrix().matrix(), camera.get_projection_matrix().matrix(), viewport, out);
+        igl::unproject(Vec3d(mouse_pos.x(), viewport[1] + viewport[3] - mouse_pos.y(), *z), camera.get_view_matrix().matrix(), camera.get_projection_matrix().matrix(), viewport, out);
         return out;
     }
 }

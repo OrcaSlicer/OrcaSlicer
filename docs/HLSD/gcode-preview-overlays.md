@@ -1,54 +1,71 @@
 # G-code preview overlays
 
-The sliced preview draws its controls as ImGui overlays on top of the 3D scene: the layer rail on
-the right edge, the move rail along the bottom, the panel describing the current move, the legend,
-the G-code window, the 3D navigator and the section view button in the bottom-left corner, and the
-notifications. They are drawn by different classes (`IMSlider`, `GCodeViewer`, `GCodePanel`,
-`Navigator3D`, `GLCanvas3D`, `NotificationManager`) but must not overlap, so where each one goes is
-decided in one place.
+The sliced preview is moved through either with the classic sliders, a layer slider on the right and a move slider at
+the bottom, or with a timeline docked along the bottom of the canvas; Preferences → "Preview sliders" chooses
+(`preview_slider_style`, `classic` by default, or `timeline`). The other controls are ImGui overlays on top of the 3D scene: the card describing the current move, the legend,
+the print summary, the G-code window, the 3D navigator and the section view button in the bottom-left
+corner, and the notifications. They are drawn by different classes (`PreviewTimeline`, `GCodeViewer`,
+`GCodePanel`, `Navigator3D`, `GLCanvas3D`, `NotificationManager`) but must not overlap, so where each
+one goes is decided in one place.
+
+## Two views
+
+The classic view is the upstream one, unchanged: `IMSlider` places its two sliders itself and the position window
+of the current move (`Marker::render_position_window`) stands over the move slider, with the notifications where
+upstream puts them. The timeline view is `PreviewTimeline` with the position card. The layers and the marks are given
+to both on every load (`Preview::update_layers_slider`); the moves of the timeline, one pass over every vertex, are
+built only while the timeline is chosen, so the default view pays nothing for it. Only the chosen view takes input and
+applies its range to the viewer. Switching (`GCodeViewer::apply_slider_style`) builds or drops the timeline's moves,
+hands the shown layers and the current move over without loading again, and drops a change of the marks the view left
+had not reported yet, so that switching does not mark the project modified. A mark changed in either goes through
+`EVT_CUSTOMEVT_TICKSCHANGED`, after which the Preview gives the marks to both.
 
 ## One layout per frame
 
 `compute_preview_overlay_layout()` (`src/slic3r/GUI/PreviewOverlayLayout.cpp`) turns a
 `PreviewOverlayInput` — the canvas size, the UI scale, the right edge and the height of the
-bottom-left corner, the size of a layer pill, the right edge of the plate list and the room the
+bottom-left corner, the height of the timeline, the right edge of the plate list and the room the
 sidebar collapse button takes at the top left — into a `PreviewOverlayLayout`: every rectangle and
 edge the overlays are placed by. `GLCanvas3D::_update_preview_layout()` computes it right after the
 ImGui frame starts, before anything is drawn, and the canvas keeps it for the rest of the
-frame, so a reader never depends on where it is drawn in the frame. It is passed down to `GCodeViewer::render_overlay()` and from there to both sliders, and
+frame, so a reader never depends on where it is drawn in the frame. It is passed down to `GCodeViewer::render_overlay()` and from there to the timeline, and
 read back by the corner, the plate list and the notifications. When the preview shows no toolpaths
 there is no layout, and everything falls back to where it is in the Prepare view.
 
 ```
- +-------------------------------------------------[ top pill ]+[S]+  <- single layer toggle
- |                         +--------------------+               | o |  <- side_rail_top
- |                         | legend             |               |   |
- |                         +--------------------+               |   |
- |                         | G-code window      |               |   |
- |                         +--------------------+               |   |
- |  +----+                                                      |   |
- |  |cube|        +-------[ move panel ]-------+                | o |  <- side_rail_bottom
- +--+----+--------+----------------------------+-[bottom pill ]-+[S]+  <- single layer toggle
-    o===================(o)=====================|                       <- bottom band
+ +-------------------------------------------------------------------------+
+ |                                             +--------------------+      |  <- column_top
+ |                                             | legend             |      |
+ |                                             +--------------------+      |
+ |                                             | G-code window      |      |
+ |  +----+                                     +--------------------+      |  <- overlays_bottom
+ |  |cube| +-------[ position card ]-------+                               |
+ +==+====+=+================================+==============================+  <- scene / timeline
+ | |< < > >| 1x | 57m4s / 1h24m | Layer 96 / 150  Z 19.20 [||][o][<>] ...   |  transport row
+ |  [     ____________________/~~~~~~~~~~~~~~~~                          ]  |  overview
+ |  [ 94      ][ 95     ][ 96  |    ][ 97      ][ 98      ][ 99        ]   |  ribbon
+ +-------------------------------------------------------------------------+
 ```
 
-- The rails sit in a dark L-shaped frame: a band along the full height of the right edge and a band
-  along the bottom edge. The bottom pill is the frame's corner piece: it always sits in the
-  bottom-right corner, against the canvas edge and the right band, and the bottom band runs from the
-  left edge up to it, capped at 1600 logical pixels and centered on that stretch. Because the band
-  never runs under the pill, the frame stays whole at any canvas width. Where the band meets the
-  pill, a thin vertical rule marks the pill as part of the layer rail rather than the move rail.
-- The top pill hangs from the top edge next to the right band; the move panel and the corner stand
-  on the bottom band. Only free corners are rounded, and where a tab meets a band the inner corner is
-  filled with a concave curve. Where such a curve faces a rounded window across the overlay gap
-  (the legend, the G-code window) its radius is that window's radius plus the gap, so the gap
-  stays even around the bend.
-- The squares at both ends of the right band, next to the pills, hold the single layer toggle; it is
-  the same button twice, so it is at hand from either end of the rail. The side rail runs between
-  them, half a band clear of each square, and the slider does not take clicks inside them.
-  Expanding the move panel never shortens it.
-- `overlay_right` is where the right column and the notifications end: a fixed distance from the
-  side rail.
+- The timeline is not an overlay: it is a `DockedBar` across the whole width of the canvas, against its
+  bottom and both sides, and the scene stands over it. `GLCanvas3D::render()` sets the camera's viewport
+  to the rectangle above the timeline, `GLCanvas3D::preview_timeline_height()` giving its height before the
+  ImGui frame starts, so the scene is never drawn under it and the bed fits into what is left. The camera's
+  projection takes its size from the viewport divided by the zoom, so a change of that height, as when the
+  timeline is collapsed or the Prepare view is shown, keeps the model's size on screen and only moves the
+  centre of the view to the centre of the scene.
+- Whatever maps between the window and the scene takes the viewport's origin as well as its size: projecting
+  and unprojecting (`CameraUtils`, `GLCanvas3D::_mouse_to_3d`), the centre that zooming to the cursor starts
+  from, the translucent pass of libvgcode and the ambient occlusion pass, which copy the scene's rectangle. The
+  scene cache and the antialiasing pass copy and draw back the whole canvas instead, under a viewport set to it
+  for the time: a blit that resolves a multisampled window cannot start at an offset. The rest read only the
+  viewport's size (labels, plate icons, line widths, the benchmark), or run only in the Prepare view, where the
+  timeline has no height (rectangle selection, gizmos, the sketch tool).
+- `scene` and `timeline` are the two rectangles; everything else lays out inside `scene`. With the classic sliders
+  the timeline has no height and the scene is the whole canvas; `right_reserved` and `bottom_reserved` keep the
+  columns and the corner clear of the layer slider's window and of the move slider. The corner stands
+  on the top of the timeline (`band_bottom`), and so does the position card, right of the corner.
+- `overlay_right` is where the right column and the notifications end: a gap from the right edge of the canvas.
 - The legend, the print summary and the G-code window are the panels of the layout. Each stands in one of two columns,
   chosen in View → Preview Layout, and is kept in the app config as a `PreviewPanelSlot`: a column
   and an order inside it, under `legend_slot`, `print_summary_slot` and `gcode_panel_slot`; panels of
@@ -60,16 +77,16 @@ there is no layout, and everything falls back to where it is in the Prepare view
   `PreviewPanel::Count`. Beside its slot, whether each panel is collapsed is kept under `legend_collapsed`,
   `print_summary_collapsed` and `gcode_panel_collapsed`, as `1` or `0`; a value missing or not understood
   reads as expanded. The right
-  column ends at `overlay_right` and above the bottom pill. The left column starts past the plate
-  list and ends above the bottom-left corner. The right column starts at `column_top`, under the
-  top pill; the left one at the same height, or under the sidebar collapse button when the
+  column ends at `overlay_right` and a gap above the timeline. The left column starts past the plate
+  list and ends above the bottom-left corner. The right column starts at `column_top`, a gap under the
+  top of the canvas; the left one at the same height, or under the sidebar collapse button when the
   sidebar is docked on the left and the button stands in that corner.
 - `PreviewOverlayLayout::place_panels()` stacks the panels of each column in their order, each one a
   gap under the one before, by the heights the panels had when last drawn; a hidden panel takes no
   room. `GCodeViewerPanels.cpp` holds the viewer's side of the panels — their slots, where each was
   drawn last, the G-code window's line colours and jump to a line — and `PreviewPanels` the legend, the
   print summary, the statistics of all plates and what they point at, so `GCodeViewer.cpp` only calls them.
-  `PreviewPanels` reads the viewer's result and sliders as its friend rather than through accessors that
+  `PreviewPanels` reads the viewer's result and timeline as its friend rather than through accessors that
   would widen the upstream class. `GCodeViewer::render_overlay()` places and draws the legend, then the print summary, and places
   the panels again with their fresh heights before it draws the G-code window, so the default layout
   (the G-code window under both) follows panels that resize within the same frame. Any other
@@ -79,34 +96,31 @@ there is no layout, and everything falls back to where it is in the Prepare view
   move when the settings above the code change height. When another shown panel stands under it, the window gets half of the
   room left, so the panel under it stays visible. Whether a panel stands under it goes by the panel being
   shown, not by its last height, which a panel just shown does not have yet.
-- A panel ends above the move panel as soon as the move panel comes within the column gap of it
-  (`PreviewOverlayLayout::bottom_clear_of`): a move panel that only grazes the column would otherwise
-  shorten the G-code window by whole lines as its width changes. The move panel's rectangle and the panel's own from the previous frame decide that. Notifications always stand above the move
-  panel and are drawn over every other overlay, the G-code window included.
-- The mouse wheel moves a slider over its band and over everything docked to it: the layer
-  slider over its pills, the move slider over the move panel.
+- A panel ends above the position card as soon as the card comes within the column gap of it
+  (`PreviewOverlayLayout::bottom_clear_of`): a card that only grazes the column would otherwise
+  shorten the G-code window by whole lines as its width changes. The card's rectangle and the panel's own from the previous frame decide that. Notifications always stand above the
+  timeline and are drawn over every other overlay, the G-code window included.
 
-The corner (the navigator and the section view button, see [3d-navigator.md](3d-navigator.md)) is raised by `GLCanvas3D::preview_corner_offset()`. The
-offset does not depend on whether the move panel is expanded, so the navigator never jumps.
+The corner (the navigator and the section view button, see [3d-navigator.md](3d-navigator.md)) is raised by `GLCanvas3D::preview_corner_offset()`, the height
+of the timeline. The offset does not depend on whether the position card is expanded, so the navigator never jumps.
 
-## The move panel
+## The position card
 
-The panel stands on the bottom band in the gap between the corner and the bottom pill. It is
-centered on the bottom rail's axis and pushed back into the gap when it would reach the corner or
-the pill. Collapsed, it shows the move number, position, speed and the value of the color scheme;
-expanded, it adds the elapsed time to that row and opens the property groups above it, so the row
-always stays next to the rail. The expanded panel is only as wide as its content.
+The card stands a gap above the timeline, right of the corner. It is a toolkit card, `PreviewPositionCard`;
+`GCodeViewer::SequentialView::Marker::render_position_card()` gives it the values of the current move as text with the
+widest text each takes in the print (`PositionCardModel`), so the card measures and draws without the viewer.
+Collapsed, it shows the position, speed and the value of the color scheme; expanded, it opens the
+property groups above that row, so the row always stays at the bottom. The move number and the time
+up to the move are on the timeline, not here. The expanded card is only as wide as its content.
 
-Every number sits in a slot as wide as the largest value of the current print, measured with
-`CalcTextSize`, and is right-aligned in it: the move count of the layer, the total print time, the
-print's extent on each axis relative to the plate, its top speed, its last layer and height in the
-pills. Nothing shifts or flickers while a handle is dragged, and a small print keeps short labels.
+Every number sits in a slot as wide as the largest value of the current print and is right-aligned in it: the print's extent on each axis relative to the plate and
+its top speed. Nothing shifts or flickers while the playhead moves, and a small print keeps short labels.
 
-When the band is too narrow, `fit_move_panel()` (`MovePanelLayout.cpp`) decides what is shown. The speed profile goes
+When the room right of the corner is too narrow, `fit_move_panel()` (`MovePanelLayout.cpp`) decides what is shown. The speed profile goes
 first, together with its button. After that the header row and the body shrink independently: the
-body moves the groups that do not fit behind a `[N more]` button, the header row drops the elapsed
-time and then the X/Y/Z position. The move number, the speed, the filament of the move (only when
-the print uses more than one) and the value of the current color scheme are always shown.
+body moves the groups that do not fit behind a `[N more]` button, the header row drops the X/Y/Z
+position. The speed, the filament of the move (only when the print uses more than one) and the value
+of the current color scheme are always shown.
 
 ## The legend
 
@@ -159,8 +173,8 @@ and the exact-range popover. The legend's settings are fields of the toolkit's s
   its share so that small ones stay visible. Labels are the round ticks the stretched axis leaves room
   for, the scale's ends and its unit; the amounts above the bars from 5 % that fit, and every bar's in
   its tooltip. No mean is shown: on a print at a few levels it falls between them.
-- While the sliders show less than the whole print, a mark on the scale gives the value of the last
-  move shown. On a scale of flow the filament's maximum volumetric speed, and on one of layer times its
+- While the timeline shows less than the whole print, a mark on the scale gives the value of the
+  move of the playhead. On a scale of flow the filament's maximum volumetric speed, and on one of layer times its
   slow-down time, are dashed lines, one per distinct value among the filaments used, read from the
   settings the plate was sliced with, or a G-code file's own. Their labels stand at the top of the
   histogram beside the line, or above the bar when no histogram is drawn. A note under the scale tells the
@@ -181,8 +195,8 @@ and the exact-range popover. The legend's settings are fields of the toolkit's s
   units and the isolate hint) and both show the same state, the viewer's. The filament isolated drops with a
   new result and when both the legend and the summary are hidden.
 - The settings open under the header as the G-code window's do: the line types' columns (time, share,
-  weight, length, at least one), the histogram, highlighting on hover, whether a scale spans the whole print or the layers the slider shows — recoloured once the
-  slider rests for 150 ms, since every change recolours all vertices —, and the palette, Classic or
+  weight, length, at least one), the histogram, highlighting on hover, whether a scale spans the whole print or the layers the timeline shows — recoloured once the
+  range rests for 150 ms and playback has stopped, since every change recolours all vertices —, and the palette, Classic or
   a perceptual one (viridis) for every scale. They are kept under `legend_*` keys; a value not understood reads
   as the default. A new result takes its own layers at once, and a scale over layers without values shows none.
 
@@ -212,7 +226,7 @@ totals (time, preparing, the normal or stealth estimate, weight, length, cost, t
 model alone), each filament's mass on the legend's filament row, its length and its use split into model, support, flushing and the
 prime tower in the tooltip, with the parts of all of them under the total, filament and tool
 changes, the events (pauses, colour changes, tool changes, templates and custom G-code, each with its
-layer and the time up to it, a click moving the layer slider there), on a two-nozzle Bambu printer the
+layer and the time up to it, a click putting the playhead on the last move of that layer), on a two-nozzle Bambu printer the
 nozzles' groups and the grouping block with its actions, and a G-code file's profiles. Collapsed, its
 header holds the line of totals. `PreviewPanels::print_summary_model()` builds its `PrintSummaryModel`
 each frame; the filaments are built once for both panels by `PreviewPanels::legend_filaments()`. The totals,
@@ -237,7 +251,7 @@ The G-code window (`GCodePanel`) shows the lines of the G-code file around the c
 `GCodeViewer::SequentialView::render_overlay()` decides whether it is shown: when the preview has a
 render path and View → Show G-code Window is on it draws the panel, otherwise it calls
 `GCodePanel::hide()`, so the panel takes no room in its column. It is 300 logical
-pixels wide whatever the lines hold, so its edge never moves while the move slider runs through
+pixels wide whatever the lines hold, so its edge never moves while the playhead runs through
 lines of different lengths; long lines are clipped with a fade at the edge, or wrapped by words onto
 rows without a number or a stripe.
 
@@ -268,8 +282,8 @@ rows without a number or a stripe.
   the window shows no lines under its header, which shows the current line of code in place of the
   count. The settings open inside the window, under the header, so the lines below show each change at
   once; they are fields of the toolkit's settings form, loaded from the app config the viewer passes and
-  saved through a callback it sets, under `gcode_panel_*` keys, not in the project. Going to a line puts the layer slider on its layer and the move
-  slider on its move, or on the first move after a line that is not one.
+  saved through a callback it sets, under `gcode_panel_*` keys, not in the project. Going to a line puts the playhead on its move, or on the first move
+  after a line that is not one, and moves the start of the shown layers down to it when it is below.
 - The settings open over the code: a divider and a shadow on the lines under them, which keep
   their place and colors. The window grows by the settings' height, but when expanded always keeps
   three lines of code under them; settings taller than the room left scroll. Their first row holds the View and
@@ -289,11 +303,44 @@ out, and it reads the mouse and Esc through the toolkit, calling no ImGui itself
 Its code colors are its own, in a light and a dark set; everything around them takes the theme
 tokens.
 
-## Marks on the layer rail
+## The timeline
 
-Pauses, color changes, filament changes and custom G-code are drawn on the rail by type. Marks
-closer than a line of text on screen are merged by `group_ticks_by_position()` (`PreviewMarks.cpp`) into a badge with
-their count; the grouping is recomputed every frame, so a taller window can split a badge again.
-Hovering a mark or a badge opens a list of its marks. The list stays open while the pointer is over
-the mark, over the list, or in the gap between them, and its actions reuse the code of the handle's
-context menus.
+`PreviewTimeline` is how the preview is moved through: one bar with a row of transport controls, an
+overview of the whole print, and a ribbon around the playhead. Its axis is the print time:
+`TimelineModel` holds every move of the print — a vertex, or the run of vertices an arc of one G-code line
+is split into, hidden line types and travels included — with its
+duration in the current time mode, summed in vertex order as `libvgcode::Viewer::get_estimated_time_at()`
+does, and the first move of each layer. The total on the axis can therefore differ from the summary's by
+the preparation time. The model, the ribbon's scale, the cursor and the playback hold no GL or toolkit
+state and are tested on their own (`test_timeline_model.cpp`).
+
+- The playhead is a move; its layer is the top of the range shown, and the range starts at a separate
+  layer, the In point, which follows the playhead when the playhead goes below it. Single layer mode keeps
+  the In point on the playhead's layer and gives the start it had back when it ends. Each frame,
+  `GLCanvas3D::_render_gcode_overlay()` hands the viewer the layers from the In point to the playhead's
+  layer, and the visible vertices up to the playhead's last vertex, only when one of them changed.
+- The overview spreads the print over its width by time: the height of the layer at each column, the
+  layers shown in the primary tint, the marks over the curve grouped by `group_ticks_by_position()` into a
+  badge with a list when they come too close, the frame of what the ribbon shows, the bracket of the In
+  point, the playhead and a ruler of round times. A click or a drag puts the playhead at that time;
+  hovering only tells the layer, its height, its start and its length.
+- The ribbon shows layers as clips around a playhead fixed at its centre. A clip is as wide as its time at
+  the zoom, but never narrower than a minimum, and where a layer's moves are wide enough to show apart the
+  same holds for each move (`RibbonScale`): time stays the axis, while any layer and any move shown can
+  be hit with the mouse whatever the length of the print. Positions on it are doubles, as at the zoom of
+  moves a long print runs to millions of pixels. Dragging the ribbon scrolls it under the playhead.
+- Marks stand on layers, as `TickCodeInfo` keeps them, and every change goes through its operations and
+  `EVT_CUSTOMEVT_TICKSCHANGED`, which store them in the plate's custom G-code for the project, the 3MF and the
+  export. They are added and opened from the buttons next to the layer, from a popover over the mark,
+  and from the context menu of a clip; a G-code file without a project and a print by object show them
+  without letting them change.
+- Playback moves the playhead by the real time of each frame times the speed, 1× to 1000×, and asks for the
+  next frame while it runs; any other move of the playhead stops it. While it runs the viewer counts as
+  interacting, so the reduced detail preference applies as when the camera is dragged.
+- Collapsed, the timeline keeps the row and the overview; whether it is collapsed and whether the playhead
+  snaps to layers are kept under `preview_timeline_collapsed` and `preview_timeline_snap`. Where the row
+  is too narrow, its items leave for a menu, the zoom first and the playback speed last.
+- The step keys keep their older configuration names (`layer_slider_up` and so on), so keys bound in earlier
+  versions carry over; P plays, Shift+I and Alt+Shift+I set and reset the In point.
+  The wheel steps layers over the overview and moves over the ribbon, five at a time with Shift, and
+  zooms the ribbon with Ctrl.

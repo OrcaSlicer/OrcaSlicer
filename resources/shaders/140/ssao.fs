@@ -8,6 +8,8 @@
 uniform sampler2D color_texture;
 uniform sampler2D depth_texture;
 uniform vec2 inv_tex_size;
+// Where the textures start in the window: the scene's viewport can stand over a bar along the bottom.
+uniform ivec2 viewport_origin;
 uniform float z_far;
 // The pass has no normal target to read, so the surface normal is reconstructed from the depth
 // buffer. inv_projection_matrix unprojects a pixel back into view space and up_view is world +Z
@@ -43,7 +45,7 @@ vec3 view_normal(ivec2 pixel, vec3 p)
 
 void main()
 {
-    ivec2 pixel = ivec2(gl_FragCoord.xy);
+    ivec2 pixel = ivec2(gl_FragCoord.xy) - viewport_origin;
     vec3 color = texture(color_texture, tex_coord).rgb;
 
     // Nothing was drawn here: occluding the background would only darken the gradient, and its

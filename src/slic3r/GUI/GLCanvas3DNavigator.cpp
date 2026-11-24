@@ -8,6 +8,8 @@
 
 #include "libslic3r/AppConfig.hpp"
 #include "libslic3r/BoundingBox.hpp"
+#include "libslic3r/Config.hpp"
+#include "libslic3r/PresetBundle.hpp"
 #include "slic3r/GUI/Camera.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/I18N.hpp"
@@ -139,6 +141,50 @@ std::vector<NavigatorToggleGroup> GLCanvas3D::_navigator_display_toggles()
     };
     std::vector<NavigatorToggleGroup> groups = {model, scene};
 
+    // What the preview menu of the classic sliders holds, for the timeline, which has no such menu.
+    if (preview && !m_gcode_viewer.classic_sliders()) {
+        NavigatorToggleGroup preview_group{_u8L_CONTEXT("Preview", "Navigator")};
+        // Both off means the full toolpaths are drawn while dragging.
+        const std::string drag_mode   = cfg->get("preview_reduced_detail_mode");
+        const auto        drag_toggle = [&](std::string label, const std::string& mode) {
+            const bool on = drag_mode == mode;
+            return NavigatorToggle{std::move(label), Indicator::Check, on,
+                                   [this, p, next = on ? std::string("off") : mode] { p->CallAfter([this, next] { apply_preview_reduced_detail_mode(next); }); }};
+        };
+        // TRN Preview menu toggle: what the sliced preview draws while the camera or a slider is dragged.
+        preview_group.toggles.push_back(drag_toggle(_u8L("Solid model while dragging"), "solid"));
+        // TRN Preview menu toggle: what the sliced preview draws while the camera or a slider is dragged.
+        preview_group.toggles.push_back(drag_toggle(_u8L("Shell only while dragging"), "shell"));
+        preview_group.toggles.push_back({_u8L("Dim lower layers"), Indicator::Check, m_gcode_viewer.is_dim_previous_layers(), [this, cfg] {
+                                             const bool dim = !m_gcode_viewer.is_dim_previous_layers();
+                                             cfg->set_bool("preview_dim_previous_layers", dim);
+                                             m_gcode_viewer.set_dim_previous_layers(dim);
+                                             m_dirty = true;
+                                         }});
+        // Belt printers: the raw machine-frame G-code instead of the designed (upright) view. The reload is deferred
+        // (CallAfter) so the preview is not rebuilt mid-render.
+        if (m_gcode_viewer.is_belt_view())
+            preview_group.toggles.push_back({_u8L("Show raw G-code"), Indicator::Visibility, !m_gcode_viewer.is_belt_show_designed(), [this, p] {
+                                                 m_gcode_viewer.toggle_belt_show_designed();
+                                                 p->CallAfter([p] { p->refresh_belt_view(); });
+                                             }});
+        // IDEX/IQEX printers: the same setting as View > Show IDEX/IQEX Toolhead, on by default.
+        const PresetBundle* bundle  = wxGetApp().preset_bundle;
+        const auto*         is_imex = bundle != nullptr ? bundle->printers.get_edited_preset().config.option<ConfigOptionBool>("is_imex") : nullptr;
+        if (is_imex != nullptr && is_imex->value) {
+            const bool toolhead_shown = cfg->get("show_imex_toolhead_boxes") != "false";
+            preview_group.toggles.push_back({_u8L("Toolhead"), Indicator::Visibility, toolhead_shown, [this, cfg, toolhead_shown] {
+                                                 cfg->set("show_imex_toolhead_boxes", toolhead_shown ? "false" : "true");
+                                                 m_dirty = true;
+                                             }});
+        }
+        preview_group.toggles.push_back({_u8L("G-code window"), Indicator::Visibility, wxGetApp().show_gcode_window(), [this] {
+                                             wxGetApp().toggle_show_gcode_window();
+                                             m_dirty = true;
+                                             request_extra_frame();
+                                         }});
+        groups.push_back(preview_group);
+    }
     return groups;
 }
 

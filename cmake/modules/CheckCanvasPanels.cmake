@@ -12,8 +12,8 @@ set(CANVAS_PANELS_EXEMPT
     ImGuiWrapper.cpp ImGuiWrapper.hpp
     # It keeps the texture of the toolkit's icons with the other OpenGL resources.
     OpenGLManager.cpp
-    # The preview and its rails draw through ImGuiWrapper and only lay out beside the panels by the toolkit's rectangles.
-    GCodeViewer.cpp GCodeViewer.hpp IMSlider.hpp
+    # The preview keeps the upstream position window of the classic sliders, drawn through ImGuiWrapper, and holds the panels.
+    GCodeViewer.cpp GCodeViewer.hpp
 )
 
 # The text with comments and string and character literals blanked, newlines kept, so that line

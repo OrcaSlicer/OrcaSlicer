@@ -15,9 +15,9 @@
 #include "libvgcode/include/Viewer.hpp"
 #include "slic3r/GUI/GCodePanelText.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
-#include "slic3r/GUI/IMSlider.hpp"
 #include "slic3r/GUI/PreviewOverlayLayout.hpp"
 #include "slic3r/GUI/PreviewPanelSlots.hpp"
+#include "slic3r/GUI/PreviewTimeline.hpp"
 #include "slic3r/GUI/CanvasUi/Context.hpp"
 #include "slic3r/GUI/CanvasUi/Types.hpp"
 
@@ -87,29 +87,14 @@ void GCodeViewer::bind_gcode_panel()
         const size_t vertex = first_vertex_from_line(m_viewer, line);
         if (vertex == m_viewer.get_vertices_count())
             return;
-        const libvgcode::PathVertex& v = m_viewer.get_vertex_at(vertex);
-        const int                    layer = int(v.layer_id);
-        if (m_layers_slider->GetLowerValue() > layer)
-            m_layers_slider->SetLowerValue(layer);
-        m_layers_slider->SetHigherValue(layer);
-        m_layers_slider->set_as_dirty();
-        m_pending_gcode_id = v.gcode_id;
+        if (classic_sliders()) {
+            const libvgcode::PathVertex& v = m_viewer.get_vertex_at(vertex);
+            show_up_to_layer(v.layer_id);
+            m_pending_gcode_id = v.gcode_id;
+        } else
+            m_timeline.jump_to_vertex(uint32_t(vertex));
         CanvasUi::Context::current()->request_frame();
     };
-}
-
-// The move slider follows a jump to a line once the layer slider has taken the layer, which loads that layer's moves.
-void GCodeViewer::apply_pending_gcode_jump()
-{
-    if (!m_pending_gcode_id || m_layers_slider->is_dirty())
-        return;
-    const std::vector<double>& ids = m_moves_slider->GetSliderAlternateValues();
-    const auto                 it  = std::lower_bound(ids.begin(), ids.end(), double(*m_pending_gcode_id));
-    if (it != ids.end()) {
-        m_moves_slider->SetHigherValue(int(it - ids.begin()));
-        m_moves_slider->set_as_dirty();
-    }
-    m_pending_gcode_id.reset();
 }
 
 PreviewPanelPlacement GCodeViewer::panel_place(PreviewPanel panel, const PreviewOverlayLayout& layout) const

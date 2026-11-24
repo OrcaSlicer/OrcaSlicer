@@ -36,7 +36,7 @@ A key press is looked up in the context of the window that received it.
 |--------------|-----------------------------------------------------------|-------------------------------|
 | `Global`     | `MainFrame`'s `wxEVT_CHAR_HOOK`, before any child sees it | New project, camera views     |
 | `Plater`     | `GLCanvas3D` of the 3D and assembly views                 | Arrange, gizmo activation     |
-| `Preview`    | `GLCanvas3D` of the G-code preview                        | One-layer mode, jump to layer |
+| `Preview`    | `GLCanvas3D` of the G-code preview                        | Timeline steps, playback, jump to layer |
 | `ObjectList` | the object list                                           | Copy, delete, auto drop       |
 | `Painting`   | `GLGizmosManager` while a painting gizmo is open          | Circle, sphere, fill tools    |
 
@@ -116,9 +116,14 @@ and undo repeat, for example; a toggle such as Tab does not. The record is share
 a shortcut can move the focus to another canvas while its key is still held; a key
 released while no canvas had the focus is dropped on the next press.
 
+The keys of the preview step the layers and the moves of whichever view is chosen, under names that fit both. Playing
+and the start of the range exist only on the timeline: with the classic sliders `GLCanvas3D::handle_shortcut()` passes
+them to `match()` as ignored, so a key the user bound to them and to something else in the preview reaches the other
+shortcut, and the shortcuts dialog leaves them out and describes the wheel of the sliders instead.
+
 A few shortcuts have `modifier_variants`: Shift or Ctrl added to their binding selects a
-step of the same action (1 mm and camera-space moves of the selection, five-step slider
-moves). Only a binding without Shift or Ctrl of its own has steps, so no two bindings
+step of the same action (1 mm and camera-space moves of the selection, five-step moves of
+the preview timeline). Only a binding without Shift or Ctrl of its own has steps, so no two bindings
 share one. `ShortcutRegistry::match()` looks the exact chord up first and only then, when
 nothing is bound to it, looks for such a shortcut whose binding is the chord minus those
 modifiers, reporting which were added; a binding on Ctrl+Shift+key therefore wins over

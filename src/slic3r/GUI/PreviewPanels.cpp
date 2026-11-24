@@ -40,7 +40,7 @@
 #include "slic3r/GUI/GLToolbar.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/I18N.hpp"
-#include "slic3r/GUI/IMSlider.hpp"
+#include "slic3r/GUI/PreviewTimeline.hpp"
 #include "slic3r/GUI/LegendModel.hpp"
 #include "slic3r/GUI/LegendPanel.hpp"
 #include "slic3r/GUI/LegendText.hpp"
@@ -291,9 +291,7 @@ void PreviewPanels::add_legend_scale(LegendModel& model)
         model.scale.times       = model.choice.mode == LegendMode::LayerTime;
         update_legend_values(model.scale);
         model.scale.filter = m_range_filter;
-        const bool whole = m_gcode.m_moves_slider->GetHigherValue() == m_gcode.m_moves_slider->GetMaxValue() &&
-                           m_gcode.m_layers_slider->GetLowerValue() == m_gcode.m_layers_slider->GetMinValue() &&
-                           m_gcode.m_layers_slider->GetHigherValue() == m_gcode.m_layers_slider->GetMaxValue();
+        const bool whole = m_gcode.shows_whole_print();
         if (!whole) {
             const libvgcode::PathVertex& vertex = m_gcode.m_viewer.get_current_vertex();
             if (model.scale.times) {
@@ -455,6 +453,7 @@ void PreviewPanels::bind()
 void PreviewPanels::refresh_preview()
 {
     m_gcode.update_moves_slider();
+    m_gcode.m_timeline.invalidate_view();
     wxGetApp().plater()->get_current_canvas3D()->set_as_dirty();
     CanvasUi::Context::current()->request_frame();
 }
@@ -552,15 +551,12 @@ void PreviewPanels::bind_focus()
 void PreviewPanels::bind_summary()
 {
     m_summary.go_to_layer = [this](int layer) {
-        const int value = std::max(0, layer - 1);
-        if (m_gcode.m_layers_slider->GetLowerValue() > value)
-            m_gcode.m_layers_slider->SetLowerValue(value);
-        m_gcode.m_layers_slider->SetHigherValue(value);
-        m_gcode.m_layers_slider->set_as_dirty();
+        m_gcode.show_up_to_layer(size_t(std::max(0, layer - 1)));
         CanvasUi::Context::current()->request_frame();
     };
     m_summary.set_stealth = [this](bool stealth) {
         m_gcode.m_viewer.set_time_mode(stealth ? libvgcode::ETimeMode::Stealth : libvgcode::ETimeMode::Normal);
+        m_gcode.update_timeline();
         wxGetApp().plater()->get_current_canvas3D()->set_as_dirty();
         CanvasUi::Context::current()->request_frame();
     };
@@ -628,7 +624,7 @@ void PreviewPanels::apply_ranges_layers()
 {
     const libvgcode::Interval whole{0, std::numeric_limits<size_t>::max()};
     const libvgcode::Interval wanted = m_legend.settings().range == LegendRange::VisibleLayers ? m_gcode.m_viewer.get_layers_view_range() : whole;
-    if (wanted == m_gcode.m_viewer.get_color_ranges_layers())
+    if (wanted == m_gcode.m_viewer.get_color_ranges_layers() || m_gcode.m_timeline.playing())
         return;
     const auto now = std::chrono::steady_clock::now();
     if (wanted != m_ranges_layers) {

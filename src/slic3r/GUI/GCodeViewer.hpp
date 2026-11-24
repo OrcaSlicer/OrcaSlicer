@@ -4,7 +4,10 @@
 #include "3DScene.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "libslic3r/GCode/ThumbnailData.hpp"
+#include "libslic3r/CustomGCode.hpp"
 #include "IMSlider.hpp"
+#include "PreviewPositionCard.hpp"
+#include "PreviewTimeline.hpp"
 #include "PreviewOverlayLayout.hpp"
 #include "PreviewPanelSlots.hpp"
 #include "GCodePanel.hpp"
@@ -60,6 +63,9 @@ class OpenGLManager;
 static const float GCODE_VIEWER_SLIDER_SCALE = 0.6f;
 static const float SLIDER_DEFAULT_RIGHT_MARGIN  = 10.0f;
 static const float SLIDER_DEFAULT_BOTTOM_MARGIN = 10.0f;
+// ORCA: match right margin to the vertical slider window width to prevent overlap.
+static inline const float SLIDER_RIGHT_MARGIN = IMSlider::vertical_slider_window_width();
+static const float SLIDER_BOTTOM_MARGIN = 64.0f;
 class PreviewPanels;
 
 class GCodeViewer
@@ -78,6 +84,10 @@ public:
               bool internal{ false };
             };
             std::vector<Item> data;
+            // The classic sliders' view: the chart over the colour levels of the speed scale.
+            std::pair<float, float> y_range = { 0.0f, 0.0f };
+            std::vector<std::pair<float, ColorRGBA>> levels;
+            int  plot(const char* label, const std::array<float, 2>& frame_size = { 0.0f, 0.0f });
             void plot(const ImVec2& size, float scale) const;
         };
 #endif // ENABLE_ACTUAL_SPEED_DEBUG
@@ -103,6 +113,7 @@ public:
             ActualSpeedImguiWidget m_actual_speed_imgui_widget;
 #endif // ENABLE_ACTUAL_SPEED_DEBUG
             CanvasUi::Rect m_panel_rect;
+            PreviewPositionCard m_card;
 
         public:
             float m_scale = 1.0f;
@@ -119,6 +130,12 @@ public:
             void set_high_precision_gcode(bool high_precision) { m_high_precision_gcode = high_precision; }
 
 #if ENABLE_ACTUAL_SPEED_DEBUG
+            void set_actual_speed_y_range(const std::pair<float, float>& y_range) {
+                m_actual_speed_imgui_widget.y_range = y_range;
+            }
+            void set_actual_speed_levels(const std::vector<std::pair<float, ColorRGBA>>& levels) {
+                m_actual_speed_imgui_widget.levels = levels;
+            }
             void set_actual_speed_data(const std::vector<ActualSpeedImguiWidget::Item>& data) {
                 m_actual_speed_imgui_widget.data = data;
             }
@@ -131,8 +148,10 @@ public:
             void set_color(const ColorRGBA& color) { m_model.set_color(color); }
 
             void render(int canvas_width, int canvas_height, const libvgcode::EViewType& view_type);
-            void render_position_window(const libvgcode::Viewer* viewer, const PreviewOverlayLayout& layout, int move_number, int move_count, const libvgcode::EViewType& view_type);
+            void render_position_card(const libvgcode::Viewer* viewer, const PreviewOverlayLayout& layout, const libvgcode::EViewType& view_type);
+            void render_position_window(const libvgcode::Viewer* viewer, int canvas_width, int canvas_height, const libvgcode::EViewType& view_type);
             const CanvasUi::Rect& panel_rect() const { return m_panel_rect; }
+            void                  clear_panel_rect() { m_panel_rect = CanvasUi::Rect(); }
             void on_change_color_mode(bool is_dark) { m_is_dark = is_dark; }
         };
 
@@ -145,7 +164,9 @@ public:
         // The tool marker at the current move, drawn in 3D.
         void render_marker(const bool has_render_path, int canvas_width, int canvas_height, const libvgcode::EViewType& view_type);
         // The marker's position window through ImGui and the G-code panel through CanvasUi.
-        void render_overlay(const bool has_render_path, const PreviewPanelPlacement& gcode_place, const libvgcode::Viewer* viewer, uint32_t gcode_id, const PreviewOverlayLayout& layout, int move_number, int move_count, const libvgcode::EViewType& view_type);
+        // A classic bottom above zero draws the classic sliders' position window, its bottom there, in place of the card.
+        void render_overlay(const bool has_render_path, const PreviewPanelPlacement& gcode_place, const libvgcode::Viewer* viewer, uint32_t gcode_id, const PreviewOverlayLayout& layout, const libvgcode::EViewType& view_type,
+                            int canvas_width, int classic_bottom);
     };
     struct ExtruderFilament
     {
@@ -273,8 +294,11 @@ private:
     std::vector<float> m_filament_diameters;
     std::vector<float> m_filament_densities;
     SequentialView m_sequential_view;
-    IMSlider* m_moves_slider;
-    IMSlider* m_layers_slider;
+    PreviewTimeline m_timeline;
+    mutable std::optional<bool> m_classic;
+    std::optional<uint32_t> m_pending_gcode_id;
+    IMSlider*       m_moves_slider{nullptr};
+    IMSlider*       m_layers_slider{nullptr};
 #if VGCODE_ENABLE_COG_AND_TOOL_MARKERS
     // whether or not to render the cog model with fixed screen size
     bool m_cog_marker_fixed_screen_size{ true };
@@ -367,7 +391,6 @@ private:
     PreviewPanelSlots   m_panel_slots{DEFAULT_PREVIEW_PANEL_SLOTS};
     // Where each panel was drawn last; empty while it is hidden.
     std::array<CanvasUi::Rect, PREVIEW_PANEL_COUNT> m_panel_rects{};
-    std::optional<uint32_t> m_pending_gcode_id;
     // The legend, the print summary and what they point at, see PreviewPanels.
     friend class PreviewPanels;
     std::unique_ptr<PreviewPanels> m_panels;
@@ -485,18 +508,34 @@ public:
     const SequentialView& get_sequential_view() const { return m_sequential_view; }
     void update_sequential_view_current(unsigned int first, unsigned int last);
 
-    /* BBS IMSlider */
-    IMSlider *get_moves_slider() { return m_moves_slider; }
-    IMSlider *get_layers_slider() { return m_layers_slider; }
+    PreviewTimeline& timeline() { return m_timeline; }
+    const PreviewTimeline& timeline() const { return m_timeline; }
+    // The moves of the whole print on the timeline, from the vertices and the times of the current time mode; none with the
+    // classic sliders, which do not use them.
+    void update_timeline();
+    bool      classic_sliders() const;
+    // Hands the layers shown to the view just chosen in the preferences.
+    void      apply_slider_style();
+    // The layers and the marks through whichever view is chosen.
+    size_t            layers_count() const;
+    size_t            top_layer() const;
+    bool              shows_whole_print() const;
+    void              show_up_to_layer(size_t layer);
+    CustomGCode::Info custom_gcodes() const;
+    // The timeline's collapsed state and snap, kept in the app config.
+    void              read_timeline_settings();
+    void              store_timeline_settings();
+    IMSlider* get_moves_slider() { return m_moves_slider; }
+    IMSlider* get_layers_slider() { return m_layers_slider; }
     // Shows layers `low`..`high` (slider ticks) with every move of the top one, as dragging the layer
     // slider's thumbs does: the upper thumb, then the lower one. Where the slider shows one layer at a
     // time the two are one, so that layer is `low`. Without `low` the upper thumb alone is moved, and the
     // slider brings the lower one to `high` as it does under the mouse: when `high` is at or below it,
     // and always where it shows one layer at a time.
     void show_layer_range(std::optional<int> low, int high);
-    void enable_moves_slider(bool enable) const;
-    void update_moves_slider(bool set_to_max = false);
-    void update_layers_slider_mode();
+    void      enable_moves_slider(bool enable) const;
+    void      update_moves_slider(bool set_to_max = false);
+    void      update_layers_slider_mode();
 
     const libvgcode::Interval& get_gcode_view_full_range() const { return m_viewer.get_view_full_range(); }
     const libvgcode::Interval& get_gcode_view_enabled_range() const { return m_viewer.get_view_enabled_range(); }
@@ -545,8 +584,8 @@ public:
     // ORCA: draw the toolpaths of translucent filament colors translucent
     void set_translucent_filaments(bool value) { m_viewer.set_translucent_filaments(value); }
 
-    // whether the mouse is holding either slider's handle
-    bool is_slider_dragging() const { return m_layers_slider->is_dragging() || m_moves_slider->is_dragging(); }
+    // Whether the sliders or the timeline move the scene: the mouse holds them, or the timeline plays the print.
+    bool is_slider_dragging() const;
     // while the user drags the camera or a slider, draw the reduced set, if the preference asks for one
     void set_interacting(bool interacting);
     bool is_reduced_detail() const { return m_viewer.is_reduced_detail(); }
@@ -601,11 +640,13 @@ private:
 
     // The preview panels this viewer places and feeds, in GCodeViewerPanels.cpp.
     void                  bind_gcode_panel();
-    void                  apply_pending_gcode_jump();
     bool                  is_panel_shown(PreviewPanel panel) const;
     PreviewPanelPlacement panel_place(PreviewPanel panel, const PreviewOverlayLayout& layout) const;
     void                  panel_drawn(PreviewPanel panel, const CanvasUi::Rect& rect);
-    void render_slider(const PreviewOverlayLayout& layout);
+    void render_timeline(const PreviewOverlayLayout& layout);
+    void render_classic_sliders(int canvas_width, int canvas_height);
+    void apply_pending_gcode_jump();
+    int  sequential_view_height(int canvas_height) const;
 };
 
 } // namespace GUI

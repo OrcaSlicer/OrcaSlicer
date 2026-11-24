@@ -29,6 +29,7 @@ constexpr uint8_t CANVAS      = PLATER | PREVIEW;
 constexpr int CTRL       = wxMOD_CONTROL;
 constexpr int SHIFT      = wxMOD_SHIFT;
 constexpr int CTRL_SHIFT = wxMOD_CONTROL | wxMOD_SHIFT;
+constexpr int ALT_SHIFT  = wxMOD_ALT | wxMOD_SHIFT;
 
 #ifdef __APPLE__
 // Cmd+Tab is the system application switcher, so cycling tabs uses the physical Control key.
@@ -122,14 +123,17 @@ constexpr std::array<ShortcutInfo, size_t(Shortcut::Count)> shortcut_table = {{
     SHORTCUT(GizmoBrimEars,     "gizmo_brim_ears",    L("Gizmo brim ears"),                                      PLATER, { 'E' }),
     SHORTCUT(GizmoDisplacement, "gizmo_displacement", L("Gizmo texture displacement painting"),                  PLATER, { 'D' }),
 
-    // Sliders
+    // Layers and moves, of the sliders or the timeline. The keys keep the config names of the sliders, so that keys the user bound carry over.
     SHORTCUT(GoToLayer,           "go_to_layer",           L("Jump to layer"),                                   PREVIEW, { 'G', SHIFT }),
-    STEPPING(LayerSliderUp,       "layer_slider_up",       L("Vertical slider - Move active thumb Up"),          PREVIEW, { WXK_UP }),
-    STEPPING(LayerSliderDown,     "layer_slider_down",     L("Vertical slider - Move active thumb Down"),        PREVIEW, { WXK_DOWN }),
-    STEPPING(MovesSliderLeft,     "moves_slider_left",     L("Horizontal slider - Move active thumb Left"),      PREVIEW, { WXK_LEFT }),
-    STEPPING(MovesSliderRight,    "moves_slider_right",    L("Horizontal slider - Move active thumb Right"),     PREVIEW, { WXK_RIGHT }),
-    REPEATING(MovesSliderStart,   "moves_slider_start",    L("Horizontal slider - Move to start position"),      PREVIEW, { WXK_HOME }),
-    REPEATING(MovesSliderEnd,     "moves_slider_end",      L("Horizontal slider - Move to last position"),       PREVIEW, { WXK_END }),
+    STEPPING(LayerSliderUp,       "layer_slider_up",       L("Next layer"),                                      PREVIEW, { WXK_UP }),
+    STEPPING(LayerSliderDown,     "layer_slider_down",     L("Previous layer"),                                  PREVIEW, { WXK_DOWN }),
+    STEPPING(MovesSliderLeft,     "moves_slider_left",     L("Previous move"),                                   PREVIEW, { WXK_LEFT }),
+    STEPPING(MovesSliderRight,    "moves_slider_right",    L("Next move"),                                       PREVIEW, { WXK_RIGHT }),
+    REPEATING(MovesSliderStart,   "moves_slider_start",    L("First move of the layer"),                         PREVIEW, { WXK_HOME }),
+    REPEATING(MovesSliderEnd,     "moves_slider_end",      L("Last move of the layer"),                          PREVIEW, { WXK_END }),
+    SHORTCUT(TimelinePlay,        "timeline_play",         L("Timeline - Play or stop"),                         PREVIEW, { 'P' }),
+    SHORTCUT(TimelineSetIn,    "timeline_set_in",    L("Timeline - Show the layers from the current one"), PREVIEW, { 'I', SHIFT }),
+    SHORTCUT(TimelineResetIn,  "timeline_reset_in",  L("Timeline - Show the layers from the first one"),   PREVIEW, { 'I', ALT_SHIFT }),
 
     // Painting tools
     SHORTCUT(PaintToolCircle,      "paint_tool_circle",       L("Circle"),                                       PAINTING, { 'C' }),
@@ -159,7 +163,7 @@ constexpr std::array<ShortcutInfo, size_t(Shortcut::Count)> shortcut_table = {{
     SHORTCUT(ToggleGcodeWindow,   "toggle_gcode_window",   L("On/Off G-code window"),                            PREVIEW, { 'C' }),
     SHORTCUT(ToggleLegend,        "toggle_legend",         L("On/Off legend"),                                   PREVIEW, {}),
     SHORTCUT(TogglePrintSummary,  "toggle_print_summary",  L("On/Off print summary"),                            PREVIEW, {}),
-    SHORTCUT(ToggleOneLayerMode,  "toggle_one_layer_mode", L("On/Off one layer mode of the vertical slider"),    PREVIEW, { 'L' }),
+    SHORTCUT(ToggleOneLayerMode,  "toggle_one_layer_mode", L("One layer only on/off"),                           PREVIEW, { 'L' }),
     SHORTCUT(ToggleBeltRawGcode,  "toggle_belt_raw_gcode", L("Show raw G-code (belt only)"),                     PREVIEW, { 'B' }),
 
     // Application
@@ -211,7 +215,7 @@ constexpr std::array<SectionInfo, size_t(ShortcutSection::Count)> section_table 
     { Shortcut::AddInstance,     L("Objects") },
     { Shortcut::Arrange,         L("Placement") },
     { Shortcut::GizmoMove,       L("Gizmos") },
-    { Shortcut::GoToLayer,       L("Sliders") },
+    { Shortcut::GoToLayer,       L("Layers and moves") },
     { Shortcut::PaintToolCircle, L("Painting tools") },
     { Shortcut::ViewDefault,     L("Camera") },
     { Shortcut::ShowLabels,      L("Display") },
@@ -281,6 +285,10 @@ std::vector<Shortcut> shortcuts_in(ShortcutContext context)
     return out;
 }
 
+std::vector<Shortcut> timeline_only_shortcuts() { return {Shortcut::TimelinePlay, Shortcut::TimelineSetIn, Shortcut::TimelineResetIn}; }
+
+bool classic_preview_navigation(const AppConfig& config) { return config.get("preview_navigation") != "timeline"; }
+
 ShortcutRegistry::ShortcutRegistry() { rebuild_index(); }
 
 KeyChord ShortcutRegistry::binding(Shortcut shortcut) const
@@ -305,7 +313,7 @@ std::string ShortcutRegistry::accelerator(Shortcut shortcut) const
     return chord.is_menu_accelerator() ? chord.to_string() : std::string();
 }
 
-std::optional<Shortcut> ShortcutRegistry::lookup(ShortcutContext context, const KeyChord& chord) const
+std::optional<Shortcut> ShortcutRegistry::lookup(ShortcutContext context, const KeyChord& chord, const std::vector<Shortcut>& ignored) const
 {
     if (!chord.valid())
         return std::nullopt;
@@ -313,19 +321,20 @@ std::optional<Shortcut> ShortcutRegistry::lookup(ShortcutContext context, const 
     if (it == m_index.end())
         return std::nullopt;
     for (Shortcut shortcut : it->second)
-        if (shortcut_info(shortcut).contexts & context_bit(context))
+        if ((shortcut_info(shortcut).contexts & context_bit(context)) && std::find(ignored.begin(), ignored.end(), shortcut) == ignored.end())
             return shortcut;
     return std::nullopt;
 }
 
-std::optional<ShortcutRegistry::Match> ShortcutRegistry::match(ShortcutContext context, const KeyChord& chord) const
+std::optional<ShortcutRegistry::Match> ShortcutRegistry::match(ShortcutContext context, const KeyChord& chord,
+                                                               const std::vector<Shortcut>& ignored) const
 {
-    if (const std::optional<Shortcut> exact = lookup(context, chord); exact.has_value())
+    if (const std::optional<Shortcut> exact = lookup(context, chord, ignored); exact.has_value())
         return Match{ *exact, 0 };
     if ((chord.modifiers & STEP_MODIFIERS) == 0)
         return std::nullopt;
     for (const ShortcutInfo& info : shortcut_table)
-        if (info.modifier_variants && (info.contexts & context_bit(context)))
+        if (info.modifier_variants && (info.contexts & context_bit(context)) && std::find(ignored.begin(), ignored.end(), info.id) == ignored.end())
             if (const int step = step_modifiers(chord, binding(info.id)); step != 0)
                 return Match{ info.id, step };
     return std::nullopt;

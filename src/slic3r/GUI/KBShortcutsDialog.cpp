@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <set>
 #include "GUI_App.hpp"
+#include "libslic3r/AppConfig.hpp"
 #include "wxExtensions.hpp"
 #include "MainFrame.hpp"
 #include "MsgDialog.hpp"
@@ -153,10 +154,16 @@ void KBShortcutsDialog::fill_pages()
     auto fixed = [](ShortcutSection section, std::vector<wxString> keys, const char* description) { return Row{ FixedKey{ std::move(keys), description }, section }; };
     auto mouse = [](ShortcutSection section, const wxString& button, const char* preference) { return Row{ MouseAction{ button, preference }, section }; };
     auto key   = [](const std::string& key) { return _L_CONTEXT(key, "Keyboard Shortcut"); };
-    auto page  = [this](const wxString& title, const wxString& caption, ShortcutContext context, std::vector<Row> fixed_rows) {
+    const bool classic = classic_preview_navigation(*wxGetApp().app_config);
+    auto timeline_only = [](Shortcut shortcut) {
+        const std::vector<Shortcut> only = timeline_only_shortcuts();
+        return std::find(only.begin(), only.end(), shortcut) != only.end();
+    };
+    auto page  = [this, classic, timeline_only](const wxString& title, const wxString& caption, ShortcutContext context, std::vector<Row> fixed_rows) {
         Page entry{ title, caption, context, {} };
         for (Shortcut shortcut : shortcuts_in(context))
-            entry.rows.push_back({ shortcut, shortcut_section(shortcut) });
+            if (!classic || !timeline_only(shortcut))
+                entry.rows.push_back({ shortcut, shortcut_section(shortcut) });
         entry.rows.insert(entry.rows.end(), fixed_rows.begin(), fixed_rows.end());
         std::stable_sort(entry.rows.begin(), entry.rows.end(), [](const Row& a, const Row& b) { return a.section < b.section; });
         m_pages.push_back(std::move(entry));
@@ -211,11 +218,19 @@ void KBShortcutsDialog::fill_pages()
         });
     }
 
-    page(_L("Preview"), _L("Available while the 3D view on the Preview tab has focus."), ShortcutContext::Preview, {
-        fixed(Section::Sliders, { shift_ctrl, any_key }, L("Move slider 5x faster")),
-        fixed(Section::Sliders, { shift_ctrl, wheel }, L("Scroll slider 5x faster")),
-        fixed(Section::Display, { alt, wheel }, L("Move section plane")),
-    });
+    if (classic)
+        page(_L("Preview"), _L("Available while the 3D view on the Preview tab has focus."), ShortcutContext::Preview, {
+            fixed(Section::Sliders, { shift_ctrl, any_key }, L("Move slider 5x faster")),
+            fixed(Section::Sliders, { shift_ctrl, wheel }, L("Scroll slider 5x faster")),
+            fixed(Section::Display, { alt, wheel }, L("Move section plane")),
+        });
+    else
+        page(_L("Preview"), _L("Available while the 3D view on the Preview tab has focus."), ShortcutContext::Preview, {
+            fixed(Section::Sliders, { shift_ctrl, any_key }, L("Step the timeline 5x faster")),
+            fixed(Section::Sliders, { shift, wheel }, L("Scroll the timeline 5x faster")),
+            fixed(Section::Sliders, { ctrl, wheel }, L("Zoom the ribbon of the timeline")),
+            fixed(Section::Display, { alt, wheel }, L("Move section plane")),
+        });
 }
 
 wxPanel* KBShortcutsDialog::create_page(wxWindow* parent, const Page& page)

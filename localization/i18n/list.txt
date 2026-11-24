@@ -156,6 +156,9 @@ src/slic3r/GUI/LegendPanel.cpp
 src/slic3r/GUI/LegendScaleView.cpp
 src/slic3r/GUI/PrintSummaryModel.cpp
 src/slic3r/GUI/PrintSummaryPanel.cpp
+src/slic3r/GUI/PreviewPositionCard.cpp
+src/slic3r/GUI/PreviewTimeline.cpp
+src/slic3r/GUI/PreviewTimelineDraw.cpp
 src/slic3r/GUI/AllPlatesStatsPanel.cpp
 src/slic3r/GUI/GLCanvas3D.cpp
 src/slic3r/GUI/GLCanvas3DNavigator.cpp

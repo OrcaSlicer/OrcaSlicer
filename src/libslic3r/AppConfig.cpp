@@ -224,6 +224,9 @@ void AppConfig::set_defaults()
     if (get("seq_top_layer_only").empty())
         set("seq_top_layer_only", "1");
 
+    if (get("preview_navigation") != "timeline")
+        set("preview_navigation", "classic");
+
     // what the preview draws while the user drags it
     {
         const std::string mode = get("preview_reduced_detail_mode");

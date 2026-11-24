@@ -28,7 +28,7 @@ class TickCodeInfo
     bool        m_suppress_minus = false;
     bool        m_use_default_colors = false;
 
-    std::vector<std::string>* m_colors{ nullptr };// reference to IMSlider::m_extruder_colors
+    std::vector<std::string>* m_colors{ nullptr };// reference to the extruder colours of the IMSlider or the PreviewTimeline that owns it
 
     std::string get_color_for_tick(TickCode tick, CustomGCode::Type type, const int extruder);
 

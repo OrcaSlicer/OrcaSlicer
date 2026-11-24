@@ -38,7 +38,8 @@ Points CameraUtils::project(const Camera &            camera,
 
     Points result;
     result.reserve(points.size());
-    int window_height = viewport[3];
+    // The viewport may start above the bottom of the window, as the preview's stands over its timeline; it reaches the top.
+    int window_height = viewport[1] + viewport[3];
 
     // convert to points --> loss precision
     for (int i = 0; i < projections.rows(); ++i) {
@@ -102,7 +103,7 @@ void CameraUtils::ray_from_screen_pos(const Camera &camera, const Vec2d &positio
 
 Vec3d CameraUtils::screen_point(const Camera &camera, const Vec2d &position)
 { 
-    double height = camera.get_viewport().data()[3];
+    double height = camera.get_viewport().data()[1] + camera.get_viewport().data()[3];
     // Y coordinate has opposit direction
     return Vec3d(position.x(), height - position.y(), 0.);
 }
