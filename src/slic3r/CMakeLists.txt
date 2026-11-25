@@ -539,6 +539,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/CanvasUi/Tabs.hpp
     GUI/CanvasUi/TextArea.cpp
     GUI/CanvasUi/TextArea.hpp
+    GUI/CanvasUi/TextField.cpp
+    GUI/CanvasUi/TextField.hpp
     GUI/CanvasUi/Theme.cpp
     GUI/CanvasUi/Theme.hpp
     GUI/CanvasUi/ToggleGroup.cpp

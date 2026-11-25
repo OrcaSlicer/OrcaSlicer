@@ -46,7 +46,7 @@ std::string ellipsize(const TextMeasure& measure, std::string_view text, float w
 // them. A label may carry an ImGui id after "##".
 std::string_view visible_label(std::string_view label);
 float button_width(const Metrics& metrics, const TextMeasure& measure, std::string_view label, ButtonSize size = ButtonSize::Default,
-                   bool with_icon = false);
+                   bool with_icon = false, bool with_chevron = false);
 float button_height(const Metrics& metrics, ButtonSize size = ButtonSize::Default);
 // Segments take the measure of their options' text, which turns bold when selected.
 float toggle_width(const Metrics& metrics, const TextMeasure& choices, std::string_view option);

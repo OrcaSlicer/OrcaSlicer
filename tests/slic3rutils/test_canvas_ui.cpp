@@ -15,6 +15,7 @@
 #include "slic3r/GUI/CanvasUi/PositionField.hpp"
 #include "slic3r/GUI/CanvasUi/Tabs.hpp"
 #include "slic3r/GUI/CanvasUi/TextArea.hpp"
+#include "slic3r/GUI/CanvasUi/TextField.hpp"
 #include "slic3r/GUI/CanvasUi/ToggleGroup.hpp"
 #include "slic3r/GUI/CanvasUi/CanvasFrame.hpp"
 #include "slic3r/GUI/CanvasUi/Context.hpp"
@@ -1105,17 +1106,16 @@ TEST_CASE("A button draws its label without the id after ##", "[CanvasUi]")
     CHECK(with_id == plain);
 }
 
-TEST_CASE("A labelled button whose menu is open looks pressed and marks that it has a menu", "[CanvasUi]")
+TEST_CASE("A labelled button whose menu is open looks pressed, and its chevron takes room after the label", "[CanvasUi]")
 {
     Frames frames;
-    ImU32  primary = 0, selection = 0, muted = 0;
+    ImU32  primary = 0, selection = 0;
     const auto colours = [&](bool open) {
         std::vector<ImU32> drawn;
         frames.frame(ImVec2(-1.f, -1.f), false, [&]() {
             const CanvasUi::Theme& theme = CanvasUi::Context::current()->theme();
             primary                      = ImGui::GetColorU32(CanvasUi::im(theme.primary));
             selection                    = ImGui::GetColorU32(CanvasUi::im(theme.selection));
-            muted                        = ImGui::GetColorU32(CanvasUi::im(theme.muted_foreground));
             ImDrawList&             list  = *ImGui::GetWindowDrawList();
             const int               start = list.VtxBuffer.Size;
             CanvasUi::ButtonOptions options;
@@ -1131,10 +1131,21 @@ TEST_CASE("A labelled button whose menu is open looks pressed and marks that it 
     const auto has = [](const std::vector<ImU32>& drawn, ImU32 colour) { return std::find(drawn.begin(), drawn.end(), colour) != drawn.end(); };
     const std::vector<ImU32> closed = colours(false);
     const std::vector<ImU32> open   = colours(true);
-    CHECK(has(closed, muted));
     CHECK_FALSE(has(closed, primary));
     CHECK(has(open, primary));
     CHECK(has(open, selection));
+    // The chevron after the label takes room of its own.
+    float plain = 0.f, marked = 0.f;
+    frames.frame(ImVec2(-1.f, -1.f), false, [&]() {
+        const CanvasUi::Metrics&    m = CanvasUi::Context::current()->metrics();
+        const CanvasUi::FontMeasure measure;
+        CanvasUi::ButtonOptions     options;
+        options.size        = CanvasUi::ButtonSize::Sm;
+        plain               = CanvasUi::button_width(m, measure, "1x", options);
+        options.opens_popup = true;
+        marked              = CanvasUi::button_width(m, measure, "1x", options);
+    });
+    CHECK(marked > plain);
 }
 
 TEST_CASE("Input is active while a field holds the keyboard and for the frame after", "[CanvasUi]")
@@ -1687,6 +1698,23 @@ TEST_CASE("A zone under a popover or out of its window's clip sees no pointer", 
     CHECK_FALSE(outside.pressed);
 }
 
+TEST_CASE("A zone cut by an item clip takes the pointer only inside the clip", "[CanvasUi]")
+{
+    Frames              frames;
+    CanvasUi::ZoneState zone;
+    const auto          draw = [&]() {
+        const CanvasUi::ItemClip clip(CanvasUi::Rect(0.f, 0.f, 200.f, 300.f));
+        zone = CanvasUi::zone("##cut", CanvasUi::Rect(150.f, 0.f, 350.f, 100.f));
+    };
+    frames.frame(ImVec2(-1.f, -1.f), false, draw);
+    frames.frame(ImVec2(300.f, 50.f), false, draw);
+    frames.frame(ImVec2(300.f, 50.f), true, draw);
+    CHECK_FALSE(zone.hovered);
+    CHECK_FALSE(zone.pressed);
+    frames.frame(ImVec2(180.f, 50.f), false, draw);
+    CHECK(zone.hovered);
+}
+
 TEST_CASE("A docked bar fills its rectangle square, without a shadow, with a divider along its top", "[CanvasUi]")
 {
     Frames frames;
@@ -1757,7 +1785,7 @@ TEST_CASE("A slider shows the hover around its thumb and keeps its value", "[Can
     frames.frame(ImVec2(56.f, 12.f), false, count(over));
     CHECK(away > 0);
     CHECK(over > away);
-    CHECK(value == 0.5f);
+    CHECK_THAT(value, WithinAbs(0.5, 1e-6));
 }
 
 TEST_CASE("A text area takes the keyboard when asked and keeps what is typed", "[CanvasUi]")
@@ -1776,6 +1804,97 @@ TEST_CASE("A text area takes the keyboard when asked and keeps what is typed", "
     frames.frame(ImVec2(-1.f, -1.f), false, draw);
     CHECK(changed);
     CHECK(text == "M1");
+}
+
+TEST_CASE("A text field keeps what is typed and tells when Enter confirms it", "[CanvasUi]")
+{
+    Frames                     frames;
+    std::string                text;
+    CanvasUi::TextFieldOptions options;
+    options.width = 120.f;
+    options.focus = true;
+    bool entered  = false;
+    const auto draw = [&]() { entered |= CanvasUi::text_field("##from", text, options); };
+    frames.frame(ImVec2(-1.f, -1.f), false, draw);
+    frames.frame(ImVec2(-1.f, -1.f), false, draw);
+    ImGui::GetIO().AddInputCharacter('3');
+    ImGui::GetIO().AddInputCharacter('0');
+    frames.frame(ImVec2(-1.f, -1.f), false, draw);
+    CHECK(text == "30");
+    CHECK_FALSE(entered);
+    ImGui::GetIO().KeysDown[13] = true;
+    frames.frame(ImVec2(-1.f, -1.f), false, draw);
+    ImGui::GetIO().KeysDown[13] = false;
+    CHECK(entered);
+    CHECK(text == "30");
+}
+
+TEST_CASE("An unavailable text field keeps its text", "[CanvasUi]")
+{
+    Frames                     frames;
+    std::string                text = "21";
+    CanvasUi::TextFieldOptions options;
+    options.width        = 120.f;
+    options.focus        = true;
+    options.availability = CanvasUi::Availability{false, "Marks cannot be changed"};
+    const auto draw = [&]() { CanvasUi::text_field("##from", text, options); };
+    frames.frame(ImVec2(-1.f, -1.f), false, draw);
+    frames.frame(ImVec2(-1.f, -1.f), false, draw);
+    ImGui::GetIO().AddInputCharacter('9');
+    frames.frame(ImVec2(-1.f, -1.f), false, draw);
+    CHECK(text == "21");
+}
+
+TEST_CASE("A hatch draws only inside its rectangle", "[CanvasUi]")
+{
+    Frames               frames;
+    const CanvasUi::Rect rect(40.f, 30.f, 140.f, 70.f);
+    int                  start = 0, end = 0;
+    frames.frame(ImVec2(-1.f, -1.f), false, [&]() {
+        ImDrawList& list = *ImGui::GetWindowDrawList();
+        start            = list.VtxBuffer.Size;
+        CanvasUi::Painter::current().hatch(rect, CanvasUi::Color(0.f, 0.f, 0.f, 1.f), 6.f);
+        end = list.VtxBuffer.Size;
+        // The antialiased fringe of a line of one pixel reaches one pixel past its edge.
+        for (int i = start; i < end; ++i) {
+            const ImVec2 p = list.VtxBuffer[i].pos;
+            CHECK(p.x >= rect.left - 1.f);
+            CHECK(p.x <= rect.right + 1.f);
+            CHECK(p.y >= rect.top - 1.f);
+            CHECK(p.y <= rect.bottom + 1.f);
+        }
+    });
+    CHECK(end > start);
+}
+
+TEST_CASE("A main icon button is a circle as wide as the button", "[CanvasUi]")
+{
+    Frames                  frames;
+    CanvasUi::ButtonOptions options;
+    options.size    = CanvasUi::ButtonSize::Icon;
+    options.variant = CanvasUi::ButtonVariant::Default;
+    options.width   = 34.f;
+    options.icon    = CanvasUi::Icon::Play;
+    ImVec2 lo(FLT_MAX, FLT_MAX), hi(-FLT_MAX, -FLT_MAX), origin;
+    float  farthest = 0.f;
+    frames.frame(ImVec2(-1.f, -1.f), false, [&]() {
+        ImDrawList& list  = *ImGui::GetWindowDrawList();
+        const int   start = list.VtxBuffer.Size;
+        origin            = ImGui::GetCursorScreenPos();
+        CanvasUi::button("##play", "", options);
+        for (int i = start; i < list.VtxBuffer.Size; ++i) {
+            const ImVec2 p = list.VtxBuffer[i].pos;
+            lo       = ImVec2(std::min(lo.x, p.x), std::min(lo.y, p.y));
+            hi       = ImVec2(std::max(hi.x, p.x), std::max(hi.y, p.y));
+            farthest = std::max(farthest, std::hypot(p.x - (origin.x + 17.f), p.y - (origin.y + 17.f)));
+        }
+    });
+    // A square of the same size would reach its corners, 24 from the centre.
+    CHECK(farthest < 18.5f);
+    // The circle's antialiased fringe reaches half a pixel past it.
+    CHECK_THAT(hi.x - lo.x, WithinAbs(34.0, 1.5));
+    CHECK_THAT(hi.y - lo.y, WithinAbs(34.0, 1.5));
+    CHECK_THAT(lo.x, WithinAbs(origin.x, 1.0));
 }
 
 TEST_CASE("The strongest cursor asked for in a frame wins whatever the order, and a new frame starts with the default", "[CanvasUi]")

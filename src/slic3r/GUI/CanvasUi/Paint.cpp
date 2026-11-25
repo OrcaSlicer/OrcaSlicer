@@ -1,5 +1,6 @@
 #include "Paint.hpp"
 
+#include <algorithm>
 #include <functional>
 #include <cfloat>
 #include <cstddef>
@@ -128,6 +129,22 @@ void Painter::fill_gradient(const Rect& rect, const std::vector<Color>& stops, G
 void Painter::line(const Point& a, const Point& b, const Color& color, float width) const
 {
     m_list->AddLine(CanvasUi::im(a), CanvasUi::im(b), u32(color), width);
+}
+
+void Painter::hatch(const Rect& rect, const Color& color, float step, float width) const
+{
+    if (step <= 0.f || rect.width() <= 0.f || rect.height() <= 0.f)
+        return;
+    // Half the line and half its antialiased fringe, which a diagonal end pushes past the line along both axes.
+    const float inset = 0.5f * width + 0.5f;
+    const Rect  r(rect.left + inset, rect.top + inset, rect.right - inset, rect.bottom - inset);
+    // Each line holds x + y = c; it runs from where it enters the rectangle to where it leaves.
+    for (float c = r.left + r.top + step; c < r.right + r.bottom; c += step) {
+        const float x0 = std::max(r.left, c - r.bottom);
+        const float x1 = std::min(r.right, c - r.top);
+        if (x1 > x0)
+            line(Point(x0, c - x0), Point(x1, c - x1), color, width);
+    }
 }
 
 void Painter::divider(float left, float right, float bottom) const

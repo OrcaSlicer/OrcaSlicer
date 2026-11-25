@@ -56,13 +56,14 @@ std::string ellipsize(const TextMeasure& measure, std::string_view text, float w
 
 std::string_view visible_label(std::string_view label) { return label.substr(0, label.find("##")); }
 
-float button_width(const Metrics& metrics, const TextMeasure& measure, std::string_view label, ButtonSize size, bool with_icon)
+float button_width(const Metrics& metrics, const TextMeasure& measure, std::string_view label, ButtonSize size, bool with_icon, bool with_chevron)
 {
     if (size == ButtonSize::Icon)
         return metrics.icon_button;
     const bool  is_small = size == ButtonSize::Sm;
-    const float icon  = with_icon ? (is_small ? metrics.small_button_icon : metrics.button_icon) + metrics.button_icon_gap : 0.f;
-    return measure.width(visible_label(label)) + icon + 2.f * (is_small ? metrics.small_button_padding : metrics.button_padding);
+    const float glyph    = (is_small ? metrics.small_button_icon : metrics.button_icon) + metrics.button_icon_gap;
+    return measure.width(visible_label(label)) + (with_icon ? glyph : 0.f) + (with_chevron ? glyph : 0.f) +
+           2.f * (is_small ? metrics.small_button_padding : metrics.button_padding);
 }
 
 float button_height(const Metrics& metrics, ButtonSize size)

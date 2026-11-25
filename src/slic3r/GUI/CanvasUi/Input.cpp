@@ -7,6 +7,7 @@
 
 #include "Context.hpp"
 #include "ImGuiBridge.hpp"
+#include "Types.hpp"
 
 namespace Slic3r {
 namespace GUI {

@@ -32,6 +32,8 @@ public:
     // Through the stops spaced evenly from the left or top edge to the right or bottom edge.
     void fill_gradient(const Rect& rect, const std::vector<Color>& stops, GradientAxis axis) const;
     void line(const Point& a, const Point& b, const Color& color, float width = 1.f) const;
+    // Rising diagonal lines step apart, each cut at the rectangle's edges, so nothing is drawn past them.
+    void hatch(const Rect& rect, const Color& color, float step, float width = 1.f) const;
     // A divider of one outline in the border colour, along the bottom of the band that ends at bottom.
     void divider(float left, float right, float bottom) const;
     void polyline(const std::vector<Point>& points, const Color& color, float width, bool closed) const;

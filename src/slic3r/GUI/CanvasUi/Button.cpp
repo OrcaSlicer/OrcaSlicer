@@ -33,7 +33,14 @@ bool icon_button(const char* id, const ButtonOptions& options)
     const Hit      h    = hit(id, ImVec2(side, side), options.availability);
     ImDrawList&    list = *ImGui::GetWindowDrawList();
 
-    if (options.pressed) {
+    const ImVec2 center(0.5f * (h.min.x + h.max.x), 0.5f * (h.min.y + h.max.y));
+    const bool   main = options.variant == ButtonVariant::Default;
+    if (main) {
+        const Color base = options.availability.enabled ? t.primary_strong : t.secondary;
+        const Color fill = h.held ? blend_over(t.accent, blend_over(t.accent, base)) : h.hovered ? blend_over(t.accent, base) : base;
+        list.AddCircleFilled(center, 0.5f * side, u32(fill), 32);
+    }
+    else if (options.pressed) {
         fill_rounded(list, h.min, h.max, u32(h.hovered ? blend_over(t.accent, t.selection) : t.selection), m.icon_button_radius);
         stroke_rounded(list, h.min, h.max, u32(t.primary), m.icon_button_radius, m.outline);
     }
@@ -41,9 +48,9 @@ bool icon_button(const char* id, const ButtonOptions& options)
         fill_rounded(list, h.min, h.max, u32(t.selection), m.icon_button_radius);
     else if (h.hovered)
         fill_rounded(list, h.min, h.max, u32(t.accent), m.icon_button_radius);
-    const Color ink = !options.availability.enabled ? t.disabled_foreground : options.pressed ? t.primary_strong : t.foreground;
+    const Color ink = !options.availability.enabled ? t.disabled_foreground : main ? t.primary_foreground : options.pressed ? t.primary_strong : t.foreground;
     if (options.icon)
-        draw_icon(list, *options.icon, ImVec2(0.5f * (h.min.x + h.max.x), 0.5f * (h.min.y + h.max.y)), side * (m.button_icon / m.icon_button), u32(ink));
+        draw_icon(list, *options.icon, center, side * (m.button_icon / m.icon_button), u32(ink));
     if (options.has_popup) {
         const float  inset  = m.menu_indicator_inset;
         const ImVec2 corner(h.max.x - inset, h.max.y - inset);
@@ -71,7 +78,7 @@ bool button(const char* id, const std::string& label, const ButtonOptions& optio
     const float            text_w       = measure.width(text);
     const float            icon_w       = options.icon ? (is_small ? m.small_button_icon : m.button_icon) : 0.f;
     const float            radius  = is_small ? m.small_button_radius : m.control_radius;
-    const ImVec2           size(options.width > 0.f ? options.width : button_width(m, measure, label, options.size, options.icon.has_value()),
+    const ImVec2           size(options.width > 0.f ? options.width : button_width(m, measure, label, options.size, options.icon.has_value(), options.chevron),
                                 button_height(m, options.size));
     const Hit   h    = hit(id, size, availability);
     ImDrawList& list = *ImGui::GetWindowDrawList();
@@ -106,13 +113,17 @@ bool button(const char* id, const std::string& label, const ButtonOptions& optio
         stroke_rounded(list, h.min, h.max, u32(t.primary), radius, m.outline);
     else if (options.variant == ButtonVariant::Secondary)
         stroke_rounded(list, h.min, h.max, u32(t.input), radius, m.outline);
-    const float content = (icon_w > 0.f ? icon_w + m.button_icon_gap : 0.f) + text_w;
+    const float glyph_w = is_small ? m.small_button_icon : m.button_icon;
+    const float chevron = options.chevron ? m.button_icon_gap + glyph_w : 0.f;
+    const float content = (icon_w > 0.f ? icon_w + m.button_icon_gap : 0.f) + text_w + chevron;
     const float left    = 0.5f * (h.min.x + h.max.x - content);
     const float middle  = 0.5f * (h.min.y + h.max.y);
     if (options.icon)
         draw_icon(list, *options.icon, ImVec2(left + .5f * icon_w, middle), icon_w, u32(ink));
-    const float text_x = left + content - text_w;
+    const float text_x = left + content - chevron - text_w;
     list.AddText(ImVec2(text_x, middle - .5f * measure.line_height()), u32(ink), text.data(), text.data() + text.size());
+    if (options.chevron)
+        draw_icon(list, Icon::ChevronDown, ImVec2(left + content - .5f * glyph_w, middle), glyph_w, u32(ink));
     if (options.has_popup) {
         const float  inset  = m.menu_indicator_inset;
         const ImVec2 corner(h.max.x - inset, h.max.y - inset);
