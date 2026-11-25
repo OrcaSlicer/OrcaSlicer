@@ -350,7 +350,7 @@ void PreviewTimeline::draw_transport(const Areas& a)
 
     const CanvasUi::Rect layer_rect(x, a.row.top, x + layer_width, a.row.bottom);
     text_slot(x, layer_text, layer_width, t.foreground);
-    const CanvasUi::ZoneState layer_zone = CanvasUi::zone("##layer_value", layer_rect);
+    const CanvasUi::ZoneState layer_zone = CanvasUi::zone("##layer_value", layer_rect, CanvasUi::Cursor::Pointer);
     if (layer_zone.released)
         open_go_to_layer();
     if (layer_zone.hovered)
@@ -519,7 +519,7 @@ void PreviewTimeline::draw_overview(const Areas& a)
             paint.text(font, CanvasUi::Point(x - 0.5f * font.width(count), marks_y - 0.5f * font.size()), t.tooltip_foreground, count);
         }
         CanvasUi::ScopedId     scope(int(group.first));
-        const CanvasUi::ZoneState z = CanvasUi::zone("##mark", area);
+        const CanvasUi::ZoneState z = CanvasUi::zone("##mark", area, group.count == 1 ? CanvasUi::Cursor::Pointer : CanvasUi::Cursor::Default);
         if (z.hovered && !m_list_open) {
             m_list_layers.clear();
             for (size_t i = group.first; i < group.first + group.count; ++i)
@@ -543,16 +543,14 @@ void PreviewTimeline::draw_overview(const Areas& a)
     }
 
     const CanvasUi::Rect      bracket_area(bracket_x - 0.5f * target, c.top, bracket_x + 0.5f * target, c.bottom);
-    const CanvasUi::ZoneState bracket = CanvasUi::zone("##bracket", bracket_area);
-    if (bracket.hovered || m_drag == Drag::Bracket)
-        CanvasUi::Context::current()->request_cursor(CanvasUi::Cursor::ResizeHorizontal);
+    const CanvasUi::ZoneState bracket = CanvasUi::zone("##bracket", bracket_area, CanvasUi::Cursor::ResizeHorizontal);
     if (bracket.hovered && m_drag == Drag::None)
         CanvasUi::tooltip_for("##bracket_tip", _u8L("Start of the shown layers"), key(Shortcut::TimelineSetStart));
     if (bracket.pressed)
         m_drag = Drag::Bracket;
 
     const CanvasUi::Rect      area(c.left, c.top, c.right, a.overview.bottom);
-    const CanvasUi::ZoneState z     = CanvasUi::zone("##overview", area);
+    const CanvasUi::ZoneState z     = CanvasUi::zone("##overview", area, CanvasUi::Cursor::ResizeHorizontal);
     const CanvasUi::Pointer   mouse = CanvasUi::pointer();
     if (z.pressed && m_drag == Drag::None)
         m_drag = Drag::Overview;
@@ -655,7 +653,7 @@ void PreviewTimeline::draw_ribbon(const Areas& a)
     paint.fill_rect(pill, t.tooltip, radius);
     paint.text(font, CanvasUi::Point(pill.left + m.px(CanvasUi::space<6>()), pill.top + m.px(CanvasUi::space<2>())), t.tooltip_foreground, label);
 
-    const CanvasUi::ZoneState z     = CanvasUi::zone("##ribbon", r);
+    const CanvasUi::ZoneState z     = CanvasUi::zone("##ribbon", r, CanvasUi::Cursor::ResizeHorizontal);
     const CanvasUi::Pointer   mouse = CanvasUi::pointer();
     if (z.pressed && m_drag == Drag::None) {
         m_drag              = Drag::Ribbon;

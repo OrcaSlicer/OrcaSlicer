@@ -625,8 +625,10 @@ void Navigator3D::render(Camera& camera, const NavigatorFrame& frame)
     } else if (!m_press && mouse_free && !frame.blocked)
         hovered = hovered_target(projection, mouse, bed);
     draw_cube(projection, frame, hovered, card);
-    if (m_press || hovered >= 0 || bed)
+    if (m_press || hovered >= 0 || bed) {
         CanvasUi::capture_mouse();
+        CanvasUi::Context::current()->request_cursor(CanvasUi::Cursor::Pointer);
+    }
     if (!m_press)
         cube_tooltip(frame, hovered);
 

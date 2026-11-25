@@ -139,7 +139,7 @@ public:
         const float                  bar    = m_s.bar_height;
         const LegendAxis axis(scale.min, scale.max, scale.logarithmic, m_bins, left, right, m_s.widest_bin);
         const CanvasUi::ZoneState zone =
-            CanvasUi::zone("##brush", CanvasUi::Rect(left, top - hist, right, top + bar + m_s.brush_under_bar));
+            CanvasUi::zone("##brush", CanvasUi::Rect(left, top - hist, right, top + bar + m_s.brush_under_bar), CanvasUi::Cursor::Pointer);
         const auto limits = limit_labels(axis, right, top - above);
         if (shown) {
             // The labels over the bars keep clear of the profile's limits and of the edges of the range.
