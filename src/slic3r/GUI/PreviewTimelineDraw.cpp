@@ -349,8 +349,14 @@ void PreviewTimeline::draw_transport(const Areas& a)
     }
 
     const CanvasUi::Rect layer_rect(x, a.row.top, x + layer_width, a.row.bottom);
-    text_slot(x, layer_text, layer_width, t.foreground);
     const CanvasUi::ZoneState layer_zone = CanvasUi::zone("##layer_value", layer_rect, CanvasUi::Cursor::Pointer);
+    if (layer_zone.held || layer_zone.hovered) {
+        const float pad = m.px(CanvasUi::space<4>());
+        const float top = std::round(0.5f * (a.row.top + a.row.bottom - side));
+        paint.fill_rect(CanvasUi::Rect(std::round(x) - pad, top, std::round(x) + layer_width + pad, top + side), layer_zone.held ? t.selection : t.accent,
+                        m.icon_button_radius);
+    }
+    text_slot(x, layer_text, layer_width, t.foreground);
     if (layer_zone.released)
         open_go_to_layer();
     if (layer_zone.hovered)
@@ -507,8 +513,13 @@ void PreviewTimeline::draw_overview(const Areas& a)
     for (const TickGroup& group : group_ticks_by_position(positions, badge + m.px(CanvasUi::space<2>()))) {
         const float          x    = std::round(group.pos);
         const CanvasUi::Rect area(x - 0.5f * target, a.overview.top, x + 0.5f * target, c.top);
+        CanvasUi::ScopedId     scope(int(group.first));
+        const CanvasUi::ZoneState z = CanvasUi::zone("##mark", area, group.count == 1 ? CanvasUi::Cursor::Pointer : CanvasUi::Cursor::Default);
         if (group.count == 1) {
             const auto it = ticks[group.first];
+            if (z.held || z.hovered)
+                paint.fill_rect(CanvasUi::Rect(x - 0.5f * badge, marks_y - 0.5f * badge, x + 0.5f * badge, marks_y + 0.5f * badge),
+                                z.held ? t.selection : t.accent, m.px(CanvasUi::Radius::sm));
             paint.line(CanvasUi::Point(x, marks_y), CanvasUi::Point(x, c.top), CanvasUi::faded(m_marks.color(it), 0.7f), m.outline);
             draw_mark_glyph(CanvasUi::Point(x, marks_y), it->type, m_marks.color(it), radius);
         } else {
@@ -518,8 +529,6 @@ void PreviewTimeline::draw_overview(const Areas& a)
             paint.fill_rect(pill, t.tooltip, m.px(CanvasUi::Radius::sm));
             paint.text(font, CanvasUi::Point(x - 0.5f * font.width(count), marks_y - 0.5f * font.size()), t.tooltip_foreground, count);
         }
-        CanvasUi::ScopedId     scope(int(group.first));
-        const CanvasUi::ZoneState z = CanvasUi::zone("##mark", area, group.count == 1 ? CanvasUi::Cursor::Pointer : CanvasUi::Cursor::Default);
         if (z.hovered && !m_list_open) {
             m_list_layers.clear();
             for (size_t i = group.first; i < group.first + group.count; ++i)
