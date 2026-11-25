@@ -53,6 +53,8 @@ Hit hit(const char* id, const ImVec2& size, const Availability& availability)
     h.held    = availability.enabled && ImGui::IsItemActive();
     if (h.clicked)
         Context::current()->request_frame();
+    if (h.hovered || h.held)
+        Context::current()->request_cursor(Cursor::Pointer);
     return h;
 }
 
@@ -109,6 +111,12 @@ void focus_ring()
         return;
     const Metrics& m = metrics();
     stroke_rounded(*ImGui::GetWindowDrawList(), ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), u32(theme().primary), m.control_radius, m.focus_ring);
+}
+
+void text_cursor(const Availability& availability)
+{
+    if (availability.enabled && (ImGui::IsItemHovered() || (ImGui::IsItemActive() && ImGui::IsMouseDown(ImGuiMouseButton_Left))))
+        Context::current()->request_cursor(Cursor::Text);
 }
 
 } // namespace detail

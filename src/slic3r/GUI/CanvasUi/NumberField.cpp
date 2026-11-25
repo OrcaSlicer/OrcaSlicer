@@ -58,6 +58,7 @@ bool number_field(const char* id, long long& value, const NumberFieldOptions& op
     const ImGuiInputTextFlags flags = ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll | ImGuiInputTextFlags_CallbackCharFilter |
                                       (availability.enabled ? ImGuiInputTextFlags_None : ImGuiInputTextFlags_ReadOnly);
     const bool confirmed = ImGui::InputText(id, buffer, sizeof(buffer), flags, digits_only) && availability.enabled;
+    text_cursor(availability);
     if (!availability.enabled)
         ImGui::PopStyleColor();
     focus_ring();
@@ -95,6 +96,7 @@ bool number_field(const char* id, double& value, int decimals, const NumberField
     const ImGuiInputTextFlags flags = ImGuiInputTextFlags_AutoSelectAll | ImGuiInputTextFlags_CallbackCharFilter |
                                       (availability.enabled ? ImGuiInputTextFlags_None : ImGuiInputTextFlags_ReadOnly);
     const bool edited = ImGui::InputText(id, buffer, sizeof(buffer), flags, decimal_only) && availability.enabled;
+    text_cursor(availability);
     if (!availability.enabled)
         ImGui::PopStyleColor();
     focus_ring();

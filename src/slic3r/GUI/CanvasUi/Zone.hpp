@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Context.hpp"
 #include "Types.hpp"
 
 namespace Slic3r {
@@ -18,7 +19,8 @@ struct ZoneState
     bool double_clicked{false};
 };
 
-ZoneState zone(const char* id, const Rect& rect);
+// The cursor is shown while the area is hovered or held.
+ZoneState zone(const char* id, const Rect& rect, Cursor cursor = Cursor::Default);
 
 } // namespace CanvasUi
 } // namespace GUI

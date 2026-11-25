@@ -3485,10 +3485,15 @@ void GLCanvas3D::_render_frame(bool scene_dirty, bool only_init)
     ImDrawData* draw_data = wxGetApp().imgui()->end_frame();
     m_overlay_dirty |= active_id != ImGui::GetActiveID();
     ui_frame.end();
-    if (ui_frame.cursor() == CanvasUi::Cursor::ResizeHorizontal)
-        set_cursor(ResizeHorizontal);
-    else if (m_cursor_type == ResizeHorizontal)
-        set_cursor(Standard);
+    switch (ui_frame.cursor()) {
+    case CanvasUi::Cursor::Pointer: set_cursor(Hand); break;
+    case CanvasUi::Cursor::Text: set_cursor(TextInput); break;
+    case CanvasUi::Cursor::ResizeHorizontal: set_cursor(ResizeHorizontal); break;
+    case CanvasUi::Cursor::Default:
+        if (m_cursor_type == Hand || m_cursor_type == TextInput || m_cursor_type == ResizeHorizontal)
+            set_cursor(Standard);
+        break;
+    }
     // A toolkit request redraws the overlay only; a camera the overlay turns changes the scene cache
     // key, which redraws the scene as well.
     if (ui_frame.frame_requested())
@@ -7298,6 +7303,8 @@ void GLCanvas3D::set_cursor(ECursorType type)
         case Standard: { m_canvas->SetCursor(*wxSTANDARD_CURSOR); break; }
         case Cross: { m_canvas->SetCursor(*wxCROSS_CURSOR); break; }
         case ResizeHorizontal: { m_canvas->SetCursor(wxCursor(wxCURSOR_SIZEWE)); break; }
+        case Hand: { m_canvas->SetCursor(wxCursor(wxCURSOR_HAND)); break; }
+        case TextInput: { m_canvas->SetCursor(wxCursor(wxCURSOR_IBEAM)); break; }
         }
 
         m_cursor_type = type;

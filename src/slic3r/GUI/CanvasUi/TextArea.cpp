@@ -32,6 +32,7 @@ bool text_area(const char* id, std::string& text, const TextAreaOptions& options
         ImGui::SetKeyboardFocusHere();
     const ImGuiInputTextFlags flags = availability.enabled ? ImGuiInputTextFlags_None : ImGuiInputTextFlags_ReadOnly;
     const bool edited = ImGui::InputTextMultiline(id, &text, im(options.size), flags) && availability.enabled;
+    text_cursor(availability);
     if (mono != nullptr)
         ImGui::PopFont();
     if (!availability.enabled)

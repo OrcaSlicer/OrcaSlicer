@@ -693,8 +693,11 @@ public:
     {
         Standard,
         Cross,
-        // ORCA: over a panel's part that drags sideways, as the edges of the legend's range
-        ResizeHorizontal
+        // ORCA: what the toolkit's panels ask for over their parts: one that drags sideways, as the edges of the legend's
+        // range, one that is clicked, and a text field
+        ResizeHorizontal,
+        Hand,
+        TextInput
     };
 
     struct ArrangeSettings

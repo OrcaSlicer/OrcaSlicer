@@ -39,6 +39,8 @@ void pop_field_style();
 void push_popup_style();
 void pop_popup_style();
 void focus_ring();
+// Over the text field drawn last, and while a selection is dragged in it.
+void text_cursor(const Availability& availability);
 
 } // namespace detail
 

@@ -191,6 +191,24 @@ only the ones above it.
    another's frame does not leave the outer one without its context. It is in `CanvasFrame.hpp` too, so a
    panel cannot make a context of its own current.
 
+## The cursor
+
+The pointer shape tells what the part under it does: a hand over what takes a click, a text cursor over a
+field, the sideways arrows over what drags sideways, the arrow everywhere else, including over what is
+unavailable or only shows a tooltip. A part that is clicked but does not look like a control, such as a
+row of the legend, a mark on the timeline or a face of the navigator's cube, is told apart from the card
+around it only this way, so every clickable part shows the hand rather than buttons alone.
+
+Components ask the context for a role (`Cursor`) while their part is hovered or held: `hit()` asks for the
+hand for whatever is available, so a button, a select, a switch, a segment, a tab, a slider, a position
+field and an interactive table row need nothing more; a menu row asks for it too, and a number field and a
+text area for the text cursor. A part a panel draws itself gives its role to `zone()`. The strongest role
+asked for in a frame wins — the sideways arrows, then the text cursor, then the hand — so the edge of a
+range drawn over a clickable bar drags whatever order they are drawn in. The canvas maps the role to a
+system cursor after the frame (`GLCanvas3D::set_cursor()`), and back to the arrow once no panel asks; a
+frame is drawn whenever the mouse moves over the canvas, so leaving a panel restores the arrow at once.
+Only system cursors are used, which every platform scales itself.
+
 ## Frames on demand
 
 The canvas draws only on events and when it is marked dirty; its render timer only wakes the idle

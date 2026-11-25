@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstddef>
@@ -22,8 +23,9 @@ class IconCache;
 struct Pointer;
 struct ZoneState;
 
-// The pointer shape a component asks for over itself; the canvas shows it once the frame is drawn.
-enum class Cursor : unsigned char { Default, ResizeHorizontal };
+// The pointer shape a component asks for over itself; the canvas shows it once the frame is drawn. When two ask in one
+// frame, the later in this order wins, whatever order they are drawn in: the edge of a range over a clickable bar drags.
+enum class Cursor : unsigned char { Default, Pointer, Text, ResizeHorizontal };
 
 // What the toolkit needs for one ImGui frame of a canvas: the theme and sizes, the time, the tooltip
 // timer, and the frames the components ask for. The canvas renders only on events and when it is
@@ -41,7 +43,7 @@ public:
     int               frame() const { return m_frame; }
 
     void request_frame() { m_frame_requested = true; }
-    void request_cursor(Cursor cursor) { m_cursor = cursor; }
+    void request_cursor(Cursor cursor) { m_cursor = std::max(m_cursor, cursor); }
 
     void request_frame_at(Clock::time_point when);
 
@@ -62,7 +64,7 @@ private:
     friend class CanvasFrame;
     friend struct IconAccess;
     friend Pointer   pointer();
-    friend ZoneState zone(const char* id, const Rect& rect);
+    friend ZoneState zone(const char* id, const Rect& rect, Cursor cursor);
 
     // Whether a press of the left button at pos, in this frame, is the second of a double click: within 300 ms and a few
     // pixels of the last one, by the frame's own clock. ImGui's own test runs on its clamped frame time, so presses

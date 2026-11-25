@@ -11,7 +11,7 @@ namespace Slic3r {
 namespace GUI {
 namespace CanvasUi {
 
-ZoneState zone(const char* id, const Rect& rect)
+ZoneState zone(const char* id, const Rect& rect, Cursor cursor)
 {
     const ImGuiID item = ImGui::GetCurrentWindow()->GetID(id);
     const ImRect  bounds(rect.left, rect.top, rect.right, rect.bottom);
@@ -21,6 +21,8 @@ ZoneState zone(const char* id, const Rect& rect)
         if (state.pressed)
             Context::current()->request_frame();
     }
+    if (state.hovered || state.held)
+        Context::current()->request_cursor(cursor);
     state.released       = ImGui::IsItemDeactivated();
     state.double_clicked = state.pressed && Context::current()->double_click(true, point(ImGui::GetIO().MousePos));
     return state;

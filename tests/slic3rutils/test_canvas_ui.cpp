@@ -1776,3 +1776,25 @@ TEST_CASE("A text area takes the keyboard when asked and keeps what is typed", "
     CHECK(changed);
     CHECK(text == "M1");
 }
+
+TEST_CASE("The strongest cursor asked for in a frame wins whatever the order, and a new frame starts with the default", "[CanvasUi]")
+{
+    using CanvasUi::Cursor;
+    CanvasUi::Context       context;
+    const Clock::time_point start = Clock::now();
+    const auto [first, second, wins] = GENERATE(table<Cursor, Cursor, Cursor>({
+        {Cursor::Pointer, Cursor::ResizeHorizontal, Cursor::ResizeHorizontal},
+        {Cursor::ResizeHorizontal, Cursor::Pointer, Cursor::ResizeHorizontal},
+        {Cursor::Text, Cursor::Pointer, Cursor::Text},
+        {Cursor::Pointer, Cursor::Default, Cursor::Pointer},
+    }));
+
+    frame_at(context, start);
+    context.request_cursor(first);
+    context.request_cursor(second);
+    CHECK(CanvasUi::CanvasFrame(context).cursor() == wins);
+    CanvasUi::CanvasFrame(context).end();
+
+    frame_at(context, start + std::chrono::milliseconds(16));
+    CHECK(CanvasUi::CanvasFrame(context).cursor() == Cursor::Default);
+}

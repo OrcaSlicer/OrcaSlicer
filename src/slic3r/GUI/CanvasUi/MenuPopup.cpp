@@ -71,6 +71,8 @@ bool menu_row(const MenuItem& item, float width, float text_left, int index)
     const bool clicked = ImGui::Selectable("##row", false, flags, ImVec2(width, h)) && item.availability.enabled;
     ImGui::PopID();
     const bool  hovered = item.availability.enabled && ImGui::IsItemHovered();
+    if (hovered)
+        Context::current()->request_cursor(Cursor::Pointer);
     ImDrawList& list    = *ImGui::GetWindowDrawList();
     if (item.selected)
         fill_rounded(list, pos, ImVec2(pos.x + width, pos.y + h), u32(t.selection), m.menu_row_radius);
