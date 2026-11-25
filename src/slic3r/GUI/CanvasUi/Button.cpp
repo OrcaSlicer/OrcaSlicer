@@ -40,30 +40,36 @@ bool icon_button(const char* id, const ButtonOptions& options)
         const Color fill = h.held ? blend_over(t.accent, blend_over(t.accent, base)) : h.hovered ? blend_over(t.accent, base) : base;
         list.AddCircleFilled(center, 0.5f * side, u32(fill), 32);
     }
-    else if (options.pressed) {
-        fill_rounded(list, h.min, h.max, u32(h.hovered ? blend_over(t.accent, t.selection) : t.selection), m.icon_button_radius);
+    else if (options.open || options.on) {
+        fill_rounded(list, h.min, h.max, u32(open_fill(t, h.hovered)), m.icon_button_radius);
         stroke_rounded(list, h.min, h.max, u32(t.primary), m.icon_button_radius, m.outline);
-    }
-    else if (h.held)
-        fill_rounded(list, h.min, h.max, u32(t.selection), m.icon_button_radius);
-    else if (h.hovered)
-        fill_rounded(list, h.min, h.max, u32(t.accent), m.icon_button_radius);
-    const Color ink = !options.availability.enabled ? t.disabled_foreground : main ? t.primary_foreground : options.pressed ? t.primary_strong : t.foreground;
+    } else if (const std::optional<Color> tint = state_tint(t, h.hovered, h.held))
+        fill_rounded(list, h.min, h.max, u32(*tint), m.icon_button_radius);
+    // On the hovered selection the accent ink falls under 3:1, so the foreground takes its place there.
+    const bool  accent_ink = (options.open || options.on) && contrast_ratio(t.primary_strong, blend_over(open_fill(t, h.hovered), t.card)) >= 3.f;
+    const Color ink = !options.availability.enabled ? t.disabled_foreground : main ? t.primary_foreground : accent_ink ? t.primary_strong : t.foreground;
     if (options.icon)
-        draw_icon(list, *options.icon, center, side * (m.button_icon / m.icon_button), u32(ink));
-    if (options.has_popup) {
+        draw_icon(list, *options.icon, center, main ? m.button_icon : side * (m.button_icon / m.icon_button), u32(ink));
+    if (options.opens_popup) {
         const float  inset  = m.menu_indicator_inset;
         const ImVec2 corner(h.max.x - inset, h.max.y - inset);
         list.AddTriangleFilled(ImVec2(corner.x - m.menu_indicator, corner.y), corner, ImVec2(corner.x, corner.y - m.menu_indicator),
-                               u32(options.pressed ? t.primary_strong : t.muted_foreground));
+                               u32(!options.availability.enabled ? t.disabled_foreground : options.open ? t.primary_strong : t.muted_foreground));
     }
-    if (h.hovered && !h.held && !(options.has_popup && options.pressed) && !options.tooltip.empty())
+    if (h.hovered && !h.held && !options.open && !options.tooltip.empty())
         item_tooltip(options.tooltip, options.key);
     reason_tooltip(options.availability);
     return h.clicked;
 }
 
 } // namespace
+
+float button_width(const Metrics& metrics, const TextMeasure& measure, std::string_view label, const ButtonOptions& options)
+{
+    if (options.width > 0.f)
+        return options.width;
+    return button_width(metrics, measure, label, options.size, options.icon.has_value(), options.opens_popup);
+}
 
 bool button(const char* id, const std::string& label, const ButtonOptions& options)
 {
@@ -78,8 +84,7 @@ bool button(const char* id, const std::string& label, const ButtonOptions& optio
     const float            text_w       = measure.width(text);
     const float            icon_w       = options.icon ? (is_small ? m.small_button_icon : m.button_icon) : 0.f;
     const float            radius  = is_small ? m.small_button_radius : m.control_radius;
-    const ImVec2           size(options.width > 0.f ? options.width : button_width(m, measure, label, options.size, options.icon.has_value(), options.chevron),
-                                button_height(m, options.size));
+    const ImVec2           size(button_width(m, measure, label, options), button_height(m, options.size));
     const Hit   h    = hit(id, size, availability);
     ImDrawList& list = *ImGui::GetWindowDrawList();
 
@@ -100,21 +105,24 @@ bool button(const char* id, const std::string& label, const ButtonOptions& optio
             ink  = t.foreground;
         }
     }
-    if (availability.enabled && options.variant != ButtonVariant::Default && (options.pressed || h.held)) {
-        fill = h.hovered && options.pressed ? blend_over(t.accent, t.selection) : t.selection;
-        ink  = t.primary_strong;
+    const bool pressed = options.open || options.on;
+    if (availability.enabled && options.variant != ButtonVariant::Default && (pressed || h.held)) {
+        fill = pressed ? open_fill(t, h.hovered) : t.selection;
+        // On the dark selection the accent ink falls short of text contrast, so the foreground takes its place there.
+        ink  = contrast_ratio(t.primary_strong, blend_over(fill, t.card)) >= 4.5f ? t.primary_strong : t.foreground;
     }
     if (!availability.enabled) {
         fill = options.variant == ButtonVariant::Ghost ? Color(0.f, 0.f, 0.f, 0.f) : t.secondary;
         ink  = t.disabled_foreground;
     }
     fill_rounded(list, h.min, h.max, u32(fill), radius);
-    if (options.pressed && availability.enabled && options.variant != ButtonVariant::Default)
+    if (pressed && availability.enabled && options.variant != ButtonVariant::Default)
         stroke_rounded(list, h.min, h.max, u32(t.primary), radius, m.outline);
     else if (options.variant == ButtonVariant::Secondary)
         stroke_rounded(list, h.min, h.max, u32(t.input), radius, m.outline);
     const float glyph_w = is_small ? m.small_button_icon : m.button_icon;
-    const float chevron = options.chevron ? m.button_icon_gap + glyph_w : 0.f;
+    // Right after the label in the secondary colour, as the chevron of a value that opens a popover.
+    const float chevron = options.opens_popup ? glyph_w : 0.f;
     const float content = (icon_w > 0.f ? icon_w + m.button_icon_gap : 0.f) + text_w + chevron;
     const float left    = 0.5f * (h.min.x + h.max.x - content);
     const float middle  = 0.5f * (h.min.y + h.max.y);
@@ -122,15 +130,10 @@ bool button(const char* id, const std::string& label, const ButtonOptions& optio
         draw_icon(list, *options.icon, ImVec2(left + .5f * icon_w, middle), icon_w, u32(ink));
     const float text_x = left + content - chevron - text_w;
     list.AddText(ImVec2(text_x, middle - .5f * measure.line_height()), u32(ink), text.data(), text.data() + text.size());
-    if (options.chevron)
-        draw_icon(list, Icon::ChevronDown, ImVec2(left + content - .5f * glyph_w, middle), glyph_w, u32(ink));
-    if (options.has_popup) {
-        const float  inset  = m.menu_indicator_inset;
-        const ImVec2 corner(h.max.x - inset, h.max.y - inset);
-        list.AddTriangleFilled(ImVec2(corner.x - m.menu_indicator, corner.y), corner, ImVec2(corner.x, corner.y - m.menu_indicator),
-                               u32(options.pressed ? t.primary_strong : t.muted_foreground));
-    }
-    if (availability.enabled && h.hovered && !h.held && !(options.has_popup && options.pressed) && !options.tooltip.empty())
+    if (options.opens_popup)
+        draw_icon(list, Icon::ChevronDown, ImVec2(left + content - .5f * glyph_w, middle), glyph_w,
+                  u32(!availability.enabled ? t.disabled_foreground : muted_text(t, h.hovered || h.held || pressed)));
+    if (availability.enabled && h.hovered && !h.held && !options.open && !options.tooltip.empty())
         item_tooltip(options.tooltip, options.key);
     else
         reason_tooltip(availability);

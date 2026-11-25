@@ -2,6 +2,8 @@
 
 #include <string>
 
+#include "Availability.hpp"
+
 namespace Slic3r {
 namespace GUI {
 namespace CanvasUi {
@@ -10,7 +12,10 @@ struct Metrics;
 
 struct SliderOptions
 {
-    std::string tooltip;
+    // Zero for the default width.
+    float        width{0.f};
+    Availability availability;
+    std::string  tooltip;
 };
 
 // A value between min and max picked on a track: dragging the thumb or pressing anywhere on the track moves it.

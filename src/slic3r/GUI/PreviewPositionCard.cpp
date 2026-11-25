@@ -93,8 +93,12 @@ CanvasUi::Rect PreviewPositionCard::render(const PositionCardModel& model, const
     const float detail_w   = slot_width(regular, model.detail);
     const float profile_button_w = std::ceil(CanvasUi::button_width(m, CanvasUi::FontMeasure(regular), profile_label, CanvasUi::ButtonSize::Sm));
     const float profile_w = std::ceil(std::max({m.px(CanvasUi::space<240>()), regular.width(model.profile_title), regular.width(no_profile)}));
+    // TRN The button of the position card that lists the groups of properties left out for lack of room: their count.
     const std::string more_widest = format(_L_PLURAL("%1% more", "%1% more", 4), 4);
-    const float       more_w = std::ceil(CanvasUi::button_width(m, CanvasUi::FontMeasure(regular), more_widest, CanvasUi::ButtonSize::Sm));
+    CanvasUi::ButtonOptions more_options;
+    more_options.size        = CanvasUi::ButtonSize::Sm;
+    more_options.opens_popup = true;
+    const float       more_w = std::ceil(CanvasUi::button_width(m, CanvasUi::FontMeasure(regular), more_widest, more_options));
 
     std::vector<GroupSize> sizes;
     for (const PositionCardGroup& group : model.groups)
@@ -172,8 +176,9 @@ CanvasUi::Rect PreviewPositionCard::render(const PositionCardModel& model, const
             CanvasUi::ButtonOptions more;
             more.size      = CanvasUi::ButtonSize::Sm;
             more.width     = more_w;
-            more.has_popup = true;
-            more.pressed   = CanvasUi::popup_open("##more_move_details");
+            more.opens_popup = true;
+            more.open        = CanvasUi::popup_open("##more_move_details");
+            // TRN The button of the position card that lists the groups of properties left out for lack of room: their count.
             if (CanvasUi::button("##more", format(_L_PLURAL("%1% more", "%1% more", hidden), hidden), more))
                 CanvasUi::open_popup("##more_move_details");
             float hidden_w = 0.f;
@@ -215,7 +220,7 @@ CanvasUi::Rect PreviewPositionCard::render(const PositionCardModel& model, const
     fold.variant = CanvasUi::ButtonVariant::Ghost;
     fold.width   = toggle;
     fold.icon    = m_unfolded ? CanvasUi::Icon::ChevronDown : CanvasUi::Icon::ChevronUp;
-    fold.pressed = m_unfolded;
+    fold.on = m_unfolded;
     fold.tooltip = m_unfolded ? _u8L("Hide the move's properties") : _u8L("Show the move's properties");
     if (CanvasUi::button("##fold", "", fold))
         m_unfolded = !m_unfolded;
@@ -256,7 +261,7 @@ CanvasUi::Rect PreviewPositionCard::render(const PositionCardModel& model, const
         CanvasUi::ButtonOptions profile;
         profile.size    = CanvasUi::ButtonSize::Sm;
         profile.width   = profile_button_w;
-        profile.pressed = m_profile;
+        profile.on = m_profile;
         if (CanvasUi::button("##profile", profile_label, profile))
             m_profile = !m_profile;
     }

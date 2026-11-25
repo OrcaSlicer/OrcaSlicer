@@ -1,6 +1,8 @@
 #include "Input.hpp"
 
+#include <optional>
 #include <string>
+#include <utility>
 
 #include <imgui/imgui.h>
 #include <imgui/imgui_internal.h>
@@ -28,6 +30,14 @@ Pointer pointer()
     p.double_clicked  = Context::current() != nullptr && Context::current()->double_click(p.pressed, p.pos);
     p.released        = io.MouseReleased[ImGuiMouseButton_Left];
     return p;
+}
+
+std::optional<WheelSteps> take_wheel(const Rect& rect)
+{
+    Context* context = Context::current();
+    if (context == nullptr || context->m_wheel.steps == 0 || !ImGui::IsWindowHovered() || !rect.contains(point(ImGui::GetIO().MousePos)))
+        return std::nullopt;
+    return std::exchange(context->m_wheel, WheelSteps{});
 }
 
 void capture_mouse() { ImGui::CaptureMouseFromApp(); }

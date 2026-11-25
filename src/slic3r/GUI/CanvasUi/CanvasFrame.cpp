@@ -24,8 +24,16 @@ void CanvasFrame::begin(bool dark, float scale, Context::Clock::time_point now, 
     c.m_fonts         = fonts;
 }
 
+void CanvasFrame::add_wheel(int steps, bool faster, bool zoom)
+{
+    m_context.m_wheel.steps += steps;
+    m_context.m_wheel.faster = faster;
+    m_context.m_wheel.zoom   = zoom;
+}
+
 void CanvasFrame::end()
 {
+    m_context.m_wheel = WheelSteps{};
     if (!m_context.m_tooltip_asked)
         m_context.m_tooltip_id = 0;
 }

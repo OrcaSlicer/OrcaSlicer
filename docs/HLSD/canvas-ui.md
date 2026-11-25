@@ -13,7 +13,7 @@ The toolkit is ImGui-only. It does not cover wxWidgets windows and dialogs.
 A component asks for a colour by its role, never for the colour itself: `card`, `card_border`, `foreground`,
 `muted_foreground`, `inactive_foreground`, `disabled_foreground`, `border`, `input`, `secondary*`, `accent` (the
 surface of a hovered or highlighted item), `primary` (the brand colour), `primary_strong`, `primary_foreground`,
-`selection`, the tooltip's `tooltip*`, `toggle_pressed*`, `switch_thumb*`, `scrollbar_thumb*`, `tabs_list`,
+`selection`, the tooltip's `tooltip*`, `toggle_selected*`, `switch_thumb*`, `scrollbar_thumb*`, `tabs_list`,
 `tab_hover`, `shadow_below`, `current_line`, `position_indicator*`, `contrast_outline`, `shadow`, and the alerts'
 `warning`, `warning_surface` and `info`.
 

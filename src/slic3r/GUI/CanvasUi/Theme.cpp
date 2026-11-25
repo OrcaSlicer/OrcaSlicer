@@ -1,5 +1,7 @@
 #include "Theme.hpp"
 
+#include <optional>
+
 #include "Types.hpp"
 #include "libslic3r/Color.hpp"
 
@@ -28,7 +30,7 @@ static Theme make_light()
     t.current_line             = rgb(0x009688);
     t.position_indicator       = rgb(0x000000, .07f);
     t.position_indicator_thumb = rgb(0xa0a6aa);
-    t.contrast_outline         = rgb(0x000000, .28f);
+    t.contrast_outline         = rgb(0x000000, .45f);
     t.scrollbar_thumb          = rgb(0x6b7175, .45f);
     t.scrollbar_thumb_hover    = rgb(0x6b7175, .65f);
     t.scrollbar_thumb_active   = rgb(0x6b7175, .85f);
@@ -44,10 +46,10 @@ static Theme make_light()
     t.tooltip                  = rgb(0x323a3d);
     t.tooltip_foreground       = rgb(0xffffff);
     t.tooltip_muted_foreground = rgb(0xffffff, .7f);
-    t.toggle_pressed           = rgb(0xffffff);
-    t.toggle_pressed_border    = rgb(0x878d90);
+    t.toggle_selected           = rgb(0xffffff);
+    t.toggle_selected_border    = rgb(0x878d90);
     t.shadow                   = rgb(0x000000, .09f);
-    t.toggle_pressed_shadow    = rgb(0x000000, .12f);
+    t.toggle_selected_shadow    = rgb(0x000000, .12f);
     t.switch_thumb             = rgb(0xffffff);
     t.switch_thumb_shadow      = rgb(0x000000, .2f);
     t.warning                  = rgb(0xb8461f);
@@ -72,7 +74,7 @@ static Theme make_dark()
     t.current_line             = rgb(0x26a69a);
     t.position_indicator       = rgb(0xffffff, .08f);
     t.position_indicator_thumb = rgb(0x8a8d94);
-    t.contrast_outline         = rgb(0xffffff, .35f);
+    t.contrast_outline         = rgb(0xffffff, .45f);
     t.scrollbar_thumb          = rgb(0xa0a0a6, .45f);
     t.scrollbar_thumb_hover    = rgb(0xa0a0a6, .65f);
     t.scrollbar_thumb_active   = rgb(0xa0a0a6, .85f);
@@ -88,10 +90,10 @@ static Theme make_dark()
     t.tooltip                  = rgb(0xffffff);
     t.tooltip_foreground       = rgb(0x2d2d31);
     t.tooltip_muted_foreground = rgb(0x2d2d31, .7f);
-    t.toggle_pressed           = rgb(0x46464e);
-    t.toggle_pressed_border    = rgb(0x828288);
+    t.toggle_selected           = rgb(0x46464e);
+    t.toggle_selected_border    = rgb(0x828288);
     t.shadow                   = rgb(0x000000, .22f);
-    t.toggle_pressed_shadow    = rgb(0x000000, .12f);
+    t.toggle_selected_shadow    = rgb(0x000000, .12f);
     t.switch_thumb             = rgb(0xffffff);
     t.switch_thumb_shadow      = rgb(0x000000, .2f);
     t.warning                  = rgb(0xf1754e);
@@ -106,6 +108,24 @@ const Theme& theme(bool dark)
     static const Theme light_theme = make_light();
     static const Theme dark_theme  = make_dark();
     return dark ? dark_theme : light_theme;
+}
+
+std::optional<Color> state_tint(const Theme& theme, bool hovered, bool held)
+{
+    if (held)
+        return theme.selection;
+    if (hovered)
+        return theme.accent;
+    return std::nullopt;
+}
+
+Color open_fill(const Theme& theme, bool hovered) { return hovered ? blend_over(theme.accent, theme.selection) : theme.selection; }
+
+Color outline_on(const Theme& theme, const Color& background)
+{
+    const Color& own      = theme.contrast_outline;
+    const Color  opposite = own.r > 0.5f ? Color(0.f, 0.f, 0.f, own.a) : Color(1.f, 1.f, 1.f, own.a);
+    return contrast_ratio(blend_over(own, background), background) >= contrast_ratio(blend_over(opposite, background), background) ? own : opposite;
 }
 
 } // namespace CanvasUi

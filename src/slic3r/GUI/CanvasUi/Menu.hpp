@@ -69,6 +69,8 @@ struct Positioner
     static Positioner beside(const Rect& anchor, float gap);
     // Under the rectangle, gap away, left edges aligned; over it when it does not fit below.
     static Positioner below(const Rect& anchor, float gap);
+    // Over the rectangle, gap away, its left edge in line, or its right edge with end_aligned; under it when it does not fit over.
+    static Positioner above(const Rect& anchor, float gap, bool end_aligned = false);
 };
 
 // The start of a menu of the given size on the axis: in its preferred direction, in the other one when only

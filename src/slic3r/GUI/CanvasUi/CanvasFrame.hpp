@@ -22,6 +22,8 @@ public:
     // frame counts the frames of every canvas, which share one ImGui context.
     void begin(bool dark, float scale, Context::Clock::time_point now, int frame, IconCache* icons, const Fonts& fonts);
     void end();
+    // A wheel step over a panel of the canvas, kept for the next frame, when its panels draw and one of them takes it.
+    void add_wheel(int steps, bool faster, bool zoom);
 
     bool                                       frame_requested() const { return m_context.m_frame_requested; }
     Cursor                                     cursor() const { return m_context.m_cursor; }

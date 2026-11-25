@@ -59,9 +59,9 @@ bool toggle_group(const char* id, int& selected, const std::vector<std::string>&
         ImGui::PopID();
         const bool on = int(i) == selected;
         if (on) {
-            fill_rounded(list, ImVec2(min.x, min.y + m.toggle_pressed_drop), ImVec2(max.x, max.y + m.toggle_pressed_drop), u32(t.toggle_pressed_shadow), nested_radius(radius, gap));
-            fill_rounded(list, min, max, u32(t.toggle_pressed), nested_radius(radius, gap));
-            stroke_rounded(list, min, max, u32(t.toggle_pressed_border), nested_radius(radius, gap), m.outline);
+            fill_rounded(list, ImVec2(min.x, min.y + m.toggle_selected_drop), ImVec2(max.x, max.y + m.toggle_selected_drop), u32(t.toggle_selected_shadow), nested_radius(radius, gap));
+            fill_rounded(list, min, max, u32(t.toggle_selected), nested_radius(radius, gap));
+            stroke_rounded(list, min, max, u32(t.toggle_selected_border), nested_radius(radius, gap), m.outline);
         } else if (h.held)
             fill_rounded(list, min, max, u32(t.selection), nested_radius(radius, gap));
         else if (h.hovered)

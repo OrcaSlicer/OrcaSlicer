@@ -2,6 +2,7 @@
 
 #include <optional>
 #include <string>
+#include <string_view>
 
 #include "Availability.hpp"
 #include "Icons.hpp"
@@ -27,17 +28,19 @@ struct ButtonOptions
     Availability  availability;
     // Left of the label in the label's colour, or alone on an icon button.
     std::optional<Icon> icon;
-    // Pressed in, as a toolbar button whose popup is open.
-    bool          pressed{false};
-    // A small triangle in the corner: the button opens a popup.
-    bool          has_popup{false};
-    // A labelled button: a chevron after the label, as a select has, for a button that opens a menu of choices.
-    bool          chevron{false};
+    // Its popup is open: pressed in, with its tooltip kept back.
+    bool          open{false};
+    // A toggle that is on: pressed in as well.
+    bool          on{false};
+    // It opens a popup: a chevron after the label, or a small triangle in the corner of an icon button.
+    bool          opens_popup{false};
     std::string   tooltip;
     std::string   key;
 };
 
 bool button(const char* id, const std::string& label, const ButtonOptions& options = {});
+// The width button() gives the label with these options.
+float button_width(const Metrics& metrics, const TextMeasure& measure, std::string_view label, const ButtonOptions& options);
 
 } // namespace CanvasUi
 } // namespace GUI

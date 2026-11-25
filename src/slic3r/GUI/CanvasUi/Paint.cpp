@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <functional>
+#include <optional>
 #include <cfloat>
 #include <cstddef>
 #include <cmath>
@@ -138,12 +139,86 @@ void Painter::hatch(const Rect& rect, const Color& color, float step, float widt
     // Half the line and half its antialiased fringe, which a diagonal end pushes past the line along both axes.
     const float inset = 0.5f * width + 0.5f;
     const Rect  r(rect.left + inset, rect.top + inset, rect.right - inset, rect.bottom - inset);
+    // Only the part inside the clip is drawn, the lines where they would be with the whole of it.
+    const ImVec2 clip_min = m_list->GetClipRectMin();
+    const ImVec2 clip_max = m_list->GetClipRectMax();
+    const Rect   v(std::max(r.left, clip_min.x), std::max(r.top, clip_min.y), std::min(r.right, clip_max.x), std::min(r.bottom, clip_max.y));
+    if (v.right <= v.left || v.bottom <= v.top)
+        return;
     // Each line holds x + y = c; it runs from where it enters the rectangle to where it leaves.
-    for (float c = r.left + r.top + step; c < r.right + r.bottom; c += step) {
-        const float x0 = std::max(r.left, c - r.bottom);
-        const float x1 = std::min(r.right, c - r.top);
+    const float base  = r.left + r.top;
+    const float first = std::max(1.f, std::ceil((v.left + v.top - base) / step));
+    for (float c = base + first * step; c < v.right + v.bottom; c += step) {
+        const float x0 = std::max(v.left, c - v.bottom);
+        const float x1 = std::min(v.right, c - v.top);
         if (x1 > x0)
             line(Point(x0, c - x0), Point(x1, c - x1), color, width);
+    }
+}
+
+void Painter::surface(const Rect& rect, float radius, bool hovered, bool held, bool open) const
+{
+    const Context& ui = *Context::current();
+    const Theme&   t  = ui.theme();
+    if (open) {
+        fill_rect(rect, open_fill(t, hovered), radius);
+        stroke_rect(rect, t.primary, ui.metrics().outline, radius);
+    } else if (const std::optional<Color> tint = state_tint(t, hovered, held))
+        fill_rect(rect, *tint, radius);
+}
+
+void Painter::mark(const Point& c, MarkShape shape, const Color& color, float radius, const Color& background) const
+{
+    switch (shape) {
+    case MarkShape::Bars: {
+        const float bar  = std::max(1.f, std::round(0.72f * radius));
+        const float gap  = std::max(1.f, std::round(0.48f * radius));
+        const float top  = std::round(c.y - radius);
+        const float left = std::round(c.x - 0.5f * gap) - bar;
+        fill_rect(Rect(left, top, left + bar, top + 2.f * std::round(radius)), color);
+        fill_rect(Rect(left + bar + gap, top, left + 2.f * bar + gap, top + 2.f * std::round(radius)), color);
+        break;
+    }
+    case MarkShape::Diamond:
+        fill_convex({Point(c.x, c.y - radius), Point(c.x + radius, c.y), Point(c.x, c.y + radius), Point(c.x - radius, c.y)}, color);
+        break;
+    case MarkShape::Nozzle:
+        fill_rect(Rect(std::round(c.x - 0.8f * radius), std::round(c.y - radius), std::round(c.x + 0.8f * radius), std::round(c.y - 0.1f * radius)), color);
+        fill_convex({Point(c.x - 0.55f * radius, c.y - 0.1f * radius), Point(c.x + 0.55f * radius, c.y - 0.1f * radius),
+                     Point(c.x + 0.15f * radius, c.y + radius), Point(c.x - 0.15f * radius, c.y + radius)},
+                    color);
+        break;
+    case MarkShape::Dot: fill_circle(c, radius, color); break;
+    }
+    if (contrast_ratio(color, background) >= 3.f)
+        return;
+    // The ring follows the shape, a pixel out, so that it cuts none of it.
+    const Context& ui    = *Context::current();
+    const Color    ring  = outline_on(ui.theme(), background);
+    const float    w     = ui.metrics().outline;
+    const float    r     = radius;
+    switch (shape) {
+    case MarkShape::Bars: {
+        const float bar  = std::max(1.f, std::round(0.72f * r));
+        const float gap  = std::max(1.f, std::round(0.48f * r));
+        const float top  = std::round(c.y - r);
+        const float left = std::round(c.x - 0.5f * gap) - bar;
+        stroke_rect(Rect(left - w, top - w, left + bar + w, top + 2.f * std::round(r) + w), ring, w);
+        stroke_rect(Rect(left + bar + gap - w, top - w, left + 2.f * bar + gap + w, top + 2.f * std::round(r) + w), ring, w);
+        break;
+    }
+    case MarkShape::Diamond: {
+        const float o = r + 1.5f * w;
+        polyline({Point(c.x, c.y - o), Point(c.x + o, c.y), Point(c.x, c.y + o), Point(c.x - o, c.y)}, ring, w, true);
+        break;
+    }
+    case MarkShape::Nozzle:
+        polyline({Point(c.x - 0.8f * r - w, c.y - r - w), Point(c.x + 0.8f * r + w, c.y - r - w), Point(c.x + 0.8f * r + w, c.y - 0.1f * r),
+                  Point(c.x + 0.55f * r + w, c.y - 0.1f * r), Point(c.x + 0.15f * r + w, c.y + r + w), Point(c.x - 0.15f * r - w, c.y + r + w),
+                  Point(c.x - 0.55f * r - w, c.y - 0.1f * r), Point(c.x - 0.8f * r - w, c.y - 0.1f * r)},
+                 ring, w, true);
+        break;
+    case MarkShape::Dot: stroke_circle(c, r + w, ring, w); break;
     }
 }
 

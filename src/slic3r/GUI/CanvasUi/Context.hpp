@@ -7,6 +7,7 @@
 #include <optional>
 
 #include "Font.hpp"
+#include "Input.hpp"
 #include "Tokens.hpp"
 #include "Metrics.hpp"
 #include "Types.hpp"
@@ -65,6 +66,7 @@ private:
     friend struct IconAccess;
     friend Pointer   pointer();
     friend ZoneState zone(const char* id, const Rect& rect, Cursor cursor);
+    friend std::optional<WheelSteps> take_wheel(const Rect& rect);
 
     // Whether a press of the left button at pos, in this frame, is the second of a double click: within 300 ms and a few
     // pixels of the last one, by the frame's own clock. ImGui's own test runs on its clamped frame time, so presses
@@ -88,6 +90,7 @@ private:
     Point                            m_last_click_pos;
     IconCache*                       m_icons{nullptr};
     Fonts                            m_fonts;
+    WheelSteps                       m_wheel;
 };
 
 } // namespace CanvasUi

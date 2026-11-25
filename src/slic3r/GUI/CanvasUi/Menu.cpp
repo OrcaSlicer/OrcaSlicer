@@ -100,6 +100,11 @@ Positioner Positioner::below(const Rect& anchor, float gap)
     return {{anchor.left, anchor.right, true}, {anchor.bottom + gap, anchor.top - gap, true}};
 }
 
+Positioner Positioner::above(const Rect& anchor, float gap, bool end_aligned)
+{
+    return {{anchor.left, anchor.right, !end_aligned}, {anchor.bottom + gap, anchor.top - gap, false}};
+}
+
 float position_popup_axis(const PositionerAxis& axis, float size, float screen_min, float screen_max)
 {
     const bool fits_forward  = axis.forward_from + size <= screen_max;

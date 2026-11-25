@@ -579,8 +579,8 @@ void Navigator3D::render_toolbar(Camera& camera, const NavigatorFrame& frame, Ca
         options.size      = CanvasUi::ButtonSize::Icon;
         options.width     = l.buttons[i].width();
         options.icon      = b.icon;
-        options.has_popup = b.menu != nullptr;
-        options.pressed   = b.menu != nullptr && CanvasUi::popup_open(b.menu);
+        options.opens_popup = b.menu != nullptr;
+        options.open        = b.menu != nullptr && CanvasUi::popup_open(b.menu);
         options.tooltip   = b.tip;
         CanvasUi::place(CanvasUi::Point(l.buttons[i].left, l.buttons[i].top));
         bool clicked = false;

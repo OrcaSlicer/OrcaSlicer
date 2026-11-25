@@ -131,7 +131,7 @@ TEST_CASE("What shows the state of a control stands out at 3:1 or more", "[Canva
 
     CHECK(CanvasUi::contrast_ratio(theme.input, theme.card) >= 3.f);
     CHECK(CanvasUi::contrast_ratio(theme.input, track) >= 3.f);
-    CHECK(CanvasUi::contrast_ratio(theme.toggle_pressed_border, track) >= 3.f);
+    CHECK(CanvasUi::contrast_ratio(theme.toggle_selected_border, track) >= 3.f);
     CHECK(CanvasUi::contrast_ratio(theme.switch_thumb, theme.input) >= 3.f);
     CHECK(CanvasUi::contrast_ratio(theme.primary, theme.card) >= 3.f);
     CHECK(CanvasUi::contrast_ratio(theme.primary, track) >= 3.f);
@@ -225,6 +225,25 @@ TEST_CASE("A select's menu opens under its field, or over it when there is no ro
     CHECK_THAT(CanvasUi::position_popup_axis(below.x, 300.f, 0.f, 1000.f), WithinAbs(40.f, 1e-4));
     CHECK_THAT(CanvasUi::position_popup_axis(below.y, 200.f, 0.f, 1000.f), WithinAbs(132.f, 1e-4));
     CHECK_THAT(CanvasUi::position_popup_axis(below.y, 90.f, 0.f, 200.f) + 90.f, WithinAbs(92.f, 1e-4));
+}
+
+TEST_CASE("A popover over a row opens over it, aligned by either edge, or under it when there is no room above", "[CanvasUi]")
+{
+    const CanvasUi::Rect       row(40.f, 300.f, 240.f, 348.f);
+    const CanvasUi::Positioner start = CanvasUi::Positioner::above(row, 8.f);
+    CHECK_THAT(CanvasUi::position_popup_axis(start.x, 120.f, 0.f, 1000.f), WithinAbs(40.f, 1e-4));
+    CHECK_THAT(CanvasUi::position_popup_axis(start.y, 100.f, 0.f, 1000.f) + 100.f, WithinAbs(292.f, 1e-4));
+    const CanvasUi::Positioner end = CanvasUi::Positioner::above(row, 8.f, true);
+    CHECK_THAT(CanvasUi::position_popup_axis(end.x, 120.f, 0.f, 1000.f) + 120.f, WithinAbs(240.f, 1e-4));
+    CHECK_THAT(CanvasUi::position_popup_axis(start.y, 400.f, 0.f, 1000.f), WithinAbs(356.f, 1e-4));
+}
+
+TEST_CASE("The buttons of a popover's footer end at its right edge in their order, a gap apart", "[CanvasUi]")
+{
+    const std::vector<float> lefts = CanvasUi::footer_lefts(300.f, {80.f, 60.f}, 8.f);
+    REQUIRE(lefts.size() == 2);
+    CHECK_THAT(lefts[1], WithinAbs(240.f, 1e-4));
+    CHECK_THAT(lefts[0], WithinAbs(152.f, 1e-4));
 }
 
 TEST_CASE("A value on the right of an item widens the menu as a key does", "[CanvasUi]")
@@ -503,6 +522,7 @@ public:
         io.DisplaySize = ImVec2(800.f, 600.f);
         io.KeyMap[ImGuiKey_Enter]  = 13;
         io.KeyMap[ImGuiKey_Escape] = 27;
+        io.KeyMap[ImGuiKey_KeyPadEnter] = 335;
         io.DeltaTime   = 1.f / 60.f;
         io.IniFilename = nullptr;
         if (bold_size > 0.f) {
@@ -556,6 +576,7 @@ public:
     }
 
     bool frame_requested() { return CanvasUi::CanvasFrame(m_ui).frame_requested(); }
+    void wheel(int steps) { CanvasUi::CanvasFrame(m_ui).add_wheel(steps, false, false); }
 
     template<class Draw> void hover(const ImVec2& at, std::chrono::milliseconds time, Draw draw)
     {
@@ -736,7 +757,14 @@ TEST_CASE("Components take the size their size functions give, and a stack advan
             reset.icon    = CanvasUi::Icon::Reset;
             reset.size    = CanvasUi::ButtonSize::Sm;
             CanvasUi::button("##reset", "Reset", reset);
-            drawn(ImVec2(CanvasUi::button_width(m, measure, "Reset", CanvasUi::ButtonSize::Sm, true), m.small_button));
+            drawn(ImVec2(CanvasUi::button_width(m, measure, "Reset", reset), m.small_button));
+            CanvasUi::ButtonOptions menu;
+            menu.variant = CanvasUi::ButtonVariant::Ghost;
+            menu.icon    = CanvasUi::Icon::Plus;
+            menu.size    = CanvasUi::ButtonSize::Sm;
+            menu.opens_popup = true;
+            CanvasUi::button("##menu", "Add mark", menu);
+            drawn(ImVec2(CanvasUi::button_width(m, measure, "Add mark", menu), m.small_button));
             CanvasUi::toggle_group("##choice", selected, options, {width});
             drawn(ImVec2(width, CanvasUi::toggle_group_height(m, choices, options, width)));
             CanvasUi::field_toggle_group("##inline", selected, options, {"Lines", width});
@@ -812,6 +840,43 @@ TEST_CASE("Components take the size their size functions give, and a stack advan
         CHECK_THAT(window->DC.CursorMaxPos.y + window->WindowPadding.y, WithinAbs(window->Pos.y + window->Size.y, 1.));
         CHECK_THAT(window->DC.CursorMaxPos.x + window->WindowPadding.x, WithinAbs(window->Pos.x + window->Size.x, 1.));
         CHECK(glyphs_right(*window->DrawList) <= window->Pos.x + window->Size.x - window->WindowPadding.x + 1.f);
+    }
+}
+
+TEST_CASE("The wheel steps gathered before a frame reach the area under the pointer, and none of them pass a menu over it", "[CanvasUi]")
+{
+    const CanvasUi::Rect area(0.f, 0.f, 400.f, 300.f);
+    {
+        Frames frames;
+        std::optional<CanvasUi::WheelSteps> taken;
+        const auto draw = [&]() { taken = CanvasUi::take_wheel(area); };
+        frames.frame(ImVec2(100.f, 100.f), false, draw);
+        for (int i = 0; i < 5; ++i)
+            frames.wheel(1);
+        frames.frame(ImVec2(100.f, 100.f), false, draw);
+        REQUIRE(taken.has_value());
+        CHECK(taken->steps == 5);
+        frames.frame(ImVec2(100.f, 100.f), false, draw);
+        CHECK_FALSE(taken.has_value());
+    }
+    {
+        Frames frames;
+        std::optional<CanvasUi::WheelSteps> taken;
+        bool opened = false;
+        const auto draw = [&]() {
+            taken = CanvasUi::take_wheel(area);
+            if (!opened)
+                CanvasUi::open_popup("##menu");
+            opened = true;
+            CanvasUi::menu_popup("##menu", CanvasUi::Positioner::point(50.f, 50.f), []() {
+                return std::vector<CanvasUi::MenuItem>{CanvasUi::MenuItem::item(0, "An item wide enough to lie under the pointer")};
+            });
+        };
+        frames.frame(ImVec2(-1.f, -1.f), false, draw);
+        frames.frame(ImVec2(80.f, 60.f), false, draw);
+        frames.wheel(1);
+        frames.frame(ImVec2(80.f, 60.f), false, draw);
+        CHECK_FALSE(taken.has_value());
     }
 }
 
@@ -1120,8 +1185,8 @@ TEST_CASE("A labelled button whose menu is open looks pressed, and its chevron t
             const int               start = list.VtxBuffer.Size;
             CanvasUi::ButtonOptions options;
             options.size      = CanvasUi::ButtonSize::Sm;
-            options.has_popup = true;
-            options.pressed   = open;
+            options.opens_popup = true;
+            options.open        = open;
             CanvasUi::button("##speed", "1x", options);
             for (int i = start; i < list.VtxBuffer.Size; ++i)
                 drawn.push_back(list.VtxBuffer[i].col);
@@ -1829,6 +1894,27 @@ TEST_CASE("A text field keeps what is typed and tells when Enter confirms it", "
     CHECK(text == "30");
 }
 
+TEST_CASE("A text field taking the keyboard replaces its text with what is typed, and the keypad's Enter confirms it", "[CanvasUi]")
+{
+    Frames                     frames;
+    std::string                text = "96";
+    CanvasUi::TextFieldOptions options;
+    options.width = 120.f;
+    options.focus = true;
+    bool entered  = false;
+    const auto draw = [&]() { entered |= CanvasUi::text_field("##jump", text, options); };
+    frames.frame(ImVec2(-1.f, -1.f), false, draw);
+    frames.frame(ImVec2(-1.f, -1.f), false, draw);
+    ImGui::GetIO().AddInputCharacter('4');
+    ImGui::GetIO().AddInputCharacter('0');
+    frames.frame(ImVec2(-1.f, -1.f), false, draw);
+    CHECK(text == "40");
+    ImGui::GetIO().KeysDown[335] = true;
+    frames.frame(ImVec2(-1.f, -1.f), false, draw);
+    ImGui::GetIO().KeysDown[335] = false;
+    CHECK(entered);
+}
+
 TEST_CASE("An unavailable text field keeps its text", "[CanvasUi]")
 {
     Frames                     frames;
@@ -1855,16 +1941,71 @@ TEST_CASE("A hatch draws only inside its rectangle", "[CanvasUi]")
         start            = list.VtxBuffer.Size;
         CanvasUi::Painter::current().hatch(rect, CanvasUi::Color(0.f, 0.f, 0.f, 1.f), 6.f);
         end = list.VtxBuffer.Size;
-        // The antialiased fringe of a line of one pixel reaches one pixel past its edge.
+        // The outer vertices of an antialiased line carry no colour and lie half a pixel out; without the inset of its ends
+        // they would lie a pixel and a half out.
+        constexpr float fringe = 0.75f;
         for (int i = start; i < end; ++i) {
             const ImVec2 p = list.VtxBuffer[i].pos;
-            CHECK(p.x >= rect.left - 1.f);
-            CHECK(p.x <= rect.right + 1.f);
-            CHECK(p.y >= rect.top - 1.f);
-            CHECK(p.y <= rect.bottom + 1.f);
+            CHECK(p.x >= rect.left - fringe);
+            CHECK(p.x <= rect.right + fringe);
+            CHECK(p.y >= rect.top - fringe);
+            CHECK(p.y <= rect.bottom + fringe);
         }
     });
     CHECK(end > start);
+}
+
+TEST_CASE("A hatch much wider than its clip draws the lines of the clip alone, where the whole hatch would have them", "[CanvasUi]")
+{
+    Frames               frames;
+    const CanvasUi::Rect clip(40.f, 30.f, 140.f, 70.f);
+    const auto lines_in_clip = [&](const CanvasUi::Rect& rect) {
+        std::vector<float> sums;
+        frames.frame(ImVec2(-1.f, -1.f), false, [&]() {
+            ImDrawList&                   list = *ImGui::GetWindowDrawList();
+            const CanvasUi::Painter       paint = CanvasUi::Painter::current();
+            const CanvasUi::Painter::Clip cut(paint, clip);
+            const int                     start = list.VtxBuffer.Size;
+            paint.hatch(rect, CanvasUi::Color(0.f, 0.f, 0.f, 1.f), 6.f);
+            for (int i = start; i < list.VtxBuffer.Size; i += 4) {
+                const ImVec2 p = list.VtxBuffer[i].pos;
+                CHECK(p.x >= clip.left - 1.f);
+                CHECK(p.x <= clip.right + 1.f);
+            }
+            sums.push_back(float(list.VtxBuffer.Size - start));
+        });
+        return sums.front();
+    };
+    const float wide    = lines_in_clip(CanvasUi::Rect(-60000.f, 30.f, 60000.f, 70.f));
+    const float shifted = lines_in_clip(CanvasUi::Rect(-60006.f, 30.f, 59994.f, 70.f));
+    const float narrow  = lines_in_clip(clip);
+    CHECK(wide <= narrow + 8.f);
+    CHECK(wide == shifted);
+}
+
+TEST_CASE("A faint mark is ringed along its shape, the corners of a pause outside the circle round it", "[CanvasUi]")
+{
+    Frames                frames;
+    const CanvasUi::Point center(100.f, 100.f);
+    const float           radius = 8.f;
+    const auto vertices = [&](const CanvasUi::Color& color) {
+        std::vector<ImVec2> out;
+        frames.frame(ImVec2(-1.f, -1.f), false, [&]() {
+            ImDrawList& list  = *ImGui::GetWindowDrawList();
+            const int   start = list.VtxBuffer.Size;
+            CanvasUi::Painter::current().mark(center, CanvasUi::MarkShape::Bars, color, radius, CanvasUi::Color(1.f, 1.f, 1.f));
+            for (int i = start; i < list.VtxBuffer.Size; ++i)
+                out.push_back(list.VtxBuffer[i].pos);
+        });
+        return out;
+    };
+    const size_t        shape = vertices(CanvasUi::Color(0.f, 0.f, 0.f)).size();
+    const auto          faint = vertices(CanvasUi::Color(0.95f, 0.95f, 0.95f));
+    REQUIRE(faint.size() > shape);
+    float farthest = 0.f;
+    for (size_t i = shape; i < faint.size(); ++i)
+        farthest = std::max(farthest, std::hypot(faint[i].x - center.x, faint[i].y - center.y));
+    CHECK(farthest > 1.35f * radius);
 }
 
 TEST_CASE("A main icon button is a circle as wide as the button", "[CanvasUi]")

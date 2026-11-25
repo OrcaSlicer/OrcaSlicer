@@ -62,7 +62,7 @@ float button_width(const Metrics& metrics, const TextMeasure& measure, std::stri
         return metrics.icon_button;
     const bool  is_small = size == ButtonSize::Sm;
     const float glyph    = (is_small ? metrics.small_button_icon : metrics.button_icon) + metrics.button_icon_gap;
-    return measure.width(visible_label(label)) + (with_icon ? glyph : 0.f) + (with_chevron ? glyph : 0.f) +
+    return measure.width(visible_label(label)) + (with_icon ? glyph : 0.f) + (with_chevron ? glyph - metrics.button_icon_gap : 0.f) +
            2.f * (is_small ? metrics.small_button_padding : metrics.button_padding);
 }
 

@@ -36,15 +36,11 @@ enum class Icon : unsigned char {
     ChevronUp,
     Play,
     Stop,
-    Pause,
-    Diamond,
     Magnet,
     Minus,
     Plus,
     MoveHorizontal,
-    Layers,
     Ellipsis,
-    Droplet,
     Count
 };
 

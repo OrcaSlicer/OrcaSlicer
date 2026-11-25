@@ -54,7 +54,7 @@ struct Metrics
     // Each side of a segment's label.
     float toggle_padding{px(space<8>())};
     // How far the shadow of the selected segment drops under it.
-    float toggle_pressed_drop{px(space<1>())};
+    float toggle_selected_drop{px(space<1>())};
     float field_height{whole_px(TextRole::body.leading, space<8>())};
     float field_gap{px(space<12>())};
     float field_label_top{px(space<2>())};

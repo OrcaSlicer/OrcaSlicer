@@ -18,6 +18,9 @@ class Font;
 enum class GradientAxis : unsigned char { Horizontal, Vertical };
 
 // Shapes and text over what is already drawn in a layer: a card's, or the scene's under every panel.
+// The shapes of the marks of events, as the timeline and the G-code panel draw them.
+enum class MarkShape : unsigned char { Dot, Bars, Diamond, Nozzle };
+
 class Painter
 {
 public:
@@ -34,6 +37,11 @@ public:
     void line(const Point& a, const Point& b, const Color& color, float width = 1.f) const;
     // Rising diagonal lines step apart, each cut at the rectangle's edges, so nothing is drawn past them.
     void hatch(const Rect& rect, const Color& color, float step, float width = 1.f) const;
+    // A surface in its state by the theme: the hover tint or the selection, and when its popup is open, the open fill and
+    // the primary outline.
+    void surface(const Rect& rect, float radius, bool hovered, bool held, bool open = false) const;
+    // A mark of an event on a background: under 3:1 to it, the colour is ringed.
+    void mark(const Point& center, MarkShape shape, const Color& color, float radius, const Color& background) const;
     // A divider of one outline in the border colour, along the bottom of the band that ends at bottom.
     void divider(float left, float right, float bottom) const;
     void polyline(const std::vector<Point>& points, const Color& color, float width, bool closed) const;

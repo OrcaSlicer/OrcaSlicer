@@ -1,5 +1,6 @@
 #pragma once
 
+#include <optional>
 #include <string>
 
 #include "Types.hpp"
@@ -26,6 +27,17 @@ struct Pointer
 };
 
 Pointer pointer();
+
+// The steps of the wheel the canvas gathered since the last frame, faster with Shift, zooming with Ctrl.
+struct WheelSteps
+{
+    int  steps{0};
+    bool faster{false};
+    bool zoom{false};
+};
+// The steps of the wheel for an area of the window being drawn, when the pointer is over it and no other window, a menu or
+// a popover, is over that; the first area to take them gets them all.
+std::optional<WheelSteps> take_wheel(const Rect& rect);
 // Keeps the mouse with the panels in this frame, so that the scene under them does not act on it.
 void capture_mouse();
 bool escape_pressed();

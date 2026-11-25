@@ -1,5 +1,7 @@
 #pragma once
 
+#include <optional>
+
 #include "Types.hpp"
 
 namespace Slic3r {
@@ -33,9 +35,9 @@ struct Theme
     Color tooltip_foreground;
     Color tooltip_muted_foreground;
     // The pressed item of a toggle group, raised over its track.
-    Color toggle_pressed;
-    Color toggle_pressed_border;
-    Color toggle_pressed_shadow;
+    Color toggle_selected;
+    Color toggle_selected_border;
+    Color toggle_selected_shadow;
     Color switch_thumb;
     Color switch_thumb_shadow;
     Color scrollbar_thumb;
@@ -65,6 +67,12 @@ const Theme& theme(bool dark);
 
 // Secondary text, which takes the foreground on the tint of a hovered or selected item, where muted falls under 4.5:1.
 inline const Color& muted_text(const Theme& theme, bool on_tint) { return on_tint ? theme.foreground : theme.muted_foreground; }
+// The tint a surface takes under the pointer: the selection while held, the hover tint while hovered, none at rest.
+std::optional<Color> state_tint(const Theme& theme, bool hovered, bool held);
+// The fill of a surface whose popup is open, with the hover tint over it while hovered; it takes the primary outline.
+Color open_fill(const Theme& theme, bool hovered);
+// The ring of a mark too faint on background: the theme's outline, or its opposite where the outline itself is faint there.
+Color outline_on(const Theme& theme, const Color& background);
 
 } // namespace CanvasUi
 } // namespace GUI

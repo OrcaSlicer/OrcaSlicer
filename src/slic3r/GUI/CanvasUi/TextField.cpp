@@ -25,10 +25,11 @@ bool text_field(const char* id, std::string& text, const TextFieldOptions& optio
     if (options.focus && ImGui::IsWindowAppearing())
         ImGui::SetKeyboardFocusHere();
     ImGui::SetNextItemWidth(options.width);
-    const ImGuiInputTextFlags flags = availability.enabled ? ImGuiInputTextFlags_None : ImGuiInputTextFlags_ReadOnly;
-    ImGui::InputTextWithHint(id, options.hint.c_str(), &text, flags);
+    const ImGuiInputTextFlags flags = ImGuiInputTextFlags_AutoSelectAll | (availability.enabled ? ImGuiInputTextFlags_None : ImGuiInputTextFlags_ReadOnly);
+    ImGui::InputText(id, &text, flags);
     // A single line gives the keyboard up on Enter.
-    const bool entered = availability.enabled && ImGui::IsItemDeactivated() && ImGui::IsKeyPressed(ImGui::GetKeyIndex(ImGuiKey_Enter), false);
+    const bool entered = availability.enabled && ImGui::IsItemDeactivated() &&
+                         (ImGui::IsKeyPressed(ImGui::GetKeyIndex(ImGuiKey_Enter), false) || ImGui::IsKeyPressed(ImGui::GetKeyIndex(ImGuiKey_KeyPadEnter), false));
     text_cursor(availability);
     if (!availability.enabled)
         ImGui::PopStyleColor();

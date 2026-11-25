@@ -37,7 +37,7 @@ bool popup_shown_last_frame()
 
 bool collapsible_trigger(const char* id, const std::string& label, bool& open, ButtonOptions options)
 {
-    options.pressed = open;
+    options.open = open;
     if (!button(id, label, options))
         return false;
     open = !open;
