@@ -614,7 +614,7 @@ void GCodeViewer::SequentialView::Marker::render_position_card(const libvgcode::
 
     PositionCardModel model;
     const Vec3d      plate_origin = wxGetApp().plater()->get_partplate_list().get_curr_plate()->get_origin();
-    libvgcode::AABox extent       = viewer->get_bounding_box();
+    libvgcode::AABox extent       = m_toolpaths_extent;
     for (libvgcode::Vec3& corner : extent) {
         corner[0] -= static_cast<float>(plate_origin.x());
         corner[1] -= static_cast<float>(plate_origin.y());
@@ -1828,6 +1828,7 @@ void GCodeViewer::load_as_gcode(const GCodeProcessorResult& gcode_result, const 
             });
     m_paths_bounding_box = BoundingBoxf3(libvgcode::convert(bbox[0]).cast<double>(), libvgcode::convert(bbox[1]).cast<double>());
     m_max_bounding_box = m_paths_bounding_box;
+    m_sequential_view.marker.set_toolpaths_extent(wxGetApp().is_gcode_viewer() ? bbox : m_viewer.get_bounding_box());
 
     if (wxGetApp().is_editor()) {
         if (is_belt) {

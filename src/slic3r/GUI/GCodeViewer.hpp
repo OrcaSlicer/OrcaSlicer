@@ -108,6 +108,7 @@ public:
             bool m_is_dark = false;
             // the G-code was exported with high_precision_gcode, so positions are shown with one more decimal
             bool m_high_precision_gcode{ false };
+            libvgcode::AABox m_toolpaths_extent{};
             float m_scale_factor{ 1.0f };
 #if ENABLE_ACTUAL_SPEED_DEBUG
             ActualSpeedImguiWidget m_actual_speed_imgui_widget;
@@ -128,6 +129,8 @@ public:
             void set_nozzle_axis(const Vec3d& axis) { m_nozzle_axis = axis.normalized(); } // ORCA
             const Vec3d& get_nozzle_axis() const { return m_nozzle_axis; }
             void set_high_precision_gcode(bool high_precision) { m_high_precision_gcode = high_precision; }
+            // The extent of all the moves of the result, which sizes the numbers of the position card.
+            void set_toolpaths_extent(const libvgcode::AABox& extent) { m_toolpaths_extent = extent; }
 
 #if ENABLE_ACTUAL_SPEED_DEBUG
             void set_actual_speed_y_range(const std::pair<float, float>& y_range) {
