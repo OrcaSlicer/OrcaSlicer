@@ -202,17 +202,11 @@ void PreviewTimeline::draw_transport(const Areas& a)
         if (t <= m_model.total_time())
             time_width = std::max(time_width, measure.width(legend_time(float(t), translated_legend_units())));
     time_width = 2.f * time_width + measure.width(" / ");
-    float  z_max     = 0.f;
-    size_t moves_max = 0;
-    for (size_t l = 0; l < layers; ++l) {
-        z_max     = std::max(z_max, m_model.layer_z(l));
-        moves_max = std::max(moves_max, m_model.layer_last_move(l) - m_model.layer_first_move(l) + 1);
-    }
     // TRN The layer of the playhead out of all layers on the preview timeline: "Layer 96 / 150".
     const std::string layer_text  = format(_u8L("Layer %1% / %2%"), layer + 1, layers);
     const float       layer_width = measure.width(format(_u8L("Layer %1% / %2%"), layers, layers));
     const std::string z_text      = "Z " + layer_z_text(layer_z(layer));
-    const float       z_width     = measure.width("Z " + layer_z_text(z_max));
+    const float       z_width     = measure.width("Z " + layer_z_text(m_z_max));
     // TRN The move of the playhead out of the moves of its layer on the preview timeline: "Move 464 / 554".
     const std::string move_text  = format(_u8L("Move %1% / %2%"), playhead_move_in_layer(), moves_in_playhead_layer());
     const std::string range_text = m_cursor.single_layer() ?
@@ -231,7 +225,7 @@ void PreviewTimeline::draw_transport(const Areas& a)
     const float steps_group = 2.f * (side + gap);
     const float speed_group = speed_width + section;
     const float fixed       = 3.f * (side + gap) + section + layer_width + text_gap + z_width + text_gap + 3.f * (side + gap) + section +
-                        measure.width(format(_u8L("Move %1% / %2%"), moves_max, moves_max)) + 2.f * (side + gap);
+                        measure.width(format(_u8L("Move %1% / %2%"), m_moves_max, m_moves_max)) + 2.f * (side + gap);
     // In order: once a group goes into the overflow menu, so does every group after it, though a smaller one would fit.
     float       room        = a.row.width() - fixed;
     const auto  keep        = [&room](float w) {
@@ -441,22 +435,32 @@ void PreviewTimeline::draw_overview(const Areas& a)
     const size_t layer = playhead_layer();
     const double now   = playhead_time();
 
-    float z_max = 0.f;
-    for (size_t l = 0; l < m_model.layers_count(); ++l)
-        z_max = std::max(z_max, m_model.layer_z(l));
-    // The layers shown fill the profile; the rest keep only its edge, so the two differ by more than their colours.
+    if (m_profile_size.width != c.width() || m_profile_size.height != c.height()) {
+        m_profile_size = CanvasUi::Size(c.width(), c.height());
+        m_profile.clear();
+        const int columns = int(std::ceil(c.width()));
+        for (int i = 0; i < columns; ++i) {
+            const double time  = t_of(c.left + float(i) + 0.5f);
+            const size_t l     = m_model.layer_of(m_model.move_at_time(time));
+            const float  h     = m_z_max > 0.f ? std::max(1.f, std::round(m_model.layer_z(l) / m_z_max * c.height())) : 1.f;
+            m_profile.push_back({l, time, h});
+        }
+    }
+    // The layers shown fill the profile; the rest keep only its edge, so the two differ by more than their colours. Columns
+    // of one height and one state are drawn as one rectangle.
     {
         const CanvasUi::Painter::SharpFills sharp(paint);
-        const float edge    = std::max(1.f, std::round(m.px(CanvasUi::Stroke::md)));
-        const int   columns = int(std::ceil(c.width()));
-        for (int i = 0; i < columns; ++i) {
-            const double time = t_of(c.left + float(i) + 0.5f);
-            const size_t l    = m_model.layer_of(m_model.move_at_time(time));
-            const float  h    = z_max > 0.f ? std::max(1.f, std::round(m_model.layer_z(l) / z_max * c.height())) : 1.f;
-            const bool   on   = l >= in && time <= now;
-            const float  top  = c.bottom - h;
-            paint.fill_rect(CanvasUi::Rect(c.left + float(i), top, std::min(c.right, c.left + float(i + 1)), on ? c.bottom : top + edge),
+        const float edge  = std::max(1.f, std::round(m.px(CanvasUi::Stroke::md)));
+        size_t      start = 0;
+        for (size_t i = 1; i <= m_profile.size(); ++i) {
+            const ProfileColumn& first = m_profile[start];
+            const bool on = first.layer >= in && first.time <= now;
+            if (i < m_profile.size() && m_profile[i].height == first.height && (m_profile[i].layer >= in && m_profile[i].time <= now) == on)
+                continue;
+            const float top = c.bottom - first.height;
+            paint.fill_rect(CanvasUi::Rect(c.left + float(start), top, std::min(c.right, c.left + float(i)), on ? c.bottom : top + edge),
                             on ? t.primary_strong : t.muted_foreground);
+            start = i;
         }
     }
     paint.line(CanvasUi::Point(c.left, c.bottom), CanvasUi::Point(c.right, c.bottom), t.border, m.outline);

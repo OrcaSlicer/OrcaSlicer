@@ -45,6 +45,14 @@ void PreviewTimeline::set_moves(TimelineMoves moves)
     }
     m_model.set(std::move(moves));
     m_restored = false;
+    m_z_max     = 0.f;
+    m_moves_max = 0;
+    for (size_t l = 0; l < m_model.layers_count(); ++l) {
+        m_z_max     = std::max(m_z_max, m_model.layer_z(l));
+        m_moves_max = std::max(m_moves_max, m_model.layer_last_move(l) - m_model.layer_first_move(l) + 1);
+    }
+    m_profile.clear();
+    m_profile_size = CanvasUi::Size();
     m_playback.stop();
     m_mark_requested = m_go_to_layer_requested = m_menu_requested = m_filaments_requested = false;
     // The same moves again, as after a switch of the time mode, keep the playhead on its move; the Preview puts a new

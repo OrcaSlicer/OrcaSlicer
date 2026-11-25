@@ -152,6 +152,17 @@ private:
     TimelinePlayback             m_playback;
     std::vector<CanvasUi::Color> m_role_colors;
     TimelineMarks                m_marks;
+    float                        m_z_max{0.f};
+    size_t                       m_moves_max{0};
+    // The overview's profile, a column per pixel, kept until the moves or the size of the curve change.
+    struct ProfileColumn
+    {
+        size_t layer;
+        double time;
+        float  height;
+    };
+    std::vector<ProfileColumn> m_profile;
+    CanvasUi::Size             m_profile_size;
 
 
     bool m_layers_changed{true};
