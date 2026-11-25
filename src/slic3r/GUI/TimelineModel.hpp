@@ -32,7 +32,7 @@ struct TimelineSpan
 
 // A column of the overview: the layer at its middle, and the longest layer it spans, so that a long layer shows however
 // many layers share the column.
-struct TimelineProfileColumn
+struct TimelineOverviewColumn
 {
     size_t layer{0};
     double longest{0.0};
@@ -50,12 +50,13 @@ public:
 
     double   move_start(size_t move) const;
     double   move_end(size_t move) const;
-    uint8_t  move_role(size_t move) const { return m_moves.roles[move]; }
+    uint8_t  move_filament(size_t move) const { return move < m_moves.filaments.size() ? m_moves.filaments[move] : m_filaments.front(); }
     uint32_t move_last_vertex(size_t move) const { return m_moves.last_vertices[move]; }
     size_t   move_of_vertex(uint32_t vertex) const;
     size_t   move_at_time(double time) const;
 
     size_t layer_of(size_t move) const;
+    size_t layer_at_time(double time) const { return layer_of(move_at_time(time)); }
     size_t layer_first_move(size_t layer) const { return m_moves.layer_first_moves[layer]; }
     size_t layer_last_move(size_t layer) const;
     double layer_start(size_t layer) const { return move_start(layer_first_move(layer)); }
@@ -75,7 +76,7 @@ public:
     bool layer_prints_filament(size_t layer, uint8_t filament) const;
 
     // Over the whole print, columns wide; empty for no columns or no moves.
-    std::vector<TimelineProfileColumn> profile(size_t columns) const;
+    std::vector<TimelineOverviewColumn> overview_columns(size_t columns) const;
 
 private:
     std::vector<TimelineSpan> spans(const std::vector<uint8_t>& values, size_t layer) const;
@@ -132,7 +133,7 @@ struct TimelineAnchor
     bool  in_at_start{true};
 };
 
-class TimelineCursor
+class TimelinePosition
 {
 public:
     size_t playhead() const { return m_playhead; }
@@ -171,9 +172,9 @@ public:
     double speed() const { return m_speed; }
     void   set_speed(double speed) { m_speed = speed; }
 
-    void start(const TimelineModel &model, TimelineCursor &cursor);
+    void start(const TimelineModel &model, TimelinePosition &position);
     void stop() { m_playing = false; }
-    void advance(const TimelineModel &model, TimelineCursor &cursor, double real_seconds);
+    void advance(const TimelineModel &model, TimelinePosition &position, double real_seconds);
 
 private:
     bool   m_playing{false};
@@ -183,7 +184,7 @@ private:
 
 // Times, in seconds, of the ruler's divisions: a round step that leaves at least the minimum
 // spacing between them.
-std::vector<double> time_ruler_ticks(double total_time, double width, double min_spacing);
+std::vector<double> time_ruler_divisions(double total_time, double width, double min_spacing);
 
 } // namespace GUI
 } // namespace Slic3r

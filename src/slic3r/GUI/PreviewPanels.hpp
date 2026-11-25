@@ -20,6 +20,7 @@ struct GCodeProcessorResult;
 namespace GUI {
 
 class GCodeViewer;
+struct TimelineFilament;
 
 // The panels of the preview that read the G-code result: the legend, the print summary and the statistics of all plates, and
 // what they point at in the 3D view. Kept out of GCodeViewer, which only calls them; they read its result and sliders as its
@@ -42,6 +43,8 @@ public:
     void toggle_option(libvgcode::EOptionType type);
     bool legend_collapsed() const { return m_legend.collapse.collapsed(); }
     void collapse_legend(bool collapsed) { m_legend.collapse.set(collapsed); }
+    // The filaments of the print for the timeline: their colours and types as the legend shows them, and their nozzles.
+    std::vector<TimelineFilament> timeline_filaments() const;
 
 private:
     GCodeViewer&      m_gcode;

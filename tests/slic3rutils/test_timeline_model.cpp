@@ -1,4 +1,5 @@
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/catch_message.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
@@ -10,6 +11,7 @@
 #include "slic3r/GUI/TimelineModel.hpp"
 
 #include <algorithm>
+#include <clocale>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -203,7 +205,7 @@ TEST_CASE("Time maps onto the ribbon and back to the same move", "[TimelineModel
 TEST_CASE("A step past the last move of a layer goes to the first move of the next", "[TimelineModel]")
 {
     const TimelineModel model = uniform_model(3, 4, 1.f);
-    TimelineCursor      cursor;
+    TimelinePosition      cursor;
     cursor.show_all(model);
     cursor.set_playhead(model, model.layer_last_move(0));
 
@@ -216,7 +218,7 @@ TEST_CASE("A step past the last move of a layer goes to the first move of the ne
 TEST_CASE("A layer step puts the playhead on the last move of the layer", "[TimelineModel]")
 {
     const TimelineModel model = uniform_model(10, 4, 1.f);
-    TimelineCursor      cursor;
+    TimelinePosition      cursor;
     cursor.set_playhead(model, model.layer_first_move(2) + 1);
 
     cursor.step_layers(model, 1);
@@ -229,10 +231,10 @@ TEST_CASE("A layer step puts the playhead on the last move of the layer", "[Time
     CHECK(cursor.playhead() == model.layer_last_move(9));
 }
 
-TEST_CASE("The range start follows the playhead below it", "[TimelineModel]")
+TEST_CASE("The In point follows the playhead below it", "[TimelineModel]")
 {
     const TimelineModel model = uniform_model(150, 2, 1.f);
-    TimelineCursor      cursor;
+    TimelinePosition      cursor;
     cursor.show_all(model);
     cursor.set_playhead(model, model.layer_last_move(119));
     cursor.set_in_layer(model, 93);
@@ -245,10 +247,10 @@ TEST_CASE("The range start follows the playhead below it", "[TimelineModel]")
     CHECK(cursor.in_layer() == 0);
 }
 
-TEST_CASE("The range start cannot pass the playhead", "[TimelineModel]")
+TEST_CASE("The In point cannot pass the playhead", "[TimelineModel]")
 {
     const TimelineModel model = uniform_model(20, 2, 1.f);
-    TimelineCursor      cursor;
+    TimelinePosition      cursor;
     cursor.set_playhead(model, model.layer_last_move(5));
 
     cursor.set_in_layer(model, 12);
@@ -259,7 +261,7 @@ TEST_CASE("The range start cannot pass the playhead", "[TimelineModel]")
 TEST_CASE("Single layer mode keeps the range on the playhead's layer and gives back the start", "[TimelineModel]")
 {
     const TimelineModel model = uniform_model(150, 2, 1.f);
-    TimelineCursor      cursor;
+    TimelinePosition      cursor;
     cursor.show_all(model);
     cursor.set_playhead(model, model.layer_last_move(95));
     cursor.set_in_layer(model, 10);
@@ -279,10 +281,10 @@ TEST_CASE("Single layer mode keeps the range on the playhead's layer and gives b
     CHECK(cursor.in_layer() == 4);
 }
 
-TEST_CASE("A new result keeps the playhead and the range start at their heights", "[TimelineModel]")
+TEST_CASE("A new result keeps the playhead and the In point at their heights", "[TimelineModel]")
 {
     const TimelineModel before = uniform_model(150, 3, 1.f);
-    TimelineCursor      cursor;
+    TimelinePosition      cursor;
     cursor.show_all(before);
     cursor.set_playhead(before, before.layer_first_move(95) + 1);
     cursor.set_in_layer(before, 40);
@@ -295,10 +297,10 @@ TEST_CASE("A new result keeps the playhead and the range start at their heights"
     CHECK(cursor.in_layer() == 40);
 }
 
-TEST_CASE("A new result keeps a playhead at the end and a range start at the beginning there", "[TimelineModel]")
+TEST_CASE("A new result keeps a playhead at the end and an In point at the beginning there", "[TimelineModel]")
 {
     const TimelineModel before = uniform_model(100, 3, 1.f);
-    TimelineCursor      cursor;
+    TimelinePosition      cursor;
     cursor.show_all(before);
     const TimelineAnchor anchor = cursor.anchor(before);
 
@@ -312,7 +314,7 @@ TEST_CASE("A new result keeps a playhead at the end and a range start at the beg
 TEST_CASE("Playback covers print time at the chosen multiple of real time", "[TimelineModel]")
 {
     const TimelineModel model = uniform_model(10, 10, 4.f);
-    TimelineCursor      cursor;
+    TimelinePosition      cursor;
     cursor.set_playhead(model, 0);
     TimelinePlayback playback;
     playback.set_speed(90.0);
@@ -330,7 +332,7 @@ TEST_CASE("Playback covers print time at the chosen multiple of real time", "[Ti
 TEST_CASE("A frame after a pause in drawing moves playback on by one step at most", "[TimelineModel]")
 {
     const TimelineModel model = uniform_model(10, 10, 4.f);
-    TimelineCursor      cursor;
+    TimelinePosition      cursor;
     cursor.set_playhead(model, 0);
     TimelinePlayback playback;
     playback.set_speed(10.0);
@@ -345,7 +347,7 @@ TEST_CASE("A frame after a pause in drawing moves playback on by one step at mos
 TEST_CASE("Playback stops on the last move of the print", "[TimelineModel]")
 {
     const TimelineModel model = uniform_model(3, 3, 1.f);
-    TimelineCursor      cursor;
+    TimelinePosition      cursor;
     cursor.set_playhead(model, 0);
     TimelinePlayback playback;
     playback.set_speed(1000.0);
@@ -357,10 +359,10 @@ TEST_CASE("Playback stops on the last move of the print", "[TimelineModel]")
     CHECK_FALSE(playback.playing());
 }
 
-TEST_CASE("Playback started at the end begins at the first move of the range start", "[TimelineModel]")
+TEST_CASE("Playback started at the end begins at the first move of the In point's layer", "[TimelineModel]")
 {
     const TimelineModel model = uniform_model(10, 3, 1.f);
-    TimelineCursor      cursor;
+    TimelinePosition      cursor;
     cursor.show_all(model);
     cursor.set_in_layer(model, 4);
     TimelinePlayback playback;
@@ -374,18 +376,18 @@ TEST_CASE("Playback started at the end begins at the first move of the range sta
 TEST_CASE("The ruler steps on round times with room between the divisions", "[TimelineModel]")
 {
     const double              hour_and_half = 5400.0;
-    const std::vector<double> ticks         = time_ruler_ticks(hour_and_half, 1900.0, 150.0);
+    const std::vector<double> ticks         = time_ruler_divisions(hour_and_half, 1900.0, 150.0);
 
     REQUIRE(ticks.size() >= 2);
     CHECK_THAT(ticks[1] - ticks[0], WithinAbs(600.0, 1e-9));
     CHECK(ticks.back() <= hour_and_half);
 
-    const std::vector<double> day = time_ruler_ticks(24.0 * 3600.0 + 1872.0, 1900.0, 150.0);
+    const std::vector<double> day = time_ruler_divisions(24.0 * 3600.0 + 1872.0, 1900.0, 150.0);
     REQUIRE(day.size() >= 2);
     CHECK_THAT(day[1] - day[0], WithinAbs(2.0 * 3600.0, 1e-9));
 }
 
-TEST_CASE("A filament change survives a plate printed by object shown before its own", "[TimelineModel]")
+TEST_CASE("A filament change survives a plate printed by object shown before its own", "[TimelineMarks]")
 {
     using namespace Slic3r::CustomGCode;
     TimelineMarks marks;
@@ -405,7 +407,7 @@ TEST_CASE("A filament change survives a plate printed by object shown before its
     CHECK_FALSE(marks.take_change().has_value());
 }
 
-TEST_CASE("A print by object or in spiral vase drops the marks as the layer slider does", "[TimelineModel]")
+TEST_CASE("A print by object or in spiral vase drops the marks as the layer slider does", "[TimelineMarks]")
 {
     using namespace Slic3r::CustomGCode;
     TimelineMarks marks;
@@ -421,7 +423,7 @@ TEST_CASE("A print by object or in spiral vase drops the marks as the layer slid
     CHECK(marks.take_change() == std::optional<Type>(Unknown));
 }
 
-TEST_CASE("A mark with a colour that does not read leaves out the digits it cannot read", "[TimelineModel]")
+TEST_CASE("A mark with a colour that does not read leaves out the digits it cannot read", "[TimelineMarks]")
 {
     using namespace Slic3r::CustomGCode;
     TimelineMarks marks;
@@ -496,18 +498,17 @@ TEST_CASE("The seconds of the line types of a layer come the longest first", "[T
 
 TEST_CASE("A long layer shows on a column of the overview that several layers share", "[TimelineModel]")
 {
-    // Fifty short layers and one long one among them; ten columns hold about seven layers each.
-    std::vector<std::vector<float>> layers(50, std::vector<float>{1.f});
-    layers[23] = {6.f};
+    // A hundred layers of a second, the thirteenth of two, early in the second of ten columns, away from its middle.
+    std::vector<std::vector<float>> layers(100, std::vector<float>{1.f});
+    layers[12] = {2.f};
     const TimelineModel model = make_model(layers);
 
-    const auto columns = model.profile(10);
+    const auto columns = model.overview_columns(10);
     REQUIRE(columns.size() == 10);
-    const double longest = std::max_element(columns.begin(), columns.end(), [](const auto& a, const auto& b) { return a.longest < b.longest; })->longest;
-    CHECK_THAT(longest, WithinAbs(6.0, 1e-9));
-    for (const TimelineProfileColumn& column : columns)
-        CHECK(column.longest >= 1.0);
-    CHECK(model.profile(0).empty());
+    CHECK_THAT(columns[1].longest, WithinAbs(2.0, 1e-9));
+    CHECK_THAT(columns[0].longest, WithinAbs(1.0, 1e-9));
+    CHECK_THAT(columns[2].longest, WithinAbs(1.0, 1e-9));
+    CHECK(model.overview_columns(0).empty());
 }
 
 TEST_CASE("A range field takes a layer number or a height", "[TimelineModel]")
@@ -526,4 +527,78 @@ TEST_CASE("A range field takes a layer number or a height", "[TimelineModel]")
     CHECK_FALSE(parse_layer_entry("", model).has_value());
     CHECK_FALSE(parse_layer_entry("1.2.3", model).has_value());
     CHECK_FALSE(parse_layer_entry("99999999999", model).has_value());
+    CHECK_FALSE(parse_layer_entry("mm", model).has_value());
+    CHECK(parse_layer_entry(".6", model) == std::optional<size_t>(2));
+    CHECK(parse_layer_entry("5.", model) == std::optional<size_t>(24));
+    CHECK(parse_layer_entry("0.0mm", model) == std::optional<size_t>(0));
+    CHECK(parse_layer_entry("7.8MM", model) == std::optional<size_t>(38));
+    CHECK(parse_layer_entry("123456789", model) == std::nullopt);
+    CHECK_FALSE(parse_layer_entry("1234567890", model).has_value());
+}
+
+TEST_CASE("A height is read with a point whatever the decimal mark of the system", "[TimelineModel]")
+{
+    const TimelineModel model = uniform_model(50, 2, 1.f);
+    const std::string   saved = std::setlocale(LC_NUMERIC, nullptr);
+    bool                comma = false;
+    for (const char* name : {"de_DE.UTF-8", "de_DE.utf8", "de-DE", "German_Germany.1252"})
+        if (std::setlocale(LC_NUMERIC, name) != nullptr) {
+            comma = true;
+            break;
+        }
+    CHECK(parse_layer_entry("7.8", model) == std::optional<size_t>(38));
+    CHECK(parse_layer_entry("7,8mm", model) == std::optional<size_t>(38));
+    std::setlocale(LC_NUMERIC, saved.c_str());
+    if (!comma)
+        WARN("No locale with a decimal comma: the parse ran in the C locale.");
+}
+
+TEST_CASE("Whatever the user does to the playhead stops playback", "[TimelineModel]")
+{
+    PreviewTimeline timeline;
+    timeline.set_moves(uniform_moves(5, 3, 1.f));
+    const auto playing_after = [&](auto&& action) {
+        timeline.jump_to_layer(0);
+        timeline.toggle_playback();
+        REQUIRE(timeline.playing());
+        action();
+        return timeline.playing();
+    };
+    CHECK_FALSE(playing_after([&] { timeline.set_range(1, 3); }));
+    CHECK_FALSE(playing_after([&] { timeline.show_whole_print(); }));
+    CHECK_FALSE(playing_after([&] { timeline.jump_to_move_in_layer(1); }));
+    CHECK_FALSE(playing_after([&] { timeline.jump_to_layer(2); }));
+    CHECK(timeline.playhead_layer() == 2);
+}
+
+TEST_CASE("A move of the playhead's layer is counted from its first and kept inside the layer", "[TimelineModel]")
+{
+    PreviewTimeline timeline;
+    timeline.set_moves(uniform_moves(5, 3, 1.f));
+    timeline.jump_to_layer(2);
+    timeline.jump_to_move_in_layer(1);
+    CHECK(timeline.playhead_move_in_layer() == 2);
+    timeline.jump_to_move_in_layer(10);
+    CHECK(timeline.playhead_move_in_layer() == 3);
+    CHECK(timeline.playhead_layer() == 2);
+}
+
+TEST_CASE("The range popover shows the layers between its two, or its last alone, and either leaves the other mode", "[TimelineModel]")
+{
+    PreviewTimeline timeline;
+    timeline.set_moves(uniform_moves(10, 3, 1.f));
+    timeline.apply_range(7, 2, false);
+    CHECK(timeline.in_layer() == 2);
+    CHECK(timeline.playhead_layer() == 7);
+    CHECK_FALSE(timeline.single_layer());
+
+    timeline.apply_range(2, 5, true);
+    CHECK(timeline.single_layer());
+    CHECK(timeline.in_layer() == 5);
+    CHECK(timeline.playhead_layer() == 5);
+
+    timeline.apply_range(1, 4, false);
+    CHECK_FALSE(timeline.single_layer());
+    CHECK(timeline.in_layer() == 1);
+    CHECK(timeline.playhead_layer() == 4);
 }

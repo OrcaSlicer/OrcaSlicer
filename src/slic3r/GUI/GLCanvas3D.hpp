@@ -1767,6 +1767,8 @@ private:
     float preview_timeline_height() const;
     // Whether what the classic sliders changed was applied.
     bool  _apply_classic_sliders();
+    // The wheel over a panel, for the panels of the next frame: vertical steps only, Shift faster, Ctrl zooming.
+    void  add_panel_wheel(const wxMouseEvent& evt);
     void _update_preview_layout(const Size& cnv_size);
     void _render_gcode_overlay(int canvas_width, int canvas_height);
     // decides whether the preview draws its reduced set this frame and returns whether what the scene

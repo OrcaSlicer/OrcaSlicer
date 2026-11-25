@@ -1,8 +1,8 @@
 # G-code preview overlays
 
 The sliced preview is moved through either with the classic sliders, a layer slider on the right and a move slider at
-the bottom, or with a timeline docked along the bottom of the canvas; Preferences → "Preview sliders" chooses
-(`preview_slider_style`, `classic` by default, or `timeline`). The other controls are ImGui overlays on top of the 3D scene: the card describing the current move, the legend,
+the bottom, or with a timeline docked along the bottom of the canvas; Preferences → "Preview navigation" chooses
+(`preview_navigation`, `classic` by default, or `timeline`). The other controls are ImGui overlays on top of the 3D scene: the card describing the current move, the legend,
 the print summary, the G-code window, the 3D navigator and the section view button in the bottom-left
 corner, and the notifications. They are drawn by different classes (`PreviewTimeline`, `GCodeViewer`,
 `GCodePanel`, `Navigator3D`, `GLCanvas3D`, `NotificationManager`) but must not overlap, so where each
@@ -10,14 +10,14 @@ one goes is decided in one place.
 
 ## Two views
 
-The classic view is the upstream one, unchanged: `IMSlider` places its two sliders itself and the position window
-of the current move (`Marker::render_position_window`) stands over the move slider, with the notifications where
-upstream puts them. The timeline view is `PreviewTimeline` with the position card. The layers and the marks are given
+In the classic view `IMSlider` places its two sliders itself and the position window of the current move
+(`Marker::render_position_window`) stands over the move slider, with the notifications at their places for it. The timeline view is `PreviewTimeline` with the position card. The layers and the marks are given
 to both on every load (`Preview::update_layers_slider`); the moves of the timeline, one pass over every vertex, are
 built only while the timeline is chosen, so the default view pays nothing for it. Only the chosen view takes input and
 applies its range to the viewer. Switching (`GCodeViewer::apply_slider_style`) builds or drops the timeline's moves,
-hands the shown layers and the current move over without loading again, and drops a change of the marks the view left
-had not reported yet, so that switching does not mark the project modified. A mark changed in either goes through
+hands the shown layers and the current move over without loading again, and drops a change of the marks that either
+view had not reported, as the Preview does for the view not shown after it gives them the marks, so that switching
+does not mark the project modified. A mark changed in either goes through
 `EVT_CUSTOMEVT_TICKSCHANGED`, after which the Preview gives the marks to both.
 
 ## One layout per frame
@@ -41,8 +41,9 @@ there is no layout, and everything falls back to where it is in the Prepare view
  |  +----+                                     +--------------------+      |  <- overlays_bottom
  |  |cube| +-------[ position card ]-------+                               |
  +==+====+=+================================+==============================+  <- scene / timeline
- | |< < > >| 1x | 57m4s / 1h24m | Layer 96 / 150  Z 19.20 [||][o][<>] ...   |  transport row
- |  [     ____________________/~~~~~~~~~~~~~~~~                          ]  |  overview
+ | |< < (>) > >| 1x v   Time      Layer     Z        Move     + Add mark v   Layers  ... |  transport row
+ |                    57m4s ... 96 / 150  19.20 mm 11 / 1039              21-96 v      |
+ |  [ ||| |||||  ||||  |||| ||  |||||| ||| |||  |||  |||||  |||  ||| || ]           |  overview
  |  [ 94      ][ 95     ][ 96  |    ][ 97      ][ 98      ][ 99        ]   |  ribbon
  +-------------------------------------------------------------------------+
 ```
@@ -312,40 +313,71 @@ overview of the whole print, and a ribbon around the playhead. Its axis is the p
 is split into, hidden line types and travels included — with its
 duration in the current time mode, summed in vertex order as `libvgcode::Viewer::get_estimated_time_at()`
 does, and the first move of each layer. The total on the axis can therefore differ from the summary's by
-the preparation time. The model, the ribbon's scale, the cursor and the playback hold no GL or toolkit
-state and are tested on their own (`test_timeline_model.cpp`).
+the preparation time. The model, the ribbon's scale, the position (`TimelinePosition`) and the playback hold no GL or toolkit
+state and are tested on their own (`test_timeline_model.cpp`). The drawing is split by part: the row
+(`PreviewTimelineRow.cpp`), the overview with the tracks (`PreviewTimelineOverview.cpp`), the ribbon
+(`PreviewTimelineRibbon.cpp`) and the menus and popovers (`PreviewTimelinePopups.cpp`), with the sizes of all of them
+in one place (`TimelineSizes`).
 
 - The playhead is a move; its layer is the top of the range shown, and the range starts at a separate
   layer, the In point, which follows the playhead when the playhead goes below it. Single layer mode keeps
   the In point on the playhead's layer and gives the start it had back when it ends. A change of either
   is kept by the timeline and applied by `GLCanvas3D::_apply_preview_view()` at the start of a frame,
   before the scene: the viewer gets the layers from the In point to the playhead's layer and the visible
-  vertices up to the playhead's last vertex. A key or the wheel is thus drawn by the frame it asks for;
-  a change made while the timeline draws, a drag or a frame of playback, asks for the next frame, which
-  draws it. Either way a step draws the scene once. The classic sliders apply a key the same way and keep
-  upstream's order for a drag.
-- The overview spreads the print over its width by time: the height of the layer at each column, the
-  layers shown in the primary tint, the marks over the curve grouped by `group_ticks_by_position()` into a
-  badge with a list when they come too close, the frame of what the ribbon shows, the bracket of the In
-  point, the playhead and a ruler of round times. A click or a drag puts the playhead at that time;
-  hovering only tells the layer, its height, its start and its length.
+  vertices up to the playhead's last vertex. A key is thus drawn by the frame it asks for; a change made while
+  the timeline draws — the wheel, a drag or a frame of playback — asks for the next frame, which draws it. Either
+  way a step draws the scene once. The classic sliders apply a key the same way, and what they change while they
+  draw in the frame they draw it.
+- The row reads in three zones apart by space alone: on the left what acts (the steps, playback, its speed), in the
+  middle what the playhead reads (time with the share printed, layer, Z, move, and the filament when the print
+  uses more than one) with the button that adds a mark, on the right what changes the view (the range shown,
+  snapping, the zoom of the ribbon, collapsing). Each value has a caption over it and a slot as wide as its widest
+  value in the print, so nothing in the row moves as the playhead does. The numbers of the layer and of the move
+  open the popover that goes to one, over the number; the range opens one that takes the first and the last layer
+  as numbers or heights (`parse_layer_entry()`, with a point or a comma whatever the system's decimal mark) or the
+  last layer alone, applied together, or the whole print. Every menu and popover of the row opens over the bar,
+  from its top edge; while one is open, what opened it shows it open.
+- The overview spreads the print over its width by time: a bar per column as high as the longest layer under it
+  (`TimelineModel::overview_columns()`), so long layers show however many share a column, with the height of the layer as a
+  line over the bars; the range shown as a band across it, its bars in the primary tint up to the playhead; the marks
+  over the bars, beside the playhead's line when they would stand on it,
+  grouped by `group_marks_by_position()` into a badge with a list when they come too close, each with a line down
+  to the axis; the bracket of the In point, the playhead, and a ruler of round times inside it, its last label left out
+  where it would pass the edge. A click puts the playhead at that time, with snapping at the end of the layer there,
+  the bracket and the playhead drag, and a sweep from anywhere else picks the range of layers it covers, the bracket
+  and the playhead following its ends as it goes; a drag the mouse is taken from is dropped. The playhead's handle
+  is taken first, and the bracket's reaches halfway to it, so that the playhead can be dragged however close the
+  bracket or a mark stands. Hovering only tells the layer, its height, its start and its length.
+- When the print uses more than one filament, a track per filament under the bars shows where it prints, by its
+  colour, grouped by nozzle on a printer of two; the row reads the filament of the playhead's move, and every clip
+  of the ribbon has a strip of the filaments of its layer over its line types. The filament of a move is the
+  first vertex's, and the colours, types and nozzles are those the legend and the summary show.
 - The ribbon shows layers as clips around a playhead fixed at its centre. A clip is as wide as its time at
   the zoom, but never narrower than a minimum, and where a layer's moves are wide enough to show apart the
   same holds for each move (`RibbonScale`): time stays the axis, while any layer and any move shown can
   be hit with the mouse whatever the length of the print. Positions on it are doubles, as at the zoom of
-  moves a long print runs to millions of pixels. Dragging the ribbon scrolls it under the playhead.
+  moves a long print runs to millions of pixels, and its hatch is drawn only where it shows. Dragging the ribbon
+  scrolls it under the playhead, and dragging the bracket of the In point moves it to the edge of a clip. A clip
+  shows its layer's number and time, and zoomed to its moves, the names of its line types over their parts; its
+  layer is hatched before the In point, the text kept clear of the hatch; hovering one tells its time and the line
+  types that take most of it, and a double click shows that layer alone. A tool change is a nozzle among the marks.
 - Marks stand on layers, as `TickCodeInfo` keeps them, and every change goes through its operations and
   `EVT_CUSTOMEVT_TICKSCHANGED`, which store them in the plate's custom G-code for the project, the 3MF and the
-  export. They are added and opened from the buttons next to the layer, from a popover over the mark,
-  and from the context menu of a clip; a G-code file without a project and a print by object show them
+  export. They are added from the button next to the readings, whose menu takes the additions of the layer's
+  context menu, and opened from the mark's glyph by the layer number or over the overview, and from the context menu
+  of a clip; a G-code file without a project and a print by object show them
   without letting them change.
 - Playback moves the playhead by the real time of each frame times the speed, 1× to 1000×, and asks for the
-  next frame while it runs; any other move of the playhead stops it. While it runs the viewer counts as
+  next frame while it runs; any other move of the playhead stops it, as every move the user makes goes through
+  one path that stops it first. While it runs the viewer counts as
   interacting, so the reduced detail preference applies as when the camera is dragged.
 - Collapsed, the timeline keeps the row and the overview; whether it is collapsed and whether the playhead
   snaps to layers are kept under `preview_timeline_collapsed` and `preview_timeline_snap`. Where the row
-  is too narrow, its items leave for a menu, the zoom first and the playback speed last.
+  is too narrow, the slider of the zoom goes first, then the zoom and snapping into a menu, the filament reads its
+  number alone, the time shortens to its share, and the move steps and the playback speed go last; one layout of
+  the row (`row_layout()`) gives the widths both to the drawing and to the menu.
 - The step keys keep their older configuration names (`layer_slider_up` and so on), so keys bound in earlier
-  versions carry over; P plays, Shift+I and Alt+Shift+I set and reset the In point.
-  The wheel steps layers over the overview and moves over the ribbon, five at a time with Shift, and
-  zooms the ribbon with Ctrl.
+  versions carry over; P plays, Shift+I and Alt+Shift+I set and reset the In point (`timeline_set_in`,
+  `timeline_reset_in`). The wheel, taken through the toolkit, steps layers over the row and the overview and moves
+  over the ribbon, five at a time with Shift, and zooms the ribbon with Ctrl; over a menu or a popover it goes to
+  that.

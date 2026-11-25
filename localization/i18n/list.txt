@@ -158,7 +158,11 @@ src/slic3r/GUI/PrintSummaryModel.cpp
 src/slic3r/GUI/PrintSummaryPanel.cpp
 src/slic3r/GUI/PreviewPositionCard.cpp
 src/slic3r/GUI/PreviewTimeline.cpp
-src/slic3r/GUI/PreviewTimelineDraw.cpp
+src/slic3r/GUI/PreviewTimelineOverview.cpp
+src/slic3r/GUI/PreviewTimelineParts.cpp
+src/slic3r/GUI/PreviewTimelinePopups.cpp
+src/slic3r/GUI/PreviewTimelineRibbon.cpp
+src/slic3r/GUI/PreviewTimelineRow.cpp
 src/slic3r/GUI/AllPlatesStatsPanel.cpp
 src/slic3r/GUI/GLCanvas3D.cpp
 src/slic3r/GUI/GLCanvas3DNavigator.cpp

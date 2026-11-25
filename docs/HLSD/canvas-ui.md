@@ -1,7 +1,7 @@
 # CanvasUi
 
-The panels drawn over the 3D scene — the navigator, the G-code panel, the legend, the print summary and the
-statistics of all plates — are built from one toolkit, `CanvasUi`
+The panels drawn over the 3D scene — the navigator, the G-code panel, the legend, the print summary, the
+statistics of all plates and the preview timeline — are built from one toolkit, `CanvasUi`
 (`src/slic3r/GUI/CanvasUi/`), on top of ImGui. It exists so that every panel gets the same surfaces, controls and popups from the design
 rules instead of drawing its own: a card's shadow, outline and rounded corners, a menu row, a tooltip
 delay or an icon are written once.
@@ -98,14 +98,20 @@ only the ones above it.
    learn how tall its content came out.
 3. **Components** (`Button`, `ToggleGroup`, `Tabs`, `Field`, `NumberField`, `PositionField`, `Zone`, on the
    shared `ComponentParts`): the button — default, secondary or ghost, in the default, small or icon
-   size, with an icon before the label when asked, pressed and marked as opening a popup, with or without a label —
+   size, with an icon before the label when asked, with or without a label; the icon button of the default variant is a
+   filled circle, the one main action of a bar. A button that opens a popup (`opens_popup`) shows a chevron right
+   after its label in the secondary colour, or, without a label, a small triangle in its corner; while its popup is
+   open (`open`) and while it is a toggle that is on (`on`) it is pressed in —
    the toggle group, folder tabs, fields with a toggle group or a switch, the number
-   field, the value slider, the text area, and the position field, "current / total" of a long list
+   field, the one-line text field, the value slider, the text area, and the position field, "current / total" of a long list
    that turns into a number field to jump with when clicked. Each is an immediate-mode function that takes an id, its
    value when it has one, and a struct of options, and returns whether the user changed or pressed it; the tabs bar
-   returns what happened to it. A pressed button has the selection tint and a `primary` outline: the tint alone
+   returns what happened to it, and the text and number fields whether Enter, of the main keys or the keypad,
+   confirmed them — a text field keeps every key in its text, a number field takes its value on Enter. A pressed button has the selection tint and a `primary` outline: the tint alone
    differs from the card too little to tell. A button held under the mouse takes the selection tint without the outline,
-   so the press shows before the release, and keeps its tooltip back while held.
+   so the press shows before the release, and keeps its tooltip back while held and while its popup is open. The tints
+   of these states come from one place (`state_tint()`, `open_fill()`), and an area a panel paints by hand takes them
+   with `Painter::surface()`.
    A component's `Availability` tells whether it can be used and, when not, why: a disabled component ignores
    the mouse and shows its reason, when it has one, in a tooltip. Its
    text and marks are `disabled_foreground`. A `zone` is the hit target of an area a panel paints by hand: it
@@ -124,7 +130,9 @@ only the ones above it.
    see-through — with a ring when it stands too close to what is under it. `Alert` is an
    info or a warning callout with a title, wrapped text and small action buttons, measured by `alert_height()`.
    `slider` picks a value between two ends on a track: a press anywhere on the track moves the thumb there and a
-   drag follows the pointer; hovered or held, a halo rings the thumb without changing its size. `text_area` edits several lines in place,
+   drag follows the pointer; hovered or held, a halo rings the thumb without changing its size. Its empty part keeps
+   3:1 to the card, so that the length of the scale reads at either end. `text_field` edits one line, selected whole
+   when it takes the keyboard, so that what is typed replaces it. `text_area` edits several lines in place,
    in the monospaced code face when it holds code, and can take the keyboard in the frame it first appears, as the
    G-code of a mark does when its popover opens.
 4. **Surfaces, painting and popups.** `Card` opens a panel as one scope: the opaque fill, the outline, the
@@ -133,8 +141,11 @@ only the ones above it.
    hide the outline. What a panel draws by hand — the rows of a list, the cube of the navigator — it
    paints with the card's `Painter`: rectangles, lines, polylines, convex fills with an optional soft
    edge, circles, text at a point, wrapped at a width, or from the start of a band and centred on its height, text laid in a plane,
-   a divider, gradients between two colours or through stops, and icons, in colours given as values, with
-   `Clip` and `SharpFills` scopes for clipping and seamless fills. `Painter::background()` paints under
+   a divider, gradients between two colours or through stops, icons, a diagonal hatch cut to its rectangle and to the
+   clip, drawn only where it shows, and the marks of events — a dot, a pause, a diamond, a nozzle — ringed along
+   their shape in an outline that reads on their background when their own colour does not, in colours given as
+   values, with `Clip` and `SharpFills` scopes for clipping and seamless fills. `ItemClip` cuts what a scope draws
+   and also where its components and zones take the pointer, so that what is clipped away cannot be clicked. `Painter::background()` paints under
    every panel, as the navigator's cube is when it stands on the scene above the toolbar's card.
    A card does not scroll with the wheel. A zero width or height fits that side to the content.
    `DockedBar` is the surface of a block along the bottom edge of the canvas, across its whole width: the same
@@ -143,7 +154,7 @@ only the ones above it.
    frame, and rounded corners against the canvas edges would leave slivers of the scene showing at them.
    Rounded rectangles are drawn from one outline, `rounded_rect_outline()`, with the same number of
    points whatever the radius and the corners, so a shadow joins it point by point; ImGui's own
-   rounding is left only to the scrollbar and the frame of the number field. Row backgrounds go through
+   rounding is left only to the scrollbar and the frames of the number, text and text area fields. Row backgrounds go through
    the card, which fills its own inner shape cut to the row, so rows near a rounded corner follow it and meet
    without notches; ImGui cannot clip to a rounded rectangle, so this is where the corners are kept whole. `ScrollArea` takes the height of its content and
    scrolls it up and down with the wheel and a thin scrollbar, never sideways; it gives the origin of
@@ -164,7 +175,10 @@ only the ones above it.
    it returns the id of the item picked. An item can also carry a value on the right where a key goes, the tint of the
    current choice and a muted label for a choice with little to show.
    `Popover` is a popup with a title over content the caller draws while it is open, sized beforehand by
-   `popover_size()` and placed by a `Positioner` like a menu. A click outside closes it, and so does Esc, also
+   `popover_size()` and placed by a `Positioner` like a menu. A `Positioner` opens a popup at a point, beside, under or
+   over an anchor, a `popup_side_offset` away from it, and turns it to the other side when there is no room; the
+   popups of a bar along the bottom of the canvas open over the bar, all from its top edge. The buttons at the foot of a
+   popover end at its right edge, a gap apart (`footer_lefts()`). A click outside closes it, and so does Esc, also
    while a field in it holds the keyboard: the field drops its edit and the popover closes with it. Settings
    a panel opens under its header are `Collapsible`: the panel keeps whether they are open,
    `collapsible_trigger()` is the button pressed in while they are, and `CollapsiblePanel` draws them as a
@@ -218,8 +232,12 @@ change it makes shows at once. After its ImGui frame the canvas turns "now" into
 deferred overlay frame `on_idle()` draws when the time comes; the time is taken afresh from every
 frame, so a tooltip nothing waits for any more asks for nothing. An overlay frame does not draw the scene
 again from its objects: the scene comes from its cache unless the camera moved, so a camera the
-navigator turns still redraws it. A wheel over an ImGui window is an overlay frame too, unless a layer
-or move slider takes it and changes what the scene shows. The tooltip timer is shared, so every tooltip
+navigator turns still redraws it. A wheel over an ImGui window is an overlay frame too. Its steps over a panel
+are kept by the canvas's context until that frame (`CanvasFrame::add_wheel()`), as ImGui keeps only the last of
+those that come between two frames, and the first area of the window under the pointer that asks for them takes
+them all (`take_wheel()`): a menu or a popover over the panel is that window, so the panel under it gets none.
+Only vertical steps count; on macOS Shift turns the wheel into sideways steps the other way round, which count
+as vertical ones with their sign turned back. The classic sliders take the wheel as upstream does. The tooltip timer is shared, so every tooltip
 waits the same 500 ms after its item is first hovered, and moving to another item starts the wait again.
 
 ## Icons
@@ -264,7 +282,7 @@ time rather than in a test, because the test run has only the built tests, not t
 is added to the toolkit first, with its size function and a test. Keeping ImGui behind the toolkit is
 what lets one place decide how every panel paints, measures and reacts, and lets the corners, the
 shadows or ImGui itself change without touching the panels. The navigator, the G-code panel, the legend, the
-print summary and the statistics of all plates follow this rule, and so do their geometry, text and layout files and
+print summary, the statistics of all plates and the timeline follow this rule, and so do their geometry, text and layout files and
 the files that tie them to the preview; the classic sliders and their position window are drawn through `ImGuiWrapper`. Interface colours are theme roles, among them the bar of a
 list's current row, a position indicator, the ring around a mark that contrasts too little, the text
 of an option or a tab not selected and of a disabled component, the tabs list and the shadow below
@@ -280,5 +298,5 @@ navigator and the syntax colours of the G-code panel keep their own.
   they do not take the toolkit's theme or metrics.
 - A press or a release over any ImGui window draws the scene again: widgets of `ImGuiWrapper`
   change the scene without asking for a frame, so the canvas cannot tell a toolkit click from theirs.
-- The toolkit holds only components a panel uses. Checkbox, radio, visibility toggle, text field and dialog
+- The toolkit holds only components a panel uses. Checkbox, radio, visibility toggle and dialog
   are not in it; the panel that first needs one adds it.

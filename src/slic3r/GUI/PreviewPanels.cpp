@@ -348,6 +348,27 @@ std::vector<LegendFilament> PreviewPanels::legend_filaments() const
     return filaments;
 }
 
+std::vector<TimelineFilament> PreviewPanels::timeline_filaments() const
+{
+    std::vector<TimelineFilament> out;
+    const bool by_nozzle = m_gcode.m_nozzle_nums > 1 && !m_gcode.m_only_gcode_in_preview;
+    const auto on        = [](const std::vector<GCodeViewer::ExtruderFilament>& filaments, int number) {
+        return std::any_of(filaments.begin(), filaments.end(), [number](const GCodeViewer::ExtruderFilament& f) { return int(f.filament_id) + 1 == number; });
+    };
+    for (const LegendFilament& f : legend_filaments()) {
+        TimelineFilament filament;
+        filament.id    = uint8_t(f.number - 1);
+        filament.color = f.color;
+        filament.type  = f.type;
+        if (by_nozzle)
+            filament.nozzle = on(m_gcode.m_left_extruder_filament, f.number)  ? TimelineFilament::Nozzle::Left :
+                              on(m_gcode.m_right_extruder_filament, f.number) ? TimelineFilament::Nozzle::Right :
+                                                                                TimelineFilament::Nozzle::None;
+        out.push_back(std::move(filament));
+    }
+    return out;
+}
+
 PrintSummaryModel PreviewPanels::print_summary_model() const
 {
     PrintSummaryModel model;

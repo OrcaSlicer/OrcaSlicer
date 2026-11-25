@@ -1,5 +1,7 @@
 #include "TimelineModel.hpp"
 
+#include "libslic3r/LocalesUtils.hpp"
+
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -117,18 +119,18 @@ bool TimelineModel::layer_prints_filament(size_t layer, uint8_t filament) const
     return filament < 64 && layer < m_layer_filaments.size() && (m_layer_filaments[layer] & (uint64_t(1) << filament)) != 0;
 }
 
-std::vector<TimelineProfileColumn> TimelineModel::profile(size_t columns) const
+std::vector<TimelineOverviewColumn> TimelineModel::overview_columns(size_t columns) const
 {
-    std::vector<TimelineProfileColumn> out;
+    std::vector<TimelineOverviewColumn> out;
     if (columns == 0 || empty() || total_time() <= 0.0)
         return out;
     out.reserve(columns);
     const double step = total_time() / double(columns);
     for (size_t i = 0; i < columns; ++i) {
-        const size_t first = layer_of(move_at_time(step * double(i)));
-        const size_t last  = layer_of(move_at_time(std::max(step * double(i), step * double(i + 1) - 1e-9)));
-        TimelineProfileColumn column;
-        column.layer = layer_of(move_at_time(step * (double(i) + 0.5)));
+        const size_t first = layer_at_time(step * double(i));
+        const size_t last  = layer_at_time(std::max(step * double(i), step * double(i + 1) - 1e-9));
+        TimelineOverviewColumn column;
+        column.layer = layer_at_time(step * (double(i) + 0.5));
         for (size_t l = first; l <= last; ++l)
             column.longest = std::max(column.longest, layer_duration(l));
         out.push_back(column);
@@ -206,10 +208,10 @@ double RibbonScale::layer_width(size_t layer) const
     return m_move_x[m_model->layer_last_move(layer) + 1] - layer_x(layer);
 }
 
-void TimelineCursor::show_all(const TimelineModel &model)
+void TimelinePosition::show_all(const TimelineModel &model)
 {
     if (model.empty()) {
-        *this = TimelineCursor{};
+        *this = TimelinePosition{};
         return;
     }
     m_playhead       = model.moves_count() - 1;
@@ -217,7 +219,7 @@ void TimelineCursor::show_all(const TimelineModel &model)
     m_saved_in_layer = 0;
 }
 
-void TimelineCursor::set_playhead(const TimelineModel &model, size_t move)
+void TimelinePosition::set_playhead(const TimelineModel &model, size_t move)
 {
     if (model.empty())
         return;
@@ -227,7 +229,7 @@ void TimelineCursor::set_playhead(const TimelineModel &model, size_t move)
         m_in_layer = layer;
 }
 
-void TimelineCursor::set_in_layer(const TimelineModel &model, size_t layer)
+void TimelinePosition::set_in_layer(const TimelineModel &model, size_t layer)
 {
     if (model.empty())
         return;
@@ -235,9 +237,9 @@ void TimelineCursor::set_in_layer(const TimelineModel &model, size_t layer)
     m_in_layer     = std::min(layer, model.layer_of(m_playhead));
 }
 
-void TimelineCursor::reset_in_layer(const TimelineModel &model) { set_in_layer(model, 0); }
+void TimelinePosition::reset_in_layer(const TimelineModel &model) { set_in_layer(model, 0); }
 
-void TimelineCursor::set_single_layer(const TimelineModel &model, bool single)
+void TimelinePosition::set_single_layer(const TimelineModel &model, bool single)
 {
     if (model.empty() || single == m_single_layer)
         return;
@@ -250,7 +252,7 @@ void TimelineCursor::set_single_layer(const TimelineModel &model, bool single)
         m_in_layer = std::min(m_saved_in_layer, layer);
 }
 
-void TimelineCursor::step_moves(const TimelineModel &model, long steps)
+void TimelinePosition::step_moves(const TimelineModel &model, long steps)
 {
     if (model.empty())
         return;
@@ -258,7 +260,7 @@ void TimelineCursor::step_moves(const TimelineModel &model, long steps)
     set_playhead(model, size_t(std::clamp(long(m_playhead) + steps, 0L, last)));
 }
 
-void TimelineCursor::step_layers(const TimelineModel &model, long steps)
+void TimelinePosition::step_layers(const TimelineModel &model, long steps)
 {
     if (model.empty())
         return;
@@ -267,19 +269,19 @@ void TimelineCursor::step_layers(const TimelineModel &model, long steps)
     set_playhead(model, model.layer_last_move(size_t(layer)));
 }
 
-void TimelineCursor::to_layer_first_move(const TimelineModel &model)
+void TimelinePosition::to_layer_first_move(const TimelineModel &model)
 {
     if (!model.empty())
         set_playhead(model, model.layer_first_move(model.layer_of(m_playhead)));
 }
 
-void TimelineCursor::to_layer_last_move(const TimelineModel &model)
+void TimelinePosition::to_layer_last_move(const TimelineModel &model)
 {
     if (!model.empty())
         set_playhead(model, model.layer_last_move(model.layer_of(m_playhead)));
 }
 
-TimelineAnchor TimelineCursor::anchor(const TimelineModel &model) const
+TimelineAnchor TimelinePosition::anchor(const TimelineModel &model) const
 {
     if (model.empty())
         return {};
@@ -287,7 +289,7 @@ TimelineAnchor TimelineCursor::anchor(const TimelineModel &model) const
     return {model.layer_z(layer), layer + 1 == model.layers_count(), model.layer_z(m_in_layer), m_in_layer == 0};
 }
 
-void TimelineCursor::restore(const TimelineModel &model, const TimelineAnchor &anchor)
+void TimelinePosition::restore(const TimelineModel &model, const TimelineAnchor &anchor)
 {
     if (model.empty()) {
         m_playhead = m_in_layer = m_saved_in_layer = 0;
@@ -300,32 +302,32 @@ void TimelineCursor::restore(const TimelineModel &model, const TimelineAnchor &a
     m_in_layer         = m_single_layer ? layer : in;
 }
 
-void TimelinePlayback::start(const TimelineModel &model, TimelineCursor &cursor)
+void TimelinePlayback::start(const TimelineModel &model, TimelinePosition &position)
 {
     if (model.empty())
         return;
-    if (cursor.playhead() + 1 == model.moves_count()) {
-        cursor.set_playhead(model, model.layer_first_move(cursor.in_layer()));
-        m_time = model.move_start(cursor.playhead());
+    if (position.playhead() + 1 == model.moves_count()) {
+        position.set_playhead(model, model.layer_first_move(position.in_layer()));
+        m_time = model.move_start(position.playhead());
     } else
-        m_time = model.move_end(cursor.playhead());
+        m_time = model.move_end(position.playhead());
     m_playing = true;
 }
 
-void TimelinePlayback::advance(const TimelineModel &model, TimelineCursor &cursor, double real_seconds)
+void TimelinePlayback::advance(const TimelineModel &model, TimelinePosition &position, double real_seconds)
 {
     if (!m_playing || model.empty())
         return;
     // A frame after the preview was hidden, as on another tab, goes on from where it stopped.
     m_time += std::clamp(real_seconds, 0.0, MAX_STEP_SECONDS) * m_speed;
     if (m_time >= model.total_time()) {
-        cursor.set_playhead(model, model.moves_count() - 1);
+        position.set_playhead(model, model.moves_count() - 1);
         m_playing = false;
     } else
-        cursor.set_playhead(model, model.move_at_time(m_time));
+        position.set_playhead(model, model.move_at_time(m_time));
 }
 
-std::vector<double> time_ruler_ticks(double total_time, double width, double min_spacing)
+std::vector<double> time_ruler_divisions(double total_time, double width, double min_spacing)
 {
     static constexpr double steps[] = {1,    2,    5,    10,    15,    30,    60,    120,   300,
                                        600,  900,  1800, 3600,  7200,  10800, 21600, 43200, 86400};
@@ -364,7 +366,7 @@ std::optional<size_t> parse_layer_entry(const std::string& text, const TimelineM
         return std::nullopt;
     height = height || s.find('.') != std::string::npos;
     if (height)
-        return model.layer_nearest_z(std::stof(s));
+        return model.layer_nearest_z(float(string_to_double_decimal_point(s)));
     const unsigned long layer = std::stoul(s);
     if (layer == 0 || layer > model.layers_count())
         return std::nullopt;

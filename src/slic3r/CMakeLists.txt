@@ -49,7 +49,12 @@ set(SLIC3R_CANVAS_PANEL_SOURCES
     GUI/PreviewPositionCard.hpp
     GUI/PreviewTimeline.cpp
     GUI/PreviewTimeline.hpp
-    GUI/PreviewTimelineDraw.cpp
+    GUI/PreviewTimelineOverview.cpp
+    GUI/PreviewTimelineParts.cpp
+    GUI/PreviewTimelineParts.hpp
+    GUI/PreviewTimelinePopups.cpp
+    GUI/PreviewTimelineRibbon.cpp
+    GUI/PreviewTimelineRow.cpp
     GUI/TimelineMarks.cpp
     GUI/TimelineMarks.hpp
     GUI/TimelineModel.cpp

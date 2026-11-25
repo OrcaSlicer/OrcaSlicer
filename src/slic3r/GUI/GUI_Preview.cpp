@@ -395,7 +395,7 @@ void Preview::refresh_belt_view()
     if (higher <= layers_slider->GetMaxValue())
         layers_slider->SetSelectionSpan(lower, higher);
     if (top < timeline.layers_count())
-        timeline.set_span(in, top);
+        timeline.set_range(in, top);
 }
 
 //BBS: always load shell at preview

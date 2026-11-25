@@ -32,6 +32,7 @@
 #include "CanvasUi/Popover.hpp"
 #include "CanvasUi/Select.hpp"
 #include "CanvasUi/Slider.hpp"
+#include "CanvasUi/Swatch.hpp"
 #include "CanvasUi/TextArea.hpp"
 #include "CanvasUi/Theme.hpp"
 #include "CanvasUi/Tokens.hpp"
@@ -43,6 +44,7 @@
 #include "LegendText.hpp"
 #include "PreviewMarks.hpp"
 #include "PreviewPanelParts.hpp"
+#include "PreviewTimelineParts.hpp"
 #include "Shortcuts.hpp"
 #include "TickCode.hpp"
 #include "TimelineMarks.hpp"
@@ -54,66 +56,7 @@ namespace GUI {
 
 using namespace CustomGCode;
 
-namespace {
-
-constexpr double SPEEDS[] = {1.0, 10.0, 100.0, 1000.0};
-
-const CanvasUi::Context& ui() { return *CanvasUi::Context::current(); }
-
-std::string key(Shortcut shortcut) { return wxGetApp().shortcuts().display(shortcut); }
-const CanvasUi::Theme&   theme() { return ui().theme(); }
-const CanvasUi::Metrics& metrics() { return ui().metrics(); }
-
-std::string mark_type_name(Type type)
-{
-    switch (type) {
-    case PausePrint: return _u8L("Pause");
-    case ColorChange: return _u8L("Color change");
-    case ToolChange: return _u8L("Filament change");
-    case Custom: return _u8L("Custom G-code");
-    case Template: return _u8L("Template");
-    default: return {};
-    }
-}
-
-std::string trimmed(const std::string& text)
-{
-    const size_t end = text.find_last_not_of(" \t\r\n");
-    return end == std::string::npos ? std::string() : text.substr(0, end + 1);
-}
-
-std::string speed_label(double speed)
-{
-    // TRN The speed of the playback of the print in the preview, as a multiple of real time: "10×".
-    return format(_u8L("%1%×"), int(speed));
-}
-
-// The division of the time ruler, in one unit when it is round.
-std::string ruler_label(double seconds)
-{
-    const long s = std::lround(seconds);
-    if (s == 0)
-        return "0";
-    if (s % 86400 == 0)
-        // TRN Whole days on the time ruler of the preview timeline, as "2d".
-        return format(_u8L_CONTEXT("%1%d", "Legend time"), s / 86400);
-    if (s % 3600 == 0)
-        // TRN Whole hours on the time ruler of the preview timeline, as "3h".
-        return format(_u8L_CONTEXT("%1%h", "Legend time"), s / 3600);
-    if (s % 60 == 0 && s < 3600)
-        // TRN Whole minutes on the time ruler of the preview timeline, as "10m".
-        return format(_u8L_CONTEXT("%1%m", "Legend time"), s / 60);
-    return legend_time(float(seconds), translated_legend_units());
-}
-
-std::string layer_z_text(double z)
-{
-    char buffer[32];
-    std::snprintf(buffer, sizeof(buffer), "%.2f", z);
-    return buffer;
-}
-
-} // namespace
+using namespace timeline_parts;
 
 void PreviewTimeline::render(const CanvasUi::Rect& rect)
 {
@@ -158,258 +101,11 @@ void PreviewTimeline::render(const CanvasUi::Rect& rect)
     draw_marks_list();
     draw_mark_popover();
     draw_go_to_layer();
+    draw_range_popover();
+    draw_add_mark_menu();
     draw_layer_menu();
     draw_filament_menu();
     draw_overflow_menu();
-}
-
-void PreviewTimeline::draw_transport(const Areas& a)
-{
-    const CanvasUi::Metrics& m       = metrics();
-    const CanvasUi::Theme&   t       = theme();
-    const CanvasUi::Painter  paint   = CanvasUi::Painter::current();
-    const CanvasUi::Font     font    = ui().regular_font();
-    const CanvasUi::FontMeasure measure(font);
-    const float              side    = m.icon_button;
-    const float              gap     = m.icon_button_gap;
-    const float              section = m.px(CanvasUi::space<12>());
-    const float              text_gap = m.px(CanvasUi::space<8>());
-    const float              top     = std::round(a.row.top + 0.5f * (a.row.height() - side));
-    const size_t             layer   = playhead_layer();
-    const size_t             layers  = m_model.layers_count();
-
-    const auto icon = [&](const char* id, CanvasUi::Icon glyph, const std::string& tip, const std::string& key, bool pressed = false,
-                          CanvasUi::Availability availability = {}) {
-        CanvasUi::ButtonOptions options;
-        options.size         = CanvasUi::ButtonSize::Icon;
-        options.variant      = CanvasUi::ButtonVariant::Ghost;
-        options.icon         = glyph;
-        options.tooltip      = tip;
-        options.key          = key;
-        options.pressed      = pressed;
-        options.availability = std::move(availability);
-        return CanvasUi::button(id, "", options);
-    };
-    const auto text_slot = [&](float x, const std::string& text, float width, const CanvasUi::Color& color) {
-        paint.text(font, CanvasUi::Rect(std::round(x), a.row.top, std::round(x) + width, a.row.bottom), color, text);
-    };
-
-    const std::string time_text  = legend_time(float(playhead_time()), translated_legend_units()) + " / " +
-                                  legend_time(float(m_model.total_time()), translated_legend_units());
-    // The widest time up to the total: below each unit's turn, as 59m59s under 1h58m, the time can read wider.
-    float time_width = 0.f;
-    for (const double t : {m_model.total_time(), 59.0, 3599.0, 86399.0})
-        if (t <= m_model.total_time())
-            time_width = std::max(time_width, measure.width(legend_time(float(t), translated_legend_units())));
-    time_width = 2.f * time_width + measure.width(" / ");
-    // TRN The layer of the playhead out of all layers on the preview timeline: "Layer 96 / 150".
-    const std::string layer_text  = format(_u8L("Layer %1% / %2%"), layer + 1, layers);
-    const float       layer_width = measure.width(format(_u8L("Layer %1% / %2%"), layers, layers));
-    const std::string z_text      = "Z " + layer_z_text(layer_z(layer));
-    const float       z_width     = measure.width("Z " + layer_z_text(m_z_max));
-    // TRN The move of the playhead out of the moves of its layer on the preview timeline: "Move 464 / 554".
-    const std::string move_text  = format(_u8L("Move %1% / %2%"), playhead_move_in_layer(), moves_in_playhead_layer());
-    const std::string range_text = m_cursor.single_layer() ?
-                                       // TRN The single layer shown in the preview: "Layer 96".
-                                       format(_u8L("Layer %1%"), layer + 1) :
-                                       // TRN The range of layers shown in the preview: "Layers 1–96".
-                                       format(_u8L("Layers %1%–%2%"), m_cursor.in_layer() + 1, layer + 1);
-    const float range_width = measure.width(format(_u8L("Layers %1%–%2%"), layers, layers));
-    const float speed_width = std::round(CanvasUi::button_width(m, measure, speed_label(1000.0), CanvasUi::ButtonSize::Sm));
-
-    // What goes into the overflow menu first, from the right group inwards.
-    const float zoom_group  = 3.f * (side + gap) + m.slider_width + gap;
-    const float snap_group  = side + gap;
-    const float range_group = side + text_gap + gap + range_width + section;
-    const float time_group  = time_width + section;
-    const float steps_group = 2.f * (side + gap);
-    const float speed_group = speed_width + section;
-    const float fixed       = 3.f * (side + gap) + section + layer_width + text_gap + z_width + text_gap + 3.f * (side + gap) + section +
-                        measure.width(format(_u8L("Move %1% / %2%"), m_moves_max, m_moves_max)) + 2.f * (side + gap);
-    // In order: once a group goes into the overflow menu, so does every group after it, though a smaller one would fit.
-    float       room        = a.row.width() - fixed;
-    const auto  keep        = [&room](float w) {
-        if (room < w) {
-            room = -1.f;
-            return false;
-        }
-        room -= w;
-        return true;
-    };
-    const bool show_speed = keep(speed_group);
-    const bool show_steps = keep(steps_group);
-    const bool show_time  = keep(time_group);
-    const bool show_range = keep(range_group);
-    const bool show_snap  = keep(snap_group);
-    const bool show_zoom  = !m_collapsed && keep(zoom_group);
-    m_overflowed = {!show_speed, !show_steps, !show_range, !show_snap, !m_collapsed && !show_zoom};
-    const bool overflow   = !(show_speed && show_steps && show_time && show_range && show_snap && (show_zoom || m_collapsed));
-
-    float right = a.row.right;
-    const auto from_right = [&](float w) {
-        right -= w;
-        CanvasUi::place(CanvasUi::Point(right, top));
-    };
-    from_right(side);
-    if (icon("##collapse", m_collapsed ? CanvasUi::Icon::ChevronUp : CanvasUi::Icon::ChevronDown,
-             m_collapsed ? _u8L("Show the ribbon") : _u8L("Hide the ribbon"), "")) {
-        m_collapsed        = !m_collapsed;
-        m_settings_changed = true;
-    }
-    if (overflow) {
-        from_right(side + gap);
-        if (icon("##overflow", CanvasUi::Icon::Ellipsis, _u8L("More"), "", m_overflow_open))
-            m_overflow_requested = true;
-        m_overflow_anchor = CanvasUi::Point(right, a.row.top);
-    }
-    if (show_zoom) {
-        from_right(side + gap);
-        // TRN A button of the preview timeline: zooms the ribbon so that the layer of the playhead fills it.
-        if (icon("##fit_layer", CanvasUi::Icon::MoveHorizontal, _u8L("Fit the layer"), ""))
-            fit_layer();
-        from_right(side + gap);
-        if (icon("##zoom_in", CanvasUi::Icon::Plus, _u8L("Zoom in"), "")) {
-            zoom_by(ZOOM_STEP);
-        }
-        right -= m.slider_width + gap;
-        CanvasUi::place(CanvasUi::Point(right, std::round(a.row.top + 0.5f * (a.row.height() - CanvasUi::slider_height(m)))));
-        float fraction = zoom_fraction();
-        CanvasUi::SliderOptions zoom;
-        zoom.tooltip = _u8L("Zoom of the ribbon");
-        if (CanvasUi::slider("##zoom", fraction, 0.f, 1.f, zoom))
-            set_zoom_fraction(fraction);
-        from_right(side + gap);
-        if (icon("##zoom_out", CanvasUi::Icon::Minus, _u8L("Zoom out"), "")) {
-            zoom_by(1.0 / ZOOM_STEP);
-        }
-    }
-    if (show_snap) {
-        from_right(side + gap);
-        // TRN A toggle of the preview timeline: the playhead and the range start stick to the ends of layers.
-        if (icon("##snap", CanvasUi::Icon::Magnet, _u8L("Snap to layers"), "", m_snap))
-            toggle_snap();
-    }
-    if (show_range) {
-        right -= range_width + gap;
-        text_slot(right, range_text, range_width, t.foreground);
-        from_right(side + text_gap);
-        if (icon("##single_layer", CanvasUi::Icon::Layers, _u8L("Single layer"), key(Shortcut::ToggleOneLayerMode), m_cursor.single_layer()))
-            toggle_single_layer();
-    }
-
-    const CanvasUi::Painter::Clip left_clip(paint, CanvasUi::Rect(a.row.left, a.row.top, std::max(a.row.left, right - gap), a.row.bottom));
-    float x = a.row.left;
-    const auto at = [&](float w) {
-        CanvasUi::place(CanvasUi::Point(std::round(x), top));
-        x += w;
-    };
-    at(side + gap);
-    // TRN A button of the preview timeline: moves the playhead to the last move of the layer below.
-    if (icon("##layer_back", CanvasUi::Icon::SkipBack, _u8L("Previous layer"), key(Shortcut::LayerSliderDown)))
-        step_layers(-1);
-    if (show_steps) {
-        at(side + gap);
-        // TRN A button of the preview timeline: moves the playhead one move back.
-        if (icon("##move_back", CanvasUi::Icon::ChevronLeft, _u8L("Previous move"), key(Shortcut::MovesSliderLeft)))
-            step_moves(-1);
-    }
-    at(side + gap);
-    if (icon("##play", m_playback.playing() ? CanvasUi::Icon::Stop : CanvasUi::Icon::Play,
-             m_playback.playing() ? _u8L("Stop") : _u8L("Play"), key(Shortcut::TimelinePlay)))
-        toggle_playback();
-    if (show_steps) {
-        at(side + gap);
-        // TRN A button of the preview timeline: moves the playhead one move forward.
-        if (icon("##move_forward", CanvasUi::Icon::ChevronRight, _u8L("Next move"), key(Shortcut::MovesSliderRight)))
-            step_moves(1);
-    }
-    at(side + gap);
-    if (icon("##layer_forward", CanvasUi::Icon::SkipForward, _u8L("Next layer"), key(Shortcut::LayerSliderUp)))
-        step_layers(1);
-    if (show_speed) {
-        const float speed_top = std::round(a.row.top + 0.5f * (a.row.height() - CanvasUi::button_height(m, CanvasUi::ButtonSize::Sm)));
-        CanvasUi::place(CanvasUi::Point(std::round(x), speed_top));
-        const CanvasUi::Rect anchor(x, speed_top, x + speed_width, speed_top + CanvasUi::button_height(m, CanvasUi::ButtonSize::Sm));
-        CanvasUi::ButtonOptions options;
-        options.size      = CanvasUi::ButtonSize::Sm;
-        options.has_popup = true;
-        options.width     = speed_width;
-        options.pressed   = CanvasUi::popup_open("##timeline_speed");
-        options.tooltip   = _u8L("Playback speed");
-        if (CanvasUi::button("##speed", speed_label(m_playback.speed()), options))
-            CanvasUi::open_popup("##timeline_speed");
-        draw_speed_menu(anchor);
-        x += speed_group;
-    } else
-        x += section;
-
-    if (show_time) {
-        text_slot(x, time_text, time_width, t.foreground);
-        x += time_group;
-    }
-
-    const CanvasUi::Rect layer_rect(x, a.row.top, x + layer_width, a.row.bottom);
-    const CanvasUi::ZoneState layer_zone = CanvasUi::zone("##layer_value", layer_rect, CanvasUi::Cursor::Pointer);
-    if (layer_zone.held || layer_zone.hovered) {
-        const float pad = m.px(CanvasUi::space<4>());
-        const float top = std::round(0.5f * (a.row.top + a.row.bottom - side));
-        paint.fill_rect(CanvasUi::Rect(std::round(x) - pad, top, std::round(x) + layer_width + pad, top + side), layer_zone.held ? t.selection : t.accent,
-                        m.icon_button_radius);
-    }
-    text_slot(x, layer_text, layer_width, t.foreground);
-    if (layer_zone.released)
-        open_go_to_layer();
-    if (layer_zone.hovered)
-        CanvasUi::tooltip_for("##layer_value_tip", _u8L("Jump to layer"), key(Shortcut::GoToLayer));
-    x += layer_width + text_gap;
-    text_slot(x, z_text, z_width, t.muted_foreground);
-    x += z_width + text_gap;
-
-    const auto here = m_marks.at(layer);
-    const auto has  = [&](Type type) { return here != m_marks.all().end() && here->type == type; };
-    CanvasUi::Availability edit;
-    if (!m_marks.editable())
-        edit = CanvasUi::Availability{false, m_marks.sequential() ? _u8L("Marks cannot be changed in a print by object.") :
-                                                            _u8L("Marks cannot be changed in a G-code file.")};
-    // A layer holds one mark, so the buttons of the other kinds wait until it is deleted.
-    const auto free_for = [&](bool own) {
-        if (!edit.enabled || own || here == m_marks.all().end())
-            return edit;
-        return CanvasUi::Availability{false, _u8L("This layer already has a mark. Delete it to add another one.")};
-    };
-    const CanvasUi::Rect marks_anchor(std::round(x), a.row.top, std::round(x) + 3.f * (side + gap), a.row.top);
-    at(side + gap);
-    // TRN A button of the preview timeline: adds a pause before the layer of the playhead, or opens the one there.
-    if (icon("##mark_pause", CanvasUi::Icon::Pause, _u8L("Pause before this layer"), "", has(PausePrint), free_for(has(PausePrint)))) {
-        if (has(PausePrint))
-            open_mark(layer, CanvasUi::Point(marks_anchor.left, top));
-        else
-            m_marks.add(layer, PausePrint);
-    }
-    const bool             filament_here = has(ToolChange) || has(ColorChange);
-    CanvasUi::Availability filament      = free_for(filament_here);
-    if (filament.enabled && !filament_here && (m_marks.extruder_colors().size() < 2 || !m_marks.can_change_color()))
-        filament = CanvasUi::Availability{false, _u8L("The filament cannot be changed in this print.")};
-    at(side + gap);
-    // TRN A button of the preview timeline: changes the filament before the layer of the playhead.
-    if (icon("##mark_filament", CanvasUi::Icon::Droplet, _u8L("Change filament before this layer"), "", filament_here || CanvasUi::popup_open("##timeline_filaments"), filament)) {
-        if (filament_here)
-            open_mark(layer, CanvasUi::Point(marks_anchor.left + side + gap, top));
-        else {
-            m_filament_layer = layer;
-            m_filament_anchor = CanvasUi::Rect(marks_anchor.left + side + gap, top, marks_anchor.left + 2.f * side + gap, top + side);
-            m_filaments_requested = true;
-        }
-    }
-    at(side + gap);
-    // TRN A button of the preview timeline: adds custom G-code before the layer of the playhead, or opens the one there.
-    const bool gcode_here = has(Custom) || has(Template);
-    if (icon("##mark_gcode", CanvasUi::Icon::Diamond, _u8L("Custom G-code before this layer"), "", gcode_here || (CanvasUi::popup_open("##timeline_mark") && m_mark_layer == layer), free_for(gcode_here))) {
-        open_mark(layer, CanvasUi::Point(marks_anchor.left + 2.f * (side + gap), top));
-    }
-    x += section;
-    text_slot(x, move_text, a.row.right - x, t.foreground);
-
 }
 
 void PreviewTimeline::draw_speed_menu(const CanvasUi::Rect& anchor)
@@ -436,67 +132,85 @@ void PreviewTimeline::draw_overview(const Areas& a)
     if (total <= 0.0 || c.width() <= 0.f)
         return;
     const auto   x_of  = [&](double time) { return c.left + float(time / total) * c.width(); };
-    const auto   t_of  = [&](float x) { return std::clamp(double(x - c.left) / double(c.width()) * total, 0.0, total); };
     const size_t in    = m_cursor.in_layer();
     const size_t layer = playhead_layer();
     const double now   = playhead_time();
+    // A range swept over the overview shows where it will be, the bracket and the playhead at its ends, until the button goes up.
+    const bool sweeping  = m_drag == Drag::Range && m_drag_moved;
+    size_t     band_from = in, band_to = layer;
+    if (sweeping) {
+        const size_t here = m_model.layer_of(m_model.move_at_time(std::clamp(double(CanvasUi::pointer().pos.x - c.left) / double(c.width()) * total, 0.0, total)));
+        band_from         = std::min(m_range_drag_start, here);
+        band_to           = std::max(m_range_drag_start, here);
+    }
+    const float band_left  = std::round(x_of(m_model.layer_start(band_from)));
+    const float band_right = std::round(x_of(sweeping ? m_model.layer_end(band_to) : now));
+    paint.fill_rect(CanvasUi::Rect(band_left, c.top, std::max(band_left + 1.f, band_right), c.bottom), CanvasUi::faded(t.primary, 0.10f));
 
     if (m_profile_size.width != c.width() || m_profile_size.height != c.height()) {
-        m_profile_size = CanvasUi::Size(c.width(), c.height());
-        m_profile.clear();
-        const int columns = int(std::ceil(c.width()));
-        for (int i = 0; i < columns; ++i) {
-            const double time  = t_of(c.left + float(i) + 0.5f);
-            const size_t l     = m_model.layer_of(m_model.move_at_time(time));
-            const float  h     = m_z_max > 0.f ? std::max(1.f, std::round(m_model.layer_z(l) / m_z_max * c.height())) : 1.f;
-            m_profile.push_back({l, time, h});
-        }
+        m_profile_size    = CanvasUi::Size(c.width(), c.height());
+        m_profile         = m_model.profile(size_t(std::max(0.f, std::ceil(c.width()))));
+        m_profile_longest = 0.0;
+        for (const TimelineProfileColumn& column : m_profile)
+            m_profile_longest = std::max(m_profile_longest, column.longest);
     }
-    // The layers shown fill the profile; the rest keep only its edge, so the two differ by more than their colours. Columns
-    // of one height and one state are drawn as one rectangle.
+    // A bar per column, as high as the longest layer under it, at 3:1 to what is behind it; in the range shown, the bars take the
+    // primary colour, which is why the band is fainter than the selection. Columns of one height and one state are drawn as one
+    // rectangle.
+    const float room     = c.height() - m.px(CanvasUi::space<4>());
+    const auto  bar_h    = [&](const TimelineProfileColumn& column) {
+        return m_profile_longest > 0.0 ? std::max(1.f, std::round(float(column.longest / m_profile_longest) * room)) : 1.f;
+    };
+    const auto  in_band  = [&](const TimelineProfileColumn& column) { return column.layer >= band_from && column.layer <= band_to; };
     {
         const CanvasUi::Painter::SharpFills sharp(paint);
-        const float edge  = std::max(1.f, std::round(m.px(CanvasUi::Stroke::md)));
-        size_t      start = 0;
+        size_t start = 0;
         for (size_t i = 1; i <= m_profile.size(); ++i) {
-            const ProfileColumn& first = m_profile[start];
-            const bool on = first.layer >= in && first.time <= now;
-            if (i < m_profile.size() && m_profile[i].height == first.height && (m_profile[i].layer >= in && m_profile[i].time <= now) == on)
+            const TimelineProfileColumn& first = m_profile[start];
+            if (i < m_profile.size() && bar_h(m_profile[i]) == bar_h(first) && in_band(m_profile[i]) == in_band(first))
                 continue;
-            const float top = c.bottom - first.height;
-            paint.fill_rect(CanvasUi::Rect(c.left + float(start), top, std::min(c.right, c.left + float(i)), on ? c.bottom : top + edge),
-                            on ? t.primary_strong : t.muted_foreground);
+            paint.fill_rect(CanvasUi::Rect(c.left + float(start), c.bottom - bar_h(first), std::min(c.right, c.left + float(i)), c.bottom),
+                            in_band(first) ? t.primary : CanvasUi::faded(t.muted_foreground, 0.75f));
             start = i;
         }
     }
+    if (m_z_max > 0.f && !m_profile.empty()) {
+        std::vector<CanvasUi::Point> line;
+        line.reserve(m_profile.size());
+        for (size_t i = 0; i < m_profile.size(); ++i)
+            line.emplace_back(c.left + float(i) + 0.5f, c.bottom - m_model.layer_z(m_profile[i].layer) / m_z_max * room);
+        paint.polyline(line, CanvasUi::faded(t.foreground, 0.7f), m.px(CanvasUi::Stroke::md), false);
+    }
     paint.line(CanvasUi::Point(c.left, c.bottom), CanvasUi::Point(c.right, c.bottom), t.border, m.outline);
 
+    // The ruler stands inside the bars, its labels on a patch of the card so that they read over them.
     const CanvasUi::Font font = ui().caption_font();
     for (const double tick : time_ruler_ticks(total, c.width(), m.px(CanvasUi::space<80>()))) {
-        const float x = std::round(x_of(tick));
-        paint.line(CanvasUi::Point(x, c.bottom), CanvasUi::Point(x, c.bottom + m.px(CanvasUi::space<4>())), t.muted_foreground, m.outline);
-        paint.text(font, CanvasUi::Point(x + m.px(CanvasUi::space<2>()), c.bottom + m.px(CanvasUi::space<2>())), t.muted_foreground,
-                   ruler_label(tick));
+        if (tick <= 0.0)
+            continue;
+        const float x     = std::round(x_of(tick));
+        const auto  label = ruler_label(tick);
+        const float lx    = x + m.px(CanvasUi::space<2>());
+        const float ly    = c.bottom - font.size() - m.px(CanvasUi::space<2>());
+        paint.line(CanvasUi::Point(x, c.bottom - m.px(CanvasUi::space<6>())), CanvasUi::Point(x, c.bottom), t.muted_foreground, m.outline);
+        paint.fill_rect(CanvasUi::Rect(lx - m.px(CanvasUi::space<1>()), ly, lx + font.width(label) + m.px(CanvasUi::space<1>()), ly + font.size()),
+                        t.card, m.px(CanvasUi::Radius::sm));
+        paint.text(font, CanvasUi::Point(lx, ly), t.muted_foreground, label);
     }
 
-    if (!m_collapsed && m_ribbon_width > 0.f) {
-        const double offset = ribbon_offset();
-        const float  left   = std::round(x_of(m_scale.time_at_x(offset)));
-        const float  right  = std::round(x_of(m_scale.time_at_x(offset + double(m_ribbon_width))));
-        paint.stroke_rect(CanvasUi::Rect(left, c.top, std::max(left + 2.f, right), c.bottom), t.muted_foreground, m.outline,
-                          m.px(CanvasUi::Radius::sm));
-    }
-
-    const float bracket_x = std::round(x_of(m_model.layer_start(in)));
+    const float bracket_x = band_left;
     const float stroke    = m.px(CanvasUi::Stroke::md);
     const float arm       = m.px(CanvasUi::space<4>());
     paint.line(CanvasUi::Point(bracket_x, c.top), CanvasUi::Point(bracket_x, c.bottom), t.primary_strong, stroke);
     paint.line(CanvasUi::Point(bracket_x, c.top), CanvasUi::Point(bracket_x + arm, c.top), t.primary_strong, stroke);
     paint.line(CanvasUi::Point(bracket_x, c.bottom), CanvasUi::Point(bracket_x + arm, c.bottom), t.primary_strong, stroke);
 
-    const float play_x = std::round(x_of(now));
-    paint.line(CanvasUi::Point(play_x, c.top), CanvasUi::Point(play_x, c.bottom), t.primary_strong, m.px(CanvasUi::space<2>()));
-    paint.fill_rect(CanvasUi::Rect(play_x - arm, c.top, play_x + arm, c.top + arm), t.primary_strong, m.px(CanvasUi::Radius::sm));
+    // The tracks first, so that the playhead runs over them down to the last one.
+    const float play_x   = band_right;
+    const float play_end = shows_filaments() ? draw_tracks(a) : c.bottom;
+    const float play_w   = m.whole_px(CanvasUi::space<2>());
+    paint.fill_rect(CanvasUi::Rect(play_x - std::round(0.5f * play_w), c.top, play_x - std::round(0.5f * play_w) + play_w, play_end), t.primary_strong);
+    paint.fill_rect(CanvasUi::Rect(play_x - arm, c.top - arm, play_x + arm, c.top + play_w), t.primary_strong, m.px(CanvasUi::Radius::sm));
 
     std::vector<std::set<TickCode>::const_iterator> ticks;
     std::vector<float>                              positions;
@@ -512,15 +226,17 @@ void PreviewTimeline::draw_overview(const Areas& a)
     const float target  = m.px(CanvasUi::space<24>());
     for (const TickGroup& group : group_ticks_by_position(positions, badge + m.px(CanvasUi::space<2>()))) {
         const float          x    = std::round(group.pos);
-        const CanvasUi::Rect area(x - 0.5f * target, a.overview.top, x + 0.5f * target, c.top);
+        // As tall as it is wide: the band of the marks, and the top of the bars under it.
+        const CanvasUi::Rect area(x - 0.5f * target, a.overview.top, x + 0.5f * target, a.overview.top + target);
         CanvasUi::ScopedId     scope(int(group.first));
         const CanvasUi::ZoneState z = CanvasUi::zone("##mark", area, group.count == 1 ? CanvasUi::Cursor::Pointer : CanvasUi::Cursor::Default);
+        const CanvasUi::Color line_color = group.count == 1 ? m_marks.color(ticks[group.first]) : t.muted_foreground;
+        paint.line(CanvasUi::Point(x, marks_y + 0.5f * badge), CanvasUi::Point(x, c.bottom), CanvasUi::faded(line_color, 0.45f), m.outline);
         if (group.count == 1) {
             const auto it = ticks[group.first];
             if (z.held || z.hovered)
                 paint.fill_rect(CanvasUi::Rect(x - 0.5f * badge, marks_y - 0.5f * badge, x + 0.5f * badge, marks_y + 0.5f * badge),
                                 z.held ? t.selection : t.accent, m.px(CanvasUi::Radius::sm));
-            paint.line(CanvasUi::Point(x, marks_y), CanvasUi::Point(x, c.top), CanvasUi::faded(m_marks.color(it), 0.7f), m.outline);
             draw_mark_glyph(CanvasUi::Point(x, marks_y), it->type, m_marks.color(it), radius);
         } else {
             const std::string count = std::to_string(group.count);
@@ -550,32 +266,83 @@ void PreviewTimeline::draw_overview(const Areas& a)
             open_mark(mark, CanvasUi::Point(x, a.bar.top));
         }
     }
+    draw_overview_input(a, bracket_x, play_x);
+}
 
-    const CanvasUi::Rect      bracket_area(bracket_x - 0.5f * target, c.top, bracket_x + 0.5f * target, c.bottom);
-    const CanvasUi::ZoneState bracket = CanvasUi::zone("##bracket", bracket_area, CanvasUi::Cursor::ResizeHorizontal);
+// The bracket and the playhead drag; a click elsewhere jumps, a sweep elsewhere picks the range of layers it covers.
+void PreviewTimeline::draw_overview_input(const Areas& a, float bracket_x, float play_x)
+{
+    const CanvasUi::Theme&   t     = theme();
+    const CanvasUi::Metrics& m     = metrics();
+    const CanvasUi::Painter  paint = CanvasUi::Painter::current();
+    const CanvasUi::Rect&    c     = a.curve;
+    const double             total = m_model.total_time();
+    const auto               t_of  = [&](float x) { return std::clamp(double(x - c.left) / double(c.width()) * total, 0.0, total); };
+    const float              target = m.px(CanvasUi::space<24>());
+    const CanvasUi::Pointer  mouse  = CanvasUi::pointer();
+
+    const CanvasUi::ZoneState bracket =
+        CanvasUi::zone("##bracket", CanvasUi::Rect(bracket_x - 0.5f * target, c.top, bracket_x + 0.5f * target, c.bottom), CanvasUi::Cursor::ResizeHorizontal);
     if (bracket.hovered && m_drag == Drag::None)
         CanvasUi::tooltip_for("##bracket_tip", _u8L("Start of the shown layers"), key(Shortcut::TimelineSetStart));
     if (bracket.pressed)
         m_drag = Drag::Bracket;
-
-    const CanvasUi::Rect      area(c.left, c.top, c.right, a.overview.bottom);
-    const CanvasUi::ZoneState z     = CanvasUi::zone("##overview", area, CanvasUi::Cursor::ResizeHorizontal);
-    const CanvasUi::Pointer   mouse = CanvasUi::pointer();
-    if (z.pressed && m_drag == Drag::None)
+    const CanvasUi::ZoneState playhead = CanvasUi::zone("##overview_playhead", CanvasUi::Rect(play_x - 0.5f * target, c.top - m.px(CanvasUi::space<4>()),
+                                                                                              play_x + 0.5f * target, a.overview.bottom),
+                                                        CanvasUi::Cursor::ResizeHorizontal);
+    if (playhead.pressed && m_drag == Drag::None) {
         m_drag = Drag::Overview;
-    if (m_drag == Drag::Overview && mouse.held) {
         m_playback.stop();
+    }
+
+    const CanvasUi::ZoneState z = CanvasUi::zone("##overview", CanvasUi::Rect(c.left, c.top, c.right, a.overview.bottom), CanvasUi::Cursor::ResizeHorizontal);
+    if (z.pressed && m_drag == Drag::None) {
+        m_drag             = Drag::Range;
+        m_drag_start_x     = mouse.pos.x;
+        m_drag_moved       = false;
+        m_range_drag_start = m_model.layer_of(m_model.move_at_time(t_of(mouse.pos.x)));
+    }
+    if (m_drag == Drag::Range && mouse.held) {
+        if (std::abs(mouse.pos.x - m_drag_start_x) >= m.px(CanvasUi::space<4>()))
+            m_drag_moved = true;
+        if (m_drag_moved) {
+            const size_t here = m_model.layer_of(m_model.move_at_time(t_of(mouse.pos.x)));
+            const size_t lo = std::min(m_range_drag_start, here), hi = std::max(m_range_drag_start, here);
+            const auto   units = translated_legend_units();
+            // TRN While a range is swept over the overview of the preview timeline: the layers it covers and when they print.
+            CanvasUi::tooltip_for("##range_sweep_tip", format(_u8L("Layers %1%–%2% · %3% → %4%"), lo + 1, hi + 1,
+                                                              legend_time(float(m_model.layer_start(lo)), units),
+                                                              legend_time(float(m_model.layer_end(hi)), units)));
+            CanvasUi::Context::current()->request_frame();
+        }
+    }
+    if (m_drag == Drag::Range && !mouse.held) {
+        if (m_drag_moved) {
+            const size_t here = m_model.layer_of(m_model.move_at_time(t_of(mouse.pos.x)));
+            m_playback.stop();
+            if (single_layer())
+                toggle_single_layer();
+            set_span(std::min(m_range_drag_start, here), std::max(m_range_drag_start, here));
+        } else {
+            m_playback.stop();
+            const size_t move = m_model.move_at_time(t_of(mouse.pos.x));
+            set_playhead(m_snap ? m_model.layer_last_move(m_model.layer_of(move)) : move);
+        }
+        m_drag = Drag::None;
+    }
+    if (m_drag == Drag::Overview && mouse.held) {
         const size_t move = m_model.move_at_time(t_of(mouse.pos.x));
         set_playhead(m_snap ? m_model.layer_last_move(m_model.layer_of(move)) : move);
     }
     if (m_drag == Drag::Bracket && mouse.held) {
         const size_t move   = m_model.move_at_time(t_of(mouse.pos.x));
-        size_t       target = m_model.layer_of(move);
-        if (!m_snap && target + 1 < m_model.layers_count() && t_of(mouse.pos.x) > 0.5 * (m_model.layer_start(target) + m_model.layer_end(target)))
-            ++target;
-        change_cursor([&] { m_cursor.set_in_layer(m_model, target); });
+        size_t       target_layer = m_model.layer_of(move);
+        if (!m_snap && target_layer + 1 < m_model.layers_count() &&
+            t_of(mouse.pos.x) > 0.5 * (m_model.layer_start(target_layer) + m_model.layer_end(target_layer)))
+            ++target_layer;
+        change_cursor([&] { m_cursor.set_in_layer(m_model, target_layer); });
     }
-    if (z.hovered && m_drag == Drag::None && !bracket.hovered) {
+    if (z.hovered && m_drag == Drag::None && !bracket.hovered && !playhead.hovered) {
         const double time = t_of(mouse.pos.x);
         const size_t l    = m_model.layer_of(m_model.move_at_time(time));
         paint.line(CanvasUi::Point(mouse.pos.x, c.top), CanvasUi::Point(mouse.pos.x, c.bottom), t.foreground, m.outline);
@@ -586,6 +353,69 @@ void PreviewTimeline::draw_overview(const Areas& a)
     }
     if (!mouse.held && (m_drag == Drag::Overview || m_drag == Drag::Bracket))
         m_drag = Drag::None;
+}
+
+// A track per filament under the curve, filled where its layers print it; on two nozzles, a group per nozzle under its letter.
+// Returns the bottom of the last track.
+float PreviewTimeline::draw_tracks(const Areas& a)
+{
+    const CanvasUi::Theme&   t     = theme();
+    const CanvasUi::Metrics& m     = metrics();
+    const CanvasUi::Painter  paint = CanvasUi::Painter::current();
+    const CanvasUi::Rect&    c     = a.curve;
+    const double             total = m_model.total_time();
+    const auto               x_of  = [&](double time) { return c.left + float(time / total) * c.width(); };
+    const float              h     = m.whole_px(CanvasUi::space<4>());
+    const float              pitch = m.whole_px(CanvasUi::space<8>());
+    const CanvasUi::Font     font  = ui().caption_font();
+
+    std::vector<uint8_t> order = m_model.filaments();
+    const auto nozzle_of = [&](uint8_t f) {
+        const TimelineFilament* info = filament(f);
+        return info != nullptr ? info->nozzle : TimelineFilament::Nozzle::None;
+    };
+    std::stable_sort(order.begin(), order.end(), [&](uint8_t x, uint8_t y) { return int(nozzle_of(x)) < int(nozzle_of(y)); });
+    float y = std::round(a.tracks.top + m.px(CanvasUi::space<4>()));
+    std::optional<TimelineFilament::Nozzle> group;
+    for (const uint8_t f : order) {
+        const TimelineFilament::Nozzle nozzle = nozzle_of(f);
+        if (groups_by_nozzle() && group != nozzle) {
+            if (group)
+                y += m.whole_px(CanvasUi::space<6>());
+            group = nozzle;
+            if (nozzle != TimelineFilament::Nozzle::None)
+                paint.text(font, CanvasUi::Point(a.overview.left, y - m.px(CanvasUi::space<1>())), t.muted_foreground,
+                           nozzle == TimelineFilament::Nozzle::Left ?
+                               // TRN The left nozzle, by its first letter, beside its filaments on the preview timeline.
+                               _u8L_CONTEXT("L", "Nozzle") :
+                               // TRN The right nozzle, by its first letter, beside its filaments on the preview timeline.
+                               _u8L_CONTEXT("R", "Nozzle"));
+        }
+        const TimelineFilament* info  = filament(f);
+        const CanvasUi::Color   color = info != nullptr ? info->color : t.muted_foreground;
+        CanvasUi::Swatch        sample;
+        sample.color = color;
+        CanvasUi::draw_swatch(paint, CanvasUi::Rect(c.left - m.px(CanvasUi::space<8>()), y, c.left - m.px(CanvasUi::space<8>()) + h, y + h), sample, t.card);
+        paint.fill_rect(CanvasUi::Rect(c.left, y, c.right, y + h), t.secondary);
+        // A colour as light as the track behind it keeps an outline, as a swatch does.
+        const bool outlined = CanvasUi::contrast_ratio(color, t.secondary) < 3.f;
+        std::optional<size_t> run;
+        for (size_t l = 0; l <= m_model.layers_count(); ++l) {
+            const bool prints = l < m_model.layers_count() && m_model.layer_prints_filament(l, f);
+            if (prints && !run)
+                run = l;
+            if (!prints && run) {
+                const float          left = std::round(x_of(m_model.layer_start(*run)));
+                const CanvasUi::Rect seg(left, y, std::max(left + 1.f, std::round(x_of(m_model.layer_end(l - 1)))), y + h);
+                paint.fill_rect(seg, color);
+                if (outlined)
+                    paint.stroke_rect(seg, t.contrast_outline, m.outline);
+                run.reset();
+            }
+        }
+        y += pitch;
+    }
+    return y - pitch + h;
 }
 
 void PreviewTimeline::draw_ribbon(const Areas& a)
@@ -601,69 +431,143 @@ void PreviewTimeline::draw_ribbon(const Areas& a)
     const CanvasUi::Font     font   = ui().caption_font();
     const float              radius = m.px(CanvasUi::Radius::sm);
     const float              strip  = m.px(CanvasUi::space<6>());
+    const float              tools  = m.px(CanvasUi::space<4>());
     const float              inset  = m.px(CanvasUi::space<2>());
-    const float              number = m.px(CanvasUi::space<6>());
+    // Small enough that a clip of the least width holds a number of three digits.
+    const float              number = m.px(CanvasUi::space<4>());
+    const CanvasUi::Pointer  mouse  = CanvasUi::pointer();
+    const auto               units  = translated_legend_units();
 
-    const CanvasUi::Painter::Clip clip(paint, r);
-    const size_t first = m_model.layer_of(m_scale.move_at_x(offset));
-    const size_t last  = m_model.layer_of(m_scale.move_at_x(offset + double(r.width())));
-    float        last_label_right = -1e9f;
-    for (size_t l = first; l <= last && l < m_model.layers_count(); ++l) {
-        const float left  = std::round(r.left + float(m_scale.layer_x(l) - offset));
-        const float right = std::round(r.left + float(m_scale.layer_x(l) + m_scale.layer_width(l) - offset));
-        const CanvasUi::Rect clip_rect(left + inset, r.top, right - inset, r.bottom);
-        const bool before = l < in;
-        const bool after  = l > layer;
-        const bool current = l == layer;
-        if (!before)
+    // What stands over the ribbon is drawn after it, out of its clip: the marks of the layers and the start of the range.
+    struct Edge
+    {
+        float                  x;
+        std::set<TickCode>::const_iterator mark;
+    };
+    std::vector<Edge>    marks;
+    std::optional<float> range_start;
+    {
+        const CanvasUi::Painter::Clip clip(paint, r);
+        const size_t first = m_model.layer_of(m_scale.move_at_x(offset));
+        const size_t last  = m_model.layer_of(m_scale.move_at_x(offset + double(r.width())));
+        float        last_label_right = -1e9f;
+        for (size_t l = first; l <= last && l < m_model.layers_count(); ++l) {
+            const float left  = std::round(r.left + float(m_scale.layer_x(l) - offset));
+            const float right = std::round(r.left + float(m_scale.layer_x(l) + m_scale.layer_width(l) - offset));
+            const CanvasUi::Rect clip_rect(left + inset, r.top, right - inset, r.bottom);
+            const bool before  = l < in;
+            const bool after   = l > layer;
+            const bool current = l == layer;
             paint.fill_rect(clip_rect, after ? CanvasUi::faded(t.secondary, 0.5f) : t.secondary, radius);
-        paint.stroke_rect(clip_rect, current ? t.primary_strong : t.border, current ? m.px(CanvasUi::Stroke::md) : m.outline, radius);
+            // The clip under the pointer, as the last frame found it, takes the hover of what is clicked.
+            if (m_ribbon_hovered && m_drag == Drag::None && mouse.pos.x >= left && mouse.pos.x < right)
+                paint.fill_rect(clip_rect, t.accent, radius);
+            if (before)
+                paint.hatch(clip_rect, CanvasUi::faded(t.muted_foreground, 0.35f), m.px(CanvasUi::space<6>()), m.outline);
+            paint.stroke_rect(clip_rect, current ? t.primary_strong : t.border, m.outline, radius);
 
-        const float strip_top = r.bottom - inset - strip - m.px(CanvasUi::space<2>());
-        const size_t first_move = m_model.layer_first_move(l);
-        for (const TimelineSpan& span : m_model.role_spans(l)) {
-            if (span.value >= m_role_colors.size())
-                continue;
-            const float sl = r.left + float(m_scale.move_x(span.first_move) - offset);
-            const float sr = r.left + float(m_scale.move_x(span.end_move - 1) + m_scale.move_width(span.end_move - 1) - offset);
-            CanvasUi::Color color = m_role_colors[span.value];
-            if (after || before || m_model.move_start(span.first_move) >= now)
-                color = CanvasUi::faded(color, 0.35f);
-            paint.fill_rect(CanvasUi::Rect(std::max(sl, clip_rect.left + inset), strip_top, std::min(sr, clip_rect.right - inset), strip_top + strip), color);
-        }
-        if (m_scale.layer_shows_moves(l) && m_scale.move_width(first_move) >= m.px(CanvasUi::space<4>())) {
-            const float tick_top = strip_top - m.px(CanvasUi::space<4>());
-            for (size_t mv = first_move; mv <= m_model.layer_last_move(l); ++mv) {
-                const float x = std::round(r.left + float(m_scale.move_x(mv) - offset));
-                if (x < r.left || x > r.right)
-                    continue;
-                paint.line(CanvasUi::Point(x, tick_top), CanvasUi::Point(x, strip_top), t.muted_foreground, m.outline);
+            const float  strip_top  = r.bottom - inset - strip - m.px(CanvasUi::space<2>());
+            const size_t first_move = m_model.layer_first_move(l);
+            const auto   span_rect  = [&](const TimelineSpan& span, float top, float height) {
+                const float sl = r.left + float(m_scale.move_x(span.first_move) - offset);
+                const float sr = r.left + float(m_scale.move_x(span.end_move - 1) + m_scale.move_width(span.end_move - 1) - offset);
+                return CanvasUi::Rect(std::max(sl, clip_rect.left + inset), top, std::min(sr, clip_rect.right - inset), top + height);
+            };
+            const auto   shade      = [&](CanvasUi::Color color, const TimelineSpan& span) {
+                if (before)
+                    return CanvasUi::faded(t.muted_foreground, 0.3f);
+                return after || m_model.move_start(span.first_move) >= now ? CanvasUi::faded(color, 0.35f) : color;
+            };
+            for (const TimelineSpan& span : m_model.role_spans(l))
+                if (span.value < m_role_colors.size())
+                    paint.fill_rect(span_rect(span, strip_top, strip), shade(m_role_colors[span.value], span));
+            if (shows_filaments()) {
+                const float tools_top = strip_top - inset - tools;
+                for (const TimelineSpan& span : m_model.filament_spans(l)) {
+                    const TimelineFilament* info = filament(span.value);
+                    paint.fill_rect(span_rect(span, tools_top, tools), shade(info != nullptr ? info->color : t.muted_foreground, span));
+                }
             }
+            if (m_scale.layer_shows_moves(l) && m_scale.move_width(first_move) >= m.px(CanvasUi::space<4>())) {
+                const float tick_top = strip_top - m.px(CanvasUi::space<4>()) - (shows_filaments() ? tools + inset : 0.f);
+                for (size_t mv = first_move; mv <= m_model.layer_last_move(l); ++mv) {
+                    const float x = std::round(r.left + float(m_scale.move_x(mv) - offset));
+                    if (x < r.left || x > r.right)
+                        continue;
+                    paint.line(CanvasUi::Point(x, tick_top), CanvasUi::Point(x, tick_top + m.px(CanvasUi::space<4>())), t.muted_foreground, m.outline);
+                }
+            }
+            // The number of the layer on the left, its time on the right when both fit.
+            const std::string label    = std::to_string(l + 1);
+            const std::string duration = legend_time(float(m_model.layer_duration(l)), units);
+            const float       lw       = font.width(label);
+            const float       dw       = font.width(duration);
+            const float       text_y   = r.top + inset + m.px(CanvasUi::space<2>());
+            if (current || (left + number > last_label_right && lw + 2.f * number < right - left)) {
+                paint.text(font, CanvasUi::Point(left + number, text_y), current ? t.primary_strong : t.foreground, label);
+                last_label_right = left + number + lw + number;
+            }
+            if (lw + dw + 3.f * number < right - left)
+                paint.text(font, CanvasUi::Point(right - number - dw, text_y), t.inactive_foreground, duration);
+            const auto mark = m_marks.at(l);
+            if (mark != m_marks.all().end())
+                marks.push_back({left + inset, mark});
+            if (l == in)
+                range_start = left + inset;
         }
-        const std::string label = std::to_string(l + 1);
-        const float       lw    = font.width(label);
-        if (current || (left + number > last_label_right && lw + 2.f * number < right - left)) {
-            paint.text(font, CanvasUi::Point(left + number, r.top + inset + m.px(CanvasUi::space<2>())), current ? t.primary_strong : t.foreground,
-                       label);
-            last_label_right = left + number + lw + number;
-        }
-        const auto mark = m_marks.at(l);
-        if (mark != m_marks.all().end())
-            draw_mark_glyph(CanvasUi::Point(left + inset, r.top + 0.5f * r.height()), mark->type, m_marks.color(mark), m.px(CanvasUi::space<4>()));
     }
 
+    // The playhead, its label over the ribbon so that the numbers of the clips stay readable.
     const float center = std::round(r.left + 0.5f * r.width());
-    paint.line(CanvasUi::Point(center, r.top), CanvasUi::Point(center, r.bottom), t.primary_strong, m.px(CanvasUi::space<2>()));
     // TRN The label of the playhead on the preview timeline: its layer and height, as "96 · 19.20".
     const std::string label = format(_u8L("%1% · %2%"), layer + 1, layer_z_text(layer_z(layer)));
-    const float       lw    = std::round(font.width(label) + m.px(CanvasUi::space<12>()));
-    const float       lh    = std::round(font.size() + m.px(CanvasUi::space<4>()));
-    const CanvasUi::Rect pill(std::round(center - 0.5f * lw), r.top, std::round(center - 0.5f * lw) + lw, r.top + lh);
+    const float       glyph_r = m.px(CanvasUi::space<4>());
+    const float       lh      = std::round(font.size() + m.px(CanvasUi::space<4>()));
+    const float       above   = m.whole_px(CanvasUi::space<1>());
+    const float       text_lw = std::round(font.width(label) + m.px(CanvasUi::space<12>()));
+    // A mark whose glyph the label would cover takes a place in the label, before the number.
+    const auto        covered = [&](float x, float width) { return std::abs(x - center) < 0.5f * width + glyph_r; };
+    std::optional<Edge> inside;
+    for (const Edge& edge : marks)
+        if (covered(edge.x, text_lw + 2.f * glyph_r + m.px(CanvasUi::space<4>())))
+            inside = edge;
+    const float glyph_w = inside ? 2.f * glyph_r + m.px(CanvasUi::space<4>()) : 0.f;
+    const float lw      = text_lw + glyph_w;
+    const CanvasUi::Rect pill(std::round(center - 0.5f * lw), r.top - lh - above, std::round(center - 0.5f * lw) + lw, r.top - above);
+    const float       play_w = m.whole_px(CanvasUi::space<2>());
+    for (const Edge& edge : marks)
+        paint.line(CanvasUi::Point(edge.x, r.top - m.px(CanvasUi::space<4>())), CanvasUi::Point(edge.x, r.bottom), m_marks.color(edge.mark),
+                   m.px(CanvasUi::Stroke::md));
+    paint.fill_rect(CanvasUi::Rect(center - std::round(0.5f * play_w), pill.bottom, center - std::round(0.5f * play_w) + play_w, r.bottom), t.primary_strong);
     paint.fill_rect(pill, t.tooltip, radius);
-    paint.text(font, CanvasUi::Point(pill.left + m.px(CanvasUi::space<6>()), pill.top + m.px(CanvasUi::space<2>())), t.tooltip_foreground, label);
+    const float text_left = pill.left + m.px(CanvasUi::space<6>()) + glyph_w;
+    if (inside)
+        draw_mark_glyph(CanvasUi::Point(pill.left + m.px(CanvasUi::space<6>()) + glyph_r, pill.top + 0.5f * lh), inside->mark->type,
+                        m_marks.color(inside->mark), glyph_r, t.tooltip);
+    paint.text(font, CanvasUi::Point(text_left, std::round(pill.top + 0.5f * (lh - font.size()))), t.tooltip_foreground, label);
+    for (const Edge& edge : marks)
+        if (!inside || edge.mark != inside->mark)
+            draw_mark_glyph(CanvasUi::Point(edge.x, r.top - m.px(CanvasUi::space<8>())), edge.mark->type, m_marks.color(edge.mark), glyph_r);
+    if (range_start && in > 0) {
+        const float x   = std::round(*range_start);
+        const float arm = m.px(CanvasUi::space<4>());
+        const float w   = m.px(CanvasUi::Stroke::md);
+        paint.line(CanvasUi::Point(x, r.top), CanvasUi::Point(x, r.bottom), t.primary_strong, w);
+        paint.line(CanvasUi::Point(x, r.top), CanvasUi::Point(x + arm, r.top), t.primary_strong, w);
+        paint.line(CanvasUi::Point(x, r.bottom), CanvasUi::Point(x + arm, r.bottom), t.primary_strong, w);
+    }
 
-    const CanvasUi::ZoneState z     = CanvasUi::zone("##ribbon", r, CanvasUi::Cursor::ResizeHorizontal);
-    const CanvasUi::Pointer   mouse = CanvasUi::pointer();
+
+    const CanvasUi::ZoneState z = CanvasUi::zone("##ribbon", r, CanvasUi::Cursor::ResizeHorizontal);
+    m_ribbon_hovered            = z.hovered;
+    const size_t under = m_model.layer_of(m_scale.move_at_x(offset + double(mouse.pos.x - r.left)));
+    if (z.double_clicked) {
+        jump_to_layer(under);
+        if (!single_layer())
+            toggle_single_layer();
+        m_drag = Drag::None;
+        return;
+    }
     if (z.pressed && m_drag == Drag::None) {
         m_drag              = Drag::Ribbon;
         m_drag_start_x      = mouse.pos.x;
@@ -688,14 +592,38 @@ void PreviewTimeline::draw_ribbon(const Areas& a)
         }
         m_drag = Drag::None;
     }
+    if (z.hovered && m_drag == Drag::None) {
+        // The line types that take the most of the layer's time.
+        std::string shares;
+        const double duration = m_model.layer_duration(under);
+        const auto   times    = m_model.role_times(under);
+        for (size_t i = 0, shown = 0; i < times.size() && shown < 3; ++i) {
+            if (times[i].first >= m_role_names.size() || duration <= 0.0)
+                continue;
+            if (!shares.empty())
+                shares += "\n";
+            // TRN The share of a line type in the time of a layer, in the tooltip of the preview timeline: "Outer wall 30%".
+            // xgettext:no-c-format, no-boost-format
+            shares += format(_u8L("%1% %2%%%"), m_role_names[times[i].first], std::lround(100.0 * times[i].second / duration));
+            ++shown;
+        }
+        // TRN The tooltip of a layer on the ribbon of the preview timeline: its number, height and time, then what it prints.
+        std::string tip = format(_u8L("Layer %1% · Z %2% · %3%"), under + 1, layer_z_text(layer_z(under)), legend_time(float(duration), units));
+        if (!shares.empty())
+            tip += "\n" + shares;
+        // TRN The last line of the tooltip of a layer on the ribbon of the preview timeline.
+        tip += "\n" + _u8L("Double-click: this layer only");
+        CanvasUi::tooltip_for("##ribbon_tip", tip);
+    }
     if (mouse.context_pressed && r.contains(mouse.pos) && m_marks.editable()) {
-        m_menu_layer  = m_model.layer_of(m_scale.move_at_x(offset + double(mouse.pos.x - r.left)));
-        m_menu_anchor = mouse.pos;
-        m_menu_requested   = true;
+        m_menu_layer     = under;
+        m_menu_anchor    = mouse.pos;
+        m_menu_requested = true;
     }
 }
 
-void PreviewTimeline::draw_mark_glyph(const CanvasUi::Point& c, Type type, const CanvasUi::Color& color, float radius) const
+void PreviewTimeline::draw_mark_glyph(const CanvasUi::Point& c, Type type, const CanvasUi::Color& color, float radius,
+                                      const std::optional<CanvasUi::Color>& background) const
 {
     const CanvasUi::Painter paint = CanvasUi::Painter::current();
     switch (type) {
@@ -716,7 +644,7 @@ void PreviewTimeline::draw_mark_glyph(const CanvasUi::Point& c, Type type, const
         break;
     default: paint.fill_circle(c, radius, color); break;
     }
-    if (CanvasUi::contrast_ratio(color, theme().card) < 1.5f)
+    if (CanvasUi::contrast_ratio(color, background.value_or(theme().card)) < 3.f)
         paint.stroke_circle(c, radius + 1.f, theme().contrast_outline);
 }
 
@@ -856,43 +784,57 @@ void PreviewTimeline::draw_mark_popover()
     }
 }
 
-void PreviewTimeline::draw_go_to_layer()
+std::vector<CanvasUi::MenuItem> PreviewTimeline::layer_menu_items(size_t layer, bool additions_only) const
 {
-    const CanvasUi::Metrics& m = metrics();
-    if (m_go_to_layer_requested) {
-        m_go_to_layer = static_cast<long long>(playhead_layer() + 1);
-        CanvasUi::open_popup("##timeline_go_to");
-        m_go_to_layer_requested = false;
+    std::vector<CanvasUi::MenuItem> items;
+    const auto it = m_marks.at(layer);
+    if (it == m_marks.all().end()) {
+        items.push_back(CanvasUi::MenuItem::item(AddPause, _u8L("Add Pause")));
+        items.push_back(CanvasUi::MenuItem::item(AddCustom, _u8L("Add Custom G-code")));
+        if (m_marks.template_available())
+            items.push_back(CanvasUi::MenuItem::item(AddTemplate, _u8L("Add Custom Template")));
+        if (!additions_only)
+            items.push_back(CanvasUi::MenuItem::item(JumpTo, _u8L("Jump to layer")));
+    } else if (additions_only)
+        return items;
+    else if (it->type == PausePrint)
+        items.push_back(CanvasUi::MenuItem::item(DeleteMark, _u8L("Delete Pause")));
+    else if (it->type == Template)
+        items.push_back(CanvasUi::MenuItem::item(DeleteMark, _u8L("Delete Custom Template")));
+    else if (it->type == Custom) {
+        items.push_back(CanvasUi::MenuItem::item(EditCustom, _u8L("Edit Custom G-code")));
+        items.push_back(CanvasUi::MenuItem::item(DeleteMark, _u8L("Delete Custom G-code")));
     }
-    if (!CanvasUi::popup_open("##timeline_go_to"))
-        return;
-    const std::string prompt = _u8L("Please enter the layer number.") + " (1 - " + std::to_string(m_model.layers_count()) + "):";
-    const CanvasUi::FontMeasure measure;
-    const float width  = std::max(m.px(CanvasUi::space<240>()), measure.width(prompt));
-    const float line   = ui().regular_font().size() + m.item_gap;
-    CanvasUi::PopoverOptions options;
-    options.title   = _u8L("Jump to layer");
-    options.content = CanvasUi::Size(width, line + m.field_height + m.item_gap + CanvasUi::button_height(m));
-    CanvasUi::Positioner anchor = CanvasUi::Positioner::point(m_areas.row.left + 0.3f * m_areas.row.width(), m_areas.row.top);
-    anchor.y.forward       = false;
-    anchor.y.backward_from = m_areas.row.top - m.popup_side_offset;
-    CanvasUi::Popover popover("##timeline_go_to", anchor, options);
-    if (!popover.open())
-        return;
-    const CanvasUi::Rect c = popover.content();
-    CanvasUi::Painter::current().text(ui().regular_font(), CanvasUi::Point(c.left, c.top), theme().foreground, prompt);
-    CanvasUi::place(CanvasUi::Point(c.left, c.top + line));
-    CanvasUi::NumberFieldOptions field;
-    field.width     = width;
-    const bool enter = CanvasUi::number_field("##go_to_layer", m_go_to_layer, field);
-    const float ok_w = CanvasUi::button_width(m, measure, _u8L("OK"));
-    CanvasUi::place(CanvasUi::Point(c.right - ok_w, c.top + line + m.field_height + m.item_gap));
-    CanvasUi::ButtonOptions ok;
-    ok.variant = CanvasUi::ButtonVariant::Default;
-    if (CanvasUi::button("##go_to_ok", _u8L("OK"), ok) || enter) {
-        if (m_go_to_layer >= 1 && size_t(m_go_to_layer) <= m_model.layers_count())
-            jump_to_layer(size_t(m_go_to_layer - 1));
-        popover.close();
+    if (m_marks.extruder_colors().size() > 1 && (it == m_marks.all().end() || it->type == ToolChange)) {
+        items.push_back(CanvasUi::MenuItem::group_label(_u8L("Change Filament")));
+        for (size_t i = 0; i < m_marks.extruder_colors().size(); ++i) {
+            CanvasUi::MenuItem item = CanvasUi::MenuItem::item(FilamentBase + int(i + 1), format(_u8L("Filament %1%"), i + 1));
+            if (!m_marks.can_change_color())
+                item.availability = CanvasUi::Availability{false, _u8L("The filament cannot be changed in this print.")};
+            items.push_back(std::move(item));
+        }
+        if (it != m_marks.all().end())
+            items.push_back(CanvasUi::MenuItem::item(DeleteMark, _u8L("Delete Filament Change")));
+    }
+    return items;
+}
+
+void PreviewTimeline::apply_layer_menu(int picked, size_t layer, const CanvasUi::Point& anchor)
+{
+    switch (picked) {
+    case AddPause: m_marks.add(layer, PausePrint); break;
+    case AddTemplate: m_marks.add(layer, Template); break;
+    case AddCustom:
+    case EditCustom:
+        jump_to_layer(layer);
+        open_mark(layer, anchor);
+        break;
+    case JumpTo: open_go_to_layer(); break;
+    case DeleteMark: m_marks.erase(layer); break;
+    default:
+        if (picked > FilamentBase)
+            m_marks.add(layer, ToolChange, picked - FilamentBase);
+        break;
     }
 }
 
@@ -902,56 +844,11 @@ void PreviewTimeline::draw_layer_menu()
         CanvasUi::open_popup("##timeline_layer_menu");
         m_menu_requested = false;
     }
-    const size_t layer = m_menu_layer;
-    const auto   it    = m_marks.at(layer);
-    enum : int { AddPause, AddCustom, AddTemplate, JumpTo, EditCustom, DeleteMark, FilamentBase = 100 };
-    const std::optional<int> picked =
-        CanvasUi::menu_popup("##timeline_layer_menu", CanvasUi::Positioner::point(m_menu_anchor.x, m_menu_anchor.y), [&]() {
-            std::vector<CanvasUi::MenuItem> items;
-            if (it == m_marks.all().end()) {
-                items.push_back(CanvasUi::MenuItem::item(AddPause, _u8L("Add Pause")));
-                items.push_back(CanvasUi::MenuItem::item(AddCustom, _u8L("Add Custom G-code")));
-                if (m_marks.template_available())
-                    items.push_back(CanvasUi::MenuItem::item(AddTemplate, _u8L("Add Custom Template")));
-                items.push_back(CanvasUi::MenuItem::item(JumpTo, _u8L("Jump to layer")));
-            } else if (it->type == PausePrint)
-                items.push_back(CanvasUi::MenuItem::item(DeleteMark, _u8L("Delete Pause")));
-            else if (it->type == Template)
-                items.push_back(CanvasUi::MenuItem::item(DeleteMark, _u8L("Delete Custom Template")));
-            else if (it->type == Custom) {
-                items.push_back(CanvasUi::MenuItem::item(EditCustom, _u8L("Edit Custom G-code")));
-                items.push_back(CanvasUi::MenuItem::item(DeleteMark, _u8L("Delete Custom G-code")));
-            }
-            if (m_marks.extruder_colors().size() > 1 && (it == m_marks.all().end() || it->type == ToolChange)) {
-                items.push_back(CanvasUi::MenuItem::group_label(_u8L("Change Filament")));
-                for (size_t i = 0; i < m_marks.extruder_colors().size(); ++i) {
-                    CanvasUi::MenuItem item = CanvasUi::MenuItem::item(FilamentBase + int(i + 1), format(_u8L("Filament %1%"), i + 1));
-                    if (!m_marks.can_change_color())
-                        item.availability = CanvasUi::Availability{false, _u8L("The filament cannot be changed in this print.")};
-                    items.push_back(std::move(item));
-                }
-                if (it != m_marks.all().end())
-                    items.push_back(CanvasUi::MenuItem::item(DeleteMark, _u8L("Delete Filament Change")));
-            }
-            return items;
-        });
-    if (!picked)
-        return;
-    switch (*picked) {
-    case AddPause: m_marks.add(layer, PausePrint); break;
-    case AddTemplate: m_marks.add(layer, Template); break;
-    case AddCustom:
-    case EditCustom:
-        jump_to_layer(layer);
-        open_mark(layer, m_menu_anchor);
-        break;
-    case JumpTo: open_go_to_layer(); break;
-    case DeleteMark: m_marks.erase(layer); break;
-    default:
-        if (*picked > FilamentBase)
-            m_marks.add(layer, ToolChange, *picked - FilamentBase);
-        break;
-    }
+    const size_t             layer  = m_menu_layer;
+    const std::optional<int> picked = CanvasUi::menu_popup("##timeline_layer_menu", CanvasUi::Positioner::point(m_menu_anchor.x, m_menu_anchor.y),
+                                                           [&]() { return layer_menu_items(layer, false); });
+    if (picked)
+        apply_layer_menu(*picked, layer, m_menu_anchor);
 }
 
 void PreviewTimeline::draw_filament_menu()
@@ -979,7 +876,7 @@ void PreviewTimeline::draw_overflow_menu()
         m_overflow_requested = false;
     }
     m_overflow_open = CanvasUi::popup_open("##timeline_overflow");
-    enum : int { MovesBack, MovesForward, SingleLayer, Snap, ZoomIn, ZoomOut, FitLayer, SpeedBase = 100 };
+    enum : int { MovesBack, MovesForward, Snap, ZoomIn, ZoomOut, FitLayer, SpeedBase = 100 };
     const std::optional<int> picked =
         CanvasUi::menu_popup("##timeline_overflow", CanvasUi::Positioner::point(m_overflow_anchor.x, m_overflow_anchor.y), [this]() {
             std::vector<CanvasUi::MenuItem> items;
@@ -991,10 +888,8 @@ void PreviewTimeline::draw_overflow_menu()
                 items.push_back(CanvasUi::MenuItem::item(MovesBack, _u8L("Previous move"), key(Shortcut::MovesSliderLeft)));
                 items.push_back(CanvasUi::MenuItem::item(MovesForward, _u8L("Next move"), key(Shortcut::MovesSliderRight)));
             }
-            if (m_overflowed.range || m_overflowed.snap)
+            if (m_overflowed.snap)
                 separate();
-            if (m_overflowed.range)
-                items.push_back(CanvasUi::MenuItem::checkbox_item(SingleLayer, _u8L("Single layer"), m_cursor.single_layer()));
             if (m_overflowed.snap)
                 items.push_back(CanvasUi::MenuItem::checkbox_item(Snap, _u8L("Snap to layers"), m_snap));
             if (m_overflowed.zoom) {
@@ -1015,7 +910,6 @@ void PreviewTimeline::draw_overflow_menu()
     switch (*picked) {
     case MovesBack: step_moves(-1); break;
     case MovesForward: step_moves(1); break;
-    case SingleLayer: toggle_single_layer(); break;
     case Snap: toggle_snap(); break;
     case ZoomIn: zoom_by(ZOOM_STEP); break;
     case ZoomOut: zoom_by(1.0 / ZOOM_STEP); break;

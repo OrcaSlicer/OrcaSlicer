@@ -647,7 +647,7 @@ private:
     PreviewPanelPlacement panel_place(PreviewPanel panel, const PreviewOverlayLayout& layout) const;
     void                  panel_drawn(PreviewPanel panel, const CanvasUi::Rect& rect);
     void render_timeline(const PreviewOverlayLayout& layout);
-    void render_classic_sliders(int canvas_width, int canvas_height);
+    void render_slider(int canvas_width, int canvas_height);
     void apply_pending_gcode_jump();
     int  sequential_view_height(int canvas_height) const;
 };

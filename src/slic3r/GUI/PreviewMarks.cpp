@@ -7,9 +7,9 @@
 namespace Slic3r {
 namespace GUI {
 
-std::vector<TickGroup> group_ticks_by_position(const std::vector<float> &positions, float min_distance)
+std::vector<MarkGroup> group_marks_by_position(const std::vector<float> &positions, float min_distance)
 {
-    std::vector<TickGroup> groups;
+    std::vector<MarkGroup> groups;
     size_t i = 0;
     while (i < positions.size()) {
         size_t j = i + 1;

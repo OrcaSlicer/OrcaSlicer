@@ -3344,7 +3344,7 @@ void GLCanvas3D::_render_frame(bool scene_dirty, bool only_init)
     // Whether the preview draws its reduced set is decided before the cached scene is consulted,
     // since switching changes what the scene pass draws.
     m_preview_interacting = false;
-    if (m_canvas_type == ECanvasType::CanvasPreview && m_render_preview && m_gcode_viewer.has_data() && _update_preview_interaction())
+    if (render_gcode && m_gcode_viewer.has_data() && _update_preview_interaction())
         scene_dirty = true;
 
     // An overlay-only frame reuses the last scene pass. The overlay is rebuilt either way, and drawn
@@ -4761,6 +4761,7 @@ void GLCanvas3D::bind_event_handlers()
                     mouse_up_cleanup();
                 // nor does the navigator's, which holds for as long as the button is known to be down
                 m_navigator->cancel_drag();
+                m_gcode_viewer.timeline().cancel_drag();
                 render();
                 evt.Skip();
             });
@@ -4783,6 +4784,7 @@ void GLCanvas3D::bind_event_handlers()
                     m_dirty = true;
                     wxWakeUpIdle();
                 }
+                m_gcode_viewer.timeline().cancel_drag();
                 render();
             });
         m_event_handlers_bound = true;
@@ -5380,6 +5382,23 @@ void GLCanvas3D::on_key(wxKeyEvent& evt)
     }
 }
 
+void GLCanvas3D::add_panel_wheel(const wxMouseEvent& evt)
+{
+    int rotation = evt.GetWheelRotation();
+    if (rotation == 0)
+        return;
+    bool vertical = evt.GetWheelAxis() == wxMOUSE_WHEEL_VERTICAL;
+#ifdef __WXOSX__
+    // macOS turns Shift with the wheel into a sideways step the other way round.
+    if (evt.ShiftDown()) {
+        rotation = -rotation;
+        vertical = true;
+    }
+#endif
+    if (vertical)
+        CanvasUi::CanvasFrame(m_ui).add_wheel(rotation > 0 ? 1 : -1, evt.ShiftDown(), evt.CmdDown());
+}
+
 void GLCanvas3D::on_mouse_wheel(wxMouseEvent& evt)
 {
 #ifdef WIN32
@@ -5412,22 +5431,13 @@ void GLCanvas3D::on_mouse_wheel(wxMouseEvent& evt)
             m_dirty = true;
             return;
         }
-        bool timeline_moved = false;
-        if (m_canvas_type == CanvasPreview && m_preview_layout && evt.GetWheelRotation() != 0)
-            timeline_moved = get_gcode_viewer().timeline().on_wheel(CanvasUi::Point(float(evt.GetX()), float(evt.GetY())),
-                                                                  evt.GetWheelRotation() > 0 ? 1.f : -1.f, evt.ShiftDown(), evt.CmdDown());
-        // The timeline changes what the scene shows. Any other ImGui window only scrolls, which ImGui takes inside
-        // the frame the step opened, so that frame is drawn now; left for the idle frame, the steps that come
-        // before it would overwrite one another.
-        if (timeline_moved) {
-            m_dirty = true;
-            wxWakeUpIdle();
-        } else {
-            _render_frame(m_dirty);
+        add_panel_wheel(evt);
+        // ImGui takes a step inside the frame it opened, so that frame is drawn now; left for the idle frame, the steps that
+        // come before it would overwrite one another.
+        _render_frame(m_dirty);
 #ifdef __WXMSW__
-            wxWakeUpIdle();
+        wxWakeUpIdle();
 #endif
-        }
         return;
     }
 
