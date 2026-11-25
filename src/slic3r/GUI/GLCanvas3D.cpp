@@ -3311,8 +3311,9 @@ void GLCanvas3D::_render_frame(bool scene_dirty, bool only_init)
 
     // Only the Preview showing G-code draws the sliders and toolpaths.
     const bool render_gcode = m_canvas_type == ECanvasType::CanvasPreview && m_render_preview;
-    // Slider moves made since the last frame reach the toolpaths before they are drawn, so a frame drawn
-    // right after a move, such as a screenshot, shows it.
+    // A step of the sliders or the timeline from a key, the wheel or an agent, or one their overlay took in the frame
+    // before, is shown by this frame's scene rather than by the next one, so a frame drawn right after it, such as a
+    // screenshot, shows it.
     if (render_gcode && apply_gcode_sliders())
         scene_dirty = true;
 
@@ -5731,14 +5732,26 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
         if (!has_mouse_capture() && imgui_dragging_active)
             m_canvas->CaptureMouse();
 
-        // release capture as soon as the button goes up
-        if (evt.LeftUp() || evt.MiddleUp() || evt.RightUp())
-            mouse_up_cleanup();
+        // Hovering an ImGui window only changes the overlay, and so does a click on a panel of the preview: what changes the
+        // scene there marks it to be drawn again itself.
+        const bool button       = evt.ButtonDown() || evt.ButtonUp() || evt.ButtonDClick();
+        const bool overlay_only = (evt.Moving() && !m_mouse.dragging) || (button && m_canvas_type == ECanvasType::CanvasPreview);
 
-        // Hovering an ImGui window only changes the overlay.
-        const bool overlay_only = evt.Moving() && !m_mouse.dragging;
+        // release capture as soon as the button goes up
+        if (evt.LeftUp() || evt.MiddleUp() || evt.RightUp()) {
+            const bool dirty = m_dirty;
+            mouse_up_cleanup();
+            // It marks the scene for the end of a drag over it, which a release over a panel of the preview is not.
+            if (overlay_only)
+                m_dirty = dirty;
+        }
         // ImGui takes a press or a release only inside a frame. Motion is rendered from on_idle().
-        if (evt.ButtonDown() || evt.ButtonUp() || evt.ButtonDClick())
+        if (button && m_canvas_type == ECanvasType::CanvasPreview) {
+            // Drawn here, a scene that waited for a frame does not wait for the next one too.
+            const bool scene_dirty = m_dirty;
+            m_dirty = false;
+            _render_frame(scene_dirty);
+        } else if (button)
             _render_frame(true);
 #ifdef SLIC3R_DEBUG_MOUSE_EVENTS
         printf((format_mouse_event_debug_message(evt) + " - Consumed by ImGUI\n").c_str());
@@ -11117,7 +11130,7 @@ void GLCanvas3D::_render_gcode_overlay(int canvas_width, int canvas_height)
     m_gcode_viewer.store_timeline_settings();
     if (timeline.height(get_ui_scale()) != height)
         request_extra_frame();
-    if (apply_gcode_sliders())
+    if (timeline.view_change_pending())
         post_event(SimpleEvent(EVT_GLCANVAS_UPDATE));
 }
 

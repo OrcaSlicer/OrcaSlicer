@@ -3157,7 +3157,8 @@ libvgcode::EReducedDetailMode GCodeViewer::reduced_detail_mode_from_string(const
 void GCodeViewer::set_layers_z_range(const std::array<unsigned int, 2>& layers_z_range)
 {
     m_viewer.set_layers_view_range(static_cast<uint32_t>(layers_z_range[0]), static_cast<uint32_t>(layers_z_range[1]));
-    update_moves_slider(true);
+    if (classic_sliders())
+        update_moves_slider(true);
 }
 
 class ToolpathsObjExporter

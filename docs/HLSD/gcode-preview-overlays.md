@@ -316,9 +316,13 @@ state and are tested on their own (`test_timeline_model.cpp`).
 
 - The playhead is a move; its layer is the top of the range shown, and the range starts at a separate
   layer, the In point, which follows the playhead when the playhead goes below it. Single layer mode keeps
-  the In point on the playhead's layer and gives the start it had back when it ends. Each frame,
-  `GLCanvas3D::_render_gcode_overlay()` hands the viewer the layers from the In point to the playhead's
-  layer, and the visible vertices up to the playhead's last vertex, only when one of them changed.
+  the In point on the playhead's layer and gives the start it had back when it ends. A change of either
+  is kept by the timeline and applied by `GLCanvas3D::_apply_preview_view()` at the start of a frame,
+  before the scene: the viewer gets the layers from the In point to the playhead's layer and the visible
+  vertices up to the playhead's last vertex. A key or the wheel is thus drawn by the frame it asks for;
+  a change made while the timeline draws, a drag or a frame of playback, asks for the next frame, which
+  draws it. Either way a step draws the scene once. The classic sliders apply a key the same way and keep
+  upstream's order for a drag.
 - The overview spreads the print over its width by time: the height of the layer at each column, the
   layers shown in the primary tint, the marks over the curve grouped by `group_ticks_by_position()` into a
   badge with a list when they come too close, the frame of what the ribbon shows, the bracket of the In

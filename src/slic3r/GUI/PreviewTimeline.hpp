@@ -55,6 +55,7 @@ public:
     void     invalidate_view() { m_layers_changed = m_move_changed = true; }
     bool     shows_all() const { return !m_model.empty() && m_cursor.in_layer() == 0 && m_cursor.playhead() + 1 == m_model.moves_count(); }
     // What changed since the viewer last took it: the layers shown, or only the move.
+    bool     view_change_pending() const { return m_layers_changed || m_move_changed; }
     bool     take_layers_change();
     bool     take_move_change();
     uint32_t playhead_vertex() const;
