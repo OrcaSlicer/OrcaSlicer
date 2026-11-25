@@ -396,6 +396,13 @@ static std::string get_diameter_string(float diameter)
     return s;
 }
 
+// Whether a printer variant ("0.4", "0.4 High Flow", "0.4+0.6") describes a nozzle of this diameter.
+// A user preset that changed its nozzle keeps the variant of the preset it inherits from.
+static bool variant_fits_nozzle(const std::string &variant, const std::string &nozzle_dia)
+{
+    return variant.substr(0, variant.find_first_not_of("0123456789.")) == nozzle_dia;
+}
+
 template <typename T, typename OptionType>
 static void set_config_values(DynamicPrintConfig *config, const std::string &key, T value)
 {
@@ -1921,19 +1928,27 @@ bool Sidebar::priv::switch_diameter_to(const wxString &diameter)
                     [&diameter](double value) { return get_diameter_string(value) != diameter.ToStdString(); });
     // The combo lists printer variants, and the variant of a mixed-nozzle machine ("0.4+0.6") is no
     // single extruder's diameter, so the preset's own variant answers first.
+    PresetCollection &printers = wxGetApp().preset_bundle->printers;
     const std::string &printer_variant = printer_preset.config.opt_string("printer_variant");
+    const std::string current_nozzle_dia = nozzle_diameter && nozzle_diameter->size() > 0 ? get_diameter_string(nozzle_diameter->values[0]) : std::string();
+    // A user preset that changed its nozzle keeps the variant of the preset it inherits from. A system
+    // preset with an unsaved nozzle edit still goes by its variant.
+    const bool variant_fits = ((printer_preset.is_system || printer_preset.is_default) && !printer_variant.empty()) ||
+                              current_nozzle_dia.empty() || variant_fits_nozzle(printer_variant, current_nozzle_dia);
     if (printer_variant == diameter.ToStdString() && !nozzles_apart) {
-        return true;
+        // Picking that inherited variant goes back to the preset that has it.
+        const Preset *parent = printers.get_selected_preset_parent();
+        if (variant_fits || parent == nullptr || parent == &printers.get_selected_preset() ||
+            parent->config.opt_string("printer_variant") != printer_variant)
+            return true;
+        printers.find_preset(parent->name, false)->is_visible = true; // force visible
+        return wxGetApp().get_tab(Preset::TYPE_PRINTER)->select_preset(parent->name);
     }
     // A named variant ("0.4 High Flow") shares its diameter with the standard profile, which selecting
-    // the plain diameter switches back to, so only a preset naming no variant is kept by its diameter.
-    if (printer_variant.empty() && nozzle_diameter && nozzle_diameter->size() > 0) {
-        auto current_nozzle_dia = get_diameter_string(nozzle_diameter->values[0]);
-        // If the selected diameter is the same as current nozzle, don't switch profiles
-        if (current_nozzle_dia == diameter.ToStdString()) {
-            return true;
-        }
-    }
+    // the plain diameter switches back to, so a preset is kept by its diameter only when its variant
+    // names none or names another nozzle: then the box shows that diameter as the preset's own.
+    if (current_nozzle_dia == diameter.ToStdString() && !variant_fits && !nozzles_apart)
+        return true;
     
     auto preset          = wxGetApp().preset_bundle->get_similar_printer_preset({}, diameter.ToStdString());
     if (preset == nullptr) {
@@ -4100,7 +4115,7 @@ void Sidebar::update_presets(Preset::Type preset_type)
             auto nozzle_dia = get_diameter_string(nozzle_diameter->values[extruder_index]);
             // Named variants such as "0.4HS" and "0.4 High Flow" share a physical diameter.
             // Retain the variant selection unless the diameter was customized.
-            const bool keep_variant = diameter.substr(0, diameter.find_first_not_of("0123456789.")) == nozzle_dia &&
+            const bool keep_variant = variant_fits_nozzle(diameter, nozzle_dia) &&
                                       std::find(diameters.begin(), diameters.end(), diameter) != diameters.end();
             const std::string &selected_variant = keep_variant ? diameter : nozzle_dia;
             // ORCA try to add nozzle diameter from config if list is empty. fixes blank nozzle combo box when preset has no alias
@@ -4154,8 +4169,10 @@ void Sidebar::update_presets(Preset::Type preset_type)
             for (size_t i = 0; i < diameters.size(); ++i)
                 p->combo_nozzle_dia->Append(diameters[i], {});
             // Prefer the variant the preset names: a mixed-nozzle machine reads "0.4+0.6", which is
-            // no single extruder's diameter.
-            const int variant = p->combo_nozzle_dia->FindString(diameter);
+            // no single extruder's diameter. A preset whose nozzle no longer fits its variant shows its nozzle.
+            const bool variant_fits = printer_preset.is_system || printer_preset.is_default || nozzle_diameter->values.empty() ||
+                                      variant_fits_nozzle(diameter, get_diameter_string(nozzle_diameter->values[0]));
+            const int variant = variant_fits ? p->combo_nozzle_dia->FindString(diameter) : wxNOT_FOUND;
             p->combo_nozzle_dia->SetSelection(variant != wxNOT_FOUND ? variant : (*p->single_extruder).combo_diameter->GetSelection());
             
             // ORCA update nozzle type

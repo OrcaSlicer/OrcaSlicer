@@ -1050,6 +1050,47 @@ TEST_CASE("Selected printer uses its default or saved bed type", "[Preset][Bundl
     }
 }
 
+TEST_CASE("Picking a nozzle variant on a user printer switches to that variant", "[Preset][Bundle][Regression]")
+{
+    // Two system variants, and user printers whose names do or do not say their nozzle.
+    struct Printer { std::string name, inherits, variant; bool system; };
+    const std::vector<Printer> printers{
+        {"Test 0.4 nozzle", "", "0.4", true},
+        {"Test 0.6 nozzle", "", "0.6", true},
+        {"Test", "Test 0.4 nozzle", "0.4", false},
+        {"Test 0.5 nozzle", "Test 0.6 nozzle", "0.6", false},
+        {"Mine 0.4 nozzle", "Test 0.4 nozzle", "0.4", false},
+        {"Mine 0.6 nozzle", "Test 0.6 nozzle", "0.6", false},
+    };
+    PresetBundle bundle;
+    for (const Printer &printer : printers)
+        add_inmemory_preset(bundle.printers, printer.name, printer.inherits);
+    // Loading sorts the presets, so set them up once every one is in place.
+    for (const Printer &printer : printers) {
+        Preset *preset = bundle.printers.find_preset(printer.name, false);
+        REQUIRE(preset != nullptr);
+        preset->is_system = printer.system;
+        preset->alias     = printer.name;
+        preset->config.option<ConfigOptionString>("printer_model")->value   = "TEST-MODEL";
+        preset->config.option<ConfigOptionString>("printer_variant")->value = printer.variant;
+    }
+    const auto pick = [&bundle](const std::string &selected, const std::string &variant) {
+        REQUIRE(bundle.printers.select_preset_by_name(selected, true));
+        const Preset *preset = bundle.get_similar_printer_preset({}, variant);
+        return preset == nullptr ? std::string() : preset->name;
+    };
+
+    // A name without the nozzle, and the 0.5 copy of the 0.6 preset, used to find themselves again.
+    CHECK(pick("Test", "0.6") == "Test 0.6 nozzle");
+    CHECK(pick("Test 0.5 nozzle", "0.4") == "Test 0.4 nozzle");
+    // A user printer family named by nozzle still switches within the family.
+    CHECK(pick("Mine 0.4 nozzle", "0.6") == "Mine 0.6 nozzle");
+    CHECK(pick("Test 0.4 nozzle", "0.6") == "Test 0.6 nozzle");
+    // Asking for the variant a preset already has keeps it.
+    CHECK(pick("Test", "0.4") == "Test");
+    CHECK(pick("Test 0.4 nozzle", "0.4") == "Test 0.4 nozzle");
+}
+
 TEST_CASE("Installed slot filaments keep their slots when selections reload", "[Preset][Bundle]")
 {
     VendorProfile vendor("TestVendor");

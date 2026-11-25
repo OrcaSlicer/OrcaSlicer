@@ -5366,14 +5366,27 @@ Preset *PresetBundle::get_similar_printer_preset(std::string printer_model, std:
     }
     if (printer_presets.empty())
         return nullptr;
-    auto prefer_printer = printers.get_selected_preset().alias; //.name ORCA use alias instead "name" for calling system presets. otherwise nozzle combo will not change printer presets if they custom named
-
-    if (!printer_variant.empty())
-        boost::replace_all(prefer_printer, printer_variant_old, printer_variant);
-    else if (auto n = prefer_printer.find(printer_variant_old); n != std::string::npos)
-        prefer_printer = printer_model + " " + printer_variant_old + prefer_printer.substr(n + printer_variant_old.length());
-    if (auto iter = printer_presets.find(prefer_printer); iter != printer_presets.end()) {
-        return iter->second;
+    if (!printer_variant.empty()) {
+        // A user preset's alias is its own name, which need not say its nozzle ("My K2", or a 0.5 copy
+        // of the 0.6 preset). Swapping the variant leaves such a name unchanged and would find the
+        // selected preset again, so the preset it inherits from is tried next.
+        const Preset &selected = printers.get_selected_preset();
+        for (const Preset *base : {&selected, printers.get_selected_preset_parent()}) {
+            if (base == nullptr)
+                continue;
+            std::string prefer_printer = base->alias;
+            boost::replace_all(prefer_printer, printer_variant_old, printer_variant);
+            if (prefer_printer == base->alias && printer_variant != printer_variant_old)
+                continue;
+            if (auto iter = printer_presets.find(prefer_printer); iter != printer_presets.end())
+                return iter->second;
+        }
+    } else {
+        auto prefer_printer = printers.get_selected_preset().alias; //.name ORCA use alias instead "name" for calling system presets. otherwise nozzle combo will not change printer presets if they custom named
+        if (auto n = prefer_printer.find(printer_variant_old); n != std::string::npos)
+            prefer_printer = printer_model + " " + printer_variant_old + prefer_printer.substr(n + printer_variant_old.length());
+        if (auto iter = printer_presets.find(prefer_printer); iter != printer_presets.end())
+            return iter->second;
     }
     if (printer_variant.empty())
         printer_variant = printer_variant_old;
