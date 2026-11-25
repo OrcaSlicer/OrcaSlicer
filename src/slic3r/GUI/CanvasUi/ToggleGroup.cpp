@@ -62,7 +62,9 @@ bool toggle_group(const char* id, int& selected, const std::vector<std::string>&
             fill_rounded(list, ImVec2(min.x, min.y + m.toggle_pressed_drop), ImVec2(max.x, max.y + m.toggle_pressed_drop), u32(t.toggle_pressed_shadow), nested_radius(radius, gap));
             fill_rounded(list, min, max, u32(t.toggle_pressed), nested_radius(radius, gap));
             stroke_rounded(list, min, max, u32(t.toggle_pressed_border), nested_radius(radius, gap), m.outline);
-        } else if (h.hovered)
+        } else if (h.held)
+            fill_rounded(list, min, max, u32(t.selection), nested_radius(radius, gap));
+        else if (h.hovered)
             fill_rounded(list, min, max, u32(t.accent), nested_radius(radius, gap));
         choice_label(min, max, text, on, u32(!availability.enabled ? t.disabled_foreground : on ? t.foreground : t.inactive_foreground));
         if (h.clicked && !on) {

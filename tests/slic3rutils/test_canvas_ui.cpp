@@ -1740,7 +1740,7 @@ TEST_CASE("A press off the slider changes nothing", "[CanvasUi]")
     CHECK_THAT(value, WithinAbs(0.25f, 1e-6));
 }
 
-TEST_CASE("A slider draws the same under the pointer as away from it", "[CanvasUi]")
+TEST_CASE("A slider shows the hover around its thumb and keeps its value", "[CanvasUi]")
 {
     Frames frames;
     float  value = 0.5f;
@@ -1756,7 +1756,8 @@ TEST_CASE("A slider draws the same under the pointer as away from it", "[CanvasU
     frames.frame(ImVec2(-1.f, -1.f), false, count(away));
     frames.frame(ImVec2(56.f, 12.f), false, count(over));
     CHECK(away > 0);
-    CHECK(over == away);
+    CHECK(over > away);
+    CHECK(value == 0.5f);
 }
 
 TEST_CASE("A text area takes the keyboard when asked and keeps what is typed", "[CanvasUi]")

@@ -124,7 +124,7 @@ only the ones above it.
    see-through — with a ring when it stands too close to what is under it. `Alert` is an
    info or a warning callout with a title, wrapped text and small action buttons, measured by `alert_height()`.
    `slider` picks a value between two ends on a track: a press anywhere on the track moves the thumb there and a
-   drag follows the pointer; it looks the same whether hovered or not. `text_area` edits several lines in place,
+   drag follows the pointer; hovered or held, a halo rings the thumb without changing its size. `text_area` edits several lines in place,
    in the monospaced code face when it holds code, and can take the keyboard in the frame it first appears, as the
    G-code of a mark does when its popover opens.
 4. **Surfaces, painting and popups.** `Card` opens a panel as one scope: the opaque fill, the outline, the

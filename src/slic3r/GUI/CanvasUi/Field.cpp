@@ -71,7 +71,8 @@ bool field_switch(const char* id, bool& value, const FieldOptions& options)
     const ImVec2 min(h.max.x - track.x, h.min.y + .5f * (row - track.y));
     const ImVec2 max(h.max.x, min.y + track.y);
     const float  radius = .5f * track.y;
-    fill_rounded(list, min, max, u32(value && availability.enabled ? t.primary : t.input), radius);
+    const Color track_fill = value && availability.enabled ? t.primary : t.input;
+    fill_rounded(list, min, max, u32(h.hovered || h.held ? blend_over(t.accent, track_fill) : track_fill), radius);
     const ImVec2 knob(value ? max.x - radius : min.x + radius, min.y + radius);
     list.AddCircleFilled(ImVec2(knob.x, knob.y + m.switch_thumb_drop), radius - m.switch_thumb_inset, u32(t.switch_thumb_shadow), 16);
     list.AddCircleFilled(knob, radius - m.switch_thumb_inset, u32(availability.enabled ? t.switch_thumb : t.secondary), 16);

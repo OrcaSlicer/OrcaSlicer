@@ -9,6 +9,7 @@
 #include "ImGuiBridge.hpp"
 #include "Metrics.hpp"
 #include "Theme.hpp"
+#include "Tokens.hpp"
 #include "Tooltip.hpp"
 #include "Types.hpp"
 
@@ -41,6 +42,8 @@ bool slider(const char* id, float& value, float min, float max, const SliderOpti
     ImDrawList&  list    = *ImGui::GetWindowDrawList();
     list.AddRectFilled(ImVec2(left, middle - half), ImVec2(right, middle + half), u32(t.secondary_hover), half);
     list.AddRectFilled(ImVec2(left, middle - half), ImVec2(thumb_x, middle + half), u32(t.primary_strong), half);
+    if (h.hovered || h.held)
+        list.AddCircleFilled(ImVec2(thumb_x, middle), radius + m.px(space<4>()), u32(h.held ? t.selection : t.accent), 24);
     list.AddCircleFilled(ImVec2(thumb_x, middle), radius, u32(t.card), 24);
     list.AddCircle(ImVec2(thumb_x, middle), radius - 0.5f * m.focus_ring, u32(t.primary_strong), 24,
                    m.focus_ring);
