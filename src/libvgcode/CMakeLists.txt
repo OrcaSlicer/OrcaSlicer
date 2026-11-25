@@ -28,6 +28,8 @@ set(LIBVGCODE_SOURCES
 	src/CogMarker.cpp
 	src/ColorPrint.cpp
 	src/ColorRange.cpp
+	src/EnabledEntities.hpp
+	src/EnabledEntities.cpp
 	src/ExtrusionRoles.hpp
 	src/ExtrusionRoles.cpp
 	src/Focus.hpp

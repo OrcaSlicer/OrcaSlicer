@@ -607,6 +607,19 @@ private:
     unsigned int m_enabled_options_buf_id{ 0 };
     unsigned int m_enabled_options_tex_id{ 0 };
     size_t m_enabled_options_count{ 0 };
+#ifndef ENABLE_OPENGL_ES
+    // ORCA: the last enabled set on the CPU and what it was built for, so that a range continuing it only adds to it, and
+    // the room kept in the two buffers
+    std::vector<uint32_t> m_enabled_segments_cpu;
+    std::vector<uint32_t> m_enabled_options_cpu;
+    bool m_enabled_cache_valid{ false };
+    Interval m_enabled_range{ 0, 0 };
+    std::array<bool, std::size_t(EOptionType::COUNT)> m_enabled_options_visibility{};
+    std::array<bool, std::size_t(EGCodeExtrusionRole::COUNT)> m_enabled_roles_visibility{};
+    size_t m_enabled_segments_buf_capacity{ 0 };
+    size_t m_enabled_options_buf_capacity{ 0 };
+    void upload_enabled(unsigned int buf_id, size_t& capacity, const std::vector<uint32_t>& ids, size_t from);
+#endif // ENABLE_OPENGL_ES
     //
     // OpenGL buffers to store the reduced set drawn while Settings::reduced_detail is set
     //

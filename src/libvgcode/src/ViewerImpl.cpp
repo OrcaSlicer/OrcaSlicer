@@ -3,6 +3,7 @@
 ///|/ libvgcode is released under the terms of the AGPLv3 or higher
 ///|/
 #include "ViewerImpl.hpp"
+#include "EnabledEntities.hpp"
 #include "../include/GCodeInputData.hpp"
 #include "Shaders.hpp"
 #include "ShadersES.hpp"
@@ -1103,6 +1104,11 @@ void ViewerImpl::reset()
     m_enabled_options_reduced_count = 0;
     m_enabled_segments_reduced_tex_size = 0;
     m_enabled_options_reduced_tex_size = 0;
+    std::vector<uint32_t>().swap(m_enabled_segments_cpu);
+    std::vector<uint32_t>().swap(m_enabled_options_cpu);
+    m_enabled_cache_valid = false;
+    m_enabled_segments_buf_capacity = 0;
+    m_enabled_options_buf_capacity = 0;
 
     m_settings_used_for_ranges = std::nullopt;
 
@@ -1421,6 +1427,25 @@ void ViewerImpl::load(GCodeInputData&& gcode_data)
     update_enabled_entities();
 }
 
+#ifndef ENABLE_OPENGL_ES
+// ORCA: the indices into the texture buffer, from the first changed one: the buffer keeps room to grow, so a set of the
+// same size or a little bigger is written in place rather than allocated again on each step of the range.
+void ViewerImpl::upload_enabled(unsigned int buf_id, size_t& capacity, const std::vector<uint32_t>& ids, size_t from)
+{
+    assert(buf_id > 0);
+    glsafe(glBindBuffer(GL_TEXTURE_BUFFER, buf_id));
+    const size_t needed = ids.size() * sizeof(uint32_t);
+    if (needed > capacity || (needed == 0 && capacity > 0)) {
+        capacity = needed == 0 ? 0 : needed + needed / 2;
+        glsafe(glBufferData(GL_TEXTURE_BUFFER, capacity, nullptr, GL_STATIC_DRAW));
+        from = 0;
+    }
+    if (needed > from * sizeof(uint32_t))
+        glsafe(glBufferSubData(GL_TEXTURE_BUFFER, from * sizeof(uint32_t), needed - from * sizeof(uint32_t), ids.data() + from));
+    glsafe(glBindBuffer(GL_TEXTURE_BUFFER, 0));
+}
+#endif // ENABLE_OPENGL_ES
+
 void ViewerImpl::update_enabled_entities()
 {
     if (m_vertices.empty())
@@ -1458,6 +1483,51 @@ void ViewerImpl::update_enabled_entities()
         if (layers_range[0] > 0 && layers_range[0] == layers_range[1])
             --range[0];
     }
+
+#ifndef ENABLE_OPENGL_ES
+    // ORCA: without a reduced set or translucent segments, which reorder the set, a range that continues the last one adds
+    // only the vertices past its end, as a step up or playback does
+    const bool incremental = !build_reduced && !m_has_translucent_colors;
+    if (incremental) {
+        const bool append = m_enabled_cache_valid && m_enabled_range[0] == range[0] && range[1] >= m_enabled_range[1] &&
+                            m_enabled_options_visibility == m_settings.options_visibility &&
+                            m_enabled_roles_visibility == m_settings.extrusion_roles_visibility;
+        const size_t old_segments = append ? m_enabled_segments_cpu.size() : 0;
+        const size_t old_options  = append ? m_enabled_options_cpu.size() : 0;
+        if (!append) {
+            m_enabled_segments_cpu.clear();
+            m_enabled_options_cpu.clear();
+        }
+        collect_enabled_entities(m_vertices, m_valid_lines_bitset, m_settings, append ? m_enabled_range[1] : range[0], range[1],
+                                 m_enabled_segments_cpu, m_enabled_options_cpu);
+        m_enabled_cache_valid        = true;
+        m_enabled_range              = range;
+        m_enabled_options_visibility = m_settings.options_visibility;
+        m_enabled_roles_visibility   = m_settings.extrusion_roles_visibility;
+        m_enabled_translucent_segments_count = 0;
+        m_enabled_segments_reduced_translucent_count = 0;
+        m_enabled_segments_count = m_enabled_segments_cpu.size();
+        m_enabled_options_count  = m_enabled_options_cpu.size();
+        m_enabled_segments_tex_size = m_enabled_segments_count * sizeof(uint32_t);
+        m_enabled_options_tex_size  = m_enabled_options_count * sizeof(uint32_t);
+        upload_enabled(m_enabled_segments_buf_id, m_enabled_segments_buf_capacity, m_enabled_segments_cpu, old_segments);
+        upload_enabled(m_enabled_options_buf_id, m_enabled_options_buf_capacity, m_enabled_options_cpu, old_options);
+        if (m_enabled_segments_reduced_count > 0 || m_enabled_options_reduced_count > 0) {
+            m_enabled_segments_reduced_count = m_enabled_options_reduced_count = 0;
+            m_enabled_segments_reduced_tex_size = m_enabled_options_reduced_tex_size = 0;
+            for (const unsigned int id : {m_enabled_segments_reduced_buf_id, m_enabled_options_reduced_buf_id}) {
+                glsafe(glBindBuffer(GL_TEXTURE_BUFFER, id));
+                glsafe(glBufferData(GL_TEXTURE_BUFFER, 0, nullptr, GL_STATIC_DRAW));
+            }
+            glsafe(glBindBuffer(GL_TEXTURE_BUFFER, 0));
+        }
+        m_settings.update_enabled_entities = false;
+        return;
+    }
+    m_enabled_cache_valid = false;
+    enabled_segments.reserve(m_enabled_segments_count);
+    enabled_options.reserve(m_enabled_options_count);
+#endif // ENABLE_OPENGL_ES
 
     for (size_t i = range[0]; i < range[1]; ++i) {
         const PathVertex& v = m_vertices[i];
@@ -1525,19 +1595,11 @@ void ViewerImpl::update_enabled_entities()
 
     // update gpu buffer for enabled segments
     assert(m_enabled_segments_buf_id > 0);
-    glsafe(glBindBuffer(GL_TEXTURE_BUFFER, m_enabled_segments_buf_id));
-    if (!enabled_segments.empty())
-        glsafe(glBufferData(GL_TEXTURE_BUFFER, enabled_segments.size() * sizeof(uint32_t), enabled_segments.data(), GL_STATIC_DRAW));
-    else
-        glsafe(glBufferData(GL_TEXTURE_BUFFER, 0, nullptr, GL_STATIC_DRAW));
+    upload_enabled(m_enabled_segments_buf_id, m_enabled_segments_buf_capacity, enabled_segments, 0);
 
     // update gpu buffer for enabled options
     assert(m_enabled_options_buf_id > 0);
-    glsafe(glBindBuffer(GL_TEXTURE_BUFFER, m_enabled_options_buf_id));
-    if (!enabled_options.empty())
-        glsafe(glBufferData(GL_TEXTURE_BUFFER, enabled_options.size() * sizeof(uint32_t), enabled_options.data(), GL_STATIC_DRAW));
-    else
-        glsafe(glBufferData(GL_TEXTURE_BUFFER, 0, nullptr, GL_STATIC_DRAW));
+    upload_enabled(m_enabled_options_buf_id, m_enabled_options_buf_capacity, enabled_options, 0);
 
     m_enabled_segments_reduced_count = enabled_segments_reduced.size();
     m_enabled_options_reduced_count = enabled_options_reduced.size();
