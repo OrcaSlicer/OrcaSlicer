@@ -36,6 +36,7 @@
 #include "GLSelectionRectangle.hpp"
 #include "GLModel.hpp"
 #include "MeshUtils.hpp"
+#include "FrameStats.hpp"
 #include "GCodeViewer.hpp"
 #include "PreviewOverlayLayout.hpp"
 #include "Camera.hpp"
@@ -553,35 +554,6 @@ class GLCanvas3D
         FlushingVolumeZero
     };
 
-    class RenderStats
-    {
-    private:
-        std::chrono::time_point<std::chrono::high_resolution_clock> m_measuring_start;
-        int m_fps_out = -1;
-        int m_fps_running = 0;
-        // Frames that redrew the 3D scene rather than reusing the cached one.
-        int m_scene_fps_out = 0;
-        int m_scene_fps_running = 0;
-    public:
-        void increment_fps_counter() { ++m_fps_running; }
-        void increment_scene_fps_counter() { ++m_scene_fps_running; }
-        int get_fps() { return m_fps_out; }
-        int get_scene_fps() const { return m_scene_fps_out; }
-        int get_fps_and_reset_if_needed() {
-            auto cur_time = std::chrono::high_resolution_clock::now();
-            int elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(cur_time-m_measuring_start).count();
-            if (elapsed_ms > 1000  || m_fps_out == -1) {
-                m_measuring_start = cur_time;
-                m_fps_out = int (1000. * m_fps_running / elapsed_ms);
-                m_scene_fps_out = int (1000. * m_scene_fps_running / elapsed_ms);
-                m_fps_running = 0;
-                m_scene_fps_running = 0;
-            }
-            return m_fps_out;
-        }
-
-    };
-
     class Labels
     {
         bool m_enabled{ false };
@@ -790,6 +762,8 @@ private:
     wxTimer m_fps_overlay_timer;
     // True during the frame the timer requested, which is not counted.
     bool m_fps_overlay_tick{ false };
+    // So that the overlay, once turned on, tells of the frames built since.
+    bool m_fps_overlay_shown{ false };
     LayersEditing m_layers_editing;
     Mouse m_mouse;
     // Orca: Gesture pans have their own lifecycle and stable world-space anchor.
@@ -958,7 +932,7 @@ private:
 
     bool m_reload_delayed;
 
-    RenderStats m_render_stats;
+    FrameStats m_frame_stats;
     FrameProfiler m_frame_profiler;
     bool m_benchmarking{ false };
     std::chrono::time_point<std::chrono::steady_clock> m_last_frame_start_time{ std::chrono::steady_clock::now() };
@@ -1737,7 +1711,7 @@ private:
     bool _is_scene_cache_enabled() const;
     bool _is_scene_cacheable() const;
     bool _is_frame_skipping_enabled() const;
-    void _render_fps_overlay(int fps) const;
+    void _render_fps_overlay(const FrameStats::Summary& frames) const;
     void _render_fxaa_pass(unsigned int width, unsigned int height);
     void _render_ssao_pass(const std::array<int, 4>& viewport);
     // scene_dirty is false only for a frame that its requester knows to be overlay-only.

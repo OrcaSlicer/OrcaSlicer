@@ -25,6 +25,7 @@
 #include <wx/timer.h>
 #include "slic3r/GUI/IMSlider.hpp"
 #include "slic3r/GUI/PreviewTimeline.hpp"
+#include "slic3r/GUI/FrameStats.hpp"
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/ObjectID.hpp"
@@ -3251,8 +3252,7 @@ void GLCanvas3D::_render_frame(bool scene_dirty, bool only_init)
 
     if (only_init)
         return;
-
-    const auto frame_start = std::chrono::steady_clock::now();
+    const FrameStats::Clock::time_point frame_start = FrameStats::Clock::now();
 
 #if ENABLE_ENVIRONMENT_MAP
     if (wxGetApp().is_editor())
@@ -3354,11 +3354,8 @@ void GLCanvas3D::_render_frame(bool scene_dirty, bool only_init)
     if (!reuse_scene && (_is_render_timings_enabled() || m_frame_profiler.is_averaging()))
         m_frame_profiler.begin_frame();
     Slic3r::ScopeGuard profiler_guard([this]() { m_frame_profiler.end_frame(); });
-    if (!reuse_scene) {
+    if (!reuse_scene)
         _render_scene(camera, cnv_size);
-        if (!overlay_tick)
-            m_render_stats.increment_scene_fps_counter();
-    }
 
     if (render_gcode) {
         // BBS: GUI refactor: add canvas size as parameters
@@ -3370,13 +3367,18 @@ void GLCanvas3D::_render_frame(bool scene_dirty, bool only_init)
     _render_overlays();
     m_frame_profiler.mark("ui");
 
-    const int current_fps = m_render_stats.get_fps_and_reset_if_needed();
+    if (_is_fps_overlay_enabled() && !m_fps_overlay_shown)
+        m_frame_stats.reset();
+    m_fps_overlay_shown = _is_fps_overlay_enabled();
+    const bool                frames_shown  = _is_fps_overlay_enabled() || _is_render_timings_enabled() ||
+                                              wxGetApp().plater()->is_render_statistic_dialog_visible();
+    const FrameStats::Summary frame_summary = frames_shown ? m_frame_stats.summary(FrameStats::Clock::now()) : FrameStats::Summary();
     if (_is_fps_overlay_enabled() || _is_render_timings_enabled())
-        _render_fps_overlay(current_fps);
+        _render_fps_overlay(frame_summary);
     if (_is_fps_overlay_enabled()) {
-        // The timer requests an overlay-only frame a second from now. A frame it requested
-        // re-arms it only while a count is above zero.
-        if (!overlay_tick || current_fps > 0 || m_render_stats.get_scene_fps() > 0)
+        // The timer requests an overlay-only frame a second from now, so that the counts fall to zero once frames stop. A
+        // frame it requested re-arms it only while frames were built in the last second.
+        if (!overlay_tick || frame_summary.frames > 0)
             m_fps_overlay_timer.StartOnce(1000);
     }
 
@@ -3385,9 +3387,9 @@ void GLCanvas3D::_render_frame(bool scene_dirty, bool only_init)
 
         ImGuiWrapper& imgui = *wxGetApp().imgui();
         imgui.begin(std::string("Render statistics"), ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse);
-        imgui.text("FPS (SwapBuffers() calls per second):");
+        imgui.text("Frames built in the last second:");
         ImGui::SameLine();
-        imgui.text(std::to_string(current_fps));
+        imgui.text(std::to_string(frame_summary.frames));
         ImGui::Separator();
         imgui.text("Compressed textures:");
         ImGui::SameLine();
@@ -3502,8 +3504,11 @@ void GLCanvas3D::_render_frame(bool scene_dirty, bool only_init)
 
     if (reuse_scene) {
         // A reused scene under an unchanged overlay is the frame already on screen.
-        if (signature.has_value() && signature == m_presented_signature)
+        if (signature.has_value() && signature == m_presented_signature) {
+            if (!overlay_tick)
+                m_frame_stats.add(frame_start, FrameStats::Clock::now(), FrameStats::Kind::Unchanged);
             return;
+        }
         const std::array<int, 4>& viewport = camera.get_viewport();
         glsafe(::glViewport(0, 0, viewport[0] + viewport[2], viewport[1] + viewport[3]));
         m_scene_cache.render(m_background);
@@ -3548,9 +3553,9 @@ void GLCanvas3D::_render_frame(bool scene_dirty, bool only_init)
     if (m_canvas->IsShownOnScreen() && _set_current()) {
         m_canvas->SwapBuffers();
         ++m_presented_frames;
-        m_frame_profiler.mark("swap");
+        m_frame_profiler.mark("GPU wait (swap)");
         if (!overlay_tick)
-            m_render_stats.increment_fps_counter();
+            m_frame_stats.add(frame_start, FrameStats::Clock::now(), reuse_scene ? FrameStats::Kind::Cached : FrameStats::Kind::Scene);
         m_presented_signature = signature;
         // A slider drag rebuilds the visible range on the CPU, which a cheaper drag mode does not speed up.
         if (m_preview_interacting && !reuse_scene && !overlay_tick && !m_benchmarking && !m_gcode_viewer.is_slider_dragging())
@@ -9649,9 +9654,9 @@ bool GLCanvas3D::_is_frame_skipping_enabled() const
     return wxGetApp().app_config != nullptr && wxGetApp().app_config->get_bool(SETTING_OPENGL_SKIP_IDENTICAL_FRAMES);
 }
 
-void GLCanvas3D::_render_fps_overlay(int fps) const
+void GLCanvas3D::_render_fps_overlay(const FrameStats::Summary& frames) const
 {
-    const bool show_fps = _is_fps_overlay_enabled() && fps >= 0;
+    const bool show_fps = _is_fps_overlay_enabled();
     const std::vector<FrameProfiler::Section>& sections = m_frame_profiler.sections();
     const bool show_timings = _is_render_timings_enabled() && !sections.empty();
     if (!show_fps && !show_timings)
@@ -9684,13 +9689,15 @@ void GLCanvas3D::_render_fps_overlay(int fps) const
         ImGuiWindowFlags_NoSavedSettings |
         ImGuiWindowFlags_NoInputs);
     if (show_fps) {
-        imgui.text(std::string("FPS: ") + std::to_string(fps));
-        ImGui::SameLine();
-        // The subset of those frames that redrew the scene rather than reusing the cached one.
-        imgui.text(std::string("3D: ") + std::to_string(m_render_stats.get_scene_fps()));
+        const auto ms = [](const std::optional<double>& value) { return value ? (boost::format("%.1f") % *value).str() : std::string("-"); };
+        imgui.text("Frame " + ms(frames.mean_ms) + " ms, p95 " + ms(frames.p95_ms) + " ms");
+        imgui.text("Scene " + ms(frames.scene_mean_ms) + " ms, overlay only " + ms(frames.overlay_mean_ms) + " ms");
+        imgui.text((boost::format("%1% frames/s: %2% scene, %3% cached, %4% unchanged") % frames.frames % frames.scene % frames.cached %
+                    frames.unchanged)
+                       .str());
     }
     if (show_timings && ImGui::BeginTable("frame_sections", 3, ImGuiTableFlags_SizingFixedFit)) {
-        ImGui::TableSetupColumn("ms");
+        ImGui::TableSetupColumn("Scene frames, ms");
         ImGui::TableSetupColumn("CPU");
         ImGui::TableSetupColumn("GPU");
         ImGui::TableHeadersRow();

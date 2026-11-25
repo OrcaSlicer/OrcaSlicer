@@ -755,6 +755,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/SelectionOutline.hpp
     GUI/FrameProfiler.cpp
     GUI/FrameProfiler.hpp
+    GUI/FrameStats.cpp
+    GUI/FrameStats.hpp
     GUI/SceneBenchmark.cpp
     GUI/SceneBenchmark.hpp
     GUI/PartSkipCommon.hpp

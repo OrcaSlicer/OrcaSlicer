@@ -3,7 +3,7 @@
 ## Why it exists
 
 Rendering changes, such as the realistic view, shadows or SSAO, need a number to compare
-before and after, and user reports of a slow viewport need a way to say how slow. The FPS
+before and after, and user reports of a slow viewport need a way to say how slow. The frames
 overlay and the render timings overlay show live values while someone drags the camera,
 which varies from run to run with the model, the path of the mouse and the view.
 
@@ -55,7 +55,7 @@ Each scene renders 30 warm-up frames, then the camera path twice, 360 frames eac
 The dialog renders one frame per idle event by calling `GLCanvas3D::render()`, which
 redraws the whole scene. While `GLCanvas3D::set_benchmarking()` is on, the canvas does not
 render from its own idle handler, so no other frame is drawn in between, and it skips the
-picking pass and the FPS and render timings overlays, which depend on the mouse and on
+picking pass and the frames and render timings overlays, which depend on the mouse and on
 preferences. The FPS cap does not apply, since it only paces idle redraws.
 
 VSync is turned off for the scene through `wxGLCanvas::SetSwapInterval(0)`, so the frame
@@ -91,3 +91,24 @@ The report is plain English text, so it reads the same in every language:
 - For each scene, the render timings table: the CPU and GPU milliseconds of each section
   of a frame, and their total. Without timer queries (OpenGL 3.3 or `ARB_timer_query`) the
   table says that the driver does not support them.
+
+## The live overlays
+
+The frames overlay (*Show FPS overlay*) and the render timings overlay show what the canvas does
+while someone uses it, where the benchmark gives a number to compare.
+
+A canvas renders on demand, and a frame often redraws less than the scene: the scene comes from the
+scene cache under a new overlay, or the frame is built and not shown because it is the one already on
+screen (`opengl_skip_identical_frames`). A count of swaps per second therefore says little: hovering a
+panel can build forty frames a second and show five. `FrameStats` keeps the time each frame took from
+the start of its build to its swap, or to where it stopped as unchanged, and of which kind it was. The
+overlay shows the mean and the 95th percentile of the last 120 frames, the mean of those that redrew the
+scene and of those that did not, and how many of each kind were built in the last second. Time between
+frames, when nothing is built, counts nowhere, so a pause does not lower the numbers. Turning the
+overlay on starts it afresh, with a dash where there is no frame yet. The counts are taken by the time of each frame, so they fall to zero a
+second after the last one: the overlay asks for a frame a second later for that, and that frame is not
+counted.
+
+The render timings table holds the frames that redrew the scene, the only ones the profiler measures.
+Its last section is the swap, where the CPU waits for the GPU to finish the frame; it is labelled as
+that wait, so a slow GPU is not read as slow drawing code.
