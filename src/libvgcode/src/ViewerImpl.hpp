@@ -113,6 +113,7 @@ public:
     // ORCA: see Viewer::set_focus()
     void set_focus(const Focus& focus);
     const Focus& get_focus() const { return m_focus; }
+    void prepare_focus(bool prepare);
     bool is_in_focus(const PathVertex& vertex) const;
 
     EViewType get_view_type() const { return m_settings.view_type; }
@@ -373,6 +374,8 @@ private:
     Focus m_focus;
     // ORCA: the enabled segments list the translucent ones last, see update_enabled_entities().
     bool m_has_translucent_colors{ false };
+    // ORCA: the focus keys are built with the colours, see Viewer::prepare_focus()
+    bool m_focus_prepared{ false };
     size_t m_enabled_translucent_segments_count{ 0 };
 
     //

@@ -110,6 +110,11 @@ public:
     void set_focus(const Focus& focus);
     const Focus& get_focus() const;
     //
+    // ORCA: the keys the focus is drawn by are built with the colours from now on, so that the first focus set while the
+    // mouse moves does not recolour every vertex.
+    //
+    void prepare_focus(bool prepare);
+    //
     // ORCA: whether the given vertex is drawn under the current focus.
     //
     bool is_in_focus(const PathVertex& vertex) const;

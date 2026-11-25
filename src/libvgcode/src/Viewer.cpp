@@ -85,6 +85,11 @@ void Viewer::set_focus(const Focus& focus)
     m_impl->set_focus(focus);
 }
 
+void Viewer::prepare_focus(bool prepare)
+{
+    m_impl->prepare_focus(prepare);
+}
+
 const Focus& Viewer::get_focus() const
 {
     return m_impl->get_focus();

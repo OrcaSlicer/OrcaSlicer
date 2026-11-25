@@ -666,6 +666,7 @@ void PreviewPanels::apply_path_focus()
     if ((!m_gcode.is_legend_shown() && !m_gcode.is_summary_shown()) ||
         (m_isolated_filament >= 0 && (used.size() < 2 || std::find(used.begin(), used.end(), uint8_t(m_isolated_filament)) == used.end())))
         m_isolated_filament = -1;
+    m_gcode.m_viewer.prepare_focus(m_legend.settings().hover);
     if (!m_legend.settings().hover)
         m_path_hover = {};
     const auto now = CanvasUi::Context::current()->now();

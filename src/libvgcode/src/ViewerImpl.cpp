@@ -1724,7 +1724,7 @@ void ViewerImpl::update_colors()
     // the "normal" color on every slider move.
     const bool had_translucent_colors = m_has_translucent_colors;
     m_has_translucent_colors = false;
-    const bool focus_keys = m_focus.any() || !m_vertices_focus.empty();
+    const bool focus_keys = m_focus_prepared || m_focus.any() || !m_vertices_focus.empty();
     if (focus_keys)
         m_vertices_focus.resize(m_vertices.size());
     for (size_t i = 0; i < m_vertices.size(); ++i) {
@@ -2108,6 +2108,13 @@ std::optional<float> ViewerImpl::get_vertex_range_position(const PathVertex& v) 
 uint32_t ViewerImpl::get_vertex_focus_key(const PathVertex& v) const
 {
     return encode_focus_key(focus_kind(v), v.extruder_id, get_vertex_range_position(v));
+}
+
+void ViewerImpl::prepare_focus(bool prepare)
+{
+    m_focus_prepared = prepare;
+    if (prepare && m_vertices_focus.empty() && !m_vertices.empty())
+        m_settings.update_colors = true;
 }
 
 void ViewerImpl::set_focus(const Focus& focus)

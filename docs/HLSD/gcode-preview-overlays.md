@@ -208,8 +208,9 @@ an interval of the scale, combined (`libvgcode::Focus`); `PreviewPanels::apply_p
 the panels report and sets it only when it changes. A range that misses the scale keeps nothing in colour.
 
 libvgcode keeps, next to each vertex's colour, a 32-bit key: its kind (line type or move), its extruder and the position of
-its value on the current scale, written in the same pass as the colours (`Focus.hpp`) from the first focus set on; until
-then no key is kept or uploaded, and the shaders, whose focus uniforms then hold no focus, read none. The vertex shaders compare the key
+its value on the current scale, written in the same pass as the colours (`Focus.hpp`) from the first focus set on, or
+from when highlighting on hover is turned on (`Viewer::prepare_focus()`), so that hovering a row does not recolour every
+vertex on the first hover; until then no key is kept or uploaded, and the shaders, whose focus uniforms then hold no focus, read none. The vertex shaders compare the key
 with uniforms in one focus test shared by the GLSL and GLSL ES shaders, which take the layout of the key from `Focus.hpp`
 as defines. A segment out of focus is hidden: its fragments are discarded and write no depth, so a line type inside the model
 shows, and the model's translucent shell keeps it in place. One rule decides whether the value of a vertex counts on a scale:
