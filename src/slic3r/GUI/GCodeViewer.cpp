@@ -4250,6 +4250,7 @@ void GCodeViewer::update_timeline()
         moves.durations.push_back(v.times[mode]);
         moves.last_vertices.push_back(uint32_t(i));
         moves.roles.push_back(v.is_extrusion() && !v.is_wipe() ? uint8_t(v.role) : NOT_A_LINE_TYPE);
+        moves.filaments.push_back(v.extruder_id);
     }
     std::vector<CanvasUi::Color> colors;
     for (size_t r = 0; r < libvgcode::GCODE_EXTRUSION_ROLES_COUNT; ++r) {

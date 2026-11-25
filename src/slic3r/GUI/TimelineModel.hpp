@@ -2,6 +2,9 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
+#include <string>
+#include <utility>
 #include <vector>
 
 namespace Slic3r {
@@ -13,15 +16,26 @@ struct TimelineMoves
     std::vector<float>    durations;
     std::vector<uint32_t> last_vertices;
     std::vector<uint8_t>  roles;
+    // The filament of each move, from zero; empty when a print knows of one only.
+    std::vector<uint8_t>  filaments;
     std::vector<size_t>   layer_first_moves;
     std::vector<float>    layer_z;
 };
 
-struct TimelineRoleSpan
+// A run of the moves of a layer with the same line type, or the same filament.
+struct TimelineSpan
 {
-    uint8_t role{0};
+    uint8_t value{0};
     size_t  first_move{0};
     size_t  end_move{0};
+};
+
+// A column of the overview: the layer at its middle, and the longest layer it spans, so that a long layer shows however
+// many layers share the column.
+struct TimelineProfileColumn
+{
+    size_t layer{0};
+    double longest{0.0};
 };
 
 class TimelineModel
@@ -49,12 +63,33 @@ public:
     float  layer_z(size_t layer) const { return m_moves.layer_z[layer]; }
     size_t layer_nearest_z(float z) const;
 
-    std::vector<TimelineRoleSpan> role_spans(size_t layer) const;
+    double layer_duration(size_t layer) const { return layer_end(layer) - layer_start(layer); }
+
+    std::vector<TimelineSpan> role_spans(size_t layer) const;
+    std::vector<TimelineSpan> filament_spans(size_t layer) const;
+    // The seconds of each line type in the layer, the longest first.
+    std::vector<std::pair<uint8_t, double>> role_times(size_t layer) const;
+
+    // The filaments the print uses, in order; at least one.
+    const std::vector<uint8_t>& filaments() const { return m_filaments; }
+    bool layer_prints_filament(size_t layer, uint8_t filament) const;
+
+    // Over the whole print, columns wide; empty for no columns or no moves.
+    std::vector<TimelineProfileColumn> profile(size_t columns) const;
 
 private:
-    TimelineMoves       m_moves;
-    std::vector<double> m_ends;
+    std::vector<TimelineSpan> spans(const std::vector<uint8_t>& values, size_t layer) const;
+
+    TimelineMoves         m_moves;
+    std::vector<double>   m_ends;
+    std::vector<uint8_t>  m_filaments;
+    // The filaments of each layer as bits, for the first 64 filaments.
+    std::vector<uint64_t> m_layer_filaments;
 };
+
+// The layer a range field names: a whole number is a layer as numbered on screen, from one; a number with a decimal
+// point or comma, or with "mm", is a height, taken to the nearest layer.
+std::optional<size_t> parse_layer_entry(const std::string& text, const TimelineModel& model);
 
 struct RibbonScaleParams
 {

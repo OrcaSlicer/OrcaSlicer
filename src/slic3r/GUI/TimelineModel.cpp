@@ -1,10 +1,13 @@
 #include "TimelineModel.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
+#include <optional>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -20,6 +23,21 @@ void TimelineModel::set(TimelineMoves moves)
         time += std::max(0.f, m_moves.durations[i]);
         m_ends[i] = time;
     }
+    m_layer_filaments.assign(layers_count(), 0);
+    uint64_t used = 0;
+    if (m_moves.filaments.size() == m_moves.durations.size())
+        for (size_t l = 0; l < layers_count(); ++l)
+            for (size_t m = layer_first_move(l); m <= layer_last_move(l); ++m)
+                if (m_moves.filaments[m] < 64) {
+                    m_layer_filaments[l] |= uint64_t(1) << m_moves.filaments[m];
+                    used |= uint64_t(1) << m_moves.filaments[m];
+                }
+    m_filaments.clear();
+    for (uint8_t f = 0; f < 64; ++f)
+        if (used & (uint64_t(1) << f))
+            m_filaments.push_back(f);
+    if (m_filaments.empty())
+        m_filaments.push_back(0);
 }
 
 double TimelineModel::move_start(size_t move) const { return move == 0 ? 0.0 : m_ends[move - 1]; }
@@ -60,17 +78,62 @@ size_t TimelineModel::layer_nearest_z(float z) const
     return best;
 }
 
-std::vector<TimelineRoleSpan> TimelineModel::role_spans(size_t layer) const
+std::vector<TimelineSpan> TimelineModel::spans(const std::vector<uint8_t>& values, size_t layer) const
 {
-    std::vector<TimelineRoleSpan> spans;
-    const size_t                  last = layer_last_move(layer);
+    std::vector<TimelineSpan> spans;
+    if (values.size() != moves_count())
+        return spans;
+    const size_t last = layer_last_move(layer);
     for (size_t m = layer_first_move(layer); m <= last; ++m) {
-        if (spans.empty() || spans.back().role != m_moves.roles[m])
-            spans.push_back({m_moves.roles[m], m, m + 1});
+        if (spans.empty() || spans.back().value != values[m])
+            spans.push_back({values[m], m, m + 1});
         else
             spans.back().end_move = m + 1;
     }
     return spans;
+}
+
+std::vector<TimelineSpan> TimelineModel::role_spans(size_t layer) const { return spans(m_moves.roles, layer); }
+
+std::vector<TimelineSpan> TimelineModel::filament_spans(size_t layer) const { return spans(m_moves.filaments, layer); }
+
+std::vector<std::pair<uint8_t, double>> TimelineModel::role_times(size_t layer) const
+{
+    std::vector<std::pair<uint8_t, double>> times;
+    for (const TimelineSpan& span : role_spans(layer)) {
+        const double seconds = move_start(span.end_move) - move_start(span.first_move);
+        const auto   it      = std::find_if(times.begin(), times.end(), [&span](const auto& t) { return t.first == span.value; });
+        if (it == times.end())
+            times.emplace_back(span.value, seconds);
+        else
+            it->second += seconds;
+    }
+    std::stable_sort(times.begin(), times.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
+    return times;
+}
+
+bool TimelineModel::layer_prints_filament(size_t layer, uint8_t filament) const
+{
+    return filament < 64 && layer < m_layer_filaments.size() && (m_layer_filaments[layer] & (uint64_t(1) << filament)) != 0;
+}
+
+std::vector<TimelineProfileColumn> TimelineModel::profile(size_t columns) const
+{
+    std::vector<TimelineProfileColumn> out;
+    if (columns == 0 || empty() || total_time() <= 0.0)
+        return out;
+    out.reserve(columns);
+    const double step = total_time() / double(columns);
+    for (size_t i = 0; i < columns; ++i) {
+        const size_t first = layer_of(move_at_time(step * double(i)));
+        const size_t last  = layer_of(move_at_time(std::max(step * double(i), step * double(i + 1) - 1e-9)));
+        TimelineProfileColumn column;
+        column.layer = layer_of(move_at_time(step * (double(i) + 0.5)));
+        for (size_t l = first; l <= last; ++l)
+            column.longest = std::max(column.longest, layer_duration(l));
+        out.push_back(column);
+    }
+    return out;
 }
 
 void RibbonScale::build(const TimelineModel &model, const RibbonScaleParams &params)
@@ -281,6 +344,31 @@ std::vector<double> time_ruler_ticks(double total_time, double width, double min
     for (double t = 0.0; t <= total_time + 1e-6; t += step)
         ticks.push_back(t);
     return ticks;
+}
+
+std::optional<size_t> parse_layer_entry(const std::string& text, const TimelineModel& model)
+{
+    if (model.layers_count() == 0)
+        return std::nullopt;
+    std::string s;
+    for (const char c : text)
+        if (!std::isspace(static_cast<unsigned char>(c)))
+            s.push_back(c == ',' ? '.' : char(std::tolower(static_cast<unsigned char>(c))));
+    bool height = false;
+    if (s.size() > 2 && s.compare(s.size() - 2, 2, "mm") == 0) {
+        s.resize(s.size() - 2);
+        height = true;
+    }
+    if (s.empty() || s.size() > 9 || s.find_first_not_of("0123456789.") != std::string::npos || std::count(s.begin(), s.end(), '.') > 1 ||
+        s == ".")
+        return std::nullopt;
+    height = height || s.find('.') != std::string::npos;
+    if (height)
+        return model.layer_nearest_z(std::stof(s));
+    const unsigned long layer = std::stoul(s);
+    if (layer == 0 || layer > model.layers_count())
+        return std::nullopt;
+    return size_t(layer - 1);
 }
 
 } // namespace GUI

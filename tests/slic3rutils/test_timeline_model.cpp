@@ -9,6 +9,7 @@
 #include "slic3r/GUI/TimelineMarks.hpp"
 #include "slic3r/GUI/TimelineModel.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -113,11 +114,11 @@ TEST_CASE("Consecutive moves of one line type form one span of the layer", "[Tim
     TimelineModel model;
     model.set(moves);
 
-    const std::vector<TimelineRoleSpan> spans = model.role_spans(0);
+    const std::vector<TimelineSpan> spans = model.role_spans(0);
     REQUIRE(spans.size() == 3);
-    CHECK(spans[0].role == 4);
+    CHECK(spans[0].value == 4);
     CHECK(spans[0].end_move == 2);
-    CHECK(spans[1].role == 7);
+    CHECK(spans[1].value == 7);
     CHECK(spans[2].first_move == 3);
 }
 
@@ -445,4 +446,84 @@ TEST_CASE("The single layer mode stays on through a new result with the same mov
     CHECK(timeline.single_layer());
     CHECK(timeline.in_layer() == 2);
     CHECK(timeline.playhead_layer() == 2);
+}
+
+TEST_CASE("A layer printed with two filaments has their spans in print order", "[TimelineModel]")
+{
+    TimelineMoves moves = uniform_moves(3, 4, 1.f);
+    moves.filaments     = {0, 0, 0, 0, 1, 1, 0, 0, 2, 2, 2, 2};
+    TimelineModel model;
+    model.set(moves);
+
+    const std::vector<TimelineSpan> spans = model.filament_spans(1);
+    REQUIRE(spans.size() == 2);
+    CHECK(spans[0].value == 1);
+    CHECK(spans[0].end_move == 6);
+    CHECK(spans[1].value == 0);
+    CHECK(model.filaments() == std::vector<uint8_t>{0, 1, 2});
+    CHECK(model.layer_prints_filament(0, 0));
+    CHECK_FALSE(model.layer_prints_filament(0, 1));
+    CHECK(model.layer_prints_filament(1, 1));
+    CHECK_FALSE(model.layer_prints_filament(2, 0));
+    CHECK(model.layer_prints_filament(2, 2));
+}
+
+TEST_CASE("A print without filaments of its moves knows one filament and no spans of them", "[TimelineModel]")
+{
+    const TimelineModel model = uniform_model(2, 3, 1.f);
+    CHECK(model.filaments() == std::vector<uint8_t>{0});
+    CHECK(model.filament_spans(0).empty());
+}
+
+TEST_CASE("The seconds of the line types of a layer come the longest first", "[TimelineModel]")
+{
+    TimelineMoves moves;
+    moves.layer_first_moves = {0};
+    moves.layer_z           = {0.2f};
+    moves.durations         = {1.f, 2.f, 4.f, 1.f};
+    moves.last_vertices     = {0, 1, 2, 3};
+    moves.roles             = {3, 5, 3, 5};
+    TimelineModel model;
+    model.set(moves);
+
+    const auto times = model.role_times(0);
+    REQUIRE(times.size() == 2);
+    CHECK(times[0].first == 3);
+    CHECK_THAT(times[0].second, WithinAbs(5.0, 1e-9));
+    CHECK(times[1].first == 5);
+    CHECK_THAT(times[1].second, WithinAbs(3.0, 1e-9));
+}
+
+TEST_CASE("A long layer shows on a column of the overview that several layers share", "[TimelineModel]")
+{
+    // Fifty short layers and one long one among them; ten columns hold about seven layers each.
+    std::vector<std::vector<float>> layers(50, std::vector<float>{1.f});
+    layers[23] = {6.f};
+    const TimelineModel model = make_model(layers);
+
+    const auto columns = model.profile(10);
+    REQUIRE(columns.size() == 10);
+    const double longest = std::max_element(columns.begin(), columns.end(), [](const auto& a, const auto& b) { return a.longest < b.longest; })->longest;
+    CHECK_THAT(longest, WithinAbs(6.0, 1e-9));
+    for (const TimelineProfileColumn& column : columns)
+        CHECK(column.longest >= 1.0);
+    CHECK(model.profile(0).empty());
+}
+
+TEST_CASE("A range field takes a layer number or a height", "[TimelineModel]")
+{
+    // Layers at 0.2, 0.4 ... 10.0 mm.
+    const TimelineModel model = uniform_model(50, 2, 1.f);
+    CHECK(parse_layer_entry("30", model) == std::optional<size_t>(29));
+    CHECK(parse_layer_entry(" 1 ", model) == std::optional<size_t>(0));
+    CHECK(parse_layer_entry("7.8", model) == std::optional<size_t>(38));
+    CHECK(parse_layer_entry("7,8mm", model) == std::optional<size_t>(38));
+    CHECK(parse_layer_entry("8 mm", model) == std::optional<size_t>(39));
+    CHECK(parse_layer_entry("99.0", model) == std::optional<size_t>(49));
+    CHECK_FALSE(parse_layer_entry("0", model).has_value());
+    CHECK_FALSE(parse_layer_entry("51", model).has_value());
+    CHECK_FALSE(parse_layer_entry("abc", model).has_value());
+    CHECK_FALSE(parse_layer_entry("", model).has_value());
+    CHECK_FALSE(parse_layer_entry("1.2.3", model).has_value());
+    CHECK_FALSE(parse_layer_entry("99999999999", model).has_value());
 }

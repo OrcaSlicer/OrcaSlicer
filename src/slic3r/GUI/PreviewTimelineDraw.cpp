@@ -621,12 +621,12 @@ void PreviewTimeline::draw_ribbon(const Areas& a)
 
         const float strip_top = r.bottom - inset - strip - m.px(CanvasUi::space<2>());
         const size_t first_move = m_model.layer_first_move(l);
-        for (const TimelineRoleSpan& span : m_model.role_spans(l)) {
-            if (span.role >= m_role_colors.size())
+        for (const TimelineSpan& span : m_model.role_spans(l)) {
+            if (span.value >= m_role_colors.size())
                 continue;
             const float sl = r.left + float(m_scale.move_x(span.first_move) - offset);
             const float sr = r.left + float(m_scale.move_x(span.end_move - 1) + m_scale.move_width(span.end_move - 1) - offset);
-            CanvasUi::Color color = m_role_colors[span.role];
+            CanvasUi::Color color = m_role_colors[span.value];
             if (after || before || m_model.move_start(span.first_move) >= now)
                 color = CanvasUi::faded(color, 0.35f);
             paint.fill_rect(CanvasUi::Rect(std::max(sl, clip_rect.left + inset), strip_top, std::min(sr, clip_rect.right - inset), strip_top + strip), color);
