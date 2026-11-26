@@ -3653,7 +3653,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
         // Find tool ordering for all the objects at once, and the initial extruder ID.
         // If the tool ordering has been pre-calculated by Print class for wipe tower already, reuse it.
         tool_ordering = print.tool_ordering();
-        tool_ordering.assign_custom_gcodes(print);
+        tool_ordering.assign_custom_gcodes(print, print.model().get_curr_plate_custom_gcodes());
         float temp_max_additional_fan = tool_ordering.cal_max_additional_fan(print.config());
         if(temp_max_additional_fan > max_additional_fan )
                         max_additional_fan = temp_max_additional_fan;
@@ -4739,6 +4739,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
                 // Generate G-code, run the filters (vase mode, cooling buffer), run the G-code analyser
                 // and export G-code into file.
                 tool_ordering.cal_most_used_extruder(print.config());
+                tool_ordering.assign_custom_gcodes(print, instance.model_instance->layer_events);
                 m_printed_objects.emplace_back(&object);
                 this->process_layers(print, tool_ordering, collect_layers_to_print(object, print.config().belt_printer.value), **print_object_instance_sequential_active, file,
                                      prime_extruder);
@@ -4823,6 +4824,8 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
             // Process all layers of all objects (non-sequential mode) with a parallel pipeline:
             // Generate G-code, run the filters (vase mode, cooling buffer), run the G-code analyser
             // and export G-code into file.
+            if (print.config().print_sequence == PrintSequence::ByObject && print_object_instances_ordering.size() == 1)
+                tool_ordering.assign_custom_gcodes(print, print_object_instances_ordering.front()->model_instance->layer_events);
             this->process_layers(print, tool_ordering, print_object_instances_ordering, layers_to_print, file);
             {
                 //save the flush statitics stored in tool ordering
@@ -5183,29 +5186,6 @@ static bool overhang_fan_enabled(const PrintConfig &config, bool cooling_markers
     return cooling_markers && any_enabled(config.enable_overhang_bridge_fan);
 }
 
-// Resolve against the exported layers. A coarser reslice can bring several events
-// onto one layer, or leave one above the part. Only marked layers need storage.
-template<class Layers, class GetZ>
-static auto instance_events_by_layer(const ModelInstance *instance, const Layers &layers, GetZ get_z)
-{
-    using Events = std::vector<const CustomGCode::Item *>;
-    std::map<size_t, Events> events;
-    if (instance)
-        for (const auto &event : instance->layer_events.gcodes) {
-            if (event.type != CustomGCode::Custom && event.type != CustomGCode::PausePrint && event.type != CustomGCode::Template)
-                continue;
-            auto layer = std::lower_bound(layers.begin(), layers.end(), event.print_z - EPSILON,
-                [&](const auto &layer, double z) { return get_z(layer) < z; });
-            if (layer != layers.end())
-                events[layer - layers.begin()].push_back(&event);
-        }
-    return [events = std::move(events)](size_t layer) -> const Events & {
-        static const Events empty;
-        auto it = events.find(layer);
-        return it == events.end() ? empty : it->second;
-    };
-}
-
 static void store_instance_layers(GCodeProcessor &processor, GCodeProcessorResult::InstanceLayerRange &&range)
 {
     // Custom G-code may contain its own layer-change markers. A mismatch makes this
@@ -5228,14 +5208,13 @@ void GCode::process_layers(
     const auto *instance = print.config().print_sequence == PrintSequence::ByObject && print_object_instances_ordering.size() == 1 ?
                            print_object_instances_ordering.front()->model_instance : nullptr;
     GCodeProcessorResult::InstanceLayerRange range{instance ? instance->id().id : 0, m_processor.layer_count(), 1, {}};
-    const auto events_at = instance_events_by_layer(instance, layers_to_print, [](const auto &layer) { return layer.first; });
     // The pipeline is variable: The vase mode filter is optional.
     size_t layer_to_print_idx = 0;
     const auto source = precomputed_layers_source(layer_to_print_idx, layers_to_print.size(), m_pressure_equalizer != nullptr,
         overhang_fan_enabled(print.config(), m_enable_cooling_markers),
         [&layers_to_print](size_t index) -> const std::vector<LayerToPrint> & { return layers_to_print[index].second; });
     const auto generator = tbb::make_filter<PrecomputedLayer, LayerResult>(slic3r_tbb_filtermode::serial_in_order,
-        [this, &print, &tool_ordering, &print_object_instances_ordering, &layers_to_print, &events_at, &range](PrecomputedLayer precomputed) -> LayerResult {
+        [this, &print, &tool_ordering, &print_object_instances_ordering, &layers_to_print, &range](PrecomputedLayer precomputed) -> LayerResult {
             if (precomputed.index == size_t(-1))
                 return LayerResult::make_nop_layer_result();
             const std::pair<coordf_t, std::vector<LayerToPrint>>& layer = layers_to_print[precomputed.index];
@@ -5252,7 +5231,7 @@ void GCode::process_layers(
             check_placeholder_parser_failed();
             print.throw_if_canceled();
             m_extrusion_quality_estimator.set_precomputed_layers(std::move(precomputed.overhang_layers));
-            auto result = this->process_layer(print, layer.second, layer_tools, &layer == &layers_to_print.back(), &print_object_instances_ordering, tool_ordering.get_most_used_extruder(), size_t(-1), false, events_at(precomputed.index));
+            auto result = this->process_layer(print, layer.second, layer_tools, &layer == &layers_to_print.back(), &print_object_instances_ordering, tool_ordering.get_most_used_extruder());
             if (range.instance_id && !result.gcode.empty())
                 range.print_zs.push_back(layer.first);
             return result;
@@ -5339,15 +5318,13 @@ void GCode::process_layers(
 {
     const size_t single_object_idx = &instance - instance.print_object->instances().data();
     GCodeProcessorResult::InstanceLayerRange range{instance.model_instance->id().id, m_processor.layer_count(), 1, {}};
-    const auto events_at = instance_events_by_layer(instance.model_instance, layers_to_print,
-        [](const LayerToPrint &layer) { return layer.print_z(); });
     // The pipeline is variable: The vase mode filter is optional.
     size_t layer_to_print_idx = 0;
     const auto source = precomputed_layers_source(layer_to_print_idx, layers_to_print.size(), m_pressure_equalizer != nullptr,
         overhang_fan_enabled(print.config(), m_enable_cooling_markers),
         [&layers_to_print](size_t index) { return std::vector<LayerToPrint>{layers_to_print[index]}; });
     const auto generator = tbb::make_filter<PrecomputedLayer, LayerResult>(slic3r_tbb_filtermode::serial_in_order,
-        [this, &print, &tool_ordering, &layers_to_print, &events_at, &range, single_object_idx, prime_extruder](PrecomputedLayer precomputed) -> LayerResult {
+        [this, &print, &tool_ordering, &layers_to_print, &range, single_object_idx, prime_extruder](PrecomputedLayer precomputed) -> LayerResult {
             if (precomputed.index == size_t(-1))
                 return LayerResult::make_nop_layer_result();
             LayerToPrint &layer = layers_to_print[precomputed.index];
@@ -5357,7 +5334,7 @@ void GCode::process_layers(
             print.throw_if_canceled();
             m_extrusion_quality_estimator.set_precomputed_layers(std::move(precomputed.overhang_layers));
             const double print_z = layer.print_z();
-            auto result = this->process_layer(print, { layer }, tool_ordering.tools_for_layer(print_z), &layer == &layers_to_print.back(), nullptr, tool_ordering.get_most_used_extruder(), single_object_idx, prime_extruder, events_at(precomputed.index));
+            auto result = this->process_layer(print, { layer }, tool_ordering.tools_for_layer(print_z), &layer == &layers_to_print.back(), nullptr, tool_ordering.get_most_used_extruder(), single_object_idx, prime_extruder);
             if (!result.gcode.empty())
                 range.print_zs.push_back(print_z);
             return result;
@@ -6242,8 +6219,7 @@ LayerResult GCode::process_belt_brim_layer(
     const LayerTools                &layer_tools,
     const bool                       last_layer,
     const size_t                     single_object_instance_idx,
-    const int                        most_used_extruder,
-    const LayerEvents               &instance_events)
+    const int                        most_used_extruder)
 {
     // layer_id 0 is deliberate, not a placeholder.  CoolingBuffer reads it for the
     // initial_layer_fan_speed override and the close_fan_the_first_x_layers gate
@@ -6317,9 +6293,6 @@ LayerResult GCode::process_belt_brim_layer(
 
     if (! m_config.layer_change_gcode.value.empty())
         gcode += this->process_layer_change_gcode(print, print_z, most_used_extruder, layer_tools.has_wipe_tower && m_wipe_tower);
-
-    for (const auto *event : instance_events)
-        gcode += ProcessLayer::emit_custom_gcode_per_print_z(*this, event, m_writer.filament()->id(), extruder_id, print.config());
 
     // Objects sharing this apron Z may use different brim filaments; print each in its own tool.
     for (const unsigned int brim_extruder : layer_tools.extruders) {
@@ -6684,8 +6657,7 @@ LayerResult GCode::process_layer(
     // Otherwise print a single copy of a single object.
     const size_t                     		 single_object_instance_idx,
     // BBS
-    const bool                               prime_extruder,
-    const LayerEvents                       &instance_events)
+    const bool                               prime_extruder)
 {
     assert(! layers.empty());
     // Either printing all copies of all objects, or just a single copy of a single object.
@@ -6711,7 +6683,7 @@ LayerResult GCode::process_layer(
     if (object_layer == nullptr && support_layer == nullptr &&
         std::any_of(layers.begin(), layers.end(),
                     [](const LayerToPrint &l) { return l.belt_brim_band != nullptr; }))
-        return this->process_belt_brim_layer(print, layers, layer_tools, last_layer, single_object_instance_idx, most_used_extruder, instance_events);
+        return this->process_belt_brim_layer(print, layers, layer_tools, last_layer, single_object_instance_idx, most_used_extruder);
 
     const Layer* layer_ptr = nullptr;
     if (object_layer != nullptr)
@@ -7055,13 +7027,7 @@ LayerResult GCode::process_layer(
         m_second_layer_things_done = true;
     }
 
-    if (print.config().print_sequence == PrintSequence::ByLayer) {
-        // Normal (non-sequential) print.
-        gcode += ProcessLayer::emit_custom_gcode_per_print_z(*this, layer_tools.custom_gcode, m_writer.filament()->id(), first_extruder_id, print.config());
-    } else {
-        for (const auto *event : instance_events)
-            gcode += ProcessLayer::emit_custom_gcode_per_print_z(*this, event, m_writer.filament()->id(), first_extruder_id, print.config());
-    }
+    gcode += ProcessLayer::emit_custom_gcode_per_print_z(*this, layer_tools.custom_gcode, m_writer.filament()->id(), first_extruder_id, print.config());
 
     // BBS: get next extruder according to flush and soluble
     auto get_next_extruder = [&](int current_extruder,const std::vector<unsigned int>&extruders) {

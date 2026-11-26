@@ -1798,11 +1798,10 @@ public:
     int curr_plate_index{ 0 };
     std::map<int, CustomGCode::Info> plates_custom_gcodes; //map<plate_index, CustomGCode::Info>
 
-    const CustomGCode::Info get_curr_plate_custom_gcodes() const {
-        if (plates_custom_gcodes.find(curr_plate_index) != plates_custom_gcodes.end()) {
-            return plates_custom_gcodes.at(curr_plate_index);
-        }
-        return CustomGCode::Info();
+    const CustomGCode::Info &get_curr_plate_custom_gcodes() const {
+        static const CustomGCode::Info empty;
+        auto plate = plates_custom_gcodes.find(curr_plate_index);
+        return plate == plates_custom_gcodes.end() ? empty : plate->second;
     }
 
     // Default constructor assigns a new ID to the model.

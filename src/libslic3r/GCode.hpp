@@ -61,7 +61,6 @@ namespace Slic3r {
 class GCode;
 struct WipeInwardSupport;
 
-namespace CustomGCode{ struct Item; }
 struct PrintInstance;
 class ConstPrintObjectPtrsAdaptor;
 
@@ -473,8 +472,6 @@ protected:
         unsigned int extruder_id,
         const Layer *object_layer);
 
-    using LayerEvents = std::vector<const CustomGCode::Item *>;
-
     // Belt printers: emit one brim-only apron layer.  These print below the
     // object's first layer, so there is no object or support layer for the normal
     // process_layer() machinery to work from.  Kept to the minimum a layer needs -
@@ -488,8 +485,7 @@ protected:
         const LayerTools                &layer_tools,
         const bool                       last_layer,
         const size_t                     single_object_instance_idx,
-        const int                        most_used_extruder,
-        const LayerEvents               &instance_events);
+        const int                        most_used_extruder);
 
     std::string process_layer_change_gcode(const Print &print, coordf_t print_z, int most_used_extruder, bool has_wipe_tower);
 
@@ -516,8 +512,7 @@ protected:
         // Otherwise print a single copy of a single object.
         const size_t                     single_object_idx = size_t(-1),
         // BBS
-        const bool                       prime_extruder = false,
-        const LayerEvents               &instance_events = {});
+        const bool                       prime_extruder = false);
     // Process all layers of all objects (non-sequential mode) with a parallel pipeline:
     // Generate G-code, run the filters (vase mode, cooling buffer), run the G-code analyser
     // and export G-code into file.

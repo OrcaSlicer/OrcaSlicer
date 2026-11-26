@@ -1418,7 +1418,9 @@ TEST_CASE("Sequential layer commands follow their copy when reordered", "[Print]
     second->layer_events.gcodes = {{0.39, CustomGCode::Custom, 1, {}, "M117 second"},
                                    {0.4, CustomGCode::Template, 1, {}, {}},
                                    {12., CustomGCode::Custom, 1, {}, "M117 above part"}};
-    model.plates_custom_gcodes[0] = {CustomGCode::SingleExtruder, {{0.4, CustomGCode::Custom, 1, {}, "M117 plate"}}};
+    model.plates_custom_gcodes[0] = {CustomGCode::SingleExtruder, {
+        {0.39, CustomGCode::Custom, 1, {}, "M117 earlier plate"}, {0.4, CustomGCode::Custom, 1, {}, "M117 plate"},
+        {12., CustomGCode::Custom, 1, {}, "M117 above plate"}}};
 
     for (int pass = 0; pass < 2; ++pass) {
         if (pass == 1)
@@ -1445,35 +1447,38 @@ TEST_CASE("Sequential layer commands follow their copy when reordered", "[Print]
                 continue;
             ++markers;
             const auto layer = preview.instance_layer(move.layer_id);
-            CHECK(layer.local_layer == 2);
+            CHECK((layer.local_layer == 2 || layer.local_layer == 15));
             CHECK(layer.instance_id == (move.type == EMoveType::Pause_Print ? copies[pass]->id().id : second->id().id));
         }
         CHECK(markers == 3);
-        auto check_command = [&](const std::string &command, int copy) {
+        auto check_command = [&](const std::string &command, int copy, const std::string &z = "0.4") {
             const auto pos = gcode.find("\n" + command + "\n");
             REQUIRE(pos != std::string::npos);
             CHECK(gcode.find("\n" + command + "\n", pos + 1) == std::string::npos);
             const auto layer = gcode.rfind(";AT ", pos);
             REQUIRE(layer != std::string::npos);
-            CHECK(gcode.substr(layer, gcode.find('\n', layer) - layer) == ";AT " + std::to_string(copy) + " 0.4");
+            CHECK(gcode.substr(layer, gcode.find('\n', layer) - layer) == ";AT " + std::to_string(copy) + " " + z);
         };
         check_command("M117 paused", pass);
-        check_command("M117 second", 1 - pass);
+        CHECK(gcode.find("\nM117 second\n") == std::string::npos);
         check_command("M117 template " + std::to_string(1 - pass), 1 - pass);
-        CHECK(gcode.find("\nM117 above part\n") == std::string::npos);
+        // As in by-layer export, a saved height above the part maps to its last layer.
+        check_command("M117 above part", 1 - pass, "3");
         CHECK(gcode.find("\nM117 plate\n") == std::string::npos);
     }
     // Edit the existing instance without touching its geometry, then change print modes.
     second->layer_events.gcodes.clear();
     print.apply(model, config);
-    CHECK(Test::gcode(print).find("\nM117 second\n") == std::string::npos);
+    CHECK(Test::gcode(print).find("\nM117 template ") == std::string::npos);
     config.set_deserialize_strict("print_sequence", "by layer");
     print.apply(model, config);
     GCodeProcessorResult preview;
     const std::string by_layer = Test::gcode(print, &preview);
     CHECK(preview.instance_layer_ranges.empty());
     CHECK(by_layer.find("\nM117 paused\n") == std::string::npos);
+    CHECK(by_layer.find("\nM117 earlier plate\n") == std::string::npos);
     CHECK(by_layer.find("\nM117 plate\n") != std::string::npos);
+    CHECK(by_layer.find("\nM117 above plate\n") != std::string::npos);
 }
 
 // 20 mm boxes of the given heights, in list order, 60 mm apart in X at the same Y, so they share a

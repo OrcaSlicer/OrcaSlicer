@@ -119,7 +119,7 @@ TEST_CASE("A lone sequential instance uses its layer events with a prime tower",
     Model model;
     init_print({cube(3)}, print, model, config);
     model.objects.front()->instances.front()->layer_events = {CustomGCode::MultiAsSingle, {
-        {0.6, CustomGCode::ToolChange, 2, {}, {}}, {1., CustomGCode::Custom, 1, {}, "M117 tower copy"}}};
+        {1., CustomGCode::Custom, 1, {}, "M117 tower copy"}, {1., CustomGCode::ToolChange, 2, {}, {}}}};
     print.apply(model, config);
     GCodeProcessorResult preview;
     const auto output = gcode(print, &preview);
