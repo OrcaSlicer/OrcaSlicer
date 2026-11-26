@@ -8230,47 +8230,41 @@ Plater::priv::priv(Plater *q, MainFrame *main_frame)
     if (wxGetApp().is_editor()) {
         preview->get_wxglcanvas()->Bind(EVT_GLCANVAS_TAB, [this](SimpleEvent&) { select_next_view_3D(); });
         preview->get_wxglcanvas()->Bind(EVT_GLCANVAS_COLLAPSE_SIDEBAR, [this](SimpleEvent&) { this->q->collapse_sidebar(!this->q->is_sidebar_collapsed());  });
-        preview->get_wxglcanvas()->Bind(EVT_CUSTOMEVT_TICKSCHANGED, [this](LayerTickEvent& event) {
-            const auto &change = event.data;
-            const CustomGCode::Type tick_event_type = change.type;
-            Model& model = this->q->model();
-            const PartPlate *plate = this->q->get_partplate_list().get_curr_plate();
-            if (model.id().id != change.model_id || model.curr_plate_index != change.plate || !plate ||
-                (plate->get_real_print_seq() == PrintSequence::ByObject) != (change.instance_id != 0))
+        auto *slider = preview->get_canvas3d()->get_gcode_viewer().get_layers_slider();
+        auto edit_tick = [this, slider](CustomGCode::Type tick_event_type, int tick) {
+            Model &model = this->q->model();
+            PartPlate *plate = this->q->get_partplate_list().get_curr_plate();
+            if (!plate || this->q->only_gcode_mode() || this->q->using_exported_file() ||
+                (plate->get_real_print_seq() == PrintSequence::ByObject) != (tick >= 0))
                 return;
-            if (change.instance_id) {
-                ModelInstance *owner = nullptr;
-                for (ModelObject *object : model.objects)
-                    for (ModelInstance *instance : object->instances)
-                        if (instance->id().id == change.instance_id)
-                            owner = instance;
-                if (!owner)
+            if (tick >= 0) {
+                if (!slider->apply_instance_tick(model, tick, [this] { this->q->take_snapshot(_u8L("Edit instance layer event")); }))
                     return;
-                auto events = owner->layer_events;
-                if (!change.apply_to_instance(events))
-                    return;
-                this->q->take_snapshot(_u8L("Edit instance layer event"));
-                owner->layer_events = std::move(events);
             } else {
-                if (change.plate_events == model.get_curr_plate_custom_gcodes())
+                if (slider->is_sequential())
                     return;
-                model.plates_custom_gcodes[change.plate] = change.plate_events;
+                model.plates_custom_gcodes[model.curr_plate_index] = slider->GetTicksValues();
             }
 
             // BBS set to invalid state only
             if (tick_event_type == CustomGCode::Type::ToolChange || tick_event_type == CustomGCode::Type::Custom || tick_event_type == CustomGCode::Type::Template || tick_event_type == CustomGCode::Type::PausePrint) {
-                PartPlate *plate = this->q->get_partplate_list().get_curr_plate();
-                if (plate) {
-                    plate->update_slice_result_valid_state(false);
-                }
+                plate->update_slice_result_valid_state(false);
             }
             set_plater_dirty(true);
 
-            preview->on_tick_changed(tick_event_type);
+            // Reloading the preview rebuilds the slider. Finish the current ImGui frame first.
+            if (tick >= 0)
+                preview->CallAfter(&Preview::on_tick_changed, tick_event_type);
+            else
+                preview->on_tick_changed(tick_event_type);
 
             // update slice and print button
             wxGetApp().mainframe->update_slice_print_status(MainFrame::SlicePrintEventType::eEventSliceUpdate, true, false);
             set_need_update(true);
+        };
+        slider->on_instance_tick = edit_tick;
+        preview->get_wxglcanvas()->Bind(EVT_CUSTOMEVT_TICKSCHANGED, [edit_tick](wxCommandEvent &event) {
+            edit_tick(static_cast<CustomGCode::Type>(event.GetInt()), -1);
         });
     }
     if (wxGetApp().is_gcode_viewer())

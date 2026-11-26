@@ -186,7 +186,7 @@ IMSlider::IMSlider(int lowerValue, int higherValue, int minValue, int maxValue, 
     m_extra_style = style == wxSL_VERTICAL ? 0 : 0;
     m_selection   = ssHigher;
     m_is_need_post_tick_changed_event = false;
-    m_tick_change = {};
+    m_tick_change_event_type = CustomGCode::Type::Unknown;
 
     m_ticks.set_extruder_colors(&m_extruder_colors);
 }
@@ -340,6 +340,7 @@ void IMSlider::SetSequentialTicks(const Model &model, const Print &print, const 
     m_ticks.mode = m_mode;
     m_instances.clear();
     m_instance_events.clear();
+    m_instance_plate = model.curr_plate_index;
     m_instance_layers.assign(m_values.size(), {});
     if (source_layers.size() != m_values.size())
         return;
@@ -496,44 +497,69 @@ bool IMSlider::IsNewPrint()
 
 void IMSlider::post_ticks_changed_event(Type type, int tick)
 {
-    if (!m_model_id || !m_menu_enable)
-        return;
-    LayerTickChange change;
-    change.model_id = m_model_id;
-    change.plate = m_plate;
-    change.type = type;
     if (is_sequential()) {
-        const auto address = instance_layer(tick);
-        if (!address.instance_id)
-            return;
-        change.instance_id = address.instance_id;
-        auto previous = m_instance_events.find(tick);
-        if (previous != m_instance_events.end())
-            change.before = previous->second;
-        if (auto it = m_ticks.ticks.find(TickCode{tick}); it != m_ticks.ticks.end())
-            change.after = CustomGCode::Item{change.before ? change.before->print_z : address.print_z,
-                                             it->type, it->extruder, it->color, it->extra};
-        if (change.before == change.after)
-            return;
-
-        // The user can edit again before reslicing. Keep both the legend and the
-        // next edit's original value in step with the visible tick.
-        if (change.after) {
-            if (previous == m_instance_events.end())
-                m_instance_events.emplace(tick, *change.after);
-            else
-                previous->second = *change.after;
-        } else {
-            auto next = m_instance_events.erase(previous);
-            if (next != m_instance_events.end() && next->first == tick) {
-                const auto &item = next->second;
-                m_ticks.ticks.emplace(TickCode{tick, item.type, item.extruder, item.color, item.extra});
-            }
-        }
-    } else
-        change.plate_events = GetTicksValues();
-    m_tick_change = std::move(change);
+        if (tick >= 0 && on_instance_tick)
+            on_instance_tick(type, tick);
+        return;
+    }
+    m_tick_change_event_type = type;
     m_is_need_post_tick_changed_event = true;
+}
+
+bool IMSlider::apply_instance_tick(Model &model, int tick, const std::function<void()> &take_snapshot)
+{
+    const auto address = instance_layer(tick);
+    if (!address.instance_id || model.curr_plate_index != m_instance_plate)
+        return false;
+
+    ModelInstance *owner = nullptr;
+    for (ModelObject *object : model.objects)
+        for (ModelInstance *instance : object->instances)
+            if (instance->id().id == address.instance_id)
+                owner = instance;
+    if (!owner)
+        return false;
+
+    auto &events = owner->layer_events;
+    auto previous = m_instance_events.find(tick);
+    auto original = events.gcodes.end();
+    if (previous != m_instance_events.end()) {
+        original = std::find(events.gcodes.begin(), events.gcodes.end(), previous->second);
+        if (original == events.gcodes.end())
+            return false;
+    }
+
+    const auto visible = m_ticks.ticks.find(TickCode{tick});
+    if (visible != m_ticks.ticks.end()) {
+        Item item{original == events.gcodes.end() ? address.print_z : original->print_z,
+                  visible->type, visible->extruder, visible->color, visible->extra};
+        if (original != events.gcodes.end() && *original == item)
+            return false;
+        take_snapshot();
+        if (original == events.gcodes.end()) {
+            events.gcodes.push_back(item);
+            std::stable_sort(events.gcodes.begin(), events.gcodes.end());
+            m_instance_events.emplace(tick, item);
+        } else {
+            *original = item;
+            previous->second = item;
+        }
+        if (item.type == ToolChange)
+            events.mode = MultiAsSingle;
+    } else {
+        if (original == events.gcodes.end())
+            return false;
+        take_snapshot();
+        events.gcodes.erase(original);
+        auto next = m_instance_events.erase(previous);
+        if (next != m_instance_events.end() && next->first == tick) {
+            const auto &item = next->second;
+            m_ticks.ticks.emplace(TickCode{tick, item.type, item.extruder, item.color, item.extra});
+        }
+    }
+    if (events.mode == Undef)
+        events.mode = SingleExtruder;
+    return true;
 }
 
 void IMSlider::add_custom_gcode(std::string custom_gcode)

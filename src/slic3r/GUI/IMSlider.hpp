@@ -94,7 +94,8 @@ public:
 
     CustomGCode::Info GetTicksValues() const;
     void SetTicksValues(const CustomGCode::Info &custom_gcode_per_print_z);
-    void SetTickProject(size_t model_id, int plate) { m_model_id = model_id; m_plate = plate; }
+    std::function<void(CustomGCode::Type, int)> on_instance_tick;
+    bool apply_instance_tick(Model &model, int tick, const std::function<void()> &take_snapshot);
     void SetSequentialTicks(const Model &model, const Print &print, const GCodeProcessorResult &result,
                             const std::vector<unsigned int> &source_layers, bool editor);
     CustomGCode::LayerAddress instance_layer(int tick) const;
@@ -143,9 +144,9 @@ public:
     bool is_need_post_tick_event() { return m_is_need_post_tick_changed_event; }
     void reset_post_tick_event(bool val = false) {
         m_is_need_post_tick_changed_event = val;
-        m_tick_change = {};
+        m_tick_change_event_type = CustomGCode::Type::Unknown;
     }
-    const LayerTickChange &tick_change() const { return m_tick_change; }
+    CustomGCode::Type get_post_tick_event_type() { return m_tick_change_event_type; }
 
     float m_scale = 1.0;
     void set_scale(float scale = 1.0);
@@ -247,9 +248,8 @@ private:
     bool                     m_can_change_color = false;
     std::string              m_print_obj_idxs;
     bool                     m_is_need_post_tick_changed_event { false };
-    LayerTickChange m_tick_change;
-    size_t m_model_id = 0;
-    int m_plate = 0;
+    CustomGCode::Type        m_tick_change_event_type;
+    int m_instance_plate = 0;
     struct InstanceInfo { std::string label; int filament; std::vector<int> ticks; };
     std::map<size_t, InstanceInfo> m_instances;
     std::vector<CustomGCode::LayerAddress> m_instance_layers;

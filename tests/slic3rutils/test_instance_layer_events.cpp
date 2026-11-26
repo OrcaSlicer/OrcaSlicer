@@ -15,7 +15,9 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <functional>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace Slic3r;
@@ -27,6 +29,12 @@ struct Slider : GUI::IMSlider {
     using IMSlider::add_custom_gcode;
     using IMSlider::add_code_as_tick;
     using IMSlider::delete_tick;
+
+    void edit_instances(Model &model, std::function<void()> snapshot = [] {}) {
+        on_instance_tick = [this, &model, snapshot](CustomGCode::Type, int tick) {
+            apply_instance_tick(model, tick, snapshot);
+        };
+    }
 };
 }
 
@@ -48,7 +56,8 @@ TEST_CASE("Preview layer edits stay with a copy through reordering and reslicing
     Slider slider(0, 3, 0, 3);
     slider.SetDrawMode(true);
     slider.SetExtruderColors({"#FFFFFF", "#123456"});
-    slider.SetTickProject(model.id().id, 0);
+    std::vector<CustomGCode::Info> undo;
+    slider.edit_instances(model, [&] { undo.push_back(a->layer_events); });
     slider.SetSliderValues({0.2, 0.4, 0.2, 0.4});
     auto refresh = [&] { slider.SetSequentialTicks(model, print, result, {0, 1, 2, 3}, true); };
     refresh();
@@ -57,14 +66,12 @@ TEST_CASE("Preview layer edits stay with a copy through reordering and reslicing
 
     slider.SetHigherValue(1);
     slider.add_code_as_tick(CustomGCode::PausePrint);
-    REQUIRE(slider.is_need_post_tick_event());
-    const auto pause = slider.tick_change();
-    CHECK(pause.model_id == model.id().id);
-    CHECK(pause.instance_id == a->id().id);
-    REQUIRE(pause.after);
-    CHECK(pause.after->print_z == 0.4);
+    REQUIRE(undo.size() == 1);
+    CHECK(undo.back().gcodes.empty());
+    REQUIRE(a->layer_events.gcodes.size() == 1);
+    CHECK(a->layer_events.gcodes.front().print_z == 0.4);
+    CHECK_FALSE(slider.is_need_post_tick_event());
 
-    // The wx event may be delivered after the user moves the slider or changes the order.
     slider.SetSelectionSpan(1, 2);
     const auto lower_layer = slider.instance_layer(slider.GetLowerValue());
     const auto higher_layer = slider.instance_layer(slider.GetHigherValue());
@@ -74,27 +81,18 @@ TEST_CASE("Preview layer edits stay with a copy through reordering and reslicing
     slider.SetSelectionSpan(slider.find_instance_layer(lower_layer), slider.find_instance_layer(higher_layer));
     CHECK(slider.GetLowerValue() == 0);
     CHECK(slider.GetHigherValue() == 3);
-    REQUIRE(pause.apply_to_instance(a->layer_events));
-    REQUIRE(a->layer_events.gcodes.size() == 1);
-    refresh();
     CHECK(slider.find_instance_layer({a->id().id, 0.4}) == 3);
     CHECK(slider.find_instance_layer({b->id().id, 0.4}) == 1);
     CHECK(slider.instance_events().count(3) == 1);
 
     slider.SetHigherValue(1);
     slider.add_custom_gcode("M117 edited B");
-    const auto edit = slider.tick_change();
-    REQUIRE(edit.instance_id == b->id().id);
-    REQUIRE(edit.apply_to_instance(b->layer_events));
     CHECK(b->layer_events.gcodes.front().print_z == 0.39);
     CHECK(b->layer_events.gcodes.front().extra == "M117 edited B");
-    CHECK_FALSE(edit.apply_to_instance(b->layer_events));
     // An edit and deletion can follow immediately while the pending slice is still invalid.
     slider.add_custom_gcode("M117 revised B");
-    REQUIRE(slider.tick_change().before == edit.after);
-    REQUIRE(slider.tick_change().apply_to_instance(b->layer_events));
+    CHECK(b->layer_events.gcodes.front().extra == "M117 revised B");
     slider.delete_tick({1, CustomGCode::Custom});
-    REQUIRE(slider.tick_change().apply_to_instance(b->layer_events));
     REQUIRE(slider.instance_events().count(1) == 1);
     CHECK(slider.instance_events().find(1)->second.type == CustomGCode::PausePrint);
     CHECK(b->layer_events.gcodes.back().extra == "M117 above");
@@ -102,9 +100,6 @@ TEST_CASE("Preview layer edits stay with a copy through reordering and reslicing
 
     slider.SetHigherValue(0);
     slider.add_code_as_tick(CustomGCode::ToolChange, 2);
-    const auto filament = slider.tick_change();
-    REQUIRE(filament.instance_id == b->id().id);
-    REQUIRE(filament.apply_to_instance(b->layer_events));
     CHECK(b->layer_events.mode == CustomGCode::MultiAsSingle);
     CHECK(b->layer_events.gcodes.front().extruder == 2);
     CHECK(a->layer_events.gcodes.size() == 1);
@@ -138,6 +133,16 @@ TEST_CASE("Preview layer edits stay with a copy through reordering and reslicing
     CHECK_FALSE(slider.is_need_post_tick_event());
     slider.SetDrawMode(false);
     CHECK(slider.instance_events().empty());
+
+    slider.SetTicksValues({});
+    slider.SetHigherValue(1);
+    slider.add_custom_gcode("M117 plate");
+    REQUIRE(slider.is_need_post_tick_event());
+    CHECK(slider.get_post_tick_event_type() == CustomGCode::Custom);
+    const auto plate_ticks = slider.GetTicksValues();
+    REQUIRE(plate_ticks.gcodes.size() == 1);
+    CHECK(plate_ticks.gcodes.front().extra == "M117 plate");
+    CHECK(a->layer_events.gcodes.front().type == CustomGCode::PausePrint);
 }
 
 TEST_CASE("Sequential slider edits follow the same physical copies through a real reslice", "[InstanceLayerEvents][Preview]")
@@ -157,7 +162,7 @@ TEST_CASE("Sequential slider edits follow the same physical copies through a rea
 
     Slider slider(0, 0, 0, 0);
     slider.SetDrawMode(true);
-    slider.SetTickProject(model.id().id, 0);
+    slider.edit_instances(model);
     slider.SetExtruderColors({"#FFFFFF", "#123456"});
     GCodeProcessorResult preview;
     std::vector<unsigned int> source_layers;
@@ -181,21 +186,14 @@ TEST_CASE("Sequential slider edits follow the same physical copies through a rea
         return output;
     };
     slice();
-    auto apply_edit = [&](ModelInstance &target) {
-        REQUIRE(slider.is_need_post_tick_event());
-        REQUIRE(slider.tick_change().instance_id == target.id().id);
-        REQUIRE(slider.tick_change().apply_to_instance(target.layer_events));
-        slider.reset_post_tick_event();
-    };
     slider.SetHigherValue(1);
     slider.add_code_as_tick(CustomGCode::PausePrint);
-    apply_edit(*left);
     slider.SetHigherValue(11);
     slider.add_custom_gcode("M117 custom right");
-    apply_edit(*right);
+    REQUIRE(right->layer_events.gcodes.size() == 1);
     slider.SetHigherValue(3);
     slider.add_code_as_tick(CustomGCode::ToolChange, 2);
-    apply_edit(*left);
+    REQUIRE(left->layer_events.gcodes.size() == 2);
 
     for (const ModelInstance *first : {left, right}) {
         if (first == right)

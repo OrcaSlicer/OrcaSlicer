@@ -570,7 +570,6 @@ void Preview::update_layers_slider(const std::vector<double>& layers_z, bool kee
     const bool sequential = m_gcode_result->print_by_object || project_by_object;
     const auto old_low = m_layers_slider->instance_layer(m_layers_slider->GetLowerValue());
     const auto old_high = m_layers_slider->instance_layer(m_layers_slider->GetHigherValue());
-    m_layers_slider->SetTickProject(editor ? model.id().id : 0, model.curr_plate_index);
     m_layers_slider->SetDrawMode(sequential);
 
     // first of all update extruder colors to avoid crash, when we are switching printer preset from MM to SM
