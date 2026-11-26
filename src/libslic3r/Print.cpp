@@ -4025,7 +4025,7 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
         }
         else {
             tool_ordering = this->tool_ordering();
-            tool_ordering.assign_custom_gcodes(*this, model().get_curr_plate_custom_gcodes());
+            tool_ordering.assign_custom_gcodes(*this);
 
             std::vector<unsigned int> first_layer_used_filaments;
             if (!tool_ordering.layer_tools().empty())

@@ -3328,6 +3328,14 @@ void ToolOrdering::mark_skirt_layers(const PrintConfig &config, coordf_t max_lay
 // Ignore color changes, which are performed on a layer and for such an extruder, that the extruder will not be printing above that layer.
 // If multiple events are planned over a span of a single layer, use the last one.
 
+void ToolOrdering::assign_custom_gcodes(const Print &print)
+{
+    const Model &model = print.model();
+    const auto plate = model.plates_custom_gcodes.find(model.curr_plate_index);
+    static const CustomGCode::Info empty;
+    assign_custom_gcodes(print, plate == model.plates_custom_gcodes.end() ? empty : plate->second);
+}
+
 void ToolOrdering::assign_custom_gcodes(const Print &print, const CustomGCode::Info &custom_gcode_per_print_z)
 {
     for (LayerTools &layer : m_layer_tools)

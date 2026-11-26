@@ -301,6 +301,7 @@ public:
 	// The supplied model events must outlive the LayerTools pointers used during export.
 	// Ignore color changes, which are performed on a layer and for such an extruder, that the extruder will not be printing above that layer.
 	// If multiple events are planned over a span of a single layer, use the last one.
+	void 				assign_custom_gcodes(const Print &print);
 	void 				assign_custom_gcodes(const Print &print, const CustomGCode::Info &custom_gcode_per_print_z);
 
     // Get the first extruder printing, including the extruder priming areas, returns -1 if there is no layer printed.
