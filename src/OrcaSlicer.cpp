@@ -4163,24 +4163,27 @@ int CLI::run(int argc, char **argv)
         }*/
     }
 
-    if (skip_modified_gcodes)
+    if (skip_modified_gcodes && !m_models.empty())
     {
-        auto remove_custom = [](CustomGCode::Info &events) {
-            auto end = std::remove_if(events.gcodes.begin(), events.gcodes.end(), [](const CustomGCode::Item &event) {
-                if (event.type != CustomGCode::Custom)
-                    return false;
-                BOOST_LOG_TRIVIAL(warning) << "skip_modified_gcodes: remove custom gcode " << event.extra;
-                return true;
-            });
-            events.gcodes.erase(end, events.gcodes.end());
+        auto remove_custom = [](CustomGCode::Info &gcode_info, const std::string &location) {
+            std::vector<CustomGCode::Item>::iterator item_iter = gcode_info.gcodes.begin();
+
+            while ( item_iter != gcode_info.gcodes.end() )
+            {
+                if (item_iter->type == CustomGCode::Custom) {
+                    BOOST_LOG_TRIVIAL(warning) << "skip_modified_gcodes: remove custom gcodes " << item_iter->extra << " in " << location;
+                    item_iter = gcode_info.gcodes.erase(item_iter);
+                }
+                else
+                    item_iter++;
+            }
         };
-        for (auto &model : m_models) {
-            for (auto &plate : model.plates_custom_gcodes)
-                remove_custom(plate.second);
-            for (ModelObject *object : model.objects)
-                for (ModelInstance *instance : object->instances)
-                    remove_custom(instance->layer_events);
-        }
+        Model &model = m_models.front();
+        for (auto &[plate, events] : model.plates_custom_gcodes)
+            remove_custom(events, "plate " + std::to_string(plate));
+        for (ModelObject *object : model.objects)
+            for (size_t i = 0; i < object->instances.size(); ++i)
+                remove_custom(object->instances[i]->layer_events, "object " + object->name + " instance " + std::to_string(i + 1));
     }
 
     //ORCA: settings passed on the command line (--sparse-infill-density 25% ...) override the loaded
