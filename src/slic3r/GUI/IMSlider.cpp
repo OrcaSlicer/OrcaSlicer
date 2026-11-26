@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstddef>
 #include <functional>
+#include <optional>
 #include "libslic3r/ExPolygon.hpp"
 #include <string>
 #include <utility>
@@ -510,41 +511,33 @@ bool IMSlider::apply_instance_tick(Model &model, int tick, const std::function<v
         return false;
 
     auto &events = owner->layer_events;
-    auto previous = m_instance_events.find(tick);
-    auto original = events.gcodes.end();
-    if (previous != m_instance_events.end()) {
-        original = std::find(events.gcodes.begin(), events.gcodes.end(), previous->second);
-        if (original == events.gcodes.end())
-            return false;
-    }
+    const auto previous = m_instance_events.find(tick);
+    if (previous != m_instance_events.end() &&
+        std::find(events.gcodes.begin(), events.gcodes.end(), previous->second) == events.gcodes.end())
+        return false;
 
-    const auto visible = m_ticks.ticks.find(TickCode{tick});
-    if (visible != m_ticks.ticks.end()) {
-        Item item{original == events.gcodes.end() ? address.print_z : original->print_z,
-                  visible->type, visible->extruder, visible->color, visible->extra};
-        if (original != events.gcodes.end() && *original == item)
+    std::optional<Item> updated;
+    if (auto visible = m_ticks.ticks.find(TickCode{tick}); visible != m_ticks.ticks.end()) {
+        updated = Item{address.print_z, visible->type, visible->extruder, visible->color, visible->extra};
+        if (previous != m_instance_events.end() && previous->second == *updated && m_instance_events.count(tick) == 1)
             return false;
-        take_snapshot();
-        if (original == events.gcodes.end()) {
-            events.gcodes.push_back(item);
-            std::stable_sort(events.gcodes.begin(), events.gcodes.end());
-            m_instance_events.emplace(tick, item);
-        } else {
-            *original = item;
-            previous->second = item;
-        }
-        if (item.type == ToolChange)
+    } else if (previous == m_instance_events.end())
+        return false;
+
+    take_snapshot();
+    if (previous != m_instance_events.end()) {
+        // A coarser slice can map several saved heights to the one tick being edited.
+        events.gcodes.erase(std::remove_if(events.gcodes.begin(), events.gcodes.end(), [&](const Item &item) {
+            return find_instance_layer({address.instance_id, item.print_z}) == tick;
+        }), events.gcodes.end());
+        m_instance_events.erase(tick);
+    }
+    if (updated) {
+        events.gcodes.push_back(*updated);
+        std::stable_sort(events.gcodes.begin(), events.gcodes.end());
+        m_instance_events.emplace(tick, *updated);
+        if (updated->type == ToolChange)
             events.mode = MultiAsSingle;
-    } else {
-        if (original == events.gcodes.end())
-            return false;
-        take_snapshot();
-        events.gcodes.erase(original);
-        auto next = m_instance_events.erase(previous);
-        if (next != m_instance_events.end() && next->first == tick) {
-            const auto &item = next->second;
-            m_ticks.ticks.emplace(TickCode{tick, item.type, item.extruder, item.color, item.extra});
-        }
     }
     if (events.mode == Undef)
         events.mode = SingleExtruder;

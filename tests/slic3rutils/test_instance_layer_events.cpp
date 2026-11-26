@@ -85,16 +85,33 @@ TEST_CASE("Preview layer edits stay with a copy through reordering and reslicing
     CHECK(slider.find_instance_layer({b->id().id, 0.4}) == 1);
     CHECK(slider.instance_events().count(3) == 1);
 
+    Slider plate_slider(0, 1, 0, 1);
+    plate_slider.SetSliderValues({0.2, 0.4});
+    plate_slider.SetTicksValues(b->layer_events);
+    plate_slider.SetHigherValue(1);
+    plate_slider.add_custom_gcode("M117 edited B");
+    const auto plate_edit = plate_slider.GetTicksValues();
+    REQUIRE(plate_edit.gcodes.size() == 1);
+
+    const auto imported = b->layer_events;
     slider.SetHigherValue(1);
     slider.add_custom_gcode("M117 edited B");
-    CHECK(b->layer_events.gcodes.front().print_z == 0.39);
-    CHECK(b->layer_events.gcodes.front().extra == "M117 edited B");
+    REQUIRE(b->layer_events.gcodes.size() == 2);
+    CHECK(b->layer_events.gcodes.front() == plate_edit.gcodes.front());
+    CHECK(slider.instance_events().count(1) == 1);
     // An edit and deletion can follow immediately while the pending slice is still invalid.
     slider.add_custom_gcode("M117 revised B");
     CHECK(b->layer_events.gcodes.front().extra == "M117 revised B");
     slider.delete_tick({1, CustomGCode::Custom});
-    REQUIRE(slider.instance_events().count(1) == 1);
-    CHECK(slider.instance_events().find(1)->second.type == CustomGCode::PausePrint);
+    CHECK(slider.instance_events().count(1) == 0);
+
+    // Deleting the imported tick directly also clears the displayed layer after a refresh.
+    b->layer_events = imported;
+    refresh();
+    slider.delete_tick({1, CustomGCode::Custom});
+    refresh();
+    CHECK(slider.instance_events().count(1) == 0);
+    REQUIRE(b->layer_events.gcodes.size() == 1);
     CHECK(b->layer_events.gcodes.back().extra == "M117 above");
     CHECK(a->layer_events.gcodes.front().type == CustomGCode::PausePrint);
 
