@@ -87,7 +87,7 @@ function Check-Dependencies {
     if ($state.NeedsRebuild) {
         Invoke-DepsBuild -Cmake $Cmake -Compiler $Compiler -Config $Config -DepsBuildDir $DepsBuildDir -MaxJobs $MaxJobs
         $state.Hash | Set-Content $depsManifest -Encoding ASCII
-        Write-Host "  [deps] Dependencies built successfully" -ForegroundColor Green
+        Write-Host "  [deps] Dependencies built successfully"
         return
     }
 
