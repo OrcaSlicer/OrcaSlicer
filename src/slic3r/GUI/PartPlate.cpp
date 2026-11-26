@@ -3044,6 +3044,26 @@ static void append_volume_and_layer_range_filaments(const ModelObject& object, i
     }
 }
 
+bool PartPlate::clear_instance_tool_changes()
+{
+    bool changed = false;
+    for (const auto &[object, copy] : obj_to_instance_set) {
+        if (!valid_instance(object, copy))
+            continue;
+        auto &events = m_model->objects[object]->instances[copy]->layer_events.gcodes;
+        auto first = std::remove_if(events.begin(), events.end(), [](const CustomGCode::Item &event) {
+            return event.type == CustomGCode::ToolChange;
+        });
+        if (first != events.end()) {
+            events.erase(first, events.end());
+            changed = true;
+        }
+    }
+    if (changed)
+        update_slice_result_valid_state(false);
+    return changed;
+}
+
 void PartPlate::append_layer_event_filaments(std::vector<int> &filaments, int count, const DynamicPrintConfig &global_config) const
 {
     auto append = [&](const CustomGCode::Info &events) {

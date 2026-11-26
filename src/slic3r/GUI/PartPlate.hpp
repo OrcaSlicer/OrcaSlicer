@@ -390,6 +390,7 @@ public:
 
     bool has_spiral_mode_config() const;
     bool get_spiral_vase_mode() const;
+    bool clear_instance_tool_changes();
     void set_spiral_vase_mode(bool spiral_mode, bool as_global);
 
     std::string get_imex_mode() const;

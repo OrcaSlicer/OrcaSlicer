@@ -111,7 +111,7 @@ public:
     void SetExtraStyle(long style) { m_extra_style = style; }
     void SetManipulationMode(CustomGCode::Mode mode) { m_mode = mode; }
     CustomGCode::Mode GetManipulationMode() const { return m_mode; }
-    void SetModeAndOnlyExtruder(const bool is_one_extruder_printed_model, const int only_extruder, bool can_change_color);
+    void SetModeAndOnlyExtruder(const bool is_one_extruder_printed_model, const int only_extruder, bool can_change_color, bool spiral_vase);
     void SetExtruderColors(const std::vector<std::string> &extruder_colors);
 
     bool IsNewPrint();

@@ -23,10 +23,12 @@
 #include "libslic3r/Config.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Point.hpp"
+#include "libslic3r/Print.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/TriangleMesh.hpp"
 #include "libslic3r/TriangleSelector.hpp"
 #include "slic3r/GUI/PartPlate.hpp"
+#include "../fff_print/test_helpers.hpp"
 
 using namespace Slic3r;
 using namespace Slic3r::GUI;
@@ -87,6 +89,50 @@ TEST_CASE("Plate filament estimates use the layer switches of copies on that pla
     CHECK(scene.plate.get_extruders_under_cli(true, config) == std::vector<int>{1, 2});
     scene.plate.config()->set_deserialize_strict("print_sequence", "by layer");
     CHECK(scene.plate.get_extruders(true, config, config) == std::vector<int>{1, 3});
+}
+
+TEST_CASE("Vase preview clears only filament switches from the copies on its plate", "[PartPlate][InstanceLayerEvents][Preview]")
+{
+    ObjectOnPlate scene;
+    ModelInstance *first = scene.object->instances.front();
+    ModelInstance *second = scene.object->add_instance();
+    second->set_offset(Vec3d(150., 95., 0.));
+    scene.plate.add_instance(0, 1, false);
+    ModelInstance *elsewhere = scene.object->add_instance();
+    elsewhere->set_offset(Vec3d(300., 95., 0.));
+    elsewhere->printable = false; // Excluded from this plate's slice.
+
+    const CustomGCode::Info kept{CustomGCode::MultiAsSingle, {{0.4, CustomGCode::PausePrint, 1, {}, {}},
+        {0.8, CustomGCode::Custom, 1, {}, "M117 keep"}}};
+    auto marked = kept;
+    marked.gcodes.push_back({0.8, CustomGCode::ToolChange, 2, {}, {}});
+    marked.gcodes.push_back({100., CustomGCode::ToolChange, 2, {}, {}});
+    first->layer_events = second->layer_events = elsewhere->layer_events = marked;
+    scene.model.plates_custom_gcodes[0] = marked;
+
+    Print print;
+    const auto config = Test::multifilament_config(2, {{"print_sequence", "by object"}, {"spiral_mode", 1},
+        {"enable_prime_tower", 0}, {"initial_layer_print_height", 0.2}, {"layer_height", 0.2}, {"layer_change_gcode", "G92 E0"},
+        {"machine_pause_gcode", "M117 pause"}, {"change_filament_gcode", "T[next_extruder]"}});
+    print.apply(scene.model, config);
+    REQUIRE(Test::gcode(print).find("\nT1\n") != std::string::npos);
+
+    scene.plate.update_slice_result_valid_state(true);
+    REQUIRE(scene.plate.clear_instance_tool_changes());
+    CHECK_FALSE(scene.plate.is_slice_result_valid());
+    CHECK(first->layer_events == kept);
+    CHECK(second->layer_events == kept);
+    CHECK(elsewhere->layer_events == marked);
+    CHECK(scene.model.plates_custom_gcodes.at(0) == marked);
+
+    print.apply(scene.model, config);
+    const std::string gcode = Test::gcode(print);
+    CHECK(gcode.find("\nT1\n") == std::string::npos);
+    CHECK(gcode.find("\nM117 pause\n") != std::string::npos);
+    CHECK(gcode.find("\nM117 keep\n") != std::string::npos);
+    scene.plate.update_slice_result_valid_state(true);
+    CHECK_FALSE(scene.plate.clear_instance_tool_changes());
+    CHECK(scene.plate.is_slice_result_valid());
 }
 
 TEST_CASE("A multi-nozzle printer without its own physical extruder map puts each filament on its own nozzle", "[PartPlate]")
