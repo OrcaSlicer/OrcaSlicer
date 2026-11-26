@@ -1427,7 +1427,6 @@ TEST_CASE("Sequential layer commands follow their copy when reordered", "[Print]
         REQUIRE(print.validate().string.empty());
         GCodeProcessorResult preview;
         const std::string gcode = Test::gcode(print, &preview);
-        REQUIRE(preview.print_by_object);
         CHECK(gcode.find("; ORCA_INSTANCE_ID:") == std::string::npos);
         REQUIRE(preview.instance_layer_ranges.size() == copies.size());
         for (size_t copy = 0; copy < copies.size(); ++copy) {
@@ -1440,14 +1439,16 @@ TEST_CASE("Sequential layer commands follow their copy when reordered", "[Print]
             CHECK_THAT(layer.print_z, Catch::Matchers::WithinAbs(print.objects().front()->get_layer(1)->print_z, 1e-12));
         }
         CHECK(std::none_of(preview.moves.begin(), preview.moves.end(), [](const auto &move) { return move.print_z == 999.f; }));
-        REQUIRE(preview.custom_gcode_layer_ids.size() == preview.custom_gcode_per_print_z.size());
-        REQUIRE(preview.custom_gcode_layer_ids.size() == 3);
-        for (size_t i = 0; i < preview.custom_gcode_layer_ids.size(); ++i) {
-            const auto layer = preview.instance_layer(preview.custom_gcode_layer_ids[i]);
+        unsigned int markers = 0;
+        for (const auto &move : preview.moves) {
+            if (move.type != EMoveType::Pause_Print && move.type != EMoveType::Custom_GCode)
+                continue;
+            ++markers;
+            const auto layer = preview.instance_layer(move.layer_id);
             CHECK(layer.local_layer == 2);
-            CHECK(layer.instance_id == (preview.custom_gcode_per_print_z[i].type == CustomGCode::PausePrint ?
-                                       copies[pass]->id().id : second->id().id));
+            CHECK(layer.instance_id == (move.type == EMoveType::Pause_Print ? copies[pass]->id().id : second->id().id));
         }
+        CHECK(markers == 3);
         auto check_command = [&](const std::string &command, int copy) {
             const auto pos = gcode.find("\n" + command + "\n");
             REQUIRE(pos != std::string::npos);
@@ -1470,7 +1471,6 @@ TEST_CASE("Sequential layer commands follow their copy when reordered", "[Print]
     print.apply(model, config);
     GCodeProcessorResult preview;
     const std::string by_layer = Test::gcode(print, &preview);
-    CHECK_FALSE(preview.print_by_object);
     CHECK(preview.instance_layer_ranges.empty());
     CHECK(by_layer.find("\nM117 paused\n") == std::string::npos);
     CHECK(by_layer.find("\nM117 plate\n") != std::string::npos);
@@ -1558,11 +1558,6 @@ TEST_CASE("Preview identifies the same instance when clearance changes its print
     CHECK(live.instance_layer(51).instance_id == tall->id().id);
     CHECK(live.instance_layer(51).local_layer == 2);
     CHECK(reader.get_result().instance_layer_ranges.empty());
-    for (const GCodeProcessorResult *preview : {&std::as_const(live), &reader.get_result()}) {
-        CHECK(preview->print_by_object);
-        REQUIRE(preview->custom_gcode_layer_ids.size() == 1);
-        CHECK(preview->custom_gcode_layer_ids.front() == 51);
-    }
 }
 
 TEST_CASE("Sequential printing keeps a list order that already clears the rod", "[Print]")

@@ -1392,7 +1392,7 @@ std::vector<CustomGCode::Item> GCodeViewer::displayed_layer_events() const
             events.push_back(entry.second);
         return events;
     }
-    return wxGetApp().is_editor() && !wxGetApp().plater()->only_gcode_mode() && !wxGetApp().plater()->using_exported_file() ?
+    return wxGetApp().is_editor() ?
         wxGetApp().plater()->model().get_curr_plate_custom_gcodes().gcodes : m_custom_gcode_per_print_z;
 }
 
@@ -1685,7 +1685,7 @@ void GCodeViewer::load_as_gcode(const GCodeProcessorResult& gcode_result, const 
     // layers: consecutively over the moves that exist.
     m_source_layer_ids.clear();
     m_belt_layer_zs.clear();
-    if (is_belt || gcode_result.print_by_object) {
+    if (is_belt || !gcode_result.instance_layer_ranges.empty()) {
         unsigned int src_layer_id = std::numeric_limits<unsigned int>::max();
         for (size_t i = 1; i < gcode_result.moves.size(); ++ i) {
             const auto &move = gcode_result.moves[i];

@@ -125,8 +125,9 @@ TEST_CASE("A lone sequential instance uses its layer events with a prime tower",
     const auto output = gcode(print, &preview);
     REQUIRE(print.has_wipe_tower());
     REQUIRE(preview.instance_layer_ranges.size() == 1);
-    REQUIRE(preview.custom_gcode_layer_ids.size() == 1);
-    const auto layer = preview.instance_layer(preview.custom_gcode_layer_ids.front());
+    const auto command = std::find_if(preview.moves.begin(), preview.moves.end(), [](const auto &move) { return move.type == EMoveType::Custom_GCode; });
+    REQUIRE(command != preview.moves.end());
+    const auto layer = preview.instance_layer(command->layer_id);
     CHECK(layer.instance_id == model.objects.front()->instances.front()->id().id);
     CHECK_THAT(layer.print_z, Catch::Matchers::WithinAbs(1., EPSILON));
     CHECK(output.find("\nT1\n") != std::string::npos);

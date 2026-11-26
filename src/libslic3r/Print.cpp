@@ -6081,11 +6081,7 @@ void Print::reload_gcode_moves(GCodeProcessorResult* result) const
 
     GCodeProcessorResult& reloaded = processor.result();
     std::lock_guard<std::mutex> lock(result->result_mutex);
-    if (result->print_by_object) {
-        remap_instance_layers(*result, reloaded);
-        result->custom_gcode_per_print_z = std::move(reloaded.custom_gcode_per_print_z);
-        result->custom_gcode_layer_ids = std::move(reloaded.custom_gcode_layer_ids);
-    }
+    remap_instance_layers(*result, reloaded);
     result->moves      = std::move(reloaded.moves);
     result->lines_ends = std::move(reloaded.lines_ends);
 }

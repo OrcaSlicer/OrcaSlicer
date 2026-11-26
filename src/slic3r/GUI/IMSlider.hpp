@@ -97,7 +97,7 @@ public:
     std::function<void(CustomGCode::Type, int)> on_instance_tick;
     bool apply_instance_tick(Model &model, int tick, const std::function<void()> &take_snapshot);
     void SetSequentialTicks(const Model &model, const Print &print, const GCodeProcessorResult &result,
-                            const std::vector<unsigned int> &source_layers, bool editor);
+                            const std::vector<unsigned int> &source_layers, bool editable);
     CustomGCode::LayerAddress instance_layer(int tick) const;
     int find_instance_layer(const CustomGCode::LayerAddress &layer) const;
     bool is_sequential() const { return m_draw_mode == dmSequentialFffPrint; }

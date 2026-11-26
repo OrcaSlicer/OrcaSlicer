@@ -434,7 +434,7 @@ TEST_CASE("Sequential preview keeps slice ownership after a script edits the G-c
     print.is_BBL_printer() = bbl;
     GCodeProcessorResult result;
     std::string gcode = Test::gcode(print, &result);
-    REQUIRE(result.custom_gcode_layer_ids == std::vector<unsigned int>{11});
+    REQUIRE(result.instance_layer(11).instance_id == b->id().id);
     const double b_z = result.instance_layer(11).print_z;
 
     const auto marker = ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Layer_Change) + "\n";
@@ -451,10 +451,6 @@ TEST_CASE("Sequential preview keeps slice ownership after a script edits the G-c
     result.filename = temp.string();
     print.reload_gcode_moves(&result);
 
-    REQUIRE(result.custom_gcode_layer_ids == std::vector<unsigned int>{1, 12});
-    REQUIRE(result.custom_gcode_per_print_z.size() == 2);
-    CHECK(result.custom_gcode_per_print_z[0].type == CustomGCode::PausePrint);
-    CHECK(result.custom_gcode_per_print_z[1].type == CustomGCode::Custom);
     CHECK(result.instance_layer(1).instance_id == 0);
     if (add_extrusion) {
         CHECK(result.instance_layer_ranges.empty());

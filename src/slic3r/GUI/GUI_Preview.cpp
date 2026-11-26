@@ -567,7 +567,7 @@ void Preview::update_layers_slider(const std::vector<double>& layers_z, bool kee
     const bool editor = wxGetApp().is_editor() && !plater->only_gcode_mode() && !plater->using_exported_file() && !model.objects.empty();
     auto *plate = plater->get_partplate_list().get_curr_plate();
     const bool project_by_object = editor && plate->get_real_print_seq() == PrintSequence::ByObject;
-    const bool sequential = m_gcode_result->print_by_object || project_by_object;
+    const bool sequential = project_by_object || (editor && !m_gcode_result->instance_layer_ranges.empty());
     const auto old_low = m_layers_slider->instance_layer(m_layers_slider->GetLowerValue());
     const auto old_high = m_layers_slider->instance_layer(m_layers_slider->GetHigherValue());
     m_layers_slider->SetDrawMode(sequential);
@@ -582,7 +582,7 @@ void Preview::update_layers_slider(const std::vector<double>& layers_z, bool kee
         m_layers_slider->SetSequentialTicks(model, *m_process->fff_print(), *m_gcode_result,
                                             m_canvas->get_gcode_viewer().source_layer_ids(), project_by_object);
     else {
-        CustomGCode::Info events = editor ? model.get_curr_plate_custom_gcodes() :
+        CustomGCode::Info events = wxGetApp().is_editor() ? model.get_curr_plate_custom_gcodes() :
                                             CustomGCode::Info{CustomGCode::SingleExtruder, m_gcode_result->custom_gcode_per_print_z};
         check_layers_slider_values(events.gcodes, layers_z);
         m_layers_slider->SetTicksValues(events);

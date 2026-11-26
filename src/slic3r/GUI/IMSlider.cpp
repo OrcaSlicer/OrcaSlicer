@@ -334,7 +334,7 @@ int IMSlider::find_instance_layer(const CustomGCode::LayerAddress &layer) const
 }
 
 void IMSlider::SetSequentialTicks(const Model &model, const Print &print, const GCodeProcessorResult &result,
-                                  const std::vector<unsigned int> &source_layers, bool editor)
+                                  const std::vector<unsigned int> &source_layers, bool editable)
 {
     m_ticks.ticks.clear();
     m_ticks.mode = m_mode;
@@ -342,26 +342,24 @@ void IMSlider::SetSequentialTicks(const Model &model, const Print &print, const 
     m_instance_events.clear();
     m_instance_plate = model.curr_plate_index;
     m_instance_layers.assign(m_values.size(), {});
-    if (source_layers.size() != m_values.size())
+    if (!editable || source_layers.size() != m_values.size())
         return;
 
     std::vector<const ModelInstance *> marked_instances;
     std::map<size_t, int> base_filaments;
-    if (editor) {
-        for (const PrintObject *object : print.objects()) {
-            const auto tools = object->object_extruders();
-            base_filaments[object->model_object()->id().id] = tools.size() == 1 ? int(tools.front() + 1) : 0;
-        }
-        for (const ModelObject *object : model.objects) {
-            const auto base = base_filaments.find(object->id().id);
-            const int filament = base != base_filaments.end() ? base->second : (m_can_change_color ? std::max(1, m_only_extruder) : 0);
-            for (size_t copy = 0; copy < object->instances.size(); ++copy) {
-                const auto *instance = object->instances[copy];
-                if (!instance->layer_events.gcodes.empty())
-                    marked_instances.push_back(instance);
-                // TRN %1% is the object name and %2% is its copy number in the object list.
-                m_instances.emplace(instance->id().id, InstanceInfo{format(_u8L("%1% (instance %2%)"), object->name, copy + 1), filament, {}});
-            }
+    for (const PrintObject *object : print.objects()) {
+        const auto tools = object->object_extruders();
+        base_filaments[object->model_object()->id().id] = tools.size() == 1 ? int(tools.front() + 1) : 0;
+    }
+    for (const ModelObject *object : model.objects) {
+        const auto base = base_filaments.find(object->id().id);
+        const int filament = base != base_filaments.end() ? base->second : (m_can_change_color ? std::max(1, m_only_extruder) : 0);
+        for (size_t copy = 0; copy < object->instances.size(); ++copy) {
+            const auto *instance = object->instances[copy];
+            if (!instance->layer_events.gcodes.empty())
+                marked_instances.push_back(instance);
+            // TRN %1% is the object name and %2% is its copy number in the object list.
+            m_instances.emplace(instance->id().id, InstanceInfo{format(_u8L("%1% (instance %2%)"), object->name, copy + 1), filament, {}});
         }
     }
 
@@ -374,23 +372,14 @@ void IMSlider::SetSequentialTicks(const Model &model, const Print &print, const 
         m_instance_layers[tick] = address;
         owner->second.ticks.push_back(int(tick));
     }
-    auto add = [&](int tick, const CustomGCode::Item &item) {
-        m_ticks.ticks.emplace(TickCode{tick, item.type, item.extruder, item.color, item.extra});
-        m_instance_events.emplace(tick, item);
-    };
     for (const ModelInstance *instance : marked_instances) {
         for (const auto &item : instance->layer_events.gcodes) {
             int tick = find_instance_layer({instance->id().id, item.print_z});
-            if (tick >= 0)
-                add(tick, item);
+            if (tick >= 0) {
+                m_ticks.ticks.emplace(TickCode{tick, item.type, item.extruder, item.color, item.extra});
+                m_instance_events.emplace(tick, item);
+            }
         }
-    }
-    // File-only layers, including layers added by post-processing, can show their printed events.
-    for (size_t i = 0; i < std::min(result.custom_gcode_per_print_z.size(), result.custom_gcode_layer_ids.size()); ++i) {
-        const auto layer = result.custom_gcode_layer_ids[i];
-        auto it = std::lower_bound(source_layers.begin(), source_layers.end(), layer);
-        if (it != source_layers.end() && *it == layer && !m_instance_layers[it - source_layers.begin()].instance_id)
-            add(int(it - source_layers.begin()), result.custom_gcode_per_print_z[i]);
     }
     set_as_dirty();
 }

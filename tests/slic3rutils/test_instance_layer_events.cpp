@@ -104,7 +104,8 @@ TEST_CASE("Preview layer edits stay with a copy through reordering and reslicing
     CHECK(b->layer_events.gcodes.front().extruder == 2);
     CHECK(a->layer_events.gcodes.size() == 1);
 
-    // A file preview has chronological events, but no layer ranges from the slice.
+    // Without slice ownership, parsed G-code annotations cannot become instance ticks.
+    result.custom_gcode_per_print_z = {{0.4, CustomGCode::PausePrint, 1, {}, {}}};
     result.instance_layer_ranges.clear();
     refresh();
     CHECK(slider.instance_layer(1).instance_id == 0);
@@ -112,20 +113,14 @@ TEST_CASE("Preview layer edits stay with a copy through reordering and reslicing
     slider.add_custom_gcode("M117 no target");
     CHECK_FALSE(slider.is_need_post_tick_event());
 
-    result.custom_gcode_per_print_z = {{0.4, CustomGCode::PausePrint, 1, {}, {}}};
-    result.custom_gcode_layer_ids = {3};
-    slider.SetSequentialTicks(model, print, result, {0, 1, 2, 3}, false);
-    REQUIRE(slider.instance_events().size() == 1);
-    CHECK(slider.instance_events().begin()->first == 3);
-    CHECK(slider.instance_layer(3).instance_id == 0);
+    CHECK(slider.instance_events().empty());
 
     // A travel layer inserted by a script sits between two editable layers of the same copy.
     result.instance_layer_ranges = {{a->id().id, 0, 1, {0.2}}, {a->id().id, 2, 2, {0.4}}, {b->id().id, 3, 1, {0.2}}};
-    result.custom_gcode_layer_ids = {1};
     refresh();
     CHECK(slider.find_instance_layer({a->id().id, 0.39}) == 2);
     CHECK(slider.instance_layer(2).local_layer == 2);
-    REQUIRE(slider.instance_events().count(1) == 1);
+    CHECK(slider.instance_events().count(1) == 0);
     CHECK(slider.instance_layer(1).instance_id == 0);
     slider.SetHigherValue(1);
     slider.reset_post_tick_event();
