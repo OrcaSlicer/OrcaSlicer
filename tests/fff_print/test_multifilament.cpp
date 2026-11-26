@@ -6,6 +6,7 @@
 #include <catch2/matchers/catch_matchers.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
+#include "libslic3r/ExtrusionEntity.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "libslic3r/GCodeReader.hpp"
 #include "libslic3r/TriangleSelector.hpp"
@@ -108,6 +109,49 @@ TEST_CASE("Sequential copies print their own layer filament schedules", "[MultiF
             }
         }
     }
+}
+
+TEST_CASE("Layer filament switches use the same support selection in both print sequences", "[MultiFilament][SupportMaterial][InstanceLayerEvents]")
+{
+    const int interface_filament = GENERATE(0, 3);
+    auto slice_raft = [&](const char *sequence) {
+        auto config = multifilament_config(3, {{"print_sequence", sequence}, {"enable_prime_tower", 0},
+            {"enable_support", 1}, {"raft_layers", 5}, {"support_filament", 0}, {"support_interface_filament", interface_filament},
+            {"layer_height", 0.2}, {"initial_layer_print_height", 0.2}, {"change_filament_gcode", "T[next_extruder]"}});
+        Print print;
+        Model model;
+        init_print({cube(4)}, print, model, config);
+        // The first two switches fall within the raft; the last one changes the model filament.
+        const CustomGCode::Info switches{CustomGCode::MultiAsSingle, {{0.2, CustomGCode::ToolChange, 2, {}, {}},
+            {0.9, CustomGCode::ToolChange, 1, {}, {}}, {2.4, CustomGCode::ToolChange, 2, {}, {}}}};
+        model.plates_custom_gcodes[0] = model.objects.front()->instances.front()->layer_events = switches;
+        print.apply(model, config);
+        GCodeProcessorResult result;
+        gcode(print, &result);
+        std::map<ExtrusionRole, std::set<std::pair<unsigned, unsigned>>> tools;
+        for (const auto &move : result.moves)
+            if (move.type == EMoveType::Extrude)
+                tools[move.extrusion_role].emplace(move.layer_id, move.extruder_id);
+        return tools;
+    };
+    const auto by_layer = slice_raft("by layer");
+    const auto by_object = slice_raft("by object");
+    CAPTURE(interface_filament);
+    for (auto role : {erSupportMaterial, erSupportMaterialInterface}) {
+        REQUIRE(by_layer.count(role) == 1);
+        REQUIRE(by_object.count(role) == 1);
+        CHECK(by_object.at(role) == by_layer.at(role));
+    }
+    if (interface_filament > 0)
+        for (const auto &[layer, tool] : by_object.at(erSupportMaterialInterface)) {
+            CAPTURE(layer);
+            CHECK(tool == unsigned(interface_filament - 1));
+        }
+    const auto &walls = by_object.at(erExternalPerimeter);
+    REQUIRE_FALSE(walls.empty());
+    CHECK(walls == by_layer.at(erExternalPerimeter));
+    CHECK(walls.begin()->second == 0);
+    CHECK(walls.rbegin()->second == 1);
 }
 
 TEST_CASE("A lone sequential instance uses its layer events with a prime tower", "[MultiFilament][InstanceLayerEvents]")

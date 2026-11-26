@@ -7080,17 +7080,6 @@ LayerResult GCode::process_layer(
                 // Shall the support interface be printed with the active extruder, preferably with non-soluble, to avoid tool changes?
                 bool            interface_dontcare = object.config().support_interface_filament.value == 0;
 
-                if (print.config().print_sequence == PrintSequence::ByObject && layer_tools.extruder_override > 0) {
-                    if (support_dontcare) {
-                        support_extruder = layer_tools.extruder_override - 1;
-                        support_dontcare = false;
-                    }
-                    if (interface_dontcare) {
-                        interface_extruder = layer_tools.extruder_override - 1;
-                        interface_dontcare = false;
-                    }
-                }
-
                 // BBS: apply wiping overridden extruders
                 WipingExtrusions& wiping_extrusions = const_cast<LayerTools&>(layer_tools).wiping_extrusions();
                 if (support_dontcare) {

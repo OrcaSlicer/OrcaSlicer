@@ -972,8 +972,6 @@ void ToolOrdering::collect_extruders(const PrintObject &object, const std::vecto
         this->tools_for_layer(object.layers().front()->print_z).extruders.push_back(object.config().brim_filament_id.value);
 
     // Collect the support extruders.
-    auto support_switch = per_layer_extruder_switches.begin();
-    unsigned int support_override = 0;
     for (auto support_layer : object.support_layers()) {
         LayerTools   &layer_tools   = this->tools_for_layer(support_layer->print_z);
         ExtrusionRole role          = support_layer->support_fills.role();
@@ -987,15 +985,6 @@ void ToolOrdering::collect_extruders(const PrintObject &object, const std::vecto
         }
         unsigned int extruder_support   = object.config().support_filament.value;
         unsigned int extruder_interface = object.config().support_interface_filament.value;
-        if (m_print->config().print_sequence == PrintSequence::ByObject && !per_layer_extruder_switches.empty()) {
-            while (support_switch != per_layer_extruder_switches.end() && support_switch->first <= support_layer->print_z + EPSILON)
-                support_override = (support_switch++)->second;
-            layer_tools.extruder_override = support_override;
-            if (extruder_support == 0)
-                extruder_support = support_override;
-            if (extruder_interface == 0)
-                extruder_interface = support_override;
-        }
         if (has_support) {
             if (extruder_support > 0 || !has_interface || extruder_interface == 0 || layer_tools.has_object)
                 layer_tools.extruders.push_back(extruder_support);
