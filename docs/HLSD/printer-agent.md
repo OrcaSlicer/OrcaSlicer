@@ -157,7 +157,12 @@ existing behavior is vendor-specific or has no portable implementation:
 
 The methods remain on the common interface so an agent that supports them can override them explicitly.
 `sequence_id` remains part of the command contract because `DeviceManager` creates and tracks it as
-the command ID.
+the command ID. Device-layer commands draw it from one process-wide atomic counter,
+`PrinterSequenceIds`, inside the 20000-29999 band that marks a reply as an answer to this app. The
+counter wraps inside the band, so replies still count as the app's own however many commands a session
+sends. It starts at a random point in the band at each launch, so a printer that remembers recent ids
+does not take a new launch's commands for repeats. The Orca agent's connect requests keep their fixed
+ids in the band.
 
 ## Device ownership and stale responses
 
