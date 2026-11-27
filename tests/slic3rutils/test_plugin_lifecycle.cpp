@@ -756,7 +756,7 @@ TEST_CASE("Registered printer agent references survive printer preset and combin
     // preserve the process reference while the printer agent is resolved by its ID.
     DynamicPrintConfig full = DynamicPrintConfig::full_print_config();
     full.option<ConfigOptionStrings>("slicing_pipeline_plugin")->values = {"Offline process capability"};
-    full.option<ConfigOptionStrings>("plugins")->values = {"ProcessPackage;;Offline process capability"};
+    full.option<ConfigOptionStrings>("plugins", true)->values = {"ProcessPackage;;Offline process capability"};
     full.apply(child.config);
     full.update_plugin_manifest();
     CHECK(full.option<ConfigOptionStrings>("plugins")->values ==
