@@ -2930,8 +2930,8 @@ private:
     // preserved and values with no reference are dropped; returns empty without a resolver
     // (CLI/headless).
     std::vector<std::string> collect_plugin_manifest() const;
-    // The reference for one capability value: the resolver's, else the entry the manifest already
-    // holds for it. Empty when neither has one.
+    // The reference for one plugin-backed value: the resolver's, else the entry the manifest already
+    // holds for a capability name. Printer-agent IDs cannot use that name-based fallback.
     std::string plugin_reference(const std::string& capability_name, const std::string& plugin_type) const;
     // Calls fn(opt_key, plugin_type, capability_name) for every non-empty capability name held by a
     // plugin-backed option of this config, in key order. A single walk feeds both the serializer

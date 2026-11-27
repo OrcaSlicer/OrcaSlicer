@@ -8,6 +8,7 @@
 #include <libslic3r/Config.hpp>
 #include <libslic3r/LifecycleEvents.hpp>
 #include <libslic3r/PrintConfig.hpp>
+#include <libslic3r/Preset.hpp>
 #include <libslic3r/Utils.hpp>
 #include <memory>
 #include <slic3r/GUI/GUI_Utils.hpp>
@@ -705,6 +706,103 @@ TEST_CASE("Unavailable printer agents remain unresolved without a registered pro
     CHECK(config->option<ConfigOptionStrings>("plugins")->values.empty());
     config->option<ConfigOptionString>("printer_agent")->value = "missing-agent";
     CHECK(GUI::has_unresolved_plugin_capabilities(*config));
+}
+
+TEST_CASE("Registered printer agent references survive printer preset and combined manifest saves", "[PluginLifecycle][PluginManifest][PrinterManifestIntegration][Python]")
+{
+    ScopedPluginManager plugin_system;
+    if (!plugin_system.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+
+    ScopedDataDir data_dir_guard("printer-preset-agent-manifest");
+    write_plugin(data_dir_guard, "LifecycleTestAgent", PRINTER_AGENT_PLUGIN_SOURCE);
+    PluginManager& manager = PluginManager::instance();
+    install_agent_registry_wiring();
+    manager.discover_plugins(/*async=*/false, /*clear=*/true);
+    std::string error;
+    REQUIRE(load_and_wait(manager, "LifecycleTestAgent", error));
+    NetworkAgentFactory::register_python_plugin("LifecycleTestAgent");
+
+    const std::vector<std::string> agent_refs{"LifecycleTestAgent;;Lifecycle Test Agent"};
+    std::unique_ptr<DynamicPrintConfig> defaults(DynamicPrintConfig::new_from_defaults_keys(Preset::printer_options()));
+    DynamicPrintConfig printer(*defaults);
+    printer.option<ConfigOptionString>("printer_agent")->value = "lifecycle-test-agent";
+    printer.update_plugin_manifest();
+    CHECK(printer.option("plugins") == nullptr);
+    CHECK(printer.option<ConfigOptionStrings>("printer_plugins")->values == agent_refs);
+
+    // Save a child whose agent is inherited. Its diff has no printer_agent setting, so the
+    // serializer must resolve the reference against the complete preset, not the diff.
+    Preset child(Preset::TYPE_PRINTER, "Agent child");
+    child.file = (data_dir_guard.dir / "Agent child.json").string();
+    child.config = printer;
+    child.config.option<ConfigOptionString>("inherits")->value = "Agent parent";
+    REQUIRE(child.save(&printer));
+    std::ifstream saved_file(child.file);
+    const auto saved = nlohmann::json::parse(saved_file);
+    CHECK_FALSE(saved.contains("printer_agent"));
+    CHECK_FALSE(saved.contains("plugins"));
+    CHECK(saved.at("printer_plugins") == agent_refs);
+
+    Preset parent(Preset::TYPE_PRINTER, "Agent parent");
+    parent.config = printer;
+    child.config = *defaults;
+    child.reload(parent);
+    CHECK(child.config.opt_string("printer_agent") == "lifecycle-test-agent");
+    CHECK(child.config.option<ConfigOptionStrings>("printer_plugins")->values == agent_refs);
+    CHECK_FALSE(GUI::has_unresolved_plugin_capabilities(child.config));
+
+    // The full config applies the printer after the process; separate manifest keys must
+    // preserve the process reference while the printer agent is resolved by its ID.
+    DynamicPrintConfig full = DynamicPrintConfig::full_print_config();
+    full.option<ConfigOptionStrings>("slicing_pipeline_plugin")->values = {"Offline process capability"};
+    full.option<ConfigOptionStrings>("plugins")->values = {"ProcessPackage;;Offline process capability"};
+    full.apply(child.config);
+    full.update_plugin_manifest();
+    CHECK(full.option<ConfigOptionStrings>("plugins")->values ==
+          std::vector<std::string>{agent_refs.front(), "ProcessPackage;;Offline process capability"});
+
+    NetworkAgentFactory::register_all_agents();
+    full.option<ConfigOptionString>("printer_agent")->value = "orca";
+    full.update_plugin_manifest();
+    CHECK(full.option<ConfigOptionStrings>("plugins")->values ==
+          std::vector<std::string>{"ProcessPackage;;Offline process capability"});
+    CHECK_FALSE(GUI::has_unresolved_plugin_capabilities(full));
+    full.option<ConfigOptionString>("printer_agent")->value = "lifecycle-test-agent";
+    full.update_plugin_manifest();
+    CHECK(full.option<ConfigOptionStrings>("plugins")->values ==
+          std::vector<std::string>{agent_refs.front(), "ProcessPackage;;Offline process capability"});
+}
+
+TEST_CASE("Saved capability names cannot masquerade as built-in or missing printer agent IDs", "[PluginLifecycle][PluginManifest][PrinterManifestIntegration][Python]")
+{
+    ScopedPluginManager plugin_system;
+    if (!plugin_system.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+
+    const std::string target_id = GENERATE("orca", "missing-agent");
+    NetworkAgentFactory::register_all_agents();
+    ScopedDataDir data_dir_guard("printer-agent-saved-name-collision");
+    write_plugin(data_dir_guard, "SavedAgent", make_agent_plugin_source("Saved", target_id, "custom-agent"));
+    PluginManager& manager = PluginManager::instance();
+    install_agent_registry_wiring();
+    manager.discover_plugins(/*async=*/false, /*clear=*/true);
+    std::string error;
+    REQUIRE(load_and_wait(manager, "SavedAgent", error));
+    NetworkAgentFactory::register_python_plugin("SavedAgent");
+
+    std::unique_ptr<DynamicPrintConfig> config(DynamicPrintConfig::new_from_defaults_keys({"printer_agent", "printer_plugins"}));
+    config->option<ConfigOptionString>("printer_agent")->value = "custom-agent";
+    config->update_plugin_manifest();
+    CHECK(config->option<ConfigOptionStrings>("printer_plugins")->values ==
+          std::vector<std::string>{"SavedAgent;;" + target_id});
+
+    // The old manifest names the capability, not its runtime agent ID. Its name is no
+    // evidence that it provides another agent selected later, even when the strings match.
+    config->option<ConfigOptionString>("printer_agent")->value = target_id;
+    CHECK(GUI::has_unresolved_plugin_capabilities(*config) == (target_id != "orca"));
+    config->update_plugin_manifest();
+    CHECK(config->option<ConfigOptionStrings>("printer_plugins")->values.empty());
 }
 
 TEST_CASE("A duplicate printer-agent id is rejected without clobbering its owner", "[PluginLifecycle][Python]")

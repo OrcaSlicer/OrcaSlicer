@@ -1663,6 +1663,12 @@ std::string ConfigBase::plugin_reference(const std::string& capability_name, con
 {
     if (std::string ref = resolve_capability_fn(capability_name, plugin_type); !ref.empty())
         return ref;
+    // Printer connections store an agent ID, while a manifest entry carries a capability name.
+    // Matching those strings cannot identify an unregistered provider and can retain another
+    // agent's reference after a switch, including when selecting a built-in agent. The runtime
+    // registry is authoritative until the manifest can also retain the provider's agent ID.
+    if (plugin_type == "printer-connection")
+        return {};
     // A capability that is not loaded here (its plugin is not installed on this machine yet) keeps the
     // entry the manifest already holds, so saving the preset here does not drop the plugin that other
     // machines are offered to install.
