@@ -164,6 +164,12 @@ sends. It starts at a random point in the band at each launch, so a printer that
 does not take a new launch's commands for repeats. The Orca agent's connect requests keep their fixed
 ids in the band.
 
+The JSON commands the device layer sends are built in one place, `Utils/OpcpCommands`, with one
+builder per wire message grouped by the message's top-level namespace. `MachineObject` and the
+`DeviceCore` controls call the builders and keep their own gating and state updates; the builders hold
+the field names and types, which are the contract every agent translates. A test pins the exact text
+each command hands its agent, so moving a builder cannot change what a printer receives.
+
 ## Device ownership and stale responses
 
 Printer-agent ownership is represented by `printer_agent_id` on device records and `MachineObject`
