@@ -5,9 +5,12 @@
 #include <catch2/catch_all.hpp>
 
 #include <ios>
+#include <libslic3r/Config.hpp>
 #include <libslic3r/LifecycleEvents.hpp>
+#include <libslic3r/PrintConfig.hpp>
 #include <libslic3r/Utils.hpp>
 #include <memory>
+#include <slic3r/GUI/GUI_Utils.hpp>
 #include <slic3r/Utils/Http.hpp>
 #include <slic3r/Utils/NetworkAgentFactory.hpp>
 #include <slic3r/plugin/PluginDescriptor.hpp>
@@ -35,8 +38,11 @@
 #include <condition_variable>
 #include <cstddef>
 #include <fstream>
+#include <map>
 #include <mutex>
+#include <nlohmann/json.hpp>
 #include "slic3r/plugin/PythonPluginInterface.hpp"
+#include <sstream>
 #include <string>
 #include <thread>
 #include <utility>
@@ -516,6 +522,189 @@ TEST_CASE("A printer-agent plugin registers and deregisters with its lifecycle",
     CHECK(NetworkAgentFactory::is_printer_agent_registered("lifecycle-test-agent"));
     REQUIRE(manager.unload_plugin("LifecycleTestAgent"));
     CHECK_FALSE(NetworkAgentFactory::is_printer_agent_registered("lifecycle-test-agent"));
+}
+
+TEST_CASE("Printer agent settings resolve their registered plugin identity", "[PluginLifecycle][PluginManifest][Python]")
+{
+    ScopedPluginManager plugin_system;
+    if (!plugin_system.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+
+    const bool cloud = GENERATE(false, true);
+    const std::string cloud_uuid = "c3e01f78-2cc3-44d0-9ef5-1a6b7468fb62";
+    const std::string agent_key = cloud ? cloud_uuid : "LifecycleTestAgent";
+    ScopedDataDir data_dir_guard("printer-agent-manifest");
+    const fs::path agent_dir = write_plugin(data_dir_guard, "LifecycleTestAgent", PRINTER_AGENT_PLUGIN_SOURCE);
+    if (cloud) {
+        PluginInstallState state;
+        state.installed_from = "cloud";
+        state.cloud_uuid = cloud_uuid;
+        state.enabled = true;
+        REQUIRE(write_install_state(agent_dir, state));
+    }
+    write_plugin(data_dir_guard, "ProcessPlugin", R"PY(# /// script
+# requires-python = ">=3.12"
+# [tool.orcaslicer.plugin]
+# name = "Process Plugin"
+# version = "1.0.0"
+# ///
+import orca
+class ProcessCapability(orca.slicing.SlicingPipelineCapabilityBase):
+    def get_name(self): return "Process capability"
+    def execute(self, ctx): return orca.ExecutionResult.success()
+@orca.plugin
+class ProcessPackage(orca.base):
+    def register_capabilities(self): orca.register_capability(ProcessCapability)
+)PY");
+
+    PluginManager& manager = PluginManager::instance();
+    install_agent_registry_wiring();
+    manager.discover_plugins(/*async=*/false, /*clear=*/true);
+    std::string error;
+    REQUIRE(load_and_wait(manager, agent_key, error));
+    REQUIRE(load_and_wait(manager, "ProcessPlugin", error));
+    NetworkAgentFactory::register_python_plugin(agent_key);
+    REQUIRE(NetworkAgentFactory::is_printer_agent_registered("lifecycle-test-agent"));
+
+    std::unique_ptr<DynamicPrintConfig> config(DynamicPrintConfig::new_from_defaults_keys(
+        {"printer_agent", "slicing_pipeline_plugin", "plugins"}));
+    config->option<ConfigOptionString>("printer_agent")->value = "lifecycle-test-agent";
+    config->option<ConfigOptionStrings>("slicing_pipeline_plugin")->values = {"Process capability"};
+    const std::vector<std::string> expected{
+        cloud ? "Lifecycle Test Agent;" + cloud_uuid + ";Lifecycle Test Agent" : "LifecycleTestAgent;;Lifecycle Test Agent",
+        "ProcessPlugin;;Process capability"};
+
+    CHECK(config->unresolved_plugin_capabilities().empty());
+    CHECK_FALSE(GUI::has_unresolved_plugin_capabilities(*config));
+    config->update_plugin_manifest();
+    CHECK(config->option<ConfigOptionStrings>("plugins")->values == expected);
+
+    std::ostringstream serialized;
+    config->save_to_json(serialized, "agent project", "project", "1.0.0");
+    const auto saved = nlohmann::json::parse(serialized.str());
+    CHECK(saved.at("printer_agent") == "lifecycle-test-agent");
+    CHECK(saved.value("plugins", std::vector<std::string>{}) == expected);
+
+    ScopedTemporaryFile project_file(".json");
+    config->save_to_json(project_file.path().string(), "agent project", "project", "1.0.0");
+    DynamicPrintConfig reloaded;
+    ConfigSubstitutionContext substitutions(ForwardCompatibilitySubstitutionRule::Disable);
+    std::map<std::string, std::string> key_values;
+    std::string reason;
+    REQUIRE(reloaded.load_from_json(project_file.path().string(), substitutions, true, key_values, reason) == 0);
+    CHECK(reloaded.opt_string("printer_agent") == "lifecycle-test-agent");
+    CHECK(reloaded.option<ConfigOptionStrings>("plugins")->values == expected);
+
+    // The manager's existing API still resolves capability names, not agent IDs.
+    CHECK_FALSE(manager.resolve_capability_ref("lifecycle-test-agent", PluginCapabilityType::PrinterConnection).has_value());
+    CHECK(manager.resolve_capability_ref("Lifecycle Test Agent", PluginCapabilityType::PrinterConnection).has_value());
+    CHECK(manager.resolve_capability_ref("Process capability", PluginCapabilityType::SlicingPipeline).has_value());
+
+    const auto process = find_capability(manager, "ProcessPlugin", "Process capability");
+    REQUIRE(process);
+    manager.set_capability_enabled(process->identity(), false);
+    config->update_plugin_manifest();
+    CHECK(config->option<ConfigOptionStrings>("plugins")->values == expected);
+}
+
+TEST_CASE("Printer agent IDs cannot select another plugin with a matching capability name", "[PluginLifecycle][PluginManifest][Python]")
+{
+    ScopedPluginManager plugin_system;
+    if (!plugin_system.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+
+    ScopedDataDir data_dir_guard("printer-agent-name-collision");
+    write_plugin(data_dir_guard, "LifecycleTestAgent", PRINTER_AGENT_PLUGIN_SOURCE);
+    write_plugin(data_dir_guard, "OtherAgent", make_agent_plugin_source("Other", "lifecycle-test-agent", "other-agent"));
+    PluginManager& manager = PluginManager::instance();
+    install_agent_registry_wiring();
+    manager.discover_plugins(/*async=*/false, /*clear=*/true);
+    std::string error;
+    REQUIRE(load_and_wait(manager, "LifecycleTestAgent", error));
+    REQUIRE(load_and_wait(manager, "OtherAgent", error));
+    NetworkAgentFactory::register_python_plugin("LifecycleTestAgent");
+    NetworkAgentFactory::register_python_plugin("OtherAgent");
+
+    std::unique_ptr<DynamicPrintConfig> config(DynamicPrintConfig::new_from_defaults_keys({"printer_agent", "plugins"}));
+    config->option<ConfigOptionString>("printer_agent")->value = "lifecycle-test-agent";
+    config->update_plugin_manifest();
+    CHECK(config->option<ConfigOptionStrings>("plugins")->values ==
+          std::vector<std::string>{"LifecycleTestAgent;;Lifecycle Test Agent"});
+
+    config->option<ConfigOptionString>("printer_agent")->value = "other-agent";
+    config->update_plugin_manifest();
+    CHECK(config->option<ConfigOptionStrings>("plugins")->values ==
+          std::vector<std::string>{"OtherAgent;;lifecycle-test-agent"});
+}
+
+TEST_CASE("Built-in printer agents do not acquire plugin dependencies from capability names", "[PluginLifecycle][PluginManifest][Python]")
+{
+    ScopedPluginManager plugin_system;
+    if (!plugin_system.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+
+    NetworkAgentFactory::register_all_agents();
+    REQUIRE(NetworkAgentFactory::is_printer_agent_registered(ORCA_PRINTER_AGENT_ID));
+    ScopedDataDir data_dir_guard("printer-agent-built-in-manifest");
+    write_plugin(data_dir_guard, "BuiltinNameAgent", make_agent_plugin_source("BuiltinName", "orca", "custom-agent"));
+    PluginManager& manager = PluginManager::instance();
+    install_agent_registry_wiring();
+    manager.discover_plugins(/*async=*/false, /*clear=*/true);
+    std::string error;
+    REQUIRE(load_and_wait(manager, "BuiltinNameAgent", error));
+    NetworkAgentFactory::register_python_plugin("BuiltinNameAgent");
+
+    std::unique_ptr<DynamicPrintConfig> config(DynamicPrintConfig::new_from_defaults_keys({"printer_agent", "plugins"}));
+    for (const auto& agent : NetworkAgentFactory::get_registered_printer_agents()) {
+        if (agent.is_plugin())
+            continue;
+        INFO("built-in agent: " << agent.id);
+        config->option<ConfigOptionString>("printer_agent")->value = agent.id;
+        config->update_plugin_manifest();
+        CHECK(config->option<ConfigOptionStrings>("plugins")->values.empty());
+        CHECK_FALSE(GUI::has_unresolved_plugin_capabilities(*config));
+    }
+    config->option<ConfigOptionString>("printer_agent")->value.clear();
+    CHECK(config->unresolved_plugin_capabilities().empty());
+}
+
+TEST_CASE("Unavailable printer agents remain unresolved without a registered provider", "[PluginLifecycle][PluginManifest][Python]")
+{
+    ScopedPluginManager plugin_system;
+    if (!plugin_system.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+
+    ScopedDataDir data_dir_guard("printer-agent-unavailable-manifest");
+    write_plugin(data_dir_guard, "LifecycleTestAgent", PRINTER_AGENT_PLUGIN_SOURCE);
+    PluginManager& manager = PluginManager::instance();
+    install_agent_registry_wiring();
+    manager.discover_plugins(/*async=*/false, /*clear=*/true);
+    std::string error;
+    REQUIRE(load_and_wait(manager, "LifecycleTestAgent", error));
+    NetworkAgentFactory::register_python_plugin("LifecycleTestAgent");
+    const auto capability = find_capability(manager, "LifecycleTestAgent", "Lifecycle Test Agent");
+    REQUIRE(capability);
+
+    std::unique_ptr<DynamicPrintConfig> config(DynamicPrintConfig::new_from_defaults_keys({"printer_agent", "plugins"}));
+    config->option<ConfigOptionString>("printer_agent")->value = "lifecycle-test-agent";
+    CHECK_FALSE(GUI::has_unresolved_plugin_capabilities(*config));
+
+    manager.set_capability_enabled(capability->identity(), false);
+    CHECK_FALSE(NetworkAgentFactory::is_printer_agent_registered("lifecycle-test-agent"));
+    CHECK(GUI::has_unresolved_plugin_capabilities(*config));
+    // Disabled capabilities remain name-resolvable in the manager, but the agent registry
+    // deliberately no longer exposes their IDs. This fix does not add durable ID metadata.
+    CHECK(manager.resolve_capability_ref("Lifecycle Test Agent", PluginCapabilityType::PrinterConnection).has_value());
+
+    manager.set_capability_enabled(capability->identity(), true);
+    NetworkAgentFactory::register_python_plugin("LifecycleTestAgent");
+    CHECK_FALSE(GUI::has_unresolved_plugin_capabilities(*config));
+    REQUIRE(manager.unload_plugin("LifecycleTestAgent"));
+    CHECK(GUI::has_unresolved_plugin_capabilities(*config));
+    config->update_plugin_manifest();
+    CHECK(config->option<ConfigOptionStrings>("plugins")->values.empty());
+    config->option<ConfigOptionString>("printer_agent")->value = "missing-agent";
+    CHECK(GUI::has_unresolved_plugin_capabilities(*config));
 }
 
 TEST_CASE("A duplicate printer-agent id is rejected without clobbering its owner", "[PluginLifecycle][Python]")

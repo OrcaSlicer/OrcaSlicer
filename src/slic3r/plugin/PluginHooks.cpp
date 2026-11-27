@@ -15,6 +15,7 @@
 #include "libslic3r_version.h"
 #include "slic3r/GUI/I18N.hpp"
 #include "slic3r/GUI/format.hpp"
+#include "slic3r/Utils/NetworkAgentFactory.hpp"
 
 #include <boost/log/trivial.hpp>
 
@@ -30,13 +31,20 @@
 namespace Slic3r::plugin_hooks {
 namespace {
 
-// Manifest resolver: turns the bare capability name a preset stores into the full
+// Manifest resolver: turns a plugin-backed setting's value into the full
 // "name;uuid;capability" reference the dispatchers consume (see
 // ConfigBase::collect_plugin_manifest / update_plugin_manifest).
 void install_capability_resolver()
 {
     ConfigBase::set_resolve_capability_fn([](const std::string& cap_name, const std::string& cap_type) {
-        const auto ref = PluginManager::instance().resolve_capability_ref(cap_name, plugin_capability_type_from_string(cap_type));
+        const auto type = plugin_capability_type_from_string(cap_type);
+        // printer_agent stores AgentInfo::id, not the capability name. The registry already
+        // records its provider's full reference. Built-ins have no provider; disabled, unloaded
+        // and missing plugin agents remain unresolved because their registration is absent.
+        if (type == PluginCapabilityType::PrinterConnection)
+            return NetworkAgentFactory::get_printer_agent_plugin_identifier(cap_name);
+
+        const auto ref = PluginManager::instance().resolve_capability_ref(cap_name, type);
         return ref ? create_full_ref(*ref) : std::string();
     });
 }
