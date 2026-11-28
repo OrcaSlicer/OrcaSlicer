@@ -598,6 +598,7 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         static const std::string VFlush_Start_Tag;
         static const std::string VFlush_End_Tag;
         static const std::string External_Purge_Tag;
+        static const std::string Internal_Flush_Length_Tag;
     public:
         // Size of the blocks the post-processing passes write the G-code in
         static constexpr size_t Output_Block_Size = 65536;
@@ -1261,6 +1262,9 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         bool m_wiping;
         bool m_flushing; // mark a section with real flush
         bool m_virtual_flushing; // mark a section with virtual flush, only for statistics
+        bool m_internal_flush_parse_comments{true};
+        float m_internal_flush_fixed_length{0.0f};
+        float m_internal_flush_multiplier{0.0f};
         bool m_wipe_tower;
         // Current-section SKIPPABLE state. Set by process_tags when inside a SKIPPABLE_* region;
         // stamped onto each TimeBlock. The shipping time_lapse_gcode template emits SKIPPABLE_*

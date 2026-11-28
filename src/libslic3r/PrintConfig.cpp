@@ -3424,6 +3424,29 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat { 0. });
 
+    def = this->add("machine_internal_flush_parse_comments", coBool);
+    def->label = L("Count commented purge in flush block");
+    def->tooltip = L("Count commented G0/G1 E<length> extrusions (such as ;;; G1 E...) inside ; FLUSH_START ... ; FLUSH_END toward flushed filament statistics (used by closed-firmware printers like Anycubic Kobra X).");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(true));
+
+    def = this->add("machine_internal_flush_fixed_length", coFloat);
+    def->label = L("Internal firmware flush fixed length");
+    def->tooltip = L("Fixed filament length extruded internally by closed firmware on each filament change (e.g. loading/priming purge not emitted as G1 E moves). Added to flushed filament statistics at ; FLUSH_END.");
+    def->sidetext = L("mm");
+    def->min = 0;
+    def->max = 1000;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0.0));
+
+    def = this->add("machine_internal_flush_multiplier", coFloat);
+    def->label = L("Internal firmware flush multiplier");
+    def->tooltip = L("Multiplier applied to slicer-calculated flush_length for closed-firmware printers that perform flushing internally without emitting G1 E moves (e.g. 1.0 counts 100% of flush_length).");
+    def->min = 0;
+    def->max = 5;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0.0));
+
 
     def = this->add("support_object_skip_flush", coBool);
     def->set_default_value(new ConfigOptionBool(false));
