@@ -934,7 +934,7 @@ PresetsConfigSubstitutions PresetBundle::load_presets(AppConfig &config, Forward
     try {
         const std::string user_dir_name = dir_user_presets.empty() ? DEFAULT_USER_FOLDER_NAME : dir_user_presets;
         HardwareRegistry::global().load(
-            std::filesystem::path(Slic3r::resources_dir()) / "profiles" / "hardware",
+            std::filesystem::path(Slic3r::resources_dir()) / "hardware",
             std::filesystem::path(Slic3r::data_dir()) / "user" / user_dir_name / "hardware");
     } catch (const std::exception &ex) {
         BOOST_LOG_TRIVIAL(warning) << "HardwareRegistry load failed: " << ex.what();
