@@ -3,6 +3,7 @@
 #include "PresetHints.hpp"
 #include "libslic3r/IMEXHelpers.hpp"
 #include "libslic3r/PresetBundle.hpp"
+#include "libslic3r/HardwareRegistry.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/BeltTransform.hpp"
 #include "libslic3r/FilamentMixer.hpp"
@@ -145,7 +146,7 @@ int mode_to_selection(ConfigOptionMode mode)
 // Forward declaration for early use; definitions live later in this translation unit.
 static void validate_custom_gcode_cb(Tab* tab, const wxString& title, const t_config_option_key& opt_key, const boost::any& value);
 
-static const std::vector<std::string> plate_keys = { "curr_bed_type", "skirt_start_angle", "first_layer_print_sequence", "first_layer_sequence_choice", "other_layers_print_sequence", "other_layers_sequence_choice", "print_sequence", "spiral_mode"};
+static const std::vector<std::string> plate_keys = { "curr_bed_type", "custom_bed_plate_id", "custom_hotend_id", "skirt_start_angle", "first_layer_print_sequence", "first_layer_sequence_choice", "other_layers_print_sequence", "other_layers_sequence_choice", "print_sequence", "spiral_mode"};
 
 static std::pair<std::string, std::string> extruder_variant_keys[]{
     {},                                                  // invalid
@@ -3628,6 +3629,38 @@ void TabPrint::toggle_options()
         const auto &printer_config = m_preset_bundle->printers.get_edited_preset().config;
         toggle_option("curr_bed_type", m_preset_bundle->is_bbl_vendor() || printer_config.opt_bool("support_multi_bed_types"), -1,
             _L("The selected printer does not support multiple bed types."));
+
+        auto populate_hw_choice = [this](const char *opt_key, const std::vector<std::pair<std::string, std::string>> &entries) {
+            Field *hw_field = m_active_page->get_field(opt_key);
+            if (auto choice = dynamic_cast<Choice *>(hw_field)) {
+                auto &opt = const_cast<ConfigOptionDef &>(hw_field->m_opt);
+                auto  cb  = dynamic_cast<ComboBox *>(choice->window);
+                if (!cb) return;
+                auto current_val = cb->GetValue();
+                opt.enum_values.clear();
+                opt.enum_labels.clear();
+                cb->Clear();
+                opt.enum_values.emplace_back("");
+                opt.enum_labels.emplace_back(L("Default (Slicer)"));
+                cb->Append(_L("Default (Slicer)"));
+                for (const auto &[id, label] : entries) {
+                    opt.enum_values.push_back(id);
+                    opt.enum_labels.push_back(label);
+                    cb->Append(wxString::FromUTF8(label));
+                }
+                cb->SetValue(current_val);
+            }
+        };
+
+        std::vector<std::pair<std::string, std::string>> plate_entries;
+        for (const auto &[id, p] : HardwareRegistry::global().plates())
+            plate_entries.emplace_back(id, p.name);
+        populate_hw_choice("custom_bed_plate_id", plate_entries);
+
+        std::vector<std::pair<std::string, std::string>> hotend_entries;
+        for (const auto &[id, h] : HardwareRegistry::global().hotends())
+            hotend_entries.emplace_back(id, h.name);
+        populate_hw_choice("custom_hotend_id", hotend_entries);
     }
 
     Field *field = m_active_page->get_field("support_style");
@@ -4162,6 +4195,8 @@ void TabPrintPlate::build()
         global_bed_type = BedType(global_bed_type - 1);
         m_config->set_key_value("curr_bed_type", new ConfigOptionEnum<BedType>(global_bed_type));
     }
+    m_config->option("custom_bed_plate_id", true);
+    m_config->option("custom_hotend_id", true);
     m_config->option("first_layer_sequence_choice", true);
     m_config->option("first_layer_print_sequence", true);
     m_config->option("other_layers_print_sequence", true);
@@ -4170,6 +4205,8 @@ void TabPrintPlate::build()
     auto page = add_options_page(L("Plate Settings"), "empty");
     auto optgroup = page->new_optgroup("");
     optgroup->append_single_option_line("curr_bed_type");
+    optgroup->append_single_option_line("custom_bed_plate_id");
+    optgroup->append_single_option_line("custom_hotend_id");
     optgroup->append_single_option_line("skirt_start_angle");
     optgroup->append_single_option_line("print_sequence");
     optgroup->append_single_option_line("spiral_mode");

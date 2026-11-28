@@ -18,6 +18,7 @@
 #include "GCode/WipePathHelpers.hpp"
 #include "GCodeReader.hpp"
 #include "GCodeWriter.hpp"
+#include "HardwareRegistry.hpp"
 #include "Point.hpp"
 #include "Line.hpp"
 #include "ObjectID.hpp"
@@ -5558,6 +5559,14 @@ void GCode::print_machine_envelope(GCodeOutputStream &file, Print &print)
 // BBS
 int GCode::get_bed_temperature(const int extruder_id, const bool is_first_layer, const BedType bed_type) const
 {
+    const std::string &custom_plate_id = m_config.custom_bed_plate_id.value;
+    if (!custom_plate_id.empty()) {
+        const std::string filament_type = m_config.filament_type.get_at(extruder_id);
+        if (auto override_temp = HardwareRegistry::global().resolve_bed_temp_c(
+                custom_plate_id, filament_type, is_first_layer)) {
+            return *override_temp;
+        }
+    }
     std::string bed_temp_key = is_first_layer ? get_bed_temp_1st_layer_key(bed_type) : get_bed_temp_key(bed_type);
     const ConfigOptionInts* bed_temp_opt = m_config.option<ConfigOptionInts>(bed_temp_key);
     return bed_temp_opt->get_at(extruder_id);

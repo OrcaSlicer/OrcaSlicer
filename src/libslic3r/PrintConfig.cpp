@@ -1493,6 +1493,20 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Default bed type");
     def->tooltip = L("Default bed type for the printer (supports both numeric and string format).");
     def->mode = comAdvanced;
+
+    def = this->add("custom_bed_plate_id", coString);
+    def->label = L("Custom build plate");
+    def->tooltip = L("Optional third-party build plate profile ID from HardwareRegistry.");
+    def->gui_type = ConfigOptionDef::GUIType::select_open;
+    def->mode = comSimple;
+    def->set_default_value(new ConfigOptionString(""));
+
+    def = this->add("custom_hotend_id", coString);
+    def->label = L("Custom hotend / nozzle");
+    def->tooltip = L("Optional aftermarket hotend profile ID from HardwareRegistry.");
+    def->gui_type = ConfigOptionDef::GUIType::select_open;
+    def->mode = comSimple;
+    def->set_default_value(new ConfigOptionString(""));
     def->set_default_value(new ConfigOptionString());
 
     // BBS
