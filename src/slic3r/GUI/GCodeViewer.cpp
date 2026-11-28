@@ -6058,8 +6058,12 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
         }
     }
     // Custom G-code overview
-    const auto custom_gcode_per_print_z = displayed_layer_events();
-    if (custom_gcode_per_print_z.size() != 0) {
+    const bool sequential = m_layers_slider->is_sequential();
+    const auto &instance_events = m_layers_slider->instance_events();
+    std::vector<CustomGCode::Item> events_by_z;
+    if (!sequential)
+        events_by_z = displayed_layer_events();
+    if (sequential ? !instance_events.empty() : !events_by_z.empty()) {
         float max_len = window_padding + 2 * ImGui::GetStyle().ItemSpacing.x;
         ImGui::Spacing();
         // Title Line
@@ -6092,17 +6096,12 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
         ImGui::SameLine(max_len*1.5);
         imgui.title(cgcode_time_str, false);
 
-        // ORCA: Get layer Zs as doubles
-        std::vector<double> layer_zs = get_layers_zs();
-        // loop invariant, same reason as the layer Zs above
         const std::vector<float> layer_times = m_viewer.get_layers_estimated_times();
-
-        auto instance_event = m_layers_slider->instance_events().begin();
-        for (const auto &custom_gcode : custom_gcode_per_print_z) {
+        const auto render_event = [&](int layer, CustomGCode::Type type) {
             ImGui::Dummy({window_padding, window_padding});
             ImGui::SameLine();
 
-            switch (custom_gcode.type) {
+            switch (type) {
             case CustomGCode::PausePrint: imgui.text(cgcode_pause_str); break;
             case CustomGCode::Template: imgui.text(cgcode_template_str); break;
             case CustomGCode::ToolChange: imgui.text(cgcode_toolchange_str); break;
@@ -6111,7 +6110,6 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
             }
             ImGui::SameLine(max_len);
             char buf[64];
-            int layer = m_layers_slider->is_sequential() ? (instance_event++)->first : find_close_layer_idx(layer_zs, custom_gcode.print_z, epsilon());
             ::sprintf(buf, "%d", layer + 1); // +1 because layer 0 is the first layer
             imgui.text(buf);
             ImGui::SameLine(max_len * 1.5);
@@ -6124,7 +6122,14 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
                 }
             }
             imgui.text(short_time(get_time_dhms(custom_gcode_time)));
-
+        };
+        if (sequential) {
+            for (const auto &[layer, event] : instance_events)
+                render_event(layer, event.type);
+        } else {
+            const auto layer_zs = get_layers_zs();
+            for (const auto &event : events_by_z)
+                render_event(find_close_layer_idx(layer_zs, event.print_z, epsilon()), event.type);
         }
     }
 
