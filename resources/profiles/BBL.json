@@ -8704,6 +8704,10 @@
 			"sub_path": "filament/Bambu PETG-CF @BBL A1M 0.4 nozzle.json"
 		},
 		{
+			"name": "Push Plastic PETG @BBL H3C",
+			"sub_path": "filament/Push Plastic PETG @BBL H3C.json"
+		},
+		{
 			"name": "PolyLite PETG @BBL A1M 0.2 nozzle",
 			"sub_path": "filament/PolyLite PETG @BBL A1M 0.2 nozzle.json"
 		},
@@ -10630,6 +10634,10 @@
 		{
 			"name": "0.56mm Standard @BBL X1C 0.8 nozzle",
 			"sub_path": "process/0.56mm Standard @BBL X1C 0.8 nozzle.json"
+		},
+		{
+			"name": "0.20mm Push Plastic PETG @BBL H3C",
+			"sub_path": "process/0.20mm Push Plastic PETG @BBL H3C.json"
 		}
 	]
 }
