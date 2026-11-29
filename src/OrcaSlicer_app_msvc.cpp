@@ -224,7 +224,7 @@ static void bind_child_processes_to_lifetime_when_debugging()
         ::CloseHandle(job);
         return;
     }
-    // The job handle is intentionally never closed. The OS closes it when this process terminates
+    // The job handle is intentionally never closed. The OS closes it when this process terminates.
 }
 
 extern "C" {
