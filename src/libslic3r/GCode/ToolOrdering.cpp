@@ -451,15 +451,19 @@ bool ToolOrdering::insert_wipe_tower_extruder()
     return changed;
 }
 
-// Full-height independent towers: every tower gets a layer on every object layer, which needs a
+// Independent towers: every tower gets a layer on every object layer it spans, which needs a
 // change onto one of its filaments wherever none of them prints. The extruder appended here only
 // purges on the tower; the toolchange it causes is the price of a tower that follows the object.
+// Without it a tower only grows on the layers its filaments print, falls behind the print, and the
+// nozzle has to travel down past taller printed parts to reach it.
+// Full height: every object layer. Otherwise: every layer up to the last tool change, i.e. the
+// layers that already carry wipe tower partitions.
 bool ToolOrdering::insert_independent_tower_group_extruders()
 {
     const PrintConfig *config = m_print_config_ptr;
-    if (!config || !config->enable_prime_tower || !config->prime_tower_independent || config->prime_tower_multimaterial ||
-        !config->prime_tower_independent_full_height)
+    if (!config || !config->enable_prime_tower || !config->prime_tower_independent || config->prime_tower_multimaterial)
         return false;
+    const bool full_height = config->prime_tower_independent_full_height;
 
     // Filaments used anywhere on the plate; the groups are formed over these.
     std::vector<unsigned int> used;
@@ -483,7 +487,7 @@ bool ToolOrdering::insert_independent_tower_group_extruders()
 
     bool changed = false;
     for (LayerTools &lt : m_layer_tools) {
-        if (lt.extruders.empty() || !(lt.has_object || lt.has_support))
+        if (lt.extruders.empty() || !(lt.has_object || lt.has_support) || (!full_height && lt.wipe_tower_partitions == 0))
             continue;
         for (size_t gi = 0; gi < group_ids.size(); ++gi) {
             bool present = false;
