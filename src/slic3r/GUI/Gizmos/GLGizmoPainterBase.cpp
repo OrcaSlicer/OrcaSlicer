@@ -851,9 +851,9 @@ bool GLGizmoPainterBase::gizmo_event(SLAGizmoEventType action, const Vec2d& mous
             }
 
             if (m_tool_type == ToolType::BUCKET_FILL || m_tool_type == ToolType::SMART_FILL) {
-                // Connected has no setting to change
+                // Connected has no setting to change, so the wheel zooms
                 if (m_fill_mode == FillMode::Connected)
-                    return true;
+                    return false;
                 if (m_fill_mode == FillMode::Planar)
                     m_planar_fill_offset = action == SLAGizmoEventType::MouseWheelDown ? std::max(m_planar_fill_offset - PlanarFillOffsetStep, PlanarFillOffsetMin)
                                                                                       : std::min(m_planar_fill_offset + PlanarFillOffsetStep, PlanarFillOffsetMax);
