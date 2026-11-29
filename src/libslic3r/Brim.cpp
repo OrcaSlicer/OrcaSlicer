@@ -528,60 +528,106 @@ static EarSprue ear_sprue(const PrintObjectConfig &config)
 }
 
 //ORCA: Finds the point of `outline` closest to `pt` and the direction pointing away from the
-// material there: the edge normal, or the bisector of both edge normals at a vertex.
+// material there: the outline's edge normals averaged over `reach` of outline on either side, weighted
+// by length. On a straight edge that is the edge normal, at a corner the bisector. Averaging rather
+// than taking the nearest edge keeps a point a hair off a corner, or a corner the slicing rounded,
+// on the bisector, so the gizmo's outline and the slicer's place an ear alike.
 // Polygons follow the ExPolygon orientation (material on the left of each edge).
 // `back` is how far, in multiples of the strip half-width, a strip along that direction has to
 // reach back into the material so that both edges of the corner close it without a notch.
-static Vec2d ear_direction(const Polygons &outline, const Point &pt, Point &closest, double &back)
+static Vec2d ear_direction(const Polygons &outline, const Point &pt, double reach, Point &closest, double &back)
 {
-    double best = std::numeric_limits<double>::max();
-    Vec2d  dir  = Vec2d::Zero();
     closest = pt;
     back    = 1.;
     const Vec2d p = pt.cast<double>();
-    for (const Polygon &poly : outline) {
-        const Points &pts = poly.points;
-        const size_t  n   = pts.size();
-        if (n < 3)
+    double         best = std::numeric_limits<double>::max();
+    const Polygon *poly = nullptr;
+    size_t         seg  = 0;
+    double         t    = 0.;
+    for (const Polygon &candidate : outline) {
+        const Points &pts = candidate.points;
+        if (pts.size() < 3)
             continue;
-        auto edge_normal = [&pts, n](size_t i) {
-            const Vec2d e = (pts[(i + 1) % n] - pts[i]).cast<double>();
-            return Vec2d(e.y(), -e.x()).normalized();
-        };
-        for (size_t i = 0; i < n; ++i) {
+        for (size_t i = 0; i < pts.size(); ++i) {
             const Vec2d  a    = pts[i].cast<double>();
-            const Vec2d  e    = pts[(i + 1) % n].cast<double>() - a;
+            const Vec2d  e    = pts[(i + 1) % pts.size()].cast<double>() - a;
             const double len2 = e.squaredNorm();
             if (len2 <= 0.)
                 continue;
-            const double t = std::clamp((p - a).dot(e) / len2, 0., 1.);
-            const double d = (a + t * e - p).squaredNorm();
-            if (d >= best)
-                continue;
-            best    = d;
-            closest = Point(Vec2d(a + t * e));
-            if (t > 0. && t < 1.) {
-                dir  = edge_normal(i);
-                back = 1.;
-                continue;
+            const double ti = std::clamp((p - a).dot(e) / len2, 0., 1.);
+            const double d  = (a + ti * e - p).squaredNorm();
+            if (d < best) {
+                best = d;
+                poly = &candidate;
+                seg  = i;
+                t    = ti;
             }
-            const size_t v  = t == 0. ? i : (i + 1) % n;
-            const Vec2d  n1 = edge_normal((v + n - 1) % n);
-            const Vec2d  n2 = edge_normal(v);
-            const Vec2d  b  = n1 + n2;
-            if (b.squaredNorm() < EPSILON) { // degenerate spike, the edges fold back on each other
-                dir  = Vec2d(-n2.y(), n2.x());
-                back = 1.;
-                continue;
-            }
-            // The strip side at half-width h meets an edge h * tan(alpha/2) behind the vertex,
-            // alpha being the angle between the two edge normals.
-            const double cos_half = 0.5 * b.norm();
-            dir  = b.normalized();
-            back = std::clamp(std::sqrt(std::max(0., 1. - cos_half * cos_half)) / cos_half, 1., 8.);
         }
     }
-    return dir;
+    if (poly == nullptr)
+        return Vec2d::Zero();
+
+    const Points &pts = poly->points;
+    const size_t  n   = pts.size();
+    const Vec2d   a   = pts[seg].cast<double>();
+    const Vec2d   q   = a + t * (pts[(seg + 1) % n].cast<double>() - a);
+    closest           = Point(q);
+
+    double perimeter = 0.;
+    for (size_t i = 0; i < n; ++i)
+        perimeter += (pts[(i + 1) % n] - pts[i]).cast<double>().norm();
+    reach = std::min(std::max(reach, 0.), 0.5 * perimeter);
+
+    // Walks `reach` along the outline from q, forward or backward, adding each edge's outward normal
+    // times the length covered. Returns the normal of the last edge reached and where the walk ended.
+    Vec2d sum = Vec2d::Zero();
+    auto  walk = [&](bool forward, Vec2d &end) {
+        Vec2d  last = Vec2d::Zero();
+        Vec2d  from = q;
+        double left = reach;
+        size_t i    = seg;
+        end         = q;
+        for (size_t steps = 0; steps <= n; ++steps) {
+            const Vec2d  to  = (forward ? pts[(i + 1) % n] : pts[i]).cast<double>();
+            const Vec2d  e   = (pts[(i + 1) % n] - pts[i]).cast<double>();
+            const double len = (to - from).norm();
+            if (e.squaredNorm() > 0.) {
+                const Vec2d  normal = Vec2d(e.y(), -e.x()).normalized();
+                const double used   = std::min(len, left);
+                if (used > 0. || last.isZero()) {
+                    sum += normal * used;
+                    last = normal;
+                }
+                if (len > 0.)
+                    end = from + (to - from) * (used / len);
+                left -= used;
+            }
+            if (left <= 0.)
+                break;
+            from = to;
+            i    = forward ? (i + 1) % n : (i + n - 1) % n;
+        }
+        return last;
+    };
+    Vec2d       end_back, end_fwd;
+    const Vec2d n1 = walk(false, end_back);
+    const Vec2d n2 = walk(true, end_fwd);
+
+    Vec2d dir = sum;
+    if (dir.squaredNorm() < EPSILON * reach * reach) {
+        // A spike thinner than the reach: its sides cancel. Point out of the tip, away from where the
+        // walks along both sides ended.
+        dir = q - 0.5 * (end_back + end_fwd);
+        if (dir.squaredNorm() <= 0.)
+            dir = n2;
+    }
+    if (dir.squaredNorm() <= 0.)
+        return Vec2d::Zero();
+    // The strip side at half-width h meets an edge h * tan(alpha/2) behind the corner, alpha being the
+    // angle between the normals of the edges on either side.
+    const double cos_half = 0.5 * (n1 + n2).norm();
+    back = cos_half < 1. / 8. ? 8. : std::clamp(std::sqrt(std::max(0., 1. - cos_half * cos_half)) / cos_half, 1., 8.);
+    return dir.normalized();
 }
 
 BrimEar place_brim_ear(const Polygons &outline, const Point &pt, coord_t radius, coord_t sprue_length, coord_t sprue_width)
@@ -592,7 +638,7 @@ BrimEar place_brim_ear(const Polygons &outline, const Point &pt, coord_t radius,
     ear.dir    = Vec2d::Zero();
     if (sprue_length > 0 && sprue_width > 0) {
         double back = 1.;
-        ear.dir = ear_direction(outline, pt, ear.base, back);
+        ear.dir = ear_direction(outline, pt, 0.5 * sprue_width, ear.base, back);
         if (ear.dir.isZero())
             ear.base = pt;
         else {
