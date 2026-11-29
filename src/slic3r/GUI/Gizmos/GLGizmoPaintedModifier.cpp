@@ -70,6 +70,7 @@ bool GLGizmoPaintedModifier::on_init()
     m_shortcuts_brush      = {add_shortcut, remove_shortcut, {ctrl + _L("Mouse wheel"), m_desc["cursor_size"]}};
     m_shortcuts_triangle   = {add_shortcut, remove_shortcut};
     m_shortcuts_smart_fill = {add_shortcut, remove_shortcut, {ctrl + _L("Mouse wheel"), m_desc["smart_fill_angle"]}};
+    m_shortcuts_planar_fill = {add_shortcut, remove_shortcut, {ctrl + _L("Mouse wheel"), m_desc["planar_fill_offset"]}};
     return true;
 }
 
@@ -122,7 +123,7 @@ void GLGizmoPaintedModifier::render_tooltip_button(float x, float y)
     auto get_shortcuts = [this]() -> std::vector<std::pair<wxString, wxString>> {
         switch (m_tool_type) {
         case ToolType::BRUSH: return m_cursor_type == TriangleSelector::POINTER ? m_shortcuts_triangle : m_shortcuts_brush;
-        case ToolType::SMART_FILL: return m_shortcuts_smart_fill;
+        case ToolType::SMART_FILL: return m_fill_mode == FillMode::Planar ? m_shortcuts_planar_fill : m_shortcuts_smart_fill;
         default: return {};
         }
     };

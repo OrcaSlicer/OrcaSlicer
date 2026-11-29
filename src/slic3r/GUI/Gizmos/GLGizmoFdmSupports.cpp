@@ -152,6 +152,13 @@ bool GLGizmoFdmSupports::on_init()
         {ctrl + _L("Mouse wheel"),  m_desc["smart_fill_angle"]}
     };
 
+    m_shortcuts_planar_fill = {
+        enforce_shortcut, 
+        block_shortcut, 
+        remove_shortcut,
+        {ctrl + _L("Mouse wheel"),  m_desc["planar_fill_offset"]}
+    };
+
     m_shortcuts_gap_fill = {
         {ctrl + _L("Mouse wheel"), _L("Gap area")}
     };
@@ -506,7 +513,7 @@ void GLGizmoFdmSupports::render_tooltip_button(float x, float y) {
             case ImGui::SphereButtonIcon:
                 return m_shortcuts_brush;
             case ImGui::FillButtonIcon:
-                return m_shortcuts_bucket_fill;
+                return m_fill_mode == FillMode::Planar ? m_shortcuts_planar_fill : m_shortcuts_bucket_fill;
             case ImGui::GapFillIcon:
                 return m_shortcuts_gap_fill;
             default:

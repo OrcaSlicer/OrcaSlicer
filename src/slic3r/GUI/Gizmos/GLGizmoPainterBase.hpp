@@ -326,6 +326,7 @@ protected:
     static constexpr float SmartFillAngleStep = 1.f;
     static constexpr float PlanarFillOffsetMin = 0.f;  // ORCA
     static constexpr float PlanarFillOffsetMax = 10.f; // ORCA
+    static constexpr float PlanarFillOffsetStep = .1f; // ORCA Ctrl + mouse wheel
 
     // Orca: paint behavior enchancement
     bool m_vertical_only = false;
