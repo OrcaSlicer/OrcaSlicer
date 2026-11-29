@@ -1,0 +1,29 @@
+{
+	"type": "filament",
+	"name": "Push Plastic PETG @Prusa MK4S HF0.4",
+	"inherits": "Generic PETG @Prusa MK4S HF0.4",
+	"from": "system",
+	"setting_id": "UXAq3Lq0jbAzVCgL",
+	"filament_id": "OFAC57mK",
+	"instantiation": "true",
+	"filament_vendor": [
+		"Push Plastic"
+	],
+	"filament_type": [
+		"PETG"
+	],
+	"filament_max_volumetric_speed": [
+		"14"
+	],
+	"nozzle_temperature": "270",
+	"nozzle_temperature_initial_layer": "270",
+	"nozzle_temperature_range_high": [
+		"280"
+	],
+	"nozzle_temperature_range_low": [
+		"250"
+	],
+	"compatible_printers": [
+		"Prusa MK4S HF0.4 nozzle"
+	]
+}
