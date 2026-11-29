@@ -25,7 +25,7 @@
 #include <wx/event.h>
 #include <utility>
 #include <wx/anybutton.h>
-#include <wx/spinctrl.h>
+#include "slic3r/GUI/Widgets/SpinInput.hpp"
 #include <wx/panel.h>
 #include <wx/notebook.h>
 #include <wx/listbook.h>
@@ -709,8 +709,8 @@ private:
 
     struct CustomPlateTempCtrl {
         std::string plate_id;
-        wxSpinCtrl* first_layer {nullptr};
-        wxSpinCtrl* other_layers {nullptr};
+        ::SpinInput* first_layer {nullptr};
+        ::SpinInput* other_layers {nullptr};
     };
     std::vector<CustomPlateTempCtrl> m_custom_plate_temp_ctrls;
     void update_custom_plate_temp_ctrls();

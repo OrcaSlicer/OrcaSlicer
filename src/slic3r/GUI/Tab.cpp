@@ -23,7 +23,7 @@
 #include <cassert>
 #include "slic3r/GUI/Widgets/StateColor.hpp"
 #include "slic3r/GUI/Widgets/TextInput.hpp"
-#include <wx/spinctrl.h>
+#include "slic3r/GUI/Widgets/SpinInput.hpp"
 #include <memory>
 #include "slic3r/GUI/Field.hpp"
 #include <map>
@@ -4997,21 +4997,40 @@ void TabFilament::build()
             line.label_path = "material_temperatures#bed";
             line.widget = [this, pid](wxWindow *parent) -> wxSizer * {
                 auto *sizer = new wxBoxSizer(wxHORIZONTAL);
+                const wxColour sublabel_col = StateColor::darkModeColorFor(wxColour("#6B6B6B"));
+                const wxSize spin_sz(FromDIP(98), FromDIP(24));
+                const wxString deg_c = wxString::FromUTF8("\xc2\xb0" "C");
+
                 auto *lbl_first = new wxStaticText(parent, wxID_ANY, _L("First layer"));
-                auto *spin_first = new wxSpinCtrl(parent, wxID_ANY, "0", wxDefaultPosition, wxSize(FromDIP(72), -1), wxSP_ARROW_KEYS, 0, 300, 0);
-                auto *lbl_c1 = new wxStaticText(parent, wxID_ANY, wxString::FromUTF8("\xc2\xb0" "C"));
+                lbl_first->SetForegroundColour(sublabel_col);
+                lbl_first->SetMinSize(wxSize(FromDIP(72), -1));
+
+                auto *spin_first = new ::SpinInput(parent, "", deg_c, wxDefaultPosition, spin_sz, wxSP_ARROW_KEYS, 0, 300, 0);
+                spin_first->SetSize(spin_sz);
+                spin_first->SetRange(0, 300);
+#ifndef __WXOSX__
+                spin_first->SetBackgroundStyle(wxBG_STYLE_PAINT);
+#endif
+                wxGetApp().UpdateDarkUI(spin_first);
+
                 auto *lbl_other = new wxStaticText(parent, wxID_ANY, _L("Other layers"));
-                auto *spin_other = new wxSpinCtrl(parent, wxID_ANY, "0", wxDefaultPosition, wxSize(FromDIP(72), -1), wxSP_ARROW_KEYS, 0, 300, 0);
-                auto *lbl_c2 = new wxStaticText(parent, wxID_ANY, wxString::FromUTF8("\xc2\xb0" "C"));
+                lbl_other->SetForegroundColour(sublabel_col);
+                lbl_other->SetMinSize(wxSize(FromDIP(82), -1));
 
-                sizer->Add(lbl_first, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(6));
-                sizer->Add(spin_first, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(4));
-                sizer->Add(lbl_c1, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(16));
-                sizer->Add(lbl_other, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(6));
-                sizer->Add(spin_other, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(4));
-                sizer->Add(lbl_c2, 0, wxALIGN_CENTER_VERTICAL);
+                auto *spin_other = new ::SpinInput(parent, "", deg_c, wxDefaultPosition, spin_sz, wxSP_ARROW_KEYS, 0, 300, 0);
+                spin_other->SetSize(spin_sz);
+                spin_other->SetRange(0, 300);
+#ifndef __WXOSX__
+                spin_other->SetBackgroundStyle(wxBG_STYLE_PAINT);
+#endif
+                wxGetApp().UpdateDarkUI(spin_other);
 
-                auto on_spin = [this, pid, spin_first, spin_other](wxSpinEvent &) {
+                sizer->Add(lbl_first, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(8));
+                sizer->Add(spin_first, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(20));
+                sizer->Add(lbl_other, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(8));
+                sizer->Add(spin_other, 0, wxALIGN_CENTER_VERTICAL);
+
+                auto on_spin = [this, pid, spin_first, spin_other](wxCommandEvent &) {
                     if (m_update_cnt > 0 || !m_config)
                         return;
                     std::string cur_json = "{}";
@@ -5031,6 +5050,8 @@ void TabFilament::build()
                 };
                 spin_first->Bind(wxEVT_SPINCTRL, on_spin);
                 spin_other->Bind(wxEVT_SPINCTRL, on_spin);
+                spin_first->Bind(wxEVT_TEXT_ENTER, on_spin);
+                spin_other->Bind(wxEVT_TEXT_ENTER, on_spin);
 
                 m_custom_plate_temp_ctrls.push_back(CustomPlateTempCtrl{pid, spin_first, spin_other});
                 return sizer;
@@ -5273,6 +5294,7 @@ void TabFilament::reload_config()
 
     // Recompute derived override UI from the newly loaded config
     update_filament_overrides_page(&m_preset_bundle->printers.get_edited_preset().config);
+    update_custom_plate_temp_ctrls();
 }
 
 //void TabFilament::update_volumetric_flow_preset_hints()
@@ -5476,6 +5498,7 @@ void TabFilament::update_custom_plate_temp_ctrls()
     }
 
     const auto &reg = HardwareRegistry::global();
+    m_update_cnt++;
     for (const auto &ctrl : m_custom_plate_temp_ctrls) {
         if (!ctrl.first_layer || !ctrl.other_layers)
             continue;
@@ -5486,6 +5509,7 @@ void TabFilament::update_custom_plate_temp_ctrls()
         if (ctrl.other_layers->GetValue() != t_other)
             ctrl.other_layers->SetValue(t_other);
     }
+    m_update_cnt--;
 }
 
 void TabFilament::update()
