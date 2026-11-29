@@ -597,7 +597,7 @@ void GLGizmoMmuSegmentation::on_render_input_window(float x, float y, float bott
             ImGui::PushItemWidth(1.5 * slider_icon_width);
             ImGui::BBLDragFloat("##smart_fill_angle_input", &m_smart_fill_angle, 0.05f, 0.0f, 0.0f, "%.2f");
         } else if (m_fill_mode == FillMode::Planar) {
-            render_planar_fill_offset_slider(m_desc["planar_fill_offset"], sliders_left_width, drag_left_width, sliders_width, slider_icon_width);
+            render_planar_fill_options(m_desc["planar_fill_offset"], sliders_left_width, drag_left_width, sliders_width, slider_icon_width);
         }
     } 
     else if (m_current_tool == ImGui::HeightRangeIcon) {

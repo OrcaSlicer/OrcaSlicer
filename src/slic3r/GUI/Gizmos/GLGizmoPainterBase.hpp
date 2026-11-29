@@ -309,6 +309,7 @@ protected:
     };
     FillMode m_fill_mode                  = FillMode::Smart;
     float    m_planar_fill_offset         = 0.f; // ORCA mm, how far a face may be from the plane in Planar mode
+    bool     m_planar_fill_non_coplanar   = false; // ORCA Planar mode also takes faces within the offset that are not parallel to the plane
 
     bool     m_paint_on_overhangs_only          = false;
     float    m_highlight_by_angle_threshold_deg = 0.f;
@@ -332,7 +333,7 @@ protected:
     // Draws the switch that sets the two flags above. An option that is not shown is also switched off.
     void render_ortho_switch(float scale, bool show_vertical = true, bool show_horizontal = true);
     void render_fill_mode_switch(float scale, bool show_connected = false); // ORCA
-    void render_planar_fill_offset_slider(const wxString& label, float sliders_left_width, float drag_left_width, float sliders_width, float slider_icon_width); // ORCA
+    void render_planar_fill_options(const wxString& label, float sliders_left_width, float drag_left_width, float sliders_width, float slider_icon_width); // ORCA
 
     // It stores the value of the previous mesh_id to which the seed fill was applied.
     // It is used to detect when the mouse has moved from one volume to another one.

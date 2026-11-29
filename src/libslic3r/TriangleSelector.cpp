@@ -544,8 +544,8 @@ void TriangleSelector::append_touching_edges(int itriangle, int vertexi, int ver
 }
 
 void TriangleSelector::coplanar_select_triangles(const Vec3f &hit, int facet_start, const Transform3d &trafo_no_translate,
-                                                 const ClippingPlane &clp, float plane_distance_tolerance, float highlight_by_angle_deg,
-                                                 const Vec3f &up_direction, bool force_reselection)
+                                                 const ClippingPlane &clp, float plane_distance_tolerance, bool include_non_coplanar,
+                                                 float highlight_by_angle_deg, const Vec3f &up_direction, bool force_reselection)
 {
     assert(facet_start < m_orig_size_indices);
 
@@ -562,17 +562,19 @@ void TriangleSelector::coplanar_select_triangles(const Vec3f &hit, int facet_sta
     const Vec3f    plane_normal  = m_face_normals[m_triangles[start_facet_idx].source_triangle];
     const Matrix3f normal_matrix = static_cast<Matrix3f>(trafo_no_translate.matrix().block(0, 0, 3, 3).inverse().transpose().cast<float>());
 
-    // Overhang-only painting: every selected face shares this normal, so testing the starting face is enough.
-    // Same test as seed_fill_select_triangles(), so a tilted build plate is taken into account.
-    if (highlight_by_angle_deg != 0.f) {
-        const float world_normal_dot = (normal_matrix * plane_normal).normalized().dot(up_direction);
-        const float highlight_limit  = -cos(Geometry::deg2rad(highlight_by_angle_deg));
-        if (!(world_normal_dot < highlight_limit))
-            return;
-    }
+    // Overhang-only painting, same test as seed_fill_select_triangles(), so a tilted build plate is taken into account.
+    // Parallel faces share the starting face's normal, so only the starting face and non co-planar faces need the test.
+    const float highlight_limit = -cos(Geometry::deg2rad(highlight_by_angle_deg));
+    auto is_overhang = [&](const Vec3f &normal) {
+        return highlight_by_angle_deg == 0.f || (normal_matrix * normal).normalized().dot(up_direction) < highlight_limit;
+    };
+    if (!is_overhang(plane_normal))
+        return;
 
     // A face qualifies if it faces the same way (normal) and all of its vertices lie on the selected face's plane (distance within tolerance)
     // The distance test keeps out parallel faces at a different offset, e.g. the tops of two steps, unless they are within the tolerance.
+    // With include_non_coplanar the normal is not tested at all: every face inside the tolerance is taken, walls, slopes and
+    // faces turned away from the plane included, e.g. the underside of a plate thinner than the tolerance.
     // The tolerance is given in world units (mm); a distance along the plane normal measured in mesh units is the world distance
     // times |normal_matrix * plane_normal|, so scaled parts keep the tolerance the user set.
     constexpr float normal_dot_limit = 1.f - float(EPSILON); // ~0.8 deg
@@ -591,7 +593,9 @@ void TriangleSelector::coplanar_select_triangles(const Vec3f &hit, int facet_sta
             // filtering by the clicked face's state would skip the faces still unpainted after the first click, e.g. after raising the offset.
             if (is_facet_clipped(i, clp))
                 continue;
-            if (m_face_normals[tr.source_triangle].dot(plane_normal) < normal_dot_limit)
+            // Parallel faces need the plane's normal (and passed its overhang test); any other face needs its own overhang test.
+            const Vec3f &face_normal = m_face_normals[tr.source_triangle];
+            if (include_non_coplanar ? !is_overhang(face_normal) : face_normal.dot(plane_normal) < normal_dot_limit)
                 continue;
             bool on_plane = true;
             for (int k = 0; k < 3 && on_plane; ++k)

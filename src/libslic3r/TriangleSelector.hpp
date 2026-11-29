@@ -376,6 +376,7 @@ public:
                                    const Transform3d   &trafo_no_translate,           // matrix to get from mesh to world without translation
                                    const ClippingPlane &clp,                          // Clipping plane to limit painting to not clipped facets only
                                    float                plane_distance_tolerance,     // max distance (mm, world) of a face's vertices from the plane of the starting facet
+                                   bool                 include_non_coplanar,         // also select faces within the tolerance whatever their normal
                                    float                highlight_by_angle_deg,       // The maximal angle of overhang. If non-zero, the plane is selected only if it is such an overhang.
                                    const Vec3f         &up_direction,                 // up direction for the overhang test, accounts for build plate tilt
                                    bool                 force_reselection = false);   // force reselection even in cases that mouse is pointing on the selected triangle
