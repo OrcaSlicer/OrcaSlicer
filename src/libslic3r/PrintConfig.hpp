@@ -1975,6 +1975,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionBool,                enable_pre_heating))
     ((ConfigOptionBool,                handle_hotend_as_extruder))
     ((ConfigOptionFloatsNullable,      hotend_cooling_rate))
+    ((ConfigOptionFloatsNullable,      hotend_cooling_rate_on_rack))
     ((ConfigOptionFloatsNullable,      hotend_heating_rate))
     ((ConfigOptionFloats,              filament_change_length_nc))
     ((ConfigOptionFloatsNullable,      filament_ramming_travel_time))

@@ -1654,6 +1654,7 @@ static std::vector<std::string> s_Preset_printer_options {
     "imex_mode_names", "imex_mode_active_tools", "imex_mode_gcodes",
     // Multi-nozzle count + pre-heat model printer options
     "extruder_max_nozzle_count", "group_algo_with_time", "enable_pre_heating", "hotend_heating_rate", "hotend_cooling_rate",
+    "hotend_cooling_rate_on_rack",
     "machine_hotend_change_time", "machine_prepare_compensation_time", "handle_hotend_as_extruder",
     // Fast-purge printer flag + device/firmware-facing per-variant extruder-change
     // deretraction speed (unconsumed by the slicer; carried by H2D/A2L/X2D/P2S machine profiles).
