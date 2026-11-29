@@ -2694,12 +2694,15 @@ bool Sidebar::priv::sync_extruder_list(bool &only_external_material, bool is_man
     if (auto *has_switcher = project_config.opt<ConfigOptionBool>("has_filament_switcher"))
         has_switcher->value = is_fila_switch_ready();
 
-    // Mixed nozzle sizes: slice for the hotends the rack actually holds.
-    if (preset_bundle->supports_multi_nozzle_diameter_mode()) {
+    // Mixed nozzle sizes: slice for the hotends the rack actually holds. A one-extruder hotend rack (H3C) syncs
+    // its rack in every mode, so the sliced file names the printer's real rack slots, as Bambu Studio's does: the
+    // printer rejects a file that names hotends its rack does not hold (0502-4010).
+    const bool single_ext_rack = is_single_ext_multi_nozzle(preset_bundle->printers.get_edited_preset().config);
+    if (preset_bundle->supports_multi_nozzle_diameter_mode() || single_ext_rack) {
         const int slot_count = extruder_max_nozzle_count != nullptr && !extruder_max_nozzle_count->values.empty() &&
                                        !extruder_max_nozzle_count->is_nil(0) ? extruder_max_nozzle_count->values.front() : 0;
         preset_bundle->set_synced_multi_nozzle_rack(collect_multi_nozzle_rack_from_machine(obj, slot_count));
-        if (preset_bundle->multi_nozzle_diameter_mode())
+        if (preset_bundle->multi_nozzle_diameter_mode() || single_ext_rack)
             wxGetApp().plater()->update(false, true);
     }
 
@@ -15592,6 +15595,22 @@ bool Plater::priv::check_ams_status_impl(bool is_slice_all)
         return true;
 
     MachineObject* obj = dev->get_selected_machine();
+    // One-extruder hotend rack (H3C): refresh the rack from the connected printer before every slice, without a
+    // dialog, so the file names the hotends the rack holds now (Bambu Studio asks to stay connected while slicing
+    // for the same reason). A printer that reports no rack yet keeps the last sync.
+    if (obj && !obj->is_multi_extruders()) {
+        PresetBundle *bundle  = wxGetApp().preset_bundle;
+        Preset       &printer = bundle->printers.get_edited_preset();
+        if (is_single_ext_multi_nozzle(printer.config) && printer.get_printer_type(bundle) == obj->get_show_printer_type()) {
+            const auto *max_count = printer.config.option<ConfigOptionIntsNullable>("extruder_max_nozzle_count");
+            MultiNozzleRackSlots rack = collect_multi_nozzle_rack_from_machine(obj, max_count->values.front());
+            int total = 0;
+            for (int count : rack.counts)
+                total += std::max(0, count);
+            if (total > 0)
+                bundle->set_synced_multi_nozzle_rack(std::move(rack));
+        }
+    }
     if (!obj || !obj->is_multi_extruders())
         return true;
     if (q->is_gcode_3mf() || q->only_gcode_mode() || q->get_partplate_list().get_curr_plate()->get_objects().empty()) {

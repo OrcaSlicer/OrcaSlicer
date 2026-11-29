@@ -8861,7 +8861,20 @@ void PresetBundle::update_multi_nozzle_rack()
         this->project_config.set_key_value("extruder_nozzle_diameter", new ConfigOptionFloats());
         this->project_config.set_key_value("extruder_nozzle_slot", new ConfigOptionInts());
     };
+    auto write_rack = [this](const MultiNozzleRackSlots &rack) {
+        this->project_config.set_key_value("extruder_nozzle_count", new ConfigOptionInts(rack.counts));
+        this->project_config.set_key_value("extruder_nozzle_diameter", new ConfigOptionFloats(rack.diameters));
+        auto *types = this->project_config.option<ConfigOptionEnumsGeneric>("extruder_nozzle_volume_type", true);
+        types->values = rack.volume_types;
+        this->project_config.set_key_value("extruder_nozzle_slot", new ConfigOptionInts(rack.slots));
+    };
     if (!this->multi_nozzle_diameter_mode()) {
+        // One-extruder hotend rack (H3C) slicing one nozzle size: keep the rack synced from the printer, so the
+        // sliced file names the real rack slots. ToolOrdering disables the slots that hold another size.
+        if (m_synced_multi_nozzle_rack && is_single_ext_multi_nozzle(this->printers.get_edited_preset().config)) {
+            write_rack(*m_synced_multi_nozzle_rack);
+            return;
+        }
         clear_rack();
         return;
     }
@@ -8876,11 +8889,7 @@ void PresetBundle::update_multi_nozzle_rack()
         clear_rack();
         return;
     }
-    this->project_config.set_key_value("extruder_nozzle_count", new ConfigOptionInts(rack.counts));
-    this->project_config.set_key_value("extruder_nozzle_diameter", new ConfigOptionFloats(rack.diameters));
-    auto *types = this->project_config.option<ConfigOptionEnumsGeneric>("extruder_nozzle_volume_type", true);
-    types->values = rack.volume_types;
-    this->project_config.set_key_value("extruder_nozzle_slot", new ConfigOptionInts(rack.slots));
+    write_rack(rack);
 }
 
 void PresetBundle::set_synced_multi_nozzle_rack(MultiNozzleRackSlots rack)
