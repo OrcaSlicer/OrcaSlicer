@@ -25,6 +25,7 @@
 #include <wx/event.h>
 #include <utility>
 #include <wx/anybutton.h>
+#include <wx/spinctrl.h>
 #include <wx/panel.h>
 #include <wx/notebook.h>
 #include <wx/listbook.h>
@@ -691,8 +692,6 @@ protected:
 	virtual void    notify_changed(ObjectBase* object) override;
 	virtual void    update_custom_dirty(std::vector<std::string> &dirty_options, std::vector<std::string> &nonsys_options) override;
 };
-
-class wxSpinCtrl;
 
 class TabFilament : public Tab
 {
