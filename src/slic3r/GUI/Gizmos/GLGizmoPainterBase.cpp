@@ -319,7 +319,7 @@ void GLGizmoPainterBase::render_planar_fill_options(const wxString& label, float
     changed |= ImGui::BBLDragFloat("##planar_fill_offset_input", &m_planar_fill_offset, 0.05f, PlanarFillOffsetMin, PlanarFillOffsetMax, "%.2f");
     changed |= m_imgui->bbl_checkbox(_L("Include non co-planar faces"), m_planar_fill_non_coplanar);
     if (ImGui::IsItemHovered())
-        m_imgui->tooltip(_u8L("Includes non co-planar faces in planar offset"), ImGui::GetFontSize() * 20.0f);
+        m_imgui->tooltip(_u8L("Also fill faces within the plane offset that are not parallel to the clicked face, such as walls and slopes."), ImGui::GetFontSize() * 20.0f);
     if (changed)
         for (auto &triangle_selector : m_triangle_selectors) {
             triangle_selector->seed_fill_unselect_all_triangles();

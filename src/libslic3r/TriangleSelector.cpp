@@ -578,8 +578,8 @@ void TriangleSelector::coplanar_select_triangles(const Vec3f &hit, int facet_sta
     // The tolerance is given in world units (mm); a distance along the plane normal measured in mesh units is the world distance
     // times |normal_matrix * plane_normal|, so scaled parts keep the tolerance the user set.
     constexpr float normal_dot_limit = 1.f - float(EPSILON); // ~0.8 deg
-    constexpr float plane_dist_min   = 1e-3f;                // in mesh units, absorbs rounding when the tolerance is 0
-    const float     plane_dist_limit = std::max(plane_dist_min, plane_distance_tolerance * (normal_matrix * plane_normal).norm());
+    constexpr float plane_dist_min   = 1e-3f;                // mm, absorbs rounding when the tolerance is 0
+    const float     plane_dist_limit = std::max(plane_dist_min, plane_distance_tolerance) * (normal_matrix * plane_normal).norm();
 
     const float plane_offset = plane_normal.dot(m_vertices[m_triangles[start_facet_idx].verts_idxs[0]].v);
 

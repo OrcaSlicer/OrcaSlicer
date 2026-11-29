@@ -179,6 +179,12 @@ bool GLGizmoMmuSegmentation::on_init()
         toggle_wireframe_shortcut
     };
 
+    m_shortcuts_connected_fill = {
+        paint_shortcut,
+        erase_shortcut,
+        toggle_wireframe_shortcut
+    };
+
     m_shortcuts_gap_fill = {
         {ctrl + _L("Mouse wheel"), m_desc["gap_area"]},
         toggle_wireframe_shortcut
@@ -318,7 +324,8 @@ void GLGizmoMmuSegmentation::render_tooltip_button(float x, float y)
         case ToolType::BRUSH: return m_shortcuts_brush;
 
         case ToolType::BUCKET_FILL:
-        case ToolType::SMART_FILL: return m_fill_mode == FillMode::Planar ? m_shortcuts_planar_fill : m_shortcuts_bucket_fill;
+        case ToolType::SMART_FILL: return m_fill_mode == FillMode::Planar    ? m_shortcuts_planar_fill :
+                                          m_fill_mode == FillMode::Connected ? m_shortcuts_connected_fill : m_shortcuts_bucket_fill;
 
         case ToolType::GAP_FILL: return m_shortcuts_gap_fill;
 

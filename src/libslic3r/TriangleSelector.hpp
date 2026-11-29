@@ -369,8 +369,9 @@ public:
                                       bool                 propagate,                  // if bucket fill is propagated to neighbor faces or if it fills the only facet of the modified mesh that the hit point belongs to.
                                       bool                 force_reselection = false); // force reselection of the triangle mesh even in cases that mouse is pointing on the selected triangle
 
-    // ORCA Selects every face of the mesh lying in the same plane as the facet under the cursor, 
-    // whether or not it is connected to it, and whatever its current state. Used by the Planar mode of the fill tools.
+    // ORCA Selects every face of the mesh whose vertices all lie within plane_distance_tolerance of the plane of the facet under
+    // the cursor, whether or not it is connected to it, and whatever its current state. Only faces parallel to that plane are taken,
+    // unless include_non_coplanar is set. Used by the Planar mode of the fill tools.
     void coplanar_select_triangles(const Vec3f         &hit,                          // point where to start
                                    int                  facet_start,                  // facet of the original mesh (unsplit) that the hit point belongs to
                                    const Transform3d   &trafo_no_translate,           // matrix to get from mesh to world without translation
