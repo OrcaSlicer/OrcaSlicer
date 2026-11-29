@@ -19,7 +19,7 @@ class TextInput : public wxNavigationEnabled<StaticBox>
     ScalableBitmap icon_1;
     StateColor     label_color;
     StateColor     text_color;
-    wxTextCtrl * text_ctrl;
+    wxTextCtrl * text_ctrl { nullptr };
 
     wxString  static_tips;
     wxSize    static_tips_size;

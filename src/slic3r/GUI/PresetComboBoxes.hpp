@@ -143,6 +143,7 @@ public:
     void             show_all(bool show_all);
     virtual void update();
     virtual void msw_rescale();
+    void set_min_size_in_em(const wxSize& size) { m_min_size_em = size; }
     virtual void sys_color_changed();
     virtual void OnSelect(wxCommandEvent& evt);
 
@@ -166,6 +167,7 @@ protected:
 
     int m_last_selected;
     int m_em_unit;
+    wxSize m_min_size_em { wxDefaultSize };
 
     // BBS: ams
     int  m_filament_idx       = -1;

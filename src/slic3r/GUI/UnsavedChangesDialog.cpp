@@ -2207,8 +2207,10 @@ void DiffPresetDialog::create_presets_sizer()
         ScalableButton* equal_bmp = new ScalableButton(this, wxID_ANY, "equal");
 
         auto add_preset_combobox = [collection, sizer, new_type, this](PresetComboBox** cb_, PresetBundle* preset_bundle) {
-            *cb_ = new PresetComboBox(this, new_type, wxSize(em_unit() * 35, -1), preset_bundle);
+            const wxSize size_em(35, 3);
+            *cb_ = new PresetComboBox(this, new_type, wxSize(em_unit() * size_em.x, em_unit() * size_em.y), preset_bundle);
             PresetComboBox* cb = (*cb_);
+            cb->set_min_size_in_em(size_em);
             cb->set_selection_changed_function([this, new_type, preset_bundle, cb](int selection) {
                 if (m_view_type == Preset::TYPE_INVALID) {
                     std::string preset_name = Preset::remove_suffix_modified(cb->GetString(selection).ToUTF8().data());
@@ -2223,9 +2225,9 @@ void DiffPresetDialog::create_presets_sizer()
             cb->Show(new_type == Preset::TYPE_PRINTER);
         };
         add_preset_combobox(&presets_left, m_preset_bundle_left.get());
-        sizer->Add(equal_bmp, 0, wxRIGHT | wxLEFT | wxALIGN_CENTER_VERTICAL, 5);
+        sizer->Add(equal_bmp, 0, wxRIGHT | wxLEFT | wxALIGN_CENTER_VERTICAL, FromDIP(5));
         add_preset_combobox(&presets_right, m_preset_bundle_right.get());
-        m_presets_sizer->Add(sizer, 1, wxTOP, 5);
+        m_presets_sizer->Add(sizer, 1, wxEXPAND | wxTOP, FromDIP(5));
         equal_bmp->Show(new_type == Preset::TYPE_PRINTER);
 
         m_preset_combos.push_back({ presets_left, equal_bmp, presets_right });
@@ -2366,9 +2368,9 @@ void DiffPresetDialog::create_edit_sizer()
 
     // Create and fill edit sizer
     m_edit_sizer = new wxBoxSizer(wxHORIZONTAL);
-    m_edit_sizer->Add(m_use_for_transfer, 0, wxALIGN_CENTER_VERTICAL | wxALL, 10);
+    m_edit_sizer->Add(m_use_for_transfer, 0, wxALIGN_CENTER_VERTICAL | wxALL, FromDIP(10));
     m_edit_sizer->AddSpacer(em_unit() * 10);
-    m_edit_sizer->Add(m_buttons, 1, wxLEFT, 5);
+    m_edit_sizer->Add(m_buttons, 1, wxLEFT, FromDIP(5));
     m_edit_sizer->Show(false);
 }
 
@@ -2376,15 +2378,14 @@ void DiffPresetDialog::complete_dialog_creation()
 {
     wxBoxSizer* topSizer = new wxBoxSizer(wxVERTICAL);
 
-    int border = 10;
-    topSizer->Add(m_top_info_line,      0, wxEXPAND | wxLEFT | wxTOP | wxRIGHT, 2 * border);
+    int border = FromDIP(10);
+    topSizer->Add(m_top_info_line,      0, wxEXPAND | wxLEFT | wxTOP | wxRIGHT, FromDIP(20));
     topSizer->Add(m_presets_sizer,      0, wxEXPAND | wxLEFT | wxTOP | wxRIGHT, border);
     topSizer->Add(m_show_all_presets,   0, wxEXPAND | wxALL, border);
     topSizer->Add(m_tree,               1, wxEXPAND | wxALL, border);
-    topSizer->Add(m_bottom_info_line,   0, wxEXPAND | wxALL, 2 * border);
+    topSizer->Add(m_bottom_info_line,   0, wxEXPAND | wxALL, FromDIP(20));
     topSizer->Add(m_edit_sizer,         0, wxEXPAND);
 
-    this->SetMinSize(wxSize(80 * em_unit(), 30 * em_unit()));
     this->SetSizer(topSizer);
     topSizer->SetSizeHints(this);
     wxGetApp().UpdateDlgDarkUI(this);
@@ -2501,7 +2502,7 @@ void DiffPresetDialog::update_presets(Preset::Type type)
 
 void DiffPresetDialog::update_bottom_info(wxString bottom_info)
 {
-    const bool show_bottom_info = !m_tree->IsShown();
+    const bool show_bottom_info = !m_tree->IsShown() && !bottom_info.empty();
     if (show_bottom_info)
         m_bottom_info_line->SetLabel(bottom_info);
     m_bottom_info_line->Show(show_bottom_info);
@@ -2618,12 +2619,13 @@ void DiffPresetDialog::update_tree()
     m_edit_sizer->Show(show_tree && can_transfer_options);
     m_buttons->Show(m_edit_sizer->IsShown(size_t(0)) && m_use_for_transfer->GetValue());
    
+    const bool bottom_info_was_shown = m_bottom_info_line->IsShown();
     update_bottom_info(bottom_info);
 
-    if (tree_was_shown == m_tree->IsShown())
+    if (tree_was_shown == m_tree->IsShown() && bottom_info_was_shown == m_bottom_info_line->IsShown())
         Layout();
     else {
-        Fit();
+        GetSizer()->SetSizeHints(this);
         Refresh();
     }
 
@@ -2635,18 +2637,17 @@ void DiffPresetDialog::on_dpi_changed(const wxRect&)
 {
     int em = em_unit();
 
-    const wxSize& size = wxSize(80 * em, 30 * em);
-    SetMinSize(size);
-
     for (auto preset_combos : m_preset_combos) {
         preset_combos.presets_left->msw_rescale();
         preset_combos.equal_bmp->msw_rescale();
         preset_combos.presets_right->msw_rescale();
     }
 
+    m_show_all_presets->Rescale();
+    m_use_for_transfer->Rescale();
     m_tree->Rescale(em);
 
-    Fit();
+    GetSizer()->SetSizeHints(this);
     Refresh();
 }
 
