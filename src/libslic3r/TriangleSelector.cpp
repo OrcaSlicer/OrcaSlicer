@@ -544,33 +544,40 @@ void TriangleSelector::append_touching_edges(int itriangle, int vertexi, int ver
 }
 
 void TriangleSelector::coplanar_select_triangles(const Vec3f &hit, int facet_start, const Transform3d &trafo_no_translate,
-                                                 const ClippingPlane &clp, float highlight_by_angle_deg,
-                                                 bool same_state_only, bool force_reselection)
+                                                 const ClippingPlane &clp, float plane_distance_tolerance, float highlight_by_angle_deg,
+                                                 const Vec3f &up_direction, bool same_state_only, bool force_reselection)
 {
     assert(facet_start < m_orig_size_indices);
 
     // Recompute only if cursor is pointing on a non selected facet or a clipping plane is active
     const int start_facet_idx = select_unsplit_triangle(hit, facet_start);
-    if (start_facet_idx < 0 || (m_triangles[start_facet_idx].is_selected_by_seed_fill() && !force_reselection && !clp.is_active()))
+    if (start_facet_idx >= 0 && m_triangles[start_facet_idx].is_selected_by_seed_fill() && !force_reselection && !clp.is_active())
         return;
 
+    // Clear the previous preview even when there is nothing to select, so it does not stay on the old plane.
     this->seed_fill_unselect_all_triangles();
+    if (start_facet_idx < 0)
+        return;
 
-    const Vec3f plane_normal = m_face_normals[m_triangles[start_facet_idx].source_triangle];
+    const Vec3f    plane_normal  = m_face_normals[m_triangles[start_facet_idx].source_triangle];
+    const Matrix3f normal_matrix = static_cast<Matrix3f>(trafo_no_translate.matrix().block(0, 0, 3, 3).inverse().transpose().cast<float>());
 
-    // Overhang-only painting: every selected face shares this normal, so testing the starting face is enough
+    // Overhang-only painting: every selected face shares this normal, so testing the starting face is enough.
+    // Same test as seed_fill_select_triangles(), so a tilted build plate is taken into account.
     if (highlight_by_angle_deg != 0.f) {
-        const Matrix3f normal_matrix   = static_cast<Matrix3f>(trafo_no_translate.matrix().block(0, 0, 3, 3).inverse().transpose().cast<float>());
-        const float    world_normal_z  = (normal_matrix * plane_normal).normalized().z();
-        const float    highlight_limit = -cos(Geometry::deg2rad(highlight_by_angle_deg));
-        if (!(world_normal_z < highlight_limit))
+        const float world_normal_dot = (normal_matrix * plane_normal).normalized().dot(up_direction);
+        const float highlight_limit  = -cos(Geometry::deg2rad(highlight_by_angle_deg));
+        if (!(world_normal_dot < highlight_limit))
             return;
     }
 
     // A face qualifies if it faces the same way (normal) and all of its vertices lie on the selected face's plane (distance within tolerance)
-    // The distance test keeps out parallel faces at a different offset, e.g. the tops of two steps.
+    // The distance test keeps out parallel faces at a different offset, e.g. the tops of two steps, unless they are within the tolerance.
+    // The tolerance is given in world units (mm); a distance along the plane normal measured in mesh units is the world distance
+    // times |normal_matrix * plane_normal|, so scaled parts keep the tolerance the user set.
     constexpr float normal_dot_limit = 1.f - float(EPSILON); // ~0.8 deg
-    constexpr float plane_dist_limit = 1e-3f;                // in mesh units (mm)
+    constexpr float plane_dist_min   = 1e-3f;                // in mesh units, absorbs rounding when the tolerance is 0
+    const float     plane_dist_limit = std::max(plane_dist_min, plane_distance_tolerance * (normal_matrix * plane_normal).norm());
 
     const float plane_offset = plane_normal.dot(m_vertices[m_triangles[start_facet_idx].verts_idxs[0]].v);
     const EnforcerBlockerType start_facet_state = m_triangles[start_facet_idx].get_state();

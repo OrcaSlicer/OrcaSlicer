@@ -135,8 +135,7 @@ bool GLGizmoMmuSegmentation::on_init()
     m_desc["paint"]            = _L("Paint");
     m_desc["erase"]            = _L("Erase");
     m_desc["shortcut_key"]     = _L("Choose filament");
-    m_desc["edge_detection"]   = _L("Edge detection");
-    m_desc["coplanar_only"]    = _L("Select all coplanar faces");
+    m_desc["planar_fill_tolerance"] = _L("Plane tolerance");
     m_desc["gap_area"]         = _L("Gap area");
     m_desc["perform"]          = _L("Apply");
     m_desc["remove_all"]       = _L("Erase all");
@@ -406,9 +405,7 @@ void GLGizmoMmuSegmentation::on_render_input_window(float x, float y, float bott
     // First calculate width of all the texts that are could possibly be shown. We will decide set the dialog width based on that:
     const float space_size = m_imgui->get_style_scaling() * 8;
     const float cursor_slider_left = m_imgui->calc_text_size(m_desc.at("cursor_size")).x + m_imgui->scaled(1.5f);
-    const float smart_fill_slider_left = m_imgui->calc_text_size(m_desc.at("smart_fill_angle")).x + m_imgui->scaled(1.5f);
-    const float edge_detect_slider_left = m_imgui->calc_text_size(m_desc.at("edge_detection")).x + m_imgui->scaled(1.f);
-    const float coplanar_checkbox_width = m_imgui->calc_text_size(m_desc.at("coplanar_only")).x + m_imgui->scaled(2.5f);
+    const float smart_fill_slider_left = std::max(m_imgui->calc_text_size(m_desc.at("smart_fill_angle")).x, m_imgui->calc_text_size(m_desc.at("planar_fill_tolerance")).x) + m_imgui->scaled(1.5f);
     const float gap_area_slider_left = m_imgui->calc_text_size(m_desc.at("gap_area")).x + m_imgui->scaled(1.5f) + space_size;
     const float height_range_slider_left = m_imgui->calc_text_size(m_desc.at("height_range")).x + m_imgui->scaled(2.f);
 
@@ -428,7 +425,7 @@ void GLGizmoMmuSegmentation::on_render_input_window(float x, float y, float bott
     caption_max += m_imgui->scaled(1.f);
 
     const float sliders_left_width = std::max(smart_fill_slider_left,
-                                         std::max(cursor_slider_left, std::max(edge_detect_slider_left, std::max(gap_area_slider_left, height_range_slider_left)))) + space_size;
+                                         std::max(cursor_slider_left, std::max(gap_area_slider_left, height_range_slider_left))) + space_size;
     const float slider_icon_width = m_imgui->get_slider_icon_size().x;
     float window_width = minimal_slider_width + sliders_left_width + slider_icon_width;
     const int max_filament_items_per_line = 8;
@@ -437,7 +434,6 @@ void GLGizmoMmuSegmentation::on_render_input_window(float x, float y, float bott
 
     window_width = std::max(window_width, total_text_max);
     window_width = std::max(window_width, buttons_width);
-    window_width = std::max(window_width, coplanar_checkbox_width);
     window_width = std::max(window_width, max_filament_items_per_line * filament_item_width + +m_imgui->scaled(0.5f));
 
     const float sliders_width = m_imgui->scaled(7.0f);
@@ -584,9 +580,8 @@ void GLGizmoMmuSegmentation::on_render_input_window(float x, float y, float bott
         m_cursor_type = TriangleSelector::CursorType::POINTER;
         m_tool_type = ToolType::BUCKET_FILL;
 
-        // The angle threshold has no effect while "Select all coplanar faces" is active
-        m_imgui->disabled_begin(m_coplanar_fill);
-        if (m_detect_geometry_edge) {
+        render_fill_mode_switch(scale, true);
+        if (m_fill_mode == FillMode::Smart) {
             ImGui::AlignTextToFramePadding();
             m_imgui->text(m_desc["smart_fill_angle"]);
             std::string format_str = std::string("%.f") + I18N::translate_utf8("°", "Face angle threshold,"
@@ -601,19 +596,21 @@ void GLGizmoMmuSegmentation::on_render_input_window(float x, float y, float bott
             ImGui::SameLine(drag_left_width + sliders_left_width);
             ImGui::PushItemWidth(1.5 * slider_icon_width);
             ImGui::BBLDragFloat("##smart_fill_angle_input", &m_smart_fill_angle, 0.05f, 0.0f, 0.0f, "%.2f");
-        } else {
-            // set to negative value to disable edge detection
-            m_smart_fill_angle = -1.f;
-        }
-                
-        m_imgui->bbl_checkbox(m_desc["edge_detection"], m_detect_geometry_edge);
-        m_imgui->disabled_end();
-
-        if (m_imgui->bbl_checkbox(m_desc["coplanar_only"], m_coplanar_fill)) {
-            // Drop the stale hover preview
-            for (auto &triangle_selector : m_triangle_selectors) {
-                triangle_selector->seed_fill_unselect_all_triangles();
-                triangle_selector->request_update_render_data();
+        } else if (m_fill_mode == FillMode::Planar) {
+            ImGui::AlignTextToFramePadding();
+            m_imgui->text(m_desc["planar_fill_tolerance"]);
+            ImGui::SameLine(sliders_left_width);
+            ImGui::PushItemWidth(sliders_width);
+            bool tolerance_changed = m_imgui->bbl_slider_float_style("##planar_fill_tolerance", &m_planar_fill_tolerance, PlanarFillToleranceMin, PlanarFillToleranceMax, "%.2f mm", 1.0f, true);
+            ImGui::SameLine(drag_left_width + sliders_left_width);
+            ImGui::PushItemWidth(1.5 * slider_icon_width);
+            tolerance_changed |= ImGui::BBLDragFloat("##planar_fill_tolerance_input", &m_planar_fill_tolerance, 0.05f, PlanarFillToleranceMin, PlanarFillToleranceMax, "%.2f");
+            if (tolerance_changed) {
+                m_planar_fill_tolerance = std::clamp(m_planar_fill_tolerance, PlanarFillToleranceMin, PlanarFillToleranceMax);
+                for (auto &triangle_selector : m_triangle_selectors) {
+                    triangle_selector->seed_fill_unselect_all_triangles();
+                    triangle_selector->request_update_render_data();
+                }
             }
         }
     } 

@@ -123,7 +123,6 @@ protected:
 
     // BBS
     wchar_t                           m_current_tool = 0;
-    bool                              m_detect_geometry_edge = true;
     
     // Filament remap feature
     std::vector<size_t>               m_extruder_remap;      // index → target extruder index
