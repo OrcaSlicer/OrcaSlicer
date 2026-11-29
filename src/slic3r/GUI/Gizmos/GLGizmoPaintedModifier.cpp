@@ -61,7 +61,7 @@ bool GLGizmoPaintedModifier::on_init()
     m_desc["tool_type"]        = _L("Tool type");
     m_desc["cursor_size"]      = _L("Brush size");
     m_desc["smart_fill_angle"] = _L("Smart fill angle");
-    m_desc["planar_fill_tolerance"] = _L("Plane tolerance");
+    m_desc["planar_fill_offset"] = _L("Plane offset");
     m_desc["add_area"]         = _L("Paint the modifier area");
     m_desc["remove_area"]      = _L("Erase the modifier area");
 
@@ -156,7 +156,7 @@ void GLGizmoPaintedModifier::on_render_input_window(float x, float y, float bott
     GizmoImguiBegin(get_name(), ImGuiWindowFlags_NoMove | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoTitleBar);
 
     const float space_size         = m_imgui->get_style_scaling() * 8;
-    const float sliders_left_width = std::max({m_imgui->calc_text_size(m_desc["cursor_size"]).x, m_imgui->calc_text_size(m_desc["smart_fill_angle"]).x, m_imgui->calc_text_size(m_desc["planar_fill_tolerance"]).x,
+    const float sliders_left_width = std::max({m_imgui->calc_text_size(m_desc["cursor_size"]).x, m_imgui->calc_text_size(m_desc["smart_fill_angle"]).x, m_imgui->calc_text_size(m_desc["planar_fill_offset"]).x,
                                                m_imgui->calc_text_size(m_desc["depth"]).x, m_imgui->calc_text_size(m_desc["target"]).x}) +
                                      m_imgui->scaled(1.5f);
     const float sliders_width      = m_imgui->scaled(7.0f);
@@ -285,21 +285,7 @@ void GLGizmoPaintedModifier::on_render_input_window(float x, float y, float bott
             ImGui::PushItemWidth(1.5 * slider_icon_width);
             ImGui::BBLDragFloat("##smart_fill_angle_input", &m_smart_fill_angle, 0.05f, 0.0f, 0.0f, "%.2f");
         } else if (m_fill_mode == FillMode::Planar) {
-            ImGui::AlignTextToFramePadding();
-            m_imgui->text(m_desc["planar_fill_tolerance"]);
-            ImGui::SameLine(sliders_left_width);
-            ImGui::PushItemWidth(sliders_width);
-            bool tolerance_changed = m_imgui->bbl_slider_float_style("##planar_fill_tolerance", &m_planar_fill_tolerance, PlanarFillToleranceMin, PlanarFillToleranceMax, "%.2f mm", 1.0f, true);
-            ImGui::SameLine(drag_left_width + sliders_left_width);
-            ImGui::PushItemWidth(1.5 * slider_icon_width);
-            tolerance_changed |= ImGui::BBLDragFloat("##planar_fill_tolerance_input", &m_planar_fill_tolerance, 0.05f, PlanarFillToleranceMin, PlanarFillToleranceMax, "%.2f");
-            if (tolerance_changed) {
-                m_planar_fill_tolerance = std::clamp(m_planar_fill_tolerance, PlanarFillToleranceMin, PlanarFillToleranceMax);
-                for (auto &triangle_selector : m_triangle_selectors) {
-                    triangle_selector->seed_fill_unselect_all_triangles();
-                    triangle_selector->request_update_render_data();
-                }
-            }
+            render_planar_fill_offset_slider(m_desc["planar_fill_offset"], sliders_left_width, drag_left_width, sliders_width, slider_icon_width);
         }
     }
 

@@ -545,7 +545,7 @@ void TriangleSelector::append_touching_edges(int itriangle, int vertexi, int ver
 
 void TriangleSelector::coplanar_select_triangles(const Vec3f &hit, int facet_start, const Transform3d &trafo_no_translate,
                                                  const ClippingPlane &clp, float plane_distance_tolerance, float highlight_by_angle_deg,
-                                                 const Vec3f &up_direction, bool same_state_only, bool force_reselection)
+                                                 const Vec3f &up_direction, bool force_reselection)
 {
     assert(facet_start < m_orig_size_indices);
 
@@ -580,7 +580,6 @@ void TriangleSelector::coplanar_select_triangles(const Vec3f &hit, int facet_sta
     const float     plane_dist_limit = std::max(plane_dist_min, plane_distance_tolerance * (normal_matrix * plane_normal).norm());
 
     const float plane_offset = plane_normal.dot(m_vertices[m_triangles[start_facet_idx].verts_idxs[0]].v);
-    const EnforcerBlockerType start_facet_state = m_triangles[start_facet_idx].get_state();
 
     for (int i = 0; i < int(m_triangles.size()); ++i) {
         Triangle &tr = m_triangles[i];
@@ -588,7 +587,9 @@ void TriangleSelector::coplanar_select_triangles(const Vec3f &hit, int facet_sta
         if (!tr.valid() || tr.is_split())
             continue;
         if (i != start_facet_idx) {
-            if ((same_state_only && tr.get_state() != start_facet_state) || is_facet_clipped(i, clp))
+            // Unlike bucket fill, faces are taken whatever their current state: a plane is not a connected region of one color, and
+            // filtering by the clicked face's state would skip the faces still unpainted after the first click, e.g. after raising the offset.
+            if (is_facet_clipped(i, clp))
                 continue;
             if (m_face_normals[tr.source_triangle].dot(plane_normal) < normal_dot_limit)
                 continue;

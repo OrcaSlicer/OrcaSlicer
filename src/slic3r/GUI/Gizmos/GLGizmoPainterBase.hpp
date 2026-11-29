@@ -301,14 +301,14 @@ protected:
     ToolType m_tool_type                  = ToolType::BRUSH;
     float    m_smart_fill_angle           = 30.f;
 
-    // ORCA: how the fill tools pick the faces to paint
+    // ORCA: how the fill tools pick the faces to paint. The order is the order of the switch segments.
     enum class FillMode {
         Connected, // all connected faces, whatever the angle between them (bucket fill only)
         Smart,     // connected faces up to m_smart_fill_angle between neighbors
         Planar,    // all faces on the plane of the face under the cursor, connected or not
     };
     FillMode m_fill_mode                  = FillMode::Smart;
-    float    m_planar_fill_tolerance      = 0.f; // ORCA mm, how far a face may be from the plane in Planar mode
+    float    m_planar_fill_offset         = 0.f; // ORCA mm, how far a face may be from the plane in Planar mode
 
     bool     m_paint_on_overhangs_only          = false;
     float    m_highlight_by_angle_threshold_deg = 0.f;
@@ -323,8 +323,8 @@ protected:
     static constexpr float SmartFillAngleMin  = 0.0f;
     static constexpr float SmartFillAngleMax  = 90.f;
     static constexpr float SmartFillAngleStep = 1.f;
-    static constexpr float PlanarFillToleranceMin = 0.f;  // ORCA
-    static constexpr float PlanarFillToleranceMax = 10.f; // ORCA
+    static constexpr float PlanarFillOffsetMin = 0.f;  // ORCA
+    static constexpr float PlanarFillOffsetMax = 10.f; // ORCA
 
     // Orca: paint behavior enchancement
     bool m_vertical_only = false;
@@ -332,6 +332,7 @@ protected:
     // Draws the switch that sets the two flags above. An option that is not shown is also switched off.
     void render_ortho_switch(float scale, bool show_vertical = true, bool show_horizontal = true);
     void render_fill_mode_switch(float scale, bool show_connected = false); // ORCA
+    void render_planar_fill_offset_slider(const wxString& label, float sliders_left_width, float drag_left_width, float sliders_width, float slider_icon_width); // ORCA
 
     // It stores the value of the previous mesh_id to which the seed fill was applied.
     // It is used to detect when the mouse has moved from one volume to another one.
