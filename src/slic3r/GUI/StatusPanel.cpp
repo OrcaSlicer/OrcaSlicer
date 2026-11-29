@@ -18,6 +18,7 @@
 
 #include "RecenterDialog.hpp"
 #include "CalibUtils.hpp"
+#include <algorithm>
 #include <boost/algorithm/string/replace.hpp>
 #include <cstddef>
 #include <ctime>
@@ -3638,20 +3639,28 @@ void StatusPanel::update_ams(MachineObject *obj)
                 int         tray_id_int = atoi(tray_id.c_str());
                 // new protocol
                 if (ams_id_int < 128) {
-                    if (ams_it->second->IsAmsLiteMixed()) {
-                        // Mixed AMS-Lite (A2L / N9) RFID-reading bits occupy positions 24..27.
-                        if ((obj->tray_reading_bits & (1 << (AMS_LITE_MIXED_TRAY_INDEX_OFFSET + tray_id_int))) != 0) {
+                    if (ams_it->second->IsRackAms()) {
+                        // Rack AMS (H3C): reading bit 28+slot / 37+slot, as Bambu Studio DevAms::GetTrayId.
+                        const int bit = ams_it->second->GetTrayId(tray_id_int);
+                        if (bit >= 0 && bit < 64 && (obj->tray_reading_bits & (1LL << bit)) != 0) {
                             m_ams_control->PlayRridLoading(ams_id, tray_id);
                         } else {
                             m_ams_control->StopRridLoading(ams_id, tray_id);
                         }
-                    } else if ((obj->tray_reading_bits & (1 << (ams_id_int * 4 + tray_id_int))) != 0) {
+                    } else if (ams_it->second->IsAmsLiteMixed()) {
+                        // Mixed AMS-Lite (A2L / N9) RFID-reading bits occupy positions 24..27.
+                        if ((obj->tray_reading_bits & (1LL << (AMS_LITE_MIXED_TRAY_INDEX_OFFSET + tray_id_int))) != 0) {
+                            m_ams_control->PlayRridLoading(ams_id, tray_id);
+                        } else {
+                            m_ams_control->StopRridLoading(ams_id, tray_id);
+                        }
+                    } else if ((obj->tray_reading_bits & (1LL << (ams_id_int * 4 + tray_id_int))) != 0) {
                         m_ams_control->PlayRridLoading(ams_id, tray_id);
                     } else {
                         m_ams_control->StopRridLoading(ams_id, tray_id);
                     }
                 } else {
-                    int check_flag = (1 << (16 + ams_id_int - 128));
+                    long long check_flag = (1LL << (16 + ams_id_int - 128));
                     if ((obj->tray_reading_bits & check_flag) != 0) {
                         m_ams_control->PlayRridLoading(ams_id, tray_id);
                     } else {
@@ -4476,15 +4485,9 @@ void StatusPanel::on_ams_load_curr()
         if (curr_ams_id.compare(std::to_string(VIRTUAL_TRAY_MAIN_ID)) == 0 ||
             curr_ams_id.compare(std::to_string(VIRTUAL_TRAY_DEPUTY_ID)) == 0)
         {
-            int vt_slot_idx = 0;
-            if (curr_ams_id.compare(std::to_string(VIRTUAL_TRAY_DEPUTY_ID)) == 0)
-            {
-                vt_slot_idx = 1;
-            }
-
             int old_temp = -1;
             int new_temp = -1;
-            DevAmsTray* curr_tray = &obj->vt_slot[vt_slot_idx];
+            DevAmsTray* curr_tray = obj->get_vt_slot(curr_ams_id); // by id: deputy may be absent
 
             if (!curr_tray) return;
 
@@ -4772,7 +4775,9 @@ void StatusPanel::on_ext_spool_edit(wxCommandEvent &event)
 
         m_filament_setting_dlg->ams_id = ams_id;
         m_filament_setting_dlg->slot_id  = slot_id;
-        int nozzle_index = ams_id == VIRTUAL_TRAY_MAIN_ID ? 0 : 1;
+        // look the virtual slot up by id (main, deputy or an extra virtual slot); fall back to main
+        const DevAmsTray* vt_tray_ptr = obj->get_vt_slot(std::to_string(ams_id));
+        const DevAmsTray& vt_tray     = vt_tray_ptr ? *vt_tray_ptr : obj->vt_slot[0];
 
         try {
             std::string sn_number;
@@ -4781,16 +4786,16 @@ void StatusPanel::on_ext_spool_edit(wxCommandEvent &event)
             std::string temp_min;
             wxString k_val;
             wxString n_val;
-            k_val                                   = wxString::Format("%.3f", obj->vt_slot[nozzle_index].k);
-            n_val                                   = wxString::Format("%.3f", obj->vt_slot[nozzle_index].n);
-            wxColor color                           = DevAmsTray::decode_color(obj->vt_slot[nozzle_index].color);
-            m_filament_setting_dlg->ams_filament_id = obj->vt_slot[nozzle_index].setting_id;
+            k_val                                   = wxString::Format("%.3f", vt_tray.k);
+            n_val                                   = wxString::Format("%.3f", vt_tray.n);
+            wxColor color                           = DevAmsTray::decode_color(vt_tray.color);
+            m_filament_setting_dlg->ams_filament_id = vt_tray.setting_id;
 
             std::vector<wxColour> cols;
-            for (auto col : obj->vt_slot[nozzle_index].cols) {
+            for (auto col : vt_tray.cols) {
                 cols.push_back(DevAmsTray::decode_color(col));
             }
-            m_filament_setting_dlg->set_ctype(obj->vt_slot[nozzle_index].ctype);
+            m_filament_setting_dlg->set_ctype(vt_tray.ctype);
 
             if (m_filament_setting_dlg->ams_filament_id.empty()) {
                 m_filament_setting_dlg->set_empty_color(color);
@@ -4800,12 +4805,12 @@ void StatusPanel::on_ext_spool_edit(wxCommandEvent &event)
                 m_filament_setting_dlg->set_colors(cols);
             }
 
-            m_filament_setting_dlg->m_is_third = !DevFilaSystem::IsBBL_Filament(obj->vt_slot[nozzle_index].tag_uid);
+            m_filament_setting_dlg->m_is_third = !DevFilaSystem::IsBBL_Filament(vt_tray.tag_uid);
             if (!m_filament_setting_dlg->m_is_third) {
-                sn_number = obj->vt_slot[nozzle_index].uuid;
-                filament  = obj->vt_slot[nozzle_index].sub_brands;
-                temp_max  = obj->vt_slot[nozzle_index].nozzle_temp_max;
-                temp_min  = obj->vt_slot[nozzle_index].nozzle_temp_min;
+                sn_number = vt_tray.uuid;
+                filament  = vt_tray.sub_brands;
+                temp_max  = vt_tray.nozzle_temp_max;
+                temp_min  = vt_tray.nozzle_temp_min;
             }
 
             m_filament_setting_dlg->Move(wxPoint(current_position_x,current_position_y));
