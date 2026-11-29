@@ -8,7 +8,9 @@
 
 #include <algorithm>
 #include "libslic3r/libslic3r.h"
+#include "libslic3r/Point.hpp"
 #include <vector>
+#include <initializer_list>
 #include <cstddef>
 #include <string>
 
