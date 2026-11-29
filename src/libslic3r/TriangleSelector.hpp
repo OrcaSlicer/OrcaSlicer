@@ -369,17 +369,16 @@ public:
                                       bool                 propagate,                  // if bucket fill is propagated to neighbor faces or if it fills the only facet of the modified mesh that the hit point belongs to.
                                       bool                 force_reselection = false); // force reselection of the triangle mesh even in cases that mouse is pointing on the selected triangle
 
-    // ORCA Selects every face of the mesh whose vertices all lie within plane_distance_tolerance of the plane of the facet under
-    // the cursor, whether or not it is connected to it, and whatever its current state. Only faces parallel to that plane are taken,
-    // unless include_non_coplanar is set. Used by the Planar mode of the fill tools.
+    // ORCA Planar fill: selects every face within plane_distance_tolerance of the plane of the facet under the cursor,
+    // connected to it or not and whatever its state. Faces must be parallel to the plane unless include_non_coplanar is set.
     void coplanar_select_triangles(const Vec3f         &hit,                          // point where to start
                                    int                  facet_start,                  // facet of the original mesh (unsplit) that the hit point belongs to
                                    const Transform3d   &trafo_no_translate,           // matrix to get from mesh to world without translation
                                    const ClippingPlane &clp,                          // Clipping plane to limit painting to not clipped facets only
-                                   float                plane_distance_tolerance,     // max distance (mm, world) of a face's vertices from the plane of the starting facet
-                                   bool                 include_non_coplanar,         // also select faces within the tolerance whatever their normal
-                                   float                highlight_by_angle_deg,       // The maximal angle of overhang. If non-zero, the plane is selected only if it is such an overhang.
-                                   const Vec3f         &up_direction,                 // up direction for the overhang test, accounts for build plate tilt
+                                   float                plane_distance_tolerance,     // max distance (world mm) of a face's vertices from that plane
+                                   bool                 include_non_coplanar,         // take faces within the tolerance whatever their normal
+                                   float                highlight_by_angle_deg,       // The maximal angle of overhang. If non-zero, only overhanging faces are selected.
+                                   const Vec3f         &up_direction,                 // up direction for the overhang test
                                    bool                 force_reselection = false);   // force reselection even in cases that mouse is pointing on the selected triangle
 
     bool                 has_facets(EnforcerBlockerType state) const;
@@ -558,7 +557,7 @@ protected:
     int m_orig_size_vertices = 0;
     int m_orig_size_indices = 0;
 
-    // ORCA Plane (normal, offset along it) of the facet the current coplanar_select_triangles() selection was computed from
+    // ORCA Plane of the facet the coplanar_select_triangles() selection started from
     Vec3f m_coplanar_seed_normal = Vec3f::Zero();
     float m_coplanar_seed_offset = 0.f;
 

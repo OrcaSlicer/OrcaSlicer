@@ -178,7 +178,7 @@ private:
     // Contains all shortcuts in the format of {shortcut, description}, e.g. {alt + _L("Left mouse button"), _L("Part_selection")}
     std::vector<std::pair<wxString, wxString>> m_shortcuts_bucket_fill;
     std::vector<std::pair<wxString, wxString>> m_shortcuts_planar_fill; // ORCA
-    std::vector<std::pair<wxString, wxString>> m_shortcuts_connected_fill; // ORCA Connected mode has no Ctrl + mouse wheel setting
+    std::vector<std::pair<wxString, wxString>> m_shortcuts_connected_fill; // ORCA no Ctrl + mouse wheel line
     // Contains all shortcuts in the format of {shortcut, description}, e.g. {alt + _L("Left mouse button"), _L("Part_selection")}
     std::vector<std::pair<wxString, wxString>> m_shortcuts_gap_fill;
 };

@@ -264,15 +264,13 @@ void GLGizmoPainterBase::render_ortho_switch(float scale, bool show_vertical, bo
     ImGui::PopStyleVar(1);
 }
 
-// ORCA: Connected / Smart / Planar switch choosing how the fill tools pick faces, shared by the painter gizmos.
-// Connected ignores face angles, which only bucket fill supports, so the other gizmos leave it out.
-// A hidden option is also switched off, so that a mode the user cannot see in the switch never stays active.
+// ORCA: Connected / Smart / Planar switch of the fill tools. Connected needs bucket fill, so only its gizmo shows it.
 void GLGizmoPainterBase::render_fill_mode_switch(float scale, bool show_connected)
 {
     if (!show_connected && m_fill_mode == FillMode::Connected)
         m_fill_mode = FillMode::Smart;
 
-    // Segments follow the FillMode order; without Connected every index is one lower.
+    // Segments follow the FillMode order, starting at first_mode
     std::vector<std::string> labels;
     if (show_connected) labels.emplace_back(_u8L_CONTEXT("Connected", "Fill mode"));
     labels.emplace_back(_u8L_CONTEXT("Smart", "Fill mode"));
@@ -288,7 +286,7 @@ void GLGizmoPainterBase::render_fill_mode_switch(float scale, bool show_connecte
     int fill_mode = int(m_fill_mode) - first_mode;
     if (m_imgui->multi_switch("##fill_mode", labels, fill_mode)) {
         m_fill_mode = FillMode(fill_mode + first_mode);
-        // Drop the hover preview of the previous mode, which is otherwise kept while the cursor stays on a previewed face
+        // Drop the previous mode's hover preview
         for (auto &triangle_selector : m_triangle_selectors) {
             triangle_selector->seed_fill_unselect_all_triangles();
             triangle_selector->request_update_render_data();
@@ -305,14 +303,13 @@ void GLGizmoPainterBase::render_fill_mode_switch(float scale, bool show_connecte
     ImGui::PopStyleVar(1);
 }
 
-// ORCA: Planar mode settings: the plane offset row, laid out like the gizmos' smart fill angle row, and the non co-planar checkbox.
+// ORCA: Planar mode settings: plane offset row and non co-planar checkbox
 void GLGizmoPainterBase::render_planar_fill_options(const wxString& label, float sliders_left_width, float drag_left_width, float sliders_width, float slider_icon_width)
 {
     ImGui::AlignTextToFramePadding();
     m_imgui->text(label);
     ImGui::SameLine(sliders_left_width);
     ImGui::PushItemWidth(sliders_width);
-    // Both widgets keep the value within the bounds they are given.
     bool changed = m_imgui->bbl_slider_float_style("##planar_fill_offset", &m_planar_fill_offset, PlanarFillOffsetMin, PlanarFillOffsetMax, "%.2f mm", 1.0f, true);
     ImGui::SameLine(drag_left_width + sliders_left_width);
     ImGui::PushItemWidth(1.5 * slider_icon_width);
@@ -857,7 +854,7 @@ bool GLGizmoPainterBase::gizmo_event(SLAGizmoEventType action, const Vec2d& mous
             }
 
             if (m_tool_type == ToolType::BUCKET_FILL || m_tool_type == ToolType::SMART_FILL) {
-                // Connected has no setting; swallow the event so it does not change the hidden angle.
+                // Connected has no setting to change
                 if (m_fill_mode == FillMode::Connected)
                     return true;
                 if (m_fill_mode == FillMode::Planar)

@@ -301,15 +301,15 @@ protected:
     ToolType m_tool_type                  = ToolType::BRUSH;
     float    m_smart_fill_angle           = 30.f;
 
-    // ORCA: how the fill tools pick the faces to paint. The order is the order of the switch segments.
+    // ORCA: how the fill tools pick faces. Keep the order of the switch segments.
     enum class FillMode {
-        Connected, // all connected faces, whatever the angle between them (bucket fill only)
-        Smart,     // connected faces up to m_smart_fill_angle between neighbors
-        Planar,    // all faces on the plane of the face under the cursor, connected or not
+        Connected, // all connected faces (bucket fill only)
+        Smart,     // connected faces within m_smart_fill_angle
+        Planar,    // all faces on the plane under the cursor
     };
     FillMode m_fill_mode                  = FillMode::Smart;
-    float    m_planar_fill_offset         = 0.f; // ORCA mm, how far a face may be from the plane in Planar mode
-    bool     m_planar_fill_non_coplanar   = false; // ORCA Planar mode also takes faces within the offset that are not parallel to the plane
+    float    m_planar_fill_offset         = 0.f;   // ORCA mm, max distance from the plane
+    bool     m_planar_fill_non_coplanar   = false; // ORCA also take faces not parallel to the plane
 
     bool     m_paint_on_overhangs_only          = false;
     float    m_highlight_by_angle_threshold_deg = 0.f;

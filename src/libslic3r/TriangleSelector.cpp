@@ -551,7 +551,6 @@ void TriangleSelector::coplanar_select_triangles(const Vec3f &hit, int facet_sta
 
     const int start_facet_idx = select_unsplit_triangle(hit, facet_start);
     if (start_facet_idx < 0) {
-        // Clear the previous preview, so it does not stay on the old plane.
         this->seed_fill_unselect_all_triangles();
         return;
     }
@@ -560,20 +559,15 @@ void TriangleSelector::coplanar_select_triangles(const Vec3f &hit, int facet_sta
     const float    plane_offset  = plane_normal.dot(m_vertices[m_triangles[start_facet_idx].verts_idxs[0]].v);
     const Matrix3f normal_matrix = static_cast<Matrix3f>(trafo_no_translate.matrix().block(0, 0, 3, 3).inverse().transpose().cast<float>());
 
-    // A face qualifies if it faces the same way (normal) and all of its vertices lie on the selected face's plane (distance within tolerance)
-    // The distance test keeps out parallel faces at a different offset, e.g. the tops of two steps, unless they are within the tolerance.
-    // With include_non_coplanar the normal is not tested at all: every face inside the tolerance is taken, walls, slopes and
-    // faces turned away from the plane included, e.g. the underside of a plate thinner than the tolerance.
-    // The tolerance is given in world units (mm); a distance along the plane normal measured in mesh units is the world distance
-    // times |normal_matrix * plane_normal|, so scaled parts keep the tolerance the user set.
+    // A face is selected if all its vertices are within the tolerance of the start face's plane and,
+    // unless include_non_coplanar is set, it has the same normal.
     constexpr float normal_dot_limit = 1.f - float(EPSILON); // ~0.8 deg
-    constexpr float plane_dist_min   = 1e-3f;                // mm, absorbs rounding when the tolerance is 0
-    const float     mesh_per_mm      = (normal_matrix * plane_normal).norm();
+    constexpr float plane_dist_min   = 1e-3f;                // mm, absorbs rounding at tolerance 0
+    const float     mesh_per_mm      = (normal_matrix * plane_normal).norm(); // the tolerance is in world mm, the mesh may be scaled
     const float     plane_dist_limit = std::max(plane_dist_min, plane_distance_tolerance) * mesh_per_mm;
 
-    // Recompute only if the cursor is on a non selected facet, on a selected facet of another plane, or a clipping plane is active.
-    // The selection depends on the plane it starts from: with a plane offset or non co-planar faces, a selected facet may lie on
-    // another plane, whose selection differs. Keeping the preview there would make a click paint the previous plane's selection.
+    // Keep the selection only while the cursor stays on the plane it started from:
+    // a selected facet of another plane gives a different selection.
     if (m_triangles[start_facet_idx].is_selected_by_seed_fill() && !force_reselection && !clp.is_active() &&
         plane_normal.dot(m_coplanar_seed_normal) >= normal_dot_limit && std::abs(plane_offset - m_coplanar_seed_offset) <= plane_dist_min * mesh_per_mm)
         return;
@@ -582,8 +576,7 @@ void TriangleSelector::coplanar_select_triangles(const Vec3f &hit, int facet_sta
     m_coplanar_seed_normal = plane_normal;
     m_coplanar_seed_offset = plane_offset;
 
-    // Overhang-only painting, same test as seed_fill_select_triangles(), so a tilted build plate is taken into account.
-    // Parallel faces share the starting face's normal, so only the starting face and non co-planar faces need the test.
+    // Overhang-only painting, same test as seed_fill_select_triangles()
     const float highlight_limit = -cos(Geometry::deg2rad(highlight_by_angle_deg));
     auto is_overhang = [&](const Vec3f &normal) {
         return highlight_by_angle_deg == 0.f || (normal_matrix * normal).normalized().dot(up_direction) < highlight_limit;
@@ -593,15 +586,14 @@ void TriangleSelector::coplanar_select_triangles(const Vec3f &hit, int facet_sta
 
     for (int i = 0; i < int(m_triangles.size()); ++i) {
         Triangle &tr = m_triangles[i];
-        // Only visible leaf triangles; skip invalidated ones and parents that were split into children.
+        // Leaf triangles only
         if (!tr.valid() || tr.is_split())
             continue;
+        // The start face is taken even when the clipping plane cuts it, as in seed fill
         if (i != start_facet_idx) {
-            // Unlike bucket fill, faces are taken whatever their current state: a plane is not a connected region of one color, and
-            // filtering by the clicked face's state would skip the faces still unpainted after the first click, e.g. after raising the offset.
             if (is_facet_clipped(i, clp))
                 continue;
-            // Parallel faces need the plane's normal (and passed its overhang test); any other face needs its own overhang test.
+            // Parallel faces share the start face's normal, so its overhang test covers them
             const Vec3f &face_normal = m_face_normals[tr.source_triangle];
             if (include_non_coplanar ? !is_overhang(face_normal) : face_normal.dot(plane_normal) < normal_dot_limit)
                 continue;
