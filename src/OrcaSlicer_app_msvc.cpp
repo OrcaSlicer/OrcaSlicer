@@ -205,7 +205,7 @@ protected:
 bool OpenGLVersionCheck::message_pump_exit = false;
 #endif /* SLIC3R_GUI */
 
-// Under a debugger (e.g. Visual Studio),  tie child processes (WebView2, Crashpad) to our lifetime
+// Under a debugger (e.g. Visual Studio), tie child processes (WebView2, Crashpad) to our lifetime
 // so "Stop Debugging" doesn't leave them running.
 static void bind_child_processes_to_lifetime_when_debugging()
 {
