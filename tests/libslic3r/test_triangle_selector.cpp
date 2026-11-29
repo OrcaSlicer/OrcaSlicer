@@ -5,9 +5,11 @@
 #include <catch2/generators/catch_generators.hpp>
 #include "libslic3r/TriangleSelector.hpp"
 #include "libslic3r/TriangleMesh.hpp"
+#include "libslic3r/Geometry.hpp"
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include "libslic3r/libslic3r.h"
 #include "libslic3r/Point.hpp"
 #include <vector>
@@ -293,6 +295,54 @@ static TriangleMesh planar_fill_plate()
     return TriangleMesh(mesh.its);
 }
 
+// Faces of the ramp test part, in the order planar_fill_ramp() adds them: three segments, each 20 x 20, rising at 20, 30 and
+// 45 degrees one after the other. The middle and the right one have a square pocket, 1 deep, like a debossed mark.
+enum PlanarFillRampFace {
+    LeftSegment,       // one rectangle
+    MiddleSegment,     // band of four rectangles around the pocket
+    MiddlePocketWall,  // band of four rectangles, from MiddleSegment down to MiddlePocketFloor
+    MiddlePocketFloor, // one rectangle, parallel to MiddleSegment
+    RightSegment,      // as the middle one
+    RightPocketWall,
+    RightPocketFloor,
+};
+
+static TriangleMesh planar_fill_ramp()
+{
+    PlanarFillMeshBuilder mesh;
+    // The segment from one line across the ramp to the next, both given by their (x, z). Returns the end of the segment.
+    auto add_segment = [&mesh](const Vec2f &from, float slope_deg, bool pocket) {
+        const Vec2f dir(std::cos(Geometry::deg2rad(slope_deg)), std::sin(Geometry::deg2rad(slope_deg)));
+        const Vec2f to = from + 20.f * dir;
+        const std::array<Vec3f, 4> outline = {Vec3f(from.x(), 0, from.y()), Vec3f(to.x(), 0, to.y()), Vec3f(to.x(), 20, to.y()), Vec3f(from.x(), 20, from.y())};
+        if (!pocket) {
+            mesh.add_face(outline[0], outline[1], outline[2], outline[3]);
+            return to;
+        }
+        // Corners of a square around the middle of the segment, in its plane or below it.
+        const Vec3f along(dir.x(), 0, dir.y()), across(0, 1, 0), normal = along.cross(across);
+        const Vec3f middle = 0.25f * (outline[0] + outline[1] + outline[2] + outline[3]);
+        auto square = [&](float depth) {
+            return std::array<Vec3f, 4>{middle - 4.f * along - 4.f * across - depth * normal, middle + 4.f * along - 4.f * across - depth * normal,
+                                        middle + 4.f * along + 4.f * across - depth * normal, middle - 4.f * along + 4.f * across - depth * normal};
+        };
+        auto add_band = [&mesh](const std::array<Vec3f, 4> &outer, const std::array<Vec3f, 4> &inner) {
+            for (int i = 0; i < 4; ++i)
+                mesh.add_face(outer[i], outer[(i + 1) % 4], inner[(i + 1) % 4], inner[i]);
+        };
+        const std::array<Vec3f, 4> rim = square(0.f), floor = square(1.f);
+        add_band(outline, rim);
+        add_band(rim, floor);
+        mesh.add_face(floor[0], floor[1], floor[2], floor[3]);
+        return to;
+    };
+    Vec2f at(0.f, 0.f);
+    at = add_segment(at, 20.f, false);
+    at = add_segment(at, 30.f, true);
+    at = add_segment(at, 45.f, true);
+    return TriangleMesh(mesh.its);
+}
+
 // Facets of the given faces of the steps part.
 static std::vector<int> facets_of(std::initializer_list<PlanarFillFace> faces)
 {
@@ -305,16 +355,29 @@ static std::vector<int> facets_of(std::initializer_list<PlanarFillFace> faces)
     return facets;
 }
 
-// Facets of the given faces of the plate part.
-static std::vector<int> facets_of(std::initializer_list<PlanarFillPlateFace> faces)
+// Facets of the given faces of a part whose face i has the facets from first_facet[i] up to first_facet[i + 1].
+template<typename Face> static std::vector<int> facets_of(std::initializer_list<Face> faces, const int *first_facet)
 {
-    static const int first_facet[] = {0, 8, 16, 24, 32, 34, 42, 44, 46};
     std::vector<int> facets;
-    for (const PlanarFillPlateFace face : faces)
+    for (const Face face : faces)
         for (int facet = first_facet[face]; facet < first_facet[face + 1]; ++facet)
             facets.push_back(facet);
     std::sort(facets.begin(), facets.end());
     return facets;
+}
+
+// Facets of the given faces of the plate part.
+static std::vector<int> facets_of(std::initializer_list<PlanarFillPlateFace> faces)
+{
+    static const int first_facet[] = {0, 8, 16, 24, 32, 34, 42, 44, 46};
+    return facets_of(faces, first_facet);
+}
+
+// Facets of the given faces of the ramp part.
+static std::vector<int> facets_of(std::initializer_list<PlanarFillRampFace> faces)
+{
+    static const int first_facet[] = {0, 2, 10, 18, 20, 28, 36, 38};
+    return facets_of(faces, first_facet);
 }
 
 // Facets with paint on them, whole or in part.
@@ -424,6 +487,38 @@ TEST_CASE("Connected planar fill takes the parallel faces it encloses", "[Triang
         planar_preview(selector, mesh, facets_of({Island}).front(), 0.f, true);
         selector.seed_fill_apply_on_triangles(EnforcerBlockerType::ENFORCER);
         REQUIRE(painted_facets(selector) == facets_of({Island}));
+    }
+}
+
+// The segments next to the clicked one are at another angle and touch no other face parallel to it, so they lead nowhere.
+TEST_CASE("Connected planar fill stays on the clicked segment of a ramp", "[TriangleSelector]")
+{
+    const TriangleMesh mesh = planar_fill_ramp();
+    TriangleSelector   selector(mesh);
+    const int          clicked      = facets_of({MiddleSegment}).front();
+    const float        plane_offset = 7.f;
+
+    // The whole ramp is within the plane offset of the clicked segment, so it is not the offset that keeps the other segments out.
+    const stl_triangle_vertex_indices &corners = mesh.its.indices[clicked];
+    const Vec3f &corner = mesh.its.vertices[corners[0]];
+    const Vec3f  normal = (mesh.its.vertices[corners[1]] - corner).cross(mesh.its.vertices[corners[2]] - corner).normalized();
+    float furthest = 0.f;
+    for (const Vec3f &vertex : mesh.its.vertices)
+        furthest = std::max(furthest, std::abs(normal.dot(vertex - corner)));
+    REQUIRE(furthest < plane_offset);
+
+    SECTION("with its pocket, without the segments next to it and their pocket") {
+        REQUIRE(planar_paint(selector, clicked, plane_offset, true) == facets_of({MiddleSegment, MiddlePocketWall, MiddlePocketFloor}));
+    }
+
+    SECTION("the preview shows the same faces") {
+        planar_preview(selector, mesh, clicked, plane_offset, true);
+        selector.seed_fill_apply_on_triangles(EnforcerBlockerType::ENFORCER);
+        REQUIRE(painted_facets(selector) == facets_of({MiddleSegment, MiddlePocketWall, MiddlePocketFloor}));
+    }
+
+    SECTION("without connected, the segment and the floor of its pocket") {
+        REQUIRE(planar_paint(selector, clicked, plane_offset, false) == facets_of({MiddleSegment, MiddlePocketFloor}));
     }
 }
 
