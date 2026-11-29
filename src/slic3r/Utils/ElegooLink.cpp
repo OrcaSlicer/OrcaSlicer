@@ -1,8 +1,19 @@
 #include "ElegooLink.hpp"
 
 #include <algorithm>
+#include "libslic3r/Utils.hpp"
+#include <boost/optional/optional.hpp>
+#include <cstddef>
+#include <ios>
+#include <boost/uuid/random_generator.hpp>
+#include <chrono>
+#include <cctype>
+#include "libslic3r/PrintConfig.hpp"
+#include <iostream>
 #include <map>
 #include <mutex>
+#include <regex>
+#include <ostream>
 #include <sstream>
 #include <exception>
 #include <boost/format.hpp>
@@ -20,8 +31,15 @@
 
 #include <curl/curl.h>
 
+#include <string>
+#include <utility>
+#include <thread>
+#include <vector>
 #include <wx/progdlg.h>
 
+#include "OctoPrint.hpp"
+#include "PrintHost.hpp"
+#include "WebSocketClient.hpp"
 #include "slic3r/GUI/GUI.hpp"
 #include "slic3r/GUI/I18N.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
@@ -30,8 +48,8 @@
 #include "libslic3r/AppConfig.hpp"
 #include "Bonjour.hpp"
 #include "slic3r/GUI/BonjourDialog.hpp"
+#include <boost/asio/ip/address.hpp>
 
-namespace fs = boost::filesystem;
 namespace pt = boost::property_tree;
 #define MAX_UPLOAD_PACKAGE_LENGTH 1048576 //(1024*1024)
 
@@ -141,9 +159,9 @@ namespace Slic3r {
 
                 const int error_code = root.get<int>("error_code", -1);
                 if (error_code != 0) {
-                    error_message = root.get<std::string>("message", "Printer returned an error");
+                    error_message = root.get<std::string>("message", _u8L("Printer returned an error"));
                     if (error_message.empty())
-                        error_message = "Printer returned an error";
+                        error_message = _u8L("Printer returned an error");
                     error_message += " (" + std::to_string(error_code) + ")";
                     return false;
                 }
@@ -151,13 +169,13 @@ namespace Slic3r {
                 if (serial_number != nullptr) {
                     const auto system_info = root.get_child_optional("system_info");
                     if (!system_info) {
-                        error_message = "Missing system_info in response";
+                        error_message = _u8L("Missing system_info in response");
                         return false;
                     }
 
                     const auto sn = system_info->get_optional<std::string>("sn");
                     if (!sn || sn->empty()) {
-                        error_message = "Missing printer serial number in response";
+                        error_message = _u8L("Missing printer serial number in response");
                         return false;
                     }
                     *serial_number = *sn;
@@ -165,7 +183,7 @@ namespace Slic3r {
 
                 return true;
             } catch (const std::exception&) {
-                error_message = "Error parsing response";
+                error_message = _u8L("Error parsing response");
                 return false;
             }
         }
@@ -340,9 +358,7 @@ namespace Slic3r {
         if (classify_printer_model(config->opt_string("printer_model")) != ElegooPrinterType::CC2)
             return fallback_webui;
 
-        std::string web_path = resources_dir() + "/web/elegoolink/lan_service_web/index.html";
-        std::replace(web_path.begin(), web_path.end(), '\\', '/');
-        web_path = "file://" + web_path;
+        std::string web_path = GUI::into_u8(GUI::file_url_from_path(boost::filesystem::path(resources_dir()) / "web/elegoolink/lan_service_web/index.html"));
         const std::string token   = get_cc2_token(config->opt_string("printhost_apikey"));
         const std::string host_ip = Http::get_host_header_value(host);
 
@@ -431,7 +447,7 @@ namespace Slic3r {
             if (std::regex_search(body, match, re)) {
                 res = true;
             } else {
-                msg = format_error(body, "ElegooLink not detected", 0);
+                msg = format_error(body, _u8L("ElegooLink not detected"), 0);
                 res = false;
             }
         })
@@ -448,8 +464,17 @@ namespace Slic3r {
     }
     bool ElegooLink::test(wxString &curl_msg) const{
         switch (classify_printer_model(m_printerModel)) {
-        case ElegooPrinterType::Other:
-            return OctoPrint::test(curl_msg);
+        case ElegooPrinterType::Other: {
+            if (OctoPrint::test(curl_msg))
+                return true;
+            // A custom preset can have any printer_model, so an SDCP printer may land here too.
+            // If that check fails as well, keep the OctoPrint error for the user.
+            wxString sdcp_msg;
+            if (!elegoo_test(sdcp_msg))
+                return false;
+            curl_msg = sdcp_msg;
+            return true;
+        }
         case ElegooPrinterType::CC2:
             return elegoo_cc2_test(curl_msg);
         case ElegooPrinterType::CC:
@@ -472,9 +497,9 @@ namespace Slic3r {
                 BOOST_LOG_TRIVIAL(error) << boost::format("%1%: Error getting CC2 device info: %2%, HTTP %3%, body: `%4%`") % name % error % status % body;
                 res = false;
                 if (status == 401 || status == 403)
-                    msg = format_error(body, "Invalid access code", status);
+                    msg = format_error(body, _u8L("Invalid access code"), status);
                 else
-                    msg = format_error(body, error.empty() ? "CC2 device not detected" : error, status);
+                    msg = format_error(body, error.empty() ? _u8L("CC2 device not detected") : error, status);
             })
             .on_complete([&](std::string body, unsigned status) {
                 BOOST_LOG_TRIVIAL(debug) << boost::format("%1%: Got CC2 device info: %2%") % name % body;
@@ -482,7 +507,7 @@ namespace Slic3r {
                 std::string serial_number;
                 if (!parse_cc2_response(body, error_message, &serial_number)) {
                     res = false;
-                    msg = format_error(body, error_message.empty() ? "CC2 device not detected" : error_message, status);
+                    msg = format_error(body, error_message.empty() ? _u8L("CC2 device not detected") : error_message, status);
                     return;
                 }
                 persist_sn(Http::get_host_header_value(m_host), token, serial_number);
@@ -531,7 +556,7 @@ namespace Slic3r {
                 if (std::regex_search(body, match, re)) {
                     res = true;
                 } else {
-                    msg = format_error(body, "ElegooLink not detected", 0);
+                    msg = format_error(body, _u8L("ElegooLink not detected"), 0);
                     res = false;
                 }
             })
@@ -540,19 +565,6 @@ namespace Slic3r {
 
         return res;
     }
-    bool ElegooLink::test_with_resolved_ip(wxString& msg) const
-    {
-        switch (classify_printer_model(m_printerModel)) {
-        case ElegooPrinterType::Other:
-            return OctoPrint::test_with_resolved_ip(msg);
-        case ElegooPrinterType::CC2:
-            return elegoo_cc2_test_with_resolved_ip(msg);
-        case ElegooPrinterType::CC:
-            return elegoo_test_with_resolved_ip(msg);
-        }
-        return false;
-    }
-
     bool ElegooLink::elegoo_cc2_test_with_resolved_ip(wxString& msg) const
     {
         const char*  name        = get_name();
@@ -570,16 +582,16 @@ namespace Slic3r {
                                                 error % status % body;
                 res = false;
                 if (status == 401 || status == 403)
-                    msg = format_error(body, "Invalid access code", status);
+                    msg = format_error(body, _u8L("Invalid access code"), status);
                 else
-                    msg = format_error(body, error.empty() ? "CC2 device not detected" : error, status);
+                    msg = format_error(body, error.empty() ? _u8L("CC2 device not detected") : error, status);
             })
             .on_complete([&](std::string body, unsigned status) {
                 std::string error_message;
                 std::string serial_number;
                 if (!parse_cc2_response(body, error_message, &serial_number)) {
                     res = false;
-                    msg = format_error(body, error_message.empty() ? "CC2 device not detected" : error_message, status);
+                    msg = format_error(body, error_message.empty() ? _u8L("CC2 device not detected") : error_message, status);
                     return;
                 }
                 res = true;
@@ -607,10 +619,12 @@ namespace Slic3r {
     {
         const auto printer_type = classify_printer_model(m_printerModel);
 
-        if (printer_type == ElegooPrinterType::Other)
-            return OctoPrint::upload_inner_with_resolved_ip(std::move(upload_data), prorgess_fn, error_fn, info_fn, resolved_addr);
-
         info_fn(L"resolve", boost::nowide::widen(resolved_addr.to_string()));
+
+        // Other may be an SDCP printer: fall back to SDCP, but report the OctoPrint error if that fails too.
+        wxString octoprint_msg = GUI::from_u8(resolved_addr.to_string());
+        if (printer_type == ElegooPrinterType::Other && OctoPrint::test_with_resolved_ip(octoprint_msg))
+            return upload_after_test_with_resolved_ip(std::move(upload_data), prorgess_fn, error_fn, info_fn, resolved_addr);
 
         if (printer_type == ElegooPrinterType::CC2) {
             wxString cc2_msg = GUI::from_u8(resolved_addr.to_string());
@@ -626,7 +640,7 @@ namespace Slic3r {
 
         wxString legacy_msg = GUI::from_u8(resolved_addr.to_string());
         if (!elegoo_test_with_resolved_ip(legacy_msg)) {
-            error_fn(std::move(legacy_msg));
+            error_fn(std::move(printer_type == ElegooPrinterType::Other ? octoprint_msg : legacy_msg));
             return false;
         }
 
@@ -642,8 +656,10 @@ namespace Slic3r {
     {
         const auto printer_type = classify_printer_model(m_printerModel);
 
-        if (printer_type == ElegooPrinterType::Other)
-            return OctoPrint::upload_inner_with_host(std::move(upload_data), prorgess_fn, error_fn, info_fn);
+        // Other may be an SDCP printer: fall back to SDCP, but report the OctoPrint error if that fails too.
+        wxString octoprint_msg;
+        if (printer_type == ElegooPrinterType::Other && OctoPrint::test(octoprint_msg))
+            return upload_after_test_with_host(std::move(upload_data), prorgess_fn, error_fn, info_fn, octoprint_msg);
 
         if (printer_type == ElegooPrinterType::CC2) {
             wxString cc2_msg;
@@ -672,7 +688,7 @@ namespace Slic3r {
 
         wxString legacy_msg;
         if(!elegoo_test(legacy_msg)){
-            error_fn(std::move(legacy_msg));
+            error_fn(std::move(printer_type == ElegooPrinterType::Other ? octoprint_msg : legacy_msg));
             return false;
         }
 
@@ -735,7 +751,7 @@ namespace Slic3r {
                         } else {
                             // get error messages
                             pt::ptree   messages      = root.get_child("messages");
-                            std::string error_message = "ErrorCode : " + code + "\n";
+                            std::string error_message = (boost::format(_u8L("Error code: %1%")) % code).str() + "\n";
                             for (pt::ptree::value_type& message : messages) {
                                 std::string field = message.second.get<std::string>("field");
                                 std::string msg   = message.second.get<std::string>("message");
@@ -745,10 +761,10 @@ namespace Slic3r {
                         }
                     } catch (...) {
                         BOOST_LOG_TRIVIAL(error) << boost::format("%1%: Error parsing response: %2%") % name % body;
-                        error_fn(wxString::FromUTF8("Error parsing response"));
+                        error_fn(_L("Error parsing response"));
                     }
                 } else {
-                    error_fn(format_error(body, "upload failed", status));
+                    error_fn(format_error(body, _u8L("Upload failed"), status));
                 }
             })
             .on_error([&](std::string body, std::string error, unsigned status) {
@@ -921,7 +937,7 @@ namespace Slic3r {
                 BOOST_LOG_TRIVIAL(debug) << boost::format("%1%: CC2 chunk uploaded: HTTP %2%: %3%") % name % status % body;
                 std::string error_message;
                 if (!parse_cc2_response(body, error_message)) {
-                    error_fn(format_error(body, error_message.empty() ? "CC2 upload failed" : error_message, status));
+                    error_fn(format_error(body, error_message.empty() ? _u8L("CC2 upload failed") : error_message, status));
                     return;
                 }
                 result = true;
@@ -929,9 +945,9 @@ namespace Slic3r {
             .on_error([&](std::string body, std::string error, unsigned status) {
                 BOOST_LOG_TRIVIAL(error) << boost::format("%1%: Error uploading CC2 chunk: %2%, HTTP %3%, body: `%4%`") % name % error % status % body;
                 if (status == 401 || status == 403)
-                    error_fn(format_error(body, "Invalid access code", status));
+                    error_fn(format_error(body, _u8L("Invalid access code"), status));
                 else
-                    error_fn(format_error(body, error.empty() ? "CC2 upload failed" : error, status));
+                    error_fn(format_error(body, error.empty() ? _u8L("CC2 upload failed") : error, status));
             })
             .on_progress([&](Http::Progress progress, bool& cancel) {
                 if (progress.ultotal == progress.ulnow)
@@ -1162,7 +1178,7 @@ namespace Slic3r {
                                 switch(ack){
                                     case ElegooLinkStartPrintAck::SDCP_PRINT_CTRL_ACK_BUSY:
                                     {   
-                                        error_message =_L("The printer is busy, Please check the device page for the file and try to start printing again.");
+                                        error_message =_L("The printer is busy, please check the device page for the file and try to start printing again.");
                                         break;
                                     }
                                     case ElegooLinkStartPrintAck::SDCP_PRINT_CTRL_ACK_NOT_FOUND:
