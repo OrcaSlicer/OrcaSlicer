@@ -1140,7 +1140,7 @@ TEST_CASE("Indented virtual commands and tags count in the estimate like uninden
     const VirtualFlushEstimate flat     = estimate_virtual_flush("", load_from_file);
     const VirtualFlushEstimate indented = estimate_virtual_flush(indent, load_from_file);
     // The ";VG1 E4" inside the VFLUSH markers flushes 4 mm of the 1.75 mm filament.
-    CHECK_THAT(flat.flush, Catch::Matchers::WithinRel(M_PI * 0.875 * 0.875 * 4., 1e-4));
+    CHECK_THAT(flat.flush, Catch::Matchers::WithinRel(PI * 0.875 * 0.875 * 4., 1e-4));
     CHECK_THAT(indented.flush, Catch::Matchers::WithinRel(flat.flush, 1e-6));
     CHECK_THAT(indented.time, Catch::Matchers::WithinRel(flat.time, 1e-6));
 }
