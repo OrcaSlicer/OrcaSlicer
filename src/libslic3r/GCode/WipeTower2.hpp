@@ -11,6 +11,7 @@
 #include <sstream>
 #include <utility>
 #include <algorithm>
+#include <map>
 #include <vector>
 
 #include "libslic3r/Point.hpp"
@@ -134,6 +135,8 @@ public:
         m_current_layer_finished = false;
         m_shell_done_this_layer  = false;
         m_brim_done_this_layer   = false;
+        m_purge_brim_ready       = false;
+        m_purge_brim_loops.clear();
         m_prev_layer_had_interface = m_current_layer_has_interface;
 
 		
@@ -277,6 +280,10 @@ private:
     float  m_wipe_tower_brim_width_real = 0.f; 	// Width of brim (mm) after generation
     float  m_wipe_tower_brim_object_gap = 0.f;
     float  m_wipe_tower_brim_flow_ratio = 1.f;
+    bool   m_purge_into_brim = false;
+    bool   m_purge_brim_ready = false;
+    // First-layer concentric loops for each purging filament, outer loop first.
+    std::map<size_t, std::vector<Polygon>> m_purge_brim_loops;
     BoundingBoxf m_first_layer_bbx;              // Actual first-layer bounding box (incl. brim/ribs)
 	float  m_wipe_tower_rotation_angle = 0.f; // Wipe tower rotation angle in degrees (with respect to x axis)
     float  m_internal_rotation  = 0.f;
@@ -419,6 +426,7 @@ private:
     // carries that later object-layer height. When the option is on, reprint that
     // layer at initial_layer_print_height so the tower still sits on a first-layer bead.
     void apply_no_sparse_first_layer_height();
+    void apply_purge_into_brim_first_layer();
 
     // Goes through m_plan, calculates border and finish_layer extrusions and subtracts them from last wipe
     void save_on_last_wipe();
@@ -525,6 +533,8 @@ private:
     // `poly` comes in as the tower outline and comes back as the outermost brim loop, which the
     // caller uses to place the wipe path.
     void extrude_brim(WipeTowerWriter2& writer, Polygon& poly, float spacing);
+    void prepare_purge_into_brim(WipeTowerWriter2& writer);
+    bool extrude_purge_brim_for_tool(WipeTowerWriter2& writer, size_t tool);
 
     void compute_wall_skip_points();
 

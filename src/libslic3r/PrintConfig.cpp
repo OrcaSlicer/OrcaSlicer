@@ -389,7 +389,6 @@ static t_config_enum_values s_keys_map_WallDirection{
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(WallDirection)
 
-//Orca
 static t_config_enum_values s_keys_map_SurfaceFillOrder{
     { "default",  int(SurfaceFillOrder::Default) },
     { "outward",  int(SurfaceFillOrder::Outward) },
@@ -8711,6 +8710,17 @@ void PrintConfigDef::init_fff_params()
     def->max = 2;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(1));
+
+    def = this->add("prime_tower_purge_into_brim", coBool);
+    def->label = L("Purge into brim");
+    def->category = L("Multimaterial");
+    def->tooltip = L("On the prime tower's first layer, purge into the brim instead of a block under the tower. "
+                     "The brim is split into equal concentric bands, one per filament that purges on that layer, "
+                     "printed outside-in. The first filament prints the outer band, where the line starts. "
+                     "The last filament prints the band against the tower and the solid tower base. "
+                     "If a band is smaller than the minimum purge volume, the brim grows until it is not.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(false));
 
     def = this->add("wipe_tower_cone_angle", coFloat);
     def->label = L("Stabilization cone apex angle");

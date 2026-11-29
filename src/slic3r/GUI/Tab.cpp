@@ -3412,6 +3412,7 @@ void TabPrint::build()
         optgroup->append_single_option_line("prime_tower_brim_width", "multimaterial_settings_prime_tower#brim-width");
         optgroup->append_single_option_line("prime_tower_brim_object_gap", "multimaterial_settings_prime_tower");
         optgroup->append_single_option_line("prime_tower_brim_flow_ratio", "multimaterial_settings_prime_tower");
+        optgroup->append_single_option_line("prime_tower_purge_into_brim");
         optgroup->append_single_option_line("prime_tower_infill_gap", "multimaterial_settings_prime_tower#infill-gap");
         optgroup->append_single_option_line("wipe_tower_rotation_angle", "multimaterial_settings_prime_tower#wipe-tower-rotation-angle");
         optgroup->append_single_option_line("wipe_tower_bridging", "multimaterial_settings_prime_tower#maximal-bridging-distance");

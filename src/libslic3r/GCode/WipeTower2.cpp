@@ -1070,6 +1070,7 @@ WipeTower2::WipeTower2(const PrintConfig& config, const PrintRegionConfig& defau
     m_wipe_tower_brim_width(float(config.prime_tower_brim_width)),
     m_wipe_tower_brim_object_gap(float(config.prime_tower_brim_object_gap)),
     m_wipe_tower_brim_flow_ratio(float(config.prime_tower_brim_flow_ratio)),
+    m_purge_into_brim(config.prime_tower_purge_into_brim.value),
     m_wipe_tower_cone_angle(float(config.wipe_tower_cone_angle)),
     m_extra_flow(float(config.wipe_tower_extra_flow/100.)),
     m_extra_spacing_wipe(float(config.wipe_tower_extra_spacing/100. * config.wipe_tower_extra_flow/100.)),
@@ -1447,7 +1448,7 @@ WipeTower::ToolChangeResult WipeTower2::tool_change(size_t tool, bool print_shel
         writer.travel(writer.x(), writer.y()-m_perimeter_width); // cooling and loading were done a bit down the road
         // Anchor the first layer before the purge. Walls are printed afterwards, in
         // finish_layer(), once the infill they have to weld to is already down.
-        if (print_shell && is_first_layer()) {
+        if (print_shell && is_first_layer() && !m_purge_into_brim) {
             const Vec2f wipe_start(writer.x(), writer.y());
             extrude_first_layer_brim(writer);
             writer.travel(wipe_start);
@@ -1468,7 +1469,10 @@ WipeTower::ToolChangeResult WipeTower2::tool_change(size_t tool, bool print_shel
                 writer.extrude_explicit(target_x, writer.y(), pre_len, 600.f);
             }
         }
-        toolchange_Wipe(writer, cleaning_box, wipe_volume, interface_layer, false, fill_box);     // Wipe the newly loaded filament until the end of the assigned wipe area.
+        const bool purge_layer   = m_purge_into_brim && is_first_layer() && tool != (unsigned int)(-1);
+        const bool purged_in_brim = purge_layer && extrude_purge_brim_for_tool(writer, tool);
+        if (!purged_in_brim && !purge_layer)
+            toolchange_Wipe(writer, cleaning_box, wipe_volume, interface_layer, false, fill_box);     // Wipe the newly loaded filament until the end of the assigned wipe area.
         if (interface_layer) {
             int interface_temp = m_filpar[tool].interface_print_temperature;
             if (!m_enable_tower_interface_cooldown_during_tower && interface_temp > 0 && interface_temp != base_temp)
@@ -2210,16 +2214,17 @@ WipeTower::ToolChangeResult WipeTower2::finish_layer()
     writer.set_initial_position((m_left_to_right ? fill_box.ru : fill_box.lu),
                                  m_wipe_tower_width, m_wipe_tower_depth, m_internal_rotation);
     if (first_layer && !m_brim_done_this_layer) {
-        // tool_change() already asserted bed adhesion and printed the brim before the purge.
-        // Planning passes and a finish-before-toolchange layer have not.
         writer.apply_first_layer_adhesion(m_filpar[m_current_tool].first_layer_temperature, true);
-        extrude_first_layer_brim(writer);
+        if (m_purge_into_brim)
+            extrude_purge_brim_for_tool(writer, m_current_tool);
+        else
+            extrude_first_layer_brim(writer);
     }
 
     bool toolchanges_on_layer = m_layer_info->toolchanges_depth() > WT_EPSILON;
 
     // inner perimeter of the sparse section, if there is space for it:
-    if (fill_box.ru.y() - fill_box.rd.y() > m_perimeter_width - WT_EPSILON)
+    if (!(first_layer && m_purge_into_brim) && fill_box.ru.y() - fill_box.rd.y() > m_perimeter_width - WT_EPSILON)
         writer.rectangle(fill_box.ld, fill_box.rd.x()-fill_box.ld.x(), fill_box.ru.y()-fill_box.rd.y(), feedrate);
 
     // we are in one of the corners, travel to ld along the perimeter:
@@ -2230,7 +2235,7 @@ WipeTower::ToolChangeResult WipeTower2::finish_layer()
     const float dy = (fill_box.lu.y() - fill_box.ld.y() - m_perimeter_width);
     float left = fill_box.lu.x() + 2*m_perimeter_width;
     float right = fill_box.ru.x() - 2 * m_perimeter_width;
-    if (dy > m_perimeter_width)
+    if (!(first_layer && m_purge_into_brim) && dy > m_perimeter_width)
     {
         writer.travel(fill_box.ld + Vec2f(m_perimeter_width * 2, 0.f))
             .append(";--------------------\n"
@@ -2285,8 +2290,13 @@ WipeTower::ToolChangeResult WipeTower2::finish_layer()
 
     // Purge and sparse infill are down. Two wall loops on top of that: the inner one welds
     // to the fill, the outer one stays on the previous layer's wall.
-    Polygon poly = extrude_tower_shell(writer, first_layer);
-    m_shell_done_this_layer = true;
+    Polygon poly;
+    if (first_layer && m_purge_into_brim) {
+        m_shell_done_this_layer = true;
+    } else {
+        poly = extrude_tower_shell(writer, first_layer);
+        m_shell_done_this_layer = true;
+    }
 
     // Now prepare future wipe.
     if (!poly.empty()) {
@@ -2348,6 +2358,173 @@ void WipeTower2::extrude_brim(WipeTowerWriter2& writer, Polygon& poly, float spa
     // matching how WipeTower::get_bbx() uses m_outer_wall extents.
     BoundingBox first_layer_box = get_extents(poly);
     m_first_layer_bbx = BoundingBoxf(unscale(first_layer_box.min), unscale(first_layer_box.max));
+}
+
+static float polygon_length_mm(const Polygon &poly)
+{
+    if (poly.size() < 2)
+        return 0.f;
+    double len = 0.;
+    for (size_t i = 0; i < poly.size(); ++i) {
+        const Point &a = poly.points[i];
+        const Point &b = poly.points[(i + 1) % poly.size()];
+        len += (b - a).cast<double>().norm();
+    }
+    return float(len * SCALING_FACTOR);
+}
+
+static void extrude_closed_loop(WipeTowerWriter2 &writer, const Polygon &loop, float feedrate)
+{
+    if (loop.size() < 3)
+        return;
+    const int cp = loop.closest_point_index(Point::new_scale(writer.x(), writer.y()));
+    writer.travel(unscale(loop.points[cp]).cast<float>());
+ 	for (int i = cp + 1; true; ++i) {
+        if (i == int(loop.points.size()))
+            i = 0;
+        writer.extrude(unscale(loop.points[i]).cast<float>(), feedrate);
+        if (i == cp)
+            break;
+    }
+}
+
+void WipeTower2::prepare_purge_into_brim(WipeTowerWriter2 &writer)
+{
+    if (m_purge_brim_ready)
+        return;
+    m_purge_brim_ready = true;
+    m_brim_done_this_layer = true;
+
+    const float spacing = m_perimeter_width - m_layer_height * float(1. - M_PI_4);
+    Polygon outline = (m_wall_type == (int) wtwCone)
+        ? cone_base_polygon(m_wipe_tower_width, m_wipe_tower_depth, m_wipe_tower_height, m_wipe_tower_cone_angle)
+        : desired_wall_polygon(writer);
+    if (outline.size() < 3 || spacing <= 0.f)
+        return;
+
+    float brim_width = m_wipe_tower_brim_width;
+    if (brim_width < 0.f)
+        brim_width = WipeTower::get_auto_brim_by_height(m_wipe_tower_height);
+    // Purge-into-brim ignores brim-object gap and always lays adhesive from the tower outline.
+    if (brim_width < spacing)
+        brim_width = spacing;
+
+    std::vector<size_t> colors;
+    float min_purge = 0.f;
+    auto collect_tool = [&](size_t tool, float wipe_vol) {
+        if (std::find(colors.begin(), colors.end(), tool) == colors.end())
+            colors.push_back(tool);
+        if (tool < m_filpar.size())
+            min_purge = std::max(min_purge, std::max(wipe_vol, m_filpar[tool].filament_minimal_purge_on_wipe_tower));
+    };
+    auto push_tool_in_order = [&](size_t tool, float wipe_vol) {
+        if (std::find(colors.begin(), colors.end(), tool) == colors.end())
+            colors.push_back(tool);
+        collect_tool(tool, wipe_vol);
+    };
+    const WipeTowerInfo *layer = m_layer_info != m_plan.end() ? &*m_layer_info : nullptr;
+    if (layer == nullptr && !m_plan.empty())
+        layer = &m_plan[m_first_layer_idx < m_plan.size() ? m_first_layer_idx : 0];
+    if (layer != nullptr) {
+        for (const auto &change : layer->tool_changes) {
+            push_tool_in_order(change.old_tool, 0.f);
+            push_tool_in_order(change.new_tool, change.wipe_volume);
+        }
+    }
+    if (m_mm_active) {
+        push_tool_in_order(m_mm_shell_tool, 0.f);
+        if (m_mm_core_tool != m_mm_shell_tool)
+            push_tool_in_order(m_mm_core_tool, 0.f);
+    }
+    if (colors.empty())
+        colors.push_back(m_current_tool);
+    const float n = float(colors.size());
+
+    auto loop_volume = [&](const Polygon &poly) {
+        return length_to_volume(polygon_length_mm(poly), m_perimeter_width, m_layer_height);
+    };
+
+    std::vector<Polygon> brim_in_to_out;
+    Polygon poly = outline;
+    float width_done = 0.f;
+    float total = 0.f;
+    for (int guard = 0; guard < 400 && width_done + 0.5f * spacing < brim_width; ++guard) {
+        Polygons grown = offset(poly, scale_(spacing));
+        if (grown.empty())
+            break;
+        Polygon next = largest_polygon(grown);
+        const float volume = loop_volume(next);
+        if (next.size() < 3 || volume <= 1e-4f)
+            break;
+        poly = std::move(next);
+        brim_in_to_out.push_back(poly);
+        total += volume;
+        width_done += spacing;
+    }
+    for (int guard = 0; guard < 400 && n > 0.f && total / n + 1e-3f < min_purge; ++guard) {
+        Polygons grown = offset(poly, scale_(spacing));
+        if (grown.empty())
+            break;
+        Polygon next = largest_polygon(grown);
+        const float volume = loop_volume(next);
+        if (next.size() < 3 || volume <= 1e-4f)
+            break;
+        poly = std::move(next);
+        brim_in_to_out.push_back(poly);
+        total += volume;
+        width_done += spacing;
+    }
+
+    const float share = n > 0.f ? total / n : total;
+    size_t band = 0;
+    float filled = 0.f;
+    for (size_t i = brim_in_to_out.size(); i-- > 0; ) {
+        m_purge_brim_loops[colors[std::min(band, colors.size() - 1)]].push_back(brim_in_to_out[i]);
+        filled += loop_volume(brim_in_to_out[i]);
+        if (band + 1 < colors.size() && filled >= share - 1e-3f) {
+            ++band;
+            filled = 0.f;
+        }
+    }
+
+    const size_t inner_tool = m_mm_active ? m_mm_shell_tool : colors.back();
+    std::vector<Polygon> &base = m_purge_brim_loops[inner_tool];
+    base.push_back(outline);
+    Polygon cur = outline;
+    for (int guard = 0; guard < 400; ++guard) {
+        Polygons inner = offset(cur, -scale_(spacing));
+        if (inner.empty())
+            break;
+        Polygon next = largest_polygon(inner);
+        if (next.size() < 3 || std::abs(next.area()) < double(scale_(spacing)) * double(scale_(spacing)))
+            break;
+        base.push_back(next);
+        cur = std::move(next);
+    }
+
+    m_wipe_tower_brim_width_real = std::max(0.f, width_done);
+    const Polygon &outer = brim_in_to_out.empty() ? outline : brim_in_to_out.back();
+    const BoundingBox box = get_extents(outer);
+    m_first_layer_bbx = BoundingBoxf(unscale(box.min), unscale(box.max));
+}
+
+bool WipeTower2::extrude_purge_brim_for_tool(WipeTowerWriter2 &writer, size_t tool)
+{
+    if (!m_purge_brim_ready)
+        prepare_purge_into_brim(writer);
+    const auto found = m_purge_brim_loops.find(tool);
+    if (found == m_purge_brim_loops.end() || found->second.empty())
+        return is_first_layer();
+    writer.append("; PURGE_INTO_BRIM_START\n");
+    const float brim_feedrate = m_first_layer_speed * 60.f;
+    writer.feedrate(brim_feedrate);
+    const float old_flow = writer.get_extrusion_flow();
+    writer.set_extrusion_flow(old_flow * m_wipe_tower_brim_flow_ratio);
+    for (const Polygon &loop : found->second)
+        extrude_closed_loop(writer, loop, brim_feedrate);
+    writer.set_extrusion_flow(old_flow);
+    writer.append("; PURGE_INTO_BRIM_END\n");
+    return true;
 }
 
 // Static method to get the radius and x-scaling of the stabilizing cone base.
@@ -2510,6 +2687,22 @@ WipeTower2::WipeTowerInfo::ToolChange WipeTower2::set_toolchange(size_t old_tool
     float wiping_depth = get_wipe_depth(wipe_volume - first_wipe_volume, layer_height, m_perimeter_width, m_extra_flow, planning_spacing, width);
 
 	return WipeTowerInfo::ToolChange(old_tool, new_tool, ramming_depth + wiping_depth, ramming_depth, first_wipe_line, wipe_volume);
+}
+
+void WipeTower2::apply_purge_into_brim_first_layer()
+{
+    if (!m_purge_into_brim)
+        return;
+    for (size_t idx = 0; idx < m_plan.size(); ++idx) {
+        if (m_plan[idx].tool_changes.empty())
+            continue;
+        m_first_layer_idx = idx;
+        if (m_use_first_layer_height && m_sparse_layers_skipped)
+            apply_no_sparse_first_layer_height();
+        for (WipeTowerInfo::ToolChange &tc : m_plan[idx].tool_changes)
+            tc = set_toolchange(tc.old_tool, tc.new_tool, m_plan[idx].height, tc.wipe_volume, true);
+        break;
+    }
 }
 
 void WipeTower2::apply_no_sparse_first_layer_height()
@@ -2955,7 +3148,8 @@ WipeTower::ToolChangeResult WipeTower2::mm_region_layer(int units)
     if (this->is_first_layer())
         writer.apply_first_layer_adhesion(m_filpar[m_current_tool].first_layer_temperature, true);
 
-    mm_extrude_region(writer, units, first_layer);
+    if (!(m_purge_into_brim && first_layer))
+        mm_extrude_region(writer, units, first_layer);
 
     if (m_current_tool < m_used_filament_length.size())
         m_used_filament_length[m_current_tool] += writer.get_and_reset_used_filament_length();
@@ -3004,7 +3198,10 @@ WipeTower::ToolChangeResult WipeTower2::mm_tool_change(size_t new_tool, int unit
         writer.apply_first_layer_adhesion(new_temp, true);
     toolchange_Load(writer, region_box);
 
-    mm_extrude_region(writer, units, first_layer);
+    const bool purge_layer    = m_purge_into_brim && first_layer;
+    const bool purged_in_brim = purge_layer && extrude_purge_brim_for_tool(writer, new_tool);
+    if (!purged_in_brim && !purge_layer)
+        mm_extrude_region(writer, units, first_layer);
 
     writer.append(";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_End) + "\n");
     ++m_num_tool_changes;
@@ -3095,6 +3292,7 @@ void WipeTower2::generate(std::vector<std::vector<WipeTower::ToolChangeResult>> 
         return;
 
     apply_no_sparse_first_layer_height();
+    apply_purge_into_brim_first_layer();
     // Before planning: the layer heights this rewrites feed the extrusion flow of every later pass.
     if (m_sparse_layers_combined)
         combine_sparse_wipe_tower_plan(m_plan, m_filpar, m_first_layer_idx, m_current_tool);
