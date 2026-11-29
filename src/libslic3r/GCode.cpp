@@ -8346,6 +8346,10 @@ void GCode::append_full_config(const Print &print, std::string &str)
     DynamicPrintConfig cfg = print.full_print_config();
     if (!print.config().handle_hotend_as_extruder)
         cfg.erase("hotend_cooling_rate_on_rack");
+    if (print.config().prime_tower_line_width.value == 0.)
+        cfg.erase("prime_tower_line_width");
+    if (print.config().prime_tower_line_ironing.value)
+        cfg.erase("prime_tower_line_ironing");
     { // correct the flush_volumes_matrix with flush_multiplier values
         // Fast purge mode uses flush_multiplier_fast; Default is inert.
         std::vector<double> temp_cfg_flush_multiplier = (print.config().prime_volume_mode == PrimeVolumeMode::pvmFast)

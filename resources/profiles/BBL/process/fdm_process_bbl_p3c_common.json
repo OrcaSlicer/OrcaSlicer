@@ -10,6 +10,8 @@
 		"6000"
 	],
 	"prime_tower_width": "60",
+	"prime_tower_line_width": "0.8",
+	"prime_tower_line_ironing": "0",
 	"support_interface_speed": [
 		"80",
 		"80"

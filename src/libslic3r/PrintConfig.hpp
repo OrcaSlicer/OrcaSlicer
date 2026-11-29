@@ -2158,6 +2158,8 @@ PRINT_CONFIG_CLASS_DERIVED_DEFINE(
     ((ConfigOptionFloat,              wipe_tower_rotation_angle))
     ((ConfigOptionFloat,              prime_tower_brim_width))
     ((ConfigOptionPercent,            prime_tower_infill_gap))
+    ((ConfigOptionFloat,              prime_tower_line_width))
+    ((ConfigOptionBool,               prime_tower_line_ironing))
     ((ConfigOptionBool,               prime_tower_skip_points))
     ((ConfigOptionBool,               prime_tower_flat_ironing))
     ((ConfigOptionBool,               enable_tower_interface_features))

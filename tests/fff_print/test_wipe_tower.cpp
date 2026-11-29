@@ -257,6 +257,75 @@ static std::string sliced_wipe_tower(const DynamicPrintConfig &config)
     return tower;
 }
 
+TEST_CASE("Rack hotends use their normal prime volume and configured tower geometry", "[WipeTower][Regression]")
+{
+    const bool line_ironing = GENERATE(false, true);
+    CAPTURE(line_ironing);
+    const bool previous_bbl = GCodeProcessor::s_IsBBLPrinter;
+    const ScopeGuard restore_bbl([previous_bbl] { GCodeProcessor::s_IsBBLPrinter = previous_bbl; });
+
+    DynamicPrintConfig config = wipe_tower_toolchange_config("marlin");
+    config.set_deserialize_strict({
+        { "layer_height", 0.2 },
+        { "initial_layer_print_height", 0.2 },
+        { "extruder_max_nozzle_count", "2" },
+        { "handle_hotend_as_extruder", true },
+        { "filament_prime_volume", "30,30" },
+        { "filament_prime_volume_nc", "60,60" },
+        { "prime_tower_width", 60. },
+        { "prime_tower_skip_points", true },
+        { "prime_tower_line_width", 0.8 },
+        { "prime_tower_line_ironing", line_ironing },
+        { "use_relative_e_distances", true },
+    });
+    Print print;
+    print.is_BBL_printer() = true;
+    Model model;
+    init_print({ cube(10) }, print, model, config);
+    print.apply(model, config);
+    const std::string output = gcode(print);
+
+    const std::string wipe_tag = ";" + GCodeProcessor::Toolchange_Wipe_Tag + " CT0 FL0";
+    const std::string wipe_end = ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_End);
+    constexpr double filament_area = PI * 1.75 * 1.75 / 4.;
+    constexpr double layer_height = 0.2;
+    GCodeReader parser;
+    parser.apply_config(config);
+    bool in_wipe = false;
+    bool uses_configured_width = false;
+    bool has_ironing_move = false;
+    double filament_length = 0.;
+    size_t ordinary_wipes = 0;
+    parser.parse_buffer(output, [&](GCodeReader &reader, const GCodeReader::GCodeLine &line) {
+        const std::string_view raw = line.raw();
+        if (raw == wipe_tag) {
+            in_wipe = true;
+            filament_length = 0.;
+        } else if (in_wipe && raw == wipe_end) {
+            const double volume = filament_length * filament_area;
+            CHECK(volume > 25.);
+            CHECK(volume < 45.); // Room for the full wipe strokes without using the 60 mm³ carousel prime.
+            in_wipe = false;
+            ++ordinary_wipes;
+        } else if (in_wipe && line.cmd_is("G1") && (line.has_x() || line.has_y())) {
+            if (line.extruding(reader)) {
+                const double length = line.dist_E(reader);
+                const double distance = line.dist_XY(reader);
+                filament_length += length;
+                if (distance > 10.) {
+                    const double width = length * filament_area / (distance * layer_height) + layer_height * (1. - PI / 4.);
+                    uses_configured_width |= std::abs(width - 0.8) < 0.005;
+                }
+            } else if (!line.has_e() && raw.find(" F600") != std::string_view::npos)
+                has_ironing_move = true;
+        }
+    });
+    CHECK(ordinary_wipes > 1);
+    CHECK_FALSE(in_wipe);
+    CHECK(uses_configured_width);
+    CHECK(has_ironing_move == line_ironing);
+}
+
 TEST_CASE("Tower consumption is classified separately for each printer kind", "[WipeTower][Regression]")
 {
     const auto [is_bbl, tower_type] = GENERATE(table<bool, std::string>({

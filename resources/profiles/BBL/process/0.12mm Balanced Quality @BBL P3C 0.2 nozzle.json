@@ -5,6 +5,7 @@
 	"from": "system",
 	"setting_id": "GP278",
 	"instantiation": "true",
+	"prime_tower_line_width": "0.6",
 	"include": [
 		"fdm_process_bbl_p3c_common"
 	],
