@@ -8,6 +8,7 @@
 #include <libslic3r/BoundingBox.hpp>
 #include <libslic3r/Model.hpp>
 #include <libslic3r/Point.hpp>
+#include <libslic3r/libslic3r.h>
 #include <cstddef>
 #include <string>
 #include <utility>
