@@ -1,6 +1,8 @@
 #include <catch2/catch_all.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_approx.hpp>
+#include <catch2/catch_message.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <libslic3r/TriangleMesh.hpp>
@@ -121,7 +123,7 @@ static BoundingBoxf3 bounding_box_in_object(const ModelVolume &volume)
 }
 
 // What the Mesh Boolean gizmo does with two parts of one object: both meshes go to the coordinates of the object,
-// the boolean runs there, and the result becomes a new part in place of the source.
+// the boolean runs there, and the result becomes a new part in place of the source, no lower than the two parts.
 static ModelVolume *boolean_of_two_parts(ModelObject &object, const ModelVolume &source, const ModelVolume &tool, const std::string &operation)
 {
     TriangleMesh source_mesh = source.mesh();
@@ -132,7 +134,17 @@ static ModelVolume *boolean_of_two_parts(ModelObject &object, const ModelVolume 
     std::vector<TriangleMesh> result;
     MeshBoolean::mcut::make_boolean(source_mesh, tool_mesh, result, operation);
     REQUIRE(result.size() == 1);
-    return object.add_volume_from_object_mesh(source, std::move(result.front()));
+    ModelVolume *volume = object.add_volume_from_object_mesh(source, std::move(result.front()));
+    object.raise_volume_to_bottom_of(*volume, {&source, &tool});
+    return volume;
+}
+
+// The lowest point of a part in the world coordinates of the first instance of its object.
+static double lowest_point(const ModelObject &object, const ModelVolume &volume)
+{
+    TriangleMesh mesh = volume.mesh();
+    mesh.transform(object.instances.front()->get_matrix() * volume.get_matrix());
+    return mesh.bounding_box().min.z();
 }
 
 // mcut nudges the tool by a few microns when the two meshes are not in general position, so a result is only that exact.
@@ -243,4 +255,86 @@ TEST_CASE("Mesh boolean result takes the settings of the source part but not its
     CHECK_THAT(result->get_rotation().norm(), Catch::Matchers::WithinAbs(0., tolerance));
     CHECK_THAT((result->get_scaling_factor() - Vec3d::Ones()).norm(), Catch::Matchers::WithinAbs(0., tolerance));
     CHECK_THAT((result->get_mirror() - Vec3d::Ones()).norm(), Catch::Matchers::WithinAbs(0., tolerance));
+}
+
+TEST_CASE("Mesh boolean union in an object turned upside down does not reach below its parts", "[MeshBoolean][Regression]") {
+    Model        model;
+    ModelObject *object = model.add_object();
+    object->add_instance();
+    // z 0..10 and z 0..20 in the object. Upside down, the tall part rests on the bed with its z = 20 face.
+    const ModelVolume *low  = add_box_part(*object, Vec3d(20., 20., 10.), Vec3d(20., 15., 5.));
+    const ModelVolume *tall = add_box_part(*object, Vec3d(20., 20., 20.), Vec3d(10., 10., 10.));
+    object->instances.front()->set_rotation(Vec3d(PI, 0., 0.));
+    object->invalidate_bounding_box();
+    object->ensure_on_bed();
+    const double bottom = lowest_point(*object, *tall);
+    REQUIRE_THAT(bottom, Catch::Matchers::WithinAbs(0., 1e-5));
+
+    // The parts share the plane z = 0, so mcut nudges the tool, here the tall part. Its nudge points up in the object,
+    // which is down on the bed for this object, by more than the micron that makes an object count as sinking.
+    const ModelVolume *result = boolean_of_two_parts(*object, *low, *tall, "UNION");
+
+    CHECK(lowest_point(*object, *result) > bottom - 2. * EPSILON);
+    CHECK(lowest_point(*object, *result) >= SINKING_Z_THRESHOLD);
+}
+
+struct InstancePose
+{
+    Vec3d  rotation;
+    double scale;
+};
+
+TEST_CASE("A part reaching below the parts it was made of is raised to their bottom", "[MeshBoolean][Model]") {
+    const InstancePose pose = GENERATE(
+        InstancePose{Vec3d(0., 0., 0.), 1.},
+        InstancePose{Vec3d(PI, 0., 0.), 1.},
+        InstancePose{Vec3d(PI / 6., PI / 4., 0.), 2.});
+    CAPTURE(pose.rotation.x(), pose.rotation.y(), pose.scale);
+
+    Model        model;
+    ModelObject *object = model.add_object();
+    ModelInstance *instance = object->add_instance();
+    instance->set_rotation(pose.rotation);
+    instance->set_scaling_factor(Vec3d(pose.scale, pose.scale, pose.scale));
+    const ModelVolume *part = add_box_part(*object, Vec3d(20., 20., 20.), Vec3d(10., 10., 10.));
+    // The same box, 2 microns lower on the bed.
+    const Vec3d   down   = instance->get_matrix().linear().inverse() * Vec3d(0., 0., -0.002);
+    ModelVolume  *result = add_box_part(*object, Vec3d(20., 20., 20.), part->get_offset() + down);
+    REQUIRE_THAT(lowest_point(*object, *part) - lowest_point(*object, *result), Catch::Matchers::WithinAbs(0.002, 1e-5));
+
+    object->raise_volume_to_bottom_of(*result, {part});
+
+    CHECK_THAT(lowest_point(*object, *result), Catch::Matchers::WithinAbs(lowest_point(*object, *part), 1e-5));
+    // Straight up, so it is back where the part is.
+    CHECK_THAT((result->get_offset() - part->get_offset()).norm(), Catch::Matchers::WithinAbs(0., 1e-5));
+}
+
+struct UnmovedCase
+{
+    // How far the result is below the first part, and where the other part is in Z.
+    double lowered;
+    double other_center_z;
+};
+
+TEST_CASE("A part that does not reach below the parts it was made of is not moved", "[MeshBoolean][Model]") {
+    const UnmovedCase unmoved = GENERATE(
+        // 2 microns below the first part, but the other part, z -5..5, is lower still
+        UnmovedCase{0.002, 0.},
+        // below by less than the rounding of the vertices
+        UnmovedCase{1e-5, 15.},
+        // above
+        UnmovedCase{-0.002, 15.});
+    CAPTURE(unmoved.lowered, unmoved.other_center_z);
+
+    Model        model;
+    ModelObject *object = model.add_object();
+    object->add_instance();
+    const ModelVolume *part   = add_box_part(*object, Vec3d(20., 20., 20.), Vec3d(10., 10., 10.));
+    const ModelVolume *other  = add_box_part(*object, Vec3d(10., 10., 10.), Vec3d(10., 10., unmoved.other_center_z));
+    ModelVolume       *result = add_box_part(*object, Vec3d(20., 20., 20.), part->get_offset() - Vec3d(0., 0., unmoved.lowered));
+    const Vec3d        offset = result->get_offset();
+
+    object->raise_volume_to_bottom_of(*result, {part, other});
+
+    CHECK_THAT((result->get_offset() - offset).norm(), Catch::Matchers::WithinAbs(0., 1e-12));
 }

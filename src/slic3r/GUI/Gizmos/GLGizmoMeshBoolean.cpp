@@ -476,6 +476,8 @@ void GLGizmoMeshBoolean::generate_new_volume(const bool delete_input, TriangleMe
     // generate new volume: mesh_result is in object coordinates, so the new volume keeps its place by itself
     ModelVolume* old_volume = m_src.mv;
     ModelVolume* new_volume = curr_model_object->add_volume_from_object_mesh(*old_volume, std::move(mesh_result));
+    // mcut may have nudged the tool a few microns down: do not let that sink an object resting on the bed
+    curr_model_object->raise_volume_to_bottom_of(*new_volume, {old_volume, m_tool.mv});
 
     // Remap paintings
     for (const auto& saved_painting : saved_paintings) {
