@@ -553,6 +553,7 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
             || opt_key == "prime_tower_brim_width"
             || opt_key == "prime_tower_brim_object_gap"
             || opt_key == "prime_tower_brim_flow_ratio"
+            || opt_key == "prime_tower_purge_into_brim"
             || opt_key == "wipe_tower_type"
             || opt_key == "prime_tower_skip_points"
             || opt_key == "prime_tower_flat_ironing"
@@ -1474,6 +1475,21 @@ static Polygon place_wipe_tower_footprint(Polygon local, const Vec2d &pos, doubl
     local.rotate(Geometry::deg2rad(rotation_deg));
     local.translate(Point(scale_(pos.x()), scale_(pos.y())));
     return local;
+}
+
+static Polygon wipe_tower_local_footprint_from_bbx(const BoundingBoxf &bbx, const Vec2f &rib_offset)
+{
+    if (bbx.size().x() < EPSILON || bbx.size().y() < EPSILON)
+        return {};
+    const double          w   = bbx.size().x();
+    const double          d   = bbx.size().y();
+    const Vec2d           pt0 = bbx.min + rib_offset.cast<double>();
+    Polygon               fp;
+    fp.points.emplace_back(scale_(pt0.x()), scale_(pt0.y()));
+    fp.points.emplace_back(scale_(pt0.x() + w), scale_(pt0.y()));
+    fp.points.emplace_back(scale_(pt0.x() + w), scale_(pt0.y() + d));
+    fp.points.emplace_back(scale_(pt0.x()), scale_(pt0.y() + d));
+    return fp;
 }
 
 static Vec2f clamp_wipe_tower_pos_to_printable(const Polygon &local_footprint, Vec2f pos,
@@ -6244,7 +6260,6 @@ void Print::_make_wipe_tower()
                     return true;
                 };
 
-                bool started = false;
                 // (layer index, carrier member) per planned tower layer, in plan order.
                 std::vector<std::pair<size_t, unsigned int>> planned_layers;
                 for (size_t li = 0; li < independent_layers.size(); ++li) {
@@ -6256,19 +6271,19 @@ void Print::_make_wipe_tower()
                             continue;
                         if (plan_visit(layer.z, layer.height, tc.old_tool, tc.new_tool, tc.volume)) {
                             planned = true;
-                            started = true;
                             carrier = tc.new_tool;
                         }
                     }
-                    if (!started) {
-                        // The group's filament was loaded from the start: begin the tower on the first
-                        // layer a member prints, even though no toolchange leads onto it.
+                    if (!planned) {
+                        // A member prints this layer but no toolchange leads onto the group: it was
+                        // loaded from the start, or carried over from the previous layer. Give the tower
+                        // its layer anyway. Without this, two groups that alternate which one prints first
+                        // only get every other layer each, and the towers fall behind the print.
                         for (unsigned int extruder : layer.extruders) {
                             if (!in_group(extruder, group))
                                 continue;
                             if (plan_visit(layer.z, layer.height, extruder, extruder, float(m_config.prime_volume))) {
                                 planned = true;
-                                started = true;
                                 carrier = extruder;
                             }
                             break;
@@ -6317,15 +6332,24 @@ void Print::_make_wipe_tower()
                                                  config().wipe_tower_fillet_wall.value,
                                                  config().wipe_tower_wall_type.value == WipeTowerWallType::wtwCone ?
                                                      (float) config().wipe_tower_cone_angle.value : 0.f);
-                tower.wipe_tower_mesh_data = m_wipe_tower_data.wipe_tower_mesh_data;
+                if (m_wipe_tower_data.wipe_tower_mesh_data)
+                    tower.wipe_tower_mesh_data.emplace(*m_wipe_tower_data.wipe_tower_mesh_data);
                 // Ribs and brim make the real first-layer outline larger than the preview cube.
                 // Nudge the generated tower (and its TCRs) onto the bed without writing project
                 // config: mutating independent_wipe_tower_x/y here made apply() see a diff after
                 // the slice finished and immediately invalidated the result.
-                if (tower.wipe_tower_mesh_data) {
-                    const Vec2f clamped = clamp_wipe_tower_pos_to_printable(tower.wipe_tower_mesh_data->bottom, pos,
+                if (tower.wipe_tower_mesh_data || tower.bbx.size().x() > EPSILON) {
+                    const Polygon local_fp = tower.bbx.size().x() > EPSILON ?
+                        wipe_tower_local_footprint_from_bbx(tower.bbx, tower.rib_offset) :
+                        tower.wipe_tower_mesh_data->bottom;
+                    Polygons bed = get_extruder_shared_printable_polygon();
+                    const size_t extruder_id = get_extruder_id(tower.filament_id);
+                    const std::vector<Polygons> per_extruder = get_extruder_printable_polygons();
+                    if (extruder_id < per_extruder.size() && !per_extruder[extruder_id].empty())
+                        bed = per_extruder[extruder_id];
+                    const Vec2f clamped = clamp_wipe_tower_pos_to_printable(local_fp, pos,
                                                                             m_config.wipe_tower_rotation_angle.value,
-                                                                            get_extruder_shared_printable_polygon());
+                                                                            bed);
                     if ((clamped - pos).squaredNorm() > EPSILON) {
                         pos = clamped;
                         for (auto &layer : m_wipe_tower_data.tool_changes)
@@ -6365,6 +6389,8 @@ void Print::_make_wipe_tower()
         // Initialize the wipe tower.
         WipeTower2 wipe_tower(m_config, m_default_region_config, m_plate_index, m_origin, wipe_volumes,
                               m_wipe_tower_data.tool_ordering.first_extruder());
+        if (m_config.prime_tower_purge_into_brim)
+            wipe_tower.set_sparse_layers_skipped(true);
 
         // wipe_tower.set_retract();
         // wipe_tower.set_zhop();
@@ -6477,9 +6503,20 @@ void Print::_make_wipe_tower()
     // The clamps and checks above work from estimates; re-test the exact generated footprint
     // so an off-plate tower fails with a clear error instead of exporting unprintable G-code
     // (validate() only sees the mesh on its next run).
-    auto check_footprint = [&](const Polygon &footprint_in, const Vec2d &pos) {
-        const Polygon footprint = place_wipe_tower_footprint(footprint_in, pos, m_config.wipe_tower_rotation_angle.value);
-        const Polygons printable_polys = this->get_extruder_shared_printable_polygon();
+    auto check_footprint = [&](const Polygon &footprint_in, const Vec2d &pos_plate_local, unsigned int filament_id = 0) {
+        const Vec2d   pos_bed       = pos_plate_local + Vec2d(m_origin(0), m_origin(1));
+        const Polygon footprint     = place_wipe_tower_footprint(footprint_in, pos_bed, m_config.wipe_tower_rotation_angle.value);
+        Polygons      printable_polys = this->get_extruder_shared_printable_polygon();
+        const Point   plate_shift(scale_(m_origin.x()), scale_(m_origin.y()));
+        for (Polygon &p : printable_polys)
+            p.translate(plate_shift);
+        const std::vector<Polygons> per_extruder_printable = this->get_extruder_printable_polygons();
+        const size_t                extruder_id          = this->get_extruder_id(filament_id);
+        if (extruder_id < per_extruder_printable.size() && !per_extruder_printable[extruder_id].empty()) {
+            printable_polys = per_extruder_printable[extruder_id];
+            for (Polygon &p : printable_polys)
+                p.translate(plate_shift);
+        }
         if (wipe_tower_footprints_leave_printable({footprint}, printable_polys)) {
             const BoundingBox fp = get_extents(footprint);
             const BoundingBox pr = get_extents(printable_polys);
@@ -6492,9 +6529,13 @@ void Print::_make_wipe_tower()
             throw Slic3r::SlicingError(L("Prime tower is too close to an exclusion area, and collisions will be caused.\n"));
     };
     if (!m_wipe_tower_data.independent_towers.empty()) {
-        for (const WipeTowerData::IndependentTower &tower : m_wipe_tower_data.independent_towers)
-            if (tower.wipe_tower_mesh_data)
-                check_footprint(tower.wipe_tower_mesh_data->bottom, tower.pos.cast<double>());
+        for (const WipeTowerData::IndependentTower &tower : m_wipe_tower_data.independent_towers) {
+            Polygon local = tower.bbx.size().x() > EPSILON ?
+                wipe_tower_local_footprint_from_bbx(tower.bbx, tower.rib_offset) :
+                (tower.wipe_tower_mesh_data ? tower.wipe_tower_mesh_data->bottom : Polygon());
+            if (!local.empty())
+                check_footprint(local, tower.pos.cast<double>(), tower.filament_id);
+        }
     } else if (m_wipe_tower_data.wipe_tower_mesh_data) {
         check_footprint(m_wipe_tower_data.wipe_tower_mesh_data->bottom,
                         Vec2d(m_config.wipe_tower_x.get_at(m_plate_index), m_config.wipe_tower_y.get_at(m_plate_index)));
