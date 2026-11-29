@@ -79,6 +79,11 @@ TEST_CASE("HardwareRegistry resolves plate inheritance and material overrides", 
     // Inherited material from bambu_smooth_pei
     CHECK(registry.resolve_bed_temp_c("biqu_cryogrip_pro_glacier", "PC", false) == 100);
 
+    // Per-filament override takes precedence over plate default
+    std::string ov = HardwareRegistry::set_filament_plate_override("{}", "biqu_cryogrip_pro_glacier", 40, 38);
+    CHECK(registry.resolve_bed_temp_c("biqu_cryogrip_pro_glacier", "PLA", true, ov) == 40);
+    CHECK(registry.resolve_bed_temp_c("biqu_cryogrip_pro_glacier", "PLA", false, ov) == 38);
+
     fs::remove_all(root);
 }
 

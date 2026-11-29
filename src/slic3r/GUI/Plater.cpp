@@ -1754,6 +1754,11 @@ ExtruderGroup::NozzleRow ExtruderGroup::create_nozzle_row()
         std::string cur_hotend_id;
         if (wxGetApp().preset_bundle && wxGetApp().preset_bundle->project_config.has("custom_hotend_id"))
             cur_hotend_id = wxGetApp().preset_bundle->project_config.opt_string("custom_hotend_id");
+        if (cur_hotend_id.empty() && wxGetApp().app_config) {
+            cur_hotend_id = wxGetApp().app_config->get("custom_hotend_id");
+            if (!cur_hotend_id.empty() && wxGetApp().preset_bundle)
+                wxGetApp().preset_bundle->project_config.set_key_value("custom_hotend_id", new ConfigOptionString(cur_hotend_id));
+        }
         int sel_idx = 0;
         for (size_t hi = 0; hi < hotend_ids->size(); ++hi) {
             if ((*hotend_ids)[hi] == cur_hotend_id) {
@@ -1771,6 +1776,8 @@ ExtruderGroup::NozzleRow ExtruderGroup::create_nozzle_row()
                 return;
             const std::string &new_id = (*hotend_ids)[size_t(sel)];
             wxGetApp().preset_bundle->project_config.set_key_value("custom_hotend_id", new ConfigOptionString(new_id));
+            if (auto *app_cfg = wxGetApp().app_config)
+                app_cfg->set("custom_hotend_id", new_id);
             if (auto *plater = GUI::wxGetApp().plater()) {
                 plater->update_project_dirty_from_presets();
                 plater->on_config_change(wxGetApp().preset_bundle->full_config());
@@ -3241,6 +3248,16 @@ Sidebar::Sidebar(Plater *parent)
         }*/
         BedType bed_type = (BedType)bed_type_value;
         project_config.set_key_value("curr_bed_type", new ConfigOptionEnum<BedType>(bed_type));
+        std::string saved_custom_plate = app_config->get("custom_bed_plate_id");
+        if (!saved_custom_plate.empty()) {
+            for (size_t ci = 0; ci < m_cur_combox_custom_plate_ids.size(); ++ci) {
+                if (m_cur_combox_custom_plate_ids[ci] == saved_custom_plate) {
+                    p->combo_printer_bed->Select(int(ci));
+                    project_config.set_key_value("custom_bed_plate_id", new ConfigOptionString(saved_custom_plate));
+                    break;
+                }
+            }
+        }
 
         /* ORCA THIS PART MOVED TO TITLEBAR
         // Sync printer information
@@ -13339,6 +13356,7 @@ void Plater::priv::on_select_bed_type(wxCommandEvent &evt)
                 // update app_config
                 AppConfig* app_config = wxGetApp().app_config;
                 app_config->set("curr_bed_type", std::to_string(int(new_bed_type)));
+                app_config->set("custom_bed_plate_id", new_custom_plate_id);
                 app_config->set_printer_setting(wxGetApp().preset_bundle->printers.get_selected_preset_name(),
                                                 "curr_bed_type", std::to_string(int(new_bed_type)));
 

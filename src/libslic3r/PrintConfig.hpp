@@ -1782,6 +1782,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionStrings,             filament_type))
     ((ConfigOptionString,              custom_bed_plate_id))
     ((ConfigOptionString,              custom_hotend_id))
+    ((ConfigOptionStrings,             custom_plate_bed_temps))
     ((ConfigOptionBools,               filament_soluble))
     ((ConfigOptionStrings,             filament_ids))
     ((ConfigOptionStrings,             filament_colour))

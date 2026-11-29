@@ -692,6 +692,8 @@ protected:
 	virtual void    update_custom_dirty(std::vector<std::string> &dirty_options, std::vector<std::string> &nonsys_options) override;
 };
 
+class wxSpinCtrl;
+
 class TabFilament : public Tab
 {
 private:
@@ -705,6 +707,14 @@ private:
     unsigned int    selected_variant_index() const;
 
     std::map<std::string, ::CheckBox*> m_overrides_options;
+
+    struct CustomPlateTempCtrl {
+        std::string plate_id;
+        wxSpinCtrl* first_layer {nullptr};
+        wxSpinCtrl* other_layers {nullptr};
+    };
+    std::vector<CustomPlateTempCtrl> m_custom_plate_temp_ctrls;
+    void update_custom_plate_temp_ctrls();
 
 public:
 	//BBS: GUI refactor

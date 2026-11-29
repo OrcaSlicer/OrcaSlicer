@@ -223,9 +223,59 @@ std::string HardwareRegistry::normalize_material(const std::string& raw_filament
     return up;
 }
 
-std::optional<int> HardwareRegistry::resolve_bed_temp_c(const std::string& plate_id,
-                                                        const std::string& filament_type,
-                                                        bool initial_layer) const {
+std::optional<MaterialBedTemp> HardwareRegistry::parse_filament_plate_override(
+    const std::string& override_json, const std::string& plate_id) {
+    if (override_json.empty() || plate_id.empty()) {
+        return std::nullopt;
+    }
+    try {
+        json doc = json::parse(override_json);
+        if (!doc.is_object() || !doc.contains(plate_id)) {
+            return std::nullopt;
+        }
+        const json& entry = doc.at(plate_id);
+        if (entry.is_array() && entry.size() >= 2 && entry[0].is_number_integer() &&
+            entry[1].is_number_integer()) {
+            return MaterialBedTemp{entry[0].get<int>(), entry[1].get<int>()};
+        }
+        if (entry.is_object()) {
+            int init_c = entry.value("initial_c", 0);
+            int bed_c = entry.value("bed_c", init_c);
+            return MaterialBedTemp{init_c, bed_c};
+        }
+    } catch (const json::exception&) {
+        return std::nullopt;
+    }
+    return std::nullopt;
+}
+
+std::string HardwareRegistry::set_filament_plate_override(const std::string& override_json,
+                                                          const std::string& plate_id,
+                                                          int initial_layer_c,
+                                                          int bed_c) {
+    json doc = json::object();
+    if (!override_json.empty()) {
+        try {
+            json parsed = json::parse(override_json);
+            if (parsed.is_object()) {
+                doc = std::move(parsed);
+            }
+        } catch (const json::exception&) {
+            doc = json::object();
+        }
+    }
+    doc[plate_id] = json::array({initial_layer_c, bed_c});
+    return doc.dump();
+}
+
+std::optional<int> HardwareRegistry::resolve_bed_temp_c(
+    const std::string& plate_id,
+    const std::string& filament_type,
+    bool initial_layer,
+    const std::string& filament_override_json) const {
+    if (auto ov = parse_filament_plate_override(filament_override_json, plate_id)) {
+        return initial_layer ? ov->initial_layer_c : ov->bed_c;
+    }
     auto plate = get_plate(plate_id);
     if (!plate) {
         return std::nullopt;

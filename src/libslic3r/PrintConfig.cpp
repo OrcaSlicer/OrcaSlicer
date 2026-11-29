@@ -1507,6 +1507,12 @@ void PrintConfigDef::init_fff_params()
     def->gui_type = ConfigOptionDef::GUIType::select_open;
     def->mode = comSimple;
     def->set_default_value(new ConfigOptionString(""));
+
+    def = this->add("custom_plate_bed_temps", coStrings);
+    def->label = L("Custom build plate bed temperatures");
+    def->tooltip = L("Per-filament JSON map of third-party build plate bed temperatures ([first_layer, other_layers]).");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionStrings{"{}"});
     def->set_default_value(new ConfigOptionString());
 
     // BBS

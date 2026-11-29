@@ -70,10 +70,23 @@ public:
     /// Resolve the canonical material key (e.g. "PLA-CF" -> "PLA", "PETG-HF" -> "PETG").
     static std::string normalize_material(const std::string& raw_filament_type);
 
+    /// Parse a per-filament JSON override map (e.g. `{"biqu_cryogrip_pro_glacier":[35,35]}`)
+    /// and return the override temperatures for `plate_id`, if present.
+    static std::optional<MaterialBedTemp> parse_filament_plate_override(
+        const std::string& override_json, const std::string& plate_id);
+
+    /// Return a new JSON string with `plate_id` set to `[initial_layer_c, bed_c]`.
+    static std::string set_filament_plate_override(const std::string& override_json,
+                                                   const std::string& plate_id,
+                                                   int initial_layer_c,
+                                                   int bed_c);
+
     /// Look up the target bed temperature (in C) for a plate + filament type.
+    /// If `filament_override_json` contains an entry for `plate_id`, it takes precedence.
     std::optional<int> resolve_bed_temp_c(const std::string& plate_id,
                                           const std::string& filament_type,
-                                          bool initial_layer) const;
+                                          bool initial_layer,
+                                          const std::string& filament_override_json = {}) const;
 
     /// Return the nozzle temperature offset (in C) for the selected hotend, or 0.
     int resolve_nozzle_temp_offset_c(const std::string& hotend_id) const;
