@@ -558,6 +558,10 @@ protected:
     int m_orig_size_vertices = 0;
     int m_orig_size_indices = 0;
 
+    // ORCA Plane (normal, offset along it) of the facet the current coplanar_select_triangles() selection was computed from
+    Vec3f m_coplanar_seed_normal = Vec3f::Zero();
+    float m_coplanar_seed_offset = 0.f;
+
     std::unique_ptr<Cursor> m_cursor;
     // Zero indicates an uninitialized state.
     float m_old_cursor_radius_sqr = 0;

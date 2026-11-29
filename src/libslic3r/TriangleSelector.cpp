@@ -549,27 +549,16 @@ void TriangleSelector::coplanar_select_triangles(const Vec3f &hit, int facet_sta
 {
     assert(facet_start < m_orig_size_indices);
 
-    // Recompute only if cursor is pointing on a non selected facet or a clipping plane is active
     const int start_facet_idx = select_unsplit_triangle(hit, facet_start);
-    if (start_facet_idx >= 0 && m_triangles[start_facet_idx].is_selected_by_seed_fill() && !force_reselection && !clp.is_active())
+    if (start_facet_idx < 0) {
+        // Clear the previous preview, so it does not stay on the old plane.
+        this->seed_fill_unselect_all_triangles();
         return;
-
-    // Clear the previous preview even when there is nothing to select, so it does not stay on the old plane.
-    this->seed_fill_unselect_all_triangles();
-    if (start_facet_idx < 0)
-        return;
+    }
 
     const Vec3f    plane_normal  = m_face_normals[m_triangles[start_facet_idx].source_triangle];
+    const float    plane_offset  = plane_normal.dot(m_vertices[m_triangles[start_facet_idx].verts_idxs[0]].v);
     const Matrix3f normal_matrix = static_cast<Matrix3f>(trafo_no_translate.matrix().block(0, 0, 3, 3).inverse().transpose().cast<float>());
-
-    // Overhang-only painting, same test as seed_fill_select_triangles(), so a tilted build plate is taken into account.
-    // Parallel faces share the starting face's normal, so only the starting face and non co-planar faces need the test.
-    const float highlight_limit = -cos(Geometry::deg2rad(highlight_by_angle_deg));
-    auto is_overhang = [&](const Vec3f &normal) {
-        return highlight_by_angle_deg == 0.f || (normal_matrix * normal).normalized().dot(up_direction) < highlight_limit;
-    };
-    if (!is_overhang(plane_normal))
-        return;
 
     // A face qualifies if it faces the same way (normal) and all of its vertices lie on the selected face's plane (distance within tolerance)
     // The distance test keeps out parallel faces at a different offset, e.g. the tops of two steps, unless they are within the tolerance.
@@ -579,9 +568,28 @@ void TriangleSelector::coplanar_select_triangles(const Vec3f &hit, int facet_sta
     // times |normal_matrix * plane_normal|, so scaled parts keep the tolerance the user set.
     constexpr float normal_dot_limit = 1.f - float(EPSILON); // ~0.8 deg
     constexpr float plane_dist_min   = 1e-3f;                // mm, absorbs rounding when the tolerance is 0
-    const float     plane_dist_limit = std::max(plane_dist_min, plane_distance_tolerance) * (normal_matrix * plane_normal).norm();
+    const float     mesh_per_mm      = (normal_matrix * plane_normal).norm();
+    const float     plane_dist_limit = std::max(plane_dist_min, plane_distance_tolerance) * mesh_per_mm;
 
-    const float plane_offset = plane_normal.dot(m_vertices[m_triangles[start_facet_idx].verts_idxs[0]].v);
+    // Recompute only if the cursor is on a non selected facet, on a selected facet of another plane, or a clipping plane is active.
+    // The selection depends on the plane it starts from: with a plane offset or non co-planar faces, a selected facet may lie on
+    // another plane, whose selection differs. Keeping the preview there would make a click paint the previous plane's selection.
+    if (m_triangles[start_facet_idx].is_selected_by_seed_fill() && !force_reselection && !clp.is_active() &&
+        plane_normal.dot(m_coplanar_seed_normal) >= normal_dot_limit && std::abs(plane_offset - m_coplanar_seed_offset) <= plane_dist_min * mesh_per_mm)
+        return;
+
+    this->seed_fill_unselect_all_triangles();
+    m_coplanar_seed_normal = plane_normal;
+    m_coplanar_seed_offset = plane_offset;
+
+    // Overhang-only painting, same test as seed_fill_select_triangles(), so a tilted build plate is taken into account.
+    // Parallel faces share the starting face's normal, so only the starting face and non co-planar faces need the test.
+    const float highlight_limit = -cos(Geometry::deg2rad(highlight_by_angle_deg));
+    auto is_overhang = [&](const Vec3f &normal) {
+        return highlight_by_angle_deg == 0.f || (normal_matrix * normal).normalized().dot(up_direction) < highlight_limit;
+    };
+    if (!is_overhang(plane_normal))
+        return;
 
     for (int i = 0; i < int(m_triangles.size()); ++i) {
         Triangle &tr = m_triangles[i];
