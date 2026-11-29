@@ -16,7 +16,7 @@ fs::path make_temp_hardware_tree() {
     fs::create_directories(root / "plates");
     fs::create_directories(root / "hotends");
 
-    std::ofstream(root / "plates" / "base.json") << R"({
+    std::ofstream(root / "plates" / "base.json") << R"json({
         "id": "bambu_smooth_pei",
         "name": "Bambu Smooth PEI Plate",
         "vendor": "Bambu Lab",
@@ -27,9 +27,9 @@ fs::path make_temp_hardware_tree() {
             "PETG": { "initial_c": 70, "bed_c": 70 },
             "PC": { "initial_c": 100, "bed_c": 100 }
         }
-    })";
+    })json";
 
-    std::ofstream(root / "plates" / "glacier.json") << R"({
+    std::ofstream(root / "plates" / "glacier.json") << R"json({
         "id": "biqu_cryogrip_pro_glacier",
         "name": "BIQU CryoGrip Pro Glacier",
         "vendor": "BIQU",
@@ -39,24 +39,24 @@ fs::path make_temp_hardware_tree() {
             "PLA": { "initial_c": 35, "bed_c": 35 },
             "PETG": { "initial_c": 50, "bed_c": 50 }
         }
-    })";
+    })json";
 
-    std::ofstream(root / "hotends" / "tz4.json") << R"({
+    std::ofstream(root / "hotends" / "tz4.json") << R"json({
         "id": "trianglelab_tz_4_0_04",
         "name": "Trianglelab TZ 4.0 (0.4 mm)",
         "vendor": "Trianglelab",
         "nozzle_diameter_mm": 0.4,
         "nozzle_temp_offset_c": 0,
         "z_offset_mm": 0.0
-    })";
+    })json";
 
-    std::ofstream(root / "hotends" / "tz4_hs.json") << R"({
+    std::ofstream(root / "hotends" / "tz4_hs.json") << R"json({
         "id": "trianglelab_tz_4_0_04_hardened",
         "name": "Trianglelab TZ 4.0 (0.4 mm Hardened Steel)",
         "inherits": "trianglelab_tz_4_0_04",
         "nozzle_material": "Hardened Steel",
         "nozzle_temp_offset_c": 5
-    })";
+    })json";
 
     return root;
 }
