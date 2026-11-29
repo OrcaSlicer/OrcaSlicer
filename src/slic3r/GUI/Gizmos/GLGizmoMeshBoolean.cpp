@@ -472,12 +472,11 @@ void GLGizmoMeshBoolean::generate_new_volume(const bool delete_input, TriangleMe
     wxGetApp().plater()->take_snapshot("Mesh Boolean");
 
     ModelObject* curr_model_object = m_c->selection_info()->model_object();
+    const bool was_sinking = curr_model_object->min_z() < SINKING_Z_THRESHOLD;
 
     // generate new volume: mesh_result is in object coordinates, so the new volume keeps its place by itself
     ModelVolume* old_volume = m_src.mv;
     ModelVolume* new_volume = curr_model_object->add_volume_from_object_mesh(*old_volume, std::move(mesh_result));
-    // mcut may have nudged the tool a few microns down: do not let that sink an object resting on the bed
-    curr_model_object->raise_volume_to_bottom_of(*new_volume, {old_volume, m_tool.mv});
 
     // Remap paintings
     for (const auto& saved_painting : saved_paintings) {
@@ -513,9 +512,9 @@ void GLGizmoMeshBoolean::generate_new_volume(const bool delete_input, TriangleMe
         wxGetApp().obj_list()->delete_from_model_and_list(items);
     }
 
-    //bool sinking = curr_model_object->bounding_box().min.z() < SINKING_Z_THRESHOLD;
-    //if (!sinking)
-    //    curr_model_object->ensure_on_bed();
+    // mcut nudges the tool by a few microns when the parts share a plane, which can put the result just below the bed
+    if (!was_sinking && curr_model_object->min_z() < SINKING_Z_THRESHOLD)
+        curr_model_object->ensure_on_bed();
     //curr_model_object->sort_volumes(true);
 
     wxGetApp().plater()->update();

@@ -1578,39 +1578,6 @@ ModelVolume* ModelObject::add_volume_from_object_mesh(const ModelVolume &source,
     return v;
 }
 
-void ModelObject::raise_volume_to_bottom_of(ModelVolume &volume, const std::vector<const ModelVolume*> &parts)
-{
-    // The lowest point of a volume of this object in the world coordinates of an instance.
-    auto min_z = [](const Transform3d &instance, const ModelVolume &v) {
-        const Transform3d m     = instance * v.get_matrix();
-        const Vec3d       row_z = m.linear().row(2);
-        double            z     = std::numeric_limits<double>::max();
-        for (const Vec3f &p : v.mesh().its.vertices)
-            z = std::min(z, row_z.dot(p.cast<double>()));
-        return z + m.translation().z();
-    };
-
-    if (volume.mesh().empty())
-        return;
-
-    // Instances usually differ by a rotation around Z only, and then the first one settles it for all of them.
-    for (const ModelInstance *instance : this->instances) {
-        const Transform3d &m      = instance->get_matrix();
-        double             bottom = std::numeric_limits<double>::max();
-        for (const ModelVolume *part : parts)
-            if (part != nullptr && !part->mesh().empty())
-                bottom = std::min(bottom, min_z(m, *part));
-        if (bottom == std::numeric_limits<double>::max())
-            continue;
-        // Anything smaller is the rounding of the float vertices.
-        if (const double below = bottom - min_z(m, volume); below > EPSILON) {
-            // The displacement of the volume that moves it straight up by that much in this instance.
-            volume.translate(m.linear().inverse() * (below * Vec3d::UnitZ()));
-            this->invalidate_bounding_box();
-        }
-    }
-}
-
 ModelVolume* ModelObject::add_volume_with_shared_mesh(const ModelVolume &other, ModelVolumeType type /*= ModelVolumeType::INVALID*/)
 {
     imported_parts_hidden = false;

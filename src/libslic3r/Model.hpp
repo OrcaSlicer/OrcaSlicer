@@ -457,9 +457,6 @@ public:
     // Adds a volume for a mesh given in this object's coordinates, such as the result of a mesh boolean of its parts.
     // The volume stays where the mesh is. It takes the config, type and material of source, but not its transformation.
     ModelVolume*            add_volume_from_object_mesh(const ModelVolume &source, TriangleMesh &&mesh);
-    // Raises volume by as much as it reaches below every one of parts, in each instance. A mesh boolean result does that
-    // by a few microns when the cutter nudged a part to get general position, which is enough to mark the object as sinking.
-    void                    raise_volume_to_bottom_of(ModelVolume &volume, const std::vector<const ModelVolume*> &parts);
     ModelVolume*            add_volume_with_shared_mesh(const ModelVolume &other, ModelVolumeType type = ModelVolumeType::MODEL_PART);
     // Adds an empty painted modifier sharing the mesh and the transformation of a model part.
     ModelVolume*            add_painted_modifier(const ModelVolume &host);
