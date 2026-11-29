@@ -590,20 +590,17 @@ void TriangleSelector::coplanar_select_triangles(const Vec3f &hit, int facet_sta
         if (!tr.valid() || tr.is_split())
             continue;
         // The start face is taken even when the clipping plane cuts it, as in seed fill
-        if (i != start_facet_idx) {
-            if (is_facet_clipped(i, clp))
-                continue;
-            // Parallel faces share the start face's normal, so its overhang test covers them
-            const Vec3f &face_normal = m_face_normals[tr.source_triangle];
-            if (include_non_coplanar ? !is_overhang(face_normal) : face_normal.dot(plane_normal) < normal_dot_limit)
-                continue;
-            bool on_plane = true;
-            for (int k = 0; k < 3 && on_plane; ++k)
-                on_plane = std::abs(plane_normal.dot(m_vertices[tr.verts_idxs[k]].v) - plane_offset) <= plane_dist_limit;
-            if (!on_plane)
-                continue;
-        }
-        tr.select_by_seed_fill();
+        if (i != start_facet_idx && is_facet_clipped(i, clp))
+            continue;
+        // Parallel faces share the start face's normal, so its overhang test covers them
+        const Vec3f &face_normal = m_face_normals[tr.source_triangle];
+        if (include_non_coplanar ? !is_overhang(face_normal) : face_normal.dot(plane_normal) < normal_dot_limit)
+            continue;
+        bool on_plane = true;
+        for (int k = 0; k < 3 && on_plane; ++k)
+            on_plane = std::abs(plane_normal.dot(m_vertices[tr.verts_idxs[k]].v) - plane_offset) <= plane_dist_limit;
+        if (on_plane)
+            tr.select_by_seed_fill();
     }
 }
 
