@@ -159,6 +159,9 @@ void main()
         float bed_weight = 0.0;
         float variance_sum = 0.0;
         float color_sigma = use_variance ? 4.0 * sqrt(variance_p) + 1e-4 : luminance_sigma;
+        bool is_bg = alb_p.a < 0.17;
+        float n_p_len2 = dot(nd_p.xyz, nd_p.xyz);
+        vec3 n_p = n_p_len2 > 1e-6 ? nd_p.xyz * inversesqrt(n_p_len2) : vec3(0.0);
         float depth_scale = 0.02 * float(step_size) * nd_p.w + 1e-3;
         for (int dy = -2; dy <= 2; ++dy) {
             for (int dx = -2; dx <= 2; ++dx) {
@@ -174,7 +177,11 @@ void main()
                 vec4 color_q = load_color(q, alb_q, bed_q, variance_q);
 
                 float w = kernel[abs(dx)] * kernel[abs(dy)];
-                w *= pow(max(0.0, dot(nd_p.xyz, nd_q.xyz)), 32.0) + (dot(nd_p.xyz, nd_p.xyz) < 0.25 ? 1.0 : 0.0);
+                if (!is_bg && n_p_len2 > 1e-6) {
+                    float n_q_len2 = dot(nd_q.xyz, nd_q.xyz);
+                    vec3 n_q = n_q_len2 > 1e-6 ? nd_q.xyz * inversesqrt(n_q_len2) : n_p;
+                    w *= pow(max(0.0, dot(n_p, n_q)), 32.0);
+                }
                 w *= exp(-abs(nd_p.w - nd_q.w) / depth_scale);
                 vec3 d_alb = alb_p.rgb - alb_q.rgb;
                 w *= exp(-dot(d_alb, d_alb) * 30.0);

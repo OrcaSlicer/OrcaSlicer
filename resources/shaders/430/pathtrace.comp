@@ -1744,10 +1744,15 @@ void trace_path(Ray ray, out vec3 radiance, out float coverage, out vec3 bed_ter
             // Behind the first wall a path crosses, highlights are dimmed by the walls in front, and
             // their shadow rays, which must cross every translucent wall up to the light, made most
             // of the cost of translucent toolpaths: they go through a Russian roulette.
+            // Only the first toolpath wall a path crosses reflects: behind it, beads lie fused to their
+            // neighbors, plastic against plastic, where nothing reflects. Their reflections of the sky
+            // laid a haze over everything inside a translucent print, and internal direct highlights
+            // amplified by Russian roulette turned into grazing fireflies.
             bool first_wall = trans == 0;
+            bool surface_reflects = !matte && !(toolpath && !first_wall);
             float highlight_keep = first_wall ? 1.0 : 0.25;
             vec3 key_weight = vec3(0.0);
-            if (!matte) {
+            if (surface_reflects) {
                 if (lit_front)
                     key_weight = throughput * (ggx_reflection(v, l, ns, alpha, IOR) * KEY_IRRADIANCE);
                 if (dot(fill_dir, ng) > 0.0)
@@ -1760,10 +1765,7 @@ void trace_path(Ray ray, out vec3 radiance, out float coverage, out vec3 bed_ter
                 h = ns;
                 v_h = dot(v, ns);
             }
-            // Only the first toolpath wall a path crosses reflects: behind it, beads lie fused to their
-            // neighbors, plastic against plastic, where nothing reflects. Their reflections of the sky
-            // laid a haze over everything inside a translucent print.
-            float f = (matte || (toolpath && !first_wall)) ? 0.0 : fresnel_dielectric(v_h, IOR);
+            float f = surface_reflects ? fresnel_dielectric(v_h, IOR) : 0.0;
             // Choosing the reflection with probability f alone leaves it rare while it often sees a
             // much brighter environment than the light coming through the absorbing wall: weigh the
             // transmission by the wall's best channel instead, and correct with f / p.
