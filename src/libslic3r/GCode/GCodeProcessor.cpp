@@ -101,6 +101,20 @@ static const Slic3r::Vec3f DEFAULT_EXTRUDER_OFFSET = Slic3r::Vec3f::Zero();
 
 namespace Slic3r {
 
+// Orca: per-extruder hotend cooling rate once the hotend is parked on a rack (H3C). A nil (NaN) or
+// missing entry falls back to that extruder's hotend_cooling_rate, so printers without a rack keep
+// their existing pre-heat timing.
+static std::vector<double> resolve_rack_cooling_rates(const std::vector<double> &on_rack, const std::vector<double> &cooling)
+{
+    const size_t n = std::max(on_rack.size(), cooling.size());
+    std::vector<double> out(n, 2.0);
+    for (size_t i = 0; i < n; ++i) {
+        const double fallback = cooling.empty() ? 2.0 : cooling[std::min(i, cooling.size() - 1)];
+        out[i] = (i < on_rack.size() && !std::isnan(on_rack[i])) ? on_rack[i] : fallback;
+    }
+    return out;
+}
+
 const std::vector<std::string> GCodeProcessor::Reserved_Tags = {
     " FEATURE: ",
     " WIPE_START",
@@ -2035,6 +2049,7 @@ void GCodeProcessor::run_second_pass_injection()
                 m_has_filament_switcher,
                 m_filament_pre_cooling_temp,
                 m_hotend_cooling_rate,
+                m_hotend_cooling_rate_on_rack,
                 m_hotend_heating_rate,
                 m_skippable_blocks,
                 m_extruder_max_nozzle_count,
@@ -2337,7 +2352,10 @@ void GCodeProcessor::PreCoolingInjector::inject_cooling_heating_command(TimeProc
 
     int extruder_id = get_valid_extruder_id(block.last_nozzle_id);
     float ext_heating_rate = value_at_or_front(heating_rate, extruder_id, 1.0);
+    // Cooling right after extruding differs from cooling once the hotend is completely free: printers that
+    // park it on a rack away from the toolhead (H3C) cool slower there. The two rates are equal elsewhere.
     float ext_cooling_rate = value_at_or_front(cooling_rate, extruder_id, 1.0);
+    float ext_cooling_rate_when_free = value_at_or_front(cooling_rate_on_rack, extruder_id, double(ext_cooling_rate));
 
     auto add_M104_lines = [&](int gcode_id, int target_extruder, int target_temp, int target_filament, bool skippable, int next_filament_idx, int next_nozzle_id, TimeProcessor::InsertLineType type, const std::string& comment = std::string()) {
         auto format_line_M104 = [&](int target_extruder, int target_temp, int target_filament, bool skippable, int next_filament_idx, int next_nozzle_id, const std::string& comment = std::string()) -> std::vector<std::string> {
@@ -2413,7 +2431,7 @@ void GCodeProcessor::PreCoolingInjector::inject_cooling_heating_command(TimeProc
         return;
     }
     // perform cooling first and then perform heating
-    float mid_temp = std::max(room_temperature, (curr_temp * ext_heating_rate + target_temp * ext_cooling_rate - complete_free_time_gap * ext_cooling_rate * ext_heating_rate) / (ext_cooling_rate + ext_heating_rate));
+    float mid_temp = std::max(room_temperature, (curr_temp * ext_heating_rate + target_temp * ext_cooling_rate_when_free - complete_free_time_gap * ext_cooling_rate_when_free * ext_heating_rate) / (ext_cooling_rate_when_free + ext_heating_rate));
     float heating_temp = target_temp - mid_temp;
     float heating_start_time = move_iter_upper->time[valid_machine_id] - heating_temp / ext_heating_rate;
     auto heating_move_iter = std::upper_bound(move_iter_lower, move_iter_upper + 1, heating_start_time, [valid_machine_id = this->valid_machine_id](float time, const GCodeProcessorResult::MoveVertex& a) { return time < a.time[valid_machine_id]; });
@@ -2424,7 +2442,7 @@ void GCodeProcessor::PreCoolingInjector::inject_cooling_heating_command(TimeProc
 
     // get the insert pos of heat cmd and recalculate time gap and delta temp
     float real_cooling_time = heating_move_iter->time[valid_machine_id] - move_iter_lower->time[valid_machine_id];
-    int real_delta_temp = std::min((int) (real_cooling_time * ext_cooling_rate), (int) curr_temp);
+    int real_delta_temp = std::min((int) (real_cooling_time * ext_cooling_rate_when_free), (int) curr_temp);
     if (real_delta_temp == 0)
         return;
     int cooling_temp = std::max((int) room_temperature, (int) curr_temp - real_delta_temp);
@@ -3176,6 +3194,7 @@ void GCodeProcessor::apply_config(const PrintConfig& config)
         m_filament_types[idx] = config.filament_type.get_at(idx);
     m_nozzle_diameter                    = config.nozzle_diameter.values;
     m_hotend_cooling_rate                = config.hotend_cooling_rate.values;
+    m_hotend_cooling_rate_on_rack        = resolve_rack_cooling_rates(config.hotend_cooling_rate_on_rack.values, m_hotend_cooling_rate);
     m_hotend_heating_rate                = config.hotend_heating_rate.values;
     m_filament_pre_cooling_temp          = config.filament_pre_cooling_temperature.values;
     m_filament_preheat_temperature_delta = config.filament_preheat_temperature_delta.values;
@@ -3370,6 +3389,9 @@ void GCodeProcessor::apply_config(const DynamicPrintConfig& config)
     const ConfigOptionFloatsNullable* hotend_cooling_rate = config.option<ConfigOptionFloatsNullable>("hotend_cooling_rate");
     if (hotend_cooling_rate != nullptr)
         m_hotend_cooling_rate = hotend_cooling_rate->values;
+    const ConfigOptionFloatsNullable* hotend_cooling_rate_on_rack = config.option<ConfigOptionFloatsNullable>("hotend_cooling_rate_on_rack");
+    m_hotend_cooling_rate_on_rack = resolve_rack_cooling_rates(
+        hotend_cooling_rate_on_rack != nullptr ? hotend_cooling_rate_on_rack->values : std::vector<double>{}, m_hotend_cooling_rate);
 
     const ConfigOptionFloatsNullable* hotend_heating_rate = config.option<ConfigOptionFloatsNullable>("hotend_heating_rate");
     if (hotend_heating_rate != nullptr)
@@ -3808,7 +3830,7 @@ void GCodeProcessor::reset()
     // each slice.
     m_filament_types.clear();
     m_nozzle_diameter.clear();
-    m_hotend_cooling_rate = m_hotend_heating_rate = { 2.f };
+    m_hotend_cooling_rate = m_hotend_heating_rate = m_hotend_cooling_rate_on_rack = { 2.f };
     m_filament_pre_cooling_temp = { 0 };
     m_filament_preheat_temperature_delta.clear();
     m_enable_pre_heating = false;

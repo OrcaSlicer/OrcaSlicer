@@ -1,0 +1,211 @@
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/catch_approx.hpp>
+#include <vector>
+#include <cstddef>
+
+#include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/MultiNozzleUtils.hpp"
+#include "libslic3r/AdaptiveLayerMerge.hpp"
+
+using namespace Slic3r;
+using namespace Slic3r::MultiNozzleUtils;
+
+// H3C-shaped printer: one extruder with a 9-slot hotend rack.
+static PrintConfig h3c_config()
+{
+    PrintConfig config;
+    config.set_deserialize_strict("nozzle_diameter", "0.4");
+    config.set_deserialize_strict("extruder_max_nozzle_count", "9");
+    config.set_deserialize_strict("handle_hotend_as_extruder", "1");
+    return config;
+}
+
+TEST_CASE("The per-slot rack list is only used when a project or sync provided it", "[MultiNozzle]")
+{
+    SECTION("the one-nozzle defaults every printer carries are ignored") {
+        PrintConfig config = h3c_config();
+        REQUIRE(build_nozzle_list_from_extruder_nozzles(config).empty());
+    }
+
+    SECTION("a volume-type list that does not match the nozzle count is ignored") {
+        PrintConfig config = h3c_config();
+        config.set_deserialize_strict("extruder_nozzle_count", "3");
+        config.set_deserialize_strict("extruder_nozzle_volume_type", "Standard,Standard");
+        config.set_deserialize_strict("extruder_nozzle_diameter", "0.4,0.4,0.8");
+        REQUIRE(build_nozzle_list_from_extruder_nozzles(config).empty());
+    }
+}
+
+TEST_CASE("The per-slot rack list keeps each nozzle at its physical slot", "[MultiNozzle]")
+{
+    PrintConfig config = h3c_config();
+    // Three nozzles in slots 0, 2 and 7: 0.4 Standard, 0.8 Standard, 0.4 TPU285.
+    config.set_deserialize_strict("extruder_nozzle_count", "3");
+    config.set_deserialize_strict("extruder_nozzle_volume_type", "Standard,Standard,TPU285");
+    config.set_deserialize_strict("extruder_nozzle_diameter", "0.4,0.8,0.4");
+    config.set_deserialize_strict("extruder_nozzle_slot", "0,2,7");
+
+    const std::vector<NozzleInfo> list = build_nozzle_list_from_extruder_nozzles(config);
+    REQUIRE(list.size() == 8);
+    for (size_t i = 0; i < list.size(); ++i) {
+        REQUIRE(list[i].group_id == int(i));
+        REQUIRE(list[i].extruder_id == 0);
+    }
+    REQUIRE(list[0].installed);
+    REQUIRE(list[0].diameter == "0.4");
+    REQUIRE(list[2].installed);
+    REQUIRE(list[2].diameter == "0.8");
+    REQUIRE(list[7].installed);
+    REQUIRE(list[7].volume_type == nvtTPU285);
+    for (int empty : {1, 3, 4, 5, 6})
+        REQUIRE_FALSE(list[size_t(empty)].installed);
+}
+
+TEST_CASE("nozzle_diameter_for_filament uses the filament's chosen diameter", "[MultiNozzle]")
+{
+    PrintConfig config = h3c_config();
+    // Strings serialize with ";" between entries, so set the entries directly.
+    config.filament_diameter_map.values = {"0.8", "", "0.4;0.6"};
+    REQUIRE(nozzle_diameter_for_filament(config, 1, true) == 0.8);
+    // Not chosen, or several candidates: the extruder's nozzle.
+    REQUIRE(nozzle_diameter_for_filament(config, 2, true) == 0.4);
+    REQUIRE(nozzle_diameter_for_filament(config, 3, true) == 0.4);
+}
+
+TEST_CASE("multi_nozzle_diameter_mode and the rack check read the config", "[MultiNozzle]")
+{
+    DynamicPrintConfig config;
+    REQUIRE_FALSE(multi_nozzle_diameter_mode_enabled(config));
+    config.set_deserialize_strict("multi_nozzle_diameter_mode", "1");
+    REQUIRE(multi_nozzle_diameter_mode_enabled(config));
+
+    config.set_deserialize_strict("nozzle_diameter", "0.4");
+    config.set_deserialize_strict("extruder_max_nozzle_count", "9");
+    REQUIRE_FALSE(is_single_ext_multi_nozzle(config));
+    config.set_deserialize_strict("handle_hotend_as_extruder", "1");
+    REQUIRE(is_single_ext_multi_nozzle(config));
+    config.set_deserialize_strict("nozzle_diameter", "0.4,0.4");
+    REQUIRE_FALSE(is_single_ext_multi_nozzle(config));
+}
+
+TEST_CASE("Adaptive layer band size follows the nozzle ratio inside the printable window", "[MultiNozzle]")
+{
+    CHECK(adaptive_layer_band_size(0.8, 0.2, 0.1) == 4);
+    CHECK(adaptive_layer_band_size(0.4, 0.2, 0.1) == 2);
+    CHECK(adaptive_layer_band_size(0.6, 0.2, 0.1) == 3);
+    CHECK(adaptive_layer_band_size(0.4, 0.4, 0.2) == 1);
+    // 4 x 0.2 = 0.8 is above what a 0.8 nozzle extrudes (0.56), so the band shrinks to 2.
+    CHECK(adaptive_layer_band_size(0.8, 0.2, 0.2) == 2);
+    CHECK(adaptive_layer_height_range(0.4).contains(0.28));
+    CHECK_FALSE(adaptive_layer_height_range(0.4).contains(0.3));
+}
+
+TEST_CASE("Adaptive layer bands cover the whole stack", "[MultiNozzle]")
+{
+    const std::vector<double> heights(8, 0.1);
+    const auto range = adaptive_layer_height_range(0.8);
+
+    auto bands = build_adaptive_layer_bands(heights, 4, range);
+    REQUIRE(bands.size() == 2);
+    CHECK(bands[0].bottom_idx == 0);
+    CHECK(bands[0].top_idx == 3);
+    CHECK(bands[1].bottom_idx == 4);
+    CHECK(bands[1].top_idx == 7);
+    CHECK(bands[1].merged_height == Catch::Approx(0.4));
+
+    // A short tail is folded back rather than left as an orphan.
+    bands = build_adaptive_layer_bands(heights, 5, range);
+    size_t covered = 0;
+    for (const AdaptiveLayerBand &band : bands)
+        covered += band.top_idx - band.bottom_idx + 1;
+    CHECK(covered == heights.size());
+    CHECK(bands.back().top_idx == 7);
+
+    // Nothing merges for a band size of one.
+    CHECK(build_adaptive_layer_bands(heights, 1, range).empty());
+}
+
+TEST_CASE("Layer grid anchors to 0.2 only in multi nozzle diameter mode", "[MultiNozzle]")
+{
+    DynamicPrintConfig config;
+    config.set_deserialize_strict("nozzle_diameter", "0.4");
+    config.set_deserialize_strict("printer_variant", "0.4");
+    CHECK(primary_nozzle_diameter(config) == Catch::Approx(0.4));
+    CHECK(layer_grid_nozzle_diameter(config) == Catch::Approx(0.4));
+    CHECK(layer_grid_subdivision(config) == 1);
+
+    config.set_deserialize_strict("multi_nozzle_diameter_mode", "1");
+    CHECK(layer_grid_nozzle_diameter(config) == Catch::Approx(0.2));
+    CHECK(layer_grid_subdivision(config) == 2);
+
+    config.set_deserialize_strict("printer_variant", "0.8");
+    CHECK(layer_grid_subdivision(config) == 4);
+}
+
+TEST_CASE("A rack built from filament sizes gives each extra size its own hotend", "[MultiNozzle]")
+{
+    DynamicPrintConfig config;
+    config.set_deserialize_strict("printer_variant", "0.4");
+    config.set_deserialize_strict("nozzle_diameter", "0.4");
+    config.set_deserialize_strict("extruder_max_nozzle_count", "9");
+    config.set_deserialize_strict("default_nozzle_volume_type",
+                                  "Standard,Standard,Standard,Standard,Standard,Standard,Standard,TPU285,Standard");
+
+    // Two 0.4 filaments share the AMS hotend; two 0.8 filaments need a hotend each.
+    MultiNozzleRackSlots rack = build_multi_nozzle_rack_for_filaments(config, {0.4, 0.8, 0.4, 0.8});
+    REQUIRE(rack.counts == std::vector<int>{9});
+    REQUIRE(rack.volume_types.size() == 9);
+    REQUIRE(rack.diameters.size() == 9);
+    CHECK(rack.diameters[0] == Catch::Approx(0.4));
+    CHECK(rack.diameters[1] == Catch::Approx(0.8));
+    CHECK(rack.diameters[2] == Catch::Approx(0.8));
+    CHECK(rack.diameters[3] == Catch::Approx(0.4));
+    CHECK(rack.volume_types[7] == int(nvtTPU285));
+
+    // The most used size takes the AMS hotend; the TPU285 slot is skipped.
+    rack = build_multi_nozzle_rack_for_filaments(config, {0.6, 0.6, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2});
+    CHECK(rack.diameters[0] == Catch::Approx(0.2));
+    for (size_t slot = 1; slot <= 2; ++slot)
+        CHECK(rack.diameters[slot] == Catch::Approx(0.6));
+    CHECK(rack.diameters[7] == Catch::Approx(0.2));
+
+    // No rack, no slots.
+    DynamicPrintConfig single;
+    single.set_deserialize_strict("nozzle_diameter", "0.4");
+    CHECK(build_multi_nozzle_rack_for_filaments(single, {0.4, 0.8}).counts.empty());
+}
+
+TEST_CASE("A synced rack reports the filament sizes no installed hotend has", "[MultiNozzle]")
+{
+    PrintConfig config;
+    config.handle_hotend_as_extruder.value = true;
+    config.nozzle_diameter.values           = {0.4};
+    config.extruder_max_nozzle_count.values = {9};
+    // A synced rack: 0.4 on the toolhead (slot 0), 0.8 in slot 3, TPU285 0.4 in slot 7.
+    config.extruder_nozzle_count.values       = {3};
+    config.extruder_nozzle_volume_type.values = {int(nvtStandard), int(nvtStandard), int(nvtTPU285)};
+    config.extruder_nozzle_diameter.values    = {0.4, 0.8, 0.4};
+    config.extruder_nozzle_slot.values        = {0, 3, 7};
+
+    const std::vector<MultiNozzleUtils::NozzleInfo> list = MultiNozzleUtils::build_nozzle_list_from_extruder_nozzles(config);
+    REQUIRE(list.size() == 8);
+    CHECK(list[0].installed);
+    CHECK_FALSE(list[1].installed);
+    CHECK(list[3].installed);
+    CHECK(list[3].diameter == "0.8");
+    CHECK(list[7].volume_type == nvtTPU285);
+
+    config.filament_diameter_map.values = {"0.4", "0.8", "", "0.6", "0.2", "0.6"};
+    CHECK(MultiNozzleUtils::missing_rack_nozzle_diameters(config, {0, 1, 2}).empty());
+    const std::vector<double> missing = MultiNozzleUtils::missing_rack_nozzle_diameters(config, {0, 1, 2, 3, 4, 5});
+    REQUIRE(missing.size() == 2);
+    CHECK(missing[0] == Catch::Approx(0.2));
+    CHECK(missing[1] == Catch::Approx(0.6));
+
+    // Without a per-slot rack every hotend has the printer's nozzle size.
+    PrintConfig plain;
+    plain.nozzle_diameter.values       = {0.4};
+    plain.filament_diameter_map.values = {"0.6", "0.4"};
+    CHECK(MultiNozzleUtils::missing_rack_nozzle_diameters(plain, {1}).empty());
+    REQUIRE(MultiNozzleUtils::missing_rack_nozzle_diameters(plain, {0, 1}).size() == 1);
+}

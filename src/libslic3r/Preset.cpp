@@ -1348,6 +1348,11 @@ static std::vector<std::string> s_Preset_print_options{
     "prime_volume",
     "prime_tower_infill_gap",
     "prime_tower_flat_ironing",
+    "prime_tower_acceleration", "prime_tower_feedrate_factor", "prime_tower_ironing_speed", "prime_tower_line_ironing",
+    "prime_tower_line_width", "prime_tower_ramming_line_width", "prime_tower_side_scrape", "prime_tower_side_scrape_along_length",
+    "prime_tower_side_scrape_face", "prime_tower_side_scrape_height", "prime_tower_side_scrape_length",
+    "prime_tower_side_scrape_point_spacing", "prime_tower_side_scrape_speed", "prime_tower_side_scrape_wall_gap",
+    "prime_tower_tail_slowdown_volume", "prime_tower_tail_speed_factor",
     "belt_purge_tower_width",
     "belt_purge_tower_object",
     "enable_tower_interface_features",
@@ -1548,7 +1553,7 @@ static std::vector<std::string> s_Preset_filament_options {/*"filament_colour", 
     "cool_plate_temp", "textured_cool_plate_temp", "eng_plate_temp", "hot_plate_temp", "textured_plate_temp", "cool_plate_temp_initial_layer", "textured_cool_plate_temp_initial_layer", "eng_plate_temp_initial_layer", "hot_plate_temp_initial_layer", "textured_plate_temp_initial_layer", "supertack_plate_temp_initial_layer", "supertack_plate_temp",
     // "bed_type",
     //BBS:temperature_vitrification
-    "temperature_vitrification", "reduce_fan_stop_start_freq","dont_slow_down_outer_wall", "slow_down_for_layer_cooling", "fan_min_speed",
+    "temperature_vitrification", "fins_extrude_safe_temp", "reduce_fan_stop_start_freq","dont_slow_down_outer_wall", "slow_down_for_layer_cooling", "fan_min_speed",
     "fan_max_speed", "enable_overhang_bridge_fan", "overhang_fan_speed", "overhang_fan_threshold", "close_fan_the_first_x_layers", "close_additional_fan_first_x_layers", "first_x_layer_fan_speed", "full_fan_speed_layer", "initial_layer_fan_speed", "additional_fan_full_speed_layer", "fan_cooling_layer_time", "slow_down_layer_time", "slow_down_min_speed",
     "filament_start_gcode", "filament_end_gcode", "filament_change_extrusion_role_gcode",
     //exhaust fan control
@@ -1592,6 +1597,7 @@ static std::vector<std::string> s_Preset_filament_options {/*"filament_colour", 
     "filament_ramming_volumetric_speed", "filament_ramming_volumetric_speed_nc",
     "filament_ramming_travel_time", "filament_ramming_travel_time_nc",
     "filament_pre_cooling_temperature", "filament_pre_cooling_temperature_nc",
+    "filament_idle_travel_cooling_enabled", "filament_prime_tower_speed_factor_curve",
     "filament_preheat_temperature_delta", "filament_retract_length_nc",
     "filament_change_length_nc", "filament_prime_volume", "filament_prime_volume_nc",
     "long_retractions_when_ec", "retraction_distances_when_ec",
@@ -1653,7 +1659,7 @@ static std::vector<std::string> s_Preset_printer_options {
     "imex_nozzle_clearance_x", "imex_nozzle_clearance_y", "imex_carriage_margin", "imex_viz_theme",
     "imex_mode_names", "imex_mode_active_tools", "imex_mode_gcodes",
     // Multi-nozzle count + pre-heat model printer options
-    "extruder_max_nozzle_count", "group_algo_with_time", "enable_pre_heating", "hotend_heating_rate", "hotend_cooling_rate",
+    "extruder_max_nozzle_count", "ams_nozzle_idx", "group_algo_with_time", "enable_pre_heating", "hotend_heating_rate", "hotend_cooling_rate", "hotend_cooling_rate_on_rack", "handle_hotend_as_extruder",
     "machine_hotend_change_time", "machine_prepare_compensation_time",
     // Fast-purge printer flag + device/firmware-facing per-variant extruder-change
     // deretraction speed (unconsumed by the slicer; carried by H2D/A2L/X2D/P2S machine profiles).
@@ -4066,6 +4072,14 @@ size_t PresetCollection::update_compatible_internal(const PresetWithVendorProfil
         const PresetWithVendorProfile this_preset_with_vendor_profile = this->get_preset_with_vendor_profile(preset_edited);
         bool    was_compatible  = preset_edited.is_compatible;
         preset_edited.is_compatible = is_compatible_with_printer(this_preset_with_vendor_profile, active_printer, &config);
+        if (! preset_edited.is_compatible && ! m_extra_compatible_printers.empty()) {
+            // Multi nozzle diameter: a preset made for a sibling nozzle size the project prints with.
+            const auto *compatible_printers = preset_edited.config.option<ConfigOptionStrings>("compatible_printers");
+            preset_edited.is_compatible = compatible_printers != nullptr &&
+                std::any_of(compatible_printers->values.begin(), compatible_printers->values.end(), [this](const std::string &name) {
+                    return std::find(m_extra_compatible_printers.begin(), m_extra_compatible_printers.end(), name) != m_extra_compatible_printers.end();
+                });
+        }
         if (preset_edited.is_compatible)
             some_compatible++;
 	    if (active_print != nullptr)

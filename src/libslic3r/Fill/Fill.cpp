@@ -1078,10 +1078,24 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
                 // Calculate the actual flow we'll be using for this infill.
 		        params.bridge = is_bridge || Fill::use_bridge_flow(params.pattern);
                 const bool is_thick_bridge = surface.is_bridge() && (surface.is_internal_bridge() ? object_config.thick_internal_bridges : object_config.thick_bridges);
-				params.flow   = params.bridge ?
-					//Orca: enable thick bridge based on config
-					layerm.bridging_flow(extrusion_role, is_thick_bridge) :
-					layerm.flow(extrusion_role, (surface.thickness == -1) ? layer.height : surface.thickness);
+                const double surface_height = (surface.thickness == -1) ? layer.height : surface.thickness;
+                if (!params.bridge) {
+                    params.flow = layerm.flow(extrusion_role, surface_height);
+                } else {
+                    //Orca: enable thick bridge based on config
+                    const bool merged_span = is_bridge && surface_height > layer.height + EPSILON;
+                    Flow       thick_flow;
+                    if (is_thick_bridge)
+                        thick_flow = layerm.bridging_flow(extrusion_role, true);
+                    if (is_thick_bridge && (!merged_span || double(thick_flow.height()) + EPSILON >= surface_height))
+                        params.flow = thick_flow;
+                    else if (merged_span)
+                        // Multi nozzle diameter: this bridge is the only extrusion filling a merged band, so it is
+                        // extruded at the band's height. A thin bridging flow would leave the rest of the span empty.
+                        params.flow = layerm.flow(extrusion_role, surface_height).with_flow_ratio(region_config.bridge_flow);
+                    else
+                        params.flow = layerm.bridging_flow(extrusion_role, false);
+                }
 
 				params.role_speed = 0;
                 const size_t role_extruder_id = layer.get_extruder_id(params.extruder);
@@ -1807,6 +1821,11 @@ void Layer::make_ironing()
                 ironing_params.inset = (!config.filament_ironing_inset.is_nil(extruder_idx)
 					? config.filament_ironing_inset.get_at(extruder_idx)
 					: config.ironing_inset);
+                // Multi nozzle diameter: without a filament value the inset follows the ironing nozzle's size.
+                if (config.filament_ironing_inset.is_nil(extruder_idx) &&
+                    multi_nozzle_diameter_mode_enabled(this->object()->print()->full_print_config()))
+                    ironing_params.inset = multi_nozzle_ironing_inset(
+                        nozzle_diameter_for_filament(this->object()->print()->config(), ironing_params.extruder, false), ironing_params.inset);
 				ironing_params.height = default_layer_height * 0.01 * (!config.filament_ironing_flow.is_nil(extruder_idx)
 					? config.filament_ironing_flow.get_at(extruder_idx)
 					: config.ironing_flow);

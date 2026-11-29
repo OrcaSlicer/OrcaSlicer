@@ -47,7 +47,7 @@ inline coordf_t max_layer_height_from_nozzle(const PrintConfig &print_config, in
 {
     coordf_t min_layer_height = min_layer_height_from_nozzle(print_config, idx_nozzle);
     coordf_t max_layer_height = print_config.max_layer_height.get_at(idx_nozzle - 1);
-    coordf_t nozzle_dmr       = print_config.nozzle_diameter.get_at(idx_nozzle - 1);
+    coordf_t nozzle_dmr       = nozzle_diameter_for_filament(print_config, idx_nozzle, false);
     return std::max(min_layer_height, (max_layer_height == 0.) ? (0.75 * nozzle_dmr) : max_layer_height);
 }
 
@@ -73,18 +73,26 @@ SlicingParameters SlicingParameters::create_from_config(
     const PrintObjectConfig         &object_config,
     coordf_t                         object_height,
     const std::vector<unsigned int> &object_extruders,
-    const Vec3d                     &object_shrinkage_compensation)
+    const Vec3d                     &object_shrinkage_compensation,
+    int                              layer_grid_subdivision,
+    int                              layer_grid_multiplier)
 {
-    coordf_t initial_layer_print_height                      = (print_config.initial_layer_print_height.value <= 0) ? 
-        object_config.layer_height.value : print_config.initial_layer_print_height.value;
+    SlicingParameters params;
+    params.layer_grid_subdivision = std::max(1, layer_grid_subdivision);
+    params.layer_grid_multiplier  = std::max(1, layer_grid_multiplier);
+    // Multi nozzle diameter: the preset's heights state what its own nozzle lays down, not the grid
+    // resolution. Dividing them out keeps the stack fine enough for the finest nozzle, which later merges
+    // layer_grid_subdivision steps back into one extrusion. Identity when the subdivision is 1.
+    coordf_t initial_layer_print_height                      = params.to_base_layer_height((print_config.initial_layer_print_height.value <= 0) ? 
+        object_config.layer_height.value : print_config.initial_layer_print_height.value);
 
     // If object_config.support_filament == 0 resp. object_config.support_interface_filament == 0,
     // print_config.nozzle_diameter.get_at(size_t(-1)) returns the 0th nozzle diameter,
     // which is consistent with the requirement that if support_filament == 0 resp. support_interface_filament == 0,
     // support will not trigger tool change, but it will use the current nozzle instead.
     // In that case all the nozzles have to be of the same diameter.
-    coordf_t support_material_extruder_dmr           = print_config.nozzle_diameter.get_at(object_config.support_filament.value - 1);
-    coordf_t support_material_interface_extruder_dmr = print_config.nozzle_diameter.get_at(object_config.support_interface_filament.value - 1);
+    coordf_t support_material_extruder_dmr           = nozzle_diameter_for_filament(print_config, object_config.support_filament.value, false);
+    coordf_t support_material_interface_extruder_dmr = nozzle_diameter_for_filament(print_config, object_config.support_interface_filament.value, false);
 
     // ORCA: store Z distance
     const coordf_t support_top_z_gap    = object_config.support_top_z_distance.value;
@@ -112,9 +120,7 @@ SlicingParameters SlicingParameters::create_from_config(
     const bool zero_gap_interface_raft =
         raft_z_gap == 0.0 || zero_topZ_contact;
 
-    SlicingParameters params;
-
-    params.layer_height               = object_config.layer_height.value;
+    params.layer_height               = params.to_base_layer_height(object_config.layer_height.value);
     params.first_print_layer_height   = initial_layer_print_height;
     params.first_object_layer_height  = initial_layer_print_height;
     params.object_print_z_min         = 0.0;
@@ -133,22 +139,22 @@ SlicingParameters SlicingParameters::create_from_config(
     if (object_config.enable_support.value || params.base_raft_layers > 0 || object_config.enforce_support_layers > 0) {
         // Has some form of support. Add the support layers to the minimum / maximum layer height limits.
         params.min_layer_height = std::max(
-            min_layer_height_from_nozzle(print_config, object_config.support_filament), 
-            min_layer_height_from_nozzle(print_config, object_config.support_interface_filament));
+            params.to_layer_height_limit(min_layer_height_from_nozzle(print_config, object_config.support_filament)), 
+            params.to_layer_height_limit(min_layer_height_from_nozzle(print_config, object_config.support_interface_filament)));
         params.max_layer_height = std::min(
-            max_layer_height_from_nozzle(print_config, object_config.support_filament), 
-            max_layer_height_from_nozzle(print_config, object_config.support_interface_filament));
+            params.to_layer_height_limit(max_layer_height_from_nozzle(print_config, object_config.support_filament)), 
+            params.to_layer_height_limit(max_layer_height_from_nozzle(print_config, object_config.support_interface_filament)));
         params.max_suport_layer_height = params.max_layer_height;
     }
 
     if (object_extruders.empty()) {
-        params.min_layer_height = std::max(params.min_layer_height, min_layer_height_from_nozzle(print_config, 0));
-        params.max_layer_height = std::min(params.max_layer_height, max_layer_height_from_nozzle(print_config, 0));
+        params.min_layer_height = std::max(params.min_layer_height, params.to_layer_height_limit(min_layer_height_from_nozzle(print_config, 0)));
+        params.max_layer_height = std::min(params.max_layer_height, params.to_layer_height_limit(max_layer_height_from_nozzle(print_config, 0)));
     } else {
         // Orca: object_extruders are 0-based, the extruder the limits are read from is 1-based like support_filament.
         for (unsigned int extruder_id : object_extruders) {
-            params.min_layer_height = std::max(params.min_layer_height, min_layer_height_from_nozzle(print_config, extruder_id + 1));
-            params.max_layer_height = std::min(params.max_layer_height, max_layer_height_from_nozzle(print_config, extruder_id + 1));
+            params.min_layer_height = std::max(params.min_layer_height, params.to_layer_height_limit(min_layer_height_from_nozzle(print_config, extruder_id + 1)));
+            params.max_layer_height = std::min(params.max_layer_height, params.to_layer_height_limit(max_layer_height_from_nozzle(print_config, extruder_id + 1)));
         }
     }
 
@@ -166,8 +172,8 @@ SlicingParameters SlicingParameters::create_from_config(
         params.gap_raft_object = raft_z_gap;
         if (!print_config.independent_support_layer_height) {
             params.gap_raft_object =
-                std::round(params.gap_raft_object / object_config.layer_height + EPSILON)
-                * object_config.layer_height;
+                std::round(params.gap_raft_object / params.layer_height + EPSILON)
+                * params.layer_height;
         }
     }
 
@@ -179,8 +185,8 @@ SlicingParameters SlicingParameters::create_from_config(
 
         if (!print_config.independent_support_layer_height) {
             params.gap_object_support =
-                std::round(params.gap_object_support / object_config.layer_height + EPSILON)
-                * object_config.layer_height;
+                std::round(params.gap_object_support / params.layer_height + EPSILON)
+                * params.layer_height;
         }
     }
 
@@ -192,8 +198,8 @@ SlicingParameters SlicingParameters::create_from_config(
 
         if (!print_config.independent_support_layer_height) {
             params.gap_support_object =
-                std::round(params.gap_support_object / object_config.layer_height + EPSILON)
-                * object_config.layer_height;
+                std::round(params.gap_support_object / params.layer_height + EPSILON)
+                * params.layer_height;
         }
     }
 

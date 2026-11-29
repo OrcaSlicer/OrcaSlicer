@@ -1,4 +1,5 @@
 #include "ClipperUtils.hpp"
+#include "SupportMergePlan.hpp"
 #include "libslic3r/ExPolygon.hpp"
 #include "ExtrusionEntity.hpp"
 #include "ExtrusionEntityCollection.hpp"
@@ -564,10 +565,42 @@ void PrintObjectSupportMaterial::generate(PrintObject &object)
 //    intermediate_layers.clear();
 //    interface_layers.clear();
 
+    // Multi nozzle diameter: merge the support areas into slabs a coarse nozzle can extrude. This has to run
+    // before generate_support_layers() installs them, because that is where the Z ladder is frozen.
+    // print_z -> filament the merged slab at that height was planned for.
+    std::map<coordf_t, SupportMergePlan::Candidate> planned_filaments;
+    std::map<coordf_t, SupportMergePlan::Candidate> planned_interface_filaments;
+    std::map<coordf_t, coordf_t>                     planned_base_heights;
+    std::map<coordf_t, coordf_t>                     planned_interface_heights;
+    merge_support_layers_multi_diameter(object, m_support_params, m_slicing_params, raft_layers,
+        bottom_contacts, top_contacts, intermediate_layers, interface_layers, base_interface_layers,
+        planned_filaments, planned_interface_filaments, planned_base_heights, planned_interface_heights);
+
 #ifdef SLIC3R_DEBUG
     SupportGeneratorLayersPtr layers_sorted =
 #endif // SLIC3R_DEBUG
     generate_support_layers(object, raft_layers, bottom_contacts, top_contacts, intermediate_layers, interface_layers, base_interface_layers);
+
+    // Multi nozzle diameter: hand the planned filament over to the support layers the object owns now. Matching by
+    // print_z is safe because generate_support_layers() gives every support layer a unique print_z.
+    auto planned_at = [](const auto &planned, coordf_t print_z) {
+        auto it = planned.lower_bound(print_z - EPSILON);
+        return it != planned.end() && it->first <= print_z + EPSILON ? it : planned.end();
+    };
+    for (SupportLayer *support_layer : object.support_layers()) {
+        if (auto it = planned_at(planned_filaments, support_layer->print_z); it != planned_filaments.end()) {
+            support_layer->planned_filament_id     = it->second.filament_id;
+            support_layer->planned_nozzle_diameter = it->second.nozzle_diameter;
+        }
+        if (auto it = planned_at(planned_interface_filaments, support_layer->print_z); it != planned_interface_filaments.end()) {
+            support_layer->planned_interface_filament_id     = it->second.filament_id;
+            support_layer->planned_interface_nozzle_diameter = it->second.nozzle_diameter;
+        }
+        if (auto it = planned_at(planned_base_heights, support_layer->print_z); it != planned_base_heights.end())
+            support_layer->base_slab_height = it->second;
+        if (auto it = planned_at(planned_interface_heights, support_layer->print_z); it != planned_interface_heights.end())
+            support_layer->interface_slab_height = it->second;
+    }
 
     BOOST_LOG_TRIVIAL(info) << "Support generator - Generating tool paths";
 
@@ -1304,7 +1337,7 @@ namespace SupportMaterialInternal {
             // Surface supporting this layer, expanded by 0.5 * nozzle_diameter, as we consider this kind of overhang to be sufficiently supported.
             Polygons lower_grown_slices = expand(lower_layer_polygons,
                 //FIXME to mimic the decision in the perimeter generator, we should use half the external perimeter width.
-                0.5f * float(scale_(print_config.nozzle_diameter.get_at(layerm.region().config().outer_wall_filament_id-1))),
+                0.5f * float(scale_(nozzle_diameter_for_filament(print_config, layerm.region().config().outer_wall_filament_id, false))),
                 SUPPORT_SURFACES_OFFSET_PARAMETERS);
             // Collect perimeters of this layer.
             //FIXME split_at_first_point() could split a bridge mid-way

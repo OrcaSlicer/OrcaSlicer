@@ -9,9 +9,11 @@
 #include "TreeSupport3D.hpp"
 #include "AABBTreeIndirect.hpp"
 #include "AABBTreeLines.hpp"
+#include "AdaptiveLayerMerge.hpp"
 #include "BuildVolume.hpp"
 #include "ClipperUtils.hpp"
 #include "EdgeGrid.hpp"
+#include "SupportMergePlan.hpp"
 #include "libslic3r/Exception.hpp"
 #include "libslic3r/ExPolygon.hpp"
 #include "Fill/Fill.hpp"
@@ -49,6 +51,7 @@
 #include <cstdlib>
 #include <cmath>
 #include <limits>
+#include <map>
 #include <memory>
 #include <math.h>
 #include <numeric>
@@ -397,9 +400,12 @@ static std::vector<std::pair<TreeSupportSettings, std::vector<size_t>>> group_me
 
 // picked from convert_lines_to_internal()
 [[nodiscard]] LineStatus get_avoidance_status(const Point& p, coord_t radius, LayerIndex layer_idx,
-    const TreeModelVolumes& volumes, const TreeSupportSettings& config)
+    const TreeModelVolumes& volumes, const TreeSupportSettings& config, coord_t xy_min_distance = -1)
 {
-    const bool min_xy_dist = config.xy_distance > config.xy_min_distance;
+    if (xy_min_distance < 0)
+        xy_min_distance = config.xy_min_distance;
+    const bool min_xy_dist = config.xy_distance > xy_min_distance;
+    radius += min_xy_dist ? std::max(coord_t(0), xy_min_distance - config.xy_min_distance) : 0;
 
     LineStatus type = LineStatus::INVALID;
 
@@ -427,24 +433,28 @@ static std::vector<std::pair<TreeSupportSettings, std::vector<size_t>>> group_me
 // Called by generate_initial_areas()
 [[nodiscard]] static LineInformations convert_lines_to_internal(
     const TreeModelVolumes &volumes, const TreeSupportSettings &config,
-    const Polylines &polylines, LayerIndex layer_idx)
+    const Polylines &polylines, LayerIndex layer_idx, coord_t xy_min_distance = -1)
 {
-    const bool min_xy_dist = config.xy_distance > config.xy_min_distance;
+    if (xy_min_distance < 0)
+        xy_min_distance = config.xy_min_distance;
+    const bool min_xy_dist = config.xy_distance > xy_min_distance;
+    const coord_t collision_radius = config.getRadius(0) +
+        (min_xy_dist ? std::max(coord_t(0), xy_min_distance - config.xy_min_distance) : 0);
 
     LineInformations result;
     // Also checks if the position is valid, if it is NOT, it deletes that point
     for (const Polyline &line : polylines) {
         LineInformation res_line;
         for (Point p : line) {
-            if (! contains(volumes.getAvoidance(config.getRadius(0), layer_idx, TreeModelVolumes::AvoidanceType::FastSafe, false, min_xy_dist), p))
+            if (! contains(volumes.getAvoidance(collision_radius, layer_idx, TreeModelVolumes::AvoidanceType::FastSafe, false, min_xy_dist), p))
                 res_line.emplace_back(p, LineStatus::TO_BP_SAFE);
-            else if (! contains(volumes.getAvoidance(config.getRadius(0), layer_idx, TreeModelVolumes::AvoidanceType::Fast, false, min_xy_dist), p))
+            else if (! contains(volumes.getAvoidance(collision_radius, layer_idx, TreeModelVolumes::AvoidanceType::Fast, false, min_xy_dist), p))
                 res_line.emplace_back(p, LineStatus::TO_BP);
-            else if (config.support_rests_on_model && ! contains(volumes.getAvoidance(config.getRadius(0), layer_idx, TreeModelVolumes::AvoidanceType::FastSafe, true, min_xy_dist), p))
+            else if (config.support_rests_on_model && ! contains(volumes.getAvoidance(collision_radius, layer_idx, TreeModelVolumes::AvoidanceType::FastSafe, true, min_xy_dist), p))
                 res_line.emplace_back(p, LineStatus::TO_MODEL_GRACIOUS_SAFE);
-            else if (config.support_rests_on_model && ! contains(volumes.getAvoidance(config.getRadius(0), layer_idx, TreeModelVolumes::AvoidanceType::Fast, true, min_xy_dist), p))
+            else if (config.support_rests_on_model && ! contains(volumes.getAvoidance(collision_radius, layer_idx, TreeModelVolumes::AvoidanceType::Fast, true, min_xy_dist), p))
                 res_line.emplace_back(p, LineStatus::TO_MODEL_GRACIOUS);
-            else if (config.support_rests_on_model && ! contains(volumes.getCollision(config.getRadius(0), layer_idx, min_xy_dist), p))
+            else if (config.support_rests_on_model && ! contains(volumes.getCollision(collision_radius, layer_idx, min_xy_dist), p))
                 res_line.emplace_back(p, LineStatus::TO_MODEL);
             else if (!res_line.empty()) {
                 result.emplace_back(res_line);
@@ -490,17 +500,21 @@ static std::vector<std::pair<TreeSupportSettings, std::vector<size_t>>> group_me
  */
 [[nodiscard]] static bool evaluate_point_for_next_layer_function(
     const TreeModelVolumes &volumes, const TreeSupportSettings &config,
-    size_t current_layer, const std::pair<Point, LineStatus> &p)
+    size_t current_layer, const std::pair<Point, LineStatus> &p, coord_t xy_min_distance = -1)
 {
     using AvoidanceType = TreeModelVolumes::AvoidanceType;
-    const bool min_xy_dist = config.xy_distance > config.xy_min_distance;
-    if (! contains(volumes.getAvoidance(config.getRadius(0), current_layer - 1, p.second == LineStatus::TO_BP_SAFE ? AvoidanceType::FastSafe : AvoidanceType::Fast, false, min_xy_dist), p.first))
+    if (xy_min_distance < 0)
+        xy_min_distance = config.xy_min_distance;
+    const bool min_xy_dist = config.xy_distance > xy_min_distance;
+    const coord_t collision_radius = config.getRadius(0) +
+        (min_xy_dist ? std::max(coord_t(0), xy_min_distance - config.xy_min_distance) : 0);
+    if (! contains(volumes.getAvoidance(collision_radius, current_layer - 1, p.second == LineStatus::TO_BP_SAFE ? AvoidanceType::FastSafe : AvoidanceType::Fast, false, min_xy_dist), p.first))
         return true;
     if (config.support_rests_on_model && (p.second != LineStatus::TO_BP && p.second != LineStatus::TO_BP_SAFE))
         return ! contains(
             p.second == LineStatus::TO_MODEL_GRACIOUS || p.second == LineStatus::TO_MODEL_GRACIOUS_SAFE ?
-                volumes.getAvoidance(config.getRadius(0), current_layer - 1, p.second == LineStatus::TO_MODEL_GRACIOUS_SAFE ? AvoidanceType::FastSafe : AvoidanceType::Fast, true, min_xy_dist) :
-                volumes.getCollision(config.getRadius(0), current_layer - 1, min_xy_dist),
+                volumes.getAvoidance(collision_radius, current_layer - 1, p.second == LineStatus::TO_MODEL_GRACIOUS_SAFE ? AvoidanceType::FastSafe : AvoidanceType::Fast, true, min_xy_dist) :
+                volumes.getCollision(collision_radius, current_layer - 1, min_xy_dist),
             p.first);
     return false;
 }
@@ -929,6 +943,8 @@ public:
         bool                         roof;
         size_t                       roof_recovery_dtt;
         bool                         skip_ovalisation;
+        // Clearance of the overhang region this tip supports, see SupportElementState::xy_min_distance.
+        coord_t                      xy_min_distance;
     };
     // Roofs and tips of one overhang layer. Overhang layers are processed in parallel and a tip may be dropped
     // in favor of a nearby one inserted earlier, so they are collected here and committed in overhang layer order
@@ -959,7 +975,9 @@ public:
         // True if an interface is already generated above these lines.
         size_t              supports_roof_layers,
         // The element tries to not move until this dtt is reached.
-        size_t              dont_move_until)
+        size_t              dont_move_until,
+        // Clearance of the overhang region these lines support.
+        coord_t             xy_min_distance)
     {
         validate_range(lines);
         // Add tip area as roof (happens when minimum roof area > minimum tip area) if possible
@@ -982,8 +1000,8 @@ public:
             {
                 std::pair<LineInformations, LineInformations> split =
                     // keep all lines that are still valid on the next layer
-                    split_lines(lines, [this, this_layer_idx](const std::pair<Point, LineStatus> &p)
-                        { return evaluate_point_for_next_layer_function(volumes, config, this_layer_idx, p); });
+                    split_lines(lines, [this, this_layer_idx, xy_min_distance](const std::pair<Point, LineStatus> &p)
+                        { return evaluate_point_for_next_layer_function(volumes, config, this_layer_idx, p, xy_min_distance); });
                 LineInformations points = std::move(split.second);
                 // Not all roofs are guaranteed to actually generate lines, so filter these out and add them as points.
                 split = split_lines(split.first, evaluateRoofWillGenerate);
@@ -1000,7 +1018,8 @@ public:
                             // recovered roof/contact depth for this slice
                             roof_recovery_depth,
                             // disable ovalization
-                            false });
+                            false,
+                            xy_min_distance });
             }
 
             // add all tips as roof to the roof storage
@@ -1029,7 +1048,8 @@ public:
                     roof_recovery_depth > 0,
                     // recovered roof/contact depth for this slice
                     roof_recovery_depth,
-                    disable_ovalistation });
+                    disable_ovalistation,
+                    xy_min_distance });
         }
     }
 
@@ -1065,7 +1085,8 @@ private:
             state.increased_to_model_radius = 0;
             state.to_model_gracious = gracious;
             state.elephant_foot_increases = 0;
-            state.use_min_xy_dist = min_xy_dist;
+            state.use_min_xy_dist = config.xy_distance > tip.xy_min_distance;
+            state.xy_min_distance = tip.xy_min_distance;
             state.supports_roof = tip.roof;
             state.dont_move_until = tip.dont_move_until;
             state.can_use_safe_radius = safe_radius;
@@ -1179,6 +1200,8 @@ void sample_overhang_area(
     const size_t                         num_support_roof_layers,
     //
     const coord_t                        connect_length,
+    // Clearance of the overhang region this area belongs to.
+    const coord_t                        xy_min_distance,
     // Configuration classes
     const TreeSupportMeshGroupSettings& mesh_group_settings,
     // Configuration
@@ -1212,10 +1235,12 @@ void sample_overhang_area(
             // here the roof is handled. If roof can not be added the branches will try to not move instead
             Polygons forbidden_next;
             {
-                const bool min_xy_dist = interface_placer.config.xy_distance > interface_placer.config.xy_min_distance;
+                const bool min_xy_dist = interface_placer.config.xy_distance > xy_min_distance;
+                const coord_t collision_radius = interface_placer.config.getRadius(0) +
+                    (min_xy_dist ? std::max(coord_t(0), xy_min_distance - interface_placer.config.xy_min_distance) : 0);
                 const Polygons &forbidden_next_raw = interface_placer.config.support_rests_on_model ?
-                    interface_placer.volumes.getCollision(interface_placer.config.getRadius(0), layer_idx - (dtt_roof + 1), min_xy_dist) :
-                    interface_placer.volumes.getAvoidance(interface_placer.config.getRadius(0), layer_idx - (dtt_roof + 1), TreeModelVolumes::AvoidanceType::Fast, false, min_xy_dist);
+                    interface_placer.volumes.getCollision(collision_radius, layer_idx - (dtt_roof + 1), min_xy_dist) :
+                    interface_placer.volumes.getAvoidance(collision_radius, layer_idx - (dtt_roof + 1), TreeModelVolumes::AvoidanceType::Fast, false, min_xy_dist);
                 // prevent rounding errors down the line
                 //FIXME maybe use SafetyOffset::Yes at the following diff() instead?
                 forbidden_next = offset(union_ex(forbidden_next_raw), scaled<float>(0.005), jtMiter, 1.2);
@@ -1228,9 +1253,9 @@ void sample_overhang_area(
                     // Produce support head points supporting an interface layer: First produce the interface lines, then sample them.
                     overhang_lines = split_lines(
                         convert_lines_to_internal(interface_placer.volumes, interface_placer.config,
-                            ensure_maximum_distance_polyline(generate_roof_lines(last_overhang, layer_idx - dtt_before), connect_length, 1), layer_idx - dtt_before),
-                        [&interface_placer, layer_idx, dtt_before](const std::pair<Point, LineStatus> &p)
-                            { return evaluate_point_for_next_layer_function(interface_placer.volumes, interface_placer.config, layer_idx - dtt_before, p); })
+                            ensure_maximum_distance_polyline(generate_roof_lines(last_overhang, layer_idx - dtt_before), connect_length, 1), layer_idx - dtt_before, xy_min_distance),
+                        [&interface_placer, layer_idx, dtt_before, xy_min_distance](const std::pair<Point, LineStatus> &p)
+                            { return evaluate_point_for_next_layer_function(interface_placer.volumes, interface_placer.config, layer_idx - dtt_before, p, xy_min_distance); })
                         .first;
                 }
                 break;
@@ -1285,7 +1310,7 @@ void sample_overhang_area(
                     overhang_area),
                 connect_length, min_support_points);
         }
-        overhang_lines = convert_lines_to_internal(interface_placer.volumes, interface_placer.config, polylines, layer_idx - dtt_roof);
+        overhang_lines = convert_lines_to_internal(interface_placer.volumes, interface_placer.config, polylines, layer_idx - dtt_roof, xy_min_distance);
     }
 
     assert(dtt_roof <= layer_idx);
@@ -1306,7 +1331,8 @@ void sample_overhang_area(
             // Supports roof already? How many roof layers were already produced above these tips?
             dtt_roof,
             // Don't move until the following distance to top is reached.
-            roof_enabled ? num_support_roof_layers - dtt_roof : 0);
+            roof_enabled ? num_support_roof_layers - dtt_roof : 0,
+            xy_min_distance);
     }
 }
 
@@ -1330,11 +1356,16 @@ static void generate_initial_areas(
 {
     using                           AvoidanceType = TreeModelVolumes::AvoidanceType;
     TreeSupportMeshGroupSettings    mesh_group_settings(print_object);
+    // Multi nozzle diameter: overhangs are split by the region they belong to when the regions keep different
+    // clearances, so each part is supported with its own region's clearance. Ported from BambuStudio.
+    const bool split_overhangs_by_region =
+        print_object.print()->uses_multiple_nozzle_diameters() &&
+        config.xy_min_distance_per_region.size() == print_object.num_printing_regions() &&
+        std::adjacent_find(config.xy_min_distance_per_region.begin(), config.xy_min_distance_per_region.end(),
+                           [](coord_t lhs, coord_t rhs) { return lhs != rhs; }) != config.xy_min_distance_per_region.end();
 
     // To ensure z_distance_top_layers are left empty between the overhang (zeroth empty layer), the support has to be added z_distance_top_layers+1 layers below
     const size_t z_distance_delta = config.z_distance_top_layers + 1;
-
-    const bool min_xy_dist = config.xy_distance > config.xy_min_distance;
 
 #if 0
     if (mesh.overhang_areas.size() <= z_distance_delta)
@@ -1353,10 +1384,6 @@ static void generate_initial_areas(
     //FIXME Vojtech: This is not sufficient for support enforcers to work.
     //FIXME There is no account for the support overhang angle.
     //FIXME There is no account for the width of the collision regions.
-    const coord_t extra_outset = std::max(coord_t(0), config.min_radius - config.support_line_width / 2) + (min_xy_dist ? config.support_line_width / 2 : 0)
-        //FIXME this is a heuristic value for support enforcers to work.
-//        + 10 * config.support_line_width;
-        ;
     const size_t  num_support_roof_layers = mesh_group_settings.support_roof_layers;
     const bool    roof_enabled        = num_support_roof_layers > 0;
     const bool    force_tip_to_roof   = roof_enabled && (interface_placer.support_parameters.zero_gap_interface_top || sqr<double>(config.min_radius) * M_PI > mesh_group_settings.minimum_roof_area);
@@ -1380,8 +1407,13 @@ static void generate_initial_areas(
 
     size_t                                          num_support_layers;
     int                                             raft_contact_layer_idx;
-    // Layers with their overhang regions.
-    std::vector<std::pair<size_t, const Polygons*>>  raw_overhangs;
+    // Layers with their overhang regions, and the clearance of the region each part belongs to.
+    struct RawOverhang {
+        size_t   layer_idx;
+        Polygons polygons;
+        coord_t  xy_min_distance;
+    };
+    std::vector<RawOverhang> raw_overhangs;
 
     {
         const size_t num_raft_layers     = config.raft_layers.size();
@@ -1390,9 +1422,41 @@ static void generate_initial_areas(
         raft_contact_layer_idx = generate_raft_contact(print_object, config, interface_placer);
         // Enumerate layers for which the support tips may be generated from overhangs above.
         raw_overhangs.reserve(num_support_layers - first_support_layer);
-        for (size_t layer_idx = first_support_layer; layer_idx < num_support_layers; ++ layer_idx)
-            if (const size_t overhang_idx = layer_idx + z_distance_delta; ! overhangs[overhang_idx].empty())
-                raw_overhangs.push_back({ layer_idx, &overhangs[overhang_idx] });
+        for (size_t layer_idx = first_support_layer; layer_idx < num_support_layers; ++ layer_idx) {
+            const size_t overhang_idx = layer_idx + z_distance_delta;
+            if (overhangs[overhang_idx].empty())
+                continue;
+            Polygons     remaining        = overhangs[overhang_idx];
+            const size_t object_layer_idx = overhang_idx - num_raft_layers;
+            if (split_overhangs_by_region && overhang_idx >= num_raft_layers && object_layer_idx < print_object.layer_count()) {
+                const Layer *object_layer = print_object.get_layer(int(object_layer_idx));
+                std::vector<std::pair<coord_t, Polygons>> region_areas;
+                region_areas.reserve(object_layer->regions().size());
+                for (const LayerRegion *layerm : object_layer->regions()) {
+                    const size_t region_id = size_t(layerm->region().print_region_id());
+                    if (region_id >= config.xy_min_distance_per_region.size())
+                        continue;
+                    Polygons region_area;
+                    if (layerm->adaptive_merge_patches.empty())
+                        region_area = to_polygons(layerm->slices.surfaces);
+                    else
+                        for (const AdaptiveMergePatch &patch : layerm->adaptive_merge_patches)
+                            polygons_append(region_area, to_polygons(patch.area()));
+                    region_areas.emplace_back(config.xy_min_distance_per_region[region_id], std::move(region_area));
+                }
+                // Smallest clearance first: where regions overlap, the finer one keeps the overhang.
+                std::stable_sort(region_areas.begin(), region_areas.end(), [](const auto &lhs, const auto &rhs) { return lhs.first < rhs.first; });
+                for (const auto &[xy_min_distance, region_area] : region_areas) {
+                    Polygons part = intersection(remaining, region_area);
+                    if (! part.empty()) {
+                        raw_overhangs.push_back({ layer_idx, std::move(part), xy_min_distance });
+                        remaining = diff(remaining, region_area);
+                    }
+                }
+            }
+            if (! remaining.empty())
+                raw_overhangs.push_back({ layer_idx, std::move(remaining), config.xy_min_distance });
+        }
     }
 
     RichInterfacePlacer rich_interface_placer{ interface_placer, volumes, force_tip_to_roof, num_support_layers, move_bounds };
@@ -1400,19 +1464,25 @@ static void generate_initial_areas(
 
     tbb::parallel_for(tbb::blocked_range<size_t>(0, raw_overhangs.size()),
         [&volumes, &config, &raw_overhangs, &mesh_group_settings,
-         min_xy_dist, roof_enabled, num_support_roof_layers, extra_outset, circle_length_to_half_linewidth_change, connect_length,
+         roof_enabled, num_support_roof_layers, circle_length_to_half_linewidth_change, connect_length,
          &rich_interface_placer, &placements, &throw_on_cancel](const tbb::blocked_range<size_t> &range) {
         for (size_t raw_overhang_idx = range.begin(); raw_overhang_idx < range.end(); ++ raw_overhang_idx) {
-            size_t           layer_idx    = raw_overhangs[raw_overhang_idx].first;
-            const Polygons  &overhang_raw = *raw_overhangs[raw_overhang_idx].second;
+            const RawOverhang &raw_overhang    = raw_overhangs[raw_overhang_idx];
+            const size_t       layer_idx       = raw_overhang.layer_idx;
+            const Polygons    &overhang_raw    = raw_overhang.polygons;
+            const coord_t      xy_min_distance = raw_overhang.xy_min_distance;
+            const bool         min_xy_dist     = config.xy_distance > xy_min_distance;
+            const coord_t      collision_radius = config.getRadius(0) +
+                (min_xy_dist ? std::max(coord_t(0), xy_min_distance - config.xy_min_distance) : 0);
+            const coord_t      extra_outset = std::max(coord_t(0), config.min_radius - config.support_line_width / 2) + (min_xy_dist ? config.support_line_width / 2 : 0);
             RichInterfacePlacer::Placement &placement = placements[raw_overhang_idx];
 
             // take the least restrictive avoidance possible
             Polygons relevant_forbidden;
             {
                 const Polygons &relevant_forbidden_raw = config.support_rests_on_model ?
-                    volumes.getCollision(config.getRadius(0), layer_idx, min_xy_dist) :
-                    volumes.getAvoidance(config.getRadius(0), layer_idx, AvoidanceType::Fast, false, min_xy_dist);
+                    volumes.getCollision(collision_radius, layer_idx, min_xy_dist) :
+                    volumes.getAvoidance(collision_radius, layer_idx, AvoidanceType::Fast, false, min_xy_dist);
                 // prevent rounding errors down the line, points placed directly on the line of the forbidden area may not be added otherwise.
                 relevant_forbidden = offset(union_ex(relevant_forbidden_raw), scaled<float>(0.005), jtMiter, 1.2);
             }
@@ -1423,7 +1493,7 @@ static void generate_initial_areas(
             Polygons overhang_regular;
             {
                 // When support_offset = 0 safe_offset_inc will only be the difference between overhang_raw and relevant_forbidden, that has to be calculated anyway.
-                overhang_regular = safe_offset_inc(overhang_raw, mesh_group_settings.support_offset, relevant_forbidden, config.min_radius * 1.75 + config.xy_min_distance, 0, 1);
+                overhang_regular = safe_offset_inc(overhang_raw, mesh_group_settings.support_offset, relevant_forbidden, config.min_radius * 1.75 + xy_min_distance, 0, 1);
                 //check_self_intersections(overhang_regular, "overhang_regular1");
 
                 // offset ensures that areas that could be supported by a part of a support line, are not considered unsupported overhang
@@ -1446,7 +1516,7 @@ static void generate_initial_areas(
                         extra_outset - extra_total_offset_acc);
                     extra_total_offset_acc += offset_current_step;
                     const Polygons &raw_collision = volumes.getCollision(0, layer_idx, true);
-                    const coord_t   offset_step   = config.xy_min_distance + config.support_line_width;
+                    const coord_t   offset_step   = xy_min_distance + config.support_line_width;
                     // Reducing the remaining overhang by the areas already supported.
                     //FIXME 1.5 * extra_total_offset_acc seems to be too much, it may remove some remaining overhang without being supported at all.
                     remaining_overhang = diff(remaining_overhang, safe_offset_inc(overhang_regular, 1.5 * extra_total_offset_acc, raw_collision, offset_step, 0, 1));
@@ -1505,14 +1575,14 @@ static void generate_initial_areas(
             if (roof_enabled) {
                 // Try to support the overhangs by dense interfaces for num_support_roof_layers, cover the bottom most interface with tree tips.
                 static constexpr const coord_t support_roof_offset = 0;
-                Polygons overhang_roofs = safe_offset_inc(overhang_raw, support_roof_offset, relevant_forbidden, config.min_radius * 2 + config.xy_min_distance, 0, 1);
+                Polygons overhang_roofs = safe_offset_inc(overhang_raw, support_roof_offset, relevant_forbidden, config.min_radius * 2 + xy_min_distance, 0, 1);
                 if (mesh_group_settings.minimum_support_area > 0)
                     remove_small(overhang_roofs, mesh_group_settings.minimum_roof_area);
                 overhang_regular = diff(overhang_regular, overhang_roofs, ApplySafetyOffset::Yes);
                 //check_self_intersections(overhang_regular, "overhang_regular3");
                 for (ExPolygon &roof_part : union_ex(overhang_roofs)) {
                     sample_overhang_area(to_polygons(std::move(roof_part)), true, layer_idx, num_support_roof_layers, connect_length,
-                        mesh_group_settings, rich_interface_placer, placement);
+                        xy_min_distance, mesh_group_settings, rich_interface_placer, placement);
                     throw_on_cancel();
                 }
             }
@@ -1524,7 +1594,7 @@ static void generate_initial_areas(
             for (ExPolygon &support_part : union_ex(overhang_regular)) {
                 sample_overhang_area(to_polygons(std::move(support_part)),
                     false, layer_idx, num_support_roof_layers, connect_length,
-                    mesh_group_settings, rich_interface_placer, placement);
+                    xy_min_distance, mesh_group_settings, rich_interface_placer, placement);
                 throw_on_cancel();
             }
         }
@@ -1684,13 +1754,18 @@ static Point move_inside_if_outside(const Polygons &polygons, Point from, int di
     if (settings.increase_radius)
         current_elem.effective_radius_height += 1;
     coord_t radius = support_element_collision_radius(config, current_elem);
+    // Multi nozzle diameter: a branch supporting a region with a larger clearance keeps that clearance from the model.
+    // Zero outside the mode.
+    const coord_t xy_clearance_delta = settings.use_min_distance ?
+        std::max(coord_t(0), support_element_xy_min_distance(config, current_elem) - config.xy_min_distance) : 0;
+    auto model_radius = [xy_clearance_delta](coord_t branch_radius) { return branch_radius + xy_clearance_delta; };
 
     const auto _tiny_area_threshold = tiny_area_threshold();
     if (settings.move) {
         increased = relevant_offset;
         if (overspeed > 0) {
             coord_t safe_movement_distance =
-                (current_elem.use_min_xy_dist ? config.xy_min_distance : config.xy_distance) +
+                (current_elem.use_min_xy_dist ? support_element_xy_min_distance(config, current_elem) : config.xy_distance) +
                 (std::min(config.z_distance_top_layers, config.z_distance_bottom_layers) > 0 ? config.min_feature_size : 0);
             // Orca:
             // safe_movement_distance is used as the safe_offset_inc() step, so keep it non-zero
@@ -1699,7 +1774,7 @@ static Point move_inside_if_outside(const Polygons &polygons, Point from, int di
                 safe_movement_distance = scaled<coord_t>(0.1);
             // The difference to ensure that the result not only conforms to wall_restriction, but collision/avoidance is done later.
             // The higher last_safe_step_movement_distance comes exactly from the fact that the collision will be subtracted later.
-            increased = safe_offset_inc(increased, overspeed, volumes.getWallRestriction(support_element_collision_radius(config, parent.state), layer_idx, parent.state.use_min_xy_dist),
+            increased = safe_offset_inc(increased, overspeed, volumes.getWallRestriction(model_radius(support_element_collision_radius(config, parent.state)), layer_idx, parent.state.use_min_xy_dist),
                 safe_movement_distance, safe_movement_distance + radius, 1);
         }
         if (settings.no_error && settings.move)
@@ -1710,7 +1785,7 @@ static Point move_inside_if_outside(const Polygons &polygons, Point from, int di
         increased = parent.influence_area;
 
     if (mergelayer || current_elem.to_buildplate) {
-        to_bp_data = safe_union(diff_clipped(increased, volumes.getAvoidance(radius, layer_idx - 1, settings.type, false, settings.use_min_distance)));
+        to_bp_data = safe_union(diff_clipped(increased, volumes.getAvoidance(model_radius(radius), layer_idx - 1, settings.type, false, settings.use_min_distance)));
         if (! current_elem.to_buildplate && area(to_bp_data) > _tiny_area_threshold) {
             // mostly happening in the tip, but with merges one should check every time, just to be sure.
             current_elem.to_buildplate = true; // sometimes nodes that can reach the buildplate are marked as cant reach, tainting subtrees. This corrects it.
@@ -1720,7 +1795,7 @@ static Point move_inside_if_outside(const Polygons &polygons, Point from, int di
     }
     if (config.support_rests_on_model) {
         if (mergelayer || current_elem.to_model_gracious)
-            to_model_data = safe_union(diff_clipped(increased, volumes.getAvoidance(radius, layer_idx - 1, settings.type, true, settings.use_min_distance)));
+            to_model_data = safe_union(diff_clipped(increased, volumes.getAvoidance(model_radius(radius), layer_idx - 1, settings.type, true, settings.use_min_distance)));
 
         if (!current_elem.to_model_gracious) {
             if (mergelayer && area(to_model_data) >= _tiny_area_threshold) {
@@ -1729,7 +1804,7 @@ static Point move_inside_if_outside(const Polygons &polygons, Point from, int di
                     current_elem.target_height << " with radius " << radius;
             } else
                 // Cannot route to gracious areas. Push the tree away from object and route it down anyways.
-                to_model_data = safe_union(diff_clipped(increased, volumes.getCollision(radius, layer_idx - 1, settings.use_min_distance)));
+                to_model_data = safe_union(diff_clipped(increased, volumes.getCollision(model_radius(radius), layer_idx - 1, settings.use_min_distance)));
         }
     }
 
@@ -1737,30 +1812,34 @@ static Point move_inside_if_outside(const Polygons &polygons, Point from, int di
 
     if (settings.increase_radius && area(check_layer_data) > _tiny_area_threshold) {
         auto validWithRadius = [&](coord_t next_radius) {
-            if (volumes.ceilRadius(next_radius, settings.use_min_distance) <= volumes.ceilRadius(radius, settings.use_min_distance))
+            if (volumes.ceilRadius(model_radius(next_radius), settings.use_min_distance) <= volumes.ceilRadius(model_radius(radius), settings.use_min_distance))
                 return true;
 
             Polygons to_bp_data_2;
             if (current_elem.to_buildplate)
                 // regular union as output will not be used later => this area should always be a subset of the safe_union one (i think)
-                to_bp_data_2 = diff_clipped(increased, volumes.getAvoidance(next_radius, layer_idx - 1, settings.type, false, settings.use_min_distance));
+                to_bp_data_2 = diff_clipped(increased, volumes.getAvoidance(model_radius(next_radius), layer_idx - 1, settings.type, false, settings.use_min_distance));
             Polygons to_model_data_2;
             if (config.support_rests_on_model && !current_elem.to_buildplate)
                 to_model_data_2 = diff_clipped(increased,
                     current_elem.to_model_gracious ?
-                        volumes.getAvoidance(next_radius, layer_idx - 1, settings.type, true, settings.use_min_distance) :
-                        volumes.getCollision(next_radius, layer_idx - 1, settings.use_min_distance));
+                        volumes.getAvoidance(model_radius(next_radius), layer_idx - 1, settings.type, true, settings.use_min_distance) :
+                        volumes.getCollision(model_radius(next_radius), layer_idx - 1, settings.use_min_distance));
             Polygons check_layer_data_2 = current_elem.to_buildplate ? to_bp_data_2 : to_model_data_2;
             return area(check_layer_data_2) > _tiny_area_threshold;
         };
-        coord_t ceil_radius_before = volumes.ceilRadius(radius, settings.use_min_distance);
+        coord_t ceil_radius_before = volumes.ceilRadius(model_radius(radius), settings.use_min_distance);
 
         if (support_element_collision_radius(config, current_elem) < config.increase_radius_until_radius && support_element_collision_radius(config, current_elem) < support_element_radius(config, current_elem)) {
             coord_t target_radius = std::min(support_element_radius(config, current_elem), config.increase_radius_until_radius);
-            coord_t current_ceil_radius = volumes.getRadiusNextCeil(radius, settings.use_min_distance);
+            coord_t current_ceil_radius = volumes.getRadiusNextCeil(model_radius(radius), settings.use_min_distance) - xy_clearance_delta;
 
-            while (current_ceil_radius < target_radius && validWithRadius(volumes.getRadiusNextCeil(current_ceil_radius + 1, settings.use_min_distance)))
-                current_ceil_radius = volumes.getRadiusNextCeil(current_ceil_radius + 1, settings.use_min_distance);
+            while (current_ceil_radius < target_radius) {
+                const coord_t next_radius = volumes.getRadiusNextCeil(model_radius(current_ceil_radius + 1), settings.use_min_distance) - xy_clearance_delta;
+                if (! validWithRadius(next_radius))
+                    break;
+                current_ceil_radius = next_radius;
+            }
             size_t resulting_eff_dtt = current_elem.effective_radius_height;
             while (resulting_eff_dtt + 1 < current_elem.distance_to_top &&
                 config.getRadius(resulting_eff_dtt + 1, current_elem.elephant_foot_increases) <= current_ceil_radius &&
@@ -1784,19 +1863,19 @@ static Point move_inside_if_outside(const Polygons &polygons, Point from, int di
                 radius = support_element_collision_radius(config, current_elem);
             }
 
-        if (ceil_radius_before != volumes.ceilRadius(radius, settings.use_min_distance)) {
+        if (ceil_radius_before != volumes.ceilRadius(model_radius(radius), settings.use_min_distance)) {
             if (current_elem.to_buildplate)
-                to_bp_data = safe_union(diff_clipped(increased, volumes.getAvoidance(radius, layer_idx - 1, settings.type, false, settings.use_min_distance)));
+                to_bp_data = safe_union(diff_clipped(increased, volumes.getAvoidance(model_radius(radius), layer_idx - 1, settings.type, false, settings.use_min_distance)));
             if (config.support_rests_on_model && (!current_elem.to_buildplate || mergelayer))
                 to_model_data = safe_union(diff_clipped(increased,
                     current_elem.to_model_gracious ?
-                        volumes.getAvoidance(radius, layer_idx - 1, settings.type, true, settings.use_min_distance) :
-                        volumes.getCollision(radius, layer_idx - 1, settings.use_min_distance)
+                        volumes.getAvoidance(model_radius(radius), layer_idx - 1, settings.type, true, settings.use_min_distance) :
+                        volumes.getCollision(model_radius(radius), layer_idx - 1, settings.use_min_distance)
                 ));
             check_layer_data = current_elem.to_buildplate ? to_bp_data : to_model_data;
             if (area(check_layer_data) < _tiny_area_threshold) {
                 BOOST_LOG_TRIVIAL(debug) << "Lost area by doing catch up from " << ceil_radius_before << " to radius " <<
-                    volumes.ceilRadius(support_element_collision_radius(config, current_elem), settings.use_min_distance);
+                    volumes.ceilRadius(model_radius(support_element_collision_radius(config, current_elem)), settings.use_min_distance);
                 tree_supports_show_error("Area lost catching up radius. May not cause visible malformation."sv, true);
             }
         }
@@ -1883,7 +1962,7 @@ static void increase_areas_one_layer(
             SupportElementState      elem           = SupportElementState::propagate_down(parent.state);
             const Polygons          &wall_restriction =
                 // Abstract representation of the model outline. If an influence area would move through it, it could teleport through a wall.
-                volumes.getWallRestriction(support_element_collision_radius(config, parent.state), layer_idx, parent.state.use_min_xy_dist);
+                volumes.getWallRestriction(support_element_model_collision_radius(config, parent.state), layer_idx, parent.state.use_min_xy_dist);
 
 
             Polygons to_bp_data, to_model_data;
@@ -1896,7 +1975,7 @@ static void increase_areas_one_layer(
 
             coord_t extra_speed = 5; // The extra speed is added to both movement distances. Also move 5 microns faster than allowed to avoid rounding errors, this may cause issues at VERY VERY small layer heights.
             coord_t extra_slow_speed = 0; // Only added to the slow movement distance.
-            const coord_t ceiled_parent_radius = volumes.ceilRadius(support_element_collision_radius(config, parent.state), parent.state.use_min_xy_dist);
+            const coord_t ceiled_parent_radius = volumes.ceilRadius(support_element_model_collision_radius(config, parent.state), parent.state.use_min_xy_dist);
             coord_t projected_radius_increased = config.getRadius(parent.state.effective_radius_height + 1, parent.state.elephant_foot_increases);
             coord_t projected_radius_delta = projected_radius_increased - support_element_collision_radius(config, parent.state);
 
@@ -1908,7 +1987,7 @@ static void increase_areas_one_layer(
              *  For more detailed visualisation see calculateWallRestrictions
              */
             coord_t safe_movement_distance =
-                (elem.use_min_xy_dist ? config.xy_min_distance : config.xy_distance) +
+                (elem.use_min_xy_dist ? support_element_xy_min_distance(config, elem) : config.xy_distance) +
                 (std::min(config.z_distance_top_layers, config.z_distance_bottom_layers) > 0 ? config.min_feature_size : 0);
 
             // safe_movement_distance is used as a divisor and as the safe_offset_inc() step,
@@ -1916,7 +1995,7 @@ static void increase_areas_one_layer(
             if (safe_movement_distance == 0)
                 safe_movement_distance = scaled<coord_t>(0.1);
 
-            if (ceiled_parent_radius == volumes.ceilRadius(projected_radius_increased, parent.state.use_min_xy_dist) ||
+            if (ceiled_parent_radius == volumes.ceilRadius(projected_radius_increased + support_element_xy_clearance_delta(config, parent.state), parent.state.use_min_xy_dist) ||
                 projected_radius_increased < config.increase_radius_until_radius)
                 // If it is guaranteed possible to increase the radius, the maximum movement speed can be increased, as it is assumed that the maximum movement speed is the one of the slower moving wall
                 extra_speed += projected_radius_delta;
@@ -2094,7 +2173,7 @@ static void increase_areas_one_layer(
                 // Union seems useless, but some rounding errors somewhere can cause to_bp_data to be slightly bigger than it should be.
                 assert(! inc_wo_collision.empty() || ! to_bp_data.empty() || ! to_model_data.empty());
                 Polygons max_influence_area = safe_union(
-                    diff_clipped(inc_wo_collision, volumes.getCollision(radius, layer_idx - 1, elem.use_min_xy_dist)),
+                    diff_clipped(inc_wo_collision, volumes.getCollision(radius + support_element_xy_clearance_delta(config, elem), layer_idx - 1, elem.use_min_xy_dist)),
                     safe_union(to_bp_data, to_model_data));
                 merging_area.state = elem;
                 assert(!max_influence_area.empty());
@@ -2130,6 +2209,7 @@ static void increase_areas_one_layer(
     out.next_position   = next_position;
     out.layer_idx       = layer_idx;
     out.use_min_xy_dist = first.use_min_xy_dist || second.use_min_xy_dist;
+    out.xy_min_distance = out.use_min_xy_dist ? std::max(first.xy_min_distance, second.xy_min_distance) : 0;
     out.supports_roof   = first.supports_roof || second.supports_roof;
     out.dont_move_until = std::max(first.dont_move_until, second.dont_move_until);
     out.can_use_safe_radius = first.can_use_safe_radius || second.can_use_safe_radius;
@@ -2181,8 +2261,11 @@ static bool merge_influence_areas_two_elements(
     // by the delta to the larger it is engulfed by it already. But because a different collision
     // may be removed from the in draw_area() generated circles, this assumption could be wrong.
     const bool merging_min_and_regular_xy        = dst.state.use_min_xy_dist != src.state.use_min_xy_dist;
+    // Multi nozzle diameter: branches keeping different region clearances stay apart.
+    const bool merging_different_min_xy          = dst.state.use_min_xy_dist && src.state.use_min_xy_dist &&
+        support_element_xy_min_distance(config, dst.state) != support_element_xy_min_distance(config, src.state);
 
-    if (merging_gracious_and_non_gracious || merging_min_and_regular_xy)
+    if (merging_gracious_and_non_gracious || merging_min_and_regular_xy || merging_different_min_xy)
         return false;
 
     const bool dst_radius_bigger = support_element_collision_radius(config, dst.state) > support_element_collision_radius(config, src.state);
@@ -2246,7 +2329,7 @@ static bool merge_influence_areas_two_elements(
     // Because of this a merge may happen even if the influence areas (that represent possible center points of branches) do not intersect yet.
     // Remember that collision radius <= real radius as otherwise this assumption would be false.
     const coord_t   smaller_collision_radius    = support_element_collision_radius(config, smaller_rad.state);
-    const Polygons &collision                   = volumes.getCollision(smaller_collision_radius, layer_idx - 1, use_min_radius);
+    const Polygons &collision                   = volumes.getCollision(smaller_collision_radius + (use_min_radius ? support_element_xy_clearance_delta(config, smaller_rad.state) : 0), layer_idx - 1, use_min_radius);
     auto            intersect_small_with_bigger = [real_radius_delta, smaller_collision_radius, &collision, &config](const Polygons &small, const Polygons &bigger) {
         return intersection(
             safe_offset_inc(
@@ -3704,7 +3787,45 @@ static void generate_support_areas(Print &print, TreeSupport* tree_support, cons
         trim_support_layers_by_exclusion_volumes(
             print_object, raft_layers, bottom_contacts, top_contacts, intermediate_layers,
             interface_layers, base_interface_layers);
+
+        // Multi nozzle diameter: merge the support areas into slabs a coarse nozzle can extrude. The organic tree
+        // is grown on a layer grid of a fixed height, so this post-pass is the only place its Z ladder can still be
+        // coarsened. print_z -> filament the merged slab at that height was planned for. Ported from BambuStudio.
+        std::map<coordf_t, SupportMergePlan::Candidate> planned_filaments;
+        std::map<coordf_t, SupportMergePlan::Candidate> planned_interface_filaments;
+        std::map<coordf_t, coordf_t>                     planned_base_heights;
+        std::map<coordf_t, coordf_t>                     planned_interface_heights;
+        merge_support_layers_multi_diameter(print_object, support_params, print_object.slicing_parameters(), raft_layers,
+            bottom_contacts, top_contacts, intermediate_layers, interface_layers, base_interface_layers,
+            planned_filaments, planned_interface_filaments, planned_base_heights, planned_interface_heights,
+            nullptr, nullptr, nullptr,
+            // The tips were placed with the tree's own gap.
+            double(config.z_distance_top_layers) * unscaled<double>(config.layer_height));
+
         SupportGeneratorLayersPtr layers_sorted = generate_support_layers(print_object, raft_layers, bottom_contacts, top_contacts, intermediate_layers, interface_layers, base_interface_layers);
+
+        // Hand the planned filament over to the support layers the object owns now. Matching by print_z is safe
+        // because generate_support_layers() gives every support layer a unique print_z.
+        {
+            auto planned_at = [](const auto &planned, coordf_t print_z) {
+                auto it = planned.lower_bound(print_z - EPSILON);
+                return it != planned.end() && it->first <= print_z + EPSILON ? it : planned.end();
+            };
+            for (SupportLayer *support_layer : print_object.support_layers()) {
+                if (auto it = planned_at(planned_filaments, support_layer->print_z); it != planned_filaments.end()) {
+                    support_layer->planned_filament_id     = it->second.filament_id;
+                    support_layer->planned_nozzle_diameter = it->second.nozzle_diameter;
+                }
+                if (auto it = planned_at(planned_interface_filaments, support_layer->print_z); it != planned_interface_filaments.end()) {
+                    support_layer->planned_interface_filament_id     = it->second.filament_id;
+                    support_layer->planned_interface_nozzle_diameter = it->second.nozzle_diameter;
+                }
+                if (auto it = planned_at(planned_base_heights, support_layer->print_z); it != planned_base_heights.end())
+                    support_layer->base_slab_height = it->second;
+                if (auto it = planned_at(planned_interface_heights, support_layer->print_z); it != planned_interface_heights.end())
+                    support_layer->interface_slab_height = it->second;
+            }
+        }
 
         // BBS: This is a hack to avoid the support being generated outside the bed area. See #4769.
         tbb::parallel_for_each(layers_sorted.begin(), layers_sorted.end(), [&](SupportGeneratorLayer *layer) {
@@ -3800,6 +3921,49 @@ static void recover_pending_branch_roofs(
 }
 
 // Organic specific: Smooth branches and produce one cumulative mesh to be sliced.
+// Multi nozzle diameter: per support layer, the merged bands starting within the top gap above it, kept at the
+// XY gap the collision would apply to them. The collision only knows the lslices, so a branch growing next to
+// such a band may end up under it and leave base slivers the roof does not cover. Only the finished areas are
+// clipped: feeding the bands into the collision would also grow the avoidance and drop branches that have to
+// pass close to them. Ported from BambuStudio.
+static std::vector<Polygons> merged_band_keep_out(const PrintObject &print_object, const TreeSupportSettings &config, size_t num_support_layers)
+{
+    const size_t          num_raft_layers = config.raft_layers.size();
+    std::vector<Polygons> band_keep_out(num_support_layers);
+    if (! print_object.print()->uses_multiple_nozzle_diameters())
+        return band_keep_out;
+    std::vector<Polygons> band_footprint(print_object.layer_count());
+    bool                  has_band = false;
+    for (size_t obj_layer_idx = 0; obj_layer_idx < band_footprint.size(); ++ obj_layer_idx) {
+        if (Polygons band = merged_band_footprint(*print_object.get_layer(int(obj_layer_idx)), obj_layer_idx); ! band.empty()) {
+            band_footprint[obj_layer_idx] = union_(band);
+            has_band = true;
+        }
+    }
+    if (has_band && num_support_layers > num_raft_layers) {
+        // Same XY gap as TreeModelVolumes::calculateCollision(): the full gap on the layer itself, fading out
+        // over the layers of the top gap above it, down to the bare footprint.
+        const size_t         z_distance_top_layers = config.z_distance_top_layers;
+        std::vector<coord_t> xy_gap(z_distance_top_layers + 1, config.xy_min_distance);
+        for (size_t dz = 1; dz <= z_distance_top_layers; ++ dz)
+            xy_gap[dz] = std::max<coord_t>(0, coord_t(double(config.xy_min_distance) *
+                (1. - (double(dz) - (z_distance_top_layers == 1 ? 0.5 : 0.)) / double(z_distance_top_layers))));
+        tbb::parallel_for(tbb::blocked_range<size_t>(num_raft_layers, num_support_layers),
+            [&](const tbb::blocked_range<size_t> &range) {
+            for (size_t layer_idx = range.begin(); layer_idx < range.end(); ++ layer_idx) {
+                const size_t obj_layer_idx = layer_idx - num_raft_layers;
+                Polygons     band;
+                for (size_t dz = 0; dz <= z_distance_top_layers && obj_layer_idx + dz < band_footprint.size(); ++ dz)
+                    if (const Polygons &footprint = band_footprint[obj_layer_idx + dz]; ! footprint.empty())
+                        polygons_append(band, xy_gap[dz] > 0 ? offset(footprint, float(xy_gap[dz])) : footprint);
+                if (! band.empty())
+                    band_keep_out[layer_idx] = union_(band);
+            }
+        });
+    }
+    return band_keep_out;
+}
+
 void organic_draw_branches(
     PrintObject                     &print_object,
     TreeModelVolumes                &volumes, 
@@ -4300,8 +4464,11 @@ void organic_draw_branches(
             }
         }
 
-    tbb::parallel_for(tbb::blocked_range<size_t>(0, std::min(move_bounds.size(), slices.size()), 1),
-        [&print_object, &config, &slices, &bottom_contacts, &top_contacts, &intermediate_layers, &layer_storage, &throw_on_cancel](const tbb::blocked_range<size_t> &range) {
+    const size_t                num_final_layers = std::min(move_bounds.size(), slices.size());
+    const std::vector<Polygons> band_keep_out    = merged_band_keep_out(print_object, config, num_final_layers);
+
+    tbb::parallel_for(tbb::blocked_range<size_t>(0, num_final_layers, 1),
+        [&print_object, &config, &slices, &band_keep_out, &bottom_contacts, &top_contacts, &intermediate_layers, &layer_storage, &throw_on_cancel](const tbb::blocked_range<size_t> &range) {
         for (size_t layer_idx = range.begin(); layer_idx < range.end(); ++layer_idx) {
             Slice &slice = slices[layer_idx];
             assert(intermediate_layers[layer_idx] == nullptr);
@@ -4317,6 +4484,12 @@ void organic_draw_branches(
                 //smooth_outward(closing(std::move(bottom), closing_distance + minimum_island_radius, closing_distance, SUPPORT_SURFACES_OFFSET_PARAMETERS), smoothing_distance) :
                 // simplify a bit, to ensure the output does not contain outrageous amounts of vertices. Should not be necessary, just a precaution.
                 base_layer_polygons = polygons_simplify(base_layer_polygons, std::min(scaled<double>(0.03), double(config.resolution)));
+            }
+            if (const Polygons &band = band_keep_out[layer_idx]; ! band.empty()) {
+                if (! base_layer_polygons.empty())
+                    base_layer_polygons = diff(base_layer_polygons, band);
+                if (! bottom_contact_polygons.empty())
+                    bottom_contact_polygons = diff(bottom_contact_polygons, band);
             }
 
             // Subtract top contact layer polygons from support base.
