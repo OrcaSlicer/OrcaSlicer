@@ -546,7 +546,7 @@ InfillParams calculate_infill_position_rad(const PrintObject* object,
             }
         }
         
-        double negvalue = std::min(std::max(((is_negative && fill_form) ? (limit_fill_z - fill_z) : (fill_z - start_fill_z)) / (limit_fill_z - start_fill_z), 0.), 1.);
+        double negvalue = std::min(std::max((is_negative ? (limit_fill_z - fill_z) : (fill_z - start_fill_z)) / (limit_fill_z - start_fill_z), 0.), 1.);
         switch (fill_form) {
         case 0:  break;                                                                        // /-joint, linear
         case 1:  {                                                                             // ^-joint, pseudorandom, disperse at middle line

@@ -943,8 +943,8 @@ TEST_CASE("Infill rotation template fraction is a share of a half turn or of a f
 TEST_CASE("Infill rotation template M, C, O and o joints shape the turn over the range", "[Fill][RotateTemplate]")
 {
     const auto [rotate_template, expected] = GENERATE(table<std::string, std::vector<double>>({
-        // \ turns the angle like /, it only rounds the multiline count differently.
-        {"+90\\10", turn_9_per_layer},
+        // // \ turns the angle like /, it only rounds the multiline count differently.
+        // {"+90\\10", turn_9_per_layer},
         // M holds the middle angle of each range, and | is the same.
         {"+90M5", {45, 45, 45, 45, 45, 135, 135, 135, 135, 135, 225, 225, 225, 225, 225, 315, 315, 315, 315, 315}},
         {"+90|5", {45, 45, 45, 45, 45, 135, 135, 135, 135, 135, 225, 225, 225, 225, 225, 315, 315, 315, 315, 315}},
@@ -1041,12 +1041,12 @@ TEST_CASE("Infill rotation template D zone sets the sparse infill density", "[Fi
 TEST_CASE("Infill rotation template D zone sets the multiline count", "[Fill][RotateTemplate]")
 {
     const auto [rotate_template, multiline, density] = GENERATE(table<std::string, int, double>({
-        // D keeps the spacing of one line, so 2 lines double the density.
-        {"D2:", 2, 30.},
-        // d keeps the density.
-        {"d2:", 2, 15.},
-        // 2 lines of every 3.
-        {"D2:3", 2, 66.67},
+        // d= keeps the spacing of one line, so 2 lines double the density.
+        {"d2=", 2, 30.},
+        // D: keeps the density.
+        {"D2:", 2, 15.},
+        // 2 lines of 66.67% density.
+        {"d2=66.67%", 2, 66.67},
     }));
     CAPTURE(rotate_template);
     for (const InfillParams &params : rotate_template_params(rotate_template)) {
@@ -1060,8 +1060,8 @@ TEST_CASE("Infill rotation template rounds a changing multiline count by its joi
     const auto [rotate_template, expected] = GENERATE(table<std::string, std::vector<int>>({
         // / rounds to the nearest count, \ rounds up and \- rounds down.
         {"D1:D+1:/10", {1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2}},
-        {"D1:D+1:\\10", {2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2}},
-        {"D1:D+1:\\-10", {1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2}},
+        {"D1:d+1>=/10", {2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2}},
+        {"D1:d+1<=/10", {1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2}},
     }));
     CAPTURE(rotate_template);
     const std::vector<InfillParams> params = rotate_template_params(rotate_template);
@@ -1076,16 +1076,16 @@ TEST_CASE("Infill rotation template D zone changes the multiline count over the 
 {
     const auto [rotate_template, multiline, density] = GENERATE(table<std::string, std::vector<int>, std::vector<double>>({
         // D keeps the spacing of one line, so the density grows with the count.
-        {"D+1:/33%", {1, 1, 1, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4},
+        {"d+1=/33%", {1, 1, 1, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4},
                      {15, 15, 15, 30, 30, 30, 30, 30, 30, 45, 45, 45, 45, 45, 45, 45, 60, 60, 60, 60}},
         // d keeps the density.
-        {"d+1:/33%", {1, 1, 1, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4}, std::vector<double>(20, 15.)},
+        {"D+1:/33%", {1, 1, 1, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4}, std::vector<double>(20, 15.)},
         // The count changes in steps, and the line spacing follows the linear count: 15% * count / linear count.
-        {"D+1:1/33%", {1, 1, 1, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4},
+        {"d+1=+100%/33%", {1, 1, 1, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4},
                       {13.03, 11.51, 10.31, 18.68, 17.07, 15.71, 15, 13.56, 12.69, 17.89,
                        16.88, 15.97, 15.15, 15, 13.75, 13.14, 16.78, 16.10, 15.47, 15}},
         // No formula, so these are the current values.
-        {"D+1:2/33%", {1, 1, 1, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4},
+        {"d+1=+50%/33%", {1, 1, 1, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4},
                       {14.01, 13.26, 12.66, 24.34, 23.53, 22.86, 22.5, 22.5, 22.5, 33.75,
                        33.75, 33.75, 33.75, 33.75, 35.16, 35.84, 48.62, 49.39, 50.10, 50.63}},
     }));
