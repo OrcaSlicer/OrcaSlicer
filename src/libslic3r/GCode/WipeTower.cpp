@@ -2443,14 +2443,22 @@ Vec2f WipeTower::get_next_pos(const WipeTower::box_coordinates &cleaning_box, fl
 {
     const float &xl = cleaning_box.ld.x();
     const float &xr = cleaning_box.rd.x();
-    const float dy = wipe_line_spacing(solid_toolchange);
-    const float box_depth = cleaning_box.lu.y() - cleaning_box.ld.y();
-    float y_offset = std::max(0.f, box_depth - dy);
-    if (!solid_toolchange && xr > xl) {
-        const int line_count = std::max(1, int(std::ceil(wipe_length / (xr - xl))));
-        // N rows contain N - 1 vertical steps. Starting one extra step up leaves a hole at the
-        // band's bottom while cur_depth still advances as if that hole had been filled.
-        y_offset = std::min(float(line_count - 1) * dy, y_offset);
+    float y_offset;
+    if (m_handle_hotend_as_extruder) {
+        const float dy = wipe_line_spacing(solid_toolchange);
+        const float box_depth = cleaning_box.lu.y() - cleaning_box.ld.y();
+        y_offset = std::max(0.f, box_depth - dy);
+        if (!solid_toolchange && xr > xl) {
+            const int line_count = std::max(1, int(std::ceil(wipe_length / (xr - xl))));
+            // N rows contain N - 1 vertical steps. Starting one extra step up leaves a hole at the
+            // band's bottom while cur_depth still advances as if that hole had been filled.
+            y_offset = std::min(float(line_count - 1) * dy, y_offset);
+        }
+    } else {
+        // Printers without a hotend rack keep the original start row, so their towers slice as before.
+        const int   line_count = int(wipe_length / (xr - xl));
+        const float dy         = m_layer_info->extra_spacing * get_block_gap_width(m_current_tool, false);
+        y_offset               = float(line_count) * dy;
     }
     const Vec2f pos_offset = Vec2f(0.f, m_depth_traversed);
 
@@ -2548,7 +2556,10 @@ WipeTower::ToolChangeResult WipeTower::tool_change(size_t tool, bool extrude_per
     writer.speed_override_backup();
     writer.speed_override(100);
 
-    float feedrate = is_first_layer() ? std::min(m_first_layer_speed * 60.f, 5400.f) : calc_tower_feedrate(m_current_tool, m_extrusion_flow);
+    // Printers without a hotend rack keep the original 5400 mm/min cap.
+    float feedrate = is_first_layer()              ? std::min(m_first_layer_speed * 60.f, 5400.f) :
+                     m_handle_hotend_as_extruder ? calc_tower_feedrate(m_current_tool, m_extrusion_flow) :
+                                                   std::min(60.0f * m_filpar[m_current_tool].max_e_speed / m_extrusion_flow, 5400.f);
 
     // Increase the extruder driver current to allow fast ramming.
     //BBS
@@ -5279,7 +5290,10 @@ void WipeTower::toolchange_wipe_new(WipeTowerWriter &writer, const box_coordinat
     float x_to_wipe = wipe_length;
     const float dy           = wipe_line_spacing(solid_tool_toolchange);
     x_to_wipe                = solid_tool_toolchange ? std::numeric_limits<float>::max(): x_to_wipe;
-    float target_speed       = first_layer ? std::min(m_first_layer_speed * 60.f, m_max_speed) : calc_tower_feedrate(m_current_tool, m_extrusion_flow, false);
+    // Printers without a hotend rack keep wiping at the tower's maximum speed, as before.
+    float target_speed       = first_layer                 ? std::min(m_first_layer_speed * 60.f, m_max_speed) :
+                               m_handle_hotend_as_extruder ? calc_tower_feedrate(m_current_tool, m_extrusion_flow, false) :
+                                                             m_max_speed;
     if (solid_tool_toolchange)
         target_speed = m_contact_speed;
     std::vector<float> WipeSpeedMap;
