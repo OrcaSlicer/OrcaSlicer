@@ -309,7 +309,7 @@ protected:
     };
     FillMode m_fill_mode                  = FillMode::Smart;
     float    m_planar_fill_offset         = 0.f;   // ORCA mm, max distance from the plane
-    bool     m_planar_fill_non_coplanar   = false; // ORCA also take faces not parallel to the plane
+    bool     m_planar_fill_connected      = false; // ORCA only faces connected to the clicked one, see TriangleSelector::coplanar_select_triangles()
 
     bool     m_paint_on_overhangs_only          = false;
     float    m_highlight_by_angle_threshold_deg = 0.f;

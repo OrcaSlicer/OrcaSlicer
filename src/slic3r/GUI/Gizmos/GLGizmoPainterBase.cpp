@@ -293,14 +293,14 @@ void GLGizmoPainterBase::render_fill_mode_switch(float scale, bool show_connecte
         std::string         tip;
         if (show_connected) tip += _u8L("Connected: fill all connected faces with the same color as the clicked face, whatever the angle between them.") + "\n";
         tip +=                     _u8L("Smart: fill connected faces until the angle between them exceeds the threshold.") + "\n";
-        tip +=                     _u8L("Planar: fill all faces on the same plane, connected or not. Plane offset also takes parallel faces up to that distance away.");
+        tip +=                     _u8L("Planar: fill faces on the plane of the clicked face, or up to the plane offset away from it.");
         m_imgui->tooltip(tip, ImGui::GetFontSize() * 20.0f);
     }
     ImGui::PopStyleColor(4);
     ImGui::PopStyleVar(1);
 }
 
-// ORCA: Planar mode settings: plane offset row and non co-planar checkbox
+// ORCA: Planar mode settings: plane offset row and connected faces checkbox
 void GLGizmoPainterBase::render_planar_fill_options(const wxString& label, float sliders_left_width, float drag_left_width, float sliders_width, float slider_icon_width)
 {
     ImGui::AlignTextToFramePadding();
@@ -311,9 +311,9 @@ void GLGizmoPainterBase::render_planar_fill_options(const wxString& label, float
     ImGui::SameLine(drag_left_width + sliders_left_width);
     ImGui::PushItemWidth(1.5 * slider_icon_width);
     changed |= ImGui::BBLDragFloat("##planar_fill_offset_input", &m_planar_fill_offset, 0.05f, PlanarFillOffsetMin, PlanarFillOffsetMax, "%.2f");
-    changed |= m_imgui->bbl_checkbox(_L("Include non co-planar faces"), m_planar_fill_non_coplanar);
+    changed |= m_imgui->bbl_checkbox(_L("Include connected faces"), m_planar_fill_connected);
     if (ImGui::IsItemHovered())
-        m_imgui->tooltip(_u8L("Also fill faces within the plane offset that are not parallel to the clicked face, such as walls and slopes."), ImGui::GetFontSize() * 20.0f);
+        m_imgui->tooltip(_u8L("Fill only the parallel faces connected to the clicked face, together with the faces between them and the parallel faces they enclose."), ImGui::GetFontSize() * 20.0f);
     if (changed)
         for (auto &triangle_selector : m_triangle_selectors) {
             triangle_selector->seed_fill_unselect_all_triangles();
@@ -872,8 +872,7 @@ bool GLGizmoPainterBase::gizmo_event(SLAGizmoEventType action, const Vec2d& mous
                         mi->get_assemble_transformation().get_matrix() * mo->volumes[m_rr.mesh_id]->get_matrix() :
                         mi->get_transformation().get_matrix() * mo->volumes[m_rr.mesh_id]->get_matrix();
                     if (m_fill_mode == FillMode::Planar)
-                        m_triangle_selectors[m_rr.mesh_id]->coplanar_select_triangles(m_rr.hit, int(m_rr.facet), trafo_matrix_not_translate, this->get_clipping_plane_in_volume_coordinates(trafo_matrix),
-                                                                                      m_planar_fill_offset, m_planar_fill_non_coplanar,
+                        m_triangle_selectors[m_rr.mesh_id]->coplanar_select_triangles(m_rr.hit, int(m_rr.facet), trafo_matrix_not_translate, m_planar_fill_offset, m_planar_fill_connected,
                                                                                       m_paint_on_overhangs_only ? get_highlight_angle_limit_deg() : 0.f, get_tilt_up_direction(), true);
                     else
                         m_triangle_selectors[m_rr.mesh_id]->seed_fill_select_triangles(m_rr.hit, int(m_rr.facet), trafo_matrix_not_translate, this->get_clipping_plane_in_volume_coordinates(trafo_matrix), m_smart_fill_angle,
@@ -1024,9 +1023,15 @@ bool GLGizmoPainterBase::gizmo_event(SLAGizmoEventType action, const Vec2d& mous
                     assert(projected_mouse_position.mesh_idx == mesh_idx);
                     const Vec3f mesh_hit = projected_mouse_position.mesh_hit;
                     const int facet_idx = int(projected_mouse_position.facet_idx);
-                    m_triangle_selectors[mesh_idx]->seed_fill_apply_on_triangles(new_state);
-                    if (m_fill_mode == FillMode::Planar && (m_tool_type == ToolType::SMART_FILL || m_tool_type == ToolType::BUCKET_FILL))
-                        m_triangle_selectors[mesh_idx]->coplanar_select_triangles(mesh_hit, facet_idx, trafo_matrix_not_translate, clp, m_planar_fill_offset, m_planar_fill_non_coplanar,
+                    const bool planar_fill = m_fill_mode == FillMode::Planar && (m_tool_type == ToolType::SMART_FILL || m_tool_type == ToolType::BUCKET_FILL);
+                    if (planar_fill)
+                        // Planar fill cuts faces at the section plane, which painting the preview cannot do
+                        m_triangle_selectors[mesh_idx]->coplanar_paint_triangles(facet_idx, trafo_matrix_not_translate, clp, m_planar_fill_offset, m_planar_fill_connected,
+                                                                                 m_paint_on_overhangs_only ? get_highlight_angle_limit_deg() : 0.f, get_tilt_up_direction(), new_state);
+                    else
+                        m_triangle_selectors[mesh_idx]->seed_fill_apply_on_triangles(new_state);
+                    if (planar_fill)
+                        m_triangle_selectors[mesh_idx]->coplanar_select_triangles(mesh_hit, facet_idx, trafo_matrix_not_translate, m_planar_fill_offset, m_planar_fill_connected,
                                                                                   m_paint_on_overhangs_only ? get_highlight_angle_limit_deg() : 0.f, get_tilt_up_direction(), true);
                     else if (m_tool_type == ToolType::SMART_FILL)
                         m_triangle_selectors[mesh_idx]->seed_fill_select_triangles(mesh_hit, facet_idx, trafo_matrix_not_translate, clp, m_smart_fill_angle,
@@ -1127,7 +1132,7 @@ bool GLGizmoPainterBase::gizmo_event(SLAGizmoEventType action, const Vec2d& mous
         assert(m_rr.mesh_id < int(m_triangle_selectors.size()));
         const TriangleSelector::ClippingPlane &clp = this->get_clipping_plane_in_volume_coordinates(trafo_matrix);
         if (m_fill_mode == FillMode::Planar && (m_tool_type == ToolType::SMART_FILL || m_tool_type == ToolType::BUCKET_FILL))
-            m_triangle_selectors[m_rr.mesh_id]->coplanar_select_triangles(m_rr.hit, int(m_rr.facet), trafo_matrix_not_translate, clp, m_planar_fill_offset, m_planar_fill_non_coplanar,
+            m_triangle_selectors[m_rr.mesh_id]->coplanar_select_triangles(m_rr.hit, int(m_rr.facet), trafo_matrix_not_translate, m_planar_fill_offset, m_planar_fill_connected,
                                                                           m_paint_on_overhangs_only ? get_highlight_angle_limit_deg() : 0.f, get_tilt_up_direction());
         else if (m_tool_type == ToolType::SMART_FILL)
             m_triangle_selectors[m_rr.mesh_id]->seed_fill_select_triangles(m_rr.hit, int(m_rr.facet), trafo_matrix_not_translate, clp, m_smart_fill_angle,

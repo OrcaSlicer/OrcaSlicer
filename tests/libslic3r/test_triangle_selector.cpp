@@ -7,6 +7,7 @@
 #include "libslic3r/TriangleMesh.hpp"
 
 #include <algorithm>
+#include <array>
 #include "libslic3r/libslic3r.h"
 #include "libslic3r/Point.hpp"
 #include <vector>
@@ -209,36 +210,90 @@ TEST_CASE("A truncated or malformed paint stream drops only the damaged triangle
     REQUIRE(std::none_of(recomputed.used_states.begin(), recomputed.used_states.end(), [](bool used) { return used; }));
 }
 
-// Faces of the planar fill test part, in the order planar_fill_mesh() adds them. Each is a 10 x 10 rectangle of two facets.
+// Adds rectangles of two facets each to a mesh. Faces that meet share their vertices, which is what makes them neighbors.
+struct PlanarFillMeshBuilder
+{
+    indexed_triangle_set its;
+
+    int vertex(const Vec3f &v)
+    {
+        const auto it = std::find(its.vertices.begin(), its.vertices.end(), v);
+        if (it != its.vertices.end())
+            return int(it - its.vertices.begin());
+        its.vertices.emplace_back(v);
+        return int(its.vertices.size()) - 1;
+    }
+
+    void add_face(const Vec3f &a, const Vec3f &b, const Vec3f &c, const Vec3f &d)
+    {
+        its.indices.emplace_back(vertex(a), vertex(b), vertex(c));
+        its.indices.emplace_back(vertex(a), vertex(c), vertex(d));
+    }
+};
+
+// Faces of the steps test part, in the order planar_fill_steps() adds them. Each is a 10 x 10 rectangle.
+// Slope, Top10, Wall and Top11 share their edges in that order; the other faces touch nothing.
 enum PlanarFillFace {
     Top10,      // facing up at z = 10
     Top10Apart, // facing up at z = 10, not connected to Top10
     Top11,      // facing up at z = 11
     Top12,      // facing up at z = 12
-    Wall,       // vertical, from z = 10 to z = 11
-    Underside,  // facing down at z = 10.5
+    Wall,       // vertical, from Top10 up to Top11
+    Slope,      // rising from Top10 to z = 10.5, touching no other face
 };
 
-static TriangleMesh planar_fill_mesh()
+static TriangleMesh planar_fill_steps()
 {
-    indexed_triangle_set its;
-    auto add_face = [&its](const Vec3f &a, const Vec3f &b, const Vec3f &c, const Vec3f &d) {
-        const int i = int(its.vertices.size());
-        its.vertices.insert(its.vertices.end(), {a, b, c, d});
-        its.indices.emplace_back(i, i + 1, i + 2);
-        its.indices.emplace_back(i, i + 2, i + 3);
-    };
-    auto add_top = [&add_face](float x, float z) { add_face({x, 0, z}, {x + 10, 0, z}, {x + 10, 10, z}, {x, 10, z}); };
+    PlanarFillMeshBuilder mesh;
+    auto add_top = [&mesh](float x, float z) { mesh.add_face({x, 0, z}, {x + 10, 0, z}, {x + 10, 10, z}, {x, 10, z}); };
     add_top(0, 10);
-    add_top(20, 10);
+    add_top(30, 10);
     add_top(10, 11);
-    add_top(30, 12);
-    add_face({10, 0, 10}, {10, 10, 10}, {10, 10, 11}, {10, 0, 11});
-    add_face({40, 0, 10.5f}, {40, 10, 10.5f}, {50, 10, 10.5f}, {50, 0, 10.5f});
-    return TriangleMesh(its);
+    add_top(50, 12);
+    mesh.add_face({10, 0, 10}, {10, 0, 11}, {10, 10, 11}, {10, 10, 10});
+    mesh.add_face({0, 0, 10}, {0, 10, 10}, {-10, 10, 10.5f}, {-10, 0, 10.5f});
+    return TriangleMesh(mesh.its);
 }
 
-// The two facets of each of the given faces.
+// Faces of the plate test part, in the order planar_fill_plate() adds them: a 30 x 30 plate with its top at z = 10 and
+// a square groove, 1 deep, around an island, like a debossed "0". All but Island and Shelf are bands of four rectangles.
+enum PlanarFillPlateFace {
+    PlateTop,    // facing up at z = 10, around the groove
+    GrooveWall,  // from PlateTop down to GrooveFloor
+    GrooveFloor, // facing up at z = 9, around the island
+    IslandWall,  // from GrooveFloor up to Island
+    Island,      // facing up at z = 10, inside the groove
+    PlateSide,   // from PlateTop down to z = 0
+    Trench,      // one rectangle, from the bottom of a PlateSide up to Shelf
+    Shelf,       // one rectangle, facing up at z = 10 next to the plate
+};
+
+static TriangleMesh planar_fill_plate()
+{
+    PlanarFillMeshBuilder mesh;
+    // Corners of a square around the middle of the plate, counter-clockwise seen from above.
+    auto square = [](float half_size, float z) {
+        return std::array<Vec3f, 4>{Vec3f(15 - half_size, 15 - half_size, z), Vec3f(15 + half_size, 15 - half_size, z),
+                                    Vec3f(15 + half_size, 15 + half_size, z), Vec3f(15 - half_size, 15 + half_size, z)};
+    };
+    auto add_band = [&mesh](const std::array<Vec3f, 4> &from, const std::array<Vec3f, 4> &to) {
+        for (int i = 0; i < 4; ++i)
+            mesh.add_face(from[i], from[(i + 1) % 4], to[(i + 1) % 4], to[i]);
+    };
+    const std::array<Vec3f, 4> plate = square(15, 10), groove = square(5, 10), floor = square(5, 9), foot = square(2, 9), island = square(2, 10), bottom = square(15, 0);
+    add_band(plate, groove);
+    add_band(groove, floor);
+    add_band(floor, foot);
+    add_band(foot, island);
+    mesh.add_face(island[0], island[1], island[2], island[3]);
+    for (int i = 0; i < 4; ++i)
+        mesh.add_face(plate[(i + 1) % 4], plate[i], bottom[i], bottom[(i + 1) % 4]);
+    mesh.add_face(bottom[1], bottom[0], {0, -5, 10}, {30, -5, 10});
+    mesh.add_face({30, -5, 10}, {0, -5, 10}, {0, -15, 10}, {30, -15, 10});
+    return TriangleMesh(mesh.its);
+}
+
+// Facets of the given faces of the steps part.
 static std::vector<int> facets_of(std::initializer_list<PlanarFillFace> faces)
 {
     std::vector<int> facets;
@@ -250,20 +305,21 @@ static std::vector<int> facets_of(std::initializer_list<PlanarFillFace> faces)
     return facets;
 }
 
-// Planar fill preview with the cursor in the middle of a facet, as hovering it does.
-static void planar_select(TriangleSelector &selector, const TriangleMesh &mesh, int facet, float plane_offset, bool non_coplanar = false,
-                          float overhang_deg = 0.f, const Transform3d &trafo = Transform3d::Identity(),
-                          const TriangleSelector::ClippingPlane &clp = TriangleSelector::ClippingPlane())
+// Facets of the given faces of the plate part.
+static std::vector<int> facets_of(std::initializer_list<PlanarFillPlateFace> faces)
 {
-    const stl_triangle_vertex_indices &indices = mesh.its.indices[facet];
-    const Vec3f hit = (mesh.its.vertices[indices[0]] + mesh.its.vertices[indices[1]] + mesh.its.vertices[indices[2]]) / 3.f;
-    selector.coplanar_select_triangles(hit, facet, trafo, clp, plane_offset, non_coplanar, overhang_deg, Vec3f::UnitZ());
+    static const int first_facet[] = {0, 8, 16, 24, 32, 34, 42, 44, 46};
+    std::vector<int> facets;
+    for (const PlanarFillPlateFace face : faces)
+        for (int facet = first_facet[face]; facet < first_facet[face + 1]; ++facet)
+            facets.push_back(facet);
+    std::sort(facets.begin(), facets.end());
+    return facets;
 }
 
-// Paints the previewed selection, as a click does, and returns the painted facets.
-static std::vector<int> paint_selection(TriangleSelector &selector)
+// Facets with paint on them, whole or in part.
+static std::vector<int> painted_facets(const TriangleSelector &selector)
 {
-    selector.seed_fill_apply_on_triangles(EnforcerBlockerType::ENFORCER);
     std::vector<int> facets;
     for (const TriangleSelector::TriangleBitStreamMapping &mapping : selector.serialize().triangles_to_split)
         facets.push_back(mapping.triangle_idx);
@@ -271,23 +327,37 @@ static std::vector<int> paint_selection(TriangleSelector &selector)
     return facets;
 }
 
+// Planar fill preview with the cursor in the middle of a facet, as hovering it does.
+static void planar_preview(TriangleSelector &selector, const TriangleMesh &mesh, int facet, float plane_offset, bool connected = false)
+{
+    const stl_triangle_vertex_indices &indices = mesh.its.indices[facet];
+    const Vec3f hit = (mesh.its.vertices[indices[0]] + mesh.its.vertices[indices[1]] + mesh.its.vertices[indices[2]]) / 3.f;
+    selector.coplanar_select_triangles(hit, facet, Transform3d::Identity(), plane_offset, connected, 0.f, Vec3f::UnitZ());
+}
+
+// Planar fill as clicking a facet does. Returns the facets with paint on them.
+static std::vector<int> planar_paint(TriangleSelector &selector, int facet, float plane_offset, bool connected = false, const Transform3d &trafo = Transform3d::Identity(),
+                                     const TriangleSelector::ClippingPlane &clp = TriangleSelector::ClippingPlane())
+{
+    selector.coplanar_paint_triangles(facet, trafo, clp, plane_offset, connected, 0.f, Vec3f::UnitZ(), EnforcerBlockerType::ENFORCER);
+    return painted_facets(selector);
+}
+
 TEST_CASE("Planar fill takes the faces on the clicked plane, connected or not", "[TriangleSelector]")
 {
-    const TriangleMesh mesh = planar_fill_mesh();
+    const TriangleMesh mesh = planar_fill_steps();
     TriangleSelector   selector(mesh);
 
-    planar_select(selector, mesh, 2 * Top10, 0.f);
-    REQUIRE(paint_selection(selector) == facets_of({Top10, Top10Apart}));
+    REQUIRE(planar_paint(selector, 2 * Top10, 0.f) == facets_of({Top10, Top10Apart}));
 }
 
 TEST_CASE("Planar fill takes parallel faces within the plane offset", "[TriangleSelector]")
 {
-    const TriangleMesh mesh = planar_fill_mesh();
+    const TriangleMesh mesh = planar_fill_steps();
     TriangleSelector   selector(mesh);
 
     SECTION("in mm") {
-        planar_select(selector, mesh, 2 * Top10, 1.5f);
-        REQUIRE(paint_selection(selector) == facets_of({Top10, Top10Apart, Top11}));
+        REQUIRE(planar_paint(selector, 2 * Top10, 1.5f) == facets_of({Top10, Top10Apart, Top11}));
     }
 
     // Scaled to twice the size, Top11 is 2 mm above Top10.
@@ -295,60 +365,106 @@ TEST_CASE("Planar fill takes parallel faces within the plane offset", "[Triangle
     twice.scale(2.);
 
     SECTION("in mm of the scaled part, too small") {
-        planar_select(selector, mesh, 2 * Top10, 1.5f, false, 0.f, twice);
-        REQUIRE(paint_selection(selector) == facets_of({Top10, Top10Apart}));
+        REQUIRE(planar_paint(selector, 2 * Top10, 1.5f, false, twice) == facets_of({Top10, Top10Apart}));
     }
 
     SECTION("in mm of the scaled part, large enough") {
-        planar_select(selector, mesh, 2 * Top10, 3.f, false, 0.f, twice);
-        REQUIRE(paint_selection(selector) == facets_of({Top10, Top10Apart, Top11}));
+        REQUIRE(planar_paint(selector, 2 * Top10, 3.f, false, twice) == facets_of({Top10, Top10Apart, Top11}));
     }
 }
 
-TEST_CASE("Planar fill with non co-planar faces takes every face within the plane offset", "[TriangleSelector]")
+TEST_CASE("Connected planar fill takes parallel faces connected to the clicked one and the faces between them", "[TriangleSelector]")
 {
-    const TriangleMesh mesh = planar_fill_mesh();
+    const TriangleMesh mesh = planar_fill_steps();
     TriangleSelector   selector(mesh);
 
-    planar_select(selector, mesh, 2 * Top10, 1.5f, true);
-    REQUIRE(paint_selection(selector) == facets_of({Top10, Top10Apart, Top11, Wall, Underside}));
+    SECTION("not a face on the same plane that is apart") {
+        REQUIRE(planar_paint(selector, 2 * Top10, 0.f, true) == facets_of({Top10}));
+    }
+
+    SECTION("the wall between two parallel faces, not the slope that leads to none") {
+        REQUIRE(planar_paint(selector, 2 * Top10, 1.5f, true) == facets_of({Top10, Top11, Wall}));
+    }
+
+    SECTION("not past a face that is out of the plane offset") {
+        REQUIRE(planar_paint(selector, 2 * Top10, 0.75f, true) == facets_of({Top10}));
+    }
+
+    SECTION("the preview shows the same faces") {
+        planar_preview(selector, mesh, 2 * Top10, 1.5f, true);
+        selector.seed_fill_apply_on_triangles(EnforcerBlockerType::ENFORCER);
+        REQUIRE(painted_facets(selector) == facets_of({Top10, Top11, Wall}));
+    }
+}
+
+TEST_CASE("Connected planar fill takes the parallel faces it encloses", "[TriangleSelector]")
+{
+    const TriangleMesh mesh = planar_fill_plate();
+    TriangleSelector   selector(mesh);
+
+    SECTION("the island inside a groove that is out of the plane offset, not the shelf outside the plate") {
+        REQUIRE(planar_paint(selector, 0, 0.f, true) == facets_of({PlateTop, Island}));
+    }
+
+    SECTION("the groove too once it is within the plane offset") {
+        REQUIRE(planar_paint(selector, 0, 1.5f, true) == facets_of({PlateTop, GrooveWall, GrooveFloor, IslandWall, Island}));
+    }
+
+    SECTION("the plate from its island") {
+        REQUIRE(planar_paint(selector, facets_of({Island}).front(), 1.5f, true) == facets_of({PlateTop, GrooveWall, GrooveFloor, IslandWall, Island}));
+    }
+
+    SECTION("without connected, the shelf as well") {
+        REQUIRE(planar_paint(selector, 0, 0.f, false) == facets_of({PlateTop, Island, Shelf}));
+    }
 }
 
 TEST_CASE("Planar fill on overhangs only takes overhanging faces", "[TriangleSelector]")
 {
-    const TriangleMesh mesh = planar_fill_mesh();
+    const TriangleMesh mesh = planar_fill_steps();
     TriangleSelector   selector(mesh);
+    const TriangleSelector::ClippingPlane no_clp;
 
     SECTION("nothing from a face that is not an overhang") {
-        planar_select(selector, mesh, 2 * Top10, 1.f, true, 45.f);
-        REQUIRE(paint_selection(selector).empty());
+        selector.coplanar_paint_triangles(2 * Top10, Transform3d::Identity(), no_clp, 1.5f, true, 45.f, Vec3f::UnitZ(), EnforcerBlockerType::ENFORCER);
+        REQUIRE(painted_facets(selector).empty());
     }
 
-    SECTION("each non co-planar face is tested") {
-        planar_select(selector, mesh, 2 * Underside, 1.f, true, 45.f);
-        REQUIRE(paint_selection(selector) == facets_of({Underside}));
+    // Upside down the tops are overhangs. The wall is not, so it does not lead to Top11.
+    SECTION("each face at another angle is tested") {
+        selector.coplanar_paint_triangles(2 * Top10, Transform3d::Identity(), no_clp, 1.5f, true, 45.f, -Vec3f::UnitZ(), EnforcerBlockerType::ENFORCER);
+        REQUIRE(painted_facets(selector) == facets_of({Top10}));
     }
 }
 
-TEST_CASE("Planar fill takes the clicked facet even when the clipping plane cuts it", "[TriangleSelector]")
+TEST_CASE("Planar fill paints only what the section view shows", "[TriangleSelector]")
 {
-    const TriangleMesh mesh = planar_fill_mesh();
+    const TriangleMesh mesh = planar_fill_steps();
     TriangleSelector   selector(mesh);
 
-    // Everything at x > 5 is clipped: one corner of each Top10 facet, and all of Top10Apart.
+    // Everything at x > 5 is hidden: half of Top10, and all of Top10Apart.
     const TriangleSelector::ClippingPlane clp({1.f, 0.f, 0.f, 5.f});
-    const int clicked_facet = 2 * Top10 + 1;
-    planar_select(selector, mesh, clicked_facet, 0.f, false, 0.f, Transform3d::Identity(), clp);
-    REQUIRE(paint_selection(selector) == std::vector<int>{clicked_facet});
+    REQUIRE(planar_paint(selector, 2 * Top10 + 1, 0.f, false, Transform3d::Identity(), clp) == facets_of({Top10}));
+
+    // The visible half of Top10 has an area of 50, less what the triangles along the cut leave out.
+    const indexed_triangle_set painted = selector.get_facets(EnforcerBlockerType::ENFORCER);
+    double area = 0.;
+    for (const stl_triangle_vertex_indices &indices : painted.indices) {
+        const Vec3f &a = painted.vertices[indices[0]], &b = painted.vertices[indices[1]], &c = painted.vertices[indices[2]];
+        REQUIRE(std::max({a.x(), b.x(), c.x()}) <= 5.001f);
+        area += 0.5 * double((b - a).cross(c - a).norm());
+    }
+    REQUIRE(area > 48.);
 }
 
 // With a plane offset, a previewed facet of another plane gives a different selection than the previewed one.
 TEST_CASE("Planar fill preview follows the cursor to a previewed facet of another plane", "[TriangleSelector][Regression]")
 {
-    const TriangleMesh mesh = planar_fill_mesh();
+    const TriangleMesh mesh = planar_fill_steps();
     TriangleSelector   selector(mesh);
 
-    planar_select(selector, mesh, 2 * Top10, 1.5f); // previews Top10, Top10Apart and Top11
-    planar_select(selector, mesh, 2 * Top11, 1.5f); // Top12 is within the offset of Top11
-    REQUIRE(paint_selection(selector) == facets_of({Top10, Top10Apart, Top11, Top12}));
+    planar_preview(selector, mesh, 2 * Top10, 1.5f); // previews Top10, Top10Apart and Top11
+    planar_preview(selector, mesh, 2 * Top11, 1.5f); // Top12 is within the offset of Top11
+    selector.seed_fill_apply_on_triangles(EnforcerBlockerType::ENFORCER);
+    REQUIRE(painted_facets(selector) == facets_of({Top10, Top10Apart, Top11, Top12}));
 }

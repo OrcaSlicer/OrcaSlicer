@@ -235,6 +235,31 @@ public:
         float m_height;
     };
 
+    // ORCA The space planar fill paints: up to a distance from a plane, on the visible side of the clipping plane
+    class PlaneRange : public Cursor
+    {
+    public:
+        PlaneRange() = delete;
+        explicit PlaneRange(const Vec3f &normal_, float offset_, float distance_world, const Transform3d &trafo_, const ClippingPlane &clipping_plane_);
+        ~PlaneRange() override = default;
+
+        static constexpr float EdgeLimit   = 0.1f;  // mm, faces are split down to this edge length along the clipping plane, as for HeightRange
+        static constexpr float MinDistance = 1e-3f; // mm, absorbs rounding at distance 0
+
+        bool is_mesh_point_inside(const Vec3f &point) const override;
+        bool is_pointer_in_triangle(const Vec3f &p1, const Vec3f &p2, const Vec3f &p3) const override { return false; }
+        bool is_edge_inside_cursor(const Triangle &tr, const std::vector<Vertex> &vertices) const override;
+        bool is_facet_visible(int facet_idx, const std::vector<Vec3f> &face_normals) const override { return true; }
+        // Whether the whole triangle is within the distance, visible or not
+        bool contains(const Triangle &tr, const std::vector<Vertex> &vertices) const;
+
+        // In mesh coordinates
+        Vec3f normal;
+        float offset;
+        float distance;
+        float mesh_per_mm;
+    };
+
     class Capsule3D : public DoublePointCursor
     {
     public:
@@ -369,17 +394,21 @@ public:
                                       bool                 propagate,                  // if bucket fill is propagated to neighbor faces or if it fills the only facet of the modified mesh that the hit point belongs to.
                                       bool                 force_reselection = false); // force reselection of the triangle mesh even in cases that mouse is pointing on the selected triangle
 
-    // ORCA Planar fill: selects every face within plane_distance_tolerance of the plane of the facet under the cursor,
-    // connected to it or not and whatever its state. Faces must be parallel to the plane unless include_non_coplanar is set.
+    // ORCA Planar fill preview: selects the faces parallel to the facet under the cursor and within plane_distance_tolerance of its plane,
+    // whatever their state and whether the clipping plane hides them or not.
     void coplanar_select_triangles(const Vec3f         &hit,                          // point where to start
                                    int                  facet_start,                  // facet of the original mesh (unsplit) that the hit point belongs to
                                    const Transform3d   &trafo_no_translate,           // matrix to get from mesh to world without translation
-                                   const ClippingPlane &clp,                          // Clipping plane to limit painting to not clipped facets only
                                    float                plane_distance_tolerance,     // max distance (world mm) of a face's vertices from that plane
-                                   bool                 include_non_coplanar,         // take faces within the tolerance whatever their normal
+                                   bool                 connected,                    // only faces connected to the facet, with the faces between them and the parallel faces they enclose
                                    float                highlight_by_angle_deg,       // The maximal angle of overhang. If non-zero, only overhanging faces are selected.
                                    const Vec3f         &up_direction,                 // up direction for the overhang test
                                    bool                 force_reselection = false);   // force reselection even in cases that mouse is pointing on the selected triangle
+
+    // ORCA Planar fill: paints what coplanar_select_triangles() previews for facet_start, on the visible side of the clipping plane only.
+    // Faces the clipping plane cuts are split along it.
+    void coplanar_paint_triangles(int facet_start, const Transform3d &trafo_no_translate, const ClippingPlane &clp, float plane_distance_tolerance,
+                                  bool connected, float highlight_by_angle_deg, const Vec3f &up_direction, EnforcerBlockerType new_state);
 
     bool                 has_facets(EnforcerBlockerType state) const;
     static bool          has_facets(const TriangleSplittingData &data, EnforcerBlockerType test_state);
@@ -567,6 +596,9 @@ protected:
 
     // Private functions:
 private:
+    // ORCA Faces of the original mesh planar fill takes
+    std::vector<int> coplanar_facets(int facet_start, const PlaneRange &range, bool connected, const Transform3d &trafo_no_translate,
+                                     float highlight_by_angle_deg, const Vec3f &up_direction) const;
     bool select_triangle(int facet_idx, EnforcerBlockerType type, bool triangle_splitting, bool select_partially);
     bool select_triangle_recursive(int facet_idx, const Vec3i32 &neighbors, EnforcerBlockerType type, bool triangle_splitting, bool select_partially);
     void undivide_triangle(int facet_idx);
