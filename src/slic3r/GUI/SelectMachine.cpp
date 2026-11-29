@@ -3731,8 +3731,10 @@ void SelectMachineDialog::on_send_print()
     }
 
     /* build nozzles info for multi extruders printers */
-    if (build_nozzles_info(m_print_job->task_nozzles_info)) {
-        BOOST_LOG_TRIVIAL(error) << "build_nozzle_info errors";
+    // build_nozzles_info() returns true when it built the info; it logs its own errors when the config is
+    // missing, and returns false without one for printers that don't send per-nozzle info.
+    if (!build_nozzles_info(m_print_job->task_nozzles_info)) {
+        BOOST_LOG_TRIVIAL(info) << "build_nozzles_info: no per-nozzle info for this printer";
     }
 
     m_print_job->sdcard_state = obj_->GetStorage()->get_sdcard_state();
