@@ -965,6 +965,11 @@ bool shadow_bead_test(uint i, Ray local_ray, float loc_scale)
         g_sh_blocked = true;
         return true;
     }
+    // Adjacent pieces of a split or continuous extrusion overlap at their rounded end caps;
+    // keep each piece's body [0, len) so shadow rays do not attenuate the joint twice.
+    float x_mid = br.origin.x + 0.5 * (max(t_in, 0.0) + t_out) * br.direction.x;
+    if (br.len > 1e-4 && (x_mid < 0.0 || x_mid >= br.len))
+        return false;
 
     vec3 albedo = shadings[i].albedo.rgb;
     vec3 half_wall = wall_transmittance(albedo, opacity, 0.5 * (t_out - t_in) / loc_scale);
