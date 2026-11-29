@@ -24,6 +24,8 @@ static PrintConfig make_vtc_config(bool enabled, double base_temp = 220, double 
     dyn.set_key_value("vtc_enabled", new ConfigOptionBools{ enabled });
     dyn.set_key_value("nozzle_temperature", new ConfigOptionInts{ int(base_temp) });
     dyn.set_key_value("filament_diameter", new ConfigOptionFloats{ 1.75 });
+    // Above every test flow; the default (2 mm3/s) would cap them all.
+    dyn.set_key_value("filament_max_volumetric_speed", new ConfigOptionFloats{ 50.0 });
     dyn.set_key_value("vtc_flow_mode", new ConfigOptionStrings{ flow_mode });
     dyn.set_key_value("vtc_slope_k", new ConfigOptionFloats{ 0.5 });
     dyn.set_key_value("vtc_ref_flow", new ConfigOptionFloats{ 12.0 });
@@ -177,4 +179,25 @@ TEST_CASE("VTC curve mode interpolates the custom flow-temperature points", "[VT
     REQUIRE(min_t <= 216);
     REQUIRE(min_t >= 210);
     REQUIRE(max_t <= 230);
+}
+
+TEST_CASE("VTC caps the flow at the filament's max volumetric speed", "[VTC]")
+{
+    PrintConfig cfg = make_vtc_config(true);
+    cfg.filament_max_volumetric_speed.values = { 14.0 };
+    std::ostringstream g;
+    g << "M104 S220\n";
+    double x = 0, e = 0;
+    emit_flow_block(g, 400, 3.0, x, e);
+    emit_flow_block(g, 400, 40.0, x, e); // above the cap: counts as 14 -> 221 C, not 230 C
+
+    std::istringstream is(VolTempCompensation::process_gcode(g.str(), cfg, { 0 }));
+    const std::regex vtc_re(R"(^M104 S(\d+)\s*;\s*VTC:)");
+    std::smatch m;
+    std::string line;
+    int max_t = 0;
+    while (std::getline(is, line))
+        if (std::regex_search(line, m, vtc_re))
+            max_t = std::max(max_t, std::stoi(m[1].str()));
+    REQUIRE(max_t <= 221);
 }

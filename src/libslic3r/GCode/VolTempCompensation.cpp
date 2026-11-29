@@ -44,6 +44,7 @@ struct Params
     double min_delta_to_act = 2.0;
     double slope_k = 0.5;         // simple mode: deg C per (mm3/s) of deviation
     double ref_flow = 12.0;       // mm3/s at which base_temp is correct
+    double max_flow = 80.0;       // filament_max_volumetric_speed, mm3/s
     bool   has_curve = false;     // curve mode: user flow->temp curve
     PchipInterpolatorHelper curve;
     double curve_lo_flow = 0.0, curve_hi_flow = 0.0;
@@ -171,6 +172,10 @@ Params resolve_params(const PrintConfig &config, unsigned int e)
 
     // Curve mode is opt-in via vtc_flow_mode == "curve"; falls back to the simple
     // slope mapping if the mode is "simple" or the curve has fewer than 2 points.
+    const double max_flow = get_at_or<ConfigOptionFloats, double>(config, "filament_max_volumetric_speed", e, 0.0);
+    if (max_flow > 0.0)
+        p.max_flow = std::min(max_flow, p.max_flow);
+
     const std::string mode = get_string_at(config, "vtc_flow_mode", e);
     if (mode == "curve") {
         const std::string curve = get_string_at(config, "vtc_flow_curve", e);
@@ -246,6 +251,10 @@ std::vector<Segment> parse_segments(const std::vector<std::string> &lines,
         return (ext >= 0 && ext < int(params.size())) ? params[ext].filament_area : 2.405;
     };
 
+    auto max_flow_for = [&](int ext) -> double {
+        return (ext >= 0 && ext < int(params.size())) ? params[ext].max_flow : 80.0;
+    };
+
     for (size_t idx = 0; idx < lines.size(); ++idx) {
         const std::string &line = lines[idx];
         if (line.empty() || line[0] == ';')
@@ -311,7 +320,7 @@ std::vector<Segment> parse_segments(const std::vector<std::string> &lines,
         if (seg.is_extrusion && dur > 0) {
             // Exact volumetric flow: filament cross-section * linear filament rate.
             double flow = area_for(extruder) * de / dur;
-            seg.flow_mm3s = std::clamp(flow, 0.0, 80.0);
+            seg.flow_mm3s = std::clamp(flow, 0.0, max_flow_for(extruder));
         }
         seg.cumulative_time_s = cumulative;
         cumulative += dur;
