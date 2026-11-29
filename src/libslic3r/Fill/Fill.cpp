@@ -347,11 +347,12 @@ InfillParams calculate_infill_position_rad(const PrintObject* object,
                                             density_adapt = (zone_mark == 'd') ? 0 : 3;
 
                                         double multiline_value = density_value;
-                                        if (multiline_value && !density_empty) // if has any value not 0 that is multiline value
+                                        if (multiline_value && !density_empty) { // if has any value not 0 that is multiline value
                                             if (is_abs_density)
                                                 multiline_start = multiline_value;
                                             else
                                                 multiline_add += multiline_value;
+                                        }
 
                                         is_abs_density = is_absolute(cs); // absolute/relative
                                         density_value = strtod(cs, &end);
