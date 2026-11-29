@@ -267,9 +267,6 @@ void GLGizmoPainterBase::render_ortho_switch(float scale, bool show_vertical, bo
 // ORCA: Connected / Smart / Planar switch of the fill tools. Connected needs bucket fill, so only its gizmo shows it.
 void GLGizmoPainterBase::render_fill_mode_switch(float scale, bool show_connected)
 {
-    if (!show_connected && m_fill_mode == FillMode::Connected)
-        m_fill_mode = FillMode::Smart;
-
     // Segments follow the FillMode order, starting at first_mode
     std::vector<std::string> labels;
     if (show_connected) labels.emplace_back(_u8L_CONTEXT("Connected", "Fill mode"));
