@@ -3140,9 +3140,8 @@ namespace DoExport {
                                      const std::shared_ptr<MultiNozzleUtils::NozzleGroupResultBase>& nozzle_group_result = nullptr)
     {
         processor.reset();
-        // Slot-resolution context for the streaming replay (reset() just cleared it). This is NOT
-        // the post-stream result-field handover at the end of do_export, which gates the richer
-        // change-time model and must stay after the stream.
+        // The streaming replay uses the grouping for slot resolution and for independently fed
+        // rack hotends. The result-field handover still happens at the end of do_export.
         processor.initialize_from_context(nozzle_group_result);
         processor.initialize_result_moves();
         processor.apply_config(config);

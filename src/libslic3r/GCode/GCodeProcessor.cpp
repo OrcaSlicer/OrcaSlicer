@@ -7357,9 +7357,11 @@ std::optional<MultiNozzleUtils::NozzleInfo> GCodeProcessor::resolve_target_nozzl
 
 void GCodeProcessor::process_filament_change(int id, int nozzle_id)
 {
-    // Gate: outside the multi-nozzle context, or when the nozzle-grouping result is not available
-    // (e.g. re-importing a bare g-code file), run the existing single-arg model byte-for-byte.
-    if (!use_multi_nozzle_change_time_model() || !m_result.nozzle_group_result) {
+    // Independent rack hotends need their grouping during streaming to distinguish swapping a
+    // loaded hotend from unloading filament. The existing result-field gate covers other printers.
+    const auto& nozzle_group = m_handle_hotend_as_extruder && m_nozzle_group_result
+        ? m_nozzle_group_result : m_result.nozzle_group_result;
+    if (!use_multi_nozzle_change_time_model() || !nozzle_group) {
         // Orca: occupancy bookkeeping is deliberately decoupled from the gated change-time model:
         // the per-slot machine-limit resolution needs the recorder during the streaming pass,
         // where the richer time model stays byte-frozen behind the result-field gate above.
@@ -7385,7 +7387,7 @@ void GCodeProcessor::process_filament_change(int id, int nozzle_id)
         m_last_filament_id[prev_extruder_id] = static_cast<unsigned char>(prev_filament_id);
 
     // Resolve the destination nozzle: by explicit H<nozzle> id first, else the filament's first nozzle.
-    std::optional<MultiNozzleUtils::NozzleInfo> target_nozzle_info = resolve_target_nozzle(*m_result.nozzle_group_result, id, nozzle_id);
+    std::optional<MultiNozzleUtils::NozzleInfo> target_nozzle_info = resolve_target_nozzle(*nozzle_group, id, nozzle_id);
     if (!target_nozzle_info)
         return;
 
@@ -7397,8 +7399,9 @@ void GCodeProcessor::process_filament_change(int id, int nozzle_id)
     const int old_filament_in_nozzle   = m_nozzle_status_recorder.get_filament_in_nozzle(new_nozzle_id_in_extruder);
     const int old_filament_in_extruder = m_nozzle_status_recorder.get_filament_in_nozzle(old_nozzle_id_in_extruder);
 
-    const bool extruder_change          = new_extruder_id != old_extruder_id;
-    const bool nozzle_in_extruder_change = new_nozzle_id_in_extruder != old_nozzle_id_in_extruder;
+    const bool nozzle_change = new_nozzle_id_in_extruder != old_nozzle_id_in_extruder;
+    const bool extruder_change = new_extruder_id != old_extruder_id || (m_handle_hotend_as_extruder && nozzle_change);
+    const bool nozzle_in_extruder_change = !m_handle_hotend_as_extruder && nozzle_change;
     const bool filament_in_nozzle_change = new_filament_id != old_filament_in_nozzle;
 
     // Orca: attribute the accumulated volume usage to the OLD extruder before switching state. Unlike
