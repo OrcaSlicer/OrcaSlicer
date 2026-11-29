@@ -18,6 +18,7 @@
 #include "libslic3r/TriangleMesh.hpp"
 #include <cmath>
 #include <functional>
+#include <libslic3r/libslic3r.h>
 #include <limits>
 #include <map>
 #include <vector>
@@ -367,6 +368,37 @@ TEST_CASE("One prime tower uses per-tool heights on a fine object grid", "[Extru
     REQUIRE(coarse_moves > 0);
 }
 
+TEST_CASE("A late tool builds its tower column as the model rises", "[ExtruderLayerHeight][WipeTower]")
+{
+    auto config = layer_config();
+    config.set_deserialize_strict({{"enable_prime_tower", "1"}, {"wipe_tower_type", "type2"},
+        {"single_extruder_multi_material", "0"}, {"wipe_tower_filament", "1"},
+        {"wipe_tower_x", "60"}, {"wipe_tower_y", "60"}});
+
+    Print print;
+    Model model;
+    init_print({make_cube(8., 8., 2.1)}, print, model, config);
+    auto *object = model.objects.front();
+    object->volumes.front()->config.set_key_value("extruder", new ConfigOptionInt(1));
+    TriangleMesh chimney = make_cube(4., 4., 1.);
+    chimney.translate(0., 0., 2.1);
+    object->add_volume(std::move(chimney))->config.set_key_value("extruder", new ConfigOptionInt(2));
+    print.apply(model, config);
+    print.set_status_silent();
+    print.process();
+
+    std::set<int> foundation_bands;
+    for (const auto &layer : print.wipe_tower_data().tool_changes)
+        for (const auto &visit : layer)
+            for (const auto &part : visit.segments)
+                if (part.new_tool == 1 && part.print_z < 2.1 - EPSILON && !part.extrusions.empty()) {
+                    CHECK(visit.print_z <= part.print_z + EPSILON);
+                    foundation_bands.insert(int(std::lround(part.print_z * 1000)));
+                }
+    for (int z = 100; z < 2100; z += 200)
+        CHECK(foundation_bands.count(z) == 1);
+}
+
 TEST_CASE("Mixed-height tower visits switch tools before returning to the model", "[ExtruderLayerHeight][WipeTower]")
 {
     const auto wall = GENERATE("rectangle", "rib", "cone");
@@ -707,10 +739,13 @@ void check_support_heights(const char *style, bool zero_gap, bool coarse_interfa
     CAPTURE(base_heights.size(), interface_heights.size(), interface_bottom, interface_top);
     check(base_heights, coarse_interface ? fine_height : 0.3);
     check(interface_heights, coarse_interface ? 0.3 : fine_height);
-    // More than one configured interface layer includes one adhesion layer on the base tool.
+    // Mixed-height Organic adds an adhesion layer outside the configured interface stack.
+    // Other support styles count it as one of the configured layers.
     // A second ceiling introduces extra geometry boundaries. They may subdivide the
     // deposited layers, but must not shorten the requested physical interface depth.
-    const double interface_depth = (interface_count > 1 ? interface_count - 1 : 1) * (coarse_interface ? 0.3 : fine_height);
+    const bool organic = std::string_view(style) == "organic" || std::string_view(style) == "default";
+    const int interface_layers = !organic && interface_count > 1 ? interface_count - 1 : interface_count;
+    const double interface_depth = interface_layers * (coarse_interface ? 0.3 : fine_height);
     CHECK(interface_top - interface_bottom >= interface_depth - 1e-5);
     CHECK(interface_top - interface_bottom <= interface_depth + (staggered ? 0.1 : 0.) + 1e-5);
 }
@@ -734,7 +769,7 @@ TEST_CASE("Organic support preserves per-tool heights and interface depth", "[Ex
     const bool zero_gap = GENERATE(false, true);
     const bool coarse_interface = GENERATE(false, true);
     const double fine_height = GENERATE(0.1, 0.15);
-    const int interface_count = GENERATE(1, 3);
+    const int interface_count = GENERATE(1, 2, 3);
     const bool staggered = GENERATE(false, true);
     check_support_heights(style, zero_gap, coarse_interface, true, fine_height, interface_count, staggered);
 }
