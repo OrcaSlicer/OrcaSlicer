@@ -371,6 +371,11 @@ public:
     // one slot per colour in its palette, so clearing them one at a time is tedious.
     void remove_all_mixed_filaments();
     void decompose_filament_color(int filament_idx);
+    // Multi nozzle diameter: refresh the "Mixed nozzle sizes" switch, rebuild the project's rack from the filament
+    // sizes and re-apply the project config to the background slicing.
+    void on_multi_nozzle_settings_changed();
+    // Multi nozzle diameter: shows each filament's nozzle size on its row while mixed nozzle sizes are on.
+    void update_filament_nozzle_size_labels();
     void recalc_filament_scroll_sizes();
     void update_mixed_filament_list();
     // The mixed filaments the sidebar marks broken, as 0-based filament indices: a component deleted or past the physical

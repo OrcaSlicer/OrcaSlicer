@@ -2003,6 +2003,29 @@ void MenuFactory::create_filament_action_menu(bool init, int active_filament_men
     append_submenu(menu, sub_menu, wxID_ANY, _L("Merge with"), "", "",
         [filaments_cnt]() { return filaments_cnt > 1; }, m_parent);
 
+    // Multi nozzle diameter: the nozzle size this filament prints with, when mixed nozzle sizes are on.
+    if (active_filament_menu_id >= 0 && wxGetApp().preset_bundle->multi_nozzle_diameter_mode()) {
+        wxMenu      *size_menu = new wxMenu();
+        const size_t filament  = size_t(active_filament_menu_id);
+        const double current   = wxGetApp().preset_bundle->filament_nozzle_diameter(filament);
+        const double primary   = primary_nozzle_diameter(wxGetApp().preset_bundle->printers.get_edited_preset().config);
+        auto add_size = [size_menu, filament, current](double size, const wxString &label) {
+            wxMenuItem *item = size_menu->AppendRadioItem(wxID_ANY, label);
+            item->Check(std::abs(current - size) < EPSILON);
+            size_menu->Bind(wxEVT_MENU, [filament, size](wxCommandEvent &) {
+                wxGetApp().preset_bundle->set_filament_nozzle_diameter(filament, size);
+                plater()->sidebar().on_multi_nozzle_settings_changed();
+            }, item->GetId());
+        };
+        add_size(0., wxString::Format(_L("Printer nozzle (%s mm)"), wxString::FromDouble(primary, 1)));
+        // The sizes this filament has presets for on this printer, limited to a synced printer's rack.
+        std::vector<double> sizes = wxGetApp().preset_bundle->filament_nozzle_size_options(filament);
+        for (double size : sizes)
+            add_size(size, wxString::Format("%s mm", wxString::FromDouble(size, 1)));
+        append_submenu(menu, size_menu, wxID_ANY, _L("Nozzle size"), _L("Nozzle size this filament prints with"), "",
+            []() { return true; }, m_parent);
+    }
+
     // Decompose a target colour into a printable mix of the loaded filaments. Placed before the
     append_menu_item(
         menu, wxID_ANY, _L("Decompose Color"), "", [](wxCommandEvent&) {
