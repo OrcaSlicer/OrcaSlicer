@@ -7,6 +7,7 @@
 
 #include "VolTempCompensation.hpp"
 #include "PchipInterpolatorHelper.hpp"
+#include "../Config.hpp"
 #include "../PrintConfig.hpp"
 
 #include <boost/log/trivial.hpp>
@@ -17,7 +18,12 @@
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
+#include <exception>
+#include <ios>
 #include <sstream>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace Slic3r {
 

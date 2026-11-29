@@ -1,12 +1,16 @@
 #include <catch2/catch_all.hpp>
+#include <catch2/catch_test_macros.hpp>
 
+#include "libslic3r/Config.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/GCode/VolTempCompensation.hpp"
 #include "libslic3r/LocalesUtils.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <regex>
 #include <sstream>
+#include <string>
 #include <vector>
 
 using namespace Slic3r;
