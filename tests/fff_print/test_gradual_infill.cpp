@@ -26,7 +26,7 @@ static void process_cube(Slic3r::Print &print, Slic3r::Model &model,
 
     ModelObject *object = model.add_object();
     object->name = "cube.stl";
-    object->add_volume(Slic3r::Test::mesh(Slic3r::Test::TestMesh::cube_20x20x20));
+    object->add_volume(Slic3r::Test::cube(20));
     object->add_instance();
     object->instances.front()->set_offset(Vec3d(100., 100., 0.));
     object->ensure_on_bed();
