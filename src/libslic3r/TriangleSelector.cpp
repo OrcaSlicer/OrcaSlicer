@@ -553,27 +553,6 @@ TriangleSelector::PlaneRange::PlaneRange(const Vec3f &normal_, float offset_, fl
     distance    = std::max(MinDistance, distance_world) * mesh_per_mm;
 }
 
-bool TriangleSelector::PlaneRange::is_mesh_point_inside(const Vec3f &point) const
-{
-    return std::abs(normal.dot(point) - offset) <= distance && !(clipping_plane.is_active() && clipping_plane.is_mesh_point_clipped(point));
-}
-
-// Whether the triangle may reach into the range. It is never false for a triangle that does, which is all select_triangle_recursive() needs.
-bool TriangleSelector::PlaneRange::is_edge_inside_cursor(const Triangle &tr, const std::vector<Vertex> &vertices) const
-{
-    float dist_min = FLT_MAX;
-    float dist_max = -FLT_MAX;
-    bool  hidden   = clipping_plane.is_active();
-    for (int vert_idx : tr.verts_idxs) {
-        const Vec3f &vertex = vertices[vert_idx].v;
-        const float  dist   = normal.dot(vertex) - offset;
-        dist_min = std::min(dist_min, dist);
-        dist_max = std::max(dist_max, dist);
-        hidden   = hidden && clipping_plane.is_mesh_point_clipped(vertex);
-    }
-    return !hidden && dist_min <= distance && dist_max >= -distance;
-}
-
 bool TriangleSelector::PlaneRange::contains(const Triangle &tr, const std::vector<Vertex> &vertices) const
 {
     for (int vert_idx : tr.verts_idxs)
@@ -583,8 +562,9 @@ bool TriangleSelector::PlaneRange::contains(const Triangle &tr, const std::vecto
 }
 
 std::vector<int> TriangleSelector::coplanar_facets(int facet_start, const PlaneRange &range, bool connected, const Transform3d &trafo_no_translate,
-                                                   float highlight_by_angle_deg, const Vec3f &up_direction) const
+                                                   float highlight_by_angle_deg, const Vec3f &up_direction, size_t &enclosed_begin) const
 {
+    enclosed_begin = 0;
     // Overhang-only painting, same test as seed_fill_select_triangles()
     const Matrix3f normal_matrix   = static_cast<Matrix3f>(trafo_no_translate.matrix().block(0, 0, 3, 3).inverse().transpose().cast<float>());
     const float    highlight_limit = -cos(Geometry::deg2rad(highlight_by_angle_deg));
@@ -611,6 +591,7 @@ std::vector<int> TriangleSelector::coplanar_facets(int facet_start, const PlaneR
         for (int i = 0; i < m_orig_size_indices; ++i)
             if (kind(i) == Kind::Parallel)
                 facets.emplace_back(i);
+        enclosed_begin = facets.size();
         return facets;
     }
 
@@ -657,6 +638,7 @@ std::vector<int> TriangleSelector::coplanar_facets(int facet_start, const PlaneR
             taken[facet] = true;
             facets.emplace_back(facet);
         }
+    enclosed_begin = facets.size();
 
     // Parallel faces the taken faces enclose are taken too, such as the inside of a debossed "0", which the groove around it keeps apart.
     // The faces that touch the taken ones form patches. The patch outside of them is the one whose border with them spans the most,
@@ -714,6 +696,23 @@ std::vector<int> TriangleSelector::coplanar_facets(int facet_start, const PlaneR
     return facets;
 }
 
+void TriangleSelector::coplanar_seed_fill(const PlaneRange &range, std::vector<int> facets, size_t enclosed_begin)
+{
+    this->seed_fill_unselect_all_triangles();
+    m_coplanar_seed_normal = range.normal;
+    m_coplanar_seed_offset = range.offset;
+    m_coplanar_enclosed.assign(facets.begin() + enclosed_begin, facets.end());
+
+    while (!facets.empty()) {
+        Triangle &tr = m_triangles[facets.back()];
+        facets.pop_back();
+        if (tr.is_split())
+            facets.insert(facets.end(), tr.children.begin(), tr.children.begin() + tr.number_of_split_sides() + 1);
+        else
+            tr.select_by_seed_fill();
+    }
+}
+
 void TriangleSelector::coplanar_select_triangles(const Vec3f &hit, int facet_start, const Transform3d &trafo_no_translate, float plane_distance_tolerance,
                                                  bool connected, float highlight_by_angle_deg, const Vec3f &up_direction, bool force_reselection)
 {
@@ -728,25 +727,16 @@ void TriangleSelector::coplanar_select_triangles(const Vec3f &hit, int facet_sta
     const Vec3f     &plane_normal = m_face_normals[facet_start];
     const PlaneRange range(plane_normal, plane_normal.dot(m_vertices[m_triangles[facet_start].verts_idxs[0]].v), plane_distance_tolerance, trafo_no_translate, ClippingPlane());
 
-    // Keep the selection only while the cursor stays on the plane it started from:
-    // a selected facet of another plane gives a different selection.
+    // Keep the selection only while the cursor stays on the plane it started from and on a face connected to where it started:
+    // a selected facet of another plane, or one selected for being enclosed, gives a different selection.
     if (m_triangles[start_facet_idx].is_selected_by_seed_fill() && !force_reselection &&
-        plane_normal.dot(m_coplanar_seed_normal) >= 1.f - float(EPSILON) && std::abs(range.offset - m_coplanar_seed_offset) <= PlaneRange::MinDistance * range.mesh_per_mm)
+        plane_normal.dot(m_coplanar_seed_normal) >= 1.f - float(EPSILON) && std::abs(range.offset - m_coplanar_seed_offset) <= PlaneRange::MinDistance * range.mesh_per_mm &&
+        std::find(m_coplanar_enclosed.begin(), m_coplanar_enclosed.end(), facet_start) == m_coplanar_enclosed.end())
         return;
 
-    this->seed_fill_unselect_all_triangles();
-    m_coplanar_seed_normal = plane_normal;
-    m_coplanar_seed_offset = range.offset;
-
-    std::vector<int> triangles = coplanar_facets(facet_start, range, connected, trafo_no_translate, highlight_by_angle_deg, up_direction);
-    while (!triangles.empty()) {
-        Triangle &tr = m_triangles[triangles.back()];
-        triangles.pop_back();
-        if (tr.is_split())
-            triangles.insert(triangles.end(), tr.children.begin(), tr.children.begin() + tr.number_of_split_sides() + 1);
-        else
-            tr.select_by_seed_fill();
-    }
+    size_t           enclosed_begin;
+    std::vector<int> facets = coplanar_facets(facet_start, range, connected, trafo_no_translate, highlight_by_angle_deg, up_direction, enclosed_begin);
+    coplanar_seed_fill(range, std::move(facets), enclosed_begin);
 }
 
 void TriangleSelector::coplanar_paint_triangles(int facet_start, const Transform3d &trafo_no_translate, const ClippingPlane &clp, float plane_distance_tolerance,
@@ -755,16 +745,20 @@ void TriangleSelector::coplanar_paint_triangles(int facet_start, const Transform
     assert(facet_start < m_orig_size_indices);
 
     const Vec3f &plane_normal = m_face_normals[facet_start];
-    auto         range        = std::make_unique<PlaneRange>(plane_normal, plane_normal.dot(m_vertices[m_triangles[facet_start].verts_idxs[0]].v),
+    auto         cursor       = std::make_unique<PlaneRange>(plane_normal, plane_normal.dot(m_vertices[m_triangles[facet_start].verts_idxs[0]].v),
                                                              plane_distance_tolerance, trafo_no_translate, clp);
-    const std::vector<int> facets = coplanar_facets(facet_start, *range, connected, trafo_no_translate, highlight_by_angle_deg, up_direction);
+    const PlaneRange &range   = *cursor;
+    size_t            enclosed_begin;
+    std::vector<int>  facets  = coplanar_facets(facet_start, range, connected, trafo_no_translate, highlight_by_angle_deg, up_direction, enclosed_begin);
 
     // select_triangle() paints what is inside m_cursor and splits the faces the clipping plane cuts, as the brushes do
-    set_edge_limit(range->radius);
+    set_edge_limit(range.radius);
     m_old_cursor_radius_sqr = 0.f; // select_patch() sets its own edge limit again
-    m_cursor = std::move(range);
+    m_cursor = std::move(cursor);
     for (int facet : facets)
         select_triangle(facet, new_state, true, false);
+
+    coplanar_seed_fill(range, std::move(facets), enclosed_begin);
 }
 
 // BBS: add seed_fill_angle parameter

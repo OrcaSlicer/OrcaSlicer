@@ -235,7 +235,7 @@ public:
         float m_height;
     };
 
-    // ORCA The space planar fill paints: up to a distance from a plane, on the visible side of the clipping plane
+    // ORCA Planar fill: the faces within a distance from a plane. As a cursor it paints them on the visible side of the clipping plane.
     class PlaneRange : public Cursor
     {
     public:
@@ -246,9 +246,11 @@ public:
         static constexpr float EdgeLimit   = 0.1f;  // mm, faces are split down to this edge length along the clipping plane, as for HeightRange
         static constexpr float MinDistance = 1e-3f; // mm, absorbs rounding at distance 0
 
-        bool is_mesh_point_inside(const Vec3f &point) const override;
+        // The faces planar fill paints are within the distance, so only the clipping plane limits what is painted of them
+        bool is_mesh_point_inside(const Vec3f &point) const override { return !clipping_plane.is_active() || !clipping_plane.is_mesh_point_clipped(point); }
         bool is_pointer_in_triangle(const Vec3f &p1, const Vec3f &p2, const Vec3f &p3) const override { return false; }
-        bool is_edge_inside_cursor(const Triangle &tr, const std::vector<Vertex> &vertices) const override;
+        // Asked for a triangle with no vertex inside, which the clipping plane then hides entirely
+        bool is_edge_inside_cursor(const Triangle &tr, const std::vector<Vertex> &vertices) const override { return false; }
         bool is_facet_visible(int facet_idx, const std::vector<Vec3f> &face_normals) const override { return true; }
         // Whether the whole triangle is within the distance, visible or not
         bool contains(const Triangle &tr, const std::vector<Vertex> &vertices) const;
@@ -406,7 +408,7 @@ public:
                                    bool                 force_reselection = false);   // force reselection even in cases that mouse is pointing on the selected triangle
 
     // ORCA Planar fill: paints what coplanar_select_triangles() previews for facet_start, on the visible side of the clipping plane only.
-    // Faces the clipping plane cuts are split along it.
+    // Faces the clipping plane cuts are split along it. Leaves the same preview as coplanar_select_triangles().
     void coplanar_paint_triangles(int facet_start, const Transform3d &trafo_no_translate, const ClippingPlane &clp, float plane_distance_tolerance,
                                   bool connected, float highlight_by_angle_deg, const Vec3f &up_direction, EnforcerBlockerType new_state);
 
@@ -586,9 +588,10 @@ protected:
     int m_orig_size_vertices = 0;
     int m_orig_size_indices = 0;
 
-    // ORCA Plane of the facet the coplanar_select_triangles() selection started from
-    Vec3f m_coplanar_seed_normal = Vec3f::Zero();
-    float m_coplanar_seed_offset = 0.f;
+    // ORCA Plane of the facet the coplanar_select_triangles() selection started from, and the faces selected for being enclosed
+    Vec3f            m_coplanar_seed_normal = Vec3f::Zero();
+    float            m_coplanar_seed_offset = 0.f;
+    std::vector<int> m_coplanar_enclosed;
 
     std::unique_ptr<Cursor> m_cursor;
     // Zero indicates an uninitialized state.
@@ -596,9 +599,11 @@ protected:
 
     // Private functions:
 private:
-    // ORCA Faces of the original mesh planar fill takes
+    // ORCA Faces of the original mesh planar fill takes. Those from enclosed_begin on are enclosed, not connected to facet_start.
     std::vector<int> coplanar_facets(int facet_start, const PlaneRange &range, bool connected, const Transform3d &trafo_no_translate,
-                                     float highlight_by_angle_deg, const Vec3f &up_direction) const;
+                                     float highlight_by_angle_deg, const Vec3f &up_direction, size_t &enclosed_begin) const;
+    // ORCA Selects these faces by seed fill and remembers what coplanar_select_triangles() needs to keep that selection
+    void coplanar_seed_fill(const PlaneRange &range, std::vector<int> facets, size_t enclosed_begin);
     bool select_triangle(int facet_idx, EnforcerBlockerType type, bool triangle_splitting, bool select_partially);
     bool select_triangle_recursive(int facet_idx, const Vec3i32 &neighbors, EnforcerBlockerType type, bool triangle_splitting, bool select_partially);
     void undivide_triangle(int facet_idx);

@@ -12,6 +12,7 @@
 #include "libslic3r/Point.hpp"
 #include <vector>
 #include <initializer_list>
+#include <cfloat>
 #include <cstddef>
 #include <string>
 
@@ -417,6 +418,14 @@ TEST_CASE("Connected planar fill takes the parallel faces it encloses", "[Triang
     SECTION("without connected, the shelf as well") {
         REQUIRE(planar_paint(selector, 0, 0.f, false) == facets_of({PlateTop, Island, Shelf}));
     }
+
+    // From the island the plate is neither connected nor enclosed, so the preview made on the plate must not be kept there.
+    SECTION("the preview follows the cursor from the plate onto the island") {
+        planar_preview(selector, mesh, 0, 0.f, true);
+        planar_preview(selector, mesh, facets_of({Island}).front(), 0.f, true);
+        selector.seed_fill_apply_on_triangles(EnforcerBlockerType::ENFORCER);
+        REQUIRE(painted_facets(selector) == facets_of({Island}));
+    }
 }
 
 TEST_CASE("Planar fill on overhangs only takes overhanging faces", "[TriangleSelector]")
@@ -455,6 +464,19 @@ TEST_CASE("Planar fill paints only what the section view shows", "[TriangleSelec
         area += 0.5 * double((b - a).cross(c - a).norm());
     }
     REQUIRE(area > 48.);
+}
+
+TEST_CASE("Planar fill previews the whole fill again after painting", "[TriangleSelector]")
+{
+    const TriangleMesh mesh = planar_fill_steps();
+    TriangleSelector   selector(mesh);
+
+    // The section view hides half of Top10 and all of Top10Apart from painting, but not from the preview.
+    const TriangleSelector::ClippingPlane clp({1.f, 0.f, 0.f, 5.f});
+    planar_paint(selector, 2 * Top10 + 1, 0.f, false, Transform3d::Identity(), clp);
+    selector.seed_fill_apply_on_triangles(EnforcerBlockerType::BLOCKER);
+    REQUIRE(painted_facets(selector) == facets_of({Top10, Top10Apart}));
+    REQUIRE(selector.num_facets(EnforcerBlockerType::ENFORCER) == 0);
 }
 
 // With a plane offset, a previewed facet of another plane gives a different selection than the previewed one.

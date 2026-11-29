@@ -1023,17 +1023,15 @@ bool GLGizmoPainterBase::gizmo_event(SLAGizmoEventType action, const Vec2d& mous
                     assert(projected_mouse_position.mesh_idx == mesh_idx);
                     const Vec3f mesh_hit = projected_mouse_position.mesh_hit;
                     const int facet_idx = int(projected_mouse_position.facet_idx);
-                    const bool planar_fill = m_fill_mode == FillMode::Planar && (m_tool_type == ToolType::SMART_FILL || m_tool_type == ToolType::BUCKET_FILL);
-                    if (planar_fill)
-                        // Planar fill cuts faces at the section plane, which painting the preview cannot do
+                    if (m_fill_mode == FillMode::Planar && (m_tool_type == ToolType::SMART_FILL || m_tool_type == ToolType::BUCKET_FILL)) {
+                        // Planar fill cuts faces at the section plane, which painting the preview cannot do. It previews again itself.
                         m_triangle_selectors[mesh_idx]->coplanar_paint_triangles(facet_idx, trafo_matrix_not_translate, clp, m_planar_fill_offset, m_planar_fill_connected,
                                                                                  m_paint_on_overhangs_only ? get_highlight_angle_limit_deg() : 0.f, get_tilt_up_direction(), new_state);
-                    else
-                        m_triangle_selectors[mesh_idx]->seed_fill_apply_on_triangles(new_state);
-                    if (planar_fill)
-                        m_triangle_selectors[mesh_idx]->coplanar_select_triangles(mesh_hit, facet_idx, trafo_matrix_not_translate, m_planar_fill_offset, m_planar_fill_connected,
-                                                                                  m_paint_on_overhangs_only ? get_highlight_angle_limit_deg() : 0.f, get_tilt_up_direction(), true);
-                    else if (m_tool_type == ToolType::SMART_FILL)
+                        m_seed_fill_last_mesh_id = -1;
+                        continue;
+                    }
+                    m_triangle_selectors[mesh_idx]->seed_fill_apply_on_triangles(new_state);
+                    if (m_tool_type == ToolType::SMART_FILL)
                         m_triangle_selectors[mesh_idx]->seed_fill_select_triangles(mesh_hit, facet_idx, trafo_matrix_not_translate, clp, m_smart_fill_angle,
                                                                                        m_paint_on_overhangs_only ? get_highlight_angle_limit_deg() : 0.f, get_tilt_up_direction(), true);
                     else if (m_tool_type == ToolType::BRUSH && m_cursor_type == TriangleSelector::CursorType::POINTER)
