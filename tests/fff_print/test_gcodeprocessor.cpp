@@ -1086,3 +1086,70 @@ TEST_CASE("A cube on the 64th nozzle of a 64-nozzle printer slices, and fails th
     REQUIRE(result.limit_filament_maps.size() == 1);
     CHECK(result.limit_filament_maps[0] == uint64_t(expected) << (nozzles - 1));
 }
+
+namespace {
+
+// Streams G-code through the processor for a Klipper printer and returns its moves.
+std::vector<GCodeProcessorResult::MoveVertex> process_klipper_stream(const std::string &gcode)
+{
+    FullPrintConfig config;
+    config.gcode_flavor.value = gcfKlipper;
+    GCodeProcessor processor;
+    processor.reset();
+    processor.initialize("klipper.gcode");
+    processor.initialize_result_moves();
+    processor.apply_config(config);
+    processor.process_buffer(gcode);
+    processor.finalize(false);
+    return std::move(processor.result().moves);
+}
+
+std::vector<GCodeProcessorResult::MoveVertex> extrusions_of(const std::vector<GCodeProcessorResult::MoveVertex> &moves)
+{
+    std::vector<GCodeProcessorResult::MoveVertex> extrusions;
+    std::copy_if(moves.begin(), moves.end(), std::back_inserter(extrusions),
+                 [](const GCodeProcessorResult::MoveVertex &move) { return move.type == EMoveType::Extrude; });
+    return extrusions;
+}
+
+} // namespace
+
+TEST_CASE("Klipper RESTORE_GCODE_STATE undoes a G92 made after SAVE_GCODE_STATE", "[GCodeProcessor][Regression]")
+{
+    // GH #17428: start G-code raised Z, saved the state, set Z0 and restored it.
+    const std::string name = GENERATE(std::string(), std::string(" NAME=preview_test"));
+    INFO("state name '" << name << "'");
+    const auto extrusions = extrusions_of(process_klipper_stream("G90\nM83\nG1 Z12 F600\n"
+                                                                 "SAVE_GCODE_STATE" + name + "\n"
+                                                                 "G92 Z0\n"
+                                                                 "RESTORE_GCODE_STATE" + name + "\n"
+                                                                 "G1 X10 Y10 Z0.25 F3000\nG1 X30 Y10 E1\n"));
+    REQUIRE_FALSE(extrusions.empty());
+    CHECK_THAT(extrusions.back().position.z(), Catch::Matchers::WithinAbs(0.25, 1e-5));
+}
+
+TEST_CASE("Klipper RESTORE_GCODE_STATE restores only the state with its name", "[GCodeProcessor]")
+{
+    const auto extrusions = extrusions_of(process_klipper_stream("G90\nM83\nG1 Z12 F600\n"
+                                                                 "SAVE_GCODE_STATE NAME=a\n"
+                                                                 "G92 Z0\n"
+                                                                 "RESTORE_GCODE_STATE NAME=b\n"
+                                                                 "G1 X10 Y10 Z0.25 F3000\nG1 X30 Y10 E1\n"));
+    REQUIRE_FALSE(extrusions.empty());
+    // No state "b" was saved, so the G92 offset stays, as on the printer.
+    CHECK_THAT(extrusions.back().position.z(), Catch::Matchers::WithinAbs(12.25, 1e-5));
+}
+
+TEST_CASE("Klipper RESTORE_GCODE_STATE MOVE=1 starts the next move at the saved position", "[GCodeProcessor]")
+{
+    const auto extrusions = extrusions_of(process_klipper_stream("G90\nM83\nG1 X20 Y20 Z1 F3000\n"
+                                                                 "SAVE_GCODE_STATE NAME=park\n"
+                                                                 "G1 X100 Y100 Z5\n"
+                                                                 "RESTORE_GCODE_STATE NAME=park MOVE=1\n"
+                                                                 "G91\nG1 X10 E1\n"));
+    REQUIRE_FALSE(extrusions.empty());
+    // G91 after the restore: the relative move starts from X20 Y20 Z1.
+    CHECK_THAT(extrusions.back().position.x(), Catch::Matchers::WithinAbs(30., 1e-5));
+    CHECK_THAT(extrusions.back().position.y(), Catch::Matchers::WithinAbs(20., 1e-5));
+    CHECK_THAT(extrusions.back().position.z(), Catch::Matchers::WithinAbs(1., 1e-5));
+}

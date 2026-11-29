@@ -3752,6 +3752,7 @@ void GCodeProcessor::reset()
     m_processing_homing_move = false;
     m_exclusion_volume_path_checker.clear();
     m_cached_position.reset();
+    m_klipper_gcode_states.clear();
     m_wiping = false;
     m_flushing = false;
     m_virtual_flushing = false;
@@ -4228,6 +4229,16 @@ void GCodeProcessor::process_gcode_line(const GCodeReader::GCodeLine& line, bool
         if (ascii_iequals(cmd, "SET_PRESSURE_ADVANCE"))
         {
             process_SET_PRESSURE_ADVANCE(line);
+            return;
+        }
+        if (ascii_iequals(cmd, "SAVE_GCODE_STATE"))
+        {
+            process_SAVE_GCODE_STATE(line);
+            return;
+        }
+        if (ascii_iequals(cmd, "RESTORE_GCODE_STATE"))
+        {
+            process_RESTORE_GCODE_STATE(line);
             return;
         }
     }
@@ -6725,6 +6736,53 @@ void GCodeProcessor::process_SET_PRESSURE_ADVANCE(const GCodeReader::GCodeLine& 
             pa_value = std::stof(matches[1].str());
         } catch (...) {}
         m_pressure_advance = std::max(0.0f, pa_value);
+    }
+}
+
+// Value of a Klipper "KEY=value" parameter, or the fallback when the line has none.
+static std::string klipper_param(const std::string& raw, const char* key, const std::string& fallback)
+{
+    const std::regex regex(std::string(R"((?:^|\s))") + key + R"(\s*=\s*(\S+))", std::regex::icase);
+    std::smatch matches;
+    return std::regex_search(raw, matches, regex) && matches.size() > 1 ? matches[1].str() : fallback;
+}
+
+void GCodeProcessor::process_SAVE_GCODE_STATE(const GCodeReader::GCodeLine& line)
+{
+    KlipperGCodeState& state = m_klipper_gcode_states[klipper_param(line.raw(), "NAME", "default")];
+    state.origin                   = m_origin;
+    state.axis_origin_known        = m_axis_origin_known;
+    state.position                 = m_end_position;
+    state.e_position               = m_end_position[E];
+    state.global_positioning_type  = m_global_positioning_type;
+    state.e_local_positioning_type = m_e_local_positioning_type;
+    state.feedrate                 = m_feedrate;
+}
+
+void GCodeProcessor::process_RESTORE_GCODE_STATE(const GCodeReader::GCodeLine& line)
+{
+    // Klipper reports an error for an unknown name and changes nothing.
+    const auto it = m_klipper_gcode_states.find(klipper_param(line.raw(), "NAME", "default"));
+    if (it == m_klipper_gcode_states.end())
+        return;
+
+    const KlipperGCodeState& state = it->second;
+    // Klipper restores the G92 offsets, so later moves use the coordinates in force at save time.
+    for (unsigned char a = X; a <= Z; ++a)
+        m_origin[a] = state.origin[a];
+    m_axis_origin_known        = state.axis_origin_known;
+    m_global_positioning_type  = state.global_positioning_type;
+    m_e_local_positioning_type = state.e_local_positioning_type;
+    m_feedrate                 = state.feedrate;
+    // Klipper keeps the extruder where it is and shifts the E offset, so the G-code E value
+    // reads as it did at save time.
+    m_origin[E]       = state.origin[E];
+    m_end_position[E] = state.e_position;
+
+    // MOVE=1 moves the toolhead back to the saved position.
+    if (klipper_param(line.raw(), "MOVE", "0") != "0") {
+        for (unsigned char a = X; a <= Z; ++a)
+            m_end_position[a] = state.position[a];
     }
 }
 
