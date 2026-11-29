@@ -218,43 +218,29 @@ static void process_solid_part_cut(const ModelVolume* volume, const Transform3d&
         add_cut_volume(lower_mesh, lower, volume, cut_matrix);
 }
 
-static void reset_instance_transformation(ModelObject* object, size_t src_instance_idx, 
+static void reset_instance_transformation(ModelObject* object, size_t src_instance_idx,
                                           const Transform3d& cut_matrix = Transform3d::Identity(),
                                           bool place_on_cut = false, bool flip = false)
 {
-    // Reset instance transformation except offset and Z-rotation
+    Transform3d placement = Transform3d::Identity();
+    if (flip)
+        placement = rotation_transform(PI * Vec3d::UnitX());
+    if (place_on_cut)
+        placement = placement * Transformation(cut_matrix).get_rotation_matrix().inverse();
 
-    for (size_t i = 0; i < object->instances.size(); ++i) {
-        auto& obj_instance = object->instances[i];
-        const double rot_z = obj_instance->get_rotation().z();
-        
-        Transformation inst_trafo = Transformation(obj_instance->get_transformation().get_matrix_no_scaling_factor());
-        // add respect to mirroring
-        if (obj_instance->is_left_handed())
-            inst_trafo = inst_trafo * Transformation(scale_transform(Vec3d(-1, 1, 1)));
-
-        obj_instance->set_transformation(inst_trafo);
-
-        Vec3d rotation = Vec3d::Zero();
-        if (!flip && !place_on_cut) {
-            if ( i != src_instance_idx)
-            rotation[Z] = rot_z;
+    // The mesh already contains the selected instance's orientation. Compare the unscaled
+    // bases so a tilt or mirror shared by the copies cancels out of their relative Z rotation.
+    const ModelInstance* selected = object->instances[src_instance_idx];
+    const Matrix3d selected_basis = selected->get_transformation().get_matrix_no_scaling_factor().linear();
+    for (ModelInstance* instance : object->instances) {
+        Transform3d pose = placement;
+        if (instance != selected) {
+            const Matrix3d relative = instance->get_transformation().get_matrix_no_scaling_factor().linear() * selected_basis.transpose();
+            const double angle = std::atan2(relative(1, 0), relative(0, 0));
+            pose = rotation_transform(angle * Vec3d::UnitZ()) * placement;
         }
-        else {
-            Transform3d rotation_matrix = Transform3d::Identity();
-            if (flip)
-                rotation_matrix = rotation_transform(PI * Vec3d::UnitX());
-
-            if (place_on_cut)
-                rotation_matrix = rotation_matrix * Transformation(cut_matrix).get_rotation_matrix().inverse();
-
-            if (i != src_instance_idx)
-                rotation_matrix = rotation_transform(rot_z * Vec3d::UnitZ()) * rotation_matrix;
-
-            rotation = Transformation(rotation_matrix).get_rotation();
-        }
-
-        obj_instance->set_rotation(rotation);
+        pose.translation() = instance->get_offset();
+        instance->set_transformation(Transformation(pose));
     }
 }
 
@@ -339,11 +325,7 @@ const ModelObjectPtrs& Cut::perform_with_plane()
 
     std::vector<ModelObject*> dowels;
 
-    // Because transformations are going to be applied to meshes directly,
-    // we reset transformation of all instances and volumes,
-    // except for translation and Z-rotation on instances, which are preserved
-    // in the transformation matrix and not applied to the mesh transform.
-
+    // Cut in the selected instance's orientation and scale, keeping its translation on the instance.
     const auto              instance_matrix = mo->instances[m_instance]->get_transformation().get_matrix_no_offset();
     const Transformation    cut_transformation = Transformation(m_cut_matrix);
     const Transform3d       inverse_cut_matrix = cut_transformation.get_rotation_matrix().inverse() * translation_transform(-1. * cut_transformation.get_offset());
