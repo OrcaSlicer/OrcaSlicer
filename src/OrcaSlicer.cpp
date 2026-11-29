@@ -57,6 +57,7 @@
 #include "libslic3r/Arrange.hpp"
 #include "libslic3r/Polygon.hpp"
 #include "libslic3r/GCode/ThumbnailData.hpp"
+#include "libslic3r/GCode/Thumbnails.hpp"
 #include "slic3r/GUI/3DScene.hpp"
 #include "slic3r/GUI/GLShader.hpp"
 #include <cassert>
@@ -6740,6 +6741,7 @@ int CLI::run(int argc, char **argv)
                     //BBS: slice every partplate one by one
                     PrintBase  *print=NULL;
                     Print *print_fff = NULL;
+                    std::unique_ptr<GLVolumeCollection> gcode_glvolumes; // loaded on the first thumbnail render
 
                     Slic3r::GUI::GCodeResult *gcode_result = NULL;
                     int print_index;
@@ -7420,7 +7422,38 @@ int CLI::run(int argc, char **argv)
                                     }
                                     BOOST_LOG_TRIVIAL(info) << "process finished, will export gcode temporarily to " << outfile << std::endl;
                                     temp_time = (long long)Slic3r::Utils::get_current_time_utc();
-                                    outfile = print_fff->export_gcode(outfile, gcode_result, nullptr);
+                                    // BBL G-code takes its thumbnails from the 3MF. Otherwise render the ones the printer
+                                    // asks for; without them (or without GL) the callback stays empty.
+                                    ThumbnailsGeneratorCallback thumbnail_cb;
+                                    if (!is_bbl_vendor_preset && !GCodeThumbnails::make_and_check_thumbnail_list(print_fff->full_print_config()).first.empty()) {
+                                        GUI::OpenGLManager* opengl_mgr = get_cli_opengl_mgr();
+                                        GLShaderProgram* shader = opengl_mgr ? opengl_mgr->get_shader("thumbnail") : nullptr;
+                                        if (shader) {
+                                            const ConfigOptionStrings* filament_colour_opt = m_print_config.option<ConfigOptionStrings>("filament_colour");
+                                            if (!gcode_glvolumes) {
+                                                gcode_glvolumes = std::make_unique<GLVolumeCollection>();
+                                                load_cli_glvolumes(model, filament_colour_opt, *gcode_glvolumes);
+                                            }
+                                            thumbnail_cb = [&partplate_list, &model, &gcode_glvolumes, filament_colour_opt, shader](const ThumbnailsParams& params) {
+                                                ThumbnailsList thumbnails;
+                                                std::vector<ColorRGBA> colors = parse_cli_filament_colors(filament_colour_opt);
+                                                for (const Vec2d& size : params.sizes) {
+                                                    thumbnails.emplace_back();
+                                                    const Point isize(size); // round to ints
+                                                    if (GUI::OpenGLManager::get_framebuffers_type() == GUI::OpenGLManager::EFramebufferType::Ext)
+                                                        GUI::GLCanvas3D::render_thumbnail_framebuffer_ext(thumbnails.back(), isize.x(), isize.y(), params,
+                                                            partplate_list, model.objects, *gcode_glvolumes, colors, shader, GUI::Camera::EType::Ortho);
+                                                    else
+                                                        GUI::GLCanvas3D::render_thumbnail_framebuffer(thumbnails.back(), isize.x(), isize.y(), params,
+                                                            partplate_list, model.objects, *gcode_glvolumes, colors, shader, GUI::Camera::EType::Ortho);
+                                                    if (!thumbnails.back().is_valid())
+                                                        thumbnails.pop_back();
+                                                }
+                                                return thumbnails;
+                                            };
+                                        }
+                                    }
+                                    outfile = print_fff->export_gcode(outfile, gcode_result, thumbnail_cb);
                                     time_using_cache = time_using_cache + ((long long)Slic3r::Utils::get_current_time_utc() - temp_time);
                                     BOOST_LOG_TRIVIAL(info) << "export_gcode finished: time_using_cache update to " << time_using_cache << " secs.";
                                     if (gcode_result && gcode_result->gcode_check_result.error_code) {
