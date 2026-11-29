@@ -273,6 +273,28 @@ public:
 
     bool AmsIsDrying();
 
+    // H3C_DATA_LAYER: per-zone environment / dryer info ("zone_info"), ported from Bambu Studio DevAms::DevAmsZone
+    struct DevAmsZone
+    {
+        int zone_id = -1;
+        std::set<int> zone_slots;
+        float current_temperature = INVALID_AMS_TEMPERATURE;
+        int humidity_level = -1;   // 0-5, larger means drier
+        int humidity_percent = -1; // 0-100, -1 invalid
+        int left_dry_time = 0;     // minutes
+        std::optional<DryStatus> dry_status;
+        std::optional<DrySubStatus> dry_sub_status;
+        std::optional<DryFanStatus> dry_fan1_status;
+        std::optional<DryFanStatus> dry_fan2_status;
+        std::optional<std::vector<CannotDryReason>> dry_cannot_reasons;
+        std::optional<DrySettings> dry_settings;
+        std::string info;
+        bool SupportDrying() const { return zone_slots.size() == 2; } // Studio: a dryer zone holds two slots
+    };
+    const std::map<int, DevAmsZone>& GetZones() const { return m_zones; }
+    const DevAmsZone* FindZoneBySlot(int slot_id) const;
+    const DevAmsZone* FindEnvZone() const; // the first non-drying zone (the ambient sensor)
+
 private:
     AmsType       m_ams_type = AmsType::AMS;
     std::string   m_ams_id;
@@ -302,6 +324,8 @@ private:
     std::optional<DryFanStatus> m_dry_fan2_status;
     std::optional<std::vector<CannotDryReason>> m_dry_cannot_reasons;
     std::optional<DrySettings> m_dry_settings;
+
+    std::map<int, DevAmsZone> m_zones; // H3C_DATA_LAYER
 };
 
 /**

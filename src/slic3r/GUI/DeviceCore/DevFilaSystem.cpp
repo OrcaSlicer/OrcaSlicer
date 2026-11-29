@@ -732,6 +732,48 @@ void DevFilaSystemParser::ParseV1_0(const json& jj, MachineObject* obj, DevFilaS
                         }
                     }
 
+                    // H3C_DATA_LAYER: zone_info (Bambu Studio DevFilaSystemParser, DevFilaSystem.cpp 1560-1630)
+                    curr_ams->m_zones.clear();
+                    if (it->contains("zone_info") && (*it)["zone_info"].is_array()) {
+                        for (const auto& j_zone : (*it)["zone_info"]) {
+                            DevAms::DevAmsZone zone;
+                            DevJsonValParser::ParseVal(j_zone, "zone_id", zone.zone_id);
+                            if (j_zone.contains("zone_slots") && j_zone["zone_slots"].is_array()) {
+                                for (const auto& j_slot : j_zone["zone_slots"]) {
+                                    try {
+                                        if (j_slot.is_number_integer()) zone.zone_slots.insert(j_slot.get<int>());
+                                        else if (j_slot.is_string()) zone.zone_slots.insert(std::stoi(j_slot.get<std::string>()));
+                                    } catch (...) {}
+                                }
+                            }
+                            try {
+                                if (j_zone.contains("temp") && j_zone["temp"].is_string()) zone.current_temperature = DevUtil::string_to_float(j_zone["temp"].get<std::string>());
+                            } catch (...) { zone.current_temperature = INVALID_AMS_TEMPERATURE; }
+                            if (j_zone.contains("humidity") && j_zone["humidity"].is_string()) zone.humidity_level = atoi(j_zone["humidity"].get<std::string>().c_str());
+                            if (j_zone.contains("humidity_raw") && j_zone["humidity_raw"].is_string()) zone.humidity_percent = atoi(j_zone["humidity_raw"].get<std::string>().c_str());
+                            DevJsonValParser::ParseVal(j_zone, "dry_time", zone.left_dry_time);
+                            if (j_zone.contains("info") && j_zone["info"].is_string()) {
+                                zone.info = j_zone["info"].get<std::string>();
+                                zone.dry_status      = (DevAms::DryStatus) DevUtil::get_flag_bits(zone.info, 4, 4);
+                                zone.dry_fan1_status = (DevAms::DryFanStatus) DevUtil::get_flag_bits(zone.info, 18, 2);
+                                zone.dry_fan2_status = (DevAms::DryFanStatus) DevUtil::get_flag_bits(zone.info, 20, 2);
+                                zone.dry_sub_status  = (DevAms::DrySubStatus) DevUtil::get_flag_bits(zone.info, 22, 2);
+                            }
+                            if (j_zone.contains("dry_setting")) {
+                                const auto& j_ds = j_zone["dry_setting"];
+                                DevAms::DrySettings ds;
+                                DevJsonValParser::ParseVal(j_ds, "dry_filament", ds.dry_filament);
+                                DevJsonValParser::ParseVal(j_ds, "dry_temperature", ds.dry_temp);
+                                DevJsonValParser::ParseVal(j_ds, "dry_duration", ds.dry_hour);
+                                zone.dry_settings = ds;
+                            }
+                            if (j_zone.contains("dry_sf_reason")) {
+                                zone.dry_cannot_reasons = DevJsonValParser::GetVal<std::vector<DevAms::CannotDryReason>>(j_zone, "dry_sf_reason");
+                            }
+                            curr_ams->m_zones[zone.zone_id] = zone;
+                        }
+                    }
+
                     if (it->contains("tray"))
                     {
                         std::set<std::string> tray_id_set;
@@ -1116,6 +1158,23 @@ void DevFilaSystemParser::ParseAgentFilament(const json& data, MachineObject* ob
             obj->vt_slot.push_back(tray);
         }
     }
+}
+
+// H3C_DATA_LAYER
+const DevAms::DevAmsZone* DevAms::FindZoneBySlot(int slot_id) const
+{
+    for (const auto& [id, zone] : m_zones) {
+        if (zone.zone_slots.count(slot_id)) { return &zone; }
+    }
+    return nullptr;
+}
+
+const DevAms::DevAmsZone* DevAms::FindEnvZone() const
+{
+    for (const auto& [id, zone] : m_zones) {
+        if (!zone.SupportDrying()) { return &zone; }
+    }
+    return nullptr;
 }
 
 }
