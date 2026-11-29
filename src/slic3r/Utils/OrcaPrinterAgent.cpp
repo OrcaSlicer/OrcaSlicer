@@ -1229,10 +1229,6 @@ std::string OrcaPrinterAgent::lan_connection_target() const
 
 std::string OrcaPrinterAgent::seq(int n) { return std::to_string(20000 + (n % 10000)); }
 
-std::string OrcaPrinterAgent::build_pushing_start(const std::string& sid)
-{ return R"({"pushing":{"command":"start","sequence_id":")" + sid + R"("}})"; }
-std::string OrcaPrinterAgent::build_pushing_stop(const std::string& sid)
-{ return R"({"pushing":{"command":"stop","sequence_id":")" + sid + R"("}})"; }
 std::string OrcaPrinterAgent::build_pushall(const std::string& sid)
 { return R"({"pushing":{"command":"pushall","sequence_id":")" + sid + R"(","version":1,"push_target":1}})"; }
 std::string OrcaPrinterAgent::build_get_version(const std::string& sid)
@@ -1245,7 +1241,9 @@ void OrcaPrinterAgent::emit_connect_sequence(const std::string& dev_id,
                                              std::function<void(const std::string&)> request)
 {
     subscribe(dev_id);
-    request(build_pushing_start(seq(1)));
+    // The ids are the ones OPCP's handshake gives these three requests: 20002 to 20004.
+    // Neither pushing.start nor pushing.stop is sent: a printer reports to every
+    // subscriber by itself, and through the Cloud the two are reserved for the Cloud.
     request(build_pushall(seq(2)));
     request(build_get_version(seq(3)));
     request(build_get_capabilities(seq(4)));
@@ -1401,12 +1399,10 @@ int OrcaPrinterAgent::disconnect_printer()
                             << " connected=" << (doomed && doomed->is_connected() ? "yes" : "no")
                             << " transport=" << connection_type_name(previous_connection) << "->"
                             << connection_type_name(current_connection);
-    // Tell the printer to stop pushing and drop the report topic before the socket
-    // goes away (§3.2/§5.4: deselect issues pushing.stop on both transports).
-    if (doomed && !prev_dev.empty() && doomed->is_connected()) {
-        doomed->send_request(prev_dev, build_pushing_stop(seq(5)));
+    // Drop the report topic before the socket goes away. No command tells the printer
+    // to stop: its reports to this client end with the session.
+    if (doomed && !prev_dev.empty() && doomed->is_connected())
         doomed->unsubscribe(prev_dev);
-    }
     if (doomed)
         doomed->stop(); // joins the OrcaMqttConnection worker; OUTSIDE state_mutex
     if (m_lan_connect_thread.joinable())
@@ -1579,11 +1575,10 @@ int OrcaPrinterAgent::set_user_selected_machine(std::string dev_id)
     }
 
     auto* conn = cloud->get_mqtt_connection();
-    if (!previous.empty()) {
+    // Unsubscribing is what tells the Cloud that this client stopped watching the
+    // printer; the Cloud alone switches the printer's status stream.
+    if (!previous.empty())
         cloud->del_subscribe({previous});
-        if (conn && conn->is_connected())
-            conn->send_request(previous, build_pushing_stop(seq(5)));
-    }
 
     // A previous initial-connect worker may still be blocking in start(). Stop it
     // only when no fleet connection has reached CONNACK; an established fleet
