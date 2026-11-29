@@ -12,7 +12,6 @@
 #include "libslic3r/Point.hpp"
 #include <vector>
 #include <initializer_list>
-#include <cfloat>
 #include <cstddef>
 #include <string>
 

@@ -14,6 +14,7 @@
 #include <boost/log/trivial.hpp>
 #include <cmath>
 #include <cassert>
+#include <cfloat>
 #include <cstddef>
 #include <cstring>
 #include <cstdint>
