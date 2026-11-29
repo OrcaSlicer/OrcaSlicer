@@ -7149,7 +7149,13 @@ void GCodeProcessor::process_M702(const GCodeReader::GCodeLine& line)
         // M702 C is expected to be sent by the custom end G-code when finalizing a print.
         // The MK3 unit shall unload and park the active filament into the MMU2 unit.
         m_time_processor.extruder_unloaded = true;
-        simulate_st_synchronize(get_filament_unload_time(filament_id));
+        const float unload_time = get_filament_unload_time(filament_id);
+        if (filament_id >= 0) {
+            m_result.lock();
+            m_result.print_statistics.unload_time_per_filament[static_cast<size_t>(filament_id)] += unload_time;
+            m_result.unlock();
+        }
+        simulate_st_synchronize(unload_time);
     }
 }
 
@@ -7442,11 +7448,14 @@ void GCodeProcessor::process_filament_change(int id, int nozzle_id)
             const float t = get_filament_unload_time(static_cast<size_t>(old_filament_in_extruder));
             extra_time += t;
             m_result.print_statistics.total_filament_unload_time += t; // Orca-only stat
+            m_result.print_statistics.unload_time_per_filament[static_cast<size_t>(old_filament_in_extruder)] += t;
         }
         m_time_processor.extruder_unloaded = false;
         const float t = get_filament_load_time(static_cast<size_t>(new_filament_id));
         extra_time += t;
         m_result.print_statistics.total_filament_load_time += t;       // Orca-only stat
+        if (new_filament_id >= 0)
+            m_result.print_statistics.load_time_per_filament[static_cast<size_t>(new_filament_id)] += t;
         if (filament_in_nozzle_change && old_filament_in_nozzle != -1)
             m_result.print_statistics.total_flush_filament_changes += 1;
     }
@@ -7570,6 +7579,11 @@ void GCodeProcessor::process_filament_change(int id)
         m_result.print_statistics.total_extruder_changes += extruder_changes_delta;
         m_result.print_statistics.total_filament_load_time += filament_load_time_delta;
         m_result.print_statistics.total_filament_unload_time += filament_unload_time_delta;
+        // Every load here is of next_filament_id and every unload of prev_filament_id.
+        if (filament_load_time_delta > 0.0f && next_filament_id >= 0)
+            m_result.print_statistics.load_time_per_filament[static_cast<size_t>(next_filament_id)] += filament_load_time_delta;
+        if (filament_unload_time_delta > 0.0f && prev_filament_id >= 0)
+            m_result.print_statistics.unload_time_per_filament[static_cast<size_t>(prev_filament_id)] += filament_unload_time_delta;
         m_result.print_statistics.total_tool_change_time += tool_change_time_delta;
         m_result.unlock();
     }
