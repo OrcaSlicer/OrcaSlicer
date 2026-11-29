@@ -3180,6 +3180,7 @@ void GCodeProcessor::apply_config(const PrintConfig& config)
     m_filament_pre_cooling_temp          = config.filament_pre_cooling_temperature.values;
     m_filament_preheat_temperature_delta = config.filament_preheat_temperature_delta.values;
     m_enable_pre_heating                 = config.enable_pre_heating.value;
+    m_handle_hotend_as_extruder           = config.handle_hotend_as_extruder.value;
     if (const ConfigOptionBool* has_switcher = config.option<ConfigOptionBool>("has_filament_switcher"))
         m_has_filament_switcher = has_switcher->value;
     m_result.extruder_types.resize(config.extruder_type.values.size());
