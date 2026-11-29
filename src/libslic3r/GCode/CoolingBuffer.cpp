@@ -1051,6 +1051,7 @@ std::string CoolingBuffer::apply_layer_cooldown(
     int  supp_interface_fan_speed = 0;
     bool ironing_fan_control= false; // ORCA: Add support for ironing fan speed control
     int  ironing_fan_speed   = 0; // ORCA: Add support for ironing fan speed control
+    int  fan_max_speed  = 0;
     int close_fan_the_first_x_layers = 0;
     // Is the fan speed ramp enabled?
     int full_fan_speed_layer = 0;
@@ -1060,11 +1061,14 @@ std::string CoolingBuffer::apply_layer_cooldown(
     // and non-monotonic. The UI greys out and resets the value in that case, but we also guard here so
     // legacy profiles loaded with both set are neutralised at the slicer level.
     int initial_layer_fan_speed = 0;
+    bool has_initial_layer_override = false;
+    bool enable_overhang_bridge_fan = false;
 #define EXTRUDER_CONFIG(OPT) m_config.OPT.get_at(m_current_extruder)
-    const bool has_initial_layer_override = initial_layer_fan_speed >= 0 && close_fan_the_first_x_layers <= 0;
-
     const auto set_fan = [&](int speed) {
         if (speed > 0 && int(layer_id) >= close_fan_the_first_x_layers && int(layer_id) + 1 < full_fan_speed_layer) {
+            int max_speed = std::max({supp_interface_fan_speed, ironing_fan_speed, fan_max_speed});
+            if (enable_overhang_bridge_fan)
+                max_speed = std::max({overhang_fan_speed, internal_bridge_fan_speed, max_speed});
             if (has_initial_layer_override && close_fan_the_first_x_layers == 0 && full_fan_speed_layer > 1) {
                 // ORCA: Option-B anchored ramp. When the first-layer override is configured and there's
                 // no "no cooling" gate, the ramp interpolates linearly from `initial_layer_fan_speed` on
@@ -1073,14 +1077,16 @@ std::string CoolingBuffer::apply_layer_cooldown(
                 // branch above; this branch only runs for layer_id >= 1, but the formula uses t = 0 at
                 // layer 0 conceptually so the curve is continuous. Guarantees a monotonic transition
                 // even when the override is larger than the natural 1/M starting value.
+                // target speed could be achieved before full_fan_speed_layer if it's less than any possible max speed
                 const float anchor = float(initial_layer_fan_speed);
                 const float denom  = float(full_fan_speed_layer - 1);
                 const float t      = float(int(layer_id)) / denom;
-                speed              = std::clamp(int(anchor + t * (float(speed) - anchor) + 0.5f), 0, 255);
+                speed              = std::clamp(int(anchor + t * (float(max_speed) - anchor) + 0.5f), 0, speed);
             } else {
                 // Ramp up the fan speed from close_fan_the_first_x_layers to full_fan_speed_layer.
+                // target speed could be achieved before full_fan_speed_layer if it's less than any possible max speed
                 float factor = float(int(layer_id + 1) - close_fan_the_first_x_layers) / float(full_fan_speed_layer - close_fan_the_first_x_layers);
-                speed        = std::clamp(int(float(speed) * factor + 0.5f), 0, 255);
+                speed        = std::clamp(int(float(max_speed) * factor + 0.5f), 0, speed);
             }
         }
 
@@ -1092,13 +1098,16 @@ std::string CoolingBuffer::apply_layer_cooldown(
 
     auto change_extruder_set_fan = [ this, layer_id, layer_time, &new_gcode,
         &overhang_fan_control, &overhang_fan_speed,
-        &close_fan_the_first_x_layers, &full_fan_speed_layer, has_initial_layer_override, &initial_layer_fan_speed, set_fan,
+        &close_fan_the_first_x_layers, &full_fan_speed_layer, &has_initial_layer_override, &initial_layer_fan_speed, &fan_max_speed, set_fan,
         &internal_bridge_fan_control, &internal_bridge_fan_speed,
         &supp_interface_fan_control, &supp_interface_fan_speed,
-        &ironing_fan_control, &ironing_fan_speed
+        &ironing_fan_control, &ironing_fan_speed,
+        &enable_overhang_bridge_fan
     ]() {
         // The per-variant options take the extruder variant the filament prints with on this layer
         const size_t config_index = m_gcodegen.get_filament_config_index(m_current_extruder, layer_id);
+        fan_max_speed = m_config.fan_max_speed.get_at(config_index);
+        enable_overhang_bridge_fan = EXTRUDER_CONFIG(enable_overhang_bridge_fan);
         float fan_min_speed = m_config.fan_min_speed.get_at(config_index);
         float fan_speed_new = EXTRUDER_CONFIG(reduce_fan_stop_start_freq) ? fan_min_speed : 0;
         //BBS
@@ -1106,6 +1115,7 @@ std::string CoolingBuffer::apply_layer_cooldown(
         close_fan_the_first_x_layers = EXTRUDER_CONFIG(close_fan_the_first_x_layers);
         full_fan_speed_layer = EXTRUDER_CONFIG(full_fan_speed_layer);
         initial_layer_fan_speed = EXTRUDER_CONFIG(initial_layer_fan_speed);
+        has_initial_layer_override = initial_layer_fan_speed >= 0 && close_fan_the_first_x_layers <= 0;
         supp_interface_fan_speed = EXTRUDER_CONFIG(support_material_interface_fan_speed);
 
         // ORCA: previously a silent override forced `close_fan_the_first_x_layers` from 0 up to 1 whenever a ramp
@@ -1131,7 +1141,6 @@ std::string CoolingBuffer::apply_layer_cooldown(
             // additional_fan_speed_new is left at its configured value (auxiliary fan is independent of the
             // part-cooling override).
         } else if (int(layer_id) >= close_fan_the_first_x_layers) {
-            float   fan_max_speed             = m_config.fan_max_speed.get_at(config_index);
             float slow_down_layer_time = float(EXTRUDER_CONFIG(slow_down_layer_time));
             float fan_cooling_layer_time      = float(EXTRUDER_CONFIG(fan_cooling_layer_time));
             //BBS: always enable the fan speed interpolation according to layer time
