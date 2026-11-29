@@ -713,6 +713,16 @@ int wgtDeviceH3CFilament::HitTestCard(const wxPoint& pt) const
 void wgtDeviceH3CFilament::OnLeftDown(wxMouseEvent& evt)
 {
     const int idx = HitTestCard(evt.GetPosition());
+    if (idx < 0 && m_on_dryer) { // H3C_P5B: the dryer box or its chip, outside the cards
+        for (const auto& r : m_dryer_rects) {
+            if (r.first.Contains(evt.GetPosition())) {
+                const std::string ams_id = r.second;
+                CallAfter([this, ams_id]() { if (m_on_dryer) m_on_dryer(ams_id); });
+                evt.Skip();
+                return;
+            }
+        }
+    }
     const int sel = (idx >= 0 && m_pos[idx].bound && !m_pos[idx].ams_id.empty()) ? idx : -1;
     if (sel != m_selected) {
         m_selected = sel;
@@ -817,6 +827,7 @@ void wgtDeviceH3CFilament::Render(wxDC& dc)
     auto white_ish = [](const wxColour& c) { return c.Red() > 230 && c.Green() > 230 && c.Blue() > 230; };
 
     // dryer boxes behind their positions, with the dryer chip at the right edge
+    m_dryer_rects.clear(); // H3C_P5B
     for (const DryerInfo& d : m_dryers) {
         int min_idx = -1, max_idx = -1;
         for (int idx = 0; idx < count; ++idx) {
@@ -833,6 +844,7 @@ void wgtDeviceH3CFilament::Render(wxDC& dc)
         dc.DrawRoundedRectangle(wxRect(left, top, right - left, card_h + FromDIP(16)), FromDIP(6));
         // H3C_P5D: one line above the box, where the next card cannot cover it
         DrawHumidityChip(dc, left + FromDIP(4), std::max(0, top - FromDIP(20)), d.humidity, d.drying ? _L("Drying") : wxString(), teal, true);
+        m_dryer_rects.emplace_back(wxRect(left, std::max(0, top - FromDIP(22)), right - left, card_h + FromDIP(38)), std::to_string(d.key / 1000)); // H3C_P5B
     }
 
     // ambient sensor chip on the left

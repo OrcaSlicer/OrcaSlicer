@@ -2875,6 +2875,13 @@ void StatusPanel::wire_controls()
     if (m_h3c_btn_load) { m_h3c_btn_load->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { h3c_run_with_selection(true); }); }
     if (m_h3c_btn_unload) { m_h3c_btn_unload->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { h3c_run_with_selection(false); }); }
     if (m_h3c_fila_panel) { m_h3c_fila_panel->SetSelectionChanged([this]() { h3c_update_fila_buttons(); }); }
+    if (m_h3c_fila_panel) { // H3C_P5B: the dryer box opens Orca's dryer dialog for that AMS; nothing is sent until Start or Stop there
+        m_h3c_fila_panel->SetDryerClicked([this](const std::string& ams_id) {
+            if (!obj || !obj->GetFilaSystem()) return;
+            DevAms* ams = obj->GetFilaSystem()->GetAmsById(ams_id);
+            if (ams && ams->IsSupportRemoteDry(obj)) { m_ams_control->ShowAmsDryControl(ams_id); }
+        });
+    }
     Bind(EVT_AMS_SWITCH, &StatusPanel::on_ams_switch, this);
     Bind(EVT_AMS_FILAMENT_BACKUP, &StatusPanel::on_ams_filament_backup, this);
     Bind(EVT_AMS_SETTINGS, &StatusPanel::on_ams_setting_click, this);

@@ -921,6 +921,15 @@ void AMSControl::show_vams_kn_value(bool show)
     //m_vams_lib->show_kn_value(show);
 }
 
+// H3C_P5B: same dialog as the AMS 2 Pro / AMS HT humidity button; only opens it, sends nothing
+void AMSControl::ShowAmsDryControl(const std::string& ams_id)
+{
+    if (!m_ams_dry_ctr_win || m_ams_dry_ctr_win->IsShown()) return;
+    m_ams_dry_ctr_win->set_ams_id(ams_id);
+    m_ams_dry_ctr_win->CenterOnParent();
+    m_ams_dry_ctr_win->ShowModal();
+}
+
 void AMSControl::UpdateAmsDryControl(MachineObject* obj)
 {
     if (!m_ams_dry_ctr_win->IsShown()) {
