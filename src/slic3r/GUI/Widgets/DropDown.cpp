@@ -253,8 +253,22 @@ std::pair<int, int> DropDown::actionColumn() const
         return {0, 0};
     int right = rowSize.x;
     if (rowSize.y * count > GetSize().y) // position bar
-        right -= 6;
+        right -= FromDIP(6) + FromDIP(2);
     return {right - actionIconWidth - FromDIP(16), right};
+}
+
+wxRect DropDown::scrollbar_rect() const
+{
+    const wxSize size = GetSize();
+    const int height = rowSize.y * count;
+    if (height <= size.y)
+        return {};
+
+    const int width = FromDIP(6);
+    const int margin = FromDIP(2);
+    const int thumb_height = std::min(size.y, std::max(FromDIP(30), int(double(size.y) * size.y / height)));
+    const int thumb_y = int(double(-offset.y) * (size.y - thumb_height) / (height - size.y));
+    return {size.x - width - margin, thumb_y, width, thumb_height};
 }
 
 static void _DrawSplitItem(const wxWindow* w, wxDC& dc, wxString split_text, wxPoint start_pt, int item_width, int item_height)
@@ -327,8 +341,12 @@ void DropDown::render(wxDC &dc)
     int selected_item = selectedItem();
     int hover_index   = hoverIndex();
 
-    // draw hover rectangle
     wxRect rcContent = {{0, offset.y}, rowSize};
+    const wxRect scrollbar = scrollbar_rect();
+    if (!scrollbar.IsEmpty())
+        rcContent.width -= scrollbar.width + FromDIP(2);
+
+    // draw hover rectangle
     if (hover_item >= 0 && (states & StateColor::Hovered) && (hover_index < 0 || !(items[hover_index].style & DD_ITEM_STYLE_SPLIT_ITEM))) {
         rcContent.y += rowSize.y * hover_item;
         if (rcContent.GetBottom() > 0 && rcContent.y < size.y) {
@@ -360,14 +378,10 @@ void DropDown::render(wxDC &dc)
     }
 
     // draw position bar
-    if (rowSize.y * count > size.y) {
-        int    height = rowSize.y * count;
-        wxRect rect = {size.x - 6, -offset.y * size.y / height, 4,
-                       size.y * size.y / height};
+    if (!scrollbar.IsEmpty()) {
         dc.SetPen(wxPen(border_color.defaultColor()));
         dc.SetBrush(wxBrush(*wxLIGHT_GREY));
-        dc.DrawRoundedRectangle(rect, 2);
-        rcContent.width -= 6;
+        dc.DrawRoundedRectangle(scrollbar, scrollbar.width / 2.0);
     }
 
     // draw check icon
@@ -772,8 +786,20 @@ void DropDown::mouseDown(wxMouseEvent& event)
     // Receivce unexcepted LEFT_DOWN on Mac after OnDismiss
     if (!IsShown())
         return;
-    // force calc hover item again
-    mouseMove(event);
+    const wxRect scrollbar = scrollbar_rect();
+    const wxPoint pos = event.GetPosition();
+    const bool in_scrollbar = !scrollbar.IsEmpty() && pos.x >= scrollbar.x && pos.x < GetSize().x &&
+                              pos.y >= 0 && pos.y < GetSize().y;
+    dragging_scrollbar = in_scrollbar && pos.y >= scrollbar.y && pos.y < scrollbar.y + scrollbar.height;
+    if (in_scrollbar) {
+        hover_item = -1;
+        if (!dragging_scrollbar)
+            return;
+        scrollbar_grab_offset = pos.y - scrollbar.y;
+    } else {
+        // Refresh the hovered row only for clicks in the list.
+        mouseMove(event);
+    }
     pressedDown = true;
     CaptureMouse();
     dragStart   = event.GetPosition();
@@ -784,6 +810,7 @@ void DropDown::mouseReleased(wxMouseEvent& event)
     if (pressedDown) {
         dragStart = wxPoint();
         pressedDown = false;
+        dragging_scrollbar = false;
         if (HasCapture())
             ReleaseMouse();
         if (hover_item < 0)
@@ -817,7 +844,7 @@ void DropDown::mouseMove(wxMouseEvent &event)
 {
     wxPoint pt  = event.GetPosition();
 #ifdef __WXOSX__
-    if (mainDropDown) {
+    if (mainDropDown && !dragging_scrollbar) {
         auto size = GetSize();
         if (pt.x < 0 || pt.y < 0 || pt.x >= size.x || pt.y >= size.y) {
             auto diff = GetPosition() - mainDropDown->GetPosition();
@@ -828,14 +855,42 @@ void DropDown::mouseMove(wxMouseEvent &event)
         }
     }
 #endif
+    if (!pressedDown) {
+        const wxRect scrollbar = scrollbar_rect();
+        if (!scrollbar.IsEmpty() && pt.x >= scrollbar.x && pt.x < GetSize().x && pt.y >= 0 && pt.y < GetSize().y) {
+            if (subDropDown && subDropDown->IsShown()) {
+                subDropDown->group.clear();
+                subDropDown->Dismiss();
+            }
+            if (hover_item != -1) {
+                hover_item = -1;
+                UnsetToolTip();
+                paintNow();
+            }
+            return;
+        }
+    }
     if (pressedDown) {
-        wxPoint pt2 = offset + pt - dragStart;
-        wxSize  size = GetSize();
-        dragStart    = pt;
-        if (pt2.y > 0)
-            pt2.y = 0;
-        else if (pt2.y + rowSize.y * int(count) < size.y)
-            pt2.y = size.y - rowSize.y * int(count);
+        wxPoint pt2;
+        const wxSize size = GetSize();
+        if (dragging_scrollbar) {
+            const wxRect scrollbar = scrollbar_rect();
+            const int thumb_range = size.y - scrollbar.height;
+            const int content_range = rowSize.y * int(count) - size.y;
+            if (thumb_range > 0) {
+                const int thumb_y = std::clamp(pt.y - scrollbar_grab_offset, 0, thumb_range);
+                pt2 = wxPoint(0, -int(double(thumb_y) * content_range / thumb_range));
+            } else {
+                pt2 = offset;
+            }
+        } else {
+            pt2 = offset + pt - dragStart;
+            dragStart = pt;
+            if (pt2.y > 0)
+                pt2.y = 0;
+            else if (pt2.y + rowSize.y * int(count) < size.y)
+                pt2.y = size.y - rowSize.y * int(count);
+        }
         if (pt2.y != offset.y) {
             offset = pt2;
             hover_item = -1; // moved
