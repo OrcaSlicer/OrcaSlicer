@@ -473,16 +473,15 @@ void GLGizmoMeshBoolean::generate_new_volume(const bool delete_input, TriangleMe
 
     ModelObject* curr_model_object = m_c->selection_info()->model_object();
 
-    // generate new volume
-    ModelVolume* new_volume = curr_model_object->add_volume(std::move(mesh_result));
+    // generate new volume: mesh_result is in object coordinates, so the new volume keeps its place by itself
+    ModelVolume* old_volume = m_src.mv;
+    ModelVolume* new_volume = curr_model_object->add_volume_from_object_mesh(*old_volume, std::move(mesh_result));
 
     // Remap paintings
     for (const auto& saved_painting : saved_paintings) {
         new_volume->restore_painting(saved_painting, true);
     }
 
-    // assign to new_volume from old_volume
-    ModelVolume* old_volume = m_src.mv;
     std::string suffix;
     switch (m_operation_mode)
     {
@@ -497,13 +496,6 @@ void GLGizmoMeshBoolean::generate_new_volume(const bool delete_input, TriangleMe
         break;
     }
     new_volume->name = old_volume->name + " - " + suffix;
-    new_volume->set_new_unique_id();
-    new_volume->config.apply(old_volume->config);
-    new_volume->set_type(old_volume->type());
-    new_volume->set_material_id(old_volume->material_id());
-    new_volume->set_offset(old_volume->get_transformation().get_offset());
-    //Vec3d translate_z = { 0,0, (new_volume->source.mesh_offset - old_volume->source.mesh_offset).z() };
-    //new_volume->translate(new_volume->get_transformation().get_matrix_no_offset() * translate_z);
     //new_volume->supported_facets.assign(old_volume->supported_facets);
     //new_volume->seam_facets.assign(old_volume->seam_facets);
     //new_volume->mmu_segmentation_facets.assign(old_volume->mmu_segmentation_facets);
