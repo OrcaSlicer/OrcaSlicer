@@ -600,8 +600,8 @@ struct OrcaMqttConnection::Session
                 owner.requests.erase(ready);
             }
             handle_events(mqtt.send(am::v3_1_1::publish_packet{request_topic(request.dev_id), request.payload, am::qos::at_most_once}));
-            // Every request this client publishes passes here, including the agents' own (subscription setup,
-            // pushing stop, file requests), and a held one when it is released.
+            // Every request this client publishes passes here, including the agents' own (the connect
+            // requests, file requests), and a held one when it is released.
             PRINTER_COMM_LOG(PrinterCommLogger::instance().log_mqtt("send", transport_of(config), request.dev_id,
                                                                     PrinterCommLogger::body_for_log(request.payload, 1024 * 1024), 0, 0));
             BOOST_LOG_TRIVIAL(debug) << "OrcaMqtt send: transport=" << transport_of(config) << " dev_id=" << request.dev_id << " bytes=" << request.payload.size();

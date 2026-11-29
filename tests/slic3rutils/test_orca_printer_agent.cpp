@@ -616,7 +616,7 @@ TEST_CASE("connect_printer uses the separately supplied port", "[OrcaPrinterAgen
     agent.disconnect_printer();
 }
 
-TEST_CASE("post-connect sequence is subscribe then 4 requests in order", "[OrcaPrinterAgent]") {
+TEST_CASE("post-connect sequence is subscribe then 3 requests in order", "[OrcaPrinterAgent]") {
     struct SeqProbe : OrcaPrinterAgent {
         using OrcaPrinterAgent::OrcaPrinterAgent;
         std::vector<std::string> calls;
@@ -629,16 +629,38 @@ TEST_CASE("post-connect sequence is subscribe then 4 requests in order", "[OrcaP
         }
     } probe("/tmp");
     probe.run_connect_sequence_for_test("dev-1");
-    REQUIRE(probe.calls.size() == 5);
+    REQUIRE(probe.calls.size() == 4);
     CHECK(probe.calls[0] == "sub:dev-1");
-    CHECK(probe.calls[1].find("\"pushing\"") != std::string::npos);
-    CHECK(probe.calls[1].find("\"start\"")   != std::string::npos);
-    CHECK(probe.calls[2].find("pushall")     != std::string::npos);
-    CHECK(probe.calls[3].find("get_version") != std::string::npos);
-    CHECK(probe.calls[4].find("get_capabilities") != std::string::npos);
-    for (auto& c : probe.calls)
-        if (auto pos = c.find("sequence_id"); pos != std::string::npos)
-            CHECK(c.substr(pos).find("\"2") != std::string::npos);
+    // The ids OPCP's handshake gives the three requests.
+    CHECK(probe.calls[1] == R"({"pushing":{"command":"pushall","sequence_id":"20002","version":1,"push_target":1}})");
+    CHECK(probe.calls[2] == R"({"info":{"command":"get_version","sequence_id":"20003"}})");
+    CHECK(probe.calls[3] == R"({"info":{"command":"get_capabilities","sequence_id":"20004"}})");
+}
+
+// pushing.start and pushing.stop are not this client's to send: a printer reports to every
+// subscriber by itself, and through the Cloud the two are reserved for the Cloud.
+TEST_CASE("a LAN session sends neither pushing.start nor pushing.stop", "[OrcaPrinterAgent]") {
+    orca_mqtt_test::MockBroker broker;
+    OrcaPrinterAgent agent("/tmp");
+    agent.connect_printer(Slic3r::PrinterConnectionParams{"dev-1", "127.0.0.1:" + std::to_string(broker.port()), "", "orcasonar", "code", false, ""});
+
+    REQUIRE(broker.wait_subscribed("device/dev-1/report"));
+    REQUIRE(broker.wait_publishes(3)); // the connect requests
+
+    // Disconnecting flushes what is queued and ends with the UNSUBSCRIBE, so every
+    // request of the session has reached the broker once the topic is gone.
+    agent.disconnect_printer();
+    REQUIRE(broker.wait_unsubscribed("device/dev-1/report"));
+
+    const std::vector<std::string> requests = broker.received_requests();
+    REQUIRE(requests.size() == 3);
+    CHECK(requests[0].find("\"pushall\"") != std::string::npos);
+    CHECK(requests[1].find("\"get_version\"") != std::string::npos);
+    CHECK(requests[2].find("\"get_capabilities\"") != std::string::npos);
+    for (const std::string& request : requests) {
+        CHECK(request.find("\"start\"") == std::string::npos);
+        CHECK(request.find("\"stop\"") == std::string::npos);
+    }
 }
 
 // Hidden: spawns the connect worker and attempts a real (failing) connect.
@@ -706,7 +728,7 @@ TEST_CASE("send_message_to_printer publishes on the LAN connection", "[OrcaPrint
     CHECK(agent.send_message_to_printer("dev-1", R"({"print":{"command":"pause","sequence_id":"20007"}})", 0, 0)
           == BAMBU_NETWORK_SUCCESS);
 
-    // on_connected also publishes 4 requests; poll until "pause" specifically shows up.
+    // on_connected also publishes 3 requests; poll until "pause" specifically shows up.
     bool saw_pause = false;
     for (int i = 0; i < 150 && !saw_pause; ++i) {
         for (const auto& r : broker.received_requests())

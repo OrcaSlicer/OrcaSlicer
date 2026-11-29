@@ -222,18 +222,16 @@ protected:
 
     // Test hook: the ws:// URL connect_printer built for the current LAN session ("" if none).
     std::string lan_connection_target() const;
-    // Shared post-connect sequence: SUBSCRIBE, then pushing.start, pushall,
+    // Shared post-connect sequence: SUBSCRIBE, then pushing.pushall,
     // info.get_version, info.get_capabilities. Runs identically on LAN and cloud.
     void on_connected(const std::string& dev_id, OrcaMqttConnection* conn, uint64_t generation);
 
     // The post-connect command sequence, factored behind a seam so a test can
-    // observe the SUBSCRIBE + 4 request payloads without a live OrcaMqttConnection.
+    // observe the SUBSCRIBE + 3 request payloads without a live OrcaMqttConnection.
     virtual void emit_connect_sequence(const std::string& dev_id,
                                        std::function<void(const std::string&)> subscribe,
                                        std::function<void(const std::string&)> request);
     static std::string seq(int n); // decimal string in the OrcaSlicer 20000..29999 band
-    static std::string build_pushing_start(const std::string& sequence_id);
-    static std::string build_pushing_stop(const std::string& sequence_id);
     static std::string build_pushall(const std::string& sequence_id);
     static std::string build_get_version(const std::string& sequence_id);
     static std::string build_get_capabilities(const std::string& sequence_id);
