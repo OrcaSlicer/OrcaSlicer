@@ -1493,6 +1493,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Default bed type");
     def->tooltip = L("Default bed type for the printer (supports both numeric and string format).");
     def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionString());
 
     def = this->add("custom_bed_plate_id", coString);
     def->label = L("Custom build plate");
@@ -1513,7 +1514,6 @@ void PrintConfigDef::init_fff_params()
     def->tooltip = L("Per-filament JSON map of third-party build plate bed temperatures ([first_layer, other_layers]).");
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionStrings{"{}"});
-    def->set_default_value(new ConfigOptionString());
 
     // BBS
     def             = this->add("first_layer_print_sequence", coInts);
