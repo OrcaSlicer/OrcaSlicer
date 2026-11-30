@@ -4452,7 +4452,6 @@ std::string GUI_App::resolve_printer_agent_id(const std::string& stored_id) cons
 std::vector<std::shared_ptr<IPrinterAgent>> GUI_App::discovery_candidates()
 {
     // The factory's cached instances, so the live agent and the discovering one are the same object.
-    // Agents nobody has created yet are not created just to ask whether they scan.
     return NetworkAgentFactory::get_discovery_candidates(
         [this](const std::string& agent_id) {
             return m_agent->get_cloud_agent(agent_id == BBL_PRINTER_AGENT_ID ? BBL_CLOUD_PROVIDER : ORCA_CLOUD_PROVIDER);

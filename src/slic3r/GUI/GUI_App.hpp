@@ -453,8 +453,8 @@ public:
     // "disabled_discovery_agents" setting lists, and on the live agent. Starts the agents that
     // joined and stops the ones that left, so call it after the registry or the live agent changes.
     void refresh_discovery_agents();
-    // The agents that scan the LAN, as {id, display name}: the built-in ones, then the ones already
-    // created. These are the agents the "disabled_discovery_agents" setting can turn off.
+    // The registered agents that scan the LAN, as {id, display name}: the agents the
+    // "disabled_discovery_agents" setting can turn off.
     std::vector<std::pair<std::string, std::string>> lan_discovery_agents();
 
     std::string resolve_printer_agent_id(const std::string& stored_id) const;

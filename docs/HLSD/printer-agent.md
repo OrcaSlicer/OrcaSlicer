@@ -183,8 +183,15 @@ loaded, because its discovery runs inside the plug-in. The Moonraker family does
 the host the user configured in the preset. A Python agent opts in by overriding `discovers_on_lan()`;
 without it, the agent discovers only while it is the active agent, as before.
 
-`NetworkAgent::sync_discovery()` takes the registered agents (taken from the factory's cache, so the
-active agent and the discovering agent are the same object) and makes the discovering set: each agent
+`NetworkAgentFactory::get_discovery_candidates()` returns every registered agent, creating the ones that
+do not exist yet, so an agent that scans discovers without a preset having selected it: a built-in one
+from startup, a Python one once its plugin has loaded and registered it. `discovers_on_lan()` is the only
+thing that says whether an agent scans. Creating the agents is cheap: the built-in constructors do no
+I/O and start no threads, and a Python agent's factory returns the capability object its plugin
+already loaded.
+
+`NetworkAgent::sync_discovery()` takes those agents (from the factory's cache, so the active agent and
+the discovering agent are the same object) and makes the discovering set: each agent
 that scans and is not disabled, plus the active agent. Agents that join are started, agents that leave are
 stopped, and the others are left running, so an agent switch never stops or re-registers another
 agent's discovery. `GUI_App::refresh_discovery_agents()` calls it at startup, after an agent switch,
@@ -200,8 +207,8 @@ The `disabled_discovery_agents` app setting turns a scanning agent's background 
 agent ids joined by `;` and is empty by default, so every scanning agent discovers. It does not affect
 an active agent that only reports its configured host. Preferences shows it on the Online tab under
 Printer discovery as one checkbox per agent whose `discovers_on_lan()` is true, checked while it
-discovers: the Orca agent, the Bambu agent while its network plug-in is loaded, and any agent already
-created that scans, such as a Python agent once it is in use.
+discovers: the Orca agent, the Bambu agent while its network plug-in is loaded, and any Python agent
+that opts in.
 
 `DeviceManager::on_machine_alive()` receives the id of the agent that found the device and uses it
 instead of the active agent. A discovery never takes over a device that another agent owns, whether the

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <functional>
+#include <map>
 #include <memory>
 #include <set>
 #include <string>
@@ -306,17 +307,16 @@ TEST_CASE("Stopping all discovery can spare one agent", "[NetworkDiscovery]")
 }
 
 namespace {
-int s_constructed = 0;
+// Constructions per agent id: the registry outlives each test, so counts are kept per id.
+std::map<std::string, int> s_constructed;
 
-void register_counting_agent(const std::string& id, bool scans, bool scans_on_lan)
+void register_counting_agent(const std::string& id, bool scans)
 {
     NetworkAgentFactory::register_printer_agent(
-        id, id,
-        [id, scans](std::shared_ptr<ICloudServiceAgent>, const std::string&) -> std::shared_ptr<IPrinterAgent> {
-            ++s_constructed;
+        id, id, [id, scans](std::shared_ptr<ICloudServiceAgent>, const std::string&) -> std::shared_ptr<IPrinterAgent> {
+            ++s_constructed[id];
             return std::make_shared<DiscoverySource>(id, scans);
-        },
-        scans_on_lan);
+        });
 }
 
 struct CacheGuard
@@ -325,34 +325,34 @@ struct CacheGuard
 };
 } // namespace
 
-TEST_CASE("Refreshing discovery candidates does not create an uncached agent", "[NetworkDiscovery]")
+TEST_CASE("Every registered agent is a discovery candidate and discovers_on_lan alone decides", "[NetworkDiscovery]")
 {
     const CacheGuard guard;
-    register_counting_agent("candidate-uncached", true, false);
-    register_counting_agent("candidate-builtin-scanner", true, true);
-    register_counting_agent("candidate-opt-in", true, false);
+    NetworkAgentFactory::clear_printer_agent_cache();
+    register_counting_agent("candidate-unselected-scanner", true);
+    register_counting_agent("candidate-unselected-quiet", false);
+    s_constructed.clear();
 
-    s_constructed   = 0;
     const auto none = [](const std::string&) { return std::shared_ptr<ICloudServiceAgent>(); };
     const auto find = [](const auto& agents, const std::string& id) {
         return std::any_of(agents.begin(), agents.end(), [&](const auto& a) { return a->get_agent_info().id == id; });
     };
 
+    // Nothing selected either agent: both are still candidates, created once.
     auto candidates = NetworkAgentFactory::get_discovery_candidates(none, "");
-    CHECK(s_constructed == 1);
-    CHECK(find(candidates, "candidate-builtin-scanner"));
-    CHECK_FALSE(find(candidates, "candidate-uncached"));
-    CHECK_FALSE(find(candidates, "candidate-opt-in"));
+    CHECK(find(candidates, "candidate-unselected-scanner"));
+    CHECK(find(candidates, "candidate-unselected-quiet"));
+    CHECK(s_constructed["candidate-unselected-scanner"] == 1);
+    CHECK(s_constructed["candidate-unselected-quiet"] == 1);
 
-    // Once a plugin-style agent exists in the cache (it was selected), it joins and may discover.
-    REQUIRE(NetworkAgentFactory::create_printer_agent_by_id("candidate-opt-in", nullptr, "") != nullptr);
+    // Asking again reuses the cached objects.
     candidates = NetworkAgentFactory::get_discovery_candidates(none, "");
-    CHECK(s_constructed == 2);
-    CHECK(find(candidates, "candidate-opt-in"));
-    CHECK_FALSE(find(candidates, "candidate-uncached"));
+    CHECK(s_constructed["candidate-unselected-scanner"] == 1);
+    CHECK(s_constructed["candidate-unselected-quiet"] == 1);
 
+    // discovers_on_lan() alone decides: the scanner discovers, the other one does not.
     NetworkAgent network(nullptr, nullptr);
     network.sync_discovery(candidates, {});
-    CHECK(network.is_discovering("candidate-opt-in"));
-    CHECK_FALSE(network.is_discovering("candidate-uncached"));
+    CHECK(network.is_discovering("candidate-unselected-scanner"));
+    CHECK_FALSE(network.is_discovering("candidate-unselected-quiet"));
 }

@@ -266,8 +266,9 @@ void PrinterAgentPluginCapability::RegisterBindings(pybind11::module_& module)
              "Return True on success.")
         .def("discovers_on_lan", &PrinterAgentPluginCapability::discovers_on_lan,
              "Optional. Return True when start_discovery() scans the network for printers, so the host\n"
-             "also runs it in the background while this agent is not the selected one. The default is\n"
-             "False: discovery then runs only while this agent is selected.")
+             "runs it in the background once the plugin is loaded, also while this agent is not the\n"
+             "selected one, unless the user turned it off in Preferences. The default is False: discovery\n"
+             "then runs only while this agent is selected.")
         .def("bind_detect", &PrinterAgentPluginCapability::bind_detect, py::arg("dev_ip"), py::arg("sec_link"),
              py::arg("detect"),
              "Required. Called when the user adds a printer by IP address dev_ip; the host passes\n"
