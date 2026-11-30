@@ -460,6 +460,8 @@ public:
     // Discover on every registered printer agent that scans the LAN, except the ones the
     // "disabled_discovery_agents" setting lists, and on the live agent. Starts the agents that
     // joined and stops the ones that left, so call it after the registry or the live agent changes.
+    // With printer agents off only the live agent discovers, when should_start_ssdp_discovery() says;
+    // an open printer picker also starts the live agent's scan.
     void refresh_discovery_agents();
     // The registered agents that scan the LAN, as {id, display name}: the agents the
     // "disabled_discovery_agents" setting can turn off.
@@ -992,6 +994,8 @@ private:
     // and the plugin load/unload callbacks (init_plugin_gui_wiring).
     void refresh_printer_agent_dropdown();
     void set_live_printer_agent(std::shared_ptr<IPrinterAgent> agent); // null clears the selection
+    // With printer agents off, whether the live agent's background scan runs.
+    bool should_start_ssdp_discovery();
 
     bool            config_wizard_startup();
 	void            check_updates(const bool verbose);

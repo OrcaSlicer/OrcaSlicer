@@ -1,4 +1,6 @@
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <functional>
@@ -15,6 +17,7 @@
 #include "slic3r/Utils/MoonrakerPrinterAgent.hpp"
 #include "slic3r/Utils/NetworkAgent.hpp"
 #include "slic3r/Utils/NetworkAgentFactory.hpp"
+#include "slic3r/Utils/OrcaCloudServiceAgent.hpp"
 
 using namespace Slic3r;
 
@@ -50,7 +53,14 @@ public:
         return 0;
     }
 
+    void set_cloud_agent(std::shared_ptr<ICloudServiceAgent> cloud) override
+    {
+        if (cloud)
+            ++cloud_agents_set;
+    }
+
     bool scans;
+    int cloud_agents_set{0};
     bool discovering{false};
     int starts{0};
     int stops{0};
@@ -111,15 +121,11 @@ TEST_CASE("A disabled agent does not start discovery", "[NetworkDiscovery]")
     auto a = std::make_shared<DiscoverySource>("agent-a");
     auto b = std::make_shared<DiscoverySource>("agent-b");
 
-    SECTION("Not live")
-    {
-        rig.network.sync_discovery(Agents{a, b}, {"agent-b"});
-    }
-    SECTION("Live")
-    {
+    const bool live = GENERATE(false, true);
+    CAPTURE(live);
+    if (live)
         rig.network.set_printer_agent(b);
-        rig.network.sync_discovery(Agents{a, b}, {"agent-b"});
-    }
+    rig.network.sync_discovery(Agents{a, b}, {"agent-b"});
 
     CHECK(a->discovering);
     CHECK_FALSE(b->discovering);
@@ -193,31 +199,28 @@ TEST_CASE("Events from a torn-down agent are dropped", "[NetworkDiscovery]")
     outgoing("queued-before");
     REQUIRE(rig.pending.size() == 1);
 
-    SECTION("It leaves the discovering set")
-    {
+    const std::string teardown = GENERATE(as<std::string>{}, "it leaves the discovering set", "it is disabled",
+                                          "it stops scanning, as when the plug-in unloads", "it is deregistered",
+                                          "discovery stops everywhere");
+    CAPTURE(teardown);
+    if (teardown == "it leaves the discovering set") {
         rig.network.sync_discovery(Agents{b}, {});
-    }
-    SECTION("It is disabled")
-    {
+    } else if (teardown == "it is disabled") {
         rig.network.sync_discovery(Agents{a, b}, {"agent-a"});
-    }
-    SECTION("It stops scanning, as when the plug-in unloads")
-    {
+    } else if (teardown == "it stops scanning, as when the plug-in unloads") {
         a->scans = false;
         rig.network.sync_discovery(Agents{a, b}, {});
-    }
-    SECTION("It is deregistered")
-    {
+    } else if (teardown == "it is deregistered") {
         rig.network.stop_discovery("agent-a");
-    }
-    SECTION("Discovery stops everywhere")
-    {
+    } else {
         rig.network.stop_all_discovery();
-        CHECK_FALSE(b->discovering);
     }
 
     CHECK_FALSE(a->discovering);
     CHECK(a->stops == 1);
+    CHECK_FALSE(rig.network.is_discovering("agent-a"));
+    // Only stopping everywhere touches the other agent.
+    CHECK(b->discovering == (teardown != "discovery stops everywhere"));
 
     rig.run_pending();
     outgoing("late");
@@ -300,6 +303,133 @@ TEST_CASE("A disabled live agent discovers while a picker requests it", "[Networ
     CHECK_FALSE(rig.network.is_discovering("agent-a"));
 }
 
+TEST_CASE("With printer agents off only the live agent discovers", "[NetworkDiscovery]")
+{
+    Rig rig;
+    auto live  = std::make_shared<DiscoverySource>("agent-live");
+    auto other = std::make_shared<DiscoverySource>("agent-other");
+    rig.network.set_printer_agent(live);
+
+    // Without its background scan (the Orca agent with no printer of its own) only an open picker scans.
+    rig.network.sync_discovery(Agents{live, other}, {}, /*every_agent=*/false, /*live_scan=*/false);
+    CHECK_FALSE(live->discovering);
+    CHECK(other->starts == 0);
+
+    // With its background scan the live agent scans on its own, and the disabled list does not apply.
+    rig.network.sync_discovery(Agents{live, other}, {"agent-live"}, false, true);
+    CHECK(live->discovering);
+    CHECK(other->starts == 0);
+    CHECK_FALSE(rig.network.is_discovering("agent-other"));
+}
+
+TEST_CASE("With printer agents off a scan the picker started keeps running after it closes", "[NetworkDiscovery]")
+{
+    Rig rig;
+    auto live = std::make_shared<DiscoverySource>("agent-live");
+    rig.network.set_printer_agent(live);
+
+    rig.network.set_live_discovery_requested(true);
+    rig.network.sync_discovery({}, {}, /*every_agent=*/false, /*live_scan=*/false);
+    REQUIRE(live->discovering);
+
+    rig.network.set_live_discovery_requested(false);
+    rig.network.sync_discovery({}, {}, false, false);
+    CHECK(live->discovering);
+    CHECK(live->starts == 1);
+    CHECK(live->stops == 0);
+    CHECK(rig.network.is_discovering("agent-live"));
+}
+
+TEST_CASE("With printer agents off an agent switch leaves the old scan running and drops its events", "[NetworkDiscovery]")
+{
+    Rig rig;
+    auto old_live = std::make_shared<DiscoverySource>("agent-old");
+    auto new_live = std::make_shared<DiscoverySource>("agent-new");
+    rig.network.set_printer_agent(old_live);
+    rig.network.sync_discovery({}, {}, /*every_agent=*/false, /*live_scan=*/true);
+    REQUIRE(old_live->discovering);
+    auto early = old_live->discovery_callback;
+    early("queued-before-switch");
+    REQUIRE(rig.pending.size() == 1);
+
+    rig.network.set_printer_agent(new_live);
+    rig.network.sync_discovery({}, {}, false, false);
+    CHECK(old_live->discovering);
+    CHECK(old_live->stops == 0);
+    CHECK(old_live->discovery_callback == nullptr);
+    CHECK_FALSE(rig.network.is_discovering("agent-old"));
+    CHECK_FALSE(new_live->discovering);
+    rig.run_pending();
+    early("after-switch");
+    CHECK(rig.pending.empty());
+    CHECK(rig.delivered.empty());
+
+    // Live again, it reports again without its background scan or a picker.
+    rig.network.set_printer_agent(old_live);
+    rig.network.sync_discovery({}, {}, false, false);
+    CHECK(rig.network.is_discovering("agent-old"));
+    REQUIRE(old_live->discovery_callback != nullptr);
+    old_live->discovery_callback("live-again");
+    rig.run_pending();
+    REQUIRE(rig.delivered.size() == 1);
+    CHECK(rig.delivered[0].second == "live-again");
+
+    // Stopping all discovery also stops a scan that was left running.
+    rig.network.set_printer_agent(new_live);
+    rig.network.sync_discovery({}, {}, false, false);
+    REQUIRE(old_live->discovering);
+    rig.network.stop_all_discovery();
+    CHECK_FALSE(old_live->discovering);
+    CHECK(old_live->stops == 1);
+}
+
+TEST_CASE("A scan left running is stopped when it is not wanted or its agent is deregistered", "[NetworkDiscovery]")
+{
+    Rig rig;
+    auto old_live = std::make_shared<DiscoverySource>("agent-old");
+    auto new_live = std::make_shared<DiscoverySource>("agent-new");
+    rig.network.set_printer_agent(old_live);
+    rig.network.sync_discovery({}, {}, /*every_agent=*/false, /*live_scan=*/true);
+    rig.network.set_printer_agent(new_live);
+    rig.network.sync_discovery({}, {}, false, true);
+    REQUIRE(old_live->discovering);
+    REQUIRE(old_live->stops == 0);
+
+    const std::string way = GENERATE(as<std::string>{}, "printer agents turned on with it disabled", "it is deregistered");
+    CAPTURE(way);
+    if (way == "it is deregistered")
+        rig.network.stop_discovery("agent-old");
+    else
+        rig.network.sync_discovery(Agents{old_live, new_live}, {"agent-old"});
+
+    CHECK_FALSE(old_live->discovering);
+    CHECK(old_live->stops == 1);
+    CHECK_FALSE(rig.network.is_discovering("agent-old"));
+    CHECK(new_live->discovering);
+}
+
+TEST_CASE("Turning printer agents on and off starts and stops the other agents' discovery", "[NetworkDiscovery]")
+{
+    Rig rig;
+    auto live  = std::make_shared<DiscoverySource>("agent-live");
+    auto other = std::make_shared<DiscoverySource>("agent-other");
+    rig.network.set_printer_agent(live);
+
+    rig.network.sync_discovery(Agents{live, other}, {}, /*every_agent=*/false, /*live_scan=*/true);
+    CHECK(live->discovering);
+    CHECK_FALSE(other->discovering);
+
+    rig.network.sync_discovery(Agents{live, other}, {});
+    CHECK(live->discovering);
+    CHECK(other->discovering);
+
+    rig.network.sync_discovery(Agents{live, other}, {}, false, true);
+    CHECK(live->discovering);
+    CHECK(live->starts == 1);
+    CHECK_FALSE(other->discovering);
+    CHECK(other->stops == 1);
+}
+
 TEST_CASE("Stopping all discovery can spare one agent", "[NetworkDiscovery]")
 {
     Rig rig;
@@ -326,18 +456,44 @@ void register_counting_agent(const std::string& id, bool scans)
         });
 }
 
-struct CacheGuard
+// The registry is process-wide, so the test's agents leave with it and the cache is cleared.
+struct CountingAgents
 {
-    ~CacheGuard() { NetworkAgentFactory::clear_printer_agent_cache(); }
+    CountingAgents() { NetworkAgentFactory::clear_printer_agent_cache(); }
+    ~CountingAgents()
+    {
+        for (const std::string& id : ids)
+            NetworkAgentFactory::unregister_printer_agent(id);
+        NetworkAgentFactory::clear_printer_agent_cache();
+    }
+    CountingAgents(const CountingAgents&)            = delete;
+    CountingAgents& operator=(const CountingAgents&) = delete;
+
+    void add(const std::string& id, bool scans)
+    {
+        register_counting_agent(id, scans);
+        ids.push_back(id);
+    }
+    // Only this test's agents: other tests leave the built-in agents registered, and the Orca agent's
+    // discovery would start a real scan.
+    Agents own(const Agents& candidates) const
+    {
+        Agents result;
+        for (const auto& agent : candidates)
+            if (std::find(ids.begin(), ids.end(), agent->get_agent_info().id) != ids.end())
+                result.push_back(agent);
+        return result;
+    }
+
+    std::vector<std::string> ids;
 };
 } // namespace
 
 TEST_CASE("Every registered agent is created up front and discovers_on_lan alone decides", "[NetworkDiscovery]")
 {
-    const CacheGuard guard;
-    NetworkAgentFactory::clear_printer_agent_cache();
-    register_counting_agent("candidate-unselected-scanner", true);
-    register_counting_agent("candidate-unselected-quiet", false);
+    CountingAgents agents;
+    agents.add("candidate-unselected-scanner", true);
+    agents.add("candidate-unselected-quiet", false);
     s_constructed.clear();
 
     const auto none = [](const std::string&) { return std::shared_ptr<ICloudServiceAgent>(); };
@@ -364,17 +520,16 @@ TEST_CASE("Every registered agent is created up front and discovers_on_lan alone
 
     // discovers_on_lan() alone decides: the scanner discovers, the other one does not.
     NetworkAgent network(nullptr, nullptr);
-    network.sync_discovery(candidates, {});
+    network.sync_discovery(agents.own(candidates), {});
     CHECK(network.is_discovering("candidate-unselected-scanner"));
     CHECK_FALSE(network.is_discovering("candidate-unselected-quiet"));
 }
 
 TEST_CASE("Only agents handed out for use are disconnected when the cache lets them go", "[NetworkDiscovery]")
 {
-    const CacheGuard guard;
-    NetworkAgentFactory::clear_printer_agent_cache();
-    register_counting_agent("disconnect-discovery-only", true);
-    register_counting_agent("disconnect-selected", true);
+    CountingAgents agents;
+    agents.add("disconnect-discovery-only", true);
+    agents.add("disconnect-selected", true);
 
     const auto none = [](const std::string&) { return std::shared_ptr<ICloudServiceAgent>(); };
     NetworkAgentFactory::create_printer_agents(none, "");
@@ -396,4 +551,23 @@ TEST_CASE("Only agents handed out for use are disconnected when the cache lets t
     NetworkAgentFactory::clear_printer_agent_cache();
     CHECK(discovery_only->disconnects == 0);
     CHECK(selected->disconnects == 1);
+}
+
+TEST_CASE("Rebuilt networking hands each cached agent the new cloud agent", "[NetworkDiscovery]")
+{
+    CountingAgents agents;
+    agents.add("cloud-refresh-agent", true);
+    const auto cloud      = std::make_shared<OrcaCloudServiceAgent>("");
+    const auto with_cloud = [&](const std::string&) { return std::static_pointer_cast<ICloudServiceAgent>(cloud); };
+
+    NetworkAgentFactory::create_printer_agents(with_cloud, "");
+    const auto own = agents.own(NetworkAgentFactory::get_discovery_candidates());
+    REQUIRE(own.size() == 1);
+    const auto agent = std::dynamic_pointer_cast<DiscoverySource>(own.front());
+    REQUIRE(agent != nullptr);
+    const int handed = agent->cloud_agents_set;
+
+    // Rebuilt networking has a new cloud agent, which the cached agent is handed, though nothing selected it.
+    NetworkAgentFactory::create_printer_agents(with_cloud, "");
+    CHECK(agent->cloud_agents_set == handed + 1);
 }

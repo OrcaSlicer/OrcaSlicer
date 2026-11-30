@@ -242,14 +242,25 @@ each command hands its agent, so moving a builder cannot change what a printer r
 
 ## Discovery
 
-Every registered printer agent that scans the LAN discovers at the same time, whether or not it is the
-active agent, and each device it finds is recorded under that agent.
+With the `use_printer_agents` app setting on, every registered printer agent that scans the LAN
+discovers at the same time, whether or not it is the active agent, and each device it finds is recorded
+under that agent.
+
+With the setting off (the default) only the active agent discovers. The Orca agent scans in the
+background once one of its printers is configured, and otherwise from when the printer picker is first
+opened; any other active agent always discovers. When another agent goes live, the old one's scan is left
+running with its events dropped, and it reports again once it is live again, since stopping a scan can
+wait on the agent's thread. Every agent is still created up front, as described below, but no other
+agent is started for discovery, and the `disabled_discovery_agents` setting does not apply and is not
+shown in Preferences.
+`GUI_App::refresh_discovery_agents()` picks the mode, and turning the setting on or off applies it at
+once. The rest of this section describes the setting on.
 
 `IPrinterAgent::discovers_on_lan()` says whether `start_discovery()` really scans. It defaults to
 false. The Orca agent returns true. The Bambu agent returns true only while the network plug-in is
 loaded, because its discovery runs inside the plug-in. The Moonraker family does not scan: it reports
 the host the user configured in the preset. A Python agent opts in by overriding `discovers_on_lan()`;
-without it, the agent discovers only while it is the active agent, as before.
+without it, the agent discovers only while it is the active agent.
 
 Every registered printer agent exists up front. `NetworkAgentFactory::create_printer_agents()` creates
 the built-in ones when `GUI_App::on_init_network()` builds networking, and hands each cached built-in
@@ -265,7 +276,9 @@ unloaded, since the others never connected.
 
 `NetworkAgent::sync_discovery()` takes those agents (from the factory's cache, so the active agent and
 the discovering agent are the same object) and makes the discovering set: each agent
-that scans and is not disabled, plus the active agent. Agents that join are started, agents that leave are
+that scans and is not disabled, plus the active agent when it does not scan, so it reports its
+configured host. A scanning active agent that is disabled joins only while a printer picker asks for
+devices (`set_live_discovery_requested()`). Agents that join are started, agents that leave are
 stopped, and the others are left running, so an agent switch never stops or re-registers another
 agent's discovery. `GUI_App::refresh_discovery_agents()` calls it at startup, after an agent switch,
 after the network plug-in is reloaded, and when a Python printer agent is registered or deregistered.
@@ -273,20 +286,27 @@ after the network plug-in is reloaded, and when a Python printer agent is regist
 Each discovering agent has its own SSDP callback, which carries the agent's id, and its own session
 token. A callback only queues work onto the UI thread while its session is alive, and the queued work
 checks the session again, so nothing from an agent fires after it was stopped, replaced, deregistered
-or its `NetworkAgent` destroyed. Shutdown clears the listener first and then stops every discovering
-agent.
+or its `NetworkAgent` destroyed. Shutdown stops every discovering agent except the Bambu agent, whose
+plug-in scan is stopped only on Windows. Nothing clears the listener at shutdown (only a network
+plug-in reload does); an event that still arrives is dropped because the listener checks
+`GUI_App::is_closing()`, and every session expires when the `NetworkAgent` is destroyed.
 
 The `disabled_discovery_agents` app setting turns a scanning agent's background discovery off. It holds
 agent ids joined by `;` and is empty by default, so every scanning agent discovers. It does not affect
-an active agent that only reports its configured host. Preferences shows it on the Online tab under
-Printer discovery as one checkbox per agent whose `discovers_on_lan()` is true, checked while it
-discovers: the Orca agent, the Bambu agent while its network plug-in is loaded, and any Python agent
-that opts in.
+an active agent that only reports its configured host. While printer agents are on, Preferences shows it
+on the Online tab under Printer discovery as one checkbox per agent whose `discovers_on_lan()` is true,
+checked while it discovers: the Orca agent, the Bambu agent while its network plug-in is loaded, and any
+Python agent that opts in.
 
 `DeviceManager::on_machine_alive()` receives the id of the agent that found the device and uses it
-instead of the active agent. A discovery never takes over a device that another agent owns, whether the
-device is in the local list or saved in the app config; it is logged and ignored. A device with no owner
-takes the finder as its owner. Changing the owner is deliberate and goes through
+instead of the active agent. A discovery does not take over a device that another agent owns: one saved
+in the app config, one in that agent's cloud list, or one in the local list. The active agent is the
+exception for two of them. It takes over a local record another agent only found, one that is not
+connected and not saved under that agent, so arrival order does not decide which agent owns a printer
+they both find. It also takes over a cloud record, which is owned by whichever agent was active when the
+list was fetched, and nothing fetches the list again on an agent switch. A refused discovery is logged
+once per device and agent, then ignored. A device with no owner takes the finder as
+its owner. Changing the owner is deliberate and goes through
 `DeviceManager::insert_local_device()`, called for the agent the user selected. `clear_other_devices()`
 removes only devices with no owner, so an agent switch keeps what the other agents discovered.
 
@@ -338,6 +358,15 @@ nozzle preset for an unknown model, nor an arbitrary nozzle variant for a recogn
 registered with `NetworkAgentFactory` and handed out as the printer agent when its agent ID is selected.
 The plugin receives the selected `ICloudServiceAgent` through `set_cloud_agent()` just like a built-in
 printer agent.
+
+When a plugin starts to unload, its capability is marked as unloading before its calls are drained and
+its module is released. From then on every `IPrinterAgent` method of the capability answers with the
+value of a missing agent instead of calling into Python, so the host can keep holding the agent, as a
+deferred deregistration or a discovery refresh does. The guard has two limits. A call that is already
+inside Python when the mark is set is waited for only 2 s before the module is released. And when the
+unload runs on a worker thread, the deregistration is deferred to the UI thread and runs after the
+mark, so the plugin never receives the `disconnect_printer()` or `start_discovery(False)` that
+deregistration sends; a plugin must not rely on them to release its connections or threads.
 
 Python plugins must implement the core communication and lifecycle methods required by the interface,
 including agent metadata, printer connection, discovery callbacks, and the two message-send methods.

@@ -167,8 +167,13 @@ public:
     // Make `candidates` (normally every registered agent) the set that discovers: each agent that
     // scans and is not in `disabled_agent_ids`, plus the live agent, which reports its configured
     // host. Starts the agents that join and stops the ones that leave; the rest keep running.
+    // Without `every_agent` (printer agents off) only the live agent discovers: when `live_scan` says
+    // its background scan runs, or once a picker has asked. When another agent goes live, the old
+    // one's scan is left running with its events dropped, and it reports again once it is live again.
     void sync_discovery(const std::vector<std::shared_ptr<IPrinterAgent>>& candidates,
-                        const std::set<std::string>& disabled_agent_ids);
+                        const std::set<std::string>&                       disabled_agent_ids,
+                        bool                                               every_agent = true,
+                        bool                                               live_scan   = true);
     // Stop every discovering agent except `except_agent_id` and drop its callback.
     void stop_all_discovery(const std::string& except_agent_id = std::string());
     // Count the live agent as discovering even if its scan is disabled, while a picker asks for
@@ -251,11 +256,16 @@ private:
         std::shared_ptr<IPrinterAgent> agent;
         // Callbacks hold it weakly; replacing or dropping it invalidates everything already queued.
         std::shared_ptr<int> session;
+        // Started as the live agent with printer agents off: an agent switch detaches it instead of stopping it.
+        bool live_only{false};
     };
+    // The scans an agent switch left running with printer agents off, by agent id.
+    std::map<std::string, std::weak_ptr<IPrinterAgent>> m_left_running;
 
     void apply_printer_callbacks(const std::shared_ptr<IPrinterAgent>& printer_agent,
                                  const PrinterCallbacks& callbacks);
     void apply_discovery_callback(const std::string& agent_id, DiscoveryEntry& entry);
+    static void stop_left_running(const std::weak_ptr<IPrinterAgent>& agent);
     void stop_discovery_entry(DiscoveryEntry& entry);
     std::map<std::string, DiscoveryEntry> m_discovery;
     DiscoveryFn m_discovery_fn;

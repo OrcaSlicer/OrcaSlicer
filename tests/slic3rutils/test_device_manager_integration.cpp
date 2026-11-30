@@ -369,6 +369,95 @@ TEST_CASE("An agent switch keeps the devices the other agents discovered", "[Dev
     CHECK(rig.manager.get_local_machine("late-device-found-by-a")->printer_agent_id == "discovery-agent-a");
 }
 
+TEST_CASE("The live agent takes over a device another agent only found", "[DeviceManager][integration]")
+{
+    TwoDiscoveringAgents rig; // agent a is live
+    // A device saved before agents were recorded has no owner, so it counts as only found.
+    const bool saved_without_owner = GENERATE(false, true);
+    CAPTURE(saved_without_owner);
+    if (saved_without_owner) {
+        BBLocalMachine saved;
+        saved.dev_id = "contested-device";
+        saved.dev_ip = "192.0.2.60";
+        rig.app_config.config.update_local_machine(saved);
+    }
+    rig.agent_b->deliver_discovery(discovery_payload("contested-device", "192.0.2.60"));
+    REQUIRE(rig.manager.get_local_machine("contested-device") != nullptr);
+    REQUIRE(rig.manager.get_local_machine("contested-device")->printer_agent_id == "discovery-agent-b");
+
+    rig.agent_a->deliver_discovery(discovery_payload("contested-device", "192.0.2.61"));
+    MachineObject* object = rig.manager.get_local_machine("contested-device");
+    REQUIRE(object != nullptr);
+    CHECK(object->printer_agent_id == "discovery-agent-a");
+    CHECK(object->get_dev_ip() == "192.0.2.61");
+    CHECK(rig.manager.get_my_machine_list("discovery-agent-b").empty());
+}
+
+TEST_CASE("The live agent leaves another agent's saved or connected device alone", "[DeviceManager][integration]")
+{
+    TwoDiscoveringAgents rig; // agent a is live
+    rig.agent_b->deliver_discovery(discovery_payload("held-device", "192.0.2.62"));
+    REQUIRE(rig.manager.get_local_machine("held-device") != nullptr);
+
+    const std::string held = GENERATE(as<std::string>{}, "saved", "connected");
+    CAPTURE(held);
+    if (held == "saved") {
+        BBLocalMachine saved;
+        saved.dev_id           = "held-device";
+        saved.dev_ip           = "192.0.2.62";
+        saved.printer_agent_id = "discovery-agent-b";
+        rig.app_config.config.update_local_machine(saved);
+    } else {
+        rig.manager.set_local_selected_machine("held-device");
+    }
+
+    rig.agent_a->deliver_discovery(discovery_payload("held-device", "192.0.2.63"));
+    MachineObject* object = rig.manager.get_local_machine("held-device");
+    REQUIRE(object != nullptr);
+    CHECK(object->printer_agent_id == "discovery-agent-b");
+    CHECK(object->get_dev_ip() == "192.0.2.62");
+}
+
+TEST_CASE("A device in one agent's cloud list goes to another agent only when that agent is live", "[DeviceManager][integration]")
+{
+    TwoDiscoveringAgents rig; // agent a is live and fetched the cloud list
+    rig.manager.parse_user_print_info(machine_list_response(ORCA_CLOUD_PROVIDER, "discovery-agent-a",
+                                                            rig.network.get_user_machine_list_generation(), "Cloud printer"));
+    const auto user = rig.manager.get_user_machinelist();
+    REQUIRE(user.count("integration-device") == 1);
+    REQUIRE(user.at("integration-device")->printer_agent_id == "discovery-agent-a");
+
+    // The list is fetched by the agent live at the time, so after a switch the live agent re-owns it.
+    const bool b_live = GENERATE(false, true);
+    CAPTURE(b_live);
+    if (b_live)
+        rig.network.set_printer_agent(rig.agent_b);
+
+    rig.agent_b->deliver_discovery(discovery_payload("integration-device", "192.0.2.70"));
+    const std::string owner = b_live ? "discovery-agent-b" : "discovery-agent-a";
+    CHECK(user.at("integration-device")->printer_agent_id == owner);
+    MachineObject* local = rig.manager.get_local_machine("integration-device");
+    CHECK((local != nullptr) == b_live);
+    if (local != nullptr)
+        CHECK(local->printer_agent_id == "discovery-agent-b");
+}
+
+TEST_CASE("The agent that owns a cloud-listed device updates it from discovery", "[DeviceManager][integration]")
+{
+    TwoDiscoveringAgents rig; // agent a is live and fetched the cloud list
+    rig.manager.parse_user_print_info(machine_list_response(ORCA_CLOUD_PROVIDER, "discovery-agent-a",
+                                                            rig.network.get_user_machine_list_generation(), "Cloud printer"));
+    const auto user = rig.manager.get_user_machinelist();
+    REQUIRE(user.count("integration-device") == 1);
+
+    rig.agent_a->deliver_discovery(discovery_payload("integration-device", "192.0.2.71"));
+    MachineObject* cloud = user.at("integration-device");
+    CHECK(cloud->printer_agent_id == "discovery-agent-a");
+    CHECK(cloud->get_dev_ip() == "192.0.2.71");
+    REQUIRE(rig.manager.get_local_machine("integration-device") != nullptr);
+    CHECK(rig.manager.get_local_machine("integration-device")->printer_agent_id == "discovery-agent-a");
+}
+
 TEST_CASE("A saved printer model is unverified until the printer advertises it", "[DeviceManager][integration]")
 {
     const ScopedPrinterModelRegistry registry({{"C11", {"C11", "Bambu Lab P1P"}}});

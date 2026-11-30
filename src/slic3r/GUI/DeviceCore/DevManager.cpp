@@ -309,23 +309,39 @@ namespace Slic3r
                 model_report_present ? DevPrinterConfigUtil::resolve_printer_model_id(printer_type_str) : std::string();
             const bool        clear_printer_model   = model_report_present && reported_printer_type.empty();
 
-            // Passive discovery must not replace another agent's binding, saved or live. Only a
-            // device nobody owns yet, or the finder's own, is updated; a deliberate rebind goes
-            // through insert_local_device() by the agent the user selected.
+            // Passive discovery must not replace another agent's binding, saved or connected, nor its
+            // cloud record unless the finder is live. Only a device nobody owns yet, or the finder's own,
+            // is updated, except that the live agent takes over a record another agent merely found or
+            // fetched. A deliberate rebind goes through insert_local_device() by the agent the user selected.
+            const bool live_finder    = agent_id == get_current_printer_agent_id();
             const auto owned_by_other = [&agent_id](const std::string& owner) { return !owner.empty() && owner != agent_id; };
+            // Agents keep reporting a device, so each refusal is logged once.
+            const auto refuse = [&](const char* record, const std::string& owner) {
+                if (m_refused_discoveries.emplace(dev_id, agent_id).second)
+                    BOOST_LOG_TRIVIAL(warning) << "Ignoring discovery from agent " << agent_id << " for a " << record << " owned by agent "
+                                               << owner << ": " << dev_id;
+            };
             if (AppConfig* config = get_app_config()) {
                 const auto& machines = config->get_local_machines();
                 auto it = machines.find(dev_id);
                 if (it != machines.end() && owned_by_other(it->second.printer_agent_id)) {
-                    BOOST_LOG_TRIVIAL(warning) << "Ignoring discovery from agent " << agent_id << " for a saved device owned by agent "
-                                               << it->second.printer_agent_id << ": " << dev_id;
+                    refuse("saved device", it->second.printer_agent_id);
                     return;
                 }
             }
-            if (auto local = localMachineList.find(dev_id); local != localMachineList.end() && owned_by_other(local->second->printer_agent_id)) {
-                BOOST_LOG_TRIVIAL(warning) << "Ignoring discovery from agent " << agent_id << " for a device owned by agent "
-                                           << local->second->printer_agent_id << ": " << dev_id;
-                return;
+            const auto local = localMachineList.find(dev_id);
+            if (local != localMachineList.end() && owned_by_other(local->second->printer_agent_id)) {
+                const bool connected = dev_id == selected_machine || dev_id == local_selected_machine;
+                if (connected || !live_finder) {
+                    refuse("device", local->second->printer_agent_id);
+                    return;
+                }
+            }
+            if (local == localMachineList.end() && !live_finder) {
+                if (auto user = userMachineList.find(dev_id); user != userMachineList.end() && owned_by_other(user->second->printer_agent_id)) {
+                    refuse("cloud device", user->second->printer_agent_id);
+                    return;
+                }
             }
 
             if (connect_type == "farm") {
@@ -350,8 +366,9 @@ namespace Slic3r
 
             /* update userMachineList info */
             auto it = userMachineList.find(dev_id);
-            if (it != userMachineList.end() && !owned_by_other(it->second->printer_agent_id)) {
-                // An unowned entry takes the finder as its owner, so agent-scoped lists show it.
+            if (it != userMachineList.end() && (live_finder || !owned_by_other(it->second->printer_agent_id))) {
+                // The entry takes the finder as its owner, so agent-scoped lists show it: an unowned one,
+                // or one fetched while another agent was live.
                 it->second->printer_agent_id = agent_id;
                 if (it->second->get_dev_ip() != dev_ip ||
                     it->second->bind_state != bind_state ||

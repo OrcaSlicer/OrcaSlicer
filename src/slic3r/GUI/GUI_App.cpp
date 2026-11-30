@@ -4517,8 +4517,20 @@ void GUI_App::refresh_discovery_agents()
     // agents; a late refresh, such as a printer picker closing, must not stop or restart anything.
     if (!m_agent || !app_config || is_closing())
         return;
-    // The factory's cached instances, so the live agent and the discovering one are the same object.
-    m_agent->sync_discovery(NetworkAgentFactory::get_discovery_candidates(), app_config->get_disabled_discovery_agents());
+    if (app_config->get_bool("use_printer_agents"))
+        // The factory's cached instances, so the live agent and the discovering one are the same object.
+        m_agent->sync_discovery(NetworkAgentFactory::get_discovery_candidates(), app_config->get_disabled_discovery_agents());
+    else
+        m_agent->sync_discovery({}, {}, /*every_agent=*/false, should_start_ssdp_discovery());
+}
+
+bool GUI_App::should_start_ssdp_discovery()
+{
+    // Non-Orca agents (BBL, plugins) keep their own discovery; OrcaSonar only scans in the
+    // background when one of its machines is already configured, otherwise the popup drives it.
+    if (!preset_bundle || preset_printer_agent_id() != ORCA_PRINTER_AGENT_ID)
+        return true;
+    return m_device_manager && !m_device_manager->get_my_machine_list(ORCA_PRINTER_AGENT_ID).empty();
 }
 
 std::vector<std::pair<std::string, std::string>> GUI_App::lan_discovery_agents()
