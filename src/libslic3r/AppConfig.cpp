@@ -2024,7 +2024,7 @@ std::string AppConfig::load_if_exists()
 
 }; // namespace Slic3r
 
-void AppConfig::publish_print_config_overrides() const
+void Slic3r::AppConfig::publish_print_config_overrides() const
 {
     Slic3r::set_global_config_overrides(Slic3r::parse_config_overrides(this->get_print_config_overrides()));
 }
