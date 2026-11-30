@@ -1870,11 +1870,11 @@ void GLToolbar::render_group_marks(const GLCanvas3D& parent)
         const float left = 0.5f * (1.0f + item->render_left_pos) * cnv_w;
         render_group_dots(left, top + border + icon + 0.5f * border, icon, m_group_popup.open == slot.group, wxGetApp().dark_mode());
         if (m_group_popup.open == slot.group)
-            render_group_list(slot.group, left, top + get_height_horizontal(), cnv_w);
+            render_group_list(slot.group, left, top + get_height_horizontal(), parent);
     }
 }
 
-void GLToolbar::render_group_list(int group, float left, float top, float canvas_width)
+void GLToolbar::render_group_list(int group, float left, float top, const GLCanvas3D& parent)
 {
     std::vector<const GLToolbarItem*> members;
     std::vector<GroupPopupIcon>       icons;
@@ -1897,9 +1897,10 @@ void GLToolbar::render_group_list(int group, float left, float top, float canvas
     sprites.normal_column   = GLToolbarItem::Normal;
     sprites.hover_column    = GLToolbarItem::Hover;
     sprites.disabled_column = GLToolbarItem::Disabled;
+    // The canvas's scale, as the gizmo bar's list takes: m_layout.scale is not the display's.
     const int picked = render_group_popup("##toolbar_group_list", m_groups[static_cast<size_t>(group)].name, icons, sprites,
-                                          m_layout.icons_size * m_layout.scale, m_layout.scale, 6.0f * m_layout.scale, left, top,
-                                          canvas_width, m_group_popup);
+                                          m_layout.icons_size * m_layout.scale, parent.get_scale(), 6.0f * m_layout.scale, left, top,
+                                          static_cast<float>(parent.get_canvas_size().get_width()), m_group_popup);
     // A pick closes the list; the caller runs the item's action after the frame.
     if (picked >= 0) {
         m_group_picked = members[static_cast<size_t>(picked)]->get_name();
@@ -1946,9 +1947,9 @@ int render_group_popup(const char* window_id, const std::string& name, const std
     const auto  tex  = reinterpret_cast<ImTextureID>(static_cast<intptr_t>(sprites.tex_id));
     ImGui::TextUnformatted(name.c_str());
 
-    // Bar-sized icons, so they stay pixel-exact, three to a row, so a large group grows down rather than across.
-    constexpr size_t columns = 3;
-    int              clicked = -1;
+    // Bar-sized icons, so they stay pixel-exact, in a grid that widens with the group: 3x3, then 4x4, then five to a row.
+    const size_t columns = icons.size() > 16 ? 5 : icons.size() > 9 ? 4 : 3;
+    int          clicked = -1;
     for (size_t i = 0; i < icons.size(); ++i) {
         const GroupPopupIcon& icon = icons[i];
         if (i % columns != 0)

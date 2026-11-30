@@ -298,6 +298,27 @@ bool add_to_group(ToolbarLayout& layout, int group, const std::vector<std::strin
     return true;
 }
 
+bool remove_from_group(ToolbarLayout& layout, int group, const std::vector<std::string>& ids)
+{
+    if (!valid_group(layout, group) || ids.empty())
+        return false;
+    std::vector<std::string>& members = layout.groups[static_cast<size_t>(group)].members;
+    const auto                leaves  = [&ids](const std::string& id) { return contains(ids, id); };
+    if (std::count_if(members.begin(), members.end(), leaves) != static_cast<std::ptrdiff_t>(ids.size()))
+        return false;
+    if (members.size() - ids.size() < 2)
+        return ungroup_icons(layout, group);
+    // Placed here, not by normalize: it would leave a leaving first member above the group and the others below.
+    std::vector<std::string>& order = toolbar_list_of(layout, members.front()).order;
+    std::vector<std::string>  moved;
+    std::copy_if(order.begin(), order.end(), std::back_inserter(moved), leaves);
+    order.erase(std::remove_if(order.begin(), order.end(), leaves), order.end());
+    members.erase(std::remove_if(members.begin(), members.end(), leaves), members.end());
+    order.insert(std::next(std::find(order.begin(), order.end(), members.back())), moved.begin(), moved.end());
+    normalize_toolbar_groups(layout);
+    return true;
+}
+
 bool ungroup_icons(ToolbarLayout& layout, int group)
 {
     if (!valid_group(layout, group))
@@ -342,14 +363,11 @@ bool move_toolbar_row(ToolbarLayout& layout, const ToolbarRow& row, int step)
         if (at == members.end())
             return false;
         const std::ptrdiff_t to = (at - members.begin()) + step;
-        if (to < 0 || to >= static_cast<std::ptrdiff_t>(members.size())) {
-            // At the group's edge the member leaves; it already sits just outside on that side.
-            members.erase(at);
-        } else {
-            const auto a = std::find(order.begin(), order.end(), row.id);
-            const auto b = std::find(order.begin(), order.end(), members[static_cast<size_t>(to)]);
-            std::iter_swap(a, b);
-        }
+        if (to < 0 || to >= static_cast<std::ptrdiff_t>(members.size()))
+            return false;
+        const auto a = std::find(order.begin(), order.end(), row.id);
+        const auto b = std::find(order.begin(), order.end(), members[static_cast<size_t>(to)]);
+        std::iter_swap(a, b);
         normalize_toolbar_groups(layout);
         return true;
     }

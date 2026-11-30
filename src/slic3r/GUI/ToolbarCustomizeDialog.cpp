@@ -221,13 +221,14 @@ private:
         ToolbarRow model{ToolbarRowKind::Plain, {}, -1};
     };
 
-    // What the selected rows, all of one list, are: plain items (in list order) and the groups they touch.
+    // What the selected rows, all of one list, are: plain items and group members (both in list order) and the groups
+    // they touch. Not the separator: it never joins a group, so the buttons act on the other selected rows.
     struct ListSelection
     {
         std::vector<std::string> plain;
+        std::vector<std::string> members;
         std::set<int>            groups;
         int                      headers{0};
-        bool                     separator{false};
     };
 
     wxPanel* add_list(wxBoxSizer* lists, const wxString& title)
@@ -276,7 +277,7 @@ private:
     }
 
 
-    // Button reacts to a press only, and on Windows the second of two quick clicks comes as a double click, so
+    // Button reacts to a press only, and the second of two quick clicks comes as a double click, so
     // without this a fast second click on a Move button was lost. Not the row arrows: their row moves away after the first.
     static void press_on_double_click(Button* btn)
     {
@@ -311,16 +312,16 @@ private:
             return out;
         const bool main = m_rows.at(m_selection.front()).main;
         for (const ToolbarRow& row : toolbar_rows(m_working, main ? m_working.main : m_working.gizmos)) {
-            if (!is_selected(row_key(row)))
+            if (!is_selected(row_key(row)) || row.id == TOOLBAR_SEPARATOR_ID)
                 continue;
-            if (row.kind == ToolbarRowKind::Plain && row.id == TOOLBAR_SEPARATOR_ID)
-                out.separator = true;
-            else if (row.kind == ToolbarRowKind::Plain)
+            if (row.kind == ToolbarRowKind::Plain)
                 out.plain.push_back(row.id);
             else
                 out.groups.insert(row.group);
             if (row.kind == ToolbarRowKind::Header)
                 ++out.headers;
+            else if (row.kind == ToolbarRowKind::Member)
+                out.members.push_back(row.id);
         }
         return out;
     }
@@ -364,8 +365,7 @@ private:
     void update_group_buttons()
     {
         const ListSelection sel = list_selection();
-        // The separator never joins a group.
-        m_group_button->Enable(!sel.separator && ((sel.groups.empty() && sel.plain.size() >= 2) || (sel.groups.size() == 1 && !sel.plain.empty())));
+        m_group_button->Enable((sel.groups.empty() && sel.plain.size() >= 2) || (sel.groups.size() == 1 && !sel.plain.empty()));
         m_rename_button->Enable(m_selection.size() == 1 && sel.headers == 1);
         m_ungroup_button->Enable(sel.groups.size() == 1);
     }
@@ -414,8 +414,11 @@ private:
         for (const auto& [key, row] : m_rows)
             if (changed(key) || (row.model.kind == ToolbarRowKind::Member && changed(highlight_key(row.model))))
                 style_row(row);
+        // On Windows a focused button that gets disabled here hands its focus to a row's box, which must not select that row.
+        const bool syncing = std::exchange(m_syncing, true);
         update_arrows();
         update_group_buttons();
+        m_syncing = syncing;
     }
 
     void select_row(const std::string& key)
@@ -487,8 +490,6 @@ private:
     void group_selected()
     {
         const ListSelection sel = list_selection();
-        if (sel.separator)
-            return;
         if (sel.groups.empty() && sel.plain.size() >= 2) {
             const std::optional<std::string> name = ask_group_name({});
             if (!name || !group_icons(m_working, sel.plain, *name))
@@ -517,8 +518,21 @@ private:
     void ungroup_selected()
     {
         const ListSelection sel = list_selection();
-        if (sel.groups.size() == 1 && ungroup_icons(m_working, *sel.groups.begin()))
-            sync_rows();
+        if (sel.groups.size() != 1)
+            return;
+        // The header takes the whole group apart; members alone leave it.
+        const int                      group   = *sel.groups.begin();
+        const std::vector<std::string> members = m_working.groups[static_cast<size_t>(group)].members;
+        if (!(sel.headers == 0 ? remove_from_group(m_working, group, sel.members) : ungroup_icons(m_working, group)))
+            return;
+        // The rows that were the group stay selected.
+        if (sel.headers != 0)
+            for (const std::string& id : members)
+                if (!is_selected(id))
+                    m_selection.push_back(id);
+        sync_rows();
+        if (m_rows.count(m_anchor) == 0)
+            m_anchor = members.front();
     }
 
     // Brings both lists' rows in line with m_working. Both, even when only one list changed: the groups of both
@@ -727,7 +741,7 @@ private:
             // Mouse only: a focused arrow that gets disabled at the end of a list would hand the focus to
             // another control on Windows, and the next Space would act on that control.
             btn->SetCanFocus(false);
-            // After the click: a move that dissolves a group rebuilds the rows, this arrow included.
+            // After the click: a move that changes a group's first member rebuilds the rows, this arrow included.
             btn->Bind(wxEVT_BUTTON, [this, step](wxCommandEvent&) { CallAfter([this, step]() { move_selected(step); }); });
             btn->Hide();
             row_sizer->Add(btn, wxSizerFlags().CenterVertical().Border(wxRIGHT, FromDIP(4)).ReserveSpaceEvenIfHidden());
@@ -815,7 +829,7 @@ private:
     std::string              m_focused_row;         // the row whose box last took the focus
     std::string              m_hovered;             // the row under the pointer, drawn with a border
     bool                     m_tabbing{false};      // Tab, Up or Down has been pressed, so focusing a box selects its row
-    bool                     m_syncing{false};      // the rows are being brought in line with m_working
+    bool                     m_syncing{false};      // rows are being synced or buttons updated: focus moved by that selects no row
     int                      m_name_height{0};      // row name height measured when the dialog was built
     int                      m_measured_height{0};  // tallest row name built so far
     wxPanel*                 m_main_panel{nullptr};

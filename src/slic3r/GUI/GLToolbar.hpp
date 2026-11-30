@@ -319,7 +319,7 @@ struct GroupPopupIcon
 // Three dots under a group's button, clear of the icon itself; accent-coloured while its list is open.
 void render_group_dots(float icon_left, float y, float icon_size, bool open, bool dark);
 
-// Draws the open group's list below a bar: the group's name, then its icons three to a row, kept on the canvas
+// Draws the open group's list below a bar: the group's name, then its icons in a grid, kept on the canvas
 // using its width from the last frame. Updates state.rect. Returns the index of the enabled icon clicked, or -1.
 int render_group_popup(const char* window_id, const std::string& name, const std::vector<GroupPopupIcon>& icons,
                        const GroupPopupSprites& sprites, float icon_size, float style_scale, float rounding, float left, float top,
@@ -546,7 +546,7 @@ private:
     bool fold_groups();
     void open_group_list(int group, GLCanvas3D& parent);
     void render_group_marks(const GLCanvas3D& parent);
-    void render_group_list(int group, float left, float top, float canvas_width);
+    void render_group_list(int group, float left, float top, const GLCanvas3D& parent);
 
     // returns true if any item changed its state
     bool update_items_visibility();

@@ -101,13 +101,15 @@ std::vector<ToolbarRow> toolbar_rows(const ToolbarLayout& layout, const ToolbarG
 bool group_icons(ToolbarLayout& layout, const std::vector<std::string>& ids, const std::string& name);
 // Moves ungrouped ids into a group, right after its last member.
 bool add_to_group(ToolbarLayout& layout, int group, const std::vector<std::string>& ids);
+// Takes members out of a group and puts them right below it, in bar order. A group left with fewer than two members
+// is removed, and then no row moves.
+bool remove_from_group(ToolbarLayout& layout, int group, const std::vector<std::string>& ids);
 bool ungroup_icons(ToolbarLayout& layout, int group);
 bool rename_group(ToolbarLayout& layout, int group, const std::string& name);
 // name_for(n) for the lowest n >= 1 that no group is named.
 std::string default_group_name(const ToolbarLayout& layout, const std::function<std::string(int)>& name_for);
 // Moves a row one step (-1 up, +1 down). A header moves its whole group past the next row or group; a plain row
-// jumps a whole group; a member moves within its group and leaves it at the group's edge, and a group left with one
-// member is removed.
+// jumps a whole group; a member moves within its group only.
 bool move_toolbar_row(ToolbarLayout& layout, const ToolbarRow& row, int step);
 
 // One bar slot: the id it shows and, for a group slot, the group's members on the bar and its index.

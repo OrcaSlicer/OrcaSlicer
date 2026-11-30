@@ -10,6 +10,7 @@
 #endif
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include "slic3r/GUI/Gizmos/GLGizmosManager.hpp"
 #include "slic3r/GUI/ToolbarLayout.hpp"
@@ -294,16 +295,46 @@ TEST_CASE("Gizmo groups: a member swaps inside its group", "[ToolbarLayout]")
     CHECK(l.groups[0].members == Order{"move", "scale", "rotate"});
 }
 
-TEST_CASE("Gizmo groups: a member leaves at either edge, and a group of one dissolves", "[ToolbarLayout]")
+TEST_CASE("A member stops at its group's first and last place", "[ToolbarLayout]")
 {
     ToolbarLayout l = six_gizmos();
     REQUIRE(group_icons(l, {"rotate", "scale", "seam"}, "G"));
-    REQUIRE(move_toolbar_row(l, member("rotate", 0), -1));
-    CHECK(l.groups[0].members == Order{"scale", "seam"});
-    CHECK(toolbar_rows(l, l.gizmos)[1] == plain("rotate"));
-    REQUIRE(move_toolbar_row(l, member("seam", 0), 1));
+    const ToolbarLayout grouped = l;
+    CHECK_FALSE(move_toolbar_row(l, member("rotate", 0), -1));
+    CHECK_FALSE(move_toolbar_row(l, member("seam", 0), 1));
+    CHECK(l == grouped);
+}
+
+TEST_CASE("Members taken out of a group go right below it and the rest stay grouped", "[ToolbarLayout]")
+{
+    ToolbarLayout l = six_gizmos();
+    REQUIRE(group_icons(l, {"move", "rotate", "scale", "seam", "fdm_supports"}, "G"));
+    // The group's first member and one further down: both go below, not one on each side.
+    REQUIRE(remove_from_group(l, 0, {"scale", "move"}));
+    CHECK(l.groups[0] == ToolbarIconGroup{"G", {"rotate", "seam", "fdm_supports"}});
+    CHECK(l.gizmos.order == Order{"rotate", "seam", "fdm_supports", "move", "scale", "fuzzy_skin"});
+}
+
+TEST_CASE("A group left with fewer than two members is removed and no row moves", "[ToolbarLayout]")
+{
+    const Order leaving = GENERATE(Order{"rotate", "scale"}, Order{"rotate", "scale", "seam"});
+    ToolbarLayout l     = six_gizmos();
+    REQUIRE(group_icons(l, {"rotate", "scale", "seam"}, "G"));
+    REQUIRE(remove_from_group(l, 0, leaving));
     CHECK(l.groups.empty());
-    CHECK(l.gizmos.order == Order{"move", "rotate", "scale", "seam", "fdm_supports", "fuzzy_skin"});
+    CHECK(l.gizmos.order == six_gizmos().gizmos.order);
+}
+
+TEST_CASE("Only a group's own members can be taken out of it", "[ToolbarLayout]")
+{
+    ToolbarLayout l = six_gizmos();
+    REQUIRE(group_icons(l, {"move", "rotate", "scale"}, "G"));
+    const ToolbarLayout grouped = l;
+    CHECK_FALSE(remove_from_group(l, 0, {}));
+    CHECK_FALSE(remove_from_group(l, 0, {"rotate", "seam"}));
+    CHECK_FALSE(remove_from_group(l, 0, {"rotate", "rotate"}));
+    CHECK_FALSE(remove_from_group(l, 1, {"move"}));
+    CHECK(l == grouped);
 }
 
 TEST_CASE("Main toolbar groups: grouping, moving and leaving work on the main order", "[ToolbarLayout]")
@@ -317,7 +348,7 @@ TEST_CASE("Main toolbar groups: grouping, moving and leaving work on the main or
 
     REQUIRE(move_toolbar_row(l, header(0), -1));
     CHECK(l.main.order == Order{"add", "orient", "more", "fewer", "addplate", "arrange", "|", "splitobjects", "splitvolumes", "layersediting"});
-    REQUIRE(move_toolbar_row(l, member("fewer", 0), 1));
+    REQUIRE(remove_from_group(l, 0, {"fewer"}));
     CHECK(l.groups[0].members == Order{"orient", "more"});
     REQUIRE(add_to_group(l, 0, {"arrange"}));
     CHECK(l.groups[0].members == Order{"orient", "more", "arrange"});
