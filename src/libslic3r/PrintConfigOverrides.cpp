@@ -3,7 +3,6 @@
 #include "PrintConfig.hpp"
 
 #include <boost/algorithm/string/join.hpp>
-#include <boost/algorithm/string/join.hpp>
 #include <boost/log/trivial.hpp>
 
 #include <algorithm>
@@ -76,8 +75,13 @@ ConfigOverrides parse_config_overrides(const std::string& serialized)
         }
         overrides.push_back({trimmed(item.substr(0, equal)), trimmed(item.substr(equal + 1))});
     };
-    for (const char c : serialized) {
-        if (c == ';' || c == '\n' || c == '\r')
+    // Values such as start_gcode contain ';' and newlines themselves, so both can be escaped.
+    for (size_t i = 0; i < serialized.size(); ++i) {
+        const char c = serialized[i];
+        if (c == '\\' && i + 1 < serialized.size()) {
+            const char escaped = serialized[++i];
+            entry += escaped == 'n' ? '\n' : escaped == 'r' ? '\r' : escaped;
+        } else if (c == ';' || c == '\n' || c == '\r')
             flush();
         else
             entry += c;
@@ -96,7 +100,15 @@ std::string serialize_config_overrides(const ConfigOverrides& overrides)
             serialized += ';';
         serialized += override.key;
         serialized += '=';
-        serialized += override.value;
+        for (const char c : override.value) {
+            switch (c) {
+            case '\\': serialized += "\\\\"; break;
+            case ';':  serialized += "\\;"; break;
+            case '\n': serialized += "\\n"; break;
+            case '\r': serialized += "\\r"; break;
+            default:   serialized += c; break;
+            }
+        }
     }
     return serialized;
 }

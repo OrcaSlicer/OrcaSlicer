@@ -565,7 +565,8 @@ std::vector<Preference> build_table()
     t.section(kDeveloper, L("Print settings for every slice"));
     Preference& overrides = t.text("print_config_overrides", L("Overrides"),
         {L("Settings that every slice uses, whatever the printer profile, the project or the plate says. Write them as "
-           "name=value, separated by ';' or by a new line, for example: reduce_infill_retraction=false"), 
+           "name=value, separated by ';' or by a new line, for example: reduce_infill_retraction=false. A value that contains "
+           "'\\;' or a new line, such as start_gcode, can carry them escaped: start_gcode=G28\\nG1 X10"), 
          L("Options that only name a printer or a profile (printer_settings_id, print_settings_id, ...) cannot be overridden. "
            "A name that no print setting has, or a value the setting cannot take, is listed under the field and left alone.")});
     overrides.own_row = true; // the field reports what it did with the text

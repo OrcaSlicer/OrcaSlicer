@@ -22,8 +22,9 @@ using ConfigOverrides = std::vector<ConfigOverride>;
 // "reduce_infill_retraction=false; z_hop=0.4" <-> entries. Names are not validated here, so a typo
 // survives a reload of the settings file and can still be reported to the user at slice time.
 // Entries are separated by ';' or by a newline, the first '=' of an entry splits its value, and
-// whitespace around both is ignored. An entry without '=' is kept with an empty value so that
-// apply_config_overrides() can report it.
+// whitespace around both is ignored. A separator that belongs to the value, as in start_gcode, is
+// written escaped ('\\;', '\\n'), and serialize_config_overrides() escapes it again. An entry without
+// '=' is kept with an empty value so that apply_config_overrides() can report it.
 ConfigOverrides parse_config_overrides(const std::string& serialized);
 
 // The form AppConfig keeps in OrcaSlicer.conf. Empty overrides serialize to an empty string.
