@@ -9,6 +9,7 @@
 #include <iostream>
 #include <map>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <limits>
 #include <math.h>
@@ -49,6 +50,28 @@ static constexpr int    arc_fit_size = 20;
 #define SCALED_WIPE_TOWER_RESOLUTION (WIPE_TOWER_RESOLUTION / SCALING_FACTOR)
 enum class LimitFlow { None, LimitPrintFlow, LimitRammingFlow, LimitRammingFlowNC};//nc:nozzle change
 static const std::map<float, float> nozzle_diameter_to_nozzle_change_width{{0.2f, 0.5f}, {0.4f, 1.0f}, {0.6f, 1.2f}, {0.8f, 1.4f}};
+
+static std::vector<float> parse_wipe_speed_factors(std::string_view curve)
+{
+    std::vector<float> factors;
+    while (!curve.empty()) {
+        const auto separator = curve.find(',');
+        auto token = curve.substr(0, separator);
+        const auto first = token.find_first_not_of(" \t");
+        if (first == std::string_view::npos)
+            return {};
+        token = token.substr(first, token.find_last_not_of(" \t") - first + 1);
+        size_t parsed = 0;
+        const double value = string_to_double_decimal_point(token, &parsed);
+        if (parsed != token.size() || !std::isfinite(value))
+            return {};
+        factors.push_back(float(std::clamp(value, 0.01, 5.)));
+        if (separator == std::string_view::npos)
+            return factors;
+        curve.remove_prefix(separator + 1);
+    }
+    return {};
+}
 
 bool wipe_tower_sparse_layers_skipped(const PrintConfig &config)
 {
@@ -2006,6 +2029,7 @@ WipeTower::WipeTower(const PrintConfig& config, int plate_idx, Vec3d plate_origi
     m_tower_framework(config.prime_tower_enable_framework.value),
     // Orca: prime_tower_max_speed is named wipe_tower_max_purge_speed (same default/min)
     m_max_speed((float)config.wipe_tower_max_purge_speed.value*60.f),
+    m_wipe_feedrate_factor(float(config.prime_tower_feedrate_factor.value)),
     m_accel_to_decel_enable(config.accel_to_decel_enable.value),
     m_accel_to_decel_factor(config.accel_to_decel_factor.value),
     m_printable_height(config.extruder_printable_height.values),
@@ -2022,6 +2046,9 @@ WipeTower::WipeTower(const PrintConfig& config, int plate_idx, Vec3d plate_origi
     m_filaments_change_length.second = config.filament_change_length_nc.values;
     m_hotend_heating_rate            = config.hotend_heating_rate.values;
     m_hotend_cooling_rate            = config.hotend_cooling_rate.values;
+    const float max_x = config.machine_max_speed_x.values.empty() ? 500.f : float(config.machine_max_speed_x.values.front());
+    const float max_y = config.machine_max_speed_y.values.empty() ? 500.f : float(config.machine_max_speed_y.values.front());
+    m_machine_max_wipe_speed = std::min(max_x, max_y) * 60.f;
     m_flat_ironing = (m_flat_ironing && m_use_gap_wall);
     // Orca: default/initial-layer/travel acceleration are object-scope options here (PrintConfig
     // members in BBS), so Print pushes the resolved columns in via set_accelerations() instead of
@@ -2126,6 +2153,8 @@ void WipeTower::set_extruder(size_t idx, const PrintConfig& config)
     }
 
     float max_vol_speed = float(config.filament_max_volumetric_speed.get_at(idx));
+    if (m_handle_hotend_as_extruder && !config.filament_prime_tower_speed_factor_curve.values.empty())
+        m_filpar[idx].wipe_speed_factors = parse_wipe_speed_factors(config.filament_prime_tower_speed_factor_curve.get_at(idx));
     if (max_vol_speed!= 0.f)
         m_filpar[idx].max_e_speed = (max_vol_speed / filament_area());
 
@@ -4272,31 +4301,33 @@ void WipeTower::toolchange_wipe_new(WipeTowerWriter &writer, const box_coordinat
         dy = m_perimeter_width;
     x_to_wipe                = solid_tool_toolchange ? std::numeric_limits<float>::max(): x_to_wipe;
     float target_speed       = is_first_layer() ? std::min(m_first_layer_speed * 60.f, m_max_speed) : m_max_speed;
+    const auto &filament = m_filpar[m_current_tool];
+    if (m_handle_hotend_as_extruder && !is_first_layer() && m_extrusion_flow > 0.f &&
+        m_machine_max_wipe_speed > 0.f && m_wipe_feedrate_factor > 0.f && std::isfinite(m_wipe_feedrate_factor))
+        target_speed = std::min(60.f * filament.max_e_speed / m_extrusion_flow * m_wipe_feedrate_factor, m_machine_max_wipe_speed);
     target_speed             = solid_tool_toolchange ? m_contact_speed : target_speed;
-    const std::vector<float> WipeSpeedMap{0.33f * target_speed, 0.375f * target_speed, 0.458f * target_speed, 0.875f * target_speed,
-                                                       std::min(target_speed, 0.875f * target_speed + 50.f)};
-    float                    wipe_speed = WipeSpeedMap[0];
+    std::vector<float> wipe_speeds{0.33f * target_speed, 0.375f * target_speed, 0.458f * target_speed, 0.875f * target_speed,
+                                   std::min(target_speed, 0.875f * target_speed + 50.f)};
+    if (!filament.wipe_speed_factors.empty()) {
+        wipe_speeds.clear();
+        for (const float factor : filament.wipe_speed_factors)
+            wipe_speeds.push_back(target_speed * factor);
+    }
+    const auto speed_for_line = [&wipe_speeds](size_t line) { return wipe_speeds[std::min(line, wipe_speeds.size() - 1)]; };
+    float wipe_speed = speed_for_line(0);
 
     m_left_to_right = ((m_cur_layer_id + 3) % 4 >= 2);
 
     bool is_from_up = (m_cur_layer_id % 2 == 1);
 
-    auto estimate_time_kernel = [&WipeSpeedMap,&xr,&xl](int n) {
-        float time = std::numeric_limits<float>::max();
-        float one_line_len = xr - xl;
-        if (n <= 1)
-            time = one_line_len / WipeSpeedMap[0];
-        else if (n <= 2)
-            time = one_line_len / WipeSpeedMap[0] + one_line_len / WipeSpeedMap[1];
-        else if (n <= 3)
-            time = one_line_len / WipeSpeedMap[0] + one_line_len / WipeSpeedMap[1] + one_line_len / WipeSpeedMap[2];
-        else if (n <= 4)
-            time = one_line_len / WipeSpeedMap[0] + one_line_len / WipeSpeedMap[1] + one_line_len / WipeSpeedMap[2] + one_line_len / WipeSpeedMap[3];
-        else {
-            time = one_line_len / WipeSpeedMap[0] + one_line_len / WipeSpeedMap[1] + one_line_len / WipeSpeedMap[2] + one_line_len / WipeSpeedMap[3];
-            time += (n - 4) * one_line_len / WipeSpeedMap[4];
-        }
-        return time * 60.f;
+    auto estimate_time_kernel = [&wipe_speeds, &xr, &xl](int n) {
+        const size_t lines = size_t(std::max(1, n));
+        const size_t ramp_lines = std::min(lines, wipe_speeds.size() - 1);
+        const float line_length = xr - xl;
+        float time = 0.f;
+        for (size_t line = 0; line < ramp_lines; ++line)
+            time += line_length / wipe_speeds[line];
+        return (time + (lines - ramp_lines) * line_length / wipe_speeds.back()) * 60.f;
     };
     auto estimate_wipe_time = [&estimate_time_kernel, & cleaning_box, &x_to_wipe, &xr, &xl, &dy, &solid_tool_toolchange](int begin_line) -> float {
         int                      n            = std::ceil(x_to_wipe / (xr - xl));
@@ -4342,7 +4373,7 @@ void WipeTower::toolchange_wipe_new(WipeTowerWriter &writer, const box_coordinat
 
 
     for (int i = 0; true; ++i) {
-        if (i < WipeSpeedMap.size()) wipe_speed = WipeSpeedMap[i] * speed_factor;
+        wipe_speed = speed_for_line(size_t(i)) * speed_factor;
 
         bool need_change_flow = need_thick_bridge_flow(writer.y());
         // BBS: check the bridging area and use the bridge flow

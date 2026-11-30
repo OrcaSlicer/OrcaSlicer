@@ -38,6 +38,9 @@
 		"15",
 		"15"
 	],
+	"filament_prime_tower_speed_factor_curve": [
+		"0.5,1"
+	],
 	"filament_ramming_travel_time_nc": [
 		"0",
 		"0"

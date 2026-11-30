@@ -392,6 +392,7 @@ public:
         float               ramming_line_width_multiplicator = 1.f;
         float               ramming_step_multiplicator = 1.f;
         float               max_e_speed = std::numeric_limits<float>::max();
+        std::vector<float>  wipe_speed_factors;
         std::vector<float>  ramming_speed;
         float               nozzle_diameter;
         float               filament_area;
@@ -598,6 +599,8 @@ private:
 	float			m_extra_spacing   = 1.f;
 	float           m_tpu_fixed_spacing = 2;
     float           m_max_speed = 5400.f;  // the maximum printing speed on the prime tower.
+    float           m_machine_max_wipe_speed = 30000.f;
+    float           m_wipe_feedrate_factor = 1.f;
     std::vector<std::vector<Vec2f>> m_wall_skip_points;
     std::map<float,Polylines> m_outer_wall;
     std::vector<double>        m_printable_height;

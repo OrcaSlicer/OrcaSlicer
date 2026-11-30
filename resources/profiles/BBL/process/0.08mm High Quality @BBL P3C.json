@@ -5,6 +5,7 @@
 	"from": "system",
 	"setting_id": "GP276",
 	"instantiation": "true",
+	"prime_tower_feedrate_factor": "0.3",
 	"include": [
 		"fdm_process_bbl_p3c_common"
 	],

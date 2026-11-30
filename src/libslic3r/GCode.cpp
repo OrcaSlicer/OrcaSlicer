@@ -8350,6 +8350,11 @@ void GCode::append_full_config(const Print &print, std::string &str)
         cfg.erase("prime_tower_line_width");
     if (print.config().prime_tower_line_ironing.value)
         cfg.erase("prime_tower_line_ironing");
+    if (print.config().prime_tower_feedrate_factor.value == 1.)
+        cfg.erase("prime_tower_feedrate_factor");
+    const auto &wipe_curves = print.config().filament_prime_tower_speed_factor_curve.values;
+    if (std::all_of(wipe_curves.begin(), wipe_curves.end(), [](const std::string &curve) { return curve.empty(); }))
+        cfg.erase("filament_prime_tower_speed_factor_curve");
     { // correct the flush_volumes_matrix with flush_multiplier values
         // Fast purge mode uses flush_multiplier_fast; Default is inert.
         std::vector<double> temp_cfg_flush_multiplier = (print.config().prime_volume_mode == PrimeVolumeMode::pvmFast)
