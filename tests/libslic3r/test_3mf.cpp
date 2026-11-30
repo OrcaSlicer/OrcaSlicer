@@ -2967,3 +2967,26 @@ TEST_CASE("The export percentage stays bounded for odd progress values", "[3mf]"
     REQUIRE(export_stage_percent(-1, 0, 1) == 0);
     REQUIRE(export_stage_percent(EXPORT_STAGE_FINISH + 1, 0, 1) == 0);
 }
+
+TEST_CASE("The save dialog percentage never moves backwards", "[3mf]")
+{
+    // The exporter does not report stages in numeric order: EXPORT_STAGE_ADD_RELATIONS is
+    // reported after EXPORT_STAGE_ADD_AUXILIARIES, right before the archive is finalized
+    // (bbs_3mf.cpp). A dialog fed the raw per-stage percentage would jump back from ~94% to
+    // 12%, so the displayed value keeps a running maximum.
+    const int reported_order[] = {
+        EXPORT_STAGE_OPEN_3MF, EXPORT_STAGE_CONTENT_TYPES, EXPORT_STAGE_ADD_THUMBNAILS,
+        EXPORT_STAGE_ADD_MODELS, EXPORT_STAGE_ADD_LAYER_RANGE, EXPORT_STAGE_ADD_SUPPORT,
+        EXPORT_STAGE_ADD_CUSTOM_GCODE, EXPORT_STAGE_ADD_PRINT_CONFIG, EXPORT_STAGE_ADD_CONFIG_FILE,
+        EXPORT_STAGE_ADD_PROJECT_CONFIG, EXPORT_STAGE_ADD_SLICE_INFO, EXPORT_STAGE_ADD_AUXILIARIES,
+        EXPORT_STAGE_ADD_RELATIONS, EXPORT_STAGE_FINISH
+    };
+    ExportProgressTracker tracker;
+    int                   previous = 0;
+    for (int stage : reported_order) {
+        const int percent = tracker.update(stage, 1, 1);
+        REQUIRE(percent >= previous);
+        previous = percent;
+    }
+    REQUIRE(tracker.shown_percent() == 100);
+}

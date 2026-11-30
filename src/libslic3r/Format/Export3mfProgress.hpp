@@ -31,4 +31,19 @@ inline int export_stage_percent(int stage, int current, int total)
     return stage_percent[stage];
 }
 
+// The exporter does not report stages in numeric order (it reports EXPORT_STAGE_ADD_RELATIONS
+// right before finalizing the archive), so a dialog fed the raw per-stage percentage would
+// move backwards near the end. This feeds a dialog a monotone percentage.
+struct ExportProgressTracker
+{
+    int update(int stage, int current, int total)
+    {
+        m_shown = std::max(m_shown, export_stage_percent(stage, current, total));
+        return m_shown;
+    }
+    int shown_percent() const { return m_shown; }
+private:
+    int m_shown {0};
+};
+
 } // namespace Slic3r
