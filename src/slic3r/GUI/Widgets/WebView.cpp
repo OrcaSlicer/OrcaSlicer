@@ -57,7 +57,7 @@ namespace fs = boost::filesystem;
 #include <wrl/event.h>
 #include <nlohmann/json.hpp>
 #include <slic3r/Utils/Http.hpp>
-#elif defined __linux__
+#elif defined(__linux__) || defined(__FreeBSD__)
 #include <gtk/gtk.h>
 #include <memory>
 #define WEBKIT_API

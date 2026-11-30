@@ -29,7 +29,9 @@
 #include <wx/settings.h>
 #include <wx/dataview.h>
 #include <wx/statbox.h>
+#ifndef __FreeBSD__
 #include <wx/inspector/inspector.h>
+#endif
 
 #include <chrono>
 #include <wx/version.h>
@@ -136,7 +138,10 @@ void update_dark_ui(wxWindow* window);
 
 extern std::deque<wxDialog*> dialogStack;
 
-template<class P> class DPIAware : public P, public wxInspector::wxInspectable
+template<class P> class DPIAware : public P
+#ifndef __FreeBSD__
+    , public wxInspector::wxInspectable
+#endif
 {
 public:
     DPIAware(wxWindow *parent, wxWindowID id, const wxString &title, const wxPoint &pos=wxDefaultPosition,
@@ -155,7 +160,9 @@ public:
         this->SetFont(m_normal_font);
 #endif
         this->CenterOnParent();
+#ifndef __FreeBSD__
         SetupInspectorAccelerator(this);
+#endif
 #ifdef _WIN32
         update_dark_ui(this);
 #endif
@@ -539,7 +546,7 @@ int  GetInputTextHeight(wxWindow* win);   // line height of win's font, includin
 void SetGaugeColor(wxGauge* gauge, const wxString& barColor, const wxString& troughColor);
 #endif
 
-#if defined(__WXOSX__) || defined(__linux__)
+#if defined(__WXOSX__) || defined(__linux__) || defined(__FreeBSD__)
 bool is_debugger_present();
 #endif
 

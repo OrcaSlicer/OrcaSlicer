@@ -254,7 +254,10 @@ public:
         , m_frame(frame)
         , m_edge(edge)
     {
-        SetBackgroundStyle(wxBG_STYLE_TRANSPARENT);
+        // No wxBG_STYLE_TRANSPARENT here. Setting after Create() trips a wxGTK
+        // assert. Setting it in the ctor before Create() enables window
+        // compositing, which Wayland does not support and leaves the GL canvas
+        // rendering into an invalid surface. OnPaint() draws nothing anyway.
         Bind(wxEVT_MOTION,       &ResizeEdgePanel::OnCursorUpdate, this);
         Bind(wxEVT_ENTER_WINDOW, &ResizeEdgePanel::OnCursorUpdate, this);
         Bind(wxEVT_LEFT_DOWN,    &ResizeEdgePanel::OnLeftDown,     this);

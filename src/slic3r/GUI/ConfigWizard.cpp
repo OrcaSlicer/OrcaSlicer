@@ -86,11 +86,11 @@
 
 namespace fs = boost::filesystem;
 
-#if defined(__linux__) && defined(__WXGTK3__)
+#if (defined(__linux__) || defined(__FreeBSD__)) && defined(__WXGTK3__)
 #define wxLinux_gtk3 true
 #else
 #define wxLinux_gtk3 false
-#endif //defined(__linux__) && defined(__WXGTK3__)
+#endif //(defined(__linux__) || defined(__FreeBSD__)) && defined(__WXGTK3__)
 
 namespace Slic3r {
 namespace GUI {
@@ -557,7 +557,7 @@ void PageWelcome::set_run_reason(RunReason run_reason)
     const bool data_empty = run_reason == RunReason::RR_DATA_EMPTY;
     welcome_text->Show(data_empty);
     cbox_reset->Show(!data_empty);
-#if defined(__linux__) && defined(SLIC3R_DESKTOP_INTEGRATION)
+#if (defined(__linux__) || defined(__FreeBSD__)) && defined(SLIC3R_DESKTOP_INTEGRATION)
     if (!DesktopIntegrationDialog::is_integrated())
         cbox_integrate->Show(true);
     else
@@ -2805,6 +2805,18 @@ bool ConfigWizard::run(RunReason reason, StartPage start_page)
 
     p->set_run_reason(reason);
     p->set_start_page(start_page);
+
+    // GTK3/Wayland misses the show/size events the wizard layout relies on, so the
+    // body comes up blank; defer a size/page-visibility fixup until after mapping.
+    CallAfter([this]() {
+        p->init_dialog_size();
+        ConfigWizardPage* active = p->index->active_page();
+        for (wxWindow* child : p->hscroll->GetChildren())
+            child->Show(child == active);
+        p->hscroll->Layout();
+        Layout();
+        Refresh();
+    });
 
     if (ShowModal() == wxID_OK) {
         bool apply_keeped_changes = false;

@@ -31,7 +31,7 @@ if (SLIC3R_GUI)
         endif()
     endif()
 
-    if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    if (CMAKE_SYSTEM_NAME STREQUAL "Linux" OR CMAKE_SYSTEM_NAME STREQUAL "FreeBSD")
         set (wxWidgets_CONFIG_OPTIONS "--toolkit=gtk${SLIC3R_GTK}")
         find_package(wxWidgets 3.3 REQUIRED COMPONENTS base core adv html gl aui net media webview)
     else ()
@@ -92,24 +92,26 @@ if (SLIC3R_GUI)
 
 #    list(REMOVE_ITEM wxWidgets_LIBRARIES oleacc)
 
-    find_package(wxInspector REQUIRED)
-    # wxInspector 1.0.0 installs its headers but accidentally declares the
-    # INSTALL_INTERFACE include directory PRIVATE, so its imported target does
-    # not expose them to consumers. Restore the package prefix include path until
-    # the upstream export is fixed.
-    get_filename_component(WXINSPECTOR_PREFIX "${wxInspector_DIR}/../../.." ABSOLUTE)
-    target_include_directories(wxInspector::wxInspector INTERFACE "${WXINSPECTOR_PREFIX}/include")
+    if (NOT CMAKE_SYSTEM_NAME STREQUAL "FreeBSD")
+        find_package(wxInspector REQUIRED)
+        # wxInspector 1.0.0 installs its headers but accidentally declares the
+        # INSTALL_INTERFACE include directory PRIVATE, so its imported target does
+        # not expose them to consumers. Restore the package prefix include path until
+        # the upstream export is fixed.
+        get_filename_component(WXINSPECTOR_PREFIX "${wxInspector_DIR}/../../.." ABSOLUTE)
+        target_include_directories(wxInspector::wxInspector INTERFACE "${WXINSPECTOR_PREFIX}/include")
 
-    # wxInspector's exported interface names the release wxWidgets import
-    # libraries, which a Debug build cannot link. wx is linked above instead.
-    get_target_property(_wxinspector_interface wxInspector::wxInspector INTERFACE_LINK_LIBRARIES)
-    if (_wxinspector_interface)
-        list(FILTER _wxinspector_interface EXCLUDE REGEX "wx(base|msw)3[0-9]u[_.]")
-        set_target_properties(wxInspector::wxInspector PROPERTIES
-            INTERFACE_LINK_LIBRARIES "${_wxinspector_interface}")
+        # wxInspector's exported interface names the release wxWidgets import
+        # libraries, which a Debug build cannot link. wx is linked above instead.
+        get_target_property(_wxinspector_interface wxInspector::wxInspector INTERFACE_LINK_LIBRARIES)
+        if (_wxinspector_interface)
+            list(FILTER _wxinspector_interface EXCLUDE REGEX "wx(base|msw)3[0-9]u[_.]")
+            set_target_properties(wxInspector::wxInspector PROPERTIES
+                INTERFACE_LINK_LIBRARIES "${_wxinspector_interface}")
+        endif ()
+
+        list(APPEND wxWidgets_LIBRARIES "wxInspector::wxInspector")
     endif ()
-
-    list(APPEND wxWidgets_LIBRARIES "wxInspector::wxInspector")
 
     message(STATUS "wx libs: ${wxWidgets_LIBRARIES}")
 
@@ -193,7 +195,11 @@ endif ()
 
 if (SLIC3R_GUI)
 #    target_link_libraries(OrcaSlicer ws2_32 uxtheme setupapi libslic3r_gui ${wxWidgets_LIBRARIES})
-target_link_libraries(OrcaSlicer libslic3r_gui wxInspector::wxInspector)
+if (CMAKE_SYSTEM_NAME STREQUAL "FreeBSD")
+    target_link_libraries(OrcaSlicer libslic3r_gui)
+else ()
+    target_link_libraries(OrcaSlicer libslic3r_gui wxInspector::wxInspector)
+endif ()
     if (MSVC)
         # Generate debug symbols even in release mode.
         target_link_options(OrcaSlicer PUBLIC "$<$<CONFIG:RELEASE>:/DEBUG>")
@@ -314,7 +320,7 @@ if (WIN32)
     endif()
 
 else ()
-    if (NOT APPLE)
+    if (NOT APPLE AND NOT CMAKE_SYSTEM_NAME STREQUAL "FreeBSD")
         set(output_sos_Release "")
         set(output_sos_Debug "")
         add_custom_target(OrcaSlicerSosCopy ALL DEPENDS OrcaSlicer)
@@ -364,11 +370,13 @@ else ()
         COMMAND ln -sfn "${SLIC3R_RESOURCES_DIR}" "${BIN_RESOURCES_DIR}"
         COMMENT "Symlinking the resources directory into the build tree"
         VERBATIM)
+    if (EXISTS "${CMAKE_PREFIX_PATH}/libpython")
     add_custom_command(TARGET OrcaSlicer POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E rm -rf "${BIN_DIR}/python"
         COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_PREFIX_PATH}/libpython" "${BIN_DIR}/python"
         COMMENT "Copying Python runtime into the build tree"
         VERBATIM)
+    endif()
     # Stage uv next to the binary for the build-tree/.app flows, which never
     # run install() -- see the layout map above; lookup is bundled_uv_path().
     if(ORCA_BUNDLED_UV_EXECUTABLE AND EXISTS "${ORCA_BUNDLED_UV_EXECUTABLE}")
@@ -404,7 +412,9 @@ if (WIN32)
 else ()
     if (APPLE)
     else()
-        install(FILES ${output_sos_${build_type}} DESTINATION "${CMAKE_INSTALL_PREFIX}")
+        if (output_sos_${build_type})
+            install(FILES ${output_sos_${build_type}} DESTINATION "${CMAKE_INSTALL_PREFIX}")
+        endif()
     endif()
     install(TARGETS OrcaSlicer RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}" BUNDLE DESTINATION ${CMAKE_INSTALL_BINDIR})
 endif ()
