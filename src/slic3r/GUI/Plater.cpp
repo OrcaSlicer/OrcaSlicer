@@ -20156,24 +20156,27 @@ void Plater::increase_instances(size_t num)
 
     bool was_one_instance = model_object->instances.size()==1;
 
-    // ORCA: calculate nearest empty cell to place the new instance
-    // similar logic as Selection::paste_objects_from_clipboard
-    PartPlate* plate         = p->partplate_list.get_curr_plate();
-    const BoundingBoxf3 bbox = model_object->instance_convex_hull_bounding_box(model_instance);
-    const bool in_current    = plate && plate->intersects(bbox);
+    // ORCA: calculate nearest empty cell on the instance's own plate (or the current plate if off-plate)
+    BoundingBoxf3 bbox      = model_object->instance_convex_hull_bounding_box(model_instance);
+    int           plate_idx = p->partplate_list.find_instance(obj_idx, static_cast<int>(model_object->instances.size()) - 1);
+    if (plate_idx < 0 && bbox.defined)
+        plate_idx = p->partplate_list.find_instance(bbox);
+    
+    PartPlate    *plate     = plate_idx >= 0 ? p->partplate_list.get_plate(plate_idx) : p->partplate_list.get_curr_plate();
+    const bool    on_own_plate  = plate_idx >= 0;
 
     const Vec3d base_offset  = model_instance->get_offset();
     const Vec3d point_offset = base_offset - bbox.center();
-    const Vec3d start_point  = in_current ? bbox.center() : (plate ? plate->get_build_volume().center() : bbox.center());
+    const Vec3d start_point  = on_own_plate ? bbox.center() : (plate ? plate->get_build_volume().center() : bbox.center());
 
-    const double arrange_spacing = wxGetApp().plater()->canvas3D()->get_arrange_settings().distance;
+    const double arrange_spacing = canvas3D()->get_arrange_settings().distance;
     const double spacing         = arrange_spacing > 0.0 ? arrange_spacing : 1.0;
     const Vec2f step(bbox.size()(0) + spacing, bbox.size()(1) + spacing);
 
     const double base_fallback_offset = canvas3D()->get_size_proportional_to_max_bed_size(0.05);
     double fallback_offset            = base_fallback_offset;
 
-    const std::vector<Vec2f> empty_cells = canvas3D()->get_empty_cells({start_point(0), start_point(1)}, step);
+    const std::vector<Vec2f> empty_cells = canvas3D()->get_empty_cells({start_point(0), start_point(1)}, step, {0, 0}, {}, plate);
 
     for (size_t i = 0; i < num; i++) {
         Vec3d offset_vec;

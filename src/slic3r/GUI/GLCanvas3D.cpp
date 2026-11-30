@@ -7065,7 +7065,8 @@ double GLCanvas3D::get_size_proportional_to_max_bed_size(double factor) const
 std::vector<Vec2f> GLCanvas3D::get_empty_cells(const Vec2f start_point,
                                                const Vec2f step,
                                                const Vec2f grid_stride,
-                                               const std::vector<const ModelInstance *> &excluded_instances)
+                                               const std::vector<const ModelInstance *> &excluded_instances,
+                                               PartPlate *target_plate)
 {
     if (step(0) <= 0.0f || step(1) <= 0.0f)
         return {};
@@ -7073,7 +7074,9 @@ std::vector<Vec2f> GLCanvas3D::get_empty_cells(const Vec2f start_point,
     const Vec2f stride(grid_stride(0) > 0.0f ? grid_stride(0) : step(0),
                        grid_stride(1) > 0.0f ? grid_stride(1) : step(1));
 
-    PartPlate *plate = wxGetApp().plater()->get_partplate_list().get_curr_plate();
+    PartPlate *plate = target_plate != nullptr 
+        ? target_plate 
+        : wxGetApp().plater()->get_partplate_list().get_curr_plate();
     if (plate == nullptr)
         return {};
 
@@ -7135,15 +7138,16 @@ std::vector<Vec2f> GLCanvas3D::get_empty_cells(const Vec2f start_point,
 Vec2f GLCanvas3D::get_nearest_empty_cell(const Vec2f start_point,
                                          const Vec2f step,
                                          const bool offset_on_fallback,
-                                         const std::vector<const ModelInstance *> &excluded_instances)
+                                         const std::vector<const ModelInstance *> &excluded_instances,
+                                         PartPlate *target_plate)
 {
-    std::vector<Vec2f> empty_cells = get_empty_cells(start_point, step, step, excluded_instances);
+    std::vector<Vec2f> empty_cells = get_empty_cells(start_point, step, step, excluded_instances, target_plate);
     if (empty_cells.empty()) {
         const float fine = std::max(5.0f, static_cast<float>(get_size_proportional_to_max_bed_size(0.02)));
         if (step(0) > fine || step(1) > fine) {
             const Vec2f fine_stride(std::max(1.0f, std::min(step(0), fine)),
                                     std::max(1.0f, std::min(step(1), fine)));
-            empty_cells = get_empty_cells(start_point, step, fine_stride, excluded_instances);
+            empty_cells = get_empty_cells(start_point, step, fine_stride, excluded_instances, target_plate);
         }
     }
     if (!empty_cells.empty())
