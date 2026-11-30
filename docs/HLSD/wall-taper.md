@@ -1,0 +1,155 @@
+# Wall Taper — High Level Design
+
+## Purpose and scope
+
+A volume modifier that sets a different wall count from its part changes the
+walls in one step at its outline. With the Default transition, the modifier
+gets full wall loops of its own around its outline, including inside the part,
+so there are walls between the modifier and the rest of the part. The result is
+a sudden change in stiffness and a seam at the edge of the reinforced area.
+
+The Tapered wall (no inner loops) transition, the tapered wall for short,
+removes those wall loops and grades the change instead. The modifier shares the
+walls of its part. Inside the modifier the walls have the modifier's count. Outside it, they return to the part's count linearly
+over a taper along the part's surface. The outer wall and the innermost wall stay
+continuous across the taper, and walls end one at a time inside the wall. A zone can thicken the walls, or thin them, down to none.
+
+Two options, set on the modifier, control it:
+
+| Option | Meaning |
+| --- | --- |
+| `wall_thickness_transition` | Default (full modifier loop) (`default`) or Tapered wall (no inner loops) (`taper`), for the change from the part's `wall_loops` to the modifier's. |
+| `wall_transition_taper_ratio` | rho: mm of taper per mm of wall thickness changed, 20 by default. 0 keeps the hard step. |
+
+The transition is a region option, but it acts only on a modifier that sets it
+itself. It is not inherited from the process, the object, a layer range or an
+enclosing modifier, and it does nothing on a part. The settings tab shows the
+options only when a mesh modifier is selected.
+
+Painted modifiers are not zone sources: a painted modifier shares its host's
+mesh, so its zone would be the whole part. Slicing ignores the transition on a
+painted modifier: it gets no taper key and slices like Default, and validation does
+not check it.
+
+## The zone and the taper
+
+The zone of a modifier is the part of the part's surface that lies inside the
+modifier mesh. A face the modifier shares with the part from inside belongs to
+the zone; a face it rests on from outside does not. The signed distance d from
+the zone's boundary, measured along the part's surface, is negative inside the
+zone. The wall thickness field (`WallThicknessField`) is
+
+    t(d) = w * (N1 - dN * clamp(d / L_t, 0, 1)),    dN = N1 - N0,    L_t = |dN| * rho * w
+
+w is the bead width, N0 the part's wall count and N1 the modifier's.
+
+The taper lies outside the zone, whether the zone thickens or thins. Where zones
+and tapers overlap, the thicker result wins: the thickest over the zones that
+thicken at a point, else the thinnest over those that thin. Each zone carries
+the N0 of the part it lies on, so a modifier spanning several parts gets one
+zone per part, each tapering to that part's count.
+
+## Why geodesic distance
+
+The taper follows the surface because the wall it grades lies on the surface.
+Distance in XY on each layer would restart on every layer and would not see a
+zone on the face above or below, so a taper could not turn a corner or reach a
+top face from a side face. Euclidean distance in 3D cuts through the material:
+on a thin plate a zone on one face would reach the opposite face. Geodesic
+distance along the part's surface does neither, and its iso-lines continue
+across edges onto the next face, so each layer's slice crosses the taper where
+the surface does.
+
+`SurfaceZoneDistance` computes it with the heat method on the part's surface,
+remeshed around the zone's boundary: short edges at the boundary, growing to
+longer ones where the distance is read, and only as far as the taper reaches. It
+saturates beyond the taper. Where the solve does not reach, such as a second
+closed surface of the part with no boundary of its own, the straight-line
+distance to the boundary stands in. Whether a point is in the zone is decided by winding
+numbers, so the part and modifier meshes have to be closed and consistently
+oriented. The distance is accurate to a few percent; it is smoothed where
+distances arriving by two routes meet, such as behind the corner of a hole.
+
+The field is built once per object and then only queried, from any number of
+threads.
+
+## The region merge
+
+A modifier region with a tapered wall must share the walls of its part, or
+the stock code would wall its outline. `PrintApply.cpp` keys the modifier's
+`PrintRegion` with a `TaperKey` holding the wall counts of the region it
+modifies and of the walls it shares. The key keeps two modifiers with the same
+config over parents with different wall counts in separate regions, and through
+`wall_group_loops()` makes `Layer::is_perimeter_compatible()` group the
+modifier with its part, so that `Layer::make_perimeters()` runs one wall
+generator over their merged islands and splits the fill area back per region
+afterwards.
+
+The merge is the reason the other wall settings of the modifier must match the
+part's: regions whose wall settings differ cannot share walls. Where the merge
+fails, the modifier keeps the hard step and a slicing warning says why.
+
+The key is set only where the transition is active: with the Arachne wall
+generator and outside spiral vase mode (`wall_taper_active()`). Elsewhere the
+modifier keeps the Default transition, and its region is the stock one, so a
+project with the options off slices exactly as before.
+
+## The wall band
+
+On each layer, the band of an island is the region within the local wall
+thickness t of its contour, measured inward along the contour normals
+(`build_wall_band()`). Its inner edge is the wall/infill boundary. The contour is
+sampled every w/4; each sample is mapped to the part's surface at the layer's
+height, offset slightly outward along its normal so that on a thin wall the
+right face is found. Where t is below the thinnest wall the region allows, t is
+taken as 0, which is where a taper to no walls ends.
+
+`PerimeterGenerator::process_arachne()` swaps the band in for the island only
+where the field changes the thickness, so the stock wall path is untouched
+elsewhere. The infill gets the island minus the band.
+
+## Why Arachne on a band
+
+A fixed wall count can only step. Arachne fills an arbitrary region with
+variable-width beads and decides itself where a bead ends, so a band whose
+width tapers gives a wall whose bead count tapers. Arachne treats both edges of
+the band as outer walls, so the bead along the outer contour and the bead along
+the band's inner edge run unbroken, and beads drop only in the interior of the
+wall. The band call raises Arachne's wall count cap so it never cuts the band
+short, sets the distribution count to 1 so only the middle bead flexes, and
+raises the transition angle above the taper's slope, atan(1 / rho), so that each
+drop is one bead at a time even on a steep taper.
+
+Arachne numbers the band's beads from both edges. `wall_band_paths()`
+renumbers them by their depth from the outer wall, as stock walls are numbered,
+so wall order, seams and speeds behave as for stock walls.
+
+Drop stations are shifted by delta = rho * w / 4 along the surface on alternate
+layers (a brick bond), so bead ends do not stack vertically.
+
+## Constraints
+
+- **Off by default.** The transition is Default unless set, and nothing is
+  keyed or built without a modifier set to a tapered wall, so existing projects
+  and profiles slice unchanged.
+- **Arachne only.** With the Classic wall generator a modifier set to a tapered wall
+  uses the Default transition, and `Print::validate()` warns once per object.
+- **No spiral vase mode.** A tapered wall modifier is an error there.
+- **Only one wall on top surfaces** set on a tapered wall modifier itself is an
+  error, as the taper keeps all its walls under top surfaces.
+- **Consistent settings.** A modifier whose tapered wall settings or wall
+  compatibility differ between the object's height ranges gets no zone and
+  keeps the hard step, with a warning.
+- **Unsupported wall paths.** Islands that take Alternate extra wall, Only one
+  wall on first layer, Extra perimeters on overhangs, or extra walls keep the
+  stock walls on those layers, with a warning.
+- **Per-part gradients.** A modifier whose region is kept apart from its
+  part's by a per-part mixed-filament gradient keeps the hard wall step, with a
+  warning.
+- **Closed meshes.** Zone membership uses winding numbers; a zone narrower than
+  about the fine edge of the remesh may be missed.
+
+All of these fallbacks are reported as slicing warnings (`Print::validate()`
+for configuration errors and the Classic generator, `active_step_add_warning()`
+in `PrintObject::make_perimeters()` for the rest), which the GUI shows as
+notifications.
