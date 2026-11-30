@@ -118,7 +118,8 @@ public:
      * Create a printer agent by registry/config key
      *
      * Returns a cached instance if one exists for the given key, otherwise
-     * creates a new agent via the registered factory and caches it.
+     * creates a new agent via the registered factory and caches it. The agent is marked as used,
+     * so the cache disconnects it when it lets it go (shutdown, plugin reload or unload).
      *
      * @param id Agent registry/config key to create
      * @param cloud_agent Cloud agent for token access
@@ -128,6 +129,24 @@ public:
     static std::shared_ptr<IPrinterAgent> create_printer_agent_by_id(const std::string& id,
                                                                      std::shared_ptr<ICloudServiceAgent> cloud_agent,
                                                                      const std::string& log_dir);
+
+    /**
+     * Create every registered agent that is not cached yet, and hand each cached one its cloud agent
+     * again. Called whenever networking is (re)built, so every agent exists from startup and none is
+     * created later as a side effect. A Python agent is cached when it registers instead. Cheap: the
+     * built-in constructors do no I/O and start no threads. Not marked as selected.
+     *
+     * @param cloud_agent_for Cloud agent for each agent, by agent id
+     */
+    static void create_printer_agents(const std::function<std::shared_ptr<ICloudServiceAgent>(const std::string&)>& cloud_agent_for,
+                                      const std::string&                                                            log_dir);
+
+    /**
+     * The agents that may discover in the background: every registered agent's cached instance. Each
+     * one's discovers_on_lan() then decides whether it scans, so an agent scans without a preset having
+     * selected it. Creates nothing.
+     */
+    static std::vector<std::shared_ptr<IPrinterAgent>> get_discovery_candidates();
 
     /**
      * Clear the printer agent cache.
@@ -176,6 +195,13 @@ public:
     static void deregister_python_printer_agent(const std::string& plugin_key, const std::string& capability_name);
 
 private:
+    // The cached agent for `id`, created if needed. `for_use` marks it as handed out to be selected,
+    // which discovery's candidate list does not.
+    static std::shared_ptr<IPrinterAgent> get_or_create_printer_agent(const std::string&                  id,
+                                                                      std::shared_ptr<ICloudServiceAgent> cloud_agent,
+                                                                      const std::string&                  log_dir,
+                                                                      bool                                for_use);
+
     // Factory is not instantiable
     NetworkAgentFactory()                                      = delete;
     ~NetworkAgentFactory()                                     = delete;
