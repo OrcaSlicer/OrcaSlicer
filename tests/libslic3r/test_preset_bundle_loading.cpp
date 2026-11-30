@@ -1131,8 +1131,11 @@ TEST_CASE("Picking a nozzle variant switches a user printer preset to a preset o
     CHECK(similar("AA User", "0.8HF") == "ZZ User");
     CHECK(similar("ZZ User", "0.4") == "AA User");
     // A variant no preset has is left to get_similar_printer_preset(), which the device sync goes by.
-    for (const char* selected : {"Custom", "Draft 0.4", "Test Printer 0.4 nozzle"})
-        CHECK(similar(selected, "0.3") == bundle.get_similar_printer_preset({}, "0.3")->name);
+    for (const char* selected : {"Custom", "Draft 0.4", "Test Printer 0.4 nozzle"}) {
+        // `similar` selects the preset: it has to run before the other lookup, which goes by the selection.
+        const std::string picked = similar(selected, "0.3");
+        CHECK(picked == bundle.get_similar_printer_preset({}, "0.3")->name);
+    }
 }
 
 TEST_CASE("Installed slot filaments keep their slots when selections reload", "[Preset][Bundle]")
