@@ -4349,8 +4349,13 @@ void TabPrintObject::notify_changed(ObjectBase * object)
 
 //BBS: GUI refactor
 
+static const std::vector<std::string> part_support_modifier_keys = {
+    "support_angle",
+    "support_base_pattern_spacing",
+    "support_interface_pattern",
+};
 TabPrintPart::TabPrintPart(ParamsPanel* parent) :
-    TabPrintModel(parent, PrintRegionConfig().keys())
+    TabPrintModel(parent, concat(part_support_modifier_keys, PrintRegionConfig().keys()))
 {
     m_parent_tab = wxGetApp().get_model_tab();
 }

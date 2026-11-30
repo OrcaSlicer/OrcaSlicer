@@ -7,7 +7,11 @@
 #include "../Fill/FillBase.hpp"
 #include "../MutablePolygon.hpp"
 #include "../Geometry.hpp"
+#include "../Model.hpp"
 #include "../Point.hpp"
+#include "../TriangleMesh.hpp"
+#include "../TriangleMeshSlicer.hpp"
+#include <numeric>
 
 #include <cmath>
 #include <boost/container/static_vector.hpp>
@@ -1546,6 +1550,133 @@ SupportGeneratorLayersPtr generate_support_layers(
     return layers_sorted;
 }
 
+namespace {
+struct SupportModifierOverride {
+    bool has_angle = false;
+    float angle_deg = 0.f;
+
+    bool has_base_spacing = false;
+    double base_spacing = 0.;
+
+    bool has_interface_pattern = false;
+    SupportMaterialInterfacePattern interface_pattern = smipAuto;
+
+    std::vector<Polygons> layer_masks;
+};
+
+static std::vector<SupportModifierOverride> build_support_modifiers(
+    const PrintObject       *print_object,
+    const SupportLayerPtrs  &support_layers,
+    const SlicingParameters &slicing_params)
+{
+    std::vector<SupportModifierOverride> out;
+    if (print_object == nullptr || support_layers.empty())
+        return out;
+    const ModelObject *model_object = print_object->model_object();
+    if (model_object == nullptr)
+        return out;
+
+    // Collect PARAMETER_MODIFIER volumes that set any supported override key.
+    std::vector<std::pair<const ModelVolume*, SupportModifierOverride>> candidates;
+    for (const ModelVolume *volume : model_object->volumes) {
+        if (! volume->is_modifier())
+            continue;
+        SupportModifierOverride ov;
+        if (const ConfigOption *opt = volume->config.option("support_angle")) {
+            ov.has_angle = true;
+            ov.angle_deg = float(static_cast<const ConfigOptionFloat*>(opt)->value);
+        }
+        if (const ConfigOption *opt = volume->config.option("support_base_pattern_spacing")) {
+            ov.has_base_spacing = true;
+            ov.base_spacing = static_cast<const ConfigOptionFloat*>(opt)->value;
+        }
+        if (const ConfigOption *opt = volume->config.option("support_interface_pattern")) {
+            ov.has_interface_pattern = true;
+            ov.interface_pattern = static_cast<const ConfigOptionEnum<SupportMaterialInterfacePattern>*>(opt)->value;
+        }
+        if (ov.has_angle || ov.has_base_spacing || ov.has_interface_pattern)
+            candidates.emplace_back(volume, std::move(ov));
+    }
+    if (candidates.empty())
+        return out;
+
+    // Compute sorted mid-Z slicing heights so slice_mesh_ex always receives non-decreasing Zs.
+    const double z_shift = slicing_params.object_print_z_min;
+    std::vector<float> raw_zs;
+    raw_zs.reserve(support_layers.size());
+    for (const SupportLayer *sl : support_layers)
+        raw_zs.push_back(float(sl->print_z - 0.5 * sl->height - z_shift));
+
+    std::vector<size_t> order(support_layers.size());
+    std::iota(order.begin(), order.end(), 0);
+    std::sort(order.begin(), order.end(), [&](size_t a, size_t b) { return raw_zs[a] < raw_zs[b]; });
+    std::vector<float> sorted_zs(support_layers.size());
+    for (size_t i = 0; i < order.size(); ++ i)
+        sorted_zs[i] = raw_zs[order[i]];
+
+    const Transform3d base_trafo = print_object->trafo_sliced();
+    const Print *print = print_object->print();
+    auto throw_on_cancel = [print]() {
+        if (print != nullptr)
+            if (print->canceled()) throw CanceledException();
+    };
+
+    out.reserve(candidates.size());
+    for (auto &[volume, ov] : candidates) {
+        indexed_triangle_set its = volume->mesh().its;
+        if (its.indices.empty())
+            continue;
+        MeshSlicingParamsEx params;
+        params.trafo = base_trafo * volume->get_matrix();
+        if (params.trafo.rotation().determinant() < 0.)
+            its_flip_triangles(its);
+        std::vector<ExPolygons> slices = slice_mesh_ex(its, sorted_zs, params, throw_on_cancel);
+        if (slices.size() != support_layers.size())
+            continue;
+        ov.layer_masks.resize(support_layers.size());
+        bool any_nonempty = false;
+        for (size_t i = 0; i < order.size(); ++ i) {
+            if (! slices[i].empty()) {
+                ov.layer_masks[order[i]] = to_polygons(std::move(slices[i]));
+                any_nonempty = true;
+            }
+        }
+        if (any_nonempty)
+            out.emplace_back(std::move(ov));
+    }
+    return out;
+}
+
+static std::vector<std::pair<Polygons, const SupportModifierOverride*>> partition_by_support_modifiers(
+    const Polygons                              &src_polys,
+    size_t                                       support_layer_id,
+    const std::vector<SupportModifierOverride>  &modifiers)
+{
+    std::vector<std::pair<Polygons, const SupportModifierOverride*>> regions;
+    if (src_polys.empty())
+        return regions;
+    if (modifiers.empty()) {
+        regions.emplace_back(src_polys, nullptr);
+        return regions;
+    }
+    Polygons remaining = src_polys;
+    // Iterate in reverse so later modifiers in the Objects tree take precedence on overlap.
+    for (auto it = modifiers.rbegin(); it != modifiers.rend() && ! remaining.empty(); ++ it) {
+        const Polygons &mask = it->layer_masks[support_layer_id];
+        if (mask.empty())
+            continue;
+        Polygons hit = intersection(remaining, mask);
+        if (! hit.empty()) {
+            regions.emplace_back(std::move(hit), &(*it));
+            remaining = diff(remaining, mask);
+        }
+    }
+    if (! remaining.empty())
+        regions.emplace_back(std::move(remaining), nullptr);
+    return regions;
+}
+} // anonymous namespace
+
 void generate_support_toolpaths(
     SupportLayerPtrs                    &support_layers,
     const PrintObjectConfig             &config,
@@ -1556,7 +1687,8 @@ void generate_support_toolpaths(
     const SupportGeneratorLayersPtr     &top_contacts,
     const SupportGeneratorLayersPtr     &intermediate_layers,
     const SupportGeneratorLayersPtr     &interface_layers,
-    const SupportGeneratorLayersPtr     &base_interface_layers)
+    const SupportGeneratorLayersPtr     &base_interface_layers,
+    const PrintObject                   *print_object)
 {
     // loop_interface_processor with a given circle radius.
     LoopInterfaceProcessor loop_interface_processor(1.5 * support_params.support_material_interface_flow.scaled_width());
@@ -1683,11 +1815,14 @@ void generate_support_toolpaths(
             std::stable_sort(this->nonempty.begin(), this->nonempty.end(), [](const LayerCacheItem &lc1, const LayerCacheItem &lc2) { return lc1.layer_extruded->layer->height > lc2.layer_extruded->layer->height; });
         }
     };
+    const std::vector<SupportModifierOverride> support_modifiers =
+        build_support_modifiers(print_object, support_layers, slicing_params);
+
     std::vector<LayerCache>             layer_caches(support_layers.size());
 
     tbb::parallel_for(tbb::blocked_range<size_t>(n_raft_layers, support_layers.size()),
         [&config, &slicing_params, &support_params, &support_layers, &bottom_contacts, &top_contacts, &intermediate_layers, &interface_layers, &base_interface_layers, &layer_caches, &loop_interface_processor,
-            &bbox_object, &angles, n_raft_layers, link_max_length_factor]
+            &bbox_object, &angles, &support_modifiers, n_raft_layers, link_max_length_factor]
             (const tbb::blocked_range<size_t>& range) {
         // Indices of the 1st layer in their respective container at the support layer height.
         size_t idx_layer_bottom_contact   = size_t(-1);
@@ -1848,6 +1983,59 @@ void generate_support_toolpaths(
             }
 #endif
 
+            auto resolve_base_angle = [&](const SupportModifierOverride *mod) -> float {
+                if (mod == nullptr || ! mod->has_angle)
+                    return angles[support_layer_id % angles.size()];
+                const float base_a  = Geometry::deg2rad(mod->angle_deg);
+                const float iface_a = Geometry::deg2rad(mod->angle_deg + 90.f);
+                return (config.support_base_pattern == smpRectilinearGrid && (support_layer_id & 1)) ? iface_a : base_a;
+            };
+            auto resolve_interface_angle = [&](const SupportModifierOverride *mod) -> float {
+                if (mod == nullptr || (! mod->has_angle && ! mod->has_interface_pattern))
+                    return support_interface_angle;
+                const float angle_deg = mod->has_angle ? mod->angle_deg : float(config.support_angle.value);
+                const SupportMaterialInterfacePattern pat = mod->has_interface_pattern ? mod->interface_pattern : support_params.support_interface_pattern;
+                const float base_a  = Geometry::deg2rad(angle_deg);
+                const float iface_a = Geometry::deg2rad(angle_deg + 90.f);
+                switch (pat) {
+                    case SupportMaterialInterfacePattern::smipRectilinear:
+                        return support_params.support_style == SupportMaterialStyle::smsSnug ? iface_a - float(M_PI_4) : iface_a;
+                    case SupportMaterialInterfacePattern::smipRectilinearInterlaced:
+                        return iface_a + ((support_layer.interface_id() & 1) ? float(M_PI_4) : float(-M_PI_4));
+                    case SupportMaterialInterfacePattern::smipGrid:
+                        return base_a;
+                    default:
+                        return iface_a;
+                }
+            };
+            auto resolve_contact_fill_pattern = [&](const SupportModifierOverride *mod, double density_val) -> InfillPattern {
+                if (mod == nullptr || ! mod->has_interface_pattern)
+                    return support_params.contact_fill_pattern;
+                const SupportMaterialInterfacePattern pat = mod->interface_pattern;
+                const bool zero_gap_contact_interface = support_params.num_top_interface_layers > 0 ?
+                    support_params.zero_gap_interface_top : support_params.zero_gap_interface_bottom;
+                if (pat == smipGrid)
+                    return ipGrid;
+                if (pat == smipRectilinearInterlaced)
+                    return ipRectilinear;
+                if (pat == smipSpiralInset)
+                    return ipSpiralInset;
+                return ((pat == smipAuto && zero_gap_contact_interface) || pat == smipConcentric)
+                    ? ipConcentric
+                    : (density_val > 0.95 ? ipRectilinear : ipSupportBase);
+            };
+            auto resolve_base_density = [&](const SupportModifierOverride *mod) -> double {
+                if (mod == nullptr || ! mod->has_base_spacing)
+                    return support_params.support_density;
+                const double spacing = mod->base_spacing + support_params.support_material_flow.spacing();
+                return std::min(1., support_params.support_material_flow.spacing() / spacing);
+            };
+            auto resolve_base_fill_pattern = [&](double density_val) -> InfillPattern {
+                const SupportMaterialPattern pat = config.support_base_pattern;
+                return pat == smpHoneycomb ? ipHoneycomb :
+                       (density_val > 0.95 || support_params.with_sheath ? ipRectilinear : ipSupportBase);
+            };
+
             // Top and bottom contacts, interface layers.
             enum class InterfaceLayerType { TopContact, BottomContact, RaftContact, Interface, InterfaceAsBase };
             auto extrude_interface = [&](SupportGeneratorLayerExtruded &layer_ex, InterfaceLayerType interface_layer_type) {
@@ -1859,35 +2047,48 @@ void generate_support_toolpaths(
                         (interface_layer_type == InterfaceLayerType::Interface && layer_ex.layer->layer_type == SupporLayerType::BottomInterface);
                     //FIXME Bottom interfaces are extruded with the briding flow. Some bridging layers have its height slightly reduced, therefore
                     // the bridging flow does not quite apply. Reduce the flow to area of an ellipse? (A = pi * a * b)
-                    auto *filler = raft_contact ? filler_raft_contact : filler_interface.get();
                     auto interface_flow = layer_ex.layer->bridging ?
                         Flow::bridging_flow(layer_ex.layer->height, support_params.support_material_bottom_interface_flow.nozzle_diameter()) :
                         (raft_contact ? &support_params.raft_interface_flow :
                          interface_as_base ? &support_params.support_material_flow : &support_params.support_material_interface_flow)
                             ->with_height(float(layer_ex.layer->height));
-                    filler->angle = interface_as_base ?
-                            // If zero interface layers are configured, use the same angle as for the base layers.
-                            angles[support_layer_id % angles.size()] :
-                            // Use interface angle for the interface layers.
-                            raft_contact ?
-                                support_params.raft_interface_angle(support_layer.interface_id()) :
-                                support_interface_angle;
-                    // ORCA: pick density based on interface type.
-                    double density = raft_contact ? support_params.raft_interface_density :
-                        interface_as_base ? support_params.support_density :
-                        bottom_interface ? support_params.bottom_interface_density : support_params.top_interface_density;
-                    filler->spacing = raft_contact ? support_params.raft_interface_flow.spacing() :
-                        interface_as_base ? support_params.support_material_flow.spacing() : support_params.support_material_interface_flow.spacing();
-                    filler->link_max_length = coord_t(scale_(filler->spacing * link_max_length_factor / density));
-                    fill_expolygons_generate_paths(
-                        // Destination
-                        layer_ex.extrusions,
-                        // Regions to fill
-                        union_safety_offset_ex(layer_ex.polygons_to_extrude()),
-                        // Filler and its parameters
-                        filler, float(density),
-                        // Extrusion parameters
-                        interface_as_base ? ExtrusionRole::erSupportMaterial : ExtrusionRole::erSupportMaterialInterface, interface_flow);
+                    auto regions = raft_contact
+                        ? std::vector<std::pair<Polygons, const SupportModifierOverride*>>{{ layer_ex.polygons_to_extrude(), nullptr }}
+                        : partition_by_support_modifiers(layer_ex.polygons_to_extrude(), support_layer_id, support_modifiers);
+                    for (auto &[sub_polys, mod] : regions) {
+                        double density = raft_contact ? support_params.raft_interface_density :
+                            interface_as_base ? resolve_base_density(mod) :
+                            bottom_interface ? support_params.bottom_interface_density : support_params.top_interface_density;
+                        std::unique_ptr<Fill> custom_filler;
+                        Fill *filler = raft_contact ? filler_raft_contact : filler_interface.get();
+                        if (! raft_contact && ! interface_as_base) {
+                            const InfillPattern pat = resolve_contact_fill_pattern(mod, density);
+                            if (pat != support_params.contact_fill_pattern) {
+                                custom_filler.reset(Fill::new_from_type(pat));
+                                custom_filler->set_bounding_box(bbox_object);
+                                filler = custom_filler.get();
+                            }
+                        }
+                        filler->angle = interface_as_base ?
+                                // If zero interface layers are configured, use the same angle as for the base layers.
+                                resolve_base_angle(mod) :
+                                // Use interface angle for the interface layers.
+                                raft_contact ?
+                                    support_params.raft_interface_angle(support_layer.interface_id()) :
+                                    resolve_interface_angle(mod);
+                        filler->spacing = raft_contact ? support_params.raft_interface_flow.spacing() :
+                            interface_as_base ? support_params.support_material_flow.spacing() : support_params.support_material_interface_flow.spacing();
+                        filler->link_max_length = coord_t(scale_(filler->spacing * link_max_length_factor / density));
+                        fill_expolygons_generate_paths(
+                            // Destination
+                            layer_ex.extrusions,
+                            // Regions to fill
+                            union_safety_offset_ex(sub_polys),
+                            // Filler and its parameters
+                            filler, float(density),
+                            // Extrusion parameters
+                            interface_as_base ? ExtrusionRole::erSupportMaterial : ExtrusionRole::erSupportMaterialInterface, interface_flow);
+                    }
                 }
             };
             extrude_interface(top_contact_layer,    raft_layer ? InterfaceLayerType::RaftContact : top_interfaces ? InterfaceLayerType::TopContact : InterfaceLayerType::InterfaceAsBase);
@@ -1903,35 +2104,30 @@ void generate_support_toolpaths(
                 // the bridging flow does not quite apply. Reduce the flow to area of an ellipse? (A = pi * a * b)
                 assert(! base_interface_layer.layer->bridging);
                 Flow interface_flow = support_params.support_material_flow.with_height(float(base_interface_layer.layer->height));
-                filler->angle   = support_interface_angle;
                 filler->spacing = support_params.support_material_interface_flow.spacing();
                 filler->link_max_length = coord_t(scale_(filler->spacing * link_max_length_factor / base_interface_density));
-                fill_expolygons_generate_paths(
-                    // Destination
-                    base_interface_layer.extrusions,
-                    //base_layer_interface.extrusions,
-                    // Regions to fill
-                    union_safety_offset_ex(base_interface_layer.polygons_to_extrude()),
-                    // Filler and its parameters
-                    filler, float(base_interface_density),
-                    // Extrusion parameters
-                    ExtrusionRole::erSupportMaterial, interface_flow);
+                auto regions = partition_by_support_modifiers(base_interface_layer.polygons_to_extrude(), support_layer_id, support_modifiers);
+                for (auto &[sub_polys, mod] : regions) {
+                    filler->angle = resolve_interface_angle(mod);
+                    fill_expolygons_generate_paths(
+                        // Destination
+                        base_interface_layer.extrusions,
+                        //base_layer_interface.extrusions,
+                        // Regions to fill
+                        union_safety_offset_ex(sub_polys),
+                        // Filler and its parameters
+                        filler, float(base_interface_density),
+                        // Extrusion parameters
+                        ExtrusionRole::erSupportMaterial, interface_flow);
+                }
             }
 
             // Base support or flange.
             if (! base_layer.empty() && ! base_layer.polygons_to_extrude().empty()) {
-                Fill             *filler          = filler_support.get();
-                filler->angle = angles[support_layer_id % angles.size()];
                 // We don't use $base_flow->spacing because we need a constant spacing
                 // value that guarantees that all layers are correctly aligned.
                 assert(! base_layer.layer->bridging);
                 auto flow = support_params.support_material_flow.with_height(float(base_layer.layer->height));
-                filler->spacing = support_params.support_material_flow.spacing();
-                filler->link_max_length = coord_t(scale_(filler->spacing * link_max_length_factor / support_params.support_density));
-                float density = float(support_params.support_density);
-                bool  sheath  = support_params.with_sheath;
-                bool  no_sort = false;
-                bool  done    = false;
                 // Belt printers have no flat bed first layer — the belt is the tilted
                 // build surface — so the dense raft_first_layer_density flange must not
                 // fire anywhere, including the layer at z=0 (the belt-surface line).
@@ -1941,33 +2137,60 @@ void generate_support_toolpaths(
                 const bool is_belt_printer = std::abs(slicing_params.belt_floor_shear_factor) > EPSILON;
                 if (! is_belt_printer && base_layer.layer->bottom_z < EPSILON) {
                     // Base flange (the 1st layer).
-                    filler = filler_first_layer;
-                    filler->angle = Geometry::deg2rad(float(config.support_angle.value + 90.));
-                    density = float(config.raft_first_layer_density.value * 0.01);
-                    flow = support_params.first_layer_flow;
+                    Fill *filler = filler_first_layer;
+                    float density = float(config.raft_first_layer_density.value * 0.01);
+                    Flow first_flow = support_params.first_layer_flow;
                     // use the proper spacing for first layer as we don't need to align
                     // its pattern to the other layers
                     //FIXME When paralellizing, each thread shall have its own copy of the fillers.
-                    filler->spacing = flow.spacing();
+                    filler->spacing = first_flow.spacing();
                     filler->link_max_length = coord_t(scale_(filler->spacing * link_max_length_factor / density));
-                    sheath  = true;
-                    no_sort = true;
+                    auto regions = partition_by_support_modifiers(base_layer.polygons_to_extrude(), support_layer_id, support_modifiers);
+                    for (auto &[sub_polys, mod] : regions) {
+                        const float angle_deg = (mod != nullptr && mod->has_angle) ? mod->angle_deg : float(config.support_angle.value);
+                        filler->angle = Geometry::deg2rad(angle_deg + 90.f);
+                        fill_expolygons_with_sheath_generate_paths(
+                            // Destination
+                            base_layer.extrusions,
+                            // Regions to fill
+                            sub_polys,
+                            // Filler and its parameters
+                            filler, density,
+                            // Extrusion parameters
+                            ExtrusionRole::erSupportMaterial, first_flow,
+                            support_params, true, true);
+                    }
                 } else if (support_params.support_style == SupportMaterialStyle::smsTreeOrganic &&
                            (config.support_base_pattern == smpNone || config.support_base_pattern == smpDefault)) {
                     tree_supports_generate_paths(base_layer.extrusions, base_layer.polygons_to_extrude(), flow, support_params);
-                    done = true;
+                } else {
+                    auto regions = partition_by_support_modifiers(base_layer.polygons_to_extrude(), support_layer_id, support_modifiers);
+                    for (auto &[sub_polys, mod] : regions) {
+                        const double density_d = resolve_base_density(mod);
+                        const float  density   = float(density_d);
+                        std::unique_ptr<Fill> custom_filler;
+                        Fill *filler = filler_support.get();
+                        const InfillPattern pat = resolve_base_fill_pattern(density_d);
+                        if (pat != support_params.base_fill_pattern) {
+                            custom_filler.reset(Fill::new_from_type(pat));
+                            custom_filler->set_bounding_box(bbox_object);
+                            filler = custom_filler.get();
+                        }
+                        filler->angle = resolve_base_angle(mod);
+                        filler->spacing = support_params.support_material_flow.spacing();
+                        filler->link_max_length = coord_t(scale_(filler->spacing * link_max_length_factor / density_d));
+                        fill_expolygons_with_sheath_generate_paths(
+                            // Destination
+                            base_layer.extrusions,
+                            // Regions to fill
+                            sub_polys,
+                            // Filler and its parameters
+                            filler, density,
+                            // Extrusion parameters
+                            ExtrusionRole::erSupportMaterial, flow,
+                            support_params, support_params.with_sheath, false);
+                    }
                 }
-                if (! done)
-                    fill_expolygons_with_sheath_generate_paths(
-                        // Destination
-                        base_layer.extrusions,
-                        // Regions to fill
-                        base_layer.polygons_to_extrude(),
-                        // Filler and its parameters
-                        filler, density,
-                        // Extrusion parameters
-                        ExtrusionRole::erSupportMaterial, flow,
-                        support_params, sheath, no_sort);
             }
 
             // Merge base_interface_layers to base_layers to avoid unneccessary retractions

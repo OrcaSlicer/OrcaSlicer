@@ -147,6 +147,35 @@ static inline void model_volume_list_copy_configs(ModelObject &model_object_dst,
     });
 }
 
+static bool model_modifier_support_config_changed(const ModelObject &model_object_old, const ModelObject &model_object_new)
+{
+    static const std::array<const char*, 3> kSupportModifierKeys = {
+        "support_angle",
+        "support_base_pattern_spacing",
+        "support_interface_pattern",
+    };
+    size_t i_old = 0, i_new = 0;
+    while (i_old < model_object_old.volumes.size() && i_new < model_object_new.volumes.size()) {
+        const ModelVolume &mv_old = *model_object_old.volumes[i_old];
+        const ModelVolume &mv_new = *model_object_new.volumes[i_new];
+        if (! mv_old.is_modifier()) { ++ i_old; continue; }
+        if (! mv_new.is_modifier()) { ++ i_new; continue; }
+        if (! mv_old.config.timestamp_matches(mv_new.config)) {
+            for (const char *key : kSupportModifierKeys) {
+                const ConfigOption *opt_old = mv_old.config.option(key);
+                const ConfigOption *opt_new = mv_new.config.option(key);
+                if ((opt_old == nullptr) != (opt_new == nullptr))
+                    return true;
+                if (opt_old != nullptr && *opt_old != *opt_new)
+                    return true;
+            }
+        }
+        ++ i_old;
+        ++ i_new;
+    }
+    return false;
+}
+
 static inline void layer_height_ranges_copy_configs(t_layer_config_ranges &lr_dst, const t_layer_config_ranges &lr_src)
 {
     assert(lr_dst.size() == lr_src.size());
@@ -1964,6 +1993,10 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
             // Synchronize (just copy) the remaining data of ModelVolumes (name, config, custom supports data).
             //FIXME What to do with m_material_id?
 			model_volume_list_copy_configs(model_object /* dst */, model_object_new /* src */, ModelVolumeType::MODEL_PART);
+			if (model_modifier_support_config_changed(model_object, model_object_new)) {
+				for (const PrintObjectStatus &print_object_status : print_objects_range)
+					update_apply_status(print_object_status.print_object->invalidate_step(posSupportMaterial));
+			}
 			model_volume_list_copy_configs(model_object /* dst */, model_object_new /* src */, ModelVolumeType::PARAMETER_MODIFIER);
 			model_volume_list_copy_configs(model_object /* dst */, model_object_new /* src */, ModelVolumeType::PAINTED_MODIFIER);
 			// Synchronize Precise Seam modifier volumes
