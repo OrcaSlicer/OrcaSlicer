@@ -81,6 +81,7 @@ set(lisbslic3r_sources
     Arrange.hpp
     BlacklistedLibraryCheck.cpp
     BlacklistedLibraryCheck.hpp
+    BoostPolygonTraits.hpp
     BoundingBox.cpp
     BoundingBox.hpp
     BridgeDetector.cpp
@@ -395,6 +396,7 @@ set(lisbslic3r_sources
     Optimize/Optimizer.hpp
     Orient.cpp
     Orient.hpp
+    ParallelForFirstError.hpp
     ParallelResolve.hpp
     ParameterUtils.cpp
     ParameterUtils.hpp
@@ -436,6 +438,9 @@ set(lisbslic3r_sources
     PrintConfig.hpp
     Print.cpp
     Print.hpp
+    AdaptiveLayerMerge.cpp
+    AdaptiveLayerMerge.hpp
+    PrintObjectLayerHeight.cpp
     PrintObject.cpp
     PrintObjectSlice.cpp
     PrintRegion.cpp
@@ -492,6 +497,8 @@ set(lisbslic3r_sources
     SlicingAdaptive.hpp
     Slicing.cpp
     Slicing.hpp
+    SourceDateEpoch.cpp
+    SourceDateEpoch.hpp
     Support/BeltFloorContext.cpp
     Support/BeltFloorContext.hpp
     Support/SupportCommon.cpp
@@ -815,6 +822,8 @@ endif ()
 
 if (TARGET OpenVDB::openvdb)
     target_link_libraries(libslic3r PRIVATE OpenVDB::openvdb)
+    # PUBLIC so code linking libslic3r (e.g. the SLA tests) can tell whether hollowing works.
+    target_compile_definitions(libslic3r PUBLIC SLIC3R_HAS_OPENVDB)
 endif()
 
 if (SLIC3R_CAD)

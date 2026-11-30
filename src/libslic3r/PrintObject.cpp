@@ -1,4 +1,6 @@
 #include "ExPolygon.hpp"
+#include "AdaptiveLayerMerge.hpp"
+#include "ExtrusionEntity.hpp"
 #include "Config.hpp"
 #include "Exception.hpp"
 #include "Line.hpp"
@@ -552,6 +554,8 @@ void PrintObject::make_perimeters()
     m_typed_slices = false;
     anchor_bridges_in_neighbours(m_layers, [this]() { m_print->throw_if_canceled(); });
 
+    this->compute_adaptive_merge_groups();
+
     // compare each layer to the one below, and mark those slices needing
     // one additional inner perimeter, like the top of domed objects-
 
@@ -810,6 +814,8 @@ void PrintObject::prepare_infill()
     this->combine_infill();
     m_print->throw_if_canceled();
 
+    this->combine_adaptive_infill();
+    m_print->throw_if_canceled();
 #ifdef SLIC3R_DEBUG_SLICE_PROCESSING
     for (size_t region_id = 0; region_id < this->num_printing_regions(); ++ region_id) {
         for (const Layer *layer : m_layers) {
@@ -1418,8 +1424,10 @@ unsigned int PrintObject::belt_brim_filament() const
 {
     // 1-based, matching PrintRegion::outer_wall_filament_id and the raw values pushed
     // into LayerTools::extruders in ToolOrdering::collect_extruders (the whole list is
-    // reindexed to 0-based later).  Lowest positive outer-wall filament over the
-    // printing regions; 1 when none is explicitly set.
+    // reindexed to 0-based later).  The chosen brim filament, else the lowest positive
+    // outer-wall filament over the printing regions; 1 when none is explicitly set.
+    if (m_config.brim_filament_id.value > 0)
+        return (unsigned int)m_config.brim_filament_id.value;
     unsigned int brim_filament = 0;
     for (size_t i = 0; i < this->num_printing_regions(); ++ i) {
         const unsigned int f = this->printing_region(i).config().outer_wall_filament_id.value;
@@ -1503,7 +1511,13 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "inner_wall_speed"
             || opt_key == "support_speed"
             || opt_key == "internal_solid_infill_speed"
-            || opt_key == "top_surface_speed") {
+            || opt_key == "top_surface_speed"
+            || opt_key == "outer_wall_volumetric_flow"
+            || opt_key == "inner_wall_volumetric_flow"
+            || opt_key == "sparse_infill_volumetric_flow"
+            || opt_key == "internal_solid_infill_volumetric_flow"
+            || opt_key == "top_surface_volumetric_flow"
+            || opt_key == "support_volumetric_flow") {
             // Brim is printed below supports, support invalidates brim and skirt.
             steps.emplace_back(posSupportMaterial);
             if (opt_key == "brim_type" || opt_key == "brim_width") {
@@ -1530,7 +1544,8 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "seam_gap"
             || opt_key == "role_based_wipe_speed"
             || opt_key == "wipe_on_loops"
-            || opt_key == "wipe_speed") {
+            || opt_key == "wipe_speed"
+            || opt_key == "gap_infill_volumetric_flow") {
             steps.emplace_back(posPerimeters);
         } else if (
             opt_key == "small_area_infill_flow_compensation_model") {
@@ -1558,6 +1573,7 @@ bool PrintObject::invalidate_state_by_config_options(
             steps.emplace_back(posPerimeters);
         } else if (
                opt_key == "layer_height"
+            || opt_key == "extruder_layer_height"
             || opt_key == "mmu_segmented_region_max_width"
             || opt_key == "mmu_segmented_region_interlocking_depth"
             || opt_key == "raft_layers"
@@ -1725,7 +1741,8 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "small_area_infill_flow_compensation"
             || opt_key == "lateral_lattice_angle_1"
             || opt_key == "lateral_lattice_angle_2"
-            || opt_key == "infill_overhang_angle") {
+            || opt_key == "infill_overhang_angle"
+            || opt_key == "sparse_infill_strategy") {
             steps.emplace_back(posInfill);
         } else if (opt_key == "sparse_infill_pattern"
                    || opt_key == "adaptive_infill_mode"
@@ -1841,6 +1858,9 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "overhang_4_4_speed"
             || opt_key == "bridge_speed"
             || opt_key == "internal_bridge_speed"
+            || opt_key == "support_interface_volumetric_flow"
+            || opt_key == "bridge_volumetric_flow"
+            || opt_key == "internal_bridge_volumetric_flow"
             || opt_key == "outer_wall_speed"
             || opt_key == "small_perimeter_speed"
             || opt_key == "small_perimeter_threshold"
@@ -1871,9 +1891,16 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "scarf_joint_flow_ratio"
             || opt_key == "wipe_inward"
             || opt_key == "wipe_inward_distance"
+            || opt_key == "retract_after_outer_wall"
             || opt_key == "spiral_starting_flow_ratio"
             || opt_key == "spiral_finishing_flow_ratio") {
             invalidated |= m_print->invalidate_step(psGCodeExport);
+        } else if (opt_key == "brim_filament_id") {
+            // The belt brim is built with the supports and takes its line width from the brim filament's nozzle.
+            if (m_print->config().belt_printer.value)
+                steps.emplace_back(posSupportMaterial);
+            else
+                invalidated |= m_print->invalidate_steps({ psSkirtBrim, psWipeTower, psGCodeExport });
         } else if (
                opt_key == "flush_into_infill"
             || opt_key == "flush_into_objects"
@@ -2527,6 +2554,19 @@ void PrintObject::process_external_surfaces()
     BOOST_LOG_TRIVIAL(debug) << "Processing external surfaces in parallel - end";
 }
 
+// Shell counts refer to deposited layers, while shell discovery operates on the fine grid.
+static int shell_layers_on_grid(const PrintObject &object, const PrintRegionConfig &config, bool top)
+{
+    const int layers = top ? config.top_shell_layers.value : config.bottom_shell_layers.value;
+    if (layers <= 0 || !has_extruder_layer_heights(object))
+        return layers;
+    const unsigned int filament = top ? config.top_surface_filament_id.value : config.bottom_surface_filament_id.value;
+    const double height = extruder_layer_height_for_filament(object.print()->config(), filament, object.config().layer_height.value);
+    const double grid = object.slicing_parameters().layer_height;
+    return top ? int(std::ceil(layers * height / grid - EPSILON)) :
+                 1 + int(std::ceil((layers - 1) * height / grid - EPSILON));
+}
+
 void PrintObject::discover_vertical_shells()
 {
     PROFILE_FUNC();
@@ -2651,9 +2691,9 @@ void PrintObject::discover_vertical_shells()
         Polygons        shell;
         Polygons        holes;
     };
-    const auto accumulation_key = [](const PrintRegionConfig &region_config, const LayerRegion *layerm) {
-        return AccumulationKey{ double(region_config.top_shell_layers.value), region_config.top_shell_thickness.value,
-                                double(region_config.bottom_shell_layers.value), region_config.bottom_shell_thickness.value,
+    const auto accumulation_key = [this](const PrintRegionConfig &region_config, const LayerRegion *layerm) {
+        return AccumulationKey{ double(shell_layers_on_grid(*this, region_config, true)), region_config.top_shell_thickness.value,
+                                double(shell_layers_on_grid(*this, region_config, false)), region_config.bottom_shell_thickness.value,
                                 double(layerm->flow(frExternalPerimeter).scaled_spacing()) };
     };
     const auto accumulate_shell = [this, &cache_top_botom_regions](size_t idx_layer, const PrintRegionConfig &region_config,
@@ -2677,7 +2717,7 @@ void PrintObject::discover_vertical_shells()
                             }
                         };
                         static constexpr const bool one_more_layer_below_top_bottom_surfaces = false;
-    			        if (int n_top_layers = region_config.top_shell_layers.value; n_top_layers > 0) {
+                        if (int n_top_layers = shell_layers_on_grid(*this, region_config, true); n_top_layers > 0) {
                             // Gather top regions projected to this layer.
                             coordf_t print_z = layer->print_z;
                             int i = int(idx_layer) + 1;
@@ -2706,7 +2746,7 @@ void PrintObject::discover_vertical_shells()
                                     (i <= itop || m_layers[i]->bottom_z() - print_z < region_config.top_shell_thickness - EPSILON))
                                     combine_holes(cache_top_botom_regions[i].holes);
     	                }
-    	                if (int n_bottom_layers = region_config.bottom_shell_layers.value; n_bottom_layers > 0) {
+                        if (int n_bottom_layers = shell_layers_on_grid(*this, region_config, false); n_bottom_layers > 0) {
                             // Gather bottom regions projected to this layer.
                             coordf_t bottom_z = layer->bottom_z();
                             int i = int(idx_layer) - 1;
@@ -4320,6 +4360,8 @@ PrintObjectConfig PrintObject::object_config_from_model_object(const PrintObject
     // Clamp invalid extruders to the default extruder (with index 1).
     clamp_exturder_to_default(config.support_filament,           num_extruders);
     clamp_exturder_to_default(config.support_interface_filament, num_extruders);
+    if (config.brim_filament_id.value > (int)num_extruders)
+        config.brim_filament_id.value = 0;
     return config;
 }
 
@@ -4514,8 +4556,9 @@ void PrintObject::update_slicing_parameters()
               object_height = hr.object_height / shrinkage_compensation.z();
               belt_floor    = hr.floor_params;
           }
+          const auto layer_filaments = this->print()->layer_height_filaments();
           m_slicing_params = SlicingParameters::create_from_config(pcfg, m_config, object_height,
-                                                                   this->object_extruders(), shrinkage_compensation);
+                                                                   this->object_extruders(), shrinkage_compensation, &layer_filaments);
           // Populate belt floor parameters into slicing params for support clipping.
           m_slicing_params.belt_floor_shear_factor = belt_floor.shear_factor;
           m_slicing_params.belt_floor_from_axis    = belt_floor.from_axis;
@@ -4614,15 +4657,17 @@ std::vector<unsigned int> PrintObject::object_extruders() const
 std::vector<unsigned int> PrintObject::printing_extruders() const
 {
     std::vector<unsigned int> extruders = object_extruders();
+    const size_t filament_count = print()->config().filament_diameter.size();
+    auto append_fixed_filament = [&](const int filament_id) {
+        if (filament_id > 0)
+            extruders.emplace_back(std::min<size_t>(size_t(filament_id - 1), filament_count > 0 ? filament_count - 1 : 0));
+    };
     if (has_support_material()) {
-        const size_t filament_count = print()->config().filament_diameter.size();
-        auto append_fixed_filament = [&](const int filament_id) {
-            if (filament_id > 0)
-                extruders.emplace_back(std::min<size_t>(size_t(filament_id - 1), filament_count > 0 ? filament_count - 1 : 0));
-        };
         append_fixed_filament(config().support_filament.value);
         append_fixed_filament(config().support_interface_filament.value);
     }
+    if ((has_brim() && !print()->config().belt_printer.value) || has_belt_brim())
+        append_fixed_filament(config().brim_filament_id.value);
     if (extruders.empty())
         extruders.emplace_back(0);
     sort_remove_duplicates(extruders);
@@ -4807,7 +4852,7 @@ void PrintObject::discover_horizontal_shells()
             for (size_t idx_surface_type = 0; idx_surface_type < 3; ++ idx_surface_type) {
                 m_print->throw_if_canceled();
                 SurfaceType type = (idx_surface_type == 0) ? stTop : (idx_surface_type == 1) ? stBottom : stBottomBridge;
-                int num_solid_layers = (type == stTop) ? region_config.top_shell_layers.value : region_config.bottom_shell_layers.value;
+                int num_solid_layers = shell_layers_on_grid(*this, region_config, type == stTop);
                 if (num_solid_layers == 0)
                 	continue;
                 // Find slices of current type for current layer.

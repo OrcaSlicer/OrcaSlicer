@@ -694,7 +694,14 @@ wxString TroubleshootDialog::GetWinVersion()
     typedef NTSTATUS(WINAPI* RtlGetVersionPtr)(PRTL_OSVERSIONINFOW);
     HMODULE hNtdll = GetModuleHandleW(L"ntdll.dll");
     if (hNtdll) {
-        auto RtlGetVersion = (RtlGetVersionPtr)GetProcAddress(hNtdll, "RtlGetVersion");
+#if defined(__clang__)
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wcast-function-type-mismatch"
+#endif
+        auto RtlGetVersion = reinterpret_cast<RtlGetVersionPtr>(GetProcAddress(hNtdll, "RtlGetVersion"));
+#if defined(__clang__)
+#pragma clang diagnostic pop
+#endif
         if (RtlGetVersion) {
             RTL_OSVERSIONINFOW osvi = {};
             osvi.dwOSVersionInfoSize = sizeof(osvi);
@@ -794,9 +801,8 @@ wxString TroubleshootDialog::GetPackageType()
     return "Portable";
 #elif defined(__LINUX__)
     if (wxGetEnv("APPIMAGE"  , nullptr))   return "AppImage";
-    if (wxGetEnv("FLATPAK_ID", nullptr))   return "Flatpak";
+    if (Slic3r::is_running_in_flatpak())   return "Flatpak";
     //if (wxGetEnv("SNAP"      , nullptr)) return "Snap";
-    if (wxFileExists("/.flatpak-info"))    return "Flatpak";
     //if (wxFileExists("/usr/bin/dpkg"))   return "Debian/Ubuntu (deb)";
     //if (wxFileExists("/usr/bin/rpm"))    return "RPM-based (rpm)";
     //if (wxFileExists("/usr/bin/pacman")) return "Arch (pacman)";
@@ -981,7 +987,14 @@ wxString TroubleshootDialog::GetMONinfo()
     UINT dpi = 96;
     HMODULE hUser = GetModuleHandleW(L"user32.dll");
     if (hUser) {
+#if defined(__clang__)
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wcast-function-type-mismatch"
+#endif
         auto fn = reinterpret_cast<UINT(WINAPI*)()>(GetProcAddress(hUser, "GetDpiForSystem"));
+#if defined(__clang__)
+#pragma clang diagnostic pop
+#endif
         if (fn)
             dpi = fn();
     }

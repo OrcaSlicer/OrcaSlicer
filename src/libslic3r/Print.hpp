@@ -436,8 +436,8 @@ public:
     // Brim filament for this object's belt brim, returned in the 1-based domain of
     // PrintRegion::outer_wall_filament_id and the raw values pushed into
     // LayerTools::extruders in ToolOrdering::collect_extruders (ToolOrdering reindexes
-    // the whole list to 0-based afterwards).  Lowest positive outer_wall_filament_id
-    // over the printing regions, 1 if none is explicitly set.
+    // the whole list to 0-based afterwards).  brim_filament_id when set, else the lowest
+    // positive outer_wall_filament_id over the printing regions, 1 if none is explicitly set.
     unsigned int                 belt_brim_filament() const;
     const std::vector<ExtrusionEntityCollection>& belt_brim_by_layer()       const { return m_belt_brim_by_layer; }
     const std::vector<BeltBrimBand>&              belt_brim_prologue()       const { return m_belt_brim_prologue; }
@@ -658,6 +658,8 @@ private:
     void clip_fill_surfaces();
     void discover_horizontal_shells();
     void combine_infill();
+    void compute_adaptive_merge_groups();
+    void combine_adaptive_infill();
     void _generate_support_material();
     FillAdaptive::RegionOctrees prepare_adaptive_infill_data(
         const std::vector<std::pair<const Surface*, const Layer*>>& surfaces_w_layer) const;
@@ -1132,6 +1134,8 @@ public:
     std::vector<unsigned int> object_extruders() const;
     std::vector<unsigned int> support_material_extruders() const;
     std::vector<unsigned int> extruders(bool conside_custom_gcode = false) const;
+    // Zero-based logical filaments contributing to the shared layer grid.
+    std::vector<unsigned int> layer_height_filaments() const;
     double              max_allowed_layer_height() const;
     bool                has_support_material() const;
     // Make sure the background processing has no access to this model_object during this call!

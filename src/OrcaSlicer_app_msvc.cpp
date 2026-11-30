@@ -123,10 +123,17 @@ protected:
         typedef BOOL     	(WINAPI *Func_wglDeleteContext)(HGLRC);
         typedef GLubyte* 	(WINAPI *Func_glGetString     )(GLenum);
 
+#if defined(__clang__)
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wcast-function-type-mismatch"
+#endif
         Func_wglCreateContext 	wglCreateContext = (Func_wglCreateContext)GetProcAddress(hOpenGL, "wglCreateContext");
         Func_wglMakeCurrent 	wglMakeCurrent 	 = (Func_wglMakeCurrent)  GetProcAddress(hOpenGL, "wglMakeCurrent");
         Func_wglDeleteContext 	wglDeleteContext = (Func_wglDeleteContext)GetProcAddress(hOpenGL, "wglDeleteContext");
         Func_glGetString 		glGetString 	 = (Func_glGetString)	  GetProcAddress(hOpenGL, "glGetString");
+#if defined(__clang__)
+#pragma clang diagnostic pop
+#endif
 
         if (wglCreateContext == nullptr || wglMakeCurrent == nullptr || wglDeleteContext == nullptr || glGetString == nullptr) {
             printf("Failed loading the system opengl32.dll: The library is invalid.\n");
@@ -205,6 +212,28 @@ protected:
 bool OpenGLVersionCheck::message_pump_exit = false;
 #endif /* SLIC3R_GUI */
 
+// Under a debugger (e.g. Visual Studio), tie child processes (WebView2, Crashpad) to our lifetime
+// so "Stop Debugging" doesn't leave them running.
+static void bind_child_processes_to_lifetime_when_debugging()
+{
+    if (!::IsDebuggerPresent())
+        return;
+
+    HANDLE job = ::CreateJobObjectW(nullptr, nullptr);
+    if (job == nullptr)
+        return;
+
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION info = {};
+    info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+
+    if (!::SetInformationJobObject(job, JobObjectExtendedLimitInformation, &info, sizeof(info)) ||
+        !::AssignProcessToJobObject(job, ::GetCurrentProcess())) {
+        ::CloseHandle(job);
+        return;
+    }
+    // The job handle is intentionally never closed. The OS closes it when this process terminates.
+}
+
 extern "C" {
     typedef int (__stdcall *Slic3rMainFunc)(int argc, wchar_t **argv);
     Slic3rMainFunc orcaslicer_main = nullptr;
@@ -224,6 +253,8 @@ int wmain(int argc, wchar_t **argv)
     // Without this call, the seemingly same message box is being opened by the abort() function, but that is too late and
     // the application will be killed even if "Ignore" button is pressed.
     _set_error_mode(_OUT_TO_MSGBOX);
+
+    bind_child_processes_to_lifetime_when_debugging();
 
     std::vector<wchar_t*> argv_extended;
     argv_extended.emplace_back(argv[0]);
@@ -303,6 +334,10 @@ int wmain(int argc, wchar_t **argv)
     }
 
     // resolve function address here
+#if defined(__clang__)
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wcast-function-type-mismatch"
+#endif
     orcaslicer_main = (Slic3rMainFunc)GetProcAddress(hInstance_Slic3r,
 #ifdef _WIN64
         // there is just a single calling conversion, therefore no mangling of the function name.
@@ -311,6 +346,9 @@ int wmain(int argc, wchar_t **argv)
         "_bambustu_main@8"
 #endif
         );
+#if defined(__clang__)
+#pragma clang diagnostic pop
+#endif
     if (orcaslicer_main == nullptr) {
         printf("could not locate the function orcaslicer_main in OrcaSlicer.dll\n");
         return -1;
