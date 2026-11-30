@@ -559,6 +559,18 @@ std::vector<Preference> build_table()
                   "and an exported sliced 3MF file holds them inside: print time, filament and feature totals, "
                   "and the same per layer and per object.")});
 
+    //// DEVELOPER > Print settings for every slice
+    // The one row that reaches past the presets: what it holds is written into every configuration
+    // just before slicing, so a printer profile, a shared 3MF or an upgrade cannot turn it back on.
+    t.section(kDeveloper, L("Print settings for every slice"));
+    Preference& overrides = t.text("print_config_overrides", L("Overrides"),
+        {L("Settings that every slice uses, whatever the printer profile, the project or the plate says. Write them as "
+           "name=value, separated by ';' or by a new line, for example: reduce_infill_retraction=false"), 
+         L("Options that only name a printer or a profile (printer_settings_id, print_settings_id, ...) cannot be overridden. "
+           "A name that no print setting has, or a value the setting cannot take, is listed under the field and left alone.")});
+    overrides.own_row = true; // the field reports what it did with the text
+    overrides.wiki    = "print_settings/others/others_settings_g_code_output#reduce-infill-retraction";
+
     //// DEVELOPER > Experimental Features
     t.section(kDeveloper, L("Experimental Features"));
     t.checkbox("keep_painting", L("Keep painted feature after mesh change"),

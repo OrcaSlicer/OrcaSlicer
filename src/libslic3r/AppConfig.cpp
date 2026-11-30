@@ -7,6 +7,8 @@
 #include "libslic3r/Utils.hpp"
 #include "libslic3r/Format/DRC.hpp"
 #include "AppConfig.hpp"
+
+#include "PrintConfigOverrides.hpp"
 //BBS
 #include "Preset.hpp"
 #include "Exception.hpp"
@@ -124,6 +126,7 @@ void AppConfig::reset()
 {
     m_storage.clear();
     set_defaults();
+    publish_print_config_overrides();
 };
 
 // Override missing or keys with their defaults.
@@ -1081,6 +1084,7 @@ std::string AppConfig::load(bool read_only)
     // Override missing or keys with their defaults.
     this->set_defaults();
     m_dirty = false;
+    publish_print_config_overrides();
     return "";
 }
 
@@ -2019,3 +2023,8 @@ std::string AppConfig::load_if_exists()
 }
 
 }; // namespace Slic3r
+
+void AppConfig::publish_print_config_overrides() const
+{
+    Slic3r::set_global_config_overrides(Slic3r::parse_config_overrides(this->get_print_config_overrides()));
+}
