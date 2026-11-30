@@ -17,6 +17,7 @@
 #include "Surface.hpp"
 #include "VariableWidth.hpp"
 #include "Arachne/WallToolPaths.hpp"
+#include "WallBand.hpp"
 #include "Geometry/ConvexHull.hpp"
 #include "ExPolygonCollection.hpp"
 #include "Geometry.hpp"
@@ -29,6 +30,7 @@
 #include <iterator>
 #include <map>
 #include <memory>
+#include <optional>
 #include <unordered_map>
 #include <tuple>
 #include <unordered_set>
@@ -2741,7 +2743,7 @@ void PerimeterGenerator::process_arachne()
             //PS: One wall top surface for Arachne
             ExPolygons top_expolygons;
             // Calculate how many inner loops remain when TopSurfaces is selected.
-            const int inner_loop_number = (only_one_wall_top && upper_slices != nullptr) ? loop_number - 1 : -1;
+            int inner_loop_number = (only_one_wall_top && upper_slices != nullptr) ? loop_number - 1 : -1;
 
             // Set one perimeter when TopSurfaces is selected.
             if (only_one_wall_top && loop_number > 0)
@@ -2750,10 +2752,14 @@ void PerimeterGenerator::process_arachne()
             Arachne::WallToolPathsParams input_params_tmp = input_params;
         
             Polygons   last_p = to_polygons(last);
+            // Orca: the Taper wall thickness transition walls the band instead of the island, see WallBand.hpp.
+            std::optional<WallBandPaths> band = wall_band_paths(*this, surface, last, input_params_tmp);
+            if (band) { last_p = std::move(band->outline); loop_number = band->loop_number; input_params_tmp = band->params; inner_loop_number = -1; }
             Arachne::WallToolPaths wallToolPaths(last_p, bead_width_0, perimeter_spacing, coord_t(loop_number + 1),
                                                    wall_0_inset, layer_height, input_params_tmp);
             std::vector<Arachne::VariableWidthLines>   perimeters = wallToolPaths.getToolPaths();
-            ExPolygons  infill_contour = union_ex(wallToolPaths.getInnerContour());
+            if (band) number_wall_band_insets(perimeters, last, perimeter_spacing);
+            ExPolygons  infill_contour = band ? std::move(band->infill_contour) : union_ex(wallToolPaths.getInnerContour());
 
             // Check if there are some remaining perimeters to generate (the number of perimeters
             // is greater than one together with enabled the single perimeter on top surface feature).

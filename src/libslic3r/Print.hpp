@@ -137,6 +137,32 @@ enum class SlicingPipelineStepPlugin {
     psGCodePostProcess
 };
 
+// Orca: Keys the region of a modifier with the Taper transition to the walls it shares with its part, so that modifier
+// regions with the same config over parents with different wall counts are kept apart. Set only for a modifier that
+// sets the transition to Taper.
+struct TaperKey
+{
+    // Wall count of the region the modifier modifies, which its wall count changes from over the taper. -1 if none.
+    int wall_base { -1 };
+    // Wall count of the walls it shares: those of the part, through any modifiers with the Taper transition in between.
+    int wall_root { -1 };
+
+    bool operator==(const TaperKey &rhs) const { return wall_base == rhs.wall_base && wall_root == rhs.wall_root; }
+    bool operator!=(const TaperKey &rhs) const { return ! (*this == rhs); }
+    bool operator<(const TaperKey &rhs) const { return wall_base < rhs.wall_base || (wall_base == rhs.wall_base && wall_root < rhs.wall_root); }
+};
+
+// Orca: whether the Taper wall thickness transition is active for an object. Only Arachne walls follow the taper, and spiral
+// vase mode builds no taper band, so a modifier set to Taper is keyed (merged into its part's walls) only when this holds.
+inline bool wall_taper_active(const PrintConfig &print_config, const PrintObjectConfig &object_config)
+{
+    return object_config.wall_generator.value == PerimeterGeneratorType::Arachne && ! print_config.spiral_mode.value;
+}
+
+// Orca: whether the volume is a modifier that sets the wall thickness transition to Taper itself. A transition inherited
+// from the process, the object, a layer range or an enclosing modifier does not count.
+bool is_taper_modifier(const ModelVolume &volume);
+
 // A PrintRegion object represents a group of volumes to print
 // sharing the same config (including the same assigned extruder(s))
 class PrintRegion
@@ -144,9 +170,9 @@ class PrintRegion
 public:
     PrintRegion() = default;
     PrintRegion(const PrintRegionConfig &config);
-    PrintRegion(const PrintRegionConfig &config, const size_t config_hash, int print_object_region_id = -1, ObjectID gradient_volume_id = ObjectID()) : m_config(config), m_config_hash(config_hash), m_print_object_region_id(print_object_region_id), m_gradient_volume_id(gradient_volume_id) {}
+    PrintRegion(const PrintRegionConfig &config, const size_t config_hash, int print_object_region_id = -1, ObjectID gradient_volume_id = ObjectID(), TaperKey taper_key = {}) : m_config(config), m_config_hash(config_hash), m_print_object_region_id(print_object_region_id), m_gradient_volume_id(gradient_volume_id), m_taper_key(taper_key) {}
     PrintRegion(PrintRegionConfig &&config);
-    PrintRegion(PrintRegionConfig &&config, const size_t config_hash, int print_object_region_id = -1, ObjectID gradient_volume_id = ObjectID()) : m_config(std::move(config)), m_config_hash(config_hash), m_print_object_region_id(print_object_region_id), m_gradient_volume_id(gradient_volume_id) {}
+    PrintRegion(PrintRegionConfig &&config, const size_t config_hash, int print_object_region_id = -1, ObjectID gradient_volume_id = ObjectID(), TaperKey taper_key = {}) : m_config(std::move(config)), m_config_hash(config_hash), m_print_object_region_id(print_object_region_id), m_gradient_volume_id(gradient_volume_id), m_taper_key(taper_key) {}
     ~PrintRegion() = default;
 
 // Methods NOT modifying the PrintRegion's state:
@@ -160,6 +186,14 @@ public:
     // Default-constructed (invalid) means this region is not tied to a specific volume — preserves
     // existing behavior for all paths not using per_part_gradient.
     ObjectID                    gradient_volume_id() const throw() { return m_gradient_volume_id; }
+    // Orca: Set for the region of a modifier with the Taper transition, default for any other region.
+    const TaperKey&              taper_key() const throw() { return m_taper_key; }
+    // Orca: Whether this region shares the walls of its part over a taper instead of walling its own outline. A taper
+    // ratio of 0 keeps the hard step.
+    bool                        has_wall_taper() const throw() { return m_taper_key.wall_base >= 0 && m_config.wall_transition_taper_ratio.value > 0.; }
+    // Orca: The wall count of the walls this region shares. Regions share walls only when these agree, which for
+    // regions without a taper is the plain equality of their wall counts.
+    int                         wall_group_loops() const throw() { return this->has_wall_taper() ? m_taper_key.wall_root : m_config.wall_loops.value; }
 	// 1-based extruder identifier for this region and role.
 	unsigned int 				extruder(FlowRole role) const;
     Flow                        flow(const PrintObject &object, FlowRole role, double layer_height, bool first_layer = false) const;
@@ -178,6 +212,7 @@ public:
     void                        set_config(PrintRegionConfig &&config) { m_config = std::move(config); m_config_hash = m_config.hash(); }
     void                        config_apply_only(const ConfigBase &other, const t_config_option_keys &keys, bool ignore_nonexistent = false)
                                         { m_config.apply_only(other, keys, ignore_nonexistent); m_config_hash = m_config.hash(); }
+    void                        set_taper_key(const TaperKey &taper_key) { m_taper_key = taper_key; }
 private:
     friend Print;
     friend void print_region_ref_inc(PrintRegion&);
@@ -193,6 +228,7 @@ private:
     // letting same-color volumes within a combined ModelObject be tracked separately for gradient
     // emission. Default invalid -> region keying behaves exactly as before.
     ObjectID           m_gradient_volume_id;
+    TaperKey            m_taper_key;
 };
 
 inline bool operator==(const PrintRegion &lhs, const PrintRegion &rhs) { return lhs.config_hash() == rhs.config_hash() && lhs.config() == rhs.config(); }

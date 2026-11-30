@@ -159,6 +159,12 @@ ExPolygons Layer::merged(float offset_scaled) const
     return out;
 }
 
+bool Layer::shares_tapered_walls(const Print& print, const PrintRegion& modifier, const PrintRegion& parent)
+{
+    return modifier.has_wall_taper() && modifier.config().wall_loops != parent.config().wall_loops &&
+           modifier.gradient_volume_id() == parent.gradient_volume_id() && is_perimeter_compatible(print, modifier, parent);
+}
+
 bool Layer::is_perimeter_compatible(const Print& print, const PrintRegion& a, const PrintRegion& b)
 {
     const PrintRegionConfig& config       = a.config();
@@ -166,7 +172,7 @@ bool Layer::is_perimeter_compatible(const Print& print, const PrintRegion& a, co
 
         return config.outer_wall_filament_id       == other_config.outer_wall_filament_id
 		&& config.inner_wall_filament_id       == other_config.inner_wall_filament_id
-		&& config.wall_loops                  == other_config.wall_loops
+		&& a.wall_group_loops() == b.wall_group_loops() // Orca: the wall_loops of both, unless one has the Taper transition
 		&& config.wall_sequence               == other_config.wall_sequence
 		&& config.is_infill_first             == other_config.is_infill_first
 		&& config.inner_wall_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id)) == other_config.inner_wall_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id))
@@ -394,7 +400,7 @@ static void remove_extrusions_over(ExtrusionEntityCollection &collection, const 
 // Here the perimeters are created cummulatively for all layer regions sharing the same parameters influencing the perimeters.
 // The perimeter paths and the thin fills (ExtrusionEntityCollection) are assigned to the first compatible layer region.
 // The resulting fill surface is split back among the originating regions.
-void Layer::make_perimeters()
+void Layer::make_perimeters(const WallThicknessField *wall_thickness_field)
 {
     BOOST_LOG_TRIVIAL(trace) << "Generating perimeters for layer " << this->id();
 
@@ -457,7 +463,7 @@ void Layer::make_perimeters()
 	            // slice does.
 	            (*layerm)->fill_surfaces.surfaces.clear();
 	            (*layerm)->fill_no_overlap_expolygons.clear();
-                (*layerm)->make_perimeters((*layerm)->slices, {*layerm}, &(*layerm)->fill_surfaces, &(*layerm)->fill_no_overlap_expolygons);
+                (*layerm)->make_perimeters((*layerm)->slices, {*layerm}, &(*layerm)->fill_surfaces, &(*layerm)->fill_no_overlap_expolygons, wall_thickness_field);
 	            (*layerm)->fill_expolygons = to_expolygons((*layerm)->fill_surfaces.surfaces);
 	        } else {
 	            // Orca: Unlike the compatible regions above, the initiating region has not
@@ -476,6 +482,12 @@ void Layer::make_perimeters()
 	                    if (layerm->region().config().sparse_infill_density > layerm_config->region().config().sparse_infill_density)
 	                    	layerm_config = layerm;
 	                }
+	                // Orca: A modifier with the Taper transition merged with its part takes the part's walls, so a region
+	                // without a taper supplies them, unless the modifier covers the whole cross-section.
+	                if (layerm_config->region().has_wall_taper())
+	                    if (auto part = std::find_if(layerms.begin(), layerms.end(), [](const LayerRegion *l) { return ! l->region().has_wall_taper(); });
+	                        part != layerms.end())
+	                        layerm_config = *part;
 	                for (const ExPolygon &expoly : clipped)
 	                    slices.begin()->second.emplace_back(slices.begin()->second.front(), expoly);
 	                // merge the surfaces assigned to each group
@@ -487,7 +499,7 @@ void Layer::make_perimeters()
 	            SurfaceCollection fill_surfaces;
                 //BBS
                 ExPolygons fill_no_overlap;
-	            layerm_config->make_perimeters(new_slices, layerms, &fill_surfaces, &fill_no_overlap);
+	            layerm_config->make_perimeters(new_slices, layerms, &fill_surfaces, &fill_no_overlap, wall_thickness_field);
 	            if (! clipped.empty()) {
 	                // The fill there is dropped below, with the fill outside the slices of these regions.
 	                remove_extrusions_over(layerm_config->perimeters, to_polygons(clipped));
