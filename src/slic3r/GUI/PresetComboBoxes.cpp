@@ -206,27 +206,32 @@ bool PresetComboBox::is_marker_item(int item)
     return marker >= LABEL_ITEM_DISABLED && marker < LABEL_ITEM_MAX;
 }
 
+PresetNameMatch match_preset_name(const std::vector<PresetRow>& rows, const std::string& name)
+{
+    PresetNameMatch stored, shown;
+    const auto      add = [](PresetNameMatch& match, int row, const std::string& internal_name) {
+        if (match.item < 0) {
+            match.item          = row;
+            match.internal_name = internal_name;
+        } else if (match.internal_name != internal_name) {
+            match.ambiguous = true;
+        }
+    };
+    for (std::size_t row = 0; row < rows.size(); ++row) {
+        const PresetRow& r = rows[row];
+        if (r.marker)
+            continue;
+        if (!r.stored.empty() && r.stored == name)
+            add(stored, int(row), r.stored);
+        else if (r.label == name)
+            add(shown, int(row), r.stored.empty() ? r.label : r.stored);
+    }
+    return stored.item >= 0 ? stored : shown;
+}
+
 PresetComboBox::NameMatch PresetComboBox::find_by_name(const std::string& requested)
 {
-    NameMatch         match;
-    const std::string want       = Preset::remove_suffix_modified(requested);
-    const int         item_count = GetCount();
-    for (int item = 0; item < item_count; ++item) {
-        if (is_marker_item(item))
-            continue;
-        const wxString    alias      = GetItemAlias(item);
-        const std::string alias_name = alias.empty() ? std::string() : Preset::remove_suffix_modified(alias.ToUTF8().data());
-        const std::string label_name = Preset::remove_suffix_modified(GetString(item).ToUTF8().data());
-        if ((alias_name.empty() || alias_name != want) && label_name != want)
-            continue;
-        if (match.item >= 0 && match.item != item) {
-            match.ambiguous = true;
-            return match;
-        }
-        match.item          = item;
-        match.internal_name = alias_name.empty() ? label_name : alias_name;
-    }
-    return match;
+    return match_preset_name(rows(), Preset::remove_suffix_modified(requested));
 }
 
 int row_for_preset(const std::vector<PresetRow>& rows, const std::string& name)
@@ -243,7 +248,7 @@ int row_for_preset(const std::vector<PresetRow>& rows, const std::string& name)
     return labelled;
 }
 
-int PresetComboBox::item_for_preset(const std::string& preset_name)
+std::vector<PresetRow> PresetComboBox::rows()
 {
     // One row for each item, so a row's index is its item's.
     std::vector<PresetRow> rows;
@@ -253,7 +258,12 @@ int PresetComboBox::item_for_preset(const std::string& preset_name)
         rows.push_back({alias.empty() ? std::string() : Preset::remove_suffix_modified(alias.ToUTF8().data()),
                         Preset::remove_suffix_modified(GetString(item).ToUTF8().data()), is_marker_item(item)});
     }
-    return row_for_preset(rows, Preset::remove_suffix_modified(preset_name));
+    return rows;
+}
+
+int PresetComboBox::item_for_preset(const std::string& preset_name)
+{
+    return row_for_preset(rows(), Preset::remove_suffix_modified(preset_name));
 }
 
 void PresetComboBox::set_label_marker(int item, LabelItemType label_item_type)
