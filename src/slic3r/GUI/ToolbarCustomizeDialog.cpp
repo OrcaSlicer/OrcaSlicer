@@ -166,11 +166,13 @@ public:
         btns->GetCANCEL()->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { EndModal(wxID_CANCEL); });
         sizer->Add(btns, 0, wxEXPAND);
 
-        // Alt+Up and Alt+Down move the selected row, so rows can be reordered without the mouse; Tab, Up and Down
-        // select a row by focusing its box.
+        // Alt+Up and Alt+Down move the selected row, so rows can be reordered without the mouse; Tab and the arrow
+        // keys select a row by focusing its box.
         Bind(wxEVT_CHAR_HOOK, [this](wxKeyEvent& e) {
-            // Up and Down without Alt move the focus between the boxes, as Tab does.
-            if (e.GetKeyCode() == WXK_TAB || ((e.GetKeyCode() == WXK_UP || e.GetKeyCode() == WXK_DOWN) && e.GetModifiers() == wxMOD_NONE))
+            // The arrow keys without a modifier move the focus between the boxes, as Tab does.
+            const int  code  = e.GetKeyCode();
+            const bool arrow = code == WXK_UP || code == WXK_DOWN || code == WXK_LEFT || code == WXK_RIGHT;
+            if (code == WXK_TAB || (arrow && e.GetModifiers() == wxMOD_NONE))
                 m_tabbing = true;
             const KeyChord chord = KeyChord::from_event(e);
             if (chord == move_up_key() || chord == move_down_key()) {
@@ -431,8 +433,8 @@ private:
     void click_row(const std::string& key, const wxMouseEvent& e)
     {
         select_clicked(key, e);
-        // So Space toggles the clicked row's box, not the box that had the focus before. Not a row Ctrl+click
-        // deselected: focusing it would select it.
+        // So Space toggles the clicked row's box, not the box that had the focus before. A row Ctrl+click deselected
+        // is left alone.
         if (is_selected(key))
             m_rows.at(key).check->SetFocus();
     }
@@ -754,6 +756,8 @@ private:
         row->SetSizer(row_sizer);
 
         const auto on_click = [this, key, row, up](wxMouseEvent& e) {
+            // A click decides the selection itself: the focus it moves to this row's box must not select the row again.
+            m_tabbing = false;
             // A click where the hidden arrows sit does nothing: after a move the row slides out from under the
             // pointer, and a second click there would select the neighbour and a third would move it back.
             const bool on_arrows = e.GetEventObject() == row && e.GetX() >= up->GetPosition().x;
@@ -828,7 +832,7 @@ private:
     std::string              m_anchor;              // the row Shift+click selects from
     std::string              m_focused_row;         // the row whose box last took the focus
     std::string              m_hovered;             // the row under the pointer, drawn with a border
-    bool                     m_tabbing{false};      // Tab, Up or Down has been pressed, so focusing a box selects its row
+    bool                     m_tabbing{false};      // Tab or an arrow key since the last click on a row: focusing a box selects its row
     bool                     m_syncing{false};      // rows are being synced or buttons updated: focus moved by that selects no row
     int                      m_name_height{0};      // row name height measured when the dialog was built
     int                      m_measured_height{0};  // tallest row name built so far
