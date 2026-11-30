@@ -256,6 +256,31 @@ SCENARIO("Config ini load/save interface", "[Config]") {
     }
 }
 
+TEST_CASE("The wall thickness transition defaults to a hard step with a taper ratio of 20", "[Config][WallTaper]")
+{
+    const PrintRegionConfig &defaults = PrintRegionConfig::defaults();
+    CHECK(defaults.wall_thickness_transition.value == WallThicknessTransition::Default);
+    CHECK_THAT(defaults.wall_transition_taper_ratio.value, Catch::Matchers::WithinAbs(20., 1e-9));
+    CHECK(DynamicPrintConfig::full_print_config().opt_serialize("wall_thickness_transition") == "default");
+}
+
+TEST_CASE("A config saved without the wall thickness transition loads as a hard step", "[Config][WallTaper]")
+{
+    ScopedTemporaryFile tmp(".ini");
+    {
+        boost::nowide::ofstream ofs(tmp.string());
+        ofs << "wall_loops = 3\n";
+    }
+    DynamicPrintConfig loaded = DynamicPrintConfig::full_print_config();
+    const ConfigSubstitutions substitutions = loaded.load_from_ini(tmp.string(), ForwardCompatibilitySubstitutionRule::Disable);
+    CHECK(substitutions.empty());
+    PrintRegionConfig region;
+    region.apply(loaded, true);
+    CHECK(region.wall_loops.value == 3);
+    CHECK(region.wall_thickness_transition.value == WallThicknessTransition::Default);
+    CHECK_THAT(region.wall_transition_taper_ratio.value, Catch::Matchers::WithinAbs(20., 1e-9));
+}
+
 TEST_CASE("Flush-volume warning predicate respects used filament transitions", "[Config][Regression]")
 {
     const std::vector<double> multipliers = {1.0};
