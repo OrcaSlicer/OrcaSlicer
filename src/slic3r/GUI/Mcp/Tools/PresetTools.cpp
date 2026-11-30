@@ -912,8 +912,10 @@ const char* const filament_number_keys[] = {"extruder",
                                             "internal_solid_filament_id",
                                             "top_surface_filament_id",
                                             "bottom_surface_filament_id",
+                                            "ironing_filament",
                                             "support_filament",
-                                            "support_interface_filament"};
+                                            "support_interface_filament",
+                                            "support_ironing_filament"};
 
 // Refuses the filament numbers the object list's combos do not offer: past the last slot, and for
 // support a mixed slot, which the support code cannot resolve. Checked before anything changes,
@@ -924,11 +926,13 @@ void check_filament_numbers(const DynamicPrintConfig& values)
     for (const char* key : filament_number_keys) {
         if (!values.has(key))
             continue;
-        const int n = values.opt_int(key);
-        if (n < 0 || n > slots)
+        const int  n       = values.opt_int(key);
+        const bool support = std::string(key).rfind("support_", 0) == 0;
+        // A support filament may also be "Auto", picked per object when slicing.
+        if ((n < 0 && !(support && n == SUPPORT_FILAMENT_AUTO)) || n > slots)
             throw ToolFailure("Filament " + std::to_string(n) + " does not exist; this project has " + std::to_string(slots) +
                               " filament slots (0 is the default)");
-        if (n > 0 && std::string(key).rfind("support_", 0) == 0 && wxGetApp().preset_bundle->is_mixed_filament(size_t(n - 1)))
+        if (n > 0 && support && wxGetApp().preset_bundle->is_mixed_filament(size_t(n - 1)))
             throw ToolFailure(std::string(key) + " takes a physical filament; slot " + std::to_string(n) + " is a mixed filament");
     }
 }
