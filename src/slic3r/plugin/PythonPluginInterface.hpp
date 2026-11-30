@@ -212,7 +212,7 @@ public:
     // Set when the plugin starts to unload, before its module is released. A caller that must not reach
     // Python afterwards holds a RefCounter and then asks is_unloading(): the fences pair with the
     // unloader's mark_unloading() then ref_count(), so either the caller sees the mark or the unloader
-    // sees the reference and waits for it.
+    // sees the reference and waits for it, within the unload's grace period.
     void mark_unloading()
     {
         m_unloading.store(true, std::memory_order_relaxed);

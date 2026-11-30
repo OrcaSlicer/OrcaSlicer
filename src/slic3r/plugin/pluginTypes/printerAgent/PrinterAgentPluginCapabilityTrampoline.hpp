@@ -40,7 +40,7 @@
 // Once the plugin is unloading, a call answers as if no agent were set instead of reaching its module:
 // the host may still hold the agent (a deferred deregistration, a discovery refresh) after the module
 // is released. The reference is taken before the check, so the unload's drain waits for any call that
-// passed it.
+// passed it, within its grace period.
 #define ORCA_PY_AGENT_UNLOADING_GUARD(ret) \
     ::Slic3r::PluginCapabilityInterface::RefCounter _orca_unload_ref(*this); \
     if (this->is_unloading()) \

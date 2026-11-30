@@ -382,8 +382,8 @@ void NetworkAgentFactory::register_python_printer_agent(const std::string& plugi
         return;
     }
 
-    std::shared_ptr<IPrinterAgent> cached_agent;
-    bool                           cached_agent_used = false;
+    // Taken out of the cache under the lock and disconnected after it, if they were ever selected.
+    std::vector<std::shared_ptr<IPrinterAgent>> agents_to_disconnect;
 
     auto reject_conflicting_capability = [plugin_key, capability_name](const std::string& error_message) {
         if (!wxTheApp || GUI::wxGetApp().is_closing())
@@ -432,13 +432,8 @@ void NetworkAgentFactory::register_python_printer_agent(const std::string& plugi
         if (plugin_it != python_agent_ids.end() && plugin_it->second != info.id) {
             const std::string old_agent_id = plugin_it->second;
             get_printer_agents().erase(old_agent_id);
-
-            auto& cache   = get_printer_agent_cache();
-            auto cache_it = cache.find(old_agent_id);
-            if (cache_it != cache.end()) {
-                cached_agent = std::move(cache_it->second);
-                cache.erase(cache_it);
-            }
+            if (auto [agent, used] = take_cached_agent(old_agent_id); agent && used)
+                agents_to_disconnect.push_back(std::move(agent));
         }
 
         auto& agents = get_printer_agents();
@@ -464,11 +459,12 @@ void NetworkAgentFactory::register_python_printer_agent(const std::string& plugi
         agents.insert_or_assign(info.id, PrinterAgentInfo(info.id, info.name, plugin_full_ref, std::move(factory)));
         python_agent_ids[capability_key] = info.id;
 
-        std::tie(cached_agent, cached_agent_used) = take_cached_agent(info.id);
+        if (auto [agent, used] = take_cached_agent(info.id); agent && used)
+            agents_to_disconnect.push_back(std::move(agent));
     }
 
-    if (cached_agent && cached_agent_used)
-        cached_agent->disconnect_printer();
+    for (const auto& agent : agents_to_disconnect)
+        agent->disconnect_printer();
 
     BOOST_LOG_TRIVIAL(info) << "Registered printer-agent plugin '" << capability_name << "' with agent ID '" << info.id
                             << "' and plugin ref '" << plugin_full_ref << "'";
@@ -548,8 +544,8 @@ void NetworkAgentFactory::deregister_python_printer_agent(const std::string& plu
         NetworkAgent* network_agent = GUI::wxGetApp().getAgent();
         if (network_agent) {
             network_agent->stop_discovery(agent_id);
-            const auto active_agent = network_agent->get_printer_agent();
-            if (active_agent && active_agent->get_agent_info().id == agent_id)
+            // By the id stored when the agent went live: an unloading agent no longer reports its own.
+            if (network_agent->get_printer_agent() && network_agent->get_printer_agent_id() == agent_id)
                 network_agent->set_printer_agent(nullptr);
         }
     }

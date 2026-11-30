@@ -146,6 +146,12 @@ class LifecycleTestAgentCapability(orca.printer_agent.PrinterAgentBase):
             description="Lifecycle test printer agent",
         )
 
+    def discovers_on_lan(self):
+        return True
+
+    def disconnect_printer(self):
+        return 0
+
 
 @orca.plugin
 class LifecycleTestPlugin(orca.base):
@@ -530,8 +536,9 @@ TEST_CASE("A printer agent whose plugin unloaded answers without reaching Python
     manager.discover_plugins(/*async=*/false, /*clear=*/true);
 
     std::string error;
-    REQUIRE(load_and_wait(manager, "LifecycleTestAgent", error));
+    const bool  loaded = load_and_wait(manager, "LifecycleTestAgent", error);
     INFO("load error: " << error);
+    REQUIRE(loaded);
 
     const auto capabilities = manager.get_plugin_capabilities("LifecycleTestAgent", PluginCapabilityType::PrinterConnection);
     REQUIRE(capabilities.size() == 1);
@@ -544,6 +551,8 @@ TEST_CASE("A printer agent whose plugin unloaded answers without reaching Python
     REQUIRE(agent != nullptr);
     CHECK_FALSE(capability->is_unloading());
     CHECK(agent->get_agent_info().id == "lifecycle-test-agent");
+    CHECK(agent->discovers_on_lan());
+    CHECK(agent->disconnect_printer() == 0);
 
     REQUIRE(manager.unload_plugin("LifecycleTestAgent"));
     CHECK(capability->is_unloading());
