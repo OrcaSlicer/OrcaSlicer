@@ -2,9 +2,11 @@
 #include <chrono>
 #include <map>
 #include <mutex>
+#include <set>
 #include "libslic3r/CommonDefs.hpp"
 
 #include <string>
+#include <utility>
 #include <vector>
 #include <wx/object.h>
 #include <wx/string.h>
@@ -42,6 +44,7 @@ private:
     std::string local_selected_machine;                         /* dev_id */
     std::map<std::string, MachineObject*> localMachineList;     /* dev_id -> MachineObject*, localMachine SSDP   */
     std::map<std::string, MachineObject*> userMachineList;      /* dev_id -> MachineObject*  cloudMachine of User */
+    std::set<std::pair<std::string, std::string>> m_refused_discoveries; /* (dev_id, finder) already logged */
 
 public:
     DeviceManager(NetworkAgent* agent = nullptr, bool enable_refresher = true,

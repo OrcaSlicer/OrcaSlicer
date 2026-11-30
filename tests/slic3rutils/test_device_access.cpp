@@ -8,6 +8,7 @@
     #include <Windows.h>
 #endif
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <memory>
@@ -145,7 +146,8 @@ TEST_CASE("Moonraker discovery leaves another agent's saved machine alone", "[De
     NetworkAgent network(nullptr, std::make_shared<MoonrakerPrinterAgent>(""));
     DeviceManager manager(&network, false, &config);
 
-    const std::string owner = GENERATE(as<std::string>{}, ORCA_PRINTER_AGENT_ID, MOONRAKER_PRINTER_AGENT_ID);
+    // An empty owner is a device saved before agents were recorded: nobody owns it, so the finder may.
+    const std::string owner = GENERATE(as<std::string>{}, ORCA_PRINTER_AGENT_ID, MOONRAKER_PRINTER_AGENT_ID, "");
     BBLocalMachine saved;
     saved.dev_id           = "192.0.2.10:7125";
     saved.dev_ip           = saved.dev_id;
@@ -155,5 +157,6 @@ TEST_CASE("Moonraker discovery leaves another agent's saved machine alone", "[De
     manager.on_machine_alive(R"({"dev_name":"Klipper","dev_id":"192.0.2.10:7125","dev_ip":"192.0.2.10:7125",
         "dev_type":"","dev_signal":"0","connect_type":"lan","bind_state":"free"})",
                            MOONRAKER_PRINTER_AGENT_ID);
-    REQUIRE((manager.get_local_machine(saved.dev_id) != nullptr) == (owner == MOONRAKER_PRINTER_AGENT_ID));
+    CAPTURE(owner);
+    REQUIRE((manager.get_local_machine(saved.dev_id) != nullptr) == (owner != ORCA_PRINTER_AGENT_ID));
 }
