@@ -177,12 +177,17 @@ DevFirmwareVersionInfo DevNozzle::GetFirmwareInfo() const
 
 // ---- DevNozzle: location ----------------------------------------------------------------------------
 
+static const MachineObject* rack_owner(const std::weak_ptr<DevNozzleRack>& nozzle_rack)
+{
+    auto rack = nozzle_rack.lock();
+    return rack && rack->GetNozzleSystem() ? rack->GetNozzleSystem()->GetOwner() : nullptr;
+}
+
 int DevNozzle::GetLogicExtruderId() const
 {
     int total_ext_count = GetTotalExtruderCount();
 
-    const bool is_bbl_vendor = wxTheApp != nullptr && GUI::wxGetApp().preset_bundle != nullptr &&
-                               GUI::wxGetApp().preset_bundle->is_bbl_vendor();
+    const bool is_bbl_vendor = is_bbl_agent_printer(rack_owner(m_nozzle_rack));
     if (is_bbl_vendor) {
         if (total_ext_count == 1) {
             return LOGIC_UNIQUE_EXTRUDER_ID;
@@ -208,8 +213,7 @@ int DevNozzle::GetLogicExtruderId() const
 
 int DevNozzle::GetExtruderId() const
 {
-    const bool is_bbl_vendor = wxTheApp != nullptr && GUI::wxGetApp().preset_bundle != nullptr &&
-                               GUI::wxGetApp().preset_bundle->is_bbl_vendor();
+    const bool is_bbl_vendor = is_bbl_agent_printer(rack_owner(m_nozzle_rack));
     if (is_bbl_vendor) {
         int total_ext_count = GetTotalExtruderCount();
         if (total_ext_count == 1) {

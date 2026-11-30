@@ -855,7 +855,7 @@ int AMSControl::visual_extruder_side(int device_tool_id) const
 // on an OPCP printer, where it stays shown so its drying and humidity remain reachable (OPCP 06, Units).
 static bool takes_generic_card(const AMSinfo& info)
 {
-    if (info.ams_type != AMSModel::GENERIC_AMS || (wxGetApp().preset_bundle && wxGetApp().preset_bundle->is_bbl_vendor()))
+    if (info.ams_type != AMSModel::GENERIC_AMS || is_bbl_agent_selected_printer())
         return false;
     if (!info.cans.empty())
         return true;
@@ -1383,7 +1383,7 @@ void AMSControl::createAms(wxSimplebook* parent, int& idx, AMSinfo info, AMSPane
         // than propagating the strip's virtual width into the card/book.
         // Reset back to the centered fixed layout for eight or fewer lanes so a
         // later small unit is not left in expand mode.
-        const bool generic_lane_layout = !wxGetApp().preset_bundle || !wxGetApp().preset_bundle->is_bbl_vendor();
+        const bool generic_lane_layout = !is_bbl_agent_selected_printer();
         if (generic_lane_layout) {
             if (auto *page = parent->GetParent()) {
                 auto pane = std::find_if(m_nozzle_panes.begin(), m_nozzle_panes.end(),
@@ -1433,7 +1433,7 @@ AMSRoadShowMode AMSControl::findFirstMode(AMSPanelPos pos) {
     if (item->second->get_can_count() == GENERIC_AMS_SLOT_NUM ||
         (item->second->get_ams_model() == AMSModel::GENERIC_AMS && item->second->get_can_count() > 0 &&
          item->second->get_can_count() < GENERIC_AMS_SLOT_NUM &&
-         (!wxGetApp().preset_bundle || !wxGetApp().preset_bundle->is_bbl_vendor()))) {
+         !is_bbl_agent_selected_printer())) {
         if (item->second->get_ams_model() == AMSModel::AMS_LITE) return AMSRoadShowMode::AMS_ROAD_MODE_AMS_LITE;
         if (item->second->get_ams_model() == AMSModel::EXT_AMS && item->second->get_ext_type() == AMSModelOriginType::LITE_EXT) return AMSRoadShowMode::AMS_ROAD_MODE_AMS_LITE;
         return AMSRoadShowMode::AMS_ROAD_MODE_FOUR;
@@ -1852,7 +1852,7 @@ void AMSControl::SwitchAms(std::string ams_id)
                     if (item->get_can_count() == GENERIC_AMS_SLOT_NUM ||
                         (item->get_ams_model() == AMSModel::GENERIC_AMS && item->get_can_count() > 0 &&
                          item->get_can_count() < GENERIC_AMS_SLOT_NUM &&
-                         (!wxGetApp().preset_bundle || !wxGetApp().preset_bundle->is_bbl_vendor()))) {
+                         !is_bbl_agent_selected_printer())) {
                         if (item->get_ams_model() == AMSModel::AMS_LITE) {
                             if (pos == AMSPanelPos::LEFT_PANEL) {
                                 m_down_road->UpdateLeft(m_total_ext_count, AMSRoadShowMode::AMS_ROAD_MODE_AMS_LITE);
@@ -2029,7 +2029,7 @@ void AMSControl::SetAmsStep(std::string ams_id, std::string canid, AMSPassRoadTy
 
     if (ams->get_can_count() == GENERIC_AMS_SLOT_NUM ||
         (model == AMSModel::GENERIC_AMS && ams->get_can_count() > 0 &&
-         (!wxGetApp().preset_bundle || !wxGetApp().preset_bundle->is_bbl_vendor()))) {
+         !is_bbl_agent_selected_printer())) {
         length = left ? 129 : 145;
     } else if (ams->get_can_count() == 1) {
         for (auto it : pair_id){

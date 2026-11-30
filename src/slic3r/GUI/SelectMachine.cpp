@@ -1469,7 +1469,7 @@ bool SelectMachineDialog::do_ams_mapping(MachineObject *obj_,bool use_ams)
         std::string ams_array;
         std::string ams_array2;
         std::string mapping_info;
-        get_ams_mapping_result(ams_array, ams_array2, mapping_info);
+        get_ams_mapping_result(obj_, ams_array, ams_array2, mapping_info);
         if (ams_array.empty()) {
             reset_ams_material();
             if (m_print_type == FROM_NORMAL) {
@@ -1505,7 +1505,7 @@ std::vector<int> SelectMachineDialog::print_device_tool_map() const
     return m_print_type == FROM_NORMAL ? device_tool_map(wxGetApp().preset_bundle->full_config()) : device_tool_map(m_required_data_config);
 }
 
-bool SelectMachineDialog::get_ams_mapping_result(std::string &mapping_array_str, std::string& mapping_array_str2, std::string &ams_mapping_info) const
+bool SelectMachineDialog::get_ams_mapping_result(const MachineObject* obj, std::string &mapping_array_str, std::string& mapping_array_str2, std::string &ams_mapping_info) const
 {
     if (m_ams_mapping_result.empty())
         return false;
@@ -1513,10 +1513,7 @@ bool SelectMachineDialog::get_ams_mapping_result(std::string &mapping_array_str,
     // An OPCP printer is told the tool that prints each mapped filament (OPCP 06, Per-print
     // filament mapping); every other printer gets the pair alone. Only slot 0xFF marks an unmapped
     // filament: (255, 0) is tool 0's spool holder.
-    DeviceManager* dev        = wxGetApp().getDeviceManager();
-    MachineObject* opcp_obj   = dev ? dev->get_selected_machine() : nullptr;
-    if (opcp_obj && !opcp_obj->is_opcp())
-        opcp_obj = nullptr;
+    const MachineObject* opcp_obj = obj && obj->is_opcp() ? obj : nullptr;
     const int              tool_count = opcp_obj && opcp_obj->GetExtderSystem() ? opcp_obj->GetExtderSystem()->GetTotalExtderCount() : 0;
     const std::vector<int> tool_map   = tool_count > 1 ? print_device_tool_map() : std::vector<int>();
     auto add_opcp_tool = [&](json& item, int filament_id) {
@@ -1526,7 +1523,7 @@ bool SelectMachineDialog::get_ams_mapping_result(std::string &mapping_array_str,
             item["extruder_id"] = tool;
     };
 
-    const bool is_bbl_vendor = wxTheApp != nullptr && wxGetApp().preset_bundle != nullptr && wxGetApp().preset_bundle->is_bbl_vendor();
+    const bool is_bbl_vendor = is_bbl_agent_printer(obj);
 
     bool valid_mapping_result = true;
     int invalid_count = 0;
@@ -3015,6 +3012,14 @@ void SelectMachineDialog::on_ok_btn(wxCommandEvent &event)
         has_slice_warnings = true;
     }
 
+    if (m_print_type == PrintFromType::FROM_NORMAL) {
+        const wxString agent_warning = wxGetApp().printer_agent_mismatch_warning(*obj_);
+        if (!agent_warning.empty()) {
+            confirm_text.push_back(ConfirmBeforeSendInfo(agent_warning));
+            has_slice_warnings = true;
+        }
+    }
+
     //check blacklist
     for (auto i = 0; i < m_ams_mapping_result.size(); i++) {
 
@@ -3920,7 +3925,7 @@ void SelectMachineDialog::on_send_print()
     std::string ams_mapping_array2;
     std::string ams_mapping_info;
 
-    get_ams_mapping_result(ams_mapping_array,ams_mapping_array2, ams_mapping_info);
+    get_ams_mapping_result(obj_, ams_mapping_array,ams_mapping_array2, ams_mapping_info);
 
     // The policy lives in FilamentMappingUtils.hpp; this dialog only differs
     // from the multi-device page in how it reports a refusal.
@@ -4385,7 +4390,7 @@ _collect_sorted_machines(Slic3r::DeviceManager* dev_manager,
     };
 
     // collect from user machine list
-    const auto& user_machine_list = dev_manager->get_my_machine_list(dev_manager->get_current_printer_agent_id());// user machine list
+    const auto& user_machine_list = dev_manager->get_selectable_machine_list();// user machine list
     for (const auto& elem : user_machine_list)
     {
         MachineObject* mobj = elem.second;
@@ -4419,6 +4424,14 @@ _collect_sorted_machines(Slic3r::DeviceManager* dev_manager,
     _collect_sorted_objs(match_avaliable_list, sorted_machine_objs);
     _collect_sorted_objs(match_inavaliable_list, sorted_machine_objs);
     _collect_sorted_objs(other_list, sorted_machine_objs);
+
+    // With nothing connected and every agent's printers listed, the preset's agent's printers come first,
+    // so the default pick does not connect a printer of another agent.
+    if (!cur_selected_obj && dev_manager->cross_agent_selection()) {
+        const std::string preset_agent_id = wxGetApp().preset_printer_agent_id();
+        std::stable_partition(sorted_machine_objs.begin(), sorted_machine_objs.end(),
+                              [&preset_agent_id](const MachineObject* obj) { return obj->printer_agent_id == preset_agent_id; });
+    }
 }
 
 void SelectMachineDialog::update_user_printer()
@@ -4653,13 +4666,23 @@ void SelectMachineDialog::on_selection_changed(wxCommandEvent &event)
     }
 
     if (obj && !obj->get_lan_mode_connection_state()) {
-        obj->command_get_version();
-        obj->command_request_push_all();
+        // The requests go through the printer's own agent: a printer of another agent is selected,
+        // which makes its agent live, before it is asked.
+        const bool agent_live = !dev->cross_agent_selection() || obj->printer_agent_id == dev->get_current_printer_agent_id();
+        auto request_state = [obj] {
+            obj->command_get_version();
+            obj->command_request_push_all();
+        };
+        if (agent_live)
+            request_state();
+        bool selected = true;
         if (!dev->get_selected_machine()) {
-            dev->set_selected_machine(m_printer_last_select);
+            selected = dev->set_selected_machine(m_printer_last_select);
         }else if (dev->get_selected_machine()->get_dev_id() != m_printer_last_select) {
-            dev->set_selected_machine(m_printer_last_select);
+            selected = dev->set_selected_machine(m_printer_last_select);
         }
+        if (!agent_live && selected)
+            request_state();
 
         // Has changed machine unrecoverably
         m_check_flag = false;
@@ -6413,7 +6436,7 @@ bool SelectMachineDialog::validate_manual_mapping(MachineObject* obj, int filame
     const auto tray = trays.find(std::to_string(slot_id));
     if (tray == trays.end() || !tray->second || !tray->second->is_exists)
         return false;
-    if (wxGetApp().preset_bundle && !wxGetApp().preset_bundle->is_bbl_vendor()) {
+    if (!obj->is_bbl_agent_printer()) {
         const auto tray_map = obj->GetFilaSystem()->GetTrayIndexMap();
         const auto mapped = tray_map.find(tray_id);
         if (mapped == tray_map.end() || mapped->second != std::make_pair(ams_id, slot_id))

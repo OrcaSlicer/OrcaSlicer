@@ -33,6 +33,7 @@ list(APPEND SLIC3R_GUI_SOURCES
     GUI/DeviceCore/DevFilaSwitch.cpp
     GUI/DeviceCore/DevFirmware.h
     GUI/DeviceCore/DevFirmware.cpp
+    GUI/DeviceCore/DevPresetHost.h
     GUI/DeviceCore/DevPrintOptions.h
     GUI/DeviceCore/DevPrintOptions.cpp
     GUI/DeviceCore/DevPrintTaskInfo.h
