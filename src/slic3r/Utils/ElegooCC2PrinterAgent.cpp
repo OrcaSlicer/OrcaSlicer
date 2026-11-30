@@ -6,6 +6,7 @@
 #include "MqttWebSocketClient.hpp"
 #include "NetworkAgentFactory.hpp"
 #include "bambu_networking.hpp"
+#include "libslic3r/AppConfig.hpp"
 #include "libslic3r/Config.hpp"
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/PresetBundle.hpp"
@@ -20,6 +21,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -418,7 +420,16 @@ void ElegooCC2PrinterAgent::mark_snapshot_ready(MachineObject& obj)
 
 void ElegooCC2PrinterAgent::mark_snapshot_failed(MachineObject& obj) { obj.set_filament_snapshot_ready(false); }
 
-ElegooCC2PrinterAgent::ElegooCC2PrinterAgent(std::string /*log_dir*/) : m_client_id(make_client_id()) {}
+ElegooCC2PrinterAgent::ElegooCC2PrinterAgent(std::string /*log_dir*/) {}
+
+std::string ElegooCC2PrinterAgent::client_id_for(const std::string& install_id)
+{
+    std::string id = "orca";
+    for (const char c : install_id)
+        if (id.size() < 10 && std::isxdigit(static_cast<unsigned char>(c)))
+            id += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return id.size() == 10 ? id : make_client_id();
+}
 
 AgentInfo ElegooCC2PrinterAgent::get_agent_info_static()
 { return AgentInfo{ELEGOO_CC2_PRINTER_AGENT_ID, "Elegoo CC2", "0.1.0", "Elegoo Centauri Carbon 2 CANVAS filament sync"}; }
@@ -496,6 +507,7 @@ bool ElegooCC2PrinterAgent::fetch_filament_info(std::string dev_id, FilamentSync
         error = [&] {
             GUI::GUI_App& app             = GUI::wxGetApp();
             PresetBundle* preset_bundle   = app.preset_bundle;
+            const std::string client_id   = client_id_for(app.app_config ? app.app_config->get("slicer_uuid") : "");
             DeviceManager* device_manager = app.getDeviceManager();
             if (device_manager)
                 obj = device_manager->get_my_machine(dev_id);
@@ -533,7 +545,7 @@ bool ElegooCC2PrinterAgent::fetch_filament_info(std::string dev_id, FilamentSync
                 return step;
 
             nlohmann::json canvas_result;
-            step = query_canvas(target->host, cc2_mqtt_port, info.sn, target->token, m_client_id, deadline, canvas_result);
+            step = query_canvas(target->host, cc2_mqtt_port, info.sn, target->token, client_id, deadline, canvas_result);
             if (step != Error::None)
                 return step;
 

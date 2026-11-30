@@ -941,26 +941,19 @@ TEST_CASE("Connecting succeeds at once without a network session or a callback",
     CHECK(agent.get_user_selected_machine() == printer_ip);
 }
 
-TEST_CASE("The client id stays the same for the life of the agent", "[ElegooCC2PrinterAgent]")
+TEST_CASE("The client id comes from the installation id, so a restart reuses its registration", "[ElegooCC2PrinterAgent]")
 {
-    ElegooCC2PrinterAgent agent("");
-    BrokerScript script;
-    script.responses = {canvas_response(1, 2005)};
+    const std::string install_id = "3F2A9C1B-77de-4e1a-9b0c-5d6e7f809a1b";
+    CHECK(ElegooCC2PrinterAgent::client_id_for(install_id) == "orca3f2a9c");
+    CHECK(ElegooCC2PrinterAgent::client_id_for(install_id) == ElegooCC2PrinterAgent::client_id_for(install_id));
+    CHECK(ElegooCC2PrinterAgent::client_id_for("a1-b2-c3-d4") == "orcaa1b2c3");
 
-    std::array<BrokerLog, 2> logs;
-    for (BrokerLog& log : logs) {
-        FakeMqttBroker broker(cc2_broker(script, log));
-        nlohmann::json result;
-        CHECK(query(broker, agent.client_id(), result) == Error::None);
-        broker.join();
-    }
-
-    CHECK(agent.client_id().rfind("orca", 0) == 0);
-    CHECK(agent.client_id().size() == 10);
-    for (const BrokerLog& log : logs) {
-        CHECK(log.client_id == agent.client_id());
-        REQUIRE_FALSE(log.payloads.empty());
-        CHECK(nlohmann::json::parse(log.payloads[0]).at("client_id") == agent.client_id());
+    // Without six hex digits to use, the id is random but has the same shape.
+    for (const std::string missing : {"", "xyz", "12345"}) {
+        const std::string id = ElegooCC2PrinterAgent::client_id_for(missing);
+        CHECK(id.size() == 10);
+        CHECK(id.rfind("orca", 0) == 0);
+        CHECK(id.find_first_not_of("0123456789abcdef", 4) == std::string::npos);
     }
 }
 

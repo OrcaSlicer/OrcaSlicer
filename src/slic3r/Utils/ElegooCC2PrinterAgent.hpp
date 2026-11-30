@@ -100,7 +100,10 @@ public:
 
     static AgentInfo get_agent_info_static();
     AgentInfo get_agent_info() override { return get_agent_info_static(); }
-    const std::string& client_id() const { return m_client_id; }
+    // The MQTT client id for an installation: "orca" and the first six hex digits of install_id, so a
+    // restarted Orca reuses its registration on the printer instead of taking one of its four slots.
+    // Random when install_id has fewer than six hex digits.
+    static std::string client_id_for(const std::string& install_id);
 
     void set_cloud_agent(std::shared_ptr<ICloudServiceAgent> cloud) override;
     int send_message(std::string dev_id, std::string json_str, int qos, int flag) override;
@@ -131,9 +134,6 @@ public:
     bool fetch_filament_info(std::string dev_id, FilamentSyncMode sync_mode = FilamentSyncMode::pull) override;
 
 private:
-    // One id per agent, and the factory keeps one agent per application session.
-    const std::string m_client_id;
-
     std::mutex m_mutex;
     std::string m_selected_machine;
 };
