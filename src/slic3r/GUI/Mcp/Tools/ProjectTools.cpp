@@ -385,6 +385,7 @@ void register_project_tools(CommandCatalog& catalog)
         "files (each file written); for stl and drc, objects (those written).",
         with_targets(object_schema({{"format", enum_prop({"gcode", "sliced_3mf", "3mf", "stl", "drc", "toolpaths_obj"},
                                                          "What to write; default from the path's extension.")},
+                                    {"publish", prop("boolean", "Open the Publish Settings dialog instead of writing a file.")},
                                     {"path", prop("string", "Absolute output path: the file, or with `per_object` an existing folder.")},
                                     {"plates", {{"type", {"string", "integer"}},
                                                 {"description", "\"current\" (default), a plate index, which is selected first and is "

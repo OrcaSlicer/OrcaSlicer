@@ -1220,6 +1220,10 @@
        "integer"
       ]
      },
+     "publish": {
+      "description": "Open the Publish Settings dialog instead of writing a file.",
+      "type": "boolean"
+     },
      "silent": {
       "description": "true runs the command without asking; it then needs path, and what else the call leaves out takes its default. A call with exactly a Speed Dial action's arguments does what a person's pick of that action does.",
       "enum": [
