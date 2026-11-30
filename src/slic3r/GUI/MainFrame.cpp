@@ -10,6 +10,7 @@
 #include <wx/filehistory.h>
 #include "slic3r/GUI/BBLTopbar.hpp"
 #include "libslic3r/Format/bbs_3mf.hpp"
+#include "libslic3r/Format/ProjectStrategy.hpp"
 #include <boost/lexical_cast.hpp>
 #include <optional>
 #include "slic3r/GUI/GLToolbar.hpp"
@@ -806,8 +807,10 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             }
             else if (action == 1) {
                 if (!m_plater->up_to_date(false, true)) {
-                    m_plater->export_3mf(m_plater->model().get_backup_path() + "/.3mf", SaveStrategy::Backup);
-                    m_plater->up_to_date(true, true);
+                    // A backup skipped because a save owns the model (export_3mf returns 1) must
+                    // not mark it backed up, so the next backup pass retries it.
+                    if (m_plater->export_3mf(m_plater->model().get_backup_path() + "/.3mf", SaveStrategy::Backup) != 1)
+                        m_plater->up_to_date(true, true);
                 }
             }
          });
