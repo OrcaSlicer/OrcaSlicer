@@ -22,8 +22,19 @@
 #include "libslic3r/PrintConfig.hpp"
 
 #include "libslic3r/Config.hpp"
+#include <boost/filesystem/directory.hpp>
+#include <boost/filesystem/operations.hpp>
+#include <boost/filesystem/path.hpp>
+#include <tbb/blocked_range.h>
+#include <tbb/concurrent_vector.h>
+#include <tbb/parallel_for.h>
+#include <algorithm>
+#include <atomic>
+#include <cstddef>
+#include <map>
 #include <set>
 #include <string>
+#include <vector>
 
 using namespace Slic3r;
 
@@ -70,5 +81,56 @@ TEST_CASE("Every PrintRegionConfig field is registered in a preset key list", "[
 TEST_CASE("Every PrintObjectConfig field is registered in a preset key list", "[Preset][Config]")
 {
     check_keys_are_in_a_preset(PrintObjectConfig::defaults().keys(), "PrintObjectConfig");
+}
+
+// Load each profile through the real loader, since handle_legacy() rewrites values that are out of
+// range as written.
+TEST_CASE("Every bundled profile value is within its option's declared range", "[Preset][Config]")
+{
+    const boost::filesystem::path profiles_dir(PROFILES_DIR);
+    if (!boost::filesystem::is_directory(profiles_dir)) {
+        // SUCCEED rather than SKIP, which ctest counts as a failure here.
+        SUCCEED("shipped profiles not present in this checkout: " << profiles_dir.string());
+        return;
+    }
+
+    // Presets start at depth 2, in <Vendor>/<machine|filament|process>/, and several vendors group
+    // them further into brand or series subfolders. The two levels above hold no presets.
+    std::vector<boost::filesystem::path> files;
+    for (boost::filesystem::recursive_directory_iterator it(profiles_dir), end; it != end; ++ it)
+        if (it.depth() >= 2 && it->path().extension() == ".json")
+            files.push_back(it->path());
+    REQUIRE(files.size() > 10000);
+
+    tbb::concurrent_vector<std::string> violations;
+    std::atomic<size_t>                 loaded{0};
+    tbb::parallel_for(tbb::blocked_range<size_t>(0, files.size()), [&](const tbb::blocked_range<size_t> &range) {
+        for (size_t i = range.begin(); i != range.end(); ++ i) {
+            DynamicPrintConfig                 config;
+            ConfigSubstitutionContext          substitutions{ForwardCompatibilitySubstitutionRule::Enable};
+            std::map<std::string, std::string> key_values;
+            std::string                        reason;
+            // load_inherits_to_config = false keeps `inherits` and `include` out of the config.
+            config.load_from_json(files[i].string(), substitutions, false, key_values, reason);
+            // A preset folder may also hold plain data files, whose config the loader leaves empty.
+            if (config.keys().empty())
+                continue;
+            ++ loaded;
+            for (const auto &kv : validate_option_ranges(config))
+                violations.push_back(boost::filesystem::relative(files[i], profiles_dir).generic_string() + ": " + kv.first + ": " + kv.second);
+        }
+    });
+    // The check below is vacuous for every file whose config came back empty.
+    REQUIRE(loaded > files.size() * 9 / 10);
+
+    // A scoped INFO per violation would be destroyed before the assertion.
+    std::vector<std::string> sorted(violations.begin(), violations.end());
+    std::sort(sorted.begin(), sorted.end());
+    std::string report;
+    for (const std::string &violation : sorted)
+        report += "\n  " + violation;
+    INFO("Widen the option's min/max in PrintConfig.cpp if the value is legitimate, otherwise correct"
+         " the profile and bump its bundle version." << report);
+    CHECK(violations.empty());
 }
 // clang-format on
