@@ -1,8 +1,19 @@
 #include "ElegooLink.hpp"
 
 #include <algorithm>
+#include "libslic3r/Utils.hpp"
+#include <boost/optional/optional.hpp>
+#include <cstddef>
+#include <ios>
+#include <boost/uuid/random_generator.hpp>
+#include <chrono>
+#include <cctype>
+#include "libslic3r/PrintConfig.hpp"
+#include <iostream>
 #include <map>
 #include <mutex>
+#include <regex>
+#include <ostream>
 #include <sstream>
 #include <exception>
 #include <boost/format.hpp>
@@ -20,8 +31,15 @@
 
 #include <curl/curl.h>
 
+#include <string>
+#include <utility>
+#include <thread>
+#include <vector>
 #include <wx/progdlg.h>
 
+#include "OctoPrint.hpp"
+#include "PrintHost.hpp"
+#include "WebSocketClient.hpp"
 #include "slic3r/GUI/GUI.hpp"
 #include "slic3r/GUI/I18N.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
@@ -30,8 +48,8 @@
 #include "libslic3r/AppConfig.hpp"
 #include "Bonjour.hpp"
 #include "slic3r/GUI/BonjourDialog.hpp"
+#include <boost/asio/ip/address.hpp>
 
-namespace fs = boost::filesystem;
 namespace pt = boost::property_tree;
 #define MAX_UPLOAD_PACKAGE_LENGTH 1048576 //(1024*1024)
 
@@ -141,9 +159,9 @@ namespace Slic3r {
 
                 const int error_code = root.get<int>("error_code", -1);
                 if (error_code != 0) {
-                    error_message = root.get<std::string>("message", "Printer returned an error");
+                    error_message = root.get<std::string>("message", _u8L("Printer returned an error"));
                     if (error_message.empty())
-                        error_message = "Printer returned an error";
+                        error_message = _u8L("Printer returned an error");
                     error_message += " (" + std::to_string(error_code) + ")";
                     return false;
                 }
@@ -151,13 +169,13 @@ namespace Slic3r {
                 if (serial_number != nullptr) {
                     const auto system_info = root.get_child_optional("system_info");
                     if (!system_info) {
-                        error_message = "Missing system_info in response";
+                        error_message = _u8L("Missing system_info in response");
                         return false;
                     }
 
                     const auto sn = system_info->get_optional<std::string>("sn");
                     if (!sn || sn->empty()) {
-                        error_message = "Missing printer serial number in response";
+                        error_message = _u8L("Missing printer serial number in response");
                         return false;
                     }
                     *serial_number = *sn;
@@ -165,82 +183,17 @@ namespace Slic3r {
 
                 return true;
             } catch (const std::exception&) {
-                error_message = "Error parsing response";
+                error_message = _u8L("Error parsing response");
                 return false;
             }
         }
 
-        std::string get_host_from_url(const std::string& url_in)
-        {
-            std::string url = url_in;
-            // add http:// if there is no scheme
-            size_t double_slash = url.find("//");
-            if (double_slash == std::string::npos)
-                url = "http://" + url;
-            std::string out = url;
-            CURLU* hurl = curl_url();
-            if (hurl) {
-                // Parse the input URL.
-                CURLUcode rc = curl_url_set(hurl, CURLUPART_URL, url.c_str(), 0);
-                if (rc == CURLUE_OK) {
-                    // Replace the address.
-                    char* host;
-                    rc = curl_url_get(hurl, CURLUPART_HOST, &host, 0);
-                    if (rc == CURLUE_OK) {
-                        char* port;
-                        rc = curl_url_get(hurl, CURLUPART_PORT, &port, 0);
-                        if (rc == CURLUE_OK && port != nullptr) {
-                            out = std::string(host) + ":" + port;
-                            curl_free(port);
-                        } else {
-                            out = host;
-                            curl_free(host);
-                        }
-                    }
-                    else
-                        BOOST_LOG_TRIVIAL(error) << "ElegooLink get_host_from_url: failed to get host form URL " << url;
-                }
-                else
-                    BOOST_LOG_TRIVIAL(error) << "ElegooLink get_host_from_url: failed to parse URL " << url;
-                curl_url_cleanup(hurl);
-            }
-            else
-                BOOST_LOG_TRIVIAL(error) << "ElegooLink get_host_from_url: failed to allocate curl_url";
-            return out;
-        }
-    
-        std::string get_host_from_url_no_port(const std::string& url_in)
-        {
-            std::string url = url_in;
-            // add http:// if there is no scheme
-            size_t double_slash = url.find("//");
-            if (double_slash == std::string::npos)
-                url = "http://" + url;
-            std::string out = url;
-            CURLU* hurl = curl_url();
-            if (hurl) {
-                // Parse the input URL.
-                CURLUcode rc = curl_url_set(hurl, CURLUPART_URL, url.c_str(), 0);
-                if (rc == CURLUE_OK) {
-                    // Replace the address.
-                    char* host;
-                    rc = curl_url_get(hurl, CURLUPART_HOST, &host, 0);
-                    if (rc == CURLUE_OK) {
-                        out = host;
-                        curl_free(host);
-                    }
-                    else
-                        BOOST_LOG_TRIVIAL(error) << "ElegooLink get_host_from_url: failed to get host form URL " << url;
-                }
-                else
-                    BOOST_LOG_TRIVIAL(error) << "ElegooLink get_host_from_url: failed to parse URL " << url;
-                curl_url_cleanup(hurl);
-            }
-            else
-                BOOST_LOG_TRIVIAL(error) << "ElegooLink get_host_from_url: failed to allocate curl_url";
-            return out;
-        }
-
+        // NOTE (merge): host parsing was moved into Http::get_host_from_url /
+        // Http::get_host_header_value by the K2 discovery refactor on this branch, so the
+        // former ElegooLink-local get_host_from_url/get_host_from_url_no_port helpers are gone.
+        // main only added the CC2 serial-number lookup below; it is kept here and routed through
+        // Http::get_host_header_value, which has the same host:port semantics the SN cache key
+        // relies on.
         std::string lookup_cc2_serial_impl(const std::string& printer_model,
                                            const std::string& print_host,
                                            const std::string& apikey)
@@ -248,7 +201,7 @@ namespace Slic3r {
             if (classify_printer_model(printer_model) != ElegooPrinterType::CC2)
                 return {};
 
-            const std::string host_ip = get_host_from_url(print_host);
+            const std::string host_ip = Http::get_host_header_value(print_host);
             const std::string token   = get_cc2_token(apikey);
             std::string       sn      = lookup_sn(host_ip, token);
             if (sn.empty())
@@ -405,12 +358,9 @@ namespace Slic3r {
         if (classify_printer_model(config->opt_string("printer_model")) != ElegooPrinterType::CC2)
             return fallback_webui;
 
-        std::string web_path = resources_dir() + "/web/elegoolink/lan_service_web/index.html";
-        std::replace(web_path.begin(), web_path.end(), '\\', '/');
-        web_path = "file://" + web_path;
-
+        std::string web_path = GUI::into_u8(GUI::file_url_from_path(boost::filesystem::path(resources_dir()) / "web/elegoolink/lan_service_web/index.html"));
         const std::string token   = get_cc2_token(config->opt_string("printhost_apikey"));
-        const std::string host_ip = get_host_from_url(host);
+        const std::string host_ip = Http::get_host_header_value(host);
 
         // Pass sn= so the panel can subscribe to the correct MQTT topics.
         std::string sn = lookup_cc2_serial(config);
@@ -497,7 +447,7 @@ namespace Slic3r {
             if (std::regex_search(body, match, re)) {
                 res = true;
             } else {
-                msg = format_error(body, "ElegooLink not detected", 0);
+                msg = format_error(body, _u8L("ElegooLink not detected"), 0);
                 res = false;
             }
         })
@@ -514,8 +464,17 @@ namespace Slic3r {
     }
     bool ElegooLink::test(wxString &curl_msg) const{
         switch (classify_printer_model(m_printerModel)) {
-        case ElegooPrinterType::Other:
-            return OctoPrint::test(curl_msg);
+        case ElegooPrinterType::Other: {
+            if (OctoPrint::test(curl_msg))
+                return true;
+            // A custom preset can have any printer_model, so an SDCP printer may land here too.
+            // If that check fails as well, keep the OctoPrint error for the user.
+            wxString sdcp_msg;
+            if (!elegoo_test(sdcp_msg))
+                return false;
+            curl_msg = sdcp_msg;
+            return true;
+        }
         case ElegooPrinterType::CC2:
             return elegoo_cc2_test(curl_msg);
         case ElegooPrinterType::CC:
@@ -538,9 +497,9 @@ namespace Slic3r {
                 BOOST_LOG_TRIVIAL(error) << boost::format("%1%: Error getting CC2 device info: %2%, HTTP %3%, body: `%4%`") % name % error % status % body;
                 res = false;
                 if (status == 401 || status == 403)
-                    msg = format_error(body, "Invalid access code", status);
+                    msg = format_error(body, _u8L("Invalid access code"), status);
                 else
-                    msg = format_error(body, error.empty() ? "CC2 device not detected" : error, status);
+                    msg = format_error(body, error.empty() ? _u8L("CC2 device not detected") : error, status);
             })
             .on_complete([&](std::string body, unsigned status) {
                 BOOST_LOG_TRIVIAL(debug) << boost::format("%1%: Got CC2 device info: %2%") % name % body;
@@ -548,10 +507,10 @@ namespace Slic3r {
                 std::string serial_number;
                 if (!parse_cc2_response(body, error_message, &serial_number)) {
                     res = false;
-                    msg = format_error(body, error_message.empty() ? "CC2 device not detected" : error_message, status);
+                    msg = format_error(body, error_message.empty() ? _u8L("CC2 device not detected") : error_message, status);
                     return;
                 }
-                persist_sn(get_host_from_url(m_host), token, serial_number);
+                persist_sn(Http::get_host_header_value(m_host), token, serial_number);
                 res = true;
             })
 #ifdef WIN32
@@ -574,7 +533,6 @@ namespace Slic3r {
         // Msg contains ip string.
         auto url = substitute_host(make_url(""), GUI::into_u8(msg));
         msg.Clear();
-        std::string host = get_host_from_url(m_host);
         auto        http = Http::get(url); // std::move(url));
         // "Host" header is necessary here. We have resolved IP address and subsituted it into "url" variable.
         // And when creating Http object above, libcurl automatically includes "Host" header from address it got.
@@ -582,7 +540,7 @@ namespace Slic3r {
         // Not changing the host would work on the most cases (where there is 1 service on 1 hostname) but would break when f.e. reverse
         // proxy is used (issue #9734). Also when allow_ip_resolve = 0, this is not needed, but it should not break anything if it stays.
         // https://www.rfc-editor.org/rfc/rfc7230#section-5.4
-        http.header("Host", host);
+        http.header("Host", Http::get_host_header_value(m_host));
         set_auth(http);
         http.on_error([&](std::string body, std::string error, unsigned status) {
                 BOOST_LOG_TRIVIAL(error) << boost::format("%1%: Error getting version at %2% : %3%, HTTP %4%, body: `%5%`") % name % url %
@@ -598,7 +556,7 @@ namespace Slic3r {
                 if (std::regex_search(body, match, re)) {
                     res = true;
                 } else {
-                    msg = format_error(body, "ElegooLink not detected", 0);
+                    msg = format_error(body, _u8L("ElegooLink not detected"), 0);
                     res = false;
                 }
             })
@@ -607,30 +565,16 @@ namespace Slic3r {
 
         return res;
     }
-    bool ElegooLink::test_with_resolved_ip(wxString& msg) const
-    {
-        switch (classify_printer_model(m_printerModel)) {
-        case ElegooPrinterType::Other:
-            return OctoPrint::test_with_resolved_ip(msg);
-        case ElegooPrinterType::CC2:
-            return elegoo_cc2_test_with_resolved_ip(msg);
-        case ElegooPrinterType::CC:
-            return elegoo_test_with_resolved_ip(msg);
-        }
-        return false;
-    }
-
     bool ElegooLink::elegoo_cc2_test_with_resolved_ip(wxString& msg) const
     {
         const char*  name        = get_name();
         bool         res         = true;
         const auto   token       = cc2_token();
         auto         url         = substitute_host(make_cc2_info_url(), GUI::into_u8(msg));
-        std::string  host_header = get_host_from_url(m_host);
         auto         http        = Http::get(url);
         msg.Clear();
 
-        http.header("Host", host_header);
+        http.header("Host", Http::get_host_header_value(m_host));
         http.header("X-Token", token);
         http.header("Accept", "application/json");
         http.on_error([&](std::string body, std::string error, unsigned status) {
@@ -638,16 +582,16 @@ namespace Slic3r {
                                                 error % status % body;
                 res = false;
                 if (status == 401 || status == 403)
-                    msg = format_error(body, "Invalid access code", status);
+                    msg = format_error(body, _u8L("Invalid access code"), status);
                 else
-                    msg = format_error(body, error.empty() ? "CC2 device not detected" : error, status);
+                    msg = format_error(body, error.empty() ? _u8L("CC2 device not detected") : error, status);
             })
             .on_complete([&](std::string body, unsigned status) {
                 std::string error_message;
                 std::string serial_number;
                 if (!parse_cc2_response(body, error_message, &serial_number)) {
                     res = false;
-                    msg = format_error(body, error_message.empty() ? "CC2 device not detected" : error_message, status);
+                    msg = format_error(body, error_message.empty() ? _u8L("CC2 device not detected") : error_message, status);
                     return;
                 }
                 res = true;
@@ -675,10 +619,12 @@ namespace Slic3r {
     {
         const auto printer_type = classify_printer_model(m_printerModel);
 
-        if (printer_type == ElegooPrinterType::Other)
-            return OctoPrint::upload_inner_with_resolved_ip(std::move(upload_data), prorgess_fn, error_fn, info_fn, resolved_addr);
-
         info_fn(L"resolve", boost::nowide::widen(resolved_addr.to_string()));
+
+        // Other may be an SDCP printer: fall back to SDCP, but report the OctoPrint error if that fails too.
+        wxString octoprint_msg = GUI::from_u8(resolved_addr.to_string());
+        if (printer_type == ElegooPrinterType::Other && OctoPrint::test_with_resolved_ip(octoprint_msg))
+            return upload_after_test_with_resolved_ip(std::move(upload_data), prorgess_fn, error_fn, info_fn, resolved_addr);
 
         if (printer_type == ElegooPrinterType::CC2) {
             wxString cc2_msg = GUI::from_u8(resolved_addr.to_string());
@@ -689,12 +635,12 @@ namespace Slic3r {
 
             std::string url = substitute_host(make_cc2_upload_url(), resolved_addr.to_string());
             info_fn(L"resolve", boost::nowide::widen(url));
-            return loopUploadCC2(url, get_host_from_url(m_host), std::move(upload_data), prorgess_fn, error_fn, info_fn);
+            return loopUploadCC2(url, Http::get_host_header_value(m_host), std::move(upload_data), prorgess_fn, error_fn, info_fn);
         }
 
         wxString legacy_msg = GUI::from_u8(resolved_addr.to_string());
         if (!elegoo_test_with_resolved_ip(legacy_msg)) {
-            error_fn(std::move(legacy_msg));
+            error_fn(std::move(printer_type == ElegooPrinterType::Other ? octoprint_msg : legacy_msg));
             return false;
         }
 
@@ -710,8 +656,10 @@ namespace Slic3r {
     {
         const auto printer_type = classify_printer_model(m_printerModel);
 
-        if (printer_type == ElegooPrinterType::Other)
-            return OctoPrint::upload_inner_with_host(std::move(upload_data), prorgess_fn, error_fn, info_fn);
+        // Other may be an SDCP printer: fall back to SDCP, but report the OctoPrint error if that fails too.
+        wxString octoprint_msg;
+        if (printer_type == ElegooPrinterType::Other && OctoPrint::test(octoprint_msg))
+            return upload_after_test_with_host(std::move(upload_data), prorgess_fn, error_fn, info_fn, octoprint_msg);
 
         if (printer_type == ElegooPrinterType::CC2) {
             wxString cc2_msg;
@@ -735,12 +683,12 @@ namespace Slic3r {
             }
 #endif // _WIN32
 
-            return loopUploadCC2(url, get_host_from_url(m_host), std::move(upload_data), prorgess_fn, error_fn, info_fn);
+            return loopUploadCC2(url, Http::get_host_header_value(m_host), std::move(upload_data), prorgess_fn, error_fn, info_fn);
         }
 
         wxString legacy_msg;
         if(!elegoo_test(legacy_msg)){
-            error_fn(std::move(legacy_msg));
+            error_fn(std::move(printer_type == ElegooPrinterType::Other ? octoprint_msg : legacy_msg));
             return false;
         }
 
@@ -803,7 +751,7 @@ namespace Slic3r {
                         } else {
                             // get error messages
                             pt::ptree   messages      = root.get_child("messages");
-                            std::string error_message = "ErrorCode : " + code + "\n";
+                            std::string error_message = (boost::format(_u8L("Error code: %1%")) % code).str() + "\n";
                             for (pt::ptree::value_type& message : messages) {
                                 std::string field = message.second.get<std::string>("field");
                                 std::string msg   = message.second.get<std::string>("message");
@@ -813,10 +761,10 @@ namespace Slic3r {
                         }
                     } catch (...) {
                         BOOST_LOG_TRIVIAL(error) << boost::format("%1%: Error parsing response: %2%") % name % body;
-                        error_fn(wxString::FromUTF8("Error parsing response"));
+                        error_fn(_L("Error parsing response"));
                     }
                 } else {
-                    error_fn(format_error(body, "upload failed", status));
+                    error_fn(format_error(body, _u8L("Upload failed"), status));
                 }
             })
             .on_error([&](std::string body, std::string error, unsigned status) {
@@ -874,8 +822,7 @@ namespace Slic3r {
         // on the most cases (where there is 1 service on 1 hostname) but would break when f.e. reverse proxy is used (issue #9734). Also
         // when allow_ip_resolve = 0, this is not needed, but it should not break anything if it stays.
         // https://www.rfc-editor.org/rfc/rfc7230#section-5.4
-        std::string host = get_host_from_url(m_host);
-        http.header("Host", host);
+        http.header("Host", Http::get_host_header_value(m_host));
         http.header("Accept", "application/json, text/plain, */*");
 #endif // _WIN32
         set_auth(http);
@@ -906,7 +853,7 @@ namespace Slic3r {
         if (res) {
             if (upload_data.post_action == PrintHostPostUploadAction::StartPrint) {
                 // connect to websocket, since the upload is successful, the file will be printed
-                std::string     wsUrl = get_host_from_url_no_port(m_host);
+                std::string     wsUrl = Http::get_host_from_url(m_host);
                 WebSocketClient client;
                 try {
                     client.connect(wsUrl, "3030", "/websocket");
@@ -990,7 +937,7 @@ namespace Slic3r {
                 BOOST_LOG_TRIVIAL(debug) << boost::format("%1%: CC2 chunk uploaded: HTTP %2%: %3%") % name % status % body;
                 std::string error_message;
                 if (!parse_cc2_response(body, error_message)) {
-                    error_fn(format_error(body, error_message.empty() ? "CC2 upload failed" : error_message, status));
+                    error_fn(format_error(body, error_message.empty() ? _u8L("CC2 upload failed") : error_message, status));
                     return;
                 }
                 result = true;
@@ -998,9 +945,9 @@ namespace Slic3r {
             .on_error([&](std::string body, std::string error, unsigned status) {
                 BOOST_LOG_TRIVIAL(error) << boost::format("%1%: Error uploading CC2 chunk: %2%, HTTP %3%, body: `%4%`") % name % error % status % body;
                 if (status == 401 || status == 403)
-                    error_fn(format_error(body, "Invalid access code", status));
+                    error_fn(format_error(body, _u8L("Invalid access code"), status));
                 else
-                    error_fn(format_error(body, error.empty() ? "CC2 upload failed" : error, status));
+                    error_fn(format_error(body, error.empty() ? _u8L("CC2 upload failed") : error, status));
             })
             .on_progress([&](Http::Progress progress, bool& cancel) {
                 if (progress.ultotal == progress.ulnow)
@@ -1087,7 +1034,7 @@ namespace Slic3r {
     #ifndef WIN32
         return upload_inner_with_host(std::move(upload_data), prorgess_fn, error_fn, info_fn);
     #else
-        std::string host = get_host_from_url(m_host);
+        std::string host = Http::get_host_from_url(m_host);
 
         // decide what to do based on m_host - resolve hostname or upload to ip
         std::vector<boost::asio::ip::address> resolved_addr;
@@ -1231,7 +1178,7 @@ namespace Slic3r {
                                 switch(ack){
                                     case ElegooLinkStartPrintAck::SDCP_PRINT_CTRL_ACK_BUSY:
                                     {   
-                                        error_message =_L("The printer is busy, Please check the device page for the file and try to start printing again.");
+                                        error_message =_L("The printer is busy, please check the device page for the file and try to start printing again.");
                                         break;
                                     }
                                     case ElegooLinkStartPrintAck::SDCP_PRINT_CTRL_ACK_NOT_FOUND:

@@ -1,8 +1,16 @@
+#include <sstream>
 #include "SpiralVase.hpp"
-#include "GCode.hpp"
+#include "libslic3r/libslic3r.h"
+#include <algorithm>
+#include <cstddef>
 #include <sstream>
 #include <cmath>
 #include <limits>
+#include <vector>
+#include <string>
+#include "libslic3r/GCodeReader.hpp"
+#include "libslic3r/GCodeWriter.hpp"
+#include "libslic3r/PrintConfig.hpp"
 
 namespace Slic3r {
 
@@ -72,7 +80,10 @@ std::string SpiralVase::process_layer(const std::string &gcode, bool last_spiral
           at the beginning
         - each layer is composed by suitable geometry (i.e. a single complete loop)
         - loops were not clipped before calling this method  */
-    
+
+    // A layer starts with Orca's own moves, in absolute positioning, also where custom G-code left G91 through a macro.
+    m_reader.set_relative_xyz(false);
+
     // If we're not going to modify G-code, just feed it to the reader
     // in order to update positions.
     if (! m_enabled) {
@@ -110,7 +121,7 @@ std::string SpiralVase::process_layer(const std::string &gcode, bool last_spiral
                     }
                 } else if (line.has(Z)) {
                     layer_height += line.dist_Z(reader);
-                    if (!set_z) {
+                    if (!set_z && !reader.relative_xyz()) {
                         z = line.new_Z(reader);
                         set_z = true;
                     }
@@ -154,14 +165,21 @@ std::string SpiralVase::process_layer(const std::string &gcode, bool last_spiral
     float finishing_flowrate = m_finishing_flow_ratio;
     const float min_segment_length = std::max(float(EPSILON), 2 * float(m_config.resolution.value));
 
+    const int xyz_digits = GCodeFormatter::xyz_digits(m_config.high_precision_gcode.value);
+    const int e_digits = GCodeFormatter::e_digits(m_config.high_precision_gcode.value);
     float len = 0.f;
     bool  has_pending_travel = false;
     float pending_travel_x = 0.f;
     float pending_travel_y = 0.f;
     float pending_travel_length = 0.f;
     SpiralVase::SpiralPoint last_point = previous_layer != NULL && previous_layer->size() >0? previous_layer->at(previous_layer->size()-1): SpiralVase::SpiralPoint(0,0);
-    m_reader.parse_buffer(gcode, [&new_gcode, &z, total_layer_length, layer_height, transition_in, &len, &current_layer, &previous_layer, &transition_gcode, transition_out, smooth_spiral, &max_xy_dist_for_smoothing, &last_point, starting_flowrate, finishing_flowrate, min_segment_length, skip_travel_moves, filter_short_extrusions, connect_skipped_travels, &has_pending_travel, &pending_travel_x, &pending_travel_y, &pending_travel_length]
+    m_reader.parse_buffer(gcode, [&new_gcode, &z, total_layer_length, layer_height, transition_in, &len, &current_layer, &previous_layer, &transition_gcode, transition_out, smooth_spiral, &max_xy_dist_for_smoothing, &last_point, starting_flowrate, finishing_flowrate, min_segment_length, xyz_digits, e_digits, skip_travel_moves, filter_short_extrusions, connect_skipped_travels, &has_pending_travel, &pending_travel_x, &pending_travel_y, &pending_travel_length]
         (GCodeReader &reader, GCodeReader::GCodeLine line) {
+        // A move in relative positioning, from custom G-code, is left as it is: the spiral writes absolute coordinates.
+        if (line.cmd_is("G1") && reader.relative_xyz()) {
+            new_gcode += line.raw() + '\n';
+            return;
+        }
         if (line.cmd_is("G1")) {
             // Orca: Filter out retractions at layer change
             if (line.retracting(reader) || (filter_short_extrusions && line.extruding(reader) && line.dist_XY(reader) < min_segment_length))
@@ -171,7 +189,7 @@ std::string SpiralVase::process_layer(const std::string &gcode, bool last_spiral
             if (line.has_z() && !(line.has_x() || line.has_y())) {
                 // If this is the initial Z move of the layer, replace it with a
                 // (redundant) move to the last Z of previous layer.
-                line.set(Z, z);
+                line.set(Z, z, xyz_digits);
                 new_gcode += line.raw() + '\n';
                 return;
             } else {
@@ -183,20 +201,19 @@ std::string SpiralVase::process_layer(const std::string &gcode, bool last_spiral
                             len += pending_travel_length;
                             const float bridge_factor = len / total_layer_length;
                             GCodeReader::GCodeLine bridge_line(line);
-                            bridge_line.set(X, pending_travel_x);
-                            bridge_line.set(Y, pending_travel_y);
-                            bridge_line.set(E, bridge_e, 5 /*decimal_digits*/);
-                            bridge_line.set(Z, z + bridge_factor * layer_height);
+                            bridge_line.set(X, pending_travel_x, xyz_digits);
+                            bridge_line.set(Y, pending_travel_y, xyz_digits);
+                            bridge_line.set(E, bridge_e, e_digits);
+                            bridge_line.set(Z, z + bridge_factor * layer_height, xyz_digits);
                             new_gcode += bridge_line.raw() + '\n';
                             has_pending_travel = false;
                         }
-                        const float len_before = len;
                         len += dist_XY;
                         float factor = len / total_layer_length;
                         if (transition_in){
                             // Transition layer, interpolate the amount of extrusion starting from spiral_vase_starting_flow_rate to 100%.
                             float starting_e_factor = starting_flowrate + (factor * (1.f - starting_flowrate));
-                            line.set(E, line.e() * starting_e_factor, 5 /*decimal_digits*/);
+                            line.set(E, line.e() * starting_e_factor, e_digits);
                         } else if (transition_out) {
                             // We want the last layer to ramp down extrusion, but without changing z height!
                             // So clone the line before we mess with its Z and duplicate it into a new layer that ramps down E
@@ -204,11 +221,11 @@ std::string SpiralVase::process_layer(const std::string &gcode, bool last_spiral
                             // As with transition_in, the amount is ramped down from 100% to spiral_vase_finishing_flow_rate
                             GCodeReader::GCodeLine transitionLine(line);
                             float finishing_e_factor = finishing_flowrate + ((1.f -factor) * (1.f - finishing_flowrate));
-                            transitionLine.set(E, line.e() * finishing_e_factor, 5 /*decimal_digits*/);
+                            transitionLine.set(E, line.e() * finishing_e_factor, e_digits);
                             transition_gcode += transitionLine.raw() + '\n';
                         }
                         // This line is the core of Spiral Vase mode, ramp up the Z smoothly
-                        line.set(Z, z + factor * layer_height);
+                        line.set(Z, z + factor * layer_height, xyz_digits);
                         if (smooth_spiral) {
                             // Now we also need to try to interpolate X and Y
                             SpiralVase::SpiralPoint p(line.x(), line.y()); // Get current x/y coordinates
@@ -227,10 +244,10 @@ std::string SpiralVase::process_layer(const std::string &gcode, bool last_spiral
                                     if (modified_dist_XY < min_segment_length)
                                         line.clear();
                                     else {
-                                        line.set(X, target.x);
-                                        line.set(Y, target.y);
+                                        line.set(X, target.x, xyz_digits);
+                                        line.set(Y, target.y, xyz_digits);
                                         // Scale the extrusion amount according to change in length
-                                        line.set(E, line.e() * modified_dist_XY / dist_XY, 5 /*decimal_digits*/);
+                                        line.set(E, line.e() * modified_dist_XY / dist_XY, e_digits);
                                         last_point = target;
                                     }
                                 } else {
