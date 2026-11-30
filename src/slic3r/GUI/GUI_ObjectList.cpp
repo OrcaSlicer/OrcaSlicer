@@ -3614,7 +3614,7 @@ void ObjectList::boolean()
             if (vol && vol->mesh_ptr() && vol->is_model_part() && vol->is_any_painted()) {
                 saved_paintings.emplace_back(vol->save_painting());
                 if (saved_paintings.back()) {
-                    saved_paintings.back()->mesh.transform(vol->get_matrix(), true);
+                    saved_paintings.back()->transform(vol->get_matrix());
                 }
             }
         }
@@ -3640,11 +3640,13 @@ void ObjectList::boolean()
 
                 // First we save the non-instance-translated mesh
                 TriangleMesh vols_mesh(std::move(saved_painting->mesh));
-                
+                const bool   vols_inside_out = saved_painting->inside_out;
+
                 for (const ModelInstance* i : object->instances) {
                     // Then for each instance, we apply the paint at the given instance place
-                    saved_painting->mesh = vols_mesh;
-                    saved_painting->mesh.transform(i->get_matrix());
+                    saved_painting->mesh       = vols_mesh;
+                    saved_painting->inside_out = vols_inside_out;
+                    saved_painting->transform(i->get_matrix());
 
                     // Then paint it
                     new_volume->restore_painting(saved_painting, true);
