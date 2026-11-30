@@ -59,11 +59,29 @@ jobs:
           New-ItemProperty -Path $key -Name DumpFolder -PropertyType ExpandString -Value "$env:RUNNER_TEMP\crash-dumps" -Force | Out-Null
           New-ItemProperty -Path $key -Name DumpType -PropertyType DWord -Value 2 -Force | Out-Null
           New-ItemProperty -Path $key -Name DumpCount -PropertyType DWord -Value 5 -Force | Out-Null
-      - name: Unpackage and Run Unit Tests
+      - name: Unpack unit tests
+        shell: bash
+        run: tar -xf build_tests.tar
+      # Hosted Windows runners can check out the same repository on different drives.
+      # CTest includes and fixture paths compiled into the binaries both refer to the build checkout.
+      - name: Map the build checkout to the Windows test checkout
+        if: runner.os == 'Windows' && runner.environment == 'github-hosted'
+        shell: pwsh
+        env:
+          TEST_DIR: ${{ inputs.test-dir }}
+        run: |
+          $built = (Get-Content -LiteralPath "$env:TEST_DIR/build-workspace.txt" -Raw).Trim()
+          $here = $env:GITHUB_WORKSPACE
+          if ($built -ieq $here) { return }
+          if ($built -notmatch '^[A-Za-z]:\\' -or $built.Substring(2) -ine $here.Substring(2)) {
+            throw "Unexpected build checkout '$built' for test checkout '$here'."
+          }
+          New-Item -ItemType Directory -Path (Split-Path -Parent $built) -Force | Out-Null
+          New-Item -ItemType Junction -Path $built -Target $here
+      - name: Run Unit Tests
         timeout-minutes: 20
         shell: bash
         run: |
-          tar -xf build_tests.tar
           # Every platform builds with a multi-config generator (build_linux.sh uses Ninja
           # Multi-Config), so ctest needs the config: without it, plain add_test() tests
           # lose their labels and report "Not Run".
