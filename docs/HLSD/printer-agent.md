@@ -18,6 +18,12 @@ v1 `OrcaPrinterAgent` also accepts that Bambu dialect. Its transport path places
 needed for the target printer at `deliver_to_sink`, keeping the compatibility code at the edge rather
 than spreading it through `DeviceManager` or the agent interface.
 
+On the wire, `OrcaPrinterAgent` speaks the Orca Printing Communication Protocol (OPCP). Its
+specification, JSON Schemas and conformance traces are in `docs/opcp/`, a git submodule of
+[OrcaSlicer/opcp](https://github.com/OrcaSlicer/opcp) that follows its `main` branch. Run
+`git submodule update --init docs/opcp` to check it out, and `git submodule update --remote docs/opcp`
+to move it to the latest specification.
+
 The eventual direction is for `DeviceManager` to produce an Orca JSON dialect. The Bambu agent will then
 own the translation from Orca JSON to Bambu's protocol, while `OrcaPrinterAgent` can forward the Orca
 payload directly to its sink. The v1 translation at `deliver_to_sink` can then be removed without
