@@ -3,6 +3,8 @@
 
 #include "libslic3r/Preset.hpp"
 
+#include <string>
+
 namespace Slic3r {
 namespace GUI {
 

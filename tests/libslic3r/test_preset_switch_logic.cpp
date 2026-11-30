@@ -1,6 +1,10 @@
 #include "slic3r/GUI/PresetSwitchLogic.hpp"
 
-#include <catch2/catch_all.hpp>
+#include "libslic3r/Preset.hpp"
+
+#include <string>
+
+#include <catch2/catch_test_macros.hpp>
 
 namespace Slic3r::GUI {
 

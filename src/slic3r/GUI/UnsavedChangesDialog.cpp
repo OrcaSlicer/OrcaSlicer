@@ -53,6 +53,7 @@
 #include <wx/types.h>
 
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/ProcessSettingsMerger.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/Color.hpp"
 #include "format.hpp"

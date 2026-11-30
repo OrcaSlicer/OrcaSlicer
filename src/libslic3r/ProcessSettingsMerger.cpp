@@ -1,7 +1,11 @@
 #include "ProcessSettingsMerger.hpp"
 
+#include "PrintConfig.hpp"
+
 #include <algorithm>
 #include <set>
+#include <string>
+#include <utility>
 
 namespace Slic3r {
 
