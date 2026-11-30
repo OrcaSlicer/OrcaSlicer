@@ -12,6 +12,7 @@
 #include <cstddef>
 #include "libslic3r/PrintConfig.hpp"
 #include <initializer_list>
+#include <map>
 #include <set>
 #include <string>
 #include <unordered_map>

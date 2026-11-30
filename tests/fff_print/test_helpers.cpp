@@ -7,6 +7,7 @@
 #include "libslic3r/Print.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include "libslic3r/libslic3r.h"
 #include "libslic3r/Exception.hpp"
@@ -16,6 +17,7 @@
 #include <fstream>
 #include <ios>
 #include <iterator>
+#include <map>
 #include <set>
 #include <string>
 

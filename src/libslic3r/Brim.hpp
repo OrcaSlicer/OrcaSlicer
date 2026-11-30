@@ -7,6 +7,7 @@
 #include "Polygon.hpp"
 #include "libslic3r.h"
 
+#include <cstddef>
 #include<map>
 #include <utility>
 #include<vector>
