@@ -4449,19 +4449,39 @@ std::string GUI_App::resolve_printer_agent_id(const std::string& stored_id) cons
     return (preset_bundle && preset_bundle->is_bbl_vendor()) ? BBL_PRINTER_AGENT_ID : ORCA_PRINTER_AGENT_ID;
 }
 
-void GUI_App::refresh_discovery_agents()
+std::vector<std::shared_ptr<IPrinterAgent>> GUI_App::discovery_candidates()
 {
-    if (!m_agent || !app_config)
-        return;
-
     // The factory's cached instances, so the live agent and the discovering one are the same object.
     // Agents nobody has created yet are not created just to ask whether they scan.
-    const auto candidates = NetworkAgentFactory::get_discovery_candidates(
+    return NetworkAgentFactory::get_discovery_candidates(
         [this](const std::string& agent_id) {
             return m_agent->get_cloud_agent(agent_id == BBL_PRINTER_AGENT_ID ? BBL_CLOUD_PROVIDER : ORCA_CLOUD_PROVIDER);
         },
         data_dir());
-    m_agent->sync_discovery(candidates, app_config->get_disabled_discovery_agents());
+}
+
+void GUI_App::refresh_discovery_agents()
+{
+    if (!m_agent || !app_config)
+        return;
+    m_agent->sync_discovery(discovery_candidates(), app_config->get_disabled_discovery_agents());
+}
+
+std::vector<std::pair<std::string, std::string>> GUI_App::lan_discovery_agents()
+{
+    std::vector<std::pair<std::string, std::string>> agents;
+    if (!m_agent)
+        return agents;
+    for (const std::shared_ptr<IPrinterAgent>& agent : discovery_candidates()) {
+        if (!agent || !agent->discovers_on_lan())
+            continue;
+        const std::string id = agent->get_agent_info().id;
+        if (id.empty())
+            continue;
+        const PrinterAgentInfo* info = NetworkAgentFactory::get_printer_agent_info(id);
+        agents.emplace_back(id, info ? info->display_name : id);
+    }
+    return agents;
 }
 
 std::string GUI_App::canonical_printer_agent_id(const std::string& picked_id)

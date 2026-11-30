@@ -198,8 +198,10 @@ agent.
 
 The `disabled_discovery_agents` app setting turns a scanning agent's background discovery off. It holds
 agent ids joined by `;` and is empty by default, so every scanning agent discovers. It does not affect
-an active agent that only reports its configured host. The Preferences dialog, next to the network
-settings, is where a control for it belongs.
+an active agent that only reports its configured host. Preferences shows it on the Online tab under
+Printer discovery as one checkbox per agent whose `discovers_on_lan()` is true, checked while it
+discovers: the Orca agent, the Bambu agent while its network plug-in is loaded, and any agent already
+created that scans, such as a Python agent once it is in use.
 
 `DeviceManager::on_machine_alive()` receives the id of the agent that found the device and uses it
 instead of the active agent. A discovery never takes over a device that another agent owns, whether the

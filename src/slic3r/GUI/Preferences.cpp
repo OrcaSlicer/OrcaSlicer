@@ -13,6 +13,7 @@
 #include "libslic3r/Color.hpp"
 #include "libslic3r/Format/DRC.hpp"
 #include "Operations/PreferenceOps.hpp"
+#include "format.hpp"
 #include <wx/dataobj.h>
 #include <wx/gdicmn.h>
 #include <wx/brush.h>
@@ -35,6 +36,7 @@
 #include <cassert>
 #include <algorithm>
 #include <memory>
+#include <set>
 #include <wx/intl.h>
 #include <cstddef>
 #include "libslic3r/libslic3r.h"
@@ -2229,6 +2231,40 @@ wxBoxSizer* PreferencesDialog::create_preference_row(const Ops::Preference& p)
     return nullptr;
 }
 
+// One checkbox per printer agent that searches the network, checked while it searches. All rows but the last are added
+// here; the last is returned like any other own row.
+wxBoxSizer* PreferencesDialog::create_item_discovery_agents(wxFlexGridSizer* g_sizer, const wxString& tooltip)
+{
+    const std::string key      = SETTING_DISABLED_DISCOVERY_AGENTS;
+    const auto        disabled = app_config->get_disabled_discovery_agents();
+    wxBoxSizer*       last     = nullptr;
+    for (const auto& [agent_id, agent_name] : wxGetApp().lan_discovery_agents()) {
+        if (last != nullptr)
+            g_sizer->Add(last);
+        // TRN %1% is the name of a printer agent, such as "Bambu Lab".
+        last = create_item_label(format_wxstr(_L("Find %1% printers"), agent_name), tooltip);
+
+        auto checkbox = new ::CheckBox(m_parent);
+        checkbox->SetValue(disabled.count(agent_id) == 0);
+        checkbox->SetToolTip(tooltip);
+        checkbox->SetName(key);
+        last->Add(checkbox, 0, wxALIGN_CENTER);
+
+        checkbox->Bind(wxEVT_TOGGLEBUTTON, [this, checkbox, key, id = agent_id](wxCommandEvent& e) {
+            auto agents = app_config->get_disabled_discovery_agents();
+            if (checkbox->GetValue())
+                agents.erase(id);
+            else
+                agents.insert(id);
+            app_config->set_disabled_discovery_agents(agents);
+            app_config->save();
+            Ops::apply_preference(key);
+            e.Skip();
+        });
+    }
+    return last;
+}
+
 wxBoxSizer* PreferencesDialog::create_own_row(wxFlexGridSizer* g_sizer, const Ops::Preference& p)
 {
     const wxString label = translated(p.label), tooltip = tooltip_of(p);
@@ -2275,6 +2311,8 @@ wxBoxSizer* PreferencesDialog::create_own_row(wxFlexGridSizer* g_sizer, const Op
         return create_item_region_combobox(label, tooltip);
     if (p.key == SETTING_NETWORK_PLUGIN_VERSION)
         return create_item_network_plugin_version(label, tooltip);
+    if (p.key == SETTING_DISABLED_DISCOVERY_AGENTS)
+        return create_item_discovery_agents(g_sizer, tooltip);
     if (p.key == "log_severity_level") {
         std::vector<wxString> levels;
         for (const auto& choice : p.choices)
