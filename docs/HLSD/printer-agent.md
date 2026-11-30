@@ -22,9 +22,9 @@ On the wire, `OrcaPrinterAgent` speaks the Orca Printing Communication Protocol 
 OrcaSlicer, printers and the OrcaCloud gateway use with each other. The agent speaks it with a printer
 directly on the LAN, and with the OrcaCloud gateway, over the MQTT connection `OrcaCloudServiceAgent`
 owns, when it reaches a printer through OrcaCloud. The protocol's specification, JSON Schemas and
-conformance traces are in `docs/opcp/`, a git submodule of
+conformance traces are in `docs/OPCP/`, a git submodule of
 [OrcaSlicer/OPCP](https://github.com/OrcaSlicer/OPCP) that follows its `main` branch. Run
-`git submodule update --init docs/opcp` to check it out, and `git submodule update --remote docs/opcp`
+`git submodule update --init docs/OPCP` to check it out, and `git submodule update --remote docs/OPCP`
 to move it to the latest specification.
 
 The eventual direction is for `DeviceManager` to produce an Orca JSON dialect. The Bambu agent will then
