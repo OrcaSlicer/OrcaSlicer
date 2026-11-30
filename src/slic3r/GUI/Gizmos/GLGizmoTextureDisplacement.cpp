@@ -1306,12 +1306,30 @@ void GLGizmoTextureDisplacement::render_preview_mesh(float alpha)
             }
         }
     };
+    const auto draw_all = [&]() {
+        if (const ModelVolume *owner = texture_volume(); owner != nullptr)
+            draw(*owner, m_preview_glmodel, m_preview_color_runs);
+        for (const std::unique_ptr<PartPreview> &preview : m_part_previews)
+            if (const ModelVolume *part = preview_part(*preview); part != nullptr)
+                draw(*part, preview->glmodel, preview->color_runs);
+    };
 
-    if (const ModelVolume *owner = texture_volume(); owner != nullptr)
-        draw(*owner, m_preview_glmodel, m_preview_color_runs);
-    for (const std::unique_ptr<PartPreview> &preview : m_part_previews)
-        if (const ModelVolume *part = preview_part(*preview); part != nullptr)
-            draw(*part, preview->glmodel, preview->color_runs);
+    GLint depth_func = GL_LESS;
+    if (alpha < 1.f) {
+        // Depth only first, so overlapping relief blends as one layer whatever the triangle order.
+        glsafe(::glGetIntegerv(GL_DEPTH_FUNC, &depth_func));
+        glsafe(::glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE));
+        draw_all();
+        glsafe(::glDepthFunc(GL_LEQUAL));
+        // No alpha writes: destination alpha stays 1, so a compositor (Wayland) does not see the
+        // canvas as transparent here.
+        glsafe(::glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_FALSE));
+    }
+    draw_all();
+    if (alpha < 1.f) {
+        glsafe(::glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE));
+        glsafe(::glDepthFunc(GLenum(depth_func)));
+    }
     shader->stop_using();
 }
 
