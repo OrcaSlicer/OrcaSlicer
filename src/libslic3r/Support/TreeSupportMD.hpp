@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cmath>
+#include <math.h>
 #include <forward_list>
 #include <list>
 #include <memory>
