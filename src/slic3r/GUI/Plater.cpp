@@ -102,6 +102,7 @@
 #include <regex>
 #include <atomic>
 #include <mutex>
+#include <thread>
 #include <boost/algorithm/string.hpp>
 #include <boost/algorithm/string/trim.hpp>
 #include <boost/iterator/counting_iterator.hpp>
@@ -175,6 +176,7 @@
 #include "libslic3r/Format/AMF.hpp"
 //#include "libslic3r/Format/3mf.hpp"
 #include "libslic3r/Format/bbs_3mf.hpp"
+#include "libslic3r/Format/Export3mfProgress.hpp"
 #include "libslic3r/GCode/ThumbnailData.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/SLA/SupportPoint.hpp"
@@ -7396,6 +7398,10 @@ struct Plater::priv
     // Set while a slice request, or Slice All moving to its next plate, validates and starts its
     // run: only such a refusal is recorded as a run of that request. Other updates validate too.
     bool                          in_slice_request {false};
+    // True while a 3MF export owns the model: a worker thread of an explicit save, or a
+    // synchronous silent/backup export running on this thread. A concurrent export would read
+    // (and possibly repair) the model under it, so new exports refuse to start.
+    std::atomic<bool>             m_store_3mf_busy {false};
     // Numbers a new slice request, noting whether the previous one was still slicing.
     void begin_slice_request();
     // A background run started; a run still open from before was restarted, so it ends cancelled.
@@ -16999,6 +17005,11 @@ int Plater::save_project(bool saveAs, const wxString& path)
         return wxID_NO;
     if (filename == "<cancel>")
         return wxID_CANCEL;
+    // A save already in flight owns the model (its worker writes the archive): refuse this
+    // one rather than race it. export_3mf() enforces this too, for the callers that do not
+    // go through save_project.
+    if (p->m_store_3mf_busy)
+        return wxID_NO;
 
     // The project file records "name;uuid;capability" references for its plugin-backed settings. A
     // value the resolver cannot map loses its reference when written. Ask before writing; Cancel
@@ -21357,6 +21368,93 @@ void publish(Model &model, SaveStrategy strategy) {
 }
 }
 
+namespace {
+
+// The message the save progress dialog shows for an export stage; the model stage names the
+// objects in flight.
+wxString store_3mf_stage_message(int stage, int current, int total)
+{
+    switch (stage) {
+    case EXPORT_STAGE_ADD_THUMBNAILS:
+        return _L("Saving thumbnails");
+    case EXPORT_STAGE_ADD_RELATIONS:
+        return _L("Writing metadata");
+    case EXPORT_STAGE_ADD_MODELS:
+        return Slic3r::GUI::format_wxstr(_L("Saving object %1% of %2%"), current, total);
+    case EXPORT_STAGE_ADD_LAYER_RANGE:
+    case EXPORT_STAGE_ADD_SUPPORT:
+    case EXPORT_STAGE_ADD_CUSTOM_GCODE:
+    case EXPORT_STAGE_ADD_PRINT_CONFIG:
+    case EXPORT_STAGE_ADD_PROJECT_CONFIG:
+    case EXPORT_STAGE_ADD_CONFIG_FILE:
+    case EXPORT_STAGE_ADD_SLICE_INFO:
+    case EXPORT_STAGE_ADD_GCODE:
+    case EXPORT_STAGE_ADD_AUXILIARIES:
+        return _L("Writing print data");
+    case EXPORT_STAGE_FINISH:
+        return _L("Finalizing file");
+    default:
+        return _L("Preparing file");
+    }
+}
+
+// Runs the 3MF archive write off the GUI thread. Serializing and compressing a big project
+// takes tens of seconds; on the main thread that blocks window messages until Windows
+// declares the app unresponsive. Mirrors run_off_ui_thread in CAD/DesignPanel.cpp: input is
+// disabled and the window keeps painting. The progress dialog appears only if the work
+// outlasts the grace period, so a fast save never flashes one. There is no cancel: the save
+// runs to completion (or failure) and a partial file is removed by the exporter's own
+// close_lock. Silent and backup exports keep the historical behavior: synchronous, no dialog.
+bool run_store_3mf_with_progress(wxWindow* parent, SaveStrategy strategy, Slic3r::StoreParams& store_params)
+{
+    // SaveStrategy's operator& is a "contains all bits" check, so the two flags are tested
+    // separately: a silent (print flow, publish) or backup export keeps the historical
+    // behavior — synchronous, no dialog, caller's proFn untouched.
+    if ((strategy & SaveStrategy::Silence) || (strategy & SaveStrategy::Backup))
+        return Slic3r::store_bbs_3mf(store_params);
+
+    // The progress callback runs on the worker thread: hand the dialog numbers only. (A
+    // caller-provided proFn is replaced here; the non-silent callers pass none today.)
+    std::atomic<int> stage{-1}, current{0}, total{0};
+    store_params.proFn = [&stage, &current, &total](int s, int c, int t, bool&) {
+        total.store(t);
+        current.store(c);
+        stage.store(s);
+    };
+
+    bool             store_result = false;
+    std::atomic<bool> done{false};
+    // The exporter does not catch its own exceptions; uncaught, one would terminate the
+    // process instead of failing the save.
+    std::thread      worker([&store_result, &done, &store_params]() {
+        try {
+            store_result = Slic3r::store_bbs_3mf(store_params);
+        } catch (const std::exception&) {
+            store_result = false;
+        }
+        done.store(true);
+    });
+
+    wxWindowDisabler disabler;
+    std::unique_ptr<wxProgressDialog> dlg;
+    int elapsed_ms = 0;
+    while (!done.load()) {
+        if (dlg == nullptr && elapsed_ms >= 300)
+            dlg = std::make_unique<wxProgressDialog>(_L("Saving project"), store_3mf_stage_message(stage.load(), current.load(), total.load()),
+                                                      100, parent, wxPD_AUTO_HIDE | wxPD_SMOOTH);
+        if (dlg != nullptr)
+            dlg->Update(Slic3r::export_stage_percent(stage.load(), current.load(), total.load()),
+                        store_3mf_stage_message(stage.load(), current.load(), total.load()));
+        wxYield();
+        wxMilliSleep(20);
+        elapsed_ms += 20;
+    }
+    worker.join();
+    return store_result;
+}
+
+} // namespace
+
 // BBS: backup
 int Plater::export_3mf(const boost::filesystem::path& output_path, SaveStrategy strategy, int export_plate_idx, Export3mfProgressFn proFn)
 {
@@ -21369,6 +21467,16 @@ int Plater::export_3mf(const boost::filesystem::path& output_path, SaveStrategy 
 
     if (output_path.empty())
         return -1;
+
+    // A concurrent export owns the model: this one would read (and possibly repair) it under
+    // the other's feet. A backup is best-effort and skips; every other export reports failure
+    // rather than race the writer. UI input is already blocked while a save is in flight, so
+    // this catches the entry points that are not: MCP run_ui saves and the backup callback
+    // fired during a save's yield loop.
+    if (p->m_store_3mf_busy)
+        return (strategy & SaveStrategy::Backup) ? 0 : -1;
+    p->m_store_3mf_busy = true;
+    ScopeGuard clear_store_3mf_busy([&] { p->m_store_3mf_busy = false; });
 
     bool export_config = true;
     wxString path = from_path(output_path);
@@ -21455,6 +21563,8 @@ int Plater::export_3mf(const boost::filesystem::path& output_path, SaveStrategy 
                                       Camera::EType::Ortho, Camera::ViewAngleType::Top_Plate, true,true);
             }
             picking_thumbnails.push_back(picking_thumbnail);
+            // The renders above are main-thread GL work: let the window paint between plates.
+            wxYieldIfNeeded();
         }
 
         if (p->partplate_list.get_curr_plate()->is_slice_result_valid()) {
@@ -21602,7 +21712,9 @@ int Plater::export_3mf(const boost::filesystem::path& output_path, SaveStrategy 
 
     for (ModelObject *model_object : p->model.objects)
         model_object->sync_painted_modifiers();
-    bool store_result = Slic3r::store_bbs_3mf(store_params);
+    // The archive write is the long part of a save: off the GUI thread, with a progress
+    // dialog (silent and backup saves stay synchronous, see the helper).
+    bool store_result = run_store_3mf_with_progress(this, strategy, store_params);
     // reset designed info
     if (!has_design_info)
         p->model.design_info = nullptr;
