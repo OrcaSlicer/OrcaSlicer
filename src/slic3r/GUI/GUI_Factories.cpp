@@ -437,6 +437,18 @@ static const Selection& get_selection()
     return plater()->get_current_canvas3D(true)->get_selection();
 }
 
+// Filling the bed arranges the object it copies, so it is not offered for an object whose position is locked.
+static bool can_fill_bed()
+{
+    return plater()->can_increase_instances() && !get_selection().is_position_locked();
+}
+
+// Mirroring and converting units change an object, so they are not offered for one whose position is locked.
+static bool can_transform_selection()
+{
+    return !get_selection().is_position_locked();
+}
+
 // Most context menus are built once, so the item's label gets the shortcut's current key each
 // time its menu opens, which keeps it right after the user rebinds the shortcut.
 static void show_shortcut_key(wxWindow* parent, wxMenuItem* item, Shortcut shortcut)
@@ -1037,7 +1049,7 @@ void MenuFactory::append_menu_item_fill_bed(wxMenu *menu)
 {
     append_menu_item(
         menu, wxID_ANY, _L("Fill bed with copies"), _L("Fill the remaining area of bed with copies of the selected object"),
-        [](wxCommandEvent &) { plater()->fill_bed_with_copies(); }, "", nullptr, []() { return plater()->can_increase_instances(); }, m_parent);
+        [](wxCommandEvent &) { plater()->fill_bed_with_copies(); }, "", nullptr, can_fill_bed, m_parent);
 }
 
 wxMenuItem* MenuFactory::append_menu_item_printable(wxMenu* menu)
@@ -1385,7 +1397,7 @@ void MenuFactory::append_menu_items_convert_unit(wxMenu* menu)
             if (menu_id == wxNOT_FOUND)
                 append_menu_item(menu, wxID_ANY, item.second, item.second,
                     [item](wxCommandEvent&) { plater()->convert_unit(item.first); }, "", menu,
-                    []() { return true; }, m_parent);
+                    can_transform_selection, m_parent);
         }
         else if (menu_id != wxNOT_FOUND) {
             // Delete menu item
@@ -1416,14 +1428,12 @@ wxMenu* MenuFactory::append_menu_item_transform(wxMenu* menu, bool multi_selecti
     if(show_mirror){
         // Mirror
         append_menu_item(sub_menu, wxID_ANY, _L("Mirror") + ":", "", [](wxCommandEvent&){}, "", menu, [](){return false;}, m_parent);
-        // An object whose position is locked is not mirrored.
-        const auto can_mirror = []() { return !plater()->get_selection().is_position_locked(); };
         append_menu_item(sub_menu, wxID_ANY, _L("Along X Axis"), _L("Mirror along the X axis"),
-            [](wxCommandEvent&) { plater()->mirror(X); }, "menu_mirror_x", m_parent, can_mirror, m_parent);
+            [](wxCommandEvent&) { plater()->mirror(X); }, "menu_mirror_x", m_parent, can_transform_selection, m_parent);
         append_menu_item(sub_menu, wxID_ANY, _L("Along Y Axis"), _L("Mirror along the Y axis"),
-            [](wxCommandEvent&) { plater()->mirror(Y); }, "menu_mirror_y", m_parent, can_mirror, m_parent);
+            [](wxCommandEvent&) { plater()->mirror(Y); }, "menu_mirror_y", m_parent, can_transform_selection, m_parent);
         append_menu_item(sub_menu, wxID_ANY, _L("Along Z Axis"), _L("Mirror along the Z axis"),
-            [](wxCommandEvent&) { plater()->mirror(Z); }, "menu_mirror_z", m_parent, can_mirror, m_parent);
+            [](wxCommandEvent&) { plater()->mirror(Z); }, "menu_mirror_z", m_parent, can_transform_selection, m_parent);
     }
 
     if(is_scalable){
@@ -2409,8 +2419,8 @@ void MenuFactory::append_menu_items_instance_manipulation(wxMenu* menu)
         [](wxCommandEvent&) { plater()->set_number_of_copies();    }, "", nullptr,
         []() { return plater()->can_increase_instances(); }, m_parent);
     append_menu_item(menu, wxID_ANY, _L("Fill bed with instances") + dots, _L("Fill the remaining area of bed with instances of the selected object"),
-        [](wxCommandEvent&) { plater()->fill_bed_with_instances();    }, "", nullptr, 
-        []() { return plater()->can_increase_instances(); }, m_parent);
+        [](wxCommandEvent&) { plater()->fill_bed_with_instances();    }, "", nullptr,
+        can_fill_bed, m_parent);
 }
 
 wxMenu* MenuFactory::transient(wxMenu* menu)

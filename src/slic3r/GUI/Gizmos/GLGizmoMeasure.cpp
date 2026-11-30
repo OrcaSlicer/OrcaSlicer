@@ -2092,17 +2092,22 @@ void GLGizmoMeasure::show_face_face_assembly_common() {
         auto  set_to_center_coincidence_size = m_imgui->calc_button_size(_L("Center coincidence")).x;
 
         const bool locked = moves_locked_object(m_same_model_object);
-        m_imgui->disabled_begin(locked || !(action.can_set_to_center_coincidence));
+        const bool can_center_coincide = !locked && action.can_set_to_center_coincidence;
+        m_imgui->disabled_begin(!can_center_coincide);
         {
             ImGui::PushItemWidth(set_to_center_coincidence_size);
-            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0 / 255.0, 150 / 255.0, 136 / 255.0, 1.0));
-            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(38 / 255.0f, 166 / 255.0f, 154 / 255.0f, 1.00f));
-            ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0 / 255.0f, 137 / 255.0f, 123 / 255.0f, 1.00f));
-            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(254 / 255.0f, 254 / 255.0f, 254 / 255.0f, 1.00f));
+            // The highlight marks the action to take; a disabled button is drawn like the other disabled ones.
+            if (can_center_coincide) {
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0 / 255.0, 150 / 255.0, 136 / 255.0, 1.0));
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(38 / 255.0f, 166 / 255.0f, 154 / 255.0f, 1.00f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0 / 255.0f, 137 / 255.0f, 123 / 255.0f, 1.00f));
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(254 / 255.0f, 254 / 255.0f, 254 / 255.0f, 1.00f));
+            }
             if (m_imgui->button(_L("Center coincidence"))) {
                 set_to_center_coincidence(m_same_model_object);
             }
-            ImGui::PopStyleColor(4);
+            if (can_center_coincide)
+                ImGui::PopStyleColor(4);
             ImGui::SameLine(set_to_center_coincidence_size + m_space_size * 2);
         }
         m_imgui->disabled_end();
