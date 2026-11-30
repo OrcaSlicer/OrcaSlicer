@@ -545,6 +545,11 @@ TEST_CASE("A printer agent whose plugin unloaded answers without reaching Python
     const auto capability = capabilities.front();
     NetworkAgentFactory::register_python_printer_agent("LifecycleTestAgent", capability->name());
 
+    // Registering caches the agent, so it is a discovery candidate before any preset selects it.
+    const auto candidates = NetworkAgentFactory::get_discovery_candidates();
+    CHECK(std::any_of(candidates.begin(), candidates.end(),
+                      [](const auto& candidate) { return candidate->get_agent_info().id == "lifecycle-test-agent"; }));
+
     // The host may still hold the agent after the module is gone, as a deferred deregistration or a
     // discovery refresh does when the unload ran on a worker thread.
     const std::shared_ptr<IPrinterAgent> agent = NetworkAgentFactory::create_printer_agent_by_id("lifecycle-test-agent", nullptr, "");

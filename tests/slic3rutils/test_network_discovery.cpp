@@ -332,7 +332,7 @@ struct CacheGuard
 };
 } // namespace
 
-TEST_CASE("Every registered agent is a discovery candidate and discovers_on_lan alone decides", "[NetworkDiscovery]")
+TEST_CASE("Every registered agent is created up front and discovers_on_lan alone decides", "[NetworkDiscovery]")
 {
     const CacheGuard guard;
     NetworkAgentFactory::clear_printer_agent_cache();
@@ -345,15 +345,20 @@ TEST_CASE("Every registered agent is a discovery candidate and discovers_on_lan 
         return std::any_of(agents.begin(), agents.end(), [&](const auto& a) { return a->get_agent_info().id == id; });
     };
 
-    // Nothing selected either agent: both are still candidates, created once.
-    auto candidates = NetworkAgentFactory::get_discovery_candidates(none, "");
+    // The list of candidates creates nothing: only create_printer_agents() does.
+    CHECK_FALSE(find(NetworkAgentFactory::get_discovery_candidates(), "candidate-unselected-scanner"));
+    CHECK(s_constructed["candidate-unselected-scanner"] == 0);
+
+    // Nothing selected either agent: both are created once and are candidates.
+    NetworkAgentFactory::create_printer_agents(none, "");
+    const auto candidates = NetworkAgentFactory::get_discovery_candidates();
     CHECK(find(candidates, "candidate-unselected-scanner"));
     CHECK(find(candidates, "candidate-unselected-quiet"));
     CHECK(s_constructed["candidate-unselected-scanner"] == 1);
     CHECK(s_constructed["candidate-unselected-quiet"] == 1);
 
-    // Asking again reuses the cached objects.
-    candidates = NetworkAgentFactory::get_discovery_candidates(none, "");
+    // Networking rebuilt: the cached objects are kept, not created again.
+    NetworkAgentFactory::create_printer_agents(none, "");
     CHECK(s_constructed["candidate-unselected-scanner"] == 1);
     CHECK(s_constructed["candidate-unselected-quiet"] == 1);
 
@@ -372,7 +377,8 @@ TEST_CASE("Only agents handed out for use are disconnected when the cache lets t
     register_counting_agent("disconnect-selected", true);
 
     const auto none = [](const std::string&) { return std::shared_ptr<ICloudServiceAgent>(); };
-    const auto candidates = NetworkAgentFactory::get_discovery_candidates(none, "");
+    NetworkAgentFactory::create_printer_agents(none, "");
+    const auto candidates = NetworkAgentFactory::get_discovery_candidates();
     const auto of = [&](const std::string& id) {
         for (const auto& agent : candidates)
             if (agent->get_agent_info().id == id)

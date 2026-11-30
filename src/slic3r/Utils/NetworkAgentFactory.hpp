@@ -131,15 +131,22 @@ public:
                                                                      const std::string& log_dir);
 
     /**
-     * The agents that may discover in the background: every registered agent, created if needed.
-     * Each one's discovers_on_lan() then decides whether it scans, so an agent scans without a preset
-     * having selected it. Creating them is cheap: the built-in constructors do no I/O and start no
-     * threads, and a Python agent's factory returns the capability its plugin already loaded.
+     * Create every registered agent that is not cached yet, and hand each cached one its cloud agent
+     * again. Called whenever networking is (re)built, so every agent exists from startup and none is
+     * created later as a side effect. A Python agent is cached when it registers instead. Cheap: the
+     * built-in constructors do no I/O and start no threads. Not marked as selected.
      *
-     * @param cloud_agent_for Cloud agent to hand a newly created agent, by agent id
+     * @param cloud_agent_for Cloud agent for each agent, by agent id
      */
-    static std::vector<std::shared_ptr<IPrinterAgent>> get_discovery_candidates(
-        const std::function<std::shared_ptr<ICloudServiceAgent>(const std::string&)>& cloud_agent_for, const std::string& log_dir);
+    static void create_printer_agents(const std::function<std::shared_ptr<ICloudServiceAgent>(const std::string&)>& cloud_agent_for,
+                                      const std::string&                                                            log_dir);
+
+    /**
+     * The agents that may discover in the background: every registered agent's cached instance. Each
+     * one's discovers_on_lan() then decides whether it scans, so an agent scans without a preset having
+     * selected it. Creates nothing.
+     */
+    static std::vector<std::shared_ptr<IPrinterAgent>> get_discovery_candidates();
 
     /**
      * Clear the printer agent cache.

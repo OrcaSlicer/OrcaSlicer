@@ -4280,6 +4280,16 @@ bool GUI_App::on_init_network(bool try_backup)
     stop_orca_health_check(m_agent);
     m_agent = agent_ptr.release();
 
+    // Every printer agent exists from here on, so any that scans can discover before it is selected.
+    // A rebuilt m_agent has new cloud agents, which the cached agents are handed again.
+    if (m_agent) {
+        Slic3r::NetworkAgentFactory::create_printer_agents(
+            [this](const std::string& agent_id) {
+                return m_agent->get_cloud_agent(agent_id == BBL_PRINTER_AGENT_ID ? BBL_CLOUD_PROVIDER : ORCA_CLOUD_PROVIDER);
+            },
+            data_directory);
+    }
+
     if (!m_device_manager)
         m_device_manager = new Slic3r::DeviceManager(m_agent);
     else
@@ -4449,21 +4459,14 @@ std::string GUI_App::resolve_printer_agent_id(const std::string& stored_id) cons
     return (preset_bundle && preset_bundle->is_bbl_vendor()) ? BBL_PRINTER_AGENT_ID : ORCA_PRINTER_AGENT_ID;
 }
 
-std::vector<std::shared_ptr<IPrinterAgent>> GUI_App::discovery_candidates()
-{
-    // The factory's cached instances, so the live agent and the discovering one are the same object.
-    return NetworkAgentFactory::get_discovery_candidates(
-        [this](const std::string& agent_id) {
-            return m_agent->get_cloud_agent(agent_id == BBL_PRINTER_AGENT_ID ? BBL_CLOUD_PROVIDER : ORCA_CLOUD_PROVIDER);
-        },
-        data_dir());
-}
-
 void GUI_App::refresh_discovery_agents()
 {
-    if (!m_agent || !app_config)
+    // Once closing, shutdown has stopped discovery (leaving Bambu's scan to the plug-in) and cleared the
+    // agents; a late refresh, such as a printer picker closing, must not stop or restart anything.
+    if (!m_agent || !app_config || is_closing())
         return;
-    m_agent->sync_discovery(discovery_candidates(), app_config->get_disabled_discovery_agents());
+    // The factory's cached instances, so the live agent and the discovering one are the same object.
+    m_agent->sync_discovery(NetworkAgentFactory::get_discovery_candidates(), app_config->get_disabled_discovery_agents());
 }
 
 std::vector<std::pair<std::string, std::string>> GUI_App::lan_discovery_agents()
@@ -4471,7 +4474,7 @@ std::vector<std::pair<std::string, std::string>> GUI_App::lan_discovery_agents()
     std::vector<std::pair<std::string, std::string>> agents;
     if (!m_agent)
         return agents;
-    for (const std::shared_ptr<IPrinterAgent>& agent : discovery_candidates()) {
+    for (const std::shared_ptr<IPrinterAgent>& agent : NetworkAgentFactory::get_discovery_candidates()) {
         if (!agent || !agent->discovers_on_lan())
             continue;
         const std::string id = agent->get_agent_info().id;

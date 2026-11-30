@@ -200,7 +200,7 @@ std::shared_ptr<IPrinterAgent> NetworkAgentFactory::get_or_create_printer_agent(
     return agent;
 }
 
-std::vector<std::shared_ptr<IPrinterAgent>> NetworkAgentFactory::get_discovery_candidates(
+void NetworkAgentFactory::create_printer_agents(
     const std::function<std::shared_ptr<ICloudServiceAgent>(const std::string&)>& cloud_agent_for, const std::string& log_dir)
 {
     std::vector<std::string> registered_ids;
@@ -209,11 +209,19 @@ std::vector<std::shared_ptr<IPrinterAgent>> NetworkAgentFactory::get_discovery_c
         for (const auto& [id, info] : get_printer_agents())
             registered_ids.push_back(id);
     }
+    for (const std::string& id : registered_ids)
+        get_or_create_printer_agent(id, cloud_agent_for ? cloud_agent_for(id) : nullptr, log_dir, /*for_use=*/false);
+}
 
+std::vector<std::shared_ptr<IPrinterAgent>> NetworkAgentFactory::get_discovery_candidates()
+{
+    std::lock_guard<std::mutex>                 lock(s_registry_mutex);
+    const auto&                                 cache = get_printer_agent_cache();
     std::vector<std::shared_ptr<IPrinterAgent>> result;
-    for (const std::string& id : registered_ids) {
-        if (auto agent = get_or_create_printer_agent(id, cloud_agent_for ? cloud_agent_for(id) : nullptr, log_dir, /*for_use=*/false))
-            result.push_back(std::move(agent));
+    for (const auto& [id, info] : get_printer_agents()) {
+        const auto it = cache.find(id);
+        if (it != cache.end() && it->second)
+            result.push_back(it->second);
     }
     return result;
 }
@@ -461,6 +469,9 @@ void NetworkAgentFactory::register_python_printer_agent(const std::string& plugi
 
         if (auto [agent, used] = take_cached_agent(info.id); agent && used)
             agents_to_disconnect.push_back(std::move(agent));
+        // Cached at once, like the built-ins at startup, so it can discover before it is selected. The
+        // capability is the agent and already exists, so this creates nothing.
+        get_printer_agent_cache()[info.id] = plugin;
     }
 
     for (const auto& agent : agents_to_disconnect)

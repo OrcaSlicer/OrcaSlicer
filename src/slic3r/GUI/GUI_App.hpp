@@ -978,7 +978,6 @@ private:
     // and the plugin load/unload callbacks (init_plugin_gui_wiring).
     void refresh_printer_agent_dropdown();
     void set_live_printer_agent(std::shared_ptr<IPrinterAgent> agent); // null clears the selection
-    std::vector<std::shared_ptr<IPrinterAgent>> discovery_candidates();
 
     bool            config_wizard_startup();
 	void            check_updates(const bool verbose);

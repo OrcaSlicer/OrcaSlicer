@@ -183,12 +183,17 @@ loaded, because its discovery runs inside the plug-in. The Moonraker family does
 the host the user configured in the preset. A Python agent opts in by overriding `discovers_on_lan()`;
 without it, the agent discovers only while it is the active agent, as before.
 
-`NetworkAgentFactory::get_discovery_candidates()` returns every registered agent, creating the ones that
-do not exist yet, so an agent that scans discovers without a preset having selected it: a built-in one
-from startup, a Python one once its plugin has loaded and registered it. `discovers_on_lan()` is the only
-thing that says whether an agent scans. Creating the agents is cheap: the built-in constructors do no
-I/O and start no threads, and a Python agent's factory returns the capability object its plugin
-already loaded.
+Every registered printer agent exists up front. `NetworkAgentFactory::create_printer_agents()` creates
+the built-in ones when `GUI_App::on_init_network()` builds networking, and hands each cached built-in
+agent the rebuilt cloud agent when networking is rebuilt; a Python agent is put in the cache when its plugin
+registers it, since its capability object is the agent. `NetworkAgentFactory::get_discovery_candidates()`
+only reads that cache, so an agent that scans discovers without a preset having selected it, and
+`discovers_on_lan()` is the only thing that says whether it scans. Creating the agents is cheap: the
+built-in constructors do no I/O and start no threads.
+
+The cache also records which agents `create_printer_agent_by_id()` handed out to be selected. Only those
+are disconnected when the cache lets an agent go, at shutdown or when a Python plugin is reloaded or
+unloaded, since the others never connected.
 
 `NetworkAgent::sync_discovery()` takes those agents (from the factory's cache, so the active agent and
 the discovering agent are the same object) and makes the discovering set: each agent
