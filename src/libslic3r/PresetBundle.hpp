@@ -503,6 +503,8 @@ public:
                                                                                                int                extruder_id,
                                                                                                NozzleVolumeType   nozzle_volume_type);
     Preset *                    get_similar_printer_preset(std::string printer_model, std::string printer_variant);
+    // ORCA: the preset of the selected printer's variant `printer_variant` a pick of the nozzle switches to.
+    Preset *                    get_printer_preset_of_variant(const std::string &printer_variant);
 
     PresetCollection            prints;
     PresetCollection            sla_prints;

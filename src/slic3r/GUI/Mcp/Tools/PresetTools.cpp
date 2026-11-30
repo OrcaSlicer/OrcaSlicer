@@ -780,7 +780,8 @@ NozzlePicks nozzle_picks(std::vector<std::pair<std::string, std::string>>& value
     }
     const Preset* target = nullptr;
     if (!picks.variant.empty()) {
-        target = wxGetApp().preset_bundle->get_similar_printer_preset({}, picks.variant);
+        // The preset the pick in the sidebar selects (Sidebar::pick_nozzle_variant()).
+        target = wxGetApp().preset_bundle->get_printer_preset_of_variant(picks.variant);
         if (target == nullptr)
             throw ToolFailure("The printer has no preset of the nozzle variant " + picks.variant);
         picks.preset = target->name;

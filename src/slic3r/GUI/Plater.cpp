@@ -1024,9 +1024,11 @@ struct Sidebar::priv
     // extruder_count >= 2 && support_multi_nozzle. When is_manual, always pops the MultiNozzleSyncDialog;
     // otherwise reuses the app_config-cached option when the machine's nozzle config is unchanged.
     std::optional<NozzleOption> get_nozzle_options(MachineObject* obj, int extruder_count, bool support_multi_nozzle, bool is_manual);
-    bool switch_diameter(bool single);
-    // Switch to the printer preset offering `diameter`.
-    bool switch_diameter_to(const wxString &diameter);
+    // `device_sync`: the diameters were read from the connected printer, not picked (see switch_diameter_to).
+    bool switch_diameter(bool single, bool device_sync = false);
+    // Switch to the printer preset offering `diameter`: the one PresetBundle::get_printer_preset_of_variant() gives a
+    // pick, which prefers the user presets, and with `device_sync` PresetBundle::get_similar_printer_preset()'s.
+    bool switch_diameter_to(const wxString &diameter, bool device_sync = false);
     void update_sync_status(const MachineObject* obj);
 
     // Filament Track Switch (H2-family accessory): true only when the connected printer is the
@@ -1879,7 +1881,7 @@ void ExtruderGroup::SetTitle(const wxString& title)
         hover_label->SetTitle(title);
 }
 
-bool Sidebar::priv::switch_diameter(bool single)
+bool Sidebar::priv::switch_diameter(bool single, bool device_sync)
 {
     wxString diameter;
     if (single) {
@@ -1906,10 +1908,10 @@ bool Sidebar::priv::switch_diameter(bool single)
         diameter = diameter_left;
     }
 
-    return switch_diameter_to(diameter);
+    return switch_diameter_to(diameter, device_sync);
 }
 
-bool Sidebar::priv::switch_diameter_to(const wxString &diameter)
+bool Sidebar::priv::switch_diameter_to(const wxString &diameter, bool device_sync)
 {
     // ORCA: Check if the selected diameter matches the current nozzle diameter in the config
     Preset& printer_preset = wxGetApp().preset_bundle->printers.get_edited_preset();
@@ -1935,7 +1937,11 @@ bool Sidebar::priv::switch_diameter_to(const wxString &diameter)
         }
     }
     
-    auto preset          = wxGetApp().preset_bundle->get_similar_printer_preset({}, diameter.ToStdString());
+    // ORCA: a pick (the Variant combo, a nozzle card, the MCP tools) prefers the user presets of the variant. The
+    // sync with the connected printer selects the preset as before.
+    PresetBundle *preset_bundle = wxGetApp().preset_bundle;
+    auto preset          = device_sync ? preset_bundle->get_similar_printer_preset({}, diameter.ToStdString()) :
+                                         preset_bundle->get_printer_preset_of_variant(diameter.ToStdString());
     if (preset == nullptr) {
         // ORCA add a text. this appears when user tries to change nozzle value but config doesnt have a inherited or compatible preset
         MessageDialog dlg(this->plater, _L("Configuration incompatible"), _L("Warning"), wxICON_WARNING | wxOK);
@@ -2512,7 +2518,7 @@ bool Sidebar::priv::sync_extruder_list(bool &only_external_material, bool is_man
         left_extruder->combo_diameter->SetSelection(left_index);
         right_extruder->combo_diameter->SetSelection(right_index);
         is_switching_diameter = true;
-        switch_diameter(false);
+        switch_diameter(false, true);
         is_switching_diameter = false;
         AMSCountPopupWindow::SetAMSCount(deputy_index, deputy_4, deputy_1);
         AMSCountPopupWindow::SetAMSCount(main_index, main_4, main_1);
@@ -2523,7 +2529,7 @@ bool Sidebar::priv::sync_extruder_list(bool &only_external_material, bool is_man
         assert(index != -1);
         single_extruder->combo_diameter->SetSelection(index);
         is_switching_diameter = true;
-        switch_diameter(true);
+        switch_diameter(true, true);
         is_switching_diameter = false;
     }
 

@@ -1050,45 +1050,89 @@ TEST_CASE("Selected printer uses its default or saved bed type", "[Preset][Bundl
     }
 }
 
-TEST_CASE("Switching the variant of a user printer preset selects a preset of that variant", "[Preset][Bundle][Regression]")
+TEST_CASE("Picking a nozzle variant switches a user printer preset to a preset of that variant", "[Preset][Bundle][Regression]")
 {
+    // A user preset read from disk has its name for an alias, one saved in this session has none.
+    const bool   user_alias = GENERATE(true, false);
     PresetBundle bundle;
-    // Presets with a parent are user presets. A loaded preset's alias is its name.
-    const auto add_printer = [&bundle](const std::string& name, const std::string& variant, const std::string& inherits = {}) {
+    // A preset without a parent is a system preset, or with `custom` a preset a custom printer is made of.
+    const auto add_printer = [&bundle, user_alias](const std::string& model, const std::string& name, const std::string& variant,
+                                                   const std::string& inherits = {}, bool custom = false) {
         Preset& printer   = add_inmemory_preset(bundle.printers, name, inherits);
-        printer.is_system = inherits.empty();
-        printer.alias     = name;
-        printer.config.option<ConfigOptionString>("printer_model")->value   = "TEST-MODEL";
+        printer.is_system = inherits.empty() && !custom;
+        printer.alias     = printer.is_system || user_alias ? name : std::string();
+        printer.config.option<ConfigOptionString>("printer_model")->value   = model;
         printer.config.option<ConfigOptionString>("printer_variant")->value = variant;
     };
-    add_printer("Test Printer 0.4 nozzle", "0.4");
-    add_printer("Test Printer 0.6 nozzle", "0.6");
-    add_printer("Test Printer 0.8 nozzle", "0.8");
-    add_printer("Alt Printer 0.6 nozzle", "0.6");
-    add_printer("Alt Draft", "0.6", "Alt Printer 0.6 nozzle");
-    add_printer("Custom", "0.4", "Test Printer 0.4 nozzle");
-    add_printer("Draft 0.4", "0.4", "Test Printer 0.4 nozzle");
-    add_printer("Draft 0.6", "0.6", "Test Printer 0.6 nozzle");
-    add_printer("No Variant", "", "Test Printer 0.4 nozzle");
+    for (const char* variant : {"0.4", "0.6", "0.8", "1.0"})
+        add_printer("Test Printer", std::string("Test Printer ") + variant + " nozzle", variant);
+    // A second system preset of a variant, as the presets of a printer's left and right extruder are.
+    add_printer("Test Printer", "Alt Printer 0.6 nozzle", "0.6");
+    add_printer("Test Printer", "Alt Printer 1.0 nozzle", "1.0");
+    add_printer("Test Printer", "Alt Draft", "0.6", "Alt Printer 0.6 nozzle");
+    add_printer("Test Printer", "Alt Wide", "1.0", "Alt Printer 1.0 nozzle");
+    add_printer("Test Printer", "Changed Variant", "0.5", "Test Printer 0.6 nozzle");
+    add_printer("Test Printer", "Custom", "0.4", "Test Printer 0.4 nozzle");
+    add_printer("Test Printer", "Draft 0.4", "0.4", "Test Printer 0.4 nozzle");
+    add_printer("Test Printer", "Draft 0.6", "0.6", "Test Printer 0.6 nozzle");
+    add_printer("Test Printer", "No Variant", "", "Test Printer 0.4 nozzle");
+    add_printer("Chain Printer", "Chain Printer 0.4 nozzle", "0.4");
+    add_printer("Chain Printer", "Chain Printer 0.6 nozzle", "0.6");
+    add_printer("Chain Printer", "Mine", "0.4", "Chain Printer 0.4 nozzle");
+    add_printer("Chain Printer", "Tuned", "0.6", "Chain Printer 0.6 nozzle");
+    add_printer("Chain Printer", "Second", "0.6", "Tuned");
+    for (const char* variant : {"0.4", "0.6", "0.8"})
+        add_printer("My Printer", std::string("My Printer ") + variant + " nozzle", variant, {}, true);
+    add_printer("My Printer", "Tweak", "0.4", "My Printer 0.4 nozzle");
+    add_printer("My Printer", "Wide", "0.6", "My Printer 0.6 nozzle");
+    // "0.8 HF nozzle" is not the variant "0.8HF": no name leads from one of these presets to the other.
+    add_printer("HF Printer", "HF Printer 0.4 nozzle", "0.4");
+    add_printer("HF Printer", "HF Printer 0.8 HF nozzle", "0.8HF");
+    add_printer("HF Printer", "AA User", "0.4", "HF Printer 0.4 nozzle");
+    add_printer("HF Printer", "ZZ User", "0.8HF", "HF Printer 0.8 HF nozzle");
 
-    const auto switch_variant = [&bundle](const std::string& selected, const std::string& variant) {
+    // The preset a pick of the variant switches to from `selected`.
+    const auto similar = [&bundle](const std::string& selected, const std::string& variant) {
         REQUIRE(bundle.printers.select_preset_by_name(selected, true));
-        const Preset* similar = bundle.get_similar_printer_preset({}, variant);
-        REQUIRE(similar != nullptr);
-        return similar->name;
+        REQUIRE(bundle.printers.get_selected_preset_name() == selected);
+        const Preset* preset = bundle.get_printer_preset_of_variant(variant);
+        REQUIRE(preset != nullptr);
+        return preset->name;
     };
 
     // A user preset named after its variant has its own counterpart.
-    CHECK(switch_variant("Draft 0.4", "0.6") == "Draft 0.6");
-    CHECK(switch_variant("Draft 0.6", "0.4") == "Draft 0.4");
-    // Otherwise a user preset based on the system preset next to its parent is selected.
-    CHECK(switch_variant("Custom", "0.6") == "Draft 0.6");
-    CHECK(switch_variant("No Variant", "0.6") == "Draft 0.6");
-    // Without such a user preset, that system preset is selected.
-    CHECK(switch_variant("Custom", "0.8") == "Test Printer 0.8 nozzle");
-    CHECK(switch_variant("No Variant", "0.8") == "Test Printer 0.8 nozzle");
-    // A system preset switches to a system preset.
-    CHECK(switch_variant("Test Printer 0.4 nozzle", "0.6") == "Test Printer 0.6 nozzle");
+    CHECK(similar("Draft 0.4", "0.6") == "Draft 0.6");
+    CHECK(similar("Draft 0.6", "0.4") == "Draft 0.4");
+    // Otherwise a user preset of the variant is selected, one based on the system preset next to its parent first.
+    CHECK(similar("Custom", "0.6") == "Draft 0.6");
+    CHECK(similar("No Variant", "0.6") == "Draft 0.6");
+    CHECK(similar("Mine", "0.6") == "Second");
+    CHECK(similar("Second", "0.4") == "Mine");
+    CHECK(similar("Custom", "1.0") == "Alt Wide");
+    CHECK(similar("Alt Draft", "0.4") == "Custom");
+    CHECK(similar("Custom", "0.5") == "Changed Variant");
+    // Without a user preset of the variant, the system preset next to its parent is selected.
+    CHECK(similar("Custom", "0.8") == "Test Printer 0.8 nozzle");
+    CHECK(similar("No Variant", "0.8") == "Test Printer 0.8 nozzle");
+    // A system preset switches to a system preset, the one named after it.
+    CHECK(similar("Test Printer 0.4 nozzle", "0.6") == "Test Printer 0.6 nozzle");
+    CHECK(similar("Test Printer 0.4 nozzle", "1.0") == "Test Printer 1.0 nozzle");
+    CHECK(similar("Alt Printer 0.6 nozzle", "1.0") == "Alt Printer 1.0 nozzle");
+    // The preset's own variant is the preset itself.
+    CHECK(similar("Custom", "0.4") == "Custom");
+    CHECK(similar("Test Printer 0.4 nozzle", "0.4") == "Test Printer 0.4 nozzle");
+    // The presets of a custom printer stand for its system presets.
+    CHECK(similar("Tweak", "0.6") == "Wide");
+    CHECK(similar("Tweak", "0.8") == "My Printer 0.8 nozzle");
+    CHECK(similar("My Printer 0.4 nozzle", "0.6") == "My Printer 0.6 nozzle");
+    // Presets not named after their variant are found by the variant alone, each among its kind.
+    CHECK(similar("HF Printer 0.8 HF nozzle", "0.4") == "HF Printer 0.4 nozzle");
+    CHECK(similar("HF Printer 0.4 nozzle", "0.8HF") == "HF Printer 0.8 HF nozzle");
+    CHECK(similar("AA User", "0.8HF") == "ZZ User");
+    CHECK(similar("ZZ User", "0.4") == "AA User");
+    // A variant no preset has is left to get_similar_printer_preset(), which the device sync goes by.
+    for (const char* selected : {"Custom", "Draft 0.4", "Test Printer 0.4 nozzle"})
+        CHECK(similar(selected, "0.3") == bundle.get_similar_printer_preset({}, "0.3")->name);
 }
 
 TEST_CASE("Installed slot filaments keep their slots when selections reload", "[Preset][Bundle]")

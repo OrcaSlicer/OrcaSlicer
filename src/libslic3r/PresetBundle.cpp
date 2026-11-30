@@ -5359,24 +5359,13 @@ Preset *PresetBundle::get_similar_printer_preset(std::string printer_model, std:
     }
     if (printer_presets.empty())
         return nullptr;
-    // ORCA: swap the variant in the name of the selected preset, then in the name of its system parent.
-    // User presets are named freely, so only a match of the requested variant is accepted.
-    const Preset &selected = printers.get_selected_preset();
-    for (const Preset *from : {&selected, &printers.get_selected_preset_base()}) {
-        auto prefer_printer = from->alias;
-        const auto &variant_old = from->config.opt_string("printer_variant");
-        if (!printer_variant.empty())
-            boost::replace_all(prefer_printer, variant_old, printer_variant);
-        else if (auto n = prefer_printer.find(variant_old); n != std::string::npos)
-            prefer_printer = printer_model + " " + variant_old + prefer_printer.substr(n + variant_old.length());
-        auto iter = printer_presets.find(prefer_printer);
-        if (iter == printer_presets.end() || (!printer_variant.empty() && iter->second->config.opt_string("printer_variant") != printer_variant))
-            continue;
-        // ORCA: from a user preset, prefer another user preset based on the matching system preset.
-        if (!selected.is_system && iter->second->is_system)
-            for (auto &preset : printer_presets)
-                if (!preset.second->is_system && preset.second != &selected && printers.get_preset_base(*preset.second) == iter->second)
-                    return preset.second;
+    auto prefer_printer = printers.get_selected_preset().alias; //.name ORCA use alias instead "name" for calling system presets. otherwise nozzle combo will not change printer presets if they custom named
+
+    if (!printer_variant.empty())
+        boost::replace_all(prefer_printer, printer_variant_old, printer_variant);
+    else if (auto n = prefer_printer.find(printer_variant_old); n != std::string::npos)
+        prefer_printer = printer_model + " " + printer_variant_old + prefer_printer.substr(n + printer_variant_old.length());
+    if (auto iter = printer_presets.find(prefer_printer); iter != printer_presets.end()) {
         return iter->second;
     }
     if (printer_variant.empty())
@@ -5386,6 +5375,43 @@ Preset *PresetBundle::get_similar_printer_preset(std::string printer_model, std:
             return preset.second;
     }
     return printer_presets.begin()->second;
+}
+
+// ORCA: the preset a pick of the nozzle switches to: in the sidebar's Variant combo, on its nozzle cards and by the
+// MCP tools. A user preset (one based on another preset) switches to a user preset when the printer has one of the
+// variant, else to a system preset, and a system preset the other way round. The presets a custom printer is made of
+// are its system presets here.
+Preset *PresetBundle::get_printer_preset_of_variant(const std::string &printer_variant)
+{
+    const Preset      &selected      = printers.get_selected_preset();
+    const std::string &printer_model = selected.config.opt_string("printer_model");
+    const auto         is_user       = [this](const Preset &preset) { return printers.get_preset_base(preset) != &preset; };
+    std::map<std::string, Preset*> candidates;
+    if (!printer_model.empty() && !printer_variant.empty())
+        for (const bool user : {is_user(selected), !is_user(selected)}) {
+            for (auto &preset : printers.m_presets)
+                if (is_user(preset) == user && preset.config.opt_string("printer_model") == printer_model &&
+                    preset.config.opt_string("printer_variant") == printer_variant)
+                    candidates.insert({preset.name, &preset});
+            if (!candidates.empty())
+                break;
+        }
+    // No preset of the variant, as the combo's entry of an edited nozzle diameter: nothing changes.
+    if (candidates.empty())
+        return get_similar_printer_preset({}, printer_variant);
+    // Of those, the preset named like the selected one with the variant swapped, then the first by name that is
+    // based on the preset named like the selected preset's base, then the first by name.
+    for (const Preset *from : {&selected, &printers.get_selected_preset_base()}) {
+        // Only a system preset has an alias of its own: a user preset saved in this session has none.
+        std::string name = from->is_system && !from->alias.empty() ? from->alias : from->name;
+        boost::replace_all(name, from->config.opt_string("printer_variant"), printer_variant);
+        for (auto &preset : candidates) {
+            const Preset *named = from == &selected ? preset.second : printers.get_preset_base(*preset.second);
+            if (named != nullptr && named->name == name)
+                return preset.second;
+        }
+    }
+    return candidates.begin()->second;
 }
 
 void PresetBundle::install_slot_filaments(AppConfig &config)
