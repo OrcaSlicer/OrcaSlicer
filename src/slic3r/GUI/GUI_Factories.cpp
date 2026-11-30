@@ -119,9 +119,9 @@ std::map<std::string, std::vector<SimpleSettingData>>  SettingsFactory::OBJECT_C
     { L("Support"), {{"brim_type", "",1},{"brim_width", "",2},{"leading_brim_length", "",3},{"extra_brim_width", "",4},{"brim_object_gap", "",5},{"brim_flow_ratio", "",6},{"brim_use_efc_outline", "",7},
                     {"enable_support", "",8},{"support_type", "",9},{"support_threshold_angle", "",10}, {"support_threshold_overlap", "",11}, {"support_on_build_plate_only", "",12},
                     {"support_filament", "",13},{"support_interface_filament", "",14},{"support_expansion", "",15},{"support_style", "",16},
-                    {"tree_support_brim_width", "",17}, {"tree_support_branch_angle", "",18},{"tree_support_branch_angle_organic","",19}, {"tree_support_wall_count", "",20},{"tree_support_branch_diameter_angle", "",21},//tree support
-                    {"support_bottom_z_distance", "",22},{"support_top_z_distance", "",23},{"support_base_pattern", "",24},
-                    {"support_interface_top_layers", "",26},{"support_interface_bottom_layers", "",27},{"support_interface_spacing", "",28},{"support_bottom_interface_spacing", "",29},
+                    {"tree_support_brim_width", "",17}, {"tree_support_branch_angle", "",18},{"tree_support_branch_angle_organic","",19}, {"tree_support_branch_diameter_angle", "",21},//tree support
+                    {"support_bottom_z_distance", "",22},{"support_top_z_distance", "",23},
+                    {"support_interface_top_layers", "",26},{"support_interface_bottom_layers", "",27},
                     {"support_object_xy_distance", "",30}, {"bridge_no_support", "",31},{"max_bridge_length", "",32},{"support_critical_regions_only", "",33},{"support_remove_small_overhang","",34},
                     {"support_object_first_layer_gap","",35}
                     }},
@@ -212,9 +212,17 @@ std::map<std::string, std::vector<SimpleSettingData>> SettingsFactory::PART_CATE
        {"internal_bridge_speed", "", 13},
        {"internal_bridge_volumetric_flow", "", 13}}},
      {L("Support"),
-      {{"support_base_pattern_spacing", "", 25},
+      {{"tree_support_wall_count", "", 20},
+       {"support_base_pattern", "", 24},
+       {"support_base_pattern_spacing", "", 25},
        {"support_angle", "", 26},
-       {"support_interface_pattern", "", 27}}}};
+       {"support_interface_pattern", "", 27},
+       {"support_interface_spacing", "", 28},
+       {"support_bottom_interface_spacing", "", 29},
+       {"support_ironing", "", 36},
+       {"support_ironing_pattern", "", 37},
+       {"support_ironing_flow", "", 38},
+       {"support_ironing_spacing", "", 39}}}};
 
 std::vector<std::string> SettingsFactory::get_options(const bool is_part)
 {
@@ -238,8 +246,16 @@ std::vector<std::string> SettingsFactory::get_fff_options(const bool is_part)
     } else {
         const std::vector<std::string> part_support_options = {
             "support_angle",
+            "support_base_pattern",
             "support_base_pattern_spacing",
+            "tree_support_wall_count",
             "support_interface_pattern",
+            "support_interface_spacing",
+            "support_bottom_interface_spacing",
+            "support_ironing",
+            "support_ironing_pattern",
+            "support_ironing_flow",
+            "support_ironing_spacing",
         };
         options.insert(options.end(), part_support_options.begin(), part_support_options.end());
     }

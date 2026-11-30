@@ -4351,8 +4351,16 @@ void TabPrintObject::notify_changed(ObjectBase * object)
 
 static const std::vector<std::string> part_support_modifier_keys = {
     "support_angle",
+    "support_base_pattern",
     "support_base_pattern_spacing",
+    "tree_support_wall_count",
     "support_interface_pattern",
+    "support_interface_spacing",
+    "support_bottom_interface_spacing",
+    "support_ironing",
+    "support_ironing_pattern",
+    "support_ironing_flow",
+    "support_ironing_spacing",
 };
 TabPrintPart::TabPrintPart(ParamsPanel* parent) :
     TabPrintModel(parent, concat(part_support_modifier_keys, PrintRegionConfig().keys()))

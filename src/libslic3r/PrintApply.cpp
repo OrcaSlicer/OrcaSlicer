@@ -149,10 +149,18 @@ static inline void model_volume_list_copy_configs(ModelObject &model_object_dst,
 
 static bool model_modifier_support_config_changed(const ModelObject &model_object_old, const ModelObject &model_object_new)
 {
-    static const std::array<const char*, 3> kSupportModifierKeys = {
+    static const std::array<const char*, 11> kSupportModifierKeys = {
         "support_angle",
+        "support_base_pattern",
         "support_base_pattern_spacing",
+        "tree_support_wall_count",
         "support_interface_pattern",
+        "support_interface_spacing",
+        "support_bottom_interface_spacing",
+        "support_ironing",
+        "support_ironing_pattern",
+        "support_ironing_flow",
+        "support_ironing_spacing",
     };
     size_t i_old = 0, i_new = 0;
     while (i_old < model_object_old.volumes.size() && i_new < model_object_new.volumes.size()) {
