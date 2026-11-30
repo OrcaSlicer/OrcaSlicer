@@ -6162,6 +6162,10 @@ int Print::object_skirt_loops(const Polygon *hull) const
     return skirt_loops;
 }
 
+
+// Returns the offset of the skirt from the object, in mm.
+// If there is hull it calculates real offset taking into account minimal extrusion length,
+// if not it returns the configured skirt distance.
 float Print::object_skirt_offset(const Polygon* hull) const
 {
     int skirt_loops;
