@@ -6127,7 +6127,6 @@ int Print::object_skirt_loops(const Polygon *hull) const
     float distance = float(scale_(m_config.skirt_distance.value - spacing / 2.));
     std::vector<coordf_t> extruded_length(extruders.size(), 0.);
     for (size_t i = m_config.skirt_loops, extruder_idx = 0; i > 0; --i) {
-        this->throw_if_canceled();
         // Offset the skirt outside.
         distance += float(scale_(spacing));
         // Generate the skirt centerline.
