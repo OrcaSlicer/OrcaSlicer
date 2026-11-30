@@ -801,3 +801,57 @@ TEST_CASE("Bottom-only support interface keeps the dense interface density", "[S
     REQUIRE(sp.bottom_interface_density > sp.support_density);
 }
 
+// A long, narrow shelf held by a post at one end, overhanging open air down to the build plate.
+static TriangleMesh post_and_shelf()
+{
+    TriangleMesh model = make_cube(6, 6, 12);                            // post  [0,6]x[0,6]x[0,12]
+    TriangleMesh shelf = make_cube(60, 12, 2); shelf.translate(0, 0, 12); // shelf z 12..14
+    model.merge(shelf);
+    return model;
+}
+
+// Length of the top interface right under the shelf, in mm.
+static double tree_roof_length(bool build_plate_only)
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "enable_support",                  1 },
+        { "support_type",                    "tree(auto)" },
+        { "support_style",                   "tree_slim" },
+        { "support_on_build_plate_only",     build_plate_only },
+        // Thin branches, so their tips alone do not cover the shelf.
+        { "tree_support_branch_diameter",    2 },
+        { "layer_height",                    0.2 },
+        { "initial_layer_print_height",      0.2 },
+        { "support_top_z_distance",          0.2 },
+        { "support_interface_top_layers",    2 },
+        { "support_interface_bottom_layers", 0 },
+    });
+    Print print;
+    Model model;
+    init_print({ post_and_shelf() }, print, model, config);
+    print.process();
+    double longest = 0.;
+    for (const SupportLayer *layer : print.objects().front()->support_layers()) {
+        if (layer->print_z > 12.0 + EPSILON)
+            continue;
+        Polylines lines;
+        for (const ExtrusionEntity *entity : layer->support_fills.flatten().entities)
+            if (entity->role() == erSupportMaterialInterface)
+                entity->collect_polylines(lines);
+        longest = std::max(longest, unscaled<double>(total_length(lines)));
+    }
+    return longest;
+}
+
+TEST_CASE("Tree support keeps its full top interface with On build plate only", "[SupportMaterial][Regression]")
+{
+    // GH #17069: with On build plate only, the Tree Slim/Strong/Hybrid roof was only the branch tips,
+    // because the overhang was never merged into it.
+    const double free_roof  = tree_roof_length(false);
+    const double plate_roof = tree_roof_length(true);
+    CAPTURE(free_roof, plate_roof);
+    REQUIRE(free_roof > 100.);
+    // Only a few branches next to the post cannot reach the build plate, so the roof keeps nearly all of the shelf.
+    CHECK(plate_roof > 0.9 * free_roof);
+}

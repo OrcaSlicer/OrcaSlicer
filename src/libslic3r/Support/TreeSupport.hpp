@@ -434,6 +434,14 @@ private:
      *  \warning This class is NOT currently thread-safe and should not be accessed in OpenMP blocks
      */
     std::vector<std::vector<SupportNode*>> contact_nodes;
+    // An overhang that lost branches when drop_nodes() pruned those that cannot reach the build plate.
+    struct PrunedOverhang
+    {
+        ExPolygon overhang;
+        Points    tips;     // where the pruned branches touched the overhang
+        Polygons  no_roof;  // around the tips: nothing holds a merged roof there
+    };
+    std::vector<PrunedOverhang> m_pruned_overhangs;
     std::shared_ptr<TreeSupportData> m_ts_data;
     std::unique_ptr<TreeSupport3D::TreeModelVolumes> m_model_volumes;
     PrintObject    *m_object;

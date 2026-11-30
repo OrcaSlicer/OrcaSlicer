@@ -2280,15 +2280,17 @@ void TreeSupport::draw_circles()
                 // Every node sampled from an overhang carries a copy of it, so a roof list would get the same
                 // overhang once per node. Merge each overhang into each list only once.
                 std::vector<std::pair<const ExPolygons*, const ExPolygon*>> merged_overhangs;
-                auto append_overhang_once = [&merged_overhangs, this](ExPolygons &dst, const ExPolygon &overhang) {
+                auto append_overhang_once = [&merged_overhangs, this](ExPolygons &dst, const ExPolygon &overhang, const Polygons *no_roof) {
                     for (const auto &[list, merged] : merged_overhangs)
                         if (list == &dst && *merged == overhang)
                             return;
                     merged_overhangs.emplace_back(&dst, &overhang);
+                    ExPolygons roof;
                     if (overhang.contour.size() > 100 || overhang.holes.size() > 1)
-                        dst.emplace_back(overhang);
+                        roof.emplace_back(overhang);
                     else
-                        append(dst, offset_ex({ overhang }, scale_(m_ts_data->m_xy_distance)));
+                        roof = offset_ex({ overhang }, scale_(m_ts_data->m_xy_distance));
+                    append(dst, no_roof ? diff_ex(roof, *no_roof) : std::move(roof));
                 };
                 for (const SupportNode* p_node : curr_layer_nodes)
                 {
@@ -2298,6 +2300,7 @@ void TreeSupport::draw_circles()
                     const SupportNode& node = *p_node;
                     ExPolygons area;
                     bool merge_overhang = false;
+                    const Polygons *no_roof = nullptr;
                     // Generate directly from overhang polygon if one of the following is true:
                     // 1) node is a normal part of hybrid support
                     // 2) node is virtual
@@ -2345,15 +2348,22 @@ void TreeSupport::draw_circles()
                         if (!area.empty()) has_circle_node = true;
 
                         // merge overhang to get a smoother interface surface
-                        // Do not merge when buildplate_only is on, because some underneath nodes may have been deleted.
-                        merge_overhang = top_interface_layers > 0 && node.support_roof_layers_below > 0 && !on_buildplate_only && !node.is_sharp_tail;
+                        merge_overhang = top_interface_layers > 0 && node.support_roof_layers_below > 0 && !node.is_sharp_tail;
+                        // With buildplate_only, the branches that cannot reach the build plate were pruned:
+                        // keep the merged roof away from where they were.
+                        if (merge_overhang && on_buildplate_only) {
+                            auto pruned = std::find_if(m_pruned_overhangs.begin(), m_pruned_overhangs.end(),
+                                                       [&node](const PrunedOverhang &p) { return p.overhang == node.overhang; });
+                            if (pruned != m_pruned_overhangs.end())
+                                no_roof = &pruned->no_roof;
+                        }
                     }
 
                     // Use the Pythagorean theorem to compare movement magnitude (dx² + dy²) without a square root.
                     if (node.is_processed && node.movement.cast<double>().squaredNorm() > max_move_sq) {
                         append(extra_wall_areas, area);
                         if (merge_overhang)
-                            append_overhang_once(extra_wall_areas, node.overhang);
+                            append_overhang_once(extra_wall_areas, node.overhang, no_roof);
                     }
 
                     ExPolygons *dst;
@@ -2378,7 +2388,7 @@ void TreeSupport::draw_circles()
                     }
                     append(*dst, std::move(area));
                     if (merge_overhang)
-                        append_overhang_once(*dst, node.overhang);
+                        append_overhang_once(*dst, node.overhang, no_roof);
 
                 }
 
@@ -2894,6 +2904,7 @@ double SupportNode::diameter_angle_scale_factor;
 void TreeSupport::drop_nodes()
 {
     const PrintObjectConfig &config = m_object->config();
+    m_pruned_overhangs.clear();
     // Use Minimum Spanning Tree to connect the points on each layer and move them while dropping them down.
     const coordf_t support_extrusion_width = m_support_params.support_extrusion_width;
     const coordf_t layer_height = config.layer_height.value;
@@ -3473,6 +3484,13 @@ void TreeSupport::drop_nodes()
                         append(i_node->child->parents, i_node->parents);
                     }
                     i_node->is_processed = true;  // mark to be deleted later
+                    if (i_node->parent == nullptr && !i_node->overhang.empty()) {
+                        auto pruned = std::find_if(m_pruned_overhangs.begin(), m_pruned_overhangs.end(),
+                                                   [i_node](const PrunedOverhang &p) { return p.overhang == i_node->overhang; });
+                        if (pruned == m_pruned_overhangs.end())
+                            pruned = m_pruned_overhangs.insert(m_pruned_overhangs.end(), PrunedOverhang{i_node->overhang, {}, {}});
+                        pruned->tips.push_back(i_node->position);
+                    }
 
                     for (SupportNode* neighbour : i_node->merged_neighbours)
                     {
@@ -3487,6 +3505,16 @@ void TreeSupport::drop_nodes()
                 layer_contact_nodes.erase(std::remove_if(layer_contact_nodes.begin(), layer_contact_nodes.end(), [](SupportNode *node) { return node->is_processed; }),
                                           layer_contact_nodes.end());
         }
+    }
+
+    // A merged roof needs branches below it. Keep it clear of the tips that were pruned, up to the
+    // distance between branches, so it only covers what the remaining branches hold.
+    const coord_t no_roof_radius = scale_(config.tree_support_branch_distance.value);
+    for (PrunedOverhang &pruned : m_pruned_overhangs) {
+        Polygons tips;
+        for (const Point &tip : pruned.tips)
+            tips.emplace_back(Polygon({tip + Point(-1, -1), tip + Point(1, -1), tip + Point(1, 1), tip + Point(-1, 1)}));
+        pruned.no_roof = offset(tips, float(no_roof_radius));
     }
 
     BOOST_LOG_TRIVIAL(debug) << "after m_avoidance_cache.size()=" << m_ts_data->m_avoidance_cache.size();
