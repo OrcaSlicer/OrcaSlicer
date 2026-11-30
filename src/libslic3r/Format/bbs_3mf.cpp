@@ -732,6 +732,11 @@ bool bbs_is_valid_object_type(const std::string& type)
 
 namespace Slic3r {
 
+// Export3mfProgress.hpp maps these numeric stage values for the save progress dialog; fail the
+// build if the EXPORT_STAGE_* numbering ever moves.
+static_assert(EXPORT_STAGE_OPEN_3MF == 0 && EXPORT_STAGE_ADD_MODELS == 4 && EXPORT_STAGE_FINISH == 14,
+              "export_stage_percent() in Export3mfProgress.hpp assumes the EXPORT_STAGE_* numbering of bbs_3mf.hpp");
+
 bool is_published_3mf_flag(const std::string &value)
 {
     return value == "1";

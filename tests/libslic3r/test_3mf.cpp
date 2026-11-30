@@ -9,6 +9,7 @@
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Format/3mf.hpp"
 #include "libslic3r/Format/bbs_3mf.hpp"
+#include "libslic3r/Format/Export3mfProgress.hpp"
 #include "libslic3r/Format/ProjectStrategy.hpp"
 #include "libslic3r/GCode/ThumbnailData.hpp"
 #include "libslic3r/Format/STL.hpp"
@@ -2931,4 +2932,38 @@ SCENARIO("a rendered no-light thumbnail does not suppress the plate thumbnail", 
             }
         }
     }
+}
+
+TEST_CASE("An export stage maps to a whole-export percentage", "[3mf]")
+{
+    REQUIRE(export_stage_percent(EXPORT_STAGE_OPEN_3MF, 0, 1) == 2);
+    REQUIRE(export_stage_percent(EXPORT_STAGE_FINISH, 0, 1) == 100);
+
+    int previous = -1;
+    for (int stage = EXPORT_STAGE_OPEN_3MF; stage <= EXPORT_STAGE_FINISH; ++stage) {
+        const int percent = export_stage_percent(stage, 1, 1);
+        REQUIRE(percent >= previous);
+        previous = percent;
+    }
+}
+
+TEST_CASE("The model stage fills most of the export percentage", "[3mf]")
+{
+    const int stage = EXPORT_STAGE_ADD_MODELS;
+    REQUIRE(export_stage_percent(stage, 0, 10) < export_stage_percent(stage, 5, 10));
+    REQUIRE(export_stage_percent(stage, 5, 10) < export_stage_percent(stage, 10, 10));
+    // Completing the last object reaches the next stage's value.
+    REQUIRE(export_stage_percent(stage, 10, 10) == export_stage_percent(EXPORT_STAGE_ADD_LAYER_RANGE, 1, 1));
+}
+
+TEST_CASE("The export percentage stays bounded for odd progress values", "[3mf]")
+{
+    const int zero_total = export_stage_percent(EXPORT_STAGE_ADD_MODELS, 5, 0);
+    REQUIRE(zero_total >= 0);
+    REQUIRE(zero_total <= 100);
+    const int over_total = export_stage_percent(EXPORT_STAGE_ADD_MODELS, 20, 10);
+    REQUIRE(over_total >= 0);
+    REQUIRE(over_total <= 100);
+    REQUIRE(export_stage_percent(-1, 0, 1) == 0);
+    REQUIRE(export_stage_percent(EXPORT_STAGE_FINISH + 1, 0, 1) == 0);
 }
