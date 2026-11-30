@@ -1880,6 +1880,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionStrings,             imex_mode_names))
     ((ConfigOptionStrings,             imex_mode_active_tools))
     ((ConfigOptionStrings,             imex_mode_gcodes))
+    ((ConfigOptionBool,                enable_filament_mapping))
     ((ConfigOptionBool,                single_extruder_multi_material_priming))
     ((ConfigOptionEnum<ToolChangeOrderingType>, toolchange_ordering))
     ((ConfigOptionString,              toolchange_cyclic_order))
@@ -2671,6 +2672,9 @@ public:
     // state is considered changed from perspective of the undo/redo stack.
     void         reset() { m_data.clear(); touch(); }
 
+    // Orca: for a copy derived deterministically from rhs, so it doesn't read as changed.
+    void         mirror_timestamp_of(const ModelConfig &rhs) { m_timestamp = rhs.m_timestamp; }
+
     void         assign_config(const ModelConfig &rhs) {
         if (m_timestamp != rhs.m_timestamp) {
             m_data      = rhs.m_data;
@@ -2835,6 +2839,29 @@ double nozzle_diameter_for_filament(const PrintConfig& config, int filament_id, 
 // A profile has authored a map only when its length matches nozzle_count; otherwise the identity
 // is returned, the default upstream's printer sync starts from before it applies an authored map.
 ConfigOptionInts effective_physical_extruder_map(const ConfigOptionInts* explicit_pem, int nozzle_count);
+// True when the printer's loaded filaments are worth viewing and editing: one filament per nozzle
+// (>= 2 nozzles, not single_extruder_multi_material), or reported_changer names a filament changer.
+bool printer_has_viewable_filaments(const ConfigBase& printer_config, const std::string& reported_changer);
+
+// True when the project's filaments are decoupled from the printer's tools: enable_filament_mapping
+// on a non-Bambu printer with one filament per nozzle (>= 2 nozzles, not
+// single_extruder_multi_material).
+bool decouples_filaments_from_tools(const ConfigBase& printer_config);
+
+// The size of the printer's T<n> namespace: the nozzle count. Only meaningful when
+// decouples_filaments_from_tools() is true.
+size_t filament_namespace_size(const ConfigBase& printer_config, size_t nozzle_count);
+
+// Filament i -> extruder i up to extruder_count, the rest -> master_extruder_id_0based (clamped to
+// >= 0). Returns 0-based extruder indices. All callers must agree, or every Print::apply sees a
+// config diff.
+std::vector<int> non_bbl_identity_filament_extruder_map(size_t filament_count, size_t extruder_count, int master_extruder_id_0based);
+// The same, with the extruder count and master_extruder_id read from the config.
+std::vector<int> non_bbl_identity_filament_extruder_map(const ConfigBase& config, size_t filament_count);
+
+// Pad (never truncate) a 3mf plate filament_map with 1 and clamp entries into [1, nozzle_count].
+// An empty map, meaning "use the global filament_map", stays empty.
+void normalize_plate_filament_map(std::vector<int>& values, size_t filament_count, size_t nozzle_count);
 
 } // namespace Slic3r
 
