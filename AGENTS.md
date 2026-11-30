@@ -127,7 +127,7 @@ See `.claude/skills/orca-translations/references/source-audit.md` for the full c
 
 # Контекст форка slava29r (mm-wave) — добавлено при миграции с Cursor
 
-Это форк OrcaSlicer пользователя (GitHub: **slava29r**), релиз `v2.5.0-dev-mm-wave`.
+Это форк OrcaSlicer пользователя (GitHub: **slava29r**), ветка `combo/2.6-mm-wave`, релиз `v2.6.0-dev-mm-wave`.
 Полная история разработки: `G:\docs\ai-context\` (README.md, agent-sessions/, plans/).
 
 ## Что сделано в форке
@@ -162,9 +162,9 @@ See `.claude/skills/orca-translations/references/source-audit.md` for the full c
 
 - VS-решение: `OrcaSlicer.sln`, сборка Release. Для итераций раньше использовался
   временный `build-brim-revert.bat` в `%TEMP%`.
-- Портабельные сборки лежат рядом: `OrcaSlicer_Windows_V2.5.0-dev_mm-wave_portable*`;
-  сборка с Purge into brim — `..._brim_portable`.
-- Отображаемая версия должна быть `2.5.0 MMWAVE`, чтобы отличать форк от стока.
+- Портабельные сборки: `G:\ORCA_DEV\OrcaSlicer_Windows_V2.6.0-dev_mm-wave_portable_2026-11-30\`,
+  zip `OrcaSlicer_Windows_V2.6.0-dev_mm-wave_portable.zip` (старые `V2.5.0-dev_*` — архив).
+- UI показывает upstream `2.6.0-dev`; маркер волны в G-code: `2.6.0-MMWAVE`.
 
 ## Принятые решения / ограничения
 
