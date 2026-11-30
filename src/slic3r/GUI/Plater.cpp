@@ -2853,7 +2853,6 @@ Sidebar::Sidebar(Plater *parent)
     for (const char *key : feature_filament_keys)
         Choice::register_dynamic_list(key, &dynamic_filament_list);
     Choice::register_dynamic_list("brim_filament_id", &dynamic_physical_filament_list);
-    Choice::register_dynamic_list("ironing_filament", &dynamic_filament_list); // per-region key, resolved per layer
     Choice::register_dynamic_list("wipe_tower_filament", &dynamic_physical_filament_list);
 
     p->scrolled = new wxPanel(this);
