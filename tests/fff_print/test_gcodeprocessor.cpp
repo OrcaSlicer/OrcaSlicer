@@ -392,6 +392,21 @@ TEST_CASE("Rack hotend heating and cooling stay outside filament changes", "[GCo
         { "machine_start_gcode", "T[initial_no_support_extruder]\n" },
     });
     config.set_key_value("handle_hotend_as_extruder", new ConfigOptionBool(rack_hotends));
+    if (!rack_hotends) {
+        // Two physical extruders give the non-rack scheduler independent idle windows.
+        config.set_num_extruders(2);
+        config.set_deserialize_strict({
+            { "single_extruder_multi_material", false },
+            { "nozzle_diameter", "0.4,0.4" },
+            { "printer_extruder_id", "1,2" },
+            { "printer_extruder_variant", "Direct Drive Standard,Direct Drive Standard" },
+            { "extruder_max_nozzle_count", "1,1" },
+            { "extruder_printable_height", "0,0" },
+            { "filament_map_mode", "Manual" },
+            { "filament_map", "1,2" },
+        });
+        Test::size_flush_to_nozzles(config);
+    }
     if (pva)
         config.set_deserialize_strict("filament_type", "PLA;PVA");
     Print print;
@@ -405,6 +420,7 @@ TEST_CASE("Rack hotend heating and cooling stay outside filament changes", "[GCo
     size_t changes = 0;
     std::set<char> heated;
     std::set<char> cooled;
+    std::set<char> extruders_preheated;
     std::string previous;
     for (std::string line; std::getline(gcode, line); previous = line) {
         if (line == ";" + GCodeProcessor::Filament_Change_GCode_Start_Tag) {
@@ -430,6 +446,8 @@ TEST_CASE("Rack hotend heating and cooling stay outside filament changes", "[GCo
                 CHECK(previous == "M400");
                 cooled.insert(line[6]);
             }
+        } else if (line.rfind("M104 T", 0) == 0 && line.find(" N0 ;Multi extruder pre heating") != std::string::npos) {
+            extruders_preheated.insert(line[6]);
         }
     }
     CHECK_FALSE(in_change);
@@ -438,10 +456,13 @@ TEST_CASE("Rack hotend heating and cooling stay outside filament changes", "[GCo
         CHECK(heated == (pva ? std::set<char>{'0'} : std::set<char>{'0', '1'}));
         const std::set<char> filaments{'0', '1'};
         CHECK(cooled == filaments);
+        CHECK(extruders_preheated.empty());
     } else {
         CHECK(changes == 0);
         CHECK(heated.empty());
         CHECK(cooled.empty());
+        const std::set<char> extruders{'0', '1'};
+        CHECK(extruders_preheated == extruders);
     }
 }
 
