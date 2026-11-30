@@ -15546,6 +15546,7 @@ bool Plater::priv::can_scale_to_print_volume() const
     return !sidebar->obj_list()->has_selected_cut_object()
         && !selection.is_empty()
         && selection.get_mode() != Selection::Volume
+        && !selection.is_position_locked()
         && (type == BuildVolume_Type::Rectangle || type == BuildVolume_Type::Circle);
 }
 #endif // ENABLE_ENHANCED_PRINT_VOLUME_FIT
@@ -15553,7 +15554,8 @@ bool Plater::priv::can_scale_to_print_volume() const
 bool Plater::priv::can_mirror() const
 {
     return !sidebar->obj_list()->has_selected_cut_object()
-        && get_selection().is_from_single_instance();
+        && get_selection().is_from_single_instance()
+        && !get_selection().is_position_locked();
 }
 
 bool Plater::priv::can_replace_with_stl() const

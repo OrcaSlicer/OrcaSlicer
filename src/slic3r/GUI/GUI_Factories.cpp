@@ -1086,6 +1086,20 @@ wxMenuItem* MenuFactory::append_menu_item_auto_drop(wxMenu* menu)
     return menu_item_auto_drop;
 }
 
+wxMenuItem* MenuFactory::append_menu_item_position_lock(wxMenu* menu)
+{
+    wxMenuItem* menu_item_position_lock = append_menu_check_item(
+        menu, wxID_ANY, _L("Lock position"), _L("Keeps the object where it is: it can't be moved, rotated or scaled until it is unlocked."),
+        [](wxCommandEvent&) { obj_list()->toggle_position_lock(); }, menu);
+
+    m_parent->Bind(wxEVT_UPDATE_UI, [](wxUpdateUIEvent& evt) {
+        evt.Check(wxGetApp().plater()->get_selection().get_position_locked());
+    },
+    menu_item_position_lock->GetId());
+
+    return menu_item_position_lock;
+}
+
 void MenuFactory::append_menu_item_rename(wxMenu* menu)
 {
     append_menu_item(menu, wxID_ANY, _L("Rename"), "",
@@ -1830,6 +1844,7 @@ void MenuFactory::create_extra_object_menu()
     // Set Printable
     wxMenuItem* menu_item_printable = append_menu_item_printable(&m_object_menu);
     wxMenuItem* menu_item_auto_drop = append_menu_item_auto_drop(&m_object_menu);
+    append_menu_item_position_lock(&m_object_menu);
     m_object_menu.AppendSeparator();
 
     append_menu_item_per_object_process(&m_object_menu);
@@ -2312,6 +2327,7 @@ wxMenu* MenuFactory::multi_selection_menu()
         append_menu_item_change_filament(menu);
         append_menu_item_set_printable(menu);
         append_menu_item_set_auto_drop(menu);
+        append_menu_item_set_position_lock(menu);
         menu->AppendSeparator();
 
         append_menu_item_per_object_process(menu);
@@ -2776,6 +2792,16 @@ void MenuFactory::append_menu_item_set_auto_drop(wxMenu* menu)
             plater()->set_current_canvas_as_dirty();
         },
         menu_item_set_auto_drop->GetId());
+}
+
+void MenuFactory::append_menu_item_set_position_lock(wxMenu* menu)
+{
+    const bool locked = plater()->canvas3D()->get_selection().get_position_locked();
+
+    wxMenuItem* menu_item_set_position_lock = append_menu_check_item(
+        menu, wxID_ANY, _L("Lock position"), _L("Keeps the object where it is: it can't be moved, rotated or scaled until it is unlocked."),
+        [locked](wxCommandEvent&) { plater()->canvas3D()->get_selection().set_position_locked(!locked); }, menu);
+    m_parent->Bind(wxEVT_UPDATE_UI, [locked](wxUpdateUIEvent& evt) { evt.Check(locked); }, menu_item_set_position_lock->GetId());
 }
 
 void MenuFactory::append_menu_item_locked(wxMenu* menu, size_t pos)

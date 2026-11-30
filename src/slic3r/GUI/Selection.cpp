@@ -554,6 +554,9 @@ bool Selection::clone(int numbers, const std::function<bool(int done)>& pasted)
 
 void Selection::center()
 {
+    if (is_position_locked())
+        return;
+
     PartPlate* plate = wxGetApp().plater()->get_partplate_list().get_selected_plate();
 
     // calc distance
@@ -568,7 +571,7 @@ void Selection::center()
 
 bool Selection::can_center() const
 {
-    if (!m_valid || is_empty() || is_wipe_tower())
+    if (!m_valid || is_empty() || is_wipe_tower() || is_position_locked())
         return false;
 
     PartPlate* plate = wxGetApp().plater()->get_partplate_list().get_selected_plate();
@@ -599,11 +602,14 @@ double Selection::get_drop_min_z() const
 
 bool Selection::can_drop() const
 {
-    return std::abs(get_drop_min_z()) > -SINKING_Z_THRESHOLD;
+    return !is_position_locked() && std::abs(get_drop_min_z()) > -SINKING_Z_THRESHOLD;
 }
 
 void Selection::drop()
 {
+    if (is_position_locked())
+        return;
+
     const double min_z = get_drop_min_z();
     if (std::abs(min_z) < -SINKING_Z_THRESHOLD)
         return; // already checked in can_drop()
@@ -619,6 +625,8 @@ void Selection::drop()
 }
 
 void Selection::center_plate(const int plate_idx) {
+    if (is_position_locked())
+        return;
 
     PartPlate* plate = wxGetApp().plater()->get_partplate_list().get_plate(plate_idx);
 
@@ -696,6 +704,41 @@ void Selection::set_auto_drop(bool enabled)
         args.targets.objects.push_back(obj_idx);
     args.auto_drop = enabled;
     Ops::set_objects_auto_drop(args);
+}
+
+bool Selection::is_position_locked() const
+{
+    if (!m_valid || m_mode != Instance)
+        return false;
+
+    // The wipe tower's synthetic object id is past the model's objects.
+    for (const auto& [obj_idx, inst_list] : m_cache.content)
+        if (obj_idx >= 0 && obj_idx < int(m_model->objects.size()) && m_model->objects[obj_idx]->position_locked)
+            return true;
+    return false;
+}
+
+bool Selection::get_position_locked() const
+{
+    if (!m_valid || is_wipe_tower() || m_cache.content.empty())
+        return false;
+
+    for (const auto& [obj_idx, inst_list] : m_cache.content)
+        if (!m_model->objects[obj_idx]->position_locked)
+            return false;
+    return true;
+}
+
+void Selection::set_position_locked(bool locked)
+{
+    if (!m_valid || is_wipe_tower())
+        return;
+
+    Ops::SetPositionLockedArgs args;
+    for (const auto& [obj_idx, inst_list] : m_cache.content)
+        args.targets.objects.push_back(obj_idx);
+    args.locked = locked;
+    Ops::set_objects_position_locked(args);
 }
 
 void Selection::add_all()
@@ -1265,7 +1308,7 @@ void Selection::setup_cache()
 
 void Selection::move_to_center(const Vec3d& displacement, bool local)
 {
-    if (!m_valid)
+    if (!m_valid || is_position_locked())
         return;
 
     EMode translation_type = m_mode;
@@ -1308,7 +1351,7 @@ void Selection::move_to_center(const Vec3d& displacement, bool local)
 
 void Selection::translate(const Vec3d &displacement, TransformationType transformation_type)
 {
-    if (!m_valid) return;
+    if (!m_valid || is_position_locked()) return;
 
     for (unsigned int i : m_list) {
         GLVolume &         v           = *(*m_volumes)[i];
@@ -1376,7 +1419,7 @@ void Selection::translate(const Vec3d &displacement, TransformationType transfor
 // Rotate an object around one of the axes. Only one rotation component is expected to be changing.
 void Selection::rotate(const Vec3d& rotation, TransformationType transformation_type)
 {
-    if (!m_valid)
+    if (!m_valid || is_position_locked())
         return;
 
     assert(transformation_type.relative() || (transformation_type.absolute() && transformation_type.local()));
@@ -1485,7 +1528,7 @@ void Selection::flattening_rotate(const Vec3d& normal)
     // The function assumes that is_from_single_object() holds.
     assert(Slic3r::is_approx(normal.norm(), 1.));
 
-    if (!m_valid)
+    if (!m_valid || is_position_locked())
         return;
 
     for (unsigned int i : m_list) {
@@ -1515,7 +1558,7 @@ void Selection::scale(const Vec3d& scale, TransformationType transformation_type
 void Selection::scale_to_fit_print_volume(const BuildVolume& volume, const Vec2d& bed_center, const std::vector<BoundingBoxf3>& print_volumes)
 {
     auto fit = [this](double s, Vec3d offset) {
-        if (s <= 0.0 || s == 1.0)
+        if (s <= 0.0 || s == 1.0 || is_position_locked())
             return;
 
         wxGetApp().plater()->take_snapshot(std::string("Scale To Fit"));
@@ -1615,7 +1658,7 @@ void Selection::scale_to_fit_print_volume(const BuildVolume& volume, const Vec2d
 #else
 void Selection::scale_to_fit_print_volume(const DynamicPrintConfig& config)
 {
-    if (is_empty() || m_mode == Volume)
+    if (is_empty() || m_mode == Volume || is_position_locked())
         return;
 
     // adds 1/100th of a mm on all sides to avoid false out of print volume detections due to floating-point roundings
@@ -1660,7 +1703,7 @@ void Selection::scale_to_fit_print_volume(const DynamicPrintConfig& config)
 
 void Selection::scale_and_translate(const Vec3d &scale, const Vec3d &world_translation, TransformationType transformation_type)
 {
-    if (!m_valid) return;
+    if (!m_valid || is_position_locked()) return;
 
     Vec3d relative_scale = scale;
     if (transformation_type.absolute()) {

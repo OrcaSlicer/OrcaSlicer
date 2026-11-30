@@ -259,6 +259,12 @@ public:
     void set_printable(bool printable);
     bool get_auto_drop() const;
     void set_auto_drop(bool enabled);
+    // Whether an object whose position is locked (ModelObject::position_locked) is selected as a whole. Such a
+    // selection is not moved, rotated, scaled, mirrored or laid on a face. Parts are: they move within their object.
+    bool is_position_locked() const;
+    // Whether every selected object is locked, which the Lock position menu item shows.
+    bool get_position_locked() const;
+    void set_position_locked(bool locked);
 
     void add_all();
     void remove_all();

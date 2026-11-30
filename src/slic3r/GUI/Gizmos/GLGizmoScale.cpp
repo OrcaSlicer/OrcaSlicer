@@ -112,6 +112,9 @@ std::string GLGizmoScale3D::get_tooltip() const
 
 bool GLGizmoScale3D::on_mouse(const wxMouseEvent &mouse_event)
 {
+    // A selection whose position is locked has no grabbers, see on_render().
+    if (!m_dragging && m_parent.get_selection().is_position_locked())
+        return false;
     if (mouse_event.Dragging()) {
         if (m_dragging) {
             // Apply new temporary scale factors
@@ -321,6 +324,10 @@ void GLGizmoScale3D::on_render()
     glsafe(::glEnable(GL_DEPTH_TEST));
 
     update_grabbers_data();
+
+    // A selection whose position is locked is not scaled: no grabbers, and the panel's fields are read-only.
+    if (m_parent.get_selection().is_position_locked())
+        return;
 
 #if !SLIC3R_OPENGL_ES
     if (!OpenGLManager::get_gl_info().is_core_profile())

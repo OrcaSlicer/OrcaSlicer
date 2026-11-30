@@ -298,6 +298,7 @@ public:
     void                set_color_paint_hidden(const bool hide) const;
     void                set_support_paint_hidden(const bool hide) const;
     void                set_sinking_hidden(const bool hide) const;
+    void                set_lock_hidden(const bool hide) const;
 
     // update extruder in current config
     void                update_filament_in_config(const wxDataViewItem& item);
@@ -566,6 +567,11 @@ public:
     void update_printable_state(int obj_idx, int instance_idx);
     void toggle_printable_state();
     void toggle_auto_drop();
+    // Shows the object's position lock (ModelObject::position_locked) in its row, and the lock column while any
+    // object is locked.
+    void update_position_lock_state(int obj_idx);
+    // Locks the position of the selected objects, or unlocks them when all of them are locked.
+    void toggle_position_lock();
     void enable_layers_editing();
 
     //BBS: remove const qualifier

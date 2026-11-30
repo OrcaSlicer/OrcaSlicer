@@ -557,6 +557,9 @@ GLGizmoRotate3D::GLGizmoRotate3D(GLCanvas3D& parent, const std::string& icon_fil
 
 bool GLGizmoRotate3D::on_mouse(const wxMouseEvent &mouse_event)
 {
+    // A selection whose position is locked has no grabbers, see on_render().
+    if (!m_dragging && m_parent.get_selection().is_position_locked())
+        return false;
     if (mouse_event.Dragging() && m_dragging) {
         // Apply new temporary rotations
         TransformationType transformation_type;
@@ -675,6 +678,10 @@ void GLGizmoRotate3D::on_dragging(const UpdateData &data)
 void GLGizmoRotate3D::on_render()
 {
     glsafe(::glClear(GL_DEPTH_BUFFER_BIT));
+
+    // A selection whose position is locked is not rotated: no grabbers, and the panel's fields are read-only.
+    if (m_parent.get_selection().is_position_locked())
+        return;
 
     if (m_hover_id == -1 || m_hover_id == 0)
         m_gizmos[X].render();

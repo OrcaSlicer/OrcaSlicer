@@ -493,7 +493,7 @@ void GizmoObjectManipulation::limit_scaling_ratio(Vec3d &scaling_factor) const{
 
 void GizmoObjectManipulation::on_change(const std::string &opt_key, int axis, double new_value)
 {
-    if (!m_cache.is_valid())
+    if (!m_cache.is_valid() || m_glcanvas.get_selection().is_position_locked())
         return;
 
     if (m_imperial_units && (opt_key == "position" || opt_key == "size"))
@@ -766,6 +766,24 @@ void GizmoObjectManipulation::reset_align_state()
     m_align_to_parent    = !m_can_align_within;
 }
 
+// The panels of a selection whose position is locked show its placement and take no input. Unlike
+// ImGuiWrapper::disabled_begin(), this nests around the panels' own disabled items.
+static void begin_read_only(bool read_only)
+{
+    if (read_only) {
+        ImGui::PushItemFlag(ImGuiItemFlags_Disabled, true);
+        ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * 0.5f);
+    }
+}
+
+static void end_read_only(bool read_only)
+{
+    if (read_only) {
+        ImGui::PopStyleVar();
+        ImGui::PopItemFlag();
+    }
+}
+
 void GizmoObjectManipulation::do_render_move_window(ImGuiWrapper *imgui_wrapper, std::string window_name, float x, float y, float bottom_limit)
 {
     float scale = m_glcanvas.get_scale();
@@ -796,6 +814,8 @@ void GizmoObjectManipulation::do_render_move_window(ImGuiWrapper *imgui_wrapper,
 
     std::string name = this->m_new_title_string + "##" + window_name;
     imgui_wrapper->begin(_L(name), ImGuiWrapper::TOOLBAR_WINDOW_FLAGS);
+    const bool position_locked = m_glcanvas.get_selection().is_position_locked();
+    begin_read_only(position_locked);
 
     auto update = [this](unsigned int active_id, std::string opt_key, Vec3d original_value, Vec3d new_value) -> int {
         for (int i = 0; i < 3; i++) {
@@ -1079,6 +1099,7 @@ void GizmoObjectManipulation::do_render_move_window(ImGuiWrapper *imgui_wrapper,
         m_glcanvas.request_extra_frame();
     }
 
+    end_read_only(position_locked);
     ImGui::Spacing();
     ImGui::Separator();
     ImGui::Spacing();
@@ -1146,6 +1167,8 @@ void GizmoObjectManipulation::do_render_rotate_window(ImGuiWrapper *imgui_wrappe
 
     std::string name = this->m_new_title_string + "##" + window_name;
     imgui_wrapper->begin(_L(name), ImGuiWrapper::TOOLBAR_WINDOW_FLAGS);
+    const bool position_locked = m_glcanvas.get_selection().is_position_locked();
+    begin_read_only(position_locked);
 
     auto update = [this](unsigned int active_id, std::string opt_key, Vec3d original_value, Vec3d new_value) -> int {
         for (int i = 0; i < 3; i++) {
@@ -1308,6 +1331,7 @@ void GizmoObjectManipulation::do_render_rotate_window(ImGuiWrapper *imgui_wrappe
     if (!focued_on_text  && !absolute_focued_on_text)
         m_glcanvas.handle_sidebar_focus_event("", false);
 
+    end_read_only(position_locked);
     ImGui::Spacing(); // needed after Text
     ImGui::Separator();
     ImGui::Spacing();
@@ -1355,6 +1379,8 @@ void GizmoObjectManipulation::do_render_scale_input_window(ImGuiWrapper* imgui_w
 
     std::string name = this->m_new_title_string + "##" + window_name;
     imgui_wrapper->begin(_L(name), ImGuiWrapper::TOOLBAR_WINDOW_FLAGS);
+    const bool position_locked = m_glcanvas.get_selection().is_position_locked();
+    begin_read_only(position_locked);
 
     auto update = [this](unsigned int active_id, std::string opt_key, Vec3d original_value, Vec3d new_value)->int {
         for (int i = 0; i < 3; i++)
@@ -1560,7 +1586,8 @@ void GizmoObjectManipulation::do_render_scale_input_window(ImGuiWrapper* imgui_w
         }
     if (!focued_on_text)
         m_glcanvas.handle_sidebar_focus_event("", false);
-    
+
+    end_read_only(position_locked);
     ImGui::Separator();
     float f_scale = m_glcanvas.get_gizmos_manager().get_layout_scale();
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6.0f, 4.0f * f_scale));

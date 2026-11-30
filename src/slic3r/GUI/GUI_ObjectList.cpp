@@ -437,6 +437,7 @@ void ObjectList::create_objects_ctrl()
     m_columns_width[colFilament] = 5;
     m_columns_width[colSupportPaint] = 3;
     m_columns_width[colSinking] = 3;
+    m_columns_width[colLock] = 3;
     m_columns_width[colColorPaint] = 3;
     m_columns_width[colEditing] = 3;
 
@@ -495,6 +496,10 @@ void ObjectList::create_objects_ctrl()
         wxALIGN_CENTER_HORIZONTAL, 0);
     AppendBitmapColumn(" ", colSinking, wxOSX ? wxDATAVIEW_CELL_EDITABLE : wxDATAVIEW_CELL_INERT, m_columns_width[colSinking] * em,
         wxALIGN_CENTER_HORIZONTAL, 0);
+    // Shown while an object's position is locked, see update_info_items().
+    AppendBitmapColumn(" ", colLock, wxOSX ? wxDATAVIEW_CELL_EDITABLE : wxDATAVIEW_CELL_INERT, m_columns_width[colLock] * em,
+        wxALIGN_CENTER_HORIZONTAL, 0);
+    GetColumn(colLock)->SetHidden(true);
 
     // column ItemEditing of the view control:
     AppendBitmapColumn(" ", colEditing, wxOSX ? wxDATAVIEW_CELL_EDITABLE : wxDATAVIEW_CELL_INERT, m_columns_width[colEditing] * em,
@@ -725,6 +730,11 @@ void ObjectList::set_tooltip_for_item(const wxPoint& pt)
     else if (col->GetModelColumn() == (unsigned int)colSinking) {
         if (node->HasSinking())
             tooltip = _(L("Click the icon to shift this object to the bed"));
+    }
+    else if (col->GetModelColumn() == (unsigned int)colLock) {
+        if (node->GetType() & itObject)
+            tooltip = node->IsPositionLocked() ? _L("Position locked: the object can't be moved, rotated or scaled. Click the icon to unlock it") :
+                                                 _L("Click the icon to lock the position of the object");
     }
     else if (col->GetModelColumn() == (unsigned int)colName && (pt.x >= 2 * wxGetApp().em_unit() && pt.x <= 4 * wxGetApp().em_unit()))
     {
@@ -1176,6 +1186,12 @@ void ObjectList::set_support_paint_hidden(const bool hide) const
 void GUI::ObjectList::set_sinking_hidden(const bool hide) const
 {
     GetColumn(colSinking)->SetHidden(hide);
+    update_name_column_width();
+}
+
+void ObjectList::set_lock_hidden(const bool hide) const
+{
+    GetColumn(colLock)->SetHidden(hide);
     update_name_column_width();
 }
 
@@ -1654,6 +1670,8 @@ void ObjectList::list_manipulation(const wxPoint& mouse_pos, bool evt_context_me
                 notify_instance_updated(obj_idx);
             }
         }
+        else if (col_num == colLock)
+            toggle_position_lock();
         else if (col_num == colEditing) {
             //show_context_menu(evt_context_menu);
             int obj_idx, vol_idx;
@@ -4378,6 +4396,13 @@ void ObjectList::update_info_items(size_t obj_idx, wxDataViewItemArray *selectio
     }
 
     {
+        m_objects_model->SetPositionLockState(model_object->position_locked, item_obj, color_mode_changed);
+        const bool should_show = std::any_of(m_objects->begin(), m_objects->end(), [](const ModelObject* mo) { return mo->position_locked; });
+        if (this->GetColumn(colLock)->IsShown() != should_show)
+            this->set_lock_hidden(!should_show);
+    }
+
+    {
         bool shows = this->GetColumn(colSupportPaint)->IsShown();
         bool should_show = false;
         for (ModelObject* mo : *m_objects) {
@@ -7075,6 +7100,10 @@ void ObjectList::OnEditingStarted(wxDataViewEvent &event)
         update_info_items(obj_idx);
         notify_instance_updated(obj_idx);
     }
+    else if (col == colLock) {
+        toggle_position_lock();
+        return;
+    }
     else if (col == colEditing) {
         //show_context_menu(evt_context_menu);
         int obj_idx, vol_idx;
@@ -7572,6 +7601,32 @@ void ObjectList::toggle_printable_state()
     // update scene
     wxGetApp().plater()->update();
     wxGetApp().plater()->reload_paint_after_background_process_apply();
+}
+
+void ObjectList::update_position_lock_state(int obj_idx)
+{
+    if (obj_idx >= 0 && obj_idx < int(m_objects->size()))
+        update_info_items(size_t(obj_idx));
+}
+
+void ObjectList::toggle_position_lock()
+{
+    wxDataViewItemArray sels;
+    GetSelections(sels);
+
+    Ops::SetPositionLockedArgs args;
+    for (const wxDataViewItem& item : sels) {
+        if (!(m_objects_model->GetItemType(item) & (itObject | itInstance)))
+            return;
+        args.targets.objects.push_back(m_objects_model->GetObjectIdByItem(item));
+    }
+    if (args.targets.objects.empty())
+        return;
+
+    // The lock is shared by all instances of an object.
+    args.locked = !std::all_of(args.targets.objects.begin(), args.targets.objects.end(),
+                               [this](int obj_idx) { return object(obj_idx)->position_locked; });
+    Ops::set_objects_position_locked(args);
 }
 
 void ObjectList::toggle_auto_drop()
