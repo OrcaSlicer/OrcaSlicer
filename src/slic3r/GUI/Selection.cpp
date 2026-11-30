@@ -718,6 +718,11 @@ bool Selection::is_position_locked() const
     return false;
 }
 
+bool Selection::is_move_locked() const
+{
+    return is_position_locked() && wxGetApp().plater()->canvas3D()->get_canvas_type() != GLCanvas3D::ECanvasType::CanvasAssembleView;
+}
+
 bool Selection::get_position_locked() const
 {
     if (!m_valid || is_wipe_tower() || m_cache.content.empty())
@@ -1351,7 +1356,7 @@ void Selection::move_to_center(const Vec3d& displacement, bool local)
 
 void Selection::translate(const Vec3d &displacement, TransformationType transformation_type)
 {
-    if (!m_valid || is_position_locked()) return;
+    if (!m_valid || is_move_locked()) return;
 
     for (unsigned int i : m_list) {
         GLVolume &         v           = *(*m_volumes)[i];
@@ -1419,7 +1424,7 @@ void Selection::translate(const Vec3d &displacement, TransformationType transfor
 // Rotate an object around one of the axes. Only one rotation component is expected to be changing.
 void Selection::rotate(const Vec3d& rotation, TransformationType transformation_type)
 {
-    if (!m_valid || is_position_locked())
+    if (!m_valid || is_move_locked())
         return;
 
     assert(transformation_type.relative() || (transformation_type.absolute() && transformation_type.local()));

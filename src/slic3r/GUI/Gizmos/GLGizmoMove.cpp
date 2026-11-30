@@ -73,7 +73,7 @@ std::string GLGizmoMove3D::get_tooltip() const
 
 bool GLGizmoMove3D::on_mouse(const wxMouseEvent &mouse_event) {
     // A selection whose position is locked has no grabbers, see on_render().
-    if (!m_dragging && m_parent.get_selection().is_position_locked())
+    if (!m_dragging && m_parent.get_selection().is_move_locked())
         return false;
     return use_grabbers(mouse_event);
 }
@@ -177,7 +177,7 @@ void GLGizmoMove3D::on_render()
         m_object_manipulation->cs_center = box_trafo.translation();
     }
     // A selection whose position is locked is not moved: no grabbers, and the panel's fields are read-only.
-    if (selection.is_position_locked()) {
+    if (selection.is_move_locked()) {
         hide_grabbers_from_picking();
         return;
     }

@@ -493,7 +493,7 @@ void GizmoObjectManipulation::limit_scaling_ratio(Vec3d &scaling_factor) const{
 
 void GizmoObjectManipulation::on_change(const std::string &opt_key, int axis, double new_value)
 {
-    if (!m_cache.is_valid() || m_glcanvas.get_selection().is_position_locked())
+    if (!m_cache.is_valid() || m_glcanvas.get_selection().is_move_locked())
         return;
 
     if (m_imperial_units && (opt_key == "position" || opt_key == "size"))
@@ -814,7 +814,7 @@ void GizmoObjectManipulation::do_render_move_window(ImGuiWrapper *imgui_wrapper,
 
     std::string name = this->m_new_title_string + "##" + window_name;
     imgui_wrapper->begin(_L(name), ImGuiWrapper::TOOLBAR_WINDOW_FLAGS);
-    const bool position_locked = m_glcanvas.get_selection().is_position_locked();
+    const bool position_locked = m_glcanvas.get_selection().is_move_locked();
     begin_read_only(position_locked);
 
     auto update = [this](unsigned int active_id, std::string opt_key, Vec3d original_value, Vec3d new_value) -> int {
@@ -1167,7 +1167,7 @@ void GizmoObjectManipulation::do_render_rotate_window(ImGuiWrapper *imgui_wrappe
 
     std::string name = this->m_new_title_string + "##" + window_name;
     imgui_wrapper->begin(_L(name), ImGuiWrapper::TOOLBAR_WINDOW_FLAGS);
-    const bool position_locked = m_glcanvas.get_selection().is_position_locked();
+    const bool position_locked = m_glcanvas.get_selection().is_move_locked();
     begin_read_only(position_locked);
 
     auto update = [this](unsigned int active_id, std::string opt_key, Vec3d original_value, Vec3d new_value) -> int {

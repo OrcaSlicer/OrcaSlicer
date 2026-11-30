@@ -262,6 +262,9 @@ public:
     // Whether an object whose position is locked (ModelObject::position_locked) is selected as a whole. Such a
     // selection is not moved, rotated, scaled, mirrored or laid on a face. Parts are: they move within their object.
     bool is_position_locked() const;
+    // Whether moving and rotating the selection is refused: is_position_locked(), except in the assembly view, where
+    // they change the assembly pose and leave the position on the plate alone.
+    bool is_move_locked() const;
     // Whether every selected object is locked, which the Lock position menu item shows.
     bool get_position_locked() const;
     void set_position_locked(bool locked);

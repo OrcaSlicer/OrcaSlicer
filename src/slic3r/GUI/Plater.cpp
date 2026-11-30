@@ -9904,7 +9904,9 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
 
                     // BBS
                     if (load_model && !load_config) {
-                        ;
+                        // Objects imported into the project are placed anew, so they do not arrive locked in place.
+                        for (ModelObject* object : model.objects)
+                            object->position_locked = false;
                     }
                     else {
                         this->model.plates_custom_gcodes = model.plates_custom_gcodes;
@@ -11538,6 +11540,9 @@ Plater::SplitResult Plater::priv::split_object(int obj_idx, bool auto_drop /* = 
         // load all model objects at once, otherwise the plate would be rearranged after each one
         // causing original positions not to be kept
         //BBS: set split_object to true to avoid re-compute assemble matrix
+        // The pieces are separate objects to place, whatever the lock of the object they come from.
+        for (ModelObject* new_object : new_objects)
+            new_object->position_locked = false;
         std::vector<size_t> idxs = load_model_objects(new_objects, false, true, split_auto_drop);
 
         wxGetApp().plater()->get_view3D_canvas3D()->update_instance_printable_state_for_objects(idxs);
@@ -20356,6 +20361,9 @@ void Plater::apply_cut_object_to_model(size_t obj_idx, const ModelObjectPtrs& ne
     p->partplate_list.notify_instance_removed(obj_idx, -1);
     sidebar().obj_list()->delete_object_from_list(obj_idx);
 
+    // The pieces are separate objects to place, whatever the lock of the object that was cut.
+    for (ModelObject* new_object : new_objects)
+        new_object->position_locked = false;
     // suppress to call selection update for Object List to avoid call of early Gizmos on/off update
     p->load_model_objects(new_objects, false, false);
 

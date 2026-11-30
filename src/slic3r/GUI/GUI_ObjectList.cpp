@@ -6548,6 +6548,8 @@ void ObjectList::instances_to_separated_object(const int obj_idx, const std::set
 
     // create new object from selected instance
     ModelObject* model_object = (*m_objects)[obj_idx]->get_model()->add_object(*(*m_objects)[obj_idx]);
+    // The separated object is one to place; the object it leaves keeps its lock.
+    model_object->position_locked = false;
     for (int inst_idx = int(model_object->instances.size()) - 1; inst_idx >= 0; inst_idx--)
     {
         if (find(inst_idxs.begin(), inst_idxs.end(), inst_idx) != inst_idxs.end())
@@ -6581,6 +6583,7 @@ void ObjectList::instances_to_separated_objects(const int obj_idx)
     {
         // create new object from initial
         ModelObject* object = (*m_objects)[obj_idx]->get_model()->add_object(*(*m_objects)[obj_idx]);
+        object->position_locked = false;
         for (int inst_idx = object->instances.size() - 1; inst_idx >= 0; inst_idx--)
         {
             if (inst_idx == i)

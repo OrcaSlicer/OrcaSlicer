@@ -2482,7 +2482,9 @@ bool Slic3r::GUI::GLGizmoMeasure::is_two_volume_in_same_model_object()
 
 bool GLGizmoMeasure::moves_locked_object(bool same_model_object, int feature_index) const
 {
-    if (same_model_object || m_hit_different_volumes.size() != 2 || feature_index < 0 || feature_index > 1)
+    // In the assembly view the actions change the assembly pose, which the lock does not cover.
+    if (same_model_object || m_hit_different_volumes.size() != 2 || feature_index < 0 || feature_index > 1 ||
+        m_parent.get_canvas_type() == GLCanvas3D::CanvasAssembleView)
         return false;
     const int              obj_idx = m_hit_different_volumes[feature_index]->object_idx();
     const ModelObjectPtrs& objects = m_parent.get_selection().get_model()->objects;
