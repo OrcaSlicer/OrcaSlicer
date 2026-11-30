@@ -1133,6 +1133,61 @@ TEST_CASE("Prime tower acceleration is emitted when set", "[WipeTower]")
     CHECK(tower_blocks > 0);
 }
 
+TEST_CASE("Independent prime towers track the full print height", "[WipeTower]")
+{
+    DynamicPrintConfig config = independent_tower_config();
+    config.set_deserialize_strict({ { "layer_height", "0.2" },
+                                    { "wipe_tower_no_sparse_layers", "0" } });
+    Print print;
+    Model model;
+    init_print({ cube(30) }, print, model, config);
+    print.apply(model, config);
+    print.process();
+    REQUIRE(print.is_step_done(psWipeTower));
+
+    const PrintObject *object = print.objects().front();
+    REQUIRE(object != nullptr);
+    REQUIRE_FALSE(object->layers().empty());
+    const double top_z     = object->layers().back()->print_z;
+    const double layer_h   = config.opt_float("layer_height");
+
+    std::array<double, 2> max_tower_z{ -1., -1. };
+    for (const std::vector<WipeTower::ToolChangeResult> &layer : print.wipe_tower_data().tool_changes) {
+        for (const WipeTower::ToolChangeResult &tcr : layer) {
+            if (!tcr.has_tower_pos)
+                continue;
+            const int filament = int(tcr.tower_filament);
+            REQUIRE(filament >= 0);
+            REQUIRE(filament < 2);
+            max_tower_z[filament] = std::max(max_tower_z[filament], double(tcr.print_z));
+        }
+    }
+    for (const double z : max_tower_z)
+        CHECK(z >= top_z - layer_h - 0.05);
+}
+
+TEST_CASE("Independent prime towers with no sparse layers stay shorter than the object", "[WipeTower]")
+{
+    DynamicPrintConfig config = independent_tower_config();
+    config.set_deserialize_strict({ { "layer_height", "0.2" },
+                                    { "wipe_tower_no_sparse_layers", "1" } });
+    Print print;
+    Model model;
+    init_print({ cube(30) }, print, model, config);
+    print.apply(model, config);
+    print.process();
+    REQUIRE(print.is_step_done(psWipeTower));
+
+    const PrintObject *object = print.objects().front();
+    REQUIRE(object != nullptr);
+    REQUIRE_FALSE(object->layers().empty());
+    const double top_z   = object->layers().back()->print_z;
+    const double layer_h = config.opt_float("layer_height");
+
+    for (const WipeTowerData::IndependentTower &tower : print.wipe_tower_data().independent_towers)
+        CHECK(tower.height < top_z - layer_h - 0.05);
+}
+
 TEST_CASE("Independent rib towers at the bed edge stay inside the printable area", "[WipeTower]")
 {
     DynamicPrintConfig config = independent_tower_config();

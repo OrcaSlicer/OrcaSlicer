@@ -177,6 +177,12 @@ public:
 
     // BBS
     ExPolygons              loverhangs;
+    // Wave overhangs. floor = area the wave filled on this layer.
+    // covered = same footprint, used to keep supports off the wave.
+    // shadow = union of nearby wave footprints, used for the solid floor above.
+    Polygons                wave_overhang_floor_polygons;
+    Polygons                wave_overhang_covered_polygons;
+    Polygons                wave_overhang_shadow_polygons;
     BoundingBox             loverhangs_bbox;
     size_t                  region_count() const { return m_regions.size(); }
     const LayerRegion*      get_region(int idx) const { return m_regions[idx]; }

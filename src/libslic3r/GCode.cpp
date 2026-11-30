@@ -1733,14 +1733,17 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
         const bool independent_toolchange = tcr.has_tower_pos && needs_toolchange && !tcr.priming;
 
         const unsigned int tower_accel = (unsigned int) std::floor(gcodegen.config().prime_tower_acceleration.value + 0.5);
-        gcodegen.set_prime_tower_acceleration_override(tower_accel);
         auto emit_tower_accel = [&]() {
             if (tower_accel == 0)
                 return;
             gcode += gcodegen.writer().set_print_acceleration(tower_accel);
             gcode += gcodegen.writer().set_travel_acceleration(tower_accel);
         };
-        emit_tower_accel();
+        // The tower acceleration is deliberately NOT applied here. The long travels from the
+        // model to the tower (and back out) emitted below must keep the normal travel
+        // acceleration; running them at the (usually much lower) prime_tower_acceleration
+        // made the approach crawl and the nozzle ooze a long string on the way. The override
+        // is engaged right before the tower's own G-code is appended (see below).
 
         auto wipe_tower_lift_type = [&]() {
             LiftType lift_type = LiftType::NormalLift;
@@ -2000,7 +2003,9 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
             tcr_escaped_gcode = gcodegen.placeholder_parser_process("tcr_rotated_gcode", tcr_rotated_gcode, new_extruder_id, &config);
         unescape_string_cstyle(tcr_escaped_gcode, tcr_gcode);
         // Travel_to / set_extruder may have restored the normal acceleration. Re-apply so the
-        // tower's own G1s (Type2 emits none) print at prime_tower_acceleration.
+        // tower's own G1s (Type2 emits none) print at prime_tower_acceleration. From here on
+        // every move until the end of the block belongs to the tower itself.
+        gcodegen.set_prime_tower_acceleration_override(tower_accel);
         emit_tower_accel();
         gcode += tower_height_tag(gcodegen, tcr, tcr_gcode);
         gcode += tcr_gcode;
@@ -2131,6 +2136,11 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
             }
         }
         return gcode;
+    }
+
+    void WipeTowerIntegration::clamp_wipe_tower_pos_to_printable()
+    {
+        m_wipe_tower_pos = clamp_tower_pos_to_printable(m_wipe_tower_pos);
     }
 
     // Independent towers store every tower's TCRs on the same layer; tower_filament is the group
@@ -4398,6 +4408,32 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     }
 
     file.write_format("; HEADER_BLOCK_END\n\n");
+
+    {
+        bool any_wave_debug = false;
+        for (size_t ri = 0; ri < print.num_print_regions(); ++ri) {
+            const PrintRegionConfig &rc = print.get_print_region(ri).config();
+            if (rc.wave_overhangs.value && rc.wave_overhang_debug_gcode.value) {
+                any_wave_debug = true;
+                break;
+            }
+        }
+        if (any_wave_debug) {
+            file.write_format("; WAVE_OVERHANG_BUILD wave_overhangs_version=%s orca_base=%s\n", "2.5.0-MMWAVE", SoftFever_VERSION);
+            for (size_t region_idx = 0; region_idx < print.num_print_regions(); ++region_idx) {
+                const PrintRegionConfig &rc = print.get_print_region(region_idx).config();
+                if (!rc.wave_overhangs.value || !rc.wave_overhang_debug_gcode.value)
+                    continue;
+                file.write_format(
+                    "; WAVE_OVERHANG_CONFIG region=%zu travel=%.1f fan=%d min_layer_time=%.2f min_wave_time=%.2f\n",
+                    region_idx,
+                    rc.wave_overhang_travel_speed.value,
+                    rc.wave_overhang_fan_speed.value,
+                    rc.wave_overhang_min_layer_time.value,
+                    rc.wave_overhang_min_wave_time.value);
+            }
+        }
+    }
     }
 
       // BBS: write global config at the beginning of gcode file because printer
@@ -4845,10 +4881,14 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
             // Prusa Multi-Material wipe tower.
             if (has_wipe_tower && ! layers_to_print.empty()) {
                 m_wipe_tower.reset(new WipeTowerIntegration(print.config(), print.get_plate_index(), print.get_plate_origin(), *print.wipe_tower_data().priming.get(),
-                                                            print.wipe_tower_data().tool_changes, *print.wipe_tower_data().final_purge.get(), print.get_slice_used_filaments(false)));
+                                                            print.wipe_tower_data().tool_changes, *print.wipe_tower_data().final_purge.get(), print.get_slice_used_filaments(false),
+                                                            print.get_extruder_shared_printable_polygon()));
                 m_wipe_tower->set_wipe_tower_depth(print.get_wipe_tower_depth());
                 m_wipe_tower->set_wipe_tower_bbx(print.get_wipe_tower_bbx());
                 m_wipe_tower->set_rib_offset(print.get_rib_offset());
+                // Never let the (possibly dragged or loaded-from-project) configured position
+                // push the tower outside the printable area.
+                m_wipe_tower->clamp_wipe_tower_pos_to_printable();
                 //BBS
                 file.write(m_writer.travel_to_z(initial_layer_print_height + m_config.z_offset.value, "Move to the first layer height"));
 
@@ -8368,6 +8408,18 @@ LayerResult GCode::process_layer(
         gcode += insert_timelapse_gcode();
     }
 
+    gcode += wave_temp_restore_gcode();
+    if (m_wave_layer_accumulated_time > 0.) {
+        const double min_layer_time = m_wave_layer_min_time;
+        if (min_layer_time > 0. && m_wave_layer_accumulated_time < min_layer_time) {
+            const double dwell_ms = (min_layer_time - m_wave_layer_accumulated_time) * 1000.;
+            char buf[96];
+            snprintf(buf, sizeof(buf), "G4 P%d ; wave-overhang min_layer_time dwell\n", int(dwell_ms + 0.5));
+            gcode += buf;
+        }
+        m_wave_layer_accumulated_time = 0.;
+    }
+
     result.gcode = std::move(gcode);
     result.cooling_buffer_flush = object_layer || raft_layer || last_layer;
     return result;
@@ -9354,9 +9406,99 @@ static bool overhang_fan_active(float overlap, int overhang_fan_threshold, Extru
     return overlap_threshold >= 0.f && overlap <= overlap_threshold;
 }
 
+// Collect coverage polygons of the extrusion paths carrying the given role. Unlike raw
+// polylines-as-polygons (degenerate zero-area shapes that offset() turns into garbage),
+// polygons_covered_by_spacing() produces real capsule polygons around each path, which both
+// contains() and the proximity offset below work with.
+static void collect_interface_coverage(const ExtrusionEntitiesPtr &entities, const ExtrusionRole role, Polygons &out)
+{
+    for (const ExtrusionEntity *entity : entities) {
+        if (entity == nullptr)
+            continue;
+        if (const auto *path = dynamic_cast<const ExtrusionPath *>(entity)) {
+            if (path->role() == role)
+                path->polygons_covered_by_spacing(out, 0.f);
+        } else if (const auto *loop = dynamic_cast<const ExtrusionLoop *>(entity)) {
+            for (const ExtrusionPath &loop_path : loop->paths)
+                if (loop_path.role() == role)
+                    loop_path.polygons_covered_by_spacing(out, 0.f);
+        } else if (const auto *collection = dynamic_cast<const ExtrusionEntityCollection *>(entity)) {
+            collect_interface_coverage(collection->entities, role, out);
+        }
+    }
+}
+
+// Support interface polygons directly below the current object layer (covers the contact gap
+// and independent support layer heights), inflated by the configured proximity distance.
+const Polygons &GCode::support_interface_polys_below()
+{
+    if (m_layer == m_support_interface_cache_layer)
+        return m_support_interface_polys;
+    m_support_interface_cache_layer = m_layer;
+    m_support_interface_polys.clear();
+    if (m_layer == nullptr || m_layer->object() == nullptr)
+        return m_support_interface_polys;
+
+    for (const SupportLayer *support_layer : m_layer->object()->support_layers()) {
+        // Only the support layers in the 2 mm window below this object layer can touch or
+        // be proximate to it (covers the contact gap and independent support layer heights).
+        if (support_layer->print_z >= m_layer->print_z - EPSILON ||
+            support_layer->print_z < m_layer->print_z - 2.0)
+            continue;
+        collect_interface_coverage(support_layer->support_fills.entities, erSupportMaterialInterface,
+                                   m_support_interface_polys);
+    }
+    if (!m_support_interface_polys.empty()) {
+        const double distance = m_config.slow_down_over_support_interface_distance.value;
+        if (distance > 0.)
+            m_support_interface_polys = offset(m_support_interface_polys, float(scale_(distance)));
+    }
+    return m_support_interface_polys;
+}
+
+std::string GCode::wave_temp_restore_gcode()
+{
+    std::string gcode;
+    if (m_wave_temp_tool >= 0) {
+        if (m_writer.filament() != nullptr && int(m_writer.filament()->id()) == m_wave_temp_tool && m_wave_temp_restore > 0)
+            gcode = m_writer.set_temperature(m_wave_temp_restore, false, m_wave_temp_tool);
+        m_wave_temp_tool = -1;
+    }
+    return gcode;
+}
+
 std::string GCode::_extrude(const ExtrusionPath &path, const std::string &path_description, double speed)
 {
     std::string gcode;
+
+    if (!path.wave_overhang)
+        gcode += wave_temp_restore_gcode();
+
+    const bool emit_wave_overhang_markers = path.wave_overhang && m_config.wave_overhang_debug_gcode.value;
+    if (emit_wave_overhang_markers)
+        gcode += "; WAVE_OVERHANG_START\n";
+
+    const int wave_main_fan = m_config.wave_overhang_fan_speed.value;
+    const int wave_aux_fan  = m_config.wave_overhang_aux_fan_speed.value;
+    const bool wave_fan_active = path.wave_overhang
+                                 && (wave_main_fan >= 0 || wave_aux_fan >= 0)
+                                 && m_enable_cooling_markers;
+    const int wave_floor_main_fan = m_config.wave_overhang_floor_fan_speed.value;
+    const int wave_floor_aux_fan  = m_config.wave_overhang_floor_aux_fan_speed.value;
+    const bool wave_floor_fan_active = path.wave_overhang_floor
+                                       && (wave_floor_main_fan >= 0 || wave_floor_aux_fan >= 0)
+                                       && m_enable_cooling_markers;
+    if (path.wave_overhang)
+        m_inside_wave_overhang = true;
+    if (wave_fan_active) {
+        char buf[64];
+        snprintf(buf, sizeof(buf), ";_WAVE_OVERHANG_FAN_START %d %d\n", wave_main_fan, wave_aux_fan);
+        gcode += buf;
+    } else if (wave_floor_fan_active) {
+        char buf[64];
+        snprintf(buf, sizeof(buf), ";_WAVE_OVERHANG_FAN_START %d %d\n", wave_floor_main_fan, wave_floor_aux_fan);
+        gcode += buf;
+    }
 
     const std::string  bridge_description = is_bridge(path.role()) ? path_description + " (bridge)" : std::string();
     const std::string &description        = bridge_description.empty() ? path_description : bridge_description;
@@ -9375,6 +9517,15 @@ std::string GCode::_extrude(const ExtrusionPath &path, const std::string &path_d
         m_layer ? m_layer->print_z : (m_belt_brim_z ? *m_belt_brim_z : 0.0)
     };
     const bool path_on_first_layer = this->on_first_layer(path_point_mm);
+
+    const int wave_nozzle_temp = m_config.wave_overhang_nozzle_temp.value;
+    if (path.wave_overhang && wave_nozzle_temp >= 150 && m_wave_temp_tool < 0 && m_writer.filament() != nullptr) {
+        const int tool_id = int(m_writer.filament()->id());
+        m_wave_temp_restore = path_on_first_layer ? m_config.nozzle_temperature_initial_layer.get_at(tool_id)
+                                                  : m_config.nozzle_temperature.get_at(tool_id);
+        m_wave_temp_tool = tool_id;
+        gcode += m_writer.set_temperature(wave_nozzle_temp, false, tool_id);
+    }
 
     const ExtrusionPathSloped* sloped = dynamic_cast<const ExtrusionPathSloped*>(&path);
 
@@ -9574,7 +9725,7 @@ std::string GCode::_extrude(const ExtrusionPath &path, const std::string &path_d
             }
         } else if(path.role() == erInternalBridgeInfill) {
             speed = m_config.internal_bridge_speed.get_at(nozzle).get_abs_value(m_config.bridge_speed.get_at(nozzle));
-        } else if (path.role() == erOverhangPerimeter || path.role() == erSupportTransition || path.role() == erBridgeInfill) {
+        } else if (path.role() == erWaveBridgeInfill || path.role() == erOverhangPerimeter || path.role() == erSupportTransition || path.role() == erBridgeInfill) {
             speed = NOZZLE_CONFIG(bridge_speed);
         } else if (path.role() == erInternalInfill) {
             speed = NOZZLE_CONFIG(sparse_infill_speed);
@@ -9806,6 +9957,74 @@ std::string GCode::_extrude(const ExtrusionPath &path, const std::string &path_d
                         return (previous.overlap <= fan_overlap_threshold) != (current.overlap <= fan_overlap_threshold);
                     }) != new_points.end();
             }
+    }
+
+    if (path.wave_overhang && m_config.wave_overhang_print_speed.value > 0) {
+        speed = m_config.wave_overhang_print_speed.value;
+        requires_segmented_extrusion = false;
+        new_points.clear();
+    } else if (path.wave_overhang_floor && m_config.wave_overhang_floor_print_speed.value > 0) {
+        const double override_speed = m_config.wave_overhang_floor_print_speed.value;
+        const int ramp = m_config.wave_overhang_floor_speed_ramp.value;
+        const int distance = path.wave_overhang_floor_distance;
+        if (ramp > 0 && distance > 0) {
+            const double factor = distance <= 1 ? 0. : (distance >= ramp ? 1. : double(distance - 1) / double(ramp - 1));
+            speed = override_speed + (speed - override_speed) * factor;
+        } else
+            speed = override_speed;
+        requires_segmented_extrusion = false;
+        new_points.clear();
+    } else if (path.wave_overhang_perimeter && m_config.wave_overhang_perimeter_speed.value > 0) {
+        speed = m_config.wave_overhang_perimeter_speed.value;
+        requires_segmented_extrusion = false;
+        new_points.clear();
+    } else if (path.wave_overhang_floor_perimeter && m_config.wave_overhang_floor_perimeter_speed.value > 0) {
+        const double override_speed = m_config.wave_overhang_floor_perimeter_speed.value;
+        const int ramp = m_config.wave_overhang_floor_speed_ramp.value;
+        const int distance = path.wave_overhang_floor_distance;
+        if (ramp > 0 && distance > 0) {
+            const double factor = distance <= 1 ? 0. : (distance >= ramp ? 1. : double(distance - 1) / double(ramp - 1));
+            speed = override_speed + (speed - override_speed) * factor;
+        } else
+            speed = override_speed;
+        requires_segmented_extrusion = false;
+        new_points.clear();
+    }
+    if ((path.wave_overhang || path.wave_overhang_floor || path.wave_overhang_perimeter || path.wave_overhang_floor_perimeter)
+        && FILAMENT_CONFIG(filament_max_volumetric_speed) > 0 && _mm3_per_mm > 0)
+        speed = std::min(speed, FILAMENT_CONFIG(filament_max_volumetric_speed) / _mm3_per_mm);
+
+    // Orca fork: clamp the speed of object extrusions printed over (or near) support interface
+    // layers, so the first layers resting on the interface get time to bond.
+    if (path.role() != erSupportMaterial && path.role() != erSupportMaterialInterface && path.role() != erSupportTransition &&
+        m_config.slow_down_over_support_interface.value > 0 && m_layer) {
+        const Polygons &interface_polys = this->support_interface_polys_below();
+        if (!interface_polys.empty()) {
+            BoundingBox path_bb;
+            for (const Vec3crd &p : path.polyline.points)
+                path_bb.merge(Point(p.x(), p.y()));
+            if (path_bb.overlap(get_extents(interface_polys))) {
+                const Points3 &pts3 = path.polyline.points;
+                bool           over_interface = false;
+                auto           pt2 = [](const Vec3crd &p) { return Point(p.x(), p.y()); };
+                for (size_t i = 0; i + 1 < pts3.size() && !over_interface; ++i) {
+                    if (contains(interface_polys, pt2(pts3[i]), true) ||
+                        contains(interface_polys, pt2(pts3[i]) + (pt2(pts3[i + 1]) - pt2(pts3[i])) / 2, true))
+                        over_interface = true;
+                }
+                if (!over_interface && !pts3.empty())
+                    over_interface = contains(interface_polys, pt2(pts3.back()), true);
+                if (over_interface) {
+                    const double capped = m_config.slow_down_over_support_interface.get_abs_value(speed);
+                    if (capped > 0. && capped < speed) {
+                        speed = capped;
+                        for (ProcessedPoint &point : new_points)
+                            if (point.speed > capped)
+                                point.speed = float(capped);
+                    }
+                }
+            }
+        }
     }
 
     double F = speed * 60;  // convert mm/sec to mm/min
@@ -10356,6 +10575,37 @@ std::string GCode::_extrude(const ExtrusionPath &path, const std::string &path_d
       m_last_notgapfill_extrusion_role = path.role();
     }
 
+    if (path.wave_overhang) {
+        const double wave_end_retract = m_config.wave_overhang_end_retract_length.value;
+        if (wave_end_retract > 0.)
+            gcode += m_writer.retract(false, wave_end_retract);
+    }
+
+    if (emit_wave_overhang_markers)
+        gcode += "; WAVE_OVERHANG_END\n";
+
+    if (path.wave_overhang) {
+        const double region_time_s = unscale<double>(path.length()) / std::max(0.01, speed);
+        m_wave_layer_accumulated_time += region_time_s;
+        m_wave_layer_min_time = m_config.wave_overhang_min_layer_time.value;
+
+        const double min_wave_time = m_config.wave_overhang_min_wave_time.value;
+        if (min_wave_time > 0. && region_time_s < min_wave_time) {
+            const double dwell_ms = (min_wave_time - region_time_s) * 1000.;
+            char buf[64];
+            snprintf(buf, sizeof(buf), "G4 P%d ; wave-overhang min_wave_time dwell\n", int(dwell_ms + 0.5));
+            gcode += buf;
+            m_wave_layer_accumulated_time += min_wave_time - region_time_s;
+        }
+    } else if (m_wave_layer_accumulated_time > 0.) {
+        m_wave_layer_accumulated_time += unscale<double>(path.length()) / std::max(0.01, speed);
+    }
+
+    if (wave_fan_active || wave_floor_fan_active)
+        gcode += ";_WAVE_OVERHANG_FAN_END\n";
+    if (path.wave_overhang)
+        m_inside_wave_overhang = false;
+
     this->set_last_pos(path.last_point());
     return gcode;
 }
@@ -10661,20 +10911,23 @@ std::string GCode::travel_to(const Point& point, ExtrusionRole role, std::string
     // if needed, write the gcode_label_objects_end then gcode_label_objects_start
     m_writer.add_object_change_labels(gcode);
 
+    const double wave_travel_speed = (m_inside_wave_overhang && m_config.wave_overhang_travel_speed.value > 0)
+                                     ? m_config.wave_overhang_travel_speed.value : 0.0;
+
     // use G1 because we rely on paths being straight (G0 may make round paths)
     if (travel.size() >= 2) {
         // Orca: use `travel_to_xyz` to ensure we start at the correct z, in case we moved z in custom/filament change gcode
         if (false/*m_spiral_vase*/) {
             // No lazy z lift for spiral vase mode
             for (size_t i = 1; i < travel.size(); ++i) {
-                gcode += m_writer.travel_to_xy(this->point_to_gcode(travel.points[i]), comment);
+                gcode += m_writer.travel_to_xy(this->point_to_gcode(travel.points[i]), wave_travel_speed, comment);
             }
         } else {
             if (travel.size() == 2) {
                 // No extra movements emitted by avoid_crossing_perimeters, simply move to the end point with z change
                 const auto& dest2d = this->point_to_gcode(travel.points.back());
                 Vec3d dest3d(dest2d(0), dest2d(1), z == DBL_MAX ? m_nominal_z : z);
-                gcode += m_writer.travel_to_xyz(dest3d, comment, m_need_change_layer_lift_z);
+                gcode += m_writer.travel_to_xyz(dest3d, wave_travel_speed, comment, m_need_change_layer_lift_z);
                 m_need_change_layer_lift_z = false;
             } else if (exclusion_volume_travel_rerouted && z != DBL_MAX) {
                 // Preserve the original sloped-Z move over the longer detour.
@@ -10690,7 +10943,7 @@ std::string GCode::travel_to(const Point& point, ExtrusionRole role, std::string
                         dest2d.x(),
                         dest2d.y(),
                         start_z + (z - start_z) * std::min(1.0, traveled / total_length));
-                    gcode += m_writer.travel_to_xyz(dest3d, comment, i == 1 && m_need_change_layer_lift_z);
+                    gcode += m_writer.travel_to_xyz(dest3d, wave_travel_speed, comment, i == 1 && m_need_change_layer_lift_z);
                     if (i == 1)
                         m_need_change_layer_lift_z = false;
                 }
@@ -10702,16 +10955,16 @@ std::string GCode::travel_to(const Point& point, ExtrusionRole role, std::string
                         // Lift to normal z at beginning
                         Vec2d dest2d = this->point_to_gcode(travel.points[i]);
                         Vec3d dest3d(dest2d(0), dest2d(1), m_nominal_z);
-                        gcode += m_writer.travel_to_xyz(dest3d, comment, m_need_change_layer_lift_z);
+                        gcode += m_writer.travel_to_xyz(dest3d, wave_travel_speed, comment, m_need_change_layer_lift_z);
                         m_need_change_layer_lift_z = false;
                     } else if (z != DBL_MAX && i == travel.size() - 1) {
                         // Apply z_ratio for the very last point
                         Vec2d dest2d = this->point_to_gcode(travel.points[i]);
                         Vec3d dest3d(dest2d(0), dest2d(1), z);
-                        gcode += m_writer.travel_to_xyz(dest3d, comment);
+                        gcode += m_writer.travel_to_xyz(dest3d, wave_travel_speed, comment);
                     } else {
                         // For all points in between, no z change
-                        gcode += m_writer.travel_to_xy(this->point_to_gcode(travel.points[i]), comment);
+                        gcode += m_writer.travel_to_xy(this->point_to_gcode(travel.points[i]), wave_travel_speed, comment);
                     }
                 }
             }

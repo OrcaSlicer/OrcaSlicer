@@ -6239,7 +6239,7 @@ void Print::_make_wipe_tower()
                                                         float(std::max(0., m_config.prime_tower_brim_width.value)));
 
                 WipeTower2 wipe_tower(m_config, m_default_region_config, m_plate_index, m_origin, wipe_volumes, filament);
-                wipe_tower.set_sparse_layers_skipped(true);
+                wipe_tower.set_sparse_layers_skipped(wipe_tower_sparse_layers_skipped(m_config));
                 wipe_tower.set_independent_tower(true);
                 for (size_t i = 0; i < number_of_extruders; ++i)
                     wipe_tower.set_extruder(i, m_config);
@@ -6274,11 +6274,12 @@ void Print::_make_wipe_tower()
                             carrier = tc.new_tool;
                         }
                     }
-                    if (!planned) {
+                    if (!planned && !wipe_tower_sparse_layers_skipped(m_config)) {
                         // A member prints this layer but no toolchange leads onto the group: it was
                         // loaded from the start, or carried over from the previous layer. Give the tower
                         // its layer anyway. Without this, two groups that alternate which one prints first
                         // only get every other layer each, and the towers fall behind the print.
+                        // Skipped when sparse layers are disabled so tower height tracks real visits only.
                         for (unsigned int extruder : layer.extruders) {
                             if (!in_group(extruder, group))
                                 continue;

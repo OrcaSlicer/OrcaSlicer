@@ -1191,6 +1191,26 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
     for (auto el : {"zaa_minimize_perimeter_height", "zaa_min_z", "zaa_dont_alternate_fill_direction", "ironing_expansion"})
         toggle_line(el, has_zaa, -1, _L("Enable Z contouring to use this setting."));
 
+    const bool wave_on = config->opt_bool("wave_overhangs");
+    for (const char *key : {
+            "wave_overhangs_instead_of_bridges", "wave_overhang_outer_perimeters", "wave_overhang_flow_mm3_per_mm",
+            "wave_overhang_end_retract_length", "wave_overhang_print_speed", "wave_overhang_perimeter_speed",
+            "wave_overhang_travel_speed", "wave_overhang_fan_speed", "wave_overhang_aux_fan_speed",
+            "wave_overhang_nozzle_temp", "wave_overhang_min_wave_time", "wave_overhang_min_layer_time",
+            "wave_overhang_floor_layers", "wave_overhang_floor_perimeter_speed", "wave_overhang_floor_speed_ramp",
+            "wave_overhang_floor_use_hilbert", "wave_overhang_min_length", "wave_overhang_max_iterations",
+            "wave_overhang_seam_mode", "wave_overhang_debug_gcode", "support_remaining_areas_after_wave_overhangs",
+            "wave_overhang_pattern", "wave_overhang_perimeter_overlap", "wave_overhang_minimum_width",
+            "wave_overhang_line_spacing", "wave_overhang_spacing_mode", "wave_overhang_min_new_area",
+            "wave_overhang_corner_taper_enable", "wave_overhang_min_angle"})
+        toggle_line(key, wave_on);
+    const bool wave_corners = wave_on && config->opt_bool("wave_overhang_corner_taper_enable");
+    for (const char *key : {"wave_overhang_line_spacing_corner", "wave_overhang_corner_taper_distance", "wave_overhang_corner_angle_threshold"})
+        toggle_line(key, wave_corners);
+    const bool wave_hilbert = wave_on && config->opt_bool("wave_overhang_floor_use_hilbert");
+    for (const char *key : {"wave_overhang_floor_hilbert_layers", "wave_overhang_floor_hilbert_density",
+                            "wave_overhang_floor_print_speed", "wave_overhang_floor_fan_speed", "wave_overhang_floor_aux_fan_speed"})
+        toggle_line(key, wave_hilbert);
 
     bool have_sequential_printing = (config->opt_enum<PrintSequence>("print_sequence") == PrintSequence::ByObject);
     // for (auto el : { "extruder_clearance_radius", "extruder_clearance_height_to_rod", "extruder_clearance_height_to_lid" })

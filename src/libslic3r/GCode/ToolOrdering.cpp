@@ -10,6 +10,7 @@
 #include "ClipperUtils.hpp"
 #include "ParameterUtils.hpp"
 #include "GCode/ToolOrderUtils.hpp"
+#include "GCode/WipeTower.hpp"
 #include "FilamentGroupUtils.hpp"
 #include "MultiNozzleUtils.hpp"
 #include "FilamentMixer.hpp"
@@ -464,6 +465,9 @@ bool ToolOrdering::insert_independent_tower_group_extruders()
     if (!config || !config->enable_prime_tower || !config->prime_tower_independent || config->prime_tower_multimaterial)
         return false;
     const bool full_height = config->prime_tower_independent_full_height;
+    // With "No sparse layers", tower height follows actual purge/toolchange layers only.
+    if (wipe_tower_sparse_layers_skipped(*config) && !full_height)
+        return false;
 
     // Filaments used anywhere on the plate; the groups are formed over these.
     std::vector<unsigned int> used;

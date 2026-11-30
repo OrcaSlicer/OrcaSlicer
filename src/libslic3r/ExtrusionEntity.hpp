@@ -37,6 +37,7 @@ enum ExtrusionRole : uint8_t {
     erIroning,
     erBridgeInfill,
     erInternalBridgeInfill,
+    erWaveBridgeInfill,
     erGapFill,
     erSkirt,
     erBrim,
@@ -82,6 +83,7 @@ inline bool is_infill(ExtrusionRole role)
 {
     return role == erBridgeInfill
         || role == erInternalBridgeInfill
+        || role == erWaveBridgeInfill
         || role == erInternalInfill
         || role == erSolidInfill
         || role == erTopSolidInfill
@@ -98,6 +100,7 @@ inline bool is_solid_infill(ExtrusionRole role)
 {
     return role == erBridgeInfill
         || role == erInternalBridgeInfill
+        || role == erWaveBridgeInfill
         || role == erSolidInfill
         || role == erTopSolidInfill
         || role == erBottomSurface
@@ -108,6 +111,7 @@ inline bool is_bridge(ExtrusionRole role)
 {
     return role == erBridgeInfill
         || role == erInternalBridgeInfill
+        || role == erWaveBridgeInfill
         || role == erOverhangPerimeter;
 }
 
@@ -187,6 +191,12 @@ public:
     float height;
     double smooth_speed = 0;
     bool z_contoured = false;
+    // Wave overhangs (dennisklappe). G-code applies the matching speed and fan override.
+    bool wave_overhang = false;
+    bool wave_overhang_floor = false;
+    bool wave_overhang_perimeter = false;
+    bool wave_overhang_floor_perimeter = false;
+    int8_t wave_overhang_floor_distance = 0;
 
     ExtrusionPath() : mm3_per_mm(-1), width(-1), height(-1), m_role(erNone), m_no_extrusion(false) {}
     ExtrusionPath(ExtrusionRole role) : mm3_per_mm(-1), width(-1), height(-1), m_role(role), m_no_extrusion(false) {}
@@ -201,6 +211,11 @@ public:
         , height(rhs.height)
         , smooth_speed(rhs.smooth_speed)
         , z_contoured(rhs.z_contoured)
+        , wave_overhang(rhs.wave_overhang)
+        , wave_overhang_floor(rhs.wave_overhang_floor)
+        , wave_overhang_perimeter(rhs.wave_overhang_perimeter)
+        , wave_overhang_floor_perimeter(rhs.wave_overhang_floor_perimeter)
+        , wave_overhang_floor_distance(rhs.wave_overhang_floor_distance)
         , m_can_reverse(rhs.m_can_reverse)
         , m_role(rhs.m_role)
         , m_no_extrusion(rhs.m_no_extrusion)
@@ -214,6 +229,11 @@ public:
         , height(rhs.height)
         , smooth_speed(rhs.smooth_speed)
         , z_contoured(rhs.z_contoured)
+        , wave_overhang(rhs.wave_overhang)
+        , wave_overhang_floor(rhs.wave_overhang_floor)
+        , wave_overhang_perimeter(rhs.wave_overhang_perimeter)
+        , wave_overhang_floor_perimeter(rhs.wave_overhang_floor_perimeter)
+        , wave_overhang_floor_distance(rhs.wave_overhang_floor_distance)
         , m_can_reverse(rhs.m_can_reverse)
         , m_role(rhs.m_role)
         , m_no_extrusion(rhs.m_no_extrusion)
@@ -227,6 +247,11 @@ public:
         , height(rhs.height)
         , smooth_speed(rhs.smooth_speed)
         , z_contoured(rhs.z_contoured)
+        , wave_overhang(rhs.wave_overhang)
+        , wave_overhang_floor(rhs.wave_overhang_floor)
+        , wave_overhang_perimeter(rhs.wave_overhang_perimeter)
+        , wave_overhang_floor_perimeter(rhs.wave_overhang_floor_perimeter)
+        , wave_overhang_floor_distance(rhs.wave_overhang_floor_distance)
         , m_can_reverse(rhs.m_can_reverse)
         , m_role(rhs.m_role)
         , m_no_extrusion(rhs.m_no_extrusion)
@@ -240,6 +265,11 @@ public:
         , height(rhs.height)
         , smooth_speed(rhs.smooth_speed)
         , z_contoured(rhs.z_contoured)
+        , wave_overhang(rhs.wave_overhang)
+        , wave_overhang_floor(rhs.wave_overhang_floor)
+        , wave_overhang_perimeter(rhs.wave_overhang_perimeter)
+        , wave_overhang_floor_perimeter(rhs.wave_overhang_floor_perimeter)
+        , wave_overhang_floor_distance(rhs.wave_overhang_floor_distance)
         , m_can_reverse(rhs.m_can_reverse)
         , m_role(rhs.m_role)
         , m_no_extrusion(rhs.m_no_extrusion)
@@ -254,6 +284,11 @@ public:
         this->height = rhs.height;
         this->smooth_speed = rhs.smooth_speed;
         this->z_contoured = rhs.z_contoured;
+        this->wave_overhang = rhs.wave_overhang;
+        this->wave_overhang_floor = rhs.wave_overhang_floor;
+        this->wave_overhang_perimeter = rhs.wave_overhang_perimeter;
+        this->wave_overhang_floor_perimeter = rhs.wave_overhang_floor_perimeter;
+        this->wave_overhang_floor_distance = rhs.wave_overhang_floor_distance;
         this->overhang_degree = rhs.overhang_degree;
         this->curve_degree = rhs.curve_degree;
         this->polyline = rhs.polyline;
@@ -268,6 +303,11 @@ public:
         this->height = rhs.height;
         this->smooth_speed = rhs.smooth_speed;
         this->z_contoured = rhs.z_contoured;
+        this->wave_overhang = rhs.wave_overhang;
+        this->wave_overhang_floor = rhs.wave_overhang_floor;
+        this->wave_overhang_perimeter = rhs.wave_overhang_perimeter;
+        this->wave_overhang_floor_perimeter = rhs.wave_overhang_floor_perimeter;
+        this->wave_overhang_floor_distance = rhs.wave_overhang_floor_distance;
         this->overhang_degree = rhs.overhang_degree;
         this->curve_degree = rhs.curve_degree;
         this->polyline = std::move(rhs.polyline);

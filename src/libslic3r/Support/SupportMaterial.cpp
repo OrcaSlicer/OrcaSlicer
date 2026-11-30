@@ -1611,6 +1611,19 @@ static inline ExPolygons detect_overhangs(
         } // for each layer.region
     }
 
+    if (!layer.wave_overhang_covered_polygons.empty() && layer.object() != nullptr) {
+        bool wave_support_gate = false;
+        for (size_t ri = 0; ri < layer.object()->num_printing_regions(); ++ri) {
+            const PrintRegionConfig &rc = layer.object()->printing_region(ri).config();
+            if (rc.wave_overhangs.value && rc.support_remaining_areas_after_wave_overhangs.value) {
+                wave_support_gate = true;
+                break;
+            }
+        }
+        if (wave_support_gate)
+            overhang_polygons = diff(overhang_polygons, layer.wave_overhang_covered_polygons);
+    }
+
     ExPolygons overhang_areas = union_ex(overhang_polygons);
     // check cantilever
     if (layer.lower_layer) {

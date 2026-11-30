@@ -122,3 +122,59 @@ See `.claude/skills/orca-translations/references/source-audit.md` for the full c
 - `scripts/run_gettext.bat --full` (Windows) regenerates the template, merges every catalog and compiles the `.mo` files. It must exit 0.
 - Or check a single catalog with `msgfmt --check-format --check-header -o <out>.mo localization/i18n/<lang>/OrcaSlicer_<lang>.po`. Without `--check-header`, msgfmt skips the placeholder check in plural forms.
 - Fuzzy entries are not shown to users. If you correct one, clear its `fuzzy` flag, otherwise the fix never ships.
+
+---
+
+# Контекст форка slava29r (mm-wave) — добавлено при миграции с Cursor
+
+Это форк OrcaSlicer пользователя (GitHub: **slava29r**), релиз `v2.5.0-dev-mm-wave`.
+Полная история разработки: `G:\docs\ai-context\` (README.md, agent-sessions/, plans/).
+
+## Что сделано в форке
+
+1. **Мультиматериальная prime tower** — стандартная черновая башня разваливается при печати
+   PETG+PLA (материалы слабо сцепляются). Переработанная башня решила это.
+2. **Wave Overhangs** — портирована с очень старой сборки на актуальную.
+3. **Purge into brim** (последнее изменение, окт 2026) — три старые настройки брима башни
+   заменены одной галочкой рядом с шириной брима башни:
+   - ключевые файлы: `src/libslic3r/GCode/WipeTower2.cpp/.hpp`;
+   - член `m_purge_into_brim`; `extrude_purge_brim_for_tool(...)` возвращает `bool`;
+   - на первом слое продуваемые филаменты делят брим на концентрические кольца снаружи внутрь;
+     если доли брима меньше объёма продувки — брим расширяется наружу;
+   - старые опции `prime_tower_brim_monolithic` / `m_brim_monolithic` / `m_brim_outside_in` удалены.
+4. **Фиксы и фичи от 07.11.2026** (сборка `..._portable_2026-11-07`):
+   - брим башни печатается с явным F (скорость первого слоя) — раньше наследовал travel speed
+     и игнорировал лимит потока филамента (`WipeTower2.cpp`, оба пути брима);
+   - travel'ы модель↔башня больше не используют `prime_tower_acceleration` — override включается
+     только на экструзиях башни (`GCode.cpp`, `WipeTowerIntegration::append_tcr2`);
+   - новые опции Supports: `slow_down_over_support_interface` (FloatOrPercent, 0=выкл)
+     и `slow_down_over_support_interface_distance` — кламп скорости объектных экструзий над
+     интерфейсом поддержки (`PrintConfig`, `GCode::_extrude`, вкладка Supports→Advanced);
+   - позиции башен всегда клампятся в границы стола: валидация, генерация (станд.+независимые,
+     включая stored-позиции), эмиссия G-кода (`WipeTowerIntegration`, плюс `set_position` в WT2);
+     ошибка "partially outside the printable area" остаётся только когда башня не влезает на стол.
+   - ВАЖНО: любая новая Print/Process-опция обязана добавляться в список `Preset::print_options()`
+     (src/libslic3r/Preset.cpp, `s_Preset_print_options`) — иначе её не будет в дефолтном пресете,
+     все пресеты окажутся без ключа и GUI падает с AV при открытии страницы настроек
+     (`ConfigOptionsGroup::get_config_value`, разыменование nullptr). Фикс вылета 07.11.2026.
+
+## Сборка (Windows)
+
+- VS-решение: `OrcaSlicer.sln`, сборка Release. Для итераций раньше использовался
+  временный `build-brim-revert.bat` в `%TEMP%`.
+- Портабельные сборки лежат рядом: `OrcaSlicer_Windows_V2.5.0-dev_mm-wave_portable*`;
+  сборка с Purge into brim — `..._brim_portable`.
+- Отображаемая версия должна быть `2.5.0 MMWAVE`, чтобы отличать форк от стока.
+
+## Принятые решения / ограничения
+
+- Брим модели (не башни) не менялся при введении Purge into brim.
+- Любая новая фича должна быть за опцией и не влиять на поведение по умолчанию (требование
+  ревью апстрима, см. выше).
+- Перед публикацией релиза — синк с апстримом SoftFever, чтобы Wave Overhangs не отставал
+  по новым фичам (это было причиной портирования).
+
+## Связанные задачи (история)
+
+- Установщик `.exe` вместо портабельной сборки (запрос сент 2026).
+- Отправка заданий на печать из OrcaSlicer (moonraker/klipper) обсуждалась отдельно.

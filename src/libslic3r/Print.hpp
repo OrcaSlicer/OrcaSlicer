@@ -652,6 +652,9 @@ private:
 
     // Has any support (not counting the raft).
     void detect_surfaces_type();
+    void apply_wave_overhang_floor_layer_authority();
+    void apply_wave_overhang_bridge_suppression();
+    void tag_wave_overhang_perimeters();
     void process_external_surfaces();
     void discover_vertical_shells();
     void bridge_over_infill();

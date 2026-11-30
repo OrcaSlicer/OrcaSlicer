@@ -4389,11 +4389,38 @@ void GLCanvas3D::reload_scene(bool refresh_immediately, bool force_full_scene_re
                 const bool independent_towers = full_config.opt_bool("prime_tower_independent") &&
                                                 !full_config.opt_bool("prime_tower_multimaterial");
 
-                auto load_wipe_tower_volume = [&](int object_idx, float wx, float wy) {
+                auto independent_tower_extruders_1based = [&](unsigned int group) -> std::vector<int> {
+                    if (current_print->is_step_done(psWipeTower)) {
+                        for (const WipeTowerData::IndependentTower &tower : current_print->wipe_tower_data().independent_towers) {
+                            if (tower.filament_id != group)
+                                continue;
+                            std::vector<int> extruders;
+                            extruders.reserve(tower.members.size());
+                            for (unsigned int member : tower.members)
+                                extruders.push_back(int(member) + 1);
+                            if (!extruders.empty())
+                                return extruders;
+                        }
+                    }
+                    std::vector<unsigned int> used;
+                    for (int extruder_id : part_plate->get_extruders(true, full_config, proj_cfg))
+                        if (extruder_id > 0)
+                            used.push_back(unsigned(extruder_id - 1));
+                    PrintConfig pc;
+                    pc.apply(full_config, true);
+                    const std::vector<int> group_of = prime_tower_groups(pc, used);
+                    std::vector<int>       extruders;
+                    for (unsigned int filament : used)
+                        if (filament < group_of.size() && group_of[filament] == int(group))
+                            extruders.push_back(int(filament) + 1);
+                    return extruders;
+                };
+
+                auto load_wipe_tower_volume = [&](int object_idx, float wx, float wy, const std::vector<int> &tower_extruders_1based) {
                     if (!current_print->is_step_done(psWipeTower) || !current_print->wipe_tower_data().wipe_tower_mesh_data) {
                         const int volume_idx_wipe_tower_new = m_volumes.load_wipe_tower_preview(
                             object_idx, wx, wy, (float) wipe_tower_size(0), (float) wipe_tower_size(1), (float) wipe_tower_size(2), a, true,
-                            brim_width);
+                            brim_width, tower_extruders_1based);
                         if (object_idx >= WIPE_TOWER_OBJECT_BASE && object_idx < WIPE_TOWER_OBJECT_BASE + n_plates) {
                             const int volume_idx_wipe_tower_old = volume_idxs_wipe_tower_old[plate_id];
                             if (volume_idx_wipe_tower_old != -1)
@@ -4402,7 +4429,7 @@ void GLCanvas3D::reload_scene(bool refresh_immediately, bool force_full_scene_re
                     } else if (!independent_towers) {
                         const int volume_idx_wipe_tower_new = m_volumes.load_real_wipe_tower_preview(
                             object_idx, wx, wy, current_print->wipe_tower_data().wipe_tower_mesh_data->real_wipe_tower_mesh,
-                            current_print->wipe_tower_data().wipe_tower_mesh_data->real_brim_mesh, true, a, true, m_initialized);
+                            current_print->wipe_tower_data().wipe_tower_mesh_data->real_brim_mesh, true, a, true, m_initialized, tower_extruders_1based);
                         const int volume_idx_wipe_tower_old = volume_idxs_wipe_tower_old[plate_id];
                         if (volume_idx_wipe_tower_old != -1)
                             map_glvolume_old_to_new[volume_idx_wipe_tower_old] = volume_idx_wipe_tower_new;
@@ -4416,7 +4443,8 @@ void GLCanvas3D::reload_scene(bool refresh_immediately, bool force_full_scene_re
                                 brim_mesh = tower.wipe_tower_mesh_data->real_brim_mesh;
                                 break;
                             }
-                        m_volumes.load_real_wipe_tower_preview(object_idx, wx, wy, body_mesh, brim_mesh, true, a, true, m_initialized);
+                        m_volumes.load_real_wipe_tower_preview(object_idx, wx, wy, body_mesh, brim_mesh, true, a, true, m_initialized,
+                                                               tower_extruders_1based);
                     }
                 };
 
@@ -4461,10 +4489,10 @@ void GLCanvas3D::reload_scene(bool refresh_immediately, bool force_full_scene_re
                                                                         float(wipe_tower_size(1)), brim_width);
                         }
                         load_wipe_tower_volume(independent_wipe_tower_object_idx(plate_id, int(group)), pos.x() + float(plate_origin(0)),
-                                                 pos.y() + float(plate_origin(1)));
+                                                 pos.y() + float(plate_origin(1)), independent_tower_extruders_1based(group));
                     }
                 } else {
-                    load_wipe_tower_volume(1000 + plate_id, x + float(plate_origin(0)), y + float(plate_origin(1)));
+                    load_wipe_tower_volume(1000 + plate_id, x + float(plate_origin(0)), y + float(plate_origin(1)), {});
                 }
             }
         }

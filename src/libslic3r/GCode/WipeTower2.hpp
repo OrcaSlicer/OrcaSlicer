@@ -168,6 +168,9 @@ public:
 
 	// Return the wipe tower position.
 	const Vec2f& 		 position() const { return m_wipe_tower_pos; }
+    // Position override applied by the Print after clamping the configured position into
+    // the printable area (the constructor only sees the raw config value).
+    void                 set_position(const Vec2f &pos) { m_wipe_tower_pos = pos; }
 	// Return the wipe tower width.
 	float     		 width()    const { return m_wipe_tower_width; }
 	// The wipe tower is finished, there should be no more tool changes or wipe tower prints.
