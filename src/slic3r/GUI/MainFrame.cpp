@@ -884,7 +884,7 @@ bool MainFrame::handle_global_shortcut(const KeyChord& chord)
     case Shortcut::GoToPrepare: m_tabpanel->SelectPageByName(TAB_ID_PREPARE); break;
     case Shortcut::GoToPreview: m_tabpanel->SelectPageByName(TAB_ID_PREVIEW); break;
     case Shortcut::GoToDevice:
-        if (!m_tabpanel->SelectPageByName(TAB_ID_MONITOR))
+        if (!m_tabpanel->SelectDevicePage(TAB_ID_MONITOR))
             m_tabpanel->SelectPageByName(TAB_ID_MONITOR_WEB);
         break;
     case Shortcut::GoToMultiDevice: m_tabpanel->SelectPageByName(TAB_ID_MULTI_DEVICE); break;
@@ -896,12 +896,17 @@ bool MainFrame::handle_global_shortcut(const KeyChord& chord)
         const int count = int(m_tabpanel->GetPageCount());
         int       sel   = m_tabpanel->GetSelection();
         if (count > 1 && sel != wxNOT_FOUND) {
+            if (!m_tabpanel->IsPageTabVisible(size_t(sel)))
+                sel = m_tabpanel->FindPageByName(TAB_ID_MONITOR);
             const int step = (*shortcut == Shortcut::TabNext) ? 1 : count - 1;
             // Skip a tab that vetoes the switch, such as Device without the network plug-in
             for (int tried = 1; tried < count; ++tried) {
                 sel = (sel + step) % count;
-                m_tabpanel->SetSelection(size_t(sel));
-                if (m_tabpanel->GetSelection() == sel)
+                if (!m_tabpanel->IsPageTabVisible(size_t(sel)))
+                    continue;
+                const int target = m_tabpanel->GetBtnsListCtrl()->DeviceTabTarget(sel);
+                m_tabpanel->SetSelection(size_t(target));
+                if (m_tabpanel->GetSelection() == target)
                     break;
             }
             // Focus the tab bar on any page but the canvases, since CHAR_HOOK gets no keys while a web page has focus
@@ -1774,6 +1779,9 @@ void MainFrame::show_device(bool should_use_native) {
                 m_tabpanel->SetPageText(idx, _L("Device (Web)"));
             }
         }
+
+        m_tabpanel->SetDevicePages(m_tabpanel->FindPageByName(TAB_ID_MONITOR),
+                                   m_tabpanel->FindPageByName(TAB_ID_MONITOR_WEB));
 
 #ifdef _MSW_DARK_MODE
         wxGetApp().UpdateDarkUIWin(this);

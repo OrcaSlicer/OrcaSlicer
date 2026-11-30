@@ -1251,6 +1251,8 @@ nlohmann::json ActionRegistry::tab_options() const
 
     Notebook* notebook = mf->m_tabpanel;
     for (size_t i = 0; i < notebook->GetPageCount(); ++i) {
+        if (!notebook->IsPageTabVisible(i))
+            continue;
         const wxString id = notebook->GetPageName(i);
         if (id.empty())
             continue;

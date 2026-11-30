@@ -44,6 +44,10 @@ public:
     bool SetPageImage(size_t n, const std::string& bmp_name) const;
     void SetPageText(size_t n, const wxString& strText);
     void SetCompact(size_t n, bool compact); // ORCA
+    // Present two book pages as one tab with a view selector. Both pages remain in the book.
+    void SetDevicePages(int primary, int web);
+    bool IsPageTabVisible(size_t n) const;
+    int DeviceTabTarget(int primary) const;
     wxString GetPageText(size_t n) const;
     // ORCA: the full page label, unaffected by SetCompact() blanking the button text.
     wxString GetPageLabel(size_t n) const;
@@ -60,6 +64,7 @@ public:
     wxWindow* GetOverflowButton() const { return m_overflow_button; }
 
 private:
+    void UpdateDeviceAppearance();
     wxFlexGridSizer*                m_buttons_sizer;
     wxBoxSizer*                     m_sizer;
     // BBS: use Button
@@ -70,6 +75,16 @@ private:
     std::vector<wxString>           m_pageLabels; // ORCA
     std::vector<std::string>        m_pageIcons;  // ORCA: resource icon name per page, plugin pages empty
     wxWindow*                       m_overflow_button{nullptr}; // ORCA
+    Button*                         m_device_primary{nullptr};
+    Button*                         m_device_web{nullptr};
+    Button*                         m_device_dropdown{nullptr};
+    bool                            m_device_web_selected{false};
+    enum class DeviceHover { None, Tab, Dropdown };
+    DeviceHover                     m_device_hover{DeviceHover::None};
+    bool                            m_device_dropdown_focused{false};
+    bool                            m_device_dropdown_mouse_focus{false};
+    bool                            m_device_dropdown_menu_open{false};
+    bool                            m_device_dropdown_key_activation{false};
 };
 
 class Notebook : public wxBookCtrlBase
@@ -310,6 +325,16 @@ public:
 
     ButtonsListCtrl* GetBtnsListCtrl() const { return static_cast<ButtonsListCtrl*>(m_bookctrl); }
     void SetOverflowButton(wxWindow* button) { GetBtnsListCtrl()->SetOverflowButton(button); }
+    void SetDevicePages(int primary, int web) { GetBtnsListCtrl()->SetDevicePages(primary, web); }
+    bool IsPageTabVisible(size_t n) const { return GetBtnsListCtrl()->IsPageTabVisible(n); }
+    bool SelectDevicePage(const wxString& id)
+    {
+        const int idx = FindPageByName(id);
+        if (idx == wxNOT_FOUND)
+            return false;
+        SetSelection(GetBtnsListCtrl()->DeviceTabTarget(idx));
+        return true;
+    }
 
     // Insertion index just past the first of `ids` that is present, or the end of the bar
     // if none is — lets call sites state tab order as "after X" instead of re-deriving it.
