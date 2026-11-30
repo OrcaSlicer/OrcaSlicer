@@ -1416,12 +1416,14 @@ wxMenu* MenuFactory::append_menu_item_transform(wxMenu* menu, bool multi_selecti
     if(show_mirror){
         // Mirror
         append_menu_item(sub_menu, wxID_ANY, _L("Mirror") + ":", "", [](wxCommandEvent&){}, "", menu, [](){return false;}, m_parent);
+        // An object whose position is locked is not mirrored.
+        const auto can_mirror = []() { return !plater()->get_selection().is_position_locked(); };
         append_menu_item(sub_menu, wxID_ANY, _L("Along X Axis"), _L("Mirror along the X axis"),
-            [](wxCommandEvent&) { plater()->mirror(X); }, "menu_mirror_x", m_parent);
+            [](wxCommandEvent&) { plater()->mirror(X); }, "menu_mirror_x", m_parent, can_mirror, m_parent);
         append_menu_item(sub_menu, wxID_ANY, _L("Along Y Axis"), _L("Mirror along the Y axis"),
-            [](wxCommandEvent&) { plater()->mirror(Y); }, "menu_mirror_y", m_parent);
+            [](wxCommandEvent&) { plater()->mirror(Y); }, "menu_mirror_y", m_parent, can_mirror, m_parent);
         append_menu_item(sub_menu, wxID_ANY, _L("Along Z Axis"), _L("Mirror along the Z axis"),
-            [](wxCommandEvent&) { plater()->mirror(Z); }, "menu_mirror_z", m_parent);
+            [](wxCommandEvent&) { plater()->mirror(Z); }, "menu_mirror_z", m_parent, can_mirror, m_parent);
     }
 
     if(is_scalable){

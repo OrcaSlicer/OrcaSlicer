@@ -3885,6 +3885,9 @@ std::vector<int> GLCanvas3D::load_object(const Model& model, int obj_idx)
 
 void GLCanvas3D::mirror_selection(Axis axis)
 {
+    // No undo step for a selection whose position is locked, which Selection::mirror() leaves as it is.
+    if (m_selection.is_position_locked())
+        return;
     TransformationType transformation_type;
     //transformation_type.set_world();
     transformation_type.set_relative();
