@@ -244,7 +244,7 @@ public:
         ~PlaneRange() override = default;
 
         static constexpr float EdgeLimit   = 0.1f;  // mm, faces are split down to this edge length along the clipping plane, as for HeightRange
-        static constexpr float MinDistance = 1e-3f; // mm, absorbs rounding at distance 0
+        static constexpr float MinDistance = 1e-3f; // mm, added to every distance, so that rounding does not leave out a face exactly at it
 
         // The faces planar fill paints are within the distance, so only the clipping plane limits what is painted of them
         bool is_mesh_point_inside(const Vec3f &point) const override { return !clipping_plane.is_active() || !clipping_plane.is_mesh_point_clipped(point); }

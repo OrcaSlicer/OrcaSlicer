@@ -244,16 +244,18 @@ enum PlanarFillFace {
     Slope,      // rising from Top10 to z = 10.5, touching no other face
 };
 
-static TriangleMesh planar_fill_steps()
+// The part can be lowered, as centering it on load does. Its heights are then no longer exact as floats.
+static TriangleMesh planar_fill_steps(double lowered_by = 0.)
 {
     PlanarFillMeshBuilder mesh;
+    auto z = [lowered_by](double height) { return float(height - lowered_by); };
     auto add_top = [&mesh](float x, float z) { mesh.add_face({x, 0, z}, {x + 10, 0, z}, {x + 10, 10, z}, {x, 10, z}); };
-    add_top(0, 10);
-    add_top(30, 10);
-    add_top(10, 11);
-    add_top(50, 12);
-    mesh.add_face({10, 0, 10}, {10, 0, 11}, {10, 10, 11}, {10, 10, 10});
-    mesh.add_face({0, 0, 10}, {0, 10, 10}, {-10, 10, 10.5f}, {-10, 0, 10.5f});
+    add_top(0, z(10));
+    add_top(30, z(10));
+    add_top(10, z(11));
+    add_top(50, z(12));
+    mesh.add_face({10, 0, z(10)}, {10, 0, z(11)}, {10, 10, z(11)}, {10, 10, z(10)});
+    mesh.add_face({0, 0, z(10)}, {0, 10, z(10)}, {-10, 10, z(10.5)}, {-10, 0, z(10.5)});
     return TriangleMesh(mesh.its);
 }
 
@@ -433,6 +435,26 @@ TEST_CASE("Planar fill takes parallel faces within the plane offset", "[Triangle
 
     SECTION("in mm of the scaled part, large enough") {
         REQUIRE(planar_paint(selector, 2 * Top10, 3.f, false, twice) == facets_of({Top10, Top10Apart, Top11}));
+    }
+}
+
+// Lowered by 6.2, the steps at 10 and 11 are at 3.8f and 4.8f, which are 1.00000024 apart.
+TEST_CASE("Planar fill takes a face exactly at the plane offset, whatever the rounding", "[TriangleSelector]")
+{
+    const TriangleMesh mesh = planar_fill_steps(6.2);
+    TriangleSelector   selector(mesh);
+    REQUIRE(mesh.its.vertices[mesh.its.indices[2 * Top11][0]].z() - mesh.its.vertices[mesh.its.indices[2 * Top10][0]].z() > 1.f);
+
+    SECTION("at the offset") {
+        REQUIRE(planar_paint(selector, 2 * Top10, 1.f) == facets_of({Top10, Top10Apart, Top11}));
+    }
+
+    SECTION("not with the offset one step of the slider lower") {
+        REQUIRE(planar_paint(selector, 2 * Top10, 0.99f) == facets_of({Top10, Top10Apart}));
+    }
+
+    SECTION("with connected faces, the wall up to it too") {
+        REQUIRE(planar_paint(selector, 2 * Top10, 1.f, true) == facets_of({Top10, Top11, Wall}));
     }
 }
 
