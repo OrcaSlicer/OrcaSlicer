@@ -207,6 +207,9 @@ class MainFrame : public DPIFrame
     // The latest EVT_LOAD_PRINTER_URL, applied when the web Device view is built.
     wxString              m_printer_url;
     wxString              m_printer_api_key;
+    bool                  m_printer_url_refresh_pending{false};
+    void                  set_printer_url(wxString url, wxString apikey);
+    void                  refresh_printer_url();
 
     wxString    m_qs_last_input_file = wxEmptyString;
     wxString    m_qs_last_output_file = wxEmptyString;

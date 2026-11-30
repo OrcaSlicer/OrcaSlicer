@@ -4388,6 +4388,9 @@ void GUI_App::set_live_printer_agent(std::shared_ptr<IPrinterAgent> agent)
     }
 
     m_agent->set_printer_agent(agent);
+    // A hostless preset may have resolved to the outgoing agent's selected machine.
+    if (mainframe && app_config->get_bool("use_printer_agents"))
+        mainframe->load_printer_url();
     // Before mainframe is shown this runs from load_current_presets(), right after
     // printer refilled the filament combos; no printer is connected yet, so they would not change
     sidebar().update_all_preset_comboboxes(mainframe == nullptr || mainframe->IsShown());

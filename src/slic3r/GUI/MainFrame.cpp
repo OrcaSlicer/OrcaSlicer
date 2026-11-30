@@ -49,6 +49,7 @@
 #include <wx/base64.h>
 #include <ctime>
 #include <boost/filesystem/operations.hpp>
+#include <boost/filesystem/path.hpp>
 #include "slic3r/GUI/calib_dlg.hpp"
 #include "slic3r/GUI/ParamsPanel.hpp"
 #include "slic3r/GUI/UnsavedChangesDialog.hpp"
@@ -1680,11 +1681,7 @@ void MainFrame::init_tabpanel() {
     });
     m_lazy_pages.push_back(m_printer_view_page);
     Bind(EVT_LOAD_PRINTER_URL, [this](LoadPrinterViewEvent &evt) {
-        //select_tab(MainFrame::tpMonitor);
-        m_printer_url     = evt.GetString();
-        m_printer_api_key = evt.GetAPIkey();
-        if (PrinterWebView* view = PrinterWebView::if_built())
-            view->load_url(m_printer_url, m_printer_api_key);
+        set_printer_url(evt.GetString(), evt.GetAPIkey());
     });
 
     m_multi_machine_page = new LazyPage<MultiMachinePage>(m_tabpanel, TAB_ID_MULTI_DEVICE, 40);
@@ -4869,16 +4866,42 @@ void MainFrame::load_printer_url(wxString url, wxString apikey)
 
 void MainFrame::load_printer_url()
 {
+    // Resolve on the GUI thread, after queued agent/machine changes. Do not queue a
+    // snapshot of the outgoing agent's URL for delivery after the switch.
+    if (m_printer_url_refresh_pending)
+        return;
+    m_printer_url_refresh_pending = true;
+    CallAfter([this] {
+        m_printer_url_refresh_pending = false;
+        if (!wxGetApp().is_closing())
+            refresh_printer_url();
+    });
+}
+
+void MainFrame::set_printer_url(wxString url, wxString apikey)
+{
+    m_printer_url = std::move(url);
+    m_printer_api_key = std::move(apikey);
+    if (PrinterWebView* view = PrinterWebView::if_built())
+        view->load_url(m_printer_url, m_printer_api_key);
+}
+
+void MainFrame::refresh_printer_url()
+{
     PresetBundle &preset_bundle = *wxGetApp().preset_bundle;
-    if (preset_bundle.use_bbl_device_tab() && !wxGetApp().app_config->get_bool("use_printer_agents"))
+    const bool use_printer_agents = wxGetApp().app_config->get_bool("use_printer_agents");
+    if (preset_bundle.use_bbl_device_tab() && !use_printer_agents)
         return;
 
     auto     cfg = preset_bundle.printers.get_edited_preset().config;
     if (cfg.opt_string("print_host").empty()) {
         if (auto *device_manager = wxGetApp().getDeviceManager()) {
+            const std::string agent_id = device_manager->get_current_printer_agent_id();
             auto *machine = device_manager->get_selected_machine();
-            if (!machine) {
-                auto machines = device_manager->get_my_machine_list(device_manager->get_current_printer_agent_id());
+            if (machine && use_printer_agents && (agent_id.empty() || machine->printer_agent_id != agent_id))
+                machine = nullptr;
+            if (!machine && (!use_printer_agents || !agent_id.empty())) {
+                auto machines = device_manager->get_my_machine_list(agent_id);
                 if (machines.size() == 1)
                     machine = machines.begin()->second;
             }
@@ -4891,8 +4914,12 @@ void MainFrame::load_printer_url()
     const auto host_type = cfg.option<ConfigOptionEnum<PrintHostType>>("host_type")->value;
     if (cfg.has("printhost_apikey") && host_type != htSimplyPrint)
         apikey = cfg.opt_string("printhost_apikey");
+    if (url.empty() && use_printer_agents) {
+        url = file_url_from_path(boost::filesystem::path(resources_dir()) / "web/orca/missing_connection.html");
+        apikey.clear();
+    }
     if (!url.empty()) {
-        load_printer_url(url, apikey);
+        set_printer_url(url, apikey);
     }
 }
 
