@@ -209,6 +209,21 @@ public:
     void set_audit_plugin_key(std::string key) { m_audit_plugin_key = std::move(key); }
     const std::string& audit_plugin_key() const { return m_audit_plugin_key; }
 
+    // Set when the plugin starts to unload, before its module is released. A caller that must not reach
+    // Python afterwards holds a RefCounter and then asks is_unloading(): the fences pair with the
+    // unloader's mark_unloading() then ref_count(), so either the caller sees the mark or the unloader
+    // sees the reference and waits for it.
+    void mark_unloading()
+    {
+        m_unloading.store(true, std::memory_order_relaxed);
+        std::atomic_thread_fence(std::memory_order_seq_cst);
+    }
+    bool is_unloading() const
+    {
+        std::atomic_thread_fence(std::memory_order_seq_cst);
+        return m_unloading.load(std::memory_order_relaxed);
+    }
+
     void increment() const { m_refs.fetch_add(1, std::memory_order_acq_rel); }
     void decrement() const { m_refs.fetch_sub(1, std::memory_order_acq_rel); }
     int ref_count() const { return m_refs.load(std::memory_order_acquire); }
@@ -217,6 +232,7 @@ private:
     std::string m_name;
     PluginCapabilityType m_type = PluginCapabilityType::Unknown;
     std::atomic<bool> m_enabled{true};
+    std::atomic<bool> m_unloading{false};
     bool m_config_ui_available = false;
     std::string m_audit_plugin_key;
 

@@ -865,6 +865,13 @@ void PluginManager::release_load_slot(const std::string& plugin_key)
 void PluginManager::cancel_and_wait_for_capabilities(
     const std::vector<std::shared_ptr<PluginCapabilityInterface>>& capabilities)
 {
+    // Marked first, so a call that checks is_unloading() and has not started yet never reaches the
+    // module; the drain below waits for the ones already running.
+    for (const auto& capability : capabilities) {
+        if (capability)
+            capability->mark_unloading();
+    }
+
     // Ask the plugin to cancel first, then schedule the async cancellation: on_cancelled() can
     // observe/record state while the run is still intact, and only afterwards is its asyncio task
     // cancelled. Draining of capability references still follows, so the module is not unloaded

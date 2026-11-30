@@ -37,13 +37,24 @@
     catch (const std::exception& ex) { this->log_failure(#name, ex.what()); } \
     catch (...) { this->log_failure(#name, "unknown error"); }
 
+// Once the plugin is unloading, a call answers as if no agent were set instead of reaching its module:
+// the host may still hold the agent (a deferred deregistration, a discovery refresh) after the module
+// is released. The reference is taken before the check, so the unload's drain waits for any call that
+// passed it.
+#define ORCA_PY_AGENT_UNLOADING_GUARD(ret) \
+    ::Slic3r::PluginCapabilityInterface::RefCounter _orca_unload_ref(*this); \
+    if (this->is_unloading()) \
+        return printer_agent_failure<ret>()
+
 #define ORCA_PY_AGENT_OVERRIDE(ret, name, ...) \
+    ORCA_PY_AGENT_UNLOADING_GUARD(ret); \
     try { \
         ORCA_PY_OVERRIDE_AUDITED([] {}, PYBIND11_OVERRIDE_PURE, ret, PrinterAgentPluginCapability, name, ##__VA_ARGS__); \
     } ORCA_PY_AGENT_CATCH(name) \
     return printer_agent_failure<ret>()
 
 #define ORCA_PY_AGENT_OVERRIDE_DEFAULT(ret, name, ...) \
+    ORCA_PY_AGENT_UNLOADING_GUARD(ret); \
     try { \
         ORCA_PY_OVERRIDE_AUDITED([] {}, PYBIND11_OVERRIDE, ret, PrinterAgentPluginCapability, name, ##__VA_ARGS__); \
     } ORCA_PY_AGENT_CATCH(name) \
@@ -306,6 +317,7 @@ public:
     // as the other printer-agent operations. Leave the out-param untouched on failure.
     int request_bind_ticket(std::string* ticket) override
     {
+        ORCA_PY_AGENT_UNLOADING_GUARD(int);
         try {
             ::Slic3r::PluginCapabilityInterface::RefCounter _orca_ref_counter(*this);
             ::Slic3r::PythonGILState gil;

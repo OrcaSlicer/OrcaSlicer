@@ -9,6 +9,7 @@
 #include <libslic3r/Utils.hpp>
 #include <memory>
 #include <slic3r/Utils/Http.hpp>
+#include <slic3r/Utils/IPrinterAgent.hpp>
 #include <slic3r/Utils/NetworkAgentFactory.hpp>
 #include <slic3r/plugin/PluginDescriptor.hpp>
 #include <slic3r/plugin/PluginManager.hpp>
@@ -513,6 +514,43 @@ TEST_CASE("A printer-agent plugin registers and deregisters with its lifecycle",
     CHECK(NetworkAgentFactory::is_printer_agent_registered("lifecycle-test-agent"));
     REQUIRE(manager.unload_plugin("LifecycleTestAgent"));
     CHECK_FALSE(NetworkAgentFactory::is_printer_agent_registered("lifecycle-test-agent"));
+}
+
+TEST_CASE("A printer agent whose plugin unloaded answers without reaching Python", "[PluginLifecycle][Python]")
+{
+    ScopedPluginManager plugin_system;
+    if (!plugin_system.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+
+    ScopedDataDir data_dir_guard("printer-agent-unloading");
+    write_plugin(data_dir_guard, "LifecycleTestAgent", PRINTER_AGENT_PLUGIN_SOURCE);
+
+    PluginManager& manager = PluginManager::instance();
+    install_agent_registry_wiring();
+    manager.discover_plugins(/*async=*/false, /*clear=*/true);
+
+    std::string error;
+    REQUIRE(load_and_wait(manager, "LifecycleTestAgent", error));
+    INFO("load error: " << error);
+
+    const auto capabilities = manager.get_plugin_capabilities("LifecycleTestAgent", PluginCapabilityType::PrinterConnection);
+    REQUIRE(capabilities.size() == 1);
+    const auto capability = capabilities.front();
+    NetworkAgentFactory::register_python_printer_agent("LifecycleTestAgent", capability->name());
+
+    // The host may still hold the agent after the module is gone, as a deferred deregistration or a
+    // discovery refresh does when the unload ran on a worker thread.
+    const std::shared_ptr<IPrinterAgent> agent = NetworkAgentFactory::create_printer_agent_by_id("lifecycle-test-agent", nullptr, "");
+    REQUIRE(agent != nullptr);
+    CHECK_FALSE(capability->is_unloading());
+    CHECK(agent->get_agent_info().id == "lifecycle-test-agent");
+
+    REQUIRE(manager.unload_plugin("LifecycleTestAgent"));
+    CHECK(capability->is_unloading());
+    // Answered with the no-agent value instead of calling into the released module.
+    CHECK(agent->get_agent_info().id.empty());
+    CHECK_FALSE(agent->discovers_on_lan());
+    CHECK(agent->disconnect_printer() == -1);
 }
 
 TEST_CASE("A duplicate printer-agent id is rejected without clobbering its owner", "[PluginLifecycle][Python]")
