@@ -1,10 +1,10 @@
-#include "OpcpCommands.hpp"
+#include "OPCPCommands.hpp"
 
 #include <cstdio>
 #include <string>
 #include <vector>
 
-namespace Slic3r::opcp {
+namespace Slic3r::OPCP {
 
 namespace {
 
@@ -32,7 +32,7 @@ json pushall(int sequence_id)
     return j;
 }
 
-json pushing(int sequence_id, const std::string& command) { return Slic3r::opcp::command("pushing", command, sequence_id); }
+json pushing(int sequence_id, const std::string& command) { return Slic3r::OPCP::command("pushing", command, sequence_id); }
 } // namespace pushing
 
 namespace system {
@@ -309,4 +309,4 @@ json xcam_control_set(int sequence_id, const std::string& module_name, bool on, 
 }
 } // namespace xcam
 
-} // namespace Slic3r::opcp
+} // namespace Slic3r::OPCP

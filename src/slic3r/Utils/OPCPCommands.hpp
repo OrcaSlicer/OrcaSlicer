@@ -10,7 +10,7 @@
 // sending it; `sequence_id` is the number from PrinterSequenceIds. The namespaces mirror the message's
 // top-level key. Field names, types and values are the wire contract, so a builder never changes one
 // without changing every agent that translates it.
-namespace Slic3r::opcp {
+namespace Slic3r::OPCP {
 
 using json = nlohmann::json;
 
@@ -92,4 +92,4 @@ namespace xcam {
 json xcam_control_set(int sequence_id, const std::string& module_name, bool on, const std::string& sensitivity = "");
 } // namespace xcam
 
-} // namespace Slic3r::opcp
+} // namespace Slic3r::OPCP

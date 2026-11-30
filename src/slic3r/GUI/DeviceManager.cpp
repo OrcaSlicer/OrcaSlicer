@@ -1,7 +1,7 @@
 #include "PrinterNetworkTypes.hpp"
 #include <nlohmann/json.hpp>
 #include "DeviceManager.hpp"
-#include "slic3r/Utils/OpcpCommands.hpp"
+#include "slic3r/Utils/OPCPCommands.hpp"
 #include "slic3r/Utils/PrinterSequenceIds.hpp"
 #include "HMS.hpp"
 #include "I18N.hpp"
@@ -1509,7 +1509,7 @@ bool MachineObject::canEnableTimelapse(wxString &error_message) const
 int MachineObject::command_get_version(bool with_retry)
 {
     BOOST_LOG_TRIVIAL(info) << "command_get_version";
-    json j = opcp::info::get_version(MachineObject::m_sequence_id++);
+    json j = OPCP::info::get_version(MachineObject::m_sequence_id++);
     if (with_retry)
         get_version_retry = GET_VERSION_RETRYS;
     return this->publish_json(j, 1);
@@ -1517,7 +1517,7 @@ int MachineObject::command_get_version(bool with_retry)
 
 int MachineObject::command_get_access_code() {
     BOOST_LOG_TRIVIAL(info) << "command_get_access_code";
-    json j = opcp::system::get_access_code(MachineObject::m_sequence_id++);
+    json j = OPCP::system::get_access_code(MachineObject::m_sequence_id++);
     return this->publish_json(j);
 }
 
@@ -1540,7 +1540,7 @@ int MachineObject::command_request_push_all(bool request_now)
         last_request_push = std::chrono::system_clock::now();
     }
 
-    json j = opcp::pushing::pushall(MachineObject::m_sequence_id++);
+    json j = OPCP::pushing::pushall(MachineObject::m_sequence_id++);
     return this->publish_json(j);
 }
 
@@ -1558,7 +1558,7 @@ int MachineObject::command_pushing(std::string cmd)
     }
 
     if (cmd == "start" || cmd == "stop") {
-        json j = opcp::pushing::pushing(MachineObject::m_sequence_id++, cmd);
+        json j = OPCP::pushing::pushing(MachineObject::m_sequence_id++, cmd);
         return this->publish_json(j);
     }
     return -1;
@@ -1567,13 +1567,13 @@ int MachineObject::command_pushing(std::string cmd)
 int MachineObject::command_clean_print_error(std::string subtask_id, int print_error)
 {
     BOOST_LOG_TRIVIAL(info) << "command_clean_print_error, id = " << subtask_id;
-    json j = opcp::print::clean_print_error(MachineObject::m_sequence_id++, subtask_id, print_error);
+    json j = OPCP::print::clean_print_error(MachineObject::m_sequence_id++, subtask_id, print_error);
     return this->publish_json(j);
 }
 
 int MachineObject::command_clean_print_error_uiop(int print_error)
 {
-    json j = opcp::system::close_print_error_dialog(MachineObject::m_sequence_id++, print_error);
+    json j = OPCP::system::close_print_error_dialog(MachineObject::m_sequence_id++, print_error);
 
     return this->publish_json(j);
 }
@@ -1581,27 +1581,27 @@ int MachineObject::command_clean_print_error_uiop(int print_error)
 int MachineObject::command_upgrade_confirm()
 {
     BOOST_LOG_TRIVIAL(info) << "command_upgrade_confirm";
-    json j = opcp::upgrade::upgrade_confirm(MachineObject::m_sequence_id++);
+    json j = OPCP::upgrade::upgrade_confirm(MachineObject::m_sequence_id++);
     return this->publish_json(j);
 }
 
 int MachineObject::command_consistency_upgrade_confirm()
 {
     BOOST_LOG_TRIVIAL(info) << "command_consistency_upgrade_confirm";
-    json j = opcp::upgrade::consistency_confirm(MachineObject::m_sequence_id++);
+    json j = OPCP::upgrade::consistency_confirm(MachineObject::m_sequence_id++);
     return this->publish_json(j);
 }
 
 int MachineObject::command_upgrade_firmware(FirmwareInfo info)
 {
-    json j = opcp::upgrade::start(MachineObject::m_sequence_id++, info.url, info.module_type, info.version);
+    json j = OPCP::upgrade::start(MachineObject::m_sequence_id++, info.url, info.module_type, info.version);
 
     return this->publish_json(j);
 }
 
 int MachineObject::command_upgrade_module(std::string url, std::string module_type, std::string version)
 {
-    json j = opcp::upgrade::start(MachineObject::m_sequence_id++, url, module_type, version);
+    json j = OPCP::upgrade::start(MachineObject::m_sequence_id++, url, module_type, version);
 
     return this->publish_json(j);
 }
@@ -1627,7 +1627,7 @@ int MachineObject::command_go_home()
 int MachineObject::command_task_partskip(std::vector<int> part_ids)
 {
     BOOST_LOG_TRIVIAL(trace) << "command_task_partskip: ";
-    json j = opcp::print::skip_objects(MachineObject::m_sequence_id++, part_ids);
+    json j = OPCP::print::skip_objects(MachineObject::m_sequence_id++, part_ids);
 
     return this->publish_json(j, 1);
 }
@@ -1635,7 +1635,7 @@ int MachineObject::command_task_partskip(std::vector<int> part_ids)
 int MachineObject::command_task_abort()
 {
     BOOST_LOG_TRIVIAL(trace) << "command_task_abort: ";
-    json j = opcp::print::stop(MachineObject::m_sequence_id++);
+    json j = OPCP::print::stop(MachineObject::m_sequence_id++);
 
     return this->publish_json(j, 1);
 }
@@ -1643,14 +1643,14 @@ int MachineObject::command_task_abort()
 int MachineObject::command_task_cancel(std::string job_id)
 {
     BOOST_LOG_TRIVIAL(trace) << "command_task_cancel: " << job_id;
-    json j = opcp::print::stop_job(MachineObject::m_sequence_id++, job_id);
+    json j = OPCP::print::stop_job(MachineObject::m_sequence_id++, job_id);
 
     return this->publish_json(j, 1);
 }
 
 int MachineObject::command_task_pause()
 {
-    json j = opcp::print::pause(MachineObject::m_sequence_id++);
+    json j = OPCP::print::pause(MachineObject::m_sequence_id++);
 
     return this->publish_json(j, 1);
 }
@@ -1659,7 +1659,7 @@ int MachineObject::command_task_resume()
 {
     if(check_resume_condition()) return 0;
 
-    json j = opcp::print::resume(MachineObject::m_sequence_id++);
+    json j = OPCP::print::resume(MachineObject::m_sequence_id++);
 
     return this->publish_json(j, 1);
 }
@@ -1668,7 +1668,7 @@ int MachineObject::command_hms_idle_ignore(const std::string &error_str, int typ
 {
     if(check_resume_condition()) return 0;
 
-    json j = opcp::print::idle_ignore(MachineObject::m_sequence_id++, error_str, type);
+    json j = OPCP::print::idle_ignore(MachineObject::m_sequence_id++, error_str, type);
     return this->publish_json(j, 1);
 }
 
@@ -1676,7 +1676,7 @@ int MachineObject::command_hms_resume(const std::string& error_str, const std::s
 {
     if(check_resume_condition()) return 0;
 
-    json j = opcp::print::hms_action(MachineObject::m_sequence_id++, "resume", error_str, job_id);
+    json j = OPCP::print::hms_action(MachineObject::m_sequence_id++, "resume", error_str, job_id);
     return this->publish_json(j, 1);
 }
 
@@ -1684,18 +1684,18 @@ int MachineObject::command_hms_ignore(const std::string& error_str, const std::s
 {
     if(check_resume_condition()) return 0;
 
-    json j = opcp::print::hms_action(MachineObject::m_sequence_id++, "ignore", error_str, job_id);
+    json j = OPCP::print::hms_action(MachineObject::m_sequence_id++, "ignore", error_str, job_id);
     return this->publish_json(j, 1);
 }
 
 int MachineObject::command_hms_stop(const std::string &error_str, const std::string &job_id) {
-    json j = opcp::print::hms_action(MachineObject::m_sequence_id++, "stop", error_str, job_id);
+    json j = OPCP::print::hms_action(MachineObject::m_sequence_id++, "stop", error_str, job_id);
     return this->publish_json(j, 1);
 }
 
 int MachineObject::command_stop_buzzer()
 {
-    json j = opcp::print::stop_buzzer(MachineObject::m_sequence_id++);
+    json j = OPCP::print::stop_buzzer(MachineObject::m_sequence_id++);
 
     return this->publish_json(j, 1);
 }
@@ -1716,20 +1716,20 @@ int MachineObject::command_set_nozzle_new(int nozzle_id, int temp)
 {
     BOOST_LOG_TRIVIAL(info) << "set_nozzle_temp";
 
-    json j = opcp::print::set_nozzle_temp(MachineObject::m_sequence_id++, nozzle_id, temp);
+    json j = OPCP::print::set_nozzle_temp(MachineObject::m_sequence_id++, nozzle_id, temp);
 
     return this->publish_json(j, 1);
 }
 
 int MachineObject::command_refresh_nozzle(){
-    json j = opcp::print::refresh_nozzle(MachineObject::m_sequence_id++);
+    json j = OPCP::print::refresh_nozzle(MachineObject::m_sequence_id++);
 
     return this->publish_json(j, 1);
 }
 
 int MachineObject::command_set_chamber(int temp)
 {
-    json j = opcp::print::set_chamber_temp(MachineObject::m_sequence_id++, temp);
+    json j = OPCP::print::set_chamber_temp(MachineObject::m_sequence_id++, temp);
 
     return this->publish_json(j, 1);
 }
@@ -1805,7 +1805,7 @@ int MachineObject::command_ams_user_settings(bool start_read_opt, bool tray_read
         BOOST_LOG_TRIVIAL(warning) << "command_ams_user_settings: printer agent does not support the command";
         return command_with_dialog(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
     }
-    json j = opcp::print::ams_user_setting(MachineObject::m_sequence_id++, start_read_opt, tray_read_opt, remain_flag);
+    json j = OPCP::print::ams_user_setting(MachineObject::m_sequence_id++, start_read_opt, tray_read_opt, remain_flag);
     const int rc = this->publish_json(j);
     if (rc == 0) {
         m_fila_system->GetAmsSystemSetting().SetDetectOnInsertEnabled(tray_read_opt);
@@ -1932,7 +1932,7 @@ int MachineObject::command_ams_control(std::string action)
 
     //valid actions
     if (action == "resume" || action == "reset" || action == "pause" || action == "done" || action == "abort") {
-        json j = opcp::print::ams_control(MachineObject::m_sequence_id++, action);
+        json j = OPCP::print::ams_control(MachineObject::m_sequence_id++, action);
         return this->publish_json(j);
     }
     return -1;
@@ -1944,7 +1944,7 @@ int MachineObject::command_ams_drying_stop()
         BOOST_LOG_TRIVIAL(warning) << "command_ams_drying_stop: printer agent does not support the command";
         return command_with_dialog(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
     }
-    json j = opcp::print::auto_stop_ams_dry(MachineObject::m_sequence_id++);
+    json j = OPCP::print::auto_stop_ams_dry(MachineObject::m_sequence_id++);
     return this->publish_json(j);
 }
 
@@ -2002,7 +2002,7 @@ int MachineObject::command_extrusion_cali_set(int tray_index, std::string settin
 
 int MachineObject::command_set_printing_speed(DevPrintingSpeedLevel lvl)
 {
-    json j = opcp::print::print_speed(MachineObject::m_sequence_id++, static_cast<int>(lvl));
+    json j = OPCP::print::print_speed(MachineObject::m_sequence_id++, static_cast<int>(lvl));
 
     return this->publish_json(j);
 }
@@ -2010,32 +2010,32 @@ int MachineObject::command_set_printing_speed(DevPrintingSpeedLevel lvl)
 int MachineObject::command_set_printing_option(bool auto_recovery)
 {
     int print_option = (int)auto_recovery << (int)PRINT_OP_AUTO_RECOVERY;
-    json j = opcp::print::print_option_auto_recovery(MachineObject::m_sequence_id++, print_option, auto_recovery);
+    json j = OPCP::print::print_option_auto_recovery(MachineObject::m_sequence_id++, print_option, auto_recovery);
 
     return this->publish_json(j);
 }
 
 int MachineObject::command_nozzle_blob_detect(bool nozzle_blob_detect)
 {
-    json j = opcp::print::print_option(MachineObject::m_sequence_id++, "nozzle_blob_detect", nozzle_blob_detect);
+    json j = OPCP::print::print_option(MachineObject::m_sequence_id++, "nozzle_blob_detect", nozzle_blob_detect);
     nozzle_blob_detection_enabled = nozzle_blob_detect;
     nozzle_blob_detection_hold_start = time(nullptr);
     return this->publish_json(j);
 }
 
 int MachineObject::command_set_prompt_sound(bool prompt_sound){
-    json j = opcp::print::print_option(MachineObject::m_sequence_id++, "sound_enable", prompt_sound);
+    json j = OPCP::print::print_option(MachineObject::m_sequence_id++, "sound_enable", prompt_sound);
     return this->publish_json(j);
 }
 
 int MachineObject::command_set_filament_tangle_detect(bool filament_tangle_detect) {
-    json j = opcp::print::print_option(MachineObject::m_sequence_id++, "filament_tangle_detect", filament_tangle_detect);
+    json j = OPCP::print::print_option(MachineObject::m_sequence_id++, "filament_tangle_detect", filament_tangle_detect);
     return this->publish_json(j);
 }
 
 int MachineObject::command_ams_switch_filament(bool switch_filament)
 {
-    json j = opcp::print::print_option(MachineObject::m_sequence_id++, "auto_switch_filament", switch_filament);
+    json j = OPCP::print::print_option(MachineObject::m_sequence_id++, "auto_switch_filament", switch_filament);
     m_fila_system->GetAmsSystemSetting().SetAutoRefillEnabled(switch_filament);
     BOOST_LOG_TRIVIAL(trace) << "command_ams_filament_settings:" << switch_filament;
     ams_switch_filament_start = time(nullptr);
@@ -2045,7 +2045,7 @@ int MachineObject::command_ams_switch_filament(bool switch_filament)
 
 int MachineObject::command_ams_air_print_detect(bool air_print_detect)
 {
-    json j = opcp::print::print_option(MachineObject::m_sequence_id++, "air_print_detect", air_print_detect);
+    json j = OPCP::print::print_option(MachineObject::m_sequence_id++, "air_print_detect", air_print_detect);
     ams_air_print_status = air_print_detect;
     BOOST_LOG_TRIVIAL(trace) << "command_ams_air_print_detect:" << air_print_detect;
 
@@ -2063,7 +2063,7 @@ int MachineObject::command_axis_control(std::string axis, double unit, double in
 
 int MachineObject::command_extruder_control(int nozzle_id, double val)
 {
-    json j = opcp::print::set_extrusion_length(MachineObject::m_sequence_id++, nozzle_id, static_cast<int>(val));
+    json j = OPCP::print::set_extrusion_length(MachineObject::m_sequence_id++, nozzle_id, static_cast<int>(val));
     return this->publish_json(j);
 }
 
@@ -2302,7 +2302,7 @@ int MachineObject::command_get_flow_ratio_calibration_result(float nozzle_diamet
 int MachineObject::command_ipcam_record(bool on_off)
 {
     BOOST_LOG_TRIVIAL(info) << "command_ipcam_record = " << on_off;
-    json j = opcp::camera::ipcam_record_set(MachineObject::m_sequence_id++, on_off);
+    json j = OPCP::camera::ipcam_record_set(MachineObject::m_sequence_id++, on_off);
     camera_recording_ctl_start          = time(nullptr);
     this->camera_recording_when_printing = on_off;
     return this->publish_json(j);
@@ -2311,7 +2311,7 @@ int MachineObject::command_ipcam_record(bool on_off)
 int MachineObject::command_ipcam_timelapse(bool on_off)
 {
     BOOST_LOG_TRIVIAL(info) << "command_ipcam_timelapse " << on_off;
-    json j = opcp::camera::ipcam_timelapse(MachineObject::m_sequence_id++, on_off);
+    json j = OPCP::camera::ipcam_timelapse(MachineObject::m_sequence_id++, on_off);
     camera_timelapse_hold_count = HOLD_COUNT_CAMERA;
     this->camera_timelapse = on_off;
     return this->publish_json(j);
@@ -2320,7 +2320,7 @@ int MachineObject::command_ipcam_timelapse(bool on_off)
 int MachineObject::command_ipcam_resolution_set(std::string resolution)
 {
     BOOST_LOG_TRIVIAL(info) << "command:ipcam_resolution_set" << ", resolution:" << resolution;
-    json j = opcp::camera::ipcam_resolution_set(MachineObject::m_sequence_id++, resolution);
+    json j = OPCP::camera::ipcam_resolution_set(MachineObject::m_sequence_id++, resolution);
     camera_resolution_hold_count = HOLD_COUNT_CAMERA;
     camera_recording_ctl_start = time(nullptr);
     this->camera_resolution = resolution;
@@ -2329,7 +2329,7 @@ int MachineObject::command_ipcam_resolution_set(std::string resolution)
 
 int MachineObject::command_xcam_control(std::string module_name, bool on_off, std::string lvl)
 {
-    json j = opcp::xcam::xcam_control_set(MachineObject::m_sequence_id++, module_name, on_off, lvl);
+    json j = OPCP::xcam::xcam_control_set(MachineObject::m_sequence_id++, module_name, on_off, lvl);
 
    // int           cfg = 123;
    // get_flag_bits(cfg, 11, 2);
@@ -2369,19 +2369,19 @@ bool MachineObject::is_timelapse_storage_low(const std::string& storage) const
 
 int MachineObject::command_ipcam_check_timelapse_storage(const std::string& storage, int total_layer)
 {
-    json j = opcp::camera::timelapse_storage_check(MachineObject::m_sequence_id++, storage, total_layer);
+    json j = OPCP::camera::timelapse_storage_check(MachineObject::m_sequence_id++, storage, total_layer);
     return this->publish_json(j);
 }
 
 int MachineObject::command_ipcam_delete_oldest_timelapse(const std::string& storage, int total_layer)
 {
-    json j = opcp::camera::delete_oldest_timelapse(MachineObject::m_sequence_id++, storage, total_layer);
+    json j = OPCP::camera::delete_oldest_timelapse(MachineObject::m_sequence_id++, storage, total_layer);
     return this->publish_json(j);
 }
 
 int MachineObject::command_purification_disable()
 {
-    json j = opcp::print::close_air_filter(MachineObject::m_sequence_id++);
+    json j = OPCP::print::close_air_filter(MachineObject::m_sequence_id++);
 
     return this->publish_json(j, 1);
 }
@@ -6214,7 +6214,7 @@ void MachineObject::command_set_door_open_check(DoorOpenCheckState state)
          case Slic3r::MachineObject::DOOR_OPEN_CHECK_ENABLE_PAUSE_PRINT: config = 2; break;
          default: assert(0); return;
     }
-    json j = opcp::system::set_door_stat(MachineObject::m_sequence_id++, config);
+    json j = OPCP::system::set_door_stat(MachineObject::m_sequence_id++, config);
 
     if (publish_json(j) == 0)
     {
@@ -6228,7 +6228,7 @@ void MachineObject::command_set_save_remote_print_file_to_storage(bool save)
 {
     if (get_save_remote_print_file_to_storage() != save)
     {
-        json j = opcp::system::print_cache_set(MachineObject::m_sequence_id++, save);
+        json j = OPCP::system::print_cache_set(MachineObject::m_sequence_id++, save);
 
         if (publish_json(j) == 0)
         {

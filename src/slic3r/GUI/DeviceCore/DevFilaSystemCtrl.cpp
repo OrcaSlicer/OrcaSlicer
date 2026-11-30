@@ -3,7 +3,7 @@
 #include "DevFilaSystem.h"
 
 #include "slic3r/GUI/DeviceManager.hpp"// TODO: remove this include
-#include "slic3r/Utils/OpcpCommands.hpp"
+#include "slic3r/Utils/OPCPCommands.hpp"
 
 using namespace nlohmann;
 namespace Slic3r
@@ -11,7 +11,7 @@ namespace Slic3r
 
 int DevFilaSystem::CtrlAmsReset() const
 {
-    json jj_command = opcp::print::ams_reset(MachineObject::m_sequence_id++);
+    json jj_command = OPCP::print::ams_reset(MachineObject::m_sequence_id++);
     return m_owner->publish_json(jj_command);
 }
 
@@ -23,14 +23,14 @@ int DevFilaSystem::CtrlAmsStartDryingHour(int ams_id,
                                           int cooling_temp,
                                           bool close_power_conflict) const
 {
-    json jj_command = opcp::print::ams_filament_drying(MachineObject::m_sequence_id++, ams_id, static_cast<int>(DevAms::DryCtrlMode::OnTime), filament_type, tag_temp,
+    json jj_command = OPCP::print::ams_filament_drying(MachineObject::m_sequence_id++, ams_id, static_cast<int>(DevAms::DryCtrlMode::OnTime), filament_type, tag_temp,
                                                        tag_duration_hour, rotate_tray, cooling_temp, close_power_conflict);
     return m_owner->publish_json(jj_command);
 }
 
 int DevFilaSystem::CtrlAmsStopDrying(int ams_id) const
 {
-    json jj_command = opcp::print::ams_filament_drying(MachineObject::m_sequence_id++, ams_id, static_cast<int>(DevAms::DryCtrlMode::Off), "", 0, 0, false, 0, false);
+    json jj_command = OPCP::print::ams_filament_drying(MachineObject::m_sequence_id++, ams_id, static_cast<int>(DevAms::DryCtrlMode::Off), "", 0, 0, false, 0, false);
     return m_owner->publish_json(jj_command);
 }
 

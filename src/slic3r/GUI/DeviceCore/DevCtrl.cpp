@@ -5,7 +5,7 @@
 
 // TODO: remove this include
 #include "slic3r/GUI/DeviceManager.hpp"
-#include "slic3r/Utils/OpcpCommands.hpp"
+#include "slic3r/Utils/OPCPCommands.hpp"
 
 using namespace nlohmann;
 
@@ -60,7 +60,7 @@ bool DevCtrlInfo::CheckCanUpdateData(const nlohmann::json& jj)
 
     int DevCtrl::command_select_extruder(int id)
     {
-        json j = opcp::print::select_extruder(MachineObject::m_sequence_id++, id);
+        json j = OPCP::print::select_extruder(MachineObject::m_sequence_id++, id);
         int rtn = m_obj->publish_json(j, 1);
         if (rtn == 0)
         {
