@@ -340,3 +340,121 @@ TEST_CASE("range spiral vase slicing on height bands", "[SpiralVase][slice]")
     }
     REQUIRE(checked_spiral_geometry);
 }
+
+TEST_CASE("Spiral height bands keep their contours and preserve normal infill outside the bands", "[SpiralVase][Regression]")
+{
+    Model model;
+    Print print;
+    DynamicPrintConfig config = base_spiral_test_config();
+    config.set_deserialize_strict({
+        { "wall_loops", 2 }, { "sparse_infill_density", 15 },
+        { "top_shell_layers", 3 }, { "bottom_shell_layers", 3 },
+    });
+    setup_spiral_print(print, model, config);
+    add_height_range(*model.objects.front(), 5., 10., make_spiral_range_config());
+    add_height_range(*model.objects.front(), 12., 17., make_spiral_range_config());
+    apply_print_config(print, model, config);
+    REQUIRE(print.validate().string.empty());
+    print.process();
+
+    size_t spiral_layers = 0;
+    bool normal_infill_below = false;
+    bool normal_infill_between = false;
+    for (const Layer *layer : print.objects().front()->layers()) {
+        size_t perimeters = 0;
+        size_t fills = 0;
+        for (const LayerRegion *region : layer->regions()) {
+            perimeters += region->perimeters.items_count();
+            fills += region->fills.items_count();
+        }
+        if (layer->any_spiral_vase_active()) {
+            CAPTURE(layer->print_z, layer->slice_z);
+            ++spiral_layers;
+            REQUIRE_FALSE(layer->lslices.empty());
+            REQUIRE(perimeters == 1);
+            REQUIRE(fills == 0);
+        } else if (layer->print_z > 2. && layer->print_z < 4.) {
+            normal_infill_below |= fills > 0;
+        } else if (layer->print_z > 10.5 && layer->print_z < 11.5) {
+            normal_infill_between |= fills > 0;
+        }
+    }
+    REQUIRE(spiral_layers > 0);
+    REQUIRE(normal_infill_below);
+    REQUIRE(normal_infill_between);
+}
+
+TEST_CASE("Spiral height bands emit rising extrusion only inside each selected band", "[SpiralVase][Regression]")
+{
+    const bool relative_e = GENERATE(true, false);
+    Model model;
+    Print print;
+    DynamicPrintConfig config = base_spiral_test_config();
+    config.set_deserialize_strict({
+        { "wall_loops", 2 }, { "sparse_infill_density", 15 },
+        { "top_shell_layers", 3 }, { "bottom_shell_layers", 3 },
+        { "use_relative_e_distances", relative_e },
+        { "layer_change_gcode", relative_e ? "G92 E0\n" : "" },
+    });
+    setup_spiral_print(print, model, config);
+    add_height_range(*model.objects.front(), 5., 10., make_spiral_range_config());
+    add_height_range(*model.objects.front(), 12., 17., make_spiral_range_config());
+    apply_print_config(print, model, config);
+    REQUIRE(print.validate().string.empty());
+    const std::string output = gcode(print);
+    GCodeReader reader;
+    reader.apply_config(print.config());
+    size_t first_band_moves = 0;
+    size_t second_band_moves = 0;
+    reader.parse_buffer(output, [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        if (!line.cmd_is("G1") || !line.extruding(self) || line.dist_XY(self) <= EPSILON || !line.has(Z))
+            return;
+        const double z = line.new_Z(self);
+        REQUIRE(z >= 5. - EPSILON);
+        REQUIRE(z <= 17. + EPSILON);
+        if (z <= 10. + EPSILON)
+            ++first_band_moves;
+        else {
+            REQUIRE(z >= 12. - EPSILON);
+            ++second_band_moves;
+        }
+        REQUIRE(line.dist_Z(self) >= -EPSILON);
+    });
+    REQUIRE(first_band_moves > 0);
+    REQUIRE(second_band_moves > 0);
+}
+
+TEST_CASE("Spiral height bands use their own flow configuration", "[SpiralVase][Regression]")
+{
+    Model model;
+    Print print;
+    const DynamicPrintConfig config = base_spiral_test_config();
+    setup_spiral_print(print, model, config);
+    ModelConfig first_band = make_spiral_range_config();
+    first_band.set_key_value("range_spiral_starting_flow_ratio", new ConfigOptionFloat(0.25));
+    ModelConfig second_band = make_spiral_range_config();
+    second_band.set_key_value("range_spiral_starting_flow_ratio", new ConfigOptionFloat(0.75));
+    add_height_range(*model.objects.front(), 5., 10., first_band);
+    add_height_range(*model.objects.front(), 12., 17., second_band);
+    apply_print_config(print, model, config);
+    print.process();
+
+    size_t checked_layers = 0;
+    for (const Layer *layer : print.objects().front()->layers()) {
+        if (!layer->any_spiral_vase_active())
+            continue;
+        CAPTURE(layer->slice_z);
+        size_t active_regions = 0;
+        for (const LayerRegion *region : layer->regions()) {
+            if (!region->is_spiral_vase_active())
+                continue;
+            ++active_regions;
+            const double expected = layer->slice_z < 10. ? 0.25 : 0.75;
+            CHECK_THAT(region->region().config().range_spiral_starting_flow_ratio.value,
+                       Catch::Matchers::WithinAbs(expected, 1e-6));
+        }
+        REQUIRE(active_regions == 1);
+        ++checked_layers;
+    }
+    REQUIRE(checked_layers > 0);
+}

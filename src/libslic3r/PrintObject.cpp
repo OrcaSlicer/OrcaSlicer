@@ -2047,9 +2047,10 @@ void PrintObject::detect_surfaces_type()
                     Layer       *layer  = m_layers[idx_layer];
                     LayerRegion *layerm = layer->m_regions[region_id];
                     if (!spiral_mode && layerm->is_spiral_vase_active()) {
+                        ExPolygons spiral_surfaces = to_expolygons(layerm->slices.surfaces);
                         Surfaces &surfaces_out = interface_shells ? surfaces_new[idx_layer] : layerm->slices.surfaces;
                         surfaces_out.clear();
-                        surfaces_append(surfaces_out, to_expolygons(layerm->slices.surfaces), stInternal);
+                        surfaces_append(surfaces_out, std::move(spiral_surfaces), stInternal);
                         continue;
                     }
                     // comparison happens against the *full* slices (considering all regions)

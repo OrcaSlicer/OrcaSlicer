@@ -71,13 +71,19 @@ bool LayerRegion::is_spiral_vase_active() const
     if (shared_regions == nullptr)
         return false;
 
-    const double z = this->layer()->print_z;
+    // Native height modifiers select regions at the slicing plane, not at the
+    // layer's upper extrusion height. These differ by half a layer height.
+    const double z = this->layer()->slice_z;
     for (const PrintObjectRegions::LayerRangeRegions &layer_range : shared_regions->layer_ranges) {
         if (!layer_z_in_height_range(z, layer_range.layer_height_range))
             continue;
         if (!dynamic_config_range_spiral_mode(layer_range.config))
             continue;
-        return true;
+        // Other bands may have a different PrintRegion (for example a different
+        // entry flow). Empty regions from those bands must not supply parameters.
+        for (const auto &volume_region : layer_range.volume_regions)
+            if (volume_region.region == &this->region())
+                return true;
     }
     return false;
 }
