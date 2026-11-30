@@ -345,6 +345,10 @@ std::vector<MultiNozzleUtils::NozzleGroupInfo> DevNozzleSystem::GetNozzleGroups(
 
 bool DevNozzleSystem::IsRackMaximumInstalled() const
 {
+    // This six-slot stow check belongs to the H2C AB rack, not the H3C PrintTool rack.
+    if (m_owner->printer_type == "N10")
+        return false;
+
     auto ext_nozzle = GetExtNozzle(MAIN_EXTRUDER_ID);
     if (ext_nozzle.IsEmpty()) {
         return false;

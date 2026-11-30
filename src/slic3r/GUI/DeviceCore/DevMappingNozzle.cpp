@@ -131,7 +131,8 @@ int DevNozzleMappingCtrl::CtrlGetAutoNozzleMappingV0(Slic3r::GUI::Plater* plater
         for (const auto& nozzle_info : nozzle_list) {
             json fila_item_jj;
             fila_item_jj["id"] = (fila.id + 1);
-            fila_item_jj["direction"] = (nozzle_info.extruder_id == LOGIC_L_EXTRUDER_ID ? 1 : 2);
+            const bool left_extruder = m_obj->printer_type != "N10" && nozzle_info.extruder_id == LOGIC_L_EXTRUDER_ID;
+            fila_item_jj["direction"] = left_extruder ? 1 : 2;
             fila_item_jj["group"] = nozzle_info.group_id;
             fila_item_jj["nozzle_d"] = s_get_diameter_str(nozzle_info.diameter);
             fila_item_jj["nozzle_v"] = (nozzle_info.volume_type == NozzleVolumeType::nvtHighFlow) ? "High Flow" : "Standard";
