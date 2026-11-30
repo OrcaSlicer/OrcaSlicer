@@ -1633,7 +1633,7 @@ int OrcaPrinterAgent::unbind(std::string dev_id)
 // Agent Information
 // ============================================================================
 AgentInfo OrcaPrinterAgent::get_agent_info_static()
-{ return AgentInfo{ORCA_PRINTER_AGENT_ID, "Orca", OrcaPrinterAgent_VERSION, "Orca Printer Communication Protocol Agent"}; }
+{ return AgentInfo{ORCA_PRINTER_AGENT_ID, "Orca", OrcaPrinterAgent_VERSION, "Orca Printing Communication Protocol Agent"}; }
 
 // ============================================================================
 // Print Job Operations - All Stubs
