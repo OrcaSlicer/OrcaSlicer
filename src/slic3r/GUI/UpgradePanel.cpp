@@ -920,6 +920,8 @@ void MachineInfoPanel::update_ams_ext(MachineObject *obj)
         else {
             show_extra_ams(false);
             show_ams(true);
+            // show_ams() shows every item of the AMS sizer, the hub panel too; hide it again when there is no hub.
+            m_ahb_panel->Show(has_hub_model);
             std::map<int, DevFirmwareVersionInfo> ver_list = obj->get_ams_version();
 
             if (obj->GetFilaSystem()->GetAmsList().size() != m_amspanel_list.size()) {
