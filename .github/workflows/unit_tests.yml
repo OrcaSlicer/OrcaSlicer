@@ -76,6 +76,13 @@ jobs:
           if ($built -notmatch '^[A-Za-z]:\\' -or $built.Substring(2) -ine $here.Substring(2)) {
             throw "Unexpected build checkout '$built' for test checkout '$here'."
           }
+          $buildRoot = [IO.Path]::GetPathRoot($built)
+          if (-not [IO.Directory]::Exists($buildRoot)) {
+            # Some hosted runners have no D: drive. Matching checkout suffixes let us map the drive directly.
+            subst.exe $buildRoot.Substring(0, 2) ([IO.Path]::GetPathRoot($here))
+            if ($LASTEXITCODE -ne 0) { throw "Could not map missing build drive '$buildRoot'." }
+            return
+          }
           New-Item -ItemType Directory -Path (Split-Path -Parent $built) -Force | Out-Null
           New-Item -ItemType Junction -Path $built -Target $here
       - name: Run Unit Tests
