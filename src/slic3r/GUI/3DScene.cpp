@@ -831,21 +831,38 @@ void GLVolumeCollection::load_object_auxiliary(
     }
 }
 
+static std::vector<ColorRGBA> wipe_tower_preview_colors(const std::vector<int> &tower_extruders_1based, int plate_idx)
+{
+    const std::vector<ColorRGBA> extruder_colors = GUI::wxGetApp().plater()->get_extruders_colors();
+    std::vector<int>             extruders       = tower_extruders_1based;
+    if (extruders.empty()) {
+        GUI::PartPlateList    &ppl               = GUI::wxGetApp().plater()->get_partplate_list();
+        extruders                                = ppl.get_plate(plate_idx)->get_extruders(true);
+    }
+    std::vector<ColorRGBA> colors;
+    for (int extruder_id : extruders) {
+        if (extruder_id > 0 && extruder_id <= int(extruder_colors.size()))
+            colors.push_back(extruder_colors[extruder_id - 1]);
+        else if (!extruder_colors.empty())
+            colors.push_back(extruder_colors.front());
+    }
+    return colors;
+}
+
 int GLVolumeCollection::load_wipe_tower_preview(
     int obj_idx, float pos_x, float pos_y, float width, float depth, float height,
-    float rotation_angle, bool size_unknown, float brim_width)
+    float rotation_angle, bool size_unknown, float brim_width, const std::vector<int> &tower_extruders_1based)
 {
-    int plate_idx = obj_idx - 1000;
+    int plate_idx = wipe_tower_object_plate_idx(obj_idx);
 
     if (depth < 0.01f)
         return int(this->volumes.size() - 1);
     if (height == 0.0f)
         height = 0.1f;
 
-    std::vector<ColorRGBA> extruder_colors = GUI::wxGetApp().plater()->get_extruders_colors();
-    std::vector<ColorRGBA> colors;
-    GUI::PartPlateList& ppl = GUI::wxGetApp().plater()->get_partplate_list();
-    std::vector<int> plate_extruders = ppl.get_plate(plate_idx)->get_extruders(true);
+    std::vector<ColorRGBA> colors = wipe_tower_preview_colors(tower_extruders_1based, plate_idx);
+    if (colors.empty())
+        return int(this->volumes.size() - 1);
     TriangleMesh wipe_tower_shell = make_cube(width, depth, height);
     // The brim is part of the printed footprint: draw it and fold it into the shell so the
     // outside-bed shader and the drag clamp react to the true first-layer extent.
@@ -862,13 +879,6 @@ int GLVolumeCollection::load_wipe_tower_preview(
         brim_slab                   = WipeTower::its_make_rib_brim(brim_outline.empty() ? outline : brim_outline.front(), brim_height);
         wipe_tower_shell.merge(brim_slab);
     }
-    for (int extruder_id : plate_extruders) {
-        if (extruder_id <= extruder_colors.size())
-            colors.push_back(extruder_colors[extruder_id - 1]);
-        else
-            colors.push_back(extruder_colors[0]);
-    }
-
     // Orca: make it transparent
     for(auto& color : colors)
         color.a(0.66f);
@@ -892,38 +902,51 @@ int GLVolumeCollection::load_wipe_tower_preview(
     v.set_volume_rotation(Vec3d(0., 0., (M_PI / 180.) * rotation_angle));
     v.composite_id = GLVolume::CompositeID(obj_idx, 0, 0);
     v.geometry_id.first = 0;
-    v.geometry_id.second = wipe_tower_instance_id().id + (obj_idx - 1000);
+    v.geometry_id.second = wipe_tower_instance_id().id + size_t(obj_idx);
     v.is_wipe_tower = true;
     v.shader_outside_printer_detection_enabled = !size_unknown;
     return int(volumes.size() - 1);
 }
 
 int GLVolumeCollection::load_real_wipe_tower_preview(
-    int obj_idx, float pos_x, float pos_y, const TriangleMesh& wt_mesh,const TriangleMesh &brim_mesh,bool render_brim, float rotation_angle, bool size_unknown,  bool opengl_initialized)
+    int obj_idx, float pos_x, float pos_y, const TriangleMesh &wt_mesh, const TriangleMesh &brim_mesh, bool render_brim, float rotation_angle,
+    bool size_unknown, bool opengl_initialized, const std::vector<int> &tower_extruders_1based)
 {
-    int plate_idx = obj_idx - 1000;
+    int plate_idx = wipe_tower_object_plate_idx(obj_idx);
     if (wt_mesh.its.vertices.empty()) return int(this->volumes.size() - 1);
 
-    std::vector<Slic3r::ColorRGBA> extruder_colors = GUI::wxGetApp().plater()->get_extruders_colors();
-    GUI::PartPlateList               &ppl              = GUI::wxGetApp().plater()->get_partplate_list();
-    std::vector<int>                  plate_extruders  = ppl.get_plate(plate_idx)->get_extruders(true);
-    std::vector<Slic3r::ColorRGBA>    colors;
-    if (!plate_extruders.empty()) {
-        if (plate_extruders.front() <= extruder_colors.size())
-            colors.push_back(extruder_colors[plate_extruders.front() - 1]);
-        else
-            colors.push_back(extruder_colors[0]);
-    }
+    std::vector<Slic3r::ColorRGBA> colors = wipe_tower_preview_colors(tower_extruders_1based, plate_idx);
     if (colors.empty()) return int(this->volumes.size() - 1);
-    volumes.emplace_back(new GLWipeTowerVolume({colors}));
+    // Orca: make it transparent
+    for (ColorRGBA &color : colors)
+        color.a(0.66f);
+    const size_t           slab_count = colors.size();
+    const bool             show_brim  = render_brim && !brim_mesh.empty();
+    if (show_brim && !colors.empty())
+        colors.push_back(colors.front());
+
+    volumes.emplace_back(new GLWipeTowerVolume(colors));
     GLWipeTowerVolume &v = *dynamic_cast<GLWipeTowerVolume *>(volumes.back());
-    auto mesh = wt_mesh;
-    if (render_brim) {
+    TriangleMesh       mesh = wt_mesh;
+    if (show_brim)
         mesh.merge(brim_mesh);
-    }
-    if (!colors.empty()) {
-        v.model_per_colors.resize(1);
+
+    v.model_per_colors.resize(colors.size());
+    if (slab_count == 1) {
         v.model_per_colors[0].init_from(mesh);
+    } else {
+        const BoundingBoxf3 bb     = wt_mesh.bounding_box();
+        const float         width  = float(bb.size().x());
+        const float         depth  = float(bb.size().y());
+        const float         height = float(bb.size().z());
+        const Vec3f         origin = bb.min.cast<float>();
+        for (size_t i = 0; i < slab_count; ++i) {
+            TriangleMesh color_part = make_cube(width, depth / float(slab_count), height);
+            color_part.translate({ origin.x(), origin.y() + depth * float(i) / float(slab_count), origin.z() });
+            v.model_per_colors[i].init_from(color_part);
+        }
+        if (show_brim)
+            v.model_per_colors[slab_count].init_from(brim_mesh);
     }
     TriangleMesh wipe_tower_shell = mesh.convex_hull_3d();
     v.model.init_from(wipe_tower_shell);
@@ -933,7 +956,7 @@ int GLVolumeCollection::load_real_wipe_tower_preview(
     v.set_volume_rotation(Vec3d(0., 0., (M_PI / 180.) * rotation_angle));
     v.composite_id                             = GLVolume::CompositeID(obj_idx, 0, 0);
     v.geometry_id.first                        = 0;
-    v.geometry_id.second                       = wipe_tower_instance_id().id + (obj_idx - 1000);
+    v.geometry_id.second                       = wipe_tower_instance_id().id + size_t(obj_idx);
     v.is_wipe_tower                            = true;
     v.shader_outside_printer_detection_enabled = !size_unknown;
     return int(volumes.size() - 1);
@@ -1266,34 +1289,32 @@ void GLVolumeCollection::render(GLVolumeCollection::ERenderType       type,
 
 bool GLVolumeCollection::check_wipe_tower_outside_state(const Slic3r::BuildVolume &build_volume, int plate_id) const
 {
-    for (GLVolume *volume : this->volumes) {
-        if (volume->is_wipe_tower) {
-            int wipe_tower_plate_id = volume->composite_id.object_id - 1000;
-            if (wipe_tower_plate_id != plate_id)
-                continue;
-            const std::vector<Vec2d>& printable_area = build_volume.printable_area();
-            Polygon printable_poly = Polygon::new_scale(printable_area);
+    const std::vector<Vec2d>& printable_area = build_volume.printable_area();
+    Polygon printable_poly = Polygon::new_scale(printable_area);
 
-            // multi-extruder
-            Polygons extruder_polys;
-            const std::vector<std::vector<Vec2d>> & extruder_areas = build_volume.extruder_areas();
-            if (!extruder_areas.empty()) {
-                for (size_t i = 0; i < extruder_areas.size(); ++i) {
-                    extruder_polys.emplace_back(Polygon::new_scale(extruder_areas[i]));
-                }
-                extruder_polys = union_(extruder_polys);
-                if (extruder_polys.empty())
-                    return false;
-
-                printable_poly = extruder_polys[0];
-            }
-
-            const BoundingBoxf3 &bbox = volume->transformed_convex_hull_bounding_box();
-            Polygon wipe_tower_polygon = bbox.polygon(true);
-
-            Polygons diff_res = diff(wipe_tower_polygon, printable_poly);
-            return diff_res.empty();
+    // multi-extruder
+    Polygons extruder_polys;
+    const std::vector<std::vector<Vec2d>> & extruder_areas = build_volume.extruder_areas();
+    if (!extruder_areas.empty()) {
+        for (size_t i = 0; i < extruder_areas.size(); ++i) {
+            extruder_polys.emplace_back(Polygon::new_scale(extruder_areas[i]));
         }
+        extruder_polys = union_(extruder_polys);
+        if (extruder_polys.empty())
+            return false;
+
+        printable_poly = extruder_polys[0];
+    }
+
+    for (GLVolume *volume : this->volumes) {
+        if (!volume->is_wipe_tower)
+            continue;
+        if (wipe_tower_object_plate_idx(volume->composite_id.object_id) != plate_id)
+            continue;
+        const BoundingBoxf3 &bbox = volume->transformed_convex_hull_bounding_box();
+        Polygon wipe_tower_polygon = bbox.polygon(true);
+        if (!diff(wipe_tower_polygon, printable_poly).empty())
+            return false;
     }
     return true;
 }

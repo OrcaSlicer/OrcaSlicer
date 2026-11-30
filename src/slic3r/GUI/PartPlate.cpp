@@ -3102,6 +3102,9 @@ std::vector<int> PartPlate::get_extruders(bool conside_custom_gcode, const Dynam
 	// PresetBundle::full_config() and the slicer both reset a print-wide brim filament id past the last slot to the default.
 	const int glb_brim_extr = print_wide_filament(glb_config, "brim_filament_id", filament_count, 0);
 	const bool glb_brim = glb_config.option("brim_type")->getInt() != int(BrimType::btNoBrim);
+	int glb_ironing_extr = glb_config.opt_int("ironing_filament");
+	bool glb_support_ironing = glb_config.opt_bool("support_ironing");
+	int glb_support_ironing_extr = glb_config.opt_int("support_ironing_filament");
 	bool glb_support = glb_config.opt_bool("enable_support");
     glb_support |= glb_config.opt_int("raft_layers") > 0;
 
@@ -3144,6 +3147,19 @@ std::vector<int> PartPlate::get_extruders(bool conside_custom_gcode, const Dynam
                 plate_extruders.push_back(printed_filament(obj_support_extr, filament_count));
             else if (glb_support_extr != 0)
                 plate_extruders.push_back(glb_support_extr);
+
+            bool obj_support_ironing = glb_support_ironing;
+            if (const ConfigOption* ironing_opt = mo->config.option("support_ironing"); ironing_opt != nullptr)
+                obj_support_ironing = ironing_opt->getBool();
+            if (obj_support_ironing) {
+                int obj_support_ironing_extr = 0;
+                if (const ConfigOption* ironing_extr_opt = mo->config.option("support_ironing_filament"); ironing_extr_opt != nullptr)
+                    obj_support_ironing_extr = ironing_extr_opt->getInt();
+                if (obj_support_ironing_extr == 0)
+                    obj_support_ironing_extr = glb_support_ironing_extr;
+                if (obj_support_ironing_extr > 0)
+                    plate_extruders.push_back(obj_support_ironing_extr);
+            }
         }
 
 		int obj_outer_wall_extr = 0;
@@ -3188,6 +3204,8 @@ std::vector<int> PartPlate::get_extruders(bool conside_custom_gcode, const Dynam
 		int obj_top_surface_extr = 0;
 		if (const ConfigOption* top_opt = mo->config.option("top_surface_filament_id"); top_opt != nullptr)
 			obj_top_surface_extr = top_opt->getInt();
+		if (obj_top_surface_extr == 0)
+			obj_top_surface_extr = obj_internal_solid_extr;
 		if (obj_top_surface_extr != 0)
 			plate_extruders.push_back(printed_filament(obj_top_surface_extr, filament_count));
 		else if (glb_top_surface_extr != 0)
@@ -3196,10 +3214,20 @@ std::vector<int> PartPlate::get_extruders(bool conside_custom_gcode, const Dynam
 		int obj_bottom_surface_extr = 0;
 		if (const ConfigOption* bottom_opt = mo->config.option("bottom_surface_filament_id"); bottom_opt != nullptr)
 			obj_bottom_surface_extr = bottom_opt->getInt();
+		if (obj_bottom_surface_extr == 0)
+			obj_bottom_surface_extr = obj_internal_solid_extr;
 		if (obj_bottom_surface_extr != 0)
 			plate_extruders.push_back(printed_filament(obj_bottom_surface_extr, filament_count));
 		else if (glb_bottom_surface_extr != 0)
 			plate_extruders.push_back(glb_bottom_surface_extr);
+
+		int obj_ironing_extr = 0;
+		if (const ConfigOption* ironing_opt = mo->config.option("ironing_filament"); ironing_opt != nullptr)
+			obj_ironing_extr = ironing_opt->getInt();
+		if (obj_ironing_extr == 0)
+			obj_ironing_extr = glb_ironing_extr;
+		if (obj_ironing_extr > 0)
+			plate_extruders.push_back(obj_ironing_extr);
 
 		const ConfigOption* brim_type_opt = mo->config.option("brim_type");
 		if (brim_type_opt != nullptr ? brim_type_opt->getInt() != int(BrimType::btNoBrim) : glb_brim) {
@@ -3268,6 +3296,9 @@ std::vector<int> PartPlate::get_extruders_under_cli(bool conside_custom_gcode, D
 	// The slicer resets a print-wide brim filament id past the last slot to the default.
 	const int glb_brim_extr = print_wide_filament(full_config, "brim_filament_id", filament_count, 0);
 	const bool glb_brim = full_config.option("brim_type")->getInt() != int(BrimType::btNoBrim);
+	int glb_ironing_extr = full_config.opt_int("ironing_filament");
+	bool glb_support_ironing = full_config.opt_bool("support_ironing");
+	int glb_support_ironing_extr = full_config.opt_int("support_ironing_filament");
 
     bool glb_support = full_config.opt_bool("enable_support");
     glb_support |= full_config.opt_int("raft_layers") > 0;
@@ -3317,6 +3348,19 @@ std::vector<int> PartPlate::get_extruders_under_cli(bool conside_custom_gcode, D
                     plate_extruders.push_back(printed_filament(obj_support_extr, filament_count));
                 else if (glb_support_extr != 0)
                     plate_extruders.push_back(glb_support_extr);
+
+                bool obj_support_ironing = glb_support_ironing;
+                if (const ConfigOption* ironing_opt = object->config.option("support_ironing"); ironing_opt != nullptr)
+                    obj_support_ironing = ironing_opt->getBool();
+                if (obj_support_ironing) {
+                    int obj_support_ironing_extr = 0;
+                    if (const ConfigOption* ironing_extr_opt = object->config.option("support_ironing_filament"); ironing_extr_opt != nullptr)
+                        obj_support_ironing_extr = ironing_extr_opt->getInt();
+                    if (obj_support_ironing_extr == 0)
+                        obj_support_ironing_extr = glb_support_ironing_extr;
+                    if (obj_support_ironing_extr > 0)
+                        plate_extruders.push_back(obj_support_ironing_extr);
+                }
             }
 
 			int obj_outer_wall_extr = 0;
@@ -3361,6 +3405,8 @@ std::vector<int> PartPlate::get_extruders_under_cli(bool conside_custom_gcode, D
 			int obj_top_surface_extr = 0;
 			if (const ConfigOption* top_opt = object->config.option("top_surface_filament_id"); top_opt != nullptr)
 				obj_top_surface_extr = top_opt->getInt();
+			if (obj_top_surface_extr == 0)
+				obj_top_surface_extr = obj_internal_solid_extr;
 			if (obj_top_surface_extr != 0)
 				plate_extruders.push_back(printed_filament(obj_top_surface_extr, filament_count));
 			else if (glb_top_surface_extr != 0)
@@ -3369,10 +3415,20 @@ std::vector<int> PartPlate::get_extruders_under_cli(bool conside_custom_gcode, D
 			int obj_bottom_surface_extr = 0;
 			if (const ConfigOption* bottom_opt = object->config.option("bottom_surface_filament_id"); bottom_opt != nullptr)
 				obj_bottom_surface_extr = bottom_opt->getInt();
+			if (obj_bottom_surface_extr == 0)
+				obj_bottom_surface_extr = obj_internal_solid_extr;
 			if (obj_bottom_surface_extr != 0)
 				plate_extruders.push_back(printed_filament(obj_bottom_surface_extr, filament_count));
 			else if (glb_bottom_surface_extr != 0)
 				plate_extruders.push_back(glb_bottom_surface_extr);
+
+			int obj_ironing_extr = 0;
+			if (const ConfigOption* ironing_opt = object->config.option("ironing_filament"); ironing_opt != nullptr)
+				obj_ironing_extr = ironing_opt->getInt();
+			if (obj_ironing_extr == 0)
+				obj_ironing_extr = glb_ironing_extr;
+			if (obj_ironing_extr > 0)
+				plate_extruders.push_back(obj_ironing_extr);
 
 			const ConfigOption* brim_type_opt = object->config.option("brim_type");
 			if (brim_type_opt != nullptr ? brim_type_opt->getInt() != int(BrimType::btNoBrim) : glb_brim) {

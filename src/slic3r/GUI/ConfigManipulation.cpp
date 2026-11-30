@@ -604,6 +604,24 @@ void ConfigManipulation::update_print_fff_config(DynamicPrintConfig* config, con
         }
     }
 
+    // Orca: the multimaterial tower splits the rectangular footprint into a shell ring and a core,
+    // so the cone and rib walls (which change the outline per layer) cannot carry it.
+    if (config->opt_bool("enable_prime_tower") && config->opt_bool("prime_tower_multimaterial") &&
+        config->opt_enum<WipeTowerWallType>("wipe_tower_wall_type") != WipeTowerWallType::wtwRectangle) {
+        DynamicPrintConfig new_conf = *config;
+        new_conf.set_key_value("wipe_tower_wall_type", new ConfigOptionEnum<WipeTowerWallType>(WipeTowerWallType::wtwRectangle));
+        apply(config, &new_conf);
+    }
+
+    // Independent towers and the multimaterial shell/core tower cannot run together: one
+    // splits the footprint, the other prints a whole tower per filament.
+    if (config->opt_bool("enable_prime_tower") && config->opt_bool("prime_tower_independent") &&
+        config->opt_bool("prime_tower_multimaterial")) {
+        DynamicPrintConfig new_conf = *config;
+        new_conf.set_key_value("prime_tower_multimaterial", new ConfigOptionBool(false));
+        apply(config, &new_conf);
+    }
+
     // Check "enable_support" and "overhangs" relations only on global settings level
     if (is_global_config && config->opt_bool("enable_support")) {
         // Ask only once.
@@ -1120,7 +1138,7 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
     bool can_ironing_support = have_raft || (have_support_material && config->opt_int("support_interface_top_layers") > 0);
     toggle_field("support_ironing", can_ironing_support, -1, _L("Enable a raft, or enable supports with top interface layers, to use support ironing."));
     bool has_support_ironing = can_ironing_support && config->opt_bool("support_ironing");
-    for (auto el : {"support_ironing_pattern", "support_ironing_flow", "support_ironing_spacing" })
+    for (auto el : {"support_ironing_pattern", "support_ironing_flow", "support_ironing_spacing", "support_ironing_filament" })
         toggle_line(el, has_support_ironing, -1, _L("Enable support ironing with a raft or top support interface layers to show this setting."));
     // Orca: Force solid support interface when using support ironing
     toggle_field("support_interface_spacing", have_support_material && have_support_interface && !has_support_ironing, -1,
@@ -1161,7 +1179,7 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
                  !have_support_material ? support_reason : _L("Add a raft or choose a tree support style other than Slim or Strong to edit first layer expansion."));
 
     bool has_ironing = (config->opt_enum<IroningType>("ironing_type") != IroningType::NoIroning);
-    for (auto el : { "ironing_pattern", "ironing_flow", "ironing_spacing", "ironing_angle", "ironing_inset", "ironing_angle_fixed" })
+    for (auto el : { "ironing_pattern", "ironing_flow", "ironing_spacing", "ironing_angle", "ironing_inset", "ironing_angle_fixed", "ironing_filament" })
         toggle_line(el, has_ironing, -1, _L("Enable ironing to use this setting."));
     bool has_rectilinear_ironing = (config->opt_enum<InfillPattern>("ironing_pattern") == InfillPattern::ipRectilinear);
     for (auto el : {"ironing_angle", "ironing_angle_fixed"})
@@ -1172,6 +1190,27 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
     bool has_zaa = config->opt_bool("zaa_enabled");
     for (auto el : {"zaa_minimize_perimeter_height", "zaa_min_z", "zaa_dont_alternate_fill_direction", "ironing_expansion"})
         toggle_line(el, has_zaa, -1, _L("Enable Z contouring to use this setting."));
+
+    const bool wave_on = config->opt_bool("wave_overhangs");
+    for (const char *key : {
+            "wave_overhangs_instead_of_bridges", "wave_overhang_outer_perimeters", "wave_overhang_flow_mm3_per_mm",
+            "wave_overhang_end_retract_length", "wave_overhang_print_speed", "wave_overhang_perimeter_speed",
+            "wave_overhang_travel_speed", "wave_overhang_fan_speed", "wave_overhang_aux_fan_speed",
+            "wave_overhang_nozzle_temp", "wave_overhang_min_wave_time", "wave_overhang_min_layer_time",
+            "wave_overhang_floor_layers", "wave_overhang_floor_perimeter_speed", "wave_overhang_floor_speed_ramp",
+            "wave_overhang_floor_use_hilbert", "wave_overhang_min_length", "wave_overhang_max_iterations",
+            "wave_overhang_seam_mode", "wave_overhang_debug_gcode", "support_remaining_areas_after_wave_overhangs",
+            "wave_overhang_pattern", "wave_overhang_perimeter_overlap", "wave_overhang_minimum_width",
+            "wave_overhang_line_spacing", "wave_overhang_spacing_mode", "wave_overhang_min_new_area",
+            "wave_overhang_corner_taper_enable", "wave_overhang_min_angle"})
+        toggle_line(key, wave_on);
+    const bool wave_corners = wave_on && config->opt_bool("wave_overhang_corner_taper_enable");
+    for (const char *key : {"wave_overhang_line_spacing_corner", "wave_overhang_corner_taper_distance", "wave_overhang_corner_angle_threshold"})
+        toggle_line(key, wave_corners);
+    const bool wave_hilbert = wave_on && config->opt_bool("wave_overhang_floor_use_hilbert");
+    for (const char *key : {"wave_overhang_floor_hilbert_layers", "wave_overhang_floor_hilbert_density",
+                            "wave_overhang_floor_print_speed", "wave_overhang_floor_fan_speed", "wave_overhang_floor_aux_fan_speed"})
+        toggle_line(key, wave_hilbert);
 
     bool have_sequential_printing = (config->opt_enum<PrintSequence>("print_sequence") == PrintSequence::ByObject);
     // for (auto el : { "extruder_clearance_radius", "extruder_clearance_height_to_rod", "extruder_clearance_height_to_lid" })
@@ -1201,8 +1240,12 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
         && preset_bundle->printers.get_edited_preset().config.opt_bool("enable_belt_purge_tower");
     toggle_line("belt_purge_tower_width", have_belt_purge_tower, -1, _L("Enable the belt purge tower in the belt printer settings to use this setting."));
     const wxString prime_tower_reason = _L("Enable the prime tower on a non-belt printer to use this setting.");
-    for (auto el : {"prime_tower_width", "prime_tower_brim_width", "prime_tower_skip_points", "wipe_tower_wall_type", "prime_tower_infill_gap","prime_tower_enable_framework", "enable_tower_interface_features"})
+    for (auto el : {"prime_tower_width", "prime_tower_brim_width", "prime_tower_brim_object_gap", "prime_tower_brim_flow_ratio", "prime_tower_purge_into_brim", "prime_tower_skip_points", "wipe_tower_wall_type", "prime_tower_infill_gap","prime_tower_enable_framework", "enable_tower_interface_features"})
         toggle_line(el, have_prime_tower && !is_belt_printer, -1, prime_tower_reason);
+
+    const bool purge_into_brim = config->opt_bool("prime_tower_purge_into_brim");
+    toggle_line("prime_tower_brim_object_gap", have_prime_tower && !is_belt_printer && !purge_into_brim, -1,
+                _L("Brim-object gap is not used when Purge into brim is enabled."));
 
     toggle_line("enable_tower_interface_cooldown_during_tower",
                 have_prime_tower && !is_belt_printer && config->opt_bool("enable_tower_interface_features"), -1, _L("Enable the prime tower and tower interface features on a non-belt printer to use this setting."));
@@ -1211,11 +1254,24 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
 
     for (auto el : {"wipe_tower_rotation_angle", "wipe_tower_cone_angle",
                     "wipe_tower_extra_spacing", "wipe_tower_max_purge_speed",
+                    "prime_tower_acceleration",
                     "wipe_tower_bridging", "wipe_tower_extra_flow"})
             toggle_line(el, have_prime_tower && supports_wipe_tower_2 && !is_belt_printer, -1, _L("Enable the prime tower and select wipe tower Type 2 on a non-Bambu, non-belt printer."));
 
     // Orca: both tower generators skip sparse layers, so this is not a wipe tower 2 exclusive.
     toggle_line("wipe_tower_no_sparse_layers", have_prime_tower && !is_belt_printer, -1, prime_tower_reason);
+    toggle_line("wipe_tower_use_first_layer_height",
+                have_prime_tower && !is_belt_printer && supports_wipe_tower_2 && config->opt_bool("wipe_tower_no_sparse_layers"), -1, prime_tower_reason);
+
+    // Orca: the multimaterial tower splits the tower footprint into a shell and a core region,
+    // which only the rectangular wall provides; it is generated by WipeTower2 only.
+    const bool have_multimaterial_tower = config->opt_bool("prime_tower_multimaterial");
+    const bool have_independent_towers  = config->opt_bool("prime_tower_independent");
+    toggle_line("prime_tower_multimaterial", have_prime_tower && !is_belt_printer && supports_wipe_tower_2 && !have_independent_towers, -1, prime_tower_reason);
+    toggle_line("prime_tower_independent", have_prime_tower && !is_belt_printer && supports_wipe_tower_2 && !have_multimaterial_tower, -1, prime_tower_reason);
+    const bool independent_active = have_prime_tower && !is_belt_printer && supports_wipe_tower_2 && have_independent_towers && !have_multimaterial_tower;
+    toggle_line("prime_tower_group_by_material", independent_active, -1, prime_tower_reason);
+    toggle_line("prime_tower_independent_full_height", independent_active, -1, prime_tower_reason);
     // Dropping the sparse layers outright leaves nothing to combine, so the two are exclusive.
     toggle_line("wipe_tower_sparse_layers_combination", have_prime_tower && !is_belt_printer && !config->opt_bool("wipe_tower_no_sparse_layers"), -1, _L("Enable the prime tower on a non-belt printer and turn off skipping sparse tower layers to use layer combination."));
 
@@ -1227,6 +1283,7 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
     toggle_line("wipe_tower_rib_width", have_rib_wall, -1, rib_wall_reason);
     toggle_line("wipe_tower_fillet_wall", have_rib_wall, -1, rib_wall_reason);
     toggle_field("prime_tower_width", have_prime_tower && !have_rib_wall && !is_belt_printer, -1, _L("Enable the prime tower on a non-belt printer and choose a wall type other than Rib to edit tower width."));
+    toggle_field("wipe_tower_wall_type", !(have_prime_tower && supports_wipe_tower_2 && have_multimaterial_tower), -1, prime_tower_reason);
 
     toggle_line("single_extruder_multi_material_priming", !bSEMM && have_prime_tower && supports_wipe_tower_2 && !is_belt_printer, -1, _L("Enable a Type 2 prime tower on a non-Bambu, non-belt printer and disable single extruder multimaterial mode."));
 

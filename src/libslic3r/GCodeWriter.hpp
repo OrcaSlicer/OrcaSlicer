@@ -96,7 +96,10 @@ public:
     // SoftFever NOTE: the returned speed is mm/minute
     double      get_current_speed() const { return m_current_speed;}
     std::string travel_to_xy(const Vec2d &point, const std::string &comment = std::string());
+    // Orca: wave-overhang travel speed override (mm/s). 0 = use config.
+    std::string travel_to_xy(const Vec2d &point, double speed_override, const std::string &comment = std::string());
     std::string travel_to_xyz(const Vec3d &point, const std::string &comment = std::string(), bool force_z = false);
+    std::string travel_to_xyz(const Vec3d &point, double speed_override, const std::string &comment = std::string(), bool force_z = false);
     // Physical Z range which travel_to_xyz() will emit without mutating writer state.
     // This includes an existing lift or a pending lazy lift.
     std::pair<double, double> planned_travel_z(const Vec3d &point, bool force_z = false) const;

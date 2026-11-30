@@ -33,6 +33,7 @@
 
 #include "GCode/TimelapsePosPicker.hpp"
 #include "libslic3r_version.h"
+#include "Geometry.hpp"
 
 #include <cstddef>
 #include <limits>
@@ -110,7 +111,9 @@ public:
         const std::vector<WipeTower::ToolChangeResult>              &priming,
         const std::vector<std::vector<WipeTower::ToolChangeResult>> &tool_changes,
         const WipeTower::ToolChangeResult                           &final_purge,
-        const std::vector<unsigned int>                             &slice_used_filaments) :
+        const std::vector<unsigned int>                             &slice_used_filaments,
+        // Printable area in plate-local coordinates (project config positions are plate-local).
+        const Polygons                                              &printable_area_plate_local) :
         m_left(/*float(print_config.wipe_tower_x.value)*/ 0.f),
         m_right(float(/*print_config.wipe_tower_x.value +*/ print_config.prime_tower_width.value)),
         m_wipe_tower_pos(float(print_config.wipe_tower_x.get_at(plate_idx)), float(print_config.wipe_tower_y.get_at(plate_idx))),
@@ -126,8 +129,14 @@ public:
         m_enable_wrapping_detection(print_config.enable_wrapping_detection && (print_config.wrapping_exclude_area.values.size() > 2) && (slice_used_filaments.size() <= 1)),
         m_is_first_print(true),
         m_print_config(&print_config),
+        m_plate_idx(plate_idx),
         m_last_wipe_tower_print_z(print_config.z_offset.value),
-        m_sparse_layers_skipped(wipe_tower_sparse_layers_skipped(print_config))
+        m_sparse_layers_skipped(wipe_tower_sparse_layers_skipped(print_config)),
+        m_independent_towers(print_config.prime_tower_independent && !print_config.prime_tower_multimaterial),
+        m_independent_last_z(print_config.filament_colour.values.size(), print_config.z_offset.value),
+        m_independent_z_layer(print_config.filament_colour.values.size(), -1),
+        m_sparse_layers_combined(wipe_tower_sparse_layers_combined(print_config)),
+        m_printable_area_local(printable_area_plate_local)
     {
         // Precomputed rather than accumulated while emitting, so that the clearance validator and
         // the emitter cannot disagree about where the compacted tower sits on any given layer.
@@ -141,9 +150,7 @@ public:
     }
 
     std::string prime(GCode &gcodegen);
-    void next_layer() { ++ m_layer_idx; m_tool_change_idx = 0; m_layer_joined = false; }
-    // The next object layer joined the current tower layer, so its purges print down at that layer's z.
-    void join_layer() { m_layer_joined = true; }
+    void next_layer() { ++ m_layer_idx; m_tool_change_idx = 0; }
     std::string tool_change(GCode &gcodegen, int extruder_id, bool finish_layer);
     bool is_empty_wipe_tower_gcode(GCode &gcodegen, int extruder_id, bool finish_layer);
     std::string finalize(GCode &gcodegen);
@@ -156,16 +163,62 @@ public:
     void set_wipe_tower_depth(float depth) { m_wipe_tower_depth = depth; }
     void set_wipe_tower_bbx(const BoundingBoxf & bbx) { m_wipe_tower_bbx = bbx; }
     void set_rib_offset(const Vec2f &rib_offset) { m_rib_offset = rib_offset; }
+    // Clamp the tower position into the printable area. Call after set_wipe_tower_bbx() so
+    // the real first-layer footprint (brim and rib flare included) is known.
+    void clamp_wipe_tower_pos_to_printable();
 
 private:
     WipeTowerIntegration& operator=(const WipeTowerIntegration&);
     std::string append_tcr(GCode &gcodegen, const WipeTower::ToolChangeResult &tcr, int new_extruder_id, double z = -1.) const;
+    std::string tower_height_tag(GCode &gcodegen, const WipeTower::ToolChangeResult &tcr, const std::string &tcr_gcode) const;
     Polyline generate_path_to_wipe_tower(const Point &start_pos, const Point &end_pos, const BoundingBox &avoid_polygon, const Polygons &bed_polygons) const;
     std::string append_tcr2(GCode &gcodegen, const WipeTower::ToolChangeResult &tcr, int new_extruder_id, double z = -1.) const;
-    std::string travel_to_tower_gap(GCode &gcodegen, const Point &route_start, const Point &start_wipe_pos) const;
-    Vec2f transform_wt2_pt(const Vec2f &pt) const;
-    // The current tower layer's z in the G-code frame, where a joined layer prints its purges.
-    double joined_tower_z() const { return m_tool_changes[m_layer_idx].front().print_z + m_print_config->z_offset.value; }
+    std::string travel_to_tower_gap(GCode &gcodegen, const Point &route_start, const Point &start_wipe_pos, const Vec2f &tower_pos) const;
+    Vec2f transform_wt2_pt(const Vec2f &pt) const { return transform_wt2_pt(pt, m_wipe_tower_pos); }
+    Vec2f transform_wt2_pt(const Vec2f &pt, const Vec2f &tower_pos) const;
+    Vec2f tcr_tower_pos(const WipeTower::ToolChangeResult &tcr) const
+    {
+        if (tcr.has_tower_pos) {
+            Vec2f stored;
+            if (tcr.tower_filament >= 0 &&
+                independent_wipe_tower_stored_pos(m_print_config->independent_wipe_tower_x.values,
+                                                  m_print_config->independent_wipe_tower_y.values,
+                                                  independent_wipe_tower_pos_index(m_plate_idx, tcr.tower_filament), stored))
+                // A stored (dragged) position still has to stay on the bed, exactly like the
+                // generation-time layout clamps it.
+                return clamp_tower_pos_to_printable(stored);
+            return tcr.tower_pos;
+        }
+        return m_wipe_tower_pos;
+    }
+    // Translate a candidate tower corner so the tower footprint (the first-layer bounding
+    // box, rotated as configured) fits the printable area; returns the input when the bed
+    // outline is unavailable.
+    Vec2f clamp_tower_pos_to_printable(const Vec2f &pos) const
+    {
+        if (m_printable_area_local.empty())
+            return pos;
+        float width  = float(m_wipe_tower_bbx.max.x() - m_wipe_tower_bbx.min.x());
+        float depth  = float(m_wipe_tower_bbx.max.y() - m_wipe_tower_bbx.min.y());
+        float x0     = float(m_wipe_tower_bbx.min.x());
+        float y0     = float(m_wipe_tower_bbx.min.y());
+        if (!(width > 0.f) || !(depth > 0.f)) {
+            width = m_right - m_left;
+            depth = m_wipe_tower_depth;
+            x0 = y0 = 0.f;
+        }
+        if (!(width > 0.f) || !(depth > 0.f))
+            return pos;
+        Polygon rect;
+        rect.points.emplace_back(Point::new_scale(x0, y0));
+        rect.points.emplace_back(Point::new_scale(x0 + width, y0));
+        rect.points.emplace_back(Point::new_scale(x0 + width, y0 + depth));
+        rect.points.emplace_back(Point::new_scale(x0, y0 + depth));
+        rect.rotate(Geometry::deg2rad(m_wipe_tower_rotation));
+        rect.translate(Point::new_scale(pos.x(), pos.y()));
+        return pos + WipeTower::move_box_inside_polygon(get_extents(rect), m_printable_area_local,
+                                                        scaled<coord_t>(WIPE_TOWER_MARGIN));
+    }
     Polygons shared_printable_area(GCode &gcodegen) const;
 
     // Postprocesses gcode: rotates and moves G1 extrusions and returns result
@@ -173,7 +226,7 @@ private:
     // Left / right edges of the wipe tower, for the planning of wipe moves.
     const float                                                  m_left;
     const float                                                  m_right;
-    const Vec2f                                                  m_wipe_tower_pos;
+    Vec2f                                                        m_wipe_tower_pos;
     const float                                                  m_wipe_tower_rotation;
     std::vector<Vec2d>                                           m_extruder_offsets;
 
@@ -185,7 +238,6 @@ private:
     int                                                          m_layer_idx;
     int                                                          m_tool_change_idx;
     double                                                       m_last_wipe_tower_print_z;
-    bool                                                         m_layer_joined = false;
 
     // BBS
     Vec3d                                                        m_plate_origin;
@@ -194,14 +246,26 @@ private:
     bool                                                         m_enable_wrapping_detection;
     bool                                                         m_is_first_print;
     const PrintConfig *                                          m_print_config;
+    const int                                                    m_plate_idx;
     float                                                        m_wipe_tower_depth;
     BoundingBoxf                                                 m_wipe_tower_bbx;
     Vec2f                                                        m_rib_offset{Vec2f(0, 0)};
     // wipe_tower_no_sparse_layers, as answered by the shared compaction rule rather than by the raw
     // option: smooth timelapse and wrapping detection keep a tower on every layer regardless.
     const bool                                                   m_sparse_layers_skipped;
+    // Combined tower layers are thicker than the object layer they sit on, the only case where the
+    // tower's height is not the one process_layer already declared.
+    const bool                                                   m_sparse_layers_combined;
     // Print z of the compacted tower per planned layer. Empty when the tower is not compacted.
     std::vector<float>                                           m_compacted_tower_z;
+    const bool                                                   m_independent_towers;
+    // Compacted print z per independent tower (indexed by group id = tower_filament), and the
+    // print layer it was last raised on, so a tower rises once per layer however many filaments
+    // of its group purge into it.
+    std::vector<double>                                          m_independent_last_z;
+    std::vector<int>                                             m_independent_z_layer;
+    // Printable area outline in plate-local coordinates, for clamping tower positions.
+    Polygons                                                     m_printable_area_local;
 };
 
 class ColorPrintColors
@@ -239,6 +303,7 @@ public:
         m_layer_index(-1),
         m_layer(nullptr),
         m_object_layer_over_raft(false),
+        m_support_interface_cache_layer(nullptr),
         //m_volumetric_speed(0),
         m_last_pos_defined(false),
         m_last_extrusion_role(erNone),
@@ -306,6 +371,9 @@ public:
     void            apply_print_config(const PrintConfig &print_config);
 
     std::string     travel_to(const Point& point, ExtrusionRole role, std::string comment, double z = DBL_MAX);
+    // While a Type2 prime-tower block is being written, travel_to / extrude use this instead of the
+    // normal travel/print accelerations. 0 = no override.
+    void            set_prime_tower_acceleration_override(unsigned int accel) { m_wipe_tower_acceleration = accel; }
     bool            needs_retraction(const Polyline& travel, ExtrusionRole role, LiftType& lift_type);
     std::string     retract(bool toolchange = false, bool is_last_retraction = false, LiftType lift_type = LiftType::NormalLift, bool apply_instantly = false, ExtrusionRole role = erNone);
     // extra_retract forwards a PETG pre-extrusion over-extrusion; default 0 -> identical to the plain deretract.
@@ -603,8 +671,11 @@ protected:
     {
         ObjectByExtruder() : support(nullptr), support_extrusion_role(erNone) {}
         const ExtrusionEntityCollection  *support;
-        // erSupportMaterial / erSupportMaterialInterface / erSupportTransition or erMixed.
+        // erSupportMaterial / erSupportMaterialInterface / erSupportTransition, erIroning or erMixed.
         ExtrusionRole                     support_extrusion_role;
+        // Set when support ironing shares this group's extruder, so the group emits the ironing pass too.
+        // A dedicated erIroning group prints it via its role instead.
+        bool                              prints_ironing = false;
 
         struct Island
         {
@@ -832,11 +903,6 @@ protected:
     bool                                m_enable_extrusion_role_markers;
     // Keeps track of the last extrusion role passed to the processor
     ExtrusionRole                       m_last_processor_extrusion_role;
-    // Orca: the last extruded wall is an outer wall with retract_after_outer_wall on,
-    // so the next travel ignores the retraction threshold
-    bool                                m_retract_after_last_path { false };
-    // Orca: the next extruded path starts an outer wall on an overhang; tag it for the preview.
-    bool                                m_outer_overhang_tag_pending{false};
     // How many times will change_layer() be called?
     // change_layer() will update the progress bar.
     unsigned int                        m_layer_count;
@@ -847,6 +913,11 @@ protected:
     const Layer*                        m_layer;
     // m_layer is an object layer and it is being printed over raft surface.
     bool                                m_object_layer_over_raft;
+    // Support interface slowdown: polygons of the support interface layers directly below
+    // m_layer, inflated by the configured proximity distance. Cached per layer.
+    const Layer*                        m_support_interface_cache_layer;
+    Polygons                            m_support_interface_polys;
+    const Polygons&                     support_interface_polys_below();
     //double                              m_volumetric_speed;
     // Support for the extrusion role markers. Which marker is active?
     ExtrusionRole                       m_last_extrusion_role;
@@ -873,6 +944,13 @@ protected:
 
     Point3                              m_last_pos;
     bool                                m_last_pos_defined;
+
+    // Orca: true while _extrude() handles a wave-overhang path (travel speed override).
+    bool                                m_inside_wave_overhang = false;
+    double                              m_wave_layer_accumulated_time = 0.;
+    double                              m_wave_layer_min_time         = 0.;
+    int                                 m_wave_temp_tool              = -1;
+    int                                 m_wave_temp_restore           = 0;
 
     struct ToolchangePositionState
     {
@@ -957,6 +1035,7 @@ protected:
     double   m_sub_layer_flow_ratio = 0.0;
     double   m_sub_layer_height     = 0.0;
     bool m_need_change_layer_lift_z = false;
+    unsigned int m_wipe_tower_acceleration = 0;
     int m_start_gcode_filament = -1;
     std::string m_filament_instances_code;
 
@@ -984,12 +1063,6 @@ protected:
 
     // The last extrusion segment was inside the belt's first-layer fan band (see _extrude()).
     bool m_belt_in_band{false};
-    // The path that the travel being emitted leads to, for the writer's first-layer test on a
-    // belt; null for any other travel.
-    const ExtrusionPath *m_belt_travel_target{nullptr};
-    // For a path cut at the edges of the bands above a belt (see _extrude()), the length, mm,
-    // of the uncut line each of its lines comes from; null for any other path.
-    const std::vector<double> *m_belt_uncut_line_lengths{nullptr};
 
     std::set<unsigned int>                  m_initial_layer_extruders;
     std::vector<std::vector<unsigned int>>  m_sorted_layer_filaments;
@@ -1000,18 +1073,8 @@ protected:
     void update_layer_related_config(int layer_id);
 
     double      calc_max_volumetric_speed(const double layer_height, const double line_width, const std::string co_str);
+    std::string wave_temp_restore_gcode();
     std::string _extrude(const ExtrusionPath &path, const std::string &path_description = "", double speed = -1);
-    ExtrusionPaths belt_cut_at_band_edges(const ExtrusionPath &path, std::vector<std::vector<double>> &uncut_line_lengths) const;
-    // _extrude() of a path that stays in one band above the belt (see belt_cut_at_band_edges()).
-    std::string _extrude_piece(const ExtrusionPath &path, const std::string &path_description, double speed);
-    // First point of the path in the slicing frame, for the per-point first-layer test.
-    Vec3d path_slicing_point(const ExtrusionPath &path) const;
-    // Flow in mm³ per mm the path is extruded with, after the flow ratios (the first layer's when `on_first_layer`).
-    double extrusion_mm3_per_mm(const ExtrusionPath &path, bool on_first_layer) const;
-    // Feed rate of a feature: its linear `speed`, or with volumetric speeds its flow divided by `mm3_per_mm`.
-    double feature_speed(double speed, const ConfigOptionFloatsOrPercentsNullable &volumetric_flow, double mm3_per_mm) const;
-    // Max flow in mm³/s of a path with this role, 0 for no limit.
-    double volumetric_speed_limit(ExtrusionRole role) const;
     bool _needSAFC(const ExtrusionPath &path);
     void print_machine_envelope(GCodeOutputStream& file, Print& print);
     void _print_first_layer_bed_temperature(GCodeOutputStream &file, Print &print, const std::string &gcode, unsigned int first_printing_extruder_id, bool wait);
@@ -1022,12 +1085,10 @@ protected:
     // Per-point first-layer test.  On a belt printer the result depends on the
     // supplied slicing-frame point (its height above the belt); otherwise we
     // delegate to the legacy per-layer test.  This is the entry point used by
-    // per-path call sites in _extrude and by travels, which pass the width of the
-    // extrusion they lead to (see belt_height_above_floor()).  _extrude_piece()
-    // judges a belt path by all of its points (see belt_path_height()).
-    bool on_first_layer(const Vec3d &point_slicing_mm, double width = 0.) const {
+    // per-path call sites in _extrude.
+    bool on_first_layer(const Vec3d &point_slicing_mm) const {
         double h;
-        if (this->belt_height_above_floor(point_slicing_mm, h, width))
+        if (this->belt_height_above_floor(point_slicing_mm, h))
             return h <= m_config.initial_layer_print_height.value + EPSILON;
         return on_first_layer();
     }
@@ -1036,13 +1097,11 @@ protected:
     // first_layer_band_mm() units; otherwise it is the legacy slicing layer index.
     int effective_layer_index_for_point(const Vec3d &point_slicing_mm) const {
         double h;
-        if (this->belt_height_above_floor(point_slicing_mm, h))
-            return this->belt_band_index(h);
+        if (this->belt_height_above_floor(point_slicing_mm, h)) {
+            const double lh = this->first_layer_band_mm();
+            return h <= 0. ? 0 : int(std::floor(h / lh));
+        }
         return on_first_layer() ? 0 : layer_id();
-    }
-    // The effective layer index of a height above the belt.
-    int belt_band_index(double height_mm) const {
-        return height_mm <= 0. ? 0 : int(std::floor(height_mm / this->first_layer_band_mm()));
     }
 
     // Band thickness for the *effective layer index*: one first layer height, so
@@ -1059,17 +1118,7 @@ protected:
     // parameters (belt_floor_shear_factor / _from_axis / _z_shift) -- the same
     // description the support generator uses, independent of every remap and
     // back-transform.
-    //
-    // With `width`, the point is the nozzle over an extrusion that wide, and the height
-    // is taken above the highest belt under the bead: the belt rises across it, so the
-    // wall of a tilted layer that rests on the belt has its nozzle half a layer plus
-    // half its width x tan(tilt) up, more than one first layer at 45 degrees.
-    bool belt_height_above_floor(const Vec3d &point_slicing_mm, double &height_mm, double width = 0.) const;
-    // Height above the belt of a point of `path` on the layer being emitted, with the nozzle
-    // over the path's bead and the Z offset of a contoured path; false when this is not a belt
-    // print.  A brim line rests on the belt by construction, however narrow the spacing of the
-    // bands makes its bead, so it is at 0.
-    bool belt_path_height(const ExtrusionPath &path, const Point3 &p, double &height_mm) const;
+    bool belt_height_above_floor(const Vec3d &point_slicing_mm, double &height_mm) const;
     // 1 / 0 / -1: the object layer is entirely past the first-layer band above the
     // belt / reaches into it / the belt surface is not known for it.
     int  belt_layer_past_first_layer_band(const Layer *object_layer) const;

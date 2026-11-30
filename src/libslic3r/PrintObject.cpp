@@ -557,6 +557,13 @@ void PrintObject::make_perimeters()
     m_typed_slices = false;
     anchor_bridges_in_neighbours(m_layers, [this]() { m_print->throw_if_canceled(); });
 
+    // Orca: wave-overhang footprints are appended to by LayerRegion::make_perimeters, so drop the
+    // ones left over from a previous run (layers survive when only the walls are invalidated).
+    for (Layer *layer : m_layers) {
+        layer->wave_overhang_floor_polygons.clear();
+        layer->wave_overhang_covered_polygons.clear();
+    }
+
     // compare each layer to the one below, and mark those slices needing
     // one additional inner perimeter, like the top of domed objects-
 
@@ -809,6 +816,21 @@ void PrintObject::prepare_infill()
     // the following step needs to be done before combination because it may need
     // to remove only half of the combined infill
     this->bridge_over_infill();
+    m_print->throw_if_canceled();
+
+    // Orca: authoritative wave-overhang floor-layer pass. MUST run LAST after
+    // every surface-classification stage (process_external_surfaces,
+    // clip_fill_surfaces, bridge_over_infill) — each of those can re-promote
+    // the wave shadow area into solid/bridge/internal-bridge.
+    this->apply_wave_overhang_floor_layer_authority();
+    m_print->throw_if_canceled();
+
+    // Orca: wave-overhang bridge suppression (when "instead of bridges" is enabled).
+    this->apply_wave_overhang_bridge_suppression();
+    m_print->throw_if_canceled();
+
+    // Orca: tag perimeters in wave/floor layers for wall-speed overrides in G-code.
+    this->tag_wave_overhang_perimeters();
     m_print->throw_if_canceled();
 
     // combine fill surfaces to honor the "infill every N layers" option
@@ -1706,6 +1728,7 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "internal_solid_filament_id"
             || opt_key == "top_surface_filament_id"
             || opt_key == "bottom_surface_filament_id"
+            || opt_key == "ironing_filament"
             || opt_key == "sparse_infill_line_width"
             || opt_key == "skin_infill_line_width"
             || opt_key == "skeleton_infill_line_width"
@@ -1903,9 +1926,21 @@ bool PrintObject::invalidate_state_by_config_options(
                opt_key == "flush_into_infill"
             || opt_key == "flush_into_objects"
             || opt_key == "flush_into_support"
+            // Support ironing filament only changes which extruder prints the ironing pass, not the
+            // support geometry, so re-run tool ordering and G-code export without regenerating supports.
+            || opt_key == "support_ironing_filament"
             || opt_key == "belt_purge_tower_object") {
             invalidated |= m_print->invalidate_step(psWipeTower);
             invalidated |= m_print->invalidate_step(psGCodeExport);
+        } else if (opt_key == "support_remaining_areas_after_wave_overhangs") {
+            steps.emplace_back(posPerimeters);
+            steps.emplace_back(posPrepareInfill);
+            steps.emplace_back(posSupportMaterial);
+        } else if (opt_key.rfind("wave_overhang", 0) == 0) {
+            // Wave-overhang options live on PrintRegionConfig; avoid the legacy
+            // invalidate_all_steps() path (stability + correct invalidation scope).
+            steps.emplace_back(posPerimeters);
+            steps.emplace_back(posPrepareInfill);
         } else {
             // for legacy, if we can't handle this option let's invalidate all steps
             this->invalidate_all_steps();
@@ -1997,6 +2032,10 @@ void PrintObject::detect_surfaces_type()
     bool spiral_mode      = this->print()->config().spiral_mode.value;
     bool interface_shells = ! spiral_mode && m_config.interface_shells.value;
     size_t num_layers     = spiral_mode ? std::min(size_t(this->printing_region(0).config().bottom_shell_layers), m_layers.size()) : m_layers.size();
+
+    // Orca: clear stale wave-overhang shadow masks from any prior invocation.
+    for (Layer *l : m_layers)
+        l->wave_overhang_shadow_polygons.clear();
 
     // The regions of a layer do not see each other here, and a layer cut through a fine relief takes far longer than the
     // others, so the regions run next to each other instead of one after another, each still over all layers.
@@ -2444,6 +2483,52 @@ void PrintObject::detect_surfaces_type()
         m_print->throw_if_canceled();
     }
 
+    // === ORCA: Wave-overhang shadow computation ===============================================
+    {
+        bool any_wave = false;
+        int  max_floor_layers = 0;
+        int  max_bottom_shell_layers = 0;
+        int  max_top_shell_layers = 0;
+        for (size_t region_id = 0; region_id < this->num_printing_regions(); ++ region_id) {
+            const PrintRegionConfig &rconf = this->printing_region(region_id).config();
+            if (!rconf.wave_overhangs.value)
+                continue;
+            any_wave = true;
+            max_floor_layers          = std::max(max_floor_layers, rconf.wave_overhang_floor_layers.value);
+            max_bottom_shell_layers   = std::max(max_bottom_shell_layers, rconf.bottom_shell_layers.value);
+            max_top_shell_layers      = std::max(max_top_shell_layers, rconf.top_shell_layers.value);
+        }
+        if (any_wave) {
+            const int shadow_up   = std::max(max_floor_layers, max_bottom_shell_layers);
+            const int shadow_down = max_top_shell_layers;
+            tbb::parallel_for(tbb::blocked_range<size_t>(0, m_layers.size()),
+                [this, shadow_up, shadow_down](const tbb::blocked_range<size_t> &range) {
+                    for (size_t idx_layer = range.begin(); idx_layer < range.end(); ++ idx_layer) {
+                        m_print->throw_if_canceled();
+                        Layer *layer = m_layers[idx_layer];
+
+                        Polygons shadow = std::move(layer->wave_overhang_shadow_polygons);
+                        append(shadow, layer->wave_overhang_floor_polygons);
+                        for (int k = 1; k <= shadow_up; ++k) {
+                            if ((int)idx_layer - k < 0)
+                                break;
+                            append(shadow, m_layers[idx_layer - k]->wave_overhang_floor_polygons);
+                        }
+                        for (int k = 1; k <= shadow_down; ++k) {
+                            if (idx_layer + k >= m_layers.size())
+                                break;
+                            append(shadow, m_layers[idx_layer + k]->wave_overhang_floor_polygons);
+                        }
+                        if (!shadow.empty())
+                            shadow = union_(shadow);
+                        layer->wave_overhang_shadow_polygons = std::move(shadow);
+                    }
+                });
+            m_print->throw_if_canceled();
+        }
+    }
+    // === ORCA: End of wave-overhang shadow computation ========================================
+
     tbb::parallel_for(size_t(0), this->num_printing_regions(), [&](size_t region_id) {
         BOOST_LOG_TRIVIAL(debug) << "Detecting solid surfaces for region " << region_id << " - clipping in parallel - start";
         // Fill in layerm->fill_surfaces by trimming the layerm->slices by the cummulative layerm->fill_surfaces.
@@ -2465,6 +2550,200 @@ void PrintObject::detect_surfaces_type()
 
     // Mark the object to have the region slices classified (typed, which also means they are split based on whether they are supported, bridging, top layers etc.)
     m_typed_slices = true;
+}
+
+// === ORCA: Authoritative wave-overhang floor-layer pass =======================================
+void PrintObject::apply_wave_overhang_floor_layer_authority()
+{
+    bool any_wave = false;
+    for (size_t region_id = 0; region_id < this->num_printing_regions(); ++ region_id)
+        if (this->printing_region(region_id).config().wave_overhangs.value) {
+            any_wave = true;
+            break;
+        }
+    if (!any_wave)
+        return;
+
+    BOOST_LOG_TRIVIAL(info) << "Applying wave-overhang floor-layer authority...";
+
+    for (size_t region_id = 0; region_id < this->num_printing_regions(); ++ region_id) {
+        const PrintRegionConfig &rconf = this->printing_region(region_id).config();
+        if (!rconf.wave_overhangs.value)
+            continue;
+        const int floor_layers = rconf.wave_overhang_floor_layers.value;
+
+        tbb::parallel_for(tbb::blocked_range<size_t>(0, m_layers.size()),
+            [this, region_id, floor_layers](const tbb::blocked_range<size_t> &range) {
+                for (size_t idx_layer = range.begin(); idx_layer < range.end(); ++ idx_layer) {
+                    m_print->throw_if_canceled();
+                    Layer *layer = m_layers[idx_layer];
+                    if (layer->wave_overhang_shadow_polygons.empty())
+                        continue;
+
+                    Polygons own = m_layers[idx_layer]->wave_overhang_floor_polygons;
+                    if (!own.empty())
+                        own = union_(own);
+                    Polygons solid;
+                    for (int d = 1; d <= floor_layers && (int) idx_layer - d >= 0; ++d)
+                        append(solid, m_layers[idx_layer - d]->wave_overhang_floor_polygons);
+                    if (!solid.empty())
+                        solid = union_(solid);
+                    const Polygons solid_only = solid.empty() ? Polygons{} : diff(solid, own);
+                    Polygons covered = own;
+                    append(covered, solid);
+                    if (!covered.empty())
+                        covered = union_(covered);
+
+                    const Polygons &shadow = layer->wave_overhang_shadow_polygons;
+                    LayerRegion    *layerm  = layer->m_regions[region_id];
+                    Surfaces       &surfs   = layerm->fill_surfaces.surfaces;
+                    Surfaces        new_surfaces;
+                    new_surfaces.reserve(surfs.size() + 6);
+                    for (Surface &s : surfs) {
+                        Polygons   p      = to_polygons(s);
+                        ExPolygons inside = intersection_ex(p, shadow, ApplySafetyOffset::Yes);
+                        if (inside.empty()) {
+                            new_surfaces.push_back(std::move(s));
+                            continue;
+                        }
+                        const Polygons    inside_p = to_polygons(inside);
+                        const SurfaceType orig     = s.surface_type;
+                        const bool        is_geometric_face =
+                            orig == stTop || orig == stBottom || orig == stBottomBridge;
+
+                        for (auto &ex_out : union_safety_offset_ex(diff_ex(p, inside_p, ApplySafetyOffset::Yes)))
+                            new_surfaces.emplace_back(orig, std::move(ex_out));
+                        if (!solid_only.empty()) {
+                            const SurfaceType t = is_geometric_face ? orig : stInternalSolid;
+                            for (auto &ex_in : union_safety_offset_ex(intersection_ex(inside_p, solid_only, ApplySafetyOffset::Yes)))
+                                new_surfaces.emplace_back(t, std::move(ex_in));
+                        }
+                        const SurfaceType t = is_geometric_face ? orig : stInternal;
+                        for (auto &ex_in : union_safety_offset_ex(diff_ex(inside_p, covered, ApplySafetyOffset::Yes)))
+                            new_surfaces.emplace_back(t, std::move(ex_in));
+                    }
+                    surfs = std::move(new_surfaces);
+                }
+            });
+        m_print->throw_if_canceled();
+    }
+}
+
+// === ORCA: Wave-overhang bridge suppression ====================================================
+void PrintObject::apply_wave_overhang_bridge_suppression()
+{
+    bool any = false;
+    for (size_t region_id = 0; region_id < this->num_printing_regions(); ++ region_id) {
+        const PrintRegionConfig &rconf = this->printing_region(region_id).config();
+        if (rconf.wave_overhangs.value && rconf.wave_overhangs_instead_of_bridges.value) {
+            any = true;
+            break;
+        }
+    }
+    if (!any)
+        return;
+
+    BOOST_LOG_TRIVIAL(info) << "Applying wave-overhang bridge suppression...";
+
+    for (size_t region_id = 0; region_id < this->num_printing_regions(); ++ region_id) {
+        const PrintRegionConfig &rconf = this->printing_region(region_id).config();
+        if (!rconf.wave_overhangs.value || !rconf.wave_overhangs_instead_of_bridges.value)
+            continue;
+
+        tbb::parallel_for(tbb::blocked_range<size_t>(0, m_layers.size()),
+            [this, region_id](const tbb::blocked_range<size_t> &range) {
+                for (size_t idx_layer = range.begin(); idx_layer < range.end(); ++ idx_layer) {
+                    m_print->throw_if_canceled();
+                    LayerRegion *layerm = m_layers[idx_layer]->m_regions[region_id];
+                    Surfaces    &surfs  = layerm->fill_surfaces.surfaces;
+                    for (Surface &s : surfs) {
+                        if (s.surface_type == stBottomBridge || s.surface_type == stInternalBridge) {
+                            s.surface_type = stInternalSolid;
+                            s.bridge_angle = 0;
+                        }
+                    }
+                }
+            });
+        m_print->throw_if_canceled();
+    }
+}
+
+namespace {
+static void tag_wave_overhang_perimeter_recursive(ExtrusionEntity *ent, bool floor_layer, int8_t distance)
+{
+    if (!ent)
+        return;
+    auto stamp = [floor_layer, distance](ExtrusionPath &p) {
+        if (floor_layer) {
+            p.wave_overhang_floor_perimeter = true;
+            p.wave_overhang_floor_distance  = distance;
+        } else {
+            p.wave_overhang_perimeter = true;
+        }
+    };
+    if (auto *path = dynamic_cast<ExtrusionPath*>(ent))
+        stamp(*path);
+    else if (auto *loop = dynamic_cast<ExtrusionLoop*>(ent))
+        for (ExtrusionPath &p : loop->paths)
+            stamp(p);
+    else if (auto *mp = dynamic_cast<ExtrusionMultiPath*>(ent))
+        for (ExtrusionPath &p : mp->paths)
+            stamp(p);
+    else if (auto *coll = dynamic_cast<ExtrusionEntityCollection*>(ent))
+        for (ExtrusionEntity *child : coll->entities)
+            tag_wave_overhang_perimeter_recursive(child, floor_layer, distance);
+}
+} // namespace
+
+void PrintObject::tag_wave_overhang_perimeters()
+{
+    bool any_wave = false;
+    int  max_floor_layers = 0;
+    for (size_t region_id = 0; region_id < this->num_printing_regions(); ++ region_id) {
+        const PrintRegionConfig &rconf = this->printing_region(region_id).config();
+        if (rconf.wave_overhangs.value) {
+            any_wave = true;
+            max_floor_layers = std::max(max_floor_layers, rconf.wave_overhang_floor_layers.value);
+        }
+    }
+    if (!any_wave)
+        return;
+
+    BOOST_LOG_TRIVIAL(info) << "Tagging wave-overhang perimeters...";
+
+    tbb::parallel_for(tbb::blocked_range<size_t>(0, m_layers.size()),
+        [this, max_floor_layers](const tbb::blocked_range<size_t> &range) {
+            for (size_t idx_layer = range.begin(); idx_layer < range.end(); ++ idx_layer) {
+                m_print->throw_if_canceled();
+                Layer *layer = m_layers[idx_layer];
+                const bool is_wave_layer = !layer->wave_overhang_floor_polygons.empty();
+                const bool in_shadow     = !is_wave_layer && !layer->wave_overhang_shadow_polygons.empty();
+                if (!is_wave_layer && !in_shadow)
+                    continue;
+
+                int8_t distance = 0;
+                if (in_shadow && max_floor_layers > 0) {
+                    const int search_limit = std::min<int>(max_floor_layers, 127);
+                    for (int k = 1; k <= search_limit; ++k) {
+                        if ((int)idx_layer - k < 0)
+                            break;
+                        if (!m_layers[idx_layer - k]->wave_overhang_floor_polygons.empty()) {
+                            distance = static_cast<int8_t>(k);
+                            break;
+                        }
+                    }
+                }
+                const bool is_floor_layer = in_shadow && distance > 0;
+                if (!is_wave_layer && !is_floor_layer)
+                    continue;
+                for (size_t region_id = 0; region_id < this->num_printing_regions(); ++ region_id) {
+                    if (!this->printing_region(region_id).config().wave_overhangs.value)
+                        continue;
+                    LayerRegion *layerm = layer->m_regions[region_id];
+                    tag_wave_overhang_perimeter_recursive(&layerm->perimeters, is_floor_layer, distance);
+                }
+            }
+        });
 }
 
 void PrintObject::process_external_surfaces()
@@ -2659,6 +2938,12 @@ void PrintObject::discover_vertical_shells()
                             }
                             cache.holes = union_(cache.holes);
                         });
+                    if (!layer.wave_overhang_shadow_polygons.empty()) {
+                        if (!cache.bottom_surfaces.empty())
+                            cache.bottom_surfaces = diff(cache.bottom_surfaces, layer.wave_overhang_shadow_polygons);
+                        if (!cache.top_surfaces.empty())
+                            cache.top_surfaces = diff(cache.top_surfaces, layer.wave_overhang_shadow_polygons);
+                    }
                 }
             });
         m_print->throw_if_canceled();
@@ -2815,6 +3100,12 @@ void PrintObject::discover_vertical_shells()
                         // Bottom surfaces.
                         cache.bottom_surfaces = offset(layerm.slices.filter_by_types(surfaces_bottom), top_bottom_expansion);
 //                        append(cache.bottom_surfaces, offset(layerm.fill_surfaces.filter_by_types(surfaces_bottom), top_bottom_expansion));
+                        if (!layer.wave_overhang_shadow_polygons.empty()) {
+                            if (!cache.bottom_surfaces.empty())
+                                cache.bottom_surfaces = diff(cache.bottom_surfaces, layer.wave_overhang_shadow_polygons);
+                            if (!cache.top_surfaces.empty())
+                                cache.top_surfaces = diff(cache.top_surfaces, layer.wave_overhang_shadow_polygons);
+                        }
                         // Holes over all regions. Only collect them once, they are valid for all region_id iterations.
                         if (cache.holes.empty()) {
                             for (size_t region_id = 0; region_id < layer.regions().size(); ++ region_id)
@@ -4358,6 +4649,7 @@ PrintObjectConfig PrintObject::object_config_from_model_object(const PrintObject
     // Clamp invalid extruders to the default extruder (with index 1).
     clamp_exturder_to_default(config.support_filament,           num_extruders);
     clamp_exturder_to_default(config.support_interface_filament, num_extruders);
+    clamp_exturder_to_default(config.support_ironing_filament,   num_extruders);
     if (config.brim_filament_id.value > (int)num_extruders)
         config.brim_filament_id.value = 0;
     return config;
@@ -4492,6 +4784,9 @@ PrintRegionConfig region_config_from_model_volume(const PrintRegionConfig &defau
     clamp_feature_filament_to_valid(config.internal_solid_filament_id, num_extruders);
     clamp_feature_filament_to_valid(config.top_surface_filament_id, num_extruders);
     clamp_feature_filament_to_valid(config.bottom_surface_filament_id, num_extruders);
+    // Ironing keeps "Default" (0) as a real choice, so it only resets when out of range.
+    if (config.ironing_filament.value < 0 || config.ironing_filament.value > int(num_extruders))
+        config.ironing_filament.value = 0;
     if (config.sparse_infill_density.value < 0.00011f)
         // Switch of infill for very low infill rates, also avoid division by zero in infill generator for these very low rates.
         // See GH issue #5910.
@@ -4874,6 +5169,8 @@ void PrintObject::discover_horizontal_shells()
                 for (const Surface &surface : layerm->fill_surfaces.surfaces)
                     if (surface.surface_type == type)
                         polygons_append(solid, to_polygons(surface.expolygon));
+                if (!layer->wave_overhang_shadow_polygons.empty() && !solid.empty())
+                    solid = diff(solid, layer->wave_overhang_shadow_polygons);
                 if (solid.empty())
                     continue;
 //                Slic3r::debugf "Layer %d has %s surfaces\n", $i, ($type == stTop) ? 'top' : 'bottom';

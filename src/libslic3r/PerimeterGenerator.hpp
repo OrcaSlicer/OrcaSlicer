@@ -105,6 +105,8 @@ public:
     SurfaceCollection           *fill_surfaces;
     //BBS
     ExPolygons                  *fill_no_overlap;
+    Polygons                    out_wave_overhang_floor_polygons;
+    Polygons                    out_wave_overhang_covered_polygons;
 
     //BBS
     Flow                        smaller_ext_perimeter_flow;
@@ -170,10 +172,11 @@ public:
 private:
     std::vector<Polygons>     generate_lower_polygons_series(float width);
     void split_top_surfaces(const ExPolygons &orig_polygons, ExPolygons &top_fills, ExPolygons &non_top_polygons, ExPolygons &fill_clip) const;
-    void apply_extra_perimeters(ExPolygons& infill_area);
+    void apply_extra_perimeters(ExPolygons& infill_area, const ExPolygon &island_region);
     void process_no_bridge(Surfaces& all_surfaces, coord_t perimeter_spacing, coord_t ext_perimeter_width);
 
 private:
+    size_t      m_island_loops_begin = 0;
     bool        m_spiral_vase;
     double      m_scaled_resolution;
     double      m_model_rotation_rad;
