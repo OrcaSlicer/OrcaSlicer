@@ -44,10 +44,17 @@ public:
         return 0;
     }
 
+    int disconnect_printer() override
+    {
+        ++disconnects;
+        return 0;
+    }
+
     bool scans;
     bool discovering{false};
     int starts{0};
     int stops{0};
+    int disconnects{0};
     OnMsgArrivedFn discovery_callback;
 
 private:
@@ -355,4 +362,32 @@ TEST_CASE("Every registered agent is a discovery candidate and discovers_on_lan 
     network.sync_discovery(candidates, {});
     CHECK(network.is_discovering("candidate-unselected-scanner"));
     CHECK_FALSE(network.is_discovering("candidate-unselected-quiet"));
+}
+
+TEST_CASE("Only agents handed out for use are disconnected when the cache lets them go", "[NetworkDiscovery]")
+{
+    const CacheGuard guard;
+    NetworkAgentFactory::clear_printer_agent_cache();
+    register_counting_agent("disconnect-discovery-only", true);
+    register_counting_agent("disconnect-selected", true);
+
+    const auto none = [](const std::string&) { return std::shared_ptr<ICloudServiceAgent>(); };
+    const auto candidates = NetworkAgentFactory::get_discovery_candidates(none, "");
+    const auto of = [&](const std::string& id) {
+        for (const auto& agent : candidates)
+            if (agent->get_agent_info().id == id)
+                return std::dynamic_pointer_cast<DiscoverySource>(agent);
+        return std::shared_ptr<DiscoverySource>();
+    };
+    const auto discovery_only = of("disconnect-discovery-only");
+    const auto selected       = of("disconnect-selected");
+    REQUIRE(discovery_only != nullptr);
+    REQUIRE(selected != nullptr);
+
+    // Selecting hands out the cached object and marks it as used.
+    REQUIRE(NetworkAgentFactory::create_printer_agent_by_id("disconnect-selected", nullptr, "") == selected);
+
+    NetworkAgentFactory::clear_printer_agent_cache();
+    CHECK(discovery_only->disconnects == 0);
+    CHECK(selected->disconnects == 1);
 }

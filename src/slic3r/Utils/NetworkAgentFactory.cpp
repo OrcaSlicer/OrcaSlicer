@@ -17,7 +17,9 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <slic3r/GUI/GUI_App.hpp>
 #include <slic3r/GUI/I18N.hpp>
@@ -50,6 +52,27 @@ std::map<std::string, std::shared_ptr<IPrinterAgent>>& get_printer_agent_cache()
 {
     static std::map<std::string, std::shared_ptr<IPrinterAgent>> cache;
     return cache;
+}
+
+// The cached agents handed out by create_printer_agent_by_id(), i.e. selected at least once. Only these
+// are disconnected when the cache lets an agent go: one created only for discovery never connected, and
+// a plugin need not expect disconnect_printer() before connect_printer().
+std::set<std::string>& get_used_printer_agent_ids()
+{
+    static std::set<std::string> used;
+    return used;
+}
+
+// Takes `id` out of the cache, with whether it was ever handed out for use. Call with s_registry_mutex held.
+std::pair<std::shared_ptr<IPrinterAgent>, bool> take_cached_agent(const std::string& id)
+{
+    auto&      cache = get_printer_agent_cache();
+    const auto it    = cache.find(id);
+    if (it == cache.end())
+        return {};
+    std::shared_ptr<IPrinterAgent> agent = std::move(it->second);
+    cache.erase(it);
+    return {std::move(agent), get_used_printer_agent_ids().erase(id) > 0};
 }
 
 std::map<std::pair<std::string, std::string>, std::string>& get_python_printer_agent_ids()
@@ -136,6 +159,14 @@ std::shared_ptr<IPrinterAgent> NetworkAgentFactory::create_printer_agent_by_id(c
                                                                                std::shared_ptr<ICloudServiceAgent> cloud_agent,
                                                                                const std::string& log_dir)
 {
+    return get_or_create_printer_agent(id, std::move(cloud_agent), log_dir, /*for_use=*/true);
+}
+
+std::shared_ptr<IPrinterAgent> NetworkAgentFactory::get_or_create_printer_agent(const std::string&                  id,
+                                                                                std::shared_ptr<ICloudServiceAgent> cloud_agent,
+                                                                                const std::string&                  log_dir,
+                                                                                bool                                for_use)
+{
     std::lock_guard<std::mutex> lock(s_registry_mutex);
 
     // Check cache first
@@ -145,6 +176,8 @@ std::shared_ptr<IPrinterAgent> NetworkAgentFactory::create_printer_agent_by_id(c
         BOOST_LOG_TRIVIAL(info) << "Reusing cached printer agent: " << id;
         if (cloud_agent)
             cache_it->second->set_cloud_agent(cloud_agent);
+        if (for_use)
+            get_used_printer_agent_ids().insert(id);
         return cache_it->second;
     }
 
@@ -161,6 +194,8 @@ std::shared_ptr<IPrinterAgent> NetworkAgentFactory::create_printer_agent_by_id(c
     if (agent) {
         BOOST_LOG_TRIVIAL(info) << "Created and cached printer agent: " << id;
         cache[id] = agent;
+        if (for_use)
+            get_used_printer_agent_ids().insert(id);
     }
     return agent;
 }
@@ -177,7 +212,7 @@ std::vector<std::shared_ptr<IPrinterAgent>> NetworkAgentFactory::get_discovery_c
 
     std::vector<std::shared_ptr<IPrinterAgent>> result;
     for (const std::string& id : registered_ids) {
-        if (auto agent = create_printer_agent_by_id(id, cloud_agent_for ? cloud_agent_for(id) : nullptr, log_dir))
+        if (auto agent = get_or_create_printer_agent(id, cloud_agent_for ? cloud_agent_for(id) : nullptr, log_dir, /*for_use=*/false))
             result.push_back(std::move(agent));
     }
     return result;
@@ -187,13 +222,15 @@ void NetworkAgentFactory::clear_printer_agent_cache()
 {
     // Disconnects and destroys the agents outside the lock, since a destructor waits for its agent's threads
     std::map<std::string, std::shared_ptr<IPrinterAgent>> cache;
+    std::set<std::string>                                 used;
     {
         std::lock_guard<std::mutex> lock(s_registry_mutex);
         cache.swap(get_printer_agent_cache());
+        used.swap(get_used_printer_agent_ids());
     }
-    for (auto& pair : cache) {
-        if (pair.second)
-            pair.second->disconnect_printer();
+    for (auto& [id, agent] : cache) {
+        if (agent && used.count(id) != 0)
+            agent->disconnect_printer();
     }
     cache.clear();
     BOOST_LOG_TRIVIAL(info) << "Printer agent cache cleared";
@@ -346,6 +383,7 @@ void NetworkAgentFactory::register_python_printer_agent(const std::string& plugi
     }
 
     std::shared_ptr<IPrinterAgent> cached_agent;
+    bool                           cached_agent_used = false;
 
     auto reject_conflicting_capability = [plugin_key, capability_name](const std::string& error_message) {
         if (!wxTheApp || GUI::wxGetApp().is_closing())
@@ -426,15 +464,10 @@ void NetworkAgentFactory::register_python_printer_agent(const std::string& plugi
         agents.insert_or_assign(info.id, PrinterAgentInfo(info.id, info.name, plugin_full_ref, std::move(factory)));
         python_agent_ids[capability_key] = info.id;
 
-        auto& cache   = get_printer_agent_cache();
-        auto cache_it = cache.find(info.id);
-        if (cache_it != cache.end()) {
-            cached_agent = std::move(cache_it->second);
-            cache.erase(cache_it);
-        }
+        std::tie(cached_agent, cached_agent_used) = take_cached_agent(info.id);
     }
 
-    if (cached_agent)
+    if (cached_agent && cached_agent_used)
         cached_agent->disconnect_printer();
 
     BOOST_LOG_TRIVIAL(info) << "Registered printer-agent plugin '" << capability_name << "' with agent ID '" << info.id
@@ -471,6 +504,7 @@ void NetworkAgentFactory::deregister_python_printer_agent(const std::string& plu
 {
     std::string agent_id;
     std::shared_ptr<IPrinterAgent> cached_agent;
+    bool                           cached_agent_used = false;
 
     {
         std::lock_guard<std::mutex> lock(s_registry_mutex);
@@ -499,17 +533,12 @@ void NetworkAgentFactory::deregister_python_printer_agent(const std::string& plu
         agent_id = id_it->second;
         python_agent_ids.erase(id_it);
 
-        auto& cache = get_printer_agent_cache();
-        auto cache_it = cache.find(agent_id);
-        if (cache_it != cache.end()) {
-            cached_agent = std::move(cache_it->second);
-            cache.erase(cache_it);
-        }
+        std::tie(cached_agent, cached_agent_used) = take_cached_agent(agent_id);
 
         get_printer_agents().erase(agent_id);
     }
 
-    if (cached_agent)
+    if (cached_agent && cached_agent_used)
         cached_agent->disconnect_printer();
 
     // The GUI may still own the active capability separately from the factory cache. Clear that
