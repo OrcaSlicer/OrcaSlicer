@@ -382,11 +382,12 @@ InfillParams calculate_infill_position_rad(const PrintObject* object,
                                         else
                                             density_add += density_value;
                                     } else if (is_abs_multiline) { // only multiline is set
-                                        if (zone_mark == 'd' && !multiline_empty)
+                                        if (zone_mark == 'd' && !multiline_empty) {
                                             if (multiline_form == '=')
                                                 density_start /= (multiline_value ? multiline_value : 1.);
                                             else // (multiline_form == ':')
                                                 density_start *= multiline_value / multiline_start;
+                                        }
                                     } 
                        
                                 } else if (angle_string.find(cs[0]) != std::string::npos) { // [A-zone] 
