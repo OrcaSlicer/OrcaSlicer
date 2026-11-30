@@ -102,6 +102,8 @@ void NetworkAgent::set_load_error(const std::string& message, const std::string&
 NetworkAgent::NetworkAgent(std::shared_ptr<ICloudServiceAgent> cloud_agent, std::shared_ptr<IPrinterAgent> printer_agent)
     : m_printer_agent(std::move(printer_agent))
 {
+    if (m_printer_agent)
+        m_printer_agent_id = m_printer_agent->get_agent_info().id;
     if (!cloud_agent) {
         BOOST_LOG_TRIVIAL(warning) << "Null cloud agent provided, skipping agent initialization";
         return;
@@ -144,6 +146,33 @@ void NetworkAgent::set_printer_agent(std::shared_ptr<IPrinterAgent> printer_agen
         return;
 
     apply_printer_callbacks(m_printer_agent, m_printer_callbacks);
+}
+
+std::shared_ptr<IPrinterAgent> NetworkAgent::agent_for(const std::string& agent_id) const
+{
+    if (agent_id.empty())
+        return nullptr;
+    if (m_printer_agent && m_printer_agent_id == agent_id)
+        return m_printer_agent;
+    return m_printer_agent_resolver ? m_printer_agent_resolver(agent_id) : nullptr;
+}
+
+bool NetworkAgent::make_agent_live(const std::string& agent_id)
+{
+    if (!agent_id.empty() && m_printer_agent && m_printer_agent_id == agent_id)
+        return true;
+    auto agent = agent_for(agent_id);
+    if (!agent)
+        return false;
+    set_printer_agent(std::move(agent));
+    notify_printer_agent_changed();
+    return true;
+}
+
+void NetworkAgent::notify_printer_agent_changed()
+{
+    if (m_on_printer_agent_changed)
+        m_on_printer_agent_changed();
 }
 
 void* NetworkAgent::get_network_agent() { return BBLNetworkPlugin::instance().get_agent(); }

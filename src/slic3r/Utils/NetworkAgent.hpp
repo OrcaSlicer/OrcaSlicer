@@ -16,6 +16,7 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace Slic3r {
@@ -26,6 +27,8 @@ class IPrinterAgent;
 class BBLNetworkPlugin;
 
 // The NetworkAgent class
+using PrinterAgentResolver = std::function<std::shared_ptr<IPrinterAgent>(const std::string& agent_id)>;
+
 class NetworkAgent
 {
 public:
@@ -67,6 +70,15 @@ public:
     // Shared agent management
     void add_cloud_agent(const std::string& provider, std::shared_ptr<ICloudServiceAgent> agent);
     void set_printer_agent(std::shared_ptr<IPrinterAgent> printer_agent);
+
+    void set_printer_agent_resolver(PrinterAgentResolver resolver) { m_printer_agent_resolver = std::move(resolver); }
+    void set_on_printer_agent_changed_fn(std::function<void()> fn) { m_on_printer_agent_changed = std::move(fn); }
+    // The live agent when its id matches, else the resolver's result, else nullptr.
+    std::shared_ptr<IPrinterAgent> agent_for(const std::string& agent_id) const;
+    // Swaps the live agent to the one with this id. False, with nothing changed, when it can't be resolved.
+    bool make_agent_live(const std::string& agent_id);
+    // Tells the application the live agent changed, for a caller that set it with set_printer_agent().
+    void notify_printer_agent_changed();
     int set_queue_on_main_fn(QueueOnMainFn fn, const std::string& provider = ORCA_CLOUD_PROVIDER);
 
     // Get underlying agent handle from BBLNetworkPlugin
@@ -258,6 +270,8 @@ private:
     std::map<std::string, std::shared_ptr<ICloudServiceAgent>> m_cloud_agents;
     std::shared_ptr<IPrinterAgent> m_printer_agent;
     std::string m_printer_agent_id;
+    PrinterAgentResolver m_printer_agent_resolver;
+    std::function<void()> m_on_printer_agent_changed;
     std::atomic<std::uint64_t> m_user_machine_list_generation{0};
 };
 

@@ -760,6 +760,21 @@ TEST_CASE("Moonraker discovery waits for a complete device identity", "[Moonrake
     REQUIRE(announcement.at("dev_name") == "Test model");
 }
 
+TEST_CASE("Moonraker announces no device for a printer connected under another agent's preset", "[MoonrakerPrinterAgent][Discovery]")
+{
+    DiscoveryAgent agent("");
+    unsigned announcements = 0;
+    agent.set_on_ssdp_msg_fn([&](std::string) { ++announcements; });
+
+    agent.device_info.dev_id      = "127.0.0.1:7125";
+    agent.device_info.dev_ip      = "127.0.0.1";
+    agent.device_info.base_url    = "http://127.0.0.1:7125";
+    agent.device_info.model_name  = "Another agent's preset model";
+    agent.device_info.preset_host = false;
+    agent.start_discovery(true, false);
+    CHECK(announcements == 0);
+}
+
 TEST_CASE("Moonraker reads the model the printer advertises in server info", "[MoonrakerPrinterAgent][Discovery]")
 {
     FakePrinter printer{Behavior::Silent};

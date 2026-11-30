@@ -239,7 +239,7 @@ CameraStreamMode MediaPlayCtrl::current_mode() const
 
 void MediaPlayCtrl::update_idle_image()
 {
-    if (wxGetApp().preset_bundle && wxGetApp().preset_bundle->is_bbl_vendor())
+    if (is_bbl_agent_selected_printer())
         m_media_ctrl->SetIdleImage(from_u8(resources_dir() + "/images/live_stream_bambu.png"));
     else
         m_media_ctrl->SetIdleImage(from_u8(resources_dir() + "/images/live_stream_default.png"));

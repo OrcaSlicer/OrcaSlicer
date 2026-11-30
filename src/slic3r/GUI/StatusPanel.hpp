@@ -779,6 +779,9 @@ protected:
     void on_set_bed_temp();
     void on_nozzle_temp_kill_focus(wxFocusEvent &event);
     void on_nozzle_temp_set_focus(wxFocusEvent &event);
+    // Whether a nozzle field's focus change marks it as being typed in; see the definition.
+    bool nozzle_focus_counts(const wxFocusEvent& event, bool gaining) const;
+    bool m_fixed_nozzle_fields_bbl{false}; // the preset's vendor was Bambu when the panel was built
     void on_set_nozzle_temp(int nozzle_id);
     void on_set_chamber_temp();
 

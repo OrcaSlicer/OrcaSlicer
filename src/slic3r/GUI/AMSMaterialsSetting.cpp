@@ -84,11 +84,6 @@ namespace Slic3r { namespace GUI {
 
 wxDEFINE_EVENT(EVT_SELECTED_COLOR, wxCommandEvent);
 
-static bool is_bbl_vendor_printer()
-{
-    return wxTheApp != nullptr && wxGetApp().preset_bundle != nullptr && wxGetApp().preset_bundle->is_bbl_vendor();
-}
-
 namespace {
 
 class CustomColorSwatch final : public StaticBox
@@ -728,7 +723,7 @@ void AMSMaterialsSetting::on_select_reset(wxCommandEvent& event) {
             int tray_id = ams_id * 4 + slot_id;
             if (is_virtual_tray()) {
                 tray_id = ams_id;
-                if (is_bbl_vendor_printer() && !obj->is_enable_np) {
+                if (obj->is_bbl_agent_printer() && !obj->is_enable_np) {
                     tray_id = VIRTUAL_TRAY_DEPUTY_ID;
                 }
             }
@@ -991,7 +986,7 @@ void AMSMaterialsSetting::on_select_ok(wxCommandEvent &event)
         }
 
         auto vt_tray = ams_id;
-        if (is_bbl_vendor_printer() && !obj->is_enable_np) {
+        if (obj->is_bbl_agent_printer() && !obj->is_enable_np) {
             vt_tray = VIRTUAL_TRAY_DEPUTY_ID;
         }
 

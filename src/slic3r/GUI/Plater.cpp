@@ -2708,7 +2708,7 @@ bool Sidebar::priv::is_fila_switch_ready()
     auto device_manager = wxGetApp().getDeviceManager();
     if (device_manager == nullptr)
         return false;
-    auto obj = device_manager->get_selected_machine();
+    auto obj = device_manager->get_print_target();
     if (obj == nullptr || !obj->is_online())
         return false;
     auto fila_switch = obj->GetFilaSwitch();
@@ -2856,7 +2856,7 @@ static std::vector<int> sidebar_dual_tool_device_map(PresetBundle &bundle, const
 
 bool Sidebar::priv::sync_extruder_list(bool &only_external_material, bool is_manual)
 {
-    MachineObject *obj = wxGetApp().getDeviceManager()->get_selected_machine();
+    MachineObject *obj = wxGetApp().getDeviceManager()->get_print_target();
     auto           printer_name = plater->get_selected_printer_name_in_combox();
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << __LINE__ << " begin sync_extruder_list";
     if (obj == nullptr) {
@@ -7350,7 +7350,7 @@ std::optional<Ops::Refusal> Sidebar::sync_ams_list(bool is_from_big_sync_btn)
     wxBusyCursor cursor;
     // Force load ams list
     DeviceManager* devices = wxGetApp().getDeviceManager();
-    auto           obj     = devices != nullptr ? devices->get_selected_machine() : nullptr;
+    auto           obj     = devices != nullptr ? devices->get_print_target() : nullptr;
     if (obj)
         GUI::wxGetApp().sidebar().load_ams_list(obj);
     if (std::optional<Ops::Refusal> refusal = Ops::ams_sync_refusal(Ops::ams_sync_state(), std::nullopt)) {
@@ -7370,6 +7370,8 @@ std::optional<Ops::Refusal> Sidebar::sync_ams_list(bool is_from_big_sync_btn)
             wxGetApp().plater()->is_same_printer_for_connected_and_selected(/*popup_warning=*/true);
         return refusal;
     }
+    if (!p->plater->confirm_printer_agent_mismatch(_L("Synchronize AMS Filament Information")))
+        return std::nullopt;
     wxGetApp().plater()->update_all_plate_thumbnails(true);//preview thumbnail for sync_dlg
     SyncAmsInfoDialog::SyncInfo temp_info;
     temp_info.use_dialog_pos = false;
@@ -7630,7 +7632,7 @@ Sidebar::AmsSyncApplied Sidebar::apply_ams_sync(bool direct_sync, std::map<int, 
     // AMS topology as well when filament sync actually used an AMS tray; otherwise the previews can
     // be current while the stored unit counts (and card badges) remain stale.
     PresetBundle &bundle = *wxGetApp().preset_bundle;
-    MachineObject *obj = wxGetApp().getDeviceManager()->get_selected_machine();
+    MachineObject *obj = wxGetApp().getDeviceManager()->get_print_target();
     if (!bundle.is_bbl_vendor() && obj && obj->is_info_ready()) {
         const auto &live_ams = obj->GetFilaSystem()->GetAmsList();
         auto is_live_ams_tray = [&live_ams](const DynamicPrintConfig &tray) {
@@ -12732,7 +12734,7 @@ std::vector<std::vector<DynamicPrintConfig>> Plater::priv::get_extruder_filament
     if (!dev)
         return filament_infos;
 
-    MachineObject *obj_ = dev->get_selected_machine();
+    MachineObject *obj_ = dev->get_print_target();
     if (obj_ == nullptr)
         return filament_infos;
 
@@ -16307,7 +16309,7 @@ bool Plater::priv::check_ams_status_impl(bool is_slice_all)
     if (!dev)
         return true;
 
-    MachineObject* obj = dev->get_selected_machine();
+    MachineObject* obj = dev->get_print_target();
     if (!obj || !obj->is_multi_extruders())
         return true;
     if (q->is_gcode_3mf() || q->only_gcode_mode() || q->get_partplate_list().get_curr_plate()->get_objects().empty()) {
@@ -16479,7 +16481,7 @@ bool Plater::priv::get_machine_sync_status()
     if (!dev)
         return false;
 
-    MachineObject* obj = dev->get_selected_machine();
+    MachineObject* obj = dev->get_print_target();
     if (!obj)
         return false;
 
@@ -24440,7 +24442,7 @@ bool Plater::is_same_printer_for_connected_and_selected(bool popup_warning)
     if (!wxGetApp().getDeviceManager()) {
         return false;
     }
-    MachineObject *obj = wxGetApp().getDeviceManager()->get_selected_machine();
+    MachineObject *obj = wxGetApp().getDeviceManager()->get_print_target();
     if (obj == nullptr) {
         return false;
     }
@@ -24469,6 +24471,22 @@ bool Plater::is_same_printer_for_connected_and_selected(bool popup_warning)
         return false;
     }
     return true;
+}
+
+bool Plater::confirm_printer_agent_mismatch(const wxString& title)
+{
+    DeviceManager* dev = wxGetApp().getDeviceManager();
+    MachineObject* obj = dev != nullptr ? dev->get_print_target() : nullptr;
+    if (obj == nullptr)
+        return true;
+    const wxString warning = wxGetApp().printer_agent_mismatch_warning(*obj, /*filament_sync=*/true);
+    if (warning.empty())
+        return true;
+    MessageDialog dlg(this, warning, title, wxYES_NO | wxFORWARD | wxICON_WARNING, _L("Device Page"));
+    const int result = dlg.ShowModal();
+    if (result == wxFORWARD)
+        wxGetApp().mainframe->select_tab(TAB_ID_MONITOR);
+    return result == wxID_YES;
 }
 // BBS
 //void Plater::show_action_buttons(const bool ready_to_slice) const   { p->show_action_buttons(ready_to_slice); }
@@ -26005,7 +26023,7 @@ void Plater::update_machine_sync_status()
         GUI::wxGetApp().sidebar().update_sync_status(nullptr);
         return;
     }
-    MachineObject *obj = wxGetApp().getDeviceManager()->get_selected_machine();
+    MachineObject *obj = wxGetApp().getDeviceManager()->get_print_target();
     GUI::wxGetApp().sidebar().update_sync_status(obj);
 }
 

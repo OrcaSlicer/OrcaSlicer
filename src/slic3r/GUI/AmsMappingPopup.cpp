@@ -82,7 +82,7 @@ namespace Slic3r { namespace GUI {
 
 wxString mapping_tray_label(const MachineObject* obj, int tray_id)
 {
-    if (!obj || (wxGetApp().preset_bundle && wxGetApp().preset_bundle->is_bbl_vendor()))
+    if (!obj || obj->is_bbl_agent_printer())
         return wxGetApp().transition_tridid(tray_id);
 
     const auto tray_map = obj->GetFilaSystem()->GetTrayIndexMap();
@@ -1132,7 +1132,7 @@ std::vector<TrayData> AmsMapingPopup::parse_ams_mapping(MachineObject* obj)
     if (!obj) return m_tray_data;
     const auto& amsList = obj->GetFilaSystem()->GetAmsList();
     const auto tray_map = obj->GetFilaSystem()->GetTrayIndexMap();
-    const bool generic = !wxGetApp().preset_bundle || !wxGetApp().preset_bundle->is_bbl_vendor();
+    const bool generic = !obj->is_bbl_agent_printer();
     for (auto ams_iter = amsList.begin(); ams_iter != amsList.end(); ams_iter++) {
         BOOST_LOG_TRIVIAL(trace) << "ams_mapping ams id " << ams_iter->first.c_str();
 

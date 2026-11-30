@@ -1852,6 +1852,32 @@ bool MachineObject::supports_extrusion_cali() const
     return printer_agent_id.empty() || printer_agent_id == BBL_PRINTER_AGENT_ID;
 }
 
+static bool preset_is_bbl_vendor()
+{
+    return wxTheApp != nullptr && GUI::wxGetApp().preset_bundle != nullptr && GUI::wxGetApp().preset_bundle->is_bbl_vendor();
+}
+
+bool MachineObject::knows_own_agent() const
+{
+    return m_manager != nullptr && m_manager->cross_agent_selection() && !printer_agent_id.empty();
+}
+
+bool MachineObject::is_bbl_agent_printer() const
+{
+    return knows_own_agent() ? printer_agent_id == BBL_PRINTER_AGENT_ID : preset_is_bbl_vendor();
+}
+
+bool is_bbl_agent_printer(const MachineObject* obj)
+{
+    return obj != nullptr ? obj->is_bbl_agent_printer() : preset_is_bbl_vendor();
+}
+
+bool is_bbl_agent_selected_printer()
+{
+    DeviceManager* dev = wxTheApp != nullptr ? GUI::wxGetApp().getDeviceManager() : nullptr;
+    return is_bbl_agent_printer(dev != nullptr ? dev->get_selected_machine() : nullptr);
+}
+
 int MachineObject::command_ams_filament_settings(int ams_id, int slot_id, std::string filament_id, std::string setting_id, std::string tray_color, std::string tray_type,
                                                  int nozzle_temp_min, int nozzle_temp_max, const std::vector<std::string>& tray_colors, int tray_ctype)
 {
@@ -5393,10 +5419,10 @@ DevAmsTray MachineObject::parse_vt_tray(json vtray)
 
 void MachineObject::ensure_external_virtual_tray_slots()
 {
-    // Without a preset bundle the vendor layout is unknown, and Bambu owns its own fixed pair
-    // (255, 254) reported through vir_slot/vt_tray; in both cases leave vt_slot untouched.
-    if (wxTheApp == nullptr || GUI::wxGetApp().preset_bundle == nullptr ||
-        GUI::wxGetApp().preset_bundle->is_bbl_vendor()) {
+    // Without the printer's own agent or a preset bundle the layout is unknown, and Bambu owns its
+    // own fixed pair (255, 254) reported through vir_slot/vt_tray; in both cases leave vt_slot untouched.
+    if ((!knows_own_agent() && (wxTheApp == nullptr || GUI::wxGetApp().preset_bundle == nullptr)) ||
+        is_bbl_agent_printer()) {
         return;
     }
 
@@ -5424,7 +5450,7 @@ void MachineObject::ensure_external_virtual_tray_slots()
 
 bool MachineObject::contains_tray(const std::string &ams_id, const std::string &tray_id) const
 {
-    const bool is_bbl_vendor = wxTheApp != nullptr && GUI::wxGetApp().preset_bundle != nullptr && GUI::wxGetApp().preset_bundle->is_bbl_vendor();
+    const bool is_bbl_vendor = is_bbl_agent_printer();
     if (is_bbl_vendor && ams_id != VIRTUAL_AMS_MAIN_ID_STR && ams_id != VIRTUAL_AMS_DEPUTY_ID_STR)
         return m_fila_system->GetAmsTray(ams_id, tray_id) != nullptr;
 
@@ -5444,7 +5470,7 @@ DevAmsTray MachineObject::get_tray(const std::string &ams_id, const std::string 
         return DevAmsTray(tray_id);
     }
 
-    const bool is_bbl_vendor = wxTheApp != nullptr && GUI::wxGetApp().preset_bundle != nullptr && GUI::wxGetApp().preset_bundle->is_bbl_vendor();
+    const bool is_bbl_vendor = is_bbl_agent_printer();
     if (is_bbl_vendor && ams_id != VIRTUAL_AMS_MAIN_ID_STR && ams_id != VIRTUAL_AMS_DEPUTY_ID_STR) {
         auto tray = m_fila_system->GetAmsTray(ams_id, tray_id);
         if (tray) return *tray;

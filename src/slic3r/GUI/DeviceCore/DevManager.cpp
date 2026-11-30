@@ -1,12 +1,17 @@
 #include "DevManager.h"
 #include "libslic3r/Utils.hpp"
+#include <boost/algorithm/string/classification.hpp>
+#include <boost/algorithm/string/constants.hpp>
+#include <boost/algorithm/string/split.hpp>
 #include <boost/log/trivial.hpp>
 #include <mutex>
 #include <chrono>
 #include "libslic3r/LifecycleEvents.hpp"
 #include <map>
+#include <memory>
 #include <cstdint>
 #include <algorithm>
+#include <cassert>
 #include <nlohmann/json.hpp>
 
 #include <exception>
@@ -18,6 +23,8 @@
 #include <vector>
 #include <set>
 #include <wx/object.h>
+#include <wx/app.h>
+#include <wx/thread.h>
 #include <wx/timer.h>
 #include "CloudProvider.hpp"
 #include "DevUtil.h"
@@ -39,6 +46,8 @@ using namespace nlohmann;
 namespace {
     // The printer last selected under each printer agent, keyed by agent id.
     const std::string LAST_SELECTED_MACHINE_SECTION = "last_selected_machine";
+    // The dev ids of the printers connected when the app last ran, ';'-joined, whatever their agent.
+    const std::string LAST_CONNECTED_PRINTERS_KEY = "last_connected_printers";
     // Builds before that kept one printer for every agent in this app key.
     const std::string LEGACY_LAST_SELECTED_MACHINE_KEY = "user_last_selected_machine";
 
@@ -512,8 +521,9 @@ namespace Slic3r
 
     MachineObject* DeviceManager::insert_local_device(const BBLocalMachine& machine,
         std::string connection_type, std::string bind_state,
-        std::string version, std::string access_code, bool model_advertised)
+        std::string version, std::string access_code, bool model_advertised, const std::string& agent_id)
     {
+        const std::string owner = agent_id.empty() ? get_current_printer_agent_id() : agent_id;
         MachineObject* obj;
         bool           agent_changed = false;
         auto           it            = localMachineList.find(machine.dev_id);
@@ -521,13 +531,13 @@ namespace Slic3r
             obj = it->second;
             // insert_local_device is called by the active agent, so a reused entry must follow
             // that agent as well; otherwise the agent-scoped printer list hides it.
-            agent_changed         = obj->printer_agent_id != get_current_printer_agent_id();
+            agent_changed         = obj->printer_agent_id != owner;
             if (agent_changed)
                 obj->printer_model_advertised = false;
-            obj->printer_agent_id = get_current_printer_agent_id();
+            obj->printer_agent_id = owner;
         } else {
             obj = new MachineObject(this, m_agent, machine.dev_name, machine.dev_id, machine.dev_ip);
-            obj->printer_agent_id = get_current_printer_agent_id();
+            obj->printer_agent_id = owner;
             localMachineList.insert(std::make_pair(machine.dev_id, obj));
         }
         // A supplied model is trusted as the printer's own only when the caller marks it as an
@@ -673,8 +683,10 @@ namespace Slic3r
             // The printer signing out deselects is not reconnected at the next start either. Its
             // connection type can't tell which that is: a Bambu account printer LAN discovery never
             // saw has none.
-            if (!selected_machine.empty())
+            if (!selected_machine.empty()) {
                 record_user_last_machine("");
+                record_last_connected_printer("");
+            }
             selected_machine = "";
             local_selected_machine = "";
         }
@@ -702,12 +714,16 @@ namespace Slic3r
         }
     }
 
-    bool DeviceManager::set_selected_machine(std::string dev_id)
+    bool DeviceManager::set_selected_machine(std::string dev_id, bool record_connection)
     {
+        // A single connected printer: the previous one is disconnected before the new one is
+        // connected, whichever agent owns either.
+        assert(wxTheApp == nullptr || wxThread::IsMain());
         m_restore_last_machine = false; // any selection settles a pending restore_last_machine()
+        m_restoring_printer.clear();    // and ends the startup reconnect's wait, a reselect by hand included
         BOOST_LOG_TRIVIAL(info) << "set_selected_machine=" << dev_id
             << " cur_selected=" << selected_machine;
-        auto my_machine_list = get_my_machine_list(get_current_printer_agent_id());
+        auto my_machine_list = get_selectable_machine_list();
         auto it = my_machine_list.find(dev_id);
         BOOST_LOG_TRIVIAL(trace) << "Orca diagnostic: set_selected_machine lookup dev_id=" << dev_id
                                 << " found=" << (it != my_machine_list.end())
@@ -720,24 +736,36 @@ namespace Slic3r
                                     << " connection_type=" << it->second->connection_type()
                                     << " dev_connection_type=" << it->second->dev_connection_type;
         } else if (!dev_id.empty()) {
-            BOOST_LOG_TRIVIAL(warning) << "Orca diagnostic: target machine was not found in the current agent's machine list";
+            BOOST_LOG_TRIVIAL(warning) << "Orca diagnostic: target machine was not found in the selectable machine list";
             return false;
         }
+
+        // A printer of another agent needs its agent resolved before anything is torn down, so one
+        // that cannot be resolved leaves the current connection alone.
+        std::shared_ptr<IPrinterAgent> target_agent;
+        if (cross_agent_selection() && it != my_machine_list.end() && it->second && m_agent) {
+            const std::string& owner = it->second->printer_agent_id;
+            if (!owner.empty() && owner != get_current_printer_agent_id()) {
+                target_agent = m_agent->agent_for(owner);
+                if (!target_agent) {
+                    BOOST_LOG_TRIVIAL(warning) << "set_selected_machine: no printer agent " << owner << " for dev_id=" << dev_id;
+                    return false;
+                }
+            }
+        }
+        // The application hears of the new agent once the selection it belongs to is stored.
+        auto notify_agent_changed = [this, &target_agent] {
+            if (target_agent)
+                m_agent->notify_printer_agent_changed();
+        };
 
         // disconnect last if dev_id difference from previous one
         auto last_selected = my_machine_list.find(selected_machine);
         if (last_selected != my_machine_list.end() && selected_machine != dev_id)
-        {
-            if (last_selected->second->connection_type() == "lan")
-            {
-                m_agent->disconnect_printer();
-            }
-            else if (last_selected->second->connection_type() == "cloud") {
-                const int result = m_agent->set_user_selected_machine("");
-                BOOST_LOG_TRIVIAL(trace) << "Orca diagnostic: cleared previous cloud selection dev_id="
-                                        << selected_machine << " result=" << result;
-            }
-        }
+            disconnect_machine(*last_selected->second);
+
+        if (target_agent)
+            m_agent->set_printer_agent(target_agent);
 
         // connect curr
         if (it != my_machine_list.end())
@@ -756,6 +784,7 @@ namespace Slic3r
                     // check subscribe state
                     Slic3r::GUI::wxGetApp().on_start_subscribe_again(dev_id);
 
+                    notify_agent_changed();
                     return true;
                 }
                 // same dev_id, lan => disconnect and reconnect
@@ -772,6 +801,7 @@ namespace Slic3r
                         std::chrono::steady_clock::now() - m_lan_connect_started < std::chrono::seconds(60)) {
                         BOOST_LOG_TRIVIAL(info) << "set_selected_machine: same lan machine, dev_id =" << dev_id
                             << ", its connect is still in flight, keep it";
+                        notify_agent_changed();
                         return true;
                     }
 
@@ -825,16 +855,76 @@ namespace Slic3r
 
         selected_machine = dev_id;
         record_user_last_machine(selected_machine);
+        if (record_connection)
+            record_last_connected_printer(selected_machine);
+        notify_agent_changed();
         BOOST_LOG_TRIVIAL(trace) << "Orca diagnostic: DeviceManager selection complete selected_machine="
                                 << selected_machine;
         return true;
+    }
+
+    void DeviceManager::deselect_for_agent_swap()
+    {
+        const std::string last_machine = get_user_last_machine();
+        set_selected_machine("", false);
+        record_user_last_machine(last_machine);
+    }
+
+    void DeviceManager::disconnect_machine(const MachineObject& obj)
+    {
+        if (obj.connection_type() == "lan") {
+            m_agent->disconnect_printer();
+        } else if (obj.connection_type() == "cloud") {
+            const int result = m_agent->set_user_selected_machine("");
+            BOOST_LOG_TRIVIAL(trace) << "Orca diagnostic: cleared previous cloud selection dev_id="
+                                    << obj.get_dev_id() << " result=" << result;
+        }
+    }
+
+    bool DeviceManager::cross_agent_selection() const
+    {
+        const AppConfig* config = get_app_config();
+        return config && config->get_bool("use_printer_agents");
+    }
+
+    std::map<std::string, MachineObject*> DeviceManager::get_selectable_machine_list()
+    {
+        if (!cross_agent_selection())
+            return get_my_machine_list(get_current_printer_agent_id());
+
+        // A printer that names no agent, or one no longer registered, has no agent to connect through.
+        // The live agent's own stay, so a printer it still has connected can be deselected.
+        auto list = get_my_machine_list("");
+        const std::string live_agent = get_current_printer_agent_id();
+        for (auto it = list.begin(); it != list.end();) {
+            const std::string& owner = it->second->printer_agent_id;
+            if (owner.empty() || (owner != live_agent && !NetworkAgentFactory::get_printer_agent_info(owner)))
+                it = list.erase(it);
+            else
+                ++it;
+        }
+        return list;
+    }
+
+    MachineObject* DeviceManager::get_print_target()
+    {
+        return get_selected_machine();
+    }
+
+    std::vector<MachineObject*> DeviceManager::get_connected_machines()
+    {
+        MachineObject* selected = get_selected_machine();
+        return selected ? std::vector<MachineObject*>{selected} : std::vector<MachineObject*>{};
     }
 
     MachineObject* DeviceManager::get_selected_machine()
     {
         if (selected_machine.empty()) return nullptr;
 
-        MachineObject* obj = get_user_machine(selected_machine, GUI::wxGetApp().get_printer_cloud_provider());
+        // The cloud account follows the live agent when the page selects across agents; the
+        // preset names an agent that need not be the selected printer's.
+        const std::string provider = cross_agent_selection() ? get_current_cloud_provider() : GUI::wxGetApp().get_printer_cloud_provider();
+        MachineObject* obj = get_user_machine(selected_machine, provider);
         if (obj)
             return obj;
 
@@ -1202,6 +1292,57 @@ namespace Slic3r
             config->erase("app", LEGACY_LAST_SELECTED_MACHINE_KEY);
     }
 
+    // The connected printer, so startup can reconnect it whatever the preset names. One entry for now;
+    // the list form leaves room for several printers.
+    void DeviceManager::record_last_connected_printer(const std::string& dev_id)
+    {
+        AppConfig* config = get_app_config();
+        if (!config || !cross_agent_selection())
+            return;
+        if (!dev_id.empty())
+            config->set("app", LAST_CONNECTED_PRINTERS_KEY, dev_id);
+        else
+            config->erase("app", LAST_CONNECTED_PRINTERS_KEY);
+    }
+
+    void DeviceManager::on_printer_agents_setting_changed()
+    {
+        AppConfig* config = get_app_config();
+        if (config && !cross_agent_selection())
+            config->erase("app", LAST_CONNECTED_PRINTERS_KEY);
+    }
+
+    std::vector<std::string> DeviceManager::last_connected_printers() const
+    {
+        std::vector<std::string> dev_ids;
+        if (const AppConfig* config = get_app_config())
+            boost::split(dev_ids, config->get("app", LAST_CONNECTED_PRINTERS_KEY), boost::is_any_of(";"), boost::token_compress_on);
+        dev_ids.erase(std::remove(dev_ids.begin(), dev_ids.end(), std::string()), dev_ids.end());
+        return dev_ids;
+    }
+
+    bool DeviceManager::restore_last_connected_printer(const std::string& preset_agent_id)
+    {
+        if (!cross_agent_selection() || get_selected_machine())
+            return false;
+
+        // The owner comes from the printer's local record. A printer of the preset's own agent is left
+        // to the preset's selection, which reconnects it as it does with the setting off.
+        for (const std::string& dev_id : last_connected_printers()) {
+            const auto it = localMachineList.find(dev_id);
+            if (it == localMachineList.end() || !it->second)
+                continue;
+            const std::string& owner = it->second->printer_agent_id;
+            if (owner.empty() || owner == preset_agent_id)
+                continue;
+            if (set_selected_machine(dev_id)) {
+                m_restoring_printer = dev_id;
+                return true;
+            }
+        }
+        return false;
+    }
+
     std::string DeviceManager::get_user_last_machine() const
     {
         const std::string agent_id = get_current_printer_agent_id();
@@ -1260,6 +1401,9 @@ namespace Slic3r
     void DeviceManager::OnSelectedMachineChanged(const std::string& /*pre_dev_id*/,
                                                  const std::string& new_dev_id)
     {
+        // A selection change outside set_selected_machine(), such as signing out, ends the wait too.
+        if (new_dev_id != m_restoring_printer)
+            m_restoring_printer.clear();
         {
             LifecycleEventContext ctx;
             ctx.name = new_dev_id; // empty string is a valid deselection

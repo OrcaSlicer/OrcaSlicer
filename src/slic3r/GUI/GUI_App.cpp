@@ -201,7 +201,9 @@
 #include "EncodedFilament.hpp"
 #include "GeneratedConfig.hpp"
 
+#include "DeviceCore/DevAgentOrder.h"
 #include "DeviceCore/DevManager.h"
+#include "DeviceCore/DevPresetHost.h"
 
 #include "../Utils/PresetUpdater.hpp"
 #include "../Utils/PrintHost.hpp"
@@ -1882,6 +1884,12 @@ int GUI_App::install_plugin(std::string name, std::string package_name, InstallP
 void GUI_App::restart_networking()
 {
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__<< boost::format(" enter, mainframe %1%")%mainframe;
+    // on_init_network() replaces m_agent and the deselect after it reaches only the new one, so a printer
+    // of an agent other than the preset's is disconnected through its own agent, still live, first.
+    if (m_device_manager && m_agent && preset_bundle && m_device_manager->cross_agent_selection()) {
+        if (MachineObject* sel = m_device_manager->get_selected_machine(); sel && sel->printer_agent_id != preset_printer_agent_id())
+            m_device_manager->disconnect_machine(*sel);
+    }
     on_init_network(true);
     StaticBambuLib::reset();
     if(m_agent) {
@@ -2462,6 +2470,8 @@ void GUI_App::init_networking_callbacks()
 
                         if (obj->is_lan_mode_printer()) {
                             if (state == ConnectStatus::ConnectStatusOk) {
+                                if (m_device_manager->is_restoring_printer(dev_id))
+                                    m_device_manager->clear_restoring_printer();
                                 obj->command_request_push_all(true);
                                 obj->command_get_version();
                                 event.SetInt(0);
@@ -2472,7 +2482,11 @@ void GUI_App::init_networking_callbacks()
                                 // Orca: only update status if same device id
                                 if (m_device_manager->selected_machine != dev_id) return;
 
+                                // The deselect ends the restore, so ask first.
+                                const bool restore_failed = m_device_manager->is_restoring_printer(dev_id);
                                 m_device_manager->set_selected_machine("");
+                                if (restore_failed)
+                                    fall_back_to_preset_printer();
                                 wxString text;
                                 if (msg == "5") {
                                     obj->set_access_code("");
@@ -2492,7 +2506,11 @@ void GUI_App::init_networking_callbacks()
 
                                 obj->set_online_state(false);
                             } else if (state == ConnectStatus::ConnectStatusLost) {
+                                // The deselect ends the restore, so ask first.
+                                const bool restore_failed = m_device_manager->is_restoring_printer(dev_id);
                                 m_device_manager->set_selected_machine("");
+                                if (restore_failed)
+                                    fall_back_to_preset_printer();
                                 event.SetInt(-1);
                                 BOOST_LOG_TRIVIAL(info) << "set_on_local_connect_fn: state = lost";
 
@@ -4290,6 +4308,17 @@ bool GUI_App::on_init_network(bool try_backup)
             data_directory);
     }
 
+    // Lets the device manager make the agent that owns a selected printer live, whatever the preset names.
+    m_agent->set_printer_agent_resolver([this](const std::string& agent_id) {
+        return NetworkAgentFactory::create_printer_agent_by_id(
+            agent_id, m_agent->get_cloud_agent(agent_id == BBL_PRINTER_AGENT_ID ? BBL_CLOUD_PROVIDER : ORCA_CLOUD_PROVIDER), data_dir());
+    });
+    m_agent->set_on_printer_agent_changed_fn([this]() {
+        refresh_discovery_agents();
+        if (plater_)
+            sidebar().update_all_preset_comboboxes(mainframe == nullptr || mainframe->IsShown());
+    });
+
     if (!m_device_manager)
         m_device_manager = new Slic3r::DeviceManager(m_agent);
     else
@@ -4435,9 +4464,7 @@ void GUI_App::set_live_printer_agent(std::shared_ptr<IPrinterAgent> agent)
     {
         // why: the swap tears the connection down, it is not the user leaving that printer, so it
         // stays remembered under the outgoing agent and reconnects when that agent is live again
-        const std::string last_machine = dev->get_user_last_machine();
-        dev->set_selected_machine(""); // why: empty id disconnects and deselects the current machine
-        dev->record_user_last_machine(last_machine);
+        dev->deselect_for_agent_swap();
         m_agent->set_user_selected_machine("");
         // note: belt-and-suspenders (precedent: DeviceManagerRefresher::on_timer)
         dev->OnSelectedMachineLost(); // why: clear stale sidebar sync-status / AMS
@@ -4457,6 +4484,31 @@ std::string GUI_App::resolve_printer_agent_id(const std::string& stored_id) cons
     if (!stored_id.empty())
         return stored_id;
     return (preset_bundle && preset_bundle->is_bbl_vendor()) ? BBL_PRINTER_AGENT_ID : ORCA_PRINTER_AGENT_ID;
+}
+
+std::string GUI_App::preset_printer_agent_id() const
+{
+    return resolve_printer_agent_id(preset_bundle->printers.get_edited_preset().config.opt_string("printer_agent"));
+}
+
+wxString GUI_App::printer_agent_mismatch_warning(const MachineObject& obj, bool filament_sync) const
+{
+    if (!m_device_manager || !m_device_manager->cross_agent_selection())
+        return wxString();
+    const std::string preset_agent = preset_printer_agent_id();
+    if (!printer_agent_mismatch(preset_agent, obj.printer_agent_id))
+        return wxString();
+    auto display_name = [](const std::string& id) {
+        const PrinterAgentInfo* info = NetworkAgentFactory::get_printer_agent_info(id);
+        return from_u8(info ? info->display_name : id);
+    };
+    if (filament_sync)
+        // TRN Shown before syncing filaments from a printer. %1% is the printer's name, %2% the printer connection it was found through, %3% the one the current printer preset uses.
+        return format_wxstr(_L("%1% is connected through %2%, but the current printer preset uses %3%. The filaments synced from this printer may not suit this preset."),
+                            from_u8(obj.get_dev_name()), display_name(obj.printer_agent_id), display_name(preset_agent));
+    // TRN %1% is the printer's name, %2% the printer connection it was found through, %3% the one the current printer preset uses.
+    return format_wxstr(_L("%1% is connected through %2%, but the current printer preset uses %3%. The sliced file may not suit this printer."),
+                        from_u8(obj.get_dev_name()), display_name(obj.printer_agent_id), display_name(preset_agent));
 }
 
 void GUI_App::refresh_discovery_agents()
@@ -4505,7 +4557,29 @@ void GUI_App::switch_printer_agent()
         return;
 
     const DynamicPrintConfig& config = preset_bundle->printers.get_edited_preset().config;
-    const std::string effective_agent_id = resolve_printer_agent_id(config.opt_string("printer_agent"));
+    const std::string effective_agent_id = preset_printer_agent_id();
+
+    // The preset's host is applied when it changes, not on every edit of the preset, so a printer picked
+    // on the Device page survives edits and plugin events.
+    const std::string host_target = preset_host_target(effective_agent_id, config.opt_string("print_host"),
+                                                       config.opt_string("printhost_port"), config.opt_string("printhost_apikey"));
+
+    // At startup the printer connected when the app last ran comes back first, whichever agent owns it;
+    // the preset's own selection is the fallback. Once it is back, the preset's host counts as applied.
+    const bool restored = restore_last_connected_printer_once(effective_agent_id);
+
+    // With printer agents on, the connected printer stays connected when the preset changes: its agent
+    // stays live. A live agent that is no longer registered (plugin unloaded) is torn down below as usual.
+    if (restored || (m_device_manager && app_config->get_bool("use_printer_agents") && m_device_manager->get_selected_machine() &&
+                     NetworkAgentFactory::get_printer_agent_info(m_agent->get_printer_agent_id()))) {
+        const bool apply = !host_target.empty() && host_target != m_applied_preset_host &&
+                           effective_agent_id != BBL_PRINTER_AGENT_ID && NetworkAgentFactory::get_printer_agent_info(effective_agent_id);
+        if (apply || host_target.empty() || restored)
+            m_applied_preset_host = host_target;
+        if (apply && !restored)
+            select_machine(effective_agent_id);
+        return;
+    }
 
     // Check if agent is registered
     const PrinterAgentInfo* agent_info_ptr = NetworkAgentFactory::get_printer_agent_info(effective_agent_id);
@@ -4553,8 +4627,10 @@ void GUI_App::switch_printer_agent()
                 MachineObject* sel = m_device_manager->get_selected_machine();
                 const bool access_code_changed = effective_agent_id == MOONRAKER_PRINTER_AGENT_ID && sel &&
                                                  sel->get_access_code() != config.opt_string("printhost_apikey");
-                if (!sel || sel->get_dev_id() != dev_id || access_code_changed)
+                if (!sel || sel->get_dev_id() != dev_id || access_code_changed) {
+                    m_applied_preset_host = host_target;
                     select_machine(effective_agent_id);
+                }
             }
         }
         return;
@@ -4569,8 +4645,27 @@ void GUI_App::switch_printer_agent()
     // The new live agent reports its configured host; the scanning agents keep running untouched.
     refresh_discovery_agents();
 
+    m_applied_preset_host = host_target;
     // Auto-switch MachineObject (new agent has empty device_info, so always re-select)
     select_machine(effective_agent_id);
+}
+
+bool GUI_App::restore_last_connected_printer_once(const std::string& preset_agent_id)
+{
+    // The first call spends the chance, so a later preset change never reconnects a printer.
+    if (m_last_connected_printer_restored || !m_device_manager)
+        return false;
+    m_last_connected_printer_restored = true;
+    return m_device_manager->restore_last_connected_printer(preset_agent_id);
+}
+
+void GUI_App::fall_back_to_preset_printer()
+{
+    // Deferred: the caller still uses the printer, and the preset's selection may swap the agent.
+    CallAfter([this] {
+        if (!is_closing() && m_device_manager && !m_device_manager->get_selected_machine())
+            switch_printer_agent();
+    });
 }
 
 void GUI_App::switch_printer_agent_if_pending()
@@ -4678,7 +4773,7 @@ void GUI_App::select_machine(const std::string& agent_id)
         }
 
         existing = m_device_manager->insert_local_device(
-            machine, "lan", "free", "", access_code);
+            machine, "lan", "free", "", access_code, false, agent_id);
 
         if (!existing) {
             BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << ": failed to create machine dev_id=" << dev_id;

@@ -118,8 +118,7 @@ int generic_ams_preview_width(wxWindow *window, int lane_count)
 
 bool use_generic_ams_layout(AMSModel model)
 {
-    return model == AMSModel::GENERIC_AMS &&
-           (!wxGetApp().preset_bundle || !wxGetApp().preset_bundle->is_bbl_vendor());
+    return model == AMSModel::GENERIC_AMS && !is_bbl_agent_selected_printer();
 }
 bool AMSinfo::parse_ams_info(MachineObject *obj, DevAms *ams, bool remain_flag, bool humidity_flag)
 {

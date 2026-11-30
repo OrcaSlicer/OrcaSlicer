@@ -10,18 +10,20 @@ namespace Slic3r {
 struct DevAgentListEntry
 {
     size_t index;  // position in the input list
-    bool   usable; // belongs to the live agent, so the current preset can drive it
+    bool   usable; // the printer can be selected
 };
 
-// Orders printers for a list that mixes several printer agents: the live agent's printers first,
+// Orders printers for a list that mixes several printer agents: the preferred agent's printers first,
 // then each other registered agent in registration order, then printers of unknown agents. The
-// order inside one agent is kept. Only the live agent's printers are usable.
+// order inside one agent is kept. A printer is usable when it belongs to the preferred agent, or, when
+// all_usable is set, to any registered agent: a printer of an unknown agent, or of none, never is.
 inline std::vector<DevAgentListEntry> order_printers_by_agent(const std::vector<std::string>& agent_ids,
-                                                              const std::string&              live_agent_id,
-                                                              const std::vector<std::string>& registration_order)
+                                                              const std::string&              preferred_agent_id,
+                                                              const std::vector<std::string>& registration_order,
+                                                              bool                            all_usable)
 {
     auto rank = [&](const std::string& id) -> size_t {
-        if (id == live_agent_id)
+        if (id == preferred_agent_id)
             return 0;
         auto it = std::find(registration_order.begin(), registration_order.end(), id);
         return 1 + static_cast<size_t>(it - registration_order.begin());
@@ -29,12 +31,23 @@ inline std::vector<DevAgentListEntry> order_printers_by_agent(const std::vector<
 
     std::vector<DevAgentListEntry> result;
     result.reserve(agent_ids.size());
-    for (size_t i = 0; i < agent_ids.size(); ++i)
-        result.push_back({i, agent_ids[i] == live_agent_id});
+    auto registered = [&](const std::string& id) {
+        return std::find(registration_order.begin(), registration_order.end(), id) != registration_order.end();
+    };
+    for (size_t i = 0; i < agent_ids.size(); ++i) {
+        const std::string& id = agent_ids[i];
+        result.push_back({i, all_usable ? !id.empty() && registered(id) : id == preferred_agent_id});
+    }
     std::stable_sort(result.begin(), result.end(), [&](const DevAgentListEntry& a, const DevAgentListEntry& b) {
         return rank(agent_ids[a.index]) < rank(agent_ids[b.index]);
     });
     return result;
+}
+
+// True when the printer preset and the connected printer name different printer agents.
+inline bool printer_agent_mismatch(const std::string& preset_agent_id, const std::string& printer_agent_id)
+{
+    return !preset_agent_id.empty() && !printer_agent_id.empty() && preset_agent_id != printer_agent_id;
 }
 
 } // namespace Slic3r

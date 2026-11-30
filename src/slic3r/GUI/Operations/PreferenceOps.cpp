@@ -2,6 +2,7 @@
 
 #include "Outcome.hpp"
 
+#include "slic3r/GUI/DeviceCore/DevManager.h"
 #include "slic3r/GUI/Event.hpp"
 #include "slic3r/GUI/GCodeViewer.hpp"
 #include "slic3r/GUI/GLCanvas3D.hpp"
@@ -871,6 +872,8 @@ void apply_preference(const std::string& key)
     } else if (key == "show_unsupported_presets" || key == "group_filament_presets") {
         app.plater()->sidebar().update_presets(Preset::TYPE_FILAMENT);
     } else if (key == "use_printer_agents") {
+        if (DeviceManager* dev = app.getDeviceManager())
+            dev->on_printer_agents_setting_changed();
         // Rebuild the Device tab so the native/web-UI choice reflects the new flag
         // immediately, instead of only on the next printer-preset change or restart.
         if (app.plater())

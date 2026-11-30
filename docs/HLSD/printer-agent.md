@@ -66,9 +66,67 @@ sending an operation through an agent that does not own the device.
 - callbacks shared by the active printer agent and the application;
 - the forwarding methods for printer commands and cloud operations.
 
-There is one active printer agent for the currently selected printer preset. Switching the preset
-increments the machine-list generation, disconnects the old printer agent, removes its callbacks, and
-installs the newly selected agent. The façade then forwards printer operations to that agent.
+With `use_printer_agents` on, the live agent is the owner of the connected printer, which may differ
+from the agent the printer preset names. The preset's agent says what the G-code is for; the live
+agent says which printer the application is talking to. Selecting a printer makes its owning agent
+live: `DeviceManager::set_selected_machine()` resolves the owner first (a printer whose agent cannot be
+resolved leaves the current connection alone), disconnects the previous printer, installs the owner
+with `NetworkAgent::set_printer_agent()`, which increments the machine-list generation, disconnects the
+old agent and removes its callbacks, and tells the application once the new selection is stored.
+Printers whose agent is not registered, or that name no agent, are not offered.
+
+Changing the printer preset leaves a connected printer and its agent in place. While a printer is
+connected, a preset that names a `print_host` selects that host only when its host target (agent,
+address and port, plus the access code for Moonraker) differs from the one last applied, so editing
+other printer settings, saving, or loading a plugin never replaces a printer picked on the Device page.
+With nothing connected, a preset change installs the preset's agent and selects its printer as it does
+with the setting off. The host connects through the preset's agent, unless another agent already owns
+its `dev_id`, in which case it keeps that owner. A printer added by IP address is detected through, and
+recorded under, the preset's agent. If the live agent has been unregistered (a plugin unloaded), the
+preset change tears the connection down and installs the preset's agent.
+
+`last_connected_printers` holds the `dev_id` of the printer last selected; a selection or a deselect
+writes it, a sign-out deselect clears it, and the deselect before an agent swap leaves it. Turning the
+setting off erases it, since nothing records it while the setting is off. At startup that printer,
+with its owner taken from its local record, reconnects before the preset's own selection when it
+belongs to another agent. The preset's selection follows when it cannot be reconnected, or when its
+LAN connect later reports a failure or a lost connection. The wait for that report ends at the next
+selection of any kind, so a printer picked by hand is never replaced. Agents that report no failed
+connect (the Moonraker family) and cloud printers get no such fallback.
+
+Before a networking restart rebuilds the agent, a connected printer of an agent other than the preset's
+is disconnected through its own agent, which is still live; the rebuild then installs the preset's agent
+and selects its printer. A printer of the preset's own agent is left to the rebuild, as with the setting
+off.
+
+When Prepare prints, sends, or syncs filament to a printer whose agent differs from the preset's, it warns
+and lets the user continue; an incompatible printer model still blocks. With nothing connected, the Print
+dialog lists the preset's agent's printers first, and the Send dialog, with no remembered printer
+either, picks the first of them, so both default to the preset's agent when it has a printer online. The Device page
+draws a printer by its own agent (`MachineObject::is_bbl_agent_printer()`), not the preset's vendor, where
+the decision is about the printer's data, protocol or layout. Decisions about the preset's own layout,
+such as how its extruders map to the printer's tools, still read the preset's vendor.
+
+With the setting off, there is one active printer agent for the currently selected printer preset.
+Switching the preset increments the machine-list generation, disconnects the old printer agent,
+removes its callbacks, and installs the newly selected agent. The façade then forwards printer
+operations to that agent.
+
+### Several printers
+
+`NetworkAgent::agent_for(agent_id)` returns the agent for any registered ID, through a resolver the
+application installs, so a caller is not limited to the live agent. Three places keep one connection
+at a time: `DeviceManager::set_selected_machine()` disconnects the previous printer before it connects the
+new one, `NetworkAgent::set_printer_agent()` disconnects the outgoing agent whenever another one goes
+live, and `GUI_App::restart_networking()` disconnects a selected printer of another agent before the rebuild. `DeviceManager::get_print_target()`
+returns the printer Prepare prints to and syncs from, the connected printer; it and
+`set_selected_machine()` are where several connections would be added. Several more places assume one
+printer and would have to change with them:
+
+- `DeviceManager::get_my_machine()` filters by the live agent;
+- `restart_networking()` disconnects `get_selected_machine()`, not every printer in `get_connected_machines()`;
+- `DeviceManager::record_user_last_machine()` and `last_connected_printers` store one `dev_id`, overwriting the last;
+- `is_bbl_agent_selected_printer()` reads the global selection, not the printer a widget shows.
 
 Discovery is not tied to the active agent. See [Discovery](#discovery).
 
@@ -124,8 +182,9 @@ Python printer-agent capabilities register dynamically and contribute an agent I
 The selected printer preset contains the printer-agent choice. If no explicit choice is stored, the
 application preserves the existing default behavior: Bambu presets select the Bambu agent and other
 presets select the native Orca agent. When a preset is changed, `GUI_App` resolves the effective agent
-ID, obtains the corresponding cloud agent, creates the printer agent through the registry, and installs
-it in `NetworkAgent`.
+ID, takes that agent from the registry, which created it when networking was built, and installs it in
+`NetworkAgent`, unless a printer is connected and printer agents are on (see
+[`NetworkAgent`](#networkagent)).
 
 The registry rejects conflicting agent IDs. This matters for Python plugins because an agent ID is the
 stable identity used by presets and device ownership; two enabled plugin capabilities must not claim

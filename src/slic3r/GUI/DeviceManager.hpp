@@ -834,6 +834,12 @@ public:
     // agents have no printer-side calibration to read or write, so the AMS UI must
     // not offer K/N for them.
     bool supports_extrusion_cali() const;
+    // Whether this printer speaks Bambu's protocol and layout (AMS ids, external slots, nozzles,
+    // camera). With printer agents on, its own agent decides; otherwise, or while its agent is
+    // unknown, the printer preset's vendor does, as it always has.
+    bool is_bbl_agent_printer() const;
+    // Whether is_bbl_agent_printer() answers from this printer's own agent, not the preset.
+    bool knows_own_agent() const;
     // ams controls
     //int command_ams_switch(int tray_index, int old_temp = 210, int new_temp = 210);
     int command_ams_change_filament(bool load, std::string ams_id, std::string slot_id, int old_temp = 210, int new_temp = 210, std::optional<int> extruder_id = std::nullopt);
@@ -1044,6 +1050,11 @@ private:
     bool xcam__save_remote_print_file_to_storage      = false;
     time_t xcam__save_remote_print_file_to_storage_start_time = 0;
 };
+
+// obj->is_bbl_agent_printer(), or the printer preset's vendor when there is no printer.
+bool is_bbl_agent_printer(const MachineObject* obj);
+// is_bbl_agent_printer() of the printer the Device page shows.
+bool is_bbl_agent_selected_printer();
 
 // change the opacity
 void change_the_opacity(wxColour& colour);

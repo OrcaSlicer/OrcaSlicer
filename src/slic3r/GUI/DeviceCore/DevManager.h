@@ -36,6 +36,7 @@ private:
 
     std::mutex listMutex;
     bool m_restore_last_machine{ false };                       /* see restore_last_machine() */
+    std::string m_restoring_printer;                            /* see is_restoring_printer() */
     std::chrono::steady_clock::time_point m_lan_connect_started; /* the selected LAN machine's last connect */
     std::string selected_machine;                               /* dev_id */
     std::string local_selected_machine;                         /* dev_id */
@@ -56,13 +57,41 @@ public:
     void stop_refresher();
 
     MachineObject* get_selected_machine();
-    bool set_selected_machine(std::string dev_id);
+    // record_connection false leaves last_connected_printers alone, for a deselect that is not the user's.
+    bool set_selected_machine(std::string dev_id, bool record_connection = true);
+    // The deselect before a printer agent swap. The swap tears the connection down; it is not the user
+    // leaving the printer, so the printer stays remembered under the outgoing agent and as last connected.
+    void deselect_for_agent_swap();
+    // Drops the printer's LAN connection or cloud selection through the live agent; the selection stays.
+    void disconnect_machine(const MachineObject& obj);
+    // True when the Device page offers printers of every printer agent (use_printer_agents).
+    bool cross_agent_selection() const;
+    // The printers the Device page may select: every registered agent's, or the live agent's only.
+    std::map<std::string, MachineObject*> get_selectable_machine_list();
+    // The printer Prepare prints and syncs to.
+    MachineObject* get_print_target();
+    // The printers with a live connection; one at a time for now.
+    std::vector<MachineObject*> get_connected_machines();
 
     // why: clears stale sidebar sync-status / AMS visuals. Public so the printer-agent
     // swap path can reuse it instead of duplicating the two sidebar calls.
     void OnSelectedMachineLost();
 
     void record_user_last_machine(const std::string& dev_id);
+    // The dev ids of the printers connected when the app last ran, most recent first.
+    std::vector<std::string> last_connected_printers() const;
+    // Forgets last_connected_printers when use_printer_agents goes off: nothing records it while the setting
+    // is off, so turning it back on must not reconnect a printer from before.
+    void on_printer_agents_setting_changed();
+    // With cross-agent selection and nothing selected, reconnects the last connected printer when it
+    // is in the local list and belongs to an agent other than the preset's, so the preset's agent does
+    // not decide which printer comes back. True when it did.
+    bool restore_last_connected_printer(const std::string& preset_agent_id);
+    // True while dev_id is the printer that restore brought back and its connect has not reported. Any
+    // later selection, a reselect of the same printer included, ends it, so a later failure never falls
+    // back over a printer picked by hand.
+    bool is_restoring_printer(const std::string& dev_id) const { return !dev_id.empty() && dev_id == m_restoring_printer; }
+    void clear_restoring_printer() { m_restoring_printer.clear(); }
     std::string get_user_last_machine() const;
 
     // local machine
@@ -146,6 +175,9 @@ private:
     void check_pushing();
     std::string get_current_cloud_provider() const;
 
+    // With cross-agent selection, remembers the connected printer for the next start; empty forgets it.
+    void record_last_connected_printer(const std::string& dev_id);
+
     void OnMachineBindStateChanged(MachineObject* obj, const std::string& new_state);
     void OnSelectedMachineChanged(const std::string& pre_dev_id, const std::string& new_dev_id);
 
@@ -156,7 +188,7 @@ public:
     // model_advertised is true only when machine.printer_type came from the printer, not a preset or manual entry.
     MachineObject* insert_local_device(const BBLocalMachine& machine,
         std::string connection_type, std::string bind_state, std::string version,
-        std::string access_code, bool model_advertised = false);
+        std::string access_code, bool model_advertised = false, const std::string& agent_id = {});
     static void update_local_machine(const MachineObject& m);
     static void update_local_machine(const MachineObject& m, AppConfig* config);
 };

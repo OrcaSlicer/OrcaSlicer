@@ -66,9 +66,9 @@ namespace Slic3r { namespace GUI {
 
 namespace {
 
-// Printers of the live agent first, then the other agents in registration order; the flag tells
-// whether the current preset can drive the printer.
-std::vector<std::pair<MachineObject*, bool>> order_machines_by_agent(const std::vector<MachineObject*>& machines, const std::string& live_agent_id)
+// Printers of the preset's agent first, then the other agents in registration order; the flag tells
+// whether the printer can be selected.
+std::vector<std::pair<MachineObject*, bool>> order_machines_by_agent(const std::vector<MachineObject*>& machines, const std::string& preferred_agent_id, bool all_usable)
 {
     std::vector<std::string> agent_ids;
     agent_ids.reserve(machines.size());
@@ -81,13 +81,21 @@ std::vector<std::pair<MachineObject*, bool>> order_machines_by_agent(const std::
 
     std::vector<std::pair<MachineObject*, bool>> ordered;
     ordered.reserve(machines.size());
-    for (const DevAgentListEntry& entry : order_printers_by_agent(agent_ids, live_agent_id, registration_order))
+    for (const DevAgentListEntry& entry : order_printers_by_agent(agent_ids, preferred_agent_id, registration_order, all_usable))
         ordered.emplace_back(machines[entry.index], entry.usable);
     return ordered;
 }
 
-// TRN Tooltip of a printer in the printer picker that belongs to a different printer connection type than the current printer preset.
-wxString other_agent_printer_tooltip() { return _L("Select a preset for this printer to use it."); }
+// Why a printer in the picker can't be selected. With printer agents on, any registered agent's printer
+// can, so one that can't names no agent or one that is no longer registered.
+wxString unusable_printer_tooltip(bool cross_agent)
+{
+    if (cross_agent)
+        // TRN Tooltip of a printer in the printer picker whose printer connection type is missing, for example because its plug-in was removed.
+        return _L("The printer connection this printer was found through is not available.");
+    // TRN Tooltip of a printer in the printer picker that belongs to a different printer connection type than the current printer preset.
+    return _L("Select a preset for this printer to use it.");
+}
 
 } // namespace
 
@@ -605,7 +613,8 @@ void SelectMachinePopup::update_other_devices()
         candidates.push_back(mobj);
     }
 
-    for (const auto &entry : order_machines_by_agent(candidates, dev->get_current_printer_agent_id())) {
+    const std::string preferred_agent_id = dev->cross_agent_selection() ? wxGetApp().preset_printer_agent_id() : dev->get_current_printer_agent_id();
+    for (const auto &entry : order_machines_by_agent(candidates, preferred_agent_id, dev->cross_agent_selection())) {
         MachineObject *mobj   = entry.first;
         const bool     usable = entry.second;
         MachineObjectPanel* op = nullptr;
@@ -651,7 +660,7 @@ void SelectMachinePopup::update_other_devices()
             }
         }
         if (!usable)
-            op->SetToolTip(other_agent_printer_tooltip());
+            op->SetToolTip(unusable_printer_tooltip(dev->cross_agent_selection()));
 
         op->Bind(EVT_CONNECT_LAN_PRINT, [mobj](wxCommandEvent &e) {
             if (mobj) {
@@ -749,7 +758,8 @@ void SelectMachinePopup::update_user_devices()
     m_scrolledWindow->Freeze();
     int i = 0;
 
-    for (const auto& entry : order_machines_by_agent(sorted_machines, dev->get_current_printer_agent_id())) {
+    const std::string preferred_agent_id = dev->cross_agent_selection() ? wxGetApp().preset_printer_agent_id() : dev->get_current_printer_agent_id();
+    for (const auto& entry : order_machines_by_agent(sorted_machines, preferred_agent_id, dev->cross_agent_selection())) {
         MachineObject* mobj = entry.first;
         const bool usable = entry.second;
         MachineObjectPanel* op = nullptr;
@@ -779,7 +789,7 @@ void SelectMachinePopup::update_user_devices()
         if (mobj->is_lan_mode_printer()) {
             if (!mobj->is_online()) {
                 if (!usable)
-                    op->SetToolTip(other_agent_printer_tooltip());
+                    op->SetToolTip(unusable_printer_tooltip(dev->cross_agent_selection()));
                 continue;
             }
             else {
@@ -842,7 +852,7 @@ void SelectMachinePopup::update_user_devices()
             }
         }
         if (!usable)
-            op->SetToolTip(other_agent_printer_tooltip());
+            op->SetToolTip(unusable_printer_tooltip(dev->cross_agent_selection()));
 
         op->Bind(EVT_CONNECT_LAN_PRINT, [mobj](wxCommandEvent &e) {
             if (mobj) {

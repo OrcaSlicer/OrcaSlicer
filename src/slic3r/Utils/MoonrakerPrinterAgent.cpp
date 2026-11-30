@@ -2539,6 +2539,9 @@ bool MoonrakerPrinterAgent::init_device_info(const PrinterConnectionParams& para
     device_info.version    = "";
     device_info.dev_name   = device_info.dev_id;
     device_info.ca_file    = params.ca_file;
+    // With printer agents on, the preset may be another agent's, whose model must not name this printer.
+    const DeviceManager* dev  = GUI::wxGetApp().getDeviceManager();
+    device_info.preset_host   = !dev || !dev->cross_agent_selection() || GUI::wxGetApp().preset_printer_agent_id() == get_agent_info().id;
 
     return true;
 }
@@ -3165,7 +3168,7 @@ void MoonrakerPrinterAgent::announce_printhost_device()
     {
         std::lock_guard<std::recursive_mutex> lock(state_mutex);
         ssdp_fn = on_ssdp_msg_fn;
-        if (!ssdp_fn || info.dev_id.empty() || info.dev_ip.empty() || info.base_url.empty()) {
+        if (!ssdp_fn || !info.preset_host || info.dev_id.empty() || info.dev_ip.empty() || info.base_url.empty()) {
             return;
         }
         if (ssdp_announced_host == info.base_url && !ssdp_announced_id.empty()) {

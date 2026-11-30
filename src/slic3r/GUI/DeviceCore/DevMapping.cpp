@@ -28,11 +28,7 @@ namespace Slic3r
     // Bambu keeps its fixed external pair (255 main/right, 254 deputy/left) and its two
     // left/right flags. Every other printer addresses one external virtual tray per live
     // extruder, so ids 255, 254, 253, ... are extruders 0, 1, 2, ... .
-    static bool _is_bbl_vendor_printer()
-    {
-        return wxTheApp != nullptr && GUI::wxGetApp().preset_bundle != nullptr &&
-               GUI::wxGetApp().preset_bundle->is_bbl_vendor();
-    }
+    // is_bbl_agent_printer() tells the two apart.
 
     // Extruder a virtual (external spool) tray id feeds: VIRTUAL_TRAY_MAIN_ID - tray_id.
     // Returns -1 for an empty, non-numeric or out-of-range id.
@@ -93,7 +89,7 @@ namespace Slic3r
     {
         if (result.empty()) return false;
 
-        const bool is_bbl_vendor = _is_bbl_vendor_printer();
+        const bool is_bbl_vendor = is_bbl_agent_printer(obj);
 
         for (int i = 0; i < result.size(); i++)
         {
@@ -203,7 +199,7 @@ namespace Slic3r
         std::map<int, FilamentInfo> tray_filaments; // tray_index : tray_color
         bool  left_nozzle_has_ams = false, right_nozzle_has_ams = false;
 
-        const bool is_bbl_vendor = _is_bbl_vendor_printer();
+        const bool is_bbl_vendor = is_bbl_agent_printer(obj);
         // Extruders whose AMS filament participates in this mapping. On a generic printer this
         // carries the per-extruder "nozzle already has AMS" state that the legacy right/left flags
         // express for Bambu, so the matching external spool can be suppressed.

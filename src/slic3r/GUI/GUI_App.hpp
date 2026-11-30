@@ -281,6 +281,8 @@ public:
 private:
     bool            m_initialized { false };
     bool            m_post_initialized { false };
+    bool            m_last_connected_printer_restored { false };
+    std::string     m_applied_preset_host; // preset_host_target() of the host last applied
     bool            m_app_conf_exists{ false };
     EAppMode        m_app_mode{ EAppMode::Editor };
     bool            m_is_recreating_gui{ false };
@@ -448,6 +450,12 @@ public:
     // Install the selected preset's agent if it is registered but not live, e.g. when its plugin
     // finishes loading after the startup preset was applied. Otherwise leave the live agent alone.
     void switch_printer_agent_if_pending();
+    // Reconnects the last connected printer of an agent other than the preset's, once per session, on
+    // the first switch_printer_agent() past startup; true when it did, so the preset's own selection is skipped.
+    bool restore_last_connected_printer_once(const std::string& preset_agent_id);
+    // After the connect of the printer startup reconnected failed, runs the preset's own selection, as
+    // when the reconnect could not start.
+    void fall_back_to_preset_printer();
 
     // Discover on every registered printer agent that scans the LAN, except the ones the
     // "disabled_discovery_agents" setting lists, and on the live agent. Starts the agents that
@@ -458,6 +466,12 @@ public:
     std::vector<std::pair<std::string, std::string>> lan_discovery_agents();
 
     std::string resolve_printer_agent_id(const std::string& stored_id) const;
+    // The agent the edited printer preset names (the vendor's default when it names none).
+    std::string preset_printer_agent_id() const;
+    // A warning when the printer's agent differs from the preset's; empty when they match or
+    // when the setting that allows other agents' printers is off.
+    // filament_sync words it for syncing filaments from the printer rather than sending it a file.
+    wxString printer_agent_mismatch_warning(const MachineObject& obj, bool filament_sync = false) const;
     // ORCA TODO: in the future, bbl presets should specify "bbl" printer agent id
     // then, all resolve and canonical would just be ORCA<->""
     std::string canonical_printer_agent_id(const std::string& picked_id);

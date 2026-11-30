@@ -166,6 +166,9 @@ protected:
         float       nozzle_diameter = 0.0f;
         bool        use_ssl = false;
         std::string ca_file;
+        // The connection is the selected preset's printer. False for a printer connected on the Device page
+        // under another agent's preset: model_name is then that preset's, so the printer is not announced.
+        bool        preset_host = true;
     } device_info;
 
     // Copied when the stream starts, so changes apply to the next start_status_stream(). A connection's retries read
