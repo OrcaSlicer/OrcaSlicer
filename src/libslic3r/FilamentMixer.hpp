@@ -15,7 +15,7 @@ class ConfigBase;
 
 inline constexpr const char *feature_filament_keys[] = {
     "outer_wall_filament_id", "inner_wall_filament_id", "sparse_infill_filament_id",
-    "internal_solid_filament_id", "top_surface_filament_id", "bottom_surface_filament_id"
+    "internal_solid_filament_id", "top_surface_filament_id", "bottom_surface_filament_id", "ironing_filament"
 };
 
 // Config values are one-based (0 inherits). The map uses zero-based slots, with -1 for a removed slot.

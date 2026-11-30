@@ -107,6 +107,8 @@ unless the user removes the restriction — the `enable_incompatible_material_mi
 preference, or `--allow-mix-incompatible-material` on the CLI — in which case the same text
 is shown as a warning instead. Unknown bonding is always a warning. Each dimension is
 bypassed by its own preference, and a blocked message ends with where to allow it anyway.
+Turning the material preference on asks the user to confirm a warning first, so a script
+cannot turn it on.
 
 A filament that the plate uses *only* as a support base, interface or ironing filament is
 exempt from the bonding rule. Not bonding to the object is the entire purpose of such a
@@ -161,13 +163,19 @@ re-deriving an object's config. Objects using Auto are therefore re-derived on e
 clearing a soluble flag would otherwise leave the support sitting on that filament forever.
 An unchanged pick produces an empty diff and invalidates nothing.
 
-The GUI has to resolve Auto too, for two distinct reasons. Anything that enumerates the
-filaments a plate prints with — the prime tower's existence, its arrange placement, the AMS
-mapping — reads `PartPlate::get_extruders()`, and an auto-picked filament left out there
-makes a single-material object look like a single-filament plate. And anything keyed on
-"the user chose a support material" — the prompt offering the settings that make a soluble
-interface work — would stay silent for Auto, leaving the support printing with the default
-top Z distance, the very thing a support material is chosen to avoid.
+Anything that lists the filaments a plate or an object prints with before slicing has to
+resolve Auto as well: an auto-picked filament left out makes a single-material object look
+like a single-filament plate. In the GUI that is `PartPlate::get_extruders()`, which the
+prime tower's existence, its arrange placement and the AMS mapping read, and the preview
+of the per-extruder bed exclusion volumes. Both go through `append_support_extruders()`,
+which also treats a filament id past the last slot the way the slicer prints it. In
+libslic3r, the shrinkage compensation and the bed exclusion check build the object config
+with the print config, so Auto resolves there exactly as it does for slicing.
+
+The GUI has one more reason to resolve Auto. Anything keyed on "the user chose a support
+material", such as the prompt offering the settings that make a soluble interface work,
+would stay silent for Auto, leaving the support printing with the default top Z distance,
+the very thing a support material is chosen to avoid.
 `GUI::resolve_auto_support_filaments()` answers that second question: Auto resolves per
 object while the two settings it reports on are global, so the objects on the current plate
 are resolved in turn and the first one landing on a support material wins.
@@ -176,7 +184,8 @@ In the dropdowns, `DynamicSupportFilamentList` puts **Auto** ahead of **Default*
 omits it on single-extruder-multi-material printers where it would be a no-op — a stored
 Auto then reads back as Default. Because the list's entries shift when Auto appears or
 disappears, the combos restore their selection by config value through the slot map they
-were last built from, not by index.
+were last built from, not by index. The MCP server's settings tool accepts `-1` for the
+three support keys of an object or height range, as the dropdowns offer it.
 
 ### Default
 
@@ -204,11 +213,20 @@ the pass use a smoother material for a cleaner finish, a non-bonding one so an i
 support surface releases, or a zero-flow tool that only burnishes.
 
 Because the ironing extruder is derived in several places, all of them consult the setting:
-the region's ironing decision in [Fill.cpp](../../src/libslic3r/Fill/Fill.cpp), the
-per-entity lookup and the per-layer collection in
-[ToolOrdering.cpp](../../src/libslic3r/GCode/ToolOrdering.cpp), the region's printing
-extruders in [PrintRegion.cpp](../../src/libslic3r/PrintRegion.cpp), the plate's filaments
-in `PartPlate::get_extruders()`, and the G-code preview.
+the region's ironing decision in [Fill.cpp](../../src/libslic3r/Fill/Fill.cpp);
+`region_filament()` in [ToolOrdering.cpp](../../src/libslic3r/GCode/ToolOrdering.cpp),
+which both the per-entity lookup and the per-layer collection go through; the region's
+printing extruders in [PrintRegion.cpp](../../src/libslic3r/PrintRegion.cpp); the plate's
+filaments and the bed exclusion preview in `PartPlate`; the shrinkage compensation; and the
+G-code preview.
+
+Both settings name a filament slot, so they follow the slots like the other filament
+settings. `ironing_filament` is one of the per-feature filament keys
+(`feature_filament_keys`): it is remapped when filaments are deleted, reordered or
+relocated as mixed slots, reset when it points past the last slot, and offered every slot,
+mixed ones included, since the extruder is resolved per layer. `support_ironing_filament`
+goes with the other support keys: physical slots only, and reset or renumbered when its
+slot goes away.
 
 Support ironing needs one extra step in `process_layer()`. A support layer is split into
 extruder groups: a base group and an interface group. The ironing pass joins whichever
@@ -281,8 +299,10 @@ combination it would then refuse.
 - **Support filaments are exempt from the bonding rule** wherever they are used only as
   support. Not bonding is their function.
 - **The Auto sentinel is negative**, and the clamps applied when a full config is built
-  accept it only for the three support keys. An older build clamps `-1` to `0`, so a project
-  saved with Auto opens as Default rather than failing to load.
+  accept it only for the three support keys. Every other check on filament slot numbers
+  (the reset of invalid ids, the object list's cleanup when filaments are removed, the MCP
+  server's settings check) lets it through for those keys. An older build clamps `-1` to
+  `0`, so a project saved with Auto opens as Default rather than failing to load.
 - **The data files are versioned**, and an installed copy is only refreshed by a version
   bump. A table change without one reaches new installations only.
 - **The database is immutable after load**, which is what makes it safe to query from the
@@ -299,11 +319,15 @@ combination it would then refuse.
   `filament_type` value list.
 - [GCode.cpp](../../src/libslic3r/GCode.cpp) and
   [ToolOrdering.cpp](../../src/libslic3r/GCode/ToolOrdering.cpp) — Default support
-  resolution, the support ironing groups, and the generic tower's filament.
+  resolution, the support ironing groups, the ironing filament of a fill, and the generic
+  tower's filament.
+- [FilamentMixer.hpp](../../src/libslic3r/FilamentMixer.hpp) — `feature_filament_keys`,
+  which includes `ironing_filament`.
 - [Plater.cpp](../../src/slic3r/GUI/Plater.cpp) and
   [PartPlate.cpp](../../src/slic3r/GUI/PartPlate.cpp) — the Auto dropdown entry and the
   plate's filament enumeration; [GUI_App.cpp](../../src/slic3r/GUI/GUI_App.cpp) — the
-  resolver the settings prompts read.
+  resolver the settings prompts read; [PresetTools.cpp](../../src/slic3r/GUI/Mcp/Tools/PresetTools.cpp)
+  — the MCP server's filament check.
 - [test_material_type.cpp](../../tests/libslic3r/test_material_type.cpp) covers the shipped
   files' loadability and versioning, the built-in fallback matching them, family resolution,
   and each verdict including the wildcard and symmetry.
@@ -315,6 +339,8 @@ combination it would then refuse.
   [test_wipe_tower.cpp](../../tests/fff_print/test_wipe_tower.cpp) that the tower is not
   built from a material it cannot bond to;
   [test_multifilament.cpp](../../tests/fff_print/test_multifilament.cpp) the ironing
-  filament; and
+  filament;
+  [test_model.cpp](../../tests/libslic3r/test_model.cpp) that the ironing filament follows
+  its slot when filaments move; and
   [test_filament_mixer.cpp](../../tests/libslic3r/test_filament_mixer.cpp) the mixed-slot
   predicate.
