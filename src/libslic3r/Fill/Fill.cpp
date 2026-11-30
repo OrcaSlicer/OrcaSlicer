@@ -221,6 +221,9 @@ InfillParams calculate_infill_position_rad(const PrintObject* object,
                                 bool is_abs_shift = false;
                                 char zone_mark = cs[0];
                                 double shift_value(0.);
+                                double multiline_value = multiline_start;
+                                bool is_abs_multiline  = true;
+                                char multiline_form;
 
                                 if (coord_string.find(zone_mark) != std::string::npos) { // [XxYy-zone]
                                     cs++;
@@ -337,44 +340,55 @@ InfillParams calculate_infill_position_rad(const PrintObject* object,
                                     } 
 
                                     bool multiline_empty = true;
-                                    char multiline_form = cs[0];
+                                    multiline_form = cs[0];
                                     if (multiline_form == ':' || multiline_form == '=') {
                                         cs++;
-
                                         if (multiline_form == ':') // has discrete form
                                             density_adapt = (zone_mark == 'd') ? 1 : 2;
                                         else if (multiline_form == '=') // has linear form
                                             density_adapt = (zone_mark == 'd') ? 0 : 3;
 
-                                        double multiline_value = density_value;
-                                        if (multiline_value && !density_empty) { // if has any value not 0 that is multiline value
-                                            if (is_abs_density)
-                                                multiline_start = multiline_value;
+                                        if (density_value && !density_empty) { // if has any value not 0 that is multiline value
+                                            if (is_abs_density) {
+                                                if (zone_mark != 'd' || multiline_form != ':')
+                                                    multiline_start = density_value;
+                                            }
                                             else
-                                                multiline_add += multiline_value;
+                                                multiline_add += density_value;
                                         }
 
-                                        is_abs_density = is_absolute(cs); // absolute/relative
-                                        density_value = strtod(cs, &end);
-                                        multiline_empty = (end == cs);
+                                        multiline_value  = density_value; // that is multiline value
+                                        multiline_empty  = density_empty;
+                                        is_abs_multiline = is_abs_density;
+                                        // reinput density value
+                                        is_abs_density   = is_absolute(cs); // absolute/relative
+                                        density_value    = strtod(cs, &end);
+                                        density_empty    = (end == cs);
                                         cs = end;
-                                        if ((!multiline_value || multiline_empty) && (cs[0] == '+' || cs[0] == '-')) // remove single sign
+
+                                        if ((!density_value || density_empty) && (cs[0] == '+' || cs[0] == '-')) // remove single sign
                                             cs++;
                                         if (cs[0] == '%') { // percentage of density
                                             cs++;
                                             density_value *= .01;
                                         }
-                                    } 
-                                if (!density_empty) {
-                                    if (is_abs_density) // get squared value
-                                        density_start = (zone_mark == 'd' && multiline_empty) ?  
-                                            (density_value < 0 ? -1 : 1) * pow(density_value, 2.) : density_value;
-                                    else if (zone_mark == 'd' && multiline_empty)
-                                        density_lin += density_value;
-                                    else
-                                        density_add += density_value;
-                                }
+                                    }
 
+                                    if (!density_empty) { // if density is set
+                                        if (is_abs_density)
+                                            density_start = density_value / (multiline_value ? multiline_value : 1.);
+                                        else if (zone_mark == 'd' && multiline_empty)
+                                            density_lin += density_value;
+                                        else
+                                            density_add += density_value;
+                                    } else if (is_abs_multiline) { // only multiline is set
+                                        if (zone_mark == 'd' && !multiline_empty)
+                                            if (multiline_form == '=')
+                                                density_start /= (multiline_value ? multiline_value : 1.);
+                                            else // (multiline_form == ':')
+                                                density_start *= multiline_value / multiline_start;
+                                    } 
+                       
                                 } else if (angle_string.find(cs[0]) != std::string::npos) { // [A-zone] 
                                     if (cs[0] == 'A') // Angle mark (Optional)
                                         cs++;
@@ -596,8 +610,8 @@ InfillParams calculate_infill_position_rad(const PrintObject* object,
         else if (density_adapt == 3)
             params.density /= multiline_value;
         else if (density_adapt) { // == 1
-            params.density *= params.multiline;
-            params.multiline = 1.;
+            params.density *= multiline_value / multiline_start;
+            params.multiline = multiline_start;
         }
         // Make sure that the resulting density is within the range of EPSILON to 100%.
         // Values outside this range will be produced within these limits.
