@@ -46,6 +46,10 @@ If you come across any of these in search results, please <b>report them</b> as 
 
 </div>
 
+> **This repository (`slava29r/OrcaSlicer`) — mm-wave combo fork.**  
+> Development branch: [`combo/2.6-mm-wave`](https://github.com/slava29r/OrcaSlicer/tree/combo/2.6-mm-wave). Portable: [v2.6.0-dev-mm-wave](https://github.com/slava29r/OrcaSlicer/releases/tag/v2.6.0-dev-mm-wave).  
+> **Wave Overhangs** in this build come from [dennisklappe/OrcaSlicer-WaveOverhangs](https://github.com/dennisklappe/OrcaSlicer-WaveOverhangs) (please report wave-algorithm issues upstream). Multimaterial / independent prime towers: [PR #15667](https://github.com/OrcaSlicer/OrcaSlicer/pull/15667).
+
 # Main features
 
 - **[Advanced Calibration Tools](https://www.orcaslicer.com/wiki/calibration_guide)**  
