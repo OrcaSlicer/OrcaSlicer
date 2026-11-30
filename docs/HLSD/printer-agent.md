@@ -18,8 +18,11 @@ v1 `OrcaPrinterAgent` also accepts that Bambu dialect. Its transport path places
 needed for the target printer at `deliver_to_sink`, keeping the compatibility code at the edge rather
 than spreading it through `DeviceManager` or the agent interface.
 
-On the wire, `OrcaPrinterAgent` speaks the Orca Printing Communication Protocol (OPCP). Its
-specification, JSON Schemas and conformance traces are in `docs/opcp/`, a git submodule of
+On the wire, `OrcaPrinterAgent` speaks the Orca Printing Communication Protocol (OPCP), the protocol
+OrcaSlicer, printers and the OrcaCloud gateway use with each other. The agent speaks it with a printer
+directly on the LAN, and with the OrcaCloud gateway, over the MQTT connection `OrcaCloudServiceAgent`
+owns, when it reaches a printer through OrcaCloud. The protocol's specification, JSON Schemas and
+conformance traces are in `docs/opcp/`, a git submodule of
 [OrcaSlicer/opcp](https://github.com/OrcaSlicer/opcp) that follows its `main` branch. Run
 `git submodule update --init docs/opcp` to check it out, and `git submodule update --remote docs/opcp`
 to move it to the latest specification.
