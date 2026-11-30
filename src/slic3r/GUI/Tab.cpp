@@ -4598,6 +4598,9 @@ void TabFilament::add_filament_overrides_page()
                         const ConfigOption *process_option = process_config.option(process_opt_key);
                         const auto *process_vector = dynamic_cast<const ConfigOptionVectorBase*>(process_option);
                         const size_t target_index = opt_index < 0 ? 0 : static_cast<size_t>(opt_index);
+                        // The field is built for the first variant and re-targeted when the variant changes,
+                        // so the filament value is read and written at the selected variant.
+                        const size_t variant_index = selected_variant_index();
                         bool has_process_value = process_option != nullptr;
                         if (has_process_value) {
                             if (process_vector != nullptr) {
@@ -4617,9 +4620,9 @@ void TabFilament::add_filament_overrides_page()
                                         if (process_vector != nullptr)
                                             source_index = target_index;
 
-                                        filament_vector->set_at(process_clone.get(), target_index, source_index);
+                                        filament_vector->set_at(process_clone.get(), variant_index, source_index);
 
-                                        const boost::any filament_config_value = optgroup_sh->get_config_value(*m_config, opt_key, opt_index);
+                                        const boost::any filament_config_value = optgroup_sh->get_config_value(*m_config, opt_key, static_cast<int>(variant_index));
                                         field->set_value(filament_config_value, false);
                                         field->update_na_value(_(L("N/A")));
                                         applied_value = true;
@@ -4643,8 +4646,8 @@ void TabFilament::add_filament_overrides_page()
                             field->set_na_value();
 
                             if (ConfigOption *filament_option = m_config->option(opt_key)) {
-                                if (auto filament_vector = dynamic_cast<ConfigOptionVectorBase*>(filament_option))
-                                    filament_vector->set_at_to_nil(target_index);
+                                if (auto filament_vector = dynamic_cast<ConfigOptionVectorBase*>(filament_option); filament_vector != nullptr && variant_index < filament_vector->size())
+                                    filament_vector->set_at_to_nil(variant_index);
                             }
                         }
                     }
