@@ -23,7 +23,7 @@ OrcaSlicer, printers and the OrcaCloud gateway use with each other. The agent sp
 directly on the LAN, and with the OrcaCloud gateway, over the MQTT connection `OrcaCloudServiceAgent`
 owns, when it reaches a printer through OrcaCloud. The protocol's specification, JSON Schemas and
 conformance traces are in `docs/opcp/`, a git submodule of
-[OrcaSlicer/opcp](https://github.com/OrcaSlicer/opcp) that follows its `main` branch. Run
+[OrcaSlicer/OPCP](https://github.com/OrcaSlicer/OPCP) that follows its `main` branch. Run
 `git submodule update --init docs/opcp` to check it out, and `git submodule update --remote docs/opcp`
 to move it to the latest specification.
 
