@@ -1973,7 +1973,8 @@ void GLGizmoMeasure::show_distance_xyz_ui()
             if (m_measure_mode == EMeasureMode::ONLY_MEASURE) {
                 m_can_set_xyz_distance = false;
             }
-            bool volume = m_hit_different_volumes.size() == 1;
+            // The distance moves the second feature's object: not one whose position is locked.
+            bool volume = m_hit_different_volumes.size() == 1 || moves_locked_object(m_same_model_object);
             ImGui::TableNextRow();
             ImGui::TableSetColumnIndex(0);
             m_imgui->text_colored(ImGuiWrapper::to_ImVec4(ColorRGBA::X()), "X:"); // ORCA match axis color
@@ -2090,7 +2091,8 @@ void GLGizmoMeasure::show_face_face_assembly_common() {
         auto  set_to_parallel_size           = m_imgui->calc_button_size(_L("Parallel")).x;
         auto  set_to_center_coincidence_size = m_imgui->calc_button_size(_L("Center coincidence")).x;
 
-        m_imgui->disabled_begin(!(action.can_set_to_center_coincidence));
+        const bool locked = moves_locked_object(m_same_model_object);
+        m_imgui->disabled_begin(locked || !(action.can_set_to_center_coincidence));
         {
             ImGui::PushItemWidth(set_to_center_coincidence_size);
             ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0 / 255.0, 150 / 255.0, 136 / 255.0, 1.0));
@@ -2105,7 +2107,7 @@ void GLGizmoMeasure::show_face_face_assembly_common() {
         }
         m_imgui->disabled_end();
 
-        m_imgui->disabled_begin(!action.can_set_to_parallel);
+        m_imgui->disabled_begin(locked || !action.can_set_to_parallel);
         {
             if (m_imgui->button(_L("Parallel"))) { set_to_parallel(m_same_model_object); }
         }
@@ -2124,6 +2126,7 @@ void GLGizmoMeasure::show_face_face_assembly_senior()
         auto  rotate_around_center_size      = m_imgui->calc_button_size(_L("Rotate around center:")).x;
         auto  parallel_distance_size         = m_imgui->calc_button_size(_L("Parallel distance:")).x;
 
+        m_imgui->disabled_begin(moves_locked_object(m_same_model_object));
         if (m_imgui->bbl_checkbox(_L("Flip by Face 2"), m_flip_volume_2)) {
             set_to_reverse_rotation(m_same_model_object, 1);
         }
@@ -2149,6 +2152,7 @@ void GLGizmoMeasure::show_face_face_assembly_senior()
             ImGui::SameLine(rotate_around_center_size + m_space_size + m_input_size_max + m_space_size / 2.0f);
             m_imgui->text("°");
         }
+        m_imgui->disabled_end();
     }
 }
 
@@ -2471,6 +2475,15 @@ bool Slic3r::GUI::GLGizmoMeasure::is_two_volume_in_same_model_object()
     return false;
 }
 
+bool GLGizmoMeasure::moves_locked_object(bool same_model_object, int feature_index) const
+{
+    if (same_model_object || m_hit_different_volumes.size() != 2 || feature_index < 0 || feature_index > 1)
+        return false;
+    const int              obj_idx = m_hit_different_volumes[feature_index]->object_idx();
+    const ModelObjectPtrs& objects = m_parent.get_selection().get_model()->objects;
+    return obj_idx >= 0 && obj_idx < int(objects.size()) && objects[obj_idx]->position_locked;
+}
+
 Measure::Measuring *GLGizmoMeasure::get_measuring_of_mesh(GLVolume *v, Transform3d &tran)
 {
     for (auto glvolume:m_hit_order_volumes) {
@@ -2535,6 +2548,8 @@ void GLGizmoMeasure::update_feature_by_tran(Measure::SurfaceFeature &feature)
 
 void GLGizmoMeasure::set_distance(bool same_model_object, const Vec3d &displacement, bool take_shot)
 {
+    if (moves_locked_object(same_model_object))
+        return;
     if (m_hit_different_volumes.size() == 2 && displacement.norm() > 0.0f) {
         auto v         = m_hit_different_volumes[1];
         auto selection = const_cast<Selection *>(&m_parent.get_selection());
@@ -2563,6 +2578,8 @@ void GLGizmoMeasure::set_distance(bool same_model_object, const Vec3d &displacem
 
 void GLGizmoMeasure::set_to_parallel(bool same_model_object, bool take_shot, bool is_anti_parallel)
 {
+    if (moves_locked_object(same_model_object))
+        return;
     if (m_hit_different_volumes.size() == 2) {
         auto &action    = m_assembly_action;
         auto  v         = m_hit_different_volumes[1];
@@ -2608,6 +2625,8 @@ void GLGizmoMeasure::set_to_parallel(bool same_model_object, bool take_shot, boo
 
 void GLGizmoMeasure::set_to_reverse_rotation(bool same_model_object, int feature_index)
 {
+    if (moves_locked_object(same_model_object, feature_index))
+        return;
     if (m_hit_different_volumes.size() == 2 && feature_index < 2) {
         auto &action    = m_assembly_action;
         auto  v         = m_hit_different_volumes[feature_index];
@@ -2661,6 +2680,8 @@ void GLGizmoMeasure::set_to_reverse_rotation(bool same_model_object, int feature
 
 void GLGizmoMeasure::set_to_around_center_of_faces(bool same_model_object, float rotate_degree)
 {
+    if (moves_locked_object(same_model_object))
+        return;
     if (m_hit_different_volumes.size() == 2 ) {
         auto &action    = m_assembly_action;
         auto  v         = m_hit_different_volumes[1];
@@ -2697,6 +2718,8 @@ void GLGizmoMeasure::set_to_around_center_of_faces(bool same_model_object, float
 }
 
 void GLGizmoMeasure::set_to_center_coincidence(bool same_model_object) {
+    if (moves_locked_object(same_model_object))
+        return;
     auto v = m_hit_different_volumes[1];
     wxGetApp().plater()->take_snapshot("RotateThenMoveInMeasure", UndoRedo::SnapshotType::GizmoAction);
     set_to_parallel(same_model_object, false,true);
@@ -2709,6 +2732,8 @@ void GLGizmoMeasure::set_to_center_coincidence(bool same_model_object) {
 
 void GLGizmoMeasure::set_parallel_distance(bool same_model_object, float dist)
 {
+    if (moves_locked_object(same_model_object))
+        return;
     if (m_hit_different_volumes.size() == 2 && abs(dist) >= 0.0f) {
         auto v         = m_hit_different_volumes[1];
         auto selection = const_cast<Selection *>(&m_parent.get_selection());

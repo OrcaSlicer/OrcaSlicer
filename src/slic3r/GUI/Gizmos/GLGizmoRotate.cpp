@@ -680,8 +680,14 @@ void GLGizmoRotate3D::on_render()
     glsafe(::glClear(GL_DEPTH_BUFFER_BIT));
 
     // A selection whose position is locked is not rotated: no grabbers, and the panel's fields are read-only.
-    if (m_parent.get_selection().is_position_locked())
+    if (m_parent.get_selection().is_position_locked()) {
+        // Out of picking while they are not drawn; the next time they are drawn puts them back.
+        for (GLGizmoRotate& g : m_gizmos) {
+            g.unregister_raycasters_for_picking();
+            g.register_raycasters_for_picking();
+        }
         return;
+    }
 
     if (m_hover_id == -1 || m_hover_id == 0)
         m_gizmos[X].render();

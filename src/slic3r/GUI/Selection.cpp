@@ -3392,6 +3392,8 @@ void Selection::paste_objects_from_clipboard()
     {
         const ModelObject *src_object = src_objects[i];
         ModelObject* dst_object = m_model->add_object(*src_object);
+        // A copy of an object whose position is locked is free to be placed.
+        dst_object->position_locked = false;
 
         // BBS: find an empty cell to put the copied object
         BoundingBoxf3 bbox = src_object->instance_convex_hull_bounding_box(size_t(0));

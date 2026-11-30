@@ -177,8 +177,10 @@ void GLGizmoMove3D::on_render()
         m_object_manipulation->cs_center = box_trafo.translation();
     }
     // A selection whose position is locked is not moved: no grabbers, and the panel's fields are read-only.
-    if (selection.is_position_locked())
+    if (selection.is_position_locked()) {
+        hide_grabbers_from_picking();
         return;
+    }
     const Transform3d base_matrix   = box_trafo;
     float space_size = 20.f *INV_ZOOM;
 

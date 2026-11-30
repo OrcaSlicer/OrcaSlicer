@@ -313,6 +313,9 @@ protected:
     void reset_feature1();
     void reset_feature2();
     bool is_two_volume_in_same_model_object();
+    // Whether an assembly action would move an object whose position is locked: the object of the feature it moves
+    // (the second, or `feature_index` for a flip), unless both features are on one object, whose parts move within it.
+    bool moves_locked_object(bool same_model_object, int feature_index = 1) const;
     Measure::Measuring* get_measuring_of_mesh(GLVolume *v, Transform3d &tran);
     void update_world_plane_features(Measure::Measuring *cur_measuring, Measure::SurfaceFeature &feautre);
     void update_feature_by_tran(Measure::SurfaceFeature & feature);

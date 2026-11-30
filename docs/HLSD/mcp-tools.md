@@ -399,8 +399,8 @@ How the server sees and drives the GUI is in mcp-server.md, GUI automation. What
 - **Rows.** A row locator's labels go from the top, joined with `>`, or as an array when a label holds `>`, and may
   leave out the labels above (the plate above an object). The object list's rows show only while the sidebar's
   Global/Objects switch is on Objects (a switch `widget_list` names by the "Process" beside it). In the object list a
-  click on the Sinking column drops the object, one on Lock (shown while an object's position is locked) locks or
-  unlocks its position and one on Editing resets the row's own settings, as one on Printable toggles printability; a double click frames the object, or on the Filament column opens the filament editor. A
+  click on the Sinking column drops the object, one on Lock locks or unlocks its
+  position and one on Editing resets the row's own settings, as one on Printable toggles printability; a double click frames the object, or on the Filament column opens the filament editor. A
   table's cells are only made current, never edited: `settings_set` with the target `object` writes the same values.
   A screenshot of a widget inside a popup (a drop-down list, the print button's menu) is refused; a screenshot of the
   window the popup opened from shows it.

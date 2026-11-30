@@ -496,10 +496,9 @@ void ObjectList::create_objects_ctrl()
         wxALIGN_CENTER_HORIZONTAL, 0);
     AppendBitmapColumn(" ", colSinking, wxOSX ? wxDATAVIEW_CELL_EDITABLE : wxDATAVIEW_CELL_INERT, m_columns_width[colSinking] * em,
         wxALIGN_CENTER_HORIZONTAL, 0);
-    // Shown while an object's position is locked, see update_info_items().
+    // column PositionLock (Icon) of the view control:
     AppendBitmapColumn(" ", colLock, wxOSX ? wxDATAVIEW_CELL_EDITABLE : wxDATAVIEW_CELL_INERT, m_columns_width[colLock] * em,
         wxALIGN_CENTER_HORIZONTAL, 0);
-    GetColumn(colLock)->SetHidden(true);
 
     // column ItemEditing of the view control:
     AppendBitmapColumn(" ", colEditing, wxOSX ? wxDATAVIEW_CELL_EDITABLE : wxDATAVIEW_CELL_INERT, m_columns_width[colEditing] * em,
@@ -1189,12 +1188,6 @@ void GUI::ObjectList::set_sinking_hidden(const bool hide) const
     update_name_column_width();
 }
 
-void ObjectList::set_lock_hidden(const bool hide) const
-{
-    GetColumn(colLock)->SetHidden(hide);
-    update_name_column_width();
-}
-
 void ObjectList::update_filament_in_config(const wxDataViewItem& item)
 {
     if (m_prevent_update_filament_in_config)
@@ -1671,7 +1664,7 @@ void ObjectList::list_manipulation(const wxPoint& mouse_pos, bool evt_context_me
             }
         }
         else if (col_num == colLock)
-            toggle_position_lock();
+            toggle_position_lock(item);
         else if (col_num == colEditing) {
             //show_context_menu(evt_context_menu);
             int obj_idx, vol_idx;
@@ -4395,12 +4388,7 @@ void ObjectList::update_info_items(size_t obj_idx, wxDataViewItemArray *selectio
         }
     }
 
-    {
-        m_objects_model->SetPositionLockState(model_object->position_locked, item_obj, color_mode_changed);
-        const bool should_show = std::any_of(m_objects->begin(), m_objects->end(), [](const ModelObject* mo) { return mo->position_locked; });
-        if (this->GetColumn(colLock)->IsShown() != should_show)
-            this->set_lock_hidden(!should_show);
-    }
+    m_objects_model->SetPositionLockState(model_object->position_locked, item_obj, color_mode_changed);
 
     {
         bool shows = this->GetColumn(colSupportPaint)->IsShown();
@@ -7101,7 +7089,7 @@ void ObjectList::OnEditingStarted(wxDataViewEvent &event)
         notify_instance_updated(obj_idx);
     }
     else if (col == colLock) {
-        toggle_position_lock();
+        toggle_position_lock(item);
         return;
     }
     else if (col == colEditing) {
@@ -7609,23 +7597,34 @@ void ObjectList::update_position_lock_state(int obj_idx)
         update_info_items(size_t(obj_idx));
 }
 
-void ObjectList::toggle_position_lock()
+void ObjectList::toggle_position_lock(const wxDataViewItem& clicked)
 {
+    const auto is_object_row = [this](const wxDataViewItem& item) { return (m_objects_model->GetItemType(item) & (itObject | itInstance)) != 0; };
+
     wxDataViewItemArray sels;
     GetSelections(sels);
+    // A click on the cell of a row outside the selection is for that row alone: not every platform selects it first.
+    if (clicked.IsOk() && sels.Index(clicked) == wxNOT_FOUND) {
+        sels.Clear();
+        sels.Add(clicked);
+    }
 
     Ops::SetPositionLockedArgs args;
     for (const wxDataViewItem& item : sels) {
-        if (!(m_objects_model->GetItemType(item) & (itObject | itInstance)))
+        if (!is_object_row(item))
             return;
         args.targets.objects.push_back(m_objects_model->GetObjectIdByItem(item));
     }
     if (args.targets.objects.empty())
         return;
 
-    // The lock is shared by all instances of an object.
-    args.locked = !std::all_of(args.targets.objects.begin(), args.targets.objects.end(),
-                               [this](int obj_idx) { return object(obj_idx)->position_locked; });
+    // The lock is shared by all instances of an object. The clicked row's lock flips, and the rows selected with it
+    // follow; without one, all unlock only when all are locked.
+    if (clicked.IsOk())
+        args.locked = !object(m_objects_model->GetObjectIdByItem(clicked))->position_locked;
+    else
+        args.locked = !std::all_of(args.targets.objects.begin(), args.targets.objects.end(),
+                                   [this](int obj_idx) { return object(obj_idx)->position_locked; });
     Ops::set_objects_position_locked(args);
 }
 

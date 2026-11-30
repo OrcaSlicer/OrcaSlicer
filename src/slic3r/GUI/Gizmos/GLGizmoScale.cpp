@@ -326,8 +326,10 @@ void GLGizmoScale3D::on_render()
     update_grabbers_data();
 
     // A selection whose position is locked is not scaled: no grabbers, and the panel's fields are read-only.
-    if (m_parent.get_selection().is_position_locked())
+    if (m_parent.get_selection().is_position_locked()) {
+        hide_grabbers_from_picking();
         return;
+    }
 
 #if !SLIC3R_OPENGL_ES
     if (!OpenGLManager::get_gl_info().is_core_profile())

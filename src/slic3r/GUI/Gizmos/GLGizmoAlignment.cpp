@@ -530,15 +530,22 @@ bool GLGizmoAlignment::distribute_objects_generic(GetCoordFunc get_coord, int ax
     return true;
 }
 
+// Whether nothing would move: whole objects are selected and the position of each is locked (see apply_transformation()).
+// The parts of a locked object still align within it.
+static bool all_objects_locked(const Selection& selection)
+{
+    return selection.get_mode() == Selection::Instance && selection.get_position_locked();
+}
+
 bool GLGizmoAlignment::can_align(AlignType type, bool align_parent) const
 {
-    return get_items_count(type, align_parent) >= (align_parent ? 1 : 2);
+    return !all_objects_locked(get_selection()) && get_items_count(type, align_parent) >= (align_parent ? 1 : 2);
 }
 
 bool GLGizmoAlignment::can_distribute(AlignType type) const
 {
     return (type == AlignType::DISTRIBUTE_X || type == AlignType::DISTRIBUTE_Y || type == AlignType::DISTRIBUTE_Z) &&
-           get_items_count(type, false) >= 3;
+           !all_objects_locked(get_selection()) && get_items_count(type, false) >= 3;
 }
 
 double GLGizmoAlignment::get_current_coord(std::string operation_name, BoundingBoxf3 &bbox)
@@ -703,6 +710,10 @@ bool GLGizmoAlignment::take_snapshot(const std::string& name)
 
 void GLGizmoAlignment::apply_transformation(int obj_idx, int inst_idx, const Vec3d& displacement)
 {
+    // An object whose position is locked stays where it is: the other objects align to it.
+    const ModelObjectPtrs& objects = get_selection().get_model()->objects;
+    if (obj_idx >= 0 && obj_idx < int(objects.size()) && objects[obj_idx]->position_locked)
+        return;
     get_selection().translate(obj_idx, inst_idx, displacement);
 }
 

@@ -267,6 +267,8 @@ protected:
 
     void register_grabbers_for_picking();
     void unregister_grabbers_for_picking();
+    // Takes the grabbers out of picking while they are not drawn; the next time they are drawn puts them back.
+    void hide_grabbers_from_picking();
     virtual void on_register_raycasters_for_picking() {}
     virtual void on_unregister_raycasters_for_picking() {}
 

@@ -353,6 +353,8 @@ void ObjectDataViewModelNode::msw_rescale()
         m_printable_icon = create_scaled_bitmap(m_printable == piPrintable ? "check_on" : "check_off_focused");
 
     m_variable_height_icon = m_variable_height == hiUnVariable ? m_empty_bmp : create_scaled_bitmap("obj_variable_layer_height");
+    if (m_lock_icon.IsOk())
+        set_lock_icon(m_position_locked, true);
 
     if (!m_opt_categories.empty())
         update_settings_digest_bitmaps();
