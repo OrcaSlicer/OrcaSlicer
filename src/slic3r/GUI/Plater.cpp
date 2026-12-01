@@ -1085,6 +1085,10 @@ struct Sidebar::priv
     // otherwise reuses the app_config-cached option when the machine's nozzle config is unchanged.
     std::optional<NozzleOption> get_nozzle_options(MachineObject* obj, int extruder_count, bool support_multi_nozzle, bool is_manual);
     bool switch_diameter(bool single);
+    // Selects each side's diameter in its combo where the combo lists it and switches the printer variant to match;
+    // a cancelled switch restores the combos. The print target after the switch, null when it is no longer the
+    // printer the user consented to sync from.
+    MachineObject *switch_consented_diameters(const std::vector<std::pair<ComboBox *, double>> &sides, bool single);
     // Switch to the printer preset offering `diameter`.
     bool switch_diameter_to(const wxString &diameter);
     void update_sync_status(const MachineObject* obj);
@@ -2332,6 +2336,47 @@ bool Sidebar::priv::switch_diameter(bool single)
     return switch_diameter_to(diameter);
 }
 
+MachineObject *Sidebar::priv::switch_consented_diameters(const std::vector<std::pair<ComboBox *, double>> &sides, bool single)
+{
+    std::vector<int> previous;
+    bool             listed = false;
+    for (const auto &[combo, diameter] : sides) {
+        previous.push_back(combo->GetSelection());
+        const int index = combo->FindString(get_diameter_string(diameter));
+        if (index != -1) {
+            combo->SetSelection(index);
+            listed = true;
+        }
+    }
+    DeviceManager *dev = wxGetApp().getDeviceManager();
+    if (!listed)
+        return dev->get_print_target();
+
+    PresetCollection  &printers         = wxGetApp().preset_bundle->printers;
+    const std::string  preset_before    = printers.get_selected_preset_name();
+    const auto        *diameters_option = printers.get_edited_preset().config.option<ConfigOptionFloats>("nozzle_diameter");
+    const auto         diameters_before = diameters_option ? diameters_option->values : std::vector<double>();
+    is_switching_diameter = true;
+    switch_diameter(single);
+    is_switching_diameter = false;
+    // A switch cancelled at the unsaved-changes dialog leaves the preset as it was.
+    diameters_option = printers.get_edited_preset().config.option<ConfigOptionFloats>("nozzle_diameter");
+    if (printers.get_selected_preset_name() == preset_before &&
+        (diameters_option ? diameters_option->values : std::vector<double>()) == diameters_before)
+        for (size_t i = 0; i < sides.size(); ++i)
+            if (sides[i].first->GetSelection() != previous[i])
+                sides[i].first->SetSelection(previous[i]);
+
+    // Selecting a preset can reselect the print target.
+    MachineObject *target  = dev->get_print_target();
+    const auto    &consent = plater->sidebar().m_sync_consent;
+    if (target == nullptr || !consent || target->get_dev_id() != consent->dev_id) {
+        BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": the print target changed during the nozzle switch, stop syncing";
+        return nullptr;
+    }
+    return target;
+}
+
 bool Sidebar::priv::switch_diameter_to(const wxString &diameter)
 {
     // ORCA: Check if the selected diameter matches the current nozzle diameter in the config
@@ -2977,7 +3022,13 @@ bool Sidebar::priv::sync_extruder_list(bool &only_external_material, bool is_man
                                             [](int val) { return val > 1 && val != ConfigOptionIntsNullable::nil_value(); });
     // A missing/unrecognized advertised model or a recognized-model mismatch leaves the selected
     // printer and nozzle choice untouched. Only AMS/filament information is synchronized.
-    const bool preserve_current_nozzle = model_mismatch || unverified_printer_model;
+    // A consented sync still syncs the nozzles of another model where the preset offers them, except on a
+    // multi-nozzle preset, whose nozzle options do not carry over to another model.
+    const bool other_model             = model_mismatch || unverified_printer_model;
+    const bool skip_multi_nozzle       = consented && other_model && support_multi_nozzle;
+    const bool preserve_current_nozzle = consented ? skip_multi_nozzle : other_model;
+    if (skip_multi_nozzle)
+        m_sync_skip = SyncSkip::MultiNozzle;
     std::optional<NozzleOption> nozzle_option;
     if (!preserve_current_nozzle)
         nozzle_option = get_nozzle_options(obj, extruder_nums, support_multi_nozzle, is_manual);
@@ -3086,7 +3137,9 @@ bool Sidebar::priv::sync_extruder_list(bool &only_external_material, bool is_man
             }
         }
     }
-    if (!preserve_current_nozzle && !nozzle_diameters_match) {
+    // A consented sync switches to the variant of the printer's diameter instead.
+    const bool consented_diameter = consented && !preserve_current_nozzle;
+    if (!preserve_current_nozzle && !nozzle_diameters_match && !consented_diameter) {
         if (is_manual) {
             MessageDialog dlg(
                 this->plater,
@@ -3107,7 +3160,13 @@ bool Sidebar::priv::sync_extruder_list(bool &only_external_material, bool is_man
         if (extruder_nums > 1) {
             left_extruder->logical_tool  = left_tool;
             right_extruder->logical_tool = right_tool;
-            if (nozzle_diameters_match) {
+            if (consented_diameter) {
+                obj = switch_consented_diameters({{left_extruder->combo_diameter, nozzle_diameters[left_tool]},
+                                                  {right_extruder->combo_diameter, nozzle_diameters[right_tool]}},
+                                                 false);
+                if (obj == nullptr)
+                    return false;
+            } else if (nozzle_diameters_match) {
                 int left_index  = left_extruder->combo_diameter->FindString(get_diameter_string(nozzle_diameters[left_tool]));
                 int right_index = right_extruder->combo_diameter->FindString(get_diameter_string(nozzle_diameters[right_tool]));
                 assert(left_index != -1 && right_index != -1);
@@ -3144,7 +3203,11 @@ bool Sidebar::priv::sync_extruder_list(bool &only_external_material, bool is_man
                 AMSCountPopupWindow::UpdateAMSCount(right_tool, right_extruder);
             }
         } else {
-            if (nozzle_diameters_match) {
+            if (consented_diameter) {
+                obj = switch_consented_diameters({{single_extruder->combo_diameter, nozzle_diameters[0]}}, true);
+                if (obj == nullptr)
+                    return false;
+            } else if (nozzle_diameters_match) {
                 int index = single_extruder->combo_diameter->FindString(get_diameter_string(nozzle_diameters[0]));
                 assert(index != -1);
                 single_extruder->combo_diameter->SetSelection(index);
@@ -3157,7 +3220,15 @@ bool Sidebar::priv::sync_extruder_list(bool &only_external_material, bool is_man
 
     // set nozzle volume type after switching prset, so this value can override the old value stored in conf
     auto printer_tab = dynamic_cast<TabPrinter *>(wxGetApp().get_tab(Preset::TYPE_PRINTER));
-    for (size_t idx = 0; !preserve_current_nozzle && idx < target_types.size(); ++idx) {
+    // With printer agents on, a printer that reports no flow type keeps the project's flow types.
+    const bool keep_volume_types = wxGetApp().getDeviceManager()->cross_agent_selection() && !obj->is_nozzle_flow_type_supported();
+    for (size_t idx = 0; !preserve_current_nozzle && !keep_volume_types && idx < target_types.size(); ++idx) {
+        if (consented) {
+            // Only a flow type the (possibly switched) preset offers is written.
+            const auto offered = Sidebar::nozzle_volume_types(preset_bundle->printers.get_edited_preset().config, int(idx));
+            if (std::find(offered.begin(), offered.end(), target_types[idx]) == offered.end())
+                continue;
+        }
         printer_tab->set_extruder_volume_type(idx, target_types[idx]);
     }
 
