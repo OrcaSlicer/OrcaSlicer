@@ -3643,7 +3643,8 @@ std::map<int, size_t> PartPlate::get_object_filament_extruders(
 std::vector<int> PartPlate::get_used_filaments()
 {
 	std::vector<int> used_filaments;
-    if (check_objects_empty_and_gcode3mf(used_filaments)) {
+    // Imported G-code with settings gets its filament usage from the parsed toolpath.
+    if ((!m_plater || !m_plater->gcode_settings_loaded()) && check_objects_empty_and_gcode3mf(used_filaments)) {
         return used_filaments;
     }
 
@@ -8480,7 +8481,8 @@ int PartPlateList::rebuild_plates_after_arrangement(bool recycle_plates, bool ex
 	return ret;
 }
 
-int PartPlateList::store_to_3mf_structure(PlateDataPtrs& plate_data_list, bool with_slice_info, int plate_idx, bool with_statistics)
+int PartPlateList::store_to_3mf_structure(PlateDataPtrs& plate_data_list, bool with_slice_info, int plate_idx, bool with_statistics,
+                                        bool include_imported_gcode)
 {
 	int ret = 0;
 
@@ -8518,7 +8520,7 @@ int PartPlateList::store_to_3mf_structure(PlateDataPtrs& plate_data_list, bool w
 			%i %m_plate_list[i]->m_gcode_result->filename % with_slice_info %m_plate_list[i]->is_slice_result_valid()%plate_data_item->objects_and_instances.size();
 
 		if (with_slice_info) {
-			if (m_plate_list[i]->get_slice_result() && m_plate_list[i]->is_slice_result_valid()) {
+			if (m_plate_list[i]->get_slice_result() && (include_imported_gcode || m_plate_list[i]->is_slice_result_valid())) {
 				// BBS only include current palte_idx
 				if (plate_idx == i || plate_idx == PLATE_CURRENT_IDX || plate_idx == PLATE_ALL_IDX) {
 					//load calibration thumbnail
@@ -8552,8 +8554,9 @@ int PartPlateList::store_to_3mf_structure(PlateDataPtrs& plate_data_list, bool w
 					} else {
 						BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format("print is null!");
 					}
-					//parse filament info
-					plate_data_item->parse_filament_info(m_plate_list[i]->get_slice_result());
+					// An imported file can have toolpaths without the filament settings of a sliced project.
+					if (!include_imported_gcode || m_plater->gcode_settings_loaded())
+						plate_data_item->parse_filament_info(m_plate_list[i]->get_slice_result());
 					if (with_statistics)
 						plate_data_item->statistics = gcode_statistics_json(*m_plate_list[i]->get_slice_result());
 

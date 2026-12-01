@@ -904,6 +904,11 @@ void SendToPrinterDialog::on_ok(wxCommandEvent &event)
         m_comboBox_printer->SetTextLabel("");
         return;
     }
+    const bool imported_gcode = m_plater->only_gcode_mode();
+    if (imported_gcode && (obj_->get_dev_id() != m_printer_last_select || !m_plater->can_send_imported_gcode_to(*obj_))) {
+        show_status(PrintDialogStatus::PrintStatusInvalidPrinter);
+        return;
+    }
     assert(obj_->get_dev_id() == m_printer_last_select);
 
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ", print_job: for send task, current printer id =  " << m_printer_last_select << std::endl;
@@ -1023,7 +1028,7 @@ void SendToPrinterDialog::on_ok(wxCommandEvent &event)
     }
     else
     {
-        auto m_send_job           = std::make_unique<SendJob>(m_printer_last_select);
+        auto m_send_job           = std::make_unique<SendJob>(m_printer_last_select, imported_gcode);
         m_send_job->m_dev_ip      = obj_->get_dev_ip();
         m_send_job->m_access_code = obj_->get_access_code();
 
