@@ -299,7 +299,7 @@ static const std::unordered_map<std::string, std::string> pre_family_model_map {
 
 // Orca: update_diff_values_to_child_config() only fills the parent's variant slots, so grow a printer
 // parent to the child's extruder count first.
-static void extend_parent_extruders_to_child(DynamicPrintConfig& parent_config, const DynamicPrintConfig& child_config, Preset::Type type)
+void extend_parent_extruders_to_child(DynamicPrintConfig& parent_config, const DynamicPrintConfig& child_config, Preset::Type type)
 {
     if (type != Preset::TYPE_PRINTER)
         return;
@@ -372,7 +372,7 @@ void extend_default_config_length(DynamicPrintConfig& config, const bool set_nil
 
 // Inherited per-variant printer vectors keep the parent's length; pad them up to this config's
 // variant count. Never truncates, so a longer child vector is left alone.
-static void pad_printer_variant_vectors(DynamicPrintConfig &config)
+void pad_printer_variant_vectors(DynamicPrintConfig &config)
 {
     const auto *variants = config.option<ConfigOptionStrings>("printer_extruder_variant");
     if (variants == nullptr || variants->values.empty())
@@ -3084,8 +3084,8 @@ std::pair<Preset*, bool> PresetCollection::load_external_preset(
             }
             return nullptr;
         }, &keys);
-    // A project does not store a filament's compatible_printers or compatible_prints, so they are not applied over the existing preset.
-    if (m_type == Preset::TYPE_FILAMENT)
+    // A project stores no filament compatible lists and a process's only as print_compatible_printers, so cfg fills a missing list from the default or parent preset, which is not applied over an existing preset.
+    if (m_type == Preset::TYPE_FILAMENT || (m_type == Preset::TYPE_PRINT && found_by_name && !combined_config.has("compatible_printers")))
         keys.erase(std::remove_if(keys.begin(), keys.end(),
                                   [](const std::string &key) { return key == "compatible_printers" || key == "compatible_prints"; }),
                    keys.end());

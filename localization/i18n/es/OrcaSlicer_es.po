@@ -15148,8 +15148,8 @@ msgstr "Las temperaturas de boquilla seleccionadas son incompatibles. La tempera
 msgid "Invalid recommended nozzle temperature range. The lower bound must be lower than the upper bound."
 msgstr "El rango de temperatura recomendado para la boquilla no es válido. El límite inferior debe ser menor que el límite superior."
 
-msgid "If you still want to print, you can enable the option in Preferences / Control / Slicing / Remove mixed temperature restriction."
-msgstr "Si aún así quieres imprimir, puedes activar la opción en Preferencias / Control / Laminado / Eliminar restricción de temperaturas mixtas."
+msgid "If you still want to print, you can enable the option in Preferences / Behaviour / Prepare / Remove mixed temperature restriction."
+msgstr "Si aún así quieres imprimir, puedes activar la opción en Preferencias / Comportamiento / Preparar / Eliminar restricción de temperaturas mixtas."
 
 msgid "No extrusions under current settings."
 msgstr "No hay extrusiones con los ajustes actuales."
