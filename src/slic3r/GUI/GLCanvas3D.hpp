@@ -790,7 +790,7 @@ private:
     mutable IMReturnToolbar m_return_toolbar;
     mutable Vec2i32 m_canvas_toolbar_pos = {140, 5};
     mutable float m_sc{1};
-    mutable float m_return_toolbar_width{0.f};
+    mutable float m_return_toolbar_right{0.f};
     bool m_collapse_toolbar_enabled{true};
     // The collapse button of a sidebar other than Prepare's, from set_collapse_toolbar().
     GLToolbar*                    m_collapse_toolbar{nullptr};

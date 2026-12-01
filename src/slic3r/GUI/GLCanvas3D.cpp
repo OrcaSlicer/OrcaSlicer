@@ -12151,7 +12151,7 @@ void GLCanvas3D::_render_return_toolbar() const
     ImGui::PopStyleColor(5);
     ImGui::PopStyleVar(1);
 
-    m_return_toolbar_width = (ImGui::GetWindowWidth() + window_pos_x);
+    m_return_toolbar_right = (ImGui::GetWindowWidth() + window_pos_x);
 
     imgui.end();
 }
@@ -12665,7 +12665,7 @@ void GLCanvas3D::_render_paint_toolbar() const
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(spacing, 0));
     ImGui::PushStyleColor(ImGuiCol_WindowBg, m_is_dark ? ImGuiWrapper::COL_TOOLBAR_BG_DARK : ImGuiWrapper::COL_TOOLBAR_BG); // ORCA Toolbar color
     // ORCA fixed window width calculation.
-    float min_pos_x = m_return_toolbar_width;
+    float min_pos_x = m_return_toolbar_right;
     float max_pos_x = get_assemble_view_gizmos_left() - toolbar_margin;
     float win_height = assembly_icon_h + spacing * 2.f;
     // Keep room for one button on a canvas too narrow for the bar: ImGui reads a negative limit as "keep the current size".
