@@ -3636,7 +3636,6 @@ void Sidebar::priv::update_sync_status(const MachineObject *obj)
     auto show_other_model = [this, &other_model]() {
         panel_printer_preset->ShowBadge(false);
         panel_printer_bed->ShowBadge(false);
-        panel_nozzle_dia->ShowBadge(false);
         update_extruder_separator_icon(false, false);
         // The filament marks reflect a filament sync the user agreed to.
         wxGetApp().plater()->sidebar().udpate_combos_filament_badge();
@@ -3723,9 +3722,8 @@ void Sidebar::priv::update_sync_status(const MachineObject *obj)
     for (size_t i = 0; i < states.size(); ++i)
         extruder_synced[i] = (!states[i].nozzle_reported || states[i].nozzle_synced) && states[i].ams_synced;
     auto flow_badge = [&states](int tool) { return states[tool].flow_reported && states[tool].flow_synced; };
-    // A single-extruder preset has no extruder card on show, so the Variant box carries its nozzle mark.
-    if (cross_agent)
-        panel_nozzle_dia->ShowBadge(extruder_nums == 1 && states[0].nozzle_reported && states[0].nozzle_synced);
+    // The Variant box shows the diameter on every single-extruder preset, so the nozzle mark sits there.
+    panel_nozzle_dia->ShowBadge(cross_agent && extruder_nums == 1 && states[0].nozzle_reported && states[0].nozzle_synced);
     if (extruder_nums == 1) {
         single_extruder->SetNozzleSynced(0, states[0].nozzle_synced);
         single_extruder->SetFlowSynced(0, flow_badge(0));
