@@ -244,6 +244,9 @@ public:
         IC_DISTRIBUTE_X_DARK,
         IC_DISTRIBUTE_Y_DARK,
         IC_DISTRIBUTE_Z_DARK,
+        // Transform clipboard row buttons (copy/paste a transform between objects).
+        IC_TOOLBAR_COPY,
+        IC_TOOLBAR_PASTE,
     };
 
     explicit GLGizmosManager(GLCanvas3D& parent);
