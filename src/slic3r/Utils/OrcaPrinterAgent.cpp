@@ -71,10 +71,6 @@ struct OrcaDeviceCapabilities
     // printer that did answer means "advertises nothing", which is not the same as "we
     // have not asked yet", and the two take different fallbacks.
     bool manifest_seen = false;
-    // Number of toolheads the printer reported in its capability manifest's topology.
-    // 0 means "not reported yet". Lets a call with no tool index tell whether tool 0
-    // is the only tool.
-    int tool_count = 0;
     std::set<std::string> supported_commands;
 };
 
@@ -643,17 +639,12 @@ std::string OrcaPrinterAgent::merge_capabilities(const std::string& dev_id, cons
 
     if (is_capabilities_reply) {
         double nozzle_dia  = 0.0;
-        int    tool_count  = 0;
         const auto caps_it = info_it->find("capabilities");
         if (caps_it != info_it->end() && caps_it->is_object()) {
             const auto topology_it = caps_it->find("topology");
             if (topology_it != caps_it->end() && topology_it->is_object()) {
                 const auto tools_it = topology_it->find("tools");
                 if (tools_it != topology_it->end() && tools_it->is_array()) {
-                    for (const auto& tool : *tools_it) {
-                        if (tool.is_object())
-                            ++tool_count;
-                    }
                     // First tool with a usable diameter wins: ParseV1_0 keeps a
                     // single nozzle (id 0).
                     for (const auto& tool : *tools_it) {
@@ -679,7 +670,6 @@ std::string OrcaPrinterAgent::merge_capabilities(const std::string& dev_id, cons
         // Connector capabilities are retained per device for command dispatch
         // and GUI capability queries. A fresh reply replaces stale support.
         OrcaDeviceCapabilities device_capabilities;
-        device_capabilities.tool_count = tool_count;
         device_capabilities.manifest_seen = true;
         auto parse_features = [&device_capabilities](const nlohmann::json& features) {
             if (!features.is_object())
@@ -1012,26 +1002,6 @@ int OrcaPrinterAgent::command_set_bed(std::string dev_id, int temp, bool /*suppo
         j["print"]["command"] = "gcode_line";
         j["print"]["param"]   = (boost::format("M140 S%1%\n") % temp).str();
     }
-    return route_send(lan_mode, dev_id, j.dump());
-}
-
-int OrcaPrinterAgent::command_set_nozzle(std::string dev_id, int temp, int sequence_id, bool lan_mode)
-{
-    // This legacy call carries no tool index, but print.set_nozzle_temp requires one and
-    // there is no way to infer the caller's tool. Tool 0 is only right on a single-tool
-    // printer, so refuse when the manifest says there are more; an unknown count keeps the
-    // old behaviour, which is correct for the single-tool case it was written for.
-    const int tool_count = capabilities_for(dev_id).tool_count;
-    if (tool_count > 1) {
-        BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: refusing command_set_nozzle, no tool index given and the printer"
-                                   << " reports " << tool_count << " tools for dev_id=" << dev_id;
-        return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
-    }
-    nlohmann::json j;
-    j["print"]["command"]        = "set_nozzle_temp";
-    j["print"]["sequence_id"]    = std::to_string(sequence_id);
-    j["print"]["extruder_index"] = 0;
-    j["print"]["target_temp"]    = temp;
     return route_send(lan_mode, dev_id, j.dump());
 }
 

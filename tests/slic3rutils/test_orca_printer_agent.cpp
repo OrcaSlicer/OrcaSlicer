@@ -885,35 +885,6 @@ TEST_CASE("the bed uses the command the connector advertises", "[OrcaPrinterAgen
     agent.disconnect_printer();
 }
 
-TEST_CASE("a nozzle command without a tool index is refused on a multi-tool printer", "[OrcaPrinterAgent]") {
-    orca_mqtt_test::MockBroker broker;
-    Probe agent("/tmp");
-    agent.set_on_message_fn([](std::string, std::string) {});
-    agent.connect_printer(Slic3r::PrinterConnectionParams{"dev-1", "127.0.0.1:" + std::to_string(broker.port()), "", "orcasonar", "code", false, ""});
-    REQUIRE(broker.wait_subscribed("device/dev-1/report"));
-
-    agent.deliver_to_sink("dev-1",
-        R"({"info":{"command":"get_capabilities","capabilities":{"topology":{"tools":[{"id":"T0"},{"id":"T1"}]}}}})",
-        /*local=*/false);
-    // The legacy call cannot say which tool it means, so tool 0 would be a guess.
-    CHECK(agent.command_set_nozzle("dev-1", 215, 20051, /*lan_mode=*/true) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
-
-    // One tool is unambiguous.
-    agent.deliver_to_sink("dev-1",
-        R"({"info":{"command":"get_capabilities","capabilities":{"topology":{"tools":[{"id":"T0"}]}}}})",
-        /*local=*/false);
-    REQUIRE(broker.wait_publishes(3));
-    CHECK(agent.command_set_nozzle("dev-1", 215, 20052, /*lan_mode=*/true) == BAMBU_NETWORK_SUCCESS);
-    REQUIRE(broker.wait_publishes(4));
-    bool saw_temp = false;
-    for (const auto& payload : broker.received_requests())
-        if (payload.find("\"extruder_index\":0") != std::string::npos)
-            saw_temp = true;
-    CHECK(saw_temp);
-
-    agent.disconnect_printer();
-}
-
 TEST_CASE("binding and its ticket report failure instead of a silent success", "[OrcaPrinterAgent]") {
     OrcaPrinterAgent agent("/tmp");
     // OrcaSonar is paired on the printer. The interface default answered success with an
