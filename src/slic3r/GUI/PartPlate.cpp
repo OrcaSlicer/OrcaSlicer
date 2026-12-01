@@ -3684,6 +3684,10 @@ bool PartPlate::check_filament_printable(const DynamicPrintConfig &config, wxStr
     if (mode != fmmManual)
         return true;
 
+    // Orca: filament_printable is a two-nozzle bitmask.
+    if (decouples_filaments_from_tools(config))
+        return true;
+
     std::vector<int> used_filaments = get_extruders(true);  // 1 base
     if (!used_filaments.empty()) {
         const std::vector<std::string>& filament_types      = config.option<ConfigOptionStrings>("filament_type")->values;
