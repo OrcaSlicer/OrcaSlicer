@@ -55,20 +55,27 @@ inline SyncCompatibility classify_sync(const SyncInputs& in)
 // What Print and Send do with a connected printer while the use_printer_agents setting is on.
 enum class PrintGate {
     Allow,           // the printer matches the preset
-    Warn,            // the preset's model through another agent, or another extruder count: warn, then print
+    Warn,            // a difference that does not block: warn, then print
     Waiting,         // no model reported yet, while a saved one waits to be confirmed: wait for the report
-    BlockWithSwitch, // another, unidentified or unknown model, and a switch to the printer's own preset is planned
-    Block            // another, unidentified or unknown model, and no switch is planned
+    BlockWithSwitch, // blocked, and a switch to the printer's own preset is planned
+    Block            // blocked, and no switch is planned
 };
 
-// Whether the printer's model does not match the preset's: another known model, no model, or one no profile knows.
-inline bool print_blocked(const SyncCompatibility& c) { return c.model_mismatch || c.unidentified_model || c.unknown_model; }
+// Whether Print and Send are blocked: a known model other than the preset's that the app does not treat as compatible
+// with it (`compatible_model`: listed in its compatible_machine), or a model that is not reported or that no profile
+// knows from a printer of another agent than the preset's. Through the preset's own agent such a printer is printed
+// to, as a Klipper printer that reports no model is under its own Klipper preset.
+inline bool print_blocked(const SyncCompatibility& c, bool compatible_model = false)
+{
+    return (c.model_mismatch && !compatible_model) || ((c.unidentified_model || c.unknown_model) && c.agent_mismatch);
+}
 
 // `switch_planned`: a switch to, or install of, the printer's own preset is planned (plan_sync_switch()), which an
-// unidentified model never has. `model_pending`: the printer holds a model it has not reported yet, such as a saved one.
-inline PrintGate print_gate(const SyncCompatibility& c, bool switch_planned, bool model_pending = false)
+// unidentified model never has. `model_pending`: the printer holds a model it has not reported yet, such as a saved one,
+// and is still within the wait for it. `compatible_model`: as for print_blocked().
+inline PrintGate print_gate(const SyncCompatibility& c, bool switch_planned, bool model_pending = false, bool compatible_model = false)
 {
-    if (!print_blocked(c))
+    if (!print_blocked(c, compatible_model))
         return c.compatible() ? PrintGate::Allow : PrintGate::Warn;
     if (c.unidentified_model)
         return model_pending ? PrintGate::Waiting : PrintGate::Block;

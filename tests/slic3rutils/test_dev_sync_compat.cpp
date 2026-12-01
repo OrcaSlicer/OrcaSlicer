@@ -1,6 +1,9 @@
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include "slic3r/GUI/DeviceCore/DevSyncCompat.h"
+
+#include <string>
 
 using namespace Slic3r;
 
@@ -158,26 +161,60 @@ TEST_CASE("A printer of another known model blocks, offering a switch where one 
     CHECK(print_gate(classify_sync(in), true) == PrintGate::BlockWithSwitch);
 }
 
-TEST_CASE("A printer of an unknown model blocks, offering a switch where one is planned", "[DeviceManager]")
+namespace {
+
+// A printer reporting no model (`advertised` false) or one no profile knows, through `agent`.
+SyncInputs unidentified_or_unknown(bool advertised, const std::string& agent)
 {
-    SyncInputs in = matching_inputs();
+    SyncInputs in          = matching_inputs();
+    in.printer_agent_id    = agent;
+    in.model_advertised    = advertised;
     in.printer_model_known = false;
-    in.printer_model_id    = "other";
-    CHECK(print_gate(classify_sync(in), true) == PrintGate::BlockWithSwitch);
-    CHECK(print_gate(classify_sync(in), false) == PrintGate::Block);
+    in.printer_model_id    = advertised ? "other" : "";
+    return in;
 }
 
-TEST_CASE("A printer reporting no model blocks with no switch", "[DeviceManager]")
+} // namespace
+
+TEST_CASE("A printer of an unknown model through another agent blocks, offering a switch where one is planned", "[DeviceManager]")
 {
-    SyncInputs in = matching_inputs();
-    in.model_advertised    = false;
-    in.printer_model_known = false;
-    CHECK(print_gate(classify_sync(in), false) == PrintGate::Block);
+    const SyncCompatibility c = classify_sync(unidentified_or_unknown(true, "moonraker"));
+    CHECK(print_gate(c, true) == PrintGate::BlockWithSwitch);
+    CHECK(print_gate(c, false) == PrintGate::Block);
+}
+
+TEST_CASE("A printer reporting no model through another agent blocks with no switch", "[DeviceManager]")
+{
+    const SyncCompatibility c = classify_sync(unidentified_or_unknown(false, "moonraker"));
+    CHECK(print_gate(c, false) == PrintGate::Block);
     // No model to switch to, whatever the caller planned.
-    CHECK(print_gate(classify_sync(in), true) == PrintGate::Block);
+    CHECK(print_gate(c, true) == PrintGate::Block);
 }
 
-TEST_CASE("Only a model difference blocks a print", "[DeviceManager]")
+TEST_CASE("A printer reporting no model, or one no profile knows, through the preset's agent warns and prints", "[DeviceManager]")
+{
+    // As a Klipper printer that reports no model under its own Klipper preset.
+    const bool advertised = GENERATE(false, true);
+    CAPTURE(advertised);
+    const SyncCompatibility c = classify_sync(unidentified_or_unknown(advertised, "bbl"));
+    CHECK_FALSE(print_blocked(c));
+    CHECK(print_gate(c, false) == PrintGate::Warn);
+    CHECK(print_gate(c, true, true) == PrintGate::Warn);
+}
+
+TEST_CASE("A printer of a model listed as compatible with the preset's warns and prints", "[DeviceManager]")
+{
+    SyncInputs in = matching_inputs();
+    in.printer_model_id = "other";
+    const SyncCompatibility c = classify_sync(in);
+    CHECK_FALSE(print_blocked(c, true));
+    CHECK(print_gate(c, true, false, true) == PrintGate::Warn);
+    CHECK(print_gate(c, false, false, true) == PrintGate::Warn);
+    // Not listed: blocked.
+    CHECK(print_gate(c, false, false, false) == PrintGate::Block);
+}
+
+TEST_CASE("Only a model difference blocks a print, and an unreported or unknown one only through another agent", "[DeviceManager]")
 {
     SyncCompatibility c;
     CHECK_FALSE(print_blocked(c));
@@ -185,21 +222,27 @@ TEST_CASE("Only a model difference blocks a print", "[DeviceManager]")
     c.extruder_count_mismatch = true;
     CHECK_FALSE(print_blocked(c));
 
-    for (bool SyncCompatibility::*field : {&SyncCompatibility::model_mismatch, &SyncCompatibility::unidentified_model,
-                                           &SyncCompatibility::unknown_model}) {
+    SyncCompatibility mismatch;
+    mismatch.model_mismatch = true;
+    CHECK(print_blocked(mismatch));
+    CHECK_FALSE(print_blocked(mismatch, true));
+
+    for (bool SyncCompatibility::*field : {&SyncCompatibility::unidentified_model, &SyncCompatibility::unknown_model}) {
         SyncCompatibility m;
         m.*field = true;
+        CHECK_FALSE(print_blocked(m));
+        m.agent_mismatch = true;
         CHECK(print_blocked(m));
     }
 }
 
-TEST_CASE("A printer that has not reported a model it holds is waited for, not blocked as a mismatch", "[DeviceManager]")
+TEST_CASE("A printer through another agent that has not reported a model it holds is waited for, not blocked as a mismatch", "[DeviceManager]")
 {
-    SyncInputs in = matching_inputs();
-    in.model_advertised    = false;
-    in.printer_model_known = false;
-    CHECK(print_gate(classify_sync(in), false, true) == PrintGate::Waiting);
-    CHECK(print_gate(classify_sync(in), true, true) == PrintGate::Waiting);
+    const SyncCompatibility c = classify_sync(unidentified_or_unknown(false, "moonraker"));
+    CHECK(print_gate(c, false, true) == PrintGate::Waiting);
+    CHECK(print_gate(c, true, true) == PrintGate::Waiting);
+    // Once the wait is over, the usual rule.
+    CHECK(print_gate(c, false, false) == PrintGate::Block);
 
     // Only an unidentified model is waited for.
     SyncInputs other = matching_inputs();
