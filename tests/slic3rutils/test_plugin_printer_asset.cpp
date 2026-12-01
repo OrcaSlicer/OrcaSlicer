@@ -267,6 +267,45 @@ TEST_CASE("Names a reference cannot hold do not take a slot in the 16-file cap",
     CHECK(filenames(files) == std::vector<std::string>{"plate_a.stl", "plate_b.png"});
 }
 
+TEST_CASE("A symlink pointing outside the plugin folder is skipped, not reported as an error", "[PluginPrinterAsset]")
+{
+    ScopedTemporaryDir root("asset-symlink-root");
+    ScopedTemporaryDir target("asset-symlink-target");
+    write_text_file(target.path() / "secret.stl");
+    write_text_file(root.path() / "a" / "bed.stl");
+
+    const fs::path link = root.path() / "a" / "link.stl";
+    boost::system::error_code ec;
+    fs::create_symlink(target.path() / "secret.stl", link, ec);
+    if (ec)
+        SKIP("symlinks unavailable on this filesystem: " + ec.message());
+
+    std::string                    error;
+    const std::vector<std::string> files = collect_printer_asset_files((root.path() / "a").string(), root.string(), error);
+
+    // The folder itself is legitimate; the escaping link is dropped, not an error.
+    CHECK(error.empty());
+    CHECK(filenames(files) == std::vector<std::string>{"bed.stl"});
+}
+
+TEST_CASE("A dangling symlink in the asset folder is skipped", "[PluginPrinterAsset]")
+{
+    ScopedTemporaryDir root("asset-dangling");
+    write_text_file(root.path() / "a" / "bed.stl");
+
+    const fs::path link = root.path() / "a" / "gone.stl";
+    boost::system::error_code ec;
+    fs::create_symlink(root.path() / "a" / "missing.stl", link, ec);
+    if (ec)
+        SKIP("symlinks unavailable on this filesystem: " + ec.message());
+
+    std::string                    error;
+    const std::vector<std::string> files = collect_printer_asset_files((root.path() / "a").string(), root.string(), error);
+
+    CHECK(error.empty());
+    CHECK(filenames(files) == std::vector<std::string>{"bed.stl"});
+}
+
 TEST_CASE("Plain bed paths resolve to themselves and packs that are not loaded to nothing", "[PluginPrinterAsset]")
 {
     const std::string missing_ref = "orcacloud-asset/3f2a6c1e-8d4b-4c2a-9e7f-1a2b3c4d5e6f/bed.stl";
@@ -347,6 +386,33 @@ TEST_CASE("A pack that is not loaded keeps its own manifest entry when another p
 }
 
 // ── Lifecycle (Python) ──────────────────────────────────────────────────────────────────────────
+
+TEST_CASE("Registering a pack again reports no change unless its files or name did", "[PluginPrinterAsset][PluginLifecycle][Python]")
+{
+    ScopedPluginManager plugin_system;
+    if (!plugin_system.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+
+    ScopedDataDir     data_dir_guard("asset-change-flag");
+    const std::string plugin_key = load_voron_pack(data_dir_guard);
+    PluginManager&    manager    = PluginManager::instance();
+
+    const PluginCapabilityId id{PluginCapabilityType::ResourcePrinterAsset, "Voron Bed", plugin_key};
+    // Rebuilding the same entry must not redraw the bed: a load registers a pack twice, once through
+    // the plugin callbacks and once through the capability's.
+    CHECK_FALSE(PluginPrinterAssets::instance().on_cap_register(id));
+
+    // A file added to the folder changes what a reference can resolve to, so it is a change.
+    const fs::path added = data_dir_guard.plugins_dir() / plugin_key / "a" / "bed_small.stl";
+    write_text_file(added);
+    CHECK(PluginPrinterAssets::instance().on_cap_register(id));
+    CHECK_FALSE(PluginPrinterAssets::instance().on_cap_register(id));
+
+    fs::remove(added);
+    CHECK(PluginPrinterAssets::instance().on_cap_register(id));
+
+    REQUIRE(manager.unload_plugin(plugin_key));
+}
 
 TEST_CASE("A pack's files resolve from references and stop resolving on disable and unload",
           "[PluginPrinterAsset][PluginLifecycle][Python]")

@@ -1044,6 +1044,15 @@ TEST_CASE("Legacy printer plugin references move into printer_plugins on load", 
     print.option<ConfigOptionStrings>("plugins")->values = {"Pack;3333;pipeline"};
     CHECK(Preset::remove_invalid_keys(print, *print_defaults).empty());
     CHECK(print.option<ConfigOptionStrings>("plugins")->values == std::vector<std::string>{"Pack;3333;pipeline"});
+
+    // A print preset that somehow holds both keys must still keep its own manifest: the migration only
+    // runs for a printer config, else "plugins" would move into a key the same check then strips.
+    DynamicPrintConfig both(*print_defaults);
+    both.option<ConfigOptionStrings>("plugins")->values = {"Pack;3333;pipeline"};
+    both.set_key_value("printer_plugins", new ConfigOptionStrings{"Pack;4444;asset"});
+    CHECK(Preset::remove_invalid_keys(both, *print_defaults) == "printer_plugins");
+    CHECK(both.option<ConfigOptionStrings>("plugins")->values == std::vector<std::string>{"Pack;3333;pipeline"});
+    CHECK(both.option("printer_plugins") == nullptr);
 }
 TEST_CASE("H2C/A2L-era multi-nozzle and pre-heat config keys exist", "[config]") {
     // Foundation keys backing H2C 6-nozzle cluster grouping, the pre-heat/pre-cool time

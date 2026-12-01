@@ -1,7 +1,6 @@
 #ifndef slic3r_PrinterAssetRef_hpp_
 #define slic3r_PrinterAssetRef_hpp_
 
-#include <cctype>
 #include <cstddef>
 #include <optional>
 #include <string>
@@ -28,13 +27,22 @@ struct PrinterAssetRef
 
 namespace printer_asset_ref_detail {
 
+// ASCII only, not <cctype>: those predicates follow LC_CTYPE, so on a single-byte Windows codepage
+// a name like "bed_é.stl" would pass here and then fail to parse on a UTF-8 machine.
+inline char ascii_lower(char ch) { return (ch >= 'A' && ch <= 'Z') ? char(ch - 'A' + 'a') : ch; }
+
+inline bool is_ascii_alnum(char ch)
+{
+    return (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9');
+}
+
 // [A-Za-z0-9._-], like Orca Cloud's sanitized plugin file names; never "." or "..".
 inline bool is_segment(std::string_view segment)
 {
     if (segment.empty() || segment.size() > 128 || segment == "." || segment == "..")
         return false;
     for (const char ch : segment) {
-        const bool allowed = std::isalnum(static_cast<unsigned char>(ch)) != 0 || ch == '.' || ch == '_' || ch == '-';
+        const bool allowed = is_ascii_alnum(ch) || ch == '.' || ch == '_' || ch == '-';
         if (!allowed)
             return false;
     }
@@ -47,11 +55,11 @@ inline bool is_windows_device_name(std::string_view filename)
 {
     std::string stem(filename.substr(0, filename.find('.')));
     for (char &ch : stem)
-        ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        ch = ascii_lower(ch);
     if (stem == "con" || stem == "prn" || stem == "aux" || stem == "nul")
         return true;
-    return stem.size() == 4 && (stem.compare(0, 3, "com") == 0 || stem.compare(0, 3, "lpt") == 0) &&
-           std::isdigit(static_cast<unsigned char>(stem[3])) != 0;
+    const bool digit = stem.size() == 4 && stem[3] >= '0' && stem[3] <= '9';
+    return digit && (stem.compare(0, 3, "com") == 0 || stem.compare(0, 3, "lpt") == 0);
 }
 
 inline bool is_file_segment(std::string_view segment) { return is_segment(segment) && !is_windows_device_name(segment); }
@@ -62,7 +70,7 @@ inline bool iends_with(std::string_view value, std::string_view suffix)
         return false;
     const std::string_view tail = value.substr(value.size() - suffix.size());
     for (size_t i = 0; i < suffix.size(); ++i)
-        if (std::tolower(static_cast<unsigned char>(tail[i])) != std::tolower(static_cast<unsigned char>(suffix[i])))
+        if (ascii_lower(tail[i]) != ascii_lower(suffix[i]))
             return false;
     return true;
 }

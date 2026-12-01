@@ -12,6 +12,7 @@
 #include <boost/algorithm/string/case_conv.hpp>
 #include <boost/algorithm/string/predicate.hpp>
 #include <boost/filesystem/path.hpp>
+#include <boost/log/trivial.hpp>
 
 #include <algorithm>
 #include <map>
@@ -100,8 +101,13 @@ bool PluginPrinterAssets::on_cap_register(const PluginCapabilityId &id)
     std::lock_guard<std::mutex> lock(m_mutex);
     if (!entry)
         return m_entries.erase(id) > 0;
+    // A re-enable rebuilds the same entry; the bed only redraws when something it shows changed.
+    auto existing = m_entries.find(entry->id);
+    const bool changed = existing == m_entries.end() || existing->second.pack_id != entry->pack_id ||
+                         existing->second.display_name != entry->display_name ||
+                         existing->second.asset_dir != entry->asset_dir || existing->second.files != entry->files;
     m_entries[entry->id] = std::move(*entry);
-    return true;
+    return changed;
 }
 
 bool PluginPrinterAssets::on_cap_deregister(const PluginCapabilityId &id)
@@ -116,9 +122,19 @@ void PluginPrinterAssets::initial_sweep()
     for (const auto &capability : PluginManager::instance().get_plugin_capabilities("", PluginCapabilityType::ResourcePrinterAsset)) {
         if (!capability)
             continue;
-        std::optional<PrinterAssetPackEntry> entry = build_entry(capability->identity());
-        if (entry)
-            entries[entry->id] = std::move(*entry);
+        // This runs from GUI_App::on_init, outside the loader's and the manager's guards: a throw here
+        // would abort startup, so a fault only costs the pack its files.
+        try {
+            std::optional<PrinterAssetPackEntry> entry = build_entry(capability->identity());
+            if (entry)
+                entries[entry->id] = std::move(*entry);
+        } catch (const std::exception &ex) {
+            BOOST_LOG_TRIVIAL(warning) << "Printer asset pack '" << capability->identity().plugin_key << "/"
+                                       << capability->identity().name << "' could not be listed: " << ex.what();
+        } catch (...) {
+            BOOST_LOG_TRIVIAL(warning) << "Printer asset pack of plugin '" << capability->identity().plugin_key
+                                       << "' could not be listed";
+        }
     }
 
     std::lock_guard<std::mutex> lock(m_mutex);

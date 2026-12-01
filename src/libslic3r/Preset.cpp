@@ -611,8 +611,9 @@ static void append_plugin_refs(std::vector<std::string> &refs, const std::vector
 
 // A printer preset written before the printer manifest key existed stores its plugin references under
 // the process preset's key, "plugins". That key is not a printer option, so loading would report and
-// strip the references; rename them here instead, before the validation below. A config holding both
-// keys is a printer preset's: a process preset's config has "plugins" and no "printer_plugins".
+// strip the references; rename them here instead, before the validation below. Only a printer config
+// has the target key, so the caller checks that first: a print or filament config carries "plugins"
+// as its own manifest and must keep it.
 // Returns true when they were moved, so the validation does not report the key it renamed.
 static bool migrate_legacy_printer_plugin_manifest(DynamicPrintConfig &config)
 {
@@ -655,7 +656,9 @@ static void merge_legacy_printer_plugin_manifest(DynamicPrintConfig &config, con
 std::string Preset::remove_invalid_keys(DynamicPrintConfig &config, const DynamicPrintConfig &default_config,
                                         const DynamicPrintConfig *added)
 {
-    const bool migrated_plugins = migrate_legacy_printer_plugin_manifest(config);
+    // Only a printer config has "printer_plugins" in its defaults; a print or filament config that
+    // happens to carry both keys must keep "plugins", its own manifest.
+    const bool migrated_plugins = default_config.has("printer_plugins") && migrate_legacy_printer_plugin_manifest(config);
 
     std::string incorrect_keys;
     for (const std::string &key : (added != nullptr ? *added : config).keys())

@@ -84,3 +84,50 @@ TEST_CASE("Bed files are sorted into models and textures by extension", "[Printe
     CHECK_FALSE(is_printer_bed_texture_file("plate.jpg"));
     CHECK_FALSE(is_printer_bed_texture_file("png"));
 }
+
+TEST_CASE("Only ASCII characters are allowed in a printer asset reference", "[PrinterAssetRef]")
+{
+    // The rule is A-Z a-z 0-9 . _ -, so a name is the same on every machine whatever its locale. A
+    // <cctype> predicate would accept these on a single-byte Windows codepage.
+    for (const char* value : {
+             "orcacloud-asset/pack/bed_\xE9.stl",     // Latin-1 e-acute, one byte
+             "orcacloud-asset/pack/bed_\xC3\xA9.stl", // the same letter as UTF-8
+             "orcacloud-asset/p\xE9" "ck/bed.stl",
+             "orcacloud-asset/pack/bed\x7F.stl",
+         }) {
+        INFO(value);
+        CHECK_FALSE(parse_printer_asset_ref(value).has_value());
+    }
+    for (const char* filename : {"bed_\xE9.stl", "bed_\xC3\xA9.stl", "bed\x7F.stl", "b\x80" "ed.stl"}) {
+        INFO(filename);
+        CHECK_FALSE(is_printer_asset_file_name(filename));
+        CHECK(make_printer_asset_ref("pack", filename).empty());
+    }
+    // Every printable ASCII character outside the set is refused too.
+    for (char ch = 0x20; ch < 0x7F; ++ch) {
+        const bool allowed = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') ||
+                             ch == '.' || ch == '_' || ch == '-';
+        if (allowed)
+            continue;
+        const std::string filename = std::string("bed") + ch + "stl";
+        INFO(filename);
+        CHECK_FALSE(is_printer_asset_file_name(filename));
+    }
+}
+
+TEST_CASE("A printer asset reference segment is capped at 128 characters", "[PrinterAssetRef]")
+{
+    const std::string longest(128, 'a');
+    const std::string too_long(129, 'a');
+
+    CHECK(is_printer_asset_file_name(longest));
+    CHECK_FALSE(is_printer_asset_file_name(too_long));
+
+    CHECK(parse_printer_asset_ref("orcacloud-asset/pack/" + longest).has_value());
+    CHECK_FALSE(parse_printer_asset_ref("orcacloud-asset/pack/" + too_long).has_value());
+    CHECK_FALSE(parse_printer_asset_ref("orcacloud-asset/" + too_long + "/bed.stl").has_value());
+
+    // The traversal-shaped names are rejected by the exact-match rule, not by the charset.
+    CHECK_FALSE(parse_printer_asset_ref("orcacloud-asset/pack/.").has_value());
+    CHECK_FALSE(parse_printer_asset_ref("orcacloud-asset/./bed.stl").has_value());
+}

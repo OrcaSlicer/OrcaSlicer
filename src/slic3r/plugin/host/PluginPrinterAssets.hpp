@@ -35,7 +35,8 @@ public:
     PluginPrinterAssets(const PluginPrinterAssets &)            = delete;
     PluginPrinterAssets &operator=(const PluginPrinterAssets &) = delete;
 
-    // Each returns true when the set of packs changed, so callers redraw the bed only then.
+    // Each returns true when the bed may need a redraw, so callers redraw only then. A rebuild that
+    // produced the same entry reports no change.
     bool on_plugin_register(const std::string &plugin_key);
     bool on_plugin_deregister(const std::string &plugin_key);
     bool on_cap_register(const PluginCapabilityId &id);
