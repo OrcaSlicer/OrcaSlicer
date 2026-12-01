@@ -5883,6 +5883,16 @@ bool ObjectList::is_painted_modifier_item(const wxDataViewItem &item) const
            (*m_objects)[obj_idx]->volumes[vol_idx]->is_painted_modifier();
 }
 
+bool ObjectList::has_selected_painted_modifier() const
+{
+    wxDataViewItemArray sels;
+    GetSelections(sels);
+    for (const wxDataViewItem &item : sels)
+        if (is_painted_modifier_item(item))
+            return true;
+    return false;
+}
+
 ModelVolume *ObjectList::add_painted_modifier(int obj_idx, const ModelVolume &host, const TriangleSelector *paint)
 {
     ModelObject &model_object = *(*m_objects)[obj_idx];

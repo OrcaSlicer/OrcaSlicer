@@ -20168,6 +20168,14 @@ void Plater::remove_selected()
     if (!p->can_delete())
         return;
 
+    // A painted modifier has no geometry in the scene, which selects its whole instance instead:
+    // delete the items selected in the object list rather than the instance.
+    if (ObjectList *obj_list = p->sidebar->obj_list(); obj_list->has_selected_painted_modifier()) {
+        get_ui_job_worker().cancel_all();
+        obj_list->remove();
+        return;
+    }
+
     Plater::TakeSnapshot snapshot(this, "Delete Selected Objects");
     get_ui_job_worker().cancel_all();
 
