@@ -1,5 +1,6 @@
 #include "libslic3r/libslic3r.h"
 #include "GCodeViewer.hpp"
+#include "SOFIT/SOFIT.hpp"
 
 #include "libslic3r/BuildVolume.hpp"
 #include "libslic3r/Print.hpp"
@@ -4166,10 +4167,10 @@ void GCodeViewer::update_solid_model_colors(const libvgcode::Interval& whole_lay
 
 //BBS
 void GCodeViewer::render_all_plates_stats(const std::vector<const GCodeProcessorResult*>& gcode_result_list, bool show /*= true*/) const {
-    if (!show)
+    if (!show || gcode_result_list.empty())
         return;
     for (auto gcode_result : gcode_result_list) {
-        if (gcode_result->moves.size() == 0)
+        if (!gcode_result || gcode_result->moves.empty())
             return;
     }
     ImGuiWrapper& imgui = *wxGetApp().imgui();
@@ -4197,6 +4198,7 @@ void GCodeViewer::render_all_plates_stats(const std::vector<const GCodeProcessor
         filament_colors[i] = adjust_color_for_rendering(filament_colors[i]);
     }
 
+    const auto sofit_remaining = SOFIT::all_plates_projection(gcode_result_list);
     bool imperial_units = wxGetApp().app_config->get("use_inches") == "1";
     float window_padding = 4.0f * m_scale;
     const float icon_size = ImGui::GetTextLineHeight() * 0.7;
@@ -4250,7 +4252,7 @@ void GCodeViewer::render_all_plates_stats(const std::vector<const GCodeProcessor
 
         return ret;
     };
-    auto append_item = [icon_size, &imgui, &window_padding, &draw_list, this](const ColorRGBA& color, const std::vector<std::pair<std::string, float>>& columns_offsets)
+    auto append_item = [icon_size, &imgui, &window_padding, &draw_list, this](const ColorRGBA& color, const std::vector<std::pair<std::string, float>>& columns_offsets, bool negative_remaining)
     {
         // render icon
         ImVec2 pos = ImVec2(ImGui::GetCursorScreenPos().x + window_padding * 3, ImGui::GetCursorScreenPos().y);
@@ -4271,7 +4273,10 @@ void GCodeViewer::render_all_plates_stats(const std::vector<const GCodeProcessor
 
             for (auto i = 1; i < columns_offsets.size(); i++) {
                 ImGui::SameLine(columns_offsets[i].second);
+                const bool red = negative_remaining && i + 1 == columns_offsets.size();
+                if (red) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.90f, 0.25f, 0.25f, 1.0f));
                 imgui.text(columns_offsets[i].first);
+                if (red) ImGui::PopStyleColor();
             }
         }
 
@@ -4379,8 +4384,8 @@ void GCodeViewer::render_all_plates_stats(const std::vector<const GCodeProcessor
         ::sprintf(buff, "%.2f", longest_str);
 
         std::vector<std::pair<std::string, std::vector<std::string>>> title_columns;
+        title_columns.push_back({ _u8L("Filament"), {""} });
         if (displayed_columns & ColumnData::Model) {
-            title_columns.push_back({ _u8L("Filament"), {""} });
             title_columns.push_back({ _u8L("Model"), {buff} });
         }
         if (displayed_columns & ColumnData::Support) {
@@ -4395,6 +4400,13 @@ void GCodeViewer::render_all_plates_stats(const std::vector<const GCodeProcessor
         if ((displayed_columns & ~ColumnData::Model) > 0) {
             title_columns.push_back({ _u8L("Total"), {buff} });
         }
+        std::vector<std::string> remaining_cells{"-"};
+        for (const auto& entry : sofit_remaining) {
+            char text[64];
+            std::snprintf(text, sizeof(text), "%.0f g", entry.second);
+            remaining_cells.emplace_back(text);
+        }
+        title_columns.push_back({ _u8L("Remaining"), remaining_cells });
         auto offsets_ = calculate_offsets(title_columns, icon_size);
         std::vector<std::pair<std::string, float>> title_offsets;
         for (int i = 0; i < offsets_.size(); i++) {
@@ -4452,7 +4464,11 @@ void GCodeViewer::render_all_plates_stats(const std::vector<const GCodeProcessor
                     columns_offsets.push_back({ buf, offsets[_u8L("Total")] });
                 }
 
-                append_item(filament_colors[it->first], columns_offsets);
+                const auto remaining = sofit_remaining.find(SOFIT::slot_key(it->first));
+                const bool tracked = remaining != sofit_remaining.end();
+                if (tracked) std::snprintf(buf, sizeof(buf), "%.0f g", remaining->second);
+                columns_offsets.push_back({tracked ? buf : "-", offsets[_u8L("Remaining")]});
+                append_item(filament_colors[it->first], columns_offsets, tracked && remaining->second < 0.0);
             }
             i++;
         }
@@ -4852,7 +4868,8 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
         bool checkbox = true,
         float checkbox_pos = 0.f, // ORCA use calculated value for eye icon. Aligned to "Display" header or end of combo box
         bool visible = true,
-        std::function<void()> callback = nullptr)
+        std::function<void()> callback = nullptr,
+        bool negative_remaining = false)
     {
         // render icon
         ImVec2 pos = ImVec2(ImGui::GetCursorScreenPos().x + window_padding * 3, ImGui::GetCursorScreenPos().y);
@@ -4923,7 +4940,10 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
 
             for (auto i = 1; i < columns_offsets.size(); i++) {
                 ImGui::SameLine(columns_offsets[i].second);
+                const bool red = negative_remaining && i == columns_offsets.size() - 1;
+                if (red) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.90f, 0.25f, 0.25f, 1.0f));
                 imgui.text(columns_offsets[i].first);
+                if (red) ImGui::PopStyleColor();
             }
             if (callback && !checkbox && !visible)
                 ImGui::PopStyleColor(1);
@@ -5270,6 +5290,48 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
     }
 
 
+    // SOFIT: use the same per-slot weights as the ColorPrint legend.
+    std::vector<std::string> sofit_remaining_cells;
+    std::vector<bool> sofit_negative_cells;
+    if (curr_view_type == libvgcode::EViewType::ColorPrint && wxGetApp().is_editor()) {
+        static SOFIT::Inventory inventory;
+        static bool loaded = false;
+        static std::uint64_t inventory_revision = 0;
+        static auto checked = std::chrono::steady_clock::time_point{};
+        const auto now = std::chrono::steady_clock::now();
+        if (inventory_revision != SOFIT::revision() || now - checked >= std::chrono::seconds(1)) {
+            inventory_revision = SOFIT::revision();
+            loaded = inventory.load();
+            checked = now;
+        }
+        const auto* bundle = wxGetApp().preset_bundle;
+        size_t row = 0;
+        for (auto slot : m_viewer.get_used_extruders_ids()) {
+            double remaining = 0.0;
+            bool available = false;
+            if (loaded && bundle) {
+                const auto& printer = bundle->printers.get_selected_preset().name;
+                const auto key = SOFIT::slot_key(slot);
+                const auto record = inventory.get(printer, key);
+                const double grams = model_used_filaments_g[row] + support_used_filaments_g[row]
+                    + flushed_filaments_g[row] + wipe_tower_used_filaments_g[row];
+                if (SOFIT::committed_projection(printer, key,
+                        wxGetApp().plater()->get_partplate_list().get_curr_plate_index(),
+                        static_cast<std::uint64_t>(m_last_result_id), remaining)) {
+                    available = std::isfinite(remaining);
+                } else if (record.active() && std::isfinite(grams)) {
+                    remaining = record.current() - grams;
+                    available = std::isfinite(remaining);
+                }
+            }
+            char text[64];
+            if (available) std::snprintf(text, sizeof(text), "%.0f g", remaining);
+            sofit_remaining_cells.emplace_back(available ? text : "-");
+            sofit_negative_cells.push_back(available && remaining < 0.0);
+            ++row;
+        }
+    }
+
     // extrusion paths section -> title
     ImGui::Dummy({ window_padding, window_padding });
     ImGui::SameLine();
@@ -5406,6 +5468,8 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
         if ((displayed_columns & ~ColumnData::Model) > 0) {
             title_columns.push_back({ _u8L("Total"), total_filaments });
         }
+        if (!sofit_remaining_cells.empty())
+            title_columns.push_back({ _u8L("Remaining"), sofit_remaining_cells });
         title_columns.push_back({ _u8L("Display"), {""}}); // ORCA Add spacing for eye icon. used as color_print_offsets[_u8L("Display")]
         auto offsets_ = calculate_offsets(title_columns, icon_size);
         std::vector<std::pair<std::string, float>> title_offsets;
@@ -5724,8 +5788,12 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
                     columns_offsets.push_back({ buf, color_print_offsets[_u8L("Total")] });
                 }
 
+                if (i < sofit_remaining_cells.size())
+                    columns_offsets.push_back({ sofit_remaining_cells[i], color_print_offsets[_u8L("Remaining")] });
+
                 float checkbox_pos = std::max(predictable_icon_pos, color_print_offsets[_u8L("Display")]); // ORCA prefer predictable_icon_pos when header not reacing end
-                append_item(EItemType::Rect, shown_filament_color(libvgcode::convert(tool_colors[extruder_idx])), columns_offsets, false, checkbox_pos/*ORCA*/, true, []() {});
+                append_item(EItemType::Rect, shown_filament_color(libvgcode::convert(tool_colors[extruder_idx])), columns_offsets, false, checkbox_pos/*ORCA*/, true, []() {},
+                    i < sofit_negative_cells.size() && sofit_negative_cells[i]);
             }
             i++;
         }
@@ -6198,6 +6266,7 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
     imgui.title(time_title);
     std::string total_filament_str = _u8L("Total Filament");
     std::string model_filament_str = _u8L("Model Filament");
+    std::string sofit_remaining_str = "Filament Remaining";
     std::string cost_str = _u8L("Cost");
     std::string prepare_str = _u8L("Prepare time");
     std::string print_str = _u8L("Model printing time");
@@ -6210,7 +6279,7 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
             max_len += std::max(ImGui::CalcTextSize(cost_str.c_str()).x,
                 std::max(ImGui::CalcTextSize(print_str.c_str()).x,
                     std::max(std::max(ImGui::CalcTextSize(prepare_str.c_str()).x, ImGui::CalcTextSize(total_str.c_str()).x),
-                        std::max(ImGui::CalcTextSize(total_filament_str.c_str()).x, ImGui::CalcTextSize(model_filament_str.c_str()).x))));
+                        std::max(ImGui::CalcTextSize(total_filament_str.c_str()).x, std::max(ImGui::CalcTextSize(model_filament_str.c_str()).x, ImGui::CalcTextSize(sofit_remaining_str.c_str()).x)))));
         else
             max_len += std::max(ImGui::CalcTextSize(print_str.c_str()).x,
                 (std::max(ImGui::CalcTextSize(prepare_str.c_str()).x, ImGui::CalcTextSize(total_str.c_str()).x)));
@@ -6228,6 +6297,54 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
         imgui.text(buf);
         ImGui::SameLine();
         imgui.text("  " + format_compact_weight(ps.total_weight, imperial_units));
+        // SOFIT Preview is informational only; it never changes inventory.
+        // The summary row applies to any single active filament slot.
+        // Do not charge the total print to one spool in a multi-extruder job.
+        ImGui::Dummy({ window_padding, window_padding });
+        ImGui::SameLine();
+        imgui.text(sofit_remaining_str + ":");
+        ImGui::SameLine(max_len);
+        const auto* sofit_bundle = wxGetApp().preset_bundle;
+        const auto& sofit_extruders = m_viewer.get_used_extruders_ids();
+        bool sofit_available = false;
+        double sofit_remaining = 0.0;
+        if (sofit_bundle && sofit_extruders.size() == 1) {
+            // Cache the independent JSON inventory briefly rather than reading
+            // from disk on every ImGui frame. Reload after manual edits.
+            static SOFIT::Inventory sofit_preview_inventory;
+            static bool sofit_preview_loaded = false;
+            static auto sofit_preview_checked = std::chrono::steady_clock::time_point{};
+            static std::uint64_t sofit_preview_revision = 0;
+            const auto now = std::chrono::steady_clock::now();
+            if (sofit_preview_revision != SOFIT::revision() || now - sofit_preview_checked >= std::chrono::seconds(1)) {
+                sofit_preview_revision = SOFIT::revision();
+                sofit_preview_loaded = sofit_preview_inventory.load();
+                sofit_preview_checked = now;
+            }
+            if (sofit_preview_loaded) {
+                const auto& printer = sofit_bundle->printers.get_selected_preset().name;
+                const auto filament = SOFIT::slot_key(*sofit_extruders.begin());
+                const auto record = sofit_preview_inventory.get(printer, filament);
+                if (SOFIT::committed_projection(printer, filament,
+                        wxGetApp().plater()->get_partplate_list().get_curr_plate_index(),
+                        static_cast<std::uint64_t>(m_last_result_id), sofit_remaining)) {
+                    sofit_available = std::isfinite(sofit_remaining);
+                } else if (record.active() && std::isfinite(ps.total_weight)) {
+                    sofit_remaining = record.current() - (total_model_used_filament_g + total_support_used_filament_g + total_flushed_filament_g + total_wipe_tower_used_filament_g);
+                    sofit_available = std::isfinite(sofit_remaining);
+                }
+            }
+        }
+        if (sofit_available) {
+            ::sprintf(buf, "%.2f g", sofit_remaining);
+            if (sofit_remaining < 0.0)
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.90f, 0.25f, 0.25f, 1.0f));
+            imgui.text(buf);
+            if (sofit_remaining < 0.0)
+                ImGui::PopStyleColor();
+        } else {
+            imgui.text("-");
+        }
         ImGui::Dummy({ window_padding, window_padding });
         ImGui::SameLine();
         imgui.text(model_filament_str + ":");
