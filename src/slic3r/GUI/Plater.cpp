@@ -931,6 +931,9 @@ struct ExtruderGroup : StaticBox
     }
 };
 
+// A step a consented sync from an incompatible printer left out, and why.
+enum class SyncSkip { None, ExtruderCount, MultiNozzle };
+
 struct Sidebar::priv
 {
     Plater *plater;
@@ -1066,6 +1069,7 @@ struct Sidebar::priv
     bool                    is_switching_diameter{false};
     Search::OptionsSearcher     searcher;
     std::string ams_list_device;
+    SyncSkip    m_sync_skip{SyncSkip::None}; // what the last sync_extruder_list() left out
 
     priv(Plater *plater) : plater(plater) {}
     ~priv();
@@ -1074,7 +1078,8 @@ struct Sidebar::priv
     void jump_to_object(ObjectDataViewModelNode* item);
     void can_search();
 
-    bool sync_extruder_list(bool &only_external_material, bool is_manual = false);
+    // `consented`: the user said Yes to syncing from this incompatible printer, so its mismatch dialogs are skipped.
+    bool sync_extruder_list(bool &only_external_material, bool is_manual = false, bool consented = false);
     // Resolve the nozzle option for a multi-nozzle machine. Returns nullopt (and is a no-op) unless
     // extruder_count >= 2 && support_multi_nozzle. When is_manual, always pops the MultiNozzleSyncDialog;
     // otherwise reuses the app_config-cached option when the machine's nozzle config is unchanged.
@@ -2854,13 +2859,18 @@ static std::vector<int> sidebar_dual_tool_device_map(PresetBundle &bundle, const
     return main_on_left ? std::vector<int>{0, 1} : std::vector<int>{1, 0};
 }
 
-bool Sidebar::priv::sync_extruder_list(bool &only_external_material, bool is_manual)
+bool Sidebar::priv::sync_extruder_list(bool &only_external_material, bool is_manual, bool consented)
 {
+    m_sync_skip = SyncSkip::None;
     MachineObject *obj = wxGetApp().getDeviceManager()->get_print_target();
     auto           printer_name = plater->get_selected_printer_name_in_combox();
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << __LINE__ << " begin sync_extruder_list";
     if (obj == nullptr) {
         plater->pop_warning_and_go_to_device_page(printer_name, Plater::PrinterWarningType::NOT_CONNECTED, _L("Sync printer information"));
+        return false;
+    }
+    if (!consented && !plater->sync_compatibility(*obj).compatible()) {
+        BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": skipped, the printer is incompatible with the preset and the user did not consent";
         return false;
     }
     //if (obj->get_extder_system()->extders.size() != 2) {//wxString(obj->get_preset_printer_model_name(machine_print_name))
@@ -2884,7 +2894,7 @@ bool Sidebar::priv::sync_extruder_list(bool &only_external_material, bool is_man
     const bool optional_target_model  = DevPrinterConfigUtil::is_optional_printer_model_id(target_model_id);
     const bool model_mismatch = !optional_printer_model && !optional_target_model && advertised_model_id != target_model_id;
     Preset* machine_preset = optional_printer_model ? nullptr : get_printer_preset(obj);
-    if (unverified_printer_model && is_manual) {
+    if (unverified_printer_model && is_manual && !consented) {
         // Model information is optional; warn without blocking nozzle, AMS or filament sync.
         MessageDialog dlg(this->plater,
                           _L("The selected printer model could not be identified, so compatibility with the print file configuration cannot be verified. Please verify the printer preset before sending."),
@@ -2894,7 +2904,7 @@ bool Sidebar::priv::sync_extruder_list(bool &only_external_material, bool is_man
     if (!optional_printer_model && !optional_target_model && !machine_preset) {
         // get_printer_preset() can return nothing even when the selected preset is for this printer model.
         // Continue without switching presets; the nozzle check below reports any diameter mismatch.
-        if (advertised_model_id != target_model_id) {
+        if (advertised_model_id != target_model_id && !consented) {
             // The model is known but no installed printer preset supports it. Do not fail silently.
             BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << __LINE__ << "check error: machine_preset empty";
             MessageDialog dlg(this->plater, _L("The printer preset was not found; please reselect."),
@@ -2904,7 +2914,7 @@ bool Sidebar::priv::sync_extruder_list(bool &only_external_material, bool is_man
         }
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << __LINE__ << "machine_preset empty, continue with the selected preset";
     }
-    if (model_mismatch) {
+    if (model_mismatch && !consented) {
         MessageDialog dlg(this->plater, _L("The currently selected machine preset is inconsistent with the connected printer type.\n"
                                             "Are you sure to continue syncing?"), _L("Sync printer information"), wxICON_WARNING | wxYES | wxNO);
         if (dlg.ShowModal() == wxID_NO) {
@@ -2926,6 +2936,14 @@ bool Sidebar::priv::sync_extruder_list(bool &only_external_material, bool is_man
     // compiled out here, and indexing extruder_map past its end would be undefined.
     const int device_extruder_count = obj->GetExtderSystem()->GetTotalExtderCount();
     if (device_extruder_count != extruder_nums) {
+        if (consented) {
+            // Neither the nozzles nor the AMS counts map between different numbers of extruders; the
+            // filaments are still offered.
+            BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": extruder counts differ, nozzles and AMS counts not synced";
+            only_external_material = !obj->GetFilaSystem()->HasAms();
+            m_sync_skip            = SyncSkip::ExtruderCount;
+            return true;
+        }
         MessageDialog dlg(
             this->plater,
             format_wxstr(
@@ -7126,16 +7144,24 @@ std::map<int, DynamicPrintConfig> Sidebar::build_filament_ams_list(MachineObject
 bool Sidebar::sync_extruder_list(bool by_hand)
 {
     if (by_hand) {
-        if (!wxGetApp().plater()->confirm_printer_agent_mismatch(_L("Sync printer information")))
+        if (!wxGetApp().plater()->confirm_incompatible_sync(_L("Sync printer information")))
             return false;
     } else if (DeviceManager* dev = wxGetApp().getDeviceManager()) {
-        if (MachineObject* obj = dev->get_print_target(); obj && !wxGetApp().printer_agent_mismatch_warning(*obj).empty()) {
-            BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": skipped, the printer's agent differs from the preset's";
+        if (MachineObject* obj = dev->get_print_target(); obj && !p->plater->sync_compatibility(*obj).compatible()) {
+            BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": skipped, the printer is incompatible with the preset";
             return false;
         }
     }
     bool only_external_material;
-    return p->sync_extruder_list(only_external_material);
+    return p->sync_extruder_list(only_external_material, false, by_hand && has_sync_consent());
+}
+
+bool Sidebar::has_sync_consent() const
+{
+    DeviceManager* dev = wxGetApp().getDeviceManager();
+    MachineObject* obj = dev != nullptr ? dev->get_print_target() : nullptr;
+    return obj != nullptr && m_sync_consent && !p->plater->sync_compatibility(*obj).compatible() &&
+           m_sync_consent->dev_id == obj->get_dev_id() && m_sync_consent->inputs == p->plater->sync_inputs(*obj);
 }
 
 bool Sidebar::is_fila_switch_ready()
@@ -7362,7 +7388,14 @@ std::optional<Ops::Refusal> Sidebar::sync_ams_list(bool is_from_big_sync_btn)
     auto           obj     = devices != nullptr ? devices->get_print_target() : nullptr;
     if (obj)
         GUI::wxGetApp().sidebar().load_ams_list(obj);
-    if (std::optional<Ops::Refusal> refusal = Ops::ams_sync_refusal(Ops::ams_sync_state(), std::nullopt)) {
+    std::optional<Ops::Refusal> refusal = Ops::ams_sync_refusal(Ops::ams_sync_state(), std::nullopt);
+    // With the use_printer_agents setting on, the filament button asks about a printer of another model below
+    // instead of refusing; a printer with unset nozzle types still refuses.
+    if (refusal && !is_from_big_sync_btn && devices != nullptr && devices->cross_agent_selection() &&
+        std::string(refusal->code) == "other_printer" && obj != nullptr && p->plater->check_printer_initialized(obj, true, false) &&
+        !p->plater->sync_compatibility(*obj).compatible())
+        refusal.reset();
+    if (refusal) {
         // The warning that says why, with its way to the Device page. With no printer there is none.
         const std::string code = refusal->code;
         if (code == "no_filament_system")
@@ -7380,7 +7413,7 @@ std::optional<Ops::Refusal> Sidebar::sync_ams_list(bool is_from_big_sync_btn)
         return refusal;
     }
     // The printer sync button asked already, before it synced the nozzles.
-    if (!is_from_big_sync_btn && !p->plater->confirm_printer_agent_mismatch(_L("Synchronize AMS Filament Information")))
+    if (!is_from_big_sync_btn && !p->plater->confirm_incompatible_sync(_L("Synchronize AMS Filament Information")))
         return std::nullopt;
     wxGetApp().plater()->update_all_plate_thumbnails(true);//preview thumbnail for sync_dlg
     SyncAmsInfoDialog::SyncInfo temp_info;
@@ -7872,12 +7905,12 @@ bool Sidebar::is_multifilament()
 
 void Sidebar::deal_btn_sync() {
     // Asked before anything is synced: the nozzles are synced before the filament step is offered.
-    if (!wxGetApp().plater()->confirm_printer_agent_mismatch(_L("Sync printer information")))
+    if (!wxGetApp().plater()->confirm_incompatible_sync(_L("Sync printer information")))
         return;
     m_begin_sync_printer_status = true;
     bool only_external_material;
     // Manual "sync machine" button: is_manual=true so an H2C pops the MultiNozzleSyncDialog to pick a nozzle option.
-    auto ok = p->sync_extruder_list(only_external_material, true);
+    auto ok = p->sync_extruder_list(only_external_material, true, has_sync_consent());
     if (ok) {
         pop_sync_nozzle_and_ams_dialog();
     }
@@ -24486,20 +24519,81 @@ bool Plater::is_same_printer_for_connected_and_selected(bool popup_warning)
     return true;
 }
 
-bool Plater::confirm_printer_agent_mismatch(const wxString& title)
+SyncInputs Plater::sync_inputs(const MachineObject& obj) const
+{
+    // The model comparison of Sidebar::priv::sync_extruder_list().
+    PresetBundle* preset_bundle = wxGetApp().preset_bundle;
+    SyncInputs    in;
+    in.preset_agent_id     = wxGetApp().preset_printer_agent_id();
+    in.printer_agent_id    = obj.printer_agent_id;
+    in.model_advertised    = obj.has_advertised_printer_model();
+    in.printer_model_known = in.model_advertised && !DevPrinterConfigUtil::is_optional_printer_model_id(obj.printer_type);
+    in.printer_model_id    = in.model_advertised ? obj.get_show_printer_type() : std::string();
+    in.preset_model_id     = preset_bundle->printers.get_selected_preset().get_printer_type(preset_bundle);
+    in.preset_model_known  = !DevPrinterConfigUtil::is_optional_printer_model_id(in.preset_model_id);
+    in.printer_extruders   = obj.GetExtderSystem()->GetTotalExtderCount();
+    in.preset_extruders    = preset_bundle->get_printer_extruder_count();
+    return in;
+}
+
+SyncCompatibility Plater::sync_compatibility(const MachineObject& obj) const
 {
     DeviceManager* dev = wxGetApp().getDeviceManager();
+    if (dev == nullptr || !dev->cross_agent_selection())
+        return {};
+    return classify_sync(sync_inputs(obj));
+}
+
+bool Plater::confirm_incompatible_sync(const wxString& title)
+{
+    sidebar().set_sync_consent(std::nullopt);
+    DeviceManager* dev = wxGetApp().getDeviceManager();
     MachineObject* obj = dev != nullptr ? dev->get_print_target() : nullptr;
-    if (obj == nullptr)
+    if (obj == nullptr || !dev->cross_agent_selection())
         return true;
-    const wxString warning = wxGetApp().printer_agent_mismatch_warning(*obj, /*filament_sync=*/true);
-    if (warning.empty())
+    const SyncInputs        inputs = sync_inputs(*obj);
+    const SyncCompatibility compat = classify_sync(inputs);
+    if (compat.compatible())
         return true;
-    MessageDialog dlg(this, warning, title, wxYES_NO | wxFORWARD | wxICON_WARNING, _L("Device Page"));
+
+    std::vector<wxString> lines;
+    if (compat.agent_mismatch)
+        // TRN Shown before syncing from a printer. %1% is the printer's name, %2% the printer connection it was found through, %3% the one the current printer preset uses.
+        lines.push_back(format_wxstr(_L("%1% is connected through %2%, but the current printer preset uses %3%."), from_u8(obj->get_dev_name()),
+                                     GUI_App::printer_agent_display_name(inputs.printer_agent_id),
+                                     GUI_App::printer_agent_display_name(inputs.preset_agent_id)));
+    if (compat.model_mismatch) {
+        const Preset& preset       = wxGetApp().preset_bundle->printers.get_edited_preset();
+        std::string   preset_model = preset.config.opt_string("printer_model");
+        if (preset_model.empty())
+            preset_model = inputs.preset_model_id;
+        // TRN Shown before syncing from a printer. %1% is the connected printer's model, %2% the model of the current printer preset.
+        lines.push_back(format_wxstr(_L("The connected printer is %1%, but the current printer preset is for %2%."),
+                                     obj->get_printer_type_display_str(), from_u8(preset_model)));
+    }
+    if (compat.unidentified_model)
+        lines.push_back(_L("The connected printer did not report its model, so it cannot be checked against the current printer preset."));
+    if (compat.unknown_model)
+        // TRN Shown before syncing from a printer. %1% is the model id the printer reports, such as N7.
+        lines.push_back(format_wxstr(_L("The connected printer reports itself as %1%, which no installed printer preset is for."),
+                                     from_u8(obj->printer_type)));
+    if (compat.extruder_count_mismatch)
+        // TRN Shown before syncing from a printer. %1% and %2% are numbers of extruders.
+        lines.push_back(format_wxstr(_L("Extruders on the connected printer: %1%. Extruders in the current printer preset: %2%."),
+                                     inputs.printer_extruders, inputs.preset_extruders));
+    lines.push_back(_L("Settings that match the printer will be synced and the others left as they are. Sync anyway?"));
+
+    wxString message;
+    for (const wxString& line : lines)
+        message += (message.empty() ? wxString() : wxString("\n")) + line;
+    MessageDialog dlg(this, message, title, wxYES_NO | wxFORWARD | wxICON_WARNING, _L("Device Page"));
     const int result = dlg.ShowModal();
     if (result == wxFORWARD)
         wxGetApp().mainframe->select_tab(TAB_ID_MONITOR);
-    return result == wxID_YES;
+    if (result != wxID_YES)
+        return false;
+    sidebar().set_sync_consent(SyncConsent{obj->get_dev_id(), inputs});
+    return true;
 }
 // BBS
 //void Plater::show_action_buttons(const bool ready_to_slice) const   { p->show_action_buttons(ready_to_slice); }

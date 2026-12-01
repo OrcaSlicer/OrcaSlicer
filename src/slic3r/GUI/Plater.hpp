@@ -18,6 +18,7 @@
 #include <memory>
 #include <optional>
 #include "slic3r/GUI/Event.hpp"
+#include "slic3r/GUI/DeviceCore/DevSyncCompat.h"
 #include "slic3r/GUI/I18N.hpp"
 #include "slic3r/GUI/Operations/Outcome.hpp"
 #include "libslic3r/PresetBundle.hpp"
@@ -166,6 +167,13 @@ public:
     static int ElementSpacing(){ return 5 ;} // Use if elements has relation between them like edit button for combo box etc.
 };
 
+// The user's Yes to syncing from an incompatible printer: which printer, and how it and the preset differed then.
+struct SyncConsent
+{
+    std::string dev_id;
+    SyncInputs  inputs;
+};
+
 class Sidebar : public wxPanel
 {
     ConfigOptionMode    m_mode;
@@ -179,6 +187,7 @@ class Sidebar : public wxPanel
     int                                     m_last_combo_bedtype_count{0};
     bool                                    m_begin_sync_printer_status{false};
     SyncAmsInfoDialog*                      m_sync_dlg{nullptr};
+    std::optional<SyncConsent>              m_sync_consent;
 
     void update_sync_ams_btn_enable(wxUpdateUIEvent &e);
 
@@ -265,9 +274,13 @@ public:
                                   std::map<int, AMSMapInfo>                     sync_maps,
                                   bool                                          every_slot_changed,
                                   const std::function<void(const wxString&)>& unknowns_found);
-    // Syncs nozzles and AMS counts from the connected printer. From a printer of another agent than the
-    // preset's, a sync started by hand asks first and an automatic one does not run.
+    // Syncs nozzles and AMS counts from the connected printer. From a printer incompatible with the preset
+    // (Plater::sync_compatibility()), a sync started by hand asks first and an automatic one does not run.
     bool sync_extruder_list(bool by_hand = false);
+    void set_sync_consent(std::optional<SyncConsent> consent) { m_sync_consent = std::move(consent); }
+    // The user said Yes to syncing from the print target, which is incompatible now and still differs from the
+    // preset as it did then.
+    bool has_sync_consent() const;
     bool is_fila_switch_ready();
     void reset_fila_switch();
     // The nozzle flow types the Flow combo of extruder `extruder` (0 base) lists on its nozzle card, empty while the card
@@ -836,8 +849,13 @@ public:
     void pop_warning_and_go_to_device_page(wxString printer_name, PrinterWarningType type, const wxString &title);
     bool check_printer_initialized(MachineObject *obj, bool only_warning = false,bool popup_warning = true);
     bool is_same_printer_for_connected_and_selected(bool popup_warning = true);
-    // Asks before a user-started sync from a printer of another printer agent; true to continue.
-    bool confirm_printer_agent_mismatch(const wxString& title);
+    // What the print target and the edited printer preset say about themselves.
+    SyncInputs sync_inputs(const MachineObject& obj) const;
+    // How the printer differs from the preset; always compatible while the use_printer_agents setting is off.
+    SyncCompatibility sync_compatibility(const MachineObject& obj) const;
+    // Asks once, listing every difference, before a sync the user started from an incompatible print target; true to
+    // continue. Records the consent on a Yes and clears it otherwise.
+    bool confirm_incompatible_sync(const wxString& title);
     // BBS
     //void show_action_buttons(const bool is_ready_to_slice) const;
 

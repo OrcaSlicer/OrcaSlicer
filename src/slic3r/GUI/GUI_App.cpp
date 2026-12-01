@@ -4491,24 +4491,22 @@ std::string GUI_App::preset_printer_agent_id() const
     return resolve_printer_agent_id(preset_bundle->printers.get_edited_preset().config.opt_string("printer_agent"));
 }
 
-wxString GUI_App::printer_agent_mismatch_warning(const MachineObject& obj, bool filament_sync) const
+wxString GUI_App::printer_agent_display_name(const std::string& agent_id)
+{
+    const PrinterAgentInfo* info = NetworkAgentFactory::get_printer_agent_info(agent_id);
+    return from_u8(info ? info->display_name : agent_id);
+}
+
+wxString GUI_App::printer_agent_mismatch_warning(const MachineObject& obj) const
 {
     if (!m_device_manager || !m_device_manager->cross_agent_selection())
         return wxString();
     const std::string preset_agent = preset_printer_agent_id();
     if (!printer_agent_mismatch(preset_agent, obj.printer_agent_id))
         return wxString();
-    auto display_name = [](const std::string& id) {
-        const PrinterAgentInfo* info = NetworkAgentFactory::get_printer_agent_info(id);
-        return from_u8(info ? info->display_name : id);
-    };
-    if (filament_sync)
-        // TRN Shown before syncing nozzles or filaments from a printer. %1% is the printer's name, %2% the printer connection it was found through, %3% the one the current printer preset uses.
-        return format_wxstr(_L("%1% is connected through %2%, but the current printer preset uses %3%. The information synced from this printer may not suit this preset."),
-                            from_u8(obj.get_dev_name()), display_name(obj.printer_agent_id), display_name(preset_agent));
     // TRN %1% is the printer's name, %2% the printer connection it was found through, %3% the one the current printer preset uses.
     return format_wxstr(_L("%1% is connected through %2%, but the current printer preset uses %3%. The sliced file may not suit this printer."),
-                        from_u8(obj.get_dev_name()), display_name(obj.printer_agent_id), display_name(preset_agent));
+                        from_u8(obj.get_dev_name()), printer_agent_display_name(obj.printer_agent_id), printer_agent_display_name(preset_agent));
 }
 
 void GUI_App::refresh_discovery_agents()

@@ -470,10 +470,11 @@ public:
     std::string resolve_printer_agent_id(const std::string& stored_id) const;
     // The agent the edited printer preset names (the vendor's default when it names none).
     std::string preset_printer_agent_id() const;
+    // The name the user knows a printer agent by; the id itself for an unregistered agent.
+    static wxString printer_agent_display_name(const std::string& agent_id);
     // A warning when the printer's agent differs from the preset's; empty when they match or
     // when the setting that allows other agents' printers is off.
-    // filament_sync words it for syncing nozzles or filaments from the printer rather than sending it a file.
-    wxString printer_agent_mismatch_warning(const MachineObject& obj, bool filament_sync = false) const;
+    wxString printer_agent_mismatch_warning(const MachineObject& obj) const;
     // ORCA TODO: in the future, bbl presets should specify "bbl" printer agent id
     // then, all resolve and canonical would just be ORCA<->""
     std::string canonical_printer_agent_id(const std::string& picked_id);
