@@ -217,9 +217,7 @@ GLGizmosManager::EType GLGizmosManager::get_gizmo_from_mouse(const Vec2d &mouse_
     //float space_width = GLGizmosManager::Default_Icons_Size * wxGetApp().toolbar_icon_scale();;
     float top_x;
     if (m_parent.get_canvas_type() == GLCanvas3D::CanvasAssembleView) {
-        const float cnv_w = (float)m_parent.get_canvas_size().get_width();
-        float collapse_w = m_parent.get_collapse_toolbar_width();
-        top_x = cnv_w - get_scaled_total_width() - (m_parent.get_assemble_view_toolbar_margin() + (!m_parent.is_collapse_toolbar_on_left() && collapse_w > 0.f ? collapse_w : 0.f));
+        top_x = m_parent.get_assemble_view_gizmos_left();
     } else {
         top_x = m_parent.get_main_toolbar_offset();
         top_x += m_parent.get_main_toolbar_width() + m_parent.get_separator_toolbar_width(true) + border;
@@ -1487,8 +1485,8 @@ void GLGizmosManager::do_render_overlay(bool draw_icons) const
 
     float top_x;
     if (m_parent.get_canvas_type() == GLCanvas3D::CanvasAssembleView) {
-        float collapse_w = m_parent.get_collapse_toolbar_width() * 2.f;
-        top_x = (cnv_w - (m_parent.get_assemble_view_toolbar_margin() * 2.f + (!m_parent.is_collapse_toolbar_on_left() && collapse_w > 0.f ? collapse_w : 0.f))) * inv_cnv_w - width;
+        // from pixels to {-1, 1}
+        top_x = 2.0f * m_parent.get_assemble_view_gizmos_left() * inv_cnv_w - 1.0f;
     }
     else {
         //BBS: GUI refactor: GLToolbar&&Gizmo adjust

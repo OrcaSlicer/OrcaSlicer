@@ -3077,6 +3077,12 @@ void GLCanvas3D::update_volumes_colors_by_extruder()
         m_volumes.update_colors_by_extruder(m_config);
 }
 
+float GLCanvas3D::get_assemble_view_gizmos_left() const
+{
+    const float right_inset = get_assemble_view_toolbar_margin() + (is_collapse_toolbar_on_left() ? 0.f : get_collapse_toolbar_width());
+    return (float)get_canvas_size().get_width() - right_inset - m_gizmos.get_scaled_total_width();
+}
+
 bool GLCanvas3D::is_collapse_toolbar_on_left() const
 {
     return collapse_side() == CollapseSide::Left;
@@ -12565,8 +12571,7 @@ bool GLCanvas3D::_is_mouse_over_top_toolbar(const Vec2d& mouse_pos) const
     if (m_canvas_type == ECanvasType::CanvasAssembleView) {
         if (!m_gizmos.is_enabled() || m_gizmos.get_selectable_icons_cnt() == 0)
             return false;
-        // same as GLGizmosManager::do_render_overlay()
-        left   = 0.5f * (float)get_canvas_size().get_width() + 0.5f * m_paint_toolbar_width;
+        left   = get_assemble_view_gizmos_left();
         width  = m_gizmos.get_scaled_total_width();
         height = m_gizmos.get_scaled_total_height();
     } else {
@@ -12614,7 +12619,6 @@ void GLCanvas3D::_render_paint_toolbar() const
         const int dpi = get_dpi_for_window(wxGetApp().GetTopWindow());
         f_scale *= (float) dpi / (float) DPI_DEFAULT;
     #endif // WIN32
-    int em_unit = wxGetApp().em_unit() / 10;
 
     std::vector<std::string> colors = wxGetApp().plater()->get_extruder_colors_from_plater_config();
     int extruder_num = colors.size();
@@ -12628,20 +12632,15 @@ void GLCanvas3D::_render_paint_toolbar() const
                     std::string display_filament_type;
                     iter->config.get_filament_type(display_filament_type);
                     auto pos = display_filament_type.find(' ');
+                    if (pos == std::string::npos)
+                        pos = display_filament_type.find('-'); // ORCA also try to split with "-". it saves space for -AERO, -CF
                     if (pos != std::string::npos) {
                         filament_text_first_line.push_back(display_filament_type.substr(0, pos));
                         filament_text_second_line.push_back(display_filament_type.substr(pos + 1));
                     }
                     else {
-                        // ORCA also try to split with "-". it saves space for -AERO, -CF
-                        pos = display_filament_type.find('-');
-                        if (pos != std::string::npos) {
-                            filament_text_first_line.push_back(display_filament_type.substr(0, pos));
-                            filament_text_second_line.push_back(display_filament_type.substr(pos + 1));
-                        } else {
-                            filament_text_first_line.push_back(display_filament_type);
-                            filament_text_second_line.push_back("");
-                        }
+                        filament_text_first_line.push_back(display_filament_type);
+                        filament_text_second_line.push_back("");
                     }
                 }
             }
@@ -12656,7 +12655,6 @@ void GLCanvas3D::_render_paint_toolbar() const
     }
 
     ImGuiWrapper& imgui = *wxGetApp().imgui();
-    const float canvas_w = float(get_canvas_size().get_width());
     const float assembly_icon_h = m_assemble_view_toolbar.get_scaled_icon_size();
     const ImVec2 button_size = ImVec2(assembly_icon_h * 1.2f, assembly_icon_h); // ORCA match button size with toolbar height
     const float spacing = 4.f * f_scale;
@@ -12667,12 +12665,12 @@ void GLCanvas3D::_render_paint_toolbar() const
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(spacing, 0));
     ImGui::PushStyleColor(ImGuiCol_WindowBg, m_is_dark ? ImGuiWrapper::COL_TOOLBAR_BG_DARK : ImGuiWrapper::COL_TOOLBAR_BG); // ORCA Toolbar color
     // ORCA fixed window width calculation.
-    float collapse_w  = get_collapse_toolbar_width();
     float min_pos_x = m_return_toolbar_width;
-    float max_pos_x = canvas_w - m_gizmos.get_scaled_total_width() - get_assemble_view_toolbar_width() - toolbar_margin * 2.f - (!is_collapse_toolbar_on_left() && collapse_w > 0.f ? collapse_w : 0.f);
+    float max_pos_x = get_assemble_view_gizmos_left() - toolbar_margin;
     float win_height = assembly_icon_h + spacing * 2.f;
-    float constraint_window_width = max_pos_x - min_pos_x;
-    imgui.set_next_window_pos(min_pos_x + constraint_window_width * .5f, 0, ImGuiCond_Always, .5f, 0.0f); // ORCA align it to left for best optimized layout
+    // Keep room for one button on a canvas too narrow for the bar: ImGui reads a negative limit as "keep the current size".
+    float constraint_window_width = std::max(max_pos_x - min_pos_x, button_size.x + spacing * 2.f);
+    imgui.set_next_window_pos((min_pos_x + max_pos_x) * .5f, 0, ImGuiCond_Always, .5f, 0.0f); // ORCA center it between the return button and the gizmo bar
     ImGui::SetNextWindowSizeConstraints({ 0, 0 }, {constraint_window_width, win_height}); // ORCA
     imgui.begin(_L("Paint Toolbar"), ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
 
@@ -12681,11 +12679,13 @@ void GLCanvas3D::_render_paint_toolbar() const
     const ImRect left_arrow_button = ImRect(ImGui::GetCurrentWindow()->Pos, ImGui::GetCurrentWindow()->Pos + arrow_button_size);
     const ImRect right_arrow_button = ImRect(ImGui::GetCurrentWindow()->Pos + ImGui::GetWindowSize() - arrow_button_size, ImGui::GetCurrentWindow()->Pos + ImGui::GetWindowSize());
 
-    ImU32 arrow_bg = imgui.to_ImU32(imgui.from_ImVec4(m_is_dark ? ImGuiWrapper::COL_TOOLBAR_BG_DARK : ImGuiWrapper::COL_TOOLBAR_BG)); // ORCA match background with toolbar
-    arrow_bg = (arrow_bg & 0x00FFFFFF) | (static_cast<ImU32>(0.7f * 255) << 24); // ORCA use arrows with more transparancy to show color under it
-    ImU32 left_arrow_button_color  = arrow_bg;
-    ImU32 right_arrow_button_color = arrow_bg;
-    ImU32 arrow_color = imgui.to_ImU32(imgui.from_ImVec4(!m_is_dark ? ImGuiWrapper::COL_TOOLBAR_BG_DARK : ImGuiWrapper::COL_TOOLBAR_BG)); // ORCA
+    ImVec4 arrow_bg = m_is_dark ? ImGuiWrapper::COL_TOOLBAR_BG_DARK : ImGuiWrapper::COL_TOOLBAR_BG; // ORCA match background with toolbar
+    arrow_bg.w = .7f; // ORCA use arrows with more transparancy to show color under it
+    ImU32 left_arrow_button_color  = ImGui::GetColorU32(arrow_bg);
+    ImU32 right_arrow_button_color = left_arrow_button_color;
+    arrow_bg.w = .9f; // ORCA use color with more opaque on hover
+    const ImU32 arrow_button_hover_color = ImGui::GetColorU32(arrow_bg);
+    ImU32 arrow_color = ImGui::GetColorU32(m_is_dark ? ImGuiWrapper::COL_TOOLBAR_BG : ImGuiWrapper::COL_TOOLBAR_BG_DARK); // ORCA
     ImDrawList* draw_list = ImGui::GetWindowDrawList();
     ImGuiContext& context = *GImGui;
     bool disabled = !wxGetApp().plater()->can_fillcolor();
@@ -12757,10 +12757,9 @@ void GLCanvas3D::_render_paint_toolbar() const
         }
     }
 
-    //if (ImGui::GetWindowWidth() == constraint_window_width) { // ORCA does not work on scaled screens
     if (ImGui::GetScrollX() != 0.0f){ // ORCA dont show if no scrolling to left. also shows when it needed
         if (ImGui::IsMouseHoveringRect(left_arrow_button.Min, left_arrow_button.Max)) {
-            left_arrow_button_color = (left_arrow_button_color & 0x00FFFFFF) | (static_cast<ImU32>(.9f * 255) << 24); // ORCA use color with more opaque on hover
+            left_arrow_button_color = arrow_button_hover_color;
             if (context.IO.MouseClicked[ImGuiMouseButton_Left]) {
                 ImGui::SetScrollX(ImGui::GetScrollX() - button_size.x);
                 imgui.set_requires_extra_frame();
@@ -12771,7 +12770,7 @@ void GLCanvas3D::_render_paint_toolbar() const
     }
     if (ImGui::GetScrollX() < ImGui::GetScrollMaxX()){ // ORCA dont show if no scrolling to right. also shows when it needed
         if (ImGui::IsMouseHoveringRect(right_arrow_button.Min, right_arrow_button.Max)) {
-            right_arrow_button_color = (right_arrow_button_color & 0x00FFFFFF) | (static_cast<ImU32>(.9f * 255) << 24); // ORCA use color with more opaque on hover
+            right_arrow_button_color = arrow_button_hover_color;
             if (context.IO.MouseClicked[ImGuiMouseButton_Left]) {
                 ImGui::SetScrollX(ImGui::GetScrollX() + button_size.x);
                 imgui.set_requires_extra_frame();
@@ -12780,9 +12779,7 @@ void GLCanvas3D::_render_paint_toolbar() const
         draw_list->AddRectFilled(right_arrow_button.Min, right_arrow_button.Max, right_arrow_button_color);
         ImGui::BBLRenderArrow(draw_list, right_arrow_button.GetCenter() - ImVec2(draw_list->_Data->FontSize, draw_list->_Data->FontSize) * 0.5f, arrow_color, ImGuiDir_Right, 2.f * f_scale);
     }
-    //}
 
-    m_paint_toolbar_width = ImGui::GetWindowWidth();
     imgui.end();
     ImGui::PopStyleVar(3);
     ImGui::PopStyleColor();
@@ -12928,8 +12925,6 @@ void GLCanvas3D::_render_assemble_info() const
     ImGuiWrapper* imgui = wxGetApp().imgui();
     auto canvas_w = float(get_canvas_size().get_width());
     auto canvas_h = float(get_canvas_size().get_height());
-    //float space_size = imgui->get_style_scaling() * 8.0f;
-    //float caption_max = imgui->calc_text_size(_L("Total Volume:")).x + 3 * space_size;
 
     ImGuiIO& io = ImGui::GetIO();
     ImFont* font = io.Fonts->Fonts[0];

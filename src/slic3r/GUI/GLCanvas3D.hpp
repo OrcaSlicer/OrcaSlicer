@@ -790,8 +790,7 @@ private:
     mutable IMReturnToolbar m_return_toolbar;
     mutable Vec2i32 m_canvas_toolbar_pos = {140, 5};
     mutable float m_sc{1};
-    mutable float m_paint_toolbar_width;
-    mutable float m_return_toolbar_width;
+    mutable float m_return_toolbar_width{0.f};
     bool m_collapse_toolbar_enabled{true};
     // The collapse button of a sidebar other than Prepare's, from set_collapse_toolbar().
     GLToolbar*                    m_collapse_toolbar{nullptr};
@@ -1293,7 +1292,8 @@ public:
     float get_assemble_view_toolbar_width() const { return m_assemble_view_toolbar.get_width(); }
     float get_assemble_view_toolbar_height() const { return m_assemble_view_toolbar.get_height(); }
     float get_assemble_view_toolbar_margin() const { return m_assemble_view_toolbar.get_scaled_icon_size() * .2f; }
-    float get_assembly_paint_toolbar_width() const { return m_paint_toolbar_width; }
+    // Left edge, in pixels, of the gizmo bar in the assemble view: right aligned, inside the collapse button.
+    float get_assemble_view_gizmos_left() const;
     // Half the separator toolbar follows each bar that shows icons: left the main toolbar, right the gizmo bar.
     float get_separator_toolbar_width(bool left) const;
     float get_separator_toolbar_height() const { return m_separator_toolbar.get_height(); }
