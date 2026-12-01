@@ -21,4 +21,14 @@ TEST_CASE("A machine's traits follow its family for now", "[Machine]")
     const Machine generic = Machine::from_bambu_flag(false);
     CHECK(bambu.groups_filaments_onto_nozzles());
     CHECK_FALSE(generic.groups_filaments_onto_nozzles());
+    CHECK(bambu.selects_hotend_by_nozzle_group());
+    CHECK_FALSE(generic.selects_hotend_by_nozzle_group());
+    CHECK(bambu.always_runs_timelapse_gcode());
+    CHECK_FALSE(generic.always_runs_timelapse_gcode());
+    CHECK(bambu.has_first_layer_scanner());
+    CHECK_FALSE(generic.has_first_layer_scanner());
+    CHECK(bambu.has_spaghetti_detector());
+    CHECK_FALSE(generic.has_spaghetti_detector());
+    CHECK(bambu.always_has_multiple_bed_types());
+    CHECK_FALSE(generic.always_has_multiple_bed_types());
 }

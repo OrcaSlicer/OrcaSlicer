@@ -330,6 +330,7 @@ public:
     // what every non-IMEX caller wants, and what imex_pem_tool_for() returns off IMEX.
     std::string     set_filament_pressure_advance(unsigned int filament_id, int tool = -1);
     bool is_BBL_Printer();
+    bool always_runs_timelapse_gcode() const;
     WipeTowerType wipe_tower_type();
 
     void assign_object_label_ids(Print &print);

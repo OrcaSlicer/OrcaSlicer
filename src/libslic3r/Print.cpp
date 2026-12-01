@@ -3066,7 +3066,7 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
     assert(bed_type_def != nullptr);
 
     // ORCA: a bed temperature of 0 marks the plate type as unsupported, but other printers also use it for an unheated bed
-    if (is_BBL_printer() || m_config.support_multi_bed_types.value) {
+    if (machine().always_has_multiple_bed_types() || m_config.support_multi_bed_types.value) {
 	    const t_config_enum_values* bed_type_keys_map = bed_type_def->enum_keys_map;
 	    const ConfigOptionInts* bed_temp_opt = m_config.option<ConfigOptionInts>(get_bed_temp_key(m_config.curr_bed_type));
 	    for (unsigned int extruder_id : extruders) {
