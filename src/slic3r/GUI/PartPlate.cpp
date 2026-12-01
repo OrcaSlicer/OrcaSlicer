@@ -3536,6 +3536,19 @@ int PartPlate::get_logical_extruder_by_filament_id(const DynamicConfig& g_config
 	return filament_map[idx - 1] - 1;
 }
 
+int PartPlate::tool_of_filament(int filament) const
+{
+    if (filament < 0 || !decouples_filaments_from_tools(wxGetApp().preset_bundle->printers.get_edited_preset().config))
+        return filament;
+    if (get_filament_map_mode() == FilamentMapMode::fmmManual) {
+        const std::vector<int> manual = get_filament_maps();
+        if (size_t(filament) < manual.size() && manual[filament] >= 1)
+            return manual[filament] - 1;
+    }
+    const int tool = m_print != nullptr ? m_print->filament_compaction().tool_of_slot(filament) : filament;
+    return tool >= 0 ? tool : filament;
+}
+
 std::vector<int> PartPlate::get_effective_exclusion_filament_maps(
     const DynamicConfig &g_config, const size_t filament_count, const size_t extruder_count) const
 {

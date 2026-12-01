@@ -31,6 +31,8 @@ static const char* s_filament_keys[] = {
 
 int FilamentCompaction::tool_of_slot(int slot_0based) const
 {
+    if (slot_of_tool.empty())
+        return slot_0based;
     auto it = std::find(slot_of_tool.begin(), slot_of_tool.end(), slot_0based);
     return it == slot_of_tool.end() ? -1 : int(it - slot_of_tool.begin());
 }
@@ -52,7 +54,7 @@ std::vector<int> FilamentCompaction::project_filament_map(size_t filament_count,
 {
     std::vector<int> map(filament_count, 1);
     for (size_t slot = 0; slot < filament_count; ++slot) {
-        const int tool = slot_of_tool.empty() ? (slot < tool_count ? int(slot) : -1) : tool_of_slot(int(slot));
+        const int tool = tool_of_slot(int(slot));
         if (tool >= 0 && size_t(tool) < tool_count)
             map[slot] = tool + 1;
     }

@@ -2492,7 +2492,7 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
         // actually installed is hard enough is decided at print time, so this is a warning.
         const auto& types = m_config.nozzle_type;
         for (int slot : m_filament_compaction.used_slots) {
-            const int tool = m_filament_compaction.slot_of_tool.empty() ? slot : m_filament_compaction.tool_of_slot(slot);
+            const int tool = m_filament_compaction.tool_of_slot(slot);
             if (tool < 0 || size_t(tool) >= std::min<size_t>(nozzles, types.size()) || types.is_nil(size_t(tool)))
                 continue;
             const int required = m_config.required_nozzle_HRC.get_at(size_t(tool));
