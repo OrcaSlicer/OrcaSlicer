@@ -10,6 +10,7 @@
 #include <boost/assert/source_location.hpp>
 #include <boost/optional/optional.hpp>
 #include <cmath>
+#include <chrono>
 #include <boost/algorithm/string/join.hpp>
 #include <cassert>
 #include <boost/algorithm/string/split.hpp>
@@ -25066,8 +25067,38 @@ std::optional<bool> switch_preset_for_sync(Plater* plater, const MachineObject& 
     return true;
 }
 
-// Whether the printer holds a model it has not reported yet, such as a saved one, which print_gate() waits for.
-bool model_pending(const MachineObject& obj) { return !obj.printer_type.empty() && !obj.has_advertised_printer_model(); }
+// How long Print and Send wait for a printer to report a model it holds but has not reported, counted from the first
+// time they asked about it: about as long as a Bambu printer takes to answer discovery after a startup reconnect.
+constexpr std::chrono::seconds MODEL_WAIT{15};
+
+// The printer print_gate() waits for, and since when.
+struct ModelWait
+{
+    std::string                           dev_id;
+    std::chrono::steady_clock::time_point since;
+};
+ModelWait model_wait;
+
+// Whether the printer holds a model it has not reported yet, such as a saved one, and the wait for it is not over.
+// UI thread.
+bool model_pending(const MachineObject& obj)
+{
+    if (obj.printer_type.empty() || obj.has_advertised_printer_model()) {
+        if (model_wait.dev_id == obj.get_dev_id())
+            model_wait.dev_id.clear();
+        return false;
+    }
+    const auto now = std::chrono::steady_clock::now();
+    if (model_wait.dev_id != obj.get_dev_id())
+        model_wait = {obj.get_dev_id(), now};
+    return now - model_wait.since < MODEL_WAIT;
+}
+
+// Whether the app treats the printer's model as compatible with the preset's, as GUI_App::is_blocking_printing() does.
+bool compatible_model(const MachineObject& obj, const SyncInputs& inputs)
+{
+    return DevPrinterConfigUtil::is_printer_model_compatible(inputs.preset_model_id, obj);
+}
 
 // The sentences that say Print and Send to the printer `name` are blocked, by print_gate() as `gate`.
 wxString print_block_line(PrintGate gate, const wxString& name)
@@ -25091,7 +25122,7 @@ void switch_preset_for_print(Plater* plater, const std::string& dev_id, const wx
     }
     const SyncInputs        inputs = plater->sync_inputs(*obj);
     const SyncCompatibility compat = classify_sync(inputs);
-    if (!print_blocked(compat))
+    if (!print_blocked(compat, compatible_model(*obj, inputs)))
         return;
     wxString                     why_not;
     std::optional<PlannedSwitch> planned = plan_switch(*obj, inputs, compat, why_not);
@@ -25104,11 +25135,19 @@ void switch_preset_for_print(Plater* plater, const std::string& dev_id, const wx
 
 } // namespace
 
-bool Plater::print_to_blocked(const MachineObject& obj) const { return print_blocked(sync_compatibility(obj)); }
+bool Plater::print_to_blocked(const MachineObject& obj) const
+{
+    const PrintGate gate = print_gate_for(obj);
+    return gate != PrintGate::Allow && gate != PrintGate::Warn;
+}
 
 PrintGate Plater::print_gate_for(const MachineObject& obj) const
 {
-    return print_gate(sync_compatibility(obj), /*switch_planned=*/false, model_pending(obj));
+    DeviceManager* dev = wxGetApp().getDeviceManager();
+    if (dev == nullptr || !dev->cross_agent_selection())
+        return PrintGate::Allow;
+    const SyncInputs inputs = sync_inputs(obj);
+    return print_gate(classify_sync(inputs), /*switch_planned=*/false, model_pending(obj), compatible_model(obj, inputs));
 }
 
 wxString Plater::print_block_status(const MachineObject& obj) const { return print_block_line(print_gate_for(obj), from_u8(obj.get_dev_name())); }
@@ -25121,14 +25160,15 @@ bool Plater::confirm_print_target(wxWindow* parent, const MachineObject& obj, co
         return true;
     const SyncInputs        inputs = sync_inputs(obj);
     const SyncCompatibility compat = classify_sync(inputs);
-    if (!print_blocked(compat))
+    const bool compatible = compatible_model(obj, inputs);
+    if (!print_blocked(compat, compatible))
         return true;
     std::optional<PlannedSwitch> planned;
     if (!compat.unidentified_model) {
         wxString why_not;
         planned = plan_switch(obj, inputs, compat, why_not);
     }
-    const PrintGate   gate   = print_gate(compat, planned.has_value(), model_pending(obj));
+    const PrintGate   gate   = print_gate(compat, planned.has_value(), model_pending(obj), compatible);
     const wxString    name   = from_u8(obj.get_dev_name());
     const std::string dev_id = obj.get_dev_id();
     // Switch and Device Page close the dialog, and what they do follows once it closed.

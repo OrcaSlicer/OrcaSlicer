@@ -709,9 +709,10 @@ refused where the button offers no such action (`all_plates_not_offered`), and a
 refused with no `print_host` address (`no_print_host`). As the button's click does, `print_start` applies the slicing
 result first and is refused where the button would be disabled (`not_sliced`), and so is `printer_send` where it opens
 the storage dialog; a send to a print host slices the plate itself. With printer agents on, a route through the Print
-or storage dialog is refused for a connected printer whose model does not match the printer preset
-(`printer_model_mismatch`) or has not reported its model yet (`printer_model_pending`), which the dialog would block
-behind a modal. `plates` names a plate, which becomes the current
+or storage dialog is refused for a connected printer the dialog would block behind a modal
+(`printer_model_mismatch`): a known model the preset's is not compatible with, or, through another agent than the
+preset's, no model or one no profile knows. Within the wait for a model the printer holds but has not reported, the
+code is `printer_model_pending`. `plates` names a plate, which becomes the current
 one; a refusal after that makes the plate that was current before current again.
 
 | The selected printer | `print_start` | with `plates: "all"` | `printer_send` | with `plates: "all"` |

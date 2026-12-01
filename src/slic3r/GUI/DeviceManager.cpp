@@ -2870,7 +2870,7 @@ std::vector<std::string> MachineObject::get_resolution_supported()
     return camera_resolution_supported;
 }
 
-std::vector<std::string> MachineObject::get_compatible_machine()
+std::vector<std::string> MachineObject::get_compatible_machine() const
 {
     return DevPrinterConfigUtil::get_compatible_machine(printer_type);
 }

@@ -140,22 +140,30 @@ layout, such as how its extruders map to the printer's tools, still read the pre
 
 With `use_printer_agents` on, the Print dialog (for the plate, not a file on the printer) and the
 Send to printer storage dialog decide with `print_gate()` (`DevSyncCompat.h`) from the printer's
-`classify_sync()` differences. A printer of the preset's model that differs only in its agent or
-extruder count is printed to after the agent warning. A model that does not match the preset blocks:
-another known model, no model reported, or one no installed profile knows (`print_blocked()`). The
-Print and Send buttons stay enabled and the status line states the block, so pressing them opens a
+`classify_sync()` differences. Two cases block (`print_blocked()`): a known model other than the
+preset's that the app does not treat as compatible with it (`compatible_machine`, as
+`DevPrinterConfigUtil::is_printer_model_compatible()` reads it; an upgrade kit already counts through
+the shown model), and a printer of another agent than the preset's that reports no model or one no
+installed profile knows. Every other difference is printed to after the dialog's warnings: the agent,
+the extruder count, a compatible model, and no model or an unknown one through the preset's own agent,
+which is the usual Klipper printer under its own Klipper preset. The sync is stricter: it still asks
+about any of these.
+
+The Print and Send buttons stay enabled and the status line states the block, so pressing them opens a
 modal instead of starting a job. Where `plan_switch()` in `Plater.cpp` plans a switch to, or install
 of, the printer's own preset, as for a sync, the modal names the printer, its model and the preset's
 model and offers Switch, Device Page and Cancel. Switch closes the dialog, then plans again and
 switches or installs with no sync, and the modal has said the plate must be sliced again; Device
 Page closes the dialog and opens the Device tab; Cancel returns to it. Otherwise (no model, an
 unknown model no vendor offers, a failed plan) the modal says the printer cannot be printed to and
-offers Device Page and OK. A printer that has reported no model while it holds one to confirm, such as
-a saved Bambu record before its first discovery reply, is waited for rather than called a mismatch:
-the same block, worded as waiting for its model. MCP `print_start` and `printer_send` refuse such a
-printer before opening a dialog (`printer_model_mismatch`, `printer_model_pending`). With the setting
-off none of this applies and the existing model checks and their unknown-model warning stand; the
-print host's upload dialog is never affected.
+offers Device Page and OK. A blocked printer that has reported no model while it holds one to
+confirm, such as a saved record before its first discovery reply, is waited for rather than called a
+mismatch, for 15 seconds from the first time Print or Send asked about it (in practice from when the
+dialog opened); the block is then worded as waiting for its model, and after the wait the usual rule
+applies. MCP `print_start` and `printer_send` refuse a blocked printer before opening a dialog
+(`printer_model_mismatch`, `printer_model_pending`). With the setting off none of this applies and the
+existing model checks and their unknown-model warning stand; the print host's upload dialog is never
+affected.
 
 ### Syncing from an incompatible printer
 

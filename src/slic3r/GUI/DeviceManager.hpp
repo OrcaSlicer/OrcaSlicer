@@ -946,7 +946,7 @@ public:
     bool is_camera_busy_off();
 
     std::vector<std::string> get_resolution_supported();
-    std::vector<std::string> get_compatible_machine();
+    std::vector<std::string> get_compatible_machine() const;
 
     /* Msg for display MsgFn */
     typedef std::function<void(std::string topic, std::string payload)> MsgFn;

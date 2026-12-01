@@ -335,9 +335,10 @@ void register_printer_tools(CommandCatalog& catalog)
         "`plate_slice` first. The call replies `blocked_by_dialog` while the dialog is open: read and set its fields with "
         "`widget_list` and `widget_set_value`, and press its buttons with `dialog_answer`. Nothing prints until its button is "
         "pressed. Refused: `all_plates_not_offered` for plates \"all\" where the button offers no Print all, `no_print_host` for "
-        "a printer with no print host address; with printer agents on, `printer_model_mismatch` for a connected printer whose "
-        "model does not match the printer preset (another model, none reported, or one no profile knows) and "
-        "`printer_model_pending` for one that has not reported its model yet, which the Print dialog would block.",
+        "a printer with no print host address; with printer agents on, `printer_model_mismatch` for a connected printer the "
+        "Print dialog would block (a model the preset's is not compatible with, or, through another agent than the preset's, "
+        "no model or one no profile knows) and `printer_model_pending` while it waits for such a printer to report a model "
+        "it holds.",
         object_schema({{"plates", plates_prop("Print all")}}), [](const json& args, ToolContext& ctx) {
             Ops::OpenPrintDialogArgs op;
             if (const std::string err = read_print_plates(args, op.plate, op.all); !err.empty())
