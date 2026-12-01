@@ -40,23 +40,31 @@ struct SyncSwitch
 };
 using SyncAction = SyncSwitch::Action;
 
+// Whether the printer's model may differ from the preset's in a way a switch of preset can resolve: a known model other
+// than the preset's, or a model no installed profile knows while the preset's is known.
+inline bool sync_may_switch(const SyncCompatibility& compat, bool preset_model_known)
+{
+    return compat.model_mismatch || (compat.unknown_model && preset_model_known);
+}
+
 // The plan for a printer reporting `printer_model_id` (and `printer_model_name`, where it reports a name) with a nozzle
 // of `printer_diameter` mm (0: not reported), given how it differs from the preset (`compat`), whether an installed
-// profile knows the preset's model, and every model the vendor profiles offer. A different known model switches to that
-// model's preset; so does a model no installed profile knows when a vendor offers it and the preset's model is known,
-// after installing it. Anything else (an agent-only difference, an unidentified model, a model no vendor offers) keeps
-// the best-effort sync. Where several models share the id, the one named as the printer names itself wins, then an
-// installed one, then the first in profile order. The nozzle is the printer's where the model has it, else
-// `default_nozzle` where the model has that, else the model's first; switching takes only an installed one.
-inline SyncSwitch plan_sync_switch(const SyncCompatibility& compat, bool preset_model_known, const std::string& printer_model_id,
-                                   const std::string& printer_model_name, float printer_diameter, const std::string& default_nozzle,
-                                   const std::vector<SyncModelOffer>& offers)
+// profile knows the preset's model, the preset's model id, and every model the vendor profiles offer. Where
+// sync_may_switch() holds and a vendor offers the printer's model with a nozzle, the plan switches to that model's
+// preset, after installing it where none of its nozzles is installed. Anything else (an agent-only difference, an
+// unidentified model, a model no vendor offers, the preset's own model) keeps the best-effort sync. Where several models
+// share the id, the one named as the printer names itself wins, then an installed one, then the first in profile order.
+// The nozzle is the printer's where the model has it, else `default_nozzle` where the model has that, else the model's
+// first; switching takes only an installed one.
+inline SyncSwitch plan_sync_switch(const SyncCompatibility& compat, bool preset_model_known, const std::string& preset_model_id,
+                                   const std::string& printer_model_id, const std::string& printer_model_name, float printer_diameter,
+                                   const std::string& default_nozzle, const std::vector<SyncModelOffer>& offers)
 {
     SyncSwitch plan;
-    if (printer_model_id.empty() || !(compat.model_mismatch || (compat.unknown_model && preset_model_known)))
+    if (printer_model_id.empty() || !sync_may_switch(compat, preset_model_known))
         return plan;
     auto lower = [](std::string text) {
-        std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+        std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
         return text;
     };
     auto rank = [&](const SyncModelOffer& offer) {
@@ -68,7 +76,8 @@ inline SyncSwitch plan_sync_switch(const SyncCompatibility& compat, bool preset_
         if ((offer.model_id == printer_model_id || offer.model == printer_model_id) && !offer.nozzles.empty() &&
             (found == nullptr || rank(offer) > rank(*found)))
             found = &offer;
-    if (found == nullptr)
+    // A report that resolves to the preset's own model needs no switch.
+    if (found == nullptr || (!preset_model_id.empty() && (found->model_id == preset_model_id || found->model == preset_model_id)))
         return plan;
 
     // The variant of the printer's nozzle, compared as numbers whatever the locale.

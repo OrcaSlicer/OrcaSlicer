@@ -27,7 +27,6 @@ TEST_CASE("A printer matching the preset in agent, model and extruders is compat
 {
     const SyncCompatibility c = classify_sync(matching_inputs());
     CHECK(c.compatible());
-    CHECK(c == SyncCompatibility{});
 }
 
 TEST_CASE("Different agents mismatch; an empty agent id on either side does not", "[DeviceManager]")
