@@ -1002,16 +1002,16 @@ wxDataViewItem ObjectDataViewModel::Delete(const wxDataViewItem &item)
 	wxDataViewItem parent(node_parent);
 
     if (node->m_type & itPlate) {
-        std::vector<ObjectDataViewModelNode*> nodeNeedReparent;
-        nodeNeedReparent.reserve(node->GetChildCount());
+        std::vector<ObjectDataViewModelNode*> children_to_reparent;
+        children_to_reparent.reserve(node->GetChildCount());
         for (auto child : node->GetChildren()) {
             assert((child->GetType() & itObject) != 0);
 
             if (child->m_plate_idx == node->m_plate_idx)
-                nodeNeedReparent.push_back(child);
+                children_to_reparent.push_back(child);
         }
-        for (auto node:nodeNeedReparent)
-            ReparentObject(m_plate_outside, node);
+        for (auto child : children_to_reparent)
+            ReparentObject(m_plate_outside, child);
 
         // FIX: should remove from children collection soon, or will conflict GetChildren
         m_plates.erase(std::remove(m_plates.begin(), m_plates.end(), node), m_plates.end());
