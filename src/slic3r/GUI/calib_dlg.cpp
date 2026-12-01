@@ -47,6 +47,7 @@
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Flow.hpp"
 #include "libslic3r/Utils.hpp"
+#include "libslic3r/Machine.hpp"
 #include "Plater.hpp"
 
 namespace Slic3r { namespace GUI {
@@ -126,7 +127,8 @@ int calib_filament_extruder(size_t filament_id)
     const Plater&       plater  = *wxGetApp().plater();
     const auto*         nozzles = bundle.printers.get_edited_preset().config.option<ConfigOptionFloats>("nozzle_diameter");
     return bed_exclusion_extruder_for_filament(filament_id, plater.get_global_filament_map(), plater.get_global_filament_map_mode(),
-                                               bundle.is_bbl_vendor(), false, nozzles != nullptr ? nozzles->size() : 1);
+                                               Machine::from_bambu_flag(bundle.is_bbl_vendor()).groups_filaments_onto_nozzles(), false,
+                                               nozzles != nullptr ? nozzles->size() : 1);
 }
 
 CalibFilamentSelector::CalibFilamentSelector(wxWindow* parent) : m_parent(parent)

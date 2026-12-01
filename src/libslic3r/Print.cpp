@@ -58,6 +58,7 @@
 #include "IMEXHelpers.hpp"
 #include "IMEXZones.hpp"
 #include "Print.hpp"
+#include "Machine.hpp"
 #include "BoundingBox.hpp"
 #include "Brim.hpp"
 #include "ClipperUtils.hpp"
@@ -183,7 +184,7 @@ static std::optional<BedExclusionCollision> colliding_bed_exclusion(
         return BedExclusionCollision{ 0, false };
 
     const bool automatic = is_auto_filament_map_mode(print.get_filament_map_mode());
-    if (automatic && print.is_BBL_printer()) {
+    if (automatic && print.machine().groups_filaments_onto_nozzles()) {
         // Bambu automatic grouping owns the concrete filament assignment and
         // the config starts with a non-authoritative [1, 1, ...] seed. Its
         // geometric-unprintable input steers individual filaments away from
@@ -205,7 +206,7 @@ static std::optional<BedExclusionCollision> colliding_bed_exclusion(
         print.config().filament_is_mixed.values, print.config().filament_mixed_components.values);
     for (const unsigned int filament_id : filament_ids) {
         const int resolved_extruder = bed_exclusion_extruder_for_filament(
-            filament_id, print.get_filament_maps(), print.get_filament_map_mode(), print.is_BBL_printer(),
+            filament_id, print.get_filament_maps(), print.get_filament_map_mode(), print.machine().groups_filaments_onto_nozzles(),
             true, regions_by_extruder.size());
         if (resolved_extruder < 0)
             continue;
@@ -1045,7 +1046,7 @@ StringObjectException Print::sequential_print_clearance_valid(const Print &print
                 if (exclusion_collision.has_value()) {
                     const std::string collision_message = !exclusion_collision->collision_volume ?
                         (boost::format(L("%1% is too close to exclusion area. There may be collisions when printing.")) % instance.model_instance->get_object()->name).str() :
-                        is_auto_filament_map_mode(print.get_filament_map_mode()) && print.is_BBL_printer() ?
+                        is_auto_filament_map_mode(print.get_filament_map_mode()) && print.machine().groups_filaments_onto_nozzles() ?
                             // TRN %1% is the object name.
                             (boost::format(L("%1% intersects collision volumes for every available extruder.")) % instance.model_instance->get_object()->name).str() :
                             // TRN %1% is the object name, %2% the extruder number counted from 1.
@@ -1737,7 +1738,7 @@ static StringObjectException layered_print_cleareance_valid(const Print &print, 
                 print, *inst->print_object, *inst->model_instance, exclusion_volumes); exclusion_collision.has_value()) {
             const std::string message = !exclusion_collision->collision_volume ?
                 (boost::format(L("%1% is too close to exclusion area. There may be collisions when printing.")) % inst->model_instance->get_object()->name).str() :
-                is_auto_filament_map_mode(print.get_filament_map_mode()) && print.is_BBL_printer() ?
+                is_auto_filament_map_mode(print.get_filament_map_mode()) && print.machine().groups_filaments_onto_nozzles() ?
                     (boost::format(L("%1% intersects collision volumes for every available extruder.")) % inst->model_instance->get_object()->name).str() :
                     (boost::format(L("%1% intersects a collision volume for extruder %2%.")) % inst->model_instance->get_object()->name % (exclusion_collision->extruder_id + 1)).str();
             return {message + "\n", inst->model_instance};
@@ -2987,7 +2988,7 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
             for (const PrintRegion &region : object->all_regions()) {
                 const auto &bridge_width_opt = region.config().bridge_line_width;
                 for (FlowRole bridge_role : { frPerimeter, frInfill, frSolidInfill, frTopSolidInfill }) {
-                    const double nozzle_diameter = nozzle_diameter_for_filament(m_config, region.extruder(bridge_role), this->is_BBL_printer());
+                    const double nozzle_diameter = nozzle_diameter_for_filament(m_config, region.extruder(bridge_role), this->machine().groups_filaments_onto_nozzles());
                     const double bridge_width    = bridge_width_opt.get_abs_value(nozzle_diameter);
                     if (bridge_width <= 0.)
                         continue;
@@ -3370,7 +3371,7 @@ Flow Print::brim_flow() const
         frPerimeter,
         // Flow::new_from_config_width takes care of the percent to value substitution
 		width,
-        (float)nozzle_diameter_for_filament(m_config, brim_filament > 0 ? brim_filament : m_print_regions.front()->config().outer_wall_filament_id.value, this->is_BBL_printer()),
+        (float)nozzle_diameter_for_filament(m_config, brim_filament > 0 ? brim_filament : m_print_regions.front()->config().outer_wall_filament_id.value, this->machine().groups_filaments_onto_nozzles()),
 		(float)this->skirt_first_layer_height());
 }
 
@@ -3392,7 +3393,7 @@ Flow Print::skirt_flow() const
         // Flow::new_from_config_width takes care of the percent to value substitution
         width,
         // ORCA: resolve the actual nozzle the support filament is printed with (dual-nozzle printers).
-        (float)nozzle_diameter_for_filament(m_config, m_objects.empty() ? 0 : m_objects.front()->config().support_filament, this->is_BBL_printer()),
+        (float)nozzle_diameter_for_filament(m_config, m_objects.empty() ? 0 : m_objects.front()->config().support_filament, this->machine().groups_filaments_onto_nozzles()),
         (float)this->skirt_first_layer_height());
 }
 
