@@ -65,6 +65,14 @@ The merged loop is an inner wall (inset 1) holding outer wall paths. The seam pl
 walls and places every other loop's seam next to the nearest outer wall's, so it skips loops with an inset above 0
 whatever paths they hold. The merged loop's seam then lies in its inner wall part, next to the outer loop's seam.
 
+## Minimum feature size
+
+Arachne generates the walls inside an outline that lies inside the model by half the difference between the outer
+wall's width and spacing on each side, or by the whole difference with Precise wall. `min_feature_size` is a
+thickness of the model, so the walls are generated with it reduced by twice that inset; otherwise a strip a little
+thicker than the setting, such as the one in front of a hole, would get no wall at all. `printable_slices()` makes
+the same assumption about what Arachne prints.
+
 ## Limits
 
 The join only reconnects lines that exist. Without `detect_thin_wall`, Classic prints nothing in a strip thinner

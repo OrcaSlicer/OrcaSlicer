@@ -1912,3 +1912,44 @@ TEST_CASE("A face too thin for two outer walls keeps one outer wall loop round t
     // 1.4mm to 3.8mm at 0.2mm layers.
     CHECK(pocket_layers == 13);
 }
+
+// Minimum feature size is a thickness of the model: Arachne prints a wall from that thickness up, widened to the
+// minimum wall width, and nothing thinner. With 0.4mm outer walls its input lies 0.02mm inside the model on each side,
+// which it has to allow for.
+TEST_CASE("Arachne prints a wall down to the minimum feature size", "[Perimeters]")
+{
+    // 80% of the 0.4mm nozzle is 0.32mm.
+    const auto [thickness, printed] = GENERATE(std::make_pair(0.30, false), std::make_pair(0.34, true));
+    CAPTURE(thickness);
+
+    DynamicPrintConfig config = pocket_config("arachne");
+    config.set_deserialize_strict({ { "min_feature_size", "80%" }, { "min_bead_width", "85%" } });
+    Print print;
+    Model model;
+    // A 2mm wall on a 1mm base, which keeps the first layers printed whatever the wall gets.
+    ModelObject *object = model.add_object();
+    object->name = "thin_wall.stl";
+    object->add_volume(make_cube(10., 4., 1.), ModelVolumeType::MODEL_PART, false);
+    TriangleMesh wall = make_cube(10., thickness, 2.);
+    wall.translate(0.f, float(2. - thickness / 2.), 1.f);
+    object->add_volume(std::move(wall), ModelVolumeType::MODEL_PART, false);
+    object->add_instance();
+    object->ensure_on_bed();
+    print.auto_assign_extruders(object);
+    print.apply(model, config);
+    print.validate();
+    print.set_status_silent();
+    print.process();
+
+    // 3mm at 0.2mm layers, the wall alone on the 10 from 1.2mm up.
+    REQUIRE(print.objects().front()->layers().size() == 15);
+    for (const Layer *layer : print.objects().front()->layers()) {
+        if (layer->print_z < 1.1)
+            continue;
+        CAPTURE(layer->print_z);
+        size_t walls = 0;
+        for (const LayerRegion *region : layer->regions())
+            walls += region->perimeters.flatten().entities.size();
+        CHECK((walls > 0) == printed);
+    }
+}

@@ -3051,10 +3051,14 @@ void PerimeterGenerator::process_arachne()
                 loop_number = 0;
 
             Arachne::WallToolPathsParams input_params_tmp = input_params;
+            // ORCA: min_feature_size is measured on the model, which `last` lies inside of on both sides.
+            Arachne::WallToolPathsParams outline_params = input_params_tmp;
+            outline_params.min_feature_size = std::max(0.f, outline_params.min_feature_size -
+                unscaled<float>(apply_precise_outer_wall ? 2 * (ext_perimeter_width - ext_perimeter_spacing) : ext_perimeter_width - ext_perimeter_spacing));
         
             Polygons   last_p = to_polygons(last);
             Arachne::WallToolPaths wallToolPaths(last_p, bead_width_0, perimeter_spacing, coord_t(loop_number + 1),
-                                                   wall_0_inset, layer_height, input_params_tmp);
+                                                   wall_0_inset, layer_height, outline_params);
             std::vector<Arachne::VariableWidthLines>   perimeters = wallToolPaths.getToolPaths();
             ExPolygons  infill_contour = union_ex(wallToolPaths.getInnerContour());
 
@@ -3114,7 +3118,7 @@ void PerimeterGenerator::process_arachne()
                 auto generate_full_perimeters = [&]() {
                     if (full_perimeters_generated)
                         return;
-                    Arachne::WallToolPaths full_tool_paths(last_p, bead_width_0, perimeter_spacing, coord_t(inner_loop_number + 2), wall_0_inset, layer_height, input_params_tmp);
+                    Arachne::WallToolPaths full_tool_paths(last_p, bead_width_0, perimeter_spacing, coord_t(inner_loop_number + 2), wall_0_inset, layer_height, outline_params);
                     full_perimeters           = full_tool_paths.getToolPaths();
                     full_inner_contour        = full_tool_paths.getInnerContour();
                     full_perimeters_generated = true;
