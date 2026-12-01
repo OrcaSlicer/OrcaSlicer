@@ -1055,14 +1055,20 @@ TEST_CASE("Picking a nozzle variant switches a user printer preset to a preset o
     // A user preset read from disk has its name for an alias, one saved in this session has none.
     const bool   user_alias = GENERATE(true, false);
     PresetBundle bundle;
-    // A preset without a parent is a system preset, or with `custom` a preset a custom printer is made of.
+    // A preset without a parent is a system preset, or with `custom` a preset a custom printer is made of. It has
+    // the nozzle its variant names unless `nozzles` gives others.
     const auto add_printer = [&bundle, user_alias](const std::string& model, const std::string& name, const std::string& variant,
-                                                   const std::string& inherits = {}, bool custom = false) {
+                                                   const std::string& inherits = {}, bool custom = false,
+                                                   std::vector<double> nozzles = {}) {
         Preset& printer   = add_inmemory_preset(bundle.printers, name, inherits);
         printer.is_system = inherits.empty() && !custom;
         printer.alias     = printer.is_system || user_alias ? name : std::string();
         printer.config.option<ConfigOptionString>("printer_model")->value   = model;
         printer.config.option<ConfigOptionString>("printer_variant")->value = variant;
+        if (nozzles.empty() && !variant.empty())
+            nozzles = {std::stod(variant)};
+        if (!nozzles.empty())
+            printer.config.option<ConfigOptionFloats>("nozzle_diameter")->values = nozzles;
     };
     for (const char* variant : {"0.4", "0.6", "0.8", "1.0"})
         add_printer("Test Printer", std::string("Test Printer ") + variant + " nozzle", variant);
@@ -1076,6 +1082,9 @@ TEST_CASE("Picking a nozzle variant switches a user printer preset to a preset o
     add_printer("Test Printer", "Draft 0.4", "0.4", "Test Printer 0.4 nozzle");
     add_printer("Test Printer", "Draft 0.6", "0.6", "Test Printer 0.6 nozzle");
     add_printer("Test Printer", "No Variant", "", "Test Printer 0.4 nozzle");
+    // Copies of the 0.4 preset that changed the nozzle and kept its variant: every nozzle, and one of two.
+    add_printer("Test Printer", "Big Nozzle", "0.4", "Test Printer 0.4 nozzle", false, {1.2});
+    add_printer("Test Printer", "Mixed", "0.4", "Test Printer 0.4 nozzle", false, {0.6, 0.4});
     add_printer("Chain Printer", "Chain Printer 0.4 nozzle", "0.4");
     add_printer("Chain Printer", "Chain Printer 0.6 nozzle", "0.6");
     add_printer("Chain Printer", "Mine", "0.4", "Chain Printer 0.4 nozzle");
@@ -1130,6 +1139,28 @@ TEST_CASE("Picking a nozzle variant switches a user printer preset to a preset o
     CHECK(similar("HF Printer 0.4 nozzle", "0.8HF") == "HF Printer 0.8 HF nozzle");
     CHECK(similar("AA User", "0.8HF") == "ZZ User");
     CHECK(similar("ZZ User", "0.4") == "AA User");
+    // A user preset that changed its nozzle stands for that nozzle, not for the variant it inherited.
+    const auto variant_of = [&bundle](const std::string& name) {
+        const Preset* preset = bundle.printers.find_preset(name);
+        REQUIRE(preset != nullptr);
+        return PresetBundle::printer_preset_variant(*preset);
+    };
+    CHECK(variant_of("Big Nozzle") == "1.2");
+    CHECK(variant_of("Custom") == "0.4");
+    CHECK(variant_of("ZZ User") == "0.8HF");
+    CHECK(variant_of("No Variant") == "");
+    // Nozzles of several diameters are no variant's, and a system preset has the nozzle it names.
+    CHECK(variant_of("Mixed") == "0.4");
+    Preset system_preset = *bundle.printers.find_preset("Big Nozzle");
+    system_preset.is_system = true;
+    CHECK(PresetBundle::printer_preset_variant(system_preset) == "0.4");
+    // Picking its nozzle keeps the preset, and picking the variant it inherited leaves it for a preset of that
+    // variant. It is the user preset of its nozzle, and not one of the variant: "Alt Draft" above skips it.
+    CHECK(similar("Big Nozzle", "1.2") == "Big Nozzle");
+    CHECK(similar("Big Nozzle", "0.4") == "Custom");
+    CHECK(similar("Big Nozzle", "0.6") == "Draft 0.6");
+    CHECK(similar("Custom", "1.2") == "Big Nozzle");
+    CHECK(similar("Test Printer 0.4 nozzle", "1.2") == "Big Nozzle");
     // A variant no preset has is left to get_similar_printer_preset(), which the device sync goes by.
     for (const char* selected : {"Custom", "Draft 0.4", "Test Printer 0.4 nozzle"}) {
         // `similar` selects the preset: it has to run before the other lookup, which goes by the selection.

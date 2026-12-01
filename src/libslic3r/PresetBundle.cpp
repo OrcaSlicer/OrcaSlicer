@@ -5377,10 +5377,33 @@ Preset *PresetBundle::get_similar_printer_preset(std::string printer_model, std:
     return printer_presets.begin()->second;
 }
 
+// ORCA: the variant a printer preset stands for where a nozzle is picked. A user preset that changed its nozzle
+// diameter keeps the printer_variant of the preset it is based on ("0.4" on a 0.8 copy of the 0.4 preset): it stands
+// for its nozzle. A system preset, a variant naming no diameter and nozzles of several diameters stay as they are.
+std::string PresetBundle::printer_preset_variant(const Preset &preset)
+{
+    const auto *variant_opt = preset.config.option<ConfigOptionString>("printer_variant");
+    const auto *nozzles     = preset.config.option<ConfigOptionFloats>("nozzle_diameter");
+    if (variant_opt == nullptr)
+        return {};
+    const std::string &variant = variant_opt->value;
+    if (preset.is_system || preset.is_default || nozzles == nullptr || nozzles->values.empty() ||
+        std::any_of(nozzles->values.begin(), nozzles->values.end(), [nozzles](double d) { return std::abs(d - nozzles->values.front()) > EPSILON; }))
+        return variant;
+    // The diameter as the sidebar writes it: "0.4", "0.25", "1.0".
+    std::string nozzle = float_to_string_decimal_point(nozzles->values.front(), 2);
+    nozzle.erase(nozzle.find_last_not_of('0') + 1);
+    if (nozzle.back() == '.')
+        nozzle += '0';
+    // "0.4", "0.4 High Flow" and "0.4+0.6" name a 0.4 nozzle.
+    const std::string named = variant.substr(0, variant.find_first_not_of("0123456789."));
+    return named.empty() || named == nozzle ? variant : nozzle;
+}
+
 // ORCA: the preset a pick of the nozzle switches to: in the sidebar's Variant combo, on its nozzle cards and by the
 // MCP tools. A user preset (one based on another preset) switches to a user preset when the printer has one of the
 // variant, else to a system preset, and a system preset the other way round. The presets a custom printer is made of
-// are its system presets here.
+// are its system presets here. The variant of a preset is the one it stands for (printer_preset_variant()).
 Preset *PresetBundle::get_printer_preset_of_variant(const std::string &printer_variant)
 {
     const Preset      &selected      = printers.get_selected_preset();
@@ -5390,8 +5413,8 @@ Preset *PresetBundle::get_printer_preset_of_variant(const std::string &printer_v
     if (!printer_model.empty() && !printer_variant.empty())
         for (const bool user : {is_user(selected), !is_user(selected)}) {
             for (auto &preset : printers.m_presets)
-                if (is_user(preset) == user && preset.config.opt_string("printer_model") == printer_model &&
-                    preset.config.opt_string("printer_variant") == printer_variant)
+                if (preset.config.opt_string("printer_model") == printer_model && printer_preset_variant(preset) == printer_variant &&
+                    is_user(preset) == user)
                     candidates.insert({preset.name, &preset});
             if (!candidates.empty())
                 break;
@@ -5404,7 +5427,7 @@ Preset *PresetBundle::get_printer_preset_of_variant(const std::string &printer_v
     for (const Preset *from : {&selected, &printers.get_selected_preset_base()}) {
         // Only a system preset has an alias of its own: a user preset saved in this session has none.
         std::string name = from->is_system && !from->alias.empty() ? from->alias : from->name;
-        boost::replace_all(name, from->config.opt_string("printer_variant"), printer_variant);
+        boost::replace_all(name, printer_preset_variant(*from), printer_variant);
         for (auto &preset : candidates) {
             const Preset *named = from == &selected ? preset.second : printers.get_preset_base(*preset.second);
             if (named != nullptr && named->name == name)
