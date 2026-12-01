@@ -236,7 +236,7 @@ endif ()
 # downloads and verifies the new build and hands it to the per-platform install.
 # Deliberately built from its own sources only, so it never pulls the Plater or
 # the main application's GUI headers.
-if (SLIC3R_GUI AND (WIN32 OR APPLE))
+if (SLIC3R_GUI AND WIN32)
     set(UPDATER_HELPER_SOURCES
         slic3r/UpdateHelper/main.cpp
         slic3r/UpdateHelper/UpdateHelperFrame.cpp
@@ -245,22 +245,12 @@ if (SLIC3R_GUI AND (WIN32 OR APPLE))
         slic3r/UpdateHelper/HttpDownloader.hpp
         slic3r/UpdateHelper/InstallApply.cpp
         slic3r/UpdateHelper/InstallApply.hpp
+        slic3r/UpdateHelper/InstallDecision.hpp
         slic3r/UpdateHelper/InstallPlatform.hpp
         slic3r/UpdateHelper/apply_windows.cpp
-        slic3r/UpdateHelper/apply_macos.cpp
     )
 
-    if (WIN32)
-        add_executable(OrcaSlicerUpdater WIN32 ${UPDATER_HELPER_SOURCES})
-    else ()
-        add_executable(OrcaSlicerUpdater ${UPDATER_HELPER_SOURCES})
-    endif ()
-    if (APPLE)
-        # A plain executable, not an .app: CMake turns every executable into a bundle
-        # here (CMAKE_MACOSX_BUNDLE), and the application starts the helper by path
-        # from Contents/MacOS, where build_release_macos.sh copies it as a file.
-        set_target_properties(OrcaSlicerUpdater PROPERTIES MACOSX_BUNDLE FALSE)
-    endif ()
+    add_executable(OrcaSlicerUpdater WIN32 ${UPDATER_HELPER_SOURCES})
 
     target_include_directories(OrcaSlicerUpdater PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     if (wxWidgets_INCLUDE_DIRS)
@@ -275,13 +265,11 @@ if (SLIC3R_GUI AND (WIN32 OR APPLE))
     endif ()
 
     # The publisher the downloaded artifact must be signed by: the Authenticode signer's
-    # display name on Windows, the Apple Developer Team ID on macOS. Both empty disable
-    # the check with a warning, which is what a local build wants; version.inc refuses
-    # to configure with ORCA_RELEASE_BUILD=ON and an empty pin for this platform, so a
-    # build that ships installers always carries one.
+    # display name. Empty disables the check with a warning, which is what a local build
+    # wants; version.inc refuses to configure with ORCA_RELEASE_BUILD=ON and an empty
+    # pin, so a build that ships installers always carries one.
     target_compile_definitions(OrcaSlicerUpdater PRIVATE
-        "ORCA_UPDATER_PUBLISHER=\"${ORCA_UPDATER_PUBLISHER}\""
-        "ORCA_UPDATER_TEAM_ID=\"${ORCA_UPDATER_TEAM_ID}\"")
+        "ORCA_UPDATER_PUBLISHER=\"${ORCA_UPDATER_PUBLISHER}\"")
 
     target_link_libraries(OrcaSlicerUpdater libslic3r boost_headeronly cereal::cereal ${wxWidgets_LIBRARIES} libcurl OpenSSL::SSL OpenSSL::Crypto)
     if (WIN32)
@@ -416,6 +404,17 @@ else ()
         set(MACOSX_BUNDLE_ICON_FILE Icon.icns)
         set(MACOSX_BUNDLE_BUNDLE_NAME "OrcaSlicer")
         set(MACOSX_BUNDLE_SHORT_VERSION_STRING ${SoftFever_VERSION})
+        # Sparkle orders updates by CFBundleVersion, so it has to differ between builds
+        # and grow over time. The build timestamp is already required of a release; its
+        # digits alone keep it an integer, e.g. 2026-11-30T12:34:56Z -> 20261130123456.
+        if (ORCA_BUILD_TIMESTAMP)
+            string(REGEX REPLACE "[^0-9]" "" _orca_bundle_version "${ORCA_BUILD_TIMESTAMP}")
+            set(MACOSX_BUNDLE_BUNDLE_VERSION "${_orca_bundle_version}")
+        else ()
+            # A developer build has nothing to order by, and an empty CFBundleVersion is
+            # not a value LaunchServices or Sparkle will read.
+            set(MACOSX_BUNDLE_BUNDLE_VERSION "0")
+        endif ()
         set(MACOSX_BUNDLE_COPYRIGHT "Copyright(C) 2022-2024 Li Jiang All Rights Reserved")
         if (XCODE)
             # Xcode's CodeSign phase fails on the bundled Python runtime's dotted
@@ -477,9 +476,4 @@ else ()
         install(FILES ${output_sos_${build_type}} DESTINATION "${CMAKE_INSTALL_PREFIX}")
     endif()
     install(TARGETS OrcaSlicer RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}" BUNDLE DESTINATION ${CMAKE_INSTALL_BINDIR})
-    if (APPLE AND TARGET OrcaSlicerUpdater)
-        # Inside the bundle, where the application looks for it; beside it in bin/ it is
-        # never found and in-app updates silently fall back to the release page.
-        install(TARGETS OrcaSlicerUpdater RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}/OrcaSlicer.app/Contents/MacOS")
-    endif ()
 endif ()

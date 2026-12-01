@@ -34,35 +34,30 @@ endmacro()
 orca_signing_pin(ORCA_UPDATER_SIG_KEY "Base64url encoded updater signature key")
 orca_signing_pin(ORCA_BUILD_TIMESTAMP "Build timestamp (UTC ISO-8601) baked into the binary as a build id")
 orca_signing_pin(ORCA_UPDATER_PUBLISHER "Expected Authenticode signer display name of update artifacts")
-orca_signing_pin(ORCA_UPDATER_TEAM_ID "Expected Apple Developer Team ID of macOS update artifacts")
+orca_signing_pin(ORCA_SPARKLE_PUBLIC_KEY "EdDSA public key the macOS update feed is signed with")
+
+# The feed the macOS bundle advertises. MacUpdater.mm derives the nightly feed from
+# this one, so the release repository is named in a single place.
+set(ORCA_SPARKLE_FEED_URL "https://orcaslicer.github.io/OrcaSlicer/appcast.xml"
+    CACHE STRING "Sparkle feed URL")
 
 # A build that ships installers must carry the pins its platform needs: an empty pin
-# makes the helper accept an update signed by anyone the OS trusts, and that cannot be
-# detected after the fact, because the empty pin is what the binary carries. Release
-# and nightly builds configure with this on; a local or PR build leaves it off.
+# leaves the macOS feed unverifiable, or makes the helper accept an update signed by
+# anyone the OS trusts, and neither can be detected after the fact, because the empty
+# pin is what the binary carries. Release and nightly builds configure with this on; a
+# local or PR build leaves it off.
 option(ORCA_RELEASE_BUILD "Refuse to configure a release without the updater signature pins it needs" OFF)
 if (ORCA_RELEASE_BUILD)
     if (WIN32 AND NOT ORCA_UPDATER_PUBLISHER)
         message(FATAL_ERROR "ORCA_RELEASE_BUILD needs ORCA_UPDATER_PUBLISHER on Windows. "
                             "Without it the updater helper accepts a download signed by any trusted signer.")
     endif ()
-    if (APPLE AND NOT ORCA_UPDATER_TEAM_ID)
-        message(FATAL_ERROR "ORCA_RELEASE_BUILD needs ORCA_UPDATER_TEAM_ID on macOS. "
-                            "Without it the updater helper accepts a download signed by any trusted signer.")
+    if (APPLE AND NOT ORCA_SPARKLE_PUBLIC_KEY)
+        message(FATAL_ERROR "ORCA_RELEASE_BUILD needs ORCA_SPARKLE_PUBLIC_KEY on macOS. "
+                            "Without it the update feed cannot be verified.")
     endif ()
     if ((WIN32 OR APPLE) AND NOT ORCA_BUILD_TIMESTAMP)
         message(FATAL_ERROR "ORCA_RELEASE_BUILD needs ORCA_BUILD_TIMESTAMP on Windows and macOS. "
-                            "Without it the build has no id, so the updater cannot tell whether a nightly is newer.")
+                            "Without it the build has no id, so a nightly cannot be told from an older one.")
     endif ()
-endif ()
-
-# What the updater helper in this tree was built to accept. build_release_macos.sh
-# compares the file before it copies the helper into a bundle, so a tree configured
-# with one set of pins never ships a bundle that was built for another.
-if (WIN32 OR APPLE)
-    file(WRITE "${CMAKE_BINARY_DIR}/updater-signing.txt"
-         "publisher=${ORCA_UPDATER_PUBLISHER}\n"
-         "team_id=${ORCA_UPDATER_TEAM_ID}\n"
-         "sig_key=${ORCA_UPDATER_SIG_KEY}\n"
-         "timestamp=${ORCA_BUILD_TIMESTAMP}\n")
 endif ()

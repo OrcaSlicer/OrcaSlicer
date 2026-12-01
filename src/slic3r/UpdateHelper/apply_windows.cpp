@@ -1,4 +1,5 @@
 #include "slic3r/UpdateHelper/InstallPlatform.hpp"
+#include "slic3r/UpdateHelper/InstallDecision.hpp"
 #include <libslic3r/UpdateHandoff.hpp>
 #include <slic3r/UpdateHelper/InstallApply.hpp>
 
@@ -8,6 +9,7 @@
         #define NOMINMAX
     #endif
     #include <windows.h>
+    #include <sddl.h>
     #include <shellapi.h>
     #include <softpub.h>
     #include <wincrypt.h>
@@ -160,9 +162,9 @@ bool verify_signature(const std::string& artifact_path, std::string& error)
     return true;
 }
 
-// True when this user can write inside the install root. A per-user tree is
-// writable and a protected tree is not, whatever the uninstall record says.
-// The probe file goes away with its handle.
+// True when this user can write inside the install root. A tree the installer
+// granted this user access to is writable; a protected tree is not. The probe
+// file goes away with its handle.
 bool install_root_writable(const std::wstring& root)
 {
     std::wstring probe = root;
@@ -178,147 +180,8 @@ bool install_root_writable(const std::wstring& root)
     return true;
 }
 
-// One string value from the machine hive. The view selects the 64-bit or the
-// 32-bit registry: installers built before this helper were 32-bit and wrote
-// under WOW6432Node.
-std::wstring read_machine_value(const std::wstring& key_path, const wchar_t* name, REGSAM view)
-{
-    HKEY key = nullptr;
-    if (::RegOpenKeyExW(HKEY_LOCAL_MACHINE, key_path.c_str(), 0, KEY_READ | view, &key) != ERROR_SUCCESS)
-        return std::wstring();
-
-    std::wstring value;
-    DWORD        type = 0;
-    DWORD        size = 0;
-    if (::RegQueryValueExW(key, name, nullptr, &type, nullptr, &size) == ERROR_SUCCESS &&
-        (type == REG_SZ || type == REG_EXPAND_SZ) && size > sizeof(wchar_t)) {
-        value.resize(size / sizeof(wchar_t));
-        if (::RegQueryValueExW(key, name, nullptr, &type, reinterpret_cast<LPBYTE>(value.data()), &size) == ERROR_SUCCESS) {
-            while (!value.empty() && value.back() == L'\0')
-                value.pop_back();
-            // The installer expands this type before it reads the record, so
-            // comparing the raw value here would name a different tree.
-            if (type == REG_EXPAND_SZ && !value.empty()) {
-                const DWORD needed = ::ExpandEnvironmentStringsW(value.c_str(), nullptr, 0);
-                if (needed > 1) {
-                    std::wstring expanded(needed, L'\0');
-                    const DWORD  written = ::ExpandEnvironmentStringsW(value.c_str(), expanded.data(), needed);
-                    if (written > 1 && written <= needed) {
-                        expanded.resize(written - 1);
-                        value = expanded;
-                    }
-                }
-            }
-        } else {
-            value.clear();
-        }
-    }
-    ::RegCloseKey(key);
-    return value;
-}
-
-// Trailing separators are not part of the tree: "C:\Apps\OrcaSlicer\" and
-// "C:\Apps\OrcaSlicer" name one directory.
-std::wstring without_trailing_separators(std::wstring path)
-{
-    while (path.size() > 3 && (path.back() == L'\\' || path.back() == L'/'))
-        path.pop_back();
-    return path;
-}
-
-// Whole directories, case-insensitively: "C:\Apps\Orca" is not "C:\Apps\OrcaSlicer".
-bool same_directory(const std::wstring& left, const std::wstring& right)
-{
-    const std::wstring a = without_trailing_separators(left);
-    const std::wstring b = without_trailing_separators(right);
-    return !a.empty() && !b.empty() && _wcsicmp(a.c_str(), b.c_str()) == 0;
-}
-
-// An UninstallString is the path of the uninstaller, quoted by this installer
-// and by some older ones, so the tree is what remains once the quotes and the
-// file name are removed.
-std::wstring uninstall_string_root(const std::wstring& value)
-{
-    std::wstring path = value;
-    if (path.size() >= 2 && path.front() == L'"' && path.back() == L'"')
-        path = path.substr(1, path.size() - 2);
-
-    const std::wstring suffix = L"\\uninstall.exe";
-    if (path.size() > suffix.size() && _wcsicmp(path.c_str() + (path.size() - suffix.size()), suffix.c_str()) == 0)
-        path.resize(path.size() - suffix.size());
-    return path;
-}
-
-// The tree the machine hive records, resolved exactly as the installer resolves it:
-// the 64-bit view first, then WOW6432Node; InstallLocation, then the CPack-era legacy
-// value, then UninstallString. Empty when nothing is recorded. The record is what makes
-// an install machine-wide; it does not say the tree is protected, because an
-// administrator can install into a folder this user can write.
-std::wstring machine_install_root()
-{
-    // The key names packaging/windows/orca-slicer.nsi writes, and the one the
-    // CPack-era installer wrote its tree into instead.
-    const std::wstring uninstall_key = L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\OrcaSlicer";
-    const std::wstring legacy_key    = L"Software\\SoftFever\\OrcaSlicer";
-    const REGSAM       views[]       = { KEY_WOW64_64KEY, KEY_WOW64_32KEY };
-
-    for (const REGSAM view : views) {
-        std::wstring root = read_machine_value(uninstall_key, L"InstallLocation", view);
-        if (!root.empty())
-            return root;
-        // The CPack-era installer wrote only this default value.
-        root = read_machine_value(legacy_key, nullptr, view);
-        if (!root.empty())
-            return root;
-        const std::wstring uninstall = read_machine_value(uninstall_key, L"UninstallString", view);
-        if (!uninstall.empty())
-            return uninstall_string_root(uninstall);
-    }
-    return std::wstring();
-}
-
-// True when a record in either view names this tree, in any of the three forms. The
-// installer only updates the tree its own resolution names, so a tree recorded in the
-// other view is refused rather than updated by the wrong rule.
-bool machine_record_names(const std::wstring& root)
-{
-    if (root.empty())
-        return false;
-
-    const std::wstring uninstall_key = L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\OrcaSlicer";
-    const std::wstring legacy_key    = L"Software\\SoftFever\\OrcaSlicer";
-    const REGSAM       views[]       = { KEY_WOW64_64KEY, KEY_WOW64_32KEY };
-
-    for (const REGSAM view : views) {
-        if (same_directory(root, read_machine_value(uninstall_key, L"InstallLocation", view)))
-            return true;
-        if (same_directory(root, read_machine_value(legacy_key, nullptr, view)))
-            return true;
-        const std::wstring uninstall = read_machine_value(uninstall_key, L"UninstallString", view);
-        if (!uninstall.empty() && same_directory(root, uninstall_string_root(uninstall)))
-            return true;
-    }
-    return false;
-}
-
-// %LOCALAPPDATA%\Programs\OrcaSlicer: the tree a first double-click install gets, and the
-// one the installer cannot tell from an explicit /D= while a machine record exists.
-std::wstring per_user_directory()
-{
-    const DWORD size = ::GetEnvironmentVariableW(L"LOCALAPPDATA", nullptr, 0);
-    if (size == 0)
-        return std::wstring();
-
-    std::wstring base(size, L'\0');
-    const DWORD  written = ::GetEnvironmentVariableW(L"LOCALAPPDATA", base.data(), size);
-    if (written == 0 || written >= size)
-        return std::wstring();
-    base.resize(written);
-    return base + L"\\Programs\\OrcaSlicer";
-}
-
-// The helper's own directory. It is never the install tree, which the old
-// build's uninstaller removes while the installer runs.
+// The helper's own directory. It is never the install tree: the installer
+// moves $INSTDIR's children aside and back while this process runs.
 std::wstring current_directory()
 {
     const DWORD size = ::GetCurrentDirectoryW(0, nullptr);
@@ -333,11 +196,36 @@ std::wstring current_directory()
     return directory;
 }
 
-enum class InstallerResult { Done, Failed, StillRunning };
+// The SID of the account this process runs as, as "S-1-5-...". The helper runs
+// unelevated as the user, so this names the account the installer must give
+// write access to, and not the administrator it may elevate to.
+std::wstring current_user_sid()
+{
+    HANDLE token = nullptr;
+    if (!::OpenProcessToken(::GetCurrentProcess(), TOKEN_QUERY, &token))
+        return std::wstring();
 
-// Waits for the installer to exit, and takes ownership of its handle. A timeout is
-// not a failure: the installer is still writing the tree, and stopping it here would
-// leave that tree half written with nothing to finish it.
+    DWORD needed = 0;
+    ::GetTokenInformation(token, TokenUser, nullptr, 0, &needed);
+    std::vector<BYTE> buffer(needed);
+    const BOOL        read = needed != 0 && ::GetTokenInformation(token, TokenUser, buffer.data(), needed, &needed);
+    ::CloseHandle(token);
+    if (!read)
+        return std::wstring();
+
+    LPWSTR text = nullptr;
+    if (!::ConvertSidToStringSidW(reinterpret_cast<TOKEN_USER*>(buffer.data())->User.Sid, &text))
+        return std::wstring();
+    std::wstring sid(text);
+    ::LocalFree(text);
+    return sid;
+}
+
+enum class InstallerResult { Done, Failed, StillRunning, HandedOff };
+
+// Waits for the installer to exit, and takes ownership of its handle. A timeout and a
+// handoff to an elevated copy are not failures: in both the tree is being written by
+// something other than this process.
 InstallerResult wait_for_installer(HANDLE process, std::string& error)
 {
     const DWORD waited = ::WaitForSingleObject(process, 30u * 60u * 1000u);
@@ -356,9 +244,22 @@ InstallerResult wait_for_installer(HANDLE process, std::string& error)
         return InstallerResult::Failed;
     }
     if (!got_exit || exit_code != 0) {
+        if (got_exit && exit_code == 4) {
+            // The installer re-launched itself through the UAC prompt and left. The
+            // elevated copy finishes the install; this process has no result yet.
+            return InstallerResult::HandedOff;
+        }
+        if (got_exit && exit_code == 5) {
+            // The swap completed and only the old tree could not be deleted: a file
+            // in it is still held open. The new build is in place, so this is a
+            // finished install; the next update clears what was left.
+            BOOST_LOG_TRIVIAL(warning) << "The previous files could not be removed; the next update clears them.";
+            return InstallerResult::Done;
+        }
         if (got_exit && exit_code == 2) {
-            // The installer's own code for "nothing was written": the tree was in use or the
-            // stage could not be created. Its silent message never reaches the user.
+            // The installer's own code for "nothing was written": the tree was in use, the
+            // stage could not be created, or a leftover of a crashed run could not be
+            // cleared. Its silent message never reaches the user.
             error = "The installer made no changes: another OrcaSlicer window kept the folder in use, "
                     "or the new files could not be written.";
         } else {
@@ -370,71 +271,6 @@ InstallerResult wait_for_installer(HANDLE process, std::string& error)
     return InstallerResult::Done;
 }
 
-// The final spelling of a directory, with the \\?\ prefix removed, or empty when it
-// cannot be read. A junction, a shortcut or a substituted drive resolves to the path
-// it points at, which is not the path that was asked for.
-std::wstring resolved_directory(const std::wstring& directory)
-{
-    const HANDLE handle = ::CreateFileW(directory.c_str(), 0,
-                                        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
-                                        FILE_FLAG_BACKUP_SEMANTICS, nullptr);
-    if (handle == INVALID_HANDLE_VALUE)
-        return std::wstring();
-
-    std::wstring  buffer(MAX_PATH, L'\0');
-    DWORD         length = ::GetFinalPathNameByHandleW(handle, buffer.data(), static_cast<DWORD>(buffer.size()), FILE_NAME_NORMALIZED);
-    if (length >= buffer.size()) {
-        buffer.resize(length);
-        length = ::GetFinalPathNameByHandleW(handle, buffer.data(), static_cast<DWORD>(buffer.size()), FILE_NAME_NORMALIZED);
-    }
-    ::CloseHandle(handle);
-    if (length == 0 || length >= buffer.size())
-        return std::wstring();
-
-    buffer.resize(length);
-    if (buffer.compare(0, 8, L"\\\\?\\UNC\\") == 0)
-        return L"\\\\" + buffer.substr(8);
-    if (buffer.compare(0, 4, L"\\\\?\\") == 0)
-        return buffer.substr(4);
-    return buffer;
-}
-
-// A tree a machine record names is updated through an elevated installer even when this
-// user can write to it. The uninstaller the administrator then runs from that tree is one
-// this user could have replaced, and RMDir /r and File /r follow junctions: check that the
-// tree is the one that was asked for and that its uninstaller carries the pinned publisher.
-bool check_writable_machine_tree(const std::wstring& directory, std::string& error)
-{
-    const DWORD attributes = ::GetFileAttributesW(directory.c_str());
-    if (attributes == INVALID_FILE_ATTRIBUTES) {
-        error = "The installation folder could not be read, so the update was not run.";
-        return false;
-    }
-    if ((attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
-        error = "The installation folder is a link to another folder, so the update was not run.";
-        return false;
-    }
-
-    const std::wstring resolved = resolved_directory(directory);
-    if (resolved.empty()) {
-        error = "The final path of the installation folder could not be read, so the update was not run.";
-        return false;
-    }
-    if (!same_directory(resolved, directory)) {
-        error = "The installation folder is not where it is recorded (" + boost::nowide::narrow(resolved) +
-                "), so the update was not run.";
-        return false;
-    }
-
-    const std::string uninstaller = boost::nowide::narrow(directory) + "\\uninstall.exe";
-    boost::system::error_code ec;
-    if (!fs::is_regular_file(to_path(uninstaller), ec)) {
-        error = "The uninstaller of the all-users install is missing, so the update was not run.";
-        return false;
-    }
-    return verify_signature(uninstaller, error);
-}
-
 InstallerResult run_installer(const std::string& artifact_path, const std::string& install_root, std::string& error)
 {
     // Never hand an unverified executable to the administrator prompt.
@@ -442,46 +278,25 @@ InstallerResult run_installer(const std::string& artifact_path, const std::strin
         return InstallerResult::Failed;
 
     // /S silent, /D= the install directory. NSIS requires /D= to be last and
-    // unquoted, and it must not have a trailing backslash.
+    // unquoted, and it must not have a trailing backslash. --tree-named marks
+    // the tree as one the caller chose: NSIS strips /D= from its own command
+    // line, so without the marker a named tree reads as its own default.
     std::string root = install_root;
     while (root.size() > 3 && (root.back() == '\\' || root.back() == '/'))
         root.pop_back();
 
-    const std::wstring parameters        = L"/S /D=" + boost::nowide::widen(root);
+    const std::wstring parameters        = L"/S --tree-named /D=" + boost::nowide::widen(root);
+
     const std::wstring file              = boost::nowide::widen(artifact_path);
     const std::wstring directory         = boost::nowide::widen(root);
     const std::wstring working_directory = current_directory();
-    const std::wstring machine_root      = machine_install_root();
-    const bool         recorded_machine  = same_directory(directory, machine_root);
     const bool         tree_writable     = install_root_writable(directory);
 
-    // A per-user copy at the default path cannot be told from a first install once a machine
-    // record exists: the installer would retarget the recorded tree, the helper would record
-    // this one. Refuse instead of writing a tree the caller did not ask for.
-    if (!machine_root.empty() && !recorded_machine && same_directory(directory, per_user_directory())) {
-        error = "OrcaSlicer is installed for all users in " + boost::nowide::narrow(machine_root) +
-                ". Update that copy, or uninstall it first.";
-        return InstallerResult::Failed;
-    }
-
-    // A tree recorded only in the other registry view is a machine install this build's
-    // installer would treat as per-user, writing the wrong hive.
-    if (!recorded_machine && machine_record_names(directory)) {
-        error = "This copy is recorded as an all-users install that this version cannot update in place. "
-                "Uninstall OrcaSlicer, then install this version again.";
-        return InstallerResult::Failed;
-    }
-
-    // The elevated branch below runs the tree's own uninstaller as the administrator.
-    // A tree this user can write cannot be trusted with that executable.
-    if (recorded_machine && tree_writable && !check_writable_machine_tree(directory, error))
-        return InstallerResult::Failed;
-
-    // The installer never raises UAC for itself, so the scope is decided here.
-    // A tree a machine record names is machine-wide even when this user can
-    // write to it: the entry in HKLM needs an administrator to rewrite. A tree
-    // this user cannot write to needs the token whatever the record says.
-    if (!recorded_machine && tree_writable) {
+    // Whether this user can write the tree decides the prompt. An install it
+    // can do writes only inside the tree, never to the machine hive; one it
+    // cannot needs the token before it can move a single file. The record in
+    // the hive does not enter into it any more.
+    if (!install_needs_elevation(tree_writable)) {
         STARTUPINFOW startup;
         ::ZeroMemory(&startup, sizeof(startup));
         startup.cb = sizeof(startup);
@@ -489,7 +304,7 @@ InstallerResult run_installer(const std::string& artifact_path, const std::strin
         ::ZeroMemory(&process, sizeof(process));
 
         std::wstring command = L'"' + file + L"\" " + parameters;
-        // The old build's uninstaller removes the install tree, so it must not be the
+        // The installer replaces the tree in place, so the tree must not be the
         // working directory: the helper's own folder is used instead.
         if (!::CreateProcessW(file.c_str(), command.data(), nullptr, nullptr, FALSE, 0, nullptr,
                               working_directory.empty() ? nullptr : working_directory.c_str(), &startup, &process)) {
@@ -503,14 +318,20 @@ InstallerResult run_installer(const std::string& artifact_path, const std::strin
 
     SHELLEXECUTEINFOW info;
     ::ZeroMemory(&info, sizeof(info));
-    info.cbSize       = sizeof(info);
-    info.fMask        = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI;
-    info.lpVerb       = L"runas";
-    info.lpFile       = file.c_str();
-    info.lpParameters = parameters.c_str();
+    info.cbSize = sizeof(info);
+    info.fMask  = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI;
+    info.lpVerb = L"runas";
+    info.lpFile = file.c_str();
+    // The installer grants write access to the account named here, not to the
+    // administrator it is running as: an administrator may elevate on someone
+    // else's behalf, and the account that runs OrcaSlicer is this one. It goes
+    // before /D=, which NSIS requires to be last.
+    const std::wstring sid      = current_user_sid();
+    const std::wstring elevated = sid.empty() ? parameters : L"/S --grant-sid=" + sid + L" --tree-named /D=" + directory;
+    info.lpParameters = elevated.c_str();
     // Same working directory as the unelevated branch, for the same reason.
-    info.lpDirectory  = working_directory.empty() ? nullptr : working_directory.c_str();
-    info.nShow        = SW_SHOWNORMAL;
+    info.lpDirectory = working_directory.empty() ? nullptr : working_directory.c_str();
+    info.nShow       = SW_SHOWNORMAL;
 
     if (!::ShellExecuteExW(&info)) {
         const DWORD last = ::GetLastError();
@@ -613,9 +434,10 @@ bool apply_windows_install(const UpdateHandoff& handoff, const std::string& arti
         }
     }
 
-    // No backup folder here on purpose: the installer removes and rewrites
-    // the whole tree itself, and a pre-rename would make its uninstall
-    // step fail. The pending record still marks the install as in flight.
+    // No backup folder here on purpose: the installer stages inside the tree
+    // and moves the old children aside itself, so a copy made here would only
+    // be deleted with them. The pending record still marks the install as in
+    // flight.
     PendingInstall pending;
     pending.target  = install_root;
     pending.digest  = handoff.digest;
@@ -636,14 +458,27 @@ bool apply_windows_install(const UpdateHandoff& handoff, const std::string& arti
         sink.say(Stage::Failed, 100, error);
         return false;
     }
+    if (installed == InstallerResult::HandedOff) {
+        // The installer restarted itself elevated and left. That copy is swapping
+        // the tree now, so this is an update in progress: no install record is
+        // written, the pending record stays for the next start to settle, and the
+        // install lock is not released here.
+        error = "An elevated installer is finishing the update. Start OrcaSlicer after it finishes.";
+        sink.say(Stage::Installing, 100, error);
+        return true;
+    }
     if (installed == InstallerResult::Failed) {
         remove_pending_install();
-        // The installer removes the previous version before it writes the new
-        // one. When it stopped in between, no application is left to start and
-        // the installer's own message cannot name the consequence.
-        if (!fs::is_regular_file(to_path(install_root + "\\orca-slicer.exe"), ec))
-            error += " The previous version was removed and the new one could not be written, so OrcaSlicer has to be "
-                     "installed again from the release page.";
+        // The installer moves the old tree into .old before the new one goes
+        // up. A failure in between leaves no application to start, and its own
+        // silent message never reaches the user.
+        if (!fs::is_regular_file(to_path(install_root + "\\orca-slicer.exe"), ec)) {
+            if (fs::exists(to_path(install_root + "\\.old"), ec))
+                error += " The previous version was moved into " + install_root + "\\.old and the new one was not put in place, so "
+                         "OrcaSlicer has to be installed again from the release page.";
+            else
+                error += " The new version is not in place, so OrcaSlicer has to be installed again from the release page.";
+        }
         return false;
     }
 

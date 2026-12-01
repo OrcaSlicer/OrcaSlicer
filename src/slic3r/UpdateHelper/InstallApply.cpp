@@ -51,8 +51,6 @@ bool apply_update(const UpdateHandoff& handoff,
 {
     if (handoff.flavour == "windows_installer")
         return apply_windows_install(handoff, artifact_path, sink, error, launch_new_build);
-    if (handoff.flavour == "macos_bundle")
-        return apply_macos_install(handoff, artifact_path, sink, error, launch_new_build);
     error = "This installation cannot update itself.";
     return false;
 }

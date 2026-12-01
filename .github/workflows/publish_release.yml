@@ -5,10 +5,16 @@ name: Publish to draft release
 # build first, then publish exactly that run's artifacts once you're happy.
 # It also writes an ordered download table into the draft's release notes.
 #
-# Trigger: Actions tab -> "Publish to draft release" -> Run workflow.
-# Locked to named publishers: the first step aborts unless the actor is one of the
-# logins in the `RELEASE_PUBLISHER` repo variable, a comma-separated list. To
-# change who may publish, set that variable:
+# Publishing that draft triggers this same workflow's appcast job, which adds
+# the release's macOS DMG to Sparkle's feed and commits appcast.xml to
+# gh-pages. It has to run after publication: the DMG's URL 404s while the
+# release is a draft.
+#
+# Trigger: Actions tab -> "Publish to draft release" -> Run workflow, or the
+# release event when a maintainer publishes the draft.
+# Locked to named publishers: the upload job aborts unless the actor is one of
+# the logins in the `RELEASE_PUBLISHER` repo variable, a comma-separated list.
+# To change who may publish, set that variable:
 #   gh variable set RELEASE_PUBLISHER --body "<login>,<login>"
 
 on:
@@ -22,6 +28,8 @@ on:
         description: 'Tag of the draft release to upload to (e.g. v2.4.0-beta)'
         required: true
         type: string
+  release:
+    types: [published]
 
 permissions:
   contents: write   # upload release assets
@@ -30,6 +38,7 @@ permissions:
 jobs:
   publish:
     name: Publish binaries to draft release
+    if: ${{ github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -197,3 +206,17 @@ jobs:
           fi
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file notes.new
           cat table.md
+
+  # Publishing made the enclosure URLs resolve. The generator adds this
+  # release's DMG to the existing feed; a GitHub pre-release is tagged for the
+  # Sparkle prerelease channel so stable clients do not see it.
+  appcast:
+    name: Publish stable appcast
+    if: ${{ github.event_name == 'release' && github.event.release.tag_name != 'nightly-builds' }}
+    permissions:
+      contents: write   # push the feed to gh-pages
+    uses: ./.github/workflows/publish_appcast.yml
+    with:
+      tag: ${{ github.event.release.tag_name }}
+      channel: ${{ github.event.release.prerelease && 'prerelease' || '' }}
+    secrets: inherit

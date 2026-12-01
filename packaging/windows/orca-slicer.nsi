@@ -1,21 +1,31 @@
 ; OrcaSlicer installer, built by makensis over a tree produced by
 ; "cmake --install".
 ;
-; One installer covers both install scopes. A tree that a record in the machine
-; hive names - which is every install made by the CPack installer this script
-; replaces, and every install this script makes for all users - is machine-wide:
-; it is replaced in place, and its entry needs an administrator token that this
-; program never asks for itself. A tree no machine record names installs under
-; the user's LOCALAPPDATA at the user's own level, so an in-app update never
-; raises a UAC prompt.
+; One installer, one scope: everything goes to $PROGRAMFILES64\OrcaSlicer
+; unless /D= names another tree, the entry is in the machine hive and the
+; shortcuts are the all-users ones.
 ;
-; Both scopes stage the new tree beside the target and rename it into place, so
-; the old tree stays usable until a complete new one exists. The exit codes the
-; updater's helper reads:
-;   1  the tree needs an administrator and this run has no token
-;   2  nothing was written: the tree is in use, the stage failed, or the old
-;      uninstaller could not be run
-;   3  the old tree was removed and the new one could not be put in place
+; Writing that entry needs an administrator token, which this program never
+; asks for itself: .onInit re-launches it through the UAC prompt unless the
+; tree is one a record names and this user can write, and updates in place
+; with no prompt otherwise. The first install pays one prompt; the ACE icacls
+; grants this user on $INSTDIR is what makes every later update free of one.
+;
+; The new tree is staged inside the target and the old children are moved
+; aside, so the old tree stays usable until a complete new one exists and
+; nothing outside $INSTDIR is written. A caller that names a tree tells this
+; program it did so with --tree-named, because NSIS strips /D= from its own
+; command line; a named tree that disagrees with the machine record is
+; refused rather than replaced. The exit codes the updater's helper reads:
+;   2  nothing was written by this run: the tree is in use, the stage failed,
+;      the elevation prompt was declined, a leftover of a crashed run could not
+;      be cleared, or the tree the caller named disagrees with the record
+;   3  the tree changed but the new one is not in place, or the old one could
+;      not be moved aside
+;   4  this run handed the install to an elevated copy of itself and left; that
+;      copy reports for itself
+;   5  the swap completed, but the previous tree could not be deleted and is
+;      still beside the new one
 ;
 ; Supplied with -D by the caller:
 ;   STAGE             install tree to package (required)
@@ -28,6 +38,10 @@
 Unicode true
 
 !include "MUI2.nsh"
+; ${GetParameters}: the command line minus the executable, used to re-launch
+; this same installer elevated. FileFunc defines it; no !insertmacro is needed
+; on NSIS 3, whose empty GetParameters macro exists only for old callers.
+!include "FileFunc.nsh"
 
 !define APP_NAME     "OrcaSlicer"
 !define APP_EXE      "orca-slicer.exe"
@@ -37,7 +51,8 @@ Unicode true
 !define UNINST_KEY   "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_NAME}"
 ; The CPack-era installer recorded its tree only in this key's default value.
 !define LEGACY_KEY   "Software\SoftFever\OrcaSlicer"
-!define PER_USER_DIR "$LOCALAPPDATA\Programs\${APP_NAME}"
+; The installer's own tree, and the one a double-click lands on.
+!define MACHINE_DIR  "$PROGRAMFILES64\${APP_NAME}"
 
 !ifndef STAGE
   !error "STAGE is not set: pass -DSTAGE=<install tree>."
@@ -53,13 +68,13 @@ Name "${APP_NAME}"
 OutFile "${OUTFILE}"
 SetCompressor lzma
 
-; As invoker. A per-user install must not prompt, and the machine-wide path
-; refuses to run without a token it was started with rather than asking.
+; As invoker. The token is taken through the UAC prompt in .onInit, on the
+; command line this process was started with, rather than by a manifest.
 RequestExecutionLevel user
 
-; The per-user tree is the default; .onInit moves a machine-wide install to the
-; tree its record names, unless /D= already named the tree.
-InstallDir "${PER_USER_DIR}"
+; The default tree. .onInit moves a double-click to the tree an HKLM record
+; names, when that is another one.
+InstallDir "${MACHINE_DIR}"
 
 !define MUI_ICON   "${__FILEDIR__}\..\..\resources\images\OrcaSlicer.ico"
 !define MUI_UNICON "${MUI_ICON}"
@@ -94,17 +109,25 @@ InstallDir "${PER_USER_DIR}"
   !finalize '${ORCA_SIGN_CMD} "%1"' = 0
 !endif
 
-; 1 when the chosen tree is an all-users tree: the entry is written to HKLM and
-; the shortcuts to the all-users profile.
-Var AllUsers
+; 1 when this run replaces a recorded tree it can write: no prompt, no writes
+; outside $INSTDIR. 0 means the install needs the administrator token.
+Var UpdateMode
+
+; 1 when the caller marked its tree with --tree-named. /D= alone cannot say it:
+; NSIS strips that from $CMDLINE, so a named default tree and an unnamed
+; double-click look the same.
+Var TreeNamed
+
+; 1 when the new tree is in place but the old one could not be deleted.
+Var OldLeft
+
 
 ; A record names the tree its uninstaller sits in: $MachineRoot is the root the machine
-; hive names, $MachineRoot32 the one the 32-bit view names on its own, $UserRoot the one
-; the user hive names, and "" means there is no record. NSIS has no function locals, so
-; the strings these helpers need live here.
+; hive names, $MachineRoot32 the one the 32-bit view names on its own, and "" means
+; there is no record. NSIS has no function locals, so the strings these helpers need
+; live here.
 Var MachineRoot
 Var MachineRoot32
-Var UserRoot
 Var RegRoot
 Var RegChar
 Var RegLen
@@ -135,7 +158,7 @@ trim_root_done_${Tag}:
 ; else UninstallString with the quotes and the trailing \uninstall.exe removed.
 ; Only a whole directory is ever compared with another, never a prefix.
 ; A REG_EXPAND_SZ value keeps "%ProgramFiles%" until something expands it, and
-; the helper expands it before comparing, so the installer must expand it too.
+; the tree $INSTDIR holds is already expanded, so this must expand it too.
 !macro ReadRecordRootView Hive Out Tag
   ReadRegStr $RegRoot ${Hive} "${UNINST_KEY}" "InstallLocation"
   StrCmp $RegRoot "" 0 read_root_expand_${Tag}
@@ -223,71 +246,203 @@ Function IsElevated
 is_elevated_done:
 FunctionEnd
 
-Function .onInit
-  StrCpy $AllUsers 0
+; $0 is 1 when a probe file can be created inside $INSTDIR. A tree that is not
+; there yet, or one this user can only read, both answer no.
+Function CanWriteInstDir
+  StrCpy $0 0
+  ClearErrors
+  FileOpen $9 "$INSTDIR\${APP_NAME}-write-test" w
+  IfErrors can_write_done
+  FileClose $9
+  Delete "$INSTDIR\${APP_NAME}-write-test"
+  StrCpy $0 1
+can_write_done:
+FunctionEnd
 
-  ; A tree that a record in the machine hive names is machine-wide. The record
-  ; does not say the tree is protected: an administrator can install into a
-  ; folder this user can write, and that tree is replaced in place.
+; $R3 is the SID of the account this process runs as, taken from whoami's CSV
+; line "domain\user","S-1-5-21-...", and empty when it cannot be read. The
+; unelevated installer runs as the user, so this is the account the grant
+; belongs to; the elevated copy cannot read it back for itself.
+Function GetUserSid
+  StrCpy $R3 ""
+  ; $SYSDIR, not the bare name: NSIS puts the current directory on the search
+  ; path, and that is the folder this installer was started from.
+  nsExec::ExecToStack '"$SYSDIR\whoami.exe" /user /fo csv /nh'
+  Pop $0
+  Pop $1
+  StrCmp $0 "0" 0 get_user_sid_done
+
+  ; The SID sits between the third and the fourth quote of the line: both
+  ; fields are quoted, so the quotes pair up 1-2 and 3-4.
+  StrCpy $R4 0
+  StrCpy $R5 0
+get_user_sid_scan:
+  StrCpy $R6 $R1 1 $R4
+  StrCmp $R6 "" get_user_sid_done
+  IntOp $R4 $R4 + 1
+  StrCmp $R6 '"' 0 get_user_sid_scan
+  IntOp $R5 $R5 + 1
+  StrCmp $R5 3 0 get_user_sid_scan
+  StrCpy $R7 $R4
+get_user_sid_close:
+  StrCpy $R6 $R1 1 $R4
+  StrCmp $R6 "" get_user_sid_done
+  IntOp $R4 $R4 + 1
+  StrCmp $R6 '"' 0 get_user_sid_close
+  IntOp $R4 $R4 - 1
+  IntOp $R4 $R4 - $R7
+  StrCpy $R3 $R1 $R4 $R7
+  ; The whole line is one CSV row, so the field must look like a SID.
+  StrCpy $R6 $R3 4
+  StrCmp $R6 "S-1-" get_user_sid_done
+  StrCpy $R3 ""
+get_user_sid_done:
+FunctionEnd
+
+; $R1 is the SID the elevated copy was told to grant, empty when the command
+; line names none. It cannot look this up for itself: its token belongs to the
+; administrator running the prompt, not to the account that runs OrcaSlicer.
+Function GetGrantSid
+  StrCpy $R1 ""
+  ${GetParameters} $R0
+  StrCpy $R2 0
+grant_sid_find:
+  StrCpy $R3 $R0 12 $R2
+  StrCmp $R3 "" grant_sid_done
+  StrCmp $R3 "--grant-sid=" grant_sid_value
+  IntOp $R2 $R2 + 1
+  Goto grant_sid_find
+
+grant_sid_value:
+  IntOp $R2 $R2 + 12
+  StrCpy $R1 $R0 "" $R2
+  StrCpy $R2 0
+grant_sid_cut:
+  StrCpy $R3 $R1 1 $R2
+  StrCmp $R3 "" grant_sid_done
+  StrCmp $R3 " " grant_sid_cut_here
+  IntOp $R2 $R2 + 1
+  Goto grant_sid_cut
+grant_sid_cut_here:
+  StrCpy $R1 $R1 $R2
+grant_sid_done:
+FunctionEnd
+
+; Runs the following lines only when this process holds an administrator token.
+; The writes that need one are behind this: an unelevated run must not attempt
+; them and leave the error flag set for the checks that follow.
+!macro IfElevated Tag
+  Call IsElevated
+  StrCmp $0 "1" 0 not_elevated_${Tag}
+!macroend
+!macro IfElevatedEnd Tag
+not_elevated_${Tag}:
+!macroend
+
+Function .onInit
+  StrCpy $UpdateMode 0
+  StrCpy $OldLeft 0
+
+  ; A caller names its tree with --tree-named, because NSIS strips /D= from
+  ; $CMDLINE: without the marker a tree named as the default and a double-click
+  ; look the same. Read once, here, before the SID helpers use $R0 and $R1.
+  StrCpy $TreeNamed 0
+  ${GetParameters} $R0
+  StrCpy $R9 0
+oninit_tree_named_find:
+  StrCpy $R8 $R0 12 $R9
+  StrCmp $R8 "" oninit_tree_named_done
+  StrCmp $R8 "--tree-named" oninit_tree_named_set
+  IntOp $R9 $R9 + 1
+  Goto oninit_tree_named_find
+oninit_tree_named_set:
+  StrCpy $TreeNamed 1
+oninit_tree_named_done:
+
+  ; A double-click lands on the default tree. When a record in the machine hive
+  ; names another one, that is this install's tree, and it is taken instead. A
+  ; tree the caller named is never retargeted.
   Call GetMachineRoot
   !insertmacro TrimRoot $INSTDIR init
-  StrCmp $MachineRoot "" oninit_per_user
-  ; Without /D= the tree is still the per-user default, so take the recorded
-  ; one. A tree /D= named is used as given.
-  StrCmp $INSTDIR "${PER_USER_DIR}" 0 oninit_scope_known
+  StrCmp $TreeNamed "1" oninit_tree_known
+  StrCmp $MachineRoot "" oninit_tree_known
+  StrCmp $INSTDIR "${MACHINE_DIR}" 0 oninit_tree_known
   StrCpy $INSTDIR $MachineRoot
-oninit_scope_known:
-  StrCmp $INSTDIR $MachineRoot oninit_machine oninit_per_user
+oninit_tree_known:
 
-oninit_machine:
-  StrCpy $AllUsers 1
-  Call IsElevated
-  StrCmp $0 "1" oninit_scope_done
+  ; A named tree that the record places elsewhere is refused: installing here
+  ; would replace the recorded tree with this copy's payload, and leave that
+  ; install's record pointing at files that are no longer its own.
+  StrCmp $TreeNamed "1" 0 oninit_tree_checked
+  StrCmp $MachineRoot "" oninit_tree_checked
+  StrCmp $INSTDIR $MachineRoot oninit_tree_checked
+
+oninit_tree_conflict:
+  SetErrorLevel 2
   MessageBox MB_OK|MB_ICONSTOP \
-    "OrcaSlicer is installed for all users in $INSTDIR, and replacing it needs administrator rights.$\r$\n$\r$\nRun this installer as an administrator, or start the update from OrcaSlicer." \
+    "This copy of OrcaSlicer is in $INSTDIR, but the all-users install is recorded in $MachineRoot. Update that copy, or uninstall it first.$\r$\n$\r$\nNothing was changed." \
     /SD IDOK
-  ; A silent update reads the exit code: without this the helper would take the
-  ; abort for a successful install.
-  SetErrorLevel 1
   Abort
 
-oninit_per_user:
-oninit_scope_done:
+oninit_tree_checked:
+
+  ; Replacing a recorded tree this user can write needs no token. Everything
+  ; else does: a first install writes the HKLM entry, and a tree this user
+  ; cannot write needs the administrator whatever the record says.
+  StrCmp $MachineRoot "" oninit_elevate
+  StrCmp $INSTDIR $MachineRoot 0 oninit_elevate
+  Call CanWriteInstDir
+  StrCmp $0 "1" 0 oninit_elevate
+  StrCpy $UpdateMode 1
+
+oninit_elevate:
+  StrCmp $UpdateMode "1" oninit_done
+  Call IsElevated
+  StrCmp $0 "1" oninit_done
+
+  ; This process cannot do the install, so it starts an elevated copy of itself
+  ; with the same arguments and leaves. /D= is not part of $CMDLINE, so the
+  ; tree it chose is added back, last and unquoted, as NSIS requires. The SID
+  ; goes with it: this process runs as the user, and the elevated copy cannot
+  ; read that account from its own token. GetUserSid writes $R0 and $R1, so the
+  ; parameters are read after it.
+  Call GetUserSid
+  ${GetParameters} $R0
+  StrCmp $R3 "" oninit_relaunch
+  StrCpy $R0 '$R0 --grant-sid=$R3'
+oninit_relaunch:
+  ClearErrors
+  ExecShell "runas" "$EXEPATH" '$R0 /D=$INSTDIR'
+  IfErrors oninit_declined
+  ; 4 says the work moved to another process, not that it failed. The helper
+  ; reads it as a handoff: nothing is settled here, and the elevated copy
+  ; finishes the install.
+  SetErrorLevel 4
+  Quit
+
+oninit_declined:
+  ; A declined prompt has changed nothing.
+  SetErrorLevel 2
+  MessageBox MB_OK|MB_ICONSTOP \
+    "OrcaSlicer needs administrator rights to install to $INSTDIR.$\r$\n$\r$\nNothing was changed." \
+    /SD IDOK
+  Abort
+
+oninit_done:
   Call ApplyScopeContext
 FunctionEnd
 
-; $SMPROGRAMS and $DESKTOP resolve per shell context, so the context follows the
-; scope: the user's own for a per-user tree, the all-users profile for a
-; machine-wide one.
+; The shortcuts are the all-users ones: one scope, whatever tree is chosen.
 Function ApplyScopeContext
-  SetShellVarContext current
-  StrCmp $AllUsers "0" apply_scope_done
   SetShellVarContext all
-apply_scope_done:
-FunctionEnd
-
-; The directory page changes $INSTDIR after .onInit resolved the scope, so the
-; scope is decided again for whatever tree is chosen there. A folder no machine
-; record names is a per-user install: its entry belongs in HKCU, and rewriting
-; the recorded tree's entry from here would put one tree's record on another.
-; The record is read here as well, because this callback can run before .onInit.
-Function .onVerifyInstDir
-  StrCpy $AllUsers 0
-  Call GetMachineRoot
-  !insertmacro TrimRoot $INSTDIR verify
-  StrCmp $MachineRoot "" verify_scope_done
-  StrCmp $INSTDIR $MachineRoot 0 verify_scope_done
-  StrCpy $AllUsers 1
-verify_scope_done:
-  Call ApplyScopeContext
 FunctionEnd
 
 Section "!${APP_NAME}"
-  ; An installer that starts while OrcaSlicer runs from $INSTDIR would remove
-  ; the tree under a live process, and the old uninstaller cannot delete a
-  ; mapped image, so the tree would be left half removed. Windows refuses to
-  ; rename a mapped image, so the probe is a rename aside and back. It closes
-  ; the window between the helper's own process check and the UAC consent.
+  ; An installer that starts while OrcaSlicer runs from $INSTDIR would move the
+  ; tree out from under a live process, and Windows refuses to rename a mapped
+  ; image, so the swap would stop halfway. The probe is a rename aside and
+  ; back. It closes the window between the helper's own process check and the
+  ; UAC consent.
   IfFileExists "$INSTDIR\${APP_EXE}" 0 probe_done
   ClearErrors
   Rename "$INSTDIR\${APP_EXE}" "$INSTDIR\${APP_EXE}.running-probe"
@@ -297,13 +452,21 @@ Section "!${APP_NAME}"
   IfErrors probe_stuck
 probe_done:
 
-  ; The new tree is staged beside the target and renamed into place, so the old
-  ; one stays as it is until a complete new one exists. A stage left behind by
-  ; an earlier failed run is removed first, and one that cannot be cleared stops
-  ; the install here rather than merging with this payload.
-  RMDir /r "$INSTDIR.new"
-  IfFileExists "$INSTDIR.new\*.*" install_failed
-  SetOutPath "$INSTDIR.new"
+  ; The new tree is staged inside the target, so no write outside $INSTDIR is
+  ; needed and the old one stays as it is until a complete new one exists. A
+  ; stage left behind by an earlier failed run is removed first, and one that
+  ; cannot be cleared stops the install here rather than merging with this
+  ; payload.
+  RMDir /r "$INSTDIR\.stage"
+  IfFileExists "$INSTDIR\.stage\*.*" install_failed
+  ; An .old tree is a swap that stopped before the new children went up. This
+  ; run replaces the tree from the artifact, so the leftover is cleared and the
+  ; extraction below is the whole recovery. If it survives, nothing here has
+  ; been written yet, so it is the "nothing was written" code, not a swap.
+  RMDir /r "$INSTDIR\.old"
+  IfFileExists "$INSTDIR\.old\*.*" old_stuck
+
+  SetOutPath "$INSTDIR\.stage"
   ClearErrors
   File /r "${STAGE}\*.*"
   IfErrors install_failed
@@ -311,85 +474,156 @@ probe_done:
   ; Written into the stage rather than into the final tree: a failure here
   ; happens while the old tree is intact, so it is a "nothing was written"
   ; failure (exit code 2) rather than one that lands after the swap.
-  WriteUninstaller "$INSTDIR.new\${UNINST_EXE}"
+  WriteUninstaller "$INSTDIR\.stage\${UNINST_EXE}"
   IfErrors install_failed
-  IfFileExists "$INSTDIR.new\${APP_EXE}" 0 install_failed
+  IfFileExists "$INSTDIR\.stage\${APP_EXE}" 0 install_failed
 
-  IfFileExists "$INSTDIR\${UNINST_EXE}" upgrade fresh_install
+  ; The user who installed keeps write access to the tree, so every later
+  ; update goes in without a prompt. A failure only means the next update asks
+  ; once more, so it is noted and the install carries on.
+  ;
+  ; icacls, not our own updater: $INSTDIR is writable by the user this grant is
+  ; for, so anything run from the stage could be swapped for another file
+  ; between extraction and execution. icacls.exe is Windows' own, signed, in
+  ; System32, and it merges the entry into the directory's list rather than
+  ; replacing it, so a second run leaves the one ACE.
+  Call IsElevated
+  StrCmp $0 "1" 0 grant_done
+  Call GetGrantSid
+  StrCpy $R2 $R1 4
+  StrCmp $R2 "S-1-" 0 grant_failed
+  ; $SYSDIR by path for the same reason as whoami above: the current directory
+  ; is on the search path and is writable by the account this grant is for.
+  nsExec::ExecToStack '"$SYSDIR\icacls.exe" "$INSTDIR" /grant "*$R1:(OI)(CI)M"'
+  Pop $0
+  Pop $2
+  StrCmp $0 "0" grant_done
+grant_failed:
+  DetailPrint "Could not grant write access to $INSTDIR; the next update will need administrator rights."
+grant_done:
 
-fresh_install:
-  ; Nothing is installed here, so there is nothing to remove. RMDir only fails
-  ; when the chosen folder already holds something, and the rename then fails
-  ; too, which leaves the folder as it was and the stage unused.
-  RMDir "$INSTDIR"
   ; SetOutPath made the stage the working directory, and Windows refuses to
-  ; rename a directory the process sits in. Leave it before either rename.
+  ; rename a directory the process sits in. Leave it before any child moves.
   SetOutPath "$TEMP"
-  ; The rename itself is the test: a folder that already held an executable
-  ; would otherwise satisfy the check below and report a successful install
-  ; while the stage was never moved.
-  ClearErrors
-  Rename "$INSTDIR.new" "$INSTDIR"
-  IfErrors install_failed
-  IfFileExists "$INSTDIR.new\*.*" install_failed
-  IfFileExists "$INSTDIR\${APP_EXE}" 0 install_failed
-  Goto installed
 
-upgrade:
-  ; The old uninstaller removes the tree it sits in. _?= runs it in place
-  ; instead of copying it to $TEMP, which also means it cannot delete its own
-  ; file: that one is removed here, or the directory survives and the rename
-  ; below always fails.
-  ClearErrors
-  ExecWait '"$INSTDIR\${UNINST_EXE}" /S _?=$INSTDIR' $0
-  ; A process that cannot be launched leaves the error flag set and $0 with no
-  ; exit code, and SetErrorLevel would take that empty $0 for success.
-  IfErrors old_unlaunchable
-  StrCmp $0 "0" 0 old_failed
-  Delete "$INSTDIR\${UNINST_EXE}"
-  ; Anything still there would make the rename fail, and says so instead.
-  RMDir /r "$INSTDIR"
-  IfFileExists "$INSTDIR\*.*" swap_failed
+  ; Nothing is removed before the new tree is complete: every child of the old
+  ; one is moved aside instead. FindFirst hands back "." and ".." too, and the
+  ; stage and the destination are this installer's own. Names are collected
+  ; before anything moves, because renaming into or out of a directory while it
+  ; is being enumerated can skip entries.
+  CreateDirectory "$INSTDIR\.old"
+  StrCpy $R2 0
+  FindFirst $R0 $R1 "$INSTDIR\*.*"
+  swap_aside_collect:
+    StrCmp $R1 "" swap_aside_collected
+    StrCmp $R1 "." swap_aside_collect_next
+    StrCmp $R1 ".." swap_aside_collect_next
+    StrCmp $R1 ".stage" swap_aside_collect_next
+    StrCmp $R1 ".old" swap_aside_collect_next
+    Push $R1
+    IntOp $R2 $R2 + 1
+  swap_aside_collect_next:
+    FindNext $R0 $R1
+    Goto swap_aside_collect
+  swap_aside_collected:
+  FindClose $R0
 
-swap:
-  SetOutPath "$TEMP"
-  Rename "$INSTDIR.new" "$INSTDIR"
+  swap_aside:
+    StrCmp $R2 0 swap_aside_done
+    Pop $R1
+    IntOp $R2 $R2 - 1
+    ; FindNext leaves the error flag set when the enumeration ends, and nothing
+    ; between there and here clears it. Each rename is checked on its own, so it
+    ; is cleared first, as every other rename in this file does.
+    ClearErrors
+    Rename "$INSTDIR\$R1" "$INSTDIR\.old\$R1"
+    IfErrors swap_failed
+    Goto swap_aside
+  swap_aside_done:
+
+  ; The staged children go up the same way, with the executable last, so the
+  ; tree never becomes runnable before what it needs is in place.
+  StrCpy $R2 0
+  FindFirst $R0 $R1 "$INSTDIR\.stage\*.*"
+  swap_up_collect:
+    StrCmp $R1 "" swap_up_collected
+    StrCmp $R1 "." swap_up_collect_next
+    StrCmp $R1 ".." swap_up_collect_next
+    StrCmp $R1 "${APP_EXE}" swap_up_collect_next
+    Push $R1
+    IntOp $R2 $R2 + 1
+  swap_up_collect_next:
+    FindNext $R0 $R1
+    Goto swap_up_collect
+  swap_up_collected:
+  FindClose $R0
+
+  swap_up:
+    StrCmp $R2 0 swap_up_done
+    Pop $R1
+    IntOp $R2 $R2 - 1
+    ClearErrors
+    Rename "$INSTDIR\.stage\$R1" "$INSTDIR\$R1"
+    IfErrors swap_failed
+    Goto swap_up
+  swap_up_done:
+  ClearErrors
+  Rename "$INSTDIR\.stage\${APP_EXE}" "$INSTDIR\${APP_EXE}"
+  IfErrors swap_failed
+  RMDir "$INSTDIR\.stage"
+
+  ; The old tree is thrown away only once the new one is in place. A file
+  ; something still holds open keeps its copy in .old; the next run clears it,
+  ; and the install is finished either way, so 5 says "done, leftover beside it"
+  ; rather than a failure.
+  RMDir /r "$INSTDIR\.old"
+  IfFileExists "$INSTDIR\.old\*.*" old_left
   IfFileExists "$INSTDIR\${APP_EXE}" 0 swap_failed
 
 installed:
+
+  ; An unelevated update writes nothing outside $INSTDIR, so nothing here is
+  ; attempted without the token: a failing CreateShortCut or WriteRegStr would
+  ; leave the error flag set for the checks that follow.
+  !insertmacro IfElevated writes
   CreateDirectory "$SMPROGRAMS\${APP_NAME}"
   CreateShortCut "$SMPROGRAMS\${APP_NAME}\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}"
   CreateShortCut "$SMPROGRAMS\${APP_NAME}\Uninstall ${APP_NAME}.lnk" "$INSTDIR\${UNINST_EXE}"
   CreateShortCut "$DESKTOP\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}"
 
-  ; Apps & features entry, in the hive of the scope: HKCU for a per-user
-  ; install, HKLM for a machine-wide one. The key name is what makes an
-  ; upgrade replace the entry instead of adding a second one.
-  WriteRegStr   SHCTX "${UNINST_KEY}" "DisplayName"         "${APP_NAME}"
-  WriteRegStr   SHCTX "${UNINST_KEY}" "DisplayVersion"      "${APP_VERSION}"
-  WriteRegStr   SHCTX "${UNINST_KEY}" "DisplayIcon"         "$INSTDIR\${APP_EXE}"
-  WriteRegStr   SHCTX "${UNINST_KEY}" "Publisher"           "SoftFever"
-  WriteRegStr   SHCTX "${UNINST_KEY}" "HelpLink"            "https://github.com/OrcaSlicer/OrcaSlicer"
-  WriteRegStr   SHCTX "${UNINST_KEY}" "URLInfoAbout"        "https://github.com/OrcaSlicer/OrcaSlicer"
-  WriteRegStr   SHCTX "${UNINST_KEY}" "InstallLocation"     "$INSTDIR"
-  WriteRegStr   SHCTX "${UNINST_KEY}" "UninstallString"     '"$INSTDIR\${UNINST_EXE}"'
-  WriteRegStr   SHCTX "${UNINST_KEY}" "QuietUninstallString" '"$INSTDIR\${UNINST_EXE}" /S'
-  WriteRegDWORD SHCTX "${UNINST_KEY}" "NoModify" 1
-  WriteRegDWORD SHCTX "${UNINST_KEY}" "NoRepair" 1
+  ; Apps & features entry, in the machine hive: one scope. The key name is what
+  ; makes an upgrade replace the entry instead of adding a second one.
+  WriteRegStr   HKLM "${UNINST_KEY}" "DisplayName"         "${APP_NAME}"
+  WriteRegStr   HKLM "${UNINST_KEY}" "DisplayVersion"      "${APP_VERSION}"
+  WriteRegStr   HKLM "${UNINST_KEY}" "DisplayIcon"         "$INSTDIR\${APP_EXE}"
+  WriteRegStr   HKLM "${UNINST_KEY}" "Publisher"           "SoftFever"
+  WriteRegStr   HKLM "${UNINST_KEY}" "HelpLink"            "https://github.com/OrcaSlicer/OrcaSlicer"
+  WriteRegStr   HKLM "${UNINST_KEY}" "URLInfoAbout"        "https://github.com/OrcaSlicer/OrcaSlicer"
+  WriteRegStr   HKLM "${UNINST_KEY}" "InstallLocation"     "$INSTDIR"
+  WriteRegStr   HKLM "${UNINST_KEY}" "UninstallString"     '"$INSTDIR\${UNINST_EXE}"'
+  WriteRegStr   HKLM "${UNINST_KEY}" "QuietUninstallString" '"$INSTDIR\${UNINST_EXE}" /S'
+  WriteRegDWORD HKLM "${UNINST_KEY}" "NoModify" 1
+  WriteRegDWORD HKLM "${UNINST_KEY}" "NoRepair" 1
 
   ; This install has just replaced the tree it owns, so the CPack-era value
   ; that named it is this tree's record too. Removing it keeps the next
   ; uninstall and the next double-click from reading it as a machine record.
   SetRegView 64
-  !insertmacro DeleteLegacyRoot SHCTX install64
+  !insertmacro DeleteLegacyRoot HKLM install64
   SetRegView 32
-  !insertmacro DeleteLegacyRoot SHCTX install32
+  !insertmacro DeleteLegacyRoot HKLM install32
   SetRegView 64
+  !insertmacro IfElevatedEnd writes
+
+  ; Only an old tree that a held file kept beside the new one is reported, and
+  ; after the entry and the shortcuts are written: the install did finish.
+  StrCmp $OldLeft "1" 0 section_done
+  SetErrorLevel 5
   Goto section_done
 
 app_running:
-  ; Abort on its own reports 1, which reads as a missing token; 2 says nothing
-  ; was written. A silent run shows no message, so the exit code is the report.
+  ; 2 says nothing was written. A silent run shows no message, so the exit
+  ; code is the report.
   SetErrorLevel 2
   MessageBox MB_OK|MB_ICONSTOP \
     "OrcaSlicer is running from $INSTDIR.$\r$\n$\r$\nClose OrcaSlicer, then run this installer again." \
@@ -405,21 +639,6 @@ probe_stuck:
     /SD IDOK
   Abort
 
-old_failed:
-  MessageBox MB_OK|MB_ICONSTOP \
-    "The installed version could not be removed (exit code $0), so OrcaSlicer was not updated." \
-    /SD IDOK
-  SetErrorLevel $0
-  Abort
-
-old_unlaunchable:
-  ; 2 is the error level of a failed write; 1 is what Abort would report.
-  SetErrorLevel 2
-  MessageBox MB_OK|MB_ICONSTOP \
-    "The installed version could not be removed, so nothing was changed." \
-    /SD IDOK
-  Abort
-
 install_failed:
   ; The stage never became the install, so the tree in $INSTDIR, if there is
   ; one, was not touched.
@@ -429,14 +648,32 @@ install_failed:
     /SD IDOK
   Abort
 
-swap_failed:
-  ; The old tree is gone by now: this is the only failure that needs the user
-  ; to install from the release page.
-  SetErrorLevel 3
+old_stuck:
+  ; The leftover is from a run that stopped mid-swap, which may have left the
+  ; tree mixed already, but this run wrote nothing. 2 says so.
+  SetErrorLevel 2
   MessageBox MB_OK|MB_ICONSTOP \
-    "The previous version was removed, but OrcaSlicer could not be put in place at $INSTDIR.$\r$\n$\r$\nInstall OrcaSlicer again from the release page." \
+    "A previous install was interrupted, and its leftover files in $INSTDIR\.old could not be removed.$\r$\n$\r$\nThis run changed nothing. If OrcaSlicer does not start, install it again from the release page." \
     /SD IDOK
   Abort
+
+swap_failed:
+  ; Some of the old tree is in .old and not all of the new one is in place:
+  ; this is the failure that needs the user to install from the release page.
+  SetErrorLevel 3
+  MessageBox MB_OK|MB_ICONSTOP \
+    "The previous version was moved aside, but OrcaSlicer could not be put in place at $INSTDIR.$\r$\n$\r$\nInstall OrcaSlicer again from the release page." \
+    /SD IDOK
+  Abort
+
+old_left:
+  ; The new tree is in place and can run; only the old one is still beside it.
+  ; That is a finished install, so the entry and the shortcuts are still written
+  ; and 5 reports the leftover instead of a failure. It is said once, here, not
+  ; in a message box: the helper shows its own note and the entry must not stop.
+  StrCpy $OldLeft 1
+  DetailPrint "OrcaSlicer was updated, but its previous files in $INSTDIR\.old could not be removed."
+  Goto installed
 
 section_done:
 SectionEnd
@@ -458,12 +695,6 @@ Function un.GetMachineRoot
   !insertmacro ReadRecordRoot HKLM $MachineRoot un_machine
 FunctionEnd
 
-; The tree the user hive records, so the per-user entry is deleted only when it belongs
-; to the tree being removed.
-Function un.GetUserRoot
-  !insertmacro ReadRecordRoot HKCU $UserRoot un_user
-FunctionEnd
-
 ; The tree the 32-bit view records on its own, so the uninstaller deletes that view's
 ; leftover key only when it belongs to the tree being removed.
 Function un.GetMachineRoot32
@@ -474,27 +705,25 @@ Function un.GetMachineRoot32
 FunctionEnd
 
 Function un.onInit
+  ; One scope: the shortcuts are the all-users ones, so the context is too.
   ; $INSTDIR in an uninstaller is the directory the uninstaller sits in, so the
-  ; tree is known; the records say which scope wrote it.
-  SetShellVarContext current
-  StrCpy $AllUsers 0
+  ; tree is known; the record says whether this tree is recorded in the machine
+  ; hive.
+  SetShellVarContext all
   !insertmacro TrimRoot $INSTDIR un
   Call un.GetMachineRoot
   Call un.GetMachineRoot32
-  Call un.GetUserRoot
 
-  ; Only a record that names this tree makes it all-users. A record naming another tree
-  ; says nothing about this one: taking it for all-users would delete that install's
-  ; shortcuts and Apps & features entry while removing this tree.
+  ; Only a record that names this tree needs the token, and only it is deleted.
+  ; A record naming another tree says nothing about this one: taking it for this
+  ; tree would delete that install's shortcuts and Apps & features entry while
+  ; removing this one.
   StrCmp $MachineRoot $INSTDIR un_scope_all
   Goto un_scope_done
 
 un_scope_all:
-  StrCpy $AllUsers 1
-  SetShellVarContext all
-
-  ; An all-users tree needs administrator rights and this program carries the
-  ; installer's as-invoker manifest, so an unelevated run hands over to an
+  ; Removing an HKLM entry needs administrator rights and this program carries
+  ; the installer's as-invoker manifest, so an unelevated run hands over to an
   ; elevated copy of itself. $INSTDIR is the tree this copy sits in.
   Call un.IsElevated
   StrCmp $0 "1" un_scope_done
@@ -515,17 +744,16 @@ un_scope_done:
 FunctionEnd
 
 Section "Uninstall"
-  ; The tree holds nothing but what this installer wrote. A stage left by a
-  ; failed update sits beside it and is this install's too.
+  ; The tree holds nothing but what this installer wrote, including a stage or
+  ; an old tree a failed update left inside it.
+  RMDir /r "$INSTDIR\.stage"
+  RMDir /r "$INSTDIR\.old"
   RMDir /r "$INSTDIR"
-  RMDir /r "$INSTDIR.new"
 
   ; A record this tree does not own says nothing about it: deleting that
   ; install's entry, its shortcuts or its Start-menu folder while removing a
-  ; copied or unrecorded tree would strip a live install. Only the branch whose
-  ; record names $INSTDIR removes anything outside the tree, and only the set
-  ; belonging to the scope that record was read in.
-  StrCmp $AllUsers "0" uninstall_user
+  ; copied or unrecorded tree would strip a live install.
+  StrCmp $MachineRoot $INSTDIR 0 un_recorded
 
   DeleteRegKey HKLM "${UNINST_KEY}"
   ; The CPack-era installer wrote its tree only into the legacy value, in the
@@ -545,19 +773,5 @@ un_all_view_done:
   Delete "$SMPROGRAMS\${APP_NAME}\Uninstall ${APP_NAME}.lnk"
   RMDir  "$SMPROGRAMS\${APP_NAME}"
   Delete "$DESKTOP\${APP_NAME}.lnk"
-  Goto uninstall_done
-
-uninstall_user:
-  ; Same rule for the user entry, so a copied or unrecorded tree cannot strip a
-  ; live per-user install's entry or shortcuts.
-  StrCmp $UserRoot $INSTDIR 0 uninstall_done
-  DeleteRegKey HKCU "${UNINST_KEY}"
-  ; HKCU\Software is not redirected, so one read covers both registry views.
-  !insertmacro DeleteLegacyRoot HKCU un_user_rec
-
-  Delete "$SMPROGRAMS\${APP_NAME}\${APP_NAME}.lnk"
-  Delete "$SMPROGRAMS\${APP_NAME}\Uninstall ${APP_NAME}.lnk"
-  RMDir  "$SMPROGRAMS\${APP_NAME}"
-  Delete "$DESKTOP\${APP_NAME}.lnk"
-uninstall_done:
+un_recorded:
 SectionEnd

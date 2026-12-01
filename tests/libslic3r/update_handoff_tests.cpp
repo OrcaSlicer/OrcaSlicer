@@ -18,6 +18,7 @@
 #include "libslic3r/AppConfig.hpp"
 #include "libslic3r/UpdateHandoff.hpp"
 #include "libslic3r/Utils.hpp"
+#include "slic3r/UpdateHelper/InstallDecision.hpp"
 #include "test_utils.hpp"
 
 using namespace Slic3r;
@@ -750,4 +751,16 @@ TEST_CASE("A recorded update failure is read once and removed", "[UpdateHandoff]
     CHECK_FALSE(read_update_failure(message));
 
     clear_updater_cache_dir();
+}
+
+// The record in the machine hive used to decide this as well. An unelevated install now
+// writes only inside the tree, so whether the tree can be written is the whole question.
+TEST_CASE("An install into a writable tree runs without the administrator prompt", "[UpdateHandoff]")
+{
+    CHECK_FALSE(Slic3r::Updater::install_needs_elevation(true));
+}
+
+TEST_CASE("An install into a tree this user cannot write goes through the prompt", "[UpdateHandoff]")
+{
+    CHECK(Slic3r::Updater::install_needs_elevation(false));
 }

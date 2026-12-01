@@ -1,0 +1,194 @@
+name: Generate appcast
+
+# Sparkle reads an EdDSA-signed appcast, not the GitHub release list. This is
+# the shared generator for the two feeds served from the gh-pages branch:
+#
+#   appcast.xml          stable and pre-release entries. publish_release.yml
+#                        calls this when a release is published, which is the
+#                        first moment its enclosure URLs resolve.
+#   appcast-nightly.xml  rebuilt from the nightly-builds release. build_all.yml
+#                        calls this after the macOS universal build, so it
+#                        carries that build alone.
+#
+# The stable feed downloads the live appcast first and lets generate_appcast
+# add to it, so older entries survive. The nightly feed starts from an empty
+# directory by design.
+#
+# gh-pages does not exist yet: the first run creates it with a single appcast
+# file. Later runs clone it and add a commit.
+
+on:
+  workflow_call:
+    inputs:
+      nightly:
+        description: 'Rebuild appcast-nightly.xml from the nightly-builds release instead of the stable feed'
+        required: false
+        type: boolean
+        default: false
+      tag:
+        description: 'Published release tag to take the macOS DMG from (used when nightly is false)'
+        required: false
+        type: string
+        default: ''
+      channel:
+        description: 'Sparkle channel for the new entry (empty for stable, prerelease for a beta/rc)'
+        required: false
+        type: string
+        default: ''
+
+concurrency:
+  group: publish-appcast
+  cancel-in-progress: false
+
+permissions:
+  contents: write   # push the feed to gh-pages
+
+jobs:
+  appcast:
+    name: Generate and publish appcast
+    runs-on: macos-15
+    if: ${{ github.repository == 'OrcaSlicer/OrcaSlicer' }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ inputs.tag }}
+      CHANNEL: ${{ inputs.channel }}
+      NIGHTLY: ${{ inputs.nightly || false }}
+    steps:
+      # Always generate from the default branch: a release tag can predate the
+      # appcast tooling, and the DMG comes from the release anyway.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          lfs: 'false'
+
+      - name: Resolve the feed and release
+        run: |
+          set -euo pipefail
+          feed_url=$(sed -n 's/^set(ORCA_SPARKLE_FEED_URL "\([^"]*\)".*/\1/p' version.inc)
+          if [ -z "$feed_url" ]; then
+            echo "::error::version.inc has no ORCA_SPARKLE_FEED_URL."
+            exit 1
+          fi
+
+          if [ "$NIGHTLY" = "true" ]; then
+            release_tag=nightly-builds
+            feed_file=appcast-nightly.xml
+            asset=OrcaSlicer_Mac_universal_nightly.dmg
+            keep_existing=false
+          else
+            if [ -z "$TAG" ]; then
+              echo "::error::tag is required."
+              exit 1
+            fi
+            is_draft=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft')
+            if [ "$is_draft" != "false" ]; then
+              echo "::error::Release $TAG is a draft or missing. Publish it first; enclosure URLs 404 until then."
+              exit 1
+            fi
+            release_tag=$TAG
+            feed_file=$(basename "$feed_url")
+            asset='OrcaSlicer_Mac_universal_*.dmg'
+            keep_existing=true
+          fi
+
+          {
+            echo "FEED_URL=$feed_url"
+            echo "RELEASE_TAG=$release_tag"
+            echo "FEED_FILE=$feed_file"
+            echo "ASSET=$asset"
+            echo "KEEP_EXISTING=$keep_existing"
+            echo "DOWNLOAD_PREFIX=https://github.com/$GITHUB_REPOSITORY/releases/download/$release_tag/"
+          } >> "$GITHUB_ENV"
+
+      - name: Download the macOS DMG
+        run: |
+          set -euo pipefail
+          mkdir -p dmgs
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+            --pattern "$ASSET" --dir dmgs
+          find dmgs -maxdepth 1 -name '*.dmg' -print
+
+      # generate_appcast reads the existing feed from the output path, so the
+      # live feed is downloaded there. That is what makes the stable feed gain
+      # entries instead of replacing them. A missing feed is expected before the
+      # first release; any other error aborts rather than silently dropping the
+      # old entries.
+      - name: Keep the entries already in the stable feed
+        if: env.KEEP_EXISTING == 'true'
+        run: |
+          set -euo pipefail
+          feed="$RUNNER_TEMP/$FEED_FILE"
+          rm -f "$feed"
+          status=$(curl -sSL -o "$feed" -w '%{http_code}' "$FEED_URL" || true)
+          case "$status" in
+            200) echo "Reusing $FEED_URL" ;;
+            404) echo "No feed yet at $FEED_URL; starting a new one"; rm -f "$feed" ;;
+            *)
+              rm -f "$feed"
+              echo "::error::Could not read $FEED_URL (HTTP $status)."
+              exit 1
+              ;;
+          esac
+
+      - name: Write the signing key
+        env:
+          SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "$SPARKLE_ED_PRIVATE_KEY" ]; then
+            echo "::error::The SPARKLE_ED_PRIVATE_KEY secret is not set."
+            exit 1
+          fi
+          key_file="$RUNNER_TEMP/sparkle-ed-key"
+          ( umask 077; printf '%s' "$SPARKLE_ED_PRIVATE_KEY" > "$key_file" )
+          echo "KEY_FILE=$key_file" >> "$GITHUB_ENV"
+
+      - name: Generate the appcast
+        run: |
+          set -euo pipefail
+          if [ -n "$CHANNEL" ]; then
+            scripts/sparkle_appcast.sh --channel "$CHANNEL" dmgs "$DOWNLOAD_PREFIX" \
+              "$RUNNER_TEMP/$FEED_FILE" "$KEY_FILE"
+          else
+            scripts/sparkle_appcast.sh dmgs "$DOWNLOAD_PREFIX" \
+              "$RUNNER_TEMP/$FEED_FILE" "$KEY_FILE"
+          fi
+
+      - name: Commit the feed to gh-pages
+        run: |
+          set -euo pipefail
+          pages="$RUNNER_TEMP/gh-pages"
+          repo_url="https://github.com/$GITHUB_REPOSITORY.git"
+          set +e
+          git ls-remote --exit-code --heads "$repo_url" gh-pages >/dev/null 2>&1
+          code=$?
+          set -e
+          case "$code" in
+            0)
+              git clone --depth=1 --branch gh-pages "$repo_url" "$pages"
+              ;;
+            2)
+              # The branch exists only after the first feed is published.
+              git init -q "$pages"
+              git -C "$pages" checkout -q -b gh-pages
+              ;;
+            *)
+              echo "::error::Could not check for gh-pages (git ls-remote exit $code)."
+              exit 1
+              ;;
+          esac
+          cp "$RUNNER_TEMP/$FEED_FILE" "$pages/$FEED_FILE"
+          git -C "$pages" add "$FEED_FILE"
+          if git -C "$pages" diff --cached --quiet; then
+            echo "The feed is unchanged; nothing to publish."
+            exit 0
+          fi
+          git -C "$pages" -c user.name="$GITHUB_ACTOR" \
+            -c user.email="${GITHUB_ACTOR}@users.noreply.github.com" \
+            commit -m "Update $FEED_FILE for $RELEASE_TAG"
+          git -C "$pages" push \
+            "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" gh-pages
+
+      - name: Remove the signing key
+        if: always()
+        run: rm -f "${KEY_FILE:-$RUNNER_TEMP/sparkle-ed-key}"

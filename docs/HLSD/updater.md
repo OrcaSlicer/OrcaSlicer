@@ -65,7 +65,7 @@ The flavour is decided once per run from filesystem and environment facts:
 |---|---|---|
 | `windows_installer` | `uninstall.exe` beside the executable | in-app |
 | `windows_portable` | neither that file nor a build tree | direct download |
-| `macos_bundle` | running from `.app/Contents/MacOS`, writable volume | in-app |
+| `macos_bundle` | running from `.app/Contents/MacOS`, writable volume | Sparkle |
 | `linux_appimage` | `$APPIMAGE` and `$APPDIR`, executable under `$APPDIR` | direct download |
 | `flatpak` | `/.flatpak-info` | Flathub page |
 | `msix` | Windows package identity | Microsoft Store |
@@ -75,6 +75,9 @@ The flavour is decided once per run from filesystem and environment facts:
 the GUI decides a button label once and the helper is only ever started for a flavour
 that can use it. An executable inside a CMake build tree resolves to `other` on both
 Windows and macOS: a development build must never replace the tree it runs from.
+
+macOS does not go through any of the resolving below. The bundle asks Sparkle, which
+reads its own feed; the channel only decides which feed it reads.
 
 ## The flows
 
@@ -130,7 +133,8 @@ visible in the helper window instead, because every install is started by the us
 Everything travels through the OS cache directory, never the data directory: it holds
 a download the user can lose, and the data directory is small and synced. The
 application resolves the cache and puts its path in the handoff, because the helper's
-environment may resolve a different one.
+environment may resolve a different one. This is the Windows path; macOS hands the same
+three questions to Sparkle and keeps no state of its own.
 
 Downloads are kept per install, under `downloads/<install identity>/`, keyed by the tree
 the application runs from; the extracted helper and the handoff that names the job are
@@ -178,103 +182,136 @@ new build's own startup settles those records, and must not find the lock held.
 
 **Windows.** The installer is `packaging/windows/orca-slicer.nsi`, built by `makensis`
 over a tree staged with `cmake --install`; it is not a CPack generator, because CPack's
-template forces administrator rights and Program Files. One installer covers both
-scopes and chooses at start:
+template forces administrator rights and Program Files. It has one scope, the one the
+CPack installer had: an all-users tree under `%PROGRAMFILES64%\OrcaSlicer`, an entry in
+HKLM, and shortcuts in the all-users profile.
 
-- a tree the machine hive records is machine-wide and is replaced in place. The record is
-  resolved with the same order on both sides: the 64-bit view first, then WOW6432Node
-  because older installers were 32-bit, and within a view `InstallLocation`, else the
-  CPack-era `Software\SoftFever\OrcaSlicer` default value, else `UninstallString`. Both
-  sides expand a `REG_EXPAND_SZ` value and drop trailing separators before comparing, so
-  one tree never reads as two strings;
-- a tree the caller names with `/D=`, which the updater always passes, is used as given —
-  except the per-user default path, which the installer takes as "none named" while a
-  machine record exists, because a first double-click and a `/D=` naming that same path
-  look identical. A double-click that names none gets the recorded machine tree when there
-  is one, and otherwise `%LOCALAPPDATA%\Programs\OrcaSlicer`. A tree the record does not
-  name is installed at the user's own level, which is why an update there raises no UAC
-  prompt; a machine-wide install is replaced by the elevated helper, and the installer
-  itself never asks for a token.
+A tree a record in the machine hive names is used when the installer is started
+without `/D=`, and a tree the caller marks with `--tree-named` — the marker the
+helper's install job passes — is used as given unless it disagrees with that
+record; either way the scope is the same. The marker exists because NSIS strips
+`/D=` from its own command line, so a tree named as the default and a
+double-click are indistinguishable once the parameters are parsed, and a copy
+that named its own tree must not be taken for one that named nothing. A named
+tree that disagrees with the record is refused rather than installed: the
+payload would replace the recorded tree and leave that install's record pointing
+at a different copy.
 
-The scope is decided again whenever the directory page changes the tree, because both the
-hive that receives the record and the shell context that selects the shortcuts follow it.
-A folder no machine record names is a per-user install, recorded in HKCU: writing the
-recorded tree's entry from there would put one tree's record on another.
+The installer is the only one that resolves the record; the helper decides
+elevation from writability alone and reads no record. The installer takes the
+64-bit view first, then WOW6432Node because older installers were 32-bit, and
+within a view `InstallLocation`, else the CPack-era
+`Software\SoftFever\OrcaSlicer` default value, else `UninstallString`. It
+expands a `REG_EXPAND_SZ` value and drops trailing separators before comparing,
+so one tree never reads as two strings.
 
-Both scopes install by stage and swap. The new tree is written to `<tree>.new`, a stage
-left behind by an earlier failed run is removed first so it cannot merge with the payload,
-and the tree in place is left alone until a complete new one exists. On an upgrade the old
-uninstaller runs in place with `_?=`, which keeps it from deleting its own file, so that
-file is deleted and the remaining directory removed before the stage is renamed onto it;
-if anything survives in the tree the installer stops rather than renaming into it. A first
-install skips the removal and renames the stage onto an empty or absent folder. Uninstalling
-removes a stage left beside the tree by a failed update, since that stage is this install's
-payload.
+Install and update both write a stage and swap it in, entirely inside the tree: a
+sibling `<tree>.new` would need create and delete rights on `%PROGRAMFILES64%`, which
+the user does not have. The new tree is written to `<tree>\.stage`, with a stage left
+behind by an earlier failed run removed first so it cannot merge with the payload.
 
-The installer reports three codes of its own. 1 means the tree needs an administrator and
-this run has no token. 2 means nothing was written: the tree is in use, the stage could not
-be written, or the old uninstaller could not be run. 3 means the old tree was removed and
-the new one could not be put in place. An old uninstaller that runs and fails is the one
-case that reports its own code instead, because only it knows what it removed.
+The old uninstaller is not run. It removes the whole tree, including the stage. Every
+top-level child is renamed into `<tree>\.old` instead, then the staged children are
+moved up, `orca-slicer.exe` last so the tree never becomes runnable half-written, and
+`.old` is deleted. Because the tree directory itself is never deleted, its DACL, and
+the ACE above, survive every update.
 
-**Authorization.** The helper decides the token, not the installer. It starts the installer
-unelevated when this user can write to the tree and no machine record names it, and through
-`runas` otherwise: a machine record elevates even a tree this user can write to, because
-rewriting the Apps & features entry in HKLM needs the token, and the uninstaller that the
-administrator then runs is one this user could have replaced. Before that prompt it checks
-two things about the tree it is handing over: the folder resolves to the path the record
-names, so a link or a substituted drive cannot redirect the removal that `RMDir /r` and
-`File /r` perform, and the uninstaller in it carries the pinned publisher's signature.
+A run that stops halfway leaves `.stage` and `.old` behind. Running the installer again
+clears both and finishes; the helper's retry does exactly that, so nothing new is
+recorded for it.
 
-The old uninstaller cannot delete a mapped image, so the helper waits for any other process
-running an image from that tree, and fails after a while if one stays open. The installer
-probes once more before it removes anything: Windows refuses to rename a mapped image, so a
-rename of the executable aside and back fails while OrcaSlicer still runs from that folder.
-That closes the window between the helper's process check and the UAC consent.
+The installer reports five codes of its own. 1 is unused. 2 means nothing was written:
+the stage could not be written, a tree left by a crashed install could not be
+cleared, or the tree the caller named disagrees with the record. 3 means the tree
+changed and the new one could not be put in place. 4 means the installer handed
+the work to an elevated copy and exited, which the helper reports as an update in
+progress rather than as a failure. 5 means the swap completed and the previous
+tree could not be deleted, which the helper reports as a finished install: the new
+build is in place, so it records it and starts it, and the next update clears what
+was left behind.
 
-Two combinations are refused instead of retargeted: a per-user copy sitting at exactly
-`%LOCALAPPDATA%\Programs\OrcaSlicer` cannot be told from a first install while a machine
-record exists, so the helper stops with a message naming the recorded tree; and a tree
-recorded only in the other registry view — a CPack-era leftover beside a newer machine
-install — is refused rather than written by the wrong scope rule. Telling the first apart
-needs to know whether the caller named the tree, which `$INSTDIR` alone does not say.
+**Authorization.** The installer never asks for a token it was not started with.
+`.onInit` re-launches itself through `runas`, forwarding `/S` and the `/D=` it was
+given, unless an HKLM record names this tree *and* this process can write to it. So a
+first install elevates whatever the folder's current permissions are, because writing
+the HKLM entry needs the token even where the tree itself is writable, and every later
+update runs unelevated.
+
+That works because an elevated install grants the interactive user an inheritable ACE
+on the tree: `modify`, for the SID an unelevated process hands it rather than the one
+the elevated token carries, so an administrator elevating on someone's behalf does not
+grant it to themselves. The grant is applied only when elevated, and it survives every
+update because the swap never deletes the tree itself. A tree that predates the grant —
+a CPack-era install — elevates once for its first update and is quiet afterwards.
+
+The grant goes through `icacls.exe` in System32, a Microsoft-signed program, called as
+`icacls "$INSTDIR" /grant "*<SID>:(OI)(CI)M"` after the stage is written and before the
+swap. The letters make the entry inheritable by everything the tree holds, which is what
+the rename-swap needs. icacls adds it to the directory's list and leaves the rest of the
+list alone, and it rewrites the entry that SID already has instead of adding a second, so
+a repeated run changes nothing.
+
+The SID comes from the unelevated process, which is the one that runs as the user: the
+helper passes its own token's user SID as `--grant-sid`, and the installer passes what
+`whoami` reports when it re-launches itself. Nothing OrcaSlicer builds is executed under
+an administrator token, and that is the point of the indirection: the tree is writable by
+the user the grant is for, so a binary read from it between extraction and execution
+could be another one. A missing or malformed SID skips the grant with the same note a
+failed one prints; the install still goes in.
+
+The helper decides nothing but writability: it starts the installer unelevated when the
+tree is writable and through `runas` otherwise. It verifies the downloaded artifact and
+holds it open through the install, and refuses while another process runs an image from
+the tree, for up to 30 seconds.
 
 The helper reports a failure in its window, and records it for the next start only when it
 has no window. It adds that the previous version was removed only when the executable is no
-longer in the tree after the installer stopped, which with stage and swap means the installer
-reached the swap and could not finish; every other failure leaves a version that still runs.
+longer in the tree after the installer stopped, which with the stage and swap means the
+installer reached the point where the old children were moved aside and could not finish;
+every other failure leaves a version that still runs.
 
-**Uninstalling.** The uninstaller removes only the record of the tree it sits in: the
-machine entry when a machine record names that tree, the per-user entry when the user hive
-does, and neither for a copied or unrecorded tree. The Start-menu folder and the desktop
-shortcut are deleted in the same branch, and only from the profile of that scope, so
-removing a copy cannot strip a live install's shortcuts. The CPack-era value in
-`Software\SoftFever\OrcaSlicer` that names the tree is removed with it, in both registry
-views, and an install that replaces a tree removes the value naming that tree too. A
-leftover would let the next uninstall or the next double-click read a folder that no
-longer exists as a machine-wide record, and retarget to it.
+The Apps & features entry is written only by an elevated run, because HKLM needs the
+token. `DisplayIcon`, `InstallLocation` and `UninstallString` do not change between
+releases, so the only thing that lags is `DisplayVersion`, which shows the version
+last installed with a token.
 
-**macOS.** The downloaded DMG is mounted, the application inside it is verified, and the
-bundle is copied beside the target as `<name>.staged-<pid>`, or into the cache directory
-when the target's parent is not writable. That copy waits in the user's cache until the
-administrator step, so the step verifies it again as root after copying it in beside the
-target: root must not install bytes a process of the user could have replaced. Where the
-parent is writable the two paths are exchanged in one step (`renamex_np` with
-`RENAME_SWAP`), so no crash can leave the bundle's path without an application, and
-`pending-<install>.json` names `staged` as the place the previous bundle now sits. A
-filesystem without an atomic exchange falls back to two renames, and a target the user
-cannot write is handled by one administrator step that does both; on either of those the
-record is rewritten before the first move to name `<name>.backup-<pid>`, which is where the
-previous bundle then lands. The record is written before anything moves, so a
-start after a crash puts the previous bundle back; the next successful start removes both,
-except a previous bundle the administrator step placed where this user cannot delete it,
-which is left in place and named in the log. On Windows the same record names the install
-tree and carries no backup, because the installer replaces the tree itself.
+**Uninstalling.** The uninstaller removes the machine record when it names the tree it
+sits in, and nothing when the tree is not recorded: a copied tree has no entry to
+remove. The Start-menu folder and the desktop shortcut are deleted from the all-users
+profile. The CPack-era value in `Software\SoftFever\OrcaSlicer` that names the tree is
+removed with it, in both registry views, and an install that replaces a tree removes
+the value naming that tree too. A leftover would let the next uninstall or the next
+double-click read a folder that no longer exists as a machine-wide record, and retarget
+to it. It removes a `.stage` and an `.old` left by a failed update as well, since those
+are this install's payload.
+
+The uninstaller still needs a token for the HKLM entry and the all-users shortcuts, so
+`un.onInit` re-launches it through `runas`. That is also the one elevated path into a
+user-writable tree that the grant leaves open; see Limits.
+
+**macOS.** Sparkle owns the update. `MacUpdater.mm` holds one
+`SPUStandardUpdaterController`, and the only thing OrcaSlicer decides is which feed it
+reads: the stable appcast for Stable and Pre-Release, a separate nightly appcast for
+Nightly. Sparkle reads the feed, verifies the archive's EdDSA signature and the new
+bundle's designated requirement against the one that is running, mounts the DMG, swaps
+the bundle, keeps its own rollback, and asks for an administrator's authorization only
+when the bundle or its parent is not writable — one prompt, never a permanent helper.
+It also draws the update window, keeps Skip, and schedules its own checks.
+
+Nothing on macOS goes through the handoff, the cache, the locks, the records or the
+helper. A nightly keeps its rolling version string and is ordered by `CFBundleVersion`,
+which is the build timestamp's digits; the digest identity the resolver uses on Windows
+is not needed there.
+
+What OrcaSlicer still owes Sparkle is the appcast: it is generated in CI from the
+release's DMG, signed with the EdDSA key, and published to `gh-pages`. A release that
+skipped that step ships a build that never sees an update, which is the one failure
+mode this design adds and the one the publish workflow must not miss.
 
 ## Trust
 
-Four checks stand between a downloaded file and the install, and none of them depends
-on the user reading a dialog:
+Four checks stand between a downloaded file and the install on Windows, and none of them
+depends on the user reading a dialog:
 
 1. **Origin.** Only `https://github.com/OrcaSlicer/OrcaSlicer/releases/download/`
    URLs are fetched, and only in the exact form `<tag>/<asset name>` — no `..`, no
@@ -284,46 +321,59 @@ on the user reading a dialog:
    downloaded bytes. This proves the transfer, not the listing. A body larger than the
    size the listing announces is dropped as it arrives, so it cannot fill the disk before
    that check runs.
-3. **Signature.** The installer or bundle must verify with the platform's trust
-   service.
-4. **Publisher.** The signer must be *ours*: the Authenticode signer's display name on
-   Windows, the Apple Developer Team ID on macOS. The values are compiled in from the CI
-   signing material, so the check names the certificate that actually signs the release.
-   An empty value disables it with a warning, which is what a local or unsigned PR build
-   wants and what a release build must not have.
+3. **Signature.** The installer must verify with Authenticode.
+4. **Publisher.** The signer must be *ours*: the Authenticode signer's display name.
+   The value is compiled in from the CI signing material, so the check names the
+   certificate that actually signs the release. An empty value disables it with a
+   warning, which is what a local or unsigned PR build wants and what a release build
+   must not have.
 
 Checks 3 and 4 together are what let a single click install the file without the user
 judging what it is.
 
+macOS gets the same properties from Sparkle, by a different mechanism: the feed entry's
+EdDSA signature is checked against the key compiled into the bundle, and the downloaded
+bundle must satisfy the running bundle's designated requirement, which names the same
+Team ID. The archive is not hashed again; the signature covers it.
+
 A release build carries the pin of its platform and cannot be configured without it:
-`ORCA_RELEASE_BUILD=ON` makes the configure fail when Windows has no publisher, macOS has
-no team id, or either has no build timestamp to identify the build by, and every release
-and nightly build sets it. Each pin is read from the
+`ORCA_RELEASE_BUILD=ON` makes the configure fail when Windows has no publisher, macOS
+has no Sparkle public key, or either has no build timestamp to identify the build by,
+and every release and nightly build sets it. Each pin is read from the
 environment, which overrides the cached value whenever it is set — including set empty, which
-clears it — so a tree reconfigured after a publisher, team id or timestamp was rotated or
+clears it — so a tree reconfigured after a publisher, key or timestamp was rotated or
 cleared cannot keep the old one. A developer tree that sets none of them keeps whatever its
-cache holds, which is what makes a local rebuild cheap. The macOS packaging step compares
-what the helper was built with — a stamp the configure wrote — against the values it
-packages under, and refuses to ship a helper that would accept anything else.
+cache holds, which is what makes a local rebuild cheap.
 
 ## Limits
 
 - Windows portable and AppImage builds download through the browser, so the digest is
   not checked for them; they also cannot replace themselves.
-- Existing machine-wide Windows installs keep their current elevation: replacing them
-  needs an administrator token on every update until a maintenance service is
-  installed at install time.
-- A per-user copy that sits at exactly `%LOCALAPPDATA%\Programs\OrcaSlicer` beside a
-  machine-wide install cannot be told apart from a first install without a `/D=` switch,
-  so the helper refuses rather than writing the wrong scope.
-- On macOS the file is installed by path after it is hashed; only Windows keeps the
-  verified file open through the install.
-- A build that starts and then crashes is not rolled back: the backup is removed by
-  the next start, which that build may never reach.
+- **Known and accepted:** the Windows tree is writable by the user it was installed for,
+  which is what makes an update promptless. Anything running as that user can replace the
+  binaries and the DLLs beside them. An update never runs anything from the tree as
+  administrator, but Windows still uninstalls from there: Apps & features, winget and
+  SCCM run `uninstall.exe`, which elevates itself and then loads the DLLs in that folder.
+  So an administrator who uninstalls this copy, or a managed uninstall that runs as
+  SYSTEM, executes files the installing user could have replaced. A maintenance service
+  is the way out, by keeping the payload out of the tree; until one exists this is the
+  price of an update that asks nothing.
+- The grant is for the installing user. A second account on the same machine can run the
+  application but not update it, and its update prompts.
+- The ACE is applied through a junction or a substituted drive when `$INSTDIR` is one,
+  because icacls follows the link.
+- `DisplayVersion` in Apps & features lags: only an elevated run writes HKLM.
+- On macOS the update is whatever Sparkle does; a release that fails to regenerate the
+  appcast is a release nobody is offered.
+- Sparkle cannot downgrade, so a Nightly user who switches to Stable stays on the nightly
+  until a newer stable ships.
+- A build that starts and then crashes is not rolled back on Windows: `.old` is gone and
+  the previous build with it. Sparkle keeps its own rollback on macOS.
 - The Windows check for another running instance cannot see processes it has no
   permission to open.
-- Nothing installs while the application closes. Every update ends in a restart the user
-  started, so a nightly notifies at every launch until it is installed or skipped.
+- Nothing installs while the application closes on Windows. Every update ends in a restart
+  the user started, so a nightly notifies at every launch until it is installed or skipped.
+  On macOS Sparkle schedules its own checks and installs in its own window.
 - A launch without a network cannot install a cached artifact: the asset URL and digest
   arrive with the check.
 - Skip deletes the cached artifact only when no helper holds the install or download lock,
@@ -337,4 +387,7 @@ packages under, and refuses to ship a helper that would accept anything else.
 | cache, records, lock, download preparation, URL allowlist | `src/libslic3r/UpdateHandoff.{hpp,cpp}` |
 | flavour detection, handoff, launching the helper | `src/slic3r/GUI/GUI_Utils.cpp`, `GUI_App.cpp` |
 | helper window, modes, verification | `src/slic3r/UpdateHelper/` |
+| the Windows elevation decision | `src/slic3r/UpdateHelper/InstallDecision.hpp` |
+| macOS updater | `src/slic3r/GUI/MacUpdater.{hpp,mm}` |
 | Windows installer | `packaging/windows/orca-slicer.nsi` |
+| macOS appcast | `scripts/sparkle_appcast.sh`, `.github/workflows/publish_release.yml` |

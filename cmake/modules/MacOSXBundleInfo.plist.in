@@ -26,6 +26,18 @@
 	<string>????</string>
 	<key>CFBundleVersion</key>
 	<string>${MACOSX_BUNDLE_BUNDLE_VERSION}</string>
+	<key>SUFeedURL</key>
+	<string>${ORCA_SPARKLE_FEED_URL}</string>
+	<key>SUPublicEDKey</key>
+	<string>${ORCA_SPARKLE_PUBLIC_KEY}</string>
+	<key>SUEnableAutomaticChecks</key>
+	<true/>
+	<key>SUAutomaticallyUpdate</key>
+	<false/>
+	<key>SUScheduledCheckInterval</key>
+	<integer>86400</integer>
+	<key>LSMinimumSystemVersion</key>
+	<string>12.0</string>
 	<key>ATSApplicationFontsPath</key>
   	<string>fonts/</string>
   <key>CFBundleURLTypes</key>

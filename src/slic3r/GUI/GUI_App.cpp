@@ -6,6 +6,9 @@
 #include "libslic3r/Technologies.hpp"
 #include "libslic3r/Platform.hpp"
 #include "GUI_App.hpp"
+#ifdef __APPLE__
+#include "MacUpdater.hpp"
+#endif
 #include "BBLTopbar.hpp"
 #include "Shortcuts.hpp"
 #include "DeviceCore/DevConfigUtil.h"
@@ -6659,6 +6662,16 @@ void maybe_attach_updater_signature(Http& http, const std::string& canonical_que
 
 void GUI_App::check_new_version_sf(bool show_tips, int by_user)
 {
+#ifdef __APPLE__
+    // Sparkle runs the check and the install on macOS. The automatic call only schedules
+    // its checks; Help > Check for Updates and a channel change check now.
+    if (by_user == 0)
+        MacUpdater::start();
+    else
+        MacUpdater::check_now();
+    return;
+#endif
+
     AppConfig* app_config = wxGetApp().app_config;
     auto version_check_url = app_config->version_check_url();
 
@@ -9999,8 +10012,13 @@ void GUI_App::open_preferences(PreferencesTab tab, const std::string& highlight_
 
     // Deferred past the rebuild above: the check's answer opens a modal dialog, which must
     // not land while recreate_GUI() is still swapping the main frame.
-    if (update_channel_changed)
+    if (update_channel_changed) {
+#ifdef __APPLE__
+        // Sparkle reads the feed of the stored channel before each check.
+        MacUpdater::channel_changed();
+#endif
         check_new_version_sf(true, 1);
+    }
 }
 
 bool GUI_App::has_unsaved_preset_changes() const

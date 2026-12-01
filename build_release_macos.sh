@@ -185,18 +185,14 @@ else
     CMAKE_CCACHE_ARGS=(-DCMAKE_C_COMPILER_LAUNCHER:STRING= -DCMAKE_CXX_COMPILER_LAUNCHER:STRING=)
 fi
 
-# What the updater helper in this tree is built to accept: the Authenticode
-# publisher, the Apple team id, the update signing key and the build id. version.inc
-# lets each environment variable override the cache, so a reconfigured tree follows a
-# rotated pin instead of keeping the old one. The configure writes the same four
-# values to updater-signing.txt, and the packaging step refuses to ship a helper that
-# was built for another set.
+# What this macOS build is signed and identified by: the EdDSA public key its update
+# feed is verified against, the update signing key and the build id. version.inc lets
+# each environment variable override the cache, so a reconfigured tree follows a
+# rotated pin instead of keeping the old one. A release build refuses to configure
+# without the Sparkle key and the timestamp.
 UPDATER_SIGNING_ARGS=()
-if [ -n "${ORCA_UPDATER_PUBLISHER:-}" ] ; then
-    UPDATER_SIGNING_ARGS+=("-DORCA_UPDATER_PUBLISHER=${ORCA_UPDATER_PUBLISHER}")
-fi
-if [ -n "${ORCA_UPDATER_TEAM_ID:-}" ] ; then
-    UPDATER_SIGNING_ARGS+=("-DORCA_UPDATER_TEAM_ID=${ORCA_UPDATER_TEAM_ID}")
+if [ -n "${ORCA_SPARKLE_PUBLIC_KEY:-}" ] ; then
+    UPDATER_SIGNING_ARGS+=("-DORCA_SPARKLE_PUBLIC_KEY=${ORCA_SPARKLE_PUBLIC_KEY}")
 fi
 if [ -n "${ORCA_UPDATER_SIG_KEY:-}" ] ; then
     UPDATER_SIGNING_ARGS+=("-DORCA_UPDATER_SIG_KEY=${ORCA_UPDATER_SIG_KEY}")
@@ -404,47 +400,21 @@ function build_slicer() {
 
             verify_python_runtime ./OrcaSlicer.app
 
-            # Ship the updater helper inside the bundle: it links the bundle's wx
-            # frameworks, so it must sit in Contents/MacOS beside the main binary.
-            # Signed together with the rest of the bundle by the packaging workflow.
-            UPDATER_HELPER="../src$BUILD_DIR_CONFIG_SUBDIR/OrcaSlicerUpdater"
-            if [ -f "$UPDATER_HELPER" ]; then
-                # A helper built for another pin set would accept a signer this
-                # release does not use, and nothing in the bundle would say so. The
-                # configure wrote what it baked in, so the two are compared here.
-                signing_stamp="$PROJECT_BUILD_DIR/updater-signing.txt"
-                # A pin the environment does not name is whatever the tree was configured
-                # with: version.inc keeps the cached value when the variable is unset, so
-                # comparing against an unset environment would reject a helper that is
-                # exactly what this tree builds.
-                cached_pin() {
-                    [ -f "$PROJECT_BUILD_DIR/CMakeCache.txt" ] || return 0
-                    sed -n "s/^$1:[A-Z]*=//p" "$PROJECT_BUILD_DIR/CMakeCache.txt" | head -n 1
-                }
-                expected_signing=$(printf 'publisher=%s\nteam_id=%s\nsig_key=%s\ntimestamp=%s\n' \
-                    "${ORCA_UPDATER_PUBLISHER:-$(cached_pin ORCA_UPDATER_PUBLISHER)}" \
-                    "${ORCA_UPDATER_TEAM_ID:-$(cached_pin ORCA_UPDATER_TEAM_ID)}" \
-                    "${ORCA_UPDATER_SIG_KEY:-$(cached_pin ORCA_UPDATER_SIG_KEY)}" \
-                    "${ORCA_BUILD_TIMESTAMP:-$(cached_pin ORCA_BUILD_TIMESTAMP)}")
-                if [ ! -f "$signing_stamp" ]; then
-                    echo "Error: $signing_stamp is missing, so what the helper accepts is not known." >&2
-                    echo "Reconfigure the tree before packaging it." >&2
-                    exit 1
-                fi
-                if [ "$expected_signing" != "$(cat "$signing_stamp")" ]; then
-                    echo "Error: the updater helper was built with other signature pins than this package names:" >&2
-                    printf '%s\n' "$expected_signing" \
-                        | diff -u -L "packaged under" -L "built with" - "$signing_stamp" >&2 || true
-                    echo "Reconfigure the tree with these ORCA_UPDATER_* values, or unset them and rebuild." >&2
-                    exit 1
-                fi
-                echo "Copying OrcaSlicerUpdater..."
-                cp -p "$UPDATER_HELPER" ./OrcaSlicer.app/Contents/MacOS/
-            else
-                echo "Error: OrcaSlicerUpdater not found at $UPDATER_HELPER." >&2
-                echo "The bundle would ship without in-app updates; build the target before packaging." >&2
+            # Sparkle is loaded by the executable at launch, so the framework has to be
+            # in Contents/Frameworks, where the rpath in src/slic3r/CMakeLists.txt points.
+            # ditto, not cp or cmake -E copy_directory: the framework is a versioned
+            # bundle whose Versions/Current entries are symlinks, and resolving them
+            # invalidates its signature.
+            SPARKLE_FRAMEWORK="$DEPS_DIR/build/$_ARCH/OrcaSlicer_dep/usr/local/Library/Frameworks/Sparkle.framework"
+            if [ ! -d "$SPARKLE_FRAMEWORK" ]; then
+                echo "Error: Sparkle.framework not found at $SPARKLE_FRAMEWORK." >&2
+                echo "The bundle would ship without a macOS update checker; build the deps first." >&2
                 exit 1
             fi
+            echo "Copying Sparkle.framework..."
+            rm -rf ./OrcaSlicer.app/Contents/Frameworks/Sparkle.framework
+            mkdir -p ./OrcaSlicer.app/Contents/Frameworks
+            ditto "$SPARKLE_FRAMEWORK" ./OrcaSlicer.app/Contents/Frameworks/Sparkle.framework
             
             # Copy OrcaSlicer_profile_validator.app if it exists
             if [ -f "../src$BUILD_DIR_CONFIG_SUBDIR/OrcaSlicer_profile_validator.app/Contents/MacOS/OrcaSlicer_profile_validator" ]; then
@@ -476,7 +446,9 @@ function lipo_dir() {
     local universal_dir="$1"
     local x86_64_dir="$2"
 
-    # Find all Mach-O files in the universal (arm64-based) copy and lipo them
+    # Find all Mach-O files in the universal (arm64-based) copy and lipo them.
+    # Sparkle's framework is already universal and identical in both copies, so
+    # lipo would refuse it ("same architectures") and abort the build.
     while IFS= read -r -d '' f; do
         local rel="${f#"$universal_dir"/}"
         local x86="$x86_64_dir/$rel"
@@ -487,7 +459,7 @@ function lipo_dir() {
         else
             echo "  warning: no x86_64 counterpart for $rel, keeping arm64 only"
         fi
-    done < <(find "$universal_dir" -type f -print0 | while IFS= read -r -d '' candidate; do
+    done < <(find "$universal_dir" -type f -not -path "*/Contents/Frameworks/Sparkle.framework/*" -print0 | while IFS= read -r -d '' candidate; do
         if file "$candidate" | grep -q "Mach-O"; then
             printf '%s\0' "$candidate"
         fi

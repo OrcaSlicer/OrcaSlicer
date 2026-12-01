@@ -810,6 +810,15 @@ void UpdateHelperFrame::run()
             return;
         }
 
+        // An install can end by handing the tree to another process. It returns
+        // true with the note in `install_error`: nothing was started here, so it
+        // must not be reported as installed and starting.
+        if (!install_error.empty()) {
+            m_log.write(install_error);
+            finish(0, wxString::FromUTF8(install_error), !silent());
+            return;
+        }
+
         m_log.write("update installed, helper done");
         // A failure left by an earlier silent run no longer applies.
         Slic3r::remove_update_failure();

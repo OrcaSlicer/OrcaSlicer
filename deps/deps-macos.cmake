@@ -89,3 +89,34 @@ include("deps-unix-common.cmake")
 # )
 
 # add_dependencies(dep_openvdb dep_boost)
+
+# Sparkle 2 ships as a signed, prebuilt Sparkle.framework: there is nothing to build.
+# It is unpacked beside the other frameworks in the deps prefix, where the slicer
+# project finds it with find_library().
+#
+# The SHA256 is of the 2.10.1 release asset as published, computed from the download
+# itself. Configure refuses while it is the placeholder, so an unverified download
+# cannot slip into a build.
+set(SPARKLE_VERSION "2.10.1")
+set(SPARKLE_SHA256 "1a856d2a9edb8e628de88121d7be04cf0e2167f8641650b78fca00b14244cf27")
+
+# CMake's regex has no bounded repetition, so the length is checked separately and
+# the shape is "hex digits only".
+string(LENGTH "${SPARKLE_SHA256}" _sparkle_sha_len)
+if (NOT _sparkle_sha_len EQUAL 64 OR NOT SPARKLE_SHA256 MATCHES "^[0-9a-fA-F]+$")
+    message(FATAL_ERROR "SPARKLE_SHA256 is not a SHA256 digest, so Sparkle-${SPARKLE_VERSION}.tar.xz "
+                        "would be downloaded unverified. Put the release asset's digest into deps/deps-macos.cmake.")
+endif ()
+
+ExternalProject_Add(dep_Sparkle
+    URL "https://github.com/sparkle-project/Sparkle/releases/download/${SPARKLE_VERSION}/Sparkle-${SPARKLE_VERSION}.tar.xz"
+    URL_HASH SHA256=${SPARKLE_SHA256}
+    DOWNLOAD_DIR ${DEP_DOWNLOAD_DIR}/Sparkle
+    CONFIGURE_COMMAND ""
+    BUILD_COMMAND ""
+    # ditto keeps the framework's version symlinks; copy_directory would resolve them
+    # and invalidate its signature.
+    INSTALL_COMMAND ditto "<SOURCE_DIR>/Sparkle.framework" "${DESTDIR}/Library/Frameworks/Sparkle.framework"
+)
+
+set(SPARKLE_PKG dep_Sparkle)
