@@ -73,7 +73,11 @@ live: `DeviceManager::set_selected_machine()` resolves the owner first (a printe
 resolved leaves the current connection alone), disconnects the previous printer, installs the owner
 with `NetworkAgent::set_printer_agent()`, which increments the machine-list generation, disconnects the
 old agent and removes its callbacks, and tells the application once the new selection is stored.
-Printers whose agent is not registered, or that name no agent, are not offered.
+Printers whose agent is not registered are not offered. A printer that names no agent, saved before
+printers were saved with their agent, belongs to the preset's agent, as it did before printers were split
+by agent: the picker lists it with that agent's printers, selecting it connects through that agent (making
+it live when another agent is), and the selection saves it under that agent. With the setting off it
+belongs to the live agent, which is the preset's.
 
 Changing the printer preset leaves a connected printer and its agent in place. While a printer is
 connected, a preset that names a `print_host` selects that host only when its host target (agent,
@@ -324,17 +328,19 @@ exception for two of them. It takes over a local record another agent only found
 connected and not saved under that agent, so arrival order does not decide which agent owns a printer
 they both find. It also takes over a cloud record, which is owned by whichever agent was active when the
 list was fetched, and nothing fetches the list again on an agent switch. A refused discovery is logged
-once per device and agent, then ignored. A device with no owner takes the finder as
-its owner. Changing the owner is deliberate and goes through
+once per device and agent, then ignored. With `use_printer_agents` on, a device with no owner counts as
+the preset's agent's (`DeviceManager::default_printer_agent_id()`), so only that agent's discovery takes
+it over and records itself as the owner; with it off, any finder takes it. Changing the owner is deliberate and goes through
 `DeviceManager::insert_local_device()`, called for the agent the user selected. `clear_other_devices()`
-removes only devices with no owner, so an agent switch keeps what the other agents discovered.
+keeps every device, so an agent switch keeps what the other agents discovered and the devices with no
+owner.
 
 ## Device ownership and stale responses
 
 Printer-agent ownership is represented by `printer_agent_id` on device records and `MachineObject`
 instances. The finding agent's ID is attached when a device is discovered, the active agent's ID when
 one is returned by a cloud list, and the active agent's ID replaces the owner when the user selects the
-device through that agent. Local-machine configuration also persists the agent ID so a saved LAN
+device through that agent. Selecting a device with no owner records the agent it connects through. Local-machine configuration also persists the agent ID so a saved LAN
 device is not silently reused by an unrelated agent.
 
 Cloud printer-list responses carry three pieces of request context added by `NetworkAgent`:

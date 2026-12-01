@@ -1209,8 +1209,9 @@ void SendToPrinterDialog::update_user_printer()
             size_t pick = 0;
             if (dev->cross_agent_selection()) {
                 const std::string preset_agent_id = wxGetApp().preset_printer_agent_id();
-                const auto        own = std::find_if(m_list.begin(), m_list.end(),
-                                                     [&preset_agent_id](const MachineObject* o) { return o->printer_agent_id == preset_agent_id; });
+                const auto        own = std::find_if(m_list.begin(), m_list.end(), [&](const MachineObject* o) {
+                    return dev->printer_owner_agent_id(*o) == preset_agent_id;
+                });
                 if (own != m_list.end())
                     pick = static_cast<size_t>(own - m_list.begin());
             }

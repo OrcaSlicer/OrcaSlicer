@@ -1,5 +1,6 @@
 #pragma once
 #include <chrono>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <set>
@@ -45,6 +46,7 @@ private:
     std::map<std::string, MachineObject*> localMachineList;     /* dev_id -> MachineObject*, localMachine SSDP   */
     std::map<std::string, MachineObject*> userMachineList;      /* dev_id -> MachineObject*  cloudMachine of User */
     std::set<std::pair<std::string, std::string>> m_refused_discoveries; /* (dev_id, finder) already logged */
+    std::function<std::string()> m_preset_printer_agent_fn;     /* see set_preset_printer_agent_fn() */
 
 public:
     DeviceManager(NetworkAgent* agent = nullptr, bool enable_refresher = true,
@@ -71,6 +73,13 @@ public:
     bool cross_agent_selection() const;
     // The printers the Device page may select: every registered agent's, or the live agent's only.
     std::map<std::string, MachineObject*> get_selectable_machine_list();
+    // The agent a printer saved without one belongs to, as printers saved before they were split by agent
+    // are: the printer preset's with cross-agent selection, else the live agent.
+    std::string default_printer_agent_id() const;
+    // The agent a printer belongs to: its own, or default_printer_agent_id() when it names none.
+    std::string printer_owner_agent_id(const MachineObject& obj) const;
+    // Answers for the printer preset's agent in place of the app, which a test does not have.
+    void set_preset_printer_agent_fn(std::function<std::string()> fn) { m_preset_printer_agent_fn = std::move(fn); }
     // The printer Prepare prints and syncs to.
     MachineObject* get_print_target();
     // The printers with a live connection; one at a time for now.

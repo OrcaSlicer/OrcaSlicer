@@ -4359,8 +4359,9 @@ _collect_sorted_machines(Slic3r::DeviceManager* dev_manager,
     // so the default pick does not connect a printer of another agent.
     if (!cur_selected_obj && dev_manager->cross_agent_selection()) {
         const std::string preset_agent_id = wxGetApp().preset_printer_agent_id();
-        std::stable_partition(sorted_machine_objs.begin(), sorted_machine_objs.end(),
-                              [&preset_agent_id](const MachineObject* obj) { return obj->printer_agent_id == preset_agent_id; });
+        std::stable_partition(sorted_machine_objs.begin(), sorted_machine_objs.end(), [&](const MachineObject* obj) {
+            return dev_manager->printer_owner_agent_id(*obj) == preset_agent_id;
+        });
     }
 }
 
