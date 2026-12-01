@@ -87,7 +87,8 @@ std::vector<std::pair<MachineObject*, bool>> order_machines_by_agent(const std::
 }
 
 // Why a printer in the picker can't be selected. With printer agents on, any registered agent's printer
-// can, so one that can't names no agent or one that is no longer registered.
+// can, and one that names no agent counts as the preset's, so one that can't names an agent that is no
+// longer registered.
 wxString unusable_printer_tooltip(bool cross_agent)
 {
     if (cross_agent)
@@ -664,7 +665,7 @@ void SelectMachinePopup::update_other_devices()
     }
 
     const MachineObject* selected_machine = dev->get_selected_machine();
-    const std::string preferred_agent_id = dev->cross_agent_selection() ? wxGetApp().preset_printer_agent_id() : dev->get_current_printer_agent_id();
+    const std::string preferred_agent_id = dev->default_printer_agent_id();
     for (const auto &entry : order_machines_by_agent(candidates, preferred_agent_id, dev->cross_agent_selection())) {
         MachineObject *mobj   = entry.first;
         const bool     usable = entry.second;
@@ -809,7 +810,7 @@ void SelectMachinePopup::update_user_devices()
     int i = 0;
 
     const MachineObject* selected_machine = dev->get_selected_machine();
-    const std::string preferred_agent_id = dev->cross_agent_selection() ? wxGetApp().preset_printer_agent_id() : dev->get_current_printer_agent_id();
+    const std::string preferred_agent_id = dev->default_printer_agent_id();
     for (const auto& entry : order_machines_by_agent(sorted_machines, preferred_agent_id, dev->cross_agent_selection())) {
         MachineObject* mobj = entry.first;
         const bool usable = entry.second;

@@ -36,11 +36,37 @@ TEST_CASE("Printer list puts the live agent first then other agents in registrat
 TEST_CASE("Printer list puts printers of unknown agents last", "[DeviceManager]")
 {
     const std::vector<std::string> registration{"orca", "bbl"};
-    const std::vector<std::string> agents{"gone", "", "bbl", "orca", "other"};
+    const std::vector<std::string> agents{"gone", "bbl", "orca", "other"};
 
     const auto order = order_printers_by_agent(agents, "orca", registration, false);
 
-    CHECK(indices_of(order) == std::vector<size_t>{3, 2, 0, 1, 4});
+    CHECK(indices_of(order) == std::vector<size_t>{2, 1, 0, 3});
+}
+
+TEST_CASE("Printer list counts a printer of no agent as the preferred agent's", "[DeviceManager]")
+{
+    const std::vector<std::string> registration{"orca", "bbl", "moonraker"};
+    const std::vector<std::string> agents{"moonraker", "", "bbl", "gone", "bbl"};
+
+    for (bool all_usable : {false, true}) {
+        INFO("all_usable " << all_usable);
+        const auto order = order_printers_by_agent(agents, "bbl", registration, all_usable);
+
+        // listed with the preferred agent bbl, in input order, ahead of moonraker and the unknown agent
+        CHECK(indices_of(order) == std::vector<size_t>{1, 2, 4, 0, 3});
+        for (const auto& e : order) {
+            INFO("printer " << e.index);
+            if (agents[e.index].empty())
+                CHECK(e.usable);
+        }
+    }
+
+    // With no preferred agent there is none to count it under.
+    for (bool all_usable : {false, true}) {
+        for (const auto& e : order_printers_by_agent({"", "orca"}, "", registration, all_usable))
+            if (e.index == 0)
+                CHECK_FALSE(e.usable);
+    }
 }
 
 TEST_CASE("Printer list marks only live agent printers usable", "[DeviceManager]")
@@ -84,7 +110,7 @@ TEST_CASE("Printer list with all agents usable keeps the order and marks every r
     REQUIRE(all.size() == agents.size());
     for (const auto& e : all) {
         INFO("printer " << e.index);
-        CHECK(e.usable == (agents[e.index] != "gone" && !agents[e.index].empty()));
+        CHECK(e.usable == (agents[e.index] != "gone"));
     }
 }
 
