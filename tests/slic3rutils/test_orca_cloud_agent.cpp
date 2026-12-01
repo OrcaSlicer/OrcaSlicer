@@ -907,48 +907,77 @@ namespace {
 
 const std::chrono::steady_clock::time_point SYNC_T0 = std::chrono::steady_clock::time_point{} + 1000h;
 
-bool fetch_due(std::optional<std::chrono::steady_clock::duration> since_last_fetch, bool fetch_requested, bool has_subscribed_bundles)
-{
-    std::optional<std::chrono::steady_clock::time_point> last_fetch;
-    if (since_last_fetch)
-        last_fetch = SYNC_T0 - *since_last_fetch;
-    return OrcaCloudServiceAgent::subscriptions_fetch_due(last_fetch, SYNC_T0, fetch_requested,
-                                                          [has_subscribed_bundles] { return has_subscribed_bundles; });
-}
+using SubscriptionFetchSchedule = OrcaCloudServiceAgent::SubscriptionFetchSchedule;
 
 } // namespace
 
 TEST_CASE("The preset sync's first pass fetches the subscribed bundles", "[OrcaCloudServiceAgent][Subscriptions]")
 {
     // Startup, sign-in and Sync Presets all start a new sync thread, which has not fetched yet.
-    CHECK(fetch_due(std::nullopt, false, false));
+    SubscriptionFetchSchedule schedule;
+    CHECK(schedule.due(SYNC_T0));
 }
 
-TEST_CASE("A user with no subscribed bundles is not polled while the window keeps its focus", "[OrcaCloudServiceAgent][Subscriptions]")
+TEST_CASE("A signed-in user's subscriptions are polled every 30 minutes even with no bundles", "[OrcaCloudServiceAgent][Subscriptions]")
 {
-    CHECK_FALSE(fetch_due(1min, false, false));
-    CHECK_FALSE(fetch_due(2h, false, false));
+    // A subscription made in the cloud pane or on another device is picked up by this poll, whatever the current
+    // bundle list holds.
+    SubscriptionFetchSchedule schedule;
+    schedule.note_attempt(SYNC_T0);
+    CHECK_FALSE(schedule.due(SYNC_T0 + 29min));
+    CHECK(schedule.due(SYNC_T0 + 30min));
 }
 
-TEST_CASE("Focusing the window fetches the subscribed bundles at most once a minute", "[OrcaCloudServiceAgent][Subscriptions]")
+TEST_CASE("A request within a minute of the last poll waits for the minute to pass", "[OrcaCloudServiceAgent][Subscriptions]")
 {
-    CHECK_FALSE(fetch_due(59s, true, false));
-    CHECK(fetch_due(1min, true, false));
-    CHECK(fetch_due(2h, true, false));
+    SubscriptionFetchSchedule schedule;
+    schedule.note_attempt(SYNC_T0);
+    schedule.request();
+
+    // Asking whether a fetch is due does not consume the request, so repeated ticks keep it until the minute is up.
+    CHECK_FALSE(schedule.due(SYNC_T0 + 59s));
+    CHECK_FALSE(schedule.due(SYNC_T0 + 59s));
+    CHECK(schedule.due(SYNC_T0 + 1min));
 }
 
-TEST_CASE("A user with subscribed bundles is polled every 30 minutes", "[OrcaCloudServiceAgent][Subscriptions]")
+TEST_CASE("A request made while a fetch is running is served by the next pass and then cleared", "[OrcaCloudServiceAgent][Subscriptions]")
 {
-    CHECK_FALSE(fetch_due(29min, false, true));
-    CHECK(fetch_due(30min, false, true));
+    SubscriptionFetchSchedule schedule;
+    schedule.note_attempt(SYNC_T0); // a fetch starts
+    schedule.request();             // the window gains focus while it runs
+
+    // Not dropped, but still throttled to once a minute.
+    CHECK_FALSE(schedule.due(SYNC_T0 + 59s));
+    CHECK(schedule.due(SYNC_T0 + 1min));
+
+    // The pass the request asked for runs; any further request would have to be made again.
+    schedule.note_attempt(SYNC_T0 + 1min);
+    CHECK_FALSE(schedule.due(SYNC_T0 + 1min + 1s));
+    CHECK(schedule.due(SYNC_T0 + 31min));
 }
 
-TEST_CASE("The subscribed bundles are only looked up once 30 minutes have passed", "[OrcaCloudServiceAgent][Subscriptions]")
+TEST_CASE("A pass that cannot fetch records no attempt", "[OrcaCloudServiceAgent][Subscriptions]")
 {
-    int lookups = 0;
-    const auto has_subscribed_bundles = [&lookups] { ++lookups; return true; };
-    OrcaCloudServiceAgent::subscriptions_fetch_due(SYNC_T0 - 29min, SYNC_T0, false, has_subscribed_bundles);
-    CHECK(lookups == 0);
-    OrcaCloudServiceAgent::subscriptions_fetch_due(SYNC_T0 - 30min, SYNC_T0, false, has_subscribed_bundles);
-    CHECK(lookups == 1);
+    // Signed out or without a preset bundle, the loop evaluates the schedule but skips the fetch, so it never records
+    // an attempt: the request keeps its place and is served by the first pass that can fetch.
+    SubscriptionFetchSchedule schedule;
+    schedule.note_attempt(SYNC_T0);
+    schedule.request();
+
+    CHECK_FALSE(schedule.due(SYNC_T0 + 30s));
+    REQUIRE(schedule.last_attempt == SYNC_T0);
+
+    // The request survives the skipped pass and is due once the minute since the real attempt is up.
+    CHECK(schedule.due(SYNC_T0 + 1min));
+}
+
+TEST_CASE("A failed fetch waits for the next slot instead of retrying on every tick", "[OrcaCloudServiceAgent][Subscriptions]")
+{
+    // The attempt is recorded as it starts, so a failing server is polled again only after the fallback, not on each
+    // half-second tick.
+    SubscriptionFetchSchedule schedule;
+    schedule.note_attempt(SYNC_T0);
+    CHECK_FALSE(schedule.due(SYNC_T0 + 1s));
+    CHECK_FALSE(schedule.due(SYNC_T0 + 59s));
+    CHECK(schedule.due(SYNC_T0 + 30min));
 }
