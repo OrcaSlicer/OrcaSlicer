@@ -4570,7 +4570,7 @@ void PrintObject::update_slicing_parameters()
 }
 
 // Orca: XYZ shrinkage compensation has introduced the const Vec3d &object_shrinkage_compensation parameter to the function below
-SlicingParameters PrintObject::slicing_parameters(const DynamicPrintConfig &full_config, const ModelObject &model_object, float object_max_z, const Vec3d &object_shrinkage_compensation, std::vector<int> variant_index)
+SlicingParameters PrintObject::slicing_parameters(const DynamicPrintConfig &full_config, const ModelObject &model_object, float object_max_z, const Vec3d &object_shrinkage_compensation, std::vector<int> variant_index, const std::vector<int> &tool_of_filament)
 {
 	PrintConfig         print_config;
 	PrintObjectConfig   object_config;
@@ -4603,6 +4603,14 @@ SlicingParameters PrintObject::slicing_parameters(const DynamicPrintConfig &full
                         object_config.brim_type != btNoBrim && object_config.brim_width > 0.,
 						object_extruders);
 		}
+    auto tool_of = [&tool_of_filament](int filament) {
+        return size_t(filament) < tool_of_filament.size() && tool_of_filament[filament] >= 0 ? tool_of_filament[filament] : filament;
+    };
+    for (unsigned int &extruder : object_extruders)
+        extruder = unsigned(tool_of(int(extruder)));
+    for (ConfigOptionInt *support : { &object_config.support_filament, &object_config.support_interface_filament })
+        if (support->value > 0)
+            support->value = tool_of(support->value - 1) + 1;
     sort_remove_duplicates(object_extruders);
     //FIXME add painting extruders
 

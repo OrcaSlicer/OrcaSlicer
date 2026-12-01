@@ -30,6 +30,7 @@
 #include "libslic3r/Exception.hpp"
 #include "libslic3r/FilamentCompaction.hpp"
 #include "libslic3r/Layer.hpp"
+#include "libslic3r/Slicing.hpp"
 #include "libslic3r/Point.hpp"
 #include "libslic3r/libslic3r.h"
 #include <initializer_list>
@@ -3240,4 +3241,23 @@ TEST_CASE("An untouched object follows the numbering when another object's filam
     model.objects[1]->config.set("extruder", 1);
     print.apply(model, config);
     CHECK(commanded_tools(Slic3r::Test::gcode(print), 8) == std::set<int>{ 0, 1 });
+}
+
+TEST_CASE("Layer editing reads the layer height limits of the tool the plate assigns a filament to", "[MultiFilament]") {
+    // Filament 1 prints from tool 2, whose 0.2 mm nozzle allows layers up to 0.15 mm; tool 1's 0.4 mm
+    // nozzle would allow 0.3 mm.
+    DynamicPrintConfig config = slot_tool_warning_config(/*tools=*/2, /*filaments=*/2);
+    config.set_deserialize_strict({ { "nozzle_diameter", "0.4,0.2" }, { "max_layer_height", "0.3,0.15" },
+                                    { "min_layer_height", "0.08,0.04" }, { "layer_height", "0.1" } });
+    Model        model;
+    ModelObject *object = model.add_object();
+    object->add_volume(make_cube(10., 10., 10.));
+    object->add_instance();
+    object->config.set("extruder", 1);
+
+    const SlicingParameters unmapped = PrintObject::slicing_parameters(config, *object, 0.f, Vec3d::Ones());
+    CHECK_THAT(unmapped.max_layer_height, Catch::Matchers::WithinAbs(0.3, 1e-9));
+    const SlicingParameters mapped = PrintObject::slicing_parameters(config, *object, 0.f, Vec3d::Ones(), {}, /*tool_of_filament=*/{ 1, 0 });
+    CHECK_THAT(mapped.max_layer_height, Catch::Matchers::WithinAbs(0.15, 1e-9));
+    CHECK_THAT(mapped.min_layer_height, Catch::Matchers::WithinAbs(0.04, 1e-9));
 }
