@@ -21,9 +21,6 @@
 	"fan_cooling_layer_time": [
 		"100"
 	],
-	"filament_adhesiveness_category": [
-		"0"
-	],
 	"filament_retraction_length": [
 		"nil"
 	],
