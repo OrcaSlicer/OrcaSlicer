@@ -1453,3 +1453,9 @@ TEST_CASE("Retraction-aware filament tracking stays disabled for Bambu printers"
     REQUIRE(result.print_statistics.model_volumes_per_extruder.count(0) == 1);
     CHECK_THAT(result.print_statistics.model_volumes_per_extruder.at(0), Catch::Matchers::WithinRel(area * 5.0, 1e-4));
 }
+
+TEST_CASE("A reserved tag is spelled by the family it is asked for", "[GCodeProcessor][Machine]")
+{
+    CHECK(GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role, true) == " FEATURE: ");
+    CHECK(GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role, false) == "TYPE:");
+}

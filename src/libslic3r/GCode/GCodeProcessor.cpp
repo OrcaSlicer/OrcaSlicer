@@ -2811,32 +2811,6 @@ static unsigned int next_result_id(unsigned int &last_id)
     return ++ last_id;
 }
 
-bool GCodeProcessor::contains_reserved_tag(const std::string& gcode, std::string& found_tag)
-{
-    bool ret = false;
-
-    GCodeReader parser;
-    auto& _tags = s_IsBBLPrinter ? Reserved_Tags : Reserved_Tags_compatible;
-    parser.parse_buffer(gcode, [&ret, &found_tag, _tags](GCodeReader& parser, const GCodeReader::GCodeLine& line) {
-        std::string comment = line.raw();
-        // Orca: an indented tag is processed as a tag too, see process_gcode_line()
-        comment.erase(0, std::min(comment.find_first_not_of(" \t"), comment.size()));
-        if (comment.length() > 2 && comment.front() == ';') {
-            comment = comment.substr(1);
-            for (const std::string& s : _tags) {
-                if (boost::starts_with(comment, s)) {
-                    ret = true;
-                    found_tag = comment;
-                    parser.quit_parsing();
-                    return;
-                }
-            }
-        }
-        });
-
-    return ret;
-}
-
 bool GCodeProcessor::contains_reserved_tags(const std::string& gcode, unsigned int max_count, std::vector<std::string>& found_tag, bool is_bbl_printer)
 {
     max_count = std::max(max_count, 1U);
