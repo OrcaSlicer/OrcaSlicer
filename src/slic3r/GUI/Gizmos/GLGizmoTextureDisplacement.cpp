@@ -416,7 +416,11 @@ void GLGizmoTextureDisplacement::render_painter_gizmo()
             if (const ModelVolume *part = preview_part(*preview); part != nullptr)
                 previewed.push_back(part);
     }
-    m_parent.toggle_model_objects_visibility(true);
+    m_parent.toggle_model_objects_visibility(
+        true,
+        m_c->selection_info()->model_object(),
+        m_c->selection_info()->get_active_instance()
+    );
     for (const ModelVolume *volume : previewed)
         m_parent.toggle_model_objects_visibility(false, m_c->selection_info()->model_object(),
                                                   m_c->selection_info()->get_active_instance(), volume);
@@ -591,6 +595,16 @@ bool GLGizmoTextureDisplacement::on_mouse(const wxMouseEvent &mouse_event)
                     mouse_event.LeftUp() || mouse_event.RightUp()))
         m_paint_overlay_dirty = true;
     return handled;
+}
+
+bool GLGizmoTextureDisplacement::gizmo_event(SLAGizmoEventType action, const Vec2d &mouse_position, bool shift_down, bool alt_down, bool control_down)
+{
+    // No brush is shown in these modes, so Ctrl + wheel has nothing to resize: let the canvas zoom.
+    if ((m_seam_edit_mode || m_adjust_texture_mode) &&
+        (action == SLAGizmoEventType::MouseWheelUp || action == SLAGizmoEventType::MouseWheelDown))
+        return false;
+
+    return GLGizmoPainterBase::gizmo_event(action, mouse_position, shift_down, alt_down, control_down);
 }
 
 bool GLGizmoTextureDisplacement::update_adjust_anchor()
@@ -1994,6 +2008,7 @@ bool GLGizmoTextureDisplacement::icon_toggle(int uid, const std::string &iconfil
     } else {
         clicked = ImGui::Button(label.ToUTF8().data(), ImVec2(0.f, sz)); // the control is never lost to a missing icon
     }
+    m_imgui->record_named_item(into_u8(label), "toggle", active ? 1 : 0);
     ImGui::GetWindowDrawList()->AddRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(),
                                         ImGui::GetColorU32(active ? orca : col_frame), style.FrameRounding);
     ImGui::PopStyleColor(na ? 3 : 1);
@@ -2020,6 +2035,7 @@ bool GLGizmoTextureDisplacement::icon_button(int uid, const std::string &iconfil
     } else {
         clicked = ImGui::Button(label.ToUTF8().data(), ImVec2(0.f, sz));
     }
+    m_imgui->record_named_item(into_u8(label));
     ImGui::PopStyleColor();
     ImGui::PopStyleVar();
     ImGui::PopID();
@@ -2881,6 +2897,8 @@ void GLGizmoTextureDisplacement::on_render_input_window(float x, float y, float 
                     else
                         open_picker(layer.slot);
                 }
+                // Named by position for automation: texture names repeat ("heightmap (2)").
+                m_imgui->record_named_item("Layer " + std::to_string(li + 1) + " image");
                 hover_tip(chroma_card ?
                               _u8L("The print this stack is predicted to produce. Click to choose a different picture.") :
                               _u8L("Pick a different image for this layer. The paint, depth and tiling stay as they are."));
@@ -3476,6 +3494,7 @@ void GLGizmoTextureDisplacement::on_render_input_window(float x, float y, float 
             const float  row_w = content_rx - p0.x;
             if (ImGui::InvisibleButton("##row", ImVec2(row_w, row_h)))
                 activate_slot = layer.slot;
+            m_imgui->record_named_item("Layer " + std::to_string(li + 1));
             const bool row_hovered = ImGui::IsItemHovered();
             ImGui::SetItemAllowOverlap(); // the row's own buttons, submitted after it, still take their clicks
             drop_target(li, layer.slot, p0, ImVec2(p0.x + row_w, p0.y + row_h));
@@ -3504,6 +3523,7 @@ void GLGizmoTextureDisplacement::on_render_input_window(float x, float y, float 
             } else if (ImGui::Button("?##thumb", ImVec2(th, th))) {
                 open_picker(layer.slot);
             }
+            m_imgui->record_named_item("Layer " + std::to_string(li + 1) + " image");
             hover_tip(_u8L("Pick a different image for this layer. The paint, depth and tiling stay as they are."));
             ImGui::SameLine();
 

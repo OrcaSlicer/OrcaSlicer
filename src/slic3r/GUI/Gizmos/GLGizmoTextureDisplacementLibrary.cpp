@@ -261,17 +261,31 @@ void GLGizmoTextureDisplacement::import_custom_texture(TextureDisplacementLayer 
                          wxFD_OPEN | wxFD_FILE_MUST_EXIST);
     if (dialog.ShowModal() != wxID_OK)
         return;
+    std::string error;
+    if (!import_texture(layer, into_u8(dialog.GetPath()), error))
+        show_error(nullptr, error);
+}
 
+bool GLGizmoTextureDisplacement::import_texture(TextureDisplacementLayer &layer, const std::string &path, std::string &error)
+{
     // Converts to the 8-bit grayscale PNG the bake code understands and copies it into the user's
     // own texture folder, so it stays available for later models (and survives an app update, which
     // rewrites the shipped folder wholesale).
-    std::string                              error;
-    const std::optional<TextureLibraryEntry> entry = import_texture_to_library(into_u8(dialog.GetPath()), error);
-    if (!entry) {
-        show_error(nullptr, error);
-        return;
-    }
+    const std::optional<TextureLibraryEntry> entry = import_texture_to_library(path, error);
+    if (!entry)
+        return false;
     set_layer_texture(layer, *entry);
+    return true;
+}
+
+bool GLGizmoTextureDisplacement::import_texture(const std::string &path, std::string &error)
+{
+    TextureDisplacementLayer *layer = active_layer();
+    if (layer == nullptr) {
+        error = "There is no active layer to put the texture on; add a layer first";
+        return false;
+    }
+    return import_texture(*layer, path, error);
 }
 
 void GLGizmoTextureDisplacement::ease_wheel_scroll(float &target, float &applied)
@@ -493,6 +507,7 @@ void GLGizmoTextureDisplacement::render_texture_library_popup(const ImVec2 &pane
             } else {
                 clicked = ImGui::Button("?", ImVec2(tile, tile));
             }
+            m_imgui->record_named_item(entry->name);
             if (removable)
                 ImGui::SetItemAllowOverlap(); // the remove button drawn over its corner takes its own clicks
             const ImVec2 a       = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
@@ -514,6 +529,7 @@ void GLGizmoTextureDisplacement::render_texture_library_popup(const ImVec2 &pane
                 const ImVec2 c(b.x - r - 2.f, a.y + r + 2.f);
                 ImGui::SetCursorScreenPos(ImVec2(c.x - r, c.y - r));
                 const bool remove_clicked = ImGui::InvisibleButton("##remove", ImVec2(2.f * r, 2.f * r));
+                m_imgui->record_named_item("Remove " + entry->name);
                 const bool hot            = ImGui::IsItemHovered();
                 dl->AddCircleFilled(c, r, hot ? IM_COL32(214, 72, 64, 235) : IM_COL32(0, 0, 0, 170));
                 const float k = 0.42f * r;
@@ -1103,6 +1119,11 @@ void GLGizmoTextureDisplacement::invalidate_adjust_textures()
     m_thumbnail_source.fill({});
     m_color_tex_source.reset();
     m_height_tex_source.reset();
+}
+
+bool GLGizmoTextureDisplacement::is_busy() const
+{
+    return !m_adjust_preview_source.empty() && (m_adjust_preview_job.valid() || m_adjust != m_adjust_preview_shown);
 }
 
 void GLGizmoTextureDisplacement::close_image_adjust()
