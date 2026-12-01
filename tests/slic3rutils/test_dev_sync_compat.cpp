@@ -127,3 +127,83 @@ TEST_CASE("Sync inputs compare equal only when every field matches", "[DeviceMan
     CHECK(differs([](SyncInputs& in) { in.printer_extruders = 2; }));
     CHECK(differs([](SyncInputs& in) { in.preset_extruders = 2; }));
 }
+
+TEST_CASE("A printer matching the preset is printed to", "[DeviceManager]")
+{
+    CHECK(print_gate(classify_sync(matching_inputs()), false) == PrintGate::Allow);
+    CHECK(print_gate(SyncCompatibility{}, true) == PrintGate::Allow);
+}
+
+TEST_CASE("A printer of the preset's model through another agent warns and prints", "[DeviceManager]")
+{
+    SyncInputs in = matching_inputs();
+    in.printer_agent_id = "moonraker";
+    CHECK(print_gate(classify_sync(in), false) == PrintGate::Warn);
+    CHECK(print_gate(classify_sync(in), true) == PrintGate::Warn);
+
+    // An extruder count that differs is no model difference either.
+    in.printer_extruders = 2;
+    CHECK(print_gate(classify_sync(in), false) == PrintGate::Warn);
+}
+
+TEST_CASE("A printer of another known model blocks, offering a switch where one is planned", "[DeviceManager]")
+{
+    SyncInputs in = matching_inputs();
+    in.printer_model_id = "other";
+    CHECK(print_gate(classify_sync(in), true) == PrintGate::BlockWithSwitch);
+    CHECK(print_gate(classify_sync(in), false) == PrintGate::Block);
+
+    // The agent differing too changes nothing.
+    in.printer_agent_id = "moonraker";
+    CHECK(print_gate(classify_sync(in), true) == PrintGate::BlockWithSwitch);
+}
+
+TEST_CASE("A printer of an unknown model blocks, offering a switch where one is planned", "[DeviceManager]")
+{
+    SyncInputs in = matching_inputs();
+    in.printer_model_known = false;
+    in.printer_model_id    = "other";
+    CHECK(print_gate(classify_sync(in), true) == PrintGate::BlockWithSwitch);
+    CHECK(print_gate(classify_sync(in), false) == PrintGate::Block);
+}
+
+TEST_CASE("A printer reporting no model blocks with no switch", "[DeviceManager]")
+{
+    SyncInputs in = matching_inputs();
+    in.model_advertised    = false;
+    in.printer_model_known = false;
+    CHECK(print_gate(classify_sync(in), false) == PrintGate::Block);
+    // No model to switch to, whatever the caller planned.
+    CHECK(print_gate(classify_sync(in), true) == PrintGate::Block);
+}
+
+TEST_CASE("Only a model difference blocks a print", "[DeviceManager]")
+{
+    SyncCompatibility c;
+    CHECK_FALSE(print_blocked(c));
+    c.agent_mismatch          = true;
+    c.extruder_count_mismatch = true;
+    CHECK_FALSE(print_blocked(c));
+
+    for (bool SyncCompatibility::*field : {&SyncCompatibility::model_mismatch, &SyncCompatibility::unidentified_model,
+                                           &SyncCompatibility::unknown_model}) {
+        SyncCompatibility m;
+        m.*field = true;
+        CHECK(print_blocked(m));
+    }
+}
+
+TEST_CASE("A printer that has not reported a model it holds is waited for, not blocked as a mismatch", "[DeviceManager]")
+{
+    SyncInputs in = matching_inputs();
+    in.model_advertised    = false;
+    in.printer_model_known = false;
+    CHECK(print_gate(classify_sync(in), false, true) == PrintGate::Waiting);
+    CHECK(print_gate(classify_sync(in), true, true) == PrintGate::Waiting);
+
+    // Only an unidentified model is waited for.
+    SyncInputs other = matching_inputs();
+    other.printer_model_id = "other";
+    CHECK(print_gate(classify_sync(other), false, true) == PrintGate::Block);
+    CHECK(print_gate(classify_sync(matching_inputs()), false, true) == PrintGate::Allow);
+}
