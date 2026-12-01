@@ -3258,8 +3258,7 @@ TEST_CASE("The sparse infill X and Y scales stretch the cells of the line and ce
         stretched += unscale<double>(total_length(intersection_pl(scaled_fill(pattern, z, {2., 2., 1.}, 0., 120., multiline), inner)));
     }
     REQUIRE(regular > 0.);
-    // 2D Honeycomb drops the multiline lines that overlap, fewer once its cells are larger.
-    CHECK_THAT(stretched / regular, Catch::Matchers::WithinAbs(0.5, pattern == ipLateralHoneycomb && multiline > 1 ? 0.07 : 0.05));
+    CHECK_THAT(stretched / regular, Catch::Matchers::WithinAbs(0.5, 0.05));
 }
 
 TEST_CASE("The sparse infill X rotation and scales turn and stretch the planes of Cubic", "[Fill]")
