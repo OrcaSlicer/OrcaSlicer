@@ -1154,6 +1154,10 @@ TEST_CASE("Picking a nozzle variant switches a user printer preset to a preset o
     Preset system_preset = *bundle.printers.find_preset("Big Nozzle");
     system_preset.is_system = true;
     CHECK(PresetBundle::printer_preset_variant(system_preset) == "0.4");
+    // The sidebar asks for the preset with its unsaved changes: a nozzle changed there counts as well.
+    Preset edited = *bundle.printers.find_preset("Custom");
+    edited.config.option<ConfigOptionFloats>("nozzle_diameter")->values = {0.8};
+    CHECK(PresetBundle::printer_preset_variant(edited) == "0.8");
     // Picking its nozzle keeps the preset, and picking the variant it inherited leaves it for a preset of that
     // variant. It is the user preset of its nozzle, and not one of the variant: "Alt Draft" above skips it.
     CHECK(similar("Big Nozzle", "1.2") == "Big Nozzle");

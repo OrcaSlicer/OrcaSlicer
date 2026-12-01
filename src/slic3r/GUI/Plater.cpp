@@ -1924,11 +1924,10 @@ bool Sidebar::priv::switch_diameter_to(const wxString &diameter, bool device_syn
     // The combo lists printer variants, and the variant of a mixed-nozzle machine ("0.4+0.6") is no
     // single extruder's diameter, so the preset's own variant answers first.
     const std::string &printer_variant = printer_preset.config.opt_string("printer_variant");
-    // ORCA: a user preset that changed its nozzle stands for that nozzle, not for the variant it inherited
-    // (PresetBundle::printer_preset_variant()): picking the nozzle keeps the preset and picking the variant leaves
-    // it. The sync with the connected printer goes by the variant, as before.
-    const std::string own_variant = device_sync ? printer_variant :
-        PresetBundle::printer_preset_variant(wxGetApp().preset_bundle->printers.get_selected_preset());
+    // ORCA: a user preset that changed its nozzle, saved or not, stands for that nozzle, not for the variant it
+    // inherited (PresetBundle::printer_preset_variant()): picking the nozzle keeps the preset and picking the
+    // variant leaves it. The sync with the connected printer goes by the variant, as before.
+    const std::string own_variant = device_sync ? printer_variant : PresetBundle::printer_preset_variant(printer_preset);
     if (own_variant == diameter.ToStdString() && !nozzles_apart) {
         return true;
     }
@@ -4165,9 +4164,9 @@ void Sidebar::update_presets(Preset::Type preset_type)
             for (size_t i = 0; i < diameters.size(); ++i)
                 p->combo_nozzle_dia->Append(diameters[i], {});
             // Prefer the variant the preset names: a mixed-nozzle machine reads "0.4+0.6", which is
-            // no single extruder's diameter. A user preset that changed its nozzle reads that nozzle, not the
-            // variant it inherited (PresetBundle::printer_preset_variant()).
-            const int variant = p->combo_nozzle_dia->FindString(PresetBundle::printer_preset_variant(preset_bundle.printers.get_selected_preset()));
+            // no single extruder's diameter. A user preset that changed its nozzle, saved or not, reads that
+            // nozzle, not the variant it inherited (PresetBundle::printer_preset_variant()).
+            const int variant = p->combo_nozzle_dia->FindString(PresetBundle::printer_preset_variant(printer_preset));
             p->combo_nozzle_dia->SetSelection(variant != wxNOT_FOUND ? variant : (*p->single_extruder).combo_diameter->GetSelection());
             
             // ORCA update nozzle type

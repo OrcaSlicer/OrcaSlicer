@@ -767,12 +767,12 @@ NozzlePicks nozzle_picks(std::vector<std::pair<std::string, std::string>>& value
             throw invalid_value(v->first, v->second);
         }
         if (v->first == "nozzle_diameter") {
-            // The variant the preset stands for in the sidebar (PresetBundle::printer_preset_variant()): picking that
-            // one switches nothing there either.
+            // The variant the preset stands for in the sidebar, its unsaved changes included
+            // (PresetBundle::printer_preset_variant()): picking that one switches nothing there either.
             PresetCollection& printers = wxGetApp().preset_bundle->printers;
             picks.variant              = nozzle_diameter_variant(scratch.option<ConfigOptionFloats>(v->first)->values,
                                                                  printers.diameters_of_selected_printer(),
-                                                                 PresetBundle::printer_preset_variant(printers.get_selected_preset()));
+                                                                 PresetBundle::printer_preset_variant(printers.get_edited_preset()));
             v                   = picks.variant.empty() ? std::next(v) : values.erase(v);
             continue;
         }
