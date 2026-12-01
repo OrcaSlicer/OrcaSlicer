@@ -217,7 +217,7 @@ GLGizmosManager::EType GLGizmosManager::get_gizmo_from_mouse(const Vec2d &mouse_
     //float space_width = GLGizmosManager::Default_Icons_Size * wxGetApp().toolbar_icon_scale();;
     float top_x;
     if (m_parent.get_canvas_type() == GLCanvas3D::CanvasAssembleView) {
-        top_x = m_parent.get_assemble_view_gizmos_left();
+        top_x = m_parent.get_assemble_view_gizmos_left() + border; // the icons start after the border, as in do_render_overlay()
     } else {
         top_x = m_parent.get_main_toolbar_offset();
         top_x += m_parent.get_main_toolbar_width() + m_parent.get_separator_toolbar_width(true) + border;

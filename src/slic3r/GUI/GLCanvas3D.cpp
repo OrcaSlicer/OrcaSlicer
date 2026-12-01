@@ -12678,6 +12678,13 @@ void GLCanvas3D::_render_paint_toolbar() const
     const ImVec2 arrow_button_size = ImVec2(0.375f * button_size.x, ImGui::GetWindowHeight());
     const ImRect left_arrow_button = ImRect(ImGui::GetCurrentWindow()->Pos, ImGui::GetCurrentWindow()->Pos + arrow_button_size);
     const ImRect right_arrow_button = ImRect(ImGui::GetCurrentWindow()->Pos + ImGui::GetWindowSize() - arrow_button_size, ImGui::GetCurrentWindow()->Pos + ImGui::GetWindowSize());
+    // ORCA an arrow shows only when the bar can scroll that way, and only then covers the button under it
+    const bool show_left_arrow  = ImGui::GetScrollX() > 0.0f;
+    const bool show_right_arrow = ImGui::GetScrollX() < ImGui::GetScrollMaxX();
+    auto is_mouse_over_arrow = [&]() {
+        return (show_left_arrow  && ImGui::IsMouseHoveringRect(left_arrow_button.Min, left_arrow_button.Max)) ||
+               (show_right_arrow && ImGui::IsMouseHoveringRect(right_arrow_button.Min, right_arrow_button.Max));
+    };
 
     ImVec4 arrow_bg = m_is_dark ? ImGuiWrapper::COL_TOOLBAR_BG_DARK : ImGuiWrapper::COL_TOOLBAR_BG; // ORCA match background with toolbar
     arrow_bg.w = .7f; // ORCA use arrows with more transparancy to show color under it
@@ -12705,13 +12712,13 @@ void GLCanvas3D::_render_paint_toolbar() const
         if (disabled)
             ImGui::PushItemFlag(ImGuiItemFlags_Disabled, true);
         if (ImGui::Button(("##filament_button" + std::to_string(i)).c_str(), button_size)) {
-            if (!ImGui::IsMouseHoveringRect(left_arrow_button.Min, left_arrow_button.Max) && !ImGui::IsMouseHoveringRect(right_arrow_button.Min, right_arrow_button.Max))
+            if (!is_mouse_over_arrow())
                 wxPostEvent(m_canvas, IntEvent(EVT_GLTOOLBAR_FILLCOLOR, i + 1));
         }
         if (i < (int) gradient_ramps.size() && !gradient_ramps[i].empty())
             ImGuiWrapper::draw_gradient_ramp(draw_list, ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), gradient_ramps[i]);
         if (ImGui::IsItemHovered() && i < 9) {
-            if (!ImGui::IsMouseHoveringRect(left_arrow_button.Min, left_arrow_button.Max) && !ImGui::IsMouseHoveringRect(right_arrow_button.Min, right_arrow_button.Max)) {
+            if (!is_mouse_over_arrow()) {
                 ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, { 20.0f * f_scale, 10.0f * f_scale });
                 ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 3.0f * f_scale);
                 imgui.tooltip(wxString::Format(_L("Shortcut Key %d"), i + 1), ImGui::GetFontSize() * 20.0f);
@@ -12757,7 +12764,7 @@ void GLCanvas3D::_render_paint_toolbar() const
         }
     }
 
-    if (ImGui::GetScrollX() != 0.0f){ // ORCA dont show if no scrolling to left. also shows when it needed
+    if (show_left_arrow) {
         if (ImGui::IsMouseHoveringRect(left_arrow_button.Min, left_arrow_button.Max)) {
             left_arrow_button_color = arrow_button_hover_color;
             if (context.IO.MouseClicked[ImGuiMouseButton_Left]) {
@@ -12768,7 +12775,7 @@ void GLCanvas3D::_render_paint_toolbar() const
         draw_list->AddRectFilled(left_arrow_button.Min, left_arrow_button.Max, left_arrow_button_color);
         ImGui::BBLRenderArrow(draw_list, left_arrow_button.GetCenter() - ImVec2(draw_list->_Data->FontSize, draw_list->_Data->FontSize) * 0.5f, arrow_color, ImGuiDir_Left, 2.f * f_scale);
     }
-    if (ImGui::GetScrollX() < ImGui::GetScrollMaxX()){ // ORCA dont show if no scrolling to right. also shows when it needed
+    if (show_right_arrow) {
         if (ImGui::IsMouseHoveringRect(right_arrow_button.Min, right_arrow_button.Max)) {
             right_arrow_button_color = arrow_button_hover_color;
             if (context.IO.MouseClicked[ImGuiMouseButton_Left]) {
