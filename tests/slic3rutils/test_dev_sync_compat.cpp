@@ -94,6 +94,20 @@ TEST_CASE("Different extruder counts mismatch; an unknown count does not", "[Dev
     CHECK_FALSE(classify_sync(in).extruder_count_mismatch);
 }
 
+TEST_CASE("Several differences are each reported", "[DeviceManager]")
+{
+    SyncInputs in = matching_inputs();
+    in.printer_agent_id  = "moonraker";
+    in.printer_extruders = 2;
+    const SyncCompatibility c = classify_sync(in);
+    CHECK(c.agent_mismatch);
+    CHECK(c.extruder_count_mismatch);
+    CHECK_FALSE(c.unidentified_model);
+    CHECK_FALSE(c.unknown_model);
+    CHECK_FALSE(c.model_mismatch);
+    CHECK_FALSE(c.compatible());
+}
+
 TEST_CASE("Sync inputs compare equal only when every field matches", "[DeviceManager]")
 {
     const SyncInputs base = matching_inputs();
