@@ -97,6 +97,7 @@
 #include "libslic3r/Config.hpp"
 #include "libslic3r/FilamentMixer.hpp"
 #include "libslic3r/Preset.hpp"
+#include "libslic3r/PresetSchema.hpp"
 #include "libslic3r/Geometry.hpp"
 #include "libslic3r/GCode.hpp"
 #include "libslic3r/MeshRepair.hpp"
@@ -1586,6 +1587,22 @@ int CLI::run(int argc, char **argv)
         // If started without a parameter, consider it to be OK, otherwise report an error code (no action etc).
         return (argc == 0) ? 0 : 1;
 #endif // SLIC3R_GUI
+    }
+
+    // The schema comes from the definitions of the settings alone, so it needs no input file and nothing else runs.
+    if (std::find(m_actions.begin(), m_actions.end(), "export_preset_schema") != m_actions.end()) {
+        const std::string &schema_file = m_config.opt_string("export_preset_schema");
+        if (schema_file == "-") {
+            boost::nowide::cout << preset_json_schema() << std::endl;
+            return 0;
+        }
+        boost::nowide::ofstream out(schema_file, std::ios::out | std::ios::trunc);
+        out << preset_json_schema() << std::endl;
+        if (!out.good()) {
+            boost::nowide::cerr << "Cannot write " << schema_file << std::endl;
+            return 1;
+        }
+        return 0;
     }
 
     // Setup logging for CLI
