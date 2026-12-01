@@ -66,6 +66,7 @@
 #include <functional>
 #include <wx/colour.h>
 #include <wx/mousestate.h>
+#include <wx/imagbmp.h>
 #include <string_view>
 #include "slic3r/GUI/Selection.hpp"
 #include "GLCanvas3D.hpp"

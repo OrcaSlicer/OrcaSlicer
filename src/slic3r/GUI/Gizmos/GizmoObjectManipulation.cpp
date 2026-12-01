@@ -36,6 +36,10 @@
 #include "slic3r/GUI/GUI_Geometry.hpp"
 #include <vector>
 #include <string_view>
+#include <array>
+#include <initializer_list>
+#include <optional>
+#include <wx/defs.h>
 #include "libslic3r/Color.hpp"
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/TriangleMesh.hpp"
