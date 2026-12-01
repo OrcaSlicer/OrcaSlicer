@@ -6,6 +6,7 @@
 #include "OrcaCloudServiceAgent.hpp"
 #include "OrcaMqttConnection.hpp"
 #include "PrinterCommLogger.hpp"
+#include "PrinterSequenceIds.hpp"
 #include "bambu_networking.hpp"
 
 #include <boost/algorithm/string.hpp>
@@ -19,6 +20,7 @@
 #include <boost/asio/error.hpp>
 #include <boost/filesystem.hpp>
 #include <boost/filesystem/operations.hpp>
+#include <boost/format.hpp>
 #include <boost/log/trivial.hpp>
 #include <boost/property_tree/ptree.hpp>
 #include <boost/property_tree/xml_parser.hpp>
@@ -65,6 +67,10 @@ struct OrcaDeviceCapabilities
     bool fms = false;
     bool filament_slots = false;
     bool filament_mapping = false;
+    // Whether a get_capabilities reply was received. An empty supported_commands from a
+    // printer that did answer means "advertises nothing", which is not the same as "we
+    // have not asked yet", and the two take different fallbacks.
+    bool manifest_seen = false;
     std::set<std::string> supported_commands;
 };
 
@@ -158,17 +164,14 @@ std::string http_origin_from_lan_ws(const std::string& ws_url)
     return s;
 }
 
-// print.gcode_file and files.* are non-idempotent and OrcaSonar replays a cached
-// response for a reused (namespace, command, sequence_id). Seed from a
-// high-resolution wall clock so a fast restart cannot reissue an id a prior run
-// used, then bump once per call within a run.
+// Number for one print.gcode_file or files.* request. These draw from the same
+// process-wide counter as every other command, so the number stays in the
+// 20000-29999 band the protocol reserves for this app. A counter seeded from the
+// clock produced 19-digit ids, and the Cloud relay drops a sequence_id that is
+// not 1-16 digits, which lost the request without an error.
 std::string next_command_sequence_id()
 {
-    static std::atomic<uint64_t> counter{[] {
-        const auto now = std::chrono::system_clock::now().time_since_epoch();
-        return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(now).count());
-    }()};
-    return std::to_string(counter.fetch_add(1, std::memory_order_relaxed));
+    return std::to_string(PrinterSequenceIds::shared().next());
 }
 
 static constexpr const char* ORCASONAR_FALLBACK = "orcasonar";
@@ -667,6 +670,7 @@ std::string OrcaPrinterAgent::merge_capabilities(const std::string& dev_id, cons
         // Connector capabilities are retained per device for command dispatch
         // and GUI capability queries. A fresh reply replaces stale support.
         OrcaDeviceCapabilities device_capabilities;
+        device_capabilities.manifest_seen = true;
         auto parse_features = [&device_capabilities](const nlohmann::json& features) {
             if (!features.is_object())
                 return;
@@ -890,17 +894,29 @@ int OrcaPrinterAgent::prepare_outgoing_request(const std::string& dev_id, const 
 
 int OrcaPrinterAgent::command_ams_refresh_rfid(std::string dev_id, int ams_id, int tray_id, int sequence_id, bool lan_mode)
 {
-    (void) ams_id;
-    // int tray_number = 0;
-    // if (!parse_nonnegative_command_id(tray_id, tray_number)) {
-    //     BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: invalid RFID tray id=" << tray_id;
-    //     return BAMBU_NETWORK_ERR_INVALID_HANDLE;
-    // }
+    // The wire field is one flat index, 4 * ams_id + slot_id, not the pair. The caller
+    // passes a negative ams_id when it has already computed the flat index itself.
+    // A negative slot must be refused even then: 4 * ams_id + (small negative) can land
+    // on a real tray, and the daemon only checks the result for being non-negative.
+    int64_t flat_index = tray_id;
+    if (ams_id >= 0) {
+        if (tray_id < 0) {
+            BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: refusing ams_get_rfid, negative slot id ams_id=" << ams_id
+                                       << " slot_id=" << tray_id;
+            return BAMBU_NETWORK_ERR_INVALID_HANDLE;
+        }
+        flat_index = static_cast<int64_t>(ams_id) * 4 + tray_id;
+    }
+    if (flat_index < 0) {
+        BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: refusing ams_get_rfid, negative tray index ams_id=" << ams_id
+                                   << " slot_id=" << tray_id;
+        return BAMBU_NETWORK_ERR_INVALID_HANDLE;
+    }
 
     nlohmann::json j;
     j["print"]["command"]     = "ams_get_rfid";
     j["print"]["sequence_id"] = std::to_string(sequence_id);
-    j["print"]["tray_id"]     = tray_id;
+    j["print"]["tray_id"]     = flat_index;
     return route_send(lan_mode, dev_id, j.dump());
 }
 
@@ -969,20 +985,23 @@ int OrcaPrinterAgent::command_go_home(std::string dev_id, bool is_printing, bool
 
 int OrcaPrinterAgent::command_set_bed(std::string dev_id, int temp, bool /*supports_mqtt_bed_ctrl*/, int sequence_id, bool lan_mode)
 {
-    nlohmann::json j;
-    j["print"]["command"]     = "set_bed_temp";
-    j["print"]["sequence_id"] = std::to_string(sequence_id);
-    j["print"]["temp"]        = temp;
-    return route_send(lan_mode, dev_id, j.dump());
-}
+    // supports_mqtt_bed_ctrl is a Bambu fun-flags bit, and an Orca printer never sets it,
+    // so it cannot decide this. Use what the connector advertises instead: send
+    // set_bed_temp when the manifest lists it, and the M140 fallback when a manifest was
+    // received and does not. Before any manifest, keep set_bed_temp, which every
+    // OrcaSonar build accepts.
+    const OrcaDeviceCapabilities caps = capabilities_for(dev_id);
+    const bool use_bed_command = !caps.manifest_seen || caps.supported_commands.count("print.set_bed_temp") != 0;
 
-int OrcaPrinterAgent::command_set_nozzle(std::string dev_id, int temp, int sequence_id, bool lan_mode)
-{
     nlohmann::json j;
-    j["print"]["command"]        = "set_nozzle_temp";
-    j["print"]["sequence_id"]    = std::to_string(sequence_id);
-    j["print"]["extruder_index"] = 0;
-    j["print"]["target_temp"]    = temp;
+    j["print"]["sequence_id"] = std::to_string(sequence_id);
+    if (use_bed_command) {
+        j["print"]["command"] = "set_bed_temp";
+        j["print"]["temp"]    = temp;
+    } else {
+        j["print"]["command"] = "gcode_line";
+        j["print"]["param"]   = (boost::format("M140 S%1%\n") % temp).str();
+    }
     return route_send(lan_mode, dev_id, j.dump());
 }
 
@@ -1427,7 +1446,28 @@ int OrcaPrinterAgent::route_send(bool is_lan, const std::string& dev_id, const s
         BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: refusing unsupported command " << command << " for dev_id=" << dev_id;
         return prepare_rc;
     }
-    OrcaMqttConnection* conn = get_appropriate_mqtt_connection(is_lan);
+    // Held for the whole send: a racing disconnect must not free the connection mid-publish,
+    // and a LAN session belongs to exactly one printer. Publishing through it for another
+    // dev_id would otherwise reach a different printer, so refuse that instead.
+    // Only m_lan_dev_id is checked, not m_current_connection: switching printers disconnects
+    // the previous LAN one, so a set id means the session is the live one. send_files_request
+    // also checks the flag; this path does not need to.
+    std::shared_ptr<OrcaMqttConnection> lan_conn;
+    OrcaMqttConnection*                 conn = nullptr;
+    {
+        std::lock_guard<std::mutex> l(state_mutex);
+        if (is_lan) {
+            if (m_lan_dev_id != dev_id) {
+                BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent::route_send refusing LAN send: session belongs to dev_id="
+                                           << m_lan_dev_id << ", request is for dev_id=" << dev_id;
+                return BAMBU_NETWORK_ERR_INVALID_HANDLE;
+            }
+            lan_conn = lan_mqtt_connection;
+            conn     = lan_conn.get();
+        }
+    }
+    if (!is_lan)
+        conn = get_appropriate_mqtt_connection(/*is_lan=*/false);
     if (!conn)
         return BAMBU_NETWORK_ERR_INVALID_HANDLE;
     const bool queued = conn->send_request(dev_id, prepared);
@@ -1507,6 +1547,28 @@ int OrcaPrinterAgent::bind_detect(std::string dev_ip, std::string /*sec_link*/, 
     detect.result_msg   = "";
     BOOST_LOG_TRIVIAL(info) << "OrcaPrinterAgent::bind_detect: found OrcaSonar dev_id=" << device_id << " at " << host << ":" << port;
     return BAMBU_NETWORK_SUCCESS;
+}
+
+int OrcaPrinterAgent::bind(std::string dev_ip, std::string dev_id, std::string dev_model, std::string sec_link,
+                            std::string timezone, bool improved, OnUpdateStatusFn update_fn)
+{
+    (void) dev_ip; (void) dev_model; (void) sec_link; (void) timezone; (void) improved; (void) update_fn;
+    // Pairing happens on the printer itself, so there is nothing for this dialog to do.
+    // The interface default answers success, which made the caller report a binding that
+    // never happened. The dialog shows its generic failure text for this code.
+    BOOST_LOG_TRIVIAL(info) << "OrcaPrinterAgent: bind is not part of OrcaSonar; pair the printer on the device"
+                            << " dev_id=" << dev_id;
+    return BAMBU_NETWORK_ERR_BIND_FAILED;
+}
+
+int OrcaPrinterAgent::request_bind_ticket(std::string* ticket)
+{
+    // OrcaCloud signs in with a browser flow, so it has no bind ticket to hand out. The
+    // interface default returned success with an empty ticket and the caller built a
+    // sign-in URL ending in "&ticket=".
+    if (ticket)
+        ticket->clear();
+    return -1;
 }
 
 int OrcaPrinterAgent::set_server_callback(OnServerErrFn fn)

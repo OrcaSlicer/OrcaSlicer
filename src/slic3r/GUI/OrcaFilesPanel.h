@@ -47,6 +47,10 @@ private:
     ImageGrid* m_image_grid = nullptr;
     boost::shared_ptr<RemoteFileGridModel> m_model;
     std::string m_device_id;
+    // "lan" or "cloud": the transport the selected printer is reached over. A print
+    // started from this list must take the same one; the panel only lists files it
+    // read over that transport.
+    std::string m_connection_type;
     FileGridGroup m_group_mode = FileGridGroup::All;
 };
 

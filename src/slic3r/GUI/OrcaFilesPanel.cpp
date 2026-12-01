@@ -152,7 +152,7 @@ OrcaFilesPanel::OrcaFilesPanel(wxWindow* parent)
             PrintParams params;
             params.dev_id          = m_device_id;
             params.dst_file        = path;
-            params.connection_type = "lan";
+            params.connection_type = m_connection_type;
             if (agent->start_sdcard_print(params, {}, {}) != BAMBU_NETWORK_SUCCESS)
                 MessageDialog(this, _L("Failed to start the print job."), _L("Print file"),
                               wxOK | wxICON_ERROR).ShowModal();
@@ -173,10 +173,12 @@ OrcaFilesPanel::~OrcaFilesPanel()
 void OrcaFilesPanel::UpdateByObj(MachineObject* obj)
 {
     const std::string device_id = obj ? obj->get_dev_id() : std::string();
-    if (device_id == m_device_id)
+    const std::string connection_type = obj ? obj->connection_type() : std::string();
+    if (device_id == m_device_id && connection_type == m_connection_type)
         return;
 
     m_device_id = device_id;
+    m_connection_type = connection_type;
     if (m_model)
         m_model->SetStatusHandler({});
     if (m_model)
