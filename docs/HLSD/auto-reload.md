@@ -385,7 +385,8 @@ are built and tested, and polling would only add latency to the local case.
   paint-loss confirm block, `maybe_auto_slice_after_reload()`, `slice_after_reload()`.
 - [MainFrame.cpp](../../src/slic3r/GUI/MainFrame.cpp) — `slice_current_plate()`, shared
   by Cmd/Ctrl+R and the watcher's auto-slice.
-- [Preferences.cpp](../../src/slic3r/GUI/Preferences.cpp) — the three checkboxes;
+- [PreferenceOps.cpp](../../src/slic3r/GUI/Operations/PreferenceOps.cpp) — the three checkboxes and the
+  watch refresh when auto-reload is toggled;
   [AppConfig.cpp](../../src/libslic3r/AppConfig.cpp) — their defaults.
 - [tests/slic3rutils/test_source_file_watcher.cpp](../../tests/slic3rutils/test_source_file_watcher.cpp) —
   the watcher's stamp comparison (including a same-size rewrite within one second),
