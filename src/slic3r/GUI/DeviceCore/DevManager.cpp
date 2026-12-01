@@ -409,9 +409,13 @@ namespace Slic3r
                 /* ip changed */
                 obj = it->second;
                 // An unowned entry takes the finder as its owner; its model was not advertised by it.
-                if (obj->printer_agent_id != agent_id)
+                if (obj->printer_agent_id != agent_id) {
                     obj->printer_model_advertised = false;
+                    obj->reported_printer_model.clear();
+                }
                 obj->printer_agent_id = agent_id;
+                if (model_report_present)
+                    obj->reported_printer_model = printer_type_str;
                 const bool model_changed =
                     model_report_present &&
                     (clear_printer_model ? (!obj->printer_type.empty() || obj->printer_model_advertised)
@@ -496,6 +500,7 @@ namespace Slic3r
                 obj->printer_agent_id          = agent_id;
                 obj->printer_type              = reported_printer_type;
                 obj->printer_model_advertised  = !reported_printer_type.empty();
+                obj->reported_printer_model    = printer_type_str;
                 if (clear_printer_model)
                     BOOST_LOG_TRIVIAL(warning) << "Printer identity: unrecognized advertised model, leaving printer_type unknown: "
                                                << printer_type_str;
@@ -555,8 +560,10 @@ namespace Slic3r
             // insert_local_device is called by the active agent, so a reused entry must follow
             // that agent as well; otherwise the agent-scoped printer list hides it.
             agent_changed         = obj->printer_agent_id != owner;
-            if (agent_changed)
+            if (agent_changed) {
                 obj->printer_model_advertised = false;
+                obj->reported_printer_model.clear();
+            }
             obj->printer_agent_id = owner;
         } else {
             obj = new MachineObject(this, m_agent, machine.dev_name, machine.dev_id, machine.dev_ip);
@@ -573,6 +580,7 @@ namespace Slic3r
             if (model_advertised) {
                 obj->printer_type             = resolved_model;
                 obj->printer_model_advertised = !resolved_model.empty();
+                obj->reported_printer_model   = machine.printer_type;
             } else {
                 obj->printer_type             = resolved_model.empty() ? machine.printer_type : resolved_model;
                 obj->printer_model_advertised = false;
@@ -1271,6 +1279,7 @@ namespace Slic3r
                             const std::string resolved_model = DevPrinterConfigUtil::resolve_printer_model_id(printer_type);
                             obj->printer_type             = resolved_model;
                             obj->printer_model_advertised = !resolved_model.empty();
+                            obj->reported_printer_model   = printer_type;
                         }
                     }
                     if (!elem["task_status"].is_null())

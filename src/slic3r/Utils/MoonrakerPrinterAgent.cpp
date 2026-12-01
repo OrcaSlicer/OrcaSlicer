@@ -626,6 +626,7 @@ void apply_printer_identity_to(MachineObject* obj, const std::string& advertised
     if (!obj)
         return;
 
+    obj->reported_printer_model    = advertised_model;
     const std::string model_id     = DevPrinterConfigUtil::resolve_printer_model_id(advertised_model);
     const bool        advertised   = !model_id.empty();
     const std::string printer_type = advertised ? model_id : std::string();

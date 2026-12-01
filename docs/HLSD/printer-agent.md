@@ -117,16 +117,23 @@ a printer preset, on returning to Prepare, on loading a project) do not run for 
 
 A printer of another model than the preset's, where a vendor profile offers that model, is not synced
 into the preset: the question offers to switch to the printer's own preset instead (`plan_sync_switch()`
-in `DevSyncSwitch.h` decides). The model is looked up by the id the printer reports against each vendor
-model's `model_id`, among the vendors loaded and then among every vendor the app ships. Installed, the
-target is that model's system preset with the printer's nozzle diameter, or its default nozzle variant
-when that diameter is not installed; the question names it and keeps the agent line and Device Page.
-Not installed, a Yes/No question offers to install the model with the printer's nozzle (or the default
-one) through `Ops::install_printers()`, after the unsaved-changes prompt, since the install reloads the
-presets. On Yes the preset is selected, and a Cancel of its unsaved-changes prompt, a No, or a failed
-install syncs nothing. The sync then runs as for a printer of the preset's model, so its usual popup and
-filament offer follow; an agent that still differs keeps its consent and best-effort report. The
-best-effort sync below remains for the other differences: the agent alone, an unidentified model, a
+in `DevSyncSwitch.h` decides). The agents resolve a reported model against the installed vendors and
+leave `printer_type` empty when none knows it, so `MachineObject::reported_printer_model` keeps the id as
+the printer reported it; such a printer counts as an unknown model, not an unidentified one. The id is
+matched against each vendor model's `model_id` among the vendors loaded and, only when none of them has
+it, among every vendor the app ships (read on the UI thread behind a busy cursor). Where models share an
+id, the one whose name the printer reports wins, then an installed one, then the first in profile order.
+The nozzle is the printer's diameter where the model has it, else the default variant (0.4,
+`PresetBundle::ORCA_DEFAULT_PRINTER_VARIANT`) where the model has it, else its first variant; a switch
+takes only an installed variant, falling back to the first installed one. Installed, the question names
+the target preset and keeps the agent line and Device Page. Not installed, a Yes/No question offers to
+install the model with that nozzle through `Ops::install_printers()`, after the unsaved-changes prompt,
+since the install reloads the presets; the model registry is then refreshed so the printer resolves
+against the new vendor. On Yes the preset is selected. A No, a Cancel of an unsaved-changes prompt, a
+failed install, a preset not found or not selected, or a change of print target syncs nothing, and all
+but the No and Cancel say why. The sync then runs as for a printer of the preset's model, so its usual
+popup and filament offer follow; an agent that still differs keeps its consent and best-effort report.
+The best-effort sync below remains for the other differences: the agent alone, an unidentified model, a
 model no vendor offers, or a preset whose model no installed profile knows.
 
 On Yes, each item syncs on a best-effort basis. The nozzle diameter comes from the preset's variant that

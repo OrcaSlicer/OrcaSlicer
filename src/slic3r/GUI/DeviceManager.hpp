@@ -252,6 +252,9 @@ public:
     // advertised, not from a preset or a manual entry. Saved types load unverified.
     bool printer_model_advertised = false;
     bool has_advertised_printer_model() const { return printer_model_advertised && !printer_type.empty(); }
+    // The model id the printer itself last reported, as reported, whether or not an installed vendor knows it (when
+    // none does, printer_type stays empty); empty when it reported none. A sync can offer to install its vendor.
+    std::string reported_printer_model;
 
     // id of the IPrinterAgent that was used to discover or bind this device (IPrinterAgent::get_agent_info().id,
     // e.g. "bbl"), stamped at creation time — not derived from get_agent(), since m_agent is a single

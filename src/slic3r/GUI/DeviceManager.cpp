@@ -3693,6 +3693,7 @@ int MachineObject::parse_json(std::string tunnel, std::string payload, bool key_
                                     BOOST_LOG_TRIVIAL(warning) << "Printer identity: status reported an unrecognized model: " << reported_type;
                                 printer_type             = resolved_type;
                                 printer_model_advertised = !resolved_type.empty();
+                                reported_printer_model   = reported_type;
                             }
                         }
 
