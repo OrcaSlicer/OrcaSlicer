@@ -797,6 +797,7 @@ struct ExtruderGroup : StaticBox
         wxStaticBitmap *diameter_badge = nullptr;
         bool nozzle_synced = false;
         ComboBox * flow           = nullptr;
+        bool flow_synced = false;
         wxBoxSizer *row_sizer     = nullptr; // the row's line, moved between the two columns as needed
     };
 
@@ -866,6 +867,8 @@ struct ExtruderGroup : StaticBox
     // it: the diameter belongs to the machine variant the printer preset selects, not to the extruder.
     void   SetRowDiameters(const std::vector<double> &diameters);
     void   SetNozzleSynced(size_t row, bool synced);
+    void   SetFlowSynced(size_t row, bool synced);
+    // Clears the nozzle and flow marks of every row.
     void   ClearNozzleSynced();
 
     NozzleRow create_nozzle_row();
@@ -933,6 +936,15 @@ struct ExtruderGroup : StaticBox
 
 // A step a consented sync from an incompatible printer left out, and why.
 enum class SyncSkip { None, ExtruderCount, MultiNozzle };
+
+// How one preset extruder compares with the connected printer. Flow is compared only with printer agents on and on a
+// printer that reports a flow type; AMS counts apply only to a two-extruder preset, the only one a sync writes them to.
+struct ExtruderSyncState
+{
+    bool nozzle_reported = false, nozzle_synced = false;
+    bool flow_reported = false, flow_synced = true;
+    bool ams_applicable = false, ams_synced = false;
+};
 
 struct Sidebar::priv
 {
@@ -1091,6 +1103,17 @@ struct Sidebar::priv
     MachineObject *switch_consented_diameters(const std::vector<std::pair<ComboBox *, double>> &sides, bool single);
     // Switch to the printer preset offering `diameter`.
     bool switch_diameter_to(const wxString &diameter);
+    // The device's AMS units bound to one preset extruder, and whether they confirm its saved counts.
+    struct ExtruderAmsUnits
+    {
+        std::vector<DevAms *> four_slot;
+        std::vector<DevAms *> one_slot;
+        bool                  confirmed = false;
+    };
+    // Compares the edited preset and project with `obj`, one state per preset extruder; empty when they cannot be
+    // compared (no device information, another extruder count, unmapped sides). `ams_units`, when given, receives each
+    // extruder's live units.
+    std::vector<ExtruderSyncState> compare_sync(const MachineObject *obj, std::vector<ExtruderAmsUnits> *ams_units = nullptr);
     void update_sync_status(const MachineObject* obj);
 
     // Filament Track Switch (H2-family accessory): true only when the connected printer is the
@@ -2043,10 +2066,20 @@ void ExtruderGroup::SetNozzleSynced(size_t row, bool synced)
     }
 }
 
+void ExtruderGroup::SetFlowSynced(size_t row, bool synced)
+{
+    if (row < rows.size()) {
+        rows[row].flow_synced = synced;
+        rows[row].flow->ShowCornerBadge(synced && IsNozzleRowVisible(row));
+    }
+}
+
 void ExtruderGroup::ClearNozzleSynced()
 {
-    for (size_t i = 0; i < rows.size(); ++i)
+    for (size_t i = 0; i < rows.size(); ++i) {
         SetNozzleSynced(i, false);
+        SetFlowSynced(i, false);
+    }
 }
 
 void ExtruderGroup::update_row_widths()
@@ -2137,6 +2170,7 @@ void ExtruderGroup::apply_nozzle_row_visibility()
             combo_diameter->ShowCornerBadge(show && rows[i].nozzle_synced);
         else
             rows[i].diameter_badge->Show(show && rows[i].nozzle_synced);
+        rows[i].flow->ShowCornerBadge(show && rows[i].flow_synced);
         // The flow combo's own visibility follows its choices and the selected row, see update_extruder_variant.
         rows[i].flow->Show(show && rows[i].flow->GetCount() > 0);
     }
@@ -3252,71 +3286,15 @@ bool Sidebar::priv::sync_extruder_list(bool &only_external_material, bool is_man
     return true;
 }
 
-void Sidebar::priv::update_sync_status(const MachineObject *obj)
+std::vector<ExtruderSyncState> Sidebar::priv::compare_sync(const MachineObject *obj, std::vector<ExtruderAmsUnits> *ams_units)
 {
-    StateColor not_synced_colour(std::pair<wxColour, int>(wxColour("#009688"), StateColor::Normal));
-    auto clear_all_sync_status = [this]() {
-        panel_printer_preset->ShowBadge(false);
-        panel_printer_bed->ShowBadge(false);
-        panel_nozzle_dia->ShowBadge(false); // ORCA add support for nozzle sync
-        left_extruder->ClearNozzleSynced();
-        right_extruder->ClearNozzleSynced();
-        single_extruder->ClearNozzleSynced();
-        left_extruder->ShowBadge(false);
-        left_extruder->sync_ams(nullptr, {}, {});
-        right_extruder->ShowBadge(false);
-        right_extruder->sync_ams(nullptr, {}, {});
-        single_extruder->ShowBadge(false);
-        single_extruder->sync_ams(nullptr, {}, {}, true);
-        update_extruder_separator_icon(false, false);
-        //btn_sync_printer->SetBorderColor(not_synced_colour);
-        //btn_sync_printer->SetIcon("printer_sync");
-        m_printer_bbl_sync->SetBitmap_("printer_sync_not");
-    };
-
-    if (!obj || !obj->is_info_ready()) {
-        clear_all_sync_status();
-        return;
-    }
-
-    // Orca: replaces BBS's reset_fila_switch hook on DeviceManager::OnSelectedMachineChanged (absent
-    // in Orca). Selection/MQTT updates all funnel through here, so a change of the selected device id
-    // resets the switcher icon and the once-per-session not-ready warning for the new printer.
-    const std::string cur_dev_id = obj->get_dev_id();
-    if (cur_dev_id != last_sync_dev_id) {
-        last_sync_dev_id = cur_dev_id;
-        update_extruder_separator_icon(false, false);
-        fila_switch_warning_shown = false;
-    }
-
     PresetBundle *preset_bundle = wxGetApp().preset_bundle;
-    if (!preset_bundle) {
-        clear_all_sync_status();
-        return;
-    }
-
-    bool printer_synced = false;
-    // 1. update printer status
-    const Preset &cur_preset = wxGetApp().preset_bundle->printers.get_edited_preset();
-    if (!obj->has_advertised_printer_model()) {
-        // The printer model is optional. Do not touch the AMS/extruder sync state; only the
-        // printer-preset badge stays unconfirmed.
-        panel_printer_preset->ShowBadge(false);
-        wxGetApp().plater()->sidebar().udpate_combos_filament_badge();
-    } else if (DevPrinterConfigUtil::is_optional_printer_model_id(obj->printer_type)) {
-        clear_all_sync_status();
-        return;
-    } else if (preset_bundle && preset_bundle->printers.get_edited_preset().get_printer_type(preset_bundle) == obj->get_show_printer_type()) {
-        panel_printer_preset->ShowBadge(true);
-        printer_synced = true;
-
-        wxGetApp().plater()->sidebar().udpate_combos_filament_badge();
-    } else {
-        clear_all_sync_status();
-
-        wxGetApp().plater()->sidebar().clear_combos_filament_badge();
-        return;
-    }
+    if (!obj || !obj->is_info_ready() || !preset_bundle)
+        return {};
+    const int extruder_nums = preset_bundle->get_printer_extruder_count();
+    if (extruder_nums != obj->GetExtderSystem()->GetTotalExtderCount() ||
+        (extruder_nums == 2 && !has_generic_dual_sides(*preset_bundle)))
+        return {};
 
     struct ExtruderInfo
     {
@@ -3329,6 +3307,8 @@ void Sidebar::priv::update_sync_status(const MachineObject *obj)
         std::map<int, int> ams_slot_counts;
         std::vector<DevAms *> ams_v4;
         std::vector<DevAms *> ams_v1;
+        // The device's flow type as a volume type, set only when it is compared.
+        std::optional<NozzleVolumeType> volume_type;
 
         bool same_ams(const ExtruderInfo &other) const
         {
@@ -3347,48 +3327,16 @@ void Sidebar::priv::update_sync_status(const MachineObject *obj)
                std::fabs(left.diameter - right.diameter) < EPSILON && is_same_nozzle_type;
     };
 
-    // 2. update extruder status
-    int extruder_nums = preset_bundle->get_printer_extruder_count();
     const bool generic_vendor = !preset_bundle->is_bbl_vendor();
-    // More than two tools show one indexed card at a time.
     const bool generic_multi_tool = extruder_nums > 2;
-    if (extruder_nums != obj->GetExtderSystem()->GetTotalExtderCount()) {
-        // A count mismatch means the card cannot be trusted. Clear the previous device's previews
-        // and make sure the selected tool still exists instead of keeping a stale card.
-        clear_all_sync_status();
-        if (generic_multi_tool) {
-            update_tool_selector(extruder_nums, true);
-            single_extruder->SetVisibleNozzleRow(selected_tool);
-        }
-        return;
-    }
-    if (extruder_nums == 2 && !has_generic_dual_sides(*preset_bundle)) {
-        clear_all_sync_status();
-        return;
-    }
-
-    // For exactly two tools the cards are physical sides. Resolve the preset that drives each side
-    // through the display order and the preset's logical-to-physical map. Any other count keeps the
-    // existing card/order handling below.
     int left_preset = -1, right_preset = -1;
     const std::vector<int> extruder_map = sidebar_dual_tool_device_map(*preset_bundle, obj);
     const bool dual_physical_sides = extruder_nums == 2 &&
                                      dual_tool_preset_sides(obj, extruder_map, left_preset, right_preset);
-
-    // Filament Track Switch: only ever surfaced on multi-extruder machines. When installed, tip/warn
-    // and show the status icon (green ready / red not-calibrated); when absent the icon stays hidden.
-    // Inert on any printer without a switch: GetFilaSwitch()->IsInstalled() is false.
     const bool fila_switch_flag = is_fila_switch_ready();
-    if (extruder_nums > 1) {
-        auto fila_switch = obj->GetFilaSwitch();
-        if (fila_switch->IsInstalled()) {
-            show_filament_switcher_dialog(fila_switch->IsReady(), false);
-            update_extruder_separator_icon(true, fila_switch->IsReady());
-        } else {
-            update_extruder_separator_icon(false, false);
-            fila_switch_warning_shown = false;
-        }
-    }
+    // Flow is compared only with printer agents on and on a printer that reports it.
+    const DeviceManager *devices = wxGetApp().getDeviceManager();
+    const bool compare_flow = devices != nullptr && devices->cross_agent_selection() && obj->is_nozzle_flow_type_supported();
 
     std::vector<ExtruderInfo> extruder_infos(extruder_nums);
     std::vector<int> nozzle_volume_types = wxGetApp().preset_bundle->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type")->values;
@@ -3450,8 +3398,14 @@ void Sidebar::priv::update_sync_status(const MachineObject *obj)
     const auto& extruders = obj->GetExtderSystem()->GetExtruders();
     for (const DevExtder &extruder : extruders) {
         //machine_extruder_infos[extruder.GetExtId()].nozzle_volue_type = int(extruder.GetNozzleFlowType()) - 1;
-        if (extruder.GetExtId() >= 0 && extruder.GetExtId() < int(machine_extruder_infos.size()))
-            machine_extruder_infos[extruder.GetExtId()].diameter = extruder.GetNozzleDiameter();
+        if (extruder.GetExtId() >= 0 && extruder.GetExtId() < int(machine_extruder_infos.size())) {
+            ExtruderInfo &info = machine_extruder_infos[extruder.GetExtId()];
+            info.diameter = extruder.GetNozzleDiameter();
+            // The flow type a sync would write: Standard for a 0.2 nozzle, as sync_extruder_list() does.
+            if (compare_flow && extruder.GetNozzleFlowType() != NozzleFlowType::NONE_FLOWTYPE)
+                info.volume_type = std::fabs(info.diameter - 0.2) > EPSILON ? DevNozzle::ToNozzleVolumeType(extruder.GetNozzleFlowType()) :
+                                                                              NozzleVolumeType::nvtStandard;
+        }
     }
     for (auto &item : obj->GetFilaSystem()->GetAmsList()) {
         auto add_to_extruder = [&machine_extruder_infos, &ams_topology_usable, generic_vendor](DevAms *ams, int extruder_id) {
@@ -3548,26 +3502,175 @@ void Sidebar::priv::update_sync_status(const MachineObject *obj)
         std::reverse(machine_extruder_infos.begin(), machine_extruder_infos.end());
     }
 
-    std::vector<bool> extruder_synced(extruder_nums, false);
-    std::vector<bool> nozzle_synced(extruder_nums, false);
-    std::vector<bool> ams_synced(extruder_nums, false);
-    std::vector<bool> ams_badge(extruder_nums, false);
+    std::vector<ExtruderSyncState> states(extruder_nums);
+    if (ams_units)
+        ams_units->assign(extruder_nums, {});
     for (size_t i = 0; i < extruder_infos.size(); ++i) {
-        nozzle_synced[i] = is_same_nozzle_info(extruder_infos[i], machine_extruder_infos[i]);
-        ams_synced[i] = extruder_infos[i].same_ams(machine_extruder_infos[i]);
-        // An empty list can mean either no AMS or topology not yet received. Only show the card
-        // badge when at least one bound live unit confirms this tool's matching saved counts.
-        ams_badge[i] = ams_topology_usable && i < extruder_ams_counts.size() &&
-                       (!machine_extruder_infos[i].ams_v4.empty() || !machine_extruder_infos[i].ams_v1.empty()) &&
-                       ams_synced[i];
-        const float device_diameter = machine_extruder_infos[i].diameter;
-        const bool nozzle_reported = std::isfinite(device_diameter) && device_diameter > 0;
-        extruder_synced[i] = (!nozzle_reported || nozzle_synced[i]) && ams_synced[i];
+        ExtruderSyncState &state = states[i];
+        const ExtruderInfo &device = machine_extruder_infos[i];
+        state.nozzle_synced = is_same_nozzle_info(extruder_infos[i], device);
+        state.nozzle_reported = std::isfinite(device.diameter) && device.diameter > 0;
+        state.flow_reported = device.volume_type.has_value();
+        state.flow_synced = !state.flow_reported ||
+                            (i < nozzle_volume_types.size() && NozzleVolumeType(nozzle_volume_types[i]) == *device.volume_type);
+        // AMS counts are synced only on a two-extruder preset.
+        state.ams_applicable = extruder_nums == 2;
+        state.ams_synced = extruder_infos[i].same_ams(device);
+        if (ams_units) {
+            ExtruderAmsUnits &units = (*ams_units)[i];
+            units.four_slot = device.ams_v4;
+            units.one_slot = device.ams_v1;
+            // An empty list can mean either no AMS or topology not yet received. Only show the card
+            // badge when at least one bound live unit confirms this tool's matching saved counts.
+            units.confirmed = ams_topology_usable && i < extruder_ams_counts.size() &&
+                              (!device.ams_v4.empty() || !device.ams_v1.empty()) && state.ams_synced;
+        }
     }
+    return states;
+}
+
+void Sidebar::priv::update_sync_status(const MachineObject *obj)
+{
+    StateColor not_synced_colour(std::pair<wxColour, int>(wxColour("#009688"), StateColor::Normal));
+    auto clear_all_sync_status = [this]() {
+        panel_printer_preset->ShowBadge(false);
+        panel_printer_bed->ShowBadge(false);
+        panel_nozzle_dia->ShowBadge(false); // ORCA add support for nozzle sync
+        left_extruder->ClearNozzleSynced();
+        right_extruder->ClearNozzleSynced();
+        single_extruder->ClearNozzleSynced();
+        left_extruder->ShowBadge(false);
+        left_extruder->sync_ams(nullptr, {}, {});
+        right_extruder->ShowBadge(false);
+        right_extruder->sync_ams(nullptr, {}, {});
+        single_extruder->ShowBadge(false);
+        single_extruder->sync_ams(nullptr, {}, {}, true);
+        update_extruder_separator_icon(false, false);
+        //btn_sync_printer->SetBorderColor(not_synced_colour);
+        //btn_sync_printer->SetIcon("printer_sync");
+        m_printer_bbl_sync->SetBitmap_("printer_sync_not");
+    };
+
+    if (!obj || !obj->is_info_ready()) {
+        clear_all_sync_status();
+        return;
+    }
+
+    // Orca: replaces BBS's reset_fila_switch hook on DeviceManager::OnSelectedMachineChanged (absent
+    // in Orca). Selection/MQTT updates all funnel through here, so a change of the selected device id
+    // resets the switcher icon and the once-per-session not-ready warning for the new printer.
+    const std::string cur_dev_id = obj->get_dev_id();
+    if (cur_dev_id != last_sync_dev_id) {
+        last_sync_dev_id = cur_dev_id;
+        update_extruder_separator_icon(false, false);
+        fila_switch_warning_shown = false;
+    }
+
+    PresetBundle *preset_bundle = wxGetApp().preset_bundle;
+    if (!preset_bundle) {
+        clear_all_sync_status();
+        return;
+    }
+
+    bool printer_synced = false;
+    // With printer agents on, a printer of another model keeps the nozzle, flow and AMS marks of what matches;
+    // only the printer-level marks go.
+    const DeviceManager *devices     = wxGetApp().getDeviceManager();
+    const bool           cross_agent = devices != nullptr && devices->cross_agent_selection();
+    bool                 other_model = false;
+    auto show_other_model = [this, &other_model]() {
+        panel_printer_preset->ShowBadge(false);
+        panel_printer_bed->ShowBadge(false);
+        panel_nozzle_dia->ShowBadge(false);
+        update_extruder_separator_icon(false, false);
+        wxGetApp().plater()->sidebar().clear_combos_filament_badge();
+        other_model = true;
+    };
+    // 1. update printer status
+    const Preset &cur_preset = wxGetApp().preset_bundle->printers.get_edited_preset();
+    if (!obj->has_advertised_printer_model()) {
+        // The printer model is optional. Do not touch the AMS/extruder sync state; only the
+        // printer-preset badge stays unconfirmed.
+        panel_printer_preset->ShowBadge(false);
+        wxGetApp().plater()->sidebar().udpate_combos_filament_badge();
+    } else if (DevPrinterConfigUtil::is_optional_printer_model_id(obj->printer_type)) {
+        if (!cross_agent) {
+            clear_all_sync_status();
+            return;
+        }
+        show_other_model();
+    } else if (preset_bundle && preset_bundle->printers.get_edited_preset().get_printer_type(preset_bundle) == obj->get_show_printer_type()) {
+        panel_printer_preset->ShowBadge(true);
+        printer_synced = true;
+
+        wxGetApp().plater()->sidebar().udpate_combos_filament_badge();
+    } else {
+        if (!cross_agent) {
+            clear_all_sync_status();
+
+            wxGetApp().plater()->sidebar().clear_combos_filament_badge();
+            return;
+        }
+        show_other_model();
+    }
+
+    // 2. update extruder status
+    int extruder_nums = preset_bundle->get_printer_extruder_count();
+    // More than two tools show one indexed card at a time.
+    const bool generic_multi_tool = extruder_nums > 2;
+    if (extruder_nums != obj->GetExtderSystem()->GetTotalExtderCount()) {
+        // A count mismatch means the card cannot be trusted. Clear the previous device's previews
+        // and make sure the selected tool still exists instead of keeping a stale card.
+        clear_all_sync_status();
+        if (generic_multi_tool) {
+            update_tool_selector(extruder_nums, true);
+            single_extruder->SetVisibleNozzleRow(selected_tool);
+        }
+        return;
+    }
+    if (extruder_nums == 2 && !has_generic_dual_sides(*preset_bundle)) {
+        clear_all_sync_status();
+        return;
+    }
+
+    // For exactly two tools the cards are physical sides. Resolve the preset that drives each side
+    // through the display order and the preset's logical-to-physical map. Any other count keeps the
+    // existing card/order handling below.
+    int left_preset = -1, right_preset = -1;
+    const std::vector<int> extruder_map = sidebar_dual_tool_device_map(*preset_bundle, obj);
+    const bool dual_physical_sides = extruder_nums == 2 &&
+                                     dual_tool_preset_sides(obj, extruder_map, left_preset, right_preset);
+
+    // Filament Track Switch: only ever surfaced on multi-extruder machines. When installed, tip/warn
+    // and show the status icon (green ready / red not-calibrated); when absent the icon stays hidden.
+    // Inert on any printer without a switch: GetFilaSwitch()->IsInstalled() is false.
+    const bool fila_switch_flag = is_fila_switch_ready();
+    if (extruder_nums > 1 && !other_model) {
+        auto fila_switch = obj->GetFilaSwitch();
+        if (fila_switch->IsInstalled()) {
+            show_filament_switcher_dialog(fila_switch->IsReady(), false);
+            update_extruder_separator_icon(true, fila_switch->IsReady());
+        } else {
+            update_extruder_separator_icon(false, false);
+            fila_switch_warning_shown = false;
+        }
+    }
+
+    std::vector<ExtruderAmsUnits> ams_units;
+    const std::vector<ExtruderSyncState> states = compare_sync(obj, &ams_units);
+    if (states.size() != size_t(extruder_nums)) {
+        clear_all_sync_status();
+        return;
+    }
+    std::vector<bool> extruder_synced(extruder_nums, false);
+    for (size_t i = 0; i < states.size(); ++i)
+        extruder_synced[i] = (!states[i].nozzle_reported || states[i].nozzle_synced) && states[i].ams_synced;
+    auto flow_badge = [&states](int tool) { return states[tool].flow_reported && states[tool].flow_synced; };
     if (extruder_nums == 1) {
-        single_extruder->SetNozzleSynced(0, nozzle_synced[0]);
-        single_extruder->ShowBadge(ams_badge[0]);
-        single_extruder->sync_ams(obj, machine_extruder_infos[0].ams_v4, machine_extruder_infos[0].ams_v1, true);
+        single_extruder->SetNozzleSynced(0, states[0].nozzle_synced);
+        single_extruder->SetFlowSynced(0, flow_badge(0));
+        single_extruder->ShowBadge(ams_units[0].confirmed);
+        single_extruder->sync_ams(obj, ams_units[0].four_slot, ams_units[0].one_slot, true);
     }
     else if (extruder_nums == 2) {
         const int left_tool  = dual_physical_sides ? left_preset : 0;
@@ -3575,20 +3678,24 @@ void Sidebar::priv::update_sync_status(const MachineObject *obj)
         left_extruder->logical_tool  = left_tool;
         right_extruder->logical_tool = right_tool;
         // Each card's nozzle-sync tick follows the preset tool that card edits.
-        left_extruder->SetNozzleSynced(0, nozzle_synced[left_tool]);
-        right_extruder->SetNozzleSynced(0, nozzle_synced[right_tool]);
-        left_extruder->ShowBadge(ams_badge[left_tool]);
-        right_extruder->ShowBadge(ams_badge[right_tool]);
-        left_extruder->sync_ams(obj, machine_extruder_infos[left_tool].ams_v4, machine_extruder_infos[left_tool].ams_v1, true);
-        right_extruder->sync_ams(obj, machine_extruder_infos[right_tool].ams_v4, machine_extruder_infos[right_tool].ams_v1, true);
+        left_extruder->SetNozzleSynced(0, states[left_tool].nozzle_synced);
+        right_extruder->SetNozzleSynced(0, states[right_tool].nozzle_synced);
+        left_extruder->SetFlowSynced(0, flow_badge(left_tool));
+        right_extruder->SetFlowSynced(0, flow_badge(right_tool));
+        left_extruder->ShowBadge(ams_units[left_tool].confirmed);
+        right_extruder->ShowBadge(ams_units[right_tool].confirmed);
+        left_extruder->sync_ams(obj, ams_units[left_tool].four_slot, ams_units[left_tool].one_slot, true);
+        right_extruder->sync_ams(obj, ams_units[right_tool].four_slot, ams_units[right_tool].one_slot, true);
     }
     else if (generic_multi_tool) {
         // Rows remain alive when switching tools, so update every row's nozzle badge.
-        for (size_t i = 0; i < nozzle_synced.size(); ++i)
-            single_extruder->SetNozzleSynced(i, nozzle_synced[i]);
+        for (size_t i = 0; i < states.size(); ++i) {
+            single_extruder->SetNozzleSynced(i, states[i].nozzle_synced);
+            single_extruder->SetFlowSynced(i, flow_badge(int(i)));
+        }
         const size_t tool = size_t(std::clamp(selected_tool, 0, extruder_nums - 1));
-        single_extruder->ShowBadge(ams_badge[tool]);
-        single_extruder->sync_ams(obj, machine_extruder_infos[tool].ams_v4, machine_extruder_infos[tool].ams_v1, true);
+        single_extruder->ShowBadge(ams_units[tool].confirmed);
+        single_extruder->sync_ams(obj, ams_units[tool].four_slot, ams_units[tool].one_slot, true);
     }
 
     StateColor synced_colour(std::pair<wxColour, int>(wxColour("#CECECE"), StateColor::Normal));
