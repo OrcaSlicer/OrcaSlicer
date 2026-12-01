@@ -303,7 +303,8 @@ namespace Slic3r
             std::string bind_state      = j["bind_state"].get<std::string>();
             // An empty dev_type is an agent making no model claim. A nonempty one is a model
             // report: resolve it against installed vendor models. An unrecognized report stays
-            // unknown, so it warns and never blocks, even though the printer named a model.
+            // unknown, even though the printer named a model: it warns, and with printer agents on
+            // blocks Print and Send only from a printer of another agent than the preset's.
             const bool        model_report_present  = !printer_type_str.empty();
             const std::string reported_printer_type =
                 model_report_present ? DevPrinterConfigUtil::resolve_printer_model_id(printer_type_str) : std::string();

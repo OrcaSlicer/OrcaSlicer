@@ -458,8 +458,10 @@ protocol aliases to obtain a canonical model ID; ambiguous aliases are not resol
 makes no new model claim, while a nonempty unrecognized report leaves the model unknown. Compatibility
 checks compare the canonical ID with the selected preset's model ID, while retaining the existing
 compatible-machine and upgrade-kit rules; an installed upgrade kit changes the shown model used for
-comparison, not the advertised identity. A missing or unrecognized model is optional: the user is
-warned, but model compatibility does not block printing.
+comparison, not the advertised identity. With `use_printer_agents` off, a missing or unrecognized model
+is optional: the user is warned, but model compatibility does not block printing. With it on, Print and
+Send to such a printer are blocked when its agent differs from the preset's (see
+[Printing and sending to another agent's printer](#printing-and-sending-to-another-agents-printer)).
 
 The agents resolve a reported model against the installed vendors and leave `printer_type` empty when
 none knows it, so `MachineObject::reported_printer_model` keeps the id as the printer reported it; such a
