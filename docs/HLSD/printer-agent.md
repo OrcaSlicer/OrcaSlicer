@@ -150,7 +150,9 @@ which is the usual Klipper printer under its own Klipper preset. The sync is str
 about any of these.
 
 The Print and Send buttons stay enabled and the status line states the block, so pressing them opens a
-modal instead of starting a job. Where `plan_switch()` in `Plater.cpp` plans a switch to, or install
+modal instead of starting a job. Where a switch can be planned, the status line names the printer's
+model and the preset's and says that Send switches to its preset, as the modal will offer; the plan
+behind it is kept until the printer or its inputs change, since a plan may read every vendor's models. Where `plan_switch()` in `Plater.cpp` plans a switch to, or install
 of, the printer's own preset, as for a sync, the modal names the printer, its model and the preset's
 model and offers Switch, Device Page and Cancel. Switch closes the dialog, then plans again and
 switches or installs with no sync, and the modal has said the plate must be sliced again; Device
@@ -192,9 +194,17 @@ changes. A Cancel at either unsaved-changes prompt, or Device Page, syncs nothin
 printer of another known model is not synced best effort, unless its model arrives while the best-effort
 question is open; the consent then covers it.
 
+A printer of another agent than the preset's whose model cannot be found (`sync_model_unfound()` in
+`DevSyncSwitch.h`): it reports no model, or one no installed profile knows and no switch could be
+planned for, is not synced best effort. A message says the printer does not report its model, so the
+preset cannot be matched to it, and asks the user to select its preset and sync again, with Go to
+Device Page and OK; nothing syncs. This is the agent rule of `print_blocked()`, so a printer the sync
+cannot match is the one Print and Send block.
+
 Any other difference gets the best-effort question, which lists each difference and has Yes, No and
-Device Page: the agent, the extruder count, an unidentified model, and an unknown model that no vendor
-offers (or whose vendors cannot be read) or that meets a preset of unknown model. On Yes to it each item
+Device Page: the agent, the extruder count, and, through the preset's own agent, an unidentified model
+and an unknown model that no vendor offers (or whose vendors cannot be read) or that meets a preset of
+unknown model. On Yes to it each item
 syncs where it can. The nozzle diameter comes from the preset's variant that has it, so the printer
 preset can switch variant, and a user preset can move to the system preset of that variant. The AMS
 counts sync on a two-extruder preset. A printer that reports no flow type never has it forced to

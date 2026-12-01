@@ -25110,6 +25110,16 @@ wxString print_block_line(PrintGate gate, const wxString& name)
     return format_wxstr(_L("%1% does not report a model that matches the current printer preset, so it cannot be printed to."), name);
 }
 
+// The switch the Print and Send status line last planned for a printer, by the printer's name for its model, with the
+// inputs it was planned for; none where no switch could be planned.
+struct StatusSwitch
+{
+    std::string             dev_id;
+    SyncInputs              inputs;
+    std::optional<wxString> printer_name;
+};
+StatusSwitch status_switch;
+
 // The Switch of a blocked print: plans again, as the printer may have changed while the print dialog closed, then
 // switches the preset with no sync.
 void switch_preset_for_print(Plater* plater, const std::string& dev_id, const wxString& title)
@@ -25150,7 +25160,27 @@ PrintGate Plater::print_gate_for(const MachineObject& obj) const
     return print_gate(classify_sync(inputs), /*switch_planned=*/false, model_pending(obj), compatible_model(obj, inputs));
 }
 
-wxString Plater::print_block_status(const MachineObject& obj) const { return print_block_line(print_gate_for(obj), from_u8(obj.get_dev_name())); }
+wxString Plater::print_block_status(const MachineObject& obj) const
+{
+    const PrintGate gate = print_gate_for(obj);
+    const wxString  name = from_u8(obj.get_dev_name());
+    if (gate == PrintGate::Block) {
+        // Says what the modal will offer. The plan is kept while the printer and its inputs stay the same, as the status
+        // line asks on every refresh and a plan may read every vendor's models.
+        const SyncInputs inputs = sync_inputs(obj);
+        if (status_switch.dev_id != obj.get_dev_id() || !(status_switch.inputs == inputs)) {
+            wxString                           why_not;
+            const std::optional<PlannedSwitch> planned = plan_switch(obj, inputs, classify_sync(inputs), why_not);
+            status_switch = {obj.get_dev_id(), inputs, planned ? std::optional<wxString>(planned->printer_name) : std::nullopt};
+        }
+        if (status_switch.printer_name)
+            // TRN Shown on Print or Send to a printer of another model than the printer preset's. %1% is the printer's name, %2% its model, %3% the model of the current printer preset.
+            return format_wxstr(_L("%1% is a %2%, but the current printer preset is for %3%."), name, *status_switch.printer_name,
+                                preset_model_name(inputs)) + " " +
+                   _L("Press Send to switch to its preset.");
+    }
+    return print_block_line(gate, name);
+}
 
 bool Plater::confirm_print_target(wxWindow* parent, const MachineObject& obj, const wxString& title, bool& close_dialog)
 {
@@ -25223,6 +25253,18 @@ bool Plater::confirm_incompatible_sync(const wxString& title, bool printer_sync)
         return true;
     if (const std::optional<bool> switched = switch_preset_for_sync(this, *obj, inputs, compat, title))
         return *switched;
+    // No switch was planned. A printer of another agent whose model cannot be found is not synced best effort.
+    if (sync_model_unfound(compat, /*switch_planned=*/false)) {
+        // TRN Shown before syncing from a printer found through another printer connection than the printer preset's, which reports no model or one no printer profile knows. %1% is the printer's name.
+        MessageDialog dlg(this, format_wxstr(_L("%1% does not report its model, so the printer preset cannot be matched to it. Select the printer preset for %1% yourself, then sync again."),
+                                             from_u8(obj->get_dev_name())),
+                          title, wxOK | wxFORWARD | wxICON_WARNING, _L("Device Page"));
+        // wxOK with wxFORWARD shows Later, as wxID_CANCEL.
+        dlg.SetButtonLabel(wxID_CANCEL, _L("OK"));
+        if (dlg.ShowModal() == wxFORWARD)
+            wxGetApp().mainframe->select_tab(TAB_ID_MONITOR);
+        return false;
+    }
 
     // A printer of another known model was switched to or stopped above.
     std::vector<wxString> lines;

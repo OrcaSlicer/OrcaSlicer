@@ -47,6 +47,15 @@ inline bool sync_may_switch(const SyncCompatibility& compat, bool preset_model_k
     return compat.model_mismatch || (compat.unknown_model && preset_model_known);
 }
 
+// Whether a sync started by hand stops because the printer's model cannot be found: it reports none, or one no profile
+// knows with no switch or install planned (`switch_planned`), and it is of another agent than the preset's. The agent
+// rule is print_blocked()'s, so Print, Send and the sync agree; through the preset's own agent the best-effort question
+// is kept, as for a Klipper printer that reports no model under its own Moonraker preset.
+inline bool sync_model_unfound(const SyncCompatibility& compat, bool switch_planned)
+{
+    return compat.agent_mismatch && (compat.unidentified_model || (compat.unknown_model && !switch_planned));
+}
+
 // The plan for a printer reporting `printer_model_id` (and `printer_model_name`, where it reports a name) with a nozzle
 // of `printer_diameter` mm (0: not reported), given how it differs from the preset (`compat`), whether an installed
 // profile knows the preset's model, the preset's model id, and every model the vendor profiles offer. Where
