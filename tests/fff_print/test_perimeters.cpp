@@ -1841,17 +1841,29 @@ DynamicPrintConfig pocket_config(const char *wall_generator)
 } // namespace
 
 // A pocket closer behind a face than two outer walls leaves room for one outer wall line there. That line joins the
-// outside into one outer wall loop, and the pocket's other sides keep an outer wall of their own.
+// outside into one outer wall loop, and the pocket's other sides are printed within the inner wall loop beside them,
+// so no outer wall starts or stops anywhere but at a loop's seam.
 TEST_CASE("A face too thin for two outer walls keeps one outer wall loop round the outside", "[Perimeters]")
 {
-    const double wall           = GENERATE(0.35, 0.45, 0.55);
-    const char  *wall_generator = GENERATE("classic", "arachne");
-    CAPTURE(wall, wall_generator);
+    const double       wall           = GENERATE(0.35, 0.45, 0.55);
+    const char        *wall_generator = GENERATE("classic", "arachne");
+    const std::string  wall_sequence  = GENERATE("inner wall/outer wall", "outer wall/inner wall", "inner-outer-inner wall");
+    CAPTURE(wall, wall_generator, wall_sequence);
 
+    DynamicPrintConfig config = pocket_config(wall_generator);
+    config.set_deserialize_strict("wall_sequence", wall_sequence);
     Print print;
     Model model;
-    pocketed_block(print, model, pocket_config(wall_generator), wall);
+    pocketed_block(print, model, config, wall);
 
+    const auto outer_wall_paths = [](const ExtrusionPaths &paths) {
+        return std::count_if(paths.begin(), paths.end(), [](const ExtrusionPath &path) { return path.role() == erExternalPerimeter; });
+    };
+    const auto is_outer_wall_path = [&outer_wall_paths](const ExtrusionEntity &entity) {
+        if (const auto *multi_path = dynamic_cast<const ExtrusionMultiPath*>(&entity))
+            return outer_wall_paths(multi_path->paths) > 0;
+        return entity.role() == erExternalPerimeter;
+    };
     size_t pocket_layers = 0;
     for (const Layer *layer : print.objects().front()->layers()) {
         // Clear of the pocket's floor and the top layer.
@@ -1866,27 +1878,36 @@ TEST_CASE("A face too thin for two outer walls keeps one outer wall loop round t
         // Outer wall loops round the outside, and of those the ones with the pocket inside them.
         size_t      outside             = 0;
         size_t      outside_with_pocket = 0;
-        BoundingBox pocket_walls;
+        size_t      open_outer_walls    = 0;
+        BoundingBox pocket_face;
         for (const LayerRegion *region : layer->regions())
             for (const ExtrusionEntity *entity : region->perimeters.flatten().entities) {
-                if (entity->inset_idx != 0)
-                    continue;
                 if (! entity->is_loop()) {
-                    Points points;
-                    entity->collect_points(points);
-                    pocket_walls.merge(points);
-                } else if (const ExtrusionLoop *loop = static_cast<const ExtrusionLoop*>(entity); (loop->loop_role() & elrHole) == 0) {
-                    ++ outside;
-                    if (loop->polygon().contains(pocket.center()))
-                        ++ outside_with_pocket;
+                    if (is_outer_wall_path(*entity))
+                        ++ open_outer_walls;
+                    continue;
+                }
+                const ExtrusionLoop *loop = static_cast<const ExtrusionLoop*>(entity);
+                if (loop->inset_idx == 0) {
+                    if ((loop->loop_role() & elrHole) == 0) {
+                        ++ outside;
+                        if (loop->polygon().contains(pocket.center()))
+                            ++ outside_with_pocket;
+                    }
+                } else if (outer_wall_paths(loop->paths) > 0) {
+                    for (const ExtrusionPath &path : loop->paths)
+                        if (path.role() == erExternalPerimeter)
+                            pocket_face.merge(to_points(path.polyline.points));
                 }
             }
         REQUIRE(outside == 1);
         CHECK(outside_with_pocket == 1);
-        REQUIRE(pocket_walls.defined);
-        CHECK(pocket_walls.min.x() < pocket.min.x());
-        CHECK(pocket_walls.min.y() < pocket.min.y());
-        CHECK(pocket_walls.max.y() > pocket.max.y());
+        CHECK(open_outer_walls == 0);
+        // The outer wall of the pocket's other three sides runs within an inner wall loop.
+        REQUIRE(pocket_face.defined);
+        CHECK(pocket_face.min.x() < pocket.min.x());
+        CHECK(pocket_face.min.y() < pocket.min.y());
+        CHECK(pocket_face.max.y() > pocket.max.y());
     }
     // 1.4mm to 3.8mm at 0.2mm layers.
     CHECK(pocket_layers == 13);

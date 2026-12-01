@@ -7,12 +7,21 @@ a strip too thin for an outer wall on each side. Both perimeter generators then 
 
 - the outer loop runs round the outside and the hole as one, turning into the hole at both ends of the strip;
 - the strip gets an outer wall line of its own, down its middle and as wide as the strip: a thin wall in Classic
-  (`detect_thin_wall`), an odd wall in Arachne.
+  (`detect_thin_wall`), an odd wall in Arachne;
+- the inner wall loop runs inside the outer loop, round the hole as well.
 
 Printed that way, the face over the strip is a separate short line with a start and a stop at each end, which
-prints badly. The join reconnects these pieces without moving any of them: the outside of the loop and the strip
-line become one closed outer loop, and the hole's side of the old loop becomes an open outer wall path that ends
-at the strip. Positions and widths stay the same, so the hole keeps its size.
+prints badly. The join reconnects these pieces without moving any of them, so that no outer wall starts or stops
+anywhere but at a loop's seam:
+
+1. The outside of the outer loop and the strip line become one closed outer loop.
+2. The hole's side of the old outer loop goes into the inner wall loop beside it: that loop runs along the outside
+   as before, crosses over to the hole's side, follows it and crosses back. The crossings do not extrude.
+3. The inner wall's own run along the hole is left as an open inner wall line. Its ends lie between the walls,
+   where its start and stop are not seen.
+
+Positions and widths stay the same, so the hole keeps its size, and the hole's side keeps the outer wall's speed
+and flow.
 
 ## When a line is joined
 
@@ -29,17 +38,32 @@ the outside and joins the line.
 Lines with a free end (a fin), lines between two different loops (a thin neck between two islands) and lines
 between holes (a rib between two pockets) are not joined.
 
+`merge_hole_sides_into_inner_walls()` then looks for the inner wall loop (inset 1) that comes within an outer plus
+an inner wall width of both ends of the hole's side, and splits it there. The way round that keeps within a band
+along the hole's side is the inner wall's run along the hole. Without such a loop, with one wall say, the hole's
+side stays an open outer wall path.
+
 ## Classic and Arachne
 
-Classic joins in `traverse_loops()`, on the extrusion entities, after fuzzy skin and overhang detection have
-been applied to the loop and the thin walls, so each part keeps the treatment it had. The thin wall stops about
-half its width short of the loop and is extended to the two points on it, so the joined loop is continuous. The hole's
-side is printed right after the loop it came from, as an open path with inset 0. A joined loop loses its
-untextured centerline, which only Precise Seam uses on fuzzy skin.
+Classic joins the thin wall in `traverse_loops()`, on the extrusion entities, after fuzzy skin and overhang
+detection have been applied to the loop and the thin walls, so each part keeps the treatment it had. The thin wall
+stops about half its width short of the loop and is extended to the two points on it, so the joined loop is
+continuous. A joined loop loses its untextured centerline, which only Precise Seam uses on fuzzy skin.
 
 Arachne joins its odd outer walls into the closed contour loops of inset 0 before the walls are ordered, so the
 ordering, fuzzy skin and overhang detection treat the result as any other wall. The hole's side takes the odd
 line's place as an even open line, which keeps it from being joined back.
+
+Both merge the hole's side into the inner wall afterwards, on the island's ordered walls. The inner wall's run along
+the hole and the merged loop take the inner wall loop's place: the run first when the inner walls go first, the
+merged loop first when the outer walls do, so the hole's side keeps its place relative to the wall behind it in
+every wall sequence. Classic merges before its outer walls first orders reverse the walls.
+
+## Seams
+
+The merged loop is an inner wall (inset 1) holding outer wall paths. The seam placer computes seams only for outer
+walls and places every other loop's seam next to the nearest outer wall's, so it skips loops with an inset above 0
+whatever paths they hold. The merged loop's seam then lies in its inner wall part, next to the outer loop's seam.
 
 ## Limits
 
