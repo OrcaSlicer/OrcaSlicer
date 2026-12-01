@@ -150,9 +150,10 @@ anything is synced.
 
 A printer of another known model, or of an unknown model while the preset's model is known
 (`sync_may_switch()`), is offered its own preset where a vendor offers the model with a nozzle.
-`plan_sync_switch()` (`DevSyncSwitch.h`) picks the model and nozzle, reading every vendor the app ships,
-on the UI thread behind a busy cursor, only when no loaded vendor has the model, and plans no switch to
-the preset's own model. Installed, the question names the target preset, with Yes, No and Device Page,
+`plan_sync_switch()` (`DevSyncSwitch.h`) is a pure function that picks the model and nozzle, and plans
+no switch to the preset's own model. `Plater::switch_preset_for_sync()` gives it the loaded vendors'
+models, and reads every vendor the app ships, on the UI thread behind a busy cursor, when that plans no
+switch. Installed, the question names the target preset, with Yes, No and Device Page,
 which opens the Device tab; not installed, a Yes/No question offers the install, and its Yes asks about
 unsaved changes, runs `Ops::install_printers()` and refreshes the model registry. Either question starts
 with the agent line when the agents differ too. A Yes selects the preset, and whatever still differs
@@ -160,7 +161,9 @@ syncs as after a Yes to the best-effort question; a No syncs nothing. Where the 
 message says why and nothing syncs: before the question, when the planned preset is not found or, for a
 known model, the vendors' models cannot be read or offer no nozzle; after a Yes, when the install fails
 or leaves no preset, the preset cannot be selected or is still for another model, or the print target
-changes. A printer of another known model is never synced best effort.
+changes. A Cancel at either unsaved-changes prompt, or Device Page, syncs nothing without a message. A
+printer of another known model is not synced best effort, unless its model arrives while the best-effort
+question is open; the consent then covers it.
 
 Any other difference gets the best-effort question, which lists each difference and has Yes, No and
 Device Page: the agent, the extruder count, an unidentified model, and an unknown model that no vendor
@@ -432,8 +435,8 @@ warned, but model compatibility does not block printing.
 The agents resolve a reported model against the installed vendors and leave `printer_type` empty when
 none knows it, so `MachineObject::reported_printer_model` keeps the id as the printer reported it; such a
 printer counts as an unknown model, not an unidentified one. It is cleared whenever the model stops
-counting as advertised (a model taken from a preset, or a change of owning agent), so a stale report never
-offers a switch.
+counting as advertised (a model taken from a preset, the Bambu C11 fallback, or a change of owning agent),
+so a stale report never offers a switch.
 
 With `use_printer_agents` off, model sync does not choose a printer or nozzle preset for an unknown
 model, nor an arbitrary nozzle variant for a recognized model. With it on, a sync started by hand can
