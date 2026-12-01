@@ -57,12 +57,17 @@ bool prime_tower_is_printed(const ConfigBase &config, PrintSequence print_sequen
     return !((used_filaments == 1 && !has_mixed_filament) || (print_sequence == PrintSequence::ByObject && num_instances > 1));
 }
 
+// printer_model is what the CLI keys its Bambu Lab detection on; the GUI's vendor flag agrees for
+// every shipped profile.
+static bool is_bambu_printer_model(const ConfigBase &config)
+{
+    const auto *model = dynamic_cast<const ConfigOptionString *>(config.option("printer_model"));
+    return model != nullptr && model->value.compare(0, 9, "Bambu Lab") == 0;
+}
+
 WipeTowerType resolve_wipe_tower_type(const ConfigBase &config)
 {
-    // printer_model is what the CLI keys its Bambu Lab detection on; the GUI's vendor flag
-    // agrees for every shipped profile.
-    if (const auto *model = dynamic_cast<const ConfigOptionString *>(config.option("printer_model"));
-        model != nullptr && model->value.compare(0, 9, "Bambu Lab") == 0)
+    if (is_bambu_printer_model(config))
         return WipeTowerType::Type1;
     // By value, not by concrete type: a static PrintConfig holds ConfigOptionEnum<T>, a
     // DynamicConfig built from presets holds ConfigOptionEnumGeneric, and both answer getInt().
@@ -136,7 +141,17 @@ WipeTowerFootprint estimate_wipe_tower_footprint(const ConfigBase &config, WipeT
     const double rib_width        = opt_float("wipe_tower_rib_width");
     const double extra_rib_length = opt_float("wipe_tower_extra_rib_length");
     const auto  *nozzle_opt       = floats_of("nozzle_diameter");
-    const double nozzle_diameter  = (nozzle_opt != nullptr && !nozzle_opt->values.empty()) ? nozzle_opt->values.front() : 0.4;
+    // The nozzle rule of Print::_make_wipe_tower.
+    double nozzle_diameter = 0.;
+    if (nozzle_opt != nullptr && !nozzle_opt->values.empty()) {
+        const bool mapped = is_bambu_printer_model(config) && nozzle_opt->values.size() > 1;
+        for (const unsigned int id : filament_ids) {
+            const double d  = nozzle_opt->get_at(mapped ? size_t(std::max(int_at("filament_map", id, 1) - 1, 0)) : id);
+            nozzle_diameter = nozzle_diameter == 0. ? d : std::min(nozzle_diameter, d);
+        }
+    }
+    if (nozzle_diameter <= 0.)
+        nozzle_diameter = 0.4;
     const bool   dual_nozzle      = nozzle_opt != nullptr && nozzle_opt->values.size() == 2;
     const bool   rib_wall         = opt_enum("wipe_tower_wall_type", int(WipeTowerWallType::wtwRectangle)) == int(WipeTowerWallType::wtwRib);
     const bool   smooth_timelapse = opt_enum("timelapse_type", int(TimelapseType::tlTraditional)) == int(TimelapseType::tlSmooth);

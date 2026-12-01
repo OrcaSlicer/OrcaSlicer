@@ -2077,6 +2077,15 @@ WipeTower::WipeTower(const PrintConfig& config, int plate_idx, Vec3d plate_origi
 
 
 
+void WipeTower::set_nozzle_diameter(float nozzle_diameter)
+{
+    m_perimeter_width = nozzle_diameter * Width_To_Nozzle_Ratio;
+    // Orca: custom presets may use nozzle diameters outside the BBS table; fall back to the
+    // previous 2*perimeter_width rule (identical to the table for 0.4) instead of throwing.
+    auto nc_width_it = nozzle_diameter_to_nozzle_change_width.find(nozzle_diameter);
+    m_nozzle_change_perimeter_width = nc_width_it != nozzle_diameter_to_nozzle_change_width.end() ? nc_width_it->second : 2.f * m_perimeter_width;
+}
+
 void WipeTower::set_extruder(size_t idx, const PrintConfig& config)
 {
     //while (m_filpar.size() < idx+1)   // makes sure the required element is in the vector
@@ -2180,13 +2189,6 @@ void WipeTower::set_extruder(size_t idx, const PrintConfig& config)
         m_filpar[idx].ramming_travel_time = {0, 0};
         if (!config.filament_ramming_travel_time.is_nil(idx)) m_filpar[idx].ramming_travel_time.first = float(config.filament_ramming_travel_time.get_at(idx));
         if (!config.filament_ramming_travel_time_nc.is_nil(idx)) m_filpar[idx].ramming_travel_time.second = float(config.filament_ramming_travel_time_nc.get_at(idx));
-    }
-    m_perimeter_width = nozzle_diameter * Width_To_Nozzle_Ratio; // all extruders are now assumed to have the same diameter
-    // Orca: custom presets may use nozzle diameters outside the BBS table; fall back to the
-    // previous 2*perimeter_width rule (identical to the table for 0.4) instead of throwing.
-    {
-        auto nc_width_it = nozzle_diameter_to_nozzle_change_width.find(nozzle_diameter);
-        m_nozzle_change_perimeter_width = nc_width_it != nozzle_diameter_to_nozzle_change_width.end() ? nc_width_it->second : 2.f * m_perimeter_width;
     }
     // BBS: remove useless config
 #if 0

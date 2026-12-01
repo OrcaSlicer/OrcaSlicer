@@ -235,6 +235,7 @@ public:
 
 	// Set the extruder properties.
     void set_extruder(size_t idx, const PrintConfig& config);
+    void set_nozzle_diameter(float nozzle_diameter);
 
     void set_shared_print_bed(const Polygons &bed) { m_shared_print_bed = bed; }
     // Orca: has_filament_switcher is not a static PrintConfig member here, so it is pushed in from
