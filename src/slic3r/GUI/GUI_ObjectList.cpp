@@ -4041,12 +4041,9 @@ void ObjectList::part_selection_changed()
 
                     const ModelVolume *volume = (*m_objects)[obj_idx]->volumes[volume_id];
                     enable_manipulation       = !((*m_objects)[obj_idx]->is_cut() && (volume->is_cut_connector() || volume->is_model_part()));
-                    if (volume->is_painted_modifier() && GetSelectedItemsCount() == 1) {
+                    // Open the paint tool once per selection: a refresh of the same selection must neither switch away
+                    if (volume->is_painted_modifier() && GetSelectedItemsCount() == 1 && (volume->id() == last_painted_modifier_id || open_painted_modifier_tool(*volume)))
                         m_painted_modifier_id = volume->id();
-                        // Not on a refresh of the same selection: that would close the gizmo in use.
-                        if (m_painted_modifier_id != last_painted_modifier_id)
-                            open_painted_modifier_tool(*volume);
-                    }
                 }
                 else if (type & itInstance) {
                     og_name = _L("Instance manipulation");
@@ -5840,13 +5837,14 @@ ModelVolume *ObjectList::add_painted_modifier(int obj_idx, const ModelVolume &ho
     return painted_modifier;
 }
 
-void ObjectList::open_painted_modifier_tool(const ModelVolume &painted_modifier)
+bool ObjectList::open_painted_modifier_tool(const ModelVolume &painted_modifier)
 {
     GLGizmosManager &gizmos_mgr = wxGetApp().plater()->get_view3D_canvas3D()->get_gizmos_manager();
     if (auto *gizmo = dynamic_cast<GLGizmoPaintedModifier *>(gizmos_mgr.get_gizmo(GLGizmosManager::EType::PaintedModifier)))
         gizmo->set_target(&painted_modifier);
-    if (gizmos_mgr.get_current_type() != GLGizmosManager::EType::PaintedModifier)
-        gizmos_mgr.open_gizmo(GLGizmosManager::EType::PaintedModifier);
+    // It opens only on a single full instance in the scene.
+    return gizmos_mgr.get_current_type() == GLGizmosManager::EType::PaintedModifier ||
+           gizmos_mgr.open_gizmo(GLGizmosManager::EType::PaintedModifier);
 }
 
 void ObjectList::add_painted_modifier()

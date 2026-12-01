@@ -506,7 +506,7 @@ public:
     ModelVolume*        add_painted_modifier(int obj_idx, const ModelVolume &host, const TriangleSelector *paint = nullptr);
     // Adds a painted modifier on the selected part or object and selects it.
     void                add_painted_modifier();
-    void                open_painted_modifier_tool(const ModelVolume &painted_modifier);
+    bool                open_painted_modifier_tool(const ModelVolume &painted_modifier);
     bool                is_painted_modifier_item(const wxDataViewItem &item) const;
     void apply_volumes_order();
 
