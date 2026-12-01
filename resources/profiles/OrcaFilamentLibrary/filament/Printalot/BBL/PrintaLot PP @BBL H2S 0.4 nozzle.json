@@ -1,0 +1,91 @@
+{
+	"type": "filament",
+	"name": "PrintaLot PP @BBL H2S 0.4 nozzle",
+	"inherits": "PrintaLot PP @base",
+	"from": "system",
+	"setting_id": "ML5md5khxgVo7cie",
+	"instantiation": "true",
+	"enable_pressure_advance": [
+		"0",
+		"0",
+		"0"
+	],
+	"eng_plate_temp": [
+		"55"
+	],
+	"eng_plate_temp_initial_layer": [
+		"55"
+	],
+	"filament_change_length": [
+		"10"
+	],
+	"filament_cooling_before_tower": [
+		"10",
+		"10",
+		"10"
+	],
+	"filament_end_gcode": [
+		"; filament end gcode \n\n"
+	],
+	"filament_extruder_variant": [
+		"Direct Drive Standard",
+		"Direct Drive High Flow",
+		"Direct Drive E3D High Flow"
+	],
+	"filament_flush_temp_fast": [
+		"0",
+		"0",
+		"0"
+	],
+	"filament_pre_cooling_temperature_nc": [
+		"0",
+		"0",
+		"0"
+	],
+	"filament_preheat_temperature_delta": [
+		"10",
+		"10",
+		"10"
+	],
+	"filament_prime_volume": [
+		"45"
+	],
+	"filament_prime_volume_nc": [
+		"60"
+	],
+	"filament_ramming_travel_time_nc": [
+		"0",
+		"0",
+		"0"
+	],
+	"filament_start_gcode": [
+		"; filament start gcode\n"
+	],
+	"filament_tower_interface_print_temp": [
+		"-1"
+	],
+	"first_x_layer_fan_speed": [
+		"40"
+	],
+	"long_retractions_when_ec": [
+		"0",
+		"0",
+		"0"
+	],
+	"retraction_distances_when_ec": [
+		"0",
+		"0",
+		"0"
+	],
+	"slow_down_min_speed": [
+		"15",
+		"15",
+		"15"
+	],
+	"temperature_vitrification": [
+		"50"
+	],
+	"compatible_printers": [
+		"Bambu Lab H2S 0.4 nozzle"
+	]
+}
