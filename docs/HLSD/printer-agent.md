@@ -99,8 +99,10 @@ is disconnected through its own agent, which is still live; the rebuild then ins
 and selects its printer. A printer of the preset's own agent is left to the rebuild, as with the setting
 off.
 
-When Prepare prints, sends, or syncs filament to a printer whose agent differs from the preset's, it warns
-and lets the user continue; an incompatible printer model still blocks. With nothing connected, the Print
+When Prepare prints or sends to a printer whose agent differs from the preset's, or the user syncs nozzles
+or filaments from one, it warns before anything is sent or synced and lets the user continue; an
+incompatible printer model still blocks. The automatic nozzle syncs (on picking a printer preset, on
+returning to Prepare, on loading a project) do not run for such a printer. With nothing connected, the Print
 dialog lists the preset's agent's printers first, and the Send dialog, with no remembered printer
 either, picks the first of them, so both default to the preset's agent when it has a printer online. The Device page
 draws a printer by its own agent (`MachineObject::is_bbl_agent_printer()`), not the preset's vendor, where

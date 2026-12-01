@@ -472,7 +472,7 @@ public:
     std::string preset_printer_agent_id() const;
     // A warning when the printer's agent differs from the preset's; empty when they match or
     // when the setting that allows other agents' printers is off.
-    // filament_sync words it for syncing filaments from the printer rather than sending it a file.
+    // filament_sync words it for syncing nozzles or filaments from the printer rather than sending it a file.
     wxString printer_agent_mismatch_warning(const MachineObject& obj, bool filament_sync = false) const;
     // ORCA TODO: in the future, bbl presets should specify "bbl" printer agent id
     // then, all resolve and canonical would just be ORCA<->""

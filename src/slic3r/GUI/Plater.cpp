@@ -7123,8 +7123,17 @@ std::map<int, DynamicPrintConfig> Sidebar::build_filament_ams_list(MachineObject
     return filament_ams_list;
 }
 
-bool Sidebar::sync_extruder_list()
+bool Sidebar::sync_extruder_list(bool by_hand)
 {
+    if (by_hand) {
+        if (!wxGetApp().plater()->confirm_printer_agent_mismatch(_L("Sync printer information")))
+            return false;
+    } else if (DeviceManager* dev = wxGetApp().getDeviceManager()) {
+        if (MachineObject* obj = dev->get_print_target(); obj && !wxGetApp().printer_agent_mismatch_warning(*obj).empty()) {
+            BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": skipped, the printer's agent differs from the preset's";
+            return false;
+        }
+    }
     bool only_external_material;
     return p->sync_extruder_list(only_external_material);
 }
@@ -7370,7 +7379,8 @@ std::optional<Ops::Refusal> Sidebar::sync_ams_list(bool is_from_big_sync_btn)
             wxGetApp().plater()->is_same_printer_for_connected_and_selected(/*popup_warning=*/true);
         return refusal;
     }
-    if (!p->plater->confirm_printer_agent_mismatch(_L("Synchronize AMS Filament Information")))
+    // The printer sync button asked already, before it synced the nozzles.
+    if (!is_from_big_sync_btn && !p->plater->confirm_printer_agent_mismatch(_L("Synchronize AMS Filament Information")))
         return std::nullopt;
     wxGetApp().plater()->update_all_plate_thumbnails(true);//preview thumbnail for sync_dlg
     SyncAmsInfoDialog::SyncInfo temp_info;
@@ -7861,6 +7871,9 @@ bool Sidebar::is_multifilament()
 }
 
 void Sidebar::deal_btn_sync() {
+    // Asked before anything is synced: the nozzles are synced before the filament step is offered.
+    if (!wxGetApp().plater()->confirm_printer_agent_mismatch(_L("Sync printer information")))
+        return;
     m_begin_sync_printer_status = true;
     bool only_external_material;
     // Manual "sync machine" button: is_manual=true so an H2C pops the MultiNozzleSyncDialog to pick a nozzle option.
@@ -16460,7 +16473,7 @@ bool Plater::priv::check_ams_status_impl(bool is_slice_all)
             } dlg(q);
             dlg.Fit();
             if (dlg.ShowModal() == wxID_YES) {
-                if (GUI::wxGetApp().sidebar().sync_extruder_list()) {
+                if (GUI::wxGetApp().sidebar().sync_extruder_list(/*by_hand=*/true)) {
                     if (is_slice_all)
                         wxPostEvent(q, SimpleEvent(EVT_GLTOOLBAR_SLICE_ALL));
                     else

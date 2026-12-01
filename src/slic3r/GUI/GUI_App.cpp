@@ -4503,8 +4503,8 @@ wxString GUI_App::printer_agent_mismatch_warning(const MachineObject& obj, bool 
         return from_u8(info ? info->display_name : id);
     };
     if (filament_sync)
-        // TRN Shown before syncing filaments from a printer. %1% is the printer's name, %2% the printer connection it was found through, %3% the one the current printer preset uses.
-        return format_wxstr(_L("%1% is connected through %2%, but the current printer preset uses %3%. The filaments synced from this printer may not suit this preset."),
+        // TRN Shown before syncing nozzles or filaments from a printer. %1% is the printer's name, %2% the printer connection it was found through, %3% the one the current printer preset uses.
+        return format_wxstr(_L("%1% is connected through %2%, but the current printer preset uses %3%. The information synced from this printer may not suit this preset."),
                             from_u8(obj.get_dev_name()), display_name(obj.printer_agent_id), display_name(preset_agent));
     // TRN %1% is the printer's name, %2% the printer connection it was found through, %3% the one the current printer preset uses.
     return format_wxstr(_L("%1% is connected through %2%, but the current printer preset uses %3%. The sliced file may not suit this printer."),

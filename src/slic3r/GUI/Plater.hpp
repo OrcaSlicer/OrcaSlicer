@@ -265,7 +265,9 @@ public:
                                   std::map<int, AMSMapInfo>                     sync_maps,
                                   bool                                          every_slot_changed,
                                   const std::function<void(const wxString&)>& unknowns_found);
-    bool sync_extruder_list();
+    // Syncs nozzles and AMS counts from the connected printer. From a printer of another agent than the
+    // preset's, a sync started by hand asks first and an automatic one does not run.
+    bool sync_extruder_list(bool by_hand = false);
     bool is_fila_switch_ready();
     void reset_fila_switch();
     // The nozzle flow types the Flow combo of extruder `extruder` (0 base) lists on its nozzle card, empty while the card
