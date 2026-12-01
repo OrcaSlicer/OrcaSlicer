@@ -13,6 +13,7 @@
 #include "ComboBox.hpp"
 #include "StaticBox.hpp"
 #include "WebView.hpp"
+#include "WebViewHostDialog.hpp"
 #include <cstdint>
 #include <nlohmann/json.hpp>
 #include "libslic3r/PresetBundle.hpp"
@@ -677,6 +678,13 @@ NozzleListTable::NozzleListTable(wxWindow* parent) : wxPanel(parent,wxID_ANY,wxD
     // macOS/Linux, so the page is loaded only after the Bind below and behind that registration.
     m_web_view = WebView::CreateWebView(this, wxEmptyString);
     m_web_view->EnableContextMenu(false);
+    // The page themes on data-orca-theme, stamped at document start by the user script.
+    m_web_view->AddUserScript(wxString::FromUTF8(WebViewHostDialog::theme_user_script()));
+    // Re-theme in place on a theme change: a reload would drop the measured height and the
+    // selection and make the table flash.
+    m_web_view->Bind(EVT_WEBVIEW_RECREATED, [this](wxCommandEvent&) {
+        WebView::RunScript(m_web_view, wxString::FromUTF8(WebViewHostDialog::theme_apply_script()));
+    });
 
     auto sizer = new wxBoxSizer(wxVERTICAL);
     sizer->AddStretchSpacer(0);
@@ -777,8 +785,6 @@ NozzleListTable::NozzleListTable(wxWindow* parent) : wxPanel(parent,wxID_ANY,wxD
 
     fs::path filepath = fs::path(resources_dir()) / "web/flush/NozzleListTable.html";
     wxString url = file_url_from_path(filepath);
-    if (wxGetApp().dark_mode())
-        url += "?dark=1";
     // Queue behind CreateWebView's own deferred "wx" add on macOS/Linux: the page posts "init"
     // from DOMContentLoaded, so it must load only once the bridge can receive that message.
     wxWebView* web_view = m_web_view;
