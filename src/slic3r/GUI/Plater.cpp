@@ -7398,7 +7398,7 @@ struct Plater::priv
         }
         return res;
     }
-    void reset_project_dirty_after_save() { m_undo_redo_stack_main.mark_current_as_saved(); dirty_state.reset_after_save(); }
+    void reset_project_dirty_after_save() { geometry_import_unsaved = false; m_undo_redo_stack_main.mark_current_as_saved(); dirty_state.reset_after_save(); }
     void reset_project_dirty_initial_presets() { dirty_state.reset_initial_presets(); }
 
 #if ENABLE_PROJECT_DIRTY_STATE_DEBUG_WINDOW
@@ -7492,6 +7492,10 @@ struct Plater::priv
     std::string get_config(const std::string &key) const;
     BoundingBoxf bed_shape_bb() const;
     BoundingBox scaled_bed_shape_bb() const;
+
+    // The plate holds what load_project() took out of a 3MF as geometry only. No file holds it,
+    // so the project stays modified until it is saved, whatever the undo/redo stack says.
+    bool geometry_import_unsaved{false};
 
     // BBS: backup & restore
     using LoadProgressCallback = std::function<bool(int, const wxString&)>;
@@ -11131,6 +11135,9 @@ void Plater::priv::delete_all_objects_from_model()
 
 void Plater::priv::reset(bool apply_presets_change, bool reload_presets)
 {
+    // Cleared before the snapshot below works out the dirty state.
+    geometry_import_unsaved = false;
+
     // TakeSnapshot below and load_current_presets() further down each re-evaluate the
     // aggregate dirty flag against a baseline that hasn't been reset yet, so they can toggle
     // is_dirty() back and forth several times before it settles; coalesce those into one event.
@@ -15686,7 +15693,7 @@ void Plater::priv::take_snapshot(const std::string& snapshot_name, const UndoRed
     //BBS: add PartPlateList as the paremeter for take_snapshot
     this->undo_redo_stack().release_least_recently_used();
 
-    dirty_state.update_from_undo_redo_stack(m_undo_redo_stack_main.project_modified());
+    dirty_state.update_from_undo_redo_stack(m_undo_redo_stack_main.project_modified() || geometry_import_unsaved);
 
     // Save the last active preset name of a particular printer technology.
     ((this->printer_technology == ptFFF) ? m_last_fff_printer_profile_name : m_last_sla_printer_profile_name) = wxGetApp().preset_bundle->printers.get_selected_preset_name();
@@ -15905,7 +15912,7 @@ void Plater::priv::undo_redo_to(std::vector<UndoRedo::Snapshot>::const_iterator 
             view3D->get_canvas3d()->force_main_toolbar_left_action(view3D->get_canvas3d()->get_main_toolbar_item_id("layersediting"));
     }
 
-    dirty_state.update_from_undo_redo_stack(m_undo_redo_stack_main.project_modified());
+    dirty_state.update_from_undo_redo_stack(m_undo_redo_stack_main.project_modified() || geometry_import_unsaved);
     update_title_dirty_status();
 }
 
@@ -16548,6 +16555,7 @@ void Plater::load_project(wxString const& filename2,
     auto path     = into_path(filename);
 
     auto strategy = LoadStrategy::LoadModel | LoadStrategy::LoadConfig;
+    bool geometry_only = false; // "Import geometry only" was chosen
     if (originfile == "<silence>") {
         strategy = strategy | LoadStrategy::Silence;
     } else if (originfile == "<loadall>") {
@@ -16557,7 +16565,7 @@ void Plater::load_project(wxString const& filename2,
     } else {
         switch (determine_load_type(filename.ToStdString())) {
             case LoadType::OpenProject: break; // Do nothing
-            case LoadType::LoadGeometry:; strategy = LoadStrategy::LoadModel; break;
+            case LoadType::LoadGeometry: strategy = LoadStrategy::LoadModel; geometry_only = true; break;
             default: return; // User cancelled
         }
     }
@@ -16607,7 +16615,12 @@ void Plater::load_project(wxString const& filename2,
     wxGetApp().preset_bundle->export_selections(*wxGetApp().app_config);
 
     // if res is empty no data has been loaded
-    if (!res.empty() && !loaded_published && (load_restore || !(strategy & LoadStrategy::Silence))) {
+    if (!res.empty() && geometry_only) {
+        // Only the model was taken out of the file, so it does not become the project file: Save
+        // would write the current printer, filament and process settings into it. The plate is
+        // named after the file, as for an imported STL, and Save asks for a file name.
+        p->set_project_name(from_path(path.stem()));
+    } else if (!res.empty() && !loaded_published && (load_restore || !(strategy & LoadStrategy::Silence))) {
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << __LINE__ << " call set_project_filename: " << (load_restore ? originfile : filename);
         p->set_project_filename(load_restore ? originfile : filename);
         if (load_restore && originfile.IsEmpty()) {
@@ -16657,10 +16670,13 @@ void Plater::load_project(wxString const& filename2,
         wxGetApp().app_config->update_config_dir(into_path(originfile).parent_path().string());
     }
 
-    if (!load_restore)
+    if (!load_restore && !geometry_only)
         up_to_date(true, false);
-    else
+    else {
+        // No file holds a geometry import, so closing or opening another project offers to save it.
+        p->geometry_import_unsaved = geometry_only && !res.empty();
         p->dirty_state.update_from_undo_redo_stack(true);
+    }
     up_to_date(true, true);
 
     // Clear plate overrides that are incompatible with the selected printer.
@@ -16954,10 +16970,15 @@ void Plater::import_model_id(wxString download_info)
         BOOST_LOG_TRIVIAL(trace) << "import_model_id: target_path = " << target_path.string();
         /* load project */
         // Orca: If download is a zip file, treat it as if file has been drag and dropped on the plater
-        if (target_path.extension() == ".zip")
-            { wxArrayString arr; arr.Add(from_path(target_path)); this->load_files(arr); }
-        else
+        if (target_path.extension() == ".zip") {
+            wxArrayString arr; arr.Add(from_path(target_path)); this->load_files(arr);
+            // show save new project
+            p->set_project_filename(target_path.wstring());
+        } else {
+            // load_project() names the project: after the file when it opens as a project, not
+            // after "Import geometry only" and not when the question was cancelled.
             this->load_project(from_path(target_path));
+        }
         /*BBS set project info after load project, project info is reset in load project */
         //p->project.project_model_id = model_id;
         //p->project.project_design_id = design_id;
@@ -16966,8 +16987,6 @@ void Plater::import_model_id(wxString download_info)
             p->project.project_country_code = config->get_country_code();
         }
 
-        // show save new project
-        p->set_project_filename(target_path.wstring());
         p->notification_manager->push_import_finished_notification(target_path.string(), target_path.parent_path().string(), false);
     }
     else {
