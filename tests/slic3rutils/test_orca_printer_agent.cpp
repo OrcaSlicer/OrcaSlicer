@@ -1,5 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <cstddef>
 #include <libslic3r/ProjectTask.hpp>
 #include <slic3r/GUI/FilamentMappingUtils.hpp>
 #include <slic3r/Utils/IPrinterAgent.hpp>
@@ -770,6 +771,157 @@ TEST_CASE("a refusal for bad credentials after a drop is reported as a failed co
         CHECK(failed->second == "5");
     }
     agent.disconnect_printer();
+}
+
+TEST_CASE("a command is numbered inside the app's own band", "[OrcaPrinterAgent]") {
+    orca_mqtt_test::MockBroker broker;
+    OrcaPrinterAgent agent("/tmp");
+    agent.connect_printer(Slic3r::PrinterConnectionParams{"dev-1", "127.0.0.1:" + std::to_string(broker.port()), "", "orcasonar", "code", false, ""});
+    REQUIRE(broker.wait_subscribed("device/dev-1/report"));
+
+    Slic3r::PrintParams params;
+    params.dev_id          = "dev-1";
+    params.dst_file        = "job.gcode";
+    params.connection_type = "lan";
+    REQUIRE(agent.start_sdcard_print(params, {}, {}) == BAMBU_NETWORK_SUCCESS);
+
+    REQUIRE(broker.wait_publishes(4));
+    std::string id;
+    for (const auto& payload : broker.received_requests()) {
+        const size_t at = payload.find("\"sequence_id\":\"");
+        const size_t end = payload.find('"', at + 15);
+        if (payload.find("\"command\":\"gcode_file\"") != std::string::npos && at != std::string::npos)
+            id = payload.substr(at + 15, end - (at + 15));
+    }
+    // The Cloud relay drops a sequence_id that is not 1-16 digits, so an id outside this
+    // band does not fail loudly: the request is simply lost.
+    REQUIRE_FALSE(id.empty());
+    CHECK(id.size() <= 16);
+    const long value = std::stol(id);
+    CHECK(value >= 20000);
+    CHECK(value < 30000);
+
+    agent.disconnect_printer();
+}
+
+TEST_CASE("a LAN session refuses a command for another printer", "[OrcaPrinterAgent]") {
+    orca_mqtt_test::MockBroker broker;
+    OrcaPrinterAgent agent("/tmp");
+    agent.connect_printer(Slic3r::PrinterConnectionParams{"dev-1", "127.0.0.1:" + std::to_string(broker.port()), "", "orcasonar", "code", false, ""});
+    REQUIRE(broker.wait_subscribed("device/dev-1/report"));
+
+    // The session belongs to dev-1. Publishing dev-2's command through it would land in
+    // dev-1's request topic, so it must be refused instead of queued.
+    CHECK(agent.send_message_to_printer("dev-2", R"({"print":{"command":"pause","sequence_id":"20007"}})", 0, 0)
+          == BAMBU_NETWORK_ERR_INVALID_HANDLE);
+    CHECK(agent.send_message_to_printer("dev-1", R"({"print":{"command":"pause","sequence_id":"20008"}})", 0, 0)
+          == BAMBU_NETWORK_SUCCESS);
+
+    agent.disconnect_printer();
+}
+
+TEST_CASE("an RFID refresh addresses a slot by its flat index", "[OrcaPrinterAgent]") {
+    orca_mqtt_test::MockBroker broker;
+    Probe agent("/tmp");
+    agent.set_on_message_fn([](std::string, std::string) {});
+    agent.connect_printer(Slic3r::PrinterConnectionParams{"dev-1", "127.0.0.1:" + std::to_string(broker.port()), "", "orcasonar", "code", false, ""});
+    REQUIRE(broker.wait_subscribed("device/dev-1/report"));
+
+    // ams_get_rfid is macro-backed, so the shim only forwards it when the manifest advertises
+    // both the AMS feature and the command itself.
+    agent.deliver_to_sink("dev-1",
+        R"({"info":{"command":"get_capabilities","supported_features":{"fms":true},"supported_commands":["print.ams_get_rfid"]}})",
+        /*local=*/false);
+
+    // Box 1, slot 2 on the wire is 4 * 1 + 2.
+    CHECK(agent.command_ams_refresh_rfid("dev-1", 1, 2, 20031, /*lan_mode=*/true) == BAMBU_NETWORK_SUCCESS);
+    REQUIRE(broker.wait_publishes(4));
+    bool saw_flat_six = false;
+    for (const auto& payload : broker.received_requests())
+        if (payload.find("\"tray_id\":6") != std::string::npos)
+            saw_flat_six = true;
+    CHECK(saw_flat_six);
+
+    // A negative slot cannot be a tray, whichever form the caller passes it in.
+    CHECK(agent.command_ams_refresh_rfid("dev-1", -1, -4, 20032, /*lan_mode=*/true) == BAMBU_NETWORK_ERR_INVALID_HANDLE);
+    CHECK(agent.command_ams_refresh_rfid("dev-1", 1, -2, 20033, /*lan_mode=*/true) == BAMBU_NETWORK_ERR_INVALID_HANDLE);
+
+    agent.disconnect_printer();
+}
+
+TEST_CASE("the bed uses the command the connector advertises", "[OrcaPrinterAgent]") {
+    orca_mqtt_test::MockBroker broker;
+    Probe agent("/tmp");
+    agent.set_on_message_fn([](std::string, std::string) {});
+    agent.connect_printer(Slic3r::PrinterConnectionParams{"dev-1", "127.0.0.1:" + std::to_string(broker.port()), "", "orcasonar", "code", false, ""});
+    REQUIRE(broker.wait_subscribed("device/dev-1/report"));
+    REQUIRE(broker.wait_publishes(3));
+
+    // No set_bed_temp in the manifest: fall back to M140 rather than a command the
+    // printer would refuse. The Bambu fun-flags bit never decides this for Orca.
+    agent.deliver_to_sink("dev-1",
+        R"({"info":{"command":"get_capabilities","supported_commands":["print.set_nozzle_temp","print.gcode_line"]}})",
+        /*local=*/false);
+    CHECK(agent.command_set_bed("dev-1", 60, /*supports_mqtt_bed_ctrl=*/true, 20041, /*lan_mode=*/true) == BAMBU_NETWORK_SUCCESS);
+    REQUIRE(broker.wait_publishes(4));
+    bool saw_m140 = false;
+    for (const auto& payload : broker.received_requests())
+        if (payload.find("M140 S60") != std::string::npos)
+            saw_m140 = true;
+    CHECK(saw_m140);
+
+    // A manifest that lists it keeps the native command.
+    agent.deliver_to_sink("dev-1",
+        R"({"info":{"command":"get_capabilities","supported_commands":["print.set_bed_temp"]}})",
+        /*local=*/false);
+    CHECK(agent.command_set_bed("dev-1", 70, /*supports_mqtt_bed_ctrl=*/false, 20042, /*lan_mode=*/true) == BAMBU_NETWORK_SUCCESS);
+    REQUIRE(broker.wait_publishes(5));
+    bool saw_command = false;
+    for (const auto& payload : broker.received_requests())
+        if (payload.find("\"command\":\"set_bed_temp\"") != std::string::npos)
+            saw_command = true;
+    CHECK(saw_command);
+
+    agent.disconnect_printer();
+}
+
+TEST_CASE("a nozzle command without a tool index is refused on a multi-tool printer", "[OrcaPrinterAgent]") {
+    orca_mqtt_test::MockBroker broker;
+    Probe agent("/tmp");
+    agent.set_on_message_fn([](std::string, std::string) {});
+    agent.connect_printer(Slic3r::PrinterConnectionParams{"dev-1", "127.0.0.1:" + std::to_string(broker.port()), "", "orcasonar", "code", false, ""});
+    REQUIRE(broker.wait_subscribed("device/dev-1/report"));
+
+    agent.deliver_to_sink("dev-1",
+        R"({"info":{"command":"get_capabilities","capabilities":{"topology":{"tools":[{"id":"T0"},{"id":"T1"}]}}}})",
+        /*local=*/false);
+    // The legacy call cannot say which tool it means, so tool 0 would be a guess.
+    CHECK(agent.command_set_nozzle("dev-1", 215, 20051, /*lan_mode=*/true) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+
+    // One tool is unambiguous.
+    agent.deliver_to_sink("dev-1",
+        R"({"info":{"command":"get_capabilities","capabilities":{"topology":{"tools":[{"id":"T0"}]}}}})",
+        /*local=*/false);
+    REQUIRE(broker.wait_publishes(3));
+    CHECK(agent.command_set_nozzle("dev-1", 215, 20052, /*lan_mode=*/true) == BAMBU_NETWORK_SUCCESS);
+    REQUIRE(broker.wait_publishes(4));
+    bool saw_temp = false;
+    for (const auto& payload : broker.received_requests())
+        if (payload.find("\"extruder_index\":0") != std::string::npos)
+            saw_temp = true;
+    CHECK(saw_temp);
+
+    agent.disconnect_printer();
+}
+
+TEST_CASE("binding and its ticket report failure instead of a silent success", "[OrcaPrinterAgent]") {
+    OrcaPrinterAgent agent("/tmp");
+    // OrcaSonar is paired on the printer. The interface default answered success with an
+    // empty ticket, and the caller built a sign-in URL ending in "&ticket=".
+    std::string ticket = "untouched";
+    CHECK(agent.request_bind_ticket(&ticket) < 0);
+    CHECK(ticket.empty());
+    CHECK(agent.bind("10.0.0.9", "dev-1", "Orca", "secure", "+08:00", false, {}) < 0);
 }
 
 TEST_CASE("destroying an agent mid-connect does not hang or crash", "[OrcaPrinterAgent]") {

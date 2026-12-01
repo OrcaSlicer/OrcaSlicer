@@ -61,6 +61,12 @@ public:
 
     // Binding
     int bind_detect(std::string dev_ip, std::string sec_link, detectResult& detect) override;
+    // OrcaSonar is paired out of band (orcasonar setup on the printer), so there is no
+    // in-app binding and no Cloud ticket. Both report failure instead of the interface
+    // default's silent success, which produced a sign-in URL with an empty ticket.
+    int bind(std::string dev_ip, std::string dev_id, std::string dev_model, std::string sec_link,
+             std::string timezone, bool improved, OnUpdateStatusFn update_fn) override;
+    int request_bind_ticket(std::string* ticket) override;
     int set_server_callback(OnServerErrFn fn) override;
 
     // Machine Selection
