@@ -1838,6 +1838,39 @@ TEST_CASE("With printer agents on, a printer saved without an agent is selectabl
     }
 }
 
+TEST_CASE("With printer agents on, a printer saved without an agent loses the guessed agent when another selection replaces it", "[DeviceManager][integration]")
+{
+    CrossAgentRig rig(true);
+    MachineObject* none = rig.insert_without_agent("dev-none");
+    REQUIRE(none != nullptr);
+    REQUIRE(rig.manager.set_selected_machine("dev-none"));
+    REQUIRE(none->printer_agent_id == "agent-a");
+
+    // A selection change updates the sidebar for a selected printer with access, which needs the app.
+    none->revoke_access();
+    REQUIRE(rig.manager.set_selected_machine(""));
+    CHECK(none->printer_agent_id.empty());
+    CHECK(rig.saved_agent("dev-none").empty());
+
+    // A late result for the abandoned pick changes nothing.
+    rig.manager.on_printer_connect_result("dev-none", true);
+    CHECK(none->printer_agent_id.empty());
+    CHECK(rig.saved_agent("dev-none").empty());
+}
+
+TEST_CASE("A connect result saves no guessed agent once printer agents are turned off", "[DeviceManager][integration]")
+{
+    CrossAgentRig rig(true);
+    MachineObject* none = rig.insert_without_agent("dev-none");
+    REQUIRE(none != nullptr);
+    REQUIRE(rig.manager.set_selected_machine("dev-none"));
+    REQUIRE(none->printer_agent_id == "agent-a");
+
+    rig.app_config.config.set_bool("use_printer_agents", false);
+    rig.manager.on_printer_connect_result("dev-none", true);
+    CHECK(rig.saved_agent("dev-none").empty());
+}
+
 TEST_CASE("With printer agents on, a printer saved without an agent connects through the preset's agent", "[DeviceManager][integration]")
 {
     // Another agent is live, as after a cross-agent pick. Switching from one selected printer to another

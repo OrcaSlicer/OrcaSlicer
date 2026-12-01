@@ -74,13 +74,15 @@ resolved leaves the current connection alone), disconnects the previous printer,
 with `NetworkAgent::set_printer_agent()`, which increments the machine-list generation, disconnects the
 old agent and removes its callbacks, and tells the application once the new selection is stored.
 Printers whose agent is not registered are not offered. With `use_printer_agents` on, a printer that
-names no agent, saved before printers were saved with their agent, belongs to the preset's agent, as it did before printers were split
-by agent: the picker lists it with that agent's printers, and selecting it connects through that agent,
-making it live when another agent is. The selection gives the printer that agent in memory, so the
-connect result finds it; a successful connect saves it under that agent, and a failed one takes the agent
-away again, so a wrong guess is not kept. The print and send dialogs list such a printer but never pick it
-as their default; only the user's own choice selects it. With the setting off, a printer that names no
-agent is greyed in the picker, cannot be selected and is dropped from the list at an agent install.
+names no agent, saved before printers were saved with their agent, belongs to the preset's agent, as it
+did before printers were split by agent: the picker lists it with that agent's printers, and selecting it
+connects through that agent, making it live when another agent is. The selection gives the printer that
+agent in memory, so the connect result finds it; a successful connect saves it under that agent, and a
+failed one takes the agent away again, so a wrong guess is not kept. Agents that never report a failed
+connect, the Moonraker family, keep the guessed agent in memory only until the next selection. The print
+and send dialogs list such a printer but never pick it as their default; only the user's own choice
+selects it. With the setting off, a printer that names no agent is greyed in the picker, cannot be
+selected and is dropped from the list at an agent install.
 
 Changing the printer preset leaves a connected printer and its agent in place. While a printer is
 connected, a preset that names a `print_host` selects that host only when its host target (agent,
@@ -344,8 +346,8 @@ Printer-agent ownership is represented by `printer_agent_id` on device records a
 instances. The finding agent's ID is attached when a device is discovered, the active agent's ID when
 one is returned by a cloud list, and the active agent's ID replaces the owner when the user selects the
 device through that agent. With the setting on, a device with no owner is saved under the agent it
-connects through once that connect succeeds. Local-machine configuration also persists the agent ID so a saved LAN
-device is not silently reused by an unrelated agent.
+connects through once that connect succeeds. Local-machine configuration also persists the agent ID so a
+saved LAN device is not silently reused by an unrelated agent.
 
 Cloud printer-list responses carry three pieces of request context added by `NetworkAgent`:
 

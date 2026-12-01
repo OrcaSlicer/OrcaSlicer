@@ -746,8 +746,9 @@ namespace Slic3r
         assert(wxTheApp == nullptr || wxThread::IsMain());
         m_restore_last_machine = false; // any selection settles a pending restore_last_machine()
         m_restoring_printer.clear();    // and ends the startup reconnect's wait, a reselect by hand included
-        if (!m_unconfirmed_owner.empty() && m_unconfirmed_owner != dev_id)
-            on_printer_connect_result(m_unconfirmed_owner, false);
+        // A copy: the call clears m_unconfirmed_owner.
+        if (const std::string unconfirmed = m_unconfirmed_owner; !unconfirmed.empty() && unconfirmed != dev_id)
+            on_printer_connect_result(unconfirmed, false);
         BOOST_LOG_TRIVIAL(info) << "set_selected_machine=" << dev_id
             << " cur_selected=" << selected_machine;
         auto my_machine_list = get_selectable_machine_list();
@@ -959,7 +960,7 @@ namespace Slic3r
 
     void DeviceManager::on_printer_connect_result(const std::string& dev_id, bool connected)
     {
-        if (dev_id.empty() || dev_id != m_unconfirmed_owner)
+        if (!cross_agent_selection() || dev_id.empty() || dev_id != m_unconfirmed_owner)
             return;
         m_unconfirmed_owner.clear();
         MachineObject* obj = get_local_machine(dev_id);
