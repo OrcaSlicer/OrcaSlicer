@@ -2469,6 +2469,9 @@ void GUI_App::init_networking_callbacks()
                     if (obj) {
 
                         if (obj->is_lan_mode_printer()) {
+                            if (state == ConnectStatus::ConnectStatusOk || state == ConnectStatus::ConnectStatusFailed ||
+                                state == ConnectStatus::ConnectStatusLost)
+                                m_device_manager->on_printer_connect_result(dev_id, state == ConnectStatus::ConnectStatusOk);
                             if (state == ConnectStatus::ConnectStatusOk) {
                                 if (m_device_manager->is_restoring_printer(dev_id))
                                     m_device_manager->clear_restoring_printer();
@@ -4319,9 +4322,10 @@ bool GUI_App::on_init_network(bool try_backup)
             sidebar().update_all_preset_comboboxes(mainframe == nullptr || mainframe->IsShown());
     });
 
-    if (!m_device_manager)
+    if (!m_device_manager) {
         m_device_manager = new Slic3r::DeviceManager(m_agent);
-    else
+        set_device_manager_preset_agent();
+    } else
         m_device_manager->set_agent(m_agent);
 
     if (!m_user_manager)
@@ -4395,8 +4399,10 @@ bool GUI_App::on_init_network(bool try_backup)
         int result = Slic3r::NetworkAgent::unload_network_module();
         BOOST_LOG_TRIVIAL(info) << "on_init_network, unload_network_module, result = " << result;
 
-        if (!m_device_manager)
+        if (!m_device_manager) {
             m_device_manager = new Slic3r::DeviceManager();
+            set_device_manager_preset_agent();
+        }
 
         if (!m_user_manager)
             m_user_manager = new Slic3r::UserManager();
@@ -4484,6 +4490,11 @@ std::string GUI_App::resolve_printer_agent_id(const std::string& stored_id) cons
     if (!stored_id.empty())
         return stored_id;
     return (preset_bundle && preset_bundle->is_bbl_vendor()) ? BBL_PRINTER_AGENT_ID : ORCA_PRINTER_AGENT_ID;
+}
+
+void GUI_App::set_device_manager_preset_agent()
+{
+    m_device_manager->set_preset_printer_agent_fn([this] { return preset_bundle ? preset_printer_agent_id() : std::string(); });
 }
 
 std::string GUI_App::preset_printer_agent_id() const

@@ -1786,25 +1786,55 @@ TEST_CASE("A printer of an unknown agent is not selectable", "[DeviceManager][in
     }
 }
 
-TEST_CASE("A printer saved without an agent is selectable and is saved under the agent it connects through", "[DeviceManager][integration]")
+TEST_CASE("With printer agents off, a printer saved without an agent is not selectable", "[DeviceManager][integration]")
 {
-    for (bool cross_agent : {false, true}) {
-        INFO("use_printer_agents " << cross_agent);
-        CrossAgentRig rig(cross_agent);
-        MachineObject* none = rig.insert_without_agent("dev-none");
-        REQUIRE(none != nullptr);
-        REQUIRE(rig.saved_agent("dev-none").empty());
-        CHECK(rig.manager.printer_owner_agent_id(*none) == "agent-a");
-        CHECK(rig.manager.get_selectable_machine_list().count("dev-none") == 1);
+    CrossAgentRig rig(false);
+    MachineObject* none = rig.insert_without_agent("dev-none");
+    REQUIRE(none != nullptr);
+    CHECK(rig.manager.printer_owner_agent_id(*none).empty());
+    CHECK(rig.manager.get_selectable_machine_list().count("dev-none") == 0);
+    CHECK_FALSE(rig.manager.set_selected_machine("dev-none"));
+    CHECK(none->printer_agent_id.empty());
+    CHECK(rig.saved_agent("dev-none").empty());
+    CHECK(rig.manager.can_auto_select(*none));
 
-        const int connects = rig.agent_a->connects;
-        REQUIRE(rig.manager.set_selected_machine("dev-none"));
-        CHECK(rig.network.get_printer_agent() == rig.agent_a);
-        CHECK(rig.agent_a->connects == connects + 1);
+    // An agent install drops it, as before printers were listed across agents.
+    rig.network.set_printer_agent(rig.agent_b);
+    rig.manager.clear_other_devices();
+    CHECK(rig.manager.get_local_machine("dev-none") == nullptr);
+}
+
+TEST_CASE("With printer agents on, a printer saved without an agent is selectable and saved once it connects", "[DeviceManager][integration]")
+{
+    CrossAgentRig rig(true);
+    MachineObject* none = rig.insert_without_agent("dev-none");
+    REQUIRE(none != nullptr);
+    REQUIRE(rig.saved_agent("dev-none").empty());
+    CHECK(rig.manager.printer_owner_agent_id(*none) == "agent-a");
+    CHECK(rig.manager.get_selectable_machine_list().count("dev-none") == 1);
+    // Listed, but no dialog picks it by itself.
+    CHECK_FALSE(rig.manager.can_auto_select(*none));
+
+    const int connects = rig.agent_a->connects;
+    REQUIRE(rig.manager.set_selected_machine("dev-none"));
+    CHECK(rig.network.get_printer_agent() == rig.agent_a);
+    CHECK(rig.agent_a->connects == connects + 1);
+    // The live agent's lookups, the connect result's among them, find it before it is saved.
+    CHECK(none->printer_agent_id == "agent-a");
+    CHECK(rig.manager.get_my_machine("dev-none") == none);
+    CHECK(rig.saved_agent("dev-none").empty());
+
+    SECTION("a connect saves it under that agent")
+    {
+        rig.manager.on_printer_connect_result("dev-none", true);
         CHECK(none->printer_agent_id == "agent-a");
         CHECK(rig.saved_agent("dev-none") == "agent-a");
-        // The live agent's lookups, the connect result's among them, find it.
-        CHECK(rig.manager.get_my_machine("dev-none") == none);
+    }
+    SECTION("a failed connect leaves it without an agent")
+    {
+        rig.manager.on_printer_connect_result("dev-none", false);
+        CHECK(none->printer_agent_id.empty());
+        CHECK(rig.saved_agent("dev-none").empty());
     }
 }
 
@@ -1824,12 +1854,13 @@ TEST_CASE("With printer agents on, a printer saved without an agent connects thr
     CHECK(rig.agent_a->connects == a_connects + 1);
     CHECK(rig.agent_b->connects == b_connects);
     CHECK(none->printer_agent_id == "agent-a");
+    rig.manager.on_printer_connect_result("dev-none", true);
     CHECK(rig.saved_agent("dev-none") == "agent-a");
 }
 
-TEST_CASE("A printer saved without an agent stays listed after a printer agent switch", "[DeviceManager][integration]")
+TEST_CASE("With printer agents on, a printer saved without an agent stays listed after a printer agent switch", "[DeviceManager][integration]")
 {
-    CrossAgentRig rig(false);
+    CrossAgentRig rig(true);
     rig.insert_without_agent("dev-none");
     rig.network.set_printer_agent(rig.agent_b);
     rig.manager.clear_other_devices();

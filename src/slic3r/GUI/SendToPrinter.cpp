@@ -1205,21 +1205,23 @@ void SendToPrinterDialog::update_user_printer()
         // select a default machine
         if (m_printer_last_select.empty()) {
             // With every agent's printers listed, the first of the preset's agent, so the default pick does
-            // not connect a printer of another agent when the preset's agent has one online.
-            size_t pick = 0;
-            if (dev->cross_agent_selection()) {
+            // not connect a printer of another agent when the preset's agent has one online. A printer whose
+            // agent is only assumed is listed, but only the user's own choice selects it.
+            auto pick = std::find_if(m_list.begin(), m_list.end(), [dev](const MachineObject* o) { return dev->can_auto_select(*o); });
+            if (pick != m_list.end() && dev->cross_agent_selection()) {
                 const std::string preset_agent_id = wxGetApp().preset_printer_agent_id();
-                const auto        own = std::find_if(m_list.begin(), m_list.end(), [&](const MachineObject* o) {
-                    return dev->printer_owner_agent_id(*o) == preset_agent_id;
-                });
+                const auto        own = std::find_if(m_list.begin(), m_list.end(),
+                                                     [&preset_agent_id](const MachineObject* o) { return o->printer_agent_id == preset_agent_id; });
                 if (own != m_list.end())
-                    pick = static_cast<size_t>(own - m_list.begin());
+                    pick = own;
             }
-            m_printer_last_select = m_list[pick]->get_dev_id();
-            m_comboBox_printer->SetSelection(static_cast<int>(pick));
-            wxCommandEvent event(wxEVT_COMBOBOX);
-            event.SetEventObject(m_comboBox_printer);
-            wxPostEvent(m_comboBox_printer, event);
+            if (pick != m_list.end()) {
+                m_printer_last_select = (*pick)->get_dev_id();
+                m_comboBox_printer->SetSelection(static_cast<int>(pick - m_list.begin()));
+                wxCommandEvent event(wxEVT_COMBOBOX);
+                event.SetEventObject(m_comboBox_printer);
+                wxPostEvent(m_comboBox_printer, event);
+            }
         }
         for (auto i = 0; i < m_list.size(); i++) {
             if (m_list[i]->get_dev_id() == m_printer_last_select) {

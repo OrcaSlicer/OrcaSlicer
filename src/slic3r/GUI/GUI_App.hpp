@@ -470,6 +470,8 @@ public:
     std::string resolve_printer_agent_id(const std::string& stored_id) const;
     // The agent the edited printer preset names (the vendor's default when it names none).
     std::string preset_printer_agent_id() const;
+    // Lets the device manager read preset_printer_agent_id().
+    void set_device_manager_preset_agent();
     // The name the user knows a printer agent by; the id itself for an unregistered agent.
     static wxString printer_agent_display_name(const std::string& agent_id);
     // A warning when the printer's agent differs from the preset's; empty when they match or

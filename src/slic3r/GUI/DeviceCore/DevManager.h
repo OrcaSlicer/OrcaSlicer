@@ -47,6 +47,7 @@ private:
     std::map<std::string, MachineObject*> userMachineList;      /* dev_id -> MachineObject*  cloudMachine of User */
     std::set<std::pair<std::string, std::string>> m_refused_discoveries; /* (dev_id, finder) already logged */
     std::function<std::string()> m_preset_printer_agent_fn;     /* see set_preset_printer_agent_fn() */
+    std::string m_unconfirmed_owner;                            /* dev_id given an owner at selection, until it connects */
 
 public:
     DeviceManager(NetworkAgent* agent = nullptr, bool enable_refresher = true,
@@ -71,15 +72,23 @@ public:
     void disconnect_machine(const MachineObject& obj);
     // True when the Device page offers printers of every printer agent (use_printer_agents).
     bool cross_agent_selection() const;
-    // The printers the Device page may select: every registered agent's, or the live agent's only.
+    // The printers the Device page may select: with cross-agent selection, every registered agent's and the
+    // ones that name no agent (see printer_owner_agent_id()); else the live agent's only.
     std::map<std::string, MachineObject*> get_selectable_machine_list();
-    // The agent a printer saved without one belongs to, as printers saved before they were split by agent
-    // are: the printer preset's with cross-agent selection, else the live agent.
+    // The agent whose printers the printer picker lists first: the printer preset's with cross-agent
+    // selection, else the live agent.
     std::string default_printer_agent_id() const;
-    // The agent a printer belongs to: its own, or default_printer_agent_id() when it names none.
+    // The agent a printer belongs to: its own, or, with cross-agent selection, the preset's for a printer
+    // saved without one, as printers saved before they were split by agent are. Else empty.
     std::string printer_owner_agent_id(const MachineObject& obj) const;
-    // Answers for the printer preset's agent in place of the app, which a test does not have.
+    // Whether a dialog may select the printer as its default pick: not one whose agent is only assumed,
+    // which only the user's own choice selects.
+    bool can_auto_select(const MachineObject& obj) const;
+    // The printer preset's agent, which the app supplies.
     void set_preset_printer_agent_fn(std::function<std::string()> fn) { m_preset_printer_agent_fn = std::move(fn); }
+    // The LAN connect result for dev_id. A printer given an owner at selection keeps it and is saved under
+    // it once connected, and goes back to none when the connect fails.
+    void on_printer_connect_result(const std::string& dev_id, bool connected);
     // The printer Prepare prints and syncs to.
     MachineObject* get_print_target();
     // The printers with a live connection; one at a time for now.

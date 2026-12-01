@@ -4359,9 +4359,8 @@ _collect_sorted_machines(Slic3r::DeviceManager* dev_manager,
     // so the default pick does not connect a printer of another agent.
     if (!cur_selected_obj && dev_manager->cross_agent_selection()) {
         const std::string preset_agent_id = wxGetApp().preset_printer_agent_id();
-        std::stable_partition(sorted_machine_objs.begin(), sorted_machine_objs.end(), [&](const MachineObject* obj) {
-            return dev_manager->printer_owner_agent_id(*obj) == preset_agent_id;
-        });
+        std::stable_partition(sorted_machine_objs.begin(), sorted_machine_objs.end(),
+                              [&preset_agent_id](const MachineObject* obj) { return obj->printer_agent_id == preset_agent_id; });
     }
 }
 
@@ -4379,13 +4378,20 @@ void SelectMachineDialog::update_user_printer()
     // update the machine list, and select a default machine
     _collect_sorted_machines(dev, m_list);
     m_printer_box->SetPrinters(m_list);
-    if (!m_list.empty())
+    // A printer whose agent is only assumed is listed, but only the user's own choice selects it.
+    const auto pick = std::find_if(m_list.begin(), m_list.end(), [dev](const MachineObject* obj) { return dev->can_auto_select(*obj); });
+    if (pick != m_list.end())
     {
-        m_printer_last_select = m_list.front()->get_dev_id();
-        m_printer_box->GetPrinterComboBox()->SetSelection(0);
+        m_printer_last_select = (*pick)->get_dev_id();
+        m_printer_box->GetPrinterComboBox()->SetSelection(static_cast<int>(pick - m_list.begin()));
         wxCommandEvent event(wxEVT_COMBOBOX);
         event.SetEventObject(m_printer_box->GetPrinterComboBox());
         wxPostEvent(m_printer_box->GetPrinterComboBox(), event);
+    }
+    else if (!m_list.empty())
+    {
+        m_printer_last_select = "";
+        update_select_layout(nullptr);
     }
     else
     {
