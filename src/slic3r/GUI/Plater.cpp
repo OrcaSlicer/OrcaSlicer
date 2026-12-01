@@ -314,6 +314,7 @@
 #include "FilamentMapDialog.hpp"
 #include "CloneDialog.hpp"
 #include "PurgeModeDialog.hpp"
+#include "Operations/InstallOps.hpp"
 #include "Operations/ObjectOps.hpp"
 #include "Operations/Outcome.hpp"
 #include "Operations/PresetOps.hpp"
@@ -321,6 +322,7 @@
 #include "DeviceCore/DevFilaSystem.h"
 #include "DeviceCore/DevManager.h"
 #include "DeviceCore/DevSyncCompat.h"
+#include "DeviceCore/DevSyncSwitch.h"
 #include "DeviceCore/DevConfigUtil.h"
 #include "DeviceCore/DevDefs.h"
 #include "BBLTopbar.hpp"
@@ -24832,6 +24834,149 @@ SyncCompatibility Plater::sync_compatibility(const MachineObject& obj) const
     return classify_sync(sync_inputs(obj));
 }
 
+namespace {
+
+// The printer models of the vendors the preset bundle has loaded, with the nozzles the app configuration installs.
+std::vector<Ops::PrinterModel> loaded_printer_models()
+{
+    const auto installed = wxGetApp().app_config->vendors();
+    std::vector<Ops::PrinterModel> models;
+    for (const auto& [vendor_id, vendor] : wxGetApp().preset_bundle->vendors)
+        for (const VendorProfile::PrinterModel& vendor_model : vendor.models) {
+            Ops::PrinterModel model;
+            model.vendor   = vendor_id;
+            model.model    = vendor_model.id;
+            model.name     = vendor_model.name;
+            model.model_id = vendor_model.model_id;
+            const std::set<std::string>* installed_nozzles = nullptr;
+            if (const auto v = installed.find(vendor_id); v != installed.end())
+                if (const auto m = v->second.find(vendor_model.id); m != v->second.end())
+                    installed_nozzles = &m->second;
+            for (const VendorProfile::PrinterVariant& variant : vendor_model.variants) {
+                model.nozzles.push_back(variant.name);
+                if (installed_nozzles != nullptr && installed_nozzles->count(variant.name) != 0)
+                    model.installed_nozzles.push_back(variant.name);
+            }
+            models.push_back(std::move(model));
+        }
+    return models;
+}
+
+std::vector<SyncModelOffer> sync_model_offers(const std::vector<Ops::PrinterModel>& models)
+{
+    std::vector<SyncModelOffer> offers;
+    for (const Ops::PrinterModel& model : models)
+        offers.push_back({model.vendor, model.model, model.model_id, model.nozzles, model.installed_nozzles});
+    return offers;
+}
+
+// For a sync started by hand from a printer of another model than the preset's: asks to switch to (and, where it is
+// not installed, first install) the printer's own model, and does so on Yes. None where the plan is the best-effort
+// sync; else whether to go on with the sync, the consent recorded where the printer still differs from the new preset.
+std::optional<bool> switch_preset_for_sync(Plater* plater, const MachineObject& obj, const SyncInputs& inputs,
+                                           const SyncCompatibility& compat, const wxString& title)
+{
+    if (!compat.model_mismatch && !(compat.unknown_model && inputs.preset_model_known))
+        return std::nullopt;
+    const std::string resolved   = DevPrinterConfigUtil::resolve_printer_model_id(inputs.printer_model_id);
+    const std::string printer_id = resolved.empty() ? inputs.printer_model_id : resolved;
+    const float       diameter   = obj.GetExtderSystem()->GetNozzleDiameter(0);
+    std::vector<Ops::PrinterModel> known = loaded_printer_models();
+    SyncSwitch plan = plan_sync_switch(compat, inputs.preset_model_known, printer_id, diameter, sync_model_offers(known));
+    if (plan.action == SyncAction::BestEffort) {
+        // A vendor the app has not installed may offer the model.
+        wxBusyCursor                                      wait;
+        Ops::PrinterModelsArgs                            args;
+        args.installed                                    = Ops::installed_set();
+        const Ops::Outcome<std::vector<Ops::PrinterModel>> all = Ops::printer_models(args);
+        if (!all) {
+            BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << ": the printer models could not be read: " << all.refusal().english();
+            return std::nullopt;
+        }
+        known = all.value();
+        plan  = plan_sync_switch(compat, inputs.preset_model_known, printer_id, diameter, sync_model_offers(known));
+    }
+    if (plan.action == SyncAction::BestEffort)
+        return std::nullopt;
+
+    PrinterPresetCollection& printers = wxGetApp().preset_bundle->printers;
+    const Preset*            target   = printers.find_system_preset_by_model_and_variant(plan.model, plan.nozzle);
+    if (plan.action == SyncAction::Switch && target == nullptr)
+        return std::nullopt;
+    const auto model = std::find_if(known.begin(), known.end(), [&plan](const Ops::PrinterModel& m) {
+        return m.vendor == plan.vendor && m.model == plan.model;
+    });
+    wxString printer_name = obj.get_printer_type_display_str();
+    if (printer_name.empty())
+        printer_name = from_u8(model != known.end() && !model->name.empty() ? model->name : plan.model);
+
+    wxString message;
+    if (compat.agent_mismatch)
+        // TRN Shown before syncing from a printer. %1% is the printer's name, %2% the printer connection it was found through, %3% the one the current printer preset uses.
+        message = format_wxstr(_L("%1% is connected through %2%, but the current printer preset uses %3%."), from_u8(obj.get_dev_name()),
+                               GUI_App::printer_agent_display_name(inputs.printer_agent_id),
+                               GUI_App::printer_agent_display_name(inputs.preset_agent_id)) + "\n";
+    int result = wxID_NO;
+    if (plan.action == SyncAction::Switch) {
+        std::string preset_model = printers.get_edited_preset().config.opt_string("printer_model");
+        if (preset_model.empty())
+            preset_model = inputs.preset_model_id;
+        // TRN Shown before syncing from a printer. %1% is the connected printer's model, %2% the model of the current printer preset, %3% the printer preset that matches the printer.
+        message += format_wxstr(_L("The connected printer is %1%, but the current printer preset is for %2%. Switch to %3% and sync?"),
+                                printer_name, from_u8(preset_model), from_u8(target->name));
+        MessageDialog dlg(plater, message, title, wxYES_NO | wxFORWARD | wxICON_WARNING, _L("Device Page"));
+        result = dlg.ShowModal();
+        if (result == wxFORWARD)
+            wxGetApp().mainframe->select_tab(TAB_ID_MONITOR);
+    } else {
+        // TRN Shown before syncing from a printer of a model whose printer profile is not installed. %1% is the printer model, %2% a nozzle diameter such as 0.4.
+        message += format_wxstr(_L("%1% is not installed. Install %1% with the %2% mm nozzle and switch to it?"), printer_name, from_u8(plan.nozzle));
+        MessageDialog dlg(plater, message, title, wxYES_NO | wxICON_QUESTION);
+        result = dlg.ShowModal();
+    }
+    if (result != wxID_YES)
+        return false;
+
+    const std::string dev_id = obj.get_dev_id();
+    if (plan.action == SyncAction::Install) {
+        // The install reloads the presets, which drops their unsaved changes: save them or leave them, or cancel.
+        if (wxGetApp().has_current_preset_changes() &&
+            !wxGetApp().check_and_save_current_preset_changes(title, _L("Some presets are modified."), /*remember_choice=*/false,
+                                                              /*dont_save_insted_of_discard=*/true))
+            return false;
+        Ops::InstallPrintersArgs args;
+        args.models  = {Ops::ModelNozzles{plan.vendor, plan.model, {plan.nozzle}}};
+        args.known   = known;
+        args.changes = Ops::PresetChanges::Discard;
+        const Ops::Outcome<Ops::InstalledPrinters> installed = Ops::install_printers(args);
+        if (!installed) {
+            MessageDialog dlg(plater, installed.refusal().translated(), title, wxOK | wxICON_WARNING);
+            dlg.ShowModal();
+            return false;
+        }
+        target = printers.find_system_preset_by_model_and_variant(plan.model, plan.nozzle);
+        if (target == nullptr) {
+            BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << ": no preset of " << plan.model << " " << plan.nozzle << " after the install";
+            return false;
+        }
+    }
+    // The selection asks about the printer preset's unsaved changes; a Cancel syncs nothing.
+    const std::string target_name = target->name;
+    if (!wxGetApp().get_tab(Preset::TYPE_PRINTER)->select_preset(target_name) || printers.get_selected_preset_name() != target_name)
+        return false;
+
+    DeviceManager* dev     = wxGetApp().getDeviceManager();
+    MachineObject* current = dev != nullptr ? dev->get_print_target() : nullptr;
+    if (current == nullptr || current->get_dev_id() != dev_id)
+        return false;
+    // The preset is the printer's model now; an agent that still differs keeps its consent.
+    if (!plater->sync_compatibility(*current).compatible())
+        plater->sidebar().set_sync_consent(SyncConsent{dev_id, plater->sync_inputs(*current)});
+    return true;
+}
+
+} // namespace
+
 bool Plater::confirm_incompatible_sync(const wxString& title, bool printer_sync)
 {
     sidebar().set_sync_consent(std::nullopt);
@@ -24843,6 +24988,8 @@ bool Plater::confirm_incompatible_sync(const wxString& title, bool printer_sync)
     const SyncCompatibility compat = classify_sync(inputs);
     if (compat.compatible())
         return true;
+    if (const std::optional<bool> switched = switch_preset_for_sync(this, *obj, inputs, compat, title))
+        return *switched;
 
     std::vector<wxString> lines;
     if (compat.agent_mismatch)

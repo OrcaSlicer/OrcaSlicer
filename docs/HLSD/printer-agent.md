@@ -115,6 +115,20 @@ Yes, No and Device Page, which opens the Device tab. The question lists every di
 model, a model that is unidentified or unknown, and the extruder count. The automatic syncs (on picking
 a printer preset, on returning to Prepare, on loading a project) do not run for such a printer.
 
+A printer of another model than the preset's, where a vendor profile offers that model, is not synced
+into the preset: the question offers to switch to the printer's own preset instead (`plan_sync_switch()`
+in `DevSyncSwitch.h` decides). The model is looked up by the id the printer reports against each vendor
+model's `model_id`, among the vendors loaded and then among every vendor the app ships. Installed, the
+target is that model's system preset with the printer's nozzle diameter, or its default nozzle variant
+when that diameter is not installed; the question names it and keeps the agent line and Device Page.
+Not installed, a Yes/No question offers to install the model with the printer's nozzle (or the default
+one) through `Ops::install_printers()`, after the unsaved-changes prompt, since the install reloads the
+presets. On Yes the preset is selected, and a Cancel of its unsaved-changes prompt, a No, or a failed
+install syncs nothing. The sync then runs as for a printer of the preset's model, so its usual popup and
+filament offer follow; an agent that still differs keeps its consent and best-effort report. The
+best-effort sync below remains for the other differences: the agent alone, an unidentified model, a
+model no vendor offers, or a preset whose model no installed profile knows.
+
 On Yes, each item syncs on a best-effort basis. The nozzle diameter comes from the preset's variant that
 has it, so the printer preset can switch variant. The flow type syncs only when the printer reports it
 and the preset offers it, and is never forced to Standard for a printer that reports none. The AMS
