@@ -33,6 +33,7 @@
 #include "libslic3r/GCodeWriter.hpp"
 #include "libslic3r/GCode.hpp"
 #include "libslic3r/Model.hpp"
+#include "libslic3r/Machine.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/ModelArrange.hpp"
 
@@ -1011,7 +1012,7 @@ SCENARIO("Change blocks carry consecutive toolchange ordinals without a duplicat
 
         auto slice_to_gcode = [&]() {
             Print print;
-            print.is_BBL_printer() = true;
+            print.set_machine(Machine::from_bambu_flag(true));
             arrange_objects_on_test_bed(model, config);
             for (auto *mo : model.objects) {
                 mo->ensure_on_bed();
@@ -1072,7 +1073,7 @@ SCENARIO("Prime-tower visits without a filament change do not advance the toolch
         obj->layer_config_ranges[{6.0, 10.0}].assign_config(std::move(range_config));
 
         Print print;
-        print.is_BBL_printer() = true;
+        print.set_machine(Machine::from_bambu_flag(true));
         arrange_objects_on_test_bed(model, config);
         for (auto *mo : model.objects) {
             mo->ensure_on_bed();
@@ -1127,7 +1128,7 @@ static std::string slice_two_object_bbl(DynamicPrintConfig &config)
     obj2->config.set_key_value("extruder", new ConfigOptionInt(2));
 
     Print print;
-    print.is_BBL_printer() = true;
+    print.set_machine(Machine::from_bambu_flag(true));
     arrange_objects_on_test_bed(model, config);
     for (auto *mo : model.objects) {
         mo->ensure_on_bed();
@@ -2077,7 +2078,7 @@ TEST_CASE("Initial filament start G-code tolerates a list shorter than the filam
     obj->config.set_key_value("extruder", new ConfigOptionInt(2));
 
     Print print;
-    print.is_BBL_printer() = true;
+    print.set_machine(Machine::from_bambu_flag(true));
     arrange_objects_on_test_bed(model, config);
     for (auto *mo : model.objects) {
         mo->ensure_on_bed();
@@ -2154,7 +2155,7 @@ TEST_CASE("A lifted nozzle reaches its target height only after the travel back 
     config.option<ConfigOptionEnumsGeneric>("z_hop_types", true)->values = {lift};
     Print print;
     Model model;
-    print.is_BBL_printer() = true;
+    print.set_machine(Machine::from_bambu_flag(true));
     const std::vector<std::vector<ConfigBase::SetDeserializeItem>> overrides{{{"extruder", "1"}}, {{"extruder", "2"}}};
     Test::init_print({Test::cube(20), Test::cube(20)}, print, model, config, &overrides);
 
@@ -2180,7 +2181,7 @@ TEST_CASE("A lifted nozzle keeps its height over a detour around a concave part"
     config.option<ConfigOptionEnumsGeneric>("z_hop_types", true)->values = {lift};
     Print print;
     Model model;
-    print.is_BBL_printer() = true;
+    print.set_machine(Machine::from_bambu_flag(true));
     Test::init_print({TestMesh::L}, print, model, config);
 
     const std::string gcode = Test::gcode(print);

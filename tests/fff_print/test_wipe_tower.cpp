@@ -11,6 +11,7 @@
 #include <limits>
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Layer.hpp"
+#include "libslic3r/Machine.hpp"
 #include "libslic3r/Print.hpp"
 #include <sstream>
 #include <string>
@@ -268,7 +269,7 @@ TEST_CASE("Tower consumption is classified separately for each printer kind", "[
     DynamicPrintConfig config = wipe_tower_toolchange_config("marlin");
     config.set_deserialize_strict({ { "wipe_tower_type", tower_type } });
     Print print;
-    print.is_BBL_printer() = is_bbl;
+    print.set_machine(Machine::from_bambu_flag(is_bbl));
     Model model;
     init_print({ cube(10) }, print, model, config);
     print.apply(model, config);
@@ -425,7 +426,7 @@ TEST_CASE("The wipe tower's flow tags keep a decimal point in a comma-decimal lo
     DynamicPrintConfig config = wipe_tower_toolchange_config("klipper");
     config.set_deserialize_strict({ { "wipe_tower_type", "type1" } });
     Print print;
-    print.is_BBL_printer() = is_bbl;
+    print.set_machine(Machine::from_bambu_flag(is_bbl));
     Model model;
     init_print({ cube(10) }, print, model, config);
     print.apply(model, config);
