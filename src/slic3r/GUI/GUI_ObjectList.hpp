@@ -461,6 +461,8 @@ public:
 
     // Remove objects/sub-object from the list
     void remove();
+    // Whether a selected item has no volume of its own in the scene: a painted modifier, or a settings, height range, instances or info item.
+    bool has_selected_items_not_in_scene() const;
     void del_layer_range(const t_layer_height_range& range);
     // Add a new layer height after the current range if possible.
     // The current range is shortened and the new range is entered after the shortened current range if it fits.

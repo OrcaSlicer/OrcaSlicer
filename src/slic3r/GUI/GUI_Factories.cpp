@@ -1954,9 +1954,7 @@ void MenuFactory::create_painted_modifier_menu()
                 obj_list()->open_painted_modifier_tool(*volume);
         }, "", menu);
     append_menu_item_rename(menu);
-    // The scene selects the whole instance while a painted modifier is selected, so delete through the list.
-    append_menu_item(menu, wxID_ANY, _L("Delete"), _L("Delete the selected painted modifier"),
-        [](wxCommandEvent&) { obj_list()->remove(); }, "menu_delete", menu);
+    append_menu_item_delete(menu);
     menu->AppendSeparator();
     append_menu_item_per_object_process(menu);
 }

@@ -139,7 +139,9 @@ as modifiers with prefixed settings only.
 - **Scene.** They have no `GLVolume`; `Selection` counts only the volumes shown
   in the scene to decide whether a whole instance is selected. Selecting a
   painted modifier in the list selects its instance, shows its settings and opens
-  its paint tool.
+  its paint tool. Deleting that selection would delete the instance, so
+  `Plater::remove_selected()` lets the object list delete a selection that holds
+  painted modifiers, as it does for settings, height ranges and info items.
 - **Paint tool.** `GLGizmoPaintedModifier` sits in the canvas toolbar with the
   other paint tools and paints one painted modifier at a time: the one selected
   in the list, or else the object's last one. Only its host can be painted; a hit

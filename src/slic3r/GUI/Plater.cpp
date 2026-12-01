@@ -20168,6 +20168,13 @@ void Plater::remove_selected()
     if (!p->can_delete())
         return;
 
+    // The scene selects the whole object or instance for these items, so let the list delete only them.
+    if (ObjectList* obj_list = p->sidebar->obj_list(); obj_list->has_selected_items_not_in_scene()) {
+        get_ui_job_worker().cancel_all();
+        obj_list->remove();
+        return;
+    }
+
     Plater::TakeSnapshot snapshot(this, "Delete Selected Objects");
     get_ui_job_worker().cancel_all();
 
