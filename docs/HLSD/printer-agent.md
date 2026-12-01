@@ -100,25 +100,28 @@ and selects its printer. A printer of the preset's own agent is left to the rebu
 off.
 
 When Prepare prints or sends to a printer whose agent differs from the preset's, it warns before
-anything is sent and lets the user continue; an incompatible printer model still blocks. A sync started
+anything is sent and lets the user continue; an incompatible printer model blocks. A sync started
 by hand (the printer sync button, the pre-slice "Sync now", the filament sync button) asks once, with
 Yes, No and Device Page, which opens the Device tab. The question lists every difference: the agent, the
 model, a model that is unidentified or unknown, and the extruder count. The automatic syncs (on picking
 a printer preset, on returning to Prepare, on loading a project) do not run for such a printer.
 
 On Yes, each item syncs on a best-effort basis. The nozzle diameter comes from the preset's variant that
-has it. The flow type syncs only when the printer reports it and the preset offers it, and is never
-forced to Standard for a printer that reports none. The AMS counts sync. With a different extruder count
-the nozzles and AMS counts are skipped, and a multi-nozzle preset of another model gets no nozzle sync.
-A change of printer during the sync stops it and says so. The diameter, flow and AMS checkmarks show what
-matches and are recomputed from the config against the device on every printer message. A modal report
-then lists what was not synced and offers the filaments. After that Yes the filament sync passes the
-model refusal and the filament dialog's model gate, while every other refusal stays; if the printer or
-its inputs changed meanwhile, it asks again. The project-load preset switch still runs for an incompatible
-printer, and a variant switch can move a user preset to the system preset of that variant. The MCP
-`filament_sync_ams` is unchanged. All of this is behind `use_printer_agents`. With nothing connected, the Print
-dialog lists the preset's agent's printers first, and the Send dialog, with no remembered printer
-either, picks the first of them, so both default to the preset's agent when it has a printer online. The Device page
+has it, so the printer preset can switch variant. The flow type syncs only when the printer reports it
+and the preset offers it, and is never forced to Standard for a printer that reports none. The AMS
+counts sync. With a different extruder count the nozzles and AMS counts are skipped, and a multi-nozzle
+preset of another or an unknown model gets no nozzle sync. A change of printer during the sync stops it
+and says so. The diameter, flow and AMS checkmarks show what matches and are recomputed from the config
+against the device on every printer message. When the printer sync button leaves something unsynced, a
+modal report lists it and offers the filaments. After that Yes the filament sync passes the model
+refusal and the filament dialog's model gate, while every other refusal stays; if the printer or its
+inputs changed meanwhile, it asks again. The project-load preset switch runs for an incompatible printer
+too, and a variant switch can move a user preset to the system preset of that variant. The MCP
+`filament_sync_ams` asks nothing and keeps its refusals. All of this is behind `use_printer_agents`.
+
+With nothing connected, the Print dialog lists the preset's agent's printers first, and the Send dialog,
+with no remembered printer either, picks the first of them, so both default to the preset's agent when
+it has a printer online. The Device page
 draws a printer by its own agent (`MachineObject::is_bbl_agent_printer()`), not the preset's vendor, where
 the decision is about the printer's data, protocol or layout. Decisions about the preset's own layout,
 such as how its extruders map to the printer's tools, still read the preset's vendor.
