@@ -355,7 +355,7 @@ int DevFilaSystem::GetExtruderIdByAmsId(const std::string& ams_id) const
         return it->second->GetExtruderId();
     }
 
-    const bool is_bbl_vendor = wxTheApp != nullptr && GUI::wxGetApp().preset_bundle != nullptr && GUI::wxGetApp().preset_bundle->is_bbl_vendor();
+    const bool is_bbl_vendor = is_bbl_agent_printer(GetOwner());
     if (!is_bbl_vendor && GetOwner()) {
         for (const auto& tray : GetOwner()->vt_slot) {
             if (tray.id == ams_id)
@@ -385,7 +385,7 @@ std::string DevFilaSystem::GetNozzleFlowStringByAmsId(const std::string& ams_id)
 std::map<int, DevAmsSlotId> DevFilaSystem::GetTrayIndexMap()
 {
     std::map<int, DevAmsSlotId> tray_id_map;
-    const bool is_bbl_vendor = wxTheApp != nullptr && GUI::wxGetApp().preset_bundle != nullptr && GUI::wxGetApp().preset_bundle->is_bbl_vendor();
+    const bool is_bbl_vendor = is_bbl_agent_printer(GetOwner());
     if (is_bbl_vendor) {
         tray_id_map[VIRTUAL_TRAY_MAIN_ID]   = DevAmsSlotId{VIRTUAL_TRAY_MAIN_ID, 0};
         tray_id_map[VIRTUAL_TRAY_DEPUTY_ID] = DevAmsSlotId{VIRTUAL_TRAY_DEPUTY_ID, 0};
@@ -536,8 +536,7 @@ void DevFilaSystemParser::ParseV1_0(const json& jj, MachineObject* obj, DevFilaS
                 // Bambu trays index their exist bit as ams_id*4+tray_id; a generic (non-Bambu) unit
                 // reports its own lane count, so its trays carry a cumulative lane index instead.
                 // Same index DevFilaSystem::GetTrayIndexMap() builds and the agent sets bits with.
-                const bool is_bbl_vendor = wxTheApp != nullptr && GUI::wxGetApp().preset_bundle != nullptr &&
-                                           GUI::wxGetApp().preset_bundle->is_bbl_vendor();
+                const bool is_bbl_vendor = is_bbl_agent_printer(obj);
                 int generic_tray_base = 0;
 
                 for (auto it = j_ams.begin(); it != j_ams.end(); it++)

@@ -348,6 +348,7 @@ json profile_data_from(const PresetBundle& bundle)
             json entry;
             entry["model"]           = model.id;
             entry["name"]            = model.name;
+            entry["model_id"]        = model.model_id;
             entry["vendor"]          = vp.id;
             entry["nozzle_diameter"] = nozzle_str;
             entry["materials"]       = materials_str;
@@ -485,7 +486,7 @@ Outcome<json> printer_profile_data(const std::atomic<bool>* cancel)
             if (ifs.is_open()) {
                 const std::string text{std::istreambuf_iterator<char>(ifs), std::istreambuf_iterator<char>()};
                 json              cached = json::parse(text);
-                if (cached.value("format", 0) == 1 && cached["vendors"] == stamps && !cached["profile"]["machine"].empty()) {
+                if (cached.value("format", 0) == 2 && cached["vendors"] == stamps && !cached["profile"]["machine"].empty()) {
                     json data = json::object();
                     for (const char* key : {"model", "machine", "filament", "process"})
                         data[key] = std::move(cached["profile"][key]);
@@ -521,7 +522,7 @@ Outcome<json> printer_profile_data(const std::atomic<bool>* cancel)
         // are: half a cache must never be readable.
         try {
             json out;
-            out["format"]  = 1;
+            out["format"]  = 2; // 2: models carry their model_id
             out["vendors"] = std::move(stamps);
             out["profile"] = data;
             boost::filesystem::create_directories(cache_file.parent_path());
@@ -611,6 +612,8 @@ std::vector<PrinterModel> printer_models_from(const json& profile, const Install
             lower(text(entry, "name")).find(wanted) == std::string::npos)
             continue;
         model.nozzles = split_nozzles(text(entry, "nozzle_diameter"));
+        model.name     = text(entry, "name");
+        model.model_id = text(entry, "model_id");
         if (const auto v = installed.printers.find(model.vendor); v != installed.printers.end())
             if (const auto m = v->second.find(model.model); m != v->second.end())
                 for (const std::string& nozzle : model.nozzles)

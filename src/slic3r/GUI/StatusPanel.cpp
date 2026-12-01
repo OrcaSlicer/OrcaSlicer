@@ -83,6 +83,7 @@
 #include <wx/image.h>
 #include <wx/gdicmn.h>
 #include <wx/event.h>
+#include <wx/object.h>
 #include <wx/font.h>
 #include <wx/filedlg.h>
 #include <wx/mstream.h>
@@ -2163,7 +2164,7 @@ wxBoxSizer *StatusBasePanel::create_misc_control(wxWindow *parent)
 void StatusBasePanel::reset_temp_misc_control()
 {
     // reset temp string
-    if (wxGetApp().preset_bundle->is_bbl_vendor()) {
+    if (is_bbl_agent_printer(obj)) {
         m_tempCtrl_nozzle->SetIconNormal();
         m_tempCtrl_nozzle->SetLabel(TEMP_BLANK_STR);
         m_tempCtrl_nozzle->GetTextCtrl()->SetValue(TEMP_BLANK_STR);
@@ -2797,7 +2798,7 @@ void StatusPanel::sync_nozzle_temp_controls(size_t count)
 void StatusPanel::wire_controls()
 {
     init_scaled_buttons();
-    const bool is_bbl_vendor = wxGetApp().preset_bundle->is_bbl_vendor();
+    const bool is_bbl_vendor = is_bbl_agent_printer(obj);
     if (!is_bbl_vendor)
         sync_nozzle_temp_controls(obj ? obj->GetExtderSystem()->GetTotalExtderCount() : 0);
     if (is_bbl_vendor)
@@ -2838,7 +2839,7 @@ void StatusPanel::wire_controls()
         } else if (id == m_nozzle_temp_control_id) {
             // MAIN/DEPUTY only exist on a two-extruder device; anything else is the one nozzle.
             const int extruder_count = obj && obj->GetExtderSystem() ? obj->GetExtderSystem()->GetTotalExtderCount() : 0;
-            if (wxGetApp().preset_bundle->is_bbl_vendor() && extruder_count <= 2) {
+            if (is_bbl_agent_printer(obj) && extruder_count <= 2) {
                 if (extruder_count == 2 && e.GetString() == wxString::Format("%d", MAIN_EXTRUDER_ID)) {
                     on_set_nozzle_temp(MAIN_EXTRUDER_ID);
                 } else if (extruder_count == 2 && e.GetString() == wxString::Format("%d", DEPUTY_EXTRUDER_ID)) {
@@ -2879,12 +2880,12 @@ void StatusPanel::wire_controls()
     m_setting_button->Connect(wxEVT_LEFT_DCLICK, wxMouseEventHandler(StatusPanel::on_camera_enter), NULL, this);
     m_tempCtrl_bed->Connect(wxEVT_KILL_FOCUS, wxFocusEventHandler(StatusPanel::on_bed_temp_kill_focus), NULL, this);
     m_tempCtrl_bed->Connect(wxEVT_SET_FOCUS, wxFocusEventHandler(StatusPanel::on_bed_temp_set_focus), NULL, this);
-    if (wxGetApp().preset_bundle->is_bbl_vendor()) {
-        m_tempCtrl_nozzle->Connect(wxEVT_KILL_FOCUS, wxFocusEventHandler(StatusPanel::on_nozzle_temp_kill_focus), NULL, this);
-        m_tempCtrl_nozzle->Connect(wxEVT_SET_FOCUS, wxFocusEventHandler(StatusPanel::on_nozzle_temp_set_focus), NULL, this);
-        m_tempCtrl_nozzle_deputy->Connect(wxEVT_KILL_FOCUS, wxFocusEventHandler(StatusPanel::on_nozzle_temp_kill_focus), NULL, this);
-        m_tempCtrl_nozzle_deputy->Connect(wxEVT_SET_FOCUS, wxFocusEventHandler(StatusPanel::on_nozzle_temp_set_focus), NULL, this);
-    }
+    // Bound whatever the printer; nozzle_focus_counts() decides.
+    m_fixed_nozzle_fields_bbl = wxGetApp().preset_bundle->is_bbl_vendor();
+    m_tempCtrl_nozzle->Connect(wxEVT_KILL_FOCUS, wxFocusEventHandler(StatusPanel::on_nozzle_temp_kill_focus), NULL, this);
+    m_tempCtrl_nozzle->Connect(wxEVT_SET_FOCUS, wxFocusEventHandler(StatusPanel::on_nozzle_temp_set_focus), NULL, this);
+    m_tempCtrl_nozzle_deputy->Connect(wxEVT_KILL_FOCUS, wxFocusEventHandler(StatusPanel::on_nozzle_temp_kill_focus), NULL, this);
+    m_tempCtrl_nozzle_deputy->Connect(wxEVT_SET_FOCUS, wxFocusEventHandler(StatusPanel::on_nozzle_temp_set_focus), NULL, this);
     m_tempCtrl_chamber->Connect(wxEVT_KILL_FOCUS, wxFocusEventHandler(StatusPanel::on_cham_temp_kill_focus), NULL, this);
     m_tempCtrl_chamber->Connect(wxEVT_SET_FOCUS, wxFocusEventHandler(StatusPanel::on_cham_temp_set_focus), NULL, this);
     m_switch_lamp->Connect(wxEVT_COMMAND_BUTTON_CLICKED, wxCommandEventHandler(StatusPanel::on_lamp_switch), NULL, this);
@@ -2947,13 +2948,11 @@ StatusPanel::~StatusPanel()
         m_tempCtrl_bed->Disconnect(wxEVT_KILL_FOCUS, wxFocusEventHandler(StatusPanel::on_bed_temp_kill_focus), NULL, this);
         m_tempCtrl_bed->Disconnect(wxEVT_SET_FOCUS, wxFocusEventHandler(StatusPanel::on_bed_temp_set_focus), NULL, this);
 
-        if (wxGetApp().preset_bundle->is_bbl_vendor()) {
-            m_tempCtrl_nozzle->Disconnect(wxEVT_KILL_FOCUS, wxFocusEventHandler(StatusPanel::on_nozzle_temp_kill_focus), NULL, this);
-            m_tempCtrl_nozzle->Disconnect(wxEVT_SET_FOCUS, wxFocusEventHandler(StatusPanel::on_nozzle_temp_set_focus), NULL, this);
+        m_tempCtrl_nozzle->Disconnect(wxEVT_KILL_FOCUS, wxFocusEventHandler(StatusPanel::on_nozzle_temp_kill_focus), NULL, this);
+        m_tempCtrl_nozzle->Disconnect(wxEVT_SET_FOCUS, wxFocusEventHandler(StatusPanel::on_nozzle_temp_set_focus), NULL, this);
 
-            m_tempCtrl_nozzle_deputy->Disconnect(wxEVT_KILL_FOCUS, wxFocusEventHandler(StatusPanel::on_nozzle_temp_kill_focus), NULL, this);
-            m_tempCtrl_nozzle_deputy->Disconnect(wxEVT_SET_FOCUS, wxFocusEventHandler(StatusPanel::on_nozzle_temp_set_focus), NULL, this);
-        }
+        m_tempCtrl_nozzle_deputy->Disconnect(wxEVT_KILL_FOCUS, wxFocusEventHandler(StatusPanel::on_nozzle_temp_kill_focus), NULL, this);
+        m_tempCtrl_nozzle_deputy->Disconnect(wxEVT_SET_FOCUS, wxFocusEventHandler(StatusPanel::on_nozzle_temp_set_focus), NULL, this);
         for (auto& tempCtrl : m_tempCtrl_nozzles) {
             tempCtrl->Disconnect(wxEVT_KILL_FOCUS, wxFocusEventHandler(StatusPanel::on_nozzle_temp_kill_focus), NULL, this);
             tempCtrl->Disconnect(wxEVT_SET_FOCUS, wxFocusEventHandler(StatusPanel::on_nozzle_temp_set_focus), NULL, this);
@@ -3430,7 +3429,7 @@ void StatusPanel::show_printing_status(bool ctrl_area, bool temp_area)
     }
 
     if (!temp_area) {
-        if (wxGetApp().preset_bundle->is_bbl_vendor() &&
+        if (is_bbl_agent_printer(obj) &&
             (!obj || obj->GetExtderSystem()->GetTotalExtderCount() <= 2)) {
             m_tempCtrl_nozzle->Enable(false);
             m_tempCtrl_nozzle_deputy->Enable(false);
@@ -3449,7 +3448,7 @@ void StatusPanel::show_printing_status(bool ctrl_area, bool temp_area)
         m_switch_cham_fan->Enable(false);*/
         m_switch_fan->Enable(false);
     } else {
-        if (wxGetApp().preset_bundle->is_bbl_vendor() &&
+        if (is_bbl_agent_printer(obj) &&
             (!obj || obj->GetExtderSystem()->GetTotalExtderCount() <= 2)) {
             m_tempCtrl_nozzle->Enable();
             m_tempCtrl_nozzle_deputy->Enable();
@@ -3479,7 +3478,7 @@ void StatusPanel::check_extruder_count_mismatch(MachineObject* obj)
     // printer preset's nozzle_diameter count, while the connected device is authoritative for its
     // own toolhead count. Warn once per change when they disagree, so a misconfigured preset is
     // visible instead of silently producing wrong layout/mapping. (PR #15905 review, S5.)
-    if (wxGetApp().preset_bundle->is_bbl_vendor())
+    if (is_bbl_agent_printer(obj))
         return;
 
     auto* ext_system = obj->GetExtderSystem();
@@ -3509,7 +3508,7 @@ void StatusPanel::update_temp_ctrl(MachineObject *obj)
     if (!obj) return;
 
     const int nozzle_num = obj->GetExtderSystem()->GetTotalExtderCount();
-    const bool legacy_bbl_temps = wxGetApp().preset_bundle->is_bbl_vendor() && nozzle_num <= 2;
+    const bool legacy_bbl_temps = is_bbl_agent_printer(obj) && nozzle_num <= 2;
     if (!legacy_bbl_temps)
         sync_nozzle_temp_controls(nozzle_num);
 
@@ -4043,7 +4042,7 @@ void StatusPanel::update_ams(MachineObject *obj)
             // variable-lane rendering. Bambu's fixed rendering is untouched.
             if (info.ams_type == AMSModel::AMS_LITE &&
                 info.cans.size() != GENERIC_AMS_SLOT_NUM &&
-                (!wxGetApp().preset_bundle || !wxGetApp().preset_bundle->is_bbl_vendor())) {
+                !is_bbl_agent_printer(obj)) {
                 info.ams_type = AMSModel::GENERIC_AMS;
             }
             ams_info.push_back(info);
@@ -4116,7 +4115,7 @@ void StatusPanel::update_ams(MachineObject *obj)
 
     //    m_ams_control->SetExtruder(obj->is_filament_at_extruder(), obj->m_extder_data.extders[MAIN_NOZZLE_ID].snow.ams_id, obj->m_extder_data.extders[MAIN_NOZZLE_ID].snow.slot_id);
     //} else {
-    if (wxGetApp().preset_bundle->is_bbl_vendor() && obj->GetExtderSystem()->GetTotalExtderCount() <= 2) {
+    if (is_bbl_agent_printer(obj) && obj->GetExtderSystem()->GetTotalExtderCount() <= 2) {
         /*right*/
         if (obj->GetExtderSystem()->GetTotalExtderCount() > 0) {
             auto ext = obj->GetExtderSystem()->GetExtderById(MAIN_EXTRUDER_ID);
@@ -4207,11 +4206,11 @@ void StatusPanel::update_ams_control_state(std::string ams_id, std::string slot_
 {
     wxString load_error_info, unload_error_info;
 
-    const bool is_bbl_vendor = wxGetApp().preset_bundle != nullptr && wxGetApp().preset_bundle->is_bbl_vendor();
-    // Orca: Bambu keeps the existing preset-count test. Generic printers use the external slots
+    const bool is_bbl_vendor = is_bbl_agent_printer(obj);
+    // Bambu keeps its fixed external pair whatever the preset. Generic printers use the external slots
     // actually present on the device, so a preset/device extruder-count mismatch cannot
     // misclassify a slot (for example 253 on a three-extruder device with a one-extruder preset).
-    const bool is_external_slot = is_bbl_vendor ? devPrinterUtil::IsVirtualSlot(ams_id)
+    const bool is_external_slot = is_bbl_vendor ? (ams_id == VIRTUAL_AMS_MAIN_ID_STR || ams_id == VIRTUAL_AMS_DEPUTY_ID_STR)
                                                 : obj->get_external_virtual_tray(ams_id) != nullptr;
 
     if (obj->is_in_printing() && !obj->can_resume()) {
@@ -4883,7 +4882,7 @@ void StatusPanel::on_set_nozzle_temp(int nozzle_id)
         long nozzle_temp;
 
         const int extruder_count = obj->GetExtderSystem()->GetTotalExtderCount();
-        if (wxGetApp().preset_bundle->is_bbl_vendor() && extruder_count <= 2) {
+        if (is_bbl_agent_printer(obj) && extruder_count <= 2) {
             // Orca: the MAIN field is the right-hand one and DEPUTY the left-hand one. On a two-tool
             // printer each field shows the tool at that display position, so send the temperature to
             // the matching device tool id. An unresolved order yields -1 and no command is sent.
@@ -5026,7 +5025,7 @@ void StatusPanel::on_ams_load_curr()
             // audited for N > 2 -- this only fixes what's local to StatusPanel.cpp.
             int extruder_count;
             std::vector<std::pair<std::string, std::string>> extruderSlots;
-            if (wxGetApp().preset_bundle->is_bbl_vendor()) {
+            if (is_bbl_agent_printer(obj)) {
                 extruder_count = 2;
                 extruderSlots.assign(2, {"", ""});
                 if (auto ext = obj->GetExtderSystem()->GetExtderById(MAIN_EXTRUDER_ID); ext.has_value())
@@ -5069,7 +5068,7 @@ void StatusPanel::on_ams_load_curr()
         update_load_with_temp();
 
         //virtual tray
-        const bool is_bbl_vendor = wxGetApp().preset_bundle != nullptr && wxGetApp().preset_bundle->is_bbl_vendor();
+        const bool is_bbl_vendor = is_bbl_agent_printer(obj);
         DevAmsTray* vt_tray = nullptr;
         if (is_bbl_vendor) {
             // Bambu keeps its fixed external pair (main at index 0, deputy at index 1).
@@ -5167,7 +5166,7 @@ void StatusPanel::on_ams_switch(SimpleEvent &event)
         if (m_ams_nozzle_switch && m_ams_nozzle_switch->IsShown())
             m_ams_nozzle_switch->SetSelection(m_ams_control->GetActiveNozzleId());
 
-        if (wxGetApp().preset_bundle->is_bbl_vendor() && obj->GetExtderSystem()->GetTotalExtderCount() <= 2) {
+        if (is_bbl_agent_printer(obj) && obj->GetExtderSystem()->GetTotalExtderCount() <= 2) {
             /*right*/
             if (obj->GetExtderSystem()->GetTotalExtderCount() > 0) {
                 auto ext = obj->GetExtderSystem()->GetExtderById(MAIN_EXTRUDER_ID);
@@ -5584,16 +5583,34 @@ void StatusPanel::on_bed_temp_set_focus(wxFocusEvent &event)
     bed_temp_input = true;
 }
 
+// The fixed main and deputy fields are Bambu's. With printer agents off they count when the preset was
+// Bambu's at build, as when only then they had handlers. With them on, gaining focus counts for the
+// printer shown, and losing it always counts, so a field never stays marked as being typed in.
+bool StatusPanel::nozzle_focus_counts(const wxFocusEvent& event, bool gaining) const
+{
+    // Every nozzle field shares one id, so the source tells them apart: the field or its text control.
+    const wxObject* source   = event.GetEventObject();
+    auto            is_field = [source](TempInput* field) { return source == field || source == field->GetTextCtrl(); };
+    if (!is_field(m_tempCtrl_nozzle) && !is_field(m_tempCtrl_nozzle_deputy))
+        return true;
+    const DeviceManager* dev = wxGetApp().getDeviceManager();
+    if (!dev || !dev->cross_agent_selection())
+        return m_fixed_nozzle_fields_bbl;
+    return !gaining || is_bbl_agent_printer(obj);
+}
+
 void StatusPanel::on_nozzle_temp_kill_focus(wxFocusEvent &event)
 {
     event.Skip();
-    nozzle_temp_input = false;
+    if (nozzle_focus_counts(event, false))
+        nozzle_temp_input = false;
 }
 
 void StatusPanel::on_nozzle_temp_set_focus(wxFocusEvent &event)
 {
     event.Skip();
-    nozzle_temp_input = true;
+    if (nozzle_focus_counts(event, true))
+        nozzle_temp_input = true;
 }
 
 void StatusPanel::on_switch_speed(wxCommandEvent &event)
@@ -5801,7 +5818,7 @@ void StatusPanel::on_xyz_abs(wxCommandEvent &event)
 
 void StatusPanel::on_nozzle_selected(wxCommandEvent &event)
 {
-    const bool is_bbl_vendor = wxGetApp().preset_bundle->is_bbl_vendor();
+    const bool is_bbl_vendor = is_bbl_agent_printer(obj);
     const bool indexed_selector = event.GetEventType() == wxEVT_CHOICE;
     if (obj) {
         int nozzle_id = event.GetInt();
@@ -6154,7 +6171,7 @@ void StatusPanel::msw_rescale()
     m_bpButton_xy->Rescale();
     auto size = TEMP_CTRL_MIN_SIZE_ALIGN_ONE_ICON;
     if (obj && obj->GetExtderSystem()->GetTotalExtderCount() >= 2) size = TEMP_CTRL_MIN_SIZE_ALIGN_TWO_ICON;
-    if (wxGetApp().preset_bundle->is_bbl_vendor()) {
+    if (is_bbl_agent_printer(obj)) {
         m_tempCtrl_nozzle->SetMinSize(size);
         m_tempCtrl_nozzle->Rescale();
         m_tempCtrl_nozzle_deputy->SetMinSize(size);

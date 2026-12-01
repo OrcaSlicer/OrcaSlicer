@@ -50,7 +50,9 @@
 
 #include "Jobs/Worker.hpp"
 
-namespace Slic3r { namespace GUI {
+namespace Slic3r {
+class IPrinterAgent;
+namespace GUI {
 
 wxDECLARE_EVENT(EVT_SECONDARY_CHECK_CONFIRM, wxCommandEvent);
 wxDECLARE_EVENT(EVT_SECONDARY_CHECK_CANCEL, wxCommandEvent);
@@ -306,6 +308,10 @@ public:
 
     std::shared_ptr<InputIpAddressDialog> token_;
     boost::thread* m_thread{nullptr};
+    // With printer agents on, the preset's agent, which detects and records the printer; else empty
+    // and null, for the live agent.
+    std::string                    m_bind_agent_id;
+    std::shared_ptr<IPrinterAgent> m_bind_agent;
 
     std::string m_ip;
     wxWindow* m_step_icon_panel3{ nullptr };
@@ -367,6 +373,8 @@ public:
     void post_update_test_msg(std::weak_ptr<InputIpAddressDialog> w, wxString text, bool beconnect);
     void workerThreadFunc(std::string str_ip, std::string str_access_code, std::string sn, std::string model_id, std::string name, std::string ca_file, bool auto_detect);
     bool is_bbl_agent() const;
+    // The agent a new printer is recorded under: the preset's with printer agents on, else empty (the live one).
+    std::string bind_agent_id() const;
     void init_cafile_input();
     void OnTimer(wxTimerEvent& event);
     void on_text(wxCommandEvent& evt);

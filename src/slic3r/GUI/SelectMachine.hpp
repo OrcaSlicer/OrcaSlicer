@@ -548,7 +548,8 @@ public:
     bool Show(bool show) override;
     void show_init();
     bool do_ams_mapping(MachineObject *obj_,bool use_ams);
-    bool get_ams_mapping_result(std::string& mapping_array_str, std::string& mapping_array_str2, std::string& ams_mapping_info) const;
+    // obj is the printer the dialog prints to; it decides how external spools are encoded.
+    bool get_ams_mapping_result(const MachineObject* obj, std::string& mapping_array_str, std::string& mapping_array_str2, std::string& ams_mapping_info) const;
     bool build_nozzles_info(std::string& nozzles_info);
     bool can_hybrid_mapping(MachineObject* obj_) const;
     ShowType get_filament_mapping_show_type(MachineObject* obj_, int fila_logic_id) const;

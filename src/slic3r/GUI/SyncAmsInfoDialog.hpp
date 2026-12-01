@@ -234,7 +234,8 @@ public:
     static bool has_selector(MachineObject *obj_);
     void deal_only_exist_ext_spool(MachineObject *obj_);
     void show_thumbnail_page();
-    bool get_ams_mapping_result(std::string &mapping_array_str, std::string &mapping_array_str2, std::string &ams_mapping_info);
+    // obj is the printer the dialog syncs from; it decides how external spools are encoded.
+    bool get_ams_mapping_result(const MachineObject *obj, std::string &mapping_array_str, std::string &mapping_array_str2, std::string &ams_mapping_info);
     bool build_nozzles_info(std::string &nozzles_info);
     void auto_supply_with_ext(std::vector<DevAmsTray> slots);
     bool is_nozzle_type_match(DevExtderSystem data, wxString &error_message) const;

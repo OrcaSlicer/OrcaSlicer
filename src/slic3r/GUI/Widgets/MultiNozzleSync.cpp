@@ -945,7 +945,7 @@ void MultiNozzleStatusTable::UpdateRackInfo(std::weak_ptr<DevNozzleRack> rack)
             auto& nozzle = elem.second;
 
             int extruder_id{};
-            if (wxGetApp().preset_bundle && wxGetApp().preset_bundle->is_bbl_vendor()) {
+            if (is_bbl_agent_printer(nozzle_rack->GetNozzleSystem()->GetOwner())) {
                 extruder_id = nozzle.AtLeftExtruder() ? 0 : 1;
                 if (nozzle.AtRightExtruder())
                     has_right = true;

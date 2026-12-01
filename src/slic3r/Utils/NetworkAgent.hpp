@@ -16,6 +16,7 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace Slic3r {
@@ -26,6 +27,8 @@ class IPrinterAgent;
 class BBLNetworkPlugin;
 
 // The NetworkAgent class
+using PrinterAgentResolver = std::function<std::shared_ptr<IPrinterAgent>(const std::string& agent_id)>;
+
 class NetworkAgent
 {
 public:
@@ -67,6 +70,15 @@ public:
     // Shared agent management
     void add_cloud_agent(const std::string& provider, std::shared_ptr<ICloudServiceAgent> agent);
     void set_printer_agent(std::shared_ptr<IPrinterAgent> printer_agent);
+
+    void set_printer_agent_resolver(PrinterAgentResolver resolver) { m_printer_agent_resolver = std::move(resolver); }
+    void set_on_printer_agent_changed_fn(std::function<void()> fn) { m_on_printer_agent_changed = std::move(fn); }
+    // The live agent when its id matches, else the resolver's result, else nullptr.
+    std::shared_ptr<IPrinterAgent> agent_for(const std::string& agent_id) const;
+    // Swaps the live agent to the one with this id. False, with nothing changed, when it can't be resolved.
+    bool make_agent_live(const std::string& agent_id);
+    // Tells the application the live agent changed, for a caller that set it with set_printer_agent().
+    void notify_printer_agent_changed();
     int set_queue_on_main_fn(QueueOnMainFn fn, const std::string& provider = ORCA_CLOUD_PROVIDER);
 
     // Get underlying agent handle from BBLNetworkPlugin
@@ -155,8 +167,13 @@ public:
     // Make `candidates` (normally every registered agent) the set that discovers: each agent that
     // scans and is not in `disabled_agent_ids`, plus the live agent, which reports its configured
     // host. Starts the agents that join and stops the ones that leave; the rest keep running.
+    // Without `every_agent` (printer agents off) only the live agent discovers: when `live_scan` says
+    // its background scan runs, or once a picker has asked. When another agent goes live, the old
+    // one's scan is left running with its events dropped, and it reports again once it is live again.
     void sync_discovery(const std::vector<std::shared_ptr<IPrinterAgent>>& candidates,
-                        const std::set<std::string>& disabled_agent_ids);
+                        const std::set<std::string>&                       disabled_agent_ids,
+                        bool                                               every_agent = true,
+                        bool                                               live_scan   = true);
     // Stop every discovering agent except `except_agent_id` and drop its callback.
     void stop_all_discovery(const std::string& except_agent_id = std::string());
     // Count the live agent as discovering even if its scan is disabled, while a picker asks for
@@ -239,11 +256,16 @@ private:
         std::shared_ptr<IPrinterAgent> agent;
         // Callbacks hold it weakly; replacing or dropping it invalidates everything already queued.
         std::shared_ptr<int> session;
+        // Started as the live agent with printer agents off: an agent switch detaches it instead of stopping it.
+        bool live_only{false};
     };
+    // The scans an agent switch left running with printer agents off, by agent id.
+    std::map<std::string, std::weak_ptr<IPrinterAgent>> m_left_running;
 
     void apply_printer_callbacks(const std::shared_ptr<IPrinterAgent>& printer_agent,
                                  const PrinterCallbacks& callbacks);
     void apply_discovery_callback(const std::string& agent_id, DiscoveryEntry& entry);
+    static void stop_left_running(const std::weak_ptr<IPrinterAgent>& agent);
     void stop_discovery_entry(DiscoveryEntry& entry);
     std::map<std::string, DiscoveryEntry> m_discovery;
     DiscoveryFn m_discovery_fn;
@@ -258,6 +280,8 @@ private:
     std::map<std::string, std::shared_ptr<ICloudServiceAgent>> m_cloud_agents;
     std::shared_ptr<IPrinterAgent> m_printer_agent;
     std::string m_printer_agent_id;
+    PrinterAgentResolver m_printer_agent_resolver;
+    std::function<void()> m_on_printer_agent_changed;
     std::atomic<std::uint64_t> m_user_machine_list_generation{0};
 };
 

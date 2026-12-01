@@ -112,6 +112,21 @@ bool NetworkAgentFactory::register_printer_agent(const std::string& id, const st
     return agents.emplace(id, PrinterAgentInfo(id, display_name, std::move(factory))).second;
 }
 
+bool NetworkAgentFactory::unregister_printer_agent(const std::string& id)
+{
+    std::shared_ptr<IPrinterAgent> cached_agent;
+    bool                           cached_agent_used = false;
+    bool                           registered        = false;
+    {
+        std::lock_guard<std::mutex> lock(s_registry_mutex);
+        std::tie(cached_agent, cached_agent_used) = take_cached_agent(id);
+        registered = get_printer_agents().erase(id) > 0;
+    }
+    if (cached_agent && cached_agent_used)
+        cached_agent->disconnect_printer();
+    return registered;
+}
+
 bool NetworkAgentFactory::is_printer_agent_registered(const std::string& id)
 {
     std::lock_guard<std::mutex> lock(s_registry_mutex);

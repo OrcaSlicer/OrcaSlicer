@@ -1359,7 +1359,7 @@ bool SyncAmsInfoDialog::do_ams_mapping(MachineObject *obj_)
         std::string ams_array;
         std::string ams_array2;
         std::string mapping_info;
-        get_ams_mapping_result(ams_array, ams_array2, mapping_info);
+        get_ams_mapping_result(obj_, ams_array, ams_array2, mapping_info);
         sync_ams_mapping_result(m_ams_mapping_result);
         if (ams_array.empty()) {
             reset_ams_material();
@@ -1444,13 +1444,13 @@ void SyncAmsInfoDialog::show_thumbnail_page()
     m_pages->SetMaxSize(wxSize(SyncAmsInfoDialogWidth, -1));
 }
 
-bool SyncAmsInfoDialog::get_ams_mapping_result(std::string &mapping_array_str, std::string &mapping_array_str2, std::string &ams_mapping_info)
+bool SyncAmsInfoDialog::get_ams_mapping_result(const MachineObject *obj, std::string &mapping_array_str, std::string &mapping_array_str2, std::string &ams_mapping_info)
 {
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << "m_ams_mapping_result.size:" << m_ams_mapping_result.empty();
     if (m_ams_mapping_result.empty())
         return false;
 
-    const bool is_bbl_vendor = wxTheApp != nullptr && wxGetApp().preset_bundle != nullptr && wxGetApp().preset_bundle->is_bbl_vendor();
+    const bool is_bbl_vendor = is_bbl_agent_printer(obj);
 
     bool valid_mapping_result = true;
     int  invalid_count        = 0;
@@ -2254,7 +2254,7 @@ void SyncAmsInfoDialog::update_user_printer()
     std::map<std::string, MachineObject *> option_list;
 
     // user machine list
-    option_list = dev->get_my_machine_list(dev->get_current_printer_agent_id());
+    option_list = dev->get_selectable_machine_list();
 
     // same machine only appear once
     for (auto it = option_list.begin(); it != option_list.end(); it++) {

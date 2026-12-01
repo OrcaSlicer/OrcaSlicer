@@ -9,6 +9,7 @@
 #include "slic3r/GUI/DeviceCore/DevDefs.h"
 #include "slic3r/GUI/DeviceCore/DevExtruderSystem.h"
 #include "slic3r/GUI/DeviceCore/DevManager.h"
+#include "slic3r/GUI/DeviceCore/DevSyncCompat.h"
 #include "slic3r/GUI/DeviceManager.hpp"
 #include "slic3r/GUI/Event.hpp"
 #include "slic3r/GUI/GLToolbar.hpp"
@@ -105,6 +106,19 @@ Outcome<Done> open_print_dialog(const OpenPrintDialogArgs& args)
     const Outcome<PrintRoute>   route  = print_route(args.send, args.all, frame.available_print_actions(), !host.empty());
     if (!route)
         return route.refusal();
+    // With printer agents, the Print and Send dialogs block a printer whose model does not match the printer preset
+    // behind a modal; a call is refused instead.
+    if (route.value().dialog != PrintDialog::HostUpload)
+        if (MachineObject* printer = connected_printer(); printer != nullptr && plater.print_to_blocked(*printer)) {
+            if (plater.print_gate_for(*printer) == PrintGate::Waiting)
+                // TRN Shown in the Print and Send dialogs while the connected printer has not reported its model yet. %1% is the printer's name.
+                return Refusal{RefusalKind::Precondition, "printer_model_pending", L("Waiting for %1% to report its model."),
+                               {printer->get_dev_name()}};
+            return Refusal{RefusalKind::Precondition, "printer_model_mismatch",
+                           // TRN Shown in the Print and Send dialogs. %1% is the printer's name.
+                           L("%1% does not report a model that matches the current printer preset, so it cannot be printed to."),
+                           {printer->get_dev_name()}};
+        }
 
     const int previous = plater.get_partplate_list().get_curr_plate_index();
     if (args.plate)

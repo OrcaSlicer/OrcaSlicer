@@ -1941,6 +1941,13 @@ void InputIpAddressDialog::on_ok(wxMouseEvent& evt)
     }
     std::string str_ca_file = is_bbl_agent() ? into_u8(m_input_cafile->GetValue().Strip(wxString::both)) : std::string();
 
+    // Resolved here, on the UI thread, for the worker.
+    m_bind_agent_id = bind_agent_id();
+    NetworkAgent* network_agent = wxGetApp().getAgent();
+    m_bind_agent = m_bind_agent_id.empty() || !network_agent ? nullptr : network_agent->agent_for(m_bind_agent_id);
+    if (!m_bind_agent)
+        m_bind_agent_id.clear();
+
     token_.reset(this, nop_deleter);
     m_thread = new boost::thread(boost::bind(&InputIpAddressDialog::workerThreadFunc, this, str_ip, str_access_code, str_sn, str_model_id, str_name, str_ca_file, current_input_index == 0));
 }
@@ -1974,9 +1981,18 @@ bool InputIpAddressDialog::is_bbl_agent() const
     // Like MachineObject::connect: a printer without an agent id belongs to the current agent.
     std::string agent_id = m_obj ? m_obj->printer_agent_id : std::string();
     if (agent_id.empty())
+        agent_id = bind_agent_id();
+    if (agent_id.empty())
         if (DeviceManager* dev = wxGetApp().getDeviceManager())
             agent_id = dev->get_current_printer_agent_id();
     return agent_id.empty() || agent_id == BBL_PRINTER_AGENT_ID;
+}
+
+std::string InputIpAddressDialog::bind_agent_id() const
+{
+    // The live agent may be another agent's, that of the printer connected on the Device page.
+    DeviceManager* dev = wxGetApp().getDeviceManager();
+    return dev && dev->cross_agent_selection() && wxGetApp().preset_bundle ? wxGetApp().preset_printer_agent_id() : std::string();
 }
 
 void InputIpAddressDialog::on_send_retry()
@@ -2107,7 +2123,8 @@ void InputIpAddressDialog::workerThreadFunc(std::string str_ip, std::string str_
 #ifdef __APPLE__
         result = -3;
 #else
-        result = wxGetApp().getAgent()->bind_detect(str_ip, "secure", detectData);
+        result = m_bind_agent ? m_bind_agent->bind_detect(str_ip, "secure", detectData)
+                              : wxGetApp().getAgent()->bind_detect(str_ip, "secure", detectData);
 #endif
 
     } else {
@@ -2161,7 +2178,7 @@ void InputIpAddressDialog::workerThreadFunc(std::string str_ip, std::string str_
         machine.printer_type = detectData.model_id;
         m_obj = dev->insert_local_device(machine,
             detectData.connect_type, detectData.bind_state, detectData.version,
-            str_access_code, model_advertised);
+            str_access_code, model_advertised, m_bind_agent_id);
 
 
         if (w.expired()) return;

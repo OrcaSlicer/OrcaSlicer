@@ -1241,7 +1241,7 @@ TEST_CASE("the printer models are every vendor's, with their nozzles and those i
     // The Printer Selection dialog's data (printer_profile_data()): the models of two vendors, and a third vendor
     // with a model of the first one's name.
     const nlohmann::json profile = {
-        {"model", nlohmann::json::array({{{"model", kX1C}, {"name", kX1C}, {"vendor", "BBL"}, {"nozzle_diameter", "0.4;0.6"}},
+        {"model", nlohmann::json::array({{{"model", kX1C}, {"name", kX1C}, {"model_id", "BL-P001"}, {"vendor", "BBL"}, {"nozzle_diameter", "0.4;0.6"}},
                                          {{"model", "Bambu Lab A1 mini"},
                                           {"name", "Bambu Lab A1 mini"},
                                           {"vendor", "BBL"},
@@ -1260,7 +1260,10 @@ TEST_CASE("the printer models are every vendor's, with their nozzles and those i
     CHECK(all[0].model == kX1C);
     CHECK(all[0].nozzles == std::vector<std::string>{"0.4", "0.6"});
     CHECK(all[0].installed_nozzles == std::vector<std::string>{"0.4"});
+    CHECK(all[0].name == kX1C);
+    CHECK(all[0].model_id == "BL-P001");
     CHECK(all[1].model == "Bambu Lab A1 mini");
+    CHECK(all[1].model_id.empty());
     CHECK(all[1].installed_nozzles.empty());
     CHECK(all[2].nozzles == std::vector<std::string>{"0.2", "0.4", "0.6"});
     // The model of that name under another vendor is not the one installed.

@@ -335,7 +335,10 @@ void register_printer_tools(CommandCatalog& catalog)
         "`plate_slice` first. The call replies `blocked_by_dialog` while the dialog is open: read and set its fields with "
         "`widget_list` and `widget_set_value`, and press its buttons with `dialog_answer`. Nothing prints until its button is "
         "pressed. Refused: `all_plates_not_offered` for plates \"all\" where the button offers no Print all, `no_print_host` for "
-        "a printer with no print host address.",
+        "a printer with no print host address; with printer agents on, `printer_model_mismatch` for a connected printer the "
+        "Print dialog would block (a model the preset's is not compatible with, or, through another agent than the preset's, "
+        "no model or one no profile knows) and `printer_model_pending` while it waits for such a printer to report a model "
+        "it holds.",
         object_schema({{"plates", plates_prop("Print all")}}), [](const json& args, ToolContext& ctx) {
             Ops::OpenPrintDialogArgs op;
             if (const std::string err = read_print_plates(args, op.plate, op.all); !err.empty())
@@ -366,7 +369,8 @@ void register_printer_tools(CommandCatalog& catalog)
         "uploaded in the background: `app_state.uploads` shows the row's state, and a failed upload also opens an error "
         "dialog. The call replies `blocked_by_dialog` while the dialog is open. A replay sends again. Refused: "
         "`all_plates_not_offered` for plates \"all\" where the button offers no Send all, `no_print_host` for a printer with no "
-        "print host address.";
+        "print host address; with printer agents on, `printer_model_mismatch` and `printer_model_pending` as for `print_start`, "
+        "where the storage dialog would block.";
     const json    send_action  = NativeCommands::action("send_gcode", L("Send G-code to printer host"), L("Slice & Export"), "printer",
                                                         json::object(), send);
     NativeCommand printer_send = reaching({"open_print_dialog"},

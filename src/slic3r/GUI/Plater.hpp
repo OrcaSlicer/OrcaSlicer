@@ -18,6 +18,7 @@
 #include <memory>
 #include <optional>
 #include "slic3r/GUI/Event.hpp"
+#include "slic3r/GUI/DeviceCore/DevSyncCompat.h"
 #include "slic3r/GUI/I18N.hpp"
 #include "slic3r/GUI/Operations/Outcome.hpp"
 #include "libslic3r/PresetBundle.hpp"
@@ -166,6 +167,13 @@ public:
     static int ElementSpacing(){ return 5 ;} // Use if elements has relation between them like edit button for combo box etc.
 };
 
+// The user's Yes to syncing from an incompatible printer: which printer, and how it and the preset differed then.
+struct SyncConsent
+{
+    std::string dev_id;
+    SyncInputs  inputs;
+};
+
 class Sidebar : public wxPanel
 {
     ConfigOptionMode    m_mode;
@@ -179,6 +187,7 @@ class Sidebar : public wxPanel
     int                                     m_last_combo_bedtype_count{0};
     bool                                    m_begin_sync_printer_status{false};
     SyncAmsInfoDialog*                      m_sync_dlg{nullptr};
+    std::optional<SyncConsent>              m_sync_consent;
 
     void update_sync_ams_btn_enable(wxUpdateUIEvent &e);
 
@@ -265,7 +274,15 @@ public:
                                   std::map<int, AMSMapInfo>                     sync_maps,
                                   bool                                          every_slot_changed,
                                   const std::function<void(const wxString&)>& unknowns_found);
-    bool sync_extruder_list();
+    // Syncs nozzles and AMS counts from the connected printer. From a printer incompatible with the preset
+    // (Plater::sync_compatibility()), a sync started by hand asks first and an automatic one does not run.
+    bool sync_extruder_list(bool by_hand = false);
+    void set_sync_consent(std::optional<SyncConsent> consent) { m_sync_consent = std::move(consent); }
+    // The user said Yes to syncing from the print target, which is incompatible now and still differs from the
+    // preset as it did then.
+    bool has_sync_consent() const;
+    // The printer reports a nozzle diameter for an extruder that differs from the preset's.
+    bool nozzle_diameter_differs(const MachineObject& obj);
     bool is_fila_switch_ready();
     void reset_fila_switch();
     // The nozzle flow types the Flow combo of extruder `extruder` (0 base) lists on its nozzle card, empty while the card
@@ -834,6 +851,27 @@ public:
     void pop_warning_and_go_to_device_page(wxString printer_name, PrinterWarningType type, const wxString &title);
     bool check_printer_initialized(MachineObject *obj, bool only_warning = false,bool popup_warning = true);
     bool is_same_printer_for_connected_and_selected(bool popup_warning = true);
+    // What the print target and the edited printer preset say about themselves.
+    SyncInputs sync_inputs(const MachineObject& obj) const;
+    // How the printer differs from the preset; always compatible while the use_printer_agents setting is off.
+    SyncCompatibility sync_compatibility(const MachineObject& obj) const;
+    // Asks before a sync the user started from an incompatible print target; true to continue. A printer of another
+    // model a vendor offers is asked to switch to (or install) its own preset, and one of another known model that cannot
+    // be switched to syncs nothing; any other difference is asked about once, listing each. Records the consent on a Yes
+    // and clears it otherwise. `printer_sync`: the sync is of the printer (nozzles first), not only of its filaments, so
+    // the preset can switch variants.
+    bool confirm_incompatible_sync(const wxString& title, bool printer_sync);
+    // Whether Print and Send to `obj` are blocked because its model does not match the printer preset (print_blocked());
+    // never while the use_printer_agents setting is off.
+    bool print_to_blocked(const MachineObject& obj) const;
+    // What print_gate() decides for Print and Send to `obj`, with no switch planned; Allow while the setting is off.
+    PrintGate print_gate_for(const MachineObject& obj) const;
+    // The status line of the Print and Send dialogs for a printer print_to_blocked() holds.
+    wxString print_block_status(const MachineObject& obj) const;
+    // Before Print or Send to `obj` from the dialog `parent`; false where print_gate() blocks or waits, after a modal says
+    // why and offers the printer's own preset where it can. Its Switch and Device Page set `close_dialog`: the caller
+    // closes its dialog, then the switch, with no sync, or the Device tab follows.
+    bool confirm_print_target(wxWindow* parent, const MachineObject& obj, const wxString& title, bool& close_dialog);
     // BBS
     //void show_action_buttons(const bool is_ready_to_slice) const;
 

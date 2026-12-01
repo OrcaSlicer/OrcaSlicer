@@ -906,6 +906,26 @@ void SendToPrinterDialog::on_ok(wxCommandEvent &event)
     }
     assert(obj_->get_dev_id() == m_printer_last_select);
 
+    // With printer agents, a printer whose model does not match the printer preset is not sent to.
+    bool close_dialog = false;
+    if (!m_plater->confirm_print_target(this, *obj_, GetTitle(), close_dialog)) {
+        if (close_dialog) {
+            wxCloseEvent close;
+            on_cancel(close);
+        } else
+            Enable_Send_Button(true);
+        return;
+    }
+
+    const wxString agent_warning = wxGetApp().printer_agent_mismatch_warning(*obj_);
+    if (!agent_warning.empty()) {
+        MessageDialog dlg(this, agent_warning, _L("Send to Printer storage"), wxYES_NO | wxICON_WARNING);
+        if (dlg.ShowModal() != wxID_YES) {
+            Enable_Send_Button(true);
+            return;
+        }
+    }
+
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ", print_job: for send task, current printer id =  " << m_printer_last_select << std::endl;
     show_status(PrintDialogStatus::PrintStatusSending);
 
@@ -1165,7 +1185,7 @@ void SendToPrinterDialog::update_user_printer()
     wxArrayString                         machine_list_name;
     std::map<std::string, MachineObject*> option_list;
 
-    option_list = dev->get_my_machine_list(dev->get_current_printer_agent_id());
+    option_list = dev->get_selectable_machine_list();
 
     for (auto it = option_list.begin(); it != option_list.end(); it++) {
         if (it->second && (it->second->is_online() || it->second->is_connected())) {
@@ -1195,11 +1215,24 @@ void SendToPrinterDialog::update_user_printer()
     if (m_list.size() > 0) {
         // select a default machine
         if (m_printer_last_select.empty()) {
-            m_printer_last_select = m_list[0]->get_dev_id();
-            m_comboBox_printer->SetSelection(0);
-            wxCommandEvent event(wxEVT_COMBOBOX);
-            event.SetEventObject(m_comboBox_printer);
-            wxPostEvent(m_comboBox_printer, event);
+            // With every agent's printers listed, the first of the preset's agent, so the default pick does
+            // not connect a printer of another agent when the preset's agent has one online. A printer whose
+            // agent is only assumed is listed, but only the user's own choice selects it.
+            auto pick = std::find_if(m_list.begin(), m_list.end(), [dev](const MachineObject* o) { return dev->can_auto_select(*o); });
+            if (pick != m_list.end() && dev->cross_agent_selection()) {
+                const std::string preset_agent_id = wxGetApp().preset_printer_agent_id();
+                const auto        own = std::find_if(m_list.begin(), m_list.end(),
+                                                     [&preset_agent_id](const MachineObject* o) { return o->printer_agent_id == preset_agent_id; });
+                if (own != m_list.end())
+                    pick = own;
+            }
+            if (pick != m_list.end()) {
+                m_printer_last_select = (*pick)->get_dev_id();
+                m_comboBox_printer->SetSelection(static_cast<int>(pick - m_list.begin()));
+                wxCommandEvent event(wxEVT_COMBOBOX);
+                event.SetEventObject(m_comboBox_printer);
+                wxPostEvent(m_comboBox_printer, event);
+            }
         }
         for (auto i = 0; i < m_list.size(); i++) {
             if (m_list[i]->get_dev_id() == m_printer_last_select) {
@@ -1252,15 +1285,25 @@ void SendToPrinterDialog::on_selection_changed(wxCommandEvent &event)
     }
 
     if (obj && !obj->get_lan_mode_connection_state()) {
-        obj->command_get_version();
-        obj->command_request_push_all();
+        // The requests go through the printer's own agent: a printer of another agent is selected,
+        // which makes its agent live, before it is asked.
+        const bool agent_live = !dev->cross_agent_selection() || obj->printer_agent_id == dev->get_current_printer_agent_id();
+        auto request_state = [obj] {
+            obj->command_get_version();
+            obj->command_request_push_all();
+        };
+        if (agent_live)
+            request_state();
+        bool selected = true;
         if (!dev->get_selected_machine()) {
-            dev->set_selected_machine(m_printer_last_select);
+            selected = dev->set_selected_machine(m_printer_last_select);
 
         }else if (dev->get_selected_machine()->get_dev_id() != m_printer_last_select) {
             update_storage_list(std::vector<std::string>());
-            dev->set_selected_machine(m_printer_last_select);
+            selected = dev->set_selected_machine(m_printer_last_select);
         }
+        if (!agent_live && selected)
+            request_state();
     }
     else {
         BOOST_LOG_TRIVIAL(error) << "on_selection_changed dev_id not found";
@@ -1313,7 +1356,7 @@ void SendToPrinterDialog::update_show_status()
     reset_timeout();
 
     // reading done
-    if (wxGetApp().is_blocking_printing(obj_)) {
+    if (m_plater->print_to_blocked(*obj_) || wxGetApp().is_blocking_printing(obj_)) {
         show_status(PrintDialogStatus::PrintStatusUnsupportedPrinter);
         return;
     }
@@ -1476,6 +1519,9 @@ void SendToPrinterDialog::show_status(PrintDialogStatus status, std::vector<wxSt
 		Enable_Refresh_Button(true);
 	} else if (status == PrintDialogStatus::PrintStatusUnsupportedPrinter) {
         wxString msg_text = _L("The selected printer is incompatible with the chosen printer presets.");
+        DeviceManager* dev = wxGetApp().getDeviceManager();
+        if (MachineObject* obj = dev != nullptr ? dev->get_selected_machine() : nullptr; obj != nullptr && m_plater->print_to_blocked(*obj))
+            msg_text = m_plater->print_block_status(*obj);
         update_print_status_msg(msg_text, true, true);
         Enable_Send_Button(true);
         Enable_Refresh_Button(true);

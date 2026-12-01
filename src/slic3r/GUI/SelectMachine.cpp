@@ -1496,7 +1496,7 @@ bool SelectMachineDialog::do_ams_mapping(MachineObject *obj_,bool use_ams)
         std::string ams_array;
         std::string ams_array2;
         std::string mapping_info;
-        get_ams_mapping_result(ams_array, ams_array2, mapping_info);
+        get_ams_mapping_result(obj_, ams_array, ams_array2, mapping_info);
         if (ams_array.empty()) {
             reset_ams_material();
             if (m_print_type == FROM_NORMAL) {
@@ -1527,12 +1527,12 @@ bool SelectMachineDialog::do_ams_mapping(MachineObject *obj_,bool use_ams)
     return true;
 }
 
-bool SelectMachineDialog::get_ams_mapping_result(std::string &mapping_array_str, std::string& mapping_array_str2, std::string &ams_mapping_info) const
+bool SelectMachineDialog::get_ams_mapping_result(const MachineObject* obj, std::string &mapping_array_str, std::string& mapping_array_str2, std::string &ams_mapping_info) const
 {
     if (m_ams_mapping_result.empty())
         return false;
 
-    const bool is_bbl_vendor = wxTheApp != nullptr && wxGetApp().preset_bundle != nullptr && wxGetApp().preset_bundle->is_bbl_vendor();
+    const bool is_bbl_vendor = is_bbl_agent_printer(obj);
 
     bool valid_mapping_result = true;
     int invalid_count = 0;
@@ -2661,7 +2661,11 @@ void SelectMachineDialog::show_status(PrintDialogStatus status, std::vector<wxSt
 
             auto target_print_name = wxString(DevPrinterConfigUtil::get_printer_display_name(target_model_id));
             target_print_name.Replace(wxT("Bambu Lab "), wxEmptyString);
-            if (block_send) {
+            // A model the preset does not match, with printer agents: Print stays enabled, so its modal can say why.
+            const bool model_block = block_send && m_print_type == PrintFromType::FROM_NORMAL && m_plater->print_to_blocked(*obj_);
+            if (model_block) {
+                msg_text = m_plater->print_block_status(*obj_);
+            } else if (block_send) {
                 msg_text = wxString::Format(_L("The selected printer (%s) is incompatible with the print file configuration (%s). Please adjust the printer preset in the prepare page or choose a compatible printer on this page."), sourcet_print_name, target_print_name);
             } else {
                 msg_text = wxString::Format(_L("The selected printer (%s) has an unknown model, so compatibility with the print file configuration (%s) cannot be verified. Please verify the printer preset before sending."), sourcet_print_name, target_print_name);
@@ -2670,7 +2674,7 @@ void SelectMachineDialog::show_status(PrintDialogStatus status, std::vector<wxSt
 
             msg = msg_text;
             Enable_Refresh_Button(true);
-            Enable_Send_Button(!block_send);
+            Enable_Send_Button(!block_send || model_block);
         }
         catch (...)
         {
@@ -2978,6 +2982,18 @@ void SelectMachineDialog::on_ok_btn(wxCommandEvent &event)
     MachineObject* obj_ = dev->get_selected_machine();
     if (!obj_) return;
 
+    // With printer agents, a printer whose model does not match the printer preset is not printed to.
+    if (m_print_type == PrintFromType::FROM_NORMAL) {
+        bool close_dialog = false;
+        if (!m_plater->confirm_print_target(this, *obj_, GetTitle(), close_dialog)) {
+            if (close_dialog) {
+                wxCloseEvent close;
+                on_cancel(close);
+            }
+            return;
+        }
+    }
+
     std::vector<ConfirmBeforeSendInfo> confirm_text;
 
     // check more than one using in same external spool
@@ -3017,6 +3033,14 @@ void SelectMachineDialog::on_ok_btn(wxCommandEvent &event)
     if (!is_same_printer_type && (m_print_type == PrintFromType::FROM_NORMAL)) {
         confirm_text.push_back(ConfirmBeforeSendInfo(_L("The printer type selected when generating G-code is not consistent with the currently selected printer. It is recommended that you use the same printer type for slicing.")));
         has_slice_warnings = true;
+    }
+
+    if (m_print_type == PrintFromType::FROM_NORMAL) {
+        const wxString agent_warning = wxGetApp().printer_agent_mismatch_warning(*obj_);
+        if (!agent_warning.empty()) {
+            confirm_text.push_back(ConfirmBeforeSendInfo(agent_warning));
+            has_slice_warnings = true;
+        }
     }
 
     //check blacklist
@@ -3863,7 +3887,7 @@ void SelectMachineDialog::on_send_print()
     std::string ams_mapping_array2;
     std::string ams_mapping_info;
 
-    get_ams_mapping_result(ams_mapping_array,ams_mapping_array2, ams_mapping_info);
+    get_ams_mapping_result(obj_, ams_mapping_array,ams_mapping_array2, ams_mapping_info);
 
     // The policy lives in FilamentMappingUtils.hpp; this dialog only differs
     // from the multi-device page in how it reports a refusal.
@@ -4312,7 +4336,7 @@ _collect_sorted_machines(Slic3r::DeviceManager* dev_manager,
     };
 
     // collect from user machine list
-    const auto& user_machine_list = dev_manager->get_my_machine_list(dev_manager->get_current_printer_agent_id());// user machine list
+    const auto& user_machine_list = dev_manager->get_selectable_machine_list();// user machine list
     for (const auto& elem : user_machine_list)
     {
         MachineObject* mobj = elem.second;
@@ -4346,6 +4370,14 @@ _collect_sorted_machines(Slic3r::DeviceManager* dev_manager,
     _collect_sorted_objs(match_avaliable_list, sorted_machine_objs);
     _collect_sorted_objs(match_inavaliable_list, sorted_machine_objs);
     _collect_sorted_objs(other_list, sorted_machine_objs);
+
+    // With nothing connected and every agent's printers listed, the preset's agent's printers come first,
+    // so the default pick does not connect a printer of another agent.
+    if (!cur_selected_obj && dev_manager->cross_agent_selection()) {
+        const std::string preset_agent_id = wxGetApp().preset_printer_agent_id();
+        std::stable_partition(sorted_machine_objs.begin(), sorted_machine_objs.end(),
+                              [&preset_agent_id](const MachineObject* obj) { return obj->printer_agent_id == preset_agent_id; });
+    }
 }
 
 void SelectMachineDialog::update_user_printer()
@@ -4362,13 +4394,20 @@ void SelectMachineDialog::update_user_printer()
     // update the machine list, and select a default machine
     _collect_sorted_machines(dev, m_list);
     m_printer_box->SetPrinters(m_list);
-    if (!m_list.empty())
+    // A printer whose agent is only assumed is listed, but only the user's own choice selects it.
+    const auto pick = std::find_if(m_list.begin(), m_list.end(), [dev](const MachineObject* obj) { return dev->can_auto_select(*obj); });
+    if (pick != m_list.end())
     {
-        m_printer_last_select = m_list.front()->get_dev_id();
-        m_printer_box->GetPrinterComboBox()->SetSelection(0);
+        m_printer_last_select = (*pick)->get_dev_id();
+        m_printer_box->GetPrinterComboBox()->SetSelection(static_cast<int>(pick - m_list.begin()));
         wxCommandEvent event(wxEVT_COMBOBOX);
         event.SetEventObject(m_printer_box->GetPrinterComboBox());
         wxPostEvent(m_printer_box->GetPrinterComboBox(), event);
+    }
+    else if (!m_list.empty())
+    {
+        m_printer_last_select = "";
+        update_select_layout(nullptr);
     }
     else
     {
@@ -4565,13 +4604,23 @@ void SelectMachineDialog::on_selection_changed(wxCommandEvent &event)
     }
 
     if (obj && !obj->get_lan_mode_connection_state()) {
-        obj->command_get_version();
-        obj->command_request_push_all();
+        // The requests go through the printer's own agent: a printer of another agent is selected,
+        // which makes its agent live, before it is asked.
+        const bool agent_live = !dev->cross_agent_selection() || obj->printer_agent_id == dev->get_current_printer_agent_id();
+        auto request_state = [obj] {
+            obj->command_get_version();
+            obj->command_request_push_all();
+        };
+        if (agent_live)
+            request_state();
+        bool selected = true;
         if (!dev->get_selected_machine()) {
-            dev->set_selected_machine(m_printer_last_select);
+            selected = dev->set_selected_machine(m_printer_last_select);
         }else if (dev->get_selected_machine()->get_dev_id() != m_printer_last_select) {
-            dev->set_selected_machine(m_printer_last_select);
+            selected = dev->set_selected_machine(m_printer_last_select);
         }
+        if (!agent_live && selected)
+            request_state();
 
         // Has changed machine unrecoverably
         m_check_flag = false;
@@ -5206,6 +5255,11 @@ void SelectMachineDialog::update_show_status(MachineObject* obj_)
 
     if (!obj_->is_fdm_type()) {
         show_status(PrintDialogStatus::PrintStatusModeNotFDM);
+        return;
+    }
+
+    if (m_print_type == PrintFromType::FROM_NORMAL && m_plater->print_to_blocked(*obj_)) {
+        show_status(PrintDialogStatus::PrintStatusUnsupportedPrinter);
         return;
     }
 
@@ -6323,7 +6377,7 @@ bool SelectMachineDialog::validate_manual_mapping(MachineObject* obj, int filame
     const auto tray = trays.find(std::to_string(slot_id));
     if (tray == trays.end() || !tray->second || !tray->second->is_exists)
         return false;
-    if (wxGetApp().preset_bundle && !wxGetApp().preset_bundle->is_bbl_vendor()) {
+    if (!obj->is_bbl_agent_printer()) {
         const auto tray_map = obj->GetFilaSystem()->GetTrayIndexMap();
         const auto mapped = tray_map.find(tray_id);
         if (mapped == tray_map.end() || mapped->second != std::make_pair(ams_id, slot_id))

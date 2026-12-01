@@ -21,6 +21,7 @@
 #include <libslic3r/Config.hpp>
 #include <slic3r/GUI/DeviceCore/DevConfigUtil.h>
 #include <slic3r/GUI/DeviceCore/DevManager.h>
+#include <slic3r/GUI/DeviceCore/DevPresetHost.h>
 #include <slic3r/GUI/DeviceManager.hpp>
 #include <slic3r/GUI/DeviceCore/DevFilaSystem.h>
 #include <slic3r/GUI/DeviceCore/DevChamber.h>
@@ -134,9 +135,18 @@ public:
 
     int connect_printer(const PrinterConnectionParams& params) override
     {
+        ++connects;
         connected_ca_file = params.ca_file;
         return 0;
     }
+    int connects{0};
+
+    int disconnect_printer() override
+    {
+        ++disconnects;
+        return OrcaPrinterAgent::disconnect_printer();
+    }
+    int disconnects{0};
 
     int set_user_selected_machine(std::string dev_id) override
     {
@@ -361,6 +371,95 @@ TEST_CASE("An agent switch keeps the devices the other agents discovered", "[Dev
     CHECK(rig.manager.get_local_machine("late-device-found-by-a")->printer_agent_id == "discovery-agent-a");
 }
 
+TEST_CASE("The live agent takes over a device another agent only found", "[DeviceManager][integration]")
+{
+    TwoDiscoveringAgents rig; // agent a is live
+    // A device saved before agents were recorded has no owner, so it counts as only found.
+    const bool saved_without_owner = GENERATE(false, true);
+    CAPTURE(saved_without_owner);
+    if (saved_without_owner) {
+        BBLocalMachine saved;
+        saved.dev_id = "contested-device";
+        saved.dev_ip = "192.0.2.60";
+        rig.app_config.config.update_local_machine(saved);
+    }
+    rig.agent_b->deliver_discovery(discovery_payload("contested-device", "192.0.2.60"));
+    REQUIRE(rig.manager.get_local_machine("contested-device") != nullptr);
+    REQUIRE(rig.manager.get_local_machine("contested-device")->printer_agent_id == "discovery-agent-b");
+
+    rig.agent_a->deliver_discovery(discovery_payload("contested-device", "192.0.2.61"));
+    MachineObject* object = rig.manager.get_local_machine("contested-device");
+    REQUIRE(object != nullptr);
+    CHECK(object->printer_agent_id == "discovery-agent-a");
+    CHECK(object->get_dev_ip() == "192.0.2.61");
+    CHECK(rig.manager.get_my_machine_list("discovery-agent-b").empty());
+}
+
+TEST_CASE("The live agent leaves another agent's saved or connected device alone", "[DeviceManager][integration]")
+{
+    TwoDiscoveringAgents rig; // agent a is live
+    rig.agent_b->deliver_discovery(discovery_payload("held-device", "192.0.2.62"));
+    REQUIRE(rig.manager.get_local_machine("held-device") != nullptr);
+
+    const std::string held = GENERATE(as<std::string>{}, "saved", "connected");
+    CAPTURE(held);
+    if (held == "saved") {
+        BBLocalMachine saved;
+        saved.dev_id           = "held-device";
+        saved.dev_ip           = "192.0.2.62";
+        saved.printer_agent_id = "discovery-agent-b";
+        rig.app_config.config.update_local_machine(saved);
+    } else {
+        rig.manager.set_local_selected_machine("held-device");
+    }
+
+    rig.agent_a->deliver_discovery(discovery_payload("held-device", "192.0.2.63"));
+    MachineObject* object = rig.manager.get_local_machine("held-device");
+    REQUIRE(object != nullptr);
+    CHECK(object->printer_agent_id == "discovery-agent-b");
+    CHECK(object->get_dev_ip() == "192.0.2.62");
+}
+
+TEST_CASE("A device in one agent's cloud list goes to another agent only when that agent is live", "[DeviceManager][integration]")
+{
+    TwoDiscoveringAgents rig; // agent a is live and fetched the cloud list
+    rig.manager.parse_user_print_info(machine_list_response(ORCA_CLOUD_PROVIDER, "discovery-agent-a",
+                                                            rig.network.get_user_machine_list_generation(), "Cloud printer"));
+    const auto user = rig.manager.get_user_machinelist();
+    REQUIRE(user.count("integration-device") == 1);
+    REQUIRE(user.at("integration-device")->printer_agent_id == "discovery-agent-a");
+
+    // The list is fetched by the agent live at the time, so after a switch the live agent re-owns it.
+    const bool b_live = GENERATE(false, true);
+    CAPTURE(b_live);
+    if (b_live)
+        rig.network.set_printer_agent(rig.agent_b);
+
+    rig.agent_b->deliver_discovery(discovery_payload("integration-device", "192.0.2.70"));
+    const std::string owner = b_live ? "discovery-agent-b" : "discovery-agent-a";
+    CHECK(user.at("integration-device")->printer_agent_id == owner);
+    MachineObject* local = rig.manager.get_local_machine("integration-device");
+    CHECK((local != nullptr) == b_live);
+    if (local != nullptr)
+        CHECK(local->printer_agent_id == "discovery-agent-b");
+}
+
+TEST_CASE("The agent that owns a cloud-listed device updates it from discovery", "[DeviceManager][integration]")
+{
+    TwoDiscoveringAgents rig; // agent a is live and fetched the cloud list
+    rig.manager.parse_user_print_info(machine_list_response(ORCA_CLOUD_PROVIDER, "discovery-agent-a",
+                                                            rig.network.get_user_machine_list_generation(), "Cloud printer"));
+    const auto user = rig.manager.get_user_machinelist();
+    REQUIRE(user.count("integration-device") == 1);
+
+    rig.agent_a->deliver_discovery(discovery_payload("integration-device", "192.0.2.71"));
+    MachineObject* cloud = user.at("integration-device");
+    CHECK(cloud->printer_agent_id == "discovery-agent-a");
+    CHECK(cloud->get_dev_ip() == "192.0.2.71");
+    REQUIRE(rig.manager.get_local_machine("integration-device") != nullptr);
+    CHECK(rig.manager.get_local_machine("integration-device")->printer_agent_id == "discovery-agent-a");
+}
+
 TEST_CASE("A saved printer model is unverified until the printer advertises it", "[DeviceManager][integration]")
 {
     const ScopedPrinterModelRegistry registry({{"C11", {"C11", "Bambu Lab P1P"}}});
@@ -482,6 +581,30 @@ TEST_CASE("An unrecognized advertised model stays unknown and does not block", "
     })", "integration-agent");
     CHECK(known_object->printer_type.empty());
     CHECK_FALSE(known_object->has_advertised_printer_model());
+}
+
+TEST_CASE("A model that is no longer advertised is no longer reported", "[DeviceManager][integration]")
+{
+    const ScopedPrinterModelRegistry registry({{"C11", {"C11", "Bambu Lab P1P"}}});
+    ScopedAppConfig app_config;
+    auto agent = std::make_shared<TestPrinterAgent>("integration-agent");
+    NetworkAgent network(nullptr, agent);
+    DeviceManager manager(&network, false, &app_config.config);
+
+    BBLocalMachine machine;
+    machine.dev_id       = "stale-report-device";
+    machine.dev_name     = "Stale report printer";
+    machine.dev_ip       = "192.0.2.36";
+    machine.printer_type = "NewModel";
+    MachineObject* object = manager.insert_local_device(machine, "lan", "free", "", "access-code", true);
+    REQUIRE(object != nullptr);
+    CHECK(object->reported_printer_model == "NewModel");
+
+    // A preset's model is not the printer's report: a sync must not offer a switch for the old one.
+    machine.printer_type = "C11";
+    REQUIRE(manager.insert_local_device(machine, "lan", "free", "", "access-code") == object);
+    CHECK_FALSE(object->has_advertised_printer_model());
+    CHECK(object->reported_printer_model.empty());
 }
 
 TEST_CASE("An installed vendor model name resolves to its canonical id", "[DeviceManager][integration]")
@@ -1302,5 +1425,677 @@ TEST_CASE("Each device-layer command publishes its established JSON", "[DeviceMa
             REQUIRE_FALSE(p.agent->last_message.empty());
             CHECK(published_command(p) == command.expected);
         }
+    }
+}
+
+TEST_CASE("Network agent resolves another agent by id and makes it live", "[DeviceManager][integration]")
+{
+    auto agent_a = std::make_shared<TestPrinterAgent>("agent-a");
+    auto agent_b = std::make_shared<TestPrinterAgent>("agent-b");
+    NetworkAgent network(nullptr, agent_a);
+    network.set_printer_agent_resolver([&](const std::string& id) {
+        return id == "agent-b" ? std::static_pointer_cast<IPrinterAgent>(agent_b) : nullptr;
+    });
+    int changed = 0;
+    network.set_on_printer_agent_changed_fn([&] { ++changed; });
+
+    CHECK(network.agent_for("agent-a") == agent_a);
+    CHECK(network.agent_for("agent-b") == agent_b);
+    CHECK(network.agent_for("agent-c") == nullptr);
+
+    CHECK(network.make_agent_live("agent-a"));
+    CHECK(changed == 0);
+    CHECK(network.make_agent_live("agent-b"));
+    CHECK(network.get_printer_agent() == agent_b);
+    CHECK(changed == 1);
+    CHECK_FALSE(network.make_agent_live("agent-c"));
+    CHECK(network.get_printer_agent() == agent_b);
+    CHECK(changed == 1);
+}
+
+namespace {
+struct CrossAgentRig
+{
+    ScopedAppConfig app_config;
+    std::shared_ptr<TestPrinterAgent> agent_a = std::make_shared<TestPrinterAgent>("agent-a");
+    std::shared_ptr<TestPrinterAgent> agent_b = std::make_shared<TestPrinterAgent>("agent-b");
+    NetworkAgent network{nullptr, agent_a};
+    DeviceManager manager{&network, false, &app_config.config};
+    bool b_resolvable = true;
+
+    explicit CrossAgentRig(bool cross_agent)
+    {
+        app_config.config.set_bool("use_printer_agents", cross_agent);
+        network.set_printer_agent_resolver([this](const std::string& id) -> std::shared_ptr<IPrinterAgent> {
+            if (id == "agent-a")
+                return agent_a;
+            return (id == "agent-b" && b_resolvable) ? std::static_pointer_cast<IPrinterAgent>(agent_b) : nullptr;
+        });
+        // The printer preset names agent-a.
+        manager.set_preset_printer_agent_fn([] { return std::string("agent-a"); });
+        // Only registered agents' printers are selectable; the resolver above creates the agents.
+        for (const char* id : {"agent-a", "agent-b"})
+            if (NetworkAgentFactory::register_printer_agent(id, id, [](std::shared_ptr<ICloudServiceAgent>, const std::string&) {
+                    return std::shared_ptr<IPrinterAgent>();
+                }))
+                registered.emplace_back(id);
+    }
+    // The registry is process-wide, so the agents leave with the rig.
+    ~CrossAgentRig()
+    {
+        for (const std::string& id : registered)
+            NetworkAgentFactory::unregister_printer_agent(id);
+    }
+    CrossAgentRig(const CrossAgentRig&)            = delete;
+    CrossAgentRig& operator=(const CrossAgentRig&) = delete;
+
+    std::vector<std::string> registered;
+
+    MachineObject* insert(const std::string& dev_id, const std::string& agent_id = {})
+    {
+        BBLocalMachine machine;
+        machine.dev_id   = dev_id;
+        machine.dev_name = dev_id;
+        machine.dev_ip   = "192.0.2.20";
+        return manager.insert_local_device(machine, "lan", "free", "", "code", false, agent_id);
+    }
+
+    // A printer saved before printers were saved with their agent.
+    MachineObject* insert_without_agent(const std::string& dev_id)
+    {
+        MachineObject* obj = insert(dev_id);
+        if (obj) {
+            obj->printer_agent_id.clear();
+            DeviceManager::update_local_machine(*obj, &app_config.config);
+        }
+        return obj;
+    }
+
+    std::string saved_agent(const std::string& dev_id)
+    {
+        const auto machines = app_config.config.get_local_machines();
+        const auto it       = machines.find(dev_id);
+        return it != machines.end() ? it->second.printer_agent_id : "(not saved)";
+    }
+};
+} // namespace
+
+TEST_CASE("Selecting another agent's printer makes its agent live", "[DeviceManager][integration]")
+{
+    CrossAgentRig rig(true);
+    MachineObject* b = rig.insert("dev-b", "agent-b");
+    REQUIRE(b != nullptr);
+    CHECK(b->printer_agent_id == "agent-b");
+
+    REQUIRE(rig.manager.set_selected_machine("dev-b"));
+    CHECK(rig.network.get_printer_agent() == rig.agent_b);
+    REQUIRE(rig.manager.get_selected_machine() != nullptr);
+    CHECK(rig.manager.get_selected_machine()->get_dev_id() == "dev-b");
+    CHECK(rig.manager.get_print_target() == rig.manager.get_selected_machine());
+    CHECK(rig.manager.get_connected_machines().size() == 1);
+}
+
+TEST_CASE("A preset's host keeps the agent it was inserted for and connects through it", "[DeviceManager][integration]")
+{
+    CrossAgentRig rig(true);
+    MachineObject* host = rig.insert("preset-host", "agent-b");
+    REQUIRE(host != nullptr);
+    CHECK(host->printer_agent_id == "agent-b");
+
+    REQUIRE(rig.manager.set_selected_machine("preset-host"));
+    CHECK(rig.network.get_printer_agent() == rig.agent_b);
+    const auto connected = rig.manager.get_connected_machines();
+    REQUIRE(connected.size() == 1);
+    CHECK(connected.front()->get_dev_id() == "preset-host");
+}
+
+TEST_CASE("Another agent's printer is not selectable with printer agents off", "[DeviceManager][integration]")
+{
+    CrossAgentRig rig(false);
+    rig.insert("dev-b", "agent-b");
+    CHECK_FALSE(rig.manager.set_selected_machine("dev-b"));
+    CHECK(rig.network.get_printer_agent() == rig.agent_a);
+}
+
+TEST_CASE("With printer agents off and no live agent, selecting a printer leaves the agents alone", "[DeviceManager][integration]")
+{
+    // With no live agent every agent's printers are listed, as before printer agents existed.
+    CrossAgentRig rig(false);
+    rig.network.set_printer_agent(nullptr);
+    rig.insert("dev-b", "agent-b");
+    int changed = 0;
+    rig.network.set_on_printer_agent_changed_fn([&] { ++changed; });
+
+    CHECK(rig.manager.set_selected_machine("dev-b"));
+    CHECK(rig.network.get_printer_agent() == nullptr);
+    CHECK(changed == 0);
+}
+
+TEST_CASE("The last connected printer is not recorded with printer agents off", "[DeviceManager][integration]")
+{
+    CrossAgentRig rig(false);
+    rig.insert("dev-a", "agent-a");
+    REQUIRE(rig.manager.set_selected_machine("dev-a"));
+    CHECK(rig.app_config.config.get("app", "last_connected_printers").empty());
+    CHECK(rig.manager.get_user_last_machine() == "dev-a");
+}
+
+TEST_CASE("A printer whose agent is gone cannot be selected and the old one stays", "[DeviceManager][integration]")
+{
+    CrossAgentRig rig(true);
+    rig.insert("dev-a");
+    rig.insert("dev-b", "agent-b");
+    REQUIRE(rig.manager.set_selected_machine("dev-a"));
+
+    rig.b_resolvable = false;
+    CHECK_FALSE(rig.manager.set_selected_machine("dev-b"));
+    CHECK(rig.network.get_printer_agent() == rig.agent_a);
+    REQUIRE(rig.manager.get_selected_machine() != nullptr);
+    CHECK(rig.manager.get_selected_machine()->get_dev_id() == "dev-a");
+}
+
+TEST_CASE("Inserting a printer for a named agent keeps that owner", "[DeviceManager][integration]")
+{
+    for (bool cross_agent : {false, true}) {
+        CrossAgentRig rig(cross_agent);
+        MachineObject* b = rig.insert("dev-b", "agent-b");
+        REQUIRE(b != nullptr);
+        CHECK(b->printer_agent_id == "agent-b");
+        CHECK(rig.manager.get_selectable_machine_list().count("dev-b") == (cross_agent ? 1u : 0u));
+    }
+}
+
+TEST_CASE("The last connected printer of another agent reconnects at startup", "[DeviceManager][integration]")
+{
+    CrossAgentRig rig(true);
+    rig.insert("dev-b", "agent-b");
+    REQUIRE(rig.manager.set_selected_machine("dev-b"));
+    REQUIRE(rig.network.get_printer_agent() == rig.agent_b);
+    CHECK(rig.manager.last_connected_printers() == std::vector<std::string>{"dev-b"});
+
+    // A new session: the preset names agent-a, the config remembers agent-b's printer.
+    auto agent_a2 = std::make_shared<TestPrinterAgent>("agent-a");
+    NetworkAgent network2{nullptr, agent_a2};
+    network2.set_printer_agent_resolver([&](const std::string& id) {
+        return id == "agent-b" ? std::static_pointer_cast<IPrinterAgent>(rig.agent_b) : nullptr;
+    });
+    DeviceManager manager2{&network2, false, &rig.app_config.config};
+    BBLocalMachine machine;
+    machine.dev_id   = "dev-b";
+    machine.dev_name = "dev-b";
+    machine.dev_ip   = "192.0.2.20";
+    REQUIRE(manager2.insert_local_device(machine, "lan", "free", "", "code", false, "agent-b") != nullptr);
+
+    CHECK(manager2.restore_last_connected_printer("agent-a"));
+    CHECK(network2.get_printer_agent() == rig.agent_b);
+    REQUIRE(manager2.get_selected_machine() != nullptr);
+    CHECK(manager2.get_selected_machine()->get_dev_id() == "dev-b");
+}
+
+TEST_CASE("Forgetting the printer removes it from the last connected list", "[DeviceManager][integration]")
+{
+    CrossAgentRig rig(true);
+    rig.insert("dev-b", "agent-b");
+    REQUIRE(rig.manager.set_selected_machine("dev-b"));
+    CHECK(rig.manager.last_connected_printers() == std::vector<std::string>{"dev-b"});
+    CHECK(rig.app_config.config.get("app", "last_connected_printers") == "dev-b");
+
+    // Signing out deselects the printer for good.
+    rig.manager.clean_user_info(false);
+    CHECK(rig.manager.last_connected_printers().empty());
+}
+
+TEST_CASE("A printer agent swap with nothing selected leaves the last connected printer", "[DeviceManager][integration]")
+{
+    // A deselect from a selected printer reaches the sidebar, which needs the app, so the swap is
+    // tested with nothing selected, as at startup or after the user deselected.
+    CrossAgentRig rig(true);
+    rig.app_config.config.set("app", "last_connected_printers", "dev-b");
+    rig.app_config.config.set("last_selected_machine", "agent-a", "dev-a");
+
+    rig.manager.deselect_for_agent_swap();
+    CHECK(rig.manager.last_connected_printers() == std::vector<std::string>{"dev-b"});
+    CHECK(rig.manager.get_user_last_machine() == "dev-a");
+}
+
+TEST_CASE("The agent change is announced after the new printer is selected", "[DeviceManager][integration]")
+{
+    CrossAgentRig rig(true);
+    rig.insert("dev-b", "agent-b");
+    std::vector<std::string> selected_when_told;
+    rig.network.set_on_printer_agent_changed_fn([&] {
+        MachineObject* selected = rig.manager.get_selected_machine();
+        selected_when_told.push_back(selected ? selected->get_dev_id() : std::string());
+    });
+
+    REQUIRE(rig.manager.set_selected_machine("dev-b"));
+    CHECK(selected_when_told == std::vector<std::string>{"dev-b"});
+}
+
+TEST_CASE("A cross-agent rig leaves the printer agent registry as it found it", "[DeviceManager][integration]")
+{
+    {
+        CrossAgentRig rig(true);
+        CHECK(NetworkAgentFactory::is_printer_agent_registered("agent-a"));
+        CHECK(NetworkAgentFactory::is_printer_agent_registered("agent-b"));
+    }
+    CHECK_FALSE(NetworkAgentFactory::is_printer_agent_registered("agent-a"));
+    CHECK_FALSE(NetworkAgentFactory::is_printer_agent_registered("agent-b"));
+}
+
+TEST_CASE("Turning printer agents off forgets the last connected printer", "[DeviceManager][integration]")
+{
+    CrossAgentRig rig(true);
+    rig.insert("dev-b", "agent-b");
+    REQUIRE(rig.manager.set_selected_machine("dev-b"));
+    REQUIRE(rig.manager.last_connected_printers() == std::vector<std::string>{"dev-b"});
+
+    rig.manager.on_printer_agents_setting_changed();
+    CHECK(rig.manager.last_connected_printers() == std::vector<std::string>{"dev-b"});
+
+    rig.app_config.config.set_bool("use_printer_agents", false);
+    rig.manager.on_printer_agents_setting_changed();
+    CHECK(rig.manager.last_connected_printers().empty());
+}
+
+TEST_CASE("The last connected printer is not restored with printer agents off", "[DeviceManager][integration]")
+{
+    CrossAgentRig rig(false);
+    rig.app_config.config.set("app", "last_connected_printers", "dev-b");
+    rig.insert("dev-b", "agent-b");
+    CHECK_FALSE(rig.manager.restore_last_connected_printer("agent-a"));
+    CHECK(rig.manager.get_selected_machine() == nullptr);
+    CHECK(rig.network.get_printer_agent() == rig.agent_a);
+}
+
+TEST_CASE("The last connected printer comes back before the preset's own selection", "[DeviceManager][integration]")
+{
+    CrossAgentRig rig(true);
+    rig.insert("dev-b", "agent-b");
+    rig.app_config.config.set("app", "last_connected_printers", "dev-b");
+
+    SECTION("a Bambu preset whose own restore is still pending")
+    {
+        rig.manager.restore_last_machine();
+        REQUIRE(rig.manager.has_pending_last_machine_restore());
+        CHECK(rig.manager.restore_last_connected_printer(BBL_PRINTER_AGENT_ID));
+        CHECK_FALSE(rig.manager.has_pending_last_machine_restore());
+    }
+    SECTION("a preset that names a host of its own agent")
+    {
+        rig.insert("preset-host", "agent-a");
+        CHECK(rig.manager.restore_last_connected_printer("agent-a"));
+    }
+    SECTION("a preset whose agent has one printer")
+    {
+        rig.insert("dev-a", "agent-a");
+        CHECK(rig.manager.restore_last_connected_printer("agent-a"));
+    }
+
+    CHECK(rig.network.get_printer_agent() == rig.agent_b);
+    REQUIRE(rig.manager.get_selected_machine() != nullptr);
+    CHECK(rig.manager.get_selected_machine()->get_dev_id() == "dev-b");
+}
+
+TEST_CASE("The preset's own selection follows when the last connected printer cannot come back", "[DeviceManager][integration]")
+{
+    CrossAgentRig rig(true);
+    rig.insert("dev-a", "agent-a");
+    rig.insert("dev-b", "agent-b");
+
+    SECTION("the printer is no longer in the local list")
+    {
+        rig.app_config.config.set("app", "last_connected_printers", "dev-gone");
+        CHECK_FALSE(rig.manager.restore_last_connected_printer("agent-a"));
+    }
+    SECTION("its agent cannot be made live")
+    {
+        rig.app_config.config.set("app", "last_connected_printers", "dev-b");
+        rig.b_resolvable = false;
+        CHECK_FALSE(rig.manager.restore_last_connected_printer("agent-a"));
+    }
+    SECTION("it belongs to the preset's own agent")
+    {
+        rig.app_config.config.set("app", "last_connected_printers", "dev-a");
+        CHECK_FALSE(rig.manager.restore_last_connected_printer("agent-a"));
+    }
+
+    CHECK(rig.manager.get_selected_machine() == nullptr);
+    CHECK(rig.network.get_printer_agent() == rig.agent_a);
+}
+
+TEST_CASE("The startup reconnect stops waiting once the selection is touched", "[DeviceManager][integration]")
+{
+    CrossAgentRig rig(true);
+    rig.insert("dev-b", "agent-b");
+    rig.app_config.config.set("app", "last_connected_printers", "dev-b");
+    REQUIRE(rig.manager.restore_last_connected_printer("agent-a"));
+    REQUIRE(rig.manager.is_restoring_printer("dev-b"));
+
+    // Moving the selection off the printer is not tested here: it reaches the sidebar, which needs the app.
+    SECTION("the printer is picked again by hand")
+    {
+        REQUIRE(rig.manager.set_selected_machine("dev-b"));
+        CHECK_FALSE(rig.manager.is_restoring_printer("dev-b"));
+    }
+    SECTION("signing out deselects it")
+    {
+        rig.manager.clean_user_info(false);
+        CHECK_FALSE(rig.manager.is_restoring_printer("dev-b"));
+    }
+}
+
+TEST_CASE("The first last connected printer that can come back is restored", "[DeviceManager][integration]")
+{
+    CrossAgentRig rig(true);
+    rig.insert("dev-b", "agent-b");
+    rig.app_config.config.set("app", "last_connected_printers", "dev-gone;dev-b");
+    CHECK(rig.manager.restore_last_connected_printer("agent-a"));
+    REQUIRE(rig.manager.get_selected_machine() != nullptr);
+    CHECK(rig.manager.get_selected_machine()->get_dev_id() == "dev-b");
+}
+
+TEST_CASE("A printer of an unknown agent is not selectable", "[DeviceManager][integration]")
+{
+    for (bool cross_agent : {false, true}) {
+        CrossAgentRig rig(cross_agent);
+        rig.insert("dev-a", "agent-a");
+        rig.insert("dev-gone", "agent-gone");
+
+        const auto selectable = rig.manager.get_selectable_machine_list();
+        CHECK(selectable.count("dev-a") == 1);
+        CHECK(selectable.count("dev-gone") == 0);
+        CHECK_FALSE(rig.manager.set_selected_machine("dev-gone"));
+        CHECK(rig.manager.get_selected_machine() == nullptr);
+    }
+}
+
+TEST_CASE("With printer agents off, a printer saved without an agent is not selectable", "[DeviceManager][integration]")
+{
+    CrossAgentRig rig(false);
+    MachineObject* none = rig.insert_without_agent("dev-none");
+    REQUIRE(none != nullptr);
+    CHECK(rig.manager.printer_owner_agent_id(*none).empty());
+    CHECK(rig.manager.get_selectable_machine_list().count("dev-none") == 0);
+    CHECK_FALSE(rig.manager.set_selected_machine("dev-none"));
+    CHECK(none->printer_agent_id.empty());
+    CHECK(rig.saved_agent("dev-none").empty());
+    CHECK(rig.manager.can_auto_select(*none));
+
+    // An agent install drops it, as before printers were listed across agents.
+    rig.network.set_printer_agent(rig.agent_b);
+    rig.manager.clear_other_devices();
+    CHECK(rig.manager.get_local_machine("dev-none") == nullptr);
+}
+
+TEST_CASE("With printer agents on, a printer saved without an agent is selectable and saved once it connects", "[DeviceManager][integration]")
+{
+    CrossAgentRig rig(true);
+    MachineObject* none = rig.insert_without_agent("dev-none");
+    REQUIRE(none != nullptr);
+    REQUIRE(rig.saved_agent("dev-none").empty());
+    CHECK(rig.manager.printer_owner_agent_id(*none) == "agent-a");
+    CHECK(rig.manager.get_selectable_machine_list().count("dev-none") == 1);
+    // Listed, but no dialog picks it by itself.
+    CHECK_FALSE(rig.manager.can_auto_select(*none));
+
+    const int connects = rig.agent_a->connects;
+    REQUIRE(rig.manager.set_selected_machine("dev-none"));
+    CHECK(rig.network.get_printer_agent() == rig.agent_a);
+    CHECK(rig.agent_a->connects == connects + 1);
+    // The live agent's lookups, the connect result's among them, find it before it is saved.
+    CHECK(none->printer_agent_id == "agent-a");
+    CHECK(rig.manager.get_my_machine("dev-none") == none);
+    CHECK(rig.saved_agent("dev-none").empty());
+
+    SECTION("a connect saves it under that agent")
+    {
+        rig.manager.on_printer_connect_result("dev-none", true);
+        CHECK(none->printer_agent_id == "agent-a");
+        CHECK(rig.saved_agent("dev-none") == "agent-a");
+    }
+    SECTION("a failed connect leaves it without an agent")
+    {
+        rig.manager.on_printer_connect_result("dev-none", false);
+        CHECK(none->printer_agent_id.empty());
+        CHECK(rig.saved_agent("dev-none").empty());
+    }
+}
+
+TEST_CASE("With printer agents on, a printer saved without an agent loses the guessed agent when another selection replaces it", "[DeviceManager][integration]")
+{
+    CrossAgentRig rig(true);
+    MachineObject* none = rig.insert_without_agent("dev-none");
+    REQUIRE(none != nullptr);
+    REQUIRE(rig.manager.set_selected_machine("dev-none"));
+    REQUIRE(none->printer_agent_id == "agent-a");
+
+    // A selection change updates the sidebar for a selected printer with access, which needs the app.
+    none->revoke_access();
+    REQUIRE(rig.manager.set_selected_machine(""));
+    CHECK(none->printer_agent_id.empty());
+    CHECK(rig.saved_agent("dev-none").empty());
+
+    // A late result for the abandoned pick changes nothing.
+    rig.manager.on_printer_connect_result("dev-none", true);
+    CHECK(none->printer_agent_id.empty());
+    CHECK(rig.saved_agent("dev-none").empty());
+}
+
+TEST_CASE("A connect result saves no guessed agent once printer agents are turned off", "[DeviceManager][integration]")
+{
+    CrossAgentRig rig(true);
+    MachineObject* none = rig.insert_without_agent("dev-none");
+    REQUIRE(none != nullptr);
+    REQUIRE(rig.manager.set_selected_machine("dev-none"));
+    REQUIRE(none->printer_agent_id == "agent-a");
+
+    rig.app_config.config.set_bool("use_printer_agents", false);
+    SECTION("a successful connect")
+    {
+        rig.manager.on_printer_connect_result("dev-none", true);
+        CHECK(rig.saved_agent("dev-none").empty());
+    }
+    SECTION("a failed connect still takes the guess away")
+    {
+        rig.manager.on_printer_connect_result("dev-none", false);
+        CHECK(none->printer_agent_id.empty());
+        CHECK(rig.saved_agent("dev-none").empty());
+    }
+}
+
+TEST_CASE("With printer agents on, picking another printer drops the guessed agent of a printer saved without one", "[DeviceManager][integration]")
+{
+    CrossAgentRig rig(true);
+    MachineObject* none = rig.insert_without_agent("dev-none");
+    MachineObject* a    = rig.insert("dev-a", "agent-a");
+    REQUIRE(none != nullptr);
+    REQUIRE(a != nullptr);
+    REQUIRE(rig.manager.set_selected_machine("dev-none"));
+    REQUIRE(none->printer_agent_id == "agent-a");
+
+    // A selection change updates the sidebar for a selected printer with access, which needs the app.
+    none->revoke_access();
+    REQUIRE(rig.manager.set_selected_machine("dev-a"));
+    CHECK(none->printer_agent_id.empty());
+    CHECK(rig.saved_agent("dev-none").empty());
+}
+
+TEST_CASE("With printer agents on, a failed selection keeps the guessed agent of the pick in flight", "[DeviceManager][integration]")
+{
+    CrossAgentRig rig(true);
+    MachineObject* none = rig.insert_without_agent("dev-none");
+    REQUIRE(none != nullptr);
+    REQUIRE(rig.insert("dev-b", "agent-b") != nullptr);
+    REQUIRE(rig.manager.set_selected_machine("dev-none"));
+    REQUIRE(none->printer_agent_id == "agent-a");
+
+    SECTION("a printer that is not listed")
+    {
+        CHECK_FALSE(rig.manager.set_selected_machine("dev-missing"));
+    }
+    SECTION("a printer whose agent cannot be resolved")
+    {
+        rig.b_resolvable = false;
+        CHECK_FALSE(rig.manager.set_selected_machine("dev-b"));
+    }
+    CHECK(none->printer_agent_id == "agent-a");
+    CHECK(rig.manager.get_my_machine("dev-none") == none);
+    // Its connect result still lands.
+    rig.manager.on_printer_connect_result("dev-none", true);
+    CHECK(rig.saved_agent("dev-none") == "agent-a");
+}
+
+TEST_CASE("With printer agents on, a printer saved without an agent connects through the preset's agent", "[DeviceManager][integration]")
+{
+    // Another agent is live, as after a cross-agent pick. Switching from one selected printer to another
+    // reaches the sidebar, which needs the app, so the agent is made live directly.
+    CrossAgentRig rig(true);
+    MachineObject* none = rig.insert_without_agent("dev-none");
+    REQUIRE(none != nullptr);
+    rig.network.set_printer_agent(rig.agent_b);
+
+    const int a_connects = rig.agent_a->connects;
+    const int b_connects = rig.agent_b->connects;
+    REQUIRE(rig.manager.set_selected_machine("dev-none"));
+    CHECK(rig.network.get_printer_agent() == rig.agent_a);
+    CHECK(rig.agent_a->connects == a_connects + 1);
+    CHECK(rig.agent_b->connects == b_connects);
+    CHECK(none->printer_agent_id == "agent-a");
+    rig.manager.on_printer_connect_result("dev-none", true);
+    CHECK(rig.saved_agent("dev-none") == "agent-a");
+}
+
+TEST_CASE("With printer agents on, a printer saved without an agent stays listed after a printer agent switch", "[DeviceManager][integration]")
+{
+    CrossAgentRig rig(true);
+    rig.insert_without_agent("dev-none");
+    rig.network.set_printer_agent(rig.agent_b);
+    rig.manager.clear_other_devices();
+
+    CHECK(rig.manager.get_local_machine("dev-none") != nullptr);
+    CHECK(rig.manager.get_selectable_machine_list().count("dev-none") == 1);
+}
+
+TEST_CASE("Only the preset's agent takes over a printer saved without an agent from discovery", "[DeviceManager][integration]")
+{
+    CrossAgentRig rig(true);
+    MachineObject* none = rig.insert_without_agent("dev-none");
+    REQUIRE(none != nullptr);
+    rig.network.set_printer_agent(rig.agent_b);
+
+    rig.manager.on_machine_alive(discovery_payload("dev-none", "192.0.2.20"), "agent-b");
+    CHECK(none->printer_agent_id.empty());
+    CHECK(rig.saved_agent("dev-none").empty());
+
+    rig.manager.on_machine_alive(discovery_payload("dev-none", "192.0.2.20"), "agent-a");
+    CHECK(none->printer_agent_id == "agent-a");
+    // Only in memory: a successful connect saves the owner.
+    CHECK(rig.saved_agent("dev-none").empty());
+}
+
+TEST_CASE("A printer of another agent is disconnected through its own agent", "[DeviceManager][integration]")
+{
+    // What restart_networking() does before it replaces the network agent. Switching from one selected
+    // printer to another is not tested here: the change reaches the sidebar, which needs the app.
+    CrossAgentRig rig(true);
+    rig.insert("dev-b", "agent-b");
+    REQUIRE(rig.manager.set_selected_machine("dev-b"));
+    MachineObject* selected = rig.manager.get_selected_machine();
+    REQUIRE(selected != nullptr);
+    const int a_before = rig.agent_a->disconnects;
+    const int b_before = rig.agent_b->disconnects;
+
+    rig.manager.disconnect_machine(*selected);
+    CHECK(rig.agent_b->disconnects == b_before + 1);
+    CHECK(rig.agent_a->disconnects == a_before);
+    CHECK(rig.manager.get_selected_machine() == selected);
+}
+
+TEST_CASE("A preset's host target changes only when the host does", "[DeviceManager]")
+{
+    const std::string base = preset_host_target("orca", "192.0.2.5", "80", "k1");
+    CHECK_FALSE(base.empty());
+    CHECK(preset_host_target("orca", "192.0.2.5", "80", "k1") == base);
+    CHECK(preset_host_target("orca", "192.0.2.6", "80", "k1") != base);
+    CHECK(preset_host_target("orca", "192.0.2.5", "81", "k1") != base);
+    CHECK(preset_host_target("orca", "192.0.2.5", "80", "k2") == base);
+    CHECK(preset_host_target(MOONRAKER_PRINTER_AGENT_ID, "192.0.2.5", "80", "k1") !=
+          preset_host_target(MOONRAKER_PRINTER_AGENT_ID, "192.0.2.5", "80", "k2"));
+    CHECK(preset_host_target("orca", "", "80", "k1").empty());
+}
+
+TEST_CASE("A printer is drawn by its own agent, not the preset's vendor", "[DeviceManager][integration]")
+{
+    SECTION("printer agents on: the printer's agent decides")
+    {
+        CrossAgentRig rig(true);
+        MachineObject* bbl = rig.insert("dev-bbl", BBL_PRINTER_AGENT_ID);
+        MachineObject* orca = rig.insert("dev-orca", ORCA_PRINTER_AGENT_ID);
+        MachineObject* unknown = rig.insert("dev-unknown");
+        REQUIRE(bbl != nullptr);
+        REQUIRE(orca != nullptr);
+        REQUIRE(unknown != nullptr);
+        unknown->printer_agent_id.clear();
+
+        CHECK(bbl->is_bbl_agent_printer());
+        CHECK_FALSE(orca->is_bbl_agent_printer());
+        // No agent id falls back to the preset, and there is no preset bundle without the app.
+        CHECK_FALSE(unknown->is_bbl_agent_printer());
+    }
+
+    SECTION("printer agents off: today's preset answer")
+    {
+        CrossAgentRig rig(false);
+        MachineObject* bbl = rig.insert("dev-bbl", BBL_PRINTER_AGENT_ID);
+        MachineObject* orca = rig.insert("dev-orca", ORCA_PRINTER_AGENT_ID);
+        REQUIRE(bbl != nullptr);
+        REQUIRE(orca != nullptr);
+
+        CHECK_FALSE(bbl->is_bbl_agent_printer());
+        CHECK_FALSE(orca->is_bbl_agent_printer());
+    }
+}
+
+TEST_CASE("With printer agents a discovery does not save an owner onto a device saved without one", "[DeviceManager][integration]")
+{
+    const bool cross_agent = GENERATE(false, true);
+    CAPTURE(cross_agent);
+    ScopedAppConfig app_config;
+    app_config.config.set_bool("use_printer_agents", cross_agent);
+    BBLocalMachine saved;
+    saved.dev_id   = "legacy-device";
+    saved.dev_ip   = "192.0.2.70";
+    saved.dev_name = "Legacy printer";
+    app_config.config.update_local_machine(saved);
+    // A record saved before agents were recorded keeps its access code in the legacy section; without one it is dropped.
+    app_config.config.set("access_code", saved.dev_id, "12345678");
+
+    // A Moonraker printer needs no access code, so its record is saved whenever the device is updated.
+    auto          agent = std::make_shared<TestPrinterAgent>(MOONRAKER_PRINTER_AGENT_ID);
+    NetworkAgent  network{nullptr, agent};
+    DeviceManager manager{&network, false, &app_config.config};
+    manager.set_preset_printer_agent_fn([] { return std::string(MOONRAKER_PRINTER_AGENT_ID); });
+    REQUIRE(manager.get_local_machine("legacy-device") != nullptr);
+
+    // The agent announces the host it was pointed at, under the preset's name, twice.
+    for (int i = 0; i < 2; ++i)
+        manager.on_machine_alive(json{{"dev_name", "Generic Klipper Printer"}, {"dev_id", "legacy-device"}, {"dev_ip", "192.0.2.70"},
+                                      {"dev_type", ""}, {"dev_signal", "0"}, {"connect_type", "lan"}, {"bind_state", "free"}}
+                                     .dump(),
+                                 MOONRAKER_PRINTER_AGENT_ID);
+
+    // In memory the device is the finder's either way.
+    MachineObject* object = manager.get_local_machine("legacy-device");
+    REQUIRE(object != nullptr);
+    CHECK(object->printer_agent_id == MOONRAKER_PRINTER_AGENT_ID);
+    const BBLocalMachine record = app_config.config.get_local_machines().at("legacy-device");
+    if (cross_agent) {
+        // Only a successful connect saves an owner.
+        CHECK(record.printer_agent_id.empty());
+        CHECK(record.dev_name == "Legacy printer");
+    } else {
+        CHECK(record.printer_agent_id == MOONRAKER_PRINTER_AGENT_ID);
+        CHECK(record.dev_name == "Generic Klipper Printer");
     }
 }

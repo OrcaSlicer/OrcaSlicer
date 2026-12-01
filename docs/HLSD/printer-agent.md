@@ -49,13 +49,14 @@ GUI / DeviceManager / MachineObject
 ### `DeviceManager` and `MachineObject`
 
 `DeviceManager` owns the application-facing printer workflow. It maintains `MachineObject` instances,
-updates their state, filters devices for the active printer agent, and initiates operations such as
-homing, temperature changes, printing, subscriptions, and camera playback.
+updates their state, lists the devices a picker can select (`get_selectable_machine_list()`: the active
+agent's with `use_printer_agents` off, those of every registered agent with it on), and initiates
+operations such as homing, temperature changes, printing, subscriptions, and camera playback.
 
 `MachineObject` remains the shared state model used by the GUI. It does not contain the implementation
 of a printer protocol. When a device is discovered or returned by a cloud query, the device is tagged
-with the `printer_agent_id` of the agent that found it. Device lists and selected-machine operations use that tag to avoid
-sending an operation through an agent that does not own the device.
+with the `printer_agent_id` of the agent that found it. Selecting a device makes the agent in that tag
+live, so an operation never goes through an agent that does not own the device.
 
 ### `NetworkAgent`
 
@@ -66,9 +67,180 @@ sending an operation through an agent that does not own the device.
 - callbacks shared by the active printer agent and the application;
 - the forwarding methods for printer commands and cloud operations.
 
-There is one active printer agent for the currently selected printer preset. Switching the preset
-increments the machine-list generation, disconnects the old printer agent, removes its callbacks, and
-installs the newly selected agent. The façade then forwards printer operations to that agent.
+With `use_printer_agents` on, the live agent is the owner of the connected printer, which may differ
+from the agent the printer preset names. The preset's agent says what the G-code is for; the live
+agent says which printer the application is talking to. Selecting a printer makes its owning agent
+live: `DeviceManager::set_selected_machine()` resolves the owner first (a printer whose agent cannot be
+resolved leaves the current connection alone), disconnects the previous printer, installs the owner
+with `NetworkAgent::set_printer_agent()`, which increments the machine-list generation, disconnects the
+old agent and removes its callbacks, and tells the application once the new selection is stored.
+A printer whose agent is not registered cannot be selected: the picker greys it with a tooltip, and the
+print and send dialogs do not list it. With `use_printer_agents` on, a saved printer that names no agent
+belongs to the preset's agent: the picker lists it with that agent's printers, and selecting it
+connects through that agent, making it live when another agent is. The selection gives the printer that
+agent in memory, so the connect result finds it; a successful connect saves it under that agent, and a
+failed one takes the agent away again, so a wrong guess is not kept. Agents that never report a failed
+connect, the Moonraker family, keep the guessed agent in memory only until the next selection. The print
+and send dialogs list such a printer but never pick it as their default; only the user's own choice
+selects it. With the setting off, a printer that names no agent is greyed in the picker, cannot be
+selected and is dropped from the list at an agent install.
+
+With the setting off, there is one active printer agent for the currently selected printer preset.
+Switching the preset increments the machine-list generation, disconnects the old printer agent,
+removes its callbacks, and installs the newly selected agent. The façade then forwards printer
+operations to that agent.
+
+### Preset changes and the preset's host
+
+With `use_printer_agents` on, changing the printer preset leaves a connected printer and its agent in
+place. While a printer is connected, a preset that names a `print_host` selects that host only when its
+agent is registered and is not the Bambu agent, and its host target (agent, address and port, plus the
+access code for Moonraker) differs from the one last applied, so editing other printer settings, saving,
+or loading a plugin never replaces a printer picked on the Device page. A preset with no host resets the
+target last applied, and a printer reconnected at startup counts the preset's host as applied. With
+nothing connected, a preset change installs the preset's agent and selects its printer as it does with
+the setting off. The host connects through the preset's agent, unless another agent already owns its
+`dev_id`, in which case it keeps that owner; a record owned by the Orca agent, which never connects, is
+re-inserted under the preset's agent. A printer added by IP address is detected through, and recorded
+under, the preset's agent. If the live agent has been unregistered (a plugin unloaded), the preset
+change tears the connection down and installs the preset's agent.
+
+### Startup reconnect
+
+`last_connected_printers` holds the `dev_id` of the printer last selected. A selection writes it and a
+deselect erases it, whether by hand, on sign-out, or after a failed or lost connection; only the
+deselect before an agent swap leaves it. Turning the setting off erases it, since nothing records it
+while the setting is off. Once per session, at startup, that printer, when it is in the local list and
+belongs to another agent than the preset's, reconnects with the owner taken from its local record,
+before the preset's own selection. The preset's selection follows when it cannot be reconnected, or
+when its LAN connect later reports a failure or a lost connection. The wait for that report ends at the
+next selection of any kind, so a printer picked by hand is never replaced. Agents that report no failed
+connect (the Moonraker family) and cloud printers get no such fallback.
+
+### Networking restart
+
+Before a networking restart rebuilds the agent, a connected printer of an agent other than the preset's
+is disconnected through its own agent, which is still live; the rebuild then installs the preset's agent
+and selects its printer. A printer of the preset's own agent is left to the rebuild, as with the setting
+off.
+
+### Printing and sending to another agent's printer
+
+When Prepare prints or sends to a printer whose agent differs from the preset's, it warns before
+anything is sent and lets the user continue; an incompatible printer model blocks. Picking another
+agent's printer in the Print or Send dialog selects it, which makes its agent live and disconnects the
+current printer. With nothing connected, the Print dialog lists the preset's agent's printers first,
+and the Send dialog, with no remembered printer either, picks the first of them, so both default to the
+preset's agent when it has a printer online.
+
+The Device page draws a printer by its own agent (`MachineObject::is_bbl_agent_printer()`), not the
+preset's vendor, where the decision is about the printer's data, protocol or layout; the printer's own
+agent is used only with the setting on and a printer that names one. Decisions about the preset's own
+layout, such as how its extruders map to the printer's tools, still read the preset's vendor.
+
+With `use_printer_agents` on, the Print dialog (for the plate, not a file on the printer) and the
+Send to printer storage dialog decide with `print_gate()` (`DevSyncCompat.h`) from the printer's
+`classify_sync()` differences. Two cases block (`print_blocked()`): a known model other than the
+preset's that the app does not treat as compatible with it (`compatible_machine`, as
+`DevPrinterConfigUtil::is_printer_model_compatible()` reads it; an upgrade kit already counts through
+the shown model), and a printer of another agent than the preset's that reports no model or one no
+installed profile knows. Every other difference is printed to after the dialog's warnings: the agent,
+the extruder count, a compatible model, and no model or an unknown one through the preset's own agent,
+which is the usual Klipper printer under its own Klipper preset. The sync is stricter: it still asks
+about any of these.
+
+The Print and Send buttons stay enabled and the status line states the block, so pressing them opens a
+modal instead of starting a job. Where a switch can be planned, the status line names the printer's
+model and the preset's and says that Send switches to its preset, as the modal will offer; the plan
+behind it is kept until the printer or its inputs change, since a plan may read every vendor's models. Where `plan_switch()` in `Plater.cpp` plans a switch to, or install
+of, the printer's own preset, as for a sync, the modal names the printer, its model and the preset's
+model and offers Switch, Device Page and Cancel. Switch closes the dialog, then plans again and
+switches or installs with no sync, and the modal has said the plate must be sliced again; Device
+Page closes the dialog and opens the Device tab; Cancel returns to it. Otherwise (no model, an
+unknown model no vendor offers, a failed plan) the modal says the printer cannot be printed to and
+offers Device Page and OK. A blocked printer that has reported no model while it holds one to
+confirm, such as a saved record before its first discovery reply, is waited for rather than called a
+mismatch, for 15 seconds from the first time Print or Send asked about it (in practice from when the
+dialog opened); the block is then worded as waiting for its model, and after the wait the usual rule
+applies. MCP `print_start` and `printer_send` refuse a blocked printer before opening a dialog
+(`printer_model_mismatch`, `printer_model_pending`). With the setting off none of this applies and the
+existing model checks and their unknown-model warning stand; the print host's upload dialog is never
+affected.
+
+### Syncing from an incompatible printer
+
+With `use_printer_agents` on, `classify_sync()` (`DevSyncCompat.h`) compares the printer with the preset:
+the agent, the model and the extruder count. A printer that reports no model is unidentified and one
+whose model no installed profile knows is unknown; both are differences, not mismatches. An extruder
+count of 0 is unknown and never a mismatch. The automatic syncs (on picking a printer preset, on
+returning to Prepare, on loading a project) do not run for an incompatible printer. A sync started by
+hand (the printer sync button, the pre-slice "Sync now", the filament sync button) asks once before
+anything is synced.
+
+A printer of another known model, or of an unknown model while the preset's model is known
+(`sync_may_switch()`), is offered its own preset where a vendor offers the model with a nozzle.
+`plan_sync_switch()` (`DevSyncSwitch.h`) is a pure function that picks the model and nozzle, and plans
+no switch to the preset's own model. `Plater::switch_preset_for_sync()` gives it the loaded vendors'
+models, and reads every vendor the app ships, on the UI thread behind a busy cursor, when that plans no
+switch. Installed, the question names the target preset, with Yes, No and Device Page,
+which opens the Device tab; not installed, a Yes/No question offers the install, and its Yes asks about
+unsaved changes, runs `Ops::install_printers()` and refreshes the model registry. Either question starts
+with the agent line when the agents differ too. A Yes selects the preset, and whatever still differs
+syncs as after a Yes to the best-effort question; a No syncs nothing. Where the switch cannot be done, a
+message says why and nothing syncs: before the question, when the planned preset is not found or, for a
+known model, the vendors' models cannot be read or offer no nozzle; after a Yes, when the install fails
+or leaves no preset, the preset cannot be selected or is still for another model, or the print target
+changes. A Cancel at either unsaved-changes prompt, or Device Page, syncs nothing without a message. A
+printer of another known model is not synced best effort, unless its model arrives while the best-effort
+question is open; the consent then covers it.
+
+A printer of another agent than the preset's whose model cannot be found (`sync_model_unfound()` in
+`DevSyncSwitch.h`): it reports no model, or one no installed profile knows and no switch could be
+planned for, is not synced best effort. A message says the printer does not report its model, so the
+preset cannot be matched to it, and asks the user to select its preset and sync again, with Go to
+Device Page and OK; nothing syncs. This is the agent rule of `print_blocked()`, so a printer the sync
+cannot match is the one Print and Send block.
+
+Any other difference gets the best-effort question, which lists each difference and has Yes, No and
+Device Page: the agent, the extruder count, and, through the preset's own agent, an unidentified model
+and an unknown model that no vendor offers (or whose vendors cannot be read) or that meets a preset of
+unknown model. On Yes to it each item
+syncs where it can. The nozzle diameter comes from the preset's variant that has it, so the printer
+preset can switch variant, and a user preset can move to the system preset of that variant. The AMS
+counts sync on a two-extruder preset. A printer that reports no flow type never has it forced to
+Standard, and a best-effort sync writes only a flow type the preset offers. With a different extruder
+count the nozzles and AMS counts are skipped, and a multi-nozzle preset gets no nozzle sync from an
+unidentified or unknown model. A change of print target during the sync stops it and says so. When the
+printer sync button leaves something unsynced, a modal report lists it and offers the filaments. The
+project-load preset switch runs for an incompatible printer too.
+
+With the setting on, the filament sync does not refuse a printer of another model as another printer; it
+asks the question above, and every other refusal stays. The printer sync button's Yes covers the one
+filament step it offers; if the printer or its inputs changed meanwhile, that step asks again. MCP
+`filament_sync_ams` with a `mode` asks nothing and keeps its refusals; with no arguments it is the
+filament sync button and asks as it does.
+
+The diameter, flow and AMS checkmarks show what matches and are recomputed from the config against the
+device on every printer message. The flow mark needs the setting on and a printer that reports flow, and
+with the setting on a single-extruder preset also shows the nozzle mark on its Variant box. A printer of
+the preset's model shows the preset mark whatever its agent; an unidentified or unknown model loses only
+that mark. A printer of another known model, or with a different extruder count, clears every mark, as
+with the setting off.
+
+### Several printers
+
+`NetworkAgent::agent_for(agent_id)` returns the agent for any registered ID, through a resolver the
+application installs, so a caller is not limited to the live agent. The application holds one printer
+connection at a time. Three places enforce it: `DeviceManager::set_selected_machine()` disconnects the
+previous printer before it connects the new one, `NetworkAgent::set_printer_agent()` disconnects the
+outgoing agent whenever another one goes live, and `GUI_App::restart_networking()` disconnects a
+selected printer of another agent before the rebuild. `DeviceManager::get_print_target()` returns the
+printer Prepare prints to and syncs from, the connected printer. Four places assume the one connection:
+
+- `DeviceManager::get_my_machine()` filters by the live agent;
+- `restart_networking()` disconnects `get_selected_machine()`, not every printer in `get_connected_machines()`;
+- `DeviceManager::record_user_last_machine()` and `last_connected_printers` store one `dev_id`, overwriting the last;
+- `is_bbl_agent_selected_printer()` reads the global selection, not the printer a widget shows.
 
 Discovery is not tied to the active agent. See [Discovery](#discovery).
 
@@ -124,8 +296,9 @@ Python printer-agent capabilities register dynamically and contribute an agent I
 The selected printer preset contains the printer-agent choice. If no explicit choice is stored, the
 application preserves the existing default behavior: Bambu presets select the Bambu agent and other
 presets select the native Orca agent. When a preset is changed, `GUI_App` resolves the effective agent
-ID, obtains the corresponding cloud agent, creates the printer agent through the registry, and installs
-it in `NetworkAgent`.
+ID, takes that agent from the registry, which created it when networking was built, and installs it in
+`NetworkAgent`, unless a printer is connected and printer agents are on (see
+[Preset changes and the preset's host](#preset-changes-and-the-presets-host)).
 
 The registry rejects conflicting agent IDs. This matters for Python plugins because an agent ID is the
 stable identity used by presets and device ownership; two enabled plugin capabilities must not claim
@@ -183,14 +356,25 @@ each command hands its agent, so moving a builder cannot change what a printer r
 
 ## Discovery
 
-Every registered printer agent that scans the LAN discovers at the same time, whether or not it is the
-active agent, and each device it finds is recorded under that agent.
+With the `use_printer_agents` app setting on, every registered printer agent that scans the LAN
+discovers at the same time, whether or not it is the active agent, and each device it finds is recorded
+under that agent.
+
+With the setting off (the default) only the active agent discovers. The Orca agent scans in the
+background once one of its printers is configured, and otherwise from when the printer picker is first
+opened; any other active agent always discovers. When another agent goes live, the old one's scan is left
+running with its events dropped, and it reports again once it is live again, since stopping a scan can
+wait on the agent's thread. Every agent is still created up front, as described below, but no other
+agent is started for discovery, and the `disabled_discovery_agents` setting does not apply and is not
+shown in Preferences.
+`GUI_App::refresh_discovery_agents()` picks the mode, and turning the setting on or off applies it at
+once. The rest of this section describes the setting on.
 
 `IPrinterAgent::discovers_on_lan()` says whether `start_discovery()` really scans. It defaults to
 false. The Orca agent returns true. The Bambu agent returns true only while the network plug-in is
 loaded, because its discovery runs inside the plug-in. The Moonraker family does not scan: it reports
 the host the user configured in the preset. A Python agent opts in by overriding `discovers_on_lan()`;
-without it, the agent discovers only while it is the active agent, as before.
+without it, the agent discovers only while it is the active agent.
 
 Every registered printer agent exists up front. `NetworkAgentFactory::create_printer_agents()` creates
 the built-in ones when `GUI_App::on_init_network()` builds networking, and hands each cached built-in
@@ -206,7 +390,9 @@ unloaded, since the others never connected.
 
 `NetworkAgent::sync_discovery()` takes those agents (from the factory's cache, so the active agent and
 the discovering agent are the same object) and makes the discovering set: each agent
-that scans and is not disabled, plus the active agent. Agents that join are started, agents that leave are
+that scans and is not disabled, plus the active agent when it does not scan, so it reports its
+configured host. A scanning active agent that is disabled joins only while a printer picker asks for
+devices (`set_live_discovery_requested()`). Agents that join are started, agents that leave are
 stopped, and the others are left running, so an agent switch never stops or re-registers another
 agent's discovery. `GUI_App::refresh_discovery_agents()` calls it at startup, after an agent switch,
 after the network plug-in is reloaded, and when a Python printer agent is registered or deregistered.
@@ -214,30 +400,43 @@ after the network plug-in is reloaded, and when a Python printer agent is regist
 Each discovering agent has its own SSDP callback, which carries the agent's id, and its own session
 token. A callback only queues work onto the UI thread while its session is alive, and the queued work
 checks the session again, so nothing from an agent fires after it was stopped, replaced, deregistered
-or its `NetworkAgent` destroyed. Shutdown clears the listener first and then stops every discovering
-agent.
+or its `NetworkAgent` destroyed. Shutdown stops every discovering agent except the Bambu agent, whose
+plug-in scan is stopped only on Windows. Nothing clears the listener at shutdown (only a network
+plug-in reload does); an event that still arrives is dropped because the listener checks
+`GUI_App::is_closing()`, and every session expires when the `NetworkAgent` is destroyed.
 
 The `disabled_discovery_agents` app setting turns a scanning agent's background discovery off. It holds
 agent ids joined by `;` and is empty by default, so every scanning agent discovers. It does not affect
-an active agent that only reports its configured host. Preferences shows it on the Online tab under
-Printer discovery as one checkbox per agent whose `discovers_on_lan()` is true, checked while it
-discovers: the Orca agent, the Bambu agent while its network plug-in is loaded, and any Python agent
-that opts in.
+an active agent that only reports its configured host. While printer agents are on, Preferences shows it
+on the Online tab under Printer discovery as one checkbox per agent whose `discovers_on_lan()` is true,
+checked while it discovers: the Orca agent, the Bambu agent while its network plug-in is loaded, and any
+Python agent that opts in.
 
 `DeviceManager::on_machine_alive()` receives the id of the agent that found the device and uses it
-instead of the active agent. A discovery never takes over a device that another agent owns, whether the
-device is in the local list or saved in the app config; it is logged and ignored. A device with no owner
-takes the finder as its owner. Changing the owner is deliberate and goes through
-`DeviceManager::insert_local_device()`, called for the agent the user selected. `clear_other_devices()`
-removes only devices with no owner, so an agent switch keeps what the other agents discovered.
+instead of the active agent. A discovery does not take over a device that another agent owns: one saved
+in the app config, one in that agent's cloud list, or one in the local list. The active agent is the
+exception for two of them. It takes over a local record another agent only found, one that is not
+connected and not saved under that agent, so arrival order does not decide which agent owns a printer
+they both find. It also takes over a cloud record, which is owned by whichever agent was active when the
+list was fetched, and nothing fetches the list again on an agent switch. A refused discovery is logged
+once per device and agent, then ignored. With `use_printer_agents` on, a device with no owner counts as
+the preset's agent's (`DeviceManager::printer_owner_agent_id()`), so only that agent's discovery takes it
+over and records itself as the owner in memory; a device saved without an owner is not saved again by a
+discovery, which would save the guessed owner and the announced name, and is saved only by a successful
+connect. With it off, any finder takes it and the record is saved. Changing the owner is deliberate
+and goes through `DeviceManager::insert_local_device()`, called for the agent the user selected.
+`clear_other_devices()` keeps the devices the other agents discovered across an agent switch. It removes
+the devices with no owner unless the setting is on, which lists them under the preset's agent.
 
 ## Device ownership and stale responses
 
 Printer-agent ownership is represented by `printer_agent_id` on device records and `MachineObject`
-instances. The finding agent's ID is attached when a device is discovered, the active agent's ID when
-one is returned by a cloud list, and the active agent's ID replaces the owner when the user selects the
-device through that agent. Local-machine configuration also persists the agent ID so a saved LAN
-device is not silently reused by an unrelated agent.
+instances. The finding agent's ID is attached when a device is discovered and the active agent's ID when
+one is returned by a cloud list. `insert_local_device()` sets the owner its caller passes, else the
+active agent's ID; with the setting on, the caller passes the preset's agent for the preset's host or a
+printer added by IP address. With the setting on, a device with no owner is saved under the agent it
+connects through once that connect succeeds. Local-machine configuration also persists the agent ID so a
+saved LAN device is not silently reused by an unrelated agent.
 
 Cloud printer-list responses carry three pieces of request context added by `NetworkAgent`:
 
@@ -269,9 +468,21 @@ protocol aliases to obtain a canonical model ID; ambiguous aliases are not resol
 makes no new model claim, while a nonempty unrecognized report leaves the model unknown. Compatibility
 checks compare the canonical ID with the selected preset's model ID, while retaining the existing
 compatible-machine and upgrade-kit rules; an installed upgrade kit changes the shown model used for
-comparison, not the advertised identity. A missing or unrecognized model is optional: the user is
-warned, but model compatibility does not block printing. Model sync does not choose a printer or
-nozzle preset for an unknown model, nor an arbitrary nozzle variant for a recognized model.
+comparison, not the advertised identity. With `use_printer_agents` off, a missing or unrecognized model
+is optional: the user is warned, but model compatibility does not block printing. With it on, Print and
+Send to such a printer are blocked when its agent differs from the preset's (see
+[Printing and sending to another agent's printer](#printing-and-sending-to-another-agents-printer)).
+
+The agents resolve a reported model against the installed vendors and leave `printer_type` empty when
+none knows it, so `MachineObject::reported_printer_model` keeps the id as the printer reported it; such a
+printer counts as an unknown model, not an unidentified one. It is cleared whenever the model stops
+counting as advertised (a model taken from a preset, the Bambu C11 fallback, or a change of owning agent),
+so a stale report never offers a switch.
+
+With `use_printer_agents` off, model sync does not choose a printer or nozzle preset for an unknown
+model, nor an arbitrary nozzle variant for a recognized model. With it on, a sync started by hand can
+switch to, or install, the printer's own preset and switch the nozzle variant (see
+[Syncing from an incompatible printer](#syncing-from-an-incompatible-printer)).
 
 ## Python printer agents
 
@@ -279,6 +490,15 @@ nozzle preset for an unknown model, nor an arbitrary nozzle variant for a recogn
 registered with `NetworkAgentFactory` and handed out as the printer agent when its agent ID is selected.
 The plugin receives the selected `ICloudServiceAgent` through `set_cloud_agent()` just like a built-in
 printer agent.
+
+When a plugin starts to unload, its capability is marked as unloading before its calls are drained and
+its module is released. From then on every `IPrinterAgent` method of the capability answers with the
+value of a missing agent instead of calling into Python, so the host can keep holding the agent, as a
+deferred deregistration or a discovery refresh does. The guard has two limits. A call that is already
+inside Python when the mark is set is waited for only 2 s before the module is released. And when the
+unload runs on a worker thread, the deregistration is deferred to the UI thread and runs after the
+mark, so the plugin never receives the `disconnect_printer()` or `start_discovery(False)` that
+deregistration sends; a plugin must not rely on them to release its connections or threads.
 
 Python plugins must implement the core communication and lifecycle methods required by the interface,
 including agent metadata, printer connection, discovery callbacks, and the two message-send methods.

@@ -281,6 +281,8 @@ public:
 private:
     bool            m_initialized { false };
     bool            m_post_initialized { false };
+    bool            m_last_connected_printer_restored { false };
+    std::string     m_applied_preset_host; // preset_host_target() of the host last applied
     bool            m_app_conf_exists{ false };
     EAppMode        m_app_mode{ EAppMode::Editor };
     bool            m_is_recreating_gui{ false };
@@ -448,16 +450,33 @@ public:
     // Install the selected preset's agent if it is registered but not live, e.g. when its plugin
     // finishes loading after the startup preset was applied. Otherwise leave the live agent alone.
     void switch_printer_agent_if_pending();
+    // Reconnects the last connected printer of an agent other than the preset's, once per session, on
+    // the first switch_printer_agent() past startup; true when it did, so the preset's own selection is skipped.
+    bool restore_last_connected_printer_once(const std::string& preset_agent_id);
+    // After the connect of the printer startup reconnected failed, runs the preset's own selection, as
+    // when the reconnect could not start.
+    void fall_back_to_preset_printer();
 
     // Discover on every registered printer agent that scans the LAN, except the ones the
     // "disabled_discovery_agents" setting lists, and on the live agent. Starts the agents that
     // joined and stops the ones that left, so call it after the registry or the live agent changes.
+    // With printer agents off only the live agent discovers, when should_start_ssdp_discovery() says;
+    // an open printer picker also starts the live agent's scan.
     void refresh_discovery_agents();
     // The registered agents that scan the LAN, as {id, display name}: the agents the
     // "disabled_discovery_agents" setting can turn off.
     std::vector<std::pair<std::string, std::string>> lan_discovery_agents();
 
     std::string resolve_printer_agent_id(const std::string& stored_id) const;
+    // The agent the edited printer preset names (the vendor's default when it names none).
+    std::string preset_printer_agent_id() const;
+    // Lets the device manager read preset_printer_agent_id().
+    void set_device_manager_preset_agent();
+    // The name the user knows a printer agent by; the id itself for an unregistered agent.
+    static wxString printer_agent_display_name(const std::string& agent_id);
+    // A warning when the printer's agent differs from the preset's; empty when they match or
+    // when the setting that allows other agents' printers is off.
+    wxString printer_agent_mismatch_warning(const MachineObject& obj) const;
     // ORCA TODO: in the future, bbl presets should specify "bbl" printer agent id
     // then, all resolve and canonical would just be ORCA<->""
     std::string canonical_printer_agent_id(const std::string& picked_id);
@@ -978,6 +997,8 @@ private:
     // and the plugin load/unload callbacks (init_plugin_gui_wiring).
     void refresh_printer_agent_dropdown();
     void set_live_printer_agent(std::shared_ptr<IPrinterAgent> agent); // null clears the selection
+    // With printer agents off, whether the live agent's background scan runs.
+    bool should_start_ssdp_discovery();
 
     bool            config_wizard_startup();
 	void            check_updates(const bool verbose);
