@@ -708,7 +708,10 @@ the selected printer (`MainFrame::available_print_actions()`), so a call and the
 refused where the button offers no such action (`all_plates_not_offered`), and a route through a print host is
 refused with no `print_host` address (`no_print_host`). As the button's click does, `print_start` applies the slicing
 result first and is refused where the button would be disabled (`not_sliced`), and so is `printer_send` where it opens
-the storage dialog; a send to a print host slices the plate itself. `plates` names a plate, which becomes the current
+the storage dialog; a send to a print host slices the plate itself. With printer agents on, a route through the Print
+or storage dialog is refused for a connected printer whose model does not match the printer preset
+(`printer_model_mismatch`) or has not reported its model yet (`printer_model_pending`), which the dialog would block
+behind a modal. `plates` names a plate, which becomes the current
 one; a refusal after that makes the plate that was current before current again.
 
 | The selected printer | `print_start` | with `plates: "all"` | `printer_send` | with `plates: "all"` |

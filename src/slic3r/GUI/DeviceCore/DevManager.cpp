@@ -327,6 +327,9 @@ namespace Slic3r
                     BOOST_LOG_TRIVIAL(warning) << "Ignoring discovery from agent " << agent_id << " for a " << record << " owned by agent "
                                                << (owner.empty() ? default_owner : owner) << ": " << dev_id;
             };
+            // With cross-agent selection, a device saved without an owner takes the finder only in memory: saving
+            // it would keep a guessed owner and the announced name, and only a successful connect saves the owner.
+            bool keep_saved_record = false;
             if (AppConfig* config = get_app_config()) {
                 const auto& machines = config->get_local_machines();
                 auto it = machines.find(dev_id);
@@ -334,6 +337,7 @@ namespace Slic3r
                     refuse("saved device", it->second.printer_agent_id);
                     return;
                 }
+                keep_saved_record = cross_agent_selection() && it != machines.end() && it->second.printer_agent_id.empty();
             }
             const auto local = localMachineList.find(dev_id);
             if (local != localMachineList.end() && owned_by_other(local->second->printer_agent_id)) {
@@ -540,7 +544,8 @@ namespace Slic3r
                     fire_lifecycle_event(LifecycleEvent::DeviceDiscovered, ctx);
                 }
             }
-            update_local_machine(*obj, config);
+            if (!keep_saved_record)
+                update_local_machine(*obj, config);
         }
         catch (...) {
             ;

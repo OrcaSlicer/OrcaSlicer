@@ -1990,7 +1990,8 @@ TEST_CASE("Only the preset's agent takes over a printer saved without an agent f
 
     rig.manager.on_machine_alive(discovery_payload("dev-none", "192.0.2.20"), "agent-a");
     CHECK(none->printer_agent_id == "agent-a");
-    CHECK(rig.saved_agent("dev-none") == "agent-a");
+    // Only in memory: a successful connect saves the owner.
+    CHECK(rig.saved_agent("dev-none").empty());
 }
 
 TEST_CASE("A printer of another agent is disconnected through its own agent", "[DeviceManager][integration]")
@@ -2053,5 +2054,48 @@ TEST_CASE("A printer is drawn by its own agent, not the preset's vendor", "[Devi
 
         CHECK_FALSE(bbl->is_bbl_agent_printer());
         CHECK_FALSE(orca->is_bbl_agent_printer());
+    }
+}
+
+TEST_CASE("With printer agents a discovery does not save an owner onto a device saved without one", "[DeviceManager][integration]")
+{
+    const bool cross_agent = GENERATE(false, true);
+    CAPTURE(cross_agent);
+    ScopedAppConfig app_config;
+    app_config.config.set_bool("use_printer_agents", cross_agent);
+    BBLocalMachine saved;
+    saved.dev_id   = "legacy-device";
+    saved.dev_ip   = "192.0.2.70";
+    saved.dev_name = "Legacy printer";
+    app_config.config.update_local_machine(saved);
+    // A record saved before agents were recorded keeps its access code in the legacy section; without one it is dropped.
+    app_config.config.set("access_code", saved.dev_id, "12345678");
+
+    // A Moonraker printer needs no access code, so its record is saved whenever the device is updated.
+    auto          agent = std::make_shared<TestPrinterAgent>(MOONRAKER_PRINTER_AGENT_ID);
+    NetworkAgent  network{nullptr, agent};
+    DeviceManager manager{&network, false, &app_config.config};
+    manager.set_preset_printer_agent_fn([] { return std::string(MOONRAKER_PRINTER_AGENT_ID); });
+    REQUIRE(manager.get_local_machine("legacy-device") != nullptr);
+
+    // The agent announces the host it was pointed at, under the preset's name, twice.
+    for (int i = 0; i < 2; ++i)
+        manager.on_machine_alive(json{{"dev_name", "Generic Klipper Printer"}, {"dev_id", "legacy-device"}, {"dev_ip", "192.0.2.70"},
+                                      {"dev_type", ""}, {"dev_signal", "0"}, {"connect_type", "lan"}, {"bind_state", "free"}}
+                                     .dump(),
+                                 MOONRAKER_PRINTER_AGENT_ID);
+
+    // In memory the device is the finder's either way.
+    MachineObject* object = manager.get_local_machine("legacy-device");
+    REQUIRE(object != nullptr);
+    CHECK(object->printer_agent_id == MOONRAKER_PRINTER_AGENT_ID);
+    const BBLocalMachine record = app_config.config.get_local_machines().at("legacy-device");
+    if (cross_agent) {
+        // Only a successful connect saves an owner.
+        CHECK(record.printer_agent_id.empty());
+        CHECK(record.dev_name == "Legacy printer");
+    } else {
+        CHECK(record.printer_agent_id == MOONRAKER_PRINTER_AGENT_ID);
+        CHECK(record.dev_name == "Generic Klipper Printer");
     }
 }

@@ -861,6 +861,17 @@ public:
     // and clears it otherwise. `printer_sync`: the sync is of the printer (nozzles first), not only of its filaments, so
     // the preset can switch variants.
     bool confirm_incompatible_sync(const wxString& title, bool printer_sync);
+    // Whether Print and Send to `obj` are blocked because its model does not match the printer preset (print_blocked());
+    // never while the use_printer_agents setting is off.
+    bool print_to_blocked(const MachineObject& obj) const;
+    // What print_gate() decides for Print and Send to `obj`, with no switch planned; Allow while the setting is off.
+    PrintGate print_gate_for(const MachineObject& obj) const;
+    // The status line of the Print and Send dialogs for a printer print_to_blocked() holds.
+    wxString print_block_status(const MachineObject& obj) const;
+    // Before Print or Send to `obj` from the dialog `parent`; false where print_gate() blocks or waits, after a modal says
+    // why and offers the printer's own preset where it can. Its Switch and Device Page set `close_dialog`: the caller
+    // closes its dialog, then the switch, with no sync, or the Device tab follows.
+    bool confirm_print_target(wxWindow* parent, const MachineObject& obj, const wxString& title, bool& close_dialog);
     // BBS
     //void show_action_buttons(const bool is_ready_to_slice) const;
 

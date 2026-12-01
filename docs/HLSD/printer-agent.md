@@ -138,6 +138,25 @@ preset's vendor, where the decision is about the printer's data, protocol or lay
 agent is used only with the setting on and a printer that names one. Decisions about the preset's own
 layout, such as how its extruders map to the printer's tools, still read the preset's vendor.
 
+With `use_printer_agents` on, the Print dialog (for the plate, not a file on the printer) and the
+Send to printer storage dialog decide with `print_gate()` (`DevSyncCompat.h`) from the printer's
+`classify_sync()` differences. A printer of the preset's model that differs only in its agent or
+extruder count is printed to after the agent warning. A model that does not match the preset blocks:
+another known model, no model reported, or one no installed profile knows (`print_blocked()`). The
+Print and Send buttons stay enabled and the status line states the block, so pressing them opens a
+modal instead of starting a job. Where `plan_switch()` in `Plater.cpp` plans a switch to, or install
+of, the printer's own preset, as for a sync, the modal names the printer, its model and the preset's
+model and offers Switch, Device Page and Cancel. Switch closes the dialog, then plans again and
+switches or installs with no sync, and the modal has said the plate must be sliced again; Device
+Page closes the dialog and opens the Device tab; Cancel returns to it. Otherwise (no model, an
+unknown model no vendor offers, a failed plan) the modal says the printer cannot be printed to and
+offers Device Page and OK. A printer that has reported no model while it holds one to confirm, such as
+a saved Bambu record before its first discovery reply, is waited for rather than called a mismatch:
+the same block, worded as waiting for its model. MCP `print_start` and `printer_send` refuse such a
+printer before opening a dialog (`printer_model_mismatch`, `printer_model_pending`). With the setting
+off none of this applies and the existing model checks and their unknown-model warning stand; the
+print host's upload dialog is never affected.
+
 ### Syncing from an incompatible printer
 
 With `use_printer_agents` on, `classify_sync()` (`DevSyncCompat.h`) compares the printer with the preset:
@@ -384,7 +403,9 @@ they both find. It also takes over a cloud record, which is owned by whichever a
 list was fetched, and nothing fetches the list again on an agent switch. A refused discovery is logged
 once per device and agent, then ignored. With `use_printer_agents` on, a device with no owner counts as
 the preset's agent's (`DeviceManager::printer_owner_agent_id()`), so only that agent's discovery takes it
-over and records itself as the owner; with it off, any finder takes it. Changing the owner is deliberate
+over and records itself as the owner in memory; a device saved without an owner is not saved again by a
+discovery, which would save the guessed owner and the announced name, and is saved only by a successful
+connect. With it off, any finder takes it and the record is saved. Changing the owner is deliberate
 and goes through `DeviceManager::insert_local_device()`, called for the agent the user selected.
 `clear_other_devices()` keeps the devices the other agents discovered across an agent switch. It removes
 the devices with no owner unless the setting is on, which lists them under the preset's agent.

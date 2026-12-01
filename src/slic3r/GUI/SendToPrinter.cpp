@@ -906,6 +906,17 @@ void SendToPrinterDialog::on_ok(wxCommandEvent &event)
     }
     assert(obj_->get_dev_id() == m_printer_last_select);
 
+    // With printer agents, a printer whose model does not match the printer preset is not sent to.
+    bool close_dialog = false;
+    if (!m_plater->confirm_print_target(this, *obj_, GetTitle(), close_dialog)) {
+        if (close_dialog) {
+            wxCloseEvent close;
+            on_cancel(close);
+        } else
+            Enable_Send_Button(true);
+        return;
+    }
+
     const wxString agent_warning = wxGetApp().printer_agent_mismatch_warning(*obj_);
     if (!agent_warning.empty()) {
         MessageDialog dlg(this, agent_warning, _L("Send to Printer storage"), wxYES_NO | wxICON_WARNING);
@@ -1345,7 +1356,7 @@ void SendToPrinterDialog::update_show_status()
     reset_timeout();
 
     // reading done
-    if (wxGetApp().is_blocking_printing(obj_)) {
+    if (m_plater->print_to_blocked(*obj_) || wxGetApp().is_blocking_printing(obj_)) {
         show_status(PrintDialogStatus::PrintStatusUnsupportedPrinter);
         return;
     }
@@ -1508,6 +1519,9 @@ void SendToPrinterDialog::show_status(PrintDialogStatus status, std::vector<wxSt
 		Enable_Refresh_Button(true);
 	} else if (status == PrintDialogStatus::PrintStatusUnsupportedPrinter) {
         wxString msg_text = _L("The selected printer is incompatible with the chosen printer presets.");
+        DeviceManager* dev = wxGetApp().getDeviceManager();
+        if (MachineObject* obj = dev != nullptr ? dev->get_selected_machine() : nullptr; obj != nullptr && m_plater->print_to_blocked(*obj))
+            msg_text = m_plater->print_block_status(*obj);
         update_print_status_msg(msg_text, true, true);
         Enable_Send_Button(true);
         Enable_Refresh_Button(true);

@@ -52,4 +52,27 @@ inline SyncCompatibility classify_sync(const SyncInputs& in)
     return c;
 }
 
+// What Print and Send do with a connected printer while the use_printer_agents setting is on.
+enum class PrintGate {
+    Allow,           // the printer matches the preset
+    Warn,            // the preset's model through another agent, or another extruder count: warn, then print
+    Waiting,         // no model reported yet, while a saved one waits to be confirmed: wait for the report
+    BlockWithSwitch, // another, unidentified or unknown model, and a switch to the printer's own preset is planned
+    Block            // another, unidentified or unknown model, and no switch is planned
+};
+
+// Whether the printer's model does not match the preset's: another known model, no model, or one no profile knows.
+inline bool print_blocked(const SyncCompatibility& c) { return c.model_mismatch || c.unidentified_model || c.unknown_model; }
+
+// `switch_planned`: a switch to, or install of, the printer's own preset is planned (plan_sync_switch()), which an
+// unidentified model never has. `model_pending`: the printer holds a model it has not reported yet, such as a saved one.
+inline PrintGate print_gate(const SyncCompatibility& c, bool switch_planned, bool model_pending = false)
+{
+    if (!print_blocked(c))
+        return c.compatible() ? PrintGate::Allow : PrintGate::Warn;
+    if (c.unidentified_model)
+        return model_pending ? PrintGate::Waiting : PrintGate::Block;
+    return switch_planned ? PrintGate::BlockWithSwitch : PrintGate::Block;
+}
+
 } // namespace Slic3r

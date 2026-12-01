@@ -2661,7 +2661,11 @@ void SelectMachineDialog::show_status(PrintDialogStatus status, std::vector<wxSt
 
             auto target_print_name = wxString(DevPrinterConfigUtil::get_printer_display_name(target_model_id));
             target_print_name.Replace(wxT("Bambu Lab "), wxEmptyString);
-            if (block_send) {
+            // A model the preset does not match, with printer agents: Print stays enabled, so its modal can say why.
+            const bool model_block = block_send && m_print_type == PrintFromType::FROM_NORMAL && m_plater->print_to_blocked(*obj_);
+            if (model_block) {
+                msg_text = m_plater->print_block_status(*obj_);
+            } else if (block_send) {
                 msg_text = wxString::Format(_L("The selected printer (%s) is incompatible with the print file configuration (%s). Please adjust the printer preset in the prepare page or choose a compatible printer on this page."), sourcet_print_name, target_print_name);
             } else {
                 msg_text = wxString::Format(_L("The selected printer (%s) has an unknown model, so compatibility with the print file configuration (%s) cannot be verified. Please verify the printer preset before sending."), sourcet_print_name, target_print_name);
@@ -2670,7 +2674,7 @@ void SelectMachineDialog::show_status(PrintDialogStatus status, std::vector<wxSt
 
             msg = msg_text;
             Enable_Refresh_Button(true);
-            Enable_Send_Button(!block_send);
+            Enable_Send_Button(!block_send || model_block);
         }
         catch (...)
         {
@@ -2977,6 +2981,18 @@ void SelectMachineDialog::on_ok_btn(wxCommandEvent &event)
     if (!dev) return;
     MachineObject* obj_ = dev->get_selected_machine();
     if (!obj_) return;
+
+    // With printer agents, a printer whose model does not match the printer preset is not printed to.
+    if (m_print_type == PrintFromType::FROM_NORMAL) {
+        bool close_dialog = false;
+        if (!m_plater->confirm_print_target(this, *obj_, GetTitle(), close_dialog)) {
+            if (close_dialog) {
+                wxCloseEvent close;
+                on_cancel(close);
+            }
+            return;
+        }
+    }
 
     std::vector<ConfirmBeforeSendInfo> confirm_text;
 
@@ -5239,6 +5255,11 @@ void SelectMachineDialog::update_show_status(MachineObject* obj_)
 
     if (!obj_->is_fdm_type()) {
         show_status(PrintDialogStatus::PrintStatusModeNotFDM);
+        return;
+    }
+
+    if (m_print_type == PrintFromType::FROM_NORMAL && m_plater->print_to_blocked(*obj_)) {
+        show_status(PrintDialogStatus::PrintStatusUnsupportedPrinter);
         return;
     }
 
