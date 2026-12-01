@@ -12678,18 +12678,22 @@ void GLCanvas3D::_render_paint_toolbar() const
     const ImVec2 arrow_button_size = ImVec2(0.375f * button_size.x, ImGui::GetWindowHeight());
     const ImRect left_arrow_button = ImRect(ImGui::GetCurrentWindow()->Pos, ImGui::GetCurrentWindow()->Pos + arrow_button_size);
     const ImRect right_arrow_button = ImRect(ImGui::GetCurrentWindow()->Pos + ImGui::GetWindowSize() - arrow_button_size, ImGui::GetCurrentWindow()->Pos + ImGui::GetWindowSize());
-    // ORCA an arrow shows only when the bar can scroll that way, and only then covers the button under it
+    // ORCA an arrow shows only when the bar can scroll that way
     const bool show_left_arrow  = ImGui::GetScrollX() > 0.0f;
     const bool show_right_arrow = ImGui::GetScrollX() < ImGui::GetScrollMaxX();
-    auto is_mouse_over_arrow = [&]() {
-        return (show_left_arrow  && ImGui::IsMouseHoveringRect(left_arrow_button.Min, left_arrow_button.Max)) ||
-               (show_right_arrow && ImGui::IsMouseHoveringRect(right_arrow_button.Min, right_arrow_button.Max));
+    // ORCA an arrow covers the button under it while it shows, and after it hides until the cursor leaves its place.
+    // this prevents an accidental color change when the user spams an arrow to reach the end
+    auto arrow_covers_mouse = [](const ImRect& rect, bool shown, bool& held) {
+        held = ImGui::IsMouseHoveringRect(rect.Min, rect.Max) && (shown || held);
+        return held;
     };
+    const bool is_mouse_over_left_arrow  = arrow_covers_mouse(left_arrow_button, show_left_arrow, m_paint_toolbar_arrow_held[0]);
+    const bool is_mouse_over_right_arrow = arrow_covers_mouse(right_arrow_button, show_right_arrow, m_paint_toolbar_arrow_held[1]);
+    const bool is_mouse_over_arrow       = is_mouse_over_left_arrow || is_mouse_over_right_arrow;
 
     ImVec4 arrow_bg = m_is_dark ? ImGuiWrapper::COL_TOOLBAR_BG_DARK : ImGuiWrapper::COL_TOOLBAR_BG; // ORCA match background with toolbar
     arrow_bg.w = .7f; // ORCA use arrows with more transparancy to show color under it
-    ImU32 left_arrow_button_color  = ImGui::GetColorU32(arrow_bg);
-    ImU32 right_arrow_button_color = left_arrow_button_color;
+    const ImU32 arrow_button_color = ImGui::GetColorU32(arrow_bg);
     arrow_bg.w = .9f; // ORCA use color with more opaque on hover
     const ImU32 arrow_button_hover_color = ImGui::GetColorU32(arrow_bg);
     ImU32 arrow_color = ImGui::GetColorU32(m_is_dark ? ImGuiWrapper::COL_TOOLBAR_BG : ImGuiWrapper::COL_TOOLBAR_BG_DARK); // ORCA
@@ -12712,13 +12716,13 @@ void GLCanvas3D::_render_paint_toolbar() const
         if (disabled)
             ImGui::PushItemFlag(ImGuiItemFlags_Disabled, true);
         if (ImGui::Button(("##filament_button" + std::to_string(i)).c_str(), button_size)) {
-            if (!is_mouse_over_arrow())
+            if (!is_mouse_over_arrow)
                 wxPostEvent(m_canvas, IntEvent(EVT_GLTOOLBAR_FILLCOLOR, i + 1));
         }
         if (i < (int) gradient_ramps.size() && !gradient_ramps[i].empty())
             ImGuiWrapper::draw_gradient_ramp(draw_list, ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), gradient_ramps[i]);
         if (ImGui::IsItemHovered() && i < 9) {
-            if (!is_mouse_over_arrow()) {
+            if (!is_mouse_over_arrow) {
                 ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, { 20.0f * f_scale, 10.0f * f_scale });
                 ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 3.0f * f_scale);
                 imgui.tooltip(wxString::Format(_L("Shortcut Key %d"), i + 1), ImGui::GetFontSize() * 20.0f);
@@ -12764,28 +12768,23 @@ void GLCanvas3D::_render_paint_toolbar() const
         }
     }
 
-    if (show_left_arrow) {
-        if (ImGui::IsMouseHoveringRect(left_arrow_button.Min, left_arrow_button.Max)) {
-            left_arrow_button_color = arrow_button_hover_color;
-            if (context.IO.MouseClicked[ImGuiMouseButton_Left]) {
-                ImGui::SetScrollX(ImGui::GetScrollX() - button_size.x);
-                imgui.set_requires_extra_frame();
-            }
+    // ORCA an arrow scrolls by a third of the buttons in view, in whole buttons so they keep their place under the arrows
+    const float button_stride   = button_size.x + spacing;
+    const int   visible_buttons = int((ImGui::GetWindowWidth() - spacing) / button_stride);
+    const float scroll_step     = (visible_buttons > 8 ? 4 : visible_buttons > 4 ? 2 : 1) * button_stride;
+    auto render_arrow_button = [&](const ImRect& rect, ImGuiDir dir) {
+        const bool hovered = ImGui::IsMouseHoveringRect(rect.Min, rect.Max);
+        if (hovered && context.IO.MouseClicked[ImGuiMouseButton_Left]) {
+            ImGui::SetScrollX(ImGui::GetScrollX() + (dir == ImGuiDir_Left ? -1.f : 1.f) * scroll_step);
+            imgui.set_requires_extra_frame();
         }
-        draw_list->AddRectFilled(left_arrow_button.Min, left_arrow_button.Max, left_arrow_button_color);
-        ImGui::BBLRenderArrow(draw_list, left_arrow_button.GetCenter() - ImVec2(draw_list->_Data->FontSize, draw_list->_Data->FontSize) * 0.5f, arrow_color, ImGuiDir_Left, 2.f * f_scale);
-    }
-    if (show_right_arrow) {
-        if (ImGui::IsMouseHoveringRect(right_arrow_button.Min, right_arrow_button.Max)) {
-            right_arrow_button_color = arrow_button_hover_color;
-            if (context.IO.MouseClicked[ImGuiMouseButton_Left]) {
-                ImGui::SetScrollX(ImGui::GetScrollX() + button_size.x);
-                imgui.set_requires_extra_frame();
-            }
-        }
-        draw_list->AddRectFilled(right_arrow_button.Min, right_arrow_button.Max, right_arrow_button_color);
-        ImGui::BBLRenderArrow(draw_list, right_arrow_button.GetCenter() - ImVec2(draw_list->_Data->FontSize, draw_list->_Data->FontSize) * 0.5f, arrow_color, ImGuiDir_Right, 2.f * f_scale);
-    }
+        draw_list->AddRectFilled(rect.Min, rect.Max, hovered ? arrow_button_hover_color : arrow_button_color);
+        ImGui::BBLRenderArrow(draw_list, rect.GetCenter() - ImVec2(draw_list->_Data->FontSize, draw_list->_Data->FontSize) * 0.5f, arrow_color, dir, 2.f * f_scale);
+    };
+    if (show_left_arrow)
+        render_arrow_button(left_arrow_button, ImGuiDir_Left);
+    if (show_right_arrow)
+        render_arrow_button(right_arrow_button, ImGuiDir_Right);
 
     imgui.end();
     ImGui::PopStyleVar(3);
@@ -12944,7 +12943,7 @@ void GLCanvas3D::_render_assemble_info() const
     ImGuiWrapper::push_common_window_style(get_scale()); // ORCA use window style for popups with title
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding   , ImVec2(margin, margin)); // Use less horizontal padding
     ImGui::PushStyleVar(ImGuiStyleVar_WindowTitleAlign, ImVec2(.5f, .5f)); // Use centered title
-    
+
     imgui->begin(_L("Assembly Info"), ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse);
     font->Scale = origScale;
     ImGui::PushFont(font);
