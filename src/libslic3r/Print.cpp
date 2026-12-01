@@ -5580,9 +5580,6 @@ bool Print::enable_timelapse_print() const
 
 void Print::_make_wipe_tower()
 {
-    // Use the printer's G-code tag format so the processor can classify wipe tower filament usage.
-    GCodeProcessor::s_IsBBLPrinter = is_BBL_printer();
-
     m_wipe_tower_data.clear();
 
     // BBS
@@ -6106,7 +6103,6 @@ void Print::export_gcode_from_previous_file(const std::string& file, GCodeProces
 
     try {
         GCodeProcessor processor;
-        GCodeProcessor::s_IsBBLPrinter = is_BBL_printer();
         processor.set_machine(machine());
         const Vec3d origin = this->get_plate_origin();
         processor.set_xy_offset(origin(0), origin(1));
@@ -6160,7 +6156,6 @@ void Print::export_gcode_from_previous_file(const std::string& file, GCodeProces
 void Print::reload_gcode_moves(GCodeProcessorResult* result) const
 {
     GCodeProcessor processor;
-    GCodeProcessor::s_IsBBLPrinter = is_BBL_printer();
     processor.set_machine(machine());
     const Vec3d origin = this->get_plate_origin();
     processor.set_xy_offset(origin(0), origin(1));
