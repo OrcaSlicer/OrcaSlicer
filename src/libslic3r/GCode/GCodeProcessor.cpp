@@ -1161,6 +1161,12 @@ public:
             if (it != m_gcode_lines_map.end() && it->first == move.gcode_id)
                 move.gcode_id = it->second;
         }
+
+        for (auto &seam : result.scarf_seams) {
+            seam.start.gcode_id = remap_gcode_id(seam.start.gcode_id);
+            seam.end.gcode_id = remap_gcode_id(seam.end.gcode_id);
+            seam.last_move_gcode_id = remap_gcode_id(seam.last_move_gcode_id);
+        }
     }
 
     // Map a single first-pass (input) line id to its final output line id, using the same
@@ -2151,12 +2157,22 @@ void GCodeProcessor::handle_offsets_of_second_process(const TimeProcessor::Inser
 {
     int total_offset = 0;
     auto iter = inserted_operation_lines.begin();
-    for (GCodeProcessorResult::MoveVertex& move : m_result.moves) {
-        while (iter != inserted_operation_lines.end() && iter->first < move.gcode_id) {
+    const auto shift_line = [&](unsigned int &gcode_id) {
+        while (iter != inserted_operation_lines.end() && iter->first < gcode_id) {
             total_offset += static_cast<int>(iter->second.size());
             ++iter;
         }
-        move.gcode_id += total_offset;
+        gcode_id += total_offset;
+    };
+    for (auto &move : m_result.moves)
+        shift_line(move.gcode_id);
+
+    total_offset = 0;
+    iter = inserted_operation_lines.begin();
+    for (auto &seam : m_result.scarf_seams) {
+        shift_line(seam.start.gcode_id);
+        shift_line(seam.end.gcode_id);
+        shift_line(seam.last_move_gcode_id);
     }
 }
 
@@ -2700,6 +2716,7 @@ void GCodeProcessorResult::reset() {
 
     // moves and lines_ends grow with the print: free them, as no reset result reuses the capacity.
     clear_and_shrink(moves);
+    clear_and_shrink(scarf_seams);
     plate_mass = {};
     object_masses.clear();
     body_masses.clear();
@@ -3838,6 +3855,7 @@ void GCodeProcessor::reset()
     m_cp_color.reset();
     m_mass_locator = nullptr;
     m_seams_detector.reset();
+    m_pending_scarf_seam.reset();
     m_outer_overhang_pending = false;
     m_outer_overhang_candidate = false;
 
@@ -4727,8 +4745,22 @@ void GCodeProcessor::process_tags(const std::string_view comment, bool producers
         return;
     }
 
+    if (comment == reserved_tag(ETags::Scarf_Seam_Start)) {
+        m_pending_scarf_seam.emplace();
+        return;
+    }
+    if (comment == reserved_tag(ETags::Scarf_Seam_End)) {
+        if (m_pending_scarf_seam && m_pending_scarf_seam->start.gcode_id != 0) {
+            m_pending_scarf_seam->last_move_gcode_id = m_last_line_id;
+            m_result.scarf_seams.push_back(*m_pending_scarf_seam);
+        }
+        m_pending_scarf_seam.reset();
+        return;
+    }
+
     // layer change tag
     if (comment == reserved_tag(ETags::Layer_Change)) {
+        m_pending_scarf_seam.reset();
         ++m_layer_id;
         return;
     }
@@ -5801,6 +5833,16 @@ void GCodeProcessor::process_G1(const std::array<std::optional<double>, 4>& axes
 
     // store move
     store_move_vertex(type);
+    if (m_pending_scarf_seam && type == EMoveType::Extrude && is_perimeter(m_extrusion_role)) {
+        auto &seam = *m_pending_scarf_seam;
+        const auto &move = m_result.moves.back();
+        if (seam.start.gcode_id == 0) {
+            // Use the beginning of this motion in the same coordinate frame as the stored endpoint.
+            seam.start = { move.position - Vec3f(delta_pos[X], delta_pos[Y], delta_pos[Z]), move.gcode_id };
+            seam.layer_id = move.layer_id;
+        }
+        seam.end = { move.position, move.gcode_id };
+    }
 }
 
 void GCodeProcessor::process_VG1(const GCodeReader::GCodeLine& line)

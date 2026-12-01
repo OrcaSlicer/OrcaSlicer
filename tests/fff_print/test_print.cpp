@@ -2080,7 +2080,11 @@ TEST_CASE("G-code brackets each printed scarf with endpoint tags", "[Print][Seam
         { "seam_slope_start_height",     0. },
         { "use_relative_e_distances",    true },
     });
-    const std::string gcode = slice({ make_cube(20., 20., 1.) }, config);
+    Print print;
+    Model model;
+    Slic3r::Test::init_print({ make_cube(20., 20., 1.) }, print, model, config);
+    GCodeProcessorResult sliced;
+    const std::string gcode = Slic3r::Test::gcode(print, &sliced);
     REQUIRE(!gcode.empty());
 
     int layer = 0;
@@ -2113,6 +2117,26 @@ TEST_CASE("G-code brackets each printed scarf with endpoint tags", "[Print][Seam
     CHECK_FALSE(active);
     CHECK(layer == 5);
     CHECK(pairs == (scarf ? 4 : 0));
+    REQUIRE(sliced.scarf_seams.size() == static_cast<size_t>(pairs));
+
+    ScopedTemporaryFile file(".gcode");
+    std::ofstream(file.string(), std::ios::binary) << gcode;
+    GCodeProcessor viewer_processor;
+    viewer_processor.process_file(file.string(), nullptr);
+    const auto &reopened = viewer_processor.result().scarf_seams;
+    REQUIRE(reopened.size() == sliced.scarf_seams.size());
+    for (size_t i = 0; i < reopened.size(); ++i) {
+        const auto &expected = sliced.scarf_seams[i];
+        const auto &actual = reopened[i];
+        CHECK(expected.layer_id == i + 1);
+        CHECK(actual.layer_id == expected.layer_id);
+        CHECK(actual.start.gcode_id == expected.start.gcode_id);
+        CHECK(actual.end.gcode_id == expected.end.gcode_id);
+        CHECK_THAT((actual.start.position - expected.start.position).norm(), Catch::Matchers::WithinAbs(0., 1e-4));
+        CHECK_THAT((actual.end.position - expected.end.position).norm(), Catch::Matchers::WithinAbs(0., 1e-4));
+        CHECK_THAT(expected.end.position.z() - expected.start.position.z(), Catch::Matchers::WithinAbs(0.2, 0.001));
+        CHECK((expected.end.position.head<2>() - expected.start.position.head<2>()).norm() > 1.f);
+    }
 }
 
 // A scarf joint starts one layer height below the layer and ramps up along the
