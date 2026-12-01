@@ -746,9 +746,6 @@ namespace Slic3r
         assert(wxTheApp == nullptr || wxThread::IsMain());
         m_restore_last_machine = false; // any selection settles a pending restore_last_machine()
         m_restoring_printer.clear();    // and ends the startup reconnect's wait, a reselect by hand included
-        // A copy: the call clears m_unconfirmed_owner.
-        if (const std::string unconfirmed = m_unconfirmed_owner; !unconfirmed.empty() && unconfirmed != dev_id)
-            on_printer_connect_result(unconfirmed, false);
         BOOST_LOG_TRIVIAL(info) << "set_selected_machine=" << dev_id
             << " cur_selected=" << selected_machine;
         auto my_machine_list = get_selectable_machine_list();
@@ -786,6 +783,11 @@ namespace Slic3r
             if (target_agent)
                 m_agent->notify_printer_agent_changed();
         };
+
+        // A pick still waiting for its connect result gives up its guessed agent once a new selection is
+        // certain. A copy: the call clears m_unconfirmed_owner.
+        if (const std::string unconfirmed = m_unconfirmed_owner; !unconfirmed.empty() && unconfirmed != dev_id)
+            on_printer_connect_result(unconfirmed, false);
 
         // disconnect last if dev_id difference from previous one
         auto last_selected = my_machine_list.find(selected_machine);
@@ -960,13 +962,14 @@ namespace Slic3r
 
     void DeviceManager::on_printer_connect_result(const std::string& dev_id, bool connected)
     {
-        if (!cross_agent_selection() || dev_id.empty() || dev_id != m_unconfirmed_owner)
+        if (dev_id.empty() || dev_id != m_unconfirmed_owner)
             return;
         m_unconfirmed_owner.clear();
         MachineObject* obj = get_local_machine(dev_id);
         if (!obj)
             return;
-        if (connected)
+        // Saved only with cross-agent selection; the guess is taken away in every other case.
+        if (connected && cross_agent_selection())
             update_local_machine(*obj, get_app_config());
         else
             obj->printer_agent_id.clear();

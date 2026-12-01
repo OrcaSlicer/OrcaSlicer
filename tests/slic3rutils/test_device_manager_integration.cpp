@@ -1867,8 +1867,59 @@ TEST_CASE("A connect result saves no guessed agent once printer agents are turne
     REQUIRE(none->printer_agent_id == "agent-a");
 
     rig.app_config.config.set_bool("use_printer_agents", false);
-    rig.manager.on_printer_connect_result("dev-none", true);
+    SECTION("a successful connect")
+    {
+        rig.manager.on_printer_connect_result("dev-none", true);
+        CHECK(rig.saved_agent("dev-none").empty());
+    }
+    SECTION("a failed connect still takes the guess away")
+    {
+        rig.manager.on_printer_connect_result("dev-none", false);
+        CHECK(none->printer_agent_id.empty());
+        CHECK(rig.saved_agent("dev-none").empty());
+    }
+}
+
+TEST_CASE("With printer agents on, picking another printer drops the guessed agent of a printer saved without one", "[DeviceManager][integration]")
+{
+    CrossAgentRig rig(true);
+    MachineObject* none = rig.insert_without_agent("dev-none");
+    MachineObject* a    = rig.insert("dev-a", "agent-a");
+    REQUIRE(none != nullptr);
+    REQUIRE(a != nullptr);
+    REQUIRE(rig.manager.set_selected_machine("dev-none"));
+    REQUIRE(none->printer_agent_id == "agent-a");
+
+    // A selection change updates the sidebar for a selected printer with access, which needs the app.
+    none->revoke_access();
+    REQUIRE(rig.manager.set_selected_machine("dev-a"));
+    CHECK(none->printer_agent_id.empty());
     CHECK(rig.saved_agent("dev-none").empty());
+}
+
+TEST_CASE("With printer agents on, a failed selection keeps the guessed agent of the pick in flight", "[DeviceManager][integration]")
+{
+    CrossAgentRig rig(true);
+    MachineObject* none = rig.insert_without_agent("dev-none");
+    REQUIRE(none != nullptr);
+    REQUIRE(rig.insert("dev-b", "agent-b") != nullptr);
+    REQUIRE(rig.manager.set_selected_machine("dev-none"));
+    REQUIRE(none->printer_agent_id == "agent-a");
+
+    SECTION("a printer that is not listed")
+    {
+        CHECK_FALSE(rig.manager.set_selected_machine("dev-missing"));
+    }
+    SECTION("a printer whose agent cannot be resolved")
+    {
+        rig.b_resolvable = false;
+        CHECK_FALSE(rig.manager.set_selected_machine("dev-b"));
+    }
+    CHECK(none->printer_agent_id == "agent-a");
+    CHECK(rig.manager.get_my_machine("dev-none") == none);
+    // Its connect result still lands.
+    rig.manager.on_printer_connect_result("dev-none", true);
+    CHECK(rig.saved_agent("dev-none") == "agent-a");
 }
 
 TEST_CASE("With printer agents on, a printer saved without an agent connects through the preset's agent", "[DeviceManager][integration]")
