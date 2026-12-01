@@ -255,6 +255,8 @@ public:
         bool use_dialog_pos = false;
         bool first_sync = false;
         bool cancel_text_to_later = false;
+        // The user agreed to sync from a printer the printer preset does not match: do not refuse it as another printer.
+        bool incompatible_consented = false;
     };
     struct SyncResult
     {

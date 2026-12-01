@@ -1928,7 +1928,7 @@ void SyncAmsInfoDialog::show_status(PrintDialogStatus status, std::vector<wxStri
             target_print_name.Replace(wxT("Bambu Lab "), wxEmptyString);
             msg_text = wxString::Format(_L("The selected printer (%s) is incompatible with the chosen printer profile in the slicer (%s)."), sourcet_print_name,
                                         target_print_name);
-            if (m_result.is_same_printer) {
+            if (m_result.is_same_printer && !m_input_info.incompatible_consented) {
                 m_result.is_same_printer = false;
                 updata_ui_when_priner_not_same();
             }
@@ -2423,7 +2423,7 @@ void SyncAmsInfoDialog::update_show_status()
         }
     }
 
-    if (is_blocking_printing(obj_)) {
+    if (!m_input_info.incompatible_consented && is_blocking_printing(obj_)) {
         show_status(PrintDialogStatus::PrintStatusUnsupportedPrinter);
         return;
     } else if (obj_->is_in_upgrading()) {
