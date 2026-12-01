@@ -39,13 +39,6 @@ struct SyncCompatibility
     {
         return !agent_mismatch && !unidentified_model && !unknown_model && !model_mismatch && !extruder_count_mismatch;
     }
-
-    bool operator==(const SyncCompatibility& o) const
-    {
-        return agent_mismatch == o.agent_mismatch && unidentified_model == o.unidentified_model &&
-               unknown_model == o.unknown_model && model_mismatch == o.model_mismatch &&
-               extruder_count_mismatch == o.extruder_count_mismatch;
-    }
 };
 
 inline SyncCompatibility classify_sync(const SyncInputs& in)

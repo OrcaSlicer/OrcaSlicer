@@ -855,9 +855,11 @@ public:
     SyncInputs sync_inputs(const MachineObject& obj) const;
     // How the printer differs from the preset; always compatible while the use_printer_agents setting is off.
     SyncCompatibility sync_compatibility(const MachineObject& obj) const;
-    // Asks once, listing every difference, before a sync the user started from an incompatible print target; true to
-    // continue. Records the consent on a Yes and clears it otherwise. `printer_sync`: the sync is of the printer (nozzles
-    // first), not only of its filaments, so the preset can switch variants.
+    // Asks before a sync the user started from an incompatible print target; true to continue. A printer of another
+    // model a vendor offers is asked to switch to (or install) its own preset, and one of another known model that cannot
+    // be switched to syncs nothing; any other difference is asked about once, listing each. Records the consent on a Yes
+    // and clears it otherwise. `printer_sync`: the sync is of the printer (nozzles first), not only of its filaments, so
+    // the preset can switch variants.
     bool confirm_incompatible_sync(const wxString& title, bool printer_sync);
     // BBS
     //void show_action_buttons(const bool is_ready_to_slice) const;

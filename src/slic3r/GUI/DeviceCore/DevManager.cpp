@@ -584,10 +584,12 @@ namespace Slic3r
             } else {
                 obj->printer_type             = resolved_model.empty() ? machine.printer_type : resolved_model;
                 obj->printer_model_advertised = false;
+                obj->reported_printer_model.clear();
             }
         } else if (obj->printer_agent_id == BBL_PRINTER_AGENT_ID) {
             obj->printer_type             = _parse_printer_type("C11");
             obj->printer_model_advertised = false;
+            obj->reported_printer_model.clear();
         }
         obj->dev_connection_type = connection_type == "farm" ? "lan":connection_type;
         obj->bind_state          = connection_type == "farm" ? "free":bind_state;
@@ -1231,8 +1233,10 @@ namespace Slic3r
                         obj->set_dev_id(dev_id);
                         // A device can be rediscovered by a different agent after a preset
                         // switch while retaining the same MachineObject instance.
-                        if (obj->printer_agent_id != agent_id)
+                        if (obj->printer_agent_id != agent_id) {
                             obj->printer_model_advertised = false;
+                            obj->reported_printer_model.clear();
+                        }
                         obj->printer_agent_id = agent_id;
                     }
                     else

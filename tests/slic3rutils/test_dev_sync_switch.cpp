@@ -41,11 +41,12 @@ SyncSwitch plan(SyncAction action, const std::string& vendor, const std::string&
     return s;
 }
 
-// The plan with the app's default nozzle, 0.4, for a printer that reports `name` as its own.
+// The plan with the app's default nozzle, 0.4, for a printer that reports `name` as its own, against a preset for the
+// X1 Carbon (BL-P001).
 SyncSwitch plan_for(const SyncCompatibility& compat, bool preset_model_known, const std::string& id, float diameter,
                     const std::vector<SyncModelOffer>& offers, const std::string& name = {})
 {
-    return plan_sync_switch(compat, preset_model_known, id, name, diameter, "0.4", offers);
+    return plan_sync_switch(compat, preset_model_known, "BL-P001", id, name, diameter, "0.4", offers);
 }
 
 } // namespace
@@ -81,6 +82,17 @@ TEST_CASE("A preset whose model is unknown keeps the best-effort sync for a mode
     SyncCompatibility c;
     c.unknown_model = true;
     CHECK(plan_for(c, false, "N2S", 0.4f, offers_with_n2s({})) == SyncSwitch{});
+}
+
+TEST_CASE("A report that resolves to the preset's own model plans no switch", "[DeviceManager]")
+{
+    // A stale or unresolved report must never ask to switch from the X1 Carbon to the X1 Carbon.
+    SyncCompatibility c;
+    c.unknown_model = true;
+    CHECK(plan_for(c, true, "BL-P001", 0.4f, offers_with_n2s({})) == SyncSwitch{});
+    CHECK(plan_for(c, true, "Bambu Lab X1 Carbon", 0.4f, offers_with_n2s({})) == SyncSwitch{});
+    // The preset's model is matched by its profile model id too.
+    CHECK(plan_sync_switch(c, true, "Bambu Lab X1 Carbon", "BL-P001", "", 0.4f, "0.4", offers_with_n2s({})) == SyncSwitch{});
 }
 
 TEST_CASE("A different model installed with the printer's nozzle switches to that preset", "[DeviceManager]")
@@ -125,7 +137,7 @@ TEST_CASE("A vendor with the model installed wins over one without", "[DeviceMan
     CHECK(plan_for(model_mismatch(), true, "N2S", 0.4f, offers) == plan(SyncAction::Switch, "Clone", "Clone A1", "0.4"));
 }
 
-TEST_CASE("A different model no vendor offers keeps the best-effort sync", "[DeviceManager]")
+TEST_CASE("A different model no vendor offers with a nozzle gets no switch plan", "[DeviceManager]")
 {
     CHECK(plan_for(model_mismatch(), true, "C13", 0.4f, offers_with_n2s({"0.4"})) == SyncSwitch{});
     // A model offered with no nozzle variant cannot be installed or selected.

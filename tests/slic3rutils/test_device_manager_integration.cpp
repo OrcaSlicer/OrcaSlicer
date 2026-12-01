@@ -583,6 +583,30 @@ TEST_CASE("An unrecognized advertised model stays unknown and does not block", "
     CHECK_FALSE(known_object->has_advertised_printer_model());
 }
 
+TEST_CASE("A model that is no longer advertised is no longer reported", "[DeviceManager][integration]")
+{
+    const ScopedPrinterModelRegistry registry({{"C11", {"C11", "Bambu Lab P1P"}}});
+    ScopedAppConfig app_config;
+    auto agent = std::make_shared<TestPrinterAgent>("integration-agent");
+    NetworkAgent network(nullptr, agent);
+    DeviceManager manager(&network, false, &app_config.config);
+
+    BBLocalMachine machine;
+    machine.dev_id       = "stale-report-device";
+    machine.dev_name     = "Stale report printer";
+    machine.dev_ip       = "192.0.2.36";
+    machine.printer_type = "NewModel";
+    MachineObject* object = manager.insert_local_device(machine, "lan", "free", "", "access-code", true);
+    REQUIRE(object != nullptr);
+    CHECK(object->reported_printer_model == "NewModel");
+
+    // A preset's model is not the printer's report: a sync must not offer a switch for the old one.
+    machine.printer_type = "C11";
+    REQUIRE(manager.insert_local_device(machine, "lan", "free", "", "access-code") == object);
+    CHECK_FALSE(object->has_advertised_printer_model());
+    CHECK(object->reported_printer_model.empty());
+}
+
 TEST_CASE("An installed vendor model name resolves to its canonical id", "[DeviceManager][integration]")
 {
     const ScopedPrinterModelRegistry registry({{"Qidi-Q2", {"Qidi-Q2", "Qidi Q2"}}});
