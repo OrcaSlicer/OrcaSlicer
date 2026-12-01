@@ -3045,7 +3045,6 @@ bool FillRectilinear::fill_surface_by_multilines(const Surface *surface, FillPar
     std::pair<float, Point> rotate_vector = this->_infill_direction(surface);
     // Only the walls of the lateral patterns overlap: their two families run in one direction and slide over each other with z.
     const bool merge_walls = params.multiline > 1 && (params.pattern == ipLateralLattice || params.pattern == ipLateralHoneycomb);
-    const bool transformed = params.sparse_infill_scale != std::array<double, 3>{ 1., 1., 1. } || params.sparse_infill_rotation_x != 0.;
     struct Family
     {
         float   angle;
@@ -3053,10 +3052,10 @@ bool FillRectilinear::fill_surface_by_multilines(const Surface *surface, FillPar
         coord_t shift;
     };
     // The lines of a family on the layer, of the stretched and turned cells if any. Planes all but parallel to the layer
-    // cross it far apart and have none.
+    // cross it far apart and have none. A Z scale alone moves only the planes that rise with the height.
     const auto family = [&](const SweepParams &sweep) -> std::optional<Family> {
         const float angle = rotate_vector.first + sweep.angle_base;
-        if (!transformed)
+        if (!stretched_across_layers(params) && (params.sparse_infill_scale[2] == 1. || sweep.shift_per_z == 0.f))
             return Family{ angle, line_spacing, coord_t(scale_(sweep.pattern_shift)) };
         const TransformedSweep lines = transform_sweep(angle, sweep.pattern_shift, sweep.shift_per_z, this->z, this->pattern_axes_angle(),
                                                        params.sparse_infill_scale, params.sparse_infill_rotation_x);
