@@ -1443,6 +1443,21 @@ static const double sharp_tail_xy_gap = 0.2f;
 static const double no_overlap_xy_gap = 0.2f;
 static const double sharp_tail_max_support_height = 16.f;
 
+// Grows overhangs by distance in 0.5 mm steps off the layer below. A piece a step reaches only across the layer below
+// touches nothing it grew from and is dropped, so the expansion never gets past a wall, however thin.
+static Polygons expand_overhangs_inside_walls(const Polygons &overhangs, float distance, const Polygons &lower)
+{
+    const float step  = scaled<float>(0.5);
+    ExPolygons  grown = union_ex(overhangs);
+    for (float done = 0.f; done < distance && ! grown.empty(); done += step) {
+        ExPolygons reached = diff_ex(expand(grown, std::min(step, distance - done), SUPPORT_SURFACES_OFFSET_PARAMETERS), lower);
+        reached.erase(std::remove_if(reached.begin(), reached.end(), [&grown](const ExPolygon &piece) { return ! overlaps(grown, piece); }),
+                      reached.end());
+        grown = std::move(reached);
+    }
+    return to_polygons(std::move(grown));
+}
+
 // Tuple: overhang_polygons, contact_polygons, enforcer_polygons, no_interface_offset
 // no_interface_offset: minimum of external perimeter widths
 static inline ExPolygons detect_overhangs(
@@ -1605,7 +1620,10 @@ static inline ExPolygons detect_overhangs(
             if (diff_polygons.empty() || offset(diff_polygons, -0.1 * fw).empty())
                 continue;
 
-            if (xy_expansion != 0) { diff_polygons = expand(diff_polygons, xy_expansion, SUPPORT_SURFACES_OFFSET_PARAMETERS); }
+            if (xy_expansion > 0)
+                diff_polygons = expand_overhangs_inside_walls(diff_polygons, float(xy_expansion), *effective_lower);
+            else if (xy_expansion < 0)
+                diff_polygons = shrink(diff_polygons, float(-xy_expansion), SUPPORT_SURFACES_OFFSET_PARAMETERS);
 
             polygons_append(overhang_polygons, diff_polygons);
         } // for each layer.region
@@ -3369,7 +3387,10 @@ void PrintObjectSupportMaterial::trim_support_layers_by_object(
                 // BOOST_LOG_TRIVIAL(trace) << "Support generator - trim_support_layers_by_object - trimmming non-empty layer " << idx_layer << " of " << nonempty_layers.size();
                 assert(! support_layer.polygons.empty() && support_layer.print_z >= m_slicing_params.raft_contact_top_z + EPSILON);
                 // Find the overlapping object layers including the extra above / below gap.
-                coordf_t z_threshold = support_layer.bottom_print_z() - gap_extra_below + EPSILON;
+                // A bottom contact must not be trimmed by the surface it rests on, even when its gap is rounded down.
+                coordf_t z_threshold = support_layer.layer_type == SupporLayerType::BottomContact
+                    ? support_layer.bottom_z + EPSILON
+                    : support_layer.bottom_print_z() - gap_extra_below + EPSILON;
                 idx_object_layer_overlapping = Layer::idx_higher_or_equal(
                     object.layers().begin(), object.layers().end(), idx_object_layer_overlapping,
                     [z_threshold](const Layer *layer){ return layer->print_z >= z_threshold; });
@@ -3382,7 +3403,16 @@ void PrintObjectSupportMaterial::trim_support_layers_by_object(
                         break;
 
                     bool is_overlap = is_layers_overlap(support_layer, object_layer);
-                    for (const ExPolygon& expoly : object_layer.lslices) {
+                    // Only relax trimming across the gap to the overhang assigned to this top contact.
+                    const ExPolygons *trim_source = &object_layer.lslices;
+                    ExPolygons trim_continuous;
+                    if (support_layer.layer_type == SupporLayerType::TopContact && i > 0 &&
+                        i >= support_layer.idx_object_layer_above &&
+                        object_layer.bottom_z() > support_layer.print_z + EPSILON) {
+                        trim_continuous = intersection_ex(object_layer.lslices, object.layers()[i - 1]->lslices);
+                        trim_source = &trim_continuous;
+                    }
+                    for (const ExPolygon& expoly : *trim_source) {
                         // BBS
                         bool is_sharptail = !intersection_ex({ expoly }, object_layer.sharp_tails).empty();
                         coordf_t trimming_offset = is_sharptail ? scale_(sharp_tail_xy_gap) :

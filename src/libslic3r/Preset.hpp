@@ -481,6 +481,9 @@ protected:
     Preset() = default;
 };
 
+void extend_parent_extruders_to_child(DynamicPrintConfig& parent_config, const DynamicPrintConfig& child_config, Preset::Type type);
+void pad_printer_variant_vectors(DynamicPrintConfig &config);
+
 bool is_compatible_with_print  (const PresetWithVendorProfile &preset, const PresetWithVendorProfile &active_print, const PresetWithVendorProfile &active_printer);
 bool is_compatible_with_printer(const PresetWithVendorProfile &preset, const PresetWithVendorProfile &active_printer, const DynamicPrintConfig *extra_config);
 bool is_compatible_with_printer(const PresetWithVendorProfile &preset, const PresetWithVendorProfile &active_printer);
@@ -825,9 +828,9 @@ public:
     
     size_t first_visible_idx() const;
     // Return the index of the first visible, compatible, system base preset
-    // matching the given filament_type.  Falls back to base type, then any visible.
+    // matching the given filament_type, falling back to its base type; size_t(-1) when neither is found.
     size_t first_visible_idx_by_type(const std::string& filament_type) const;
-    // Return the filament_id of the best-matching visible preset for the given filament type.
+    // Return the filament_id of the best-matching visible preset for the given filament type; empty when none.
     std::string filament_id_by_type(const std::string& filament_type) const;
     // Return index of the first compatible preset. Certainly at least the '- default -' preset shall be compatible.
     // If one of the prefered_alternates is compatible, select it.

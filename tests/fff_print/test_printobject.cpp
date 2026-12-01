@@ -20,6 +20,7 @@
 #include <cstddef>
 #include <iterator>
 #include "libslic3r/TriangleMesh.hpp"
+#include "libslic3r/TriangleSelector.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Geometry.hpp"
@@ -35,10 +36,12 @@
 #include <map>
 #include <set>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 #include "libslic3r/ExPolygon.hpp"
 #include "libslic3r/ExtrusionEntityCollection.hpp"
+#include "libslic3r/Flow.hpp"
 #include "libslic3r/SurfaceCollection.hpp"
 
 using namespace Slic3r;
@@ -140,6 +143,28 @@ SCENARIO("Perimeter generation", "[PrintObject]") {
             }
         }
     }
+}
+
+TEST_CASE("Fuzzy skin parameters out of range keep painted fuzzy skin off", "[PrintObject][Regression]")
+{
+    // Older projects could hold a point distance of 0, which never advances along a wall.
+    const std::string fuzzy_skin = GENERATE(as<std::string>{}, "none", "disabled_fuzzy");
+    CAPTURE(fuzzy_skin);
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({ { "fuzzy_skin", fuzzy_skin }, { "fuzzy_skin_point_distance", 0 } });
+    Print print;
+    Model model;
+    init_print({ cube(20) }, print, model, config);
+    ModelVolume *volume = model.objects.front()->volumes.front();
+    TriangleSelector selector(volume->mesh());
+    for (int facet = 0; facet < int(volume->mesh().facets_count()); ++facet)
+        selector.set_facet(facet, EnforcerBlockerType::FUZZY_SKIN);
+    REQUIRE(volume->fuzzy_skin_facets.set(selector));
+    // Applied only: slicing such a region would never finish.
+    print.apply(model, config);
+    const PrintObject &object = *print.objects().front();
+    for (size_t region = 0; region < object.num_printing_regions(); ++region)
+        CHECK(object.printing_region(region).config().fuzzy_skin.value != FuzzySkinType::All);
 }
 
 TEST_CASE("Initial layer height is honored", "[PrintObject]")
@@ -245,6 +270,29 @@ TEST_CASE("Internal bridge angles follow the lower infill layer and model rotati
     REQUIRE(bridges > 0);
 }
 
+TEST_CASE("Internal bridge angles follow a ranged rotation template of the infill below", "[PrintObject][InternalBridge][RotateTemplate]")
+{
+    auto config = internal_bridge_config("hilbertcurve", 1);
+    // A range uses the template parser, which a plain list skips, and the infill direction of 30 must not apply.
+    config.set_deserialize_strict({{"sparse_infill_rotate_template", "+90/10"}, {"infill_direction", 30}});
+    Print print;
+    init_and_process_print({internal_bridge_step()}, print, config);
+    const PrintObject &object = *print.objects().front();
+    size_t bridges = 0;
+    for (size_t i = 1; i < object.layer_count(); ++i) {
+        // "+90/10" puts layer i - 1 at 9 * i degrees, and the bridge crosses it.
+        const double expected = 9. * double(i) + 90.;
+        for (const LayerRegion *region : object.get_layer(i)->regions())
+            for (const Surface *surface : region->fill_surfaces.filter_by_type(stInternalBridge)) {
+                const double bridge_angle = Geometry::rad2deg(surface->bridge_angle);
+                CAPTURE(i, bridge_angle, expected);
+                CHECK_THAT(std::remainder(bridge_angle - expected, 180.), Catch::Matchers::WithinAbs(0., 0.001));
+                ++bridges;
+            }
+    }
+    REQUIRE(bridges > 0);
+}
+
 TEST_CASE("Turning infill does not replace the anchors of another region", "[PrintObject][InternalBridge][Regression]")
 {
     // Orca: Keep the right-hand region fixed while changing the left-hand pattern in the
@@ -283,6 +331,45 @@ TEST_CASE("Turning infill does not replace the anchors of another region", "[Pri
         total_area += area(expected);
     }
     REQUIRE(total_area > 0.);
+}
+
+TEST_CASE("Internal bridges stay out of the area of another filament", "[PrintObject][InternalBridge][Regression]")
+{
+    auto config = multifilament_config(2, {{"enable_prime_tower", false},
+                                           {"sparse_infill_pattern", "rectilinear"},
+                                           {"sparse_infill_density", "15%"},
+                                           {"internal_bridge_angle", 0},
+                                           {"top_shell_layers", 3},
+                                           {"bottom_shell_layers", 2},
+                                           {"top_shell_thickness", 0},
+                                           {"bottom_shell_thickness", 0},
+                                           {"layer_height", 0.2},
+                                           {"initial_layer_print_height", 0.2}});
+    Print print;
+    Model model;
+    init_print({internal_bridge_step()}, print, model, config, nullptr, false);
+    // The infill of the right half prints in filament 2, so the shoulder's bridges meet at x = 15.
+    // Both halves keep the walls of filament 1, so no wall separates their fill areas.
+    TriangleMesh right_half = make_cube(16, 26, 6);
+    right_half.translate(15, -1, -1);
+    ModelVolume *right = model.objects.front()->add_volume(std::move(right_half), ModelVolumeType::PARAMETER_MODIFIER, false);
+    right->config.set_key_value("internal_solid_filament_id", new ConfigOptionInt(2));
+    right->config.set_key_value("sparse_infill_filament_id", new ConfigOptionInt(2));
+    print.apply(model, config);
+    print.process();
+    double bridge_area = 0.;
+    double other_filament_area = 0.;
+    for (const Layer *layer : print.objects().front()->layers())
+        for (const LayerRegion *region : layer->regions()) {
+            const Polygons bridges = to_polygons(region->fill_surfaces.filter_by_type(stInternalBridge));
+            bridge_area += area(bridges);
+            for (const LayerRegion *other : layer->regions())
+                if (other->region().extruder(frSolidInfill) != region->region().extruder(frSolidInfill))
+                    other_filament_area += area(intersection(bridges, to_polygons(other->fill_expolygons)));
+        }
+    const double square_mm = scaled<double>(1.) * scaled<double>(1.);
+    REQUIRE(bridge_area > square_mm);
+    CHECK(other_filament_area < square_mm * 1e-6);
 }
 
 TEST_CASE("Rounded internal bridges end on printed support", "[PrintObject][InternalBridge][Regression]")
@@ -462,11 +549,20 @@ TEST_CASE("Surface centering survives changes to separated infill settings", "[P
     print.process();
     const auto resliced = surface_fills(print);
 
-    Print fresh_print;
-    Model fresh_model;
-    init_print({mesh}, fresh_print, fresh_model, config, nullptr, false);
-    fresh_print.process();
-    const auto fresh = surface_fills(fresh_print);
+    // The fresh slice depends only on the final settings, which several combinations share,
+    // so slice each set once. The resliced paths must match it exactly, so slicing is deterministic.
+    using FreshKey = std::tuple<std::string, std::string, bool, std::string, std::string>;
+    static std::map<FreshKey, decltype(surface_fills(print))> fresh_slices;
+    const FreshKey fresh_key{pattern, final_center, separated, top_order, density};
+    auto fresh_it = fresh_slices.find(fresh_key);
+    if (fresh_it == fresh_slices.end()) {
+        Print fresh_print;
+        Model fresh_model;
+        init_print({mesh}, fresh_print, fresh_model, config, nullptr, false);
+        fresh_print.process();
+        fresh_it = fresh_slices.emplace(fresh_key, surface_fills(fresh_print)).first;
+    }
+    const auto &fresh = fresh_it->second;
     REQUIRE_FALSE(fresh.empty());
     REQUIRE(resliced.size() == fresh.size());
     std::set<ExtrusionRole> roles;
