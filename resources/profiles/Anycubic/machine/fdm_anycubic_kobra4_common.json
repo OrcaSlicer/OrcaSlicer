@@ -38,7 +38,7 @@
 		"0"
 	],
 	"machine_end_gcode": "M400\nM140 S0 ; turn off heatbed\nM104 S0 ; turn off temperature\nM107;turn off fan\nM84; disable motors\n; disable stepper motors",
-	"machine_load_filament_time": "0",
+	"machine_load_filament_time": "42",
 	"machine_max_acceleration_e": [
 		"6500",
 		"6500"

@@ -49,16 +49,6 @@
 		"12",
 		"6"
 	],
-	"machine_min_extruding_rate": [
-		"0",
-		"0",
-		"0"
-	],
-	"machine_min_travel_rate": [
-		"0",
-		"0",
-		"0"
-	],
 	"max_layer_height": [
 		"0.56"
 	],

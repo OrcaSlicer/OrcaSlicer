@@ -25,9 +25,6 @@
 	],
 	"nozzle_type": "hardened_steel",
 	"nozzle_volume": "107",
-	"retract_lift_below": [
-		"259"
-	],
 	"retraction_length": [
 		"0.8"
 	],
