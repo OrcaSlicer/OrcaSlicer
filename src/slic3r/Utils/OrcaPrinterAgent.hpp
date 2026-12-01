@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <functional>
 #include "bambu_networking.hpp"
+#include <nlohmann/json.hpp>
 #include <string>
 #include <mutex>
 #include <memory>
@@ -50,6 +51,7 @@ public:
     int send_message(std::string dev_id, std::string json_str, int qos, int flag) override;
     bool supports_command(const std::string& dev_id, const std::string& command) const override;
     bool supports_feature(const std::string& dev_id, const std::string& feature) const override;
+    std::vector<int> printer_tool_ids(const std::string& dev_id) const override;
     bool uses_filament_mapping() const override { return true; }
     int connect_printer(const PrinterConnectionParams& params) override;
     int disconnect_printer() override;
@@ -84,12 +86,20 @@ public:
 
     // Print Job Operations
     int start_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
+    int start_print(PrintParams params, const PrintToolMapping& tool_mapping,
+                    OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
     // Unimplemented on OrcaSonar: reports a non-success result so callers fall back to
     // start_print() instead of treating the missing send as success.
     int start_local_print_with_record(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
+    int start_local_print_with_record(PrintParams params, const PrintToolMapping& tool_mapping,
+                                      OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
     int start_send_gcode_to_sdcard(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
     int start_local_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn) override;
+    int start_local_print(PrintParams params, const PrintToolMapping& tool_mapping,
+                          OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn) override;
     int start_sdcard_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn) override;
+    int start_sdcard_print(PrintParams params, const PrintToolMapping& tool_mapping,
+                           OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn) override;
 
     // Callbacks
     int set_on_ssdp_msg_fn(OnMsgArrivedFn fn) override;
@@ -173,12 +183,35 @@ protected:
     // input is empty, malformed, or has no usable entries. protected static for the test Probe.
     static nlohmann::json build_filament_mapping(const std::string& ams_mapping2);
 
-    // Pure builder for the print.gcode_file command payload. A non-empty mapping is
-    // included as filament_mapping; an empty one is omitted so the payload is
-    // byte-identical to an unmapped print. protected static for the test Probe.
+    // Outcome of turning a per-job tool map into the Orca tool_mapping contract.
+    // `ok` is false when the request cannot be represented exactly: an address
+    // outside 0..255 or a duplicate source. Such a map must be refused, never
+    // partly sent. `mapping` is empty when ok is false or nothing was requested.
+    struct ToolMappingResult {
+        nlohmann::json mapping = nlohmann::json::array();
+        bool           ok      = true;
+        std::string    error;
+    };
+
+    // Serialize an explicit per-job T<n> -> T<m> map. It is never derived from
+    // ams_mapping2: a slot address is not a printer tool. protected static for the Probe.
+    static ToolMappingResult build_tool_mapping(const PrintToolMapping& requested);
+
+    // Legacy SEMM lane translation: array position i (logical T<i>) maps to the
+    // selected AMS slot id, which the connector treats as printer T<slot>. Only
+    // valid for a positively established one-tool topology; refuses an external
+    // spool or entries spanning more than one box rather than guessing.
+    // protected static for the Probe.
+    static ToolMappingResult build_tool_mapping_from_ams_mapping(const std::string& ams_mapping2);
+
+    // Pure builder for the print.gcode_file command payload. Each non-empty map
+    // is emitted independently; an empty one is omitted so the payload is
+    // byte-identical to an unmapped print. Callers refuse a request that engages
+    // both contracts. protected static for the test Probe.
     static nlohmann::json build_gcode_file_payload(const std::string& sequence_id,
                                                    const std::string& target,
-                                                   const nlohmann::json& filament_mapping);
+                                                   const nlohmann::json& filament_mapping,
+                                                   const nlohmann::json& tool_mapping = nlohmann::json());
 
     // Pure JSON -> entries normalization for the files.list MQTT reply
     // ({"files":{...,"entries":[{name,path,is_dir,size,modified}]}}). Directory

@@ -6,6 +6,7 @@
 #include <slic3r/Utils/IPrinterAgent.hpp>
 #include <slic3r/Utils/OrcaCloudServiceAgent.hpp>
 #include <slic3r/Utils/OrcaPrinterAgent.hpp>
+#include <slic3r/Utils/SeMmLaneMapping.hpp>
 
 #include "catch2/matchers/catch_matchers.hpp"
 #include "orca_mqtt_mock_broker.hpp"
@@ -35,6 +36,8 @@ struct Probe : OrcaPrinterAgent {
     using OrcaPrinterAgent::lan_connection_target;
     using OrcaPrinterAgent::resolve_upload_origin;
     using OrcaPrinterAgent::build_filament_mapping;
+    using OrcaPrinterAgent::build_tool_mapping;
+    using OrcaPrinterAgent::build_tool_mapping_from_ams_mapping;
     using OrcaPrinterAgent::build_gcode_file_payload;
     using OrcaPrinterAgent::prepare_outgoing_request;
     using OrcaPrinterAgent::parse_files_list_reply;
@@ -93,9 +96,13 @@ TEST_CASE("OrcaPrinterAgent owns connector capabilities and fails closed for AMS
     agent.deliver_to_sink("orca-caps", R"({
         "info": {
             "command": "get_capabilities",
-            "supported_features": {"fms": true, "filament_slots": true, "filament_mapping": true},
+            "supported_features": {"fms": true, "filament_slots": true, "filament_mapping": true, "tool_mapping": true},
             "supported_commands": ["print.ams_get_rfid"],
             "capabilities": {
+                "topology": {
+                    "motion": {"kind": "toolchanger"},
+                    "tools": [{"id": "T0"}, {"id": "T1"}]
+                },
                 "protocol": {
                     "features": {"filament_mapping": true},
                     "supported_commands": ["print.ams_change_filament"]
@@ -105,7 +112,20 @@ TEST_CASE("OrcaPrinterAgent owns connector capabilities and fails closed for AMS
     })", false);
 
     CHECK(agent.supports_feature("orca-caps", "filament_mapping"));
+    CHECK(agent.supports_feature("orca-caps", "tool_mapping"));
+    CHECK(agent.supports_feature("orca-caps", "toolchanger_topology"));
+    CHECK_FALSE(agent.supports_feature("orca-caps", "single_tool_topology"));
     CHECK(agent.supports_command("orca-caps", "print.ams_filament_setting"));
+
+    // The protocol-scoped feature block is the other place the manifest carries it.
+    agent.deliver_to_sink("orca-caps-protocol", R"({
+        "info": {
+            "command": "get_capabilities",
+            "supported_features": {},
+            "capabilities": {"protocol": {"features": {"tool_mapping": true}}}
+        }
+    })", false);
+    CHECK(agent.supports_feature("orca-caps-protocol", "tool_mapping"));
     CHECK(agent.supports_command("orca-caps", "print.ams_change_filament"));
     CHECK(agent.supports_command("orca-caps", "print.ams_get_rfid"));
     CHECK_FALSE(agent.supports_command("orca-caps", "print.ams_control"));
@@ -113,18 +133,65 @@ TEST_CASE("OrcaPrinterAgent owns connector capabilities and fails closed for AMS
     agent.deliver_to_sink("orca-caps", R"({
         "info": {
             "command": "get_capabilities",
-            "supported_features": {"fms": false, "filament_slots": false, "filament_mapping": false},
+            "supported_features": {"fms": false, "filament_slots": false, "filament_mapping": false, "tool_mapping": false},
             "supported_commands": ["print.ams_control"],
             "capabilities": {"protocol": {"features": {}, "supported_commands": []}}
         }
     })", false);
 
     CHECK_FALSE(agent.supports_feature("orca-caps", "filament_mapping"));
+    CHECK_FALSE(agent.supports_feature("orca-caps", "tool_mapping"));
+    // The replacement manifest reports no topology: it is unknown, not single.
+    CHECK_FALSE(agent.supports_feature("orca-caps", "toolchanger_topology"));
+    CHECK_FALSE(agent.supports_feature("orca-caps", "single_tool_topology"));
     CHECK_FALSE(agent.supports_command("orca-caps", "print.ams_filament_setting"));
     CHECK_FALSE(agent.supports_command("orca-caps", "print.ams_change_filament"));
     CHECK_FALSE(agent.supports_command("orca-caps", "print.ams_control"));
     CHECK_FALSE(agent.supports_command("orca-caps", "print.ams_calibrate"));
     CHECK(agent.supports_command("orca-caps", "print.gcode_file"));
+}
+
+TEST_CASE("OrcaPrinterAgent classifies topology from motion kind and real tool ids", "[OrcaPrinterAgent]") {
+    Probe agent("/tmp");
+
+    agent.deliver_to_sink("topo-single", R"({
+        "info": {"command": "get_capabilities",
+                 "capabilities": {"topology": {"motion": {"kind": "single"}, "tools": [{"id": "T0"}]}}}
+    })", false);
+    CHECK(agent.supports_feature("topo-single", "single_tool_topology"));
+    CHECK_FALSE(agent.supports_feature("topo-single", "toolchanger_topology"));
+    CHECK(agent.printer_tool_ids("topo-single") == std::vector<int>{0});
+
+    agent.deliver_to_sink("topo-idex", R"({
+        "info": {"command": "get_capabilities",
+                 "capabilities": {"topology": {"motion": {"kind": "idex"}, "tools": [{"id": "T0"}, {"id": "T1"}]}}}
+    })", false);
+    CHECK(agent.supports_feature("topo-idex", "toolchanger_topology"));
+    CHECK_FALSE(agent.supports_feature("topo-idex", "single_tool_topology"));
+
+    // More than one real tool id is a toolchanger even if motion.kind disagrees.
+    agent.deliver_to_sink("topo-conflict", R"({
+        "info": {"command": "get_capabilities",
+                 "capabilities": {"topology": {"motion": {"kind": "single"}, "tools": [{"id": "T0"}, {"id": "T2"}]}}}
+    })", false);
+    CHECK(agent.supports_feature("topo-conflict", "toolchanger_topology"));
+    CHECK_FALSE(agent.supports_feature("topo-conflict", "single_tool_topology"));
+    CHECK(agent.printer_tool_ids("topo-conflict") == std::vector<int>({0, 2}));
+
+    // kind=single with no tools list cannot prove one tool: unknown, not SEMM.
+    agent.deliver_to_sink("topo-no-tools", R"({
+        "info": {"command": "get_capabilities",
+                 "capabilities": {"topology": {"motion": {"kind": "single"}}}}
+    })", false);
+    CHECK_FALSE(agent.supports_feature("topo-no-tools", "single_tool_topology"));
+    CHECK_FALSE(agent.supports_feature("topo-no-tools", "toolchanger_topology"));
+
+    // No topology at all is unknown.
+    agent.deliver_to_sink("topo-missing", R"({
+        "info": {"command": "get_capabilities", "supported_features": {}}
+    })", false);
+    CHECK_FALSE(agent.supports_feature("topo-missing", "single_tool_topology"));
+    CHECK_FALSE(agent.supports_feature("topo-missing", "toolchanger_topology"));
 }
 
 TEST_CASE("OrcaPrinterAgent clears cached capabilities when a device is unbound", "[OrcaPrinterAgent]") {
@@ -486,6 +553,52 @@ TEST_CASE("filament mapping is omitted when nothing remains", "[OrcaPrinterAgent
     CHECK(Probe::build_filament_mapping(R"({"ams_id":1,"slot_id":0})").empty()); // not an array
 }
 
+TEST_CASE("explicit tool mapping preserves each source and target", "[OrcaPrinterAgent]") {
+    const auto mapping = Probe::build_tool_mapping(Slic3r::PrintToolMapping{{0, 3}, {2, 1}});
+
+    REQUIRE(mapping.ok);
+    REQUIRE(mapping.mapping.size() == 2);
+    CHECK(mapping.mapping[0]["source_tool"] == 0);
+    CHECK(mapping.mapping[0]["target_tool"] == 3);
+    CHECK(mapping.mapping[1]["source_tool"] == 2);
+    CHECK(mapping.mapping[1]["target_tool"] == 1);
+}
+
+TEST_CASE("tool mapping is omitted when none is requested", "[OrcaPrinterAgent]") {
+    const auto empty = Probe::build_tool_mapping(Slic3r::PrintToolMapping{});
+    CHECK(empty.ok);
+    CHECK(empty.mapping.empty());
+}
+
+TEST_CASE("tool mapping fails closed on entries it cannot represent", "[OrcaPrinterAgent]") {
+    for (const auto& mapping : {
+             Slic3r::PrintToolMapping{{-1, 0}},
+             Slic3r::PrintToolMapping{{0, -1}},
+             Slic3r::PrintToolMapping{{256, 0}},
+             Slic3r::PrintToolMapping{{0, 256}},
+             Slic3r::PrintToolMapping{{0, 1}, {0, 2}}, // duplicate source
+         }) {
+        const auto result = Probe::build_tool_mapping(mapping);
+        CHECK_FALSE(result.ok);
+        CHECK(result.mapping.empty());
+        CHECK_FALSE(result.error.empty());
+    }
+}
+
+TEST_CASE("the AMS mapping gate is split by topology", "[OrcaPrinterAgent]") {
+    using Slic3r::GUI::accepts_print_mapping;
+    // Positively one tool (SEMM): either contract carries the lane selection.
+    CHECK(accepts_print_mapping(true, false, true));
+    CHECK(accepts_print_mapping(false, true, true));
+    CHECK(accepts_print_mapping(true, true, true));
+    CHECK_FALSE(accepts_print_mapping(false, false, true));
+
+    // Toolchanger and unknown topology: a lane selection needs filament_mapping.
+    CHECK(accepts_print_mapping(true, false, false));
+    CHECK_FALSE(accepts_print_mapping(false, true, false));
+    CHECK_FALSE(accepts_print_mapping(false, false, false));
+}
+
 // The GUI capability gate and the agent serializer must classify the same
 // entries as engaged. External slots ({255,0}/{254,0}) are normalized as-is, so
 // they engage; only the {255,255} unmatched sentinel is dropped. A mismatch lets
@@ -500,6 +613,8 @@ TEST_CASE("the GUI mapping gate engages exactly the entries the serializer sends
     CHECK(has_engaged_filament_mapping(R"([{"ams_id":254,"slot_id":0}])"));   // external deputy
     CHECK(has_engaged_filament_mapping(R"([{"ams_id":0,"slot_id":0}])"));     // box slot
     CHECK(has_engaged_filament_mapping(R"([{"ams_id":255,"slot_id":255},{"ams_id":1,"slot_id":2}])"));
+    // Does not narrow or throw; the agent refuses this value as out of range.
+    CHECK(has_engaged_filament_mapping(R"([{"ams_id":0,"slot_id":4294967296}])"));
 
     for (const char* s : {"", "[]", "not json", R"([{"ams_id":255,"slot_id":255}])",
                           R"([{"ams_id":255,"slot_id":0}])", R"([{"ams_id":254,"slot_id":0}])",
@@ -511,39 +626,55 @@ TEST_CASE("the GUI mapping gate engages exactly the entries the serializer sends
 
 // The used-unmapped refusal reads m_ams_mapping_result: an entry with no target carries
 // empty ams_id/slot_id, while an external-spool assignment (ams_id 255/254) is a real
-// target. A wholly unmapped print reports no target and falls to the existing send flow.
+// target. The canonical {255,255} sentinel is what the agent serializer drops, so it is
+// unmapped here too. A wholly unmapped print reports no target and falls to the
+// existing send flow.
 TEST_CASE("used-filament targets split mapped from unmapped", "[OrcaPrinterAgent]") {
     using Slic3r::GUI::has_any_mapped_target;
     using Slic3r::GUI::has_used_filament_without_target;
 
     Slic3r::FilamentInfo box;      box.ams_id      = "0";   box.slot_id = "1";   // box slot
     Slic3r::FilamentInfo external; external.ams_id = "255"; external.slot_id = "0"; // external spool
+    Slic3r::FilamentInfo sentinel; sentinel.ams_id = "255"; sentinel.slot_id = "255"; // unmatched
     Slic3r::FilamentInfo unmapped;                                                // no target
 
     CHECK_FALSE(has_used_filament_without_target({box, external}));
     CHECK(has_used_filament_without_target({box, unmapped}));
+    CHECK(has_used_filament_without_target({box, sentinel}));
     CHECK(has_used_filament_without_target({external, unmapped}));
+    CHECK(has_used_filament_without_target({sentinel}));
     CHECK(has_used_filament_without_target({unmapped}));   // wholly unmapped: all-invalid flow, not this refusal
     CHECK(has_any_mapped_target({box, unmapped}));
     CHECK(has_any_mapped_target({external, unmapped}));
+    CHECK(has_any_mapped_target({external, sentinel}));
+    CHECK_FALSE(has_any_mapped_target({sentinel}));
+    CHECK_FALSE(has_any_mapped_target({sentinel, unmapped}));
     CHECK_FALSE(has_any_mapped_target({unmapped}));
 }
 
-// A device with no AMS units has one source, the external spool. OrcaSlicer's
-// auto-mapping force-selects it for every filament; that is not a lane choice, so it
-// must not gate the print or reach print.gcode_file.
-TEST_CASE("a no-AMS device drops the forced external-spool selection", "[OrcaPrinterAgent]") {
+// A no-AMS single-tool printer has one source: the external spool. OrcaSlicer's
+// auto-mapping force-selects it for every filament; that is not a lane choice, so
+// legacy SEMM behavior drops it. A toolchanger/unknown topology with
+// filament_mapping may have intentional per-tool external selections, so those
+// are preserved.
+TEST_CASE("a no-AMS device drops only the forced SEMM external-spool selection", "[OrcaPrinterAgent]") {
     using Slic3r::GUI::drop_forced_external_selection;
     using Slic3r::GUI::has_engaged_filament_mapping;
 
     std::string external_only = R"([{"ams_id":255,"slot_id":0}])";
-    drop_forced_external_selection(/*device_has_ams=*/false, external_only);
+    drop_forced_external_selection(/*device_has_ams=*/false, /*preserve_external=*/false, external_only);
     CHECK(external_only.empty());
     CHECK_FALSE(has_engaged_filament_mapping(external_only));
     CHECK(Probe::build_filament_mapping(external_only).empty());
 
+    // Toolchanger/unknown topology with filament_mapping: keep the selection.
+    std::string preserved = R"([{"ams_id":255,"slot_id":0}])";
+    drop_forced_external_selection(/*device_has_ams=*/false, /*preserve_external=*/true, preserved);
+    CHECK(preserved == R"([{"ams_id":255,"slot_id":0}])");
+    CHECK(has_engaged_filament_mapping(preserved));
+
     std::string box_mapping = R"([{"ams_id":0,"slot_id":2}])";
-    drop_forced_external_selection(/*device_has_ams=*/true, box_mapping);
+    drop_forced_external_selection(/*device_has_ams=*/true, /*preserve_external=*/false, box_mapping);
     CHECK(box_mapping == R"([{"ams_id":0,"slot_id":2}])");
     CHECK(has_engaged_filament_mapping(box_mapping));
 }
@@ -566,6 +697,29 @@ TEST_CASE("gcode_file payload omits filament_mapping when the map is empty", "[O
     CHECK(with["print"]["filament_mapping"][0]["filament_index"] == 0);
 }
 
+TEST_CASE("gcode_file payload emits each mapping contract independently", "[OrcaPrinterAgent]") {
+    const auto tool = Probe::build_tool_mapping(Slic3r::PrintToolMapping{{0, 2}});
+    REQUIRE(tool.ok);
+    const nlohmann::json legacy = Probe::build_filament_mapping(R"([{"ams_id":0,"slot_id":2}])");
+
+    // The start path refuses both engaged; the pure builder still emits each
+    // supplied field independently rather than silently choosing one.
+    const nlohmann::json both = Probe::build_gcode_file_payload("9", "job.gcode", legacy, tool.mapping);
+    REQUIRE(both["print"].contains("tool_mapping"));
+    REQUIRE(both["print"].contains("filament_mapping"));
+    CHECK(both["print"]["tool_mapping"][0]["source_tool"] == 0);
+    CHECK(both["print"]["tool_mapping"][0]["target_tool"] == 2);
+
+    const nlohmann::json legacy_only = Probe::build_gcode_file_payload("10", "job.gcode", legacy);
+    REQUIRE(legacy_only["print"].contains("filament_mapping"));
+    CHECK_FALSE(legacy_only["print"].contains("tool_mapping"));
+
+    const nlohmann::json tool_only = Probe::build_gcode_file_payload("11", "job.gcode", nlohmann::json::array(),
+                                                                    tool.mapping);
+    REQUIRE(tool_only["print"].contains("tool_mapping"));
+    CHECK_FALSE(tool_only["print"].contains("filament_mapping"));
+}
+
 // The defensive gate: a mapped print is refused before anything is published when the
 // connector never advertised filament_mapping. The GUI send gates make this visible first;
 // this covers callers that bypass them (calibration, plugin). A sentinel-only mapping does
@@ -583,6 +737,248 @@ TEST_CASE("an engaged mapping is refused when the connector never advertised fil
     CHECK(agent.start_sdcard_print(params, {}, {}) == BAMBU_NETWORK_ERR_PRINT_LP_PUBLISH_MSG_FAILED);
 }
 
+// A toolchanger connector uses the explicit per-job T<n> -> T<m> map. It is
+// never derived from ams_mapping2, and a target the reported topology does not
+// contain is refused before anything is published.
+TEST_CASE("a toolchanger sends only an explicit tool map", "[OrcaPrinterAgent]") {
+    Probe agent("/tmp");
+    agent.deliver_to_sink("dev-tool-map", R"({
+        "info": {
+            "command": "get_capabilities",
+            "supported_features": {"tool_mapping": true, "filament_mapping": false},
+            "capabilities": {"topology": {
+                "motion": {"kind": "toolchanger"},
+                "tools": [{"id": "T0"}, {"id": "T1"}, {"id": "T2"}]
+            }}
+        }
+    })", false);
+
+    Slic3r::PrintParams params;
+    params.dev_id          = "dev-tool-map";
+    params.dst_file        = "/tmp/job.gcode";
+    params.connection_type = "cloud";
+
+    // A valid map reaches the (absent) transport instead of being refused.
+    CHECK(agent.start_sdcard_print(params, Slic3r::PrintToolMapping{{0, 2}, {1, 0}}, {}, {}) ==
+          BAMBU_NETWORK_ERR_PRINT_LP_PUBLISH_MSG_FAILED);
+
+    // A target absent from the reported tools is known to be unavailable.
+    CHECK(agent.start_sdcard_print(params, Slic3r::PrintToolMapping{{0, 5}}, {}, {}) ==
+          ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+    // Duplicate source is malformed.
+    CHECK(agent.start_sdcard_print(params, Slic3r::PrintToolMapping{{0, 1}, {0, 2}}, {}, {}) ==
+          ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+
+    // A lane selection is not a tool map and filament_mapping is not advertised.
+    params.ams_mapping2 = R"([{"ams_id":0,"slot_id":2}])";
+    CHECK(agent.start_sdcard_print(params, {}, {}, {}) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+
+    // Both contracts engaged: composition is undefined, so refuse.
+    CHECK(agent.start_sdcard_print(params, Slic3r::PrintToolMapping{{0, 2}}, {}, {}) ==
+          ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+
+    // Malformed lane data is a request, not an unmapped start.
+    params.ams_mapping2 = "not json";
+    CHECK(agent.start_sdcard_print(params, {}, {}, {}) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+
+    // One bad entry must not let the rest of the map be sent partly applied.
+    params.ams_mapping2 = R"([{"ams_id":0,"slot_id":2},{"ams_id":"bad","slot_id":1}])";
+    CHECK(agent.start_sdcard_print(params, {}, {}, {}) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+
+    // A JSON null is the legacy unmapped alias, so this is an unmapped start.
+    params.ams_mapping2 = "null";
+    CHECK(agent.start_sdcard_print(params, {}, {}, {}) == BAMBU_NETWORK_ERR_PRINT_LP_PUBLISH_MSG_FAILED);
+}
+
+// When both contracts are advertised they still encode independently, but a
+// request that engages both is refused because the protocol does not define
+// their composition.
+TEST_CASE("both mapping contracts advertised still refuse a combined request", "[OrcaPrinterAgent]") {
+    Probe agent("/tmp");
+    agent.deliver_to_sink("dev-both-map", R"({
+        "info": {
+            "command": "get_capabilities",
+            "supported_features": {"tool_mapping": true, "filament_mapping": true},
+            "capabilities": {"topology": {
+                "motion": {"kind": "toolchanger"},
+                "tools": [{"id": "T0"}, {"id": "T1"}, {"id": "T2"}]
+            }}
+        }
+    })", false);
+
+    Slic3r::PrintParams params;
+    params.dev_id          = "dev-both-map";
+    params.dst_file        = "/tmp/job.gcode";
+    params.connection_type = "cloud";
+
+    // Only the tool map is engaged: it is sent on its own and reaches the
+    // absent transport.
+    CHECK(agent.start_sdcard_print(params, Slic3r::PrintToolMapping{{0, 2}}, {}, {}) ==
+          BAMBU_NETWORK_ERR_PRINT_LP_PUBLISH_MSG_FAILED);
+
+    // Both engaged: refuse rather than pick one.
+    params.ams_mapping2 = R"([{"ams_id":0,"slot_id":1}])";
+    CHECK(agent.start_sdcard_print(params, Slic3r::PrintToolMapping{{0, 2}}, {}, {}) ==
+          ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+}
+
+// A one-tool (SEMM) connector keeps the confirmed lane assumption: AMS slot n
+// is printer command T<n>. The fallback applies only with a positively known
+// one-tool topology, tool_mapping advertised, and no explicit tool map. External
+// spool and multi-box selections remain strictly refused.
+TEST_CASE("a one-tool connector translates lanes to tools", "[OrcaPrinterAgent]") {
+    Probe agent("/tmp");
+    agent.deliver_to_sink("dev-semm-map", R"({
+        "info": {
+            "command": "get_capabilities",
+            "supported_features": {"tool_mapping": true},
+            "capabilities": {"topology": {
+                "motion": {"kind": "single"},
+                "tools": [{"id": "T0"}]
+            }}
+        }
+    })", false);
+
+    Slic3r::PrintParams params;
+    params.dev_id          = "dev-semm-map";
+    params.dst_file        = "/tmp/job.gcode";
+    params.connection_type = "cloud";
+
+    // Slot 0 and a non-identity slot both reach the transport as tool_mapping.
+    params.ams_mapping2 = R"([{"ams_id":0,"slot_id":0}])";
+    CHECK(agent.start_sdcard_print(params, {}, {}, {}) == BAMBU_NETWORK_ERR_PRINT_LP_PUBLISH_MSG_FAILED);
+    params.ams_mapping2 = R"([{"ams_id":0,"slot_id":2}])";
+    CHECK(agent.start_sdcard_print(params, {}, {}, {}) == BAMBU_NETWORK_ERR_PRINT_LP_PUBLISH_MSG_FAILED);
+
+    // The explicit map is still accepted.
+    CHECK(agent.start_sdcard_print(params, Slic3r::PrintToolMapping{{0, 0}}, {}, {}) ==
+          ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED); // both explicit and lane map engaged
+
+    params.ams_mapping2.clear();
+    CHECK(agent.start_sdcard_print(params, Slic3r::PrintToolMapping{{0, 0}}, {}, {}) ==
+          BAMBU_NETWORK_ERR_PRINT_LP_PUBLISH_MSG_FAILED);
+
+    // Ambiguous lane selections are refused instead of guessed.
+    params.ams_mapping2 = R"([{"ams_id":255,"slot_id":0}])"; // external spool
+    CHECK(agent.start_sdcard_print(params, {}, {}, {}) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+    params.ams_mapping2 = R"([{"ams_id":0,"slot_id":0},{"ams_id":1,"slot_id":1}])"; // two boxes
+    CHECK(agent.start_sdcard_print(params, {}, {}, {}) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+}
+
+// On a one-tool connector that advertises both contracts, a lane mapping is not
+// treated as both maps engaged. The start reaches the transport instead.
+TEST_CASE("a one-tool connector with both contracts accepts a lane mapping", "[OrcaPrinterAgent]") {
+    Probe agent("/tmp");
+    agent.deliver_to_sink("dev-semm-both", R"({
+        "info": {
+            "command": "get_capabilities",
+            "supported_features": {"tool_mapping": true, "filament_mapping": true},
+            "capabilities": {"topology": {
+                "motion": {"kind": "single"},
+                "tools": [{"id": "T0"}]
+            }}
+        }
+    })", false);
+
+    Slic3r::PrintParams params;
+    params.dev_id          = "dev-semm-both";
+    params.dst_file        = "/tmp/job.gcode";
+    params.connection_type = "cloud";
+    params.ams_mapping2    = R"([{"ams_id":0,"slot_id":2}])";
+
+    CHECK(agent.start_sdcard_print(params, {}, {}, {}) == BAMBU_NETWORK_ERR_PRINT_LP_PUBLISH_MSG_FAILED);
+}
+
+// Ambiguous topology is never treated as SEMM, so a lane selection does not get
+// the lane-to-tool translation.
+TEST_CASE("unknown topology does not get the SEMM lane fallback", "[OrcaPrinterAgent]") {
+    Probe agent("/tmp");
+    agent.deliver_to_sink("dev-unknown-topo", R"({
+        "info": {
+            "command": "get_capabilities",
+            "supported_features": {"tool_mapping": true}
+        }
+    })", false);
+
+    Slic3r::PrintParams params;
+    params.dev_id          = "dev-unknown-topo";
+    params.dst_file        = "/tmp/job.gcode";
+    params.connection_type = "cloud";
+    params.ams_mapping2    = R"([{"ams_id":0,"slot_id":0}])";
+
+    CHECK(agent.start_sdcard_print(params, {}, {}, {}) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+}
+
+TEST_CASE("the SEMM lane fallback refuses ambiguous entries", "[OrcaPrinterAgent]") {
+    const auto keyed = Probe::build_tool_mapping_from_ams_mapping(
+        R"([{"ams_id":0,"slot_id":3},{"ams_id":255,"slot_id":255},{"ams_id":0,"slot_id":1}])");
+    REQUIRE(keyed.ok);
+    REQUIRE(keyed.mapping.size() == 2);
+    CHECK(keyed.mapping[0]["source_tool"] == 0);
+    CHECK(keyed.mapping[0]["target_tool"] == 3);
+    // The unmatched middle entry is dropped without renumbering the source.
+    CHECK(keyed.mapping[1]["source_tool"] == 2);
+    CHECK(keyed.mapping[1]["target_tool"] == 1);
+
+    const auto empty = Probe::build_tool_mapping_from_ams_mapping("");
+    CHECK(empty.ok);
+    CHECK(empty.mapping.empty());
+
+    for (const char* mapping : {
+             "not json",
+             R"({"ams_id":0,"slot_id":0})", // not an array
+             R"([0])",                     // entry not an object
+             R"([{"ams_id":0}])",          // missing slot_id
+             R"([{"ams_id":"0","slot_id":0}])", // string address
+             R"([{"ams_id":0,"slot_id":0},{"ams_id":1,"slot_id":1}])", // two box ids
+             R"([{"ams_id":255,"slot_id":0}])", // external main
+             R"([{"ams_id":254,"slot_id":0}])", // external deputy
+             R"([{"ams_id":240,"slot_id":0}])", // first external id
+             R"([{"ams_id":-1,"slot_id":0}])",  // negative
+             R"([{"ams_id":0,"slot_id":-1}])",  // negative
+             R"([{"ams_id":0,"slot_id":256}])", // beyond the wire range
+             R"([{"ams_id":4294967296,"slot_id":0}])", // does not fit an int
+         }) {
+        const auto result = Probe::build_tool_mapping_from_ams_mapping(mapping);
+        CHECK_FALSE(result.ok);
+        CHECK(result.mapping.empty());
+        CHECK_FALSE(result.error.empty());
+    }
+}
+
+TEST_CASE("the GUI and agent share SEMM lane validation", "[OrcaPrinterAgent]") {
+    using Slic3r::parse_se_mm_lane_mapping;
+
+    const auto valid = parse_se_mm_lane_mapping(R"([{"ams_id":0,"slot_id":2}])");
+    CHECK(valid.ok);
+    REQUIRE(valid.mapping.size() == 1);
+    CHECK(valid.mapping[0].first == 0);
+    CHECK(valid.mapping[0].second == 2);
+
+    CHECK(parse_se_mm_lane_mapping("").ok);
+    CHECK(parse_se_mm_lane_mapping("null").ok);
+    CHECK_FALSE(parse_se_mm_lane_mapping("not json").ok);
+    CHECK_FALSE(parse_se_mm_lane_mapping(R"([{"ams_id":255,"slot_id":0}])").ok);
+    CHECK_FALSE(parse_se_mm_lane_mapping(R"([{"ams_id":0,"slot_id":0},{"ams_id":1,"slot_id":1}])").ok);
+}
+
+// Printers without tool_mapping keep the legacy field and its old payload path.
+TEST_CASE("a legacy connector keeps the filament_mapping path", "[OrcaPrinterAgent]") {
+    Probe agent("/tmp");
+    agent.deliver_to_sink("dev-legacy-map", R"({
+        "info": {
+            "command": "get_capabilities",
+            "supported_features": {"filament_mapping": true}
+        }
+    })", false);
+
+    Slic3r::PrintParams params;
+    params.dev_id       = "dev-legacy-map";
+    params.dst_file     = "/tmp/job.gcode";
+    params.ams_mapping2 = R"([{"ams_id":255,"slot_id":0}])";
+    CHECK(agent.start_sdcard_print(params, {}, {}) == BAMBU_NETWORK_ERR_PRINT_LP_PUBLISH_MSG_FAILED);
+}
+
 // The FTP "send with record" transport does not exist on OrcaSonar. It must
 // report a non-success result so PrintJob falls back to start_print() rather
 // than treating a print that was never sent as successful.
@@ -591,6 +987,11 @@ TEST_CASE("start_local_print_with_record never reports silent success", "[OrcaPr
     Slic3r::PrintParams params;
     const int rc = agent.start_local_print_with_record(params, {}, {}, {});
     CHECK(rc < 0);
+
+    // A mapped call is refused immediately; PrintJob's fallback then calls
+    // start_print() with the same map instead of dropping it here.
+    const int mapped_rc = agent.start_local_print_with_record(params, Slic3r::PrintToolMapping{{0, 1}}, {}, {}, {});
+    CHECK(mapped_rc == ORCA_NETWORK_ERR_CAP_NOT_AVAILABLE);
 }
 
 TEST_CASE("connect_printer wires up a LAN Config", "[OrcaPrinterAgent][.integration]") {

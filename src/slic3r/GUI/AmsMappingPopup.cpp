@@ -9,6 +9,7 @@
 #include "GUI_Preview.hpp"
 #include "MainFrame.hpp"
 #include "Widgets/ProgressDialog.hpp"
+#include <functional>
 #include <wx/event.h>
 #include <wx/colour.h>
 #include <string>
@@ -150,11 +151,21 @@ void MaterialItem::msw_rescale() {
     m_arraw_bitmap_white.msw_rescale();
     m_transparent_mitem.msw_rescale();
     m_ams_wheel_mitem.msw_rescale();
+    messure_size();
 }
 
 void MaterialItem::allow_paint_dropdown(bool flag) {
     if (m_dropdown_allow_painted != flag) {
         m_dropdown_allow_painted = flag;
+    }
+}
+
+void MaterialItem::set_tool_only(bool tool_only)
+{
+    if (m_tool_only != tool_only) {
+        m_tool_only = tool_only;
+        messure_size();
+        Refresh();
     }
 }
 
@@ -457,6 +468,24 @@ void MaterialItem::doRender(wxDC& dc)
     auto material_txt_size = dc.GetTextExtent(m_material_name);
     dc.DrawText(m_material_name, wxPoint((GetSize().x - material_txt_size.x) / 2, (FromDIP(20) - material_txt_size.y) / 2));
 
+    if (m_tool_only) {
+        dc.SetPen(wxPen(StateColor::darkModeColorFor(wxColour("#ACACAC")), FromDIP(1)));
+        dc.SetBrush(*wxTRANSPARENT_BRUSH);
+        dc.DrawRoundedRectangle(0, 0, size.x, size.y, FromDIP(5));
+        if (m_selected) {
+            dc.SetPen(wxPen(wxColour("#009688"), FromDIP(2)));
+            dc.DrawRoundedRectangle(FromDIP(1), FromDIP(1), size.x - FromDIP(1), size.y - FromDIP(1), FromDIP(5));
+        }
+        dc.SetTextForeground(StateColor::darkModeColorFor(wxColour("#262E30")));
+        dc.SetFont(::Label::Head_12);
+        const wxString text = m_mapped_nozzle_str.empty() ? wxString("-") : m_mapped_nozzle_str;
+        const auto text_size = dc.GetTextExtent(text);
+        dc.DrawText(text, (size.x - text_size.x) / 2 - FromDIP(4), FromDIP(20) + (FromDIP(30) - text_size.y) / 2);
+        dc.DrawBitmap(m_arraw_bitmap_gray.bmp(), size.x - m_arraw_bitmap_gray.GetBmpWidth() - FromDIP(4),
+                      FromDIP(20) + (FromDIP(30) - m_arraw_bitmap_gray.GetBmpHeight()) / 2);
+        return;
+    }
+
     dc.SetPen(wxColour(0xAC, 0xAC, 0xAC));
     dc.DrawLine(FromDIP(1), FromDIP(20), FromDIP(size.x), FromDIP(20));
     up += FromDIP(20);
@@ -622,7 +651,7 @@ void MaterialItem::reset_valid_info() {
 
 void MaterialItem::messure_size()
 {
-    if (m_mapped_nozzle_str.empty()) {
+    if (m_tool_only || m_mapped_nozzle_str.empty()) {
         SetSize(wxSize(FromDIP(65), FromDIP(50)));
         SetMinSize(wxSize(FromDIP(65), FromDIP(50)));
         SetMaxSize(wxSize(FromDIP(65), FromDIP(50)));
@@ -890,6 +919,24 @@ AmsMapingPopup::AmsMapingPopup(wxWindow *parent, bool use_in_sync_dialog) :
      m_scrolled_window->SetBackgroundColour(*wxWHITE);
      m_scrolled_window->SetScrollRate(0, FromDIP(20));
 
+     m_tool_select_panel = new wxPanel(m_scrolled_window);
+     m_tool_select_panel->SetBackgroundColour(StateColor::darkModeColorFor(*wxWHITE));
+     auto* tool_sizer = new wxBoxSizer(wxHORIZONTAL);
+     auto* tool_label = new Label(m_tool_select_panel, _L("Printer tool"));
+     tool_label->SetBackgroundColour(StateColor::darkModeColorFor(*wxWHITE));
+     m_tool_select = new ::ComboBox(m_tool_select_panel, wxID_ANY, wxEmptyString, wxDefaultPosition,
+                                    wxSize(FromDIP(180), -1), 0, nullptr, wxCB_READONLY);
+     m_tool_select->Bind(wxEVT_COMBOBOX, [this](wxCommandEvent& event) {
+         const int selection = m_tool_select->GetSelection();
+         if (selection >= 0 && static_cast<size_t>(selection) < m_tool_select_ids.size() && m_tool_select_callback)
+             m_tool_select_callback(m_tool_select_ids[selection]);
+         event.Skip();
+     });
+     tool_sizer->Add(tool_label, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(10));
+     tool_sizer->Add(m_tool_select, 1, wxEXPAND);
+     m_tool_select_panel->SetSizer(tool_sizer);
+     m_tool_select_panel->Hide();
+
      wxBoxSizer *title_sizer_h= new wxBoxSizer(wxHORIZONTAL);
      wxBoxSizer *title_sizer_v = new wxBoxSizer(wxVERTICAL);
 
@@ -1032,7 +1079,10 @@ AmsMapingPopup::AmsMapingPopup(wxWindow *parent, bool use_in_sync_dialog) :
      m_sizer_main_h->Add(m_sizer_ams_v, 0, wxEXPAND | wxRIGHT, FromDIP(10));
      m_sizer_main_h->Add(m_rack_nozzle_select, 0, wxEXPAND | wxTOP | wxLEFT, FromDIP(15));
 
-     m_scrolled_window->SetSizer(m_sizer_main_h);
+     m_scrolled_sizer = new wxBoxSizer(wxVERTICAL);
+     m_scrolled_sizer->Add(m_tool_select_panel, 0, wxEXPAND | wxTOP | wxBOTTOM, FromDIP(10));
+     m_scrolled_sizer->Add(m_sizer_main_h, 0, wxEXPAND);
+     m_scrolled_window->SetSizer(m_scrolled_sizer);
      m_sizer_main->Add(title_panel, 0, wxEXPAND | wxALL, FromDIP(2));
      m_sizer_main->Add(m_scrolled_window, 1, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(14));
      m_sizer_main->Add( 0, 0, 0, wxTOP, FromDIP(14));
@@ -1052,7 +1102,7 @@ AmsMapingPopup::AmsMapingPopup(wxWindow *parent, bool use_in_sync_dialog) :
 
              wxRect screen_size = wxDisplay(display_idx).GetClientArea();
              auto   parent_size = m_parent_item->GetRect();
-              auto   content_size = m_sizer_main_h->GetMinSize();
+               auto   content_size = m_scrolled_sizer->GetMinSize();
               int    popup_width  = content_size.x + FromDIP(28);
               int    popup_height = content_size.y;
               const int frame_padding = FromDIP(28);
@@ -1109,6 +1159,46 @@ AmsMapingPopup::AmsMapingPopup(wxWindow *parent, bool use_in_sync_dialog) :
          }
      });
  }
+
+void AmsMapingPopup::configure_tool_selection(const std::vector<std::pair<int, wxString>>& tools, int selected,
+                                               std::function<void(int)> callback, bool show_filament_mapping)
+{
+    m_tool_select->CloseDropdown();
+    m_tool_select->Clear();
+    m_tool_select_ids.clear();
+    m_tool_select_callback = std::move(callback);
+    if (m_show_filament_mapping != show_filament_mapping) {
+        m_show_filament_mapping = show_filament_mapping;
+        m_sizer_main_h->Show(m_sizer_ams_v, show_filament_mapping);
+    }
+    int selection = wxNOT_FOUND;
+    for (const auto& tool : tools) {
+        if (tool.first == selected)
+            selection = static_cast<int>(m_tool_select_ids.size());
+        m_tool_select_ids.push_back(tool.first);
+        m_tool_select->Append(tool.second);
+    }
+    m_tool_select->SetSelection(selection);
+    m_tool_select->Enable(!tools.empty());
+    if (tools.empty()) {
+        m_tool_select->SetLabel(_L("Printer tools unavailable"));
+        m_tool_select->SetToolTip(_L("Tool mapping is unavailable for imported G-code or when the printer has not reported its tools."));
+    } else {
+        m_tool_select->UnsetToolTip();
+    }
+    m_tool_select_panel->Show(static_cast<bool>(m_tool_select_callback));
+}
+
+void AmsMapingPopup::Dismiss()
+{
+    m_tool_select->CloseDropdown();
+    PopupWindow::Dismiss();
+}
+
+bool AmsMapingPopup::ShouldDismissOnTopWindowDeactivate()
+{
+    return !m_tool_select->is_drop_down();
+}
 
  void AmsMapingPopup::reset_ams_info()
  {
@@ -1176,6 +1266,8 @@ std::vector<TrayData> AmsMapingPopup::parse_ams_mapping(MachineObject* obj)
 
 void AmsMapingPopup::msw_rescale()
 {
+    m_tool_select->Rescale();
+    m_tool_select->SetMinSize(wxSize(FromDIP(180), -1));
     m_left_extra_slot->msw_rescale();
     m_right_extra_slot->msw_rescale();
     for (auto item : m_mapping_item_list) { item->msw_rescale(); }
@@ -1242,7 +1334,7 @@ void AmsMapingPopup::on_left_down(wxMouseEvent &evt)
         auto& item   = m_reset_btn;
         auto  p_rect = item->ClientToScreen(wxPoint(0, 0));
         auto  left   = item->GetSize();
-        if (pos.x > p_rect.x && pos.y > p_rect.y && pos.x < (p_rect.x + item->GetSize().x) && pos.y < (p_rect.y + item->GetSize().y)) {
+        if (item->IsShownOnScreen() && pos.x > p_rect.x && pos.y > p_rect.y && pos.x < (p_rect.x + item->GetSize().x) && pos.y < (p_rect.y + item->GetSize().y)) {
             reset_ams_info();
             evt.StopPropagation();
             return;
@@ -1256,7 +1348,7 @@ void AmsMapingPopup::on_left_down(wxMouseEvent &evt)
         auto left = item->GetSize();
 
         if (pos.x > p_rect.x && pos.y > p_rect.y && pos.x < (p_rect.x + item->GetSize().x) && pos.y < (p_rect.y + item->GetSize().y)) {
-            if (m_tool_filter) {
+            if (m_tool_filter || unfiltered_toolchanger_slots()) {
                 if (!item->m_unmatch && item->GetParent()->GetName() == "right") {
                     item->send_event(m_current_filament_id);
                     Dismiss();

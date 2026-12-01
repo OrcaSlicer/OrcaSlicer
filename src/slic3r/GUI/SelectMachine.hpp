@@ -32,6 +32,7 @@
 #include <wx/settings.h>
 #include <wx/string.h>
 #include <wx/sizer.h>
+#include <wx/scrolwin.h>
 #include <wx/stattext.h>
 #include <wx/hyperlink.h>
 #include <wx/button.h>
@@ -352,6 +353,11 @@ private:
     ::ComboBox*                         m_nozzle_selector{nullptr};
     size_t                              m_display_nozzle_count{0};
     long                                m_manual_mapping_generation{0};
+    std::map<int, int>                  m_tool_mapping;
+    wxScrolledWindow*                   m_tool_cards_panel{nullptr};
+    wxBoxSizer*                         m_tool_cards_sizer{nullptr};
+    bool                                m_tool_cards_show_filaments{false};
+    bool                                m_tool_cards_show_tools{false};
     Label*                              m_empty_nozzle_notice{nullptr};
     std::shared_ptr<BBLStatusBarPrint>  m_status_bar;
     std::unique_ptr<Worker>             m_worker;
@@ -555,6 +561,8 @@ public:
     void update_material_item_pos(MachineObject* obj_);
     void configure_nozzle_selector(size_t nozzle_count);
     void update_nozzle_filter();
+    void update_toolchanger_cards(MachineObject* obj);
+    void configure_toolchanger_popup(MachineObject* obj, int filament_id);
     const std::vector<int>& nozzle_display_map() const;
     std::optional<int> manual_mapping_tool(MachineObject* obj, int filament_id) const;
     bool validate_manual_mapping(MachineObject* obj, int filament_id, int tray_id, int ams_id, int slot_id) const;
