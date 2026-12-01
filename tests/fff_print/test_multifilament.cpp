@@ -27,7 +27,10 @@
 #include "libslic3r/Print.hpp"
 #include "libslic3r/PrintBase.hpp"
 #include "libslic3r/CustomGCode.hpp"
+#include "libslic3r/Exception.hpp"
+#include "libslic3r/FilamentCompaction.hpp"
 #include "libslic3r/Layer.hpp"
+#include "libslic3r/Point.hpp"
 #include "libslic3r/libslic3r.h"
 #include <initializer_list>
 #include <limits>
@@ -1902,6 +1905,8 @@ static DynamicPrintConfig two_extruder_pressure_advance_config(const std::string
 {
     DynamicPrintConfig config = multifilament_config(2, {
         { "gcode_flavor",                   "klipper" },
+        // only a Bambu printer routes filaments through filament_map
+        { "printer_model",                  "Bambu Lab H2D" },
         { "single_extruder_multi_material", 0 },
         { "nozzle_diameter",                "0.4,0.4" },
         { "extruder_printable_height",      "0,0" },
@@ -2542,6 +2547,8 @@ static DynamicPrintConfig two_nozzle_map_config(const std::string &filament_map,
     DynamicPrintConfig config = multifilament_config(2, {
         { "gcode_flavor",                   "marlin2" },
         { "emit_machine_limits_to_gcode",   1 },
+        // only a Bambu printer routes filaments through filament_map
+        { "printer_model",                  "Bambu Lab H2D" },
         { "single_extruder_multi_material", 0 },
         { "nozzle_diameter",                "0.4,0.4" },
         { "extruder_printable_height",      "0,0" },
@@ -2701,7 +2708,7 @@ bool has_slot_tool_warning(const std::vector<StringObjectException> &warnings, c
 TEST_CASE("Print::validate warns when used filament slots exceed the configured tool count", "[MultiFilament]")
 {
     SECTION("an assigned slot past the tool count warns") {
-        DynamicPrintConfig config = slot_tool_warning_config(/*tools=*/2, /*filaments=*/3);
+        DynamicPrintConfig config = slot_tool_warning_config(/*tools=*/1, /*filaments=*/3);
         auto overrides = slot_tool_overrides({ 3 });
         Print print;
         Model model;
@@ -2752,6 +2759,19 @@ TEST_CASE("Print::validate warns when used filament slots exceed the configured 
         CHECK_FALSE(has_slot_tool_warning(warnings, "3"));
     }
 
+    SECTION("a toolchanger does not warn") {
+        DynamicPrintConfig config = slot_tool_warning_config(/*tools=*/2, /*filaments=*/3);
+        auto overrides = slot_tool_overrides({ 3 });
+        Print print;
+        Model model;
+        init_print(std::vector<TriangleMesh>{ cube(20) }, print, model, config, &overrides);
+
+        std::vector<StringObjectException> warnings;
+        const StringObjectException err = print.validate(&warnings);
+        CHECK(err.string.empty());
+        CHECK_FALSE(has_slot_tool_warning(warnings, "3"));
+    }
+
     SECTION("Bambu Lab does not warn") {
         DynamicPrintConfig config = slot_tool_warning_config(/*tools=*/2, /*filaments=*/3);
         auto overrides = slot_tool_overrides({ 3 });
@@ -2767,7 +2787,7 @@ TEST_CASE("Print::validate warns when used filament slots exceed the configured 
     }
 
     SECTION("a mixed slot is expanded to its physical components") {
-        DynamicPrintConfig config = slot_tool_warning_config(/*tools=*/2, /*filaments=*/3);
+        DynamicPrintConfig config = slot_tool_warning_config(/*tools=*/1, /*filaments=*/3);
         config.set_deserialize_strict({
             { "filament_is_mixed",         "0,0,1" },
             { "filament_mixed_components", ";;1,2" },
@@ -2784,7 +2804,7 @@ TEST_CASE("Print::validate warns when used filament slots exceed the configured 
     }
 
     SECTION("an applicable plate tool change is included") {
-        DynamicPrintConfig config = slot_tool_warning_config(/*tools=*/2, /*filaments=*/4);
+        DynamicPrintConfig config = slot_tool_warning_config(/*tools=*/1, /*filaments=*/4);
         auto overrides = slot_tool_overrides({ 1 });
         Print print;
         Model model;
@@ -2799,7 +2819,7 @@ TEST_CASE("Print::validate warns when used filament slots exceed the configured 
     }
 
     SECTION("an ignored plate tool change is excluded") {
-        DynamicPrintConfig config = slot_tool_warning_config(/*tools=*/2, /*filaments=*/4);
+        DynamicPrintConfig config = slot_tool_warning_config(/*tools=*/1, /*filaments=*/4);
         auto overrides = slot_tool_overrides({ 1 });
         Print print;
         Model model;
@@ -2814,7 +2834,7 @@ TEST_CASE("Print::validate warns when used filament slots exceed the configured 
     }
 
     SECTION("the wipe tower filament is included") {
-        DynamicPrintConfig config = slot_tool_warning_config(/*tools=*/2, /*filaments=*/3);
+        DynamicPrintConfig config = slot_tool_warning_config(/*tools=*/1, /*filaments=*/3);
         config.set_deserialize_strict({
             { "enable_prime_tower",  "1" },
             { "wipe_tower_filament", "3" },
@@ -2833,7 +2853,161 @@ TEST_CASE("Print::validate warns when used filament slots exceed the configured 
         CHECK(has_slot_tool_warning(warnings, "3"));
     }
 }
+namespace {
+// Tools named by a tool change ("T3") or a temperature ("M104 S200 T3").
+std::set<int> commanded_tools(const std::string &gcode, int up_to)
+{
+    static const std::regex tool(R"(^(?:T|M10[49] .*\bT)(\d+))");
+    std::set<int> tools;
+    std::istringstream lines(gcode);
+    for (std::string line; std::getline(lines, line);)
+        if (std::smatch m; std::regex_search(line, m, tool) && std::stoi(m[1]) < up_to)
+            tools.insert(std::stoi(m[1]));
+    return tools;
+}
 
+// Eight project filaments on a four-tool printer.
+DynamicPrintConfig four_tool_config(std::initializer_list<Slic3r::ConfigBase::SetDeserializeItem> extra)
+{
+    DynamicPrintConfig config = multifilament_config(8, {
+        { "nozzle_diameter",                "0.4,0.4,0.4,0.4" },
+        { "single_extruder_multi_material", "0" },
+        { "enable_prime_tower",             "0" },
+        { "gcode_comments",                 "1" },   // init_print forces it; re-apply must match
+        { "layer_change_gcode",             "G92 E0" },
+    });
+    config.set_deserialize_strict({ { "gcode_flavor", "klipper" } });
+    config.set_deserialize_strict(extra);
+    return config;
+}
+
+std::vector<std::vector<Slic3r::ConfigBase::SetDeserializeItem>> one_filament_each(std::initializer_list<const char*> filaments)
+{
+    std::vector<std::vector<Slic3r::ConfigBase::SetDeserializeItem>> out;
+    for (const char *f : filaments)
+        out.push_back({ { "extruder", f } });
+    return out;
+}
+
+// validate() accepts the plate; process() refuses it for too many filaments unless it `fits`.
+void check_plate_fits(Print &print, bool fits)
+{
+    const std::string err = print.validate().string;
+    INFO("validate() said: " << err);
+    REQUIRE(err.empty());
+    std::string slicing;
+    try { print.process(); } catch (const Slic3r::SlicingError &e) { slicing = e.what(); }
+    INFO("process() said: " << slicing);
+    CHECK(slicing.empty() == fits);
+    if (!fits)
+        CHECK(slicing.find("filaments on one plate") != std::string::npos);
+}
+
+// Makes filament 5 of six a mix of the 1-based `components` ("1,3").
+void with_mix(DynamicPrintConfig &config, const std::string &components)
+{
+    config.set_deserialize_strict({
+        { "filament_is_mixed",               "0,0,0,0,1,0" },
+        { "filament_mixed_components",       ";;;;" + components + ";" },
+        { "filament_mixed_sublayer_ratios",  ";;;;0.5,0.5;" },
+        { "filament_mixed_gradient",         "0,0,0,0,0,0" },
+        { "filament_mixed_gradient_range",   ";;;;;" },
+        { "filament_mixed_gradient_curve",   ";;;;;" },
+        { "filament_mixed_gradient_per_part","0,0,0,0,0,0" },
+    });
+}
+} // namespace
+
+// normalize_fdm_1 must produce the maps Print::update_filament_maps_to_config() writes back after
+// slicing, or every reapply reports a diff.
+TEST_CASE("A toolchanger plate that fits its tools keeps their numbers and reapplies unchanged", "[MultiFilament]") {
+    using Items = std::vector<Slic3r::ConfigBase::SetDeserializeItem>;
+    const auto [name, items] = GENERATE(table<const char*, Items>({
+        { "stray manual map", { { "filament_map_mode", "Manual" }, { "filament_map", "3,1,2,4,2" } } },
+        { "automatic map",    {} },
+    }));
+
+    DYNAMIC_SECTION(name) {
+        DynamicPrintConfig config = multifilament_config(5, {
+            { "nozzle_diameter",                "0.4,0.4,0.4,0.4" },
+            { "single_extruder_multi_material", "0" },
+            { "wall_filament",                  "1" },
+            { "sparse_infill_filament",         "2" },
+            { "solid_infill_filament",          "4" },
+            { "enable_prime_tower",             "1" },
+            { "gcode_comments",                 "1" },
+        });
+        for (const auto &item : items)
+            config.set_deserialize_strict(item.opt_key, item.opt_value);
+        Model model;
+        Print print;
+        Slic3r::Test::init_print({ TestMesh::cube_with_hole }, print, model, config);
+        CHECK(commanded_tools(Slic3r::Test::gcode(print), 5) == std::set<int>{ 0, 1, 3 });
+        CHECK((int) print.apply(model, config) == (int) PrintBase::APPLY_STATUS_UNCHANGED);
+    }
+}
+
+// A non-Klipper start sequence and by-object printing heat every printing filament; they must
+// name the mix's components, not the mix.
+TEST_CASE("A mixed slot never reaches the printer as a tool number", "[MultiFilament]") {
+    struct Case { const char *name; PrintSequence sequence; const char *flavor; };
+    const Case c = GENERATE(Case{ "by layer, Marlin",   PrintSequence::ByLayer,  "marlin2" },
+                            Case{ "by object, Klipper", PrintSequence::ByObject, "klipper" });
+    DYNAMIC_SECTION(c.name) {
+        // Four tools; filament 5 mixes filaments 1 and 3, which the plate also prints directly.
+        DynamicPrintConfig config = multifilament_config(6, {
+            { "nozzle_diameter",                "0.4,0.4,0.4,0.4" },
+            { "single_extruder_multi_material", "0" },
+            { "wall_filament",                  "3" },
+            { "sparse_infill_filament",         "5" },
+            { "solid_infill_filament",          "1" },
+            { "enable_prime_tower",             "0" },
+            { "extruder_clearance_radius",      "1" },
+            { "layer_change_gcode",             "G92 E0" },
+        });
+        with_mix(config, "1,3");
+        config.set_deserialize_strict({ { "gcode_flavor", c.flavor } });
+        config.set_key_value("print_sequence", new ConfigOptionEnum<PrintSequence>(c.sequence));
+
+        // Not arranged: by-object printing needs the clearance.
+        std::vector<TriangleMesh> cubes;
+        for (const Vec2d &at : { Vec2d(40, 40), Vec2d(100, 100) }) {
+            cubes.push_back(cube(20));
+            cubes.back().translate(float(at.x()), float(at.y()), 0.f);
+        }
+        Model model;
+        Print print;
+        Slic3r::Test::init_print(std::move(cubes), print, model, config, nullptr, /*arrange=*/false);
+        CHECK(commanded_tools(Slic3r::Test::gcode(print), 100) == std::set<int>{ 0, 2 });
+    }
+}
+
+TEST_CASE("A mixed filament counts as its components against the tools", "[MultiFilament]") {
+    struct Case { const char* name; const char* components; bool valid; };
+    const Case c = GENERATE(
+        Case{ "a mix that pulls in filament 6 is renumbered to fit",     "1,6",     true  },
+        Case{ "a mix of four plus the wall's filament is five distinct", "2,3,4,6", false });
+
+    DYNAMIC_SECTION(c.name) {
+        DynamicPrintConfig config = multifilament_config(6, {
+            { "nozzle_diameter",                "0.4,0.4,0.4,0.4" },
+            { "single_extruder_multi_material", "0" },
+            { "wall_filament",                  "1" },
+            { "sparse_infill_filament",         "5" },
+            { "solid_infill_filament",          "5" },
+            { "layer_change_gcode",             "G92 E0" },
+        });
+        with_mix(config, c.components);
+
+        Model model;
+        Print print;
+        Slic3r::Test::init_print({ TestMesh::cube_with_hole }, print, model, config);
+        check_plate_fits(print, c.valid);
+    }
+}
+
+// The filament set is collected from the model before any region exists, and must match
+// Print::extruders.
 TEST_CASE("The model-level filament set is the set the slicer tools up", "[MultiFilament]") {
     // Each case configures a filament for a feature that prints nothing.
     using Items = std::vector<Slic3r::ConfigBase::SetDeserializeItem>;
@@ -2871,4 +3045,107 @@ TEST_CASE("A layer tool change and a height range join the model-level filament 
 
     CHECK(Print::collect_model_filaments(model, print.full_print_config(), FeatureGate::Printed, true).all() ==
           print.extruders(/*conside_custom_gcode=*/true));
+}
+
+TEST_CASE("A single-tool printer has no plate filament set", "[MultiFilament][FilamentCompaction]") {
+    DynamicPrintConfig config = multifilament_config(5, { { "outer_wall_filament_id", "5" }, { "layer_change_gcode", "G92 E0" } });
+    Model model;
+    Print print;
+    Slic3r::Test::init_print(std::vector<TriangleMesh>{ cube(20) }, print, model, config);
+    CHECK(print.filament_compaction().slot_of_tool.empty());
+    CHECK(print.filament_compaction().used_slots.empty());
+}
+
+// The cubes need no support, so the support filament never extrudes, but by-object printing and a
+// non-Klipper start sequence heat every configured filament.
+TEST_CASE("A support filament that prints nothing does not refuse a four-filament plate", "[MultiFilament][FilamentCompaction]") {
+    struct Case { const char *name; PrintSequence sequence; const char *flavor; bool prints; };
+    const Case c = GENERATE(Case{ "by layer, Klipper",  PrintSequence::ByLayer,  "klipper", true  },
+                            Case{ "by object, Klipper", PrintSequence::ByObject, "klipper", false },
+                            Case{ "by layer, Marlin",   PrintSequence::ByLayer,  "marlin2", false });
+    DYNAMIC_SECTION(c.name) {
+        DynamicPrintConfig config = four_tool_config({ { "enable_support", "1" }, { "support_filament", "2" },
+                                                       { "extruder_clearance_radius", "1" }, { "gcode_flavor", c.flavor } });
+        config.set_key_value("print_sequence", new ConfigOptionEnum<PrintSequence>(c.sequence));
+        const auto overrides = one_filament_each({ "3", "5", "6", "8" });
+
+        // Not arranged: by-object printing needs the clearance.
+        std::vector<TriangleMesh> cubes;
+        for (const Vec2d &at : { Vec2d(40, 40), Vec2d(100, 40), Vec2d(40, 100), Vec2d(100, 100) }) {
+            cubes.push_back(cube(20));
+            cubes.back().translate(float(at.x()), float(at.y()), 0.f);
+        }
+        Model model;
+        Print print;
+        Slic3r::Test::init_print(std::move(cubes), print, model, config, &overrides, /*arrange=*/false);
+        check_plate_fits(print, c.prints);
+        if (c.prints)
+            CHECK(commanded_tools(Slic3r::Test::gcode(print), 8) == std::set<int>{ 0, 1, 2, 3 });
+    }
+}
+
+// Part filaments are known before slicing; a feature filament only once it prints.
+TEST_CASE("Filaments that do not fit the tools are refused before or after slicing", "[MultiFilament][FilamentCompaction]") {
+    const auto [objects, top_filament, before_slicing] = GENERATE(table<int, const char*, bool>({
+        { 5, "0", true },
+        { 4, "7", false },
+    }));
+    const DynamicPrintConfig config = four_tool_config({ { "top_surface_filament_id", top_filament } });
+    std::vector<std::vector<Slic3r::ConfigBase::SetDeserializeItem>> overrides;
+    for (int i = 1; i <= objects; ++i)
+        overrides.push_back({ { "extruder", std::to_string(i) } });
+    Model model;
+    Print print;
+    Slic3r::Test::init_print(std::vector<TriangleMesh>(size_t(objects), cube(10)), print, model, config, &overrides);
+    if (before_slicing)
+        CHECK(print.validate().string.find("filaments on one plate") != std::string::npos);
+    else
+        check_plate_fits(print, false);
+}
+
+// A layer tool change only takes effect when every object prints with one filament (ToolOrdering),
+// so filament 7 never prints here, yet it ranks above support, which does.
+TEST_CASE("A plate numbered past the printer's tools is renumbered and resliced", "[MultiFilament][FilamentCompaction]") {
+    // The renumber changes no source object; an object-level reference must still follow it.
+    const bool per_object = GENERATE(false, true);
+    DYNAMIC_SECTION((per_object ? "support filament set on the object" : "support filament set globally")) {
+        const DynamicPrintConfig config = four_tool_config({ { "enable_support", "1" }, { "support_filament", per_object ? "0" : "8" } });
+        auto overrides = one_filament_each({ "1", "2", "3" });
+        if (per_object)
+            overrides.front().push_back({ "support_filament", "8" });
+        Model model;
+        Print print;
+        Slic3r::Test::init_print(std::vector<TriangleMesh>{ mesh(TestMesh::overhang), cube(20), cube(20) }, print, model, config, &overrides);
+        model.plates_custom_gcodes[model.curr_plate_index].gcodes.push_back(
+            CustomGCode::Item{ 5., CustomGCode::Type::ToolChange, 7, "", "" });
+        print.apply(model, config);
+        INFO("validate() said: " << print.validate().string);
+        REQUIRE(print.validate().string.empty());
+
+        // T0-T2 the parts, T3 filament 7 (never printed), T4 the support filament (printed).
+        print.set_status_silent();
+        REQUIRE_THROWS_AS(print.process(), FilamentRenumberRequired);
+
+        // The Print remembers what did not print and numbers it last.
+        print.apply(model, config);
+        CHECK(commanded_tools(Slic3r::Test::gcode(print), 8) == std::set<int>{ 0, 1, 2, 3 });
+        CHECK((int) print.apply(model, config) == (int) PrintBase::APPLY_STATUS_UNCHANGED);
+    }
+}
+
+TEST_CASE("An untouched object follows the numbering when another object's filament changes", "[MultiFilament][FilamentCompaction]") {
+    // Support is off, so filament 2 is unused and the renumbered copy rewrites its reference to 0.
+    const DynamicPrintConfig config = four_tool_config({ { "support_filament", "2" } });
+    const auto overrides = one_filament_each({ "1", "5", "8" });
+    Model model;
+    Print print;
+    Slic3r::Test::init_print(std::vector<TriangleMesh>{ cube(10), cube(10), cube(10) }, print, model, config, &overrides);
+    REQUIRE(commanded_tools(Slic3r::Test::gcode(print), 8) == std::set<int>{ 0, 1, 2 });
+    // The renumbered copy is rebuilt on every apply.
+    CHECK((int) print.apply(model, config) == (int) PrintBase::APPLY_STATUS_UNCHANGED);
+
+    // Filament 8 on the untouched object moves from T2 to T1.
+    model.objects[1]->config.set("extruder", 1);
+    print.apply(model, config);
+    CHECK(commanded_tools(Slic3r::Test::gcode(print), 8) == std::set<int>{ 0, 1 });
 }

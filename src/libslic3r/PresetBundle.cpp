@@ -5587,7 +5587,10 @@ DynamicPrintConfig PresetBundle::full_fff_config(bool apply_extruder, std::optio
     std::vector<int> filament_volume_maps(num_filaments, (int)nvtStandard);
 
     ConfigOptionInts* filament_volume_map_opt = out.option<ConfigOptionInts>("filament_volume_map");
-    if (filament_maps_new.has_value())
+    // Same identity map as normalize_fdm_1.
+    if (decouples_filaments_from_tools(out))
+        filament_maps = non_bbl_identity_filament_extruder_map(out, num_filaments);
+    else if (filament_maps_new.has_value())
         filament_maps = *filament_maps_new;
     if (filament_volume_maps_new.has_value()) {
         filament_volume_maps = *filament_volume_maps_new;

@@ -12,6 +12,7 @@
 #include "libslic3r.h"
 #include "calib.hpp"
 #include <cassert>
+#include "FilamentCompaction.hpp"
 #include "CustomGCode.hpp"
 #include "ObjectID.hpp"
 #include <cstddef>
@@ -812,6 +813,29 @@ void Print::append_wipe_tower_extruder(const PrintConfig &config, std::vector<un
         assert(config.wipe_tower_filament > 0 && config.wipe_tower_filament <= int(config.filament_diameter.size()));
         extruders.emplace_back(config.wipe_tower_filament - 1); // config value is 1-based
     }
+}
+
+std::vector<unsigned int> Print::emitted_tools() const
+{
+    std::vector<unsigned int> tools;
+    if (m_config.print_sequence == PrintSequence::ByObject) {
+        for (const PrintObject *object : m_objects) {
+            ToolOrdering ordering(*object, (unsigned int) -1);
+            ordering.sort_and_build_data(*object, (unsigned int) -1);
+            append(tools, ordering.all_extruders());
+        }
+    } else {
+        const ToolOrdering &ordering = m_wipe_tower_data.tool_ordering.empty() ? m_tool_ordering : m_wipe_tower_data.tool_ordering;
+        tools = ordering.all_extruders();
+    }
+    // Export also heats every configured filament by object, and in non-Klipper start sequences
+    // (GCode::_print_first_layer_extruder_temperatures), so those tools are commanded too.
+    if (m_config.print_sequence == PrintSequence::ByObject ||
+        (m_config.gcode_flavor != gcfKlipper && !m_config.single_extruder_multi_material)) {
+        append(tools, expand_mixed_filaments(this->extruders(), m_config.filament_is_mixed.values, m_config.filament_mixed_components.values));
+    }
+    sort_remove_duplicates(tools);
+    return tools;
 }
 
 unsigned int Print::num_object_instances() const
@@ -2153,6 +2177,12 @@ bool Print::wipe_tower_certain_before_slicing() const
     return extruders.size() > 1;
 }
 
+static std::string too_many_filaments_error(size_t used, size_t tool_count)
+{
+    return (boost::format(L("This plate uses %1% filaments, but this printer can only print %2% filaments on one "
+                            "plate. Reduce the number of filaments used on this plate.")) % used % tool_count).str();
+}
+
 StringObjectException Print::validate(std::vector<StringObjectException> *warnings, Polygons* collison_polygons, std::vector<std::pair<Polygon, float>>* height_polygons) const
 {
     auto add_warning = [warnings](StringObjectException w) {
@@ -2451,6 +2481,10 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
             warn(L("A gradient mixed filament is used, but 'Mixed color sublayer' is disabled. The gradient will not be printed."),
                  "enable_mixed_color_sublayer");
     }
+
+    // Orca: only part filaments are certain before slicing; process() checks the rest.
+    if (decouples_filaments_from_tools(this->full_print_config()) && m_filament_compaction.certain_count > nozzles)
+        return {too_many_filaments_error(m_filament_compaction.certain_count, nozzles)};
 
     if (nozzles < 2 && extruders.size() > 1) {
         auto ret = check_multi_filament_valid(*this);
@@ -3892,6 +3926,28 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
             if (m_tool_ordering.empty() || m_tool_ordering.last_extruder() == unsigned(-1))
                 throw Slic3r::SlicingError(L("The print is empty. The model is not printable with current print settings."));
 
+        }
+        // Orca: check the tools the G-code will command. Thrown before set_done so the step reruns.
+        if (decouples_filaments_from_tools(full_print_config())) {
+            const size_t nozzles = m_config.nozzle_diameter.size();
+            const std::vector<unsigned int> tools = this->emitted_tools();
+            // apply() rebuilds the compaction and reads the hint on the UI thread.
+            this->throw_if_canceled();
+            std::scoped_lock<std::mutex> lock(this->state_mutex());
+            if (tools.size() > nozzles)
+                throw Slic3r::SlicingError(too_many_filaments_error(tools.size(), nozzles));
+            if (!tools.empty() && tools.back() >= nozzles) {
+                std::vector<int> unprinted;
+                for (int slot : m_filament_compaction.used_slots)
+                    if (std::none_of(tools.begin(), tools.end(), [&](unsigned int tool) {
+                            return m_filament_compaction.project_slot_of_tool(int(tool)) == slot; }))
+                        unprinted.push_back(slot);
+                if (unprinted == m_filament_renumber_hint)
+                    // Already numbered last and still no fit; don't retry forever.
+                    throw Slic3r::SlicingError(L("Renumbering this plate's filaments did not fit them to the printer's tools."));
+                m_filament_renumber_hint = std::move(unprinted);
+                throw FilamentRenumberRequired(L("This plate's filaments were renumbered to fit the printer's tools. Slice again."));
+            }
         }
         this->set_done(psWipeTower);
         if (m_pipeline_plugin_active) run_pipeline_hook(SlicingPipelineStepPlugin::psWipeTower, nullptr);

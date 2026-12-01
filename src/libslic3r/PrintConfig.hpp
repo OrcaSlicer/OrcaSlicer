@@ -2671,6 +2671,9 @@ public:
     // state is considered changed from perspective of the undo/redo stack.
     void         reset() { m_data.clear(); touch(); }
 
+    // Orca: for a copy derived deterministically from rhs, so it doesn't read as changed.
+    void         mirror_timestamp_of(const ModelConfig &rhs) { m_timestamp = rhs.m_timestamp; }
+
     void         assign_config(const ModelConfig &rhs) {
         if (m_timestamp != rhs.m_timestamp) {
             m_data      = rhs.m_data;
@@ -2835,6 +2838,12 @@ double nozzle_diameter_for_filament(const PrintConfig& config, int filament_id, 
 // A profile has authored a map only when its length matches nozzle_count; otherwise the identity
 // is returned, the default upstream's printer sync starts from before it applies an authored map.
 ConfigOptionInts effective_physical_extruder_map(const ConfigOptionInts* explicit_pem, int nozzle_count);
+// True for a toolchanger: a non-Bambu printer with one filament per nozzle (>= 2 nozzles, not
+// single_extruder_multi_material). Its project filaments are numbered to tools per plate.
+bool decouples_filaments_from_tools(const ConfigBase& printer_config);
+// 1-based extruder per filament: i -> i+1 up to the nozzle count, then master_extruder_id. Callers
+// must agree, or every Print::apply sees a config diff.
+std::vector<int> non_bbl_identity_filament_extruder_map(const ConfigBase& config, size_t filament_count);
 
 } // namespace Slic3r
 
