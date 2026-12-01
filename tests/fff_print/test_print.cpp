@@ -1145,6 +1145,31 @@ TEST_CASE("Plate name reaches the G-code once G-code export is invalidated", "[P
     CHECK(regenerated.find("; Plate First") == std::string::npos);
 }
 
+TEST_CASE("Moving an object regenerates its supports only where they depend on the position", "[Print][Support]")
+{
+    const std::string support_type = GENERATE(as<std::string>{}, "tree(auto)", "normal(auto)");
+    CAPTURE(support_type);
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    // init_print turns gcode_comments on in its own copy, so the re-apply below differs in the position only.
+    config.set_deserialize_strict({ { "enable_support", 1 }, { "support_type", support_type }, { "gcode_comments", 1 } });
+    Print print;
+    Model model;
+    init_print({ TestMesh::overhang }, print, model, config);
+    print.process();
+    REQUIRE(print.objects().front()->is_step_done(posSupportMaterial));
+
+    // Tree supports follow the first instance only, so a copy beside it keeps them.
+    ModelInstance &instance = *model.objects.front()->instances.front();
+    model.objects.front()->add_instance(instance)->set_offset(instance.get_offset() + Vec3d(60., 0., 0.));
+    print.apply(model, config);
+    CHECK(print.objects().front()->is_step_done(posSupportMaterial));
+
+    instance.set_offset(instance.get_offset() + Vec3d(10., 0., 0.));
+    print.apply(model, config);
+    // Tree supports are clipped to the bed shape at the instance position, normal supports are not.
+    CHECK(print.objects().front()->is_step_done(posSupportMaterial) == (support_type == "normal(auto)"));
+}
+
 // The background thread drops its own export when an in-place edit of the file fails. The print's cancel
 // callback stops that thread and waits for it, so the invalidation must not call it.
 TEST_CASE("An export the background thread invalidates is written again without re-slicing", "[Print]")
@@ -3392,6 +3417,24 @@ TEST_CASE("An object takes the layer height limits of the extruder of its own fi
 {
     CHECK_THAT(slicing_parameters_on_filament(1).max_layer_height, Catch::Matchers::WithinAbs(0.32, EPSILON));
     CHECK_THAT(slicing_parameters_on_filament(2).max_layer_height, Catch::Matchers::WithinAbs(0.28, EPSILON));
+}
+
+// Supports printed with the object's filament list it twice before the filaments are deduplicated.
+TEST_CASE("A plate that prints a single filament leaves out the prime tower filament", "[Print][Regression]")
+{
+    DynamicPrintConfig config = multifilament_config(2, {
+        { "enable_prime_tower",         true },
+        { "wipe_tower_filament",        2 },
+        { "enable_support",             true },
+        { "support_filament",           0 },
+        { "support_interface_filament", 0 },
+    });
+    Model model;
+    Print print;
+    init_print({ cube(10) }, print, model, config);
+    CHECK(print.extruders() == std::vector<unsigned int>{ 0 });
+    // A single filament needs no prime tower, which is then turned off.
+    CHECK_FALSE(print.has_wipe_tower());
 }
 
 // The limits only bound a variable layer height, so with fixed 0.2 mm layers both objects share every layer.
