@@ -1153,6 +1153,26 @@ elseif (APPLE)
     endforeach ()
     find_library(SPARKLE Sparkle PATHS ${ORCA_SPARKLE_FRAMEWORK_DIRS} NO_DEFAULT_PATH)
     if (SPARKLE)
+        # The framework's own floor raises ours: dyld refuses to load a framework whose
+        # minimum is above the running system, so no LSMinimumSystemVersion we write can
+        # let a bundle linked against a newer one launch anywhere older. Read it from the
+        # framework and refuse the mismatch here, where the pin is the thing to change.
+        set(_orca_sparkle_plist "${SPARKLE}/Versions/Current/Resources/Info.plist")
+        if (EXISTS "${_orca_sparkle_plist}" AND CMAKE_OSX_DEPLOYMENT_TARGET)
+            file(READ "${_orca_sparkle_plist}" _orca_sparkle_plist_text)
+            # [^<] rather than a whitespace class: the key and its value sit on two
+            # lines with tabs between them.
+            string(REGEX MATCH
+                "<key>LSMinimumSystemVersion</key>[^<]*<string>([0-9.]+)</string>"
+                _orca_sparkle_min_match "${_orca_sparkle_plist_text}")
+            set(_orca_sparkle_min "${CMAKE_MATCH_1}")
+            if (_orca_sparkle_min AND CMAKE_OSX_DEPLOYMENT_TARGET VERSION_LESS _orca_sparkle_min)
+                message(FATAL_ERROR
+                    "The pinned Sparkle needs macOS ${_orca_sparkle_min}, but "
+                    "CMAKE_OSX_DEPLOYMENT_TARGET is ${CMAKE_OSX_DEPLOYMENT_TARGET}. "
+                    "Pin an older Sparkle in deps/deps-macos.cmake, or raise the deployment target.")
+            endif ()
+        endif ()
         target_link_libraries(libslic3r_gui ${SPARKLE})
         foreach (_orca_framework_dir IN LISTS ORCA_SPARKLE_FRAMEWORK_DIRS)
             target_compile_options(libslic3r_gui PRIVATE "-F${_orca_framework_dir}")

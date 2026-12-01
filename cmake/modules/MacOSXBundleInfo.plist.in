@@ -37,7 +37,7 @@
 	<key>SUScheduledCheckInterval</key>
 	<integer>86400</integer>
 	<key>LSMinimumSystemVersion</key>
-	<string>12.0</string>
+	<string>${CMAKE_OSX_DEPLOYMENT_TARGET}</string>
 	<key>ATSApplicationFontsPath</key>
   	<string>fonts/</string>
   <key>CFBundleURLTypes</key>

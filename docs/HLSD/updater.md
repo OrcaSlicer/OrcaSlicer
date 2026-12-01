@@ -365,6 +365,12 @@ cache holds, which is what makes a local rebuild cheap.
 - `DisplayVersion` in Apps & features lags: only an elevated run writes HKLM.
 - On macOS the update is whatever Sparkle does; a release that fails to regenerate the
   appcast is a release nobody is offered.
+- The macOS floor is the deployment target the build was configured with, not a number in
+  this file: the bundle's `LSMinimumSystemVersion` follows `CMAKE_OSX_DEPLOYMENT_TARGET`,
+  and CI builds with 10.15. Sparkle is pinned to 2.9.6 for that reason alone — 2.10 raised
+  the framework's own floor to macOS 12.0, and a framework dyld refuses to load raises the
+  application's floor with it. Configure reads the framework's floor and fails when the
+  deployment target is below it, so a Sparkle bump cannot silently drop macOS versions.
 - Sparkle cannot downgrade, so a Nightly user who switches to Stable stays on the nightly
   until a newer stable ships.
 - A build that starts and then crashes is not rolled back on Windows: `.old` is gone and
