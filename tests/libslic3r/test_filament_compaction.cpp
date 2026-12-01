@@ -85,6 +85,21 @@ TEST_CASE("A plate is renumbered whenever a used filament is not on its own tool
     CHECK(compaction_of(model_using(used), plain_config(8), tools).slot_of_tool == slot_of_tool);
 }
 
+TEST_CASE("A project filament maps to the tool the plate prints it from", "[FilamentCompaction]")
+{
+    const FilamentCompaction compaction = compaction_of(model_using({4, 7}), plain_config(8), 4);
+    REQUIRE(compaction.slot_of_tool == std::vector<int>{6, 1, 2, 3});
+    CHECK(compaction.tool_of_slot(6) == 0);
+    CHECK(compaction.tool_of_slot(3) == 3);
+    // A filament the plate does not print has no tool.
+    CHECK(compaction.tool_of_slot(0) == -1);
+
+    // Without renumbering every filament prints from the tool of its own number.
+    const FilamentCompaction identity;
+    CHECK(identity.tool_of_slot(0) == 0);
+    CHECK(identity.tool_of_slot(5) == 5);
+}
+
 TEST_CASE("A plate's manual map is honoured and a stray one in automatic mode is not", "[FilamentCompaction]")
 {
     const auto [mode, slot_of_tool] = GENERATE(table<FilamentMapMode, std::vector<int>>({

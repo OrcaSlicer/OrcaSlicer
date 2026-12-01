@@ -24,7 +24,7 @@ struct FilamentCompaction
     // How many used_slots are part filaments.
     size_t           certain_count = 0;
 
-    // The dense tool number that prints a project slot, or -1 when the plate doesn't use it.
+    // The tool that prints a project slot, or -1 when the plate doesn't use it.
     int  tool_of_slot(int slot_0based) const;
     // The 0-based project slot behind a g-code tool; tools outside the compaction are returned unchanged.
     int  project_slot_of_tool(int tool) const;

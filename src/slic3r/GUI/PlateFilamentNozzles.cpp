@@ -63,17 +63,8 @@ std::vector<PlateFilamentNozzlesPanel::Row> PlateFilamentNozzlesPanel::rows_of(c
     const Print* print = const_cast<PartPlate&>(plate).fff_print();
     if (print == nullptr)
         return rows;
-    const FilamentCompaction& compaction = print->filament_compaction();
-    // The Print's resolution dates from its last apply; a manual map set since then is what the
-    // next apply will pin, so show it as soon as it is set.
-    const std::vector<int> manual = plate.get_filament_map_mode() == FilamentMapMode::fmmManual ? plate.get_filament_maps() : std::vector<int>();
-    for (int slot : compaction.used_slots) {
-        int tool = compaction.slot_of_tool.empty() ? slot : compaction.tool_of_slot(slot);
-        if (size_t(slot) < manual.size() && manual[slot] >= 1)
-            tool = manual[slot] - 1;
-        if (tool >= 0)
-            rows.push_back({slot, tool});
-    }
+    for (int slot : print->filament_compaction().used_slots)
+        rows.push_back({slot, plate.tool_of_filament(slot)});
     return rows;
 }
 
