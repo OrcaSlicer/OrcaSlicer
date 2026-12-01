@@ -15,6 +15,7 @@
 #include <boost/log/trivial.hpp>
 
 #include <algorithm>
+#include <exception>
 #include <map>
 #include <memory>
 #include <mutex>
