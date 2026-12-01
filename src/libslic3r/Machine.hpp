@@ -21,6 +21,19 @@ struct Machine
     // a filament_mapping. When another printer needs it, it becomes a printer profile setting, as other
     // fixed hardware facts are, and stops depending on the vendor.
     bool groups_filaments_onto_nozzles() const { return is_bambu(); }
+    // The firmware selects a hotend from an explicit index, so the hotend placeholders hold a nozzle id
+    // only under a dynamic nozzle map and -1 otherwise; elsewhere they hold the extruder id.
+    bool selects_hotend_by_nozzle_group() const { return is_bambu(); }
+    // The timelapse path runs even when time_lapse_gcode is empty, and at a layer start it retracts
+    // first; elsewhere the option's text is inserted as it is.
+    bool always_runs_timelapse_gcode() const { return is_bambu(); }
+    // A first-layer scanner the print can switch on with scan_first_layer.
+    bool has_first_layer_scanner() const { return is_bambu(); }
+    // A spaghetti detector, switched on at the start; switching it off at the end also tells the
+    // camera the last layer is finished.
+    bool has_spaghetti_detector() const { return is_bambu(); }
+    // Several bed plate types without support_multi_bed_types being set.
+    bool always_has_multiple_bed_types() const { return is_bambu(); }
 
     bool operator==(const Machine &rhs) const { return family == rhs.family; }
     bool operator!=(const Machine &rhs) const { return !(*this == rhs); }

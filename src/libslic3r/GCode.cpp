@@ -35,6 +35,7 @@
 #include "I18N.hpp"
 #include "IMEXHelpers.hpp"
 #include "GCode.hpp"
+#include "Machine.hpp"
 #include <cstdio>
 #include "Exception.hpp"
 #include "LifecycleEvents.hpp"
@@ -227,16 +228,16 @@ static bool is_multi_nozzle_printer(const FullPrintConfig &config)
                        [](int v) { return v > 1; });
 }
 
-// current_hotend / next_hotend value. On a BBL printer: the real nozzle id only while the print uses a
-// dynamic nozzle map (a filament moves between nozzles across layers), else -1. Bambu firmware reads an
-// explicit hotend index as a request for the Filament Track Switch and rejects the job on a printer
-// without one. group_result may be null on slicing paths that don't populate it, which resolves to -1.
-// Any other printer has no firmware hotend selection and gets the filament's extruder index, whatever
-// its nozzle map, so existing custom G-code keeps its values.
+// current_hotend / next_hotend value. On a machine that selects the hotend by nozzle group: the real
+// nozzle id only while the print uses a dynamic nozzle map (a filament moves between nozzles across
+// layers), else -1. Bambu firmware reads an explicit hotend index as a request for the Filament Track
+// Switch and rejects the job on a printer without one. group_result may be null on slicing paths that
+// don't populate it, which resolves to -1. Any other printer has no firmware hotend selection and gets
+// the filament's extruder index, whatever its nozzle map, so existing custom G-code keeps its values.
 static int hotend_id_for_gcode_placeholder(const std::shared_ptr<MultiNozzleUtils::LayeredNozzleGroupResult> &group_result,
-                                           bool is_bbl_printer, int filament_id, int extruder_id, int layer_id = -1)
+                                           bool selects_hotend_by_nozzle_group, int filament_id, int extruder_id, int layer_id = -1)
 {
-    if (!is_bbl_printer)
+    if (!selects_hotend_by_nozzle_group)
         return extruder_id;
     if (group_result && group_result->is_support_dynamic_nozzle_map() && filament_id >= 0)
         return group_result->get_nozzle_id(filament_id, layer_id);
@@ -259,9 +260,9 @@ static int nozzle_id_for_gcode_placeholder(const std::shared_ptr<MultiNozzleUtil
 // as hotend_id_for_gcode_placeholder above; they differ from the layer-based helper only on the dynamic
 // path for a filament first used after layer 0.
 static int first_hotend_id_for_gcode_placeholder(const std::shared_ptr<MultiNozzleUtils::LayeredNozzleGroupResult> &group_result,
-                                                 bool is_bbl_printer, int filament_id, int extruder_id)
+                                                 bool selects_hotend_by_nozzle_group, int filament_id, int extruder_id)
 {
-    if (!is_bbl_printer)
+    if (!selects_hotend_by_nozzle_group)
         return extruder_id;
     if (group_result && group_result->is_support_dynamic_nozzle_map() && filament_id >= 0) {
         auto nozzle = group_result->get_first_nozzle_for_filament(filament_id);
@@ -1300,11 +1301,11 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
 
             config.set_key_value("previous_extruder", new ConfigOptionInt(old_filament_id));
             config.set_key_value("next_extruder", new ConfigOptionInt(new_filament_id));
-            const bool is_bbl_printer = gcodegen.m_print->is_BBL_printer();
+            const bool selects_hotend_by_nozzle_group = gcodegen.m_print->machine().selects_hotend_by_nozzle_group();
             config.set_key_value("current_hotend", new ConfigOptionInt(
-                hotend_id_for_gcode_placeholder(group_result, is_bbl_printer, old_filament_id, old_extruder_id, m_layer_idx)));
+                hotend_id_for_gcode_placeholder(group_result, selects_hotend_by_nozzle_group, old_filament_id, old_extruder_id, m_layer_idx)));
             config.set_key_value("next_hotend", new ConfigOptionInt(
-                hotend_id_for_gcode_placeholder(group_result, is_bbl_printer, new_filament_id, (int) gcodegen.get_extruder_id(new_filament_id), m_layer_idx)));
+                hotend_id_for_gcode_placeholder(group_result, selects_hotend_by_nozzle_group, new_filament_id, (int) gcodegen.get_extruder_id(new_filament_id), m_layer_idx)));
             config.set_key_value("current_nozzle_id", new ConfigOptionInt(old_nozzle_id));
             config.set_key_value("next_nozzle_id", new ConfigOptionInt(next_nozzle_id));
             config.set_key_value("current_filament_id", new ConfigOptionInt(old_filament_id));
@@ -1621,7 +1622,7 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
         gcodegen.placeholder_parser().set("current_nozzle_id",
             nozzle_id_for_gcode_placeholder(group_result, new_filament_id, new_extruder_id, m_layer_idx));
         gcodegen.placeholder_parser().set("current_hotend",
-            hotend_id_for_gcode_placeholder(group_result, gcodegen.m_print->is_BBL_printer(), new_filament_id, new_extruder_id, m_layer_idx));
+            hotend_id_for_gcode_placeholder(group_result, gcodegen.m_print->machine().selects_hotend_by_nozzle_group(), new_filament_id, new_extruder_id, m_layer_idx));
         {
             size_t fi = gcodegen.get_filament_config_index(new_filament_id);
             gcodegen.placeholder_parser().set("retraction_distance_when_cut", gcodegen.m_config.retraction_distances_when_cut.get_at(fi));
@@ -2779,6 +2780,11 @@ bool GCode::is_BBL_Printer()
     return false;
 }
 
+bool GCode::always_runs_timelapse_gcode() const
+{
+    return m_curr_print != nullptr && m_curr_print->machine().always_runs_timelapse_gcode();
+}
+
 WipeTowerType GCode::wipe_tower_type()
 {
     if (m_curr_print)
@@ -3527,6 +3533,8 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     DoExport::init_gcode_processor(print.config(), m_processor, print.get_layered_nozzle_group_result());
     set_mass_locator(m_processor, print);
     const bool is_bbl_printers = print.is_BBL_printer();
+    const bool selects_hotend_by_nozzle_group = print.machine().selects_hotend_by_nozzle_group();
+    const bool has_spaghetti_detector = print.machine().has_spaghetti_detector();
     const bool skip_config_block = print.config().gcode_skip_config_block;
     const PurgeTower &tower = print.purge_tower();
     m_calib_config.clear();
@@ -3866,7 +3874,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     first_non_support_hotends.reserve(first_non_support_filaments.size());
     for (int filament_id : first_non_support_filaments)
         first_non_support_hotends.push_back(filament_id < 0 ? -1 :
-            first_hotend_id_for_gcode_placeholder(group_result, is_bbl_printers, filament_id, (int) get_extruder_id(filament_id)));
+            first_hotend_id_for_gcode_placeholder(group_result, selects_hotend_by_nozzle_group, filament_id, (int) get_extruder_id(filament_id)));
 
     this->placeholder_parser().set("first_non_support_tools", new ConfigOptionInts(first_non_support_filaments));
     this->placeholder_parser().set("first_non_support_filaments", new ConfigOptionInts(first_non_support_filaments));
@@ -3874,11 +3882,11 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     this->placeholder_parser().set("initial_no_support_tool", initial_non_support_extruder_id);
     this->placeholder_parser().set("initial_no_support_extruder", initial_non_support_extruder_id);
     this->placeholder_parser().set("initial_no_support_hotend",
-        first_hotend_id_for_gcode_placeholder(group_result, is_bbl_printers, (int) initial_non_support_extruder_id,
+        first_hotend_id_for_gcode_placeholder(group_result, selects_hotend_by_nozzle_group, (int) initial_non_support_extruder_id,
                                               (int) get_extruder_id(initial_non_support_extruder_id)));
     this->placeholder_parser().set("current_extruder", initial_extruder_id);
     this->placeholder_parser().set("current_hotend",
-        first_hotend_id_for_gcode_placeholder(group_result, is_bbl_printers, (int) initial_extruder_id, extruder_id));
+        first_hotend_id_for_gcode_placeholder(group_result, selects_hotend_by_nozzle_group, (int) initial_extruder_id, extruder_id));
     this->placeholder_parser().set("current_filament_id", (int) initial_extruder_id);
     this->placeholder_parser().set("current_extruder_id", extruder_id);
     this->placeholder_parser().set("current_nozzle_id",
@@ -4777,7 +4785,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
         file.write(gcode);
     } else {
         //BBS: open spaghetti detector
-        if (is_bbl_printers) {
+        if (has_spaghetti_detector) {
             // if (print.config().spaghetti_detector.value)
             file.write("M981 S1 P20000 ;open spaghetti detector\n");
         }
@@ -4983,7 +4991,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     //BBS: make sure the additional fan is closed when end
     if(m_config.auxiliary_fan.value)
         file.write(m_writer.set_additional_fan(0, m_config.sync_auxiliary_fan_to_second_fan.value));
-    if (is_bbl_printers) {
+    if (has_spaghetti_detector) {
         //BBS: close spaghetti detector
         //Note: M981 is also used to tell xcam the last layer is finished, so we need always send it even if spaghetti option is disabled.
         //if (print.config().spaghetti_detector.value)
@@ -7085,7 +7093,7 @@ LayerResult GCode::process_layer(
     m_farthest_point_timelapse.inserted_this_layer = false;
 
     bool need_insert_timelapse_gcode_for_traditional = false;
-    if ((!m_wipe_tower || !m_wipe_tower->enable_timelapse_print()) && (is_BBL_Printer() || !m_config.time_lapse_gcode.value.empty())) {
+    if ((!m_wipe_tower || !m_wipe_tower->enable_timelapse_print()) && (always_runs_timelapse_gcode() || !m_config.time_lapse_gcode.value.empty())) {
         need_insert_timelapse_gcode_for_traditional = ((is_i3_printer && !m_spiral_vase) || is_multi_extruder);
     }
 
@@ -7111,7 +7119,7 @@ LayerResult GCode::process_layer(
     m_layer = &layer;
     m_object_layer_over_raft = false;
 
-    if (!need_insert_timelapse_gcode_for_traditional && !m_config.time_lapse_gcode.value.empty() && !is_BBL_Printer()) {
+    if (!need_insert_timelapse_gcode_for_traditional && !m_config.time_lapse_gcode.value.empty() && !always_runs_timelapse_gcode()) {
         const DynamicConfig config = timelapse_gcode_config(print, print_z, most_used_extruder, &m_printed_objects, false);
         gcode += this->placeholder_parser_process("time_lapse_gcode",
              print.config().time_lapse_gcode.value, m_writer.filament()->id(), &config)
@@ -7256,7 +7264,7 @@ LayerResult GCode::process_layer(
         const auto plr_mode = print.config().enable_power_loss_recovery.value;
         gcode += m_writer.enable_power_loss_recovery(plr_mode);
 
-        if (print.is_BBL_printer()) {
+        if (print.machine().has_first_layer_scanner()) {
             // BBS: open first layer inspection at second layer
             if (print.config().scan_first_layer.value) {
                 // BBS: retract first to avoid droping when scan model
@@ -7794,7 +7802,7 @@ LayerResult GCode::process_layer(
     // With farthest-point-is-photo-head active, the snapshot is deferred to the inline _extrude
     // hook / layer-end fallback, so skip the layer-start placement here. The extra clause is inert (true)
     // whenever the subsystem is off → pre-existing behavior byte-for-byte.
-    if (!need_insert_timelapse_gcode_for_traditional  && is_BBL_Printer()
+    if (!need_insert_timelapse_gcode_for_traditional  && always_runs_timelapse_gcode()
         && !m_spiral_vase_layer
         && !(m_farthest_point_timelapse.enabled && m_farthest_point_timelapse.farthest_is_photo_head)) { // Equivalent to the timelapse gcode placed in layer_change_gcode
         if (FILAMENT_CONFIG(retract_when_changing_layer)) {
@@ -11862,7 +11870,7 @@ std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bo
         this->placeholder_parser().set("current_nozzle_id",
             nozzle_id_for_gcode_placeholder(m_print->get_layered_nozzle_group_result(), (int) new_filament_id, new_extruder_id, m_layer_index));
         this->placeholder_parser().set("current_hotend",
-            hotend_id_for_gcode_placeholder(m_print->get_layered_nozzle_group_result(), m_print->is_BBL_printer(), (int) new_filament_id,
+            hotend_id_for_gcode_placeholder(m_print->get_layered_nozzle_group_result(), m_print->machine().selects_hotend_by_nozzle_group(), (int) new_filament_id,
                                             new_extruder_id, m_layer_index));
         {
             size_t fi = get_filament_config_index(new_filament_id);
@@ -12119,9 +12127,9 @@ std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bo
     dyn_config.set_key_value("previous_extruder", new ConfigOptionInt(old_filament_id));
     dyn_config.set_key_value("next_extruder", new ConfigOptionInt((int)new_filament_id));
     dyn_config.set_key_value("current_hotend", new ConfigOptionInt(
-        hotend_id_for_gcode_placeholder(group_result, m_print->is_BBL_printer(), old_filament_id, old_extruder_id, m_layer_index)));
+        hotend_id_for_gcode_placeholder(group_result, m_print->machine().selects_hotend_by_nozzle_group(), old_filament_id, old_extruder_id, m_layer_index)));
     dyn_config.set_key_value("next_hotend", new ConfigOptionInt(
-        hotend_id_for_gcode_placeholder(group_result, m_print->is_BBL_printer(), (int) new_filament_id, new_extruder_id, m_layer_index)));
+        hotend_id_for_gcode_placeholder(group_result, m_print->machine().selects_hotend_by_nozzle_group(), (int) new_filament_id, new_extruder_id, m_layer_index)));
     dyn_config.set_key_value("current_nozzle_id", new ConfigOptionInt(old_nozzle_id));
     dyn_config.set_key_value("next_nozzle_id", new ConfigOptionInt(next_nozzle_id));
     dyn_config.set_key_value("current_filament_id", new ConfigOptionInt(old_filament_id));
@@ -12308,7 +12316,7 @@ std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bo
 
     this->placeholder_parser().set("current_extruder", new_filament_id);
     this->placeholder_parser().set("current_hotend",
-        hotend_id_for_gcode_placeholder(group_result, m_print->is_BBL_printer(), (int) new_filament_id, new_extruder_id, m_layer_index));
+        hotend_id_for_gcode_placeholder(group_result, m_print->machine().selects_hotend_by_nozzle_group(), (int) new_filament_id, new_extruder_id, m_layer_index));
     // Orca: keep the global current-tool identity coherent for later contexts (see append_tcr).
     this->placeholder_parser().set("current_filament_id", (int) new_filament_id);
     this->placeholder_parser().set("current_extruder_id", new_extruder_id);
