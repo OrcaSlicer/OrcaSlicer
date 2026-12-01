@@ -9470,3 +9470,24 @@ TEST_CASE("The cloud diff force-emits a disabled override only where the cloud w
     // An ironing override defaults to nil: an absent key stays nil, so it is not sent.
     CHECK(key_values.count("filament_ironing_flow") == 0);
 }
+
+TEST_CASE("Preset::normalize keeps a filament past the printer's nozzle count", "[Preset]")
+{
+    // Five filaments on a four-nozzle printer: a fifth filament_settings_id cut here comes back as a
+    // "(project)" preset when the project loads.
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_key_value("single_extruder_multi_material", new ConfigOptionBool(false));
+    config.set_key_value("nozzle_diameter", new ConfigOptionFloats({0.4, 0.4, 0.4, 0.4}));
+    config.set_key_value("filament_diameter", new ConfigOptionFloats({1.75, 1.75, 1.75, 1.75, 1.75}));
+    config.set_key_value("filament_settings_id", new ConfigOptionStrings({"F1", "F2", "F3", "F4", "F5"}));
+    config.set_key_value("filament_type", new ConfigOptionStrings({"PLA", "PLA", "PLA", "PLA", "PETG"}));
+
+    Preset::normalize(config);
+
+    const auto &ids = config.option<ConfigOptionStrings>("filament_settings_id")->values;
+    REQUIRE(ids.size() == 5);
+    CHECK(ids[4] == "F5");
+    REQUIRE(config.option<ConfigOptionStrings>("filament_type")->values.size() == 5);
+    CHECK(config.option<ConfigOptionStrings>("filament_type")->values[4] == "PETG");
+    CHECK(config.option<ConfigOptionFloats>("nozzle_diameter")->values.size() == 4);
+}
