@@ -1,0 +1,82 @@
+{
+	"type": "filament",
+	"name": "PrintaLot PETG-CF @BBL H2DP",
+	"inherits": "PrintaLot PETG-CF @base",
+	"from": "system",
+	"setting_id": "tYYtnDz6OOrOcE7J",
+	"instantiation": "true",
+	"fan_cooling_layer_time": [
+		"30"
+	],
+	"fan_max_speed": [
+		"40",
+		"40"
+	],
+	"fan_min_speed": [
+		"5",
+		"5"
+	],
+	"filament_change_length": [
+		"10"
+	],
+	"filament_cooling_before_tower": [
+		"10",
+		"10"
+	],
+	"filament_end_gcode": [
+		"; filament end gcode \n"
+	],
+	"filament_extruder_variant": [
+		"Direct Drive Standard",
+		"Direct Drive High Flow"
+	],
+	"filament_flush_temp_fast": [
+		"0",
+		"0"
+	],
+	"filament_max_volumetric_speed": [
+		"11.5",
+		"11.5"
+	],
+	"filament_pre_cooling_temperature_nc": [
+		"0",
+		"0"
+	],
+	"filament_preheat_temperature_delta": [
+		"10",
+		"10"
+	],
+	"filament_prime_volume": [
+		"45"
+	],
+	"filament_prime_volume_nc": [
+		"60"
+	],
+	"filament_ramming_travel_time_nc": [
+		"0",
+		"0"
+	],
+	"filament_start_gcode": [
+		"; filament start gcode\n"
+	],
+	"filament_tower_interface_print_temp": [
+		"-1"
+	],
+	"long_retractions_when_ec": [
+		"1",
+		"1"
+	],
+	"retraction_distances_when_ec": [
+		"10",
+		"10"
+	],
+	"slow_down_min_speed": [
+		"10",
+		"10"
+	],
+	"compatible_printers": [
+		"Bambu Lab H2D Pro 0.4 nozzle",
+		"Bambu Lab H2D Pro 0.6 nozzle",
+		"Bambu Lab H2D Pro 0.8 nozzle"
+	]
+}

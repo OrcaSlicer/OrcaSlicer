@@ -1,0 +1,67 @@
+{
+	"type": "filament",
+	"name": "PrintaLot PETG-CF @BBL A2L",
+	"inherits": "PrintaLot PETG-CF @base",
+	"from": "system",
+	"setting_id": "k93xCwJBBEyhyB3y",
+	"instantiation": "true",
+	"fan_max_speed": [
+		"30"
+	],
+	"fan_min_speed": [
+		"0"
+	],
+	"filament_change_length": [
+		"10"
+	],
+	"filament_cooling_before_tower": [
+		"0"
+	],
+	"filament_end_gcode": [
+		"; filament end gcode \n\n"
+	],
+	"filament_extruder_variant": [
+		"Direct Drive Standard"
+	],
+	"filament_flush_temp_fast": [
+		"255"
+	],
+	"filament_max_volumetric_speed": [
+		"8"
+	],
+	"filament_pre_cooling_temperature_nc": [
+		"0"
+	],
+	"filament_preheat_temperature_delta": [
+		"0"
+	],
+	"filament_prime_volume": [
+		"45"
+	],
+	"filament_prime_volume_nc": [
+		"60"
+	],
+	"filament_ramming_travel_time_nc": [
+		"0"
+	],
+	"filament_start_gcode": [
+		""
+	],
+	"filament_tower_interface_print_temp": [
+		"-1"
+	],
+	"long_retractions_when_ec": [
+		"0"
+	],
+	"overhang_fan_speed": [
+		"90"
+	],
+	"retraction_distances_when_ec": [
+		"0"
+	],
+	"compatible_printers": [
+		"Bambu Lab A2L 0.4 nozzle",
+		"Bambu Lab A2L 0.6 nozzle",
+		"Bambu Lab A2L 0.8 nozzle"
+	]
+}

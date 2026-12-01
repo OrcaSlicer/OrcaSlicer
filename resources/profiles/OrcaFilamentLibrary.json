@@ -1,6 +1,6 @@
 {
 	"name": "OrcaFilamentLibrary",
-	"version": "02.04.00.26",
+	"version": "02.04.00.27",
 	"force_update": "0",
 	"description": "Orca Filament Library",
 	"filament_list": [
@@ -635,6 +635,10 @@
 		{
 			"name": "PrintaLot PETG @base",
 			"sub_path": "filament/Printalot/PrintaLot PETG @base.json"
+		},
+		{
+			"name": "PrintaLot PETG-CF @base",
+			"sub_path": "filament/Printalot/PrintaLot PETG-CF @base.json"
 		},
 		{
 			"name": "Recycling Fabrik rPETG @base",
@@ -2511,6 +2515,58 @@
 		{
 			"name": "PrintaLot PETG @BBL X2D 0.4 nozzle",
 			"sub_path": "filament/Printalot/BBL/PrintaLot PETG @BBL X2D 0.4 nozzle.json"
+		},
+		{
+			"name": "PrintaLot PETG-CF @BBL A1",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PETG-CF @BBL A1.json"
+		},
+		{
+			"name": "PrintaLot PETG-CF @BBL A1M",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PETG-CF @BBL A1M.json"
+		},
+		{
+			"name": "PrintaLot PETG-CF @BBL A2L",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PETG-CF @BBL A2L.json"
+		},
+		{
+			"name": "PrintaLot PETG-CF @BBL H2C",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PETG-CF @BBL H2C.json"
+		},
+		{
+			"name": "PrintaLot PETG-CF @BBL H2C 0.4 nozzle",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PETG-CF @BBL H2C 0.4 nozzle.json"
+		},
+		{
+			"name": "PrintaLot PETG-CF @BBL H2D",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PETG-CF @BBL H2D.json"
+		},
+		{
+			"name": "PrintaLot PETG-CF @BBL H2DP",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PETG-CF @BBL H2DP.json"
+		},
+		{
+			"name": "PrintaLot PETG-CF @BBL H2S",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PETG-CF @BBL H2S.json"
+		},
+		{
+			"name": "PrintaLot PETG-CF @BBL P1P",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PETG-CF @BBL P1P.json"
+		},
+		{
+			"name": "PrintaLot PETG-CF @BBL P2S",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PETG-CF @BBL P2S.json"
+		},
+		{
+			"name": "PrintaLot PETG-CF @BBL X1C",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PETG-CF @BBL X1C.json"
+		},
+		{
+			"name": "PrintaLot PETG-CF @BBL X2D",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PETG-CF @BBL X2D.json"
+		},
+		{
+			"name": "PrintaLot PETG-CF @BBL X2D 0.4 nozzle",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PETG-CF @BBL X2D 0.4 nozzle.json"
 		},
 		{
 			"name": "Recycling Fabrik rPETG @System",
