@@ -137,9 +137,6 @@
 	"retract_lift_enforce": [
 		"All Surfaces"
 	],
-	"retraction_distances_when_cut": [
-		"0"
-	],
 	"scan_first_layer": "0",
 	"support_air_filtration": "0",
 	"support_chamber_temp_control": "0",
