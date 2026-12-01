@@ -295,6 +295,9 @@ ObjectList::ObjectList(wxWindow* parent) :
             wxGetApp().plater()->deselect_all();
         }
         else {
+            // A click in the list opens the paint tool again, also on the painted modifier already selected.
+            // Refreshes of the same selection call selection_changed() directly, so they keep the gizmo in use.
+            m_painted_modifier_id = ObjectID();
             selection_changed();
         }
 #ifndef __WXMSW__
@@ -4042,6 +4045,9 @@ void ObjectList::part_selection_changed()
                     const ModelVolume *volume = (*m_objects)[obj_idx]->volumes[volume_id];
                     enable_manipulation       = !((*m_objects)[obj_idx]->is_cut() && (volume->is_cut_connector() || volume->is_model_part()));
                     // Open the paint tool once per selection: a refresh of the same selection must neither switch away
+                    // from the gizmo in use nor reopen a closed tool, while a click in the list forgets the selection to
+                    // open it again. Remember the selection only once the tool has opened, so that a later refresh retries
+                    // when the scene selection could not host the tool yet.
                     if (volume->is_painted_modifier() && GetSelectedItemsCount() == 1 && (volume->id() == last_painted_modifier_id || open_painted_modifier_tool(*volume)))
                         m_painted_modifier_id = volume->id();
                 }
