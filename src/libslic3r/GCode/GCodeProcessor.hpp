@@ -653,6 +653,8 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
             Total_Wipe_Tower_Cost_Placeholder,
             Total_Wipe_Tower_Filament_Placeholder,
             Outer_Overhang_Wall,
+            Scarf_Seam_Start,
+            Scarf_Seam_End,
         };
 
         static const std::string& reserved_tag(ETags tag) { return s_IsBBLPrinter ? Reserved_Tags[static_cast<unsigned char>(tag)] : Reserved_Tags_compatible[static_cast<unsigned char>(tag)]; }

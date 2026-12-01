@@ -8780,14 +8780,20 @@ std::string GCode::extrude_loop(const ExtrusionLoop&                       loop_
         ExtrusionLoopSloped new_loop(paths, seam_gap, slope_min_length, slope_max_segment_length, start_slope_ratio, loop.loop_role());
         new_loop.clip_slope(seam_gap);
 
-        // Then extrude it
+        // The clipping can remove a whole ramp on a short perimeter.
+        const bool mark_scarf_seam = !new_loop.starts.empty() && !new_loop.ends.empty();
         for (const ExtrusionPath* path : new_loop.get_all_paths()) {
-            gcode += this->_extrude(*path, description, speed_for_path(*path));
+            // Scarf seams are disabled on belt printers, so these paths never need to be cut into belt bands.
+            gcode += this->_extrude_piece(*path, description, speed_for_path(*path),
+                                         mark_scarf_seam && path == &new_loop.starts.front());
             // Orca: Adaptive PA - dont adapt PA after the first pultipath extrusion is completed
             // as we have already set the PA value to the average flow over the totality of the path
             // in the first extrude move
             m_multi_flow_segment_path_pa_set = true;
         }
+
+        if (mark_scarf_seam)
+            gcode += ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Scarf_Seam_End) + "\n";
 
         // Fix path for wipe
         if (!new_loop.ends.empty()) {
@@ -9471,7 +9477,7 @@ ExtrusionPaths GCode::belt_cut_at_band_edges(const ExtrusionPath &path, std::vec
     return pieces;
 }
 
-std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &path_description, double speed)
+std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &path_description, double speed, bool begin_scarf_seam)
 {
     std::string gcode;
 
@@ -10001,6 +10007,11 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
         gcode += buf;
     }
     
+    // The nozzle is at the clipped scarf start after travel and unretraction. Keep the tag
+    // before PA_CHANGE so Adaptive PA can still read the line immediately after its own tag.
+    if (begin_scarf_seam)
+        gcode += ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Scarf_Seam_Start) + "\n";
+
     // Orca: Dynamic PA
     // Post processor flag generation code segment when option to emit only at role changes is enabled
     // Variables published to the post processor:

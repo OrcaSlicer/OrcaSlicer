@@ -2065,6 +2065,56 @@ TEST_CASE("Sequential printing publishes the nozzle group result", "[Print][Mult
     }
 }
 
+TEST_CASE("G-code brackets each printed scarf with endpoint tags", "[Print][Seam]")
+{
+    const bool scarf = GENERATE(false, true);
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "initial_layer_print_height", 0.2 },
+        { "layer_height",                0.2 },
+        { "wall_loops",                   1 },
+        { "seam_slope_type",              scarf ? "external" : "none" },
+        { "seam_slope_conditional",       false },
+        { "seam_slope_entire_loop",       false },
+        { "seam_slope_min_length",        10. },
+        { "seam_slope_start_height",     0. },
+        { "use_relative_e_distances",    true },
+    });
+    const std::string gcode = slice({ make_cube(20., 20., 1.) }, config);
+    REQUIRE(!gcode.empty());
+
+    int layer = 0;
+    int pairs = 0;
+    float z = 0.f;
+    bool active = false;
+    bool ramp = false;
+    GCodeReader reader;
+    reader.parse_buffer(gcode, [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        if (line.raw() == ";LAYER_CHANGE" || line.raw() == "; CHANGE_LAYER") {
+            CHECK_FALSE(active);
+            ++layer;
+        } else if (line.raw() == ";SCARF_SEAM_START") {
+            CHECK(layer > 1);
+            CHECK_FALSE(active);
+            active = true;
+            ramp = false;
+        } else if (line.raw() == ";SCARF_SEAM_END") {
+            CHECK(active);
+            CHECK(ramp);
+            active = false;
+            ++pairs;
+        }
+        if (line.cmd_is("G1") && line.has_z()) {
+            if (active && line.has_e() && line.e() > 0.f && line.dist_XY(self) > EPSILON && line.z() > z)
+                ramp = true;
+            z = line.z();
+        }
+    });
+    CHECK_FALSE(active);
+    CHECK(layer == 5);
+    CHECK(pairs == (scarf ? 4 : 0));
+}
+
 // A scarf joint starts one layer height below the layer and ramps up along the
 // wall. On a tilted belt that start is a step backwards along the belt axis, into
 // the previous layer's wall at the seam: 0.283 mm per 0.2 mm layer at 45 degrees.
