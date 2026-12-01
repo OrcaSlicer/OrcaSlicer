@@ -4101,7 +4101,7 @@ void GUI_App::ensure_oss_network_plugin()
         if (existing.empty()) {
             boost::nowide::ofstream out(obn_conf.string(), std::ios::binary);
             if (out) {
-                out << "# Open Bamboo Networking Configuration\n"
+                out << "# persano's Bamboo Network Plugin Configuration\n"
                     << "# Option B: Cloud mode without Developer Mode\n";
                 for (const char* d : kObnDefaults) out << d << '\n';
                 out.close();

@@ -970,7 +970,7 @@ void PluginAuditManager::add_keyword_exempt_filename(const std::string& filename
 std::vector<std::string> PluginAuditManager::default_keyword_exempt_filenames()
 {
     // Exact names the keyword deny above must not fire on. The keyword exists to keep plugins
-    // out of configuration files that can carry secrets; obn.conf is the Open Bamboo networking
+    // out of configuration files that can carry secrets; obn.conf is persano's Bamboo Network
     // plugin's own operational config (block_cloud, log keys, PEM paths -- paths, not material),
     // holds no secrets, and is maintained at install time by that plugin's ensure_obn_conf()
     // (open_bambu_networking.py). Without this exemption the "conf" keyword denied it before the

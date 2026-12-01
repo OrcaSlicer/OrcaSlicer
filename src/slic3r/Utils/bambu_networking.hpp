@@ -452,7 +452,7 @@ inline const char* get_latest_network_version() {
     return AVAILABLE_NETWORK_VERSIONS[0].version;
 }
 
-// True when version ends with .99 (convention for Open Bamboo Networking OSS builds)
+// True when version ends with .99 (convention for persano's Bamboo Network plugin OSS builds)
 inline bool is_oss_plugin_version(const std::string& version) {
     const auto pos = version.find_last_of('.');
     return pos != std::string::npos && version.substr(pos + 1) == "99";
