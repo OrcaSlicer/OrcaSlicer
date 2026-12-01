@@ -1,6 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "slic3r/GUI/DeviceCore/DevSyncCompat.h"
@@ -40,73 +41,80 @@ SyncSwitch plan(SyncAction action, const std::string& vendor, const std::string&
     return s;
 }
 
+// The plan with the app's default nozzle, 0.4, for a printer that reports `name` as its own.
+SyncSwitch plan_for(const SyncCompatibility& compat, bool preset_model_known, const std::string& id, float diameter,
+                    const std::vector<SyncModelOffer>& offers, const std::string& name = {})
+{
+    return plan_sync_switch(compat, preset_model_known, id, name, diameter, "0.4", offers);
+}
+
 } // namespace
 
 TEST_CASE("A printer of the preset's model keeps the best-effort sync", "[DeviceManager]")
 {
-    CHECK(plan_sync_switch(SyncCompatibility{}, true, "BL-P001", 0.4f, offers_with_n2s({"0.4"})) == SyncSwitch{});
+    CHECK(plan_for(SyncCompatibility{}, true, "BL-P001", 0.4f, offers_with_n2s({"0.4"})) == SyncSwitch{});
 }
 
 TEST_CASE("A printer that differs only in its agent keeps the best-effort sync", "[DeviceManager]")
 {
     SyncCompatibility c;
     c.agent_mismatch = true;
-    CHECK(plan_sync_switch(c, true, "BL-P001", 0.4f, offers_with_n2s({"0.4"})) == SyncSwitch{});
+    CHECK(plan_for(c, true, "BL-P001", 0.4f, offers_with_n2s({"0.4"})) == SyncSwitch{});
 }
 
 TEST_CASE("A printer that reports no model keeps the best-effort sync", "[DeviceManager]")
 {
     SyncCompatibility c;
     c.unidentified_model = true;
-    CHECK(plan_sync_switch(c, true, "", 0.4f, offers_with_n2s({"0.4"})) == SyncSwitch{});
+    CHECK(plan_for(c, true, "", 0.4f, offers_with_n2s({"0.4"})) == SyncSwitch{});
 }
 
 TEST_CASE("A model no installed profile knows and no vendor offers keeps the best-effort sync", "[DeviceManager]")
 {
     SyncCompatibility c;
     c.unknown_model = true;
-    CHECK(plan_sync_switch(c, true, "N7", 0.4f, offers_with_n2s({})) == SyncSwitch{});
+    CHECK(plan_for(c, true, "N7", 0.4f, offers_with_n2s({})) == SyncSwitch{});
 }
 
 TEST_CASE("A preset whose model is unknown keeps the best-effort sync for a model no installed profile knows", "[DeviceManager]")
 {
     SyncCompatibility c;
     c.unknown_model = true;
-    CHECK(plan_sync_switch(c, false, "N2S", 0.4f, offers_with_n2s({})) == SyncSwitch{});
+    CHECK(plan_for(c, false, "N2S", 0.4f, offers_with_n2s({})) == SyncSwitch{});
 }
 
 TEST_CASE("A different model installed with the printer's nozzle switches to that preset", "[DeviceManager]")
 {
-    CHECK(plan_sync_switch(model_mismatch(), true, "N2S", 0.6f, offers_with_n2s({"0.4", "0.6"})) ==
+    CHECK(plan_for(model_mismatch(), true, "N2S", 0.6f, offers_with_n2s({"0.4", "0.6"})) ==
           plan(SyncAction::Switch, "BBL", "Bambu Lab A1", "0.6"));
     // The model is found by its profile model id too.
-    CHECK(plan_sync_switch(model_mismatch(), true, "Bambu Lab A1", 0.6f, offers_with_n2s({"0.4", "0.6"})) ==
+    CHECK(plan_for(model_mismatch(), true, "Bambu Lab A1", 0.6f, offers_with_n2s({"0.4", "0.6"})) ==
           plan(SyncAction::Switch, "BBL", "Bambu Lab A1", "0.6"));
 }
 
 TEST_CASE("A different model installed without the printer's nozzle switches to its default nozzle", "[DeviceManager]")
 {
-    CHECK(plan_sync_switch(model_mismatch(), true, "N2S", 0.8f, offers_with_n2s({"0.2", "0.4"})) ==
+    CHECK(plan_for(model_mismatch(), true, "N2S", 0.8f, offers_with_n2s({"0.2", "0.4"})) ==
           plan(SyncAction::Switch, "BBL", "Bambu Lab A1", "0.4"));
     // The default variant is not installed either: the first installed one.
-    CHECK(plan_sync_switch(model_mismatch(), true, "N2S", 0.8f, offers_with_n2s({"0.6", "0.2"})) ==
+    CHECK(plan_for(model_mismatch(), true, "N2S", 0.8f, offers_with_n2s({"0.6", "0.2"})) ==
           plan(SyncAction::Switch, "BBL", "Bambu Lab A1", "0.6"));
     // No nozzle reported: the default.
-    CHECK(plan_sync_switch(model_mismatch(), true, "N2S", 0.f, offers_with_n2s({"0.6", "0.4"})) ==
+    CHECK(plan_for(model_mismatch(), true, "N2S", 0.f, offers_with_n2s({"0.6", "0.4"})) ==
           plan(SyncAction::Switch, "BBL", "Bambu Lab A1", "0.4"));
 }
 
 TEST_CASE("A different model that is not installed is installed with the printer's nozzle", "[DeviceManager]")
 {
-    CHECK(plan_sync_switch(model_mismatch(), true, "N2S", 0.2f, offers_with_n2s({})) ==
+    CHECK(plan_for(model_mismatch(), true, "N2S", 0.2f, offers_with_n2s({})) ==
           plan(SyncAction::Install, "BBL", "Bambu Lab A1", "0.2"));
     // A model of a vendor no installed profile has is unknown to the classification, but a vendor offers it.
     SyncCompatibility c;
     c.unknown_model = true;
     c.agent_mismatch = true;
-    CHECK(plan_sync_switch(c, true, "N2S", 0.f, offers_with_n2s({})) == plan(SyncAction::Install, "BBL", "Bambu Lab A1", "0.4"));
+    CHECK(plan_for(c, true, "N2S", 0.f, offers_with_n2s({})) == plan(SyncAction::Install, "BBL", "Bambu Lab A1", "0.4"));
     // A nozzle the model does not offer: the default.
-    CHECK(plan_sync_switch(model_mismatch(), true, "N2S", 1.0f, offers_with_n2s({})) ==
+    CHECK(plan_for(model_mismatch(), true, "N2S", 1.0f, offers_with_n2s({})) ==
           plan(SyncAction::Install, "BBL", "Bambu Lab A1", "0.4"));
 }
 
@@ -114,12 +122,34 @@ TEST_CASE("A vendor with the model installed wins over one without", "[DeviceMan
 {
     std::vector<SyncModelOffer> offers = offers_with_n2s({});
     offers.push_back(offer("Clone", "Clone A1", "N2S", {"0.4"}, {"0.4"}));
-    CHECK(plan_sync_switch(model_mismatch(), true, "N2S", 0.4f, offers) == plan(SyncAction::Switch, "Clone", "Clone A1", "0.4"));
+    CHECK(plan_for(model_mismatch(), true, "N2S", 0.4f, offers) == plan(SyncAction::Switch, "Clone", "Clone A1", "0.4"));
 }
 
 TEST_CASE("A different model no vendor offers keeps the best-effort sync", "[DeviceManager]")
 {
-    CHECK(plan_sync_switch(model_mismatch(), true, "C13", 0.4f, offers_with_n2s({"0.4"})) == SyncSwitch{});
+    CHECK(plan_for(model_mismatch(), true, "C13", 0.4f, offers_with_n2s({"0.4"})) == SyncSwitch{});
     // A model offered with no nozzle variant cannot be installed or selected.
-    CHECK(plan_sync_switch(model_mismatch(), true, "X", 0.4f, {offer("V", "M", "X", {}, {})}) == SyncSwitch{});
+    CHECK(plan_for(model_mismatch(), true, "X", 0.4f, {offer("V", "M", "X", {}, {})}) == SyncSwitch{});
+}
+
+TEST_CASE("The default nozzle is 0.4 where the model offers it, not the first listed", "[DeviceManager]")
+{
+    const std::vector<SyncModelOffer> h2s = {offer("BBL", "Bambu Lab H2S", "O1S", {"0.2", "0.4", "0.6", "0.8"}, {})};
+    CHECK(plan_for(model_mismatch(), true, "O1S", 0.f, h2s) == plan(SyncAction::Install, "BBL", "Bambu Lab H2S", "0.4"));
+    const std::vector<SyncModelOffer> h2s_installed = {offer("BBL", "Bambu Lab H2S", "O1S", {"0.2", "0.4", "0.6"}, {"0.2", "0.4"})};
+    CHECK(plan_for(model_mismatch(), true, "O1S", 0.f, h2s_installed) == plan(SyncAction::Switch, "BBL", "Bambu Lab H2S", "0.4"));
+    // A model without 0.4: its first.
+    const std::vector<SyncModelOffer> fine = {offer("V", "Fine", "F1", {"0.25", "0.6"}, {})};
+    CHECK(plan_for(model_mismatch(), true, "F1", 0.f, fine) == plan(SyncAction::Install, "V", "Fine", "0.25"));
+}
+
+TEST_CASE("Of two models sharing an id, the one the printer names wins, else the first listed", "[DeviceManager]")
+{
+    const std::vector<SyncModelOffer> shared = {offer("Snapmaker", "Snapmaker Artisan", "797581801", {"0.4"}, {}),
+                                                offer("Snapmaker", "Snapmaker U1", "797581801", {"0.4"}, {})};
+    CHECK(plan_for(model_mismatch(), true, "797581801", 0.4f, shared, "snapmaker u1") ==
+          plan(SyncAction::Install, "Snapmaker", "Snapmaker U1", "0.4"));
+    CHECK(plan_for(model_mismatch(), true, "797581801", 0.4f, shared) == plan(SyncAction::Install, "Snapmaker", "Snapmaker Artisan", "0.4"));
+    CHECK(plan_for(model_mismatch(), true, "797581801", 0.4f, shared, "Something else") ==
+          plan(SyncAction::Install, "Snapmaker", "Snapmaker Artisan", "0.4"));
 }
