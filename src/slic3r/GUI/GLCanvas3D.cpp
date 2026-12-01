@@ -65,6 +65,7 @@
 #include <cstdint>
 #include <functional>
 #include <wx/colour.h>
+#include <wx/cursor.h>
 #include <wx/mousestate.h>
 #include <string_view>
 #include "slic3r/GUI/Selection.hpp"
@@ -5628,6 +5629,8 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
             m_canvas->SetFocus();
         m_mouse.position = evt.Leaving() ? Vec2d(-1.0, -1.0) : pos.cast<double>();
         m_tooltip.set_in_imgui(true);
+        // a gizmo that hides the cursor on the model must not leave it hidden over a panel
+        set_cursor(Standard);
 
         // ORCA keep tracking mouse position while drag active and cursor not in window bounds
         const bool imgui_dragging_active = (GImGui != nullptr && ImGui::GetIO().MouseDown[0] && GImGui->ActiveId != 0) || m_navigator_dragging;
@@ -7177,6 +7180,7 @@ void GLCanvas3D::set_cursor(ECursorType type)
         {
         case Standard: { m_canvas->SetCursor(*wxSTANDARD_CURSOR); break; }
         case Cross: { m_canvas->SetCursor(*wxCROSS_CURSOR); break; }
+        case Hidden: { m_canvas->SetCursor(wxCursor(wxCURSOR_BLANK)); break; }
         }
 
         m_cursor_type = type;

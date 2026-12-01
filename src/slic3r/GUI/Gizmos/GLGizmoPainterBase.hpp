@@ -405,6 +405,8 @@ protected:
 
     bool on_is_activable() const override;
     bool render_follows_cursor() const override;
+    // Whether the brush would be drawn with the mouse at this canvas position.
+    bool is_on_model(const Vec2d& mouse_position) const;
     bool on_is_selectable() const override;
     void on_load(cereal::BinaryInputArchive& ar) override;
     void on_save(cereal::BinaryOutputArchive& ar) const override {}
