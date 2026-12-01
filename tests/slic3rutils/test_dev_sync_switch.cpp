@@ -165,3 +165,55 @@ TEST_CASE("Of two models sharing an id, the one the printer names wins, else the
     CHECK(plan_for(model_mismatch(), true, "797581801", 0.4f, shared, "Something else") ==
           plan(SyncAction::Install, "Snapmaker", "Snapmaker Artisan", "0.4"));
 }
+
+TEST_CASE("A sync stops for a printer of another agent whose model cannot be found", "[DeviceManager]")
+{
+    // No model reported, as a Qidi printer through its own agent under a Bambu preset.
+    SyncCompatibility unidentified;
+    unidentified.unidentified_model = true;
+    unidentified.agent_mismatch     = true;
+    CHECK(sync_model_unfound(unidentified, false));
+    CHECK(sync_model_unfound(unidentified, true));
+
+    // A model no profile knows, with no switch or install planned; one planned switches instead.
+    SyncCompatibility unknown;
+    unknown.unknown_model  = true;
+    unknown.agent_mismatch = true;
+    CHECK(sync_model_unfound(unknown, false));
+    CHECK_FALSE(sync_model_unfound(unknown, true));
+}
+
+TEST_CASE("A sync keeps the best-effort question for a model that cannot be found through the preset's own agent", "[DeviceManager]")
+{
+    // As a Klipper printer that reports no model under its own Moonraker preset.
+    for (bool SyncCompatibility::*field : {&SyncCompatibility::unidentified_model, &SyncCompatibility::unknown_model}) {
+        SyncCompatibility c;
+        c.*field = true;
+        CHECK_FALSE(sync_model_unfound(c, false));
+        c.extruder_count_mismatch = true;
+        CHECK_FALSE(sync_model_unfound(c, false));
+    }
+}
+
+TEST_CASE("A sync keeps the best-effort question for an agent-only or extruder-count-only difference", "[DeviceManager]")
+{
+    SyncCompatibility agent;
+    agent.agent_mismatch = true;
+    CHECK_FALSE(sync_model_unfound(agent, false));
+    SyncCompatibility extruders;
+    extruders.extruder_count_mismatch = true;
+    CHECK_FALSE(sync_model_unfound(extruders, false));
+    CHECK_FALSE(sync_model_unfound(model_mismatch(), false));
+}
+
+TEST_CASE("A sync stops where Print and Send block a model that cannot be found", "[DeviceManager]")
+{
+    // The same agent rule as print_blocked(): stopped exactly where an unreported or unknown model blocks a print.
+    for (bool agent_mismatch : {false, true})
+        for (bool SyncCompatibility::*field : {&SyncCompatibility::unidentified_model, &SyncCompatibility::unknown_model}) {
+            SyncCompatibility c;
+            c.*field         = true;
+            c.agent_mismatch = agent_mismatch;
+            CHECK(sync_model_unfound(c, false) == print_blocked(c));
+        }
+}
