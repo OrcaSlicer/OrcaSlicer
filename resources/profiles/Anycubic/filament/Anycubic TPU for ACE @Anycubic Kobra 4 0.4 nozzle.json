@@ -27,9 +27,6 @@
 	"enable_pressure_advance": [
 		"1"
 	],
-	"filament_adhesiveness_category": [
-		"600"
-	],
 	"filament_retract_before_wipe": [
 		"0%"
 	],

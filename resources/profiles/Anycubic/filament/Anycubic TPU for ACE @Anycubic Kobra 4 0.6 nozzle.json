@@ -12,10 +12,10 @@
 	"filament_max_volumetric_speed": [
 		"8"
 	],
-	"filament_adhesiveness_category": [
-		"600"
-	],
 	"slow_down_layer_time": [
 		"10"
+	],
+	"temperature_vitrification": [
+		"60"
 	]
 }

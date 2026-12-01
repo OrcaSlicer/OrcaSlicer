@@ -32,8 +32,5 @@
 	],
 	"internal_bridge_fan_speed": [
 		"-1"
-	],
-	"temperature_vitrification": [
-		"60"
 	]
 }

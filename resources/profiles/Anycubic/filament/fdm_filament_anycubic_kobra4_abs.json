@@ -201,5 +201,8 @@
 	],
 	"textured_plate_temp_initial_layer": [
 		"100"
+	],
+	"nozzle_temperature_range_low": [
+		"230"
 	]
 }

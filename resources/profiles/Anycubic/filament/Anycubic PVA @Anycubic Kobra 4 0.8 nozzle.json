@@ -8,8 +8,5 @@
 	"instantiation": "true",
 	"compatible_printers": [
 		"Anycubic Kobra 4 0.8 nozzle"
-	],
-	"filament_adhesiveness_category": [
-		"100"
 	]
 }

@@ -26,5 +26,11 @@
 	],
 	"pressure_advance": [
 		"0.1"
+	],
+	"nozzle_temperature_range_low": [
+		"230"
+	],
+	"nozzle_temperature_range_high": [
+		"270"
 	]
 }

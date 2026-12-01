@@ -12,19 +12,22 @@
 	"additional_cooling_fan_speed": [
 		"60"
 	],
-	"filament_adhesiveness_category": [
-		"0"
-	],
 	"hot_plate_temp": [
-		"35"
+		"45"
 	],
 	"hot_plate_temp_initial_layer": [
-		"35"
+		"45"
 	],
 	"textured_plate_temp": [
-		"35"
+		"45"
 	],
 	"textured_plate_temp_initial_layer": [
-		"35"
+		"45"
+	],
+	"cool_plate_temp": [
+		"30"
+	],
+	"cool_plate_temp_initial_layer": [
+		"30"
 	]
 }

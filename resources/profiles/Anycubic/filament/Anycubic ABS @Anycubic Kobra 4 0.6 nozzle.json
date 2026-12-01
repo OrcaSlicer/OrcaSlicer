@@ -18,9 +18,6 @@
 	"during_print_exhaust_fan_speed": [
 		"0"
 	],
-	"nozzle_temperature_range_low": [
-		"230"
-	],
 	"pressure_advance": [
 		"0.036"
 	]

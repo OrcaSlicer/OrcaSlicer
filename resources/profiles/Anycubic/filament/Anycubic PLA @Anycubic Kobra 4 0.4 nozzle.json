@@ -33,13 +33,7 @@
 	"nozzle_temperature": [
 		"220"
 	],
-	"nozzle_temperature_range_high": [
-		"230"
-	],
 	"pressure_advance": [
 		"0.034"
-	],
-	"temperature_vitrification": [
-		"54"
 	]
 }

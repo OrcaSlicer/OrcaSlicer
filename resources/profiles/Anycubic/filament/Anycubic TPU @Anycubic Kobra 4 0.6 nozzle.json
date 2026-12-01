@@ -10,15 +10,21 @@
 		"Anycubic Kobra 4 0.6 nozzle"
 	],
 	"hot_plate_temp": [
-		"35"
+		"45"
 	],
 	"hot_plate_temp_initial_layer": [
-		"35"
+		"45"
 	],
 	"textured_plate_temp": [
-		"35"
+		"45"
 	],
 	"textured_plate_temp_initial_layer": [
-		"35"
+		"45"
+	],
+	"cool_plate_temp": [
+		"30"
+	],
+	"cool_plate_temp_initial_layer": [
+		"30"
 	]
 }
