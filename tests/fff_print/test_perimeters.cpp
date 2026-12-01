@@ -1790,3 +1790,104 @@ TEST_CASE("Changing the brim updates the wall order of the first layer", "[Perim
     REQUIRE(before != fresh);
     CHECK(after == fresh);
 }
+
+namespace {
+
+// A 20x20x4mm block with a 4x12mm pocket from z=1 up through the top, `wall` mm behind the +X face.
+Print &pocketed_block(Print &print, Model &model, const DynamicPrintConfig &config, double wall)
+{
+    ModelObject *object = model.add_object();
+    object->name = "pocketed_block.stl";
+    object->add_volume(make_cube(20., 20., 4.), ModelVolumeType::MODEL_PART, false);
+    TriangleMesh pocket = make_cube(4., 12., 4.);
+    pocket.translate(float(20. - wall - 4.), 4.f, 1.f);
+    object->add_volume(std::move(pocket), ModelVolumeType::NEGATIVE_VOLUME, false);
+    object->add_instance();
+    object->ensure_on_bed();
+
+    print.auto_assign_extruders(object);
+    print.apply(model, config);
+    print.validate();
+    print.set_status_silent();
+    print.process();
+    return print;
+}
+
+// Every setting the pocket walls below are measured against. With 0.4mm outer walls a wall under about 0.6mm holds
+// one outer wall line: Classic draws it as a thin wall, Arachne as an odd wall.
+DynamicPrintConfig pocket_config(const char *wall_generator)
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "wall_generator",             wall_generator },
+        { "wall_loops",                 2 },
+        { "wall_sequence",              "inner wall/outer wall" },
+        { "layer_height",               0.2 },
+        { "initial_layer_print_height", 0.2 },
+        { "nozzle_diameter",            "0.4" },
+        { "outer_wall_line_width",      0.4 },
+        { "inner_wall_line_width",      0.45 },
+        { "detect_thin_wall",           true },
+        { "min_feature_size",           "25%" },
+        { "min_bead_width",             "85%" },
+        { "only_one_wall_top",          false },
+        { "only_one_wall_first_layer",  false },
+        { "brim_type",                  "no_brim" },
+        { "overhang_reverse",           false },
+    });
+    return config;
+}
+
+} // namespace
+
+// A pocket closer behind a face than two outer walls leaves room for one outer wall line there. That line joins the
+// outside into one outer wall loop, and the pocket's other sides keep an outer wall of their own.
+TEST_CASE("A face too thin for two outer walls keeps one outer wall loop round the outside", "[Perimeters]")
+{
+    const double wall           = GENERATE(0.35, 0.45, 0.55);
+    const char  *wall_generator = GENERATE("classic", "arachne");
+    CAPTURE(wall, wall_generator);
+
+    Print print;
+    Model model;
+    pocketed_block(print, model, pocket_config(wall_generator), wall);
+
+    size_t pocket_layers = 0;
+    for (const Layer *layer : print.objects().front()->layers()) {
+        // Clear of the pocket's floor and the top layer.
+        if (layer->print_z < 1.3 || layer->print_z > 3.9)
+            continue;
+        CAPTURE(layer->print_z);
+        ++ pocket_layers;
+        REQUIRE(layer->lslices.size() == 1);
+        REQUIRE(layer->lslices.front().holes.size() == 1);
+        const BoundingBox pocket = get_extents(layer->lslices.front().holes.front());
+
+        // Outer wall loops round the outside, and of those the ones with the pocket inside them.
+        size_t      outside             = 0;
+        size_t      outside_with_pocket = 0;
+        BoundingBox pocket_walls;
+        for (const LayerRegion *region : layer->regions())
+            for (const ExtrusionEntity *entity : region->perimeters.flatten().entities) {
+                if (entity->inset_idx != 0)
+                    continue;
+                if (! entity->is_loop()) {
+                    Points points;
+                    entity->collect_points(points);
+                    pocket_walls.merge(points);
+                } else if (const ExtrusionLoop *loop = static_cast<const ExtrusionLoop*>(entity); (loop->loop_role() & elrHole) == 0) {
+                    ++ outside;
+                    if (loop->polygon().contains(pocket.center()))
+                        ++ outside_with_pocket;
+                }
+            }
+        REQUIRE(outside == 1);
+        CHECK(outside_with_pocket == 1);
+        REQUIRE(pocket_walls.defined);
+        CHECK(pocket_walls.min.x() < pocket.min.x());
+        CHECK(pocket_walls.min.y() < pocket.min.y());
+        CHECK(pocket_walls.max.y() > pocket.max.y());
+    }
+    // 1.4mm to 3.8mm at 0.2mm layers.
+    CHECK(pocket_layers == 13);
+}

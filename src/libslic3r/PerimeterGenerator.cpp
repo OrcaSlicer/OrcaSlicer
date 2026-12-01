@@ -29,6 +29,7 @@
 #include <iterator>
 #include <map>
 #include <memory>
+#include <optional>
 #include <unordered_map>
 #include <tuple>
 #include <unordered_set>
@@ -127,8 +128,173 @@ static bool detect_steep_overhang(const PrintRegionConfig *config,
     return false;
 }
 
+/// ORCA: where a thin wall's line meets the outer loop round a hole and the outside, see docs/HLSD/outer-wall-join.md.
+struct OuterWallJoin
+{
+    size_t seg_a, seg_b;
+    Point  a, b;
+    bool   outside_a_to_b;
+};
+
+// The nearest point of a closed loop and its segment, from loop[i] to the next point.
+static std::pair<size_t, Point> nearest_on_loop(const Points &loop, const Point &p)
+{
+    std::pair<size_t, Point> best{ 0, loop.front() };
+    double                   best_d2 = std::numeric_limits<double>::max();
+    for (size_t i = 0; i < loop.size(); ++ i) {
+        const Vec2d  a  = loop[i].cast<double>();
+        const Vec2d  v  = loop[(i + 1) % loop.size()].cast<double>() - a;
+        const double l2 = v.squaredNorm();
+        const Vec2d  f  = a + (l2 > 0. ? std::clamp((p.cast<double>() - a).dot(v) / l2, 0., 1.) : 0.) * v;
+        if (const double d2 = (f - p.cast<double>()).squaredNorm(); d2 < best_d2) {
+            best_d2 = d2;
+            best    = { i, Point(f) };
+        }
+    }
+    return best;
+}
+
+// A closed loop's elements, without the repeated end, from `from` on segment seg_from forward to `to` on seg_to.
+template<class Loop, class PointOf>
+static Loop loop_arc(const Loop &loop, size_t seg_from, const typename Loop::value_type &from, size_t seg_to,
+                     const typename Loop::value_type &to, PointOf point_of)
+{
+    Loop       out{ from };
+    const auto dist2 = [&](const typename Loop::value_type &e) {
+        return (point_of(e) - point_of(loop[seg_from])).template cast<double>().squaredNorm();
+    };
+    if (seg_from != seg_to || dist2(to) < dist2(from))
+        for (size_t i = (seg_from + 1) % loop.size();; i = (i + 1) % loop.size()) {
+            out.push_back(loop[i]);
+            if (i == seg_to)
+                break;
+        }
+    out.push_back(to);
+    return out;
+}
+
+static std::optional<OuterWallJoin> find_outer_wall_join(const Points &loop, const Points &line, const Polygons &holes, double max_gap)
+{
+    if (holes.empty() || loop.size() < 3 || line.size() < 2 || line.front() == line.back())
+        return std::nullopt;
+    const auto [seg_a, a] = nearest_on_loop(loop, line.front());
+    const auto [seg_b, b] = nearest_on_loop(loop, line.back());
+    if ((a - line.front()).cast<double>().norm() > max_gap || (b - line.back()).cast<double>().norm() > max_gap)
+        return std::nullopt;
+    const auto same   = [](const Point &p) -> const Point & { return p; };
+    Polygon    a_to_b = Polygon(loop_arc(loop, seg_a, a, seg_b, b, same));
+    Polygon    b_to_a = Polygon(loop_arc(loop, seg_b, b, seg_a, a, same));
+    if (std::min(Polyline(a_to_b.points).length(), Polyline(b_to_a.points).length()) <= max_gap)
+        return std::nullopt;
+    a_to_b.points.insert(a_to_b.points.end(), line.rbegin(), line.rend());
+    b_to_a.points.insert(b_to_a.points.end(), line.begin(), line.end());
+    const bool     outside_a_to_b = std::abs(a_to_b.area()) > std::abs(b_to_a.area());
+    const Polygon &hole_side      = outside_a_to_b ? b_to_a : a_to_b;
+    // A line past a ledge on the outside has island, not a hole, between it and the loop.
+    if (std::none_of(holes.begin(), holes.end(), [&hole_side](const Polygon &hole) { return hole_side.contains(hole.first_point()); }))
+        return std::nullopt;
+    return OuterWallJoin{ seg_a, seg_b, a, b, outside_a_to_b };
+}
+
+// ORCA: joins a classic thin wall into the outer loop and returns the hole's side.
+static std::optional<ExtrusionPaths> join_thin_wall(ExtrusionLoop &loop, const ThickPolyline &thin_wall, const Polygons &holes, const Flow &flow)
+{
+    const std::optional<OuterWallJoin> join = find_outer_wall_join(loop.polygon().points, thin_wall.points, holes, double(flow.scaled_width()));
+    if (! join)
+        return std::nullopt;
+    loop.split_at(join->a, false);
+    const Point                           a  = loop.first_point();
+    const ExtrusionLoop::ClosestPathPoint at = loop.get_closest_path_and_point(join->b, false);
+    Point                                 b  = at.foot_pt;
+    const ExtrusionPath                  &split = loop.paths[at.path_idx];
+    Polyline3                             to_b, from_b;
+    split.polyline.split_at(b, &to_b, &from_b);
+    ExtrusionPaths a_to_b(loop.paths.begin(), loop.paths.begin() + at.path_idx);
+    ExtrusionPaths b_to_a(loop.paths.begin() + at.path_idx + 1, loop.paths.end());
+    if (to_b.is_valid())
+        a_to_b.emplace_back(std::move(to_b), split);
+    if (from_b.is_valid())
+        b_to_a.insert(b_to_a.begin(), ExtrusionPath(std::move(from_b), split));
+
+    ThickPolyline line = thin_wall;
+    if (join->outside_a_to_b)
+        line.reverse();
+    const Point &from = join->outside_a_to_b ? b : a;
+    const Point &to   = join->outside_a_to_b ? a : b;
+    if (line.first_point() != from) {
+        const coordf_t width = line.width.front();
+        line.points.insert(line.points.begin(), from);
+        line.width.insert(line.width.begin(), 2, width);
+    }
+    if (line.last_point() != to) {
+        const coordf_t width = line.width.back();
+        line.points.push_back(to);
+        line.width.insert(line.width.end(), 2, width);
+    }
+    ExtrusionPaths &outside = join->outside_a_to_b ? a_to_b : b_to_a;
+    append(outside, thick_polyline_to_extrusion_paths_2(line, erExternalPerimeter, flow, float(scale_(0.05))));
+    loop.paths = std::move(outside);
+    loop.untextured.reset();
+    return std::move(join->outside_a_to_b ? b_to_a : a_to_b);
+}
+
+// ORCA: joins Arachne's odd outer walls into the outer loop. The hole's side takes the line's place, no longer odd.
+static void join_odd_outer_walls(Arachne::VariableWidthLines &outer_walls, const Polygons &holes, double max_gap)
+{
+    if (holes.empty())
+        return;
+    using Junctions     = std::vector<Arachne::ExtrusionJunction>;
+    const auto point_of = [](const Arachne::ExtrusionJunction &junction) -> const Point & { return junction.p; };
+    const auto dedup    = [](Junctions &junctions) {
+        junctions.erase(std::unique(junctions.begin(), junctions.end(),
+                                    [](const Arachne::ExtrusionJunction &l, const Arachne::ExtrusionJunction &r) { return l.p == r.p; }),
+                        junctions.end());
+    };
+    for (Arachne::ExtrusionLine &line : outer_walls) {
+        if (line.is_closed || ! line.is_odd || line.size() < 2)
+            continue;
+        Points line_points;
+        for (const Arachne::ExtrusionJunction &junction : line.junctions)
+            line_points.push_back(junction.p);
+        for (Arachne::ExtrusionLine &loop : outer_walls) {
+            if (! loop.is_closed || loop.size() < 4 || ! loop.is_contour())
+                continue;
+            const Junctions junctions(loop.junctions.begin(), std::prev(loop.junctions.end()));
+            Points          loop_points;
+            for (const Arachne::ExtrusionJunction &junction : junctions)
+                loop_points.push_back(junction.p);
+            const std::optional<OuterWallJoin> join = find_outer_wall_join(loop_points, line_points, holes, max_gap);
+            if (! join)
+                continue;
+            const auto junction_at = [&junctions](size_t seg, const Point &p) {
+                const Arachne::ExtrusionJunction &j0  = junctions[seg];
+                const Arachne::ExtrusionJunction &j1  = junctions[(seg + 1) % junctions.size()];
+                const double                      len = (j1.p - j0.p).cast<double>().norm();
+                const double                      t   = len > 0. ? (p - j0.p).cast<double>().norm() / len : 0.;
+                return Arachne::ExtrusionJunction(p, coord_t(std::lround(double(j0.w) + t * double(j1.w - j0.w))), j0.perimeter_index);
+            };
+            const Arachne::ExtrusionJunction a       = junction_at(join->seg_a, join->a);
+            const Arachne::ExtrusionJunction b       = junction_at(join->seg_b, join->b);
+            Junctions                        a_to_b  = loop_arc(junctions, join->seg_a, a, join->seg_b, b, point_of);
+            Junctions                        b_to_a  = loop_arc(junctions, join->seg_b, b, join->seg_a, a, point_of);
+            Junctions                       &outside = join->outside_a_to_b ? a_to_b : b_to_a;
+            if (join->outside_a_to_b)
+                outside.insert(outside.end(), line.junctions.rbegin(), line.junctions.rend());
+            else
+                outside.insert(outside.end(), line.junctions.begin(), line.junctions.end());
+            outside.push_back(outside.front());
+            dedup(outside);
+            loop.junctions = std::move(outside);
+            line.junctions = std::move(join->outside_a_to_b ? b_to_a : a_to_b);
+            line.is_odd    = false;
+            dedup(line.junctions);
+            break;
+        }
+    }
+}
+
 static ExtrusionEntityCollection traverse_loops(const PerimeterGenerator &perimeter_generator, const PerimeterGeneratorLoops &loops, ThickPolylines &thin_walls,
-    bool &steep_overhang_contour, bool &steep_overhang_hole)
+    bool &steep_overhang_contour, bool &steep_overhang_hole, const Polygons *island_holes = nullptr)
 {
     // loops is an arrayref of ::Loop objects
     // turn each one into an ExtrusionLoop object
@@ -261,6 +427,7 @@ static ExtrusionEntityCollection traverse_loops(const PerimeterGenerator &perime
         coll.append(std::move(extrusion_loop));
     }
 
+    std::vector<std::vector<ExtrusionPaths>> hole_sides(loops.size());
     // Append thin walls to the nearest-neighbor search (only for first iteration)
     if (! thin_walls.empty()) {
         // Orca: apply fuzzy skin to thin walls as well
@@ -278,6 +445,21 @@ static ExtrusionEntityCollection traverse_loops(const PerimeterGenerator &perime
             // Then convert the result back to ThickPolyline
             thin_wall = Arachne::to_thick_polyline(el);
         }
+
+        // ORCA: coll.entities[i] is loops[i] only while no loop was skipped.
+        if (island_holes != nullptr && ! island_holes->empty() && coll.entities.size() == loops.size())
+            for (size_t i = 0; i < loops.size(); ++ i) {
+                if (! loops[i].is_external() || ! loops[i].is_contour)
+                    continue;
+                for (auto it = thin_walls.begin(); it != thin_walls.end();) {
+                    if (std::optional<ExtrusionPaths> hole_side = join_thin_wall(*static_cast<ExtrusionLoop*>(coll.entities[i]), *it,
+                                                                                 *island_holes, perimeter_generator.ext_perimeter_flow)) {
+                        hole_sides[i].emplace_back(std::move(*hole_side));
+                        it = thin_walls.erase(it);
+                    } else
+                        ++ it;
+                }
+            }
 
         variable_width(thin_walls, erExternalPerimeter, perimeter_generator.ext_perimeter_flow, coll.entities);
         thin_walls.clear();
@@ -317,6 +499,12 @@ static ExtrusionEntityCollection traverse_loops(const PerimeterGenerator &perime
             } else {
                 out.entities.emplace_back(eloop);
                 out.append(std::move(children.entities));
+            }
+            for (ExtrusionPaths &paths : hole_sides[idx.first]) {
+                ExtrusionMultiPath hole_side;
+                hole_side.paths     = std::move(paths);
+                hole_side.inset_idx = 0;
+                out.append(std::move(hole_side));
             }
         }
     }
@@ -1854,7 +2042,8 @@ void PerimeterGenerator::process_classic()
                 steep_overhang_contour = true;
                 steep_overhang_hole    = true;
             }
-            ExtrusionEntityCollection entities = traverse_loops(*this, contours.front(), thin_walls, steep_overhang_contour, steep_overhang_hole);
+            ExtrusionEntityCollection entities = traverse_loops(*this, contours.front(), thin_walls, steep_overhang_contour, steep_overhang_hole,
+                                                                &surface.expolygon.holes);
             // All walls are counter-clockwise initially, so we don't need to reorient it if that's what we want
             if (config->overhang_reverse) {
                 reorient_perimeters(entities, steep_overhang_contour, steep_overhang_hole,
@@ -2888,6 +3077,9 @@ void PerimeterGenerator::process_arachne()
             //PS
 
             loop_number = int(perimeters.size()) - 1;
+
+            if (! perimeters.empty())
+                join_odd_outer_walls(perimeters.front(), surface.expolygon.holes, double(bead_width_0));
 
             #ifdef ARACHNE_DEBUG
             {
