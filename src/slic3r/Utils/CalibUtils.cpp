@@ -1809,6 +1809,8 @@ bool CalibUtils::process_and_store_3mf(Model *model, const DynamicPrintConfig &f
 
     store_params.export_plate_idx = 0;
     store_params.thumbnail_data = thumbnails;
+    // The calibration print is sliced as a Bambu printer.
+    store_params.machine = Machine::from_bambu_flag(true);
 
 
     store_params.strategy = SaveStrategy::Silence | SaveStrategy::WithGcode | SaveStrategy::SplitModel | SaveStrategy::SkipModel;

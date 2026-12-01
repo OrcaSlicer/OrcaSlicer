@@ -7150,6 +7150,7 @@ int CLI::run(int argc, char **argv)
                         else {
                             if (pre_check && (partplate_list.get_plate_count() > 1)) //continue to next plate directly
                                 continue;
+                            m_sliced_machine = Machine::from_bambu_flag(is_bbl_vendor_preset);
                             try {
                                 std::string outfile_final;
                                 BOOST_LOG_TRIVIAL(info) << "start Print::process for partplate "<<index+1 << std::endl;
@@ -8500,6 +8501,7 @@ bool CLI::export_project(Model *model, std::string& path, PlateDataPtrs &partpla
     store_params.id_bboxes = plate_bboxes;
     store_params.strategy = SaveStrategy::Silence|SaveStrategy::WithGcode|SaveStrategy::SplitModel|SaveStrategy::UseLoadedId|SaveStrategy::ShareMesh;
     store_params.export_plate_idx = plate_to_export;
+    store_params.machine = m_sliced_machine;
     if (minimum_save)
         store_params.strategy = store_params.strategy | SaveStrategy::SkipModel;
 

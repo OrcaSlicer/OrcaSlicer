@@ -21673,6 +21673,7 @@ int Plater::export_3mf(const boost::filesystem::path& output_path, SaveStrategy 
 
     for (ModelObject *model_object : p->model.objects)
         model_object->sync_painted_modifiers();
+    store_params.machine = Machine::from_bambu_flag(wxGetApp().preset_bundle->is_bbl_vendor());
     bool store_result = Slic3r::store_bbs_3mf(store_params);
     // reset designed info
     if (!has_design_info)
