@@ -15,9 +15,7 @@ add_subdirectory(stb_dxt)     # Header-only STB DXT compression library
 # Static libraries
 add_subdirectory(Shiny)
 add_subdirectory(admesh)
-add_subdirectory(clipper)
 add_subdirectory(clipper2)
-add_subdirectory(expat)
 add_subdirectory(glu-libtess)
 add_subdirectory(hidapi)
 add_subdirectory(hints)        # Hints library with utility executable
@@ -27,6 +25,7 @@ add_subdirectory(libigl)
 add_subdirectory(libnest2d)
 add_subdirectory(mcut)
 add_subdirectory(md4c)
+add_subdirectory(mdns)
 add_subdirectory(miniz)
 add_subdirectory(minilzo)
 add_subdirectory(qhull)

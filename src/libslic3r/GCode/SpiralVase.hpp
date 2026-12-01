@@ -1,8 +1,12 @@
 #ifndef slic3r_SpiralVase_hpp_
 #define slic3r_SpiralVase_hpp_
 
-#include "../libslic3r.h"
 #include "../GCodeReader.hpp"
+#include "libslic3r/PrintConfig.hpp"
+#include <cstddef>
+#include <string>
+#include <vector>
+#include "libslic3r/Config.hpp"
 
 namespace Slic3r {
 
@@ -22,6 +26,10 @@ public:
         m_reader.z() = (float)m_config.z_offset;
         m_reader.apply_config(m_config);
         m_previous_layer = NULL;
+        m_smooth_spiral = config.spiral_mode_smooth.value;
+        m_starting_flow_ratio = float(config.spiral_starting_flow_ratio.value);
+        m_finishing_flow_ratio = float(config.spiral_finishing_flow_ratio.value);
+        m_filter_short_extrusions = true;
     };
 
     void 		enable(bool en) {
