@@ -1668,15 +1668,7 @@ SCENARIO("Belt: the first travel does not lift through the uninitialised origin"
 SCENARIO("Belt: start-gcode prepare-stage moves keep their real Z", "[GCode][belt]")
 {
     // Belt printers are non-Bambu, so the G-code uses the "compatible" reserved
-    // tags ("TYPE:" for the extrusion role). The processor selects the tag table
-    // from the static s_IsBBLPrinter flag, so mirror the belt-printer setting here
-    // (saved/restored so test ordering stays unaffected).
-    struct BBLPrinterGuard {
-        bool prev = GCodeProcessor::s_IsBBLPrinter;
-        BBLPrinterGuard()  { GCodeProcessor::s_IsBBLPrinter = false; }
-        ~BBLPrinterGuard() { GCodeProcessor::s_IsBBLPrinter = prev; }
-    } bbl_guard;
-
+    // tags ("TYPE:" for the extrusion role) and the processor is set up the same way.
     GIVEN("A belt G-code whose start sequence travels to a high machine Z before the first extrusion") {
         // The leading "; belt_slice_rotation_angle = 45" header sets belt_tilt_angle
         // (parsed before the body), enabling the belt code path. ;TYPE:Custom before
@@ -1695,6 +1687,7 @@ SCENARIO("Belt: start-gcode prepare-stage moves keep their real Z", "[GCode][bel
             "G1 X46 Y0.3 Z50 E0.05\n";   // first extrusion, same Z as the approach
 
         GCodeProcessor processor;
+        processor.set_machine(Machine::from_bambu_flag(false));
         processor.process_buffer(gcode);
         const GCodeProcessorResult& result = processor.get_result();
 

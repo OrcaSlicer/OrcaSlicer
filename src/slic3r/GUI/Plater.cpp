@@ -39,6 +39,7 @@
 #include "libslic3r/FlushVolCalc.hpp"
 #include "libslic3r/Point.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
+#include "libslic3r/Machine.hpp"
 #include "libslic3r/Technologies.hpp"
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/PrintBase.hpp"
@@ -19066,6 +19067,7 @@ void Plater::load_gcode(const wxString& filename)
     try
     {
         GCodeProcessor::s_IsBBLPrinter = wxGetApp().preset_bundle->is_bbl_vendor();
+        processor.set_machine(Machine::from_bambu_flag(wxGetApp().preset_bundle->is_bbl_vendor()));
         processor.process_file(filename.ToUTF8().data());
     }
     catch (const std::exception& ex)
