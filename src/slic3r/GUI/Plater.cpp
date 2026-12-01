@@ -3560,8 +3560,9 @@ std::vector<wxString> Sidebar::priv::sync_report(const MachineObject *obj)
     const std::vector<ExtruderSyncState> states       = compare_sync(obj);
     const bool                           single       = states.size() == 1;
     bool                                 ams_unsynced = false;
-    // Nothing could be compared, so nothing can be claimed as synced.
-    if (states.empty() && m_sync_skip == SyncSkip::None)
+    // No nozzle could be compared, so none can be claimed as synced.
+    if (m_sync_skip == SyncSkip::None &&
+        std::none_of(states.begin(), states.end(), [](const ExtruderSyncState &state) { return state.nozzle_reported; }))
         lines.push_back(_L("The printer's nozzle information was not available, so the nozzles were not synced."));
     for (size_t i = 0; i < states.size(); ++i) {
         const ExtruderSyncState &state = states[i];
@@ -7378,7 +7379,7 @@ std::map<int, DynamicPrintConfig> Sidebar::build_filament_ams_list(MachineObject
 bool Sidebar::sync_extruder_list(bool by_hand)
 {
     if (by_hand) {
-        if (!wxGetApp().plater()->confirm_incompatible_sync(_L("Sync printer information")))
+        if (!wxGetApp().plater()->confirm_incompatible_sync(_L("Sync printer information"), /*printer_sync=*/true))
             return false;
     } else if (DeviceManager* dev = wxGetApp().getDeviceManager()) {
         if (MachineObject* obj = dev->get_print_target(); obj && !p->plater->sync_compatibility(*obj).compatible()) {
@@ -7395,6 +7396,13 @@ bool Sidebar::sync_extruder_list(bool by_hand)
         return false;
     }
     return ok;
+}
+
+bool Sidebar::nozzle_diameter_differs(const MachineObject& obj)
+{
+    const std::vector<ExtruderSyncState> states = p->compare_sync(&obj);
+    return std::any_of(states.begin(), states.end(),
+                       [](const ExtruderSyncState& state) { return state.nozzle_reported && !state.nozzle_synced; });
 }
 
 bool Sidebar::has_sync_consent() const
@@ -7655,7 +7663,7 @@ std::optional<Ops::Refusal> Sidebar::sync_ams_list(bool is_from_big_sync_btn)
     // The printer sync button asked already, before it synced the nozzles; ask again when the printer or the preset
     // changed since.
     if ((!is_from_big_sync_btn || (incompatible && !has_sync_consent())) &&
-        !p->plater->confirm_incompatible_sync(_L("Synchronize AMS Filament Information")))
+        !p->plater->confirm_incompatible_sync(_L("Synchronize AMS Filament Information"), /*printer_sync=*/false))
         return std::nullopt;
     // The consent covers this one filament step.
     const bool incompatible_consented = incompatible && has_sync_consent();
@@ -8152,7 +8160,7 @@ bool Sidebar::is_multifilament()
 
 void Sidebar::deal_btn_sync() {
     // Asked before anything is synced: the nozzles are synced before the filament step is offered.
-    if (!wxGetApp().plater()->confirm_incompatible_sync(_L("Sync printer information")))
+    if (!wxGetApp().plater()->confirm_incompatible_sync(_L("Sync printer information"), /*printer_sync=*/true))
         return;
     m_begin_sync_printer_status = true;
     bool only_external_material;
@@ -24823,7 +24831,7 @@ SyncCompatibility Plater::sync_compatibility(const MachineObject& obj) const
     return classify_sync(sync_inputs(obj));
 }
 
-bool Plater::confirm_incompatible_sync(const wxString& title)
+bool Plater::confirm_incompatible_sync(const wxString& title, bool printer_sync)
 {
     sidebar().set_sync_consent(std::nullopt);
     DeviceManager* dev = wxGetApp().getDeviceManager();
@@ -24860,7 +24868,7 @@ bool Plater::confirm_incompatible_sync(const wxString& title)
         // TRN Shown before syncing from a printer. %1% and %2% are numbers of extruders.
         lines.push_back(format_wxstr(_L("Extruders on the connected printer: %1%. Extruders in the current printer preset: %2%."),
                                      inputs.printer_extruders, inputs.preset_extruders));
-    if (!compat.extruder_count_mismatch)
+    if (printer_sync && sidebar().nozzle_diameter_differs(*obj))
         lines.push_back(_L("The printer preset may switch to the variant that matches the printer's nozzle diameter."));
     lines.push_back(_L("Settings that match the printer will be synced and the others left as they are. Sync anyway?"));
 
@@ -24878,7 +24886,7 @@ bool Plater::confirm_incompatible_sync(const wxString& title)
     // now, and ask again for a different printer.
     obj = dev->get_print_target();
     if (obj == nullptr || obj->get_dev_id() != dev_id)
-        return confirm_incompatible_sync(title);
+        return confirm_incompatible_sync(title, printer_sync);
     sidebar().set_sync_consent(SyncConsent{dev_id, sync_inputs(*obj)});
     return true;
 }

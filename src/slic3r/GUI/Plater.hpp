@@ -281,6 +281,8 @@ public:
     // The user said Yes to syncing from the print target, which is incompatible now and still differs from the
     // preset as it did then.
     bool has_sync_consent() const;
+    // The printer reports a nozzle diameter for an extruder that differs from the preset's.
+    bool nozzle_diameter_differs(const MachineObject& obj);
     bool is_fila_switch_ready();
     void reset_fila_switch();
     // The nozzle flow types the Flow combo of extruder `extruder` (0 base) lists on its nozzle card, empty while the card
@@ -854,8 +856,9 @@ public:
     // How the printer differs from the preset; always compatible while the use_printer_agents setting is off.
     SyncCompatibility sync_compatibility(const MachineObject& obj) const;
     // Asks once, listing every difference, before a sync the user started from an incompatible print target; true to
-    // continue. Records the consent on a Yes and clears it otherwise.
-    bool confirm_incompatible_sync(const wxString& title);
+    // continue. Records the consent on a Yes and clears it otherwise. `printer_sync`: the sync is of the printer (nozzles
+    // first), not only of its filaments, so the preset can switch variants.
+    bool confirm_incompatible_sync(const wxString& title, bool printer_sync);
     // BBS
     //void show_action_buttons(const bool is_ready_to_slice) const;
 
