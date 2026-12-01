@@ -1804,6 +1804,7 @@ void GCodeViewer::load_as_gcode(const GCodeProcessorResult& gcode_result, const 
     m_last_belt_show_designed = m_belt_show_designed;
     m_gcode_result = &gcode_result;
     m_move_type_counts.fill(0);
+    m_move_type_counts[static_cast<size_t>(EMoveType::Seam)] = static_cast<unsigned int>(gcode_result.scarf_seams.size());
     for (auto& move_type_times : m_move_type_times)
         move_type_times.fill(0.0f);
     m_move_type_distances.fill(0.0f);
@@ -1813,7 +1814,8 @@ void GCodeViewer::load_as_gcode(const GCodeProcessorResult& gcode_result, const 
 
         const size_t move_type = static_cast<size_t>(move.type);
         if (move_type < m_move_type_counts.size()) {
-            ++m_move_type_counts[move_type];
+            if (!libvgcode::is_replaced_seam(gcode_result, move))
+                ++m_move_type_counts[move_type];
             for (size_t mode = 0; mode < move.time.size(); ++mode)
                 m_move_type_times[move_type][mode] += move.time[mode];
             if (move.type == EMoveType::Retract || move.type == EMoveType::Unretract)
@@ -4783,6 +4785,7 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
     {
         Rect,
         Circle,
+        Ring,
         Hexagon,
         Line,
         None
@@ -4865,6 +4868,11 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
         case EItemType::Circle: {
             ImVec2 center(0.5f * (pos.x + pos.x + icon_size), 0.5f * (pos.y + pos.y + icon_size + 5.0f));
             draw_list->AddCircleFilled(center, 0.5f * icon_size, ImGuiWrapper::to_ImU32(color), 16);
+            break;
+        }
+        case EItemType::Ring: {
+            ImVec2 center(0.5f * (pos.x + pos.x + icon_size), 0.5f * (pos.y + pos.y + icon_size + 5.0f));
+            draw_list->AddCircle(center, 0.5f * icon_size, ImGuiWrapper::to_ImU32(color), 16, 1.5f * m_scale);
             break;
         }
         case EItemType::Hexagon: {
@@ -5480,6 +5488,10 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
             const auto option_values = option_stats(type);
             append_option_item_with_type(type, libvgcode::convert(m_viewer.get_option_color(libvgcode::EOptionType::Seams)), _u8L("Seams"), visible,
                 option_values[0], option_values[1], option_values[2], option_values[3]);
+            if (!m_loaded_as_preview && m_gcode_result != nullptr && !m_gcode_result->scarf_seams.empty()) {
+                append_item(EItemType::Ring, libvgcode::convert(libvgcode::ScarfSeamMarker::StartColor), { { _u8L("Scarf start"), offsets[0] } }, false);
+                append_item(EItemType::Circle, libvgcode::convert(libvgcode::ScarfSeamMarker::EndColor), { { _u8L("Scarf end"), offsets[0] } }, false);
+            }
         }
         else if (type == libvgcode::EOptionType::Retractions) {
             const auto option_values = option_stats(type);

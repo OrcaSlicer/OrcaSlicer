@@ -12,6 +12,16 @@
 
 namespace libvgcode {
 
+struct ScarfSeamMarker
+{
+    static constexpr Color StartColor{ 75, 220, 230 };
+    static constexpr Color EndColor{ 255, 174, 65 };
+
+    Vec3 position;
+    uint32_t anchor;
+    bool start;
+};
+
 struct GCodeInputData
 {
     //
@@ -42,6 +52,11 @@ struct GCodeInputData
     // whole layer instead.
     //
     std::vector<uint8_t> layers_closed;
+
+    // Markers anchored to path vertices in print order. They do not participate in the motion sequence.
+    std::vector<ScarfSeamMarker> scarf_seam_markers;
+    // Legacy dots covered by these markers. Keep their vertices for the existing playback sequence.
+    std::vector<uint32_t> replaced_seam_vertices;
 };
 
 } // namespace libvgcode
