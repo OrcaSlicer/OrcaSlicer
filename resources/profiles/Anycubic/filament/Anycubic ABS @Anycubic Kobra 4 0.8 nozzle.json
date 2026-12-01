@@ -1,7 +1,7 @@
 {
 	"type": "filament",
 	"name": "Anycubic ABS @Anycubic Kobra 4 0.8 nozzle",
-	"inherits": "fdm_filament_anycubic_kobra4_abs",
+	"inherits": "fdm_filament_anycubic_kobra_4_abs",
 	"from": "system",
 	"setting_id": "wmBx7xXvF4xVxAfw",
 	"filament_id": "OF223rZv",

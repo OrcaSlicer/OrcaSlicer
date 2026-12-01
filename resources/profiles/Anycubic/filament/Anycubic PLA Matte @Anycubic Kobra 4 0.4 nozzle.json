@@ -1,7 +1,7 @@
 {
 	"type": "filament",
 	"name": "Anycubic PLA Matte @Anycubic Kobra 4 0.4 nozzle",
-	"inherits": "fdm_filament_anycubic_kobra4_pla",
+	"inherits": "fdm_filament_anycubic_kobra_4_pla",
 	"from": "system",
 	"setting_id": "97ISNhuHTrGRrUPr",
 	"filament_id": "OFIE3vOf",

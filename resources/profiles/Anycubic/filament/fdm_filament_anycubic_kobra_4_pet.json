@@ -1,7 +1,7 @@
 {
 	"type": "filament",
-	"name": "fdm_filament_anycubic_kobra4_pva",
-	"inherits": "fdm_filament_pva",
+	"name": "fdm_filament_anycubic_kobra_4_pet",
+	"inherits": "fdm_filament_pet",
 	"from": "system",
 	"instantiation": "false",
 	"activate_air_filtration": [
@@ -17,7 +17,7 @@
 		"0"
 	],
 	"adaptive_pressure_advance_model": [
-		"0.042,0.72,5000\n0.044,1.44,5000\n0.045,2.16,5000\n0.045,2.88,5000\n0.045,3.58,5000\n0.044,4.3,5000\n0.045,5.02,5000\n0.043,5.73,5000\n0.045,6.45,5000\n0.041,7.17,5000\n0.039,7.89,5000\n0.038,8.61,5000\n0.036,9.33,5000\n0.033,10.05,5000\n0.032,10.77,5000\n0.034,11.49,5000\n0.033,12.21,5000"
+		"0,0,0\n0,0,0"
 	],
 	"adaptive_pressure_advance_overhangs": [
 		"0"
@@ -30,6 +30,12 @@
 	],
 	"complete_print_exhaust_fan_speed": [
 		"0"
+	],
+	"cool_plate_temp": [
+		"70"
+	],
+	"cool_plate_temp_initial_layer": [
+		"70"
 	],
 	"dont_slow_down_outer_wall": [
 		"0"
@@ -44,13 +50,13 @@
 		"1"
 	],
 	"fan_cooling_layer_time": [
-		"80"
+		"30"
 	],
 	"fan_min_speed": [
-		"70"
+		"30"
 	],
 	"filament_adhesiveness_category": [
-		"700"
+		"300"
 	],
 	"filament_change_length": [
 		"10"
@@ -64,20 +70,26 @@
 	"filament_cooling_moves": [
 		"0"
 	],
+	"filament_cost": [
+		"20"
+	],
 	"filament_density": [
-		"1.37"
+		"1.23"
 	],
 	"filament_end_gcode": [
 		"; filament end gcode\n"
 	],
 	"filament_flow_ratio": [
-		"0.98"
+		"0.94"
 	],
 	"filament_flush_temp": [
 		"nil"
 	],
 	"filament_flush_volumetric_speed": [
 		"nil"
+	],
+	"filament_is_support": [
+		"0"
 	],
 	"filament_loading_speed": [
 		"0"
@@ -86,7 +98,7 @@
 		"0"
 	],
 	"filament_max_volumetric_speed": [
-		"5"
+		"8"
 	],
 	"filament_multitool_ramming": [
 		"0"
@@ -134,40 +146,40 @@
 		"Anycubic"
 	],
 	"hot_plate_temp": [
-		"60"
+		"75"
 	],
 	"hot_plate_temp_initial_layer": [
-		"60"
+		"75"
 	],
 	"idle_temperature": [
 		"0"
 	],
 	"internal_bridge_fan_speed": [
-		"100"
+		"-1"
 	],
 	"nozzle_temperature": [
-		"240"
+		"250"
 	],
 	"nozzle_temperature_initial_layer": [
-		"240"
+		"250"
 	],
 	"nozzle_temperature_range_high": [
-		"240"
+		"250"
 	],
-	"nozzle_temperature_range_low": [
-		"220"
+	"overhang_fan_speed": [
+		"90"
+	],
+	"overhang_fan_threshold": [
+		"10%"
 	],
 	"pellet_flow_coefficient": [
 		"0.4157"
-	],
-	"pressure_advance": [
-		"0.045"
 	],
 	"required_nozzle_HRC": [
 		"3"
 	],
 	"slow_down_layer_time": [
-		"8"
+		"12"
 	],
 	"slow_down_min_speed": [
 		"20"
@@ -191,9 +203,9 @@
 		"40"
 	],
 	"textured_plate_temp": [
-		"60"
+		"75"
 	],
 	"textured_plate_temp_initial_layer": [
-		"60"
+		"75"
 	]
 }

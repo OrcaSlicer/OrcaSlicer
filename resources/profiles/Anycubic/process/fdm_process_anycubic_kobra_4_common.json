@@ -1,6 +1,6 @@
 {
 	"type": "process",
-	"name": "fdm_process_anycubic_kobra4_common",
+	"name": "fdm_process_anycubic_kobra_4_common",
 	"inherits": "fdm_process_common",
 	"from": "system",
 	"instantiation": "false",

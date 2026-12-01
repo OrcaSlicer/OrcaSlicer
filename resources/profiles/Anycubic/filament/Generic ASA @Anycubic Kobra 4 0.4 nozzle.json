@@ -1,7 +1,7 @@
 {
 	"type": "filament",
 	"name": "Generic ASA @Anycubic Kobra 4 0.4 nozzle",
-	"inherits": "fdm_filament_anycubic_kobra4_asa",
+	"inherits": "fdm_filament_anycubic_kobra_4_asa",
 	"from": "system",
 	"setting_id": "hjmRfLZ3tLV4Sauw",
 	"filament_id": "OFLPAxz3",

@@ -1,7 +1,7 @@
 {
 	"type": "filament",
 	"name": "Anycubic PETG-CF @Anycubic Kobra 4 0.8 nozzle",
-	"inherits": "fdm_filament_anycubic_kobra4_pet",
+	"inherits": "fdm_filament_anycubic_kobra_4_pet",
 	"from": "system",
 	"setting_id": "8JXLelR17BnrfZ2T",
 	"filament_id": "OF9UJOGF",

@@ -1,7 +1,7 @@
 {
 	"type": "filament",
 	"name": "Anycubic TPU for ACE @Anycubic Kobra 4 0.4 nozzle",
-	"inherits": "fdm_filament_anycubic_kobra4_tpu",
+	"inherits": "fdm_filament_anycubic_kobra_4_tpu",
 	"from": "system",
 	"setting_id": "zHKB99ucjCeelwwj",
 	"filament_id": "OF0FfcAG",

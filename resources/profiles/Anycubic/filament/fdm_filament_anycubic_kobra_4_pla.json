@@ -1,7 +1,7 @@
 {
 	"type": "filament",
-	"name": "fdm_filament_anycubic_kobra4_tpu",
-	"inherits": "fdm_filament_tpu",
+	"name": "fdm_filament_anycubic_kobra_4_pla",
+	"inherits": "fdm_filament_pla",
 	"from": "system",
 	"instantiation": "false",
 	"activate_air_filtration": [
@@ -31,12 +31,6 @@
 	"complete_print_exhaust_fan_speed": [
 		"0"
 	],
-	"cool_plate_temp": [
-		"35"
-	],
-	"cool_plate_temp_initial_layer": [
-		"35"
-	],
 	"dont_slow_down_outer_wall": [
 		"0"
 	],
@@ -47,19 +41,16 @@
 		"1"
 	],
 	"enable_pressure_advance": [
-		"0"
-	],
-	"eng_plate_temp": [
-		"0"
-	],
-	"eng_plate_temp_initial_layer": [
-		"0"
+		"1"
 	],
 	"fan_cooling_layer_time": [
 		"80"
 	],
+	"fan_min_speed": [
+		"70"
+	],
 	"filament_adhesiveness_category": [
-		"600"
+		"100"
 	],
 	"filament_change_length": [
 		"10"
@@ -76,6 +67,9 @@
 	"filament_end_gcode": [
 		"; filament end gcode\n"
 	],
+	"filament_flow_ratio": [
+		"0.96"
+	],
 	"filament_flush_temp": [
 		"nil"
 	],
@@ -90,9 +84,6 @@
 	],
 	"filament_loading_speed_start": [
 		"0"
-	],
-	"filament_max_volumetric_speed": [
-		"3.2"
 	],
 	"filament_multitool_ramming": [
 		"0"
@@ -111,9 +102,6 @@
 	],
 	"filament_ramming_volumetric_speed": [
 		"-1"
-	],
-	"filament_retraction_length": [
-		"0.8"
 	],
 	"filament_shrink": [
 		"100%"
@@ -155,25 +143,19 @@
 		"-1"
 	],
 	"nozzle_temperature": [
-		"220"
-	],
-	"nozzle_temperature_initial_layer": [
-		"220"
-	],
-	"nozzle_temperature_range_high": [
-		"230"
-	],
-	"nozzle_temperature_range_low": [
-		"190"
+		"205"
 	],
 	"pellet_flow_coefficient": [
 		"0.4157"
 	],
 	"pressure_advance": [
-		"0.03"
+		"0.036"
 	],
 	"required_nozzle_HRC": [
 		"3"
+	],
+	"slow_down_layer_time": [
+		"8"
 	],
 	"slow_down_min_speed": [
 		"20"
@@ -188,7 +170,7 @@
 		"-1"
 	],
 	"temperature_vitrification": [
-		"54"
+		"60"
 	],
 	"textured_cool_plate_temp": [
 		"40"

@@ -1,7 +1,7 @@
 {
 	"type": "machine",
 	"name": "Anycubic Kobra 4 0.25 nozzle",
-	"inherits": "fdm_anycubic_kobra4_common",
+	"inherits": "fdm_anycubic_kobra_4_common",
 	"from": "system",
 	"setting_id": "y72t5Ley1GXAvlIl",
 	"instantiation": "true",

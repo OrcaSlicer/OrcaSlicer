@@ -1,7 +1,7 @@
 {
 	"type": "filament",
 	"name": "Anycubic PLA-CF @Anycubic Kobra 4 0.6 nozzle",
-	"inherits": "fdm_filament_anycubic_kobra4_pla",
+	"inherits": "fdm_filament_anycubic_kobra_4_pla",
 	"from": "system",
 	"setting_id": "jOCBZA1H41LnQMYJ",
 	"filament_id": "OFZ0mR5b",

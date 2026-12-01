@@ -1,7 +1,7 @@
 {
 	"type": "filament",
-	"name": "fdm_filament_anycubic_kobra4_asa",
-	"inherits": "fdm_filament_asa",
+	"name": "fdm_filament_anycubic_kobra_4_tpu",
+	"inherits": "fdm_filament_tpu",
 	"from": "system",
 	"instantiation": "false",
 	"activate_air_filtration": [
@@ -32,10 +32,10 @@
 		"0"
 	],
 	"cool_plate_temp": [
-		"0"
+		"35"
 	],
 	"cool_plate_temp_initial_layer": [
-		"0"
+		"35"
 	],
 	"dont_slow_down_outer_wall": [
 		"0"
@@ -47,7 +47,7 @@
 		"1"
 	],
 	"enable_pressure_advance": [
-		"1"
+		"0"
 	],
 	"eng_plate_temp": [
 		"0"
@@ -55,14 +55,11 @@
 	"eng_plate_temp_initial_layer": [
 		"0"
 	],
-	"fan_max_speed": [
-		"20"
-	],
-	"fan_min_speed": [
-		"0"
+	"fan_cooling_layer_time": [
+		"80"
 	],
 	"filament_adhesiveness_category": [
-		"200"
+		"600"
 	],
 	"filament_change_length": [
 		"10"
@@ -75,9 +72,6 @@
 	],
 	"filament_cooling_moves": [
 		"0"
-	],
-	"filament_density": [
-		"1.05"
 	],
 	"filament_end_gcode": [
 		"; filament end gcode\n"
@@ -98,7 +92,7 @@
 		"0"
 	],
 	"filament_max_volumetric_speed": [
-		"8"
+		"3.2"
 	],
 	"filament_multitool_ramming": [
 		"0"
@@ -117,6 +111,9 @@
 	],
 	"filament_ramming_volumetric_speed": [
 		"-1"
+	],
+	"filament_retraction_length": [
+		"0.8"
 	],
 	"filament_shrink": [
 		"100%"
@@ -146,10 +143,10 @@
 		"Anycubic"
 	],
 	"hot_plate_temp": [
-		"100"
+		"60"
 	],
 	"hot_plate_temp_initial_layer": [
-		"100"
+		"60"
 	],
 	"idle_temperature": [
 		"0"
@@ -158,31 +155,25 @@
 		"-1"
 	],
 	"nozzle_temperature": [
-		"270"
+		"220"
 	],
 	"nozzle_temperature_initial_layer": [
-		"270"
+		"220"
 	],
 	"nozzle_temperature_range_high": [
-		"280"
+		"230"
 	],
 	"nozzle_temperature_range_low": [
-		"230"
+		"190"
 	],
 	"pellet_flow_coefficient": [
 		"0.4157"
 	],
 	"pressure_advance": [
-		"0.032"
+		"0.03"
 	],
 	"required_nozzle_HRC": [
 		"3"
-	],
-	"slow_down_for_layer_cooling": [
-		"0"
-	],
-	"slow_down_layer_time": [
-		"12"
 	],
 	"slow_down_min_speed": [
 		"20"
@@ -197,7 +188,7 @@
 		"-1"
 	],
 	"temperature_vitrification": [
-		"98"
+		"54"
 	],
 	"textured_cool_plate_temp": [
 		"40"
@@ -206,9 +197,9 @@
 		"40"
 	],
 	"textured_plate_temp": [
-		"100"
+		"60"
 	],
 	"textured_plate_temp_initial_layer": [
-		"100"
+		"60"
 	]
 }

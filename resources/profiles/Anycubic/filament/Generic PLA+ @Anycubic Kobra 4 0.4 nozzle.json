@@ -1,7 +1,7 @@
 {
 	"type": "filament",
 	"name": "Generic PLA+ @Anycubic Kobra 4 0.4 nozzle",
-	"inherits": "fdm_filament_anycubic_kobra4_pla",
+	"inherits": "fdm_filament_anycubic_kobra_4_pla",
 	"from": "system",
 	"setting_id": "8CoPboMplx3Ve3ZS",
 	"filament_id": "OFEWYR89",

@@ -1,6 +1,6 @@
 {
 	"type": "machine",
-	"name": "fdm_anycubic_kobra4_common",
+	"name": "fdm_anycubic_kobra_4_common",
 	"inherits": "fdm_machine_common",
 	"from": "system",
 	"instantiation": "false",

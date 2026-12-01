@@ -1,7 +1,7 @@
 {
 	"type": "process",
 	"name": "0.18mm Standard @Anycubic Kobra 4 0.6 nozzle",
-	"inherits": "fdm_process_anycubic_kobra4_nozzle_0.6",
+	"inherits": "fdm_process_anycubic_kobra_4_nozzle_0.6",
 	"from": "system",
 	"setting_id": "aTgyNInQp8qAzFGp",
 	"instantiation": "true",

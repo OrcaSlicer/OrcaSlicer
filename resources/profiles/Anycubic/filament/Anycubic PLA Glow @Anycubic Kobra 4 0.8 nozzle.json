@@ -1,7 +1,7 @@
 {
 	"type": "filament",
 	"name": "Anycubic PLA Glow @Anycubic Kobra 4 0.8 nozzle",
-	"inherits": "fdm_filament_anycubic_kobra4_pla",
+	"inherits": "fdm_filament_anycubic_kobra_4_pla",
 	"from": "system",
 	"setting_id": "soraL7Hhq1mh9jqn",
 	"filament_id": "OF5PtjTp",

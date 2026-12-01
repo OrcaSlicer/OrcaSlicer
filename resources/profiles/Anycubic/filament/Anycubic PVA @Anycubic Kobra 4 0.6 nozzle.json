@@ -1,7 +1,7 @@
 {
 	"type": "filament",
 	"name": "Anycubic PVA @Anycubic Kobra 4 0.6 nozzle",
-	"inherits": "fdm_filament_anycubic_kobra4_pva",
+	"inherits": "fdm_filament_anycubic_kobra_4_pva",
 	"from": "system",
 	"setting_id": "aGAetEEqwl7CSxw8",
 	"filament_id": "OFTkj6DR",
