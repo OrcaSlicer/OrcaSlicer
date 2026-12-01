@@ -1,8 +1,11 @@
 #include <catch2/catch_all.hpp>
 #include <algorithm>
 #include <cstddef>
+#include <map>
+#include <thread>
 #include <utility>
 #include <vector>
+#include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/TriangleMesh.hpp"
 #include "libslic3r/Polygon.hpp"
 #include "libslic3r/BoundingBox.hpp"
@@ -11,11 +14,13 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_message.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <catch2/generators/catch_generators_range.hpp>
 #include <catch2/matchers/catch_matchers.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include "libslic3r/MeshRepair.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/ObjectID.hpp"
+#include "libslic3r/TriangleSelector.hpp"
 #include "libslic3r/Geometry.hpp"
 #include "libslic3r/libslic3r.h"
 
@@ -119,6 +124,34 @@ TriangleMesh flat_triangle_then_cubes(const std::vector<double> &cube_offsets)
 
 } // namespace
 
+TEST_CASE("Splitting a scaled object keeps each part in place in the assembly view", "[Model]")
+{
+    Model model;
+    ModelObject *object = model.add_object();
+    ModelInstance *instance = object->add_instance();
+    instance->set_scaling_factor(Vec3d::Constant(2.));
+    Geometry::Transformation assembly = instance->get_transformation();
+    assembly.set_rotation(Z, 0.5 * PI);
+    assembly.set_offset(Vec3d(40., 30., 10.));
+    instance->set_assemble_transformation(assembly);
+
+    std::vector<Transform3d> expected;
+    for (double x : {0., 20.}) {
+        ModelVolume *volume = object->add_volume(make_cube(10., 10., 10.));
+        volume->set_offset(Vec3d(x, 0., 0.));
+        expected.push_back(assembly.get_matrix() * volume->get_matrix());
+    }
+
+    ModelObjectPtrs parts;
+    object->split(&parts, false);
+    REQUIRE(parts.size() == expected.size());
+    for (size_t i = 0; i < parts.size(); ++i) {
+        const ModelObject &part = *parts[i];
+        const Transform3d actual = part.instances.front()->get_assemble_transformation().get_matrix() * part.volumes.front()->get_matrix();
+        CHECK(actual.isApprox(expected[i]));
+    }
+}
+
 TEST_CASE("Splitting a part drops pieces enclosing no volume and keeps the part itself", "[Model]")
 {
     Model model;
@@ -133,6 +166,25 @@ TEST_CASE("Splitting a part drops pieces enclosing no volume and keeps the part 
         CHECK(part->mesh().facets_count() == 12);
         CHECK_FALSE(part->is_splittable());
     }
+}
+
+TEST_CASE("A part asked from several threads at once whether it can be split answers the same for all", "[Model]")
+{
+    // The PrintObjects made from one ModelObject prepare their infill at the same time, and each asks the object's first
+    // part whether it can be split, which fills a cache in the part. Without the lock around the cache the answers
+    // still agree on most runs: ThreadSanitizer is what reports the race.
+    Model model;
+    ModelObject *object = model.add_object();
+    const ModelVolume *volume = object->add_volume(flat_triangle_then_cubes({0., 30.}), ModelVolumeType::MODEL_PART, false);
+
+    std::vector<char>        answers(8, 0);
+    std::vector<std::thread> threads;
+    for (size_t i = 0; i < answers.size(); ++ i)
+        threads.emplace_back([volume, &answers, i] { answers[i] = volume->is_splittable() ? 1 : 0; });
+    for (std::thread &thread : threads)
+        thread.join();
+
+    CHECK(std::all_of(answers.begin(), answers.end(), [](char answer) { return answer == 1; }));
 }
 
 TEST_CASE("Splitting a part with a single solid piece keeps just that piece", "[Model]")
@@ -160,6 +212,110 @@ TEST_CASE("Splitting a part made only of pieces enclosing no volume leaves it wh
     REQUIRE(object->volumes.size() == 1);
     CHECK(object->volumes.front() == volume);
     CHECK(volume->mesh().facets_count() == 2);
+}
+
+TEST_CASE("Splitting an object gives each negative part and modifier to the pieces it overlaps", "[Model]")
+{
+    // Two cubes 30 mm apart, in one part or in two.
+    const bool two_parts = GENERATE(false, true);
+    CAPTURE(two_parts);
+    Model model;
+    ModelObject *object = model.add_object();
+    TriangleMesh left  = make_cube(10, 10, 10);
+    TriangleMesh right = make_cube(10, 10, 10);
+    right.translate(30.f, 0.f, 0.f);
+    if (two_parts) {
+        object->add_volume(std::move(left), ModelVolumeType::MODEL_PART, false);
+        object->add_volume(std::move(right), ModelVolumeType::MODEL_PART, false);
+    } else {
+        left.merge(right);
+        object->add_volume(std::move(left), ModelVolumeType::MODEL_PART, false);
+    }
+    TriangleMesh hole = make_cube(2, 2, 12);
+    hole.translate(4.f, 4.f, -1.f);
+    const ModelVolume *negative = object->add_volume(std::move(hole), ModelVolumeType::NEGATIVE_VOLUME, false);
+    TriangleMesh block = make_cube(4, 4, 4);
+    block.translate(33.f, 3.f, 3.f);
+    const ModelVolume *modifier = object->add_volume(std::move(block), ModelVolumeType::PARAMETER_MODIFIER, false);
+    TriangleMesh bar = make_cube(30, 2, 2);
+    bar.translate(5.f, 4.f, 4.f);
+    const ModelVolume *spanning = object->add_volume(std::move(bar), ModelVolumeType::PARAMETER_MODIFIER, false);
+    object->add_instance()->set_offset(Vec3d(100., 50., 0.));
+
+    auto world_bbox = [](const ModelObject &object, const ModelVolume &volume) {
+        return volume.mesh().bounding_box().transformed(object.instances.front()->get_matrix() * volume.get_matrix());
+    };
+    const BoundingBoxf3 negative_bbox = world_bbox(*object, *negative);
+    const BoundingBoxf3 modifier_bbox = world_bbox(*object, *modifier);
+    const BoundingBoxf3 spanning_bbox = world_bbox(*object, *spanning);
+
+    ModelObjectPtrs new_objects;
+    object->split(&new_objects, false);
+    REQUIRE(new_objects.size() == 2);
+    for (const ModelObject *piece : new_objects) {
+        REQUIRE(piece->volumes.size() == 3);
+        const bool is_left = world_bbox(*piece, *piece->volumes.front()).min.x() < 120.;
+        CAPTURE(is_left);
+        // Each stays where it was, and the bar across both pieces goes to both.
+        const ModelVolume  &own      = *piece->volumes[1];
+        const BoundingBoxf3 expected = is_left ? negative_bbox : modifier_bbox;
+        CHECK(own.type() == (is_left ? ModelVolumeType::NEGATIVE_VOLUME : ModelVolumeType::PARAMETER_MODIFIER));
+        CHECK((world_bbox(*piece, own).min - expected.min).norm() < 1e-4);
+        CHECK((world_bbox(*piece, own).max - expected.max).norm() < 1e-4);
+        const ModelVolume &bar_copy = *piece->volumes[2];
+        CHECK(bar_copy.type() == ModelVolumeType::PARAMETER_MODIFIER);
+        CHECK((world_bbox(*piece, bar_copy).min - spanning_bbox.min).norm() < 1e-4);
+        CHECK((world_bbox(*piece, bar_copy).max - spanning_bbox.max).norm() < 1e-4);
+    }
+}
+
+TEST_CASE("Splitting an object gives a painted modifier to the pieces of its part that hold its paint", "[Model]")
+{
+    // Two cubes 30 mm apart, in one part or in two, with paint on the right cube only.
+    const bool two_parts = GENERATE(false, true);
+    CAPTURE(two_parts);
+    Model model;
+    ModelObject *object = model.add_object();
+    TriangleMesh left  = make_cube(10, 10, 10);
+    TriangleMesh right = make_cube(10, 10, 10);
+    right.translate(30.f, 0.f, 0.f);
+    const ModelVolume *host = nullptr;
+    if (two_parts) {
+        object->add_volume(std::move(left), ModelVolumeType::MODEL_PART, false);
+        host = object->add_volume(std::move(right), ModelVolumeType::MODEL_PART, false);
+    } else {
+        left.merge(right);
+        host = object->add_volume(std::move(left), ModelVolumeType::MODEL_PART, false);
+    }
+    ModelVolume *painted_modifier = object->add_painted_modifier(*host);
+    const indexed_triangle_set &its = painted_modifier->mesh().its;
+    TriangleSelector selector(painted_modifier->mesh());
+    for (int facet_idx = 0; facet_idx < int(its.indices.size()); ++facet_idx)
+        if (its.vertices[its.indices[facet_idx][0]].x() > 20.f)
+            selector.set_facet(facet_idx, EnforcerBlockerType::ENFORCER);
+    painted_modifier->painted_modifier_facets.set(selector);
+    object->add_instance()->set_offset(Vec3d(100., 50., 0.));
+
+    ModelObjectPtrs new_objects;
+    object->split(&new_objects, false);
+    REQUIRE(new_objects.size() == 2);
+    for (const ModelObject *piece : new_objects) {
+        const BoundingBoxf3 part_bbox = piece->volumes.front()->mesh().bounding_box().transformed(
+            piece->instances.front()->get_matrix() * piece->volumes.front()->get_matrix());
+        const bool is_left = part_bbox.min.x() < 120.;
+        CAPTURE(is_left);
+        if (is_left) {
+            CHECK(piece->volumes.size() == 1);
+            continue;
+        }
+        REQUIRE(piece->volumes.size() == 2);
+        const ModelVolume &copy = *piece->volumes.back();
+        REQUIRE(copy.is_painted_modifier());
+        CHECK(piece->painted_modifier_host(copy) == piece->volumes.front());
+        CHECK(copy.mesh_ptr() == piece->volumes.front()->mesh_ptr());
+        // Every face of the right cube stays painted.
+        CHECK(copy.painted_modifier_facets.get_facets_strict(copy, EnforcerBlockerType::ENFORCER).indices.size() == 12);
+    }
 }
 
 TEST_CASE("Replacing a part's mesh updates whether it can be split", "[Model]")
@@ -602,4 +758,63 @@ TEST_CASE("Converting a part's units keeps an id whose material is missing", "[M
     // convert_units() hands its objects to the caller unowned; give them to a model so they are freed.
     Model owner;
     owner.objects = std::move(converted);
+}
+
+TEST_CASE("Per-feature filament assignments follow mixed slots at each model scope", "[Model][FilamentMixer]")
+{
+    const char *key = GENERATE("outer_wall_filament_id", "inner_wall_filament_id", "sparse_infill_filament_id",
+                               "internal_solid_filament_id", "top_surface_filament_id", "bottom_surface_filament_id");
+    CAPTURE(key);
+    Model model;
+    ModelObject *object = model.add_object();
+    ModelVolume *part = object->add_volume(make_cube(10, 10, 10));
+    ModelVolume *painted_modifier = object->add_painted_modifier(*part);
+    auto &modifier = object->add_volume(make_cube(5, 5, 5), ModelVolumeType::PARAMETER_MODIFIER)->config;
+    auto &range = object->layer_config_ranges[{0., 5.}];
+    auto &material = model.add_material("shared")->config;
+    auto &inherited = object->layer_config_ranges[{5., 10.}];
+    auto &physical = model.add_object()->config;
+    physical.set(key, 2);
+    inherited.set("extruder", 0);
+
+    ModelConfig *scopes[] = {&object->config, &part->config, &modifier, &painted_modifier->config, &range, &material};
+    for (ModelConfig *config : scopes)
+        config->set(key, 3);
+    remap_model_filament_configs(model, {{2, 3}, {3, 4}}, true);
+    auto check_assignments = [&](int expected) {
+        for (const ModelConfig *config : scopes)
+            CHECK(config->opt_int(key) == expected);
+        CHECK(physical.opt_int(key) == 2);
+        CHECK_FALSE(inherited.has(key));
+    };
+    check_assignments(4);
+    remap_model_filament_configs(model, {{2, -1}, {3, 2}, {4, 3}}, false);
+    check_assignments(3);
+    remap_model_filament_slots(model, {{2, 4}});
+    check_assignments(5);
+    // Merge the selected slot into slot 4, then remove it without a replacement.
+    remap_model_filament_configs(model, {{4, 3}}, false);
+    check_assignments(4);
+    remap_model_filament_configs(model, {{3, -1}}, false);
+    check_assignments(0);
+}
+
+TEST_CASE("Imported vertex colors paint every face that touches another filament", "[Model][Regression]")
+{
+    // Filament 1 everywhere but one corner of the cube, in filament 2.
+    const int corner = GENERATE(range(0, 8));
+    Model model;
+    model.add_object()->add_volume(make_cube(10., 10., 10.));
+    const ModelVolume &volume = *model.objects.front()->volumes.front();
+    const indexed_triangle_set &its = volume.mesh().its;
+    REQUIRE(its.vertices.size() == 8);
+    std::vector<unsigned char> vertex_filaments(its.vertices.size(), 1);
+    vertex_filaments[corner] = 2;
+    REQUIRE(Model::obj_import_vertex_color_deal(vertex_filaments, 1, &model));
+    for (size_t i = 0; i < its.indices.size(); ++i) {
+        const auto &face = its.indices[i];
+        const bool touches_corner = face[0] == corner || face[1] == corner || face[2] == corner;
+        CAPTURE(corner, i);
+        CHECK(volume.mmu_segmentation_facets.get_triangle_as_string(int(i)).empty() == ! touches_corner);
+    }
 }
