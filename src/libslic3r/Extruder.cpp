@@ -102,8 +102,11 @@ double Extruder::retract(double length, double restart_extra)
             m_absolute_E          -= to_retract;
             m_share_retracted[extruder_id()]     += to_retract;
         }
-        // Set even when nothing is left to retract (a wipe may have finished the retraction). A zero
-        // length retracts nothing and keeps the extra length of the retraction still pending, if any.
+        // Set even when nothing is left to retract: a wipe may have finished the retraction, and its
+        // extra length must still be primed. A zero length retracts nothing, so it keeps the extra
+        // length of the retraction still pending, if any. Keep both cases when syncing with PrusaSlicer
+        // (sets it only inside `to_retract > 0`, losing the extra after a wipe) or BambuStudio (its
+        // `length + EPSILON >= retracted` guard still primes the extra with a zero length).
         if (length > EPSILON)
             m_restart_extra = restart_extra;
         return to_retract;
