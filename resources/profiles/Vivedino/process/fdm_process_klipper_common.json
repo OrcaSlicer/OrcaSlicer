@@ -11,7 +11,7 @@
 	"bottom_shell_thickness": "0",
 	"bridge_flow": "0.95",
 	"bridge_speed": "50",
-	"ineternal_bridge_speed": "70",
+	"internal_bridge_speed": "70",
 	"brim_width": "5",
 	"brim_object_gap": "0.1",
 	"compatible_printers_condition": "",

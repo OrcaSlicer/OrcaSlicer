@@ -13,12 +13,6 @@
 	"temp_max": [
 		"230"
 	],
-	"temperture_vitrification": [
-		"55"
-	],
-	"idle_temperture": [
-		"0"
-	],
 	"filament_soluble": [
 		"0"
 	],
