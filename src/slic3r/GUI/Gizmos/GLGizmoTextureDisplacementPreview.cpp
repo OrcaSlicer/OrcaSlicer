@@ -1405,10 +1405,19 @@ void GLGizmoTextureDisplacement::queue_preview_job()
     for (const PrintableColor &e : input.color.palette)
         entry_colors.emplace_back(e.rgb.x(), e.rgb.y(), e.rgb.z(), 1.f);
 
+    // Grouped by colour and turned into GL geometry on the worker, so only the upload is left for the
+    // main thread when the result lands. The Phong preference is read here, on the main thread.
+    const bool smooth_normals = GLModel::smooth_normals_enabled();
+    auto       prepare        = [entry_colors, smooth_normals](TextureDisplacementPreviewResult &result) {
+        const indexed_triangle_set grouped =
+            group_preview_by_color(result.mesh, result.triangle_color, entry_colors, result.color_runs);
+        result.geometry = GLModel::geometry_from(grouped, smooth_normals);
+    };
+
     m_preview_job_running = true;
     auto &worker = wxGetApp().plater()->get_ui_job_worker();
     queue_job(worker, std::make_unique<TextureDisplacementPreviewJob>(std::move(input), generation, m_preview_generation,
-        [this, entry_colors, part_ids, owner_id](std::vector<TextureDisplacementPreviewResult> results,
+        [this, part_ids, owner_id](std::vector<TextureDisplacementPreviewResult> results,
                                                  uint64_t result_generation) {
             ChromaProfileSteps prof("preview_landed");
             m_preview_job_running = false;
@@ -1434,13 +1443,12 @@ void GLGizmoTextureDisplacement::queue_preview_job()
                     if (its.indices.empty())
                         continue; // this part's layers moved nothing; its own volume is drawn instead
 
-                    std::vector<PreviewColorRun> runs;
-                    indexed_triangle_set         grouped =
-                        group_preview_by_color(its, results[i].triangle_color, entry_colors, runs);
+                    std::vector<PreviewColorRun> runs = std::move(results[i].color_runs);
+                    GLModel::Geometry geometry = std::move(results[i].geometry);
 
                     if (part_ids[i] == owner_id) {
                         m_preview_color_runs = std::move(runs);
-                        m_preview_glmodel.init_from(grouped);
+                        m_preview_glmodel.init_from(std::move(geometry));
                         m_preview_glmodel.set_color(GLVolume::NEUTRAL_COLOR);
                         // Keep the displaced mesh so the wireframe overlay can be drawn on the raised
                         // surface actually shown in the true-displacement view.
@@ -1449,12 +1457,11 @@ void GLGizmoTextureDisplacement::queue_preview_job()
                         auto preview        = std::make_unique<PartPreview>();
                         preview->volume_id  = part_ids[i];
                         preview->color_runs = std::move(runs);
-                        preview->glmodel.init_from(grouped);
+                        preview->glmodel.init_from(std::move(geometry));
                         preview->glmodel.set_color(GLVolume::NEUTRAL_COLOR);
                         m_part_previews.push_back(std::move(preview));
                     }
-                    prof.step("group_by_color", std::to_string(grouped.indices.size()) + " tri x " +
-                                                   std::to_string(entry_colors.size() + 1) + " entries");
+                    prof.step("upload");
                 }
                 prof.step("glmodel_init_from");
 
@@ -1493,7 +1500,7 @@ void GLGizmoTextureDisplacement::queue_preview_job()
             }
             m_parent.set_as_dirty();
             prof.total();
-        }));
+        }, std::move(prepare)));
 }
 
 } // namespace Slic3r::GUI

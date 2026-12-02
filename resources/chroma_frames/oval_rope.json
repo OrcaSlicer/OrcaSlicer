@@ -1,0 +1,19 @@
+{
+  "chroma_frame": 1,
+  "name": "Oval rope",
+  "category": "shapes",
+  "width_mm": 10.0,
+  "rise_mm": 3.0,
+  "profile_scaling": "stretch",
+  "design": {
+    "outline": "oval",
+    "corner": 0.0,
+    "aspect": 1.0,
+    "section": "bead",
+    "curve": 0.0,
+    "count": 2,
+    "flip": false,
+    "lip": 0.0,
+    "inner_step": 0.0
+  }
+}

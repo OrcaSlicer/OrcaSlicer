@@ -48,13 +48,11 @@ indexed_triangle_set to_indexed_triangle_set(const TriSoup &soup, std::vector<in
     indexed_triangle_set out;
     const size_t         n = soup.pos.size();
     out.indices.reserve(n / 3);
-    QuantizedPointMap map(WELD_GRID_GEOMETRY, std::min(n, size_t(1) << 22));
-    std::vector<int>  id(n);
-    for (size_t i = 0; i < n; ++i) {
-        id[i] = map.get_or_set(soup.pos[i], int(out.vertices.size()));
-        if (map.inserted())
-            out.vertices.push_back(soup.pos[i]);
-    }
+    const WeldResult          welded = weld_vertices(soup.pos, WELD_GRID_GEOMETRY);
+    const ScratchVector<int> &id     = welded.vertex_id;
+    out.vertices.resize(size_t(welded.unique_count));
+    for (size_t v = 0; v < out.vertices.size(); ++v)
+        out.vertices[v] = soup.pos[size_t(welded.first[v])];
     const bool       track_color = face_color != nullptr && !face_color->empty();
     std::vector<int> kept_color;
     if (track_color)

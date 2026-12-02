@@ -1733,6 +1733,9 @@ private:
     void _render_cad_grid(const Transform3d& view_matrix, const Transform3d& projection_matrix);
     //BBS: add outline drawing logic
     void _render_objects(GLVolumeCollection::ERenderType type, bool with_outline = true);
+    // The colours a ChromaStack prints, over every part that carries one and has its filament swaps on
+    // its object: what the print will look like rather than the plain filament colour the part has.
+    void _render_chroma_stacks();
     // IMEX ghost volumes owned by PartPlate, drawn through the shader the caller bound:
     // the shaded pass's transparent half, or the X-Ray pass below.
     void _render_imex_ghosts(bool xray_pass = false);

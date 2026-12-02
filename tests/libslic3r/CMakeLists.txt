@@ -60,6 +60,8 @@ add_executable(${_TEST_NAME}_tests
     test_kdtree.cpp
     test_lightning.cpp
     test_chromastack.cpp
+    test_chroma_calibration.cpp
+    test_chroma_frame_design.cpp
     test_chroma_diagnostics.cpp
     test_chroma_tiles.cpp
     test_chroma_split.cpp

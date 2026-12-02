@@ -118,6 +118,16 @@ struct ChromaSolveInput
     TextureAdjustments                       source_adjust;
 };
 
+// An image ready for upload as an RGBA texture: what a solve's preview textures are made of. Built off
+// the main thread so the main thread only hands it to GL.
+struct ChromaSolveImage
+{
+    std::vector<unsigned char> rgba;
+    unsigned int               width  = 0;
+    unsigned int               height = 0;
+    bool                       empty() const { return rgba.empty(); }
+};
+
 struct ChromaSolveResult
 {
     bool                                        ok           = false;
@@ -150,6 +160,10 @@ struct ChromaSolveResult
     // wrong thing to rebuild levels from. Carried because splitting a stack into parts
     // (chroma_split_bands()) is arithmetic on layer counts and nothing else will do.
     std::vector<uint16_t>                       levels;
+    // The textures the card and the overlays upload, when the job's `prepare` built them: the card's
+    // thumbnail, the error image, the prediction for scattering and the height levels. Empty ones are
+    // built by the caller as it uploads.
+    ChromaSolveImage                            card_image, error_image, scatter_image, level_image;
 };
 
 // The solve itself, with "has this been superseded?" left to the caller - which is what lets one
@@ -161,9 +175,13 @@ ChromaSolveResult chroma_run_solve(ChromaSolveInput &input, const std::function<
 class ChromaSolveJob : public Job
 {
 public:
+    // `prepare`, when given, runs on the worker thread on a successful result, for what the caller
+    // would otherwise do with it on the main thread before uploading it. It must not touch GL or the
+    // Model.
     ChromaSolveJob(ChromaSolveInput &&input, uint64_t generation,
                    std::shared_ptr<const std::atomic<uint64_t>>     current_generation,
-                   std::function<void(ChromaSolveResult, uint64_t)> on_finished);
+                   std::function<void(ChromaSolveResult, uint64_t)> on_finished,
+                   std::function<void(ChromaSolveResult &)>          prepare = {});
 
     void process(Ctl &ctl) override;
     void finalize(bool canceled, std::exception_ptr &eptr) override;
@@ -174,6 +192,7 @@ private:
     std::shared_ptr<const std::atomic<uint64_t>>    m_current_generation;
     ChromaSolveResult                               m_result;
     std::function<void(ChromaSolveResult, uint64_t)> m_on_finished;
+    std::function<void(ChromaSolveResult &)>          m_prepare;
 };
 
 } // namespace Slic3r::GUI

@@ -339,6 +339,12 @@ set(lisbslic3r_sources
     Geometry/VoronoiUtils.cpp
     Geometry/VoronoiUtils.hpp
     Geometry/VoronoiVisualUtils.hpp
+    ChromaRender.cpp
+    ChromaRender.hpp
+    ChromaCalibration.cpp
+    ChromaCalibration.hpp
+    ChromaFrameDesign.cpp
+    ChromaFrameDesign.hpp
     ChromaStack.cpp
     ChromaStack.hpp
     ChromaDiagnostics.cpp

@@ -7,6 +7,8 @@
 #include "GLGizmoTextureDisplacement.hpp"
 #include "GLGizmoTextureDisplacementInternal.hpp"
 
+#include <imgui/imgui_internal.h>
+
 #include <Eigen/Core>
 #include <boost/filesystem.hpp>
 #include <boost/filesystem/operations.hpp>
@@ -18,6 +20,7 @@
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/Color.hpp"
 #include "libslic3r/FilamentMixer.hpp"
+#include "libslic3r/ObjectID.hpp"
 #include "libslic3r/ChromaSplit.hpp"
 #include "libslic3r/ChromaStack.hpp"
 #include "libslic3r/TransmissionDistance.hpp"
@@ -48,6 +51,9 @@
 #include "slic3r/GUI/ChromaLibraries.hpp"
 #include "slic3r/GUI/TextureLibrary.hpp"
 #include "slic3r/GUI/TextureProjectorFrame.hpp"
+#include "slic3r/GUI/ChromaCompareFrame.hpp"
+#include "slic3r/GUI/ChromaStackStart.hpp"
+#include "slic3r/GUI/ImGuiPanelHost.hpp"
 #include "slic3r/GUI/UVEditorCanvas.hpp"
 #include "slic3r/GUI/Jobs/TextureDisplacementBakeJob.hpp"
 #include "slic3r/GUI/Jobs/TextureDisplacementPrepareJob.hpp"
@@ -101,6 +107,7 @@
 #include <wx/gdicmn.h>
 #include <wx/busycursor.h>
 #include <wx/string.h>
+#include <wx/defs.h>
 #include <wx/filedlg.h>
 #include <wx/dirdlg.h>
 
@@ -202,7 +209,7 @@ bool GLGizmoTextureDisplacement::on_init()
 
 std::string GLGizmoTextureDisplacement::on_get_name() const
 {
-    return _u8L("Texture tool");
+    return m_chroma_mode ? _u8L("Image tool") : _u8L("Texture tool");
 }
 
 bool GLGizmoTextureDisplacement::on_is_activable() const
@@ -212,6 +219,34 @@ bool GLGizmoTextureDisplacement::on_is_activable() const
 
 void GLGizmoTextureDisplacement::on_shutdown()
 {
+    // The mode is the button's that opened the tool; the Texture tool's own button opens it plain.
+    m_chroma_mode = false;
+    // A blank plate the Image tool made and nobody chose a picture for is taken away with the tool.
+    // After this pass: the gizmo is still closing, and deleting an object rebuilds the scene under it.
+    if (const ObjectID blank = std::exchange(m_blank_plate_id, ObjectID()); blank.valid())
+        wxGetApp().CallAfter([blank]() {
+            Plater *plater = wxGetApp().plater();
+            if (plater == nullptr)
+                return;
+            const ModelObjectPtrs &objects = plater->model().objects;
+            for (size_t i = 0; i < objects.size(); ++i) {
+                if (objects[i]->id() != blank)
+                    continue;
+                for (const ModelVolume *v : objects[i]->volumes)
+                    for (const TextureDisplacementLayer &l : v->texture_displacement_layers)
+                        if (l.chroma_source)
+                            return; // a picture was chosen after all
+                Plater::TakeSnapshot snapshot(plater, _u8L("Remove the empty picture plate"));
+                plater->delete_object_from_model(i);
+                return;
+            }
+        });
+    // The panel's window goes with the tool, and comes back where it was when the tool opens again.
+    if (m_panel_frame)
+        wxGetApp().CallAfter([this]() {
+            if (m_panel_frame && m_state != On)
+                m_panel_frame->Hide();
+        });
     m_parent.toggle_model_objects_visibility(true);
     m_preview_glmodel.reset();
     m_part_previews.clear();
@@ -289,6 +324,15 @@ void GLGizmoTextureDisplacement::on_shutdown()
         m_projector_frame->Destroy();
         m_projector_frame = nullptr;
     }
+    // The comparison is of a card that is closing, so it goes with it.
+    if (m_chroma_compare_frame != nullptr) {
+        m_chroma_compare_frame->Destroy();
+        m_chroma_compare_frame = nullptr;
+    }
+    m_chroma_compare_slot       = -1;
+    m_chroma_compare_src_key    = nullptr;
+    m_chroma_compare_out_key    = nullptr;
+    m_chroma_compare_icon_press = false;
     m_projector_tex_source    = nullptr; // a rebuilt frame starts with no texture in it
     m_projector_tex_smoothing = -1.f;
 }
@@ -1048,6 +1092,9 @@ void GLGizmoTextureDisplacement::update_from_model_object(bool first_update)
                 m_active_layer_slot = opts.active_slot;
         }
         m_undocked = wxGetApp().app_config->get_bool(UNDOCKED_CONFIG_KEY);
+        // Unset means never chosen, and then the panel is over the 3D view, as every gizmo's is.
+        m_panel_place = wxGetApp().app_config->get(PANEL_PLACE_CONFIG_KEY) == "window" ? PanelPlace::Window :
+                                                                                         PanelPlace::Overlay;
     }
 
     const ModelObject *mo = m_c->selection_info()->model_object();
@@ -1143,6 +1190,9 @@ void GLGizmoTextureDisplacement::ensure_panel_icons()
         "texture_displacement_select_all.svg", "texture_displacement_erase_all.svg",
         // The "type a value instead" icon at the right end of every slider.
         "edit.svg",
+        // The ChromaStack comparison's open-in-a-window button, which also pops the panel out, and the
+        // button that puts it back over the 3D view.
+        "open_in_browser.svg", "texture_tool_overlay.svg",
     };
     std::vector<std::string> paths;
     paths.reserve(names.size());
@@ -2141,15 +2191,19 @@ void GLGizmoTextureDisplacement::render_mode_picker(float panel_w, bool busy)
     heading(_L("Choose a mode"));
     // Only the first layer: past this point the panel is the same whichever card was picked.
     m_imgui->disabled_begin(busy);
-    if (card(0, "##mode_chroma", "chroma_colors.gif", _u8L("ChromaStack"),
-             _u8L("A color picture on a flat face, made of filament swaps: its height map is solved from the "
-                  "picture and the filaments you give it.")))
-        add_texture_layer(true);
     if (card(1, "##mode_relief", "tile_on.png", _u8L_CONTEXT("Displacement", "Texture tool mode"),
              _u8L("Height maps pushed into the surface where you paint them: tiles, depth and blending, in "
                   "layers.")))
         add_texture_layer(false);
     m_imgui->disabled_end();
+    // A color picture starts from its own button, which can put it on this object too: the start asks
+    // for the picture and the few things decided once, and one way in is easier to find than two.
+    ImGui::Dummy(ImVec2(1.f, pad));
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + panel_w);
+    ImGui::TextDisabled("%s", _u8L("For a color picture made of filament swaps, use the ChromaStack button in the "
+                                   "toolbar above the plate.")
+                                  .c_str());
+    ImGui::PopTextWrapPos();
 }
 
 void GLGizmoTextureDisplacement::slider_label(const wxString &label)
@@ -2253,6 +2307,81 @@ bool GLGizmoTextureDisplacement::slot_painted(int slot) const
     return false;
 }
 
+float GLGizmoTextureDisplacement::panel_width() const { return m_imgui->scaled(21.5f); }
+
+void GLGizmoTextureDisplacement::make_panel_frame()
+{
+    m_panel_frame = new ImGuiPanelFrame(
+        wxGetApp().mainframe, from_u8(get_name(false)),
+        [this](float /*width*/, float height) { draw_panel_in(m_panel_frame ? m_panel_frame->host() : nullptr, height); },
+        // Closing the window puts the panel back over the 3D view, with the tool still open.
+        [this]() { set_panel_place(PanelPlace::Overlay); });
+}
+
+void GLGizmoTextureDisplacement::draw_panel_in(ImGuiPanelHost *host, float height)
+{
+    if (host == nullptr)
+        return;
+    m_rendering_in_window = true;
+    if (m_state == On)
+        on_render_input_window(0.f, 0.f, height);
+    m_rendering_in_window = false;
+    if (m_state != On)
+        return;
+    // From the width the panel's content asks for, with the window's own padding and border, which the
+    // panel's style set while it was drawn and has popped again by now.
+    const std::string window_name = get_name();
+    if (const ImGuiWindow *w = ImGui::FindWindowByName(window_name.c_str()); w != nullptr)
+        host->fit_width(std::max(panel_width(), w->ContentSizeIdeal.x) + 2.f * w->WindowPadding.x + 2.f * w->WindowBorderSize +
+                        2.f);
+}
+
+ImGuiPanelHost *GLGizmoTextureDisplacement::panel_window()
+{
+    if (m_panel_place != PanelPlace::Window)
+        return nullptr;
+    if (!m_panel_frame) {
+        // Made after this frame: a window brings a GL canvas with it, which sends size and paint events at
+        // once into the GL context this frame is drawing with.
+        if (!m_panel_host_pending) {
+            m_panel_host_pending = true;
+            wxGetApp().CallAfter([this]() {
+                m_panel_host_pending = false;
+                if (m_panel_frame || m_panel_place != PanelPlace::Window || m_state != On)
+                    return;
+                make_panel_frame();
+                m_parent.set_as_dirty();
+            });
+        }
+        return nullptr;
+    }
+    // Shown, and titled for the mode the tool is in, after this frame for the same reason.
+    if (!m_panel_frame->IsShown() || m_panel_frame->GetTitle() != from_u8(get_name(false)))
+        wxGetApp().CallAfter([this]() {
+            if (!m_panel_frame || m_state != On || m_panel_place != PanelPlace::Window)
+                return;
+            m_panel_frame->SetTitle(from_u8(get_name(false)));
+            if (!m_panel_frame->IsShown()) {
+                m_panel_frame->Show();
+                m_parent.get_wxglcanvas()->SetFocus(); // the painting is in the 3D view
+            }
+        });
+    return m_panel_frame->host();
+}
+
+void GLGizmoTextureDisplacement::set_panel_place(PanelPlace place)
+{
+    m_panel_place = place;
+    wxGetApp().app_config->set(PANEL_PLACE_CONFIG_KEY, place == PanelPlace::Overlay ? "overlay" : "window");
+    // Not from inside the window's own frame: hiding it in the middle of drawing it.
+    wxGetApp().CallAfter([this]() {
+        if (m_panel_place != PanelPlace::Window && m_panel_frame)
+            m_panel_frame->Hide();
+        m_parent.set_as_dirty();
+    });
+    m_parent.set_as_dirty();
+}
+
 void GLGizmoTextureDisplacement::on_render_input_window(float x, float y, float bottom_limit)
 {
     // Every frame, so only the slow ones are reported: see ChromaProfileScope's min_ms.
@@ -2260,6 +2389,16 @@ void GLGizmoTextureDisplacement::on_render_input_window(float x, float y, float 
     ModelObject *mo = m_c->selection_info()->model_object();
     if (!mo)
         return;
+
+    // In its own window the panel is drawn from that window's frame; this pass of the 3D view only asks
+    // the window to keep up with it, so a change made in the 3D view shows there too.
+    if (m_panel_place != PanelPlace::Overlay && !m_rendering_in_window)
+        if (ImGuiPanelHost *host = panel_window(); host != nullptr) {
+            host->request_render();
+            // The Color analysis window, which the panel opens, has the room it needs here.
+            render_chroma_diagnostics();
+            return;
+        }
     ModelVolume *mv = texture_volume();
 
     // The palette also follows project state nobody tells this gizmo about - the filaments and mixed
@@ -2285,11 +2424,21 @@ void GLGizmoTextureDisplacement::on_render_input_window(float x, float y, float 
     // docked on the right and the canvas therefore ends exactly at the pane's left edge - so the
     // panel follows the pane in and out instead of being clipped by it.
     //
-    // Undocked it becomes an ordinary floating window: a title bar to drag it by, and no forced
-    // position - the position is deliberately not seeded on undock, so the window stays exactly
-    // where it already was and the user just gains the ability to move it from there.
-    ImGuiWindowFlags flags = ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoCollapse;
-    if (!m_undocked) {
+    // Undocked it becomes a floating window with no forced position - the position is deliberately not
+    // seeded on undock, so the window stays exactly where it already was and the user just gains the
+    // ability to move it from there. No title bar either: the panel's own header already names it, so
+    // a bar over it only repeated the name. It is dragged by any empty part, the header included,
+    // which is how ImGui moves a window without one.
+    ImGuiWindowFlags flags = ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoTitleBar;
+    if (m_rendering_in_window) {
+        // Its own window is the frame: the panel fills all of it, whatever size the user drags it to, so
+        // no part of the window is left unpainted. Its width still follows the panel's (fit_width()),
+        // which is the narrowest the window can go.
+        flags &= ~ImGuiWindowFlags_AlwaysAutoResize;
+        flags |= ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize;
+        ImGui::SetNextWindowPos(ImVec2(0.f, 0.f), ImGuiCond_Always);
+        ImGui::SetNextWindowSize(ImGui::GetIO().DisplaySize, ImGuiCond_Always);
+    } else if (!m_undocked) {
         flags |= ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoTitleBar;
         // Right-aligned (pivot 1), so the width the panel auto-resized to last frame does not need to
         // be known here. Width 0 skips GizmoImguiSetNextWIndowPos()'s own left-aligned fit-to-canvas
@@ -2299,7 +2448,15 @@ void GLGizmoTextureDisplacement::on_render_input_window(float x, float y, float 
     }
 
     ImGuiWrapper::push_toolbar_style(m_parent.get_scale());
+    // Square and borderless in its own window, whose edges are the window's: rounded corners there only
+    // let the clear colour show in the corners.
+    if (m_rendering_in_window) {
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.f);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.f);
+    }
     GizmoImguiBegin(get_name(), flags);
+    if (m_rendering_in_window)
+        ImGui::PopStyleVar(2);
     // Where this frame's tooltips place themselves (see panel_tooltip()). The size is last frame's -
     // this window auto-resizes, so its height is only known once its content has been laid out - which
     // is close enough for a tooltip that needs a frame of hovering to appear in the first place.
@@ -2325,7 +2482,7 @@ void GLGizmoTextureDisplacement::on_render_input_window(float x, float y, float 
     const bool        dark     = wxGetApp().dark_mode();
     const bool        busy     = m_bake_in_progress || m_prepare_in_progress;
     const ImGuiStyle &style    = ImGui::GetStyle();
-    const float       panel_w  = m_imgui->scaled(21.5f);
+    const float       panel_w  = panel_width();
     const float       frame_h  = ImGui::GetFrameHeight();
     const float       icon_md  = std::round(frame_h * 1.25f); // tool and view buttons
     const float       icon_sm  = std::round(frame_h * 1.05f); // buttons sitting in a row of text
@@ -2362,13 +2519,16 @@ void GLGizmoTextureDisplacement::on_render_input_window(float x, float y, float 
     {
         const float x0 = ImGui::GetCursorPosX();
         ImGui::AlignTextToFramePadding();
-        heading(_L("Texture tool"));
+        heading(m_chroma_mode ? _L("Image tool") : _L("Texture tool"));
 
         const std::string labels[2] = { _u8L_CONTEXT("Standard", "Mode"), _u8L("Pro") };
         const float       seg_pad   = m_imgui->scaled(0.5f);
         const float seg_w[2] = { ImGui::CalcTextSize(labels[0].c_str()).x + 2.f * seg_pad, ImGui::CalcTextSize(labels[1].c_str()).x + 2.f * seg_pad };
         ImGui::SameLine();
-        ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), x0 + panel_w - (seg_w[0] + seg_w[1] + gap_s + icon_sm)));
+        // The buttons that move the panel: one in its own window, two over the 3D view.
+        const int   icon_count = m_rendering_in_window ? 1 : 2;
+        const float icons_w    = float(icon_count) * icon_sm + float(icon_count - 1) * gap_s;
+        ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), x0 + panel_w - (seg_w[0] + seg_w[1] + gap_s + icons_w)));
 
         // Standard / Pro is a mode, not an option: Standard hides every mesh-preparation control and folds
         // the whole recipe into Bake, Pro shows all of it and hands the ordering to the user.
@@ -2376,7 +2536,7 @@ void GLGizmoTextureDisplacement::on_render_input_window(float x, float y, float 
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.f, style.ItemSpacing.y));
         ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.f);
         m_imgui->disabled_begin(busy);
-        for (int m = 0; m < 2; ++m) {
+        for (int m = 0; m < (m_chroma_mode ? 0 : 2); ++m) {
             if (m > 0)
                 ImGui::SameLine();
             const bool on = m_panel_mode == m;
@@ -2408,18 +2568,55 @@ void GLGizmoTextureDisplacement::on_render_input_window(float x, float y, float 
         }
         m_imgui->disabled_end();
         ImGui::PopStyleVar(2);
-        ImGui::GetWindowDrawList()->AddRect(seg_min, ImVec2(ImGui::GetItemRectMax().x, seg_min.y + frame_h),
-                                            ImGui::GetColorU32(col_frame), style.FrameRounding);
+        if (!m_chroma_mode)
+            ImGui::GetWindowDrawList()->AddRect(seg_min, ImVec2(ImGui::GetItemRectMax().x, seg_min.y + frame_h),
+                                                ImGui::GetColorU32(col_frame), style.FrameRounding);
 
+        // Where the panel is: in a window of its own, or over the 3D view.
         ImGui::SameLine(0.f, gap_s);
-        if (icon_button(806, "canvas_drag.svg", icon_sm, m_undocked ? _L("Dock panel") : _L("Undock panel"),
-                        _L("Detach this panel so it can be dragged anywhere over the 3D view, or dock it back beside "
-                           "the toolbar."))) {
-            m_undocked = !m_undocked;
-            wxGetApp().app_config->set_bool(UNDOCKED_CONFIG_KEY, m_undocked);
+        if (m_rendering_in_window) {
+            if (icon_button(808, "texture_tool_overlay.svg", icon_sm, _L("Put the panel over the 3D view"),
+                            _L("Draws this panel over the 3D view again, beside the toolbar.")))
+                set_panel_place(PanelPlace::Overlay);
+        } else {
+            if (icon_button(807, "open_in_browser.svg", icon_sm, _L("Open the panel in its own window"),
+                            _L("Moves this panel into a window of its own, which can be put anywhere, a second screen "
+                               "included, so it does not cover the model.")))
+                set_panel_place(PanelPlace::Window);
+            ImGui::SameLine(0.f, gap_s);
+            if (icon_button(806, "canvas_drag.svg", icon_sm, m_undocked ? _L("Dock panel") : _L("Undock panel"),
+                            _L("Detach this panel so it can be dragged anywhere over the 3D view, or dock it back "
+                               "beside the toolbar."))) {
+                m_undocked = !m_undocked;
+                wxGetApp().app_config->set_bool(UNDOCKED_CONFIG_KEY, m_undocked);
+            }
         }
     }
     ImGui::Separator();
+
+    // ---- ChromaStack mode on an object with no picture yet: choosing one is all there is to do ----
+    if (m_chroma_mode && mv != nullptr &&
+        std::none_of(mv->texture_displacement_layers.begin(), mv->texture_displacement_layers.end(),
+                     [](const TextureDisplacementLayer &l) { return l.chroma_enabled; })) {
+        ImGui::Dummy(ImVec2(panel_w, gap_s));
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + panel_w);
+        ImGui::TextDisabled("%s", _u8L("Choose the picture to print in color on this object. Then paint the face it goes "
+                                       "on.")
+                                      .c_str());
+        ImGui::PopTextWrapPos();
+        ImGui::Dummy(ImVec2(1.f, gap_s));
+        GLGizmoUtils::push_orca_button_style();
+        m_imgui->disabled_begin(busy);
+        if (ImGui::Button(_u8L("Choose a picture").c_str(), ImVec2(panel_w, frame_h * 1.4f)))
+            add_texture_layer(true);
+        m_imgui->disabled_end();
+        GLGizmoUtils::pop_orca_button_style();
+        m_panel_body_h   = 0.f;
+        m_panel_footer_h = 0.f;
+        GizmoImguiEnd();
+        ImGuiWrapper::pop_toolbar_style();
+        return;
+    }
 
     // ---- No layers yet: the mode picker stands in for the body and the footer ----
     // Every control below belongs to a layer, so with none there is nothing for them to act on.
@@ -2463,6 +2660,11 @@ void GLGizmoTextureDisplacement::on_render_input_window(float x, float y, float 
 
     TextureDisplacementLayer *active = mv != nullptr ? active_layer() : nullptr;
 
+    // A plate made for its picture has its face painted already, so in ChromaStack mode there is nothing
+    // to paint and the brush, its tools and the mesh views are left out.
+    const bool hide_painting = m_chroma_mode && active != nullptr && active->chroma_enabled &&
+                               active->chroma.plate.generated;
+    if (!hide_painting) {
     // ---- Paint: which layer strokes land in, and Paint / Erase ----
     {
         ImGui::AlignTextToFramePadding();
@@ -2675,13 +2877,14 @@ void GLGizmoTextureDisplacement::on_render_input_window(float x, float y, float 
     }
 
     ImGui::Separator();
+    } // !hide_painting
     // ---- Texture layers: the active layer as an open card, every other one as a single row ----
     //
     // The heading and the count are for a stack of layers. A picture is not one: an object may hold
     // exactly one, it is always the top, and nothing can be added over it - so "Texture layers 1 / 8"
     // over a single card is a heading for a list that cannot have a second entry.
-    const bool chroma_only = mv != nullptr && mv->texture_displacement_layers.size() == 1 &&
-                             mv->texture_displacement_layers.front().chroma_enabled;
+    const bool chroma_only = m_chroma_mode || (mv != nullptr && mv->texture_displacement_layers.size() == 1 &&
+                                               mv->texture_displacement_layers.front().chroma_enabled);
     if (!chroma_only) {
         ImGui::AlignTextToFramePadding();
         heading(_L("Texture layers"));
@@ -2724,8 +2927,11 @@ void GLGizmoTextureDisplacement::on_render_input_window(float x, float y, float 
 
     std::vector<TextureDisplacementLayer *> ordered;
     if (mv != nullptr) {
+        // ChromaStack mode shows the picture's card alone; relief layers on the same object are the
+        // Texture tool's.
         for (TextureDisplacementLayer &l : mv->texture_displacement_layers)
-            ordered.push_back(&l);
+            if (!m_chroma_mode || l.chroma_enabled)
+                ordered.push_back(&l);
         std::sort(ordered.begin(), ordered.end(), [](const auto *a, const auto *b) { return a->slot < b->slot; });
     }
 
@@ -3005,6 +3211,7 @@ void GLGizmoTextureDisplacement::on_render_input_window(float x, float y, float 
                 // The four things the user decides, and nothing else: the picture and the print it
                 // predicts, what is wrong, how many colours, and the filaments. The solve and the swaps
                 // are not decisions - they follow the stack by themselves (see chroma_settle()).
+                chroma_follow_filaments(layer);
                 chroma_follow_face(layer);
                 chroma_settle(layer);
                 render_chroma_card(layer, card_pad, card_content_w);
@@ -3167,19 +3374,7 @@ void GLGizmoTextureDisplacement::on_render_input_window(float x, float y, float 
             // not there, because the reader has to work out which it is.
             const bool picture_is_the_plate = chroma_card && layer.chroma.plate.generated;
             if (!picture_is_the_plate) {
-            if (chroma_card) {
-                m_preview_params_dirty |= float_row("##tile_size", _L("Size on the model"), &layer.tiling_scale, 0.2f,
-                                                    500.f, "%.2f mm", true, card_pad,
-                                                    _L("How wide the picture is on the model. It is set to cover the "
-                                                       "painted face when the picture is chosen; change it to crop in "
-                                                       "or to leave a margin."),
-                                                    { { "tile_size_large.png", _L("Larger") },
-                                                      { "tile_size_small.png", _L("Smaller") } });
-                m_preview_params_dirty |= float_row("##rotation", _L("Rotation"), &layer.rotation_deg, 0.f, 360.f,
-                                                    "%.0f°", false, card_pad,
-                                                    _L("Turns the picture on the surface, in degrees."),
-                                                    { { "rotation.gif" } });
-            }
+            // A picture's size and turn are above its card's steps (render_chroma_placement()).
 
                 // Mapping, as one icon per TextureProjectionMethod, in the enum's own order. Not for a
                 // picture: a ChromaStack solve reads the height of a column against one plane, which is
@@ -3949,129 +4144,133 @@ void GLGizmoTextureDisplacement::on_render_input_window(float x, float y, float 
 
         ImGui::Separator();
 
-        // A heading rather than a fold: what it holds decides whether the bake is worth running, and a
-        // section that can be closed is one more place for the reason a bake came out coarse to hide.
-        bool auto_res = opts.v2_refine_mm <= 0.f; // the Auto box below writes it
-        m_imgui->push_bold_font();
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted((auto_res ? _u8L("Quality") + " (" + _u8L("Auto") + ")" : _u8L("Quality")).c_str());
-        m_imgui->pop_bold_font();
-        // The triangle budget is the one subdivision control Standard mode keeps: its right value depends on
-        // the part rather than on the recipe (a big model, or a fine texture, simply needs more of them), and
-        // raising or lowering it is safe without understanding anything else. Pro's Subdivide uses it too.
-        ImGui::AlignTextToFramePadding();
-        if (v2) {
-            const V2Resolution         &rec  = v2_recommendation(*mv);
+        // Not on a ChromaStack picture: its resolution and budget are fixed to the print (see
+        // recommend_v2_resolution()), and a picture is judged by its colours, not by a triangle count.
+        if (!m_chroma_mode) {
+            // A heading rather than a fold: what it holds decides whether the bake is worth running, and a
+            // section that can be closed is one more place for the reason a bake came out coarse to hide.
+            bool auto_res = opts.v2_refine_mm <= 0.f; // the Auto box below writes it
+            m_imgui->push_bold_font();
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted((auto_res ? _u8L("Quality") + " (" + _u8L("Auto") + ")" : _u8L("Quality")).c_str());
+            m_imgui->pop_bold_font();
+            // The triangle budget is the one subdivision control Standard mode keeps: its right value depends on
+            // the part rather than on the recipe (a big model, or a fine texture, simply needs more of them), and
+            // raising or lowering it is safe without understanding anything else. Pro's Subdivide uses it too.
+            ImGui::AlignTextToFramePadding();
+            if (v2) {
+                const V2Resolution         &rec  = v2_recommendation(*mv);
 
-            // -1 is "auto": the row shows the recommendation, greyed; editing it makes it a fixed value.
-            const bool auto_budget = opts.v2_max_triangles_k < 0;
-            int        shown_k     = auto_budget ? v2_recommendation(*mv).budget_k : opts.v2_max_triangles_k;
-            m_imgui->disabled_begin(auto_budget);
-            // TRN Slider value: %d is the triangle budget in thousands
-            if (int_row("##v2budget", _L("Budget"), &shown_k, 0, 4000, auto_budget ? _u8L("%d k (auto)").c_str() : "%d k", 0.f,
-                        _L("How many thousand triangles this bake may spend on the area you painted. "
-                           "Relief already baked into the rest of the model is kept on top of it, so a "
-                           "second bake somewhere else gets the same budget as the first. Raise it if the "
-                           "warning below Resolution says the detail will not fit; 0 keeps every triangle "
-                           "the refinement produced, however many that is."),
-                        { { "subdivide.gif" } })) {
-                opts.v2_max_triangles_k = shown_k;
-                m_preview_params_dirty  = true;
-            }
-            m_imgui->disabled_end();
-
-            // The one control the default pipeline needs: the edge length its refinement targets, which
-            // decides how much of the texture the mesh can carry. About eight texels per edge is where
-            // fine detail (mortar joints, knurl ridges) stops being lost between vertices.
-            m_imgui->text(_L("Resolution"));
-            ImGui::SameLine();
-            ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), x0 + label_w));
-            // Auto: the edge (and the budget) follow the texture and the model. Off: the slider holds
-            // a fixed value, seeded with the recommendation so it starts from something sensible.
-            m_imgui->disabled_begin(busy);
-            if (m_imgui->bbl_checkbox(wxString::FromUTF8("##v2auto"), auto_res)) {
-                if (auto_res) {
-                    opts.v2_refine_mm       = 0.f;
-                    opts.v2_max_triangles_k = -1;
-                } else {
-                    opts.v2_refine_mm       = rec.edge_mm > 0.f ? rec.edge_mm : 0.3f;
-                    opts.v2_max_triangles_k = rec.budget_k > 0 ? rec.budget_k : 750;
+                // -1 is "auto": the row shows the recommendation, greyed; editing it makes it a fixed value.
+                const bool auto_budget = opts.v2_max_triangles_k < 0;
+                int        shown_k     = auto_budget ? v2_recommendation(*mv).budget_k : opts.v2_max_triangles_k;
+                m_imgui->disabled_begin(auto_budget);
+                // TRN Slider value: %d is the triangle budget in thousands
+                if (int_row("##v2budget", _L("Budget"), &shown_k, 0, 4000, auto_budget ? _u8L("%d k (auto)").c_str() : "%d k", 0.f,
+                            _L("How many thousand triangles this bake may spend on the area you painted. "
+                               "Relief already baked into the rest of the model is kept on top of it, so a "
+                               "second bake somewhere else gets the same budget as the first. Raise it if the "
+                               "warning below Resolution says the detail will not fit; 0 keeps every triangle "
+                               "the refinement produced, however many that is."),
+                            { { "subdivide.gif" } })) {
+                    opts.v2_max_triangles_k = shown_k;
+                    m_preview_params_dirty  = true;
                 }
-                m_preview_params_dirty = true;
-                m_parent.set_as_dirty();
-            }
-            m_imgui->disabled_end();
-            hover_tip(_u8L("On: the resolution follows the size of the model and the budget is left at its "
-                           "default. Untick to set both yourself - worth doing for a texture much finer or "
-                           "much coarser than the part it sits on."));
-            ImGui::SameLine();
-            float shown = auto_res ? rec.edge_mm : opts.v2_refine_mm;
-            // Held in a local: the format outlives the call that reads it, and the slider and the
-            // range in its tooltip are then formatted the same way.
-            const std::string v2edge_format = auto_res ? _u8L("%.2f mm (auto)") : std::string("%.2f mm");
-            const bool        v2edge_chosen = auto_res && rec.edge_mm > 0.f;
-            const wxString    v2edge_tip =
-                v2edge_chosen ?
-                    from_u8(Slic3r::format(_u8L("Chosen from the size of the model: %1$.2f mm triangles, "
-                                                "budget %2% k. Untick Auto to set them yourself."),
-                                           rec.edge_mm, rec.budget_k)) :
-                    _L("How fine the mesh is made under the paint, in millimetres. It has to be "
-                       "smaller than the detail you want out of the texture - a 0.5 mm groove needs "
-                       "triangles well under 0.5 mm. Smaller costs triangles fast: halving it needs "
-                       "four times as many, and once they no longer fit the budget the bake simplifies "
-                       "back down and the detail goes with it.");
-            m_imgui->disabled_begin(busy || auto_res);
-            if (typed_slider("##v2edge", x0 + panel_w - ImGui::GetCursorPosX() - panel_edit_icon_room(), &shown, 0.02f, 2.f,
-                             v2edge_format.c_str(), true, v2edge_tip,
-                             v2edge_chosen ? std::vector<TipMedia>{} : std::vector<TipMedia>{ { "subdivide.gif" } })) {
-                opts.v2_refine_mm      = shown;
-                m_preview_params_dirty = true;
-                m_parent.set_as_dirty();
-            }
-            m_imgui->disabled_end();
+                m_imgui->disabled_end();
 
-            // What this resolution costs over what is painted, against what the budget allows. Refining
-            // past the budget is not an error - the bake simplifies back down to it - but the result
-            // then carries less of the texture than the resolution asks for, and the only sign of that
-            // used to be a mesh that came out coarser than expected. Shown before the bake, so the
-            // answer is to change a number rather than to wait out a bake and redo it.
-            const float  edge_now   = auto_res ? rec.edge_mm : opts.v2_refine_mm;
-            const int    budget_k   = opts.v2_max_triangles_k < 0 ? rec.budget_k : opts.v2_max_triangles_k;
-            const size_t budget     = size_t(std::max(0, budget_k)) * 1000;
-            const size_t needed     = estimated_refined_triangles(*mv, edge_now);
-            // Only when it is clearly over: the estimate runs about 3% high where it matters and up to
-            // a third high at coarse resolutions, where the mesh's own triangles are already near the
-            // target, and a warning about a bake that would have fitted is worse than none.
-            if (budget > 0 && needed > budget * 5 / 4) {
-                // Thousands under a million: a 119 k budget shown as "0.1 M" says nothing.
-                const auto count = [](size_t n) {
-                    return n >= 1000000 ? Slic3r::format("%1$.1f M", double(n) / 1000000.) :
-                                          Slic3r::format("%1% k", (n + 500) / 1000);
-                };
-                // Wrapped to the panel, like the note under the buttons: unwrapped text runs past the
-                // panel's edge and takes the window's width with it.
-                ImGui::PushTextWrapPos(x0 + panel_w);
-                m_imgui->warning_text(Slic3r::format(_u8L("Needs about %1% triangles, budget %2% - the bake "
-                                                          "will simplify back down and lose detail."),
-                                                     count(needed), count(budget)));
-                ImGui::PopTextWrapPos();
+                // The one control the default pipeline needs: the edge length its refinement targets, which
+                // decides how much of the texture the mesh can carry. About eight texels per edge is where
+                // fine detail (mortar joints, knurl ridges) stops being lost between vertices.
+                m_imgui->text(_L("Resolution"));
+                ImGui::SameLine();
+                ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), x0 + label_w));
+                // Auto: the edge (and the budget) follow the texture and the model. Off: the slider holds
+                // a fixed value, seeded with the recommendation so it starts from something sensible.
+                m_imgui->disabled_begin(busy);
+                if (m_imgui->bbl_checkbox(wxString::FromUTF8("##v2auto"), auto_res)) {
+                    if (auto_res) {
+                        opts.v2_refine_mm       = 0.f;
+                        opts.v2_max_triangles_k = -1;
+                    } else {
+                        opts.v2_refine_mm       = rec.edge_mm > 0.f ? rec.edge_mm : 0.3f;
+                        opts.v2_max_triangles_k = rec.budget_k > 0 ? rec.budget_k : 750;
+                    }
+                    m_preview_params_dirty = true;
+                    m_parent.set_as_dirty();
+                }
+                m_imgui->disabled_end();
+                hover_tip(_u8L("On: the resolution follows the size of the model and the budget is left at its "
+                               "default. Untick to set both yourself - worth doing for a texture much finer or "
+                               "much coarser than the part it sits on."));
+                ImGui::SameLine();
+                float shown = auto_res ? rec.edge_mm : opts.v2_refine_mm;
+                // Held in a local: the format outlives the call that reads it, and the slider and the
+                // range in its tooltip are then formatted the same way.
+                const std::string v2edge_format = auto_res ? _u8L("%.2f mm (auto)") : std::string("%.2f mm");
+                const bool        v2edge_chosen = auto_res && rec.edge_mm > 0.f;
+                const wxString    v2edge_tip =
+                    v2edge_chosen ?
+                        from_u8(Slic3r::format(_u8L("Chosen from the size of the model: %1$.2f mm triangles, "
+                                                    "budget %2% k. Untick Auto to set them yourself."),
+                                               rec.edge_mm, rec.budget_k)) :
+                        _L("How fine the mesh is made under the paint, in millimetres. It has to be "
+                           "smaller than the detail you want out of the texture - a 0.5 mm groove needs "
+                           "triangles well under 0.5 mm. Smaller costs triangles fast: halving it needs "
+                           "four times as many, and once they no longer fit the budget the bake simplifies "
+                           "back down and the detail goes with it.");
+                m_imgui->disabled_begin(busy || auto_res);
+                if (typed_slider("##v2edge", x0 + panel_w - ImGui::GetCursorPosX() - panel_edit_icon_room(), &shown, 0.02f, 2.f,
+                                 v2edge_format.c_str(), true, v2edge_tip,
+                                 v2edge_chosen ? std::vector<TipMedia>{} : std::vector<TipMedia>{ { "subdivide.gif" } })) {
+                    opts.v2_refine_mm      = shown;
+                    m_preview_params_dirty = true;
+                    m_parent.set_as_dirty();
+                }
+                m_imgui->disabled_end();
+
+                // What this resolution costs over what is painted, against what the budget allows. Refining
+                // past the budget is not an error - the bake simplifies back down to it - but the result
+                // then carries less of the texture than the resolution asks for, and the only sign of that
+                // used to be a mesh that came out coarser than expected. Shown before the bake, so the
+                // answer is to change a number rather than to wait out a bake and redo it.
+                const float  edge_now   = auto_res ? rec.edge_mm : opts.v2_refine_mm;
+                const int    budget_k   = opts.v2_max_triangles_k < 0 ? rec.budget_k : opts.v2_max_triangles_k;
+                const size_t budget     = size_t(std::max(0, budget_k)) * 1000;
+                const size_t needed     = estimated_refined_triangles(*mv, edge_now);
+                // Only when it is clearly over: the estimate runs about 3% high where it matters and up to
+                // a third high at coarse resolutions, where the mesh's own triangles are already near the
+                // target, and a warning about a bake that would have fitted is worse than none.
+                if (budget > 0 && needed > budget * 5 / 4) {
+                    // Thousands under a million: a 119 k budget shown as "0.1 M" says nothing.
+                    const auto count = [](size_t n) {
+                        return n >= 1000000 ? Slic3r::format("%1$.1f M", double(n) / 1000000.) :
+                                              Slic3r::format("%1% k", (n + 500) / 1000);
+                    };
+                    // Wrapped to the panel, like the note under the buttons: unwrapped text runs past the
+                    // panel's edge and takes the window's width with it.
+                    ImGui::PushTextWrapPos(x0 + panel_w);
+                    m_imgui->warning_text(Slic3r::format(_u8L("Needs about %1% triangles, budget %2% - the bake "
+                                                              "will simplify back down and lose detail."),
+                                                         count(needed), count(budget)));
+                    ImGui::PopTextWrapPos();
+                }
+            } else {
+                m_imgui->text(_L("Triangles"));
+                ImGui::SameLine();
+                ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), x0 + label_w));
+                m_imgui->disabled_begin(busy);
+                if (typed_slider_int("##subdivbudget", x0 + panel_w - ImGui::GetCursorPosX() - panel_edit_icon_room(),
+                                     &m_subdivide_budget_k, 10, 2000, "+%d k", true,
+                                     _L("How many thousand triangles the refinement may add to the model. The triangle "
+                                        "that fits worst is always split first, so even a run that spends the lot has "
+                                        "spent it where it shows most. Raise it if the relief still looks coarse."),
+                                     { { "subdivide.gif" } })) {
+                    if (m_subdivide_editing)
+                        rebuild_subdivide_preview();
+                    m_parent.set_as_dirty();
+                }
+                m_imgui->disabled_end();
             }
-        } else {
-            m_imgui->text(_L("Triangles"));
-            ImGui::SameLine();
-            ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), x0 + label_w));
-            m_imgui->disabled_begin(busy);
-            if (typed_slider_int("##subdivbudget", x0 + panel_w - ImGui::GetCursorPosX() - panel_edit_icon_room(),
-                                 &m_subdivide_budget_k, 10, 2000, "+%d k", true,
-                                 _L("How many thousand triangles the refinement may add to the model. The triangle "
-                                    "that fits worst is always split first, so even a run that spends the lot has "
-                                    "spent it where it shows most. Raise it if the relief still looks coarse."),
-                                 { { "subdivide.gif" } })) {
-                if (m_subdivide_editing)
-                    rebuild_subdivide_preview();
-                m_parent.set_as_dirty();
-            }
-            m_imgui->disabled_end();
         }
 
         const float button_h = std::round(frame_h * 1.25f);
@@ -4223,8 +4422,11 @@ void GLGizmoTextureDisplacement::on_render_input_window(float x, float y, float 
     // Outside the gizmo's window, because it is a window of its own: a floating, non-modal panel that
     // leaves the 3D view live so the relief can be watched while the sliders move. No-op when closed.
     render_image_adjust_window(panel_rect_min, panel_rect_max);
-    render_chroma_zoom();
-    render_chroma_diagnostics();
+    sync_chroma_compare();
+    // Over the 3D view when the panel is in a window of its own: that window is too narrow for the
+    // chart, and the 3D view's own pass draws it then (see the start of this function).
+    if (!m_rendering_in_window)
+        render_chroma_diagnostics();
 
     ImGuiWrapper::pop_toolbar_style();
 

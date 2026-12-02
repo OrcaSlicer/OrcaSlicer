@@ -951,6 +951,12 @@ void AssetGallery::rebuild(const std::string &select_id, bool reveal)
     update_footer();
 }
 
+void AssetGallery::reload(const std::string &select_id)
+{
+    m_grid->apply_theme(); // drops the cached thumbnails along with re-reading the colours
+    rebuild(select_id, /* reveal */ true);
+}
+
 void AssetGallery::update_footer()
 {
     const AssetEntry *entry = m_grid->selected_entry();

@@ -17,9 +17,10 @@ namespace Slic3r::GUI {
 TextureDisplacementPreviewJob::TextureDisplacementPreviewJob(
     TextureDisplacementPreviewInput &&input, uint64_t generation,
     std::shared_ptr<const std::atomic<uint64_t>> current_generation,
-    std::function<void(std::vector<TextureDisplacementPreviewResult>, uint64_t)> on_finished)
+    std::function<void(std::vector<TextureDisplacementPreviewResult>, uint64_t)> on_finished,
+    std::function<void(TextureDisplacementPreviewResult &)> prepare)
     : m_input(std::move(input)), m_generation(generation), m_current_generation(std::move(current_generation)),
-      m_on_finished(std::move(on_finished))
+      m_on_finished(std::move(on_finished)), m_prepare(std::move(prepare))
 {
 }
 
@@ -65,6 +66,8 @@ void TextureDisplacementPreviewJob::process(Ctl &ctl)
                 m_results.clear();
                 return;
             }
+            if (m_prepare && !m_results[i].mesh.indices.empty())
+                m_prepare(m_results[i]);
             continue;
         }
         if (color != nullptr)
@@ -78,6 +81,8 @@ void TextureDisplacementPreviewJob::process(Ctl &ctl)
             m_results.clear();
             return;
         }
+        if (m_prepare && !m_results[i].mesh.indices.empty())
+            m_prepare(m_results[i]);
     }
 }
 

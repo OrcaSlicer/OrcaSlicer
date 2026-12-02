@@ -10,7 +10,9 @@
 #include <memory>
 #include <vector>
 
+#include "libslic3r/Color.hpp"
 #include "libslic3r/TextureDisplacement.hpp"
+#include "slic3r/GUI/GLModel.hpp"
 
 #include "Job.hpp"
 
@@ -50,10 +52,21 @@ struct TextureDisplacementPreviewInput
 
 // A preview result for one part: the displaced mesh, and - when the input carried a palette - one
 // palette entry per triangle (its index + 1; 0 means "no colour from the texture").
+// A run of the preview's index buffer drawn in one colour.
+struct TextureDisplacementPreviewColorRun
+{
+    std::pair<size_t, size_t> range; // into the GLModel's index buffer, in elements
+    ColorRGBA                 color;
+};
+
 struct TextureDisplacementPreviewResult
 {
     indexed_triangle_set  mesh;
     std::vector<uint8_t>  triangle_color;
+    // What the caller's `prepare` makes of the mesh on the worker thread (see the job's constructor):
+    // the GL geometry, ready to upload, and its colour runs. Empty without a `prepare`.
+    GLModel::Geometry                               geometry;
+    std::vector<TextureDisplacementPreviewColorRun> color_runs;
 };
 
 // Computes the true (unbaked) displaced-mesh preview in the background. With several painted
@@ -82,9 +95,14 @@ public:
     //
     // `on_finished` receives one result per input part, at the same index - or an empty vector when
     // the run was superseded, cancelled or threw.
+    //
+    // `prepare`, when given, runs on the worker thread on each part's finished result, so whatever the
+    // caller would otherwise do with it on the main thread before drawing it (grouping, building the
+    // GL geometry) is off the main thread. It must not touch main-thread state.
     TextureDisplacementPreviewJob(TextureDisplacementPreviewInput &&input, uint64_t generation,
                                    std::shared_ptr<const std::atomic<uint64_t>> current_generation,
-                                   std::function<void(std::vector<TextureDisplacementPreviewResult>, uint64_t)> on_finished);
+                                   std::function<void(std::vector<TextureDisplacementPreviewResult>, uint64_t)> on_finished,
+                                   std::function<void(TextureDisplacementPreviewResult &)> prepare = {});
 
     void process(Ctl &ctl) override;
     void finalize(bool canceled, std::exception_ptr &eptr) override;
@@ -95,6 +113,7 @@ private:
     std::shared_ptr<const std::atomic<uint64_t>>        m_current_generation;
     std::vector<TextureDisplacementPreviewResult>       m_results;
     std::function<void(std::vector<TextureDisplacementPreviewResult>, uint64_t)> m_on_finished;
+    std::function<void(TextureDisplacementPreviewResult &)>                       m_prepare;
 };
 
 } // namespace Slic3r::GUI

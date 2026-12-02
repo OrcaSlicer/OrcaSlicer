@@ -410,6 +410,7 @@ set(SLIC3R_GUI_SOURCES
     GUI/IdleScheduler.hpp
     GUI/ImageGrid.cpp
     GUI/ImageGrid.h
+    GUI/ImGuiPanelHost.cpp
     GUI/ImGuiWrapper.cpp
     GUI/FilamentPickerDialog.cpp
     GUI/FilamentPickerDialog.hpp
@@ -419,6 +420,7 @@ set(SLIC3R_GUI_SOURCES
     GUI/BaseTransparentDPIFrame.hpp
     GUI/SyncAmsInfoDialog.cpp
     GUI/SyncAmsInfoDialog.hpp
+    GUI/ImGuiPanelHost.hpp
     GUI/ImGuiWrapper.hpp
     GUI/IMSlider.cpp
     GUI/IMSlider.hpp
@@ -681,8 +683,18 @@ set(SLIC3R_GUI_SOURCES
     GUI/TextureLibrary.hpp
     GUI/AssetGallery.cpp
     GUI/AssetGallery.hpp
+    GUI/ChromaFrameDesigner.cpp
+    GUI/ChromaFrameDesigner.hpp
     GUI/ChromaLibraries.cpp
     GUI/ChromaLibraries.hpp
+    GUI/ChromaCompareFrame.cpp
+    GUI/ChromaStackStart.cpp
+    GUI/ChromaCompareFrame.hpp
+    GUI/ChromaCalibrationDialog.cpp
+    GUI/ChromaCalibrationDialog.hpp
+    GUI/ChromaStackStart.hpp
+    GUI/ChromaStackView.cpp
+    GUI/ChromaStackView.hpp
     GUI/TextureProjectorFrame.cpp
     GUI/TextureProjectorFrame.hpp
     GUI/TickCode.cpp

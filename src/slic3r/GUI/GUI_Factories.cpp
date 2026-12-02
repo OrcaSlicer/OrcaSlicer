@@ -19,7 +19,7 @@
 #include "Gizmos/GLGizmoAlignment.hpp"
 #include "Gizmos/GLGizmoEmboss.hpp"
 #include "Gizmos/GLGizmoSVG.hpp"
-#include "Gizmos/GLGizmoTextureDisplacement.hpp"
+#include "ChromaStackStart.hpp"
 
 #include <algorithm>
 #include <array>
@@ -784,21 +784,10 @@ static void add_volume_with_gizmo(GLGizmosManager::EType gizmo_type, ModelVolume
 void MenuFactory::add_text_volume(ModelVolumeType type) { add_volume_with_gizmo(GLGizmosManager::Emboss, type); }
 void MenuFactory::add_svg_volume(ModelVolumeType type) { add_volume_with_gizmo(GLGizmosManager::Svg, type); }
 
-// A ChromaStack picture is always a whole object, never a part or a modifier: it is a picture and the
-// plate made to print it on. So it does not go through add_volume_with_gizmo(), which exists to put a
-// volume inside whatever is selected.
-static void add_chroma_picture_plate()
-{
-    Plater *pl = plater();
-    if (pl == nullptr)
-        return;
-    const GLCanvas3D *canvas = pl->canvas3D();
-    if (canvas == nullptr)
-        return;
-    if (auto *gizmo = dynamic_cast<GLGizmoTextureDisplacement *>(
-            canvas->get_gizmos_manager().get_gizmo(GLGizmosManager::TextureDisplacement)))
-        gizmo->create_picture_plate();
-}
+// A ChromaStack picture starts from its own dialog, which decides whether it is a new plate or goes on
+// the selected object. So it does not go through add_volume_with_gizmo(), which exists to put a volume
+// inside whatever is selected.
+static void add_chroma_picture_plate() { start_chroma_stack(); }
 
 static void append_menu_itemm_add_(const wxString& name, GLGizmosManager::EType gizmo_type, wxMenu *menu, ModelVolumeType type, bool is_submenu_item) {
     auto add_ = [type, gizmo_type](const wxCommandEvent & /*unnamed*/) { add_volume_with_gizmo(gizmo_type, type); };

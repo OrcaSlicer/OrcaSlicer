@@ -1,0 +1,19 @@
+{
+  "chroma_frame": 1,
+  "name": "Tall arch",
+  "category": "shapes",
+  "width_mm": 12.0,
+  "rise_mm": 4.0,
+  "profile_scaling": "stretch",
+  "design": {
+    "outline": "arch",
+    "corner": 0.0,
+    "aspect": 0.7,
+    "section": "ogee",
+    "curve": 0.5,
+    "count": 1,
+    "flip": false,
+    "lip": 0.0,
+    "inner_step": 0.0
+  }
+}

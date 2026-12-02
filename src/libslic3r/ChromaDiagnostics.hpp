@@ -158,6 +158,64 @@ struct ChromaFinding
     bool     has_color = false;
 };
 
+// Where a colour sits on the CIE 1931 xy chromaticity diagram, with its lightness taken out.
+struct ChromaXY
+{
+    float x = 0.3127f, y = 0.3290f; // D65, where every grey sits
+};
+
+// The gamut diagram as two regions on the xy plane: what the filaments can print and what the picture
+// needs. Fields on a fixed grid rather than shapes, so a viewer draws them as one texture at any size
+// and contours them where it likes, and so the whole thing is computed once per solve, on the worker
+// that ran the analysis, instead of on every frame of the panel.
+//
+// The diagram leaves lightness out, which is what makes it the diagram everyone recognises and also
+// what makes it lie about very dark colours: at L* near 0 every chromaticity is the same black, and a
+// colour a hair off black can land anywhere on the plane. So every colour here is placed by its
+// lightness-normalised chromaticity, chroma_gamut_xy(): its a*b* scaled to what they would be at a
+// reference lightness, which is the plain xy chromaticity for any colour bright enough to have one and
+// slides towards the white point as a colour approaches black, where the eye stops seeing hue at all.
+struct ChromaGamutMap
+{
+    // The grid: GRID_W by GRID_H cells over the rectangle x in [0, X_SPAN], y in [0, Y_SPAN] that every
+    // real colour lies in. Row-major, row 0 at y = 0. A cell is a hundredth of xy: finer than a match
+    // tolerance spans anywhere on the plane, and few enough cells to fill in milliseconds on a worker.
+    static constexpr int   GRID_W = 80, GRID_H = 90;
+    static constexpr float X_SPAN = 0.8f, Y_SPAN = 0.9f;
+
+    // The reach: for each cell, the CIE76 distance at the reference lightness from that chromaticity to
+    // the nearest colour the stack prints. A cell within CHROMA_DIAG_GOOD_DE is a chromaticity the
+    // filaments can print. Empty when the stack prints nothing.
+    std::vector<float> reach_de;
+
+    // The picture: how much of its weight lands near each cell, as a smoothed density whose cells sum
+    // to the total weight, and the part of it that comes from colours the stack does not reach (a want
+    // whose nearest_de is over CHROMA_DIAG_UNREACHABLE_DE). `picture_level` is the density that bounds the
+    // region holding most of the picture's weight, so a handful of stray pixels does not stretch it.
+    std::vector<float> picture;
+    std::vector<float> picture_out;
+    float              picture_level = 0.f;
+
+    // The share of the picture, by the wants' weights, whose colour the stack does not come within
+    // CHROMA_DIAG_UNREACHABLE_DE of: the one number the diagram is for. Not the good-match threshold:
+    // a colour printed 5 to 15 off is a close match the card already calls ready to bake, and counting
+    // it here had the diagram put half a photograph out of reach beside a verdict of close enough.
+    float out_of_reach_weight = 0.f;
+
+    // Unique per map built in this process and 0 for an empty one, so a viewer can tell a map it has
+    // already turned into a texture from a new one without comparing the fields.
+    uint64_t serial = 0;
+
+    bool empty() const { return reach_de.empty(); }
+    // A field at any point of the plane, bilinearly between the cell centres and clamped at the edges.
+    float sample(const std::vector<float> &field, float x, float y) const;
+    // Whether the filaments print this chromaticity, and whether it is part of the picture's region.
+    bool reaches(float x, float y) const;
+    bool needed(float x, float y) const;
+    // Whether the picture's colours here are mostly ones the stack does not reach.
+    bool needed_out_of_reach(float x, float y) const;
+};
+
 // What chroma_diagnose() measured: the chart, the findings, and the handful of numbers a panel would
 // otherwise compute again from the same two inputs.
 struct ChromaDiagnostics
@@ -197,6 +255,9 @@ struct ChromaDiagnostics
     // palette for it.
     int relief_layers   = 0;
     int distinct_levels = 0;
+
+    // The reach and the picture as regions of the gamut diagram, from chroma_gamut_map().
+    ChromaGamutMap gamut;
 
     bool empty() const { return reach.empty(); }
 };
@@ -273,6 +334,24 @@ ChromaDiagnostics chroma_diagnose(const ChromaHistogram &picture, const ChromaSt
 // CHROMA_VIVIDNESS_RECOMMENDED, and the stack's own importance region. For a caller that has the
 // pixels and no histogram and wants the analysis to agree with the picker.
 ChromaDiagnostics chroma_diagnose(const uint8_t *rgb, int width, int height, const ChromaStack &stack);
+
+// A colour's place on the gamut diagram: its xy chromaticity at the reference lightness (see
+// ChromaGamutMap), so a near-black sits near the white point instead of wherever rounding put it.
+ChromaXY chroma_gamut_xy(const ColorRGB &color);
+
+// The two regions of the gamut diagram, from an analysis that already has its reach and wants.
+// chroma_diagnose() calls it; it is public so a test can build one from a hand-made analysis.
+//
+// The reach is the stack's palette taken as a path, consecutive column heights joined by the colours
+// between them, widened by CHROMA_DIAG_GOOD_DE. The colours between two heights are printable because
+// a printed picture never shows one height alone: the dither puts neighbouring heights side by side
+// and light scattering sideways in the plastic averages them, which is a mix in linear light. The
+// widening is the tolerance the card already calls a good match, so a chromaticity inside the region
+// is one the solve would report as matched, ignoring lightness. That is the honest reading of a
+// diagram without a lightness axis: the region over-states what prints by exactly the colours that
+// have the right hue and the wrong lightness, and those are counted in out_of_reach_weight anyway
+// when they are far enough off, because that number is measured on full Lab, not on the diagram.
+ChromaGamutMap chroma_gamut_map(const ChromaDiagnostics &diag);
 
 } // namespace Slic3r
 

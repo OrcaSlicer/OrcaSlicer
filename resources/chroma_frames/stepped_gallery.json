@@ -1,0 +1,19 @@
+{
+  "chroma_frame": 1,
+  "name": "Stepped gallery",
+  "category": "gallery",
+  "width_mm": 16.0,
+  "rise_mm": 5.0,
+  "profile_scaling": "stretch",
+  "design": {
+    "outline": "rectangle",
+    "corner": 0.0,
+    "aspect": 1.0,
+    "section": "step",
+    "curve": 0.0,
+    "count": 3,
+    "flip": true,
+    "lip": 0.0,
+    "inner_step": 0.12
+  }
+}

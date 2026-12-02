@@ -58,6 +58,7 @@
 #include "TextureBake/TextureBakePipeline.hpp"
 #include "TextureBake/TextureBakeIndex.hpp"
 
+
 namespace Slic3r {
 
 bool DecodedHeightTexture::texel_tap(const Vec2f &uv, bool tile_enabled, TextureTileMethod tile_method,
@@ -789,6 +790,308 @@ DecodedHeightTexture downscale_height_texture(const DecodedHeightTexture &src, i
     return out;
 }
 
+namespace {
+int palette_distance2(const uint8_t *p, const std::array<uint8_t, 3> &q)
+{
+    const int dr = int(p[0]) - int(q[0]), dg = int(p[1]) - int(q[1]), db = int(p[2]) - int(q[2]);
+    return dr * dr + dg * dg + db * db;
+}
+
+size_t nearest_in_palette(const uint8_t *p, const std::vector<std::array<uint8_t, 3>> &palette, int &best_d2)
+{
+    size_t best = 0;
+    best_d2     = std::numeric_limits<int>::max();
+    for (size_t k = 0; k < palette.size(); ++k)
+        if (const int d2 = palette_distance2(p, palette[k]); d2 < best_d2) {
+            best_d2 = d2;
+            best    = k;
+        }
+    return best;
+}
+} // namespace
+
+std::vector<std::array<uint8_t, 3>> quantize_palette(const uint8_t *rgb, size_t count, int max_colors)
+{
+    if (rgb == nullptr || count == 0 || max_colors < 1)
+        return {};
+
+    // 5 bits a channel: cells 8 units wide, each standing in at the mean of what fell into it, so the
+    // palette is as exact as the texels are and the cost is the cell count's, not the picture's.
+    struct Cell
+    {
+        std::array<double, 3> mean{};
+        double                weight = 0.;
+    };
+    std::vector<std::array<uint64_t, 4>> acc(size_t(1) << 15, std::array<uint64_t, 4>{});
+    for (size_t i = 0; i < count; ++i) {
+        const uint8_t *p    = rgb + i * 3;
+        const size_t   cell = (size_t(p[0] >> 3) << 10) | (size_t(p[1] >> 3) << 5) | size_t(p[2] >> 3);
+        for (int c = 0; c < 3; ++c)
+            acc[cell][size_t(c)] += p[c];
+        ++acc[cell][3];
+    }
+    std::vector<Cell> cells;
+    for (const std::array<uint64_t, 4> &a : acc)
+        if (a[3] > 0)
+            cells.push_back({ { double(a[0]) / double(a[3]), double(a[1]) / double(a[3]), double(a[2]) / double(a[3]) },
+                              double(a[3]) });
+    const auto d2 = [](const std::array<double, 3> &a, const std::array<double, 3> &b) {
+        return (a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]) + (a[2] - b[2]) * (a[2] - b[2]);
+    };
+
+    std::vector<std::array<double, 3>> centres;
+    centres.push_back(std::max_element(cells.begin(), cells.end(), [](const Cell &a, const Cell &b) {
+                          return a.weight < b.weight;
+                      })->mean);
+    std::vector<double> nearest(cells.size(), std::numeric_limits<double>::max());
+    while (int(centres.size()) < max_colors) {
+        double best_score = 0.;
+        size_t best       = 0;
+        for (size_t i = 0; i < cells.size(); ++i) {
+            nearest[i] = std::min(nearest[i], d2(cells[i].mean, centres.back()));
+            if (const double score = nearest[i] * cells[i].weight; score > best_score) {
+                best_score = score;
+                best       = i;
+            }
+        }
+        // Every colour left is one already taken.
+        if (best_score <= 0.)
+            break;
+        centres.push_back(cells[best].mean);
+    }
+
+    std::vector<size_t> owner(cells.size(), 0);
+    for (int pass = 0; pass < 12; ++pass) {
+        std::vector<std::array<double, 4>> sum(centres.size(), std::array<double, 4>{});
+        for (size_t i = 0; i < cells.size(); ++i) {
+            double best_d = std::numeric_limits<double>::max();
+            for (size_t k = 0; k < centres.size(); ++k)
+                if (const double d = d2(cells[i].mean, centres[k]); d < best_d) {
+                    best_d   = d;
+                    owner[i] = k;
+                }
+            for (int c = 0; c < 3; ++c)
+                sum[owner[i]][size_t(c)] += cells[i].mean[size_t(c)] * cells[i].weight;
+            sum[owner[i]][3] += cells[i].weight;
+        }
+        bool moved = false;
+        for (size_t k = 0; k < centres.size(); ++k)
+            if (sum[k][3] > 0.)
+                for (int c = 0; c < 3; ++c) {
+                    const double v = sum[k][size_t(c)] / sum[k][3];
+                    moved          = moved || std::abs(v - centres[k][size_t(c)]) > 0.25;
+                    centres[k][size_t(c)] = v;
+                }
+        if (!moved)
+            break;
+    }
+
+    std::vector<std::array<uint8_t, 3>> palette;
+    for (const std::array<double, 3> &c : centres) {
+        const std::array<uint8_t, 3> v = { uint8_t(std::clamp(std::lround(c[0]), 0L, 255L)),
+                                           uint8_t(std::clamp(std::lround(c[1]), 0L, 255L)),
+                                           uint8_t(std::clamp(std::lround(c[2]), 0L, 255L)) };
+        if (std::find(palette.begin(), palette.end(), v) == palette.end())
+            palette.push_back(v);
+    }
+    return palette;
+}
+
+void snap_to_palette(uint8_t *rgb, size_t count, const std::vector<std::array<uint8_t, 3>> &palette, int max_distance)
+{
+    if (rgb == nullptr || palette.empty())
+        return;
+    const int limit2 = max_distance > 0 ? max_distance * max_distance : std::numeric_limits<int>::max();
+    tbb::parallel_for(tbb::blocked_range<size_t>(0, count, 4096), [&](const tbb::blocked_range<size_t> &range) {
+        for (size_t i = range.begin(); i < range.end(); ++i) {
+            uint8_t     *p  = rgb + i * 3;
+            int          d2 = 0;
+            const size_t k  = nearest_in_palette(p, palette, d2);
+            if (d2 <= limit2)
+                std::copy(palette[k].begin(), palette[k].end(), p);
+        }
+    });
+}
+
+void clean_palette_specks(uint8_t *rgb, int width, int height, int passes)
+{
+    if (rgb == nullptr || width <= 0 || height <= 0 || passes <= 0)
+        return;
+    const size_t          n = size_t(width) * size_t(height);
+    std::vector<uint32_t> cur(n), next(n);
+    for (size_t i = 0; i < n; ++i)
+        cur[i] = (uint32_t(rgb[i * 3]) << 16) | (uint32_t(rgb[i * 3 + 1]) << 8) | uint32_t(rgb[i * 3 + 2]);
+    for (int pass = 0; pass < passes; ++pass) {
+        tbb::parallel_for(tbb::blocked_range<int>(0, height), [&](const tbb::blocked_range<int> &rows) {
+            for (int y = rows.begin(); y < rows.end(); ++y)
+                for (int x = 0; x < width; ++x) {
+                    // The colours of the 3x3 block, at most nine of them, and how often each occurs.
+                    std::array<uint32_t, 9> color{};
+                    std::array<int, 9>      votes{};
+                    int                     distinct = 0;
+                    for (int dy = -1; dy <= 1; ++dy)
+                        for (int dx = -1; dx <= 1; ++dx) {
+                            const int sx = x + dx, sy = y + dy;
+                            if (sx < 0 || sx >= width || sy < 0 || sy >= height)
+                                continue;
+                            const uint32_t c = cur[size_t(sy) * size_t(width) + size_t(sx)];
+                            int            k = 0;
+                            while (k < distinct && color[size_t(k)] != c)
+                                ++k;
+                            if (k == distinct)
+                                color[size_t(distinct++)] = c;
+                            ++votes[size_t(k)];
+                        }
+                    const size_t px   = size_t(y) * size_t(width) + size_t(x);
+                    int          own  = 0;
+                    while (color[size_t(own)] != cur[px])
+                        ++own;
+                    int winner = own;
+                    for (int k = 0; k < distinct; ++k)
+                        if (votes[size_t(k)] > votes[size_t(winner)])
+                            winner = k;
+                    next[px] = color[size_t(winner)];
+                }
+        });
+        std::swap(cur, next);
+    }
+    for (size_t i = 0; i < n; ++i) {
+        rgb[i * 3]     = uint8_t(cur[i] >> 16);
+        rgb[i * 3 + 1] = uint8_t(cur[i] >> 8);
+        rgb[i * 3 + 2] = uint8_t(cur[i]);
+    }
+}
+
+namespace {
+// The size from which a picture gets TextureAdjustments::cleanup's passes in full. See below.
+constexpr int CLEANUP_FULL_PX = 1024;
+
+// The reduction TextureAdjustments::colors asks for, and its cleanup, on whichever of a texture's
+// channels it has: the colour when there is one, otherwise the grey, as three equal channels.
+void apply_texture_quantize(DecodedHeightTexture &tex, const TextureAdjustments &adj)
+{
+    const size_t         n         = size_t(tex.width) * size_t(tex.height);
+    const bool           color     = tex.has_color();
+    std::vector<uint8_t> grey_rgb;
+    if (!color) {
+        grey_rgb.resize(n * 3);
+        for (size_t i = 0; i < n; ++i)
+            grey_rgb[i * 3] = grey_rgb[i * 3 + 1] = grey_rgb[i * 3 + 2] = tex.pixels[i];
+    }
+    uint8_t *rgb = color ? tex.rgb.data() : grey_rgb.data();
+    snap_to_palette(rgb, n, quantize_palette(rgb, n, std::min(adj.colors, PALETTE_EXACT_MAX_COLORS)));
+    // The specks are the compression's, a texel or two across at the picture's own size, so the passes
+    // are counted at that size: a preview reduced to a few hundred texels, where one pass would erase a
+    // whole outline, gets proportionally fewer and still shows what the full picture will look like.
+    const int longest = std::max(tex.width, tex.height);
+    const int passes  = longest >= CLEANUP_FULL_PX ? adj.cleanup :
+                                                     int(std::lround(double(adj.cleanup) * longest / CLEANUP_FULL_PX));
+    clean_palette_specks(rgb, tex.width, tex.height, passes);
+    if (!color)
+        for (size_t i = 0; i < n; ++i)
+            tex.pixels[i] = grey_rgb[i * 3];
+    tex.palette_exact = true;
+}
+
+// An 8-bit sRGB colour in Lab. Through a table for the transfer function, since a remap converts every
+// texel of the picture and the table is three lookups where srgb_to_lab() is three pow() calls.
+LabColor byte_rgb_to_lab(const uint8_t *c)
+{
+    static const std::array<float, 256> linear = [] {
+        std::array<float, 256> t{};
+        for (int i = 0; i < 256; ++i)
+            t[size_t(i)] = srgb_to_linear(float(i) / 255.f);
+        return t;
+    }();
+    const float rl = linear[c[0]], gl = linear[c[1]], bl = linear[c[2]];
+    const float x  = (0.4124f * rl + 0.3576f * gl + 0.1805f * bl) / 0.95047f;
+    const float y  = (0.2126f * rl + 0.7152f * gl + 0.0722f * bl);
+    const float z  = (0.0193f * rl + 0.1192f * gl + 0.9505f * bl) / 1.08883f;
+    const float fx = lab_f(x), fy = lab_f(y), fz = lab_f(z);
+    return LabColor{ 116.f * fy - 16.f, 500.f * (fx - fy), 200.f * (fy - fz) };
+}
+
+float lab_distance(const LabColor &p, const LabColor &q)
+{
+    return std::sqrt((p.l - q.l) * (p.l - q.l) + (p.a - q.a) * (p.a - q.a) + (p.b - q.b) * (p.b - q.b));
+}
+
+// The falloff TextureColorRemap documents, from a texel's distance to the remap's `from`.
+float remap_weight_at(float distance, float tolerance)
+{
+    const float full = std::max(tolerance, 0.5f);
+    const float core = 0.5f * full;
+    if (distance >= full)
+        return 0.f;
+    if (distance <= core)
+        return 1.f;
+    const float t = (distance - core) / (full - core);
+    return 1.f - t * t * (3.f - 2.f * t);
+}
+} // namespace
+
+float texture_color_difference(const std::array<uint8_t, 3> &a, const std::array<uint8_t, 3> &b)
+{
+    return lab_distance(byte_rgb_to_lab(a.data()), byte_rgb_to_lab(b.data()));
+}
+
+float texture_color_remap_weight(const TextureColorRemap &remap, const std::array<uint8_t, 3> &rgb)
+{
+    return remap_weight_at(texture_color_difference(remap.from, rgb), remap.tolerance);
+}
+
+void apply_texture_color_remaps(uint8_t *rgb, size_t count, const std::vector<TextureColorRemap> &remaps)
+{
+    if (remaps.empty() || rgb == nullptr)
+        return;
+    struct Prepared
+    {
+        LabColor from;
+        LabColor shift; // to - from
+    };
+    std::vector<Prepared> prep;
+    prep.reserve(remaps.size());
+    for (const TextureColorRemap &r : remaps) {
+        const LabColor f = byte_rgb_to_lab(r.from.data()), t = byte_rgb_to_lab(r.to.data());
+        prep.push_back({ f, LabColor{ t.l - f.l, t.a - f.a, t.b - f.b } });
+    }
+    tbb::parallel_for(tbb::blocked_range<size_t>(0, count), [&](const tbb::blocked_range<size_t> &range) {
+        for (size_t i = range.begin(); i < range.end(); ++i) {
+            uint8_t *px = rgb + i * 3;
+            // The picked colour itself lands on the chosen one exactly, rather than a level off it from
+            // the rounded matrices of the round trip: it is the one texel the user is sure to check.
+            bool exact = false;
+            for (const TextureColorRemap &r : remaps)
+                if (px[0] == r.from[0] && px[1] == r.from[1] && px[2] == r.from[2]) {
+                    px[0] = r.to[0], px[1] = r.to[1], px[2] = r.to[2];
+                    exact = true;
+                    break;
+                }
+            if (exact)
+                continue;
+            const LabColor lab = byte_rgb_to_lab(px);
+            float          total = 0.f;
+            LabColor       shift;
+            for (size_t k = 0; k < prep.size(); ++k) {
+                const float w = remap_weight_at(lab_distance(lab, prep[k].from), remaps[k].tolerance);
+                total += w;
+                shift.l += w * prep[k].shift.l;
+                shift.a += w * prep[k].shift.a;
+                shift.b += w * prep[k].shift.b;
+            }
+            // Untouched means untouched: a texel out of every remap's reach is not sent through the round
+            // trip, which would move it by a level here and there for nothing.
+            if (total <= 0.f)
+                continue;
+            const float norm = total > 1.f ? 1.f / total : 1.f;
+            const std::array<float, 3> lin =
+                lab_to_linear_rgb(LabColor{ lab.l + shift.l * norm, lab.a + shift.a * norm, lab.b + shift.b * norm });
+            for (int ch = 0; ch < 3; ++ch)
+                px[ch] = uint8_t(std::lround(255.f * std::clamp(linear_to_srgb(std::clamp(lin[size_t(ch)], 0.f, 1.f)), 0.f, 1.f)));
+        }
+    });
+}
+
 DecodedHeightTexture apply_texture_adjustments(const DecodedHeightTexture &src, const TextureAdjustments &adj)
 {
     DecodedHeightTexture out = src;
@@ -798,6 +1101,15 @@ DecodedHeightTexture apply_texture_adjustments(const DecodedHeightTexture &src, 
     const int    w = out.width;
     const int    h = out.height;
     const size_t n = size_t(w) * size_t(h);
+
+    // A remap is the one adjustment that gives a grey picture colour, so it takes the colour path from
+    // here on. Everything before the remap treats a grey texel the same either way: tone is one curve
+    // for every channel, and a grey has no hue to turn or saturation to scale.
+    if (!adj.remaps.empty() && !out.has_color()) {
+        out.rgb.resize(n * 3);
+        for (size_t i = 0; i < n; ++i)
+            out.rgb[i * 3] = out.rgb[i * 3 + 1] = out.rgb[i * 3 + 2] = out.pixels[i];
+    }
 
     const float brightness = std::clamp(adj.brightness, -1.f, 1.f);
     // Short of 1, so apply_contrast()'s gain stays finite; at this value it is already a 1000x slope,
@@ -850,6 +1162,8 @@ DecodedHeightTexture apply_texture_adjustments(const DecodedHeightTexture &src, 
                 out.pixels[i] = tone[out.pixels[i]];
         });
         adjust_channel_spatial(out.pixels, w, h, blur, sharpness);
+        if (adj.quantizes())
+            apply_texture_quantize(out, adj);
         return out;
     }
 
@@ -933,6 +1247,16 @@ DecodedHeightTexture apply_texture_adjustments(const DecodedHeightTexture &src, 
                 out.rgb[i * 3 + size_t(ch)] = channel[i];
         }
     }
+
+    // The remaps, on the colours the passes above produced, which are the colours the user sees and
+    // picks a remap's source from. A function of the texel's own colour alone, so like the tonal pass it
+    // keeps a palette-exact picture palette-exact.
+    apply_texture_color_remaps(out.rgb.data(), n, adj.remaps);
+
+    // Last, so the picture that comes out holds no more colours than were asked for: a blur or a
+    // sharpen before it is reduced along with everything else.
+    if (adj.quantizes())
+        apply_texture_quantize(out, adj);
 
     // Height is the luminance of the colour that came out, not the toned luminance of the colour that
     // went in: the two differ once hue rotation or a per-channel clamp has moved the channels around,
@@ -1019,11 +1343,18 @@ V2Resolution recommend_v2_resolution(const indexed_triangle_set                 
     // defaults stayed. The texel size and sharpness are still reported for the panel.
     constexpr double EDGE_MIN = 0.05, EDGE_MAX = 5.0, DIAG_DIVISOR = 250.0;
     constexpr int    BUDGET_K = 750;
+    // A ChromaStack picture is printed in layers and read by its colours, so its mesh is sized to the
+    // print rather than to the model: 0.2 mm triangles carry an outline as finely as a 0.4 mm nozzle
+    // lays it down, and its terraces flatten so well that 2 M triangles hold a 100 mm picture whole.
+    constexpr float  CHROMA_EDGE_MM = 0.2f;
+    constexpr int    CHROMA_BUDGET_K = 2000;
 
     V2Resolution out;
     if (mesh.vertices.empty())
         return out;
+    bool chroma = false;
     for (const TextureDisplacementLayer &layer : layers) {
+        chroma = chroma || (layer.chroma_enabled && !layer.empty());
         if (layer.empty() || layer.tiling_scale <= 0.f)
             continue;
         const DecodedHeightTexture &tex = decode_height_texture(layer);
@@ -1044,8 +1375,8 @@ V2Resolution recommend_v2_resolution(const indexed_triangle_set                 
     const double diag = (bmax - bmin).norm();
     double       edge = std::clamp(diag / DIAG_DIVISOR, EDGE_MIN, EDGE_MAX);
     edge              = std::max(EDGE_MIN, std::ceil(edge * 100.0) / 100.0);
-    out.edge_mm       = float(edge);
-    out.budget_k      = BUDGET_K;
+    out.edge_mm       = chroma ? CHROMA_EDGE_MM : float(edge);
+    out.budget_k      = chroma ? CHROMA_BUDGET_K : BUDGET_K;
     out.budget_bound  = false;
     return out;
 }
@@ -2611,8 +2942,18 @@ float sample_layer_height(const DecodedHeightTexture &texture, const TextureDisp
     // the model and put its colours at the wrong heights. On a level face this is the plane triplanar
     // settles on anyway, so a flat picture samples exactly as it did. (The colour path below has no
     // such branch: a ChromaStack layer displaces only - its colours come from filament swaps.)
-    if (layer.chroma_enabled)
-        return sample_at(box_plane_xy(position, 1.f));
+    //
+    // Rounded to whole print layers, which is all a ChromaStack height map holds: the bilinear tap
+    // between two terraces invents heights in between, and a slope that crosses a layer's top is where
+    // the colour changes. The simplification flattens such a slope into a few large planes, and their
+    // straight intersections with the layer tops then cut the colours into shards. Rounded, the place
+    // where one level gives way to the next still follows the smooth bilinear outline, but each side
+    // of it is one flat terrace, which simplifies without moving a colour.
+    if (layer.chroma_enabled) {
+        const float value  = sample_at(box_plane_xy(position, 1.f));
+        const int   levels = layer.chroma.relief_layers();
+        return levels > 0 ? std::round(value * float(levels)) / float(levels) : value;
+    }
 
     switch (layer.projection_method) {
     case TextureProjectionMethod::Cylindrical:
@@ -2777,7 +3118,12 @@ indexed_triangle_set extract_painted_patch(const indexed_triangle_set           
     const TriangleMesh selector_mesh(base_mesh);
     TriangleSelector    selector(selector_mesh);
     selector.deserialize(facet_data, false);
-    return selector.get_facets_strict(EnforcerBlockerType::ENFORCER);
+    // get_facets_strict() keeps every live vertex of the mesh and filters only the triangles, so without
+    // this the patch's vertices are the whole model's: its bounding box, which the patch measurement and
+    // the picture's fit are taken from, would span a plate's frame and back as well as its face.
+    indexed_triangle_set patch = selector.get_facets_strict(EnforcerBlockerType::ENFORCER);
+    its_compactify_vertices(patch);
+    return patch;
 }
 
 ChromaPatchMetrics chroma_measure_patch(const indexed_triangle_set &patch, const Transform3d &trafo,
@@ -3209,6 +3555,69 @@ float displacement_sign(const TextureDisplacementLayer &layer)
     return (layer.invert != into_the_plate) ? -1.f : 1.f;
 }
 
+namespace {
+// Whether any triangle of `its` lies within sqrt(r2) of `p`, stopping at the first one found.
+//
+// AABBTreeIndirect::is_any_triangle_in_radius() answers the same question by searching for the
+// *closest* triangle inside the radius, and on a bake that is most of the cost: the questions asked are
+// "is this point on the paint" for every refined vertex and sample, the point usually lies in the patch
+// itself, and a finely triangulated patch has dozens of triangles within the radius, every one of which
+// the closest-point search has to visit to be sure. The first one settles it.
+//
+// With `facing`, only a triangle facing within acos(min_cos) of it counts.
+bool any_triangle_within(const indexed_triangle_set &its, const AABBTreeIndirect::Tree3f &tree, const Vec3f &p,
+                         float r2, const Vec3f *facing = nullptr, float min_cos = 0.f)
+{
+    if (tree.empty())
+        return false;
+    const auto within = [&its, &p, r2, facing, min_cos](size_t tri) {
+        const stl_triangle_vertex_indices &t = its.indices[tri];
+        const Vec3f &a = its.vertices[size_t(t[0])], &b = its.vertices[size_t(t[1])], &c = its.vertices[size_t(t[2])];
+        if (facing != nullptr) {
+            const Vec3f n = (b - a).cross(c - a);
+            if (n.dot(*facing) < min_cos * n.norm())
+                return false;
+        }
+        const Vec3f q = AABBTreeIndirect::detail::closest_point_to_triangle<Vec3f>(p, a, b, c);
+        return (q - p).squaredNorm() <= r2;
+    };
+    // The queries come in runs of neighbouring points - the corners of one refined triangle, the
+    // samples along one edge - so the triangle that answered the last one usually answers this one,
+    // without touching the tree. Per thread, and keyed by the tree, so the parallel stages and two
+    // different patches never see each other's hint.
+    thread_local const AABBTreeIndirect::Tree3f *hint_tree = nullptr;
+    thread_local size_t                          hint      = 0;
+    if (hint_tree == &tree && hint < its.indices.size() && within(hint))
+        return true;
+    // The tree is balanced, so its depth is log2 of the triangle count - far below this for any mesh
+    // that fits in memory. Depth first, nearer child first, so a point on the patch finds its own
+    // triangle on the first descent.
+    std::array<size_t, 64> stack;
+    size_t                 top = 0;
+    stack[top++]           = 0;
+    while (top > 0) {
+        const size_t idx  = stack[--top];
+        const auto  &node = tree.node(idx);
+        if (!node.is_valid() || node.bbox.squaredExteriorDistance(p) > r2)
+            continue;
+        if (node.is_leaf()) {
+            if (within(node.idx)) {
+                hint_tree = &tree;
+                hint      = node.idx;
+                return true;
+            }
+            continue;
+        }
+        const size_t l = AABBTreeIndirect::Tree3f::left_child_idx(idx), r = l + 1;
+        const bool   left_first = tree.node(l).bbox.squaredExteriorDistance(p) <=
+                                tree.node(r).bbox.squaredExteriorDistance(p);
+        stack[top++] = left_first ? r : l;
+        stack[top++] = left_first ? l : r;
+    }
+    return false;
+}
+} // namespace
+
 indexed_triangle_set build_texture_displacement_v2(const indexed_triangle_set                  &mesh,
                                                    const std::vector<TextureDisplacementLayer> &layers,
                                                    const TextureDisplacementFacetsData         &facets_data,
@@ -3284,11 +3693,14 @@ indexed_triangle_set build_texture_displacement_v2(const indexed_triangle_set   
         }
         return d2;
     };
-    const auto painted_dist2 = [&painted_closest](const Vec3f &p) { return painted_closest(p, nullptr, nullptr); };
     // Before displacement the queried centroids lie in the same surface as the pieces, so anything
-    // beyond a hair is genuinely outside the paint.
+    // beyond a hair is genuinely outside the paint. A yes/no within a radius rather than a distance:
+    // the radius prunes the tree from its root, where an unbounded search walks it down to the nearest
+    // piece even for a point nowhere near the paint.
     constexpr float paint_tol = 0.05f;
-    const auto      painted_at = [&painted_dist2](const Vec3f &p) { return painted_dist2(p) < paint_tol * paint_tol; };
+    const auto      painted_at = [&painted_pieces, &painted_tree](const Vec3f &p) {
+        return any_triangle_within(painted_pieces, painted_tree, p, paint_tol * paint_tol);
+    };
 
     // "Auto" resolution and budget (0 and -1) resolve here, from the texture and the model - the mesh
     // is already in world mm at this point, so no transform is needed.
@@ -3326,6 +3738,16 @@ indexed_triangle_set build_texture_displacement_v2(const indexed_triangle_set   
     // of vertices that samples both faces' patterns half and half otherwise comes out as a row of
     // notches, since it matches neither face.
     settings.displace.blend_normal_smoothing = 32;
+    // Only the triplanar blend reads that normal (sample_layer_height()): a ChromaStack picture is
+    // pinned to the plate, and a cylindrical, spherical or view projection has no blend. With no layer
+    // that can reach it, the smoothing - most of the displacement stage on a fine bake - computes a
+    // normal nothing reads, so it is skipped and the result is the same.
+    if (std::none_of(layers.begin(), layers.end(), [](const TextureDisplacementLayer &l) {
+            return !l.chroma_enabled && l.projection_method != TextureProjectionMethod::Cylindrical &&
+                   l.projection_method != TextureProjectionMethod::Spherical &&
+                   l.projection_method != TextureProjectionMethod::ViewProjected;
+        }))
+        settings.displace.blend_normal_smoothing = 0;
     // Refined faces are asked against the paint itself, so a stroke narrower than a source triangle
     // moves only what it covers.
     // Only when some included source triangle is painted in part: the pieces then cover less area
@@ -3354,11 +3776,45 @@ indexed_triangle_set build_texture_displacement_v2(const indexed_triangle_set   
     // queries are far from the paint, and those the tree turns down at its root.
     const bool all_painted = std::none_of(excluded.begin(), excluded.end(), [](uint8_t e) { return e != 0; });
     if (settings.painted || !all_painted)
-        settings.paint_within = [&painted_pieces, &painted_tree](const Vec3d &p, double radius) {
-            float r2 = float(radius * radius);
-            return AABBTreeIndirect::is_any_triangle_in_radius(painted_pieces.vertices, painted_pieces.indices,
-                                                               painted_tree, Vec3f(p.cast<float>()), r2);
+    {
+        // The directions the paint faces, in a few groups, so a triangle facing away from all of them is
+        // turned down at once: the tree would turn it down too, but only after visiting every painted
+        // triangle in the radius, and a picture plate's frame asks that of thousands of triangles right
+        // beside the picture. A group holds normals within GROUP_DEG of its first; too many groups (a
+        // curved paint) and there is no shortcut.
+        constexpr double   GROUP_DEG  = 2.0;
+        constexpr size_t   MAX_GROUPS = 64;
+        const float        group_cos  = float(std::cos(GROUP_DEG * M_PI / 180.0));
+        std::vector<Vec3f> groups;
+        for (const stl_triangle_vertex_indices &t : painted_pieces.indices) {
+            Vec3f n = (painted_pieces.vertices[size_t(t[1])] - painted_pieces.vertices[size_t(t[0])])
+                          .cross(painted_pieces.vertices[size_t(t[2])] - painted_pieces.vertices[size_t(t[0])]);
+            const float l = n.norm();
+            if (!(l > 0.f))
+                continue;
+            n /= l;
+            if (std::none_of(groups.begin(), groups.end(), [&](const Vec3f &g) { return g.dot(n) >= group_cos; })) {
+                groups.push_back(n);
+                if (groups.size() > MAX_GROUPS)
+                    break;
+            }
+        }
+        if (groups.size() > MAX_GROUPS)
+            groups.clear();
+        const float sharp_cos = float(std::cos(TextureBake::SUBDIVIDE_SHARP_ANGLE_DEG * M_PI / 180.0));
+        // Facing further than the sharp angle plus the group's own spread from every group's first.
+        const float reach_cos = float(std::cos((TextureBake::SUBDIVIDE_SHARP_ANGLE_DEG + GROUP_DEG) * M_PI / 180.0));
+        settings.paint_within = [&painted_pieces, &painted_tree, groups, sharp_cos, reach_cos](const Vec3d &p, double radius,
+                                                                                              const Vec3d &facing) {
+            // Paint across a sharp edge does not count: see SubdivideWithinFn.
+            const Vec3f n = facing.cast<float>();
+            if (!n.isZero() && !groups.empty() &&
+                std::none_of(groups.begin(), groups.end(), [&](const Vec3f &g) { return g.dot(n) >= reach_cos; }))
+                return false;
+            return any_triangle_within(painted_pieces, painted_tree, Vec3f(p.cast<float>()), float(radius * radius),
+                                       n.isZero() ? nullptr : &n, sharp_cos);
         };
+    }
 
     TextureBake::DisplaceBounds bounds;
     bounds.min = bounds.max = mesh.vertices.empty() ? Vec3f::Zero() : mesh.vertices.front();
@@ -4522,6 +4978,25 @@ namespace {
 // triangle's own per-corner uvs. Exact for a point on the base surface, which is where both samplers
 // are queried: the displacement samples refined positions before moving them, and the colour pass
 // samples the foot point on the painted pieces.
+//
+// The closest point of `its` to `pos`, searched only within sqrt(max_d2) of it; false when nothing lies
+// that close. Both lookups below ask "is this point on the patch, and where" with a tolerance of a hair,
+// and most of a bake's queries are refined points nowhere near the paint: bounded, the search turns those
+// down at the root, where an unbounded one walks the tree down to the nearest triangle only to reject it.
+bool closest_point_within(const indexed_triangle_set &its, const AABBTreeIndirect::Tree3f &tree, const Vec3f &pos,
+                          float max_d2, size_t &hit, Vec3f &foot)
+{
+    if (tree.empty())
+        return false;
+    auto distancer = AABBTreeIndirect::detail::IndexedTriangleSetDistancer<Vec3f, stl_triangle_vertex_indices,
+                                                                          AABBTreeIndirect::Tree3f, Vec3f>{
+        its.vertices, its.indices, tree, pos};
+    foot = Vec3f::Constant(std::numeric_limits<float>::quiet_NaN());
+    AABBTreeIndirect::detail::squared_distance_to_indexed_primitives_recursive(distancer, size_t(0), 0.f, max_d2, hit,
+                                                                               foot);
+    return foot.allFinite() && hit < its.indices.size();
+}
+
 struct LscmLookup {
     indexed_triangle_set    patch;  // the layer's painted patch, as the uvs were computed on
     AABBTreeIndirect::Tree3f tree;
@@ -4532,11 +5007,9 @@ struct LscmLookup {
     // layer contributes nothing - the same as a non-tiled texture outside its placement.
     bool uv_at(const Vec3f &pos, float tol, Vec2f &uv) const
     {
-        size_t      hit = 0;
-        Vec3f       foot;
-        const float d2 = AABBTreeIndirect::squared_distance_to_indexed_triangle_set(patch.vertices, patch.indices, tree,
-                                                                                    pos, hit, foot);
-        if (d2 < 0.f || d2 > tol * tol || hit >= patch.indices.size())
+        size_t hit = 0;
+        Vec3f  foot;
+        if (!closest_point_within(patch, tree, pos, tol * tol, hit, foot))
             return false;
         const stl_triangle_vertex_indices &t = patch.indices[hit];
         float w1 = 0.f, w2 = 0.f; // a degenerate triangle takes its centroid's uv
@@ -4557,11 +5030,7 @@ struct PatchRegion {
 
     bool contains(const Vec3f &pos, float tol) const
     {
-        size_t      hit = 0;
-        Vec3f       foot;
-        const float d2 = AABBTreeIndirect::squared_distance_to_indexed_triangle_set(patch.vertices, patch.indices, tree,
-                                                                                    pos, hit, foot);
-        return d2 >= 0.f && d2 <= tol * tol;
+        return any_triangle_within(patch, tree, pos, tol * tol);
     }
 };
 

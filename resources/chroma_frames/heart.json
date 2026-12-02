@@ -1,0 +1,19 @@
+{
+  "chroma_frame": 1,
+  "name": "Heart",
+  "category": "shapes",
+  "width_mm": 8.0,
+  "rise_mm": 3.0,
+  "profile_scaling": "stretch",
+  "design": {
+    "outline": "heart",
+    "corner": 0.05,
+    "aspect": 1.0,
+    "section": "quarter_round",
+    "curve": 0.3333,
+    "count": 1,
+    "flip": false,
+    "lip": 0.0,
+    "inner_step": 0.0
+  }
+}

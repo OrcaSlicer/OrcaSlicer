@@ -1,6 +1,7 @@
 #include "ChromaStackJob.hpp"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <cstddef>
@@ -153,6 +154,17 @@ ChromaSolveResult chroma_run_solve(ChromaSolveInput &input, const std::function<
     }
     const std::vector<uint8_t> &full = source.has_color() ? source.rgb : grey_rgb;
 
+    // Flat artwork that lossy compression has scattered into thousands of colours is still flat
+    // artwork, and is solved as one: its fills are found here and every texel near one is put back on
+    // it below, after the downsample, which takes texels rather than averaging them for such a picture.
+    // A logo saved as JPEG then prints each fill at one height instead of pitted with the noise. Not
+    // for a picture the user blurred: soft edges are then what was asked for.
+    const std::vector<std::array<uint8_t, 3>> fills =
+        (source.palette_exact || input.source_adjust.blur > 0.f) ?
+            std::vector<std::array<uint8_t, 3>>{} :
+            chroma_find_fills(full.data(), source.width, source.height);
+    const bool flat_art = source.palette_exact || !fills.empty();
+
     // The aspect is the picture's own, and it is what the placement was fitted against, so it comes
     // from the full-resolution decode rather than from whatever grid the solve ends up running on.
     const float aspect = (source.width > 0 && source.height > 0) ?
@@ -161,10 +173,11 @@ ChromaSolveResult chroma_run_solve(ChromaSolveInput &input, const std::function<
     // Flat artwork never wants dithering, whatever the stack says. Error diffusion trades the banding a
     // photograph shows across a sky for fine stipple, which at a tenth of a millimetre per pixel reads
     // as the intermediate colour; on a logo there is no banding to trade away and the stipple is simply
-    // speckle along every edge. The decode already knows which kind of picture this is, so the card's
-    // own Dither setting is left alone and overridden here for this solve only - the layer is a copy the
-    // job owns, and the user's choice stays theirs for the day they point it at a photograph.
-    if (source.palette_exact)
+    // speckle along every edge. The decode or the fill search knows which kind of picture this is, so
+    // the card's own Dither setting is left alone and overridden here for this solve only - the layer
+    // is a copy the job owns, and the user's choice stays theirs for the day they point it at a
+    // photograph.
+    if (flat_art)
         layer.chroma.dither = false;
 
     const uint8_t       *rgb    = full.data();
@@ -172,10 +185,16 @@ ChromaSolveResult chroma_run_solve(ChromaSolveInput &input, const std::function<
     int                  height = source.height;
     std::vector<uint8_t> reduced;
     if (int rw = 0, rh = 0; downsample_rgb(full, source.width, source.height, input.max_solve_px,
-                                           source.palette_exact, reduced, rw, rh)) {
+                                           flat_art, reduced, rw, rh)) {
         rgb    = reduced.data();
         width  = rw;
         height = rh;
+    }
+    if (!fills.empty()) {
+        if (reduced.empty())
+            reduced = full;
+        chroma_snap_to_fills(reduced.data(), size_t(width) * size_t(height), fills);
+        rgb = reduced.data();
     }
     prof.step("downsample", std::to_string(width) + "x" + std::to_string(height) + " cap=" +
                                 std::to_string(input.max_solve_px));
@@ -256,7 +275,7 @@ ChromaSolveResult chroma_run_solve(ChromaSolveInput &input, const std::function<
     if (layer.chroma.plate.generated && layer.chroma.plate.orientation == ChromaOrientation::FaceDown)
         chroma_invert_relief(solve);
 
-    std::vector<unsigned char> png = chroma_encode_height_png(solve);
+    std::vector<unsigned char> png = chroma_encode_height_png(solve, input.high_quality ? 6 : 1);
     prof.step("encode_png", std::to_string(png.size() / 1024) + " KiB");
     if (png.empty() || stop())
         return result;
@@ -282,9 +301,10 @@ ChromaSolveResult chroma_run_solve(ChromaSolveInput &input, const std::function<
 
 ChromaSolveJob::ChromaSolveJob(ChromaSolveInput &&input, uint64_t generation,
                                std::shared_ptr<const std::atomic<uint64_t>>     current_generation,
-                               std::function<void(ChromaSolveResult, uint64_t)> on_finished)
+                               std::function<void(ChromaSolveResult, uint64_t)> on_finished,
+                               std::function<void(ChromaSolveResult &)>          prepare)
     : m_input(std::move(input)), m_generation(generation), m_current_generation(std::move(current_generation)),
-      m_on_finished(std::move(on_finished))
+      m_on_finished(std::move(on_finished)), m_prepare(std::move(prepare))
 {
 }
 
@@ -296,6 +316,8 @@ void ChromaSolveJob::process(Ctl &ctl)
     m_result = chroma_run_solve(m_input, [this, &ctl]() {
         return ctl.was_canceled() || (m_current_generation && m_current_generation->load() != m_generation);
     });
+    if (m_prepare && m_result.ok)
+        m_prepare(m_result);
 }
 
 void ChromaSolveJob::finalize(bool canceled, std::exception_ptr &eptr)

@@ -76,6 +76,7 @@
 #include "slic3r/GUI/GLTexture.hpp"
 #include "libslic3r/PNGReadWrite.hpp"
 #include "libslic3r/TextureDisplacement.hpp"
+#include "libslic3r/ChromaDiagnostics.hpp"
 #include <string>
 #include "slic3r/GUI/Gizmos/GLGizmoPainterBase.hpp"
 #include "slic3r/GUI/3DScene.hpp"
@@ -101,6 +102,7 @@
 #include <set>
 #include <vector>
 #include <utility>
+#include <wx/defs.h>
 #include <wx/gdicmn.h>
 #include <wx/busycursor.h>
 #include <wx/string.h>
@@ -124,9 +126,26 @@ constexpr int ADJUST_PREVIEW_MAX_PX = 384;
 // Library textures the texture picker decodes per frame. Each decode runs on the GUI thread, so the
 // rest of the visible tiles fill in over the following frames instead of in one stall.
 constexpr int PICKER_LOADS_PER_FRAME = 2;
+
+// A reduction to one colour is a picture of one flat fill, never what anyone means, so the Colors
+// slider steps over it: from off straight to two, and from two back to off.
+int step_over_one_color(int colors, int before) { return colors == 1 ? (before < 1 ? 2 : 0) : colors; }
+
+wxString adjust_colors_tip()
+{
+    return _L("Reduces the picture to this many colors, or 0 to leave them alone. For a logo or a drawing "
+              "saved as JPEG: the compression turns each flat area into thousands of slightly different "
+              "colors, which print as bumps. Set it to the number of colors the drawing really has.");
+}
+
+wxString adjust_cleanup_tip()
+{
+    return _L("Removes stray dots that the color reduction leaves along edges. Higher values also round off "
+              "the finest details.");
+}
 } // namespace
 
-void GLGizmoTextureDisplacement::add_texture_layer(bool chroma)
+void GLGizmoTextureDisplacement::add_texture_layer(bool chroma, bool pick_picture)
 {
     ModelVolume *mv = texture_volume();
     if (!mv)
@@ -202,7 +221,7 @@ void GLGizmoTextureDisplacement::add_texture_layer(bool chroma)
 
     // The picture is the one thing a ChromaStack layer cannot do without, so choosing the kind goes
     // straight on to choosing it. Last, so the layer is in the model and active before the modal opens.
-    if (chroma)
+    if (chroma && pick_picture)
         if (TextureDisplacementLayer *added = active_layer())
             chroma_pick_picture(*added);
 }
@@ -968,6 +987,9 @@ void GLGizmoTextureDisplacement::render_chroma_filters(TextureDisplacementLayer 
             // window, which is also what makes it read as chosen once picked.
             TextureAdjustments preset = presets[i].adjust;
             preset.brightness_space   = current.brightness_space;
+            // So are the colour remaps: they are about which colours this picture should have, which a
+            // look laid over it does not change.
+            preset.remaps             = current.remaps;
             if (ImGui::InvisibleButton("##chroma_filter", ImVec2(cell, cell + label_h)))
                 apply(preset);
             const bool hot = ImGui::IsItemHovered();
@@ -1030,6 +1052,22 @@ void GLGizmoTextureDisplacement::render_chroma_filters(TextureDisplacementLayer 
             _L("How strong the colours are. A stack of a few filaments reaches a limited set of colours, and "
                "pulling the picture towards what it can reach is often the difference between a print that "
                "looks like the picture and one that does not."));
+        {
+            const float x0 = ImGui::GetCursorPosX();
+            slider_label(_L("Colors"));
+            const float item_w = std::max(m_imgui->scaled(2.f), width - (ImGui::GetCursorPosX() - x0) - panel_edit_icon_room());
+            typed_slider_int("##chroma_adj_colors", item_w, &adj.colors, 0, PALETTE_EXACT_MAX_COLORS, "%d", false,
+                             adjust_colors_tip());
+            adj.colors = step_over_one_color(adj.colors, current.colors);
+        }
+        {
+            const float x0 = ImGui::GetCursorPosX();
+            slider_label(_L("Clean up"));
+            const float item_w = std::max(m_imgui->scaled(2.f), width - (ImGui::GetCursorPosX() - x0) - panel_edit_icon_room());
+            m_imgui->disabled_begin(!adj.quantizes());
+            typed_slider_int("##chroma_adj_cleanup", item_w, &adj.cleanup, 0, 5, "%d", false, adjust_cleanup_tip());
+            m_imgui->disabled_end();
+        }
         bool perceptual = adj.brightness_space == TextureBrightnessSpace::PerceptualLab;
         if (m_imgui->bbl_checkbox(_L("Keep the colors while brightening"), perceptual))
             adj.brightness_space = perceptual ? TextureBrightnessSpace::PerceptualLab : TextureBrightnessSpace::Rgb;
@@ -1039,6 +1077,8 @@ void GLGizmoTextureDisplacement::render_chroma_filters(TextureDisplacementLayer 
         if (adj != current)
             apply(adj);
     }
+
+    render_chroma_remaps(layer, width);
 
     // What to do with a change being tried: keep it, which writes the picture to the gallery and points
     // the layer at it, or drop it. Until then the readiness line says so, and Bake waits. Only while
@@ -1059,6 +1099,315 @@ void GLGizmoTextureDisplacement::render_chroma_filters(TextureDisplacementLayer 
         if (ImGui::IsItemHovered())
             panel_tooltip(_u8L("Drops the filter and goes back to the picture as it was."));
     }
+}
+
+namespace {
+// The colour of texel `i`, from whichever of the texture's channels it has.
+std::array<uint8_t, 3> remap_texel(const DecodedHeightTexture &tex, size_t i)
+{
+    if (tex.has_color())
+        return { tex.rgb[i * 3], tex.rgb[i * 3 + 1], tex.rgb[i * 3 + 2] };
+    return { tex.pixels[i], tex.pixels[i], tex.pixels[i] };
+}
+
+ImVec4 remap_vec(const std::array<uint8_t, 3> &c)
+{
+    return ImVec4(float(c[0]) / 255.f, float(c[1]) / 255.f, float(c[2]) / 255.f, 1.f);
+}
+
+std::array<uint8_t, 3> remap_bytes(float r, float g, float b)
+{
+    const auto byte = [](float v) { return uint8_t(std::lround(255.f * std::clamp(v, 0.f, 1.f))); };
+    return { byte(r), byte(g), byte(b) };
+}
+
+// What a new remap starts with: wide enough to take a sky or a wall with its shading, narrow enough to
+// leave the colours beside it alone. The slider on its row takes it from there.
+constexpr float REMAP_DEFAULT_TOLERANCE = 20.f;
+} // namespace
+
+bool GLGizmoTextureDisplacement::chroma_remap_picking(const TextureDisplacementLayer &layer) const
+{
+    return m_chroma_remap_pick_slot >= 0 && m_chroma_remap_pick_slot == layer.slot && layer.chroma_source != nullptr;
+}
+
+void GLGizmoTextureDisplacement::chroma_set_adjust(TextureDisplacementLayer &layer, const TextureAdjustments &adj)
+{
+    if (!adjust_session_on(layer))
+        open_image_adjust(layer);
+    if (adjust_session_on(layer))
+        m_adjust = adj;
+    m_parent.set_as_dirty();
+}
+
+const DecodedHeightTexture &GLGizmoTextureDisplacement::chroma_remap_base(const TextureDisplacementLayer &layer)
+{
+    // The picture a remap sees is the one after the sliders and before the reduction (see
+    // TextureAdjustments::remaps), so that is what is sampled and lit up.
+    TextureAdjustments adj = chroma_live_adjust(layer);
+    adj.remaps.clear();
+    adj.colors  = 0;
+    adj.cleanup = 0;
+    if (m_chroma_remap_base_key != layer.chroma_source.get() || m_chroma_remap_base_adjust != adj ||
+        m_chroma_remap_base.empty()) {
+        const DecodedHeightTexture &thumb = chroma_thumb_base(layer);
+        m_chroma_remap_base               = adj.identity() || thumb.empty() ? thumb : apply_texture_adjustments(thumb, adj);
+        m_chroma_remap_base_key           = layer.chroma_source.get();
+        m_chroma_remap_base_adjust        = adj;
+        m_chroma_remap_mask_dirty         = true;
+    }
+    return m_chroma_remap_base;
+}
+
+std::array<uint8_t, 3> GLGizmoTextureDisplacement::chroma_nearest_printable(const TextureDisplacementLayer &layer,
+                                                                            const std::array<uint8_t, 3> &c) const
+{
+    if (layer.slot < 0 || size_t(layer.slot) >= TEXTURE_DISPLACEMENT_MAX_LAYERS)
+        return c;
+    std::array<uint8_t, 3> best   = c;
+    float                  best_d = std::numeric_limits<float>::max();
+    for (const ChromaReach &reach : m_chroma_diag[size_t(layer.slot)].reach) {
+        const std::array<uint8_t, 3> r = remap_bytes(reach.color.r(), reach.color.g(), reach.color.b());
+        if (const float d = texture_color_difference(c, r); d < best_d) {
+            best_d = d;
+            best   = r;
+        }
+    }
+    return best;
+}
+
+void GLGizmoTextureDisplacement::chroma_remap_compare_overlay(TextureDisplacementLayer &layer, ImDrawList *dl,
+                                                              const ImVec2 &p0, const ImVec2 &p1, bool hot)
+{
+    if (layer.slot < 0 || size_t(layer.slot) >= TEXTURE_DISPLACEMENT_MAX_LAYERS || !layer.chroma_source)
+        return;
+    const bool picking = chroma_remap_picking(layer);
+    // A row hovered when the rows were last drawn, which is the frame before this one: a step left with
+    // the pointer on a row must not leave its highlight behind.
+    const bool hovering_row = m_chroma_remap_hover_slot == layer.slot && m_chroma_remap_hover >= 0 &&
+                              ImGui::GetFrameCount() - m_chroma_remap_hover_frame <= 1;
+    if (!picking && !hovering_row)
+        return;
+    const DecodedHeightTexture &base = chroma_remap_base(layer);
+    if (base.empty())
+        return;
+    const TextureAdjustments current = adjust_session_on(layer) ? m_adjust : TextureAdjustments{};
+
+    // The colour under the eyedropper, from the same picture the remap will act on.
+    std::optional<std::array<uint8_t, 3>> under;
+    if (picking && hot) {
+        const ImVec2 m = ImGui::GetIO().MousePos;
+        const float  u = std::clamp((m.x - p0.x) / std::max(1.f, p1.x - p0.x), 0.f, 1.f);
+        const float  v = std::clamp((m.y - p0.y) / std::max(1.f, p1.y - p0.y), 0.f, 1.f);
+        const int    x = std::min(base.width - 1, int(u * float(base.width)));
+        const int    y = std::min(base.height - 1, int(v * float(base.height)));
+        under          = remap_texel(base, size_t(y) * size_t(base.width) + size_t(x));
+    }
+
+    // What to light up: the colour under the eyedropper at the tolerance a new remap would get, or the
+    // remap whose row the pointer is on.
+    std::optional<TextureColorRemap> show;
+    if (under)
+        show = TextureColorRemap{ *under, *under, REMAP_DEFAULT_TOLERANCE };
+    else if (hovering_row && size_t(m_chroma_remap_hover) < current.remaps.size())
+        show = current.remaps[size_t(m_chroma_remap_hover)];
+    if (show) {
+        if (!m_chroma_remap_mask || m_chroma_remap_mask_dirty || m_chroma_remap_mask_for != *show) {
+            // The reached area in its own colours and the rest dimmed to a dark grey, blended by how much
+            // of the remap each texel receives, so the soft edge of the falloff shows as soft.
+            DecodedHeightTexture lit = base;
+            const size_t         n   = size_t(base.width) * size_t(base.height);
+            lit.rgb.resize(n * 3);
+            for (size_t i = 0; i < n; ++i) {
+                const std::array<uint8_t, 3> c = remap_texel(base, i);
+                const float w   = texture_color_remap_weight(*show, c);
+                const float dim = 0.25f * (0.299f * c[0] + 0.587f * c[1] + 0.114f * c[2]);
+                for (size_t ch = 0; ch < 3; ++ch)
+                    lit.rgb[i * 3 + ch] = uint8_t(std::lround(dim + (float(c[ch]) - dim) * w));
+            }
+            m_chroma_remap_mask       = upload_height_thumbnail(lit, std::max(lit.width, lit.height));
+            m_chroma_remap_mask_for   = *show;
+            m_chroma_remap_mask_dirty = false;
+        }
+        if (m_chroma_remap_mask)
+            dl->AddImage((ImTextureID) (intptr_t) m_chroma_remap_mask->get_id(), p0, p1);
+    }
+
+    if (!picking)
+        return;
+    if (ImGui::IsKeyPressed(ImGui::GetKeyIndex(ImGuiKey_Escape)) || (hot && ImGui::IsMouseClicked(ImGuiMouseButton_Right))) {
+        m_chroma_remap_pick_slot = -1;
+        m_parent.set_as_dirty();
+        return;
+    }
+    if (!under)
+        return;
+    // The picked colour beside the pointer, since the pointer itself covers the texel it reads.
+    ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+    const float  sw = std::round(ImGui::GetFrameHeight() * 1.2f);
+    const ImVec2 m  = ImGui::GetIO().MousePos;
+    const ImVec2 s0(m.x + 0.5f * sw, m.y + 0.5f * sw);
+    dl->AddRectFilled(s0, ImVec2(s0.x + sw, s0.y + sw), ImGui::GetColorU32(remap_vec(*under)), 3.f);
+    dl->AddRect(s0, ImVec2(s0.x + sw, s0.y + sw), IM_COL32(255, 255, 255, 235), 3.f, 0, 2.f);
+    m_parent.set_as_dirty();
+    if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        TextureAdjustments adj = current;
+        adj.remaps.push_back(TextureColorRemap{ *under, chroma_nearest_printable(layer, *under), REMAP_DEFAULT_TOLERANCE });
+        chroma_set_adjust(layer, adj);
+        m_chroma_remap_pick_slot = -1;
+    }
+}
+
+void GLGizmoTextureDisplacement::render_chroma_remaps(TextureDisplacementLayer &layer, float width)
+{
+    if (layer.slot < 0 || size_t(layer.slot) >= TEXTURE_DISPLACEMENT_MAX_LAYERS || !layer.chroma_source)
+        return;
+    const size_t             slot    = size_t(layer.slot);
+    const TextureAdjustments current = adjust_session_on(layer) ? m_adjust : TextureAdjustments{};
+    TextureAdjustments       adj     = current;
+    ImDrawList              *dl      = ImGui::GetWindowDrawList();
+    const float              frame_h = ImGui::GetFrameHeight();
+    const float              gap     = std::round(m_imgui->scaled(0.4f));
+    const ChromaDiagnostics &diag    = m_chroma_diag[slot];
+
+    ImGui::Dummy(ImVec2(1.f, gap));
+    ImGui::TextDisabled("%s", _u8L("Remap colors").c_str());
+    if (ImGui::IsItemHovered())
+        panel_tooltip(_u8L("Changes one color of the picture into another before the stack is solved: a pale sky "
+                           "into a deeper blue, or a color these filaments cannot reach into one they can. Colors "
+                           "close to the one picked change with it, and keep their shading."));
+
+    // ---- One row per remap: from, to, how far it reaches, and the cross that removes it ----
+    int hovered = -1;
+    int remove  = -1;
+    for (size_t i = 0; i < adj.remaps.size(); ++i) {
+        TextureColorRemap &r = adj.remaps[i];
+        ImGui::PushID(int(i));
+        const ImVec2 row0 = ImGui::GetCursorScreenPos();
+
+        ImGui::ColorButton("##remap_from", remap_vec(r.from), ImGuiColorEditFlags_NoTooltip, ImVec2(frame_h, frame_h));
+        if (ImGui::IsItemHovered())
+            panel_tooltip(_u8L("The color in the picture that changes. The highlight on the picture above shows "
+                               "everything it reaches."));
+        ImGui::SameLine(0.f, gap);
+        // A small marker rather than a word between the two swatches: it reads the same in every language.
+        {
+            const ImVec2 mp = ImGui::GetCursorScreenPos();
+            const float  mw = std::round(frame_h * 0.5f);
+            ImGui::Dummy(ImVec2(mw, frame_h));
+            const float  a = std::round(frame_h * 0.18f);
+            const ImVec2 c(mp.x + 0.5f * mw, mp.y + 0.5f * frame_h);
+            dl->AddTriangleFilled(ImVec2(c.x - 0.6f * a, c.y - a), ImVec2(c.x + 0.8f * a, c.y), ImVec2(c.x - 0.6f * a, c.y + a),
+                                  ImGui::GetColorU32(ImGuiCol_TextDisabled));
+        }
+        ImGui::SameLine(0.f, gap);
+        if (ImGui::ColorButton("##remap_to", remap_vec(r.to), ImGuiColorEditFlags_NoTooltip, ImVec2(frame_h, frame_h)))
+            ImGui::OpenPopup("##remap_to_popup");
+        if (ImGui::IsItemHovered())
+            panel_tooltip(_u8L("The color it becomes. Click to choose it, or to take a color this stack can print."));
+        if (ImGui::BeginPopup("##remap_to_popup")) {
+            float col[3] = { float(r.to[0]) / 255.f, float(r.to[1]) / 255.f, float(r.to[2]) / 255.f };
+            ImGui::SetNextItemWidth(m_imgui->scaled(10.f));
+            if (ImGui::ColorPicker3("##remap_to_picker", col, ImGuiColorEditFlags_NoSidePreview | ImGuiColorEditFlags_NoAlpha))
+                r.to = remap_bytes(col[0], col[1], col[2]);
+            if (!diag.empty()) {
+                if (ImGui::Button(_u8L("Nearest printable color").c_str()))
+                    r.to = chroma_nearest_printable(layer, r.to);
+                if (ImGui::IsItemHovered())
+                    panel_tooltip(_u8L("Moves the color to the closest one these filaments print, so this part of "
+                                       "the picture comes out as chosen rather than as near to it as the stack gets."));
+                ImGui::TextDisabled("%s", _u8L("Colors this stack prints").c_str());
+                // Each colour of the stack's reach once, in the order of the stack.
+                std::vector<std::array<uint8_t, 3>> seen;
+                const float                         cell = std::round(frame_h * 0.8f);
+                for (const ChromaReach &reach : diag.reach) {
+                    const std::array<uint8_t, 3> c = remap_bytes(reach.color.r(), reach.color.g(), reach.color.b());
+                    if (std::find(seen.begin(), seen.end(), c) != seen.end())
+                        continue;
+                    if (seen.size() % 10 != 0)
+                        ImGui::SameLine(0.f, std::round(0.5f * gap));
+                    ImGui::PushID(int(seen.size()));
+                    if (ImGui::ColorButton("##reach", remap_vec(c), 0, ImVec2(cell, cell)))
+                        r.to = c;
+                    ImGui::PopID();
+                    seen.push_back(c);
+                }
+            }
+            ImGui::EndPopup();
+        }
+        ImGui::SameLine(0.f, gap);
+        const float cross_w  = frame_h;
+        const float slider_w = std::max(m_imgui->scaled(2.f),
+                                        width - (ImGui::GetCursorScreenPos().x - row0.x) - gap - cross_w - panel_edit_icon_room());
+        typed_slider("##remap_tolerance", slider_w, &r.tolerance, 1.f, TEXTURE_REMAP_TOLERANCE_MAX, "%.0f", false,
+                     _L("How far from the picked color the change reaches, as a color difference. Colors within "
+                        "half of it change fully, and the change fades out towards the full distance, so edges and "
+                        "gradients stay smooth."));
+        ImGui::SameLine(0.f, gap);
+        {
+            const ImVec2 cp = ImGui::GetCursorScreenPos();
+            if (ImGui::InvisibleButton("##remap_remove", ImVec2(cross_w, frame_h)))
+                remove = int(i);
+            const bool  hot = ImGui::IsItemHovered();
+            const float a   = std::round(cross_w * 0.22f);
+            const ImVec2 c(cp.x + 0.5f * cross_w, cp.y + 0.5f * frame_h);
+            const ImU32  ink = hot ? IM_COL32(224, 89, 75, 255) : ImGui::GetColorU32(ImGuiCol_Text, 0.6f);
+            dl->AddLine(ImVec2(c.x - a, c.y - a), ImVec2(c.x + a, c.y + a), ink, 1.6f);
+            dl->AddLine(ImVec2(c.x - a, c.y + a), ImVec2(c.x + a, c.y - a), ink, 1.6f);
+            if (hot)
+                panel_tooltip(_u8L("Remove this color change."));
+        }
+        if (ImGui::IsMouseHoveringRect(row0, ImVec2(row0.x + width, row0.y + frame_h)))
+            hovered = int(i);
+        ImGui::PopID();
+    }
+    if (remove >= 0)
+        adj.remaps.erase(adj.remaps.begin() + remove);
+    m_chroma_remap_hover_frame = ImGui::GetFrameCount();
+    if (hovered != m_chroma_remap_hover || m_chroma_remap_hover_slot != layer.slot) {
+        m_chroma_remap_hover      = hovered;
+        m_chroma_remap_hover_slot = layer.slot;
+        m_parent.set_as_dirty();
+    }
+
+    // ---- Adding one: from the picture, or from its main colours ----
+    const bool picking = chroma_remap_picking(layer);
+    if (picking)
+        GLGizmoUtils::push_orca_button_style();
+    if (ImGui::Button(picking ? _u8L("Stop picking").c_str() : _u8L("Pick a color in the picture").c_str(),
+                      ImVec2(width, frame_h)))
+        m_chroma_remap_pick_slot = picking ? -1 : layer.slot;
+    if (picking)
+        GLGizmoUtils::pop_orca_button_style();
+    if (ImGui::IsItemHovered())
+        panel_tooltip(_u8L("Then click the color to change in the picture above. The area it would change lights up "
+                           "as you move over the picture. Right-click or Esc stops picking."));
+
+    if (!diag.wants.empty()) {
+        std::vector<const ChromaWant *> order;
+        for (const ChromaWant &want : diag.wants)
+            order.push_back(&want);
+        std::sort(order.begin(), order.end(), [](const ChromaWant *x, const ChromaWant *y) { return x->weight > y->weight; });
+        ImGui::TextDisabled("%s", _u8L("Or one of its main colors").c_str());
+        const float cell = frame_h;
+        for (size_t i = 0; i < order.size() && i < 8; ++i) {
+            if (i > 0)
+                ImGui::SameLine(0.f, gap);
+            const ChromaWant            &want = *order[i];
+            const std::array<uint8_t, 3> c    = remap_bytes(want.color.r(), want.color.g(), want.color.b());
+            ImGui::PushID(int(i));
+            if (ImGui::ColorButton("##remap_main", remap_vec(c), ImGuiColorEditFlags_NoTooltip, ImVec2(cell, cell)))
+                adj.remaps.push_back(TextureColorRemap{ c, chroma_nearest_printable(layer, c), REMAP_DEFAULT_TOLERANCE });
+            if (ImGui::IsItemHovered())
+                // TRN %1% is the share of the picture one of its main colors covers, as a percentage.
+                panel_tooltip(Slic3r::format(_u8L("%1$.0f%% of the picture. Click to change this color."),
+                                             100. * double(want.weight)));
+            ImGui::PopID();
+        }
+    }
+
+    if (adj != current)
+        chroma_set_adjust(layer, adj);
 }
 
 bool GLGizmoTextureDisplacement::load_image_adjust_source(const TextureDisplacementLayer &layer)
@@ -1400,9 +1749,11 @@ void GLGizmoTextureDisplacement::render_image_adjust_window(const ImVec2 &panel_
                 // a change to it. It is a statement about how this user wants brightening done, not part
                 // of what "More bite" means, so a filter sets the sliders and leaves it where it was.
                 if (ImGui::InvisibleButton("##filter", ImVec2(cell, cell))) {
-                    const TextureBrightnessSpace space = m_adjust.brightness_space;
-                    m_adjust                           = presets[i].adjust;
-                    m_adjust.brightness_space          = space;
+                    const TextureBrightnessSpace         space  = m_adjust.brightness_space;
+                    const std::vector<TextureColorRemap> remaps = m_adjust.remaps;
+                    m_adjust                                    = presets[i].adjust;
+                    m_adjust.brightness_space                   = space;
+                    m_adjust.remaps                             = remaps;
                 }
                 const bool hot = ImGui::IsItemHovered();
                 if (hot)
@@ -1418,6 +1769,7 @@ void GLGizmoTextureDisplacement::render_image_adjust_window(const ImVec2 &panel_
                 // chosen.
                 TextureAdjustments probe = presets[i].adjust;
                 probe.brightness_space   = m_adjust.brightness_space;
+                probe.remaps             = m_adjust.remaps;
                 const bool chosen        = m_adjust == probe;
                 wdl->AddRect(at, br, ImGui::GetColorU32(chosen ? ImGuiWrapper::COL_ORCA :
                                                                  ImGui::GetStyleColorVec4(ImGuiCol_Separator)),
@@ -1434,7 +1786,7 @@ void GLGizmoTextureDisplacement::render_image_adjust_window(const ImVec2 &panel_
     // translation does to their lengths.
     float label_w = 0.f;
     for (const wxString &l : { _L("Brightness"), _L("Contrast"), _L("Sharpness"), _L("Blur"), _L("Hue"),
-                               _L("Saturation") })
+                               _L("Saturation"), _L("Colors"), _L("Clean up") })
         label_w = std::max(label_w, ImGui::CalcTextSize(into_u8(l).c_str()).x);
     label_w += m_imgui->scaled(1.2f);
     // An explicit track width rather than a fill-to-the-right one: this window is AlwaysAutoResize, so its
@@ -1498,6 +1850,28 @@ void GLGizmoTextureDisplacement::render_image_adjust_window(const ImVec2 &panel_
              "few filaments reaches a limited set of colours, and pulling the picture towards what it can "
              "reach is often the difference between a print that looks like the picture and one that does "
              "not. All the way down is a picture in tone alone, for a print in two filaments."));
+    {
+        const float x0 = ImGui::GetCursorPosX();
+        ImGui::AlignTextToFramePadding();
+        m_imgui->text(_L("Colors"));
+        ImGui::SameLine();
+        ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), x0 + label_w));
+        const int before = m_adjust.colors;
+        typed_slider_int("##adj_colors", std::max(m_imgui->scaled(2.f), slider_w - panel_edit_icon_room()),
+                         &m_adjust.colors, 0, PALETTE_EXACT_MAX_COLORS, "%d", false, adjust_colors_tip());
+        m_adjust.colors = step_over_one_color(m_adjust.colors, before);
+    }
+    {
+        const float x0 = ImGui::GetCursorPosX();
+        ImGui::AlignTextToFramePadding();
+        m_imgui->text(_L("Clean up"));
+        ImGui::SameLine();
+        ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), x0 + label_w));
+        m_imgui->disabled_begin(!m_adjust.quantizes());
+        typed_slider_int("##adj_cleanup", std::max(m_imgui->scaled(2.f), slider_w - panel_edit_icon_room()),
+                         &m_adjust.cleanup, 0, 5, "%d", false, adjust_cleanup_tip());
+        m_imgui->disabled_end();
+    }
     if (!has_color) {
         ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + img_w);
         ImGui::TextDisabled("%s", _u8L("This texture is grayscale, so it has no hue to shift and no color to "

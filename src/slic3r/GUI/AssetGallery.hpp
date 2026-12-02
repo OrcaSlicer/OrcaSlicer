@@ -175,6 +175,11 @@ public:
     // The id the user chose, valid once ShowModal() returned wxID_OK. Empty otherwise.
     const std::string &selected_id() const { return m_selected; }
 
+    // Re-reads the library, redraws every thumbnail and selects `select_id`, for a caller that changed
+    // the library behind the window's back: an entry saved or edited from extra content keeps its id
+    // but not its look.
+    void reload(const std::string &select_id);
+
 protected:
     void on_dpi_changed(const wxRect &suggested_rect) override;
     void on_sys_color_changed() override;

@@ -81,6 +81,36 @@ using ColorWithAlpha = std::array<uint8_t, 4>;
 using PaletteWithAlpha = std::vector<ColorWithAlpha>;
 
 //
+// ORCA: one ChromaStack picture as EViewType::ChromaStack draws it. A picture is printed as filament
+// swaps at fixed heights, so the colour a point of it shows depends only on how tall the stack is
+// there: an extrusion inside `outline` takes layer_colors[k - 1], k being the printed layer its height
+// falls in, counted up from `z_bottom` in steps of `layer_height` and clamped to the colours there
+// are. `outline` is a convex polygon in the toolpaths' XY, either winding.
+//
+// The surface the picture is seen on is coloured from a grid instead, once the caller has set one
+// (Viewer::set_chroma_field()): `grid_cells[0]` x `grid_cells[1]` square cells `grid_cell` wide from
+// `grid_origin`, row-major. Per cell it holds the printed layer whose surface is seen there and the
+// colour that surface shows, which can depend on more than that layer - on how far the print has got,
+// and on its neighbours. An extrusion at or above that layer (at or below it, `from_below`) takes the
+// cell's colour; one under the surface keeps its own layer's.
+//
+struct ChromaRegion
+{
+    std::vector<std::array<float, 2>> outline;
+    float z_bottom{ 0.0f };
+    float layer_height{ 0.0f };
+    Palette layer_colors;
+
+    std::array<float, 2> grid_origin{ 0.0f, 0.0f };
+    float grid_cell{ 0.0f };
+    std::array<uint32_t, 2> grid_cells{ 0, 0 };
+    // The picture faces the bed, so it is seen from below and its surface is the lowest layer.
+    bool from_below{ false };
+    std::vector<uint16_t> field_layers;
+    Palette field_colors;
+};
+
+//
 // Axis aligned box in 3 dimensions
 // [0] -> { min_x, min_y, min_z }
 // [1] -> { max_x, max_y, max_z }
@@ -119,6 +149,8 @@ enum class EViewType : uint8_t
     // ORCA: Add Jerk visualization support
     Jerk,
     Tool,
+    // ORCA: the colours a ChromaStack picture prints in, see ChromaRegion
+    ChromaStack,
     COUNT
 };
 

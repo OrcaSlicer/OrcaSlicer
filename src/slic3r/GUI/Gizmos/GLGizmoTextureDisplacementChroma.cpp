@@ -23,6 +23,7 @@
 #include "libslic3r/Color.hpp"
 #include "libslic3r/FilamentMixer.hpp"
 #include "libslic3r/ChromaSplit.hpp"
+#include "libslic3r/ChromaRender.hpp"
 #include "libslic3r/ChromaStack.hpp"
 #include "libslic3r/ChromaDiagnostics.hpp"
 #include "libslic3r/EmbossShape.hpp"
@@ -54,8 +55,14 @@
 #include "slic3r/GUI/Plater.hpp"
 #include "slic3r/GUI/Shortcuts.hpp"
 #include "slic3r/GUI/ChromaLibraries.hpp"
+#include "slic3r/GUI/ChromaStackStart.hpp"
 #include "slic3r/GUI/TextureLibrary.hpp"
 #include "slic3r/GUI/TextureProjectorFrame.hpp"
+#include "libslic3r/ChromaCalibration.hpp"
+#include "slic3r/GUI/AssetGallery.hpp"
+#include "slic3r/GUI/ChromaCalibrationDialog.hpp"
+#include "slic3r/GUI/ChromaCompareFrame.hpp"
+#include "slic3r/GUI/ChromaStackView.hpp"
 #include "slic3r/GUI/UVEditorCanvas.hpp"
 #include "slic3r/GUI/Jobs/TextureDisplacementBakeJob.hpp"
 #include "slic3r/GUI/Jobs/TextureDisplacementPrepareJob.hpp"
@@ -100,6 +107,7 @@
 #include <tbb/parallel_for.h>
 #include <algorithm>
 #include <array>
+#include <iterator>
 #include <cmath>
 #include <limits>
 #include <map>
@@ -108,6 +116,7 @@
 #include <set>
 #include <vector>
 #include <utility>
+#include <wx/defs.h>
 #include <wx/gdicmn.h>
 #include <wx/busycursor.h>
 #include <wx/string.h>
@@ -197,15 +206,9 @@ bool GLGizmoTextureDisplacement::render_chroma_colors(const TextureDisplacementL
     // from whichever way up the plate prints - it rises out of it face up and is cut up into the plate
     // from it face down. Deliberately the *undisplaced* bounding box, because a face-up plate's relief
     // grows the box upwards, and a box that followed the preview would move the origin the shader
-    // measures the stack from every time the solve changed.
-    shader->set_uniform("base_z", float(mo->instance_bounding_box(inst, false).min.z()));
-    shader->set_uniform("layer_height", std::max(1e-3f, layer.chroma.layer_height_mm));
-
-    // The stack itself, for the shader to composite per fragment. The base goes into the bottom band,
-    // which is the filament it prints in and which the model treats as opaque anyway.
-    const int count = std::min(int(layer.chroma.bands.size()), int(CHROMA_MAX_BANDS));
-    shader->set_uniform("band_count", count);
-    shader->set_uniform("total_layers", float(layer.chroma.total_layers()));
+    // measures the stack from every time the solve changed. With it, everything the stack decides,
+    // shared with the Prepare tab's view of the same stack (see ChromaStackView).
+    chroma_set_stack_uniforms(*shader, layer.chroma, view_matrix, float(mo->instance_bounding_box(inst, false).min.z()));
     // The layer the preview stops at. Held as a layer index rather than a fraction so it survives a
     // re-solve that changes the stack's depth, and sent as 0 - the whole print - whenever it is at or
     // past the top, which is also what an unset uniform gives.
@@ -213,68 +216,18 @@ bool GLGizmoTextureDisplacement::render_chroma_colors(const TextureDisplacementL
     shader->set_uniform("layer_limit", (m_chroma_layer_limit > 0 && m_chroma_layer_limit < total_layers) ?
                                            float(m_chroma_layer_limit) :
                                            0.f);
-    // Printed picture down, the stack is read from the top: the painted face is the plate's underside
-    // and the base is above it, so what a fragment is seen through is the filament over it. Only a
-    // generated plate can be face down - a picture painted onto somebody's model is printed whichever
-    // way up that model is - so the flag is the plate's, not the stack's.
-    shader->set_uniform("stack_flipped", (layer.chroma.plate.generated &&
-                                          layer.chroma.plate.orientation == ChromaOrientation::FaceDown) ?
-                                             1 : 0);
-    for (int i = 0; i < count; ++i) {
-        const ChromaBand &band = layer.chroma.bands[size_t(i)];
-        const std::string idx  = "[" + std::to_string(i) + "]";
-        shader->set_uniform(("band_color" + idx).c_str(), band.filament.color);
-        // The same colour in linear light, which is the space the walk composites in and the space
-        // chroma_palette() composited this stack in: handed over rather than converted per fragment,
-        // and taken from the library so the shader cannot drift from the prediction it is previewing.
-        shader->set_uniform(("band_color_lin" + idx).c_str(), chroma_srgb_to_linear(band.filament.color));
-        shader->set_uniform(("band_density" + idx).c_str(),
-                            chroma_layer_density(band.filament.td_mm, layer.chroma.layer_height_mm));
-        shader->set_uniform(("band_layers" + idx).c_str(),
-                            float(band.layers + (i == 0 ? std::max(0, layer.chroma.base_layers) : 0)));
-        // The highlight's strength for this band's filament, from the finish its name declares. Set
-        // for every band on every pass: an unset uniform is 0, which would take the highlight off.
-        const ChromaFinish finish = chroma_finish_from_name(band.filament.name);
-        shader->set_uniform(("band_gloss" + idx).c_str(), finish == ChromaFinish::Matte  ? 0.35f :
-                                                          finish == ChromaFinish::Glossy ? 2.5f :
-                                                                                           1.f);
-        // The secondary effect, sent for every band so a band without one costs nothing to branch on:
-        // a band that does not shift turns into its own colour, and one that does not glow gives off
-        // black.
-        const ChromaFilament &f     = band.filament;
-        const ColorRGB        shift = f.effect == ChromaEffect::ColorShift ? f.effect_color : f.color;
-        shader->set_uniform(("band_shift" + idx).c_str(), shift);
-        shader->set_uniform(("band_shift_lin" + idx).c_str(), chroma_srgb_to_linear(shift));
-        shader->set_uniform(("band_glow_lin" + idx).c_str(),
-                            f.effect == ChromaEffect::Glow ? chroma_srgb_to_linear(f.effect_color) : ColorRGB(0.f, 0.f, 0.f));
-    }
     shader->set_uniform("slicer_view", m_chroma_slicer_view ? 1 : 0);
     // Only while something glows: with nothing to give light, lights off is a black plate, and the
     // toggle is not offered then either.
     shader->set_uniform("lights_off", (m_chroma_lights_off && chroma_has_glow(layer.chroma)) ? 1 : 0);
-    // The direction the stack is built along, in eye space: what the view ray's path through it is
-    // measured against, and the whole reason this is composited here rather than looked up.
-    const Vec3d axis = view_matrix.matrix().block(0, 0, 3, 3) * Vec3d(0., 0., 1.);
-    shader->set_uniform("stack_axis", Vec3f(axis.normalized().cast<float>()));
-    // How translucent the print reads, from the filament on top - the one the light has to get through
-    // before any of the stack below it shows. An opaque stack must not glow at its edges.
-    const float td = std::clamp(layer.chroma.bands.back().filament.td_mm, 0.5f, 12.f);
-    shader->set_uniform("translucency", std::clamp((td - 1.f) / 7.f, 0.f, 1.f));
     shader->set_uniform("alpha", 1.f);
     // Whether the shader hands the stack's own transmittance to the blender as this fragment's alpha.
     // Decided in on_render rather than here, because the surface under this pass has to be left out of
     // the frame for it to show anything, and that decision comes before any of it is drawn.
     shader->set_uniform("see_through", see_through ? 1 : 0);
 
-    // Which way the light comes, and the lamp it comes from. Set on every pass, front lit included: GL
-    // leaves an unset uniform at zero, so a stack switched to back lit without these would render black,
-    // and a uniform that is only correct because nobody has touched it is the kind of thing that breaks
-    // the day somebody does.
+    // The light itself is set with the stack; the scattering below still reads it.
     const ChromaStack &stack = layer.chroma;
-    shader->set_uniform("lighting_mode", int(stack.lighting));
-    shader->set_uniform("led_color", Vec3f(stack.led_color.r(), stack.led_color.g(), stack.led_color.b()));
-    shader->set_uniform("led_intensity", std::max(0.f, stack.led_intensity));
-    shader->set_uniform("lighting_balance", std::clamp(stack.lighting_balance, 0.f, 1.f));
 
     // The error overlay, and the picture placement it needs to line up with what is wrong: the same five
     // values the displacement preview computes, uploaded whether or not the overlay is on, because the
@@ -318,10 +271,8 @@ bool GLGizmoTextureDisplacement::render_chroma_colors(const TextureDisplacementL
                               layer.tiling_scale > 1e-3f && m_chroma_debug == ChromaDebugOff;
     shader->set_uniform("scatter_enabled", show_scatter ? 1 : 0);
     if (show_scatter) {
-        const float top_td    = std::max(0.2f, layer.chroma.bands.back().filament.td_mm);
-        const float radius_mm = stack.lighting == ChromaLighting::FrontLit ?
-                                    CHROMA_TD_OPAQUE_FRACTION * top_td :
-                                    std::max(CHROMA_TD_OPAQUE_FRACTION * top_td, layer.chroma.total_mm());
+        // Shared with the sliced preview's ChromaStack view, so the two soften a picture alike.
+        const float radius_mm = chroma_scatter_radius_mm(stack);
         // Millimetres into the picture's own uv. The v axis carries the picture's aspect (see
         // picture_uv()), so the disc has to be stretched the same way or it comes out an ellipse on
         // anything that is not square.
@@ -330,7 +281,7 @@ bool GLGizmoTextureDisplacement::render_chroma_colors(const TextureDisplacementL
         // How much of the light scatters rather than coming straight back. An opaque filament sends
         // almost none of it sideways, which is why this follows the same translucency the rim and the
         // wrapped terminator do.
-        shader->set_uniform("scatter_strength", std::clamp((td - 1.f) / 7.f, 0.f, 1.f));
+        shader->set_uniform("scatter_strength", chroma_scatter_strength(stack));
     }
 
     // The same image is what the "What the solve predicted" debug view draws, so it is bound whenever
@@ -1088,6 +1039,9 @@ void GLGizmoTextureDisplacement::chroma_apply_plate(int slot, ChromaPlateResult 
             obj_list->update_info_items(size_t(it - objs.begin()));
     }
     plater->changed_object(*mo);
+    // The object info shows the size it read on selection, and nothing else refreshes it after the mesh
+    // is swapped under a selection that stays put.
+    plater->show_object_info();
     update_from_model_object(false);
 
     // The volume was replaced, so the layer reference above may have been invalidated with it.
@@ -1134,24 +1088,49 @@ void GLGizmoTextureDisplacement::chroma_plate_changed(TextureDisplacementLayer &
     chroma_touch(layer.slot);
 }
 
-void GLGizmoTextureDisplacement::create_picture_plate()
+void GLGizmoTextureDisplacement::start_chroma_stack(const ChromaStartChoices &choices)
+{
+    m_chroma_mode = true;
+    create_picture_plate(choices);
+}
+
+void GLGizmoTextureDisplacement::open_chroma_mode()
+{
+    m_chroma_mode            = true;
+    GLGizmosManager &manager = m_parent.get_gizmos_manager();
+    if (manager.get_current_type() != GLGizmosManager::EType::TextureDisplacement)
+        manager.open_gizmo(GLGizmosManager::EType::TextureDisplacement);
+    if (manager.get_current_type() != GLGizmosManager::EType::TextureDisplacement) {
+        m_chroma_mode = false;
+        return;
+    }
+    // On the picture's card if the object has one; without one the panel offers to choose a picture.
+    if (const ModelVolume *mv = texture_volume(); mv != nullptr)
+        for (const TextureDisplacementLayer &l : mv->texture_displacement_layers)
+            if (l.chroma_enabled) {
+                set_active_layer(l.slot);
+                break;
+            }
+    m_parent.set_as_dirty();
+}
+
+void GLGizmoTextureDisplacement::create_picture_plate(const ChromaStartChoices &choices)
 {
     Plater *plater = wxGetApp().plater();
     if (plater == nullptr)
         return;
 
-    const wxString wildcard = _L("Images (*.png;*.jpg;*.jpeg;*.bmp)|*.png;*.jpg;*.jpeg;*.bmp");
-    wxFileDialog   dialog(nullptr, _L("Choose the picture to print in color"), wxEmptyString, wxEmptyString, wildcard,
-                          wxFD_OPEN | wxFD_FILE_MUST_EXIST);
-    if (dialog.ShowModal() != wxID_OK)
-        return;
-
-    const std::string path = into_u8(dialog.GetPath());
-    std::string       error;
-    std::shared_ptr<std::vector<unsigned char>> bytes = load_texture_image_data(path, error);
-    if (!bytes) {
-        show_error(nullptr, error);
-        return;
+    // No picture is a blank plate, square, which takes the picture's proportions once one is chosen
+    // on the card (chroma_set_picture()).
+    const std::string &path = choices.picture_path;
+    std::shared_ptr<std::vector<unsigned char>> bytes;
+    if (!path.empty()) {
+        std::string error;
+        bytes = load_texture_image_data(path, error);
+        if (!bytes) {
+            show_error(nullptr, error);
+            return;
+        }
     }
 
     // The plate takes its proportions from the picture: a photograph squeezed into a square is not
@@ -1159,14 +1138,31 @@ void GLGizmoTextureDisplacement::create_picture_plate()
     // both come out the same size on the plate rather than one of them being tiny.
     TextureDisplacementLayer probe;
     probe.image_data   = bytes;
-    const float aspect = layer_texture_aspect(probe);
+    const float aspect = bytes ? layer_texture_aspect(probe) : 1.f;
     ChromaPlate plate;
     plate.generated = true;
-    // No frame until one is picked from the gallery: the picture runs to the edge of the plate. Set
-    // here rather than in ChromaFrame's default, which is also what a project saved without a frame
-    // entry reads back.
+    // No frame unless one was asked for: the picture runs to the edge of the plate. Set here rather
+    // than in ChromaFrame's default, which is also what a project saved without a frame entry reads
+    // back.
     plate.frame.width_mm = 0.f;
-    chroma_plate_fit(plate, CHROMA_PLATE_DEFAULT_MM, aspect);
+    chroma_plate_fit(plate, std::clamp(float(choices.size_mm), 10.f, 1000.f), aspect);
+    // The simple frame: the built-in Bevel at a fixed width, its rise in the
+    // proportion the moulding was drawn with.
+    const ChromaFrameDef *def   = nullptr;
+    float                 width = CHROMA_START_FRAME_MM;
+    float                 rise  = 0.f;
+    if (choices.frame == ChromaStartChoices::Frame::Automatic) {
+        def = chroma_start_frame();
+        if (def != nullptr)
+            rise = def->width_mm > 0.f ? def->rise_mm * width / def->width_mm : def->rise_mm;
+    }
+    if (def != nullptr && width > 0.f) {
+        chroma_frame_to_plate(*def, width, rise, plate);
+        plate.frame.frame_id       = def->id;
+        plate.frame.profile_points = chroma_frame_geometry(*def, width, rise, plate.width_mm, plate.height_mm,
+                                                           plate.base_mm)
+                                         .profile;
+    }
 
     const ChromaPlateMesh mesh = chroma_plate_mesh(plate);
     if (mesh.empty()) {
@@ -1174,7 +1170,8 @@ void GLGizmoTextureDisplacement::create_picture_plate()
         return;
     }
 
-    const std::string name = boost::filesystem::path(path).stem().string();
+    // TRN The name of a new object: a plate for a color picture that has not been chosen yet.
+    const std::string name = path.empty() ? _u8L("Picture") : boost::filesystem::path(path).stem().string();
     Plater::TakeSnapshot snapshot(plater, _u8L("Add ChromaStack picture"));
     // The object, the instance, the placement on an empty cell and the selection, all of it.
     wxGetApp().obj_list()->load_mesh_object(TriangleMesh(mesh.its), from_u8(name));
@@ -1185,6 +1182,7 @@ void GLGizmoTextureDisplacement::create_picture_plate()
     if (mo->volumes.empty())
         return;
     ModelVolume *mv = mo->volumes.front();
+    m_blank_plate_id = bytes ? ObjectID() : mo->id();
 
     // Painted after the mesh is final: the mask is indexed by triangle, so anything that replaces the
     // mesh afterwards drops it.
@@ -1210,7 +1208,10 @@ void GLGizmoTextureDisplacement::create_picture_plate()
     // After the stack, because seeding one replaces it wholesale.
     layer.chroma.plate      = plate;
     layer.chroma.base_auto  = true;
+    layer.chroma.lighting   = choices.light;
     mv->texture_displacement_layers.push_back(std::move(layer));
+    // The card opens on the first step, the filaments.
+    m_chroma_step[0] = ChromaStepColors;
     mv->texture_displacement_options.active_slot = 0;
 
     // Open on what was just made. The gizmo reloads the volume as it opens, so the layer has to be
@@ -1221,9 +1222,18 @@ void GLGizmoTextureDisplacement::create_picture_plate()
         manager.open_gizmo(GLGizmosManager::EType::TextureDisplacement);
     plater->changed_object(*mo);
 
-    if (TextureDisplacementLayer *opened = active_layer()) {
+    if (TextureDisplacementLayer *opened = active_layer(); opened != nullptr && opened->chroma_source) {
         chroma_fit_picture(*opened);
         chroma_solve_layer(*opened, true);
+        // A frame of the user's own choosing: the gallery, once there is a plate to put it on.
+        if (choices.frame == ChromaStartChoices::Frame::Choose) {
+            const int slot = opened->slot;
+            wxGetApp().CallAfter([this, slot]() {
+                const ChromaFramePick pick = pick_chroma_frame(nullptr);
+                if (pick.chosen)
+                    chroma_set_frame(slot, pick);
+            });
+        }
     }
     m_parent.set_as_dirty();
 }
@@ -1407,6 +1417,16 @@ uint64_t GLGizmoTextureDisplacement::chroma_solve_key(const TextureDisplacementL
         mix_f(adj.hue_deg);
         mix_f(adj.saturation);
         mix(uint64_t(int(adj.brightness_space)));
+        mix(uint64_t(adj.colors));
+        mix(uint64_t(adj.cleanup));
+        // The colour remaps too: left out, a remap picked or edited changed nothing the solve was keyed
+        // on, so What prints and the model stayed on the old colours until the change was kept.
+        mix(uint64_t(adj.remaps.size()));
+        for (const TextureColorRemap &r : adj.remaps) {
+            mix(uint64_t(r.from[0]) | uint64_t(r.from[1]) << 8 | uint64_t(r.from[2]) << 16 |
+                uint64_t(r.to[0]) << 24 | uint64_t(r.to[1]) << 32 | uint64_t(r.to[2]) << 40);
+            mix_f(r.tolerance);
+        }
     }
 
     // The lamp, which decides every colour in the palette when the light comes from behind.
@@ -1581,7 +1601,13 @@ void GLGizmoTextureDisplacement::chroma_apply_solve(int slot, ChromaSolveResult 
     // Blurring a solved height map moves its steps off the layer boundaries they were solved for.
     layer->smoothing  = 0.f;
 
-    m_chroma_preview[size_t(slot)] = upload_height_thumbnail(result.preview);
+    // A texture the solve job built pixels for is only uploaded; otherwise (the bake's blocking solve)
+    // its pixels are built here.
+    const auto upload = [](ChromaSolveImage &prepared, const DecodedHeightTexture &source, int max_px) {
+        return upload_thumbnail_pixels(prepared.empty() ? height_thumbnail_pixels(source, max_px) : std::move(prepared));
+    };
+    m_chroma_preview[size_t(slot)] = upload(result.card_image, result.preview, THUMBNAIL_MAX_PX);
+    m_chroma_preview_pixels[size_t(slot)] = result.preview; // the window outside the canvas reads pixels
     prof.step("upload_card_thumb", std::to_string(result.preview.width) + "x" +
                                        std::to_string(result.preview.height));
     m_chroma_report[size_t(slot)]  = ChromaReport{ true, result.mean_delta_e, result.max_delta_e };
@@ -1597,15 +1623,18 @@ void GLGizmoTextureDisplacement::chroma_apply_solve(int slot, ChromaSolveResult 
         error.width                      = result.preview.width;
         error.height                     = result.preview.height;
         error.pixels                     = std::move(result.delta);
-        m_chroma_error_tex[size_t(slot)] = upload_height_thumbnail(error, CHROMA_SOLVE_PREVIEW_PX);
-    } else
+        m_chroma_error_tex[size_t(slot)] = upload(result.error_image, error, CHROMA_SOLVE_PREVIEW_PX);
+        m_chroma_error_pixels[size_t(slot)] = std::move(error);
+    } else {
         m_chroma_error_tex[size_t(slot)].reset();
+        m_chroma_error_pixels[size_t(slot)] = DecodedHeightTexture{};
+    }
     prof.step("upload_error_tex");
 
     // The same prediction again, at the solve's resolution instead of the card's, for the shader to
     // diffuse. Uploading it twice costs one more texture per layer and saves the alternative, which is
     // re-walking the stack at a dozen neighbouring points per fragment.
-    m_chroma_scatter_tex[size_t(slot)] = upload_height_thumbnail(result.preview, CHROMA_SOLVE_PREVIEW_PX);
+    m_chroma_scatter_tex[size_t(slot)] = upload(result.scatter_image, result.preview, CHROMA_SOLVE_PREVIEW_PX);
     prof.step("upload_scatter_tex");
 
     // The same solve's height map, as grey, for the layered view to cut its sheets with. The prediction
@@ -1613,11 +1642,15 @@ void GLGizmoTextureDisplacement::chroma_apply_solve(int slot, ChromaSolveResult 
     // there is one, so the height has to be handed over as a texture of its own with no colour in it.
     // Copied rather than moved: the prediction is still wanted whole, by the card and by the scattering.
     if (result.preview.width > 0 && result.preview.height > 0 && !result.preview.pixels.empty()) {
-        DecodedHeightTexture levels;
-        levels.width                     = result.preview.width;
-        levels.height                    = result.preview.height;
-        levels.pixels                    = result.preview.pixels;
-        m_chroma_level_tex[size_t(slot)] = upload_height_thumbnail(levels, CHROMA_SOLVE_PREVIEW_PX);
+        if (!result.level_image.empty())
+            m_chroma_level_tex[size_t(slot)] = upload_thumbnail_pixels(std::move(result.level_image));
+        else {
+            DecodedHeightTexture levels;
+            levels.width                     = result.preview.width;
+            levels.height                    = result.preview.height;
+            levels.pixels                    = result.preview.pixels;
+            m_chroma_level_tex[size_t(slot)] = upload_height_thumbnail(levels, CHROMA_SOLVE_PREVIEW_PX);
+        }
     } else
         m_chroma_level_tex[size_t(slot)].reset();
     prof.step("upload_level_tex");
@@ -1648,6 +1681,8 @@ bool GLGizmoTextureDisplacement::chroma_solve_layer(TextureDisplacementLayer &la
         m_chroma_palette_report[slot] = ChromaPaletteReport{};
         m_chroma_diag[slot]           = ChromaDiagnostics{};
         m_chroma_preview[slot].reset();
+        m_chroma_preview_pixels[slot] = DecodedHeightTexture{};
+        m_chroma_error_pixels[slot]   = DecodedHeightTexture{};
         m_chroma_scatter_tex[slot].reset();
         m_chroma_level_tex[slot].reset();
         if (!silent)
@@ -1694,6 +1729,25 @@ bool GLGizmoTextureDisplacement::chroma_solve_layer(TextureDisplacementLayer &la
                                       chroma_solve_layer(*again, true);
                               }
                               m_parent.set_as_dirty();
+                          },
+                          // The textures' pixels, built on the worker, so landing only uploads them.
+                          [](ChromaSolveResult &result) {
+                              result.card_image    = height_thumbnail_pixels(result.preview);
+                              result.scatter_image = height_thumbnail_pixels(result.preview, CHROMA_SOLVE_PREVIEW_PX);
+                              if (!result.delta.empty() && result.preview.width > 0 && result.preview.height > 0) {
+                                  DecodedHeightTexture error;
+                                  error.width        = result.preview.width;
+                                  error.height       = result.preview.height;
+                                  error.pixels       = result.delta;
+                                  result.error_image = height_thumbnail_pixels(error, CHROMA_SOLVE_PREVIEW_PX);
+                              }
+                              if (result.preview.width > 0 && result.preview.height > 0 && !result.preview.pixels.empty()) {
+                                  DecodedHeightTexture levels;
+                                  levels.width       = result.preview.width;
+                                  levels.height      = result.preview.height;
+                                  levels.pixels      = result.preview.pixels;
+                                  result.level_image = height_thumbnail_pixels(levels, CHROMA_SOLVE_PREVIEW_PX);
+                              }
                           }));
     m_parent.set_as_dirty();
     return true;
@@ -2055,6 +2109,51 @@ void GLGizmoTextureDisplacement::chroma_follow_face(TextureDisplacementLayer &la
         layer.chroma.base_layers = measured;
         chroma_touch(layer.slot);
     }
+}
+
+void GLGizmoTextureDisplacement::chroma_follow_filaments(TextureDisplacementLayer &layer)
+{
+    const int count = int(filament_palette().size());
+    ChromaStack &stack = layer.chroma;
+    // A stack saved before it counted, or one with no picture yet - which seeds itself from every
+    // filament when the picture is chosen. Either way there is nothing to call new: remember the count.
+    if (stack.filaments_seen <= 0 || stack.bands.empty()) {
+        stack.filaments_seen = count;
+        return;
+    }
+    if (count == stack.filaments_seen)
+        return;
+    if (count < stack.filaments_seen) {
+        // One was taken out of the project. Its bands are left to say so on the card, where the user
+        // decides what replaces them; only the count follows, so a filament added back is new again.
+        stack.filaments_seen = count;
+        return;
+    }
+
+    // Every filament numbered from the last count up, on top of the stack, unless a band already
+    // prints it. The ones below that count were there to be chosen, so a band the user removed stays
+    // removed. A new band takes the stack's average band depth, which keeps it as visible as the
+    // others without deciding anything else about the picture for the user.
+    const std::vector<ChromaFilament> filaments = chroma_filaments();
+    const int                         depth     = std::max(1, int(std::lround(double(stack.relief_layers()) /
+                                                                              double(stack.bands.size()))));
+    bool added = false;
+    for (int i = stack.filaments_seen; i < count && size_t(i) < filaments.size(); ++i) {
+        if (stack.bands.size() >= CHROMA_MAX_BANDS)
+            break;
+        const bool printed = std::any_of(stack.bands.begin(), stack.bands.end(),
+                                         [i](const ChromaBand &b) { return b.filament.filament == i; });
+        if (printed)
+            continue;
+        ChromaBand band;
+        band.filament = filaments[size_t(i)];
+        band.layers   = std::min(depth, CHROMA_MAX_RELIEF_LAYERS);
+        stack.bands.push_back(band);
+        added = true;
+    }
+    stack.filaments_seen = count;
+    if (added)
+        chroma_touch(layer.slot); // re-solves and rewrites the swaps once it settles
 }
 
 void GLGizmoTextureDisplacement::chroma_settle(TextureDisplacementLayer &layer)
@@ -2773,6 +2872,15 @@ static bool chroma_stepper(const char *id, int &v, int v_min, int v_max, float t
 static constexpr double CHROMA_MATCH_GOOD = 5.;
 static constexpr double CHROMA_MATCH_FAR  = 15.;
 
+// How to read the color gamut diagram, for its tooltip on the card and under it in the analysis window.
+static std::string chroma_gamut_explained()
+{
+    return _u8L("The colored background is the range of colors there are, shown around the part that matters; the "
+                "white ring is white. The light area is what your filaments can print, the amber hatching is what the "
+                "picture needs, and red marks colors of the picture they cannot come close to. Lightness is left out, "
+                "so a color can be red inside the light area: its hue can be printed, but not that light or that dark.");
+}
+
 // A filament as the lists on the card name it: its slot and its name, or the slot alone when it has none.
 static std::string chroma_filament_label(const ChromaFilament &f)
 {
@@ -2798,6 +2906,11 @@ static void chroma_place_beside_panel(float width, float gap)
     const ImVec2 panel = ImGui::GetWindowPos();
     ImGui::SetNextWindowPos(ImVec2(std::max(0.f, panel.x - width - gap), ImGui::GetCursorScreenPos().y), ImGuiCond_Always);
     ImGui::SetNextWindowSize(ImVec2(width, 0.f));
+    // No taller than the canvas: what does not fit scrolls rather than running off the bottom, where
+    // PanelPopup can only move it up so far. A laptop screen is short enough for the suggestions.
+    const float margin = ImGui::GetStyle().DisplaySafeAreaPadding.y;
+    ImGui::SetNextWindowSizeConstraints(ImVec2(width, 0.f),
+                                        ImVec2(width, std::max(1.f, ImGui::GetIO().DisplaySize.y - 2.f * margin)));
 }
 
 // The colour a match of this average difference is said in, or null between the two thresholds.
@@ -2862,6 +2975,42 @@ GLGizmoTextureDisplacement::chroma_readiness(const TextureDisplacementLayer &lay
     return out;
 }
 
+bool GLGizmoTextureDisplacement::chroma_fold_header(int fold, const std::string &label, float card_pad)
+{
+    bool        &folded  = m_chroma_fold[size_t(fold)];
+    const float  frame_h = ImGui::GetFrameHeight();
+    const float  w       = std::max(m_imgui->scaled(4.f),
+                                    ImGui::GetContentRegionMax().x - ImGui::GetCursorPosX() - std::max(card_pad, 1.f));
+    const ImVec2 p0      = ImGui::GetCursorScreenPos();
+    ImGui::PushID(fold);
+    if (ImGui::InvisibleButton("##chroma_fold", ImVec2(w, frame_h)))
+        folded = !folded;
+    ImGui::PopID();
+    const bool  hot = ImGui::IsItemHovered();
+    ImDrawList *dl  = ImGui::GetWindowDrawList();
+    const ImU32 ink = ImGui::GetColorU32(ImGuiCol_Text, hot ? 1.f : 0.8f);
+    // The arrow points down while the section is open and right while it is folded.
+    const float  a = std::round(frame_h * 0.18f);
+    const ImVec2 c(p0.x + a + 2.f, p0.y + 0.5f * frame_h);
+    if (folded)
+        dl->AddTriangleFilled(ImVec2(c.x - 0.6f * a, c.y - a), ImVec2(c.x + 0.8f * a, c.y), ImVec2(c.x - 0.6f * a, c.y + a), ink);
+    else
+        dl->AddTriangleFilled(ImVec2(c.x - a, c.y - 0.6f * a), ImVec2(c.x + a, c.y - 0.6f * a), ImVec2(c.x, c.y + 0.8f * a), ink);
+    m_imgui->push_bold_font();
+    const ImVec2 ts = ImGui::CalcTextSize(label.c_str());
+    const float  tx = c.x + 2.f * a + 4.f;
+    dl->AddText(ImVec2(tx, std::round(p0.y + 0.5f * (frame_h - ts.y))), ink, label.c_str());
+    m_imgui->pop_bold_font();
+    // A rule from the name to the edge, so the header reads as the top of what it folds.
+    const float rx = tx + ts.x + 6.f;
+    if (rx < p0.x + w)
+        dl->AddLine(ImVec2(rx, std::round(p0.y + 0.5f * frame_h)), ImVec2(p0.x + w, std::round(p0.y + 0.5f * frame_h)),
+                    ImGui::GetColorU32(ImGuiCol_Separator));
+    if (hot)
+        panel_tooltip(folded ? _u8L("Click to show this part.") : _u8L("Click to fold this part away."));
+    return !folded;
+}
+
 void GLGizmoTextureDisplacement::render_chroma_card(TextureDisplacementLayer &layer, float card_pad,
                                                     float content_w)
 {
@@ -2915,21 +3064,21 @@ void GLGizmoTextureDisplacement::render_chroma_card(TextureDisplacementLayer &la
         chroma_touch(layer.slot);
     }
 
-    // ---- Nothing chosen yet ----
-    if (!layer.chroma_source) {
-        if (m_imgui->button(_L("Choose a picture")))
-            chroma_pick_picture(layer);
-        hover_tip(_u8L("The color picture to reproduce. The height map is computed from it, and recomputed whenever the "
-                 "stack changes."));
-        return;
-    }
+    // ---- Where the picture goes ----
+    //
+    // Above the picture: the frame and the size for a plate made for it, the size and the turn for one
+    // painted onto a model. They are what the picture is printed as, so they are decided before anything
+    // the card shows of it.
+    if (chroma_fold_header(ChromaFoldPlace, layer.chroma.plate.generated ? _u8L("Size and frame") : _u8L("Size and rotation"),
+                           card_pad))
+        render_chroma_placement(layer, card_pad);
 
     // Under the filter being tried, so "Your picture" is the picture the solve is reading. The filter is
     // applied to the thumbnail rather than to the picture, as the filter row's own thumbnails are: a
     // slider being dragged changes it every frame, and a full-size pass per frame on this thread stalls
     // the panel for as long as the drag lasts.
     if (const TextureAdjustments adj = chroma_live_adjust(layer);
-        m_chroma_source_key[slot] != layer.chroma_source.get() || m_chroma_source_adjust[slot] != adj) {
+        layer.chroma_source && (m_chroma_source_key[slot] != layer.chroma_source.get() || m_chroma_source_adjust[slot] != adj)) {
         const DecodedHeightTexture &thumb_src = chroma_thumb_base(layer);
         m_chroma_source_thumb[slot] = upload_height_thumbnail(adj.identity() || thumb_src.empty() ? thumb_src :
                                                                                                 apply_texture_adjustments(thumb_src, adj));
@@ -2979,19 +3128,23 @@ void GLGizmoTextureDisplacement::render_chroma_card(TextureDisplacementLayer &la
     // Sized from the width the card is allowed, never from the width it has left: a size taken from the
     // live region ties the panel's height to its width, and the panel flickers between two widths as a
     // scrollbar comes and goes.
-    {
+    // TRN Heading over the picture and what it prints, side by side.
+    const bool picture_open = chroma_fold_header(ChromaFoldPicture, _u8L("Before and after"), card_pad);
+    if (!picture_open) {
+    } else if (layer.chroma_source) {
         const GLTexture *src    = m_chroma_source_thumb[slot].get();
         const GLTexture *out    = error_pane ? m_chroma_error_tex[slot].get() : m_chroma_preview[slot].get();
         const GLTexture *shape  = src != nullptr ? src : out;
         const float      aspect = shape != nullptr && shape->get_height() > 0 ?
                                       float(shape->get_width()) / float(shape->get_height()) : 1.f;
         const float      full_w = std::max(m_imgui->scaled(4.f), content_w);
-        // No taller than a wide photograph is at this width: the steps under it are where the work is
-        // done, and an image that fills the panel pushes them off it. A taller picture is narrowed to
-        // keep its shape rather than cropped.
+        // Capped, because the steps under it are where the work is done and an image that fills the
+        // panel pushes them off it; a taller picture is narrowed to keep its shape rather than cropped.
+        // The cap is a portrait's rather than a landscape's: at a landscape's it narrowed a portrait to
+        // under half the panel. Anything larger is the separate window's job (open_chroma_compare()).
         float view_w = full_w;
         float view_h = std::round(view_w / std::max(0.05f, aspect));
-        if (const float max_h = std::round(full_w * 0.6f); view_h > max_h) {
+        if (const float max_h = std::round(full_w * 0.8f); view_h > max_h) {
             view_h = max_h;
             view_w = std::round(view_h * aspect);
         }
@@ -3001,11 +3154,28 @@ void GLGizmoTextureDisplacement::render_chroma_card(TextureDisplacementLayer &la
         const ImVec2 p1(p0.x + view_w, p0.y + view_h);
         ImGui::InvisibleButton("##chroma_compare", ImVec2(view_w, view_h));
         const bool hot = ImGui::IsItemHovered();
-        float     &split = m_chroma_split[slot];
-        if (ImGui::IsItemActive())
+        // The button in the bottom left corner that opens the pair in a window of its own. Hit-tested
+        // by hand inside the image's item rather than submitted as a second item over it, and a press
+        // that starts on it does not move the divider.
+        const float  icon_pad = std::round(m_imgui->scaled(0.25f));
+        const float  icon_sz  = std::round(frame_h * 1.1f);
+        const ImVec2 i0(p0.x + icon_pad, p1.y - icon_pad - icon_sz);
+        const ImVec2 i1(i0.x + icon_sz, i0.y + icon_sz);
+        const bool   on_icon = hot && ImGui::IsMouseHoveringRect(i0, i1);
+        if (ImGui::IsItemActivated())
+            m_chroma_compare_icon_press = on_icon;
+        float &split = m_chroma_split[slot];
+        // With the eyedropper armed a press picks a colour (chroma_remap_compare_overlay()) instead.
+        const bool remap_picking = chroma_remap_picking(layer);
+        if (ImGui::IsItemActive() && !m_chroma_compare_icon_press && !remap_picking)
             split = std::clamp((ImGui::GetIO().MousePos.x - p0.x) / std::max(1.f, view_w), 0.f, 1.f);
-        if (hot && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && out != nullptr)
-            m_chroma_zoom_slot = layer.slot;
+        const bool open_window = (ImGui::IsItemDeactivated() && m_chroma_compare_icon_press && on_icon) ||
+                                 (hot && !on_icon && !remap_picking && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left));
+        if (open_window && (src != nullptr || out != nullptr)) {
+            // A new top-level window is not made from inside the canvas's own paint.
+            const int open_slot = layer.slot;
+            wxGetApp().CallAfter([this, open_slot]() { open_chroma_compare(open_slot); });
+        }
         const float sx = std::round(p0.x + split * view_w);
 
         if (src != nullptr)
@@ -3014,6 +3184,8 @@ void GLGizmoTextureDisplacement::render_chroma_card(TextureDisplacementLayer &la
             dl->AddImage((ImTextureID) (intptr_t) out->get_id(), ImVec2(sx, p0.y), p1, ImVec2(split, 0.f), ImVec2(1.f, 1.f));
         else
             dl->AddRectFilled(ImVec2(sx, p0.y), p1, ImGui::GetColorU32(ImGuiCol_FrameBg));
+        // The area a colour remap reaches, over both halves, and the eyedropper that adds one.
+        chroma_remap_compare_overlay(layer, dl, p0, p1, hot && !on_icon);
         // How good the match is, as the colour of the image's own frame.
         dl->AddRect(ImVec2(p0.x - 1.f, p0.y - 1.f), ImVec2(p1.x + 1.f, p1.y + 1.f), ImGui::GetColorU32(ring), 0.f, 0, 2.f);
 
@@ -3047,7 +3219,22 @@ void GLGizmoTextureDisplacement::render_chroma_card(TextureDisplacementLayer &la
                              p1.y - pad - ImGui::GetTextLineHeight() - 2.f * pad),
                 ImGui::GetColorU32(*chip_col), IM_COL32(20, 20, 20, 255));
 
-        if (hot) {
+        // The open-in-a-window button, over the image like the tags.
+        dl->AddRectFilled(i0, i1, on_icon ? IM_COL32(20, 20, 24, 240) : shade, ImGui::GetStyle().FrameRounding);
+        if (const auto it = m_panel_icon_map.find("open_in_browser.svg");
+            it != m_panel_icon_map.end() && !it->second.empty() && it->second[0]->is_valid()) {
+            const IconManager::Icon &ic    = *it->second[0];
+            const float              inset = std::round(icon_sz * 0.22f);
+            dl->AddImage((ImTextureID) (intptr_t) ic.tex_id, ImVec2(i0.x + inset, i0.y + inset),
+                         ImVec2(i1.x - inset, i1.y - inset), ic.tl, ic.br,
+                         on_icon ? IM_COL32(255, 255, 255, 255) : IM_COL32(235, 235, 235, 220));
+        }
+
+        if (on_icon)
+            panel_tooltip(_u8L("Open the picture and what prints in a window of their own, which can be made as "
+                               "large as the screen or moved to another one. Double-clicking the picture does the "
+                               "same."));
+        else if (hot && !remap_picking) {
             const std::string said =
                 error_pane    ? _u8L("How far this stack lands from the picture, pixel by pixel: dark where it "
                                      "matches, bright where the filaments cannot reach it. Turn the error view "
@@ -3060,9 +3247,49 @@ void GLGizmoTextureDisplacement::render_chroma_card(TextureDisplacementLayer &la
                                                     "reach the picture's colors and more layers will not help: change "
                                                     "a filament, or ask for a different number of colors."),
                                                report.mean, report.max);
-            panel_tooltip(said + "\n\n" + _u8L("Drag across the picture to compare. Double-click to see both at the size of the canvas."));
+            panel_tooltip(said + "\n\n" + _u8L("Drag across the picture to compare. Double-click to open both in a window of their own."));
         }
         ImGui::SetCursorPosX(x0);
+        ImGui::Dummy(ImVec2(1.f, gap_s));
+    } else {
+        // No picture yet: the place it goes, which is what is clicked to choose one. The rest of the
+        // card is all there already, so the filaments and the plate can be set up before it.
+        const float  slot_w = std::max(m_imgui->scaled(6.f), content_w);
+        const float  slot_h = std::round(slot_w * 0.62f);
+        const ImVec2 p0     = ImGui::GetCursorScreenPos();
+        const ImVec2 p1(p0.x + slot_w, p0.y + slot_h);
+        if (ImGui::InvisibleButton("##chroma_empty_picture", ImVec2(slot_w, slot_h))) {
+            const int slot_id = layer.slot;
+            // Modal window, so not from inside the ImGui pass: see chroma_pick_picture().
+            wxGetApp().CallAfter([this, slot_id]() {
+                wxFileDialog dialog(wxGetApp().mainframe, _L("Choose the picture to print in color"), wxEmptyString,
+                                    wxEmptyString, _L("Images (*.png;*.jpg;*.jpeg;*.bmp)|*.png;*.jpg;*.jpeg;*.bmp"),
+                                    wxFD_OPEN | wxFD_FILE_MUST_EXIST);
+                if (dialog.ShowModal() == wxID_OK)
+                    chroma_set_picture(slot_id, into_u8(dialog.GetPath()));
+            });
+        }
+        const bool  hot   = ImGui::IsItemHovered();
+        const float round = style.FrameRounding;
+        dl->AddRectFilled(p0, p1, ImGui::GetColorU32(hot ? ImGuiCol_FrameBgHovered : ImGuiCol_FrameBg), round);
+        dl->AddRect(p0, p1, ImGui::GetColorU32(hot ? ImGuiWrapper::COL_ORCA : ImGui::GetStyleColorVec4(ImGuiCol_Border)),
+                    round, 0, hot ? 2.f : 1.f);
+        const std::string title = _u8L("Choose a picture");
+        const std::string kinds = _u8L("PNG, JPG or BMP");
+        m_imgui->push_bold_font();
+        const ImVec2 t1 = ImGui::CalcTextSize(title.c_str());
+        dl->AddText(ImVec2(std::round(0.5f * (p0.x + p1.x - t1.x)), std::round(0.5f * (p0.y + p1.y) - t1.y)),
+                    ImGui::GetColorU32(hot ? ImGuiWrapper::COL_ORCA : ImGui::GetStyleColorVec4(ImGuiCol_Text)), title.c_str());
+        m_imgui->pop_bold_font();
+        const ImVec2 t2 = ImGui::CalcTextSize(kinds.c_str());
+        dl->AddText(ImVec2(std::round(0.5f * (p0.x + p1.x - t2.x)), std::round(0.5f * (p0.y + p1.y) + 0.2f * t2.y)),
+                    ImGui::GetColorU32(ImGuiCol_TextDisabled), kinds.c_str());
+        if (hot)
+            panel_tooltip(_u8L("The color picture to reproduce. The height map is computed from it, and recomputed "
+                               "whenever the stack changes."));
+        ImGui::Dummy(ImVec2(1.f, 0.5f * gap_s));
+        if (ImGui::Button(_u8L("Choose from the gallery").c_str(), ImVec2(slot_w, 0.f)))
+            chroma_pick_picture(layer);
         ImGui::Dummy(ImVec2(1.f, gap_s));
     }
 
@@ -3157,21 +3384,25 @@ void GLGizmoTextureDisplacement::render_chroma_card(TextureDisplacementLayer &la
 
     // ---- The steps ----
     //
-    // The work in the order it is done: the picture, the colours it is printed in, the plate and the
+    // The work in the order it is done: the filaments, the picture they print, the plate and the
     // light it is seen in, and checking what came out. One step is on the card at a time, so the card
     // is as tall as the step rather than as tall as all four, and the previews above it - which every
     // step changes - stay where they are while the rows under them change.
     const int step = std::clamp(m_chroma_step[slot], 0, int(ChromaStepCount) - 1);
+    ImGui::Dummy(ImVec2(1.f, gap_s));
+    // TRN Heading over the four steps of a ChromaStack card and their settings.
+    if (!chroma_fold_header(ChromaFoldSteps, _u8L("Settings"), card_pad))
+        return;
     {
         // TRN The four steps of a ChromaStack card, in the order the work is done. Short: four of them share
         // the width of the panel, each beside an icon.
-        const std::string names[] = { _u8L("Picture"), _u8L("Colors"), _u8L_CONTEXT("Plate", "ChromaStack step"),
+        const std::string names[] = { _u8L("Colors"), _u8L("Picture"), _u8L_CONTEXT("Plate", "ChromaStack step"),
                                       _u8L_CONTEXT("Check", "ChromaStack step") };
         const float       row_x   = ImGui::GetCursorPosX();
         const float       row_w   = std::max(m_imgui->scaled(4.f),
                                              ImGui::GetContentRegionMax().x - row_x - std::max(card_pad, 1.f));
         const float       tab_w   = std::floor(row_w / float(ChromaStepCount));
-        const float       tab_h   = std::round(frame_h * 1.35f);
+        const float       tab_h   = std::round(frame_h * 1.6f);
         const float       ico     = std::round(frame_h * 0.55f);
         const ImVec2      origin  = ImGui::GetCursorScreenPos();
         // Check carries the card's state as a dot, the same colour as the line above: it is the step
@@ -3207,26 +3438,38 @@ void GLGizmoTextureDisplacement::render_chroma_card(TextureDisplacementLayer &la
                 chroma_set_step(layer, s);
             const bool  hot = ImGui::IsItemHovered();
             const bool  on  = s == step;
-            const ImU32 ink = on ? ImGui::GetColorU32(ImGuiCol_Text) : ImGui::GetColorU32(ImGuiCol_Text, hot ? 0.85f : 0.55f);
+            // A segmented bar rather than a row of words, so the steps read as the control they are and
+            // apart from the rows above: the bar's own ground, and the step that is open filled in.
+            {
+                const ImVec2 a(origin.x + float(s) * tab_w, origin.y);
+                const ImVec2 b(a.x + tab_w, origin.y + tab_h);
+                const ImDrawFlags corners = s == 0 ? ImDrawFlags_RoundCornersLeft :
+                                            s == int(ChromaStepCount) - 1 ? ImDrawFlags_RoundCornersRight :
+                                                                            ImDrawFlags_RoundCornersNone;
+                dl->AddRectFilled(a, b, on  ? ImGui::GetColorU32(ImGuiWrapper::COL_ORCA) :
+                                        hot ? ImGui::GetColorU32(ImGuiCol_FrameBgHovered) :
+                                              ImGui::GetColorU32(ImGuiCol_FrameBg),
+                                  style.FrameRounding, corners);
+            }
+            const ImU32 ink = on ? IM_COL32(255, 255, 255, 255) : ImGui::GetColorU32(ImGuiCol_Text, hot ? 0.95f : 0.7f);
             const ImVec2 ts = ImGui::CalcTextSize(names[s].c_str());
             // The icon and the word together, centred in the tab.
             const float  body = ico * 1.24f + gap_s + ts.x;
             const float  bx   = std::round(origin.x + float(s) * tab_w + 0.5f * (tab_w - body));
             const float  cy   = std::round(origin.y + 0.5f * tab_h - 1.f);
-            icon(s, ImVec2(bx + 0.62f * ico, cy), on ? ImGui::GetColorU32(ImGuiWrapper::COL_ORCA) : ink);
+            icon(s, ImVec2(bx + 0.62f * ico, cy), ink);
+            if (on)
+                m_imgui->push_bold_font();
             dl->AddText(ImVec2(bx + ico * 1.24f + gap_s, std::round(cy - 0.5f * ts.y)), ink, names[s].c_str());
+            if (on)
+                m_imgui->pop_bold_font();
             if (s == int(ChromaStepCheck)) {
                 const float r = std::max(2.f, std::round(frame_h * 0.09f));
                 dl->AddCircleFilled(ImVec2(std::round(bx + body + 2.f * r + 1.f), std::round(cy - 0.3f * ts.y)), r,
                                     ImGui::GetColorU32(check));
             }
-            // The step's own underline, across the whole row so the four read as one control, and a short
-            // rule between two steps so each reads as a place of its own.
-            const float y = origin.y + tab_h - 1.f;
-            dl->AddLine(ImVec2(origin.x + float(s) * tab_w, y), ImVec2(origin.x + float(s + 1) * tab_w, y),
-                        on ? ImGui::GetColorU32(ImGuiWrapper::COL_ORCA) : ImGui::GetColorU32(ImGuiCol_Separator),
-                        on ? 2.f : 1.f);
-            if (s > 0) {
+            // A short rule between two steps that are both closed, so each reads as a place of its own.
+            if (s > 0 && s != step && s - 1 != step) {
                 const float x = std::round(origin.x + float(s) * tab_w);
                 dl->AddLine(ImVec2(x, origin.y + 0.25f * tab_h), ImVec2(x, origin.y + 0.75f * tab_h),
                             ImGui::GetColorU32(ImGuiCol_Separator));
@@ -3234,7 +3477,7 @@ void GLGizmoTextureDisplacement::render_chroma_card(TextureDisplacementLayer &la
             ImGui::PopID();
         }
         ImGui::SetCursorScreenPos(ImVec2(origin.x, origin.y + tab_h));
-        ImGui::Dummy(ImVec2(1.f, gap_s));
+        ImGui::Dummy(ImVec2(1.f, 1.5f * gap_s));
     }
 
     // ---- 1 Picture ----
@@ -3305,41 +3548,43 @@ void GLGizmoTextureDisplacement::render_chroma_card(TextureDisplacementLayer &la
             }
         }
 
-        // ---- Why it looks the way it does ----
+        // ---- Which colours it can reach ----
         //
-        // The colour analysis on the step itself, small: the picture's colours as a cloud and the stack's
-        // reach as a line through it, which says at a glance whether the filaments can get there. A click
-        // opens it at the size of the canvas, with the figures under it.
+        // The gamut on the step itself: what the filaments can print and what the picture needs, as two
+        // regions of the xy diagram, and the share of the picture outside the first. A click opens it
+        // larger, with the figures under it.
         {
             const ChromaDiagnostics &diag = m_chroma_diag[slot];
-            heading(_L("Color analysis"), diag.empty() ? std::string() : Slic3r::format(_u8L("%1$.1f off"), diag.mean_de),
-                    card_pad);
-            // Its height from the width the card is allowed, never from the width it has left: taken from
+            heading(_L("Color gamut"), std::string(), card_pad);
+            // Its size from the width the card is allowed, never from the width it has left: taken from
             // the live region it ties the card's height to the scrollbar, which then comes and goes every
             // frame as the chart shrinks under it and grows back.
-            const float  ch  = std::round(std::max(m_imgui->scaled(4.f), content_w) * 0.34f);
+            const float  ch  = std::round(std::max(m_imgui->scaled(4.f), content_w) * 0.95f);
             const ImVec2 cp  = ImGui::GetCursorScreenPos();
             const bool   hit = ImGui::InvisibleButton("##chroma_diag_small", ImVec2(row_w, ch));
             const bool   hot = ImGui::IsItemHovered() && !diag.empty();
+            dl->AddRectFilled(cp, ImVec2(cp.x + row_w, cp.y + ch), ImGui::GetColorU32(ImGuiCol_FrameBg, 0.5f), style.FrameRounding);
             if (diag.empty()) {
-                dl->AddRectFilled(cp, ImVec2(cp.x + row_w, cp.y + ch), ImGui::GetColorU32(ImGuiCol_FrameBg), style.FrameRounding);
                 const std::string wait = _u8L("It appears once the stack has been solved.");
                 const ImVec2      ts   = ImGui::CalcTextSize(wait.c_str());
                 dl->AddText(ImVec2(std::round(cp.x + 0.5f * (row_w - ts.x)), std::round(cp.y + 0.5f * (ch - ts.y))),
                             ImGui::GetColorU32(ImGuiCol_TextDisabled), wait.c_str());
             } else {
-                draw_chroma_diag_plot(dl, diag, cp, row_w, ch, 0.55f);
-                if (hit)
+                draw_chroma_gamut_xy(dl, diag, cp, row_w, ch);
+                // Not while the window it opens is already open: that window sits over this chart, and a
+                // click meant for it must not land here too.
+                if (hit && m_chroma_diag_slot < 0) {
                     m_chroma_diag_slot = layer.slot;
+                    m_parent.set_as_dirty(); // it opens over the 3D view when the panel is in a pane
+                }
             }
             dl->AddRect(cp, ImVec2(cp.x + row_w, cp.y + ch),
                         hot ? ImGui::GetColorU32(ImGuiWrapper::COL_ORCA) : ImGui::GetColorU32(ImGuiCol_Border),
                         style.FrameRounding, ImDrawFlags_RoundCornersAll, std::max(1.f, style.FrameBorderSize));
             if (hot)
-                panel_tooltip(_u8L("The picture's colors as dots, each as large as its share of the picture, and what "
-                                   "this stack can print as the line through them: hue across, lightness up. Where the "
-                                   "dots sit far from the line, these filaments cannot reach those colors.\n\n"
-                                   "Click to see it larger, with the figures under it."));
+                panel_tooltip(chroma_gamut_explained() + "\n\n" + _u8L("Click to see it larger."));
+            if (!diag.empty())
+                draw_chroma_gamut_legend(diag, row_w);
         }
 
         // ---- Fixing what the solve got wrong ----
@@ -3593,7 +3838,8 @@ void GLGizmoTextureDisplacement::render_chroma_card(TextureDisplacementLayer &la
             const bool                   dark = m_chroma_lights_off && chroma_has_glow(layer.chroma);
             const std::vector<ColorRGB>  glow = dark ? chroma_glow_palette(layer.chroma) : std::vector<ColorRGB>();
             const std::vector<ColorRGB> &ramp = glow.size() == palette.size() ? glow : palette;
-            ImGui::Dummy(ImVec2(w, h));
+            ImGui::InvisibleButton("##hf_ramp", ImVec2(w, h));
+            const bool ramp_hot = ImGui::IsItemHovered();
             for (int i = 0; i < count; ++i) {
                 const ColorRGB &c  = ramp[size_t(first + i)];
                 const float     x0 = p.x + w * float(i) / float(count);
@@ -3615,9 +3861,64 @@ void GLGizmoTextureDisplacement::render_chroma_card(TextureDisplacementLayer &la
                             lum > 0.5f ? IM_COL32(0, 0, 0, 140) : IM_COL32(255, 255, 255, 140));
             }
             dl->AddRect(p, ImVec2(p.x + w, p.y + h), ImGui::GetColorU32(ImGuiCol_Separator));
-            if (ImGui::IsItemHovered())
+
+            // A handle on every place one filament gives way to the next, to drag along the ramp: the
+            // layers move from one band to its neighbour and the stack keeps its height, which is how a
+            // swap is placed by eye rather than by counting layers in two steppers at once.
+            {
+                std::vector<int> start(layer.chroma.bands.size() + 1, 0);
+                for (size_t bi = 0; bi < layer.chroma.bands.size(); ++bi)
+                    start[bi + 1] = start[bi] + std::max(0, layer.chroma.bands[bi].layers);
+                const auto  x_of   = [&](int at) { return std::round(p.x + w * float(at) / float(count)); };
+                const float grab   = std::max(4.f, std::round(0.3f * frame_h));
+                const float mx     = ImGui::GetIO().MousePos.x;
+                int         nearest = -1;
+                float       best    = grab;
+                for (size_t bi = 0; bi + 1 < layer.chroma.bands.size(); ++bi)
+                    if (const float d = std::abs(mx - x_of(start[bi + 1])); ramp_hot && d <= best) {
+                        best    = d;
+                        nearest = int(bi);
+                    }
+                if (m_chroma_ramp_drag < 0 && nearest >= 0 && ImGui::IsItemActivated())
+                    m_chroma_ramp_drag = nearest;
+                if (m_chroma_ramp_drag >= 0 && !ImGui::IsMouseDown(ImGuiMouseButton_Left))
+                    m_chroma_ramp_drag = -1;
+                const int drag = m_chroma_ramp_drag;
+                if (drag >= 0 && size_t(drag) + 1 < layer.chroma.bands.size()) {
+                    // Each side keeps at least a layer: a band dragged to nothing is a band to remove,
+                    // which the drawer does on purpose.
+                    const int lo = start[size_t(drag)] + 1, hi = start[size_t(drag) + 2] - 1;
+                    const int to = std::clamp(int(std::lround((mx - p.x) / w * float(count))), lo, hi);
+                    if (lo <= hi && to != start[size_t(drag) + 1]) {
+                        layer.chroma.bands[size_t(drag)].layers     = to - start[size_t(drag)];
+                        layer.chroma.bands[size_t(drag) + 1].layers = start[size_t(drag) + 2] - to;
+                        start[size_t(drag) + 1]                     = to;
+                        chroma_touch(layer.slot);
+                    }
+                }
+                if (nearest >= 0 || drag >= 0)
+                    ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+                for (size_t bi = 0; bi + 1 < layer.chroma.bands.size(); ++bi) {
+                    const int at = start[bi + 1];
+                    if (at <= 0 || at >= count)
+                        continue;
+                    const bool   lit = int(bi) == drag || (drag < 0 && int(bi) == nearest);
+                    const float  x   = x_of(at);
+                    const float  hw  = lit ? 3.f : 2.f;
+                    const ImVec2 a(x - hw, p.y - 3.f), b(x + hw, p.y + h + 3.f);
+                    dl->AddRectFilled(a, b, lit ? ImGui::GetColorU32(ImGuiWrapper::COL_ORCA) : IM_COL32(255, 255, 255, 230), 2.f);
+                    dl->AddRect(a, b, IM_COL32(30, 30, 34, 200), 2.f);
+                }
+                if (drag >= 0 && size_t(drag) + 1 < layer.chroma.bands.size())
+                    // TRN While dragging the boundary between two filaments on the ChromaStack ramp: %1% and %2% are the layer counts of the band below and the band above it.
+                    panel_tooltip(Slic3r::format(_u8L("Layers below: %1%, above: %2%"),
+                                                 layer.chroma.bands[size_t(drag)].layers,
+                                                 layer.chroma.bands[size_t(drag) + 1].layers));
+            }
+            if (ramp_hot && m_chroma_ramp_drag < 0)
                 panel_tooltip(Slic3r::format(_u8L("Every color this stack can print, from the base at the left to "
-                                                  "the top at the right.\n\n"
+                                                  "the top at the right. Drag a white mark to move where one "
+                                                  "filament gives way to the next.\n\n"
                                                   "%1% of its %2% picture layers change the color; the rest show "
                                                   "what the layer below already showed. Trim removes them."),
                                              distinct, relief),
@@ -3977,6 +4278,49 @@ void GLGizmoTextureDisplacement::render_chroma_card(TextureDisplacementLayer &la
                         panel_tooltip(_u8L("Puts the measurement into this stack. Put it into the filament's own preset "
                                            "too, under Transmission distance, so every later picture starts from it."));
 
+                    // Or measured from a photograph of the printed wedge: the step is found by the
+                    // numbers rather than by eye, and the filament's real color comes with it.
+                    m_imgui->disabled_begin(m_chroma_wedge_substrate < 0);
+                    if (m_imgui->button(_L("Measure from a photo"))) {
+                        ChromaWedge wedge;
+                        wedge.steps           = m_chroma_wedge_steps;
+                        wedge.layer_height_mm = layer.chroma.layer_height_mm;
+                        ChromaFilament base;
+                        for (const ChromaFilament &f : loaded)
+                            if (f.filament == m_chroma_wedge_substrate)
+                                base = f;
+                        const ChromaFilament test     = band.filament;
+                        const int            slot_id  = layer.slot;
+                        const int            filament = band.filament.filament;
+                        ImGui::CloseCurrentPopup();
+                        // Modal, so after this frame; and the layer is found again by slot on the other
+                        // side, since nothing captured here is safe to hold across the dialog.
+                        wxGetApp().CallAfter([this, wedge, base, test, slot_id, filament]() {
+                            const std::optional<ChromaCalibration> fit = calibrate_filament_from_photo(nullptr, wedge, test, base);
+                            if (!fit || !fit->ok() || m_state != On)
+                                return;
+                            TextureDisplacementLayer *found = chroma_layer_in_slot(slot_id);
+                            if (found == nullptr)
+                                return;
+                            Plater::TakeSnapshot snapshot(wxGetApp().plater(), _u8L("Measure a filament from a photo"),
+                                                          UndoRedo::SnapshotType::GizmoAction);
+                            for (ChromaBand &b : found->chroma.bands)
+                                if (b.filament.filament == filament) {
+                                    b.filament.td_mm = fit->td_mm;
+                                    // Only a color the photo really measured: one fixed by the preset's own is
+                                    // the preset's, and writing it back would say it was measured.
+                                    if (fit->reference != ChromaCalibrationReference::Preset)
+                                        b.filament.color = fit->color;
+                                }
+                            chroma_touch(slot_id);
+                            m_parent.set_as_dirty();
+                        });
+                    }
+                    m_imgui->disabled_end();
+                    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                        panel_tooltip(_u8L("Photograph the printed test plate, mark its four corners, and the transmission "
+                                           "distance and the real color of this filament are measured from the photo."));
+
                     // The other way to get a transmission distance: somebody else measured it. A library is a
                     // file of filaments with a number each, and the people who do this have large ones; it
                     // belongs here because this is where the card talks about where the number comes from.
@@ -4126,7 +4470,8 @@ void GLGizmoTextureDisplacement::render_chroma_card(TextureDisplacementLayer &la
             ImGui::SameLine(0.f, gap_s);
             if (ImGui::Button(_u8L("Suggest colors").c_str(), ImVec2(third, frame_h))) {
                 chroma_suggest(layer, m_chroma_pick_count[slot]);
-                ImGui::OpenPopup("hf_suggest");
+                m_chroma_suggest_open[slot] = true;
+                m_chroma_suggest_appearing  = true;
             }
             hover_tip(_u8L("Works out the colors this picture would most like to be printed in, whether or not you own "
                      "them - so you know what to go and get.\n\n"
@@ -4147,11 +4492,66 @@ void GLGizmoTextureDisplacement::render_chroma_card(TextureDisplacementLayer &la
                                              distinct, relief),
                               { { "chroma_trim.png" } });
 
-            // Beside the panel rather than over it, and at a width of its own. Over it, the list
-            // covered the stack it is about: the use of a suggestion is reading it against the bands
-            // underneath, and a window that hides them makes the reader close it to look.
-            chroma_place_beside_panel(m_imgui->scaled(21.5f), m_imgui->scaled(0.5f));
-            if (PanelPopup popup{"hf_suggest"}) {
+            // A window of its own rather than a popup: a popup closes on the first row clicked, while
+            // suggestions are tried one band after another, and it cannot be moved off the bands it is
+            // read against. It looks like the panel, opens where there is room for it - beside the
+            // panel on whichever side has the space, otherwise over it - and is kept inside the view.
+            bool       suggest_shown = false;
+            const bool suggest_begun = m_chroma_suggest_open[slot];
+            if (suggest_begun) {
+                const float  sug_win_w = m_imgui->scaled(21.5f);
+                const ImVec2 display   = ImGui::GetIO().DisplaySize;
+                const float  margin    = m_imgui->scaled(0.5f);
+                if (m_chroma_suggest_appearing) {
+                    const ImVec2 panel   = ImGui::GetWindowPos();
+                    const ImVec2 panel_s = ImGui::GetWindowSize();
+                    float        x       = panel.x - sug_win_w - margin;
+                    if (x < margin)
+                        x = panel.x + panel_s.x + margin;
+                    if (x + sug_win_w > display.x - margin)
+                        x = std::max(margin, panel.x + margin);
+                    // Level with the button, as high as it has to be to fit: the list is about a third
+                    // of the screen tall, and its own frame keeps it inside afterwards.
+                    const float y = std::clamp(ImGui::GetCursorScreenPos().y - 0.3f * display.y, margin,
+                                               std::max(margin, display.y - 0.45f * display.y));
+                    ImGui::SetNextWindowPos(ImVec2(x, y), ImGuiCond_Always);
+                    ImGui::SetNextWindowFocus();
+                    m_chroma_suggest_appearing = false;
+                }
+                ImGui::SetNextWindowSizeConstraints(ImVec2(sug_win_w, 0.f),
+                                                    ImVec2(sug_win_w, std::max(1.f, display.y - 2.f * margin)));
+                ImGui::PushStyleColor(ImGuiCol_Header, ImGuiWrapper::COL_ORCA);
+                ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImGuiWrapper::COL_ORCA);
+                ImGui::PushStyleColor(ImGuiCol_HeaderActive, ImGuiWrapper::COL_ORCA);
+                suggest_shown = ImGui::Begin("##hf_suggest", nullptr,
+                                             ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse |
+                                                 ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings);
+                // Inside the view, opened or dragged: moved back by what overhangs, on the next frame.
+                const ImVec2 pos  = ImGui::GetWindowPos();
+                const ImVec2 size = ImGui::GetWindowSize();
+                const ImVec2 kept(std::clamp(pos.x, margin, std::max(margin, display.x - size.x - margin)),
+                                  std::clamp(pos.y, margin, std::max(margin, display.y - size.y - margin)));
+                if (kept.x != pos.x || kept.y != pos.y)
+                    ImGui::SetWindowPos(kept);
+                if (suggest_shown) {
+                    // The panel's own kind of header: the name in bold, and a cross that closes it.
+                    ImGui::AlignTextToFramePadding();
+                    m_imgui->push_bold_font();
+                    ImGui::TextUnformatted(_u8L("Suggested colors").c_str());
+                    m_imgui->pop_bold_font();
+                    ImGui::SameLine();
+                    const float  cross = frame_h;
+                    ImGui::SetCursorPosX(ImGui::GetContentRegionMax().x - cross);
+                    const ImVec2 cp = ImGui::GetCursorScreenPos();
+                    if (ImGui::InvisibleButton("##hf_suggest_close", ImVec2(cross, cross)))
+                        m_chroma_suggest_open[slot] = false;
+                    chroma_draw_cross(ImGui::GetWindowDrawList(), ImVec2(cp.x + 0.5f * cross, cp.y + 0.5f * cross),
+                                      std::round(0.22f * cross),
+                                      ImGui::IsItemHovered() ? CHROMA_REMOVE_HOT : ImGui::GetColorU32(ImGuiCol_Text));
+                    ImGui::Separator();
+                }
+            }
+            if (suggest_shown) {
                 const std::vector<ChromaSuggestion> &found = m_chroma_suggestion[slot];
                 if (found.empty())
                     ImGui::TextDisabled("%s", _u8L("Nothing to suggest for this picture.").c_str());
@@ -4296,6 +4696,10 @@ void GLGizmoTextureDisplacement::render_chroma_card(TextureDisplacementLayer &la
 
                 }
             }
+            if (suggest_begun) {
+                ImGui::End();
+                ImGui::PopStyleColor(3);
+            }
         }
 
     }
@@ -4320,7 +4724,48 @@ void GLGizmoTextureDisplacement::render_chroma_card(TextureDisplacementLayer &la
         ImGui::Dummy(ImVec2(1.f, gap_s));
         heading(_L_CONTEXT("Light", "ChromaStack lighting"), {}, card_pad);
         render_chroma_light(layer, card_pad);
+
+        // How the plate is shown while it is being made: what is drawn over the model, and how far up
+        // the stack. Here rather than on Check because they are ways of looking at the plate and its
+        // light, and nothing on them changes the print.
+        ImGui::Dummy(ImVec2(1.f, gap_s));
+        heading(_L_CONTEXT("Preview", "ChromaStack preview settings"), {}, card_pad);
+        render_chroma_views(layer);
+        render_chroma_layer_slider(layer, card_pad);
     }
+}
+
+// Walks the preview up the stack a layer at a time: the stack is paid for one swap at a time and the
+// finished picture does not say which swap bought what. The top of the slider is the finished print.
+void GLGizmoTextureDisplacement::render_chroma_layer_slider(TextureDisplacementLayer &layer, float card_pad)
+{
+    const int total = layer.chroma.total_layers();
+    const int base  = std::max(0, layer.chroma.base_layers);
+    if (total <= base + 1 || layer.chroma.bands.empty())
+        return;
+    int shown = (m_chroma_layer_limit > 0 && m_chroma_layer_limit < total) ? m_chroma_layer_limit : total;
+    if (int_row("##chroma_layer_limit", _L("Up to layer"), &shown, base + 1, total, "%d", card_pad,
+                _L("Shows the print only up to this layer, so you can see what each filament swap adds. At the "
+                   "top it is the finished print. The print itself is not changed."))) {
+        m_chroma_layer_limit = shown >= total ? 0 : shown;
+        m_parent.set_as_dirty();
+    }
+
+    // Which filament that layer is printed in. The base is the bottom band's filament.
+    int    acc  = base;
+    size_t band = 0;
+    for (size_t i = 0; i < layer.chroma.bands.size(); ++i) {
+        acc += std::max(0, layer.chroma.bands[i].layers);
+        band = i;
+        if (shown <= acc)
+            break;
+    }
+    const std::string &name = layer.chroma.bands[band].filament.name;
+    ImGui::TextDisabled("%s", (shown >= total ? _u8L("The finished print.") :
+                               Slic3r::format(_u8L("Layer %1% of %2%, printed in %3%."), shown, total,
+                                              name.empty() ? Slic3r::format(_u8L("filament %1%"), layer.chroma.bands[band].filament.filament + 1) :
+                                                             name))
+                                  .c_str());
 }
 
 void GLGizmoTextureDisplacement::chroma_set_step(TextureDisplacementLayer &layer, int step)
@@ -4347,6 +4792,146 @@ void GLGizmoTextureDisplacement::chroma_set_step(TextureDisplacementLayer &layer
     m_parent.set_as_dirty();
 }
 
+// How big the picture is and which way it is turned, above the steps rather than on one of them: it is
+// the first thing anyone changes, and every step's preview depends on it.
+// The frame the plate is wearing, as the row that opens the frame gallery. At the top of the Image
+// tool's card, above the picture: the frame is the first thing seen of the plate, so it is chosen there.
+void GLGizmoTextureDisplacement::render_chroma_frame_picker(TextureDisplacementLayer &layer, float card_pad)
+{
+    const float  frame_h = ImGui::GetFrameHeight();
+    const float  gap_s   = std::round(m_imgui->scaled(0.4f));
+    ImDrawList  *dl      = ImGui::GetWindowDrawList();
+    ChromaPlate &plate   = layer.chroma.plate;
+
+    // ---- The frame ----
+    //
+    // A row of its own, and the row is the frame: the cross-section the plate is wearing, drawn, with
+    // its name and its two numbers beside it. A frame is something seen, so the thing that opens the
+    // gallery is a picture of what you already have rather than a word and a list of words - and the
+    // gallery is where it is chosen anyway, because that is the only place the width, the rise, your
+    // own mouldings and cutting the plate to an outline all are.
+    ChromaFrame &frame = plate.frame;
+    {
+        const float  box_w = std::max(m_imgui->scaled(6.f),
+                                      ImGui::GetContentRegionMax().x - ImGui::GetCursorPosX() - std::max(card_pad, 1.f));
+        const float  box_h = std::round(frame_h * 2.1f);
+        const ImVec2 p0    = ImGui::GetCursorScreenPos();
+        if (ImGui::InvisibleButton("##hf_frame_pick", ImVec2(box_w, box_h))) {
+            // Modal window, so not from inside the ImGui pass: see chroma_pick_picture().
+            const int         slot_id = layer.slot;
+            const std::string current = frame.frame_id;
+            const float       width   = frame.width_mm;
+            const float       rise    = frame.rise_mm;
+            wxGetApp().CallAfter([this, slot_id, current, width, rise]() {
+                const ChromaFramePick pick = pick_chroma_frame(nullptr, current, width, rise);
+                if (pick.chosen)
+                    chroma_set_frame(slot_id, pick);
+            });
+        }
+        const bool  hot   = ImGui::IsItemHovered();
+        const float round = ImGui::GetStyle().FrameRounding;
+        const float pad   = std::round(frame_h * 0.3f);
+        dl->AddRectFilled(p0, ImVec2(p0.x + box_w, p0.y + box_h),
+                          ImGui::GetColorU32(hot ? ImGuiCol_FrameBgHovered : ImGuiCol_FrameBg), round);
+        dl->AddRect(p0, ImVec2(p0.x + box_w, p0.y + box_h),
+                    ImGui::GetColorU32(hot ? ImGuiWrapper::COL_ORCA : ImGui::GetStyleColorVec4(ImGuiCol_Border)), round);
+
+        // The cross-section, at the left of the row.
+        const float  draw_w = std::round(frame_h * 2.4f);
+        const ImVec2 d0(p0.x + pad, p0.y + pad);
+        const ImVec2 d1(d0.x + draw_w, p0.y + box_h - pad);
+        const ImU32  ink    = ImGui::GetColorU32(ImGuiCol_Text, hot ? 1.f : 0.8f);
+        const float  stroke = std::max(1.4f, std::round(frame_h * 0.07f));
+        dl->AddLine(ImVec2(d0.x, d1.y), ImVec2(d1.x, d1.y), ImGui::GetColorU32(ImGuiCol_Separator));
+        const std::vector<Vec2f> profile = frame.frame_id.empty() ? std::vector<Vec2f>() :
+                                                                    chroma_frame_profile(frame, plate.base_mm);
+        if (profile.size() < 2) {
+            // No frame on the plate, so the mark is what the gallery is for rather than what is in
+            // it: a picture inside a moulding, which is the one shape a frame has whatever its profile.
+            const float i = std::max(1.5f, std::round(frame_h * 0.14f));
+            dl->AddRect(d0, d1, ImGui::GetColorU32(ImGuiCol_Text, 0.45f), 0.f, 0, stroke);
+            dl->AddRect(ImVec2(d0.x + i, d0.y + i), ImVec2(d1.x - i, d1.y - i), ImGui::GetColorU32(ImGuiCol_Text, 0.45f));
+        } else {
+            float top = plate.base_mm;
+            for (const Vec2f &v : profile)
+                top = std::max(top, v.y());
+            const float span = std::max(1e-3f, top - plate.base_mm);
+            // The picture's surface on the left and the plate's outer edge on the right, which is
+            // the way the plate is looked at from above with the moulding running round it.
+            const auto at = [&](const Vec2f &v) {
+                return ImVec2(d0.x + draw_w * (v.x() / std::max(1e-3f, frame.width_mm)),
+                              d1.y - (d1.y - d0.y) * (v.y() - plate.base_mm) / span);
+            };
+            for (size_t i = 0; i + 1 < profile.size(); ++i)
+                dl->AddLine(at(profile[i]), at(profile[i + 1]), ink, stroke);
+        }
+
+        // Its name and its two numbers.
+        const ChromaFrameDef *def = frame.frame_id.empty() ? nullptr :
+                                                             ChromaFrameLibrary::instance().find(frame.frame_id);
+        const std::string name = def != nullptr          ? Slic3r::format(_u8L("Frame: %1%"), into_u8(def->name)) :
+                                 !frame.frame_id.empty() ? Slic3r::format(_u8L("Frame: %1%"), frame.frame_id) :
+                                                           _u8L("No frame");
+        const std::string size = !frame.frame_id.empty() && frame.width_mm > 0.f ?
+                                     Slic3r::format(_u8L("%1$.1f mm wide, %2$.1f mm rise"), frame.width_mm, frame.rise_mm) :
+                                     _u8L("The picture runs to the edge of the plate.");
+        // What a click does, drawn as the button it behaves as, at the right; the name and the two
+        // numbers fill what is left and are cut short before they reach it.
+        const std::string open = _u8L("Frames");
+        const ImVec2      ts   = ImGui::CalcTextSize(open.c_str());
+        const ImVec2      b1(p0.x + box_w - pad, std::round(p0.y + 0.5f * (box_h + frame_h)));
+        const ImVec2      b0(b1.x - ts.x - 2.f * ImGui::GetStyle().FramePadding.x, b1.y - frame_h);
+        const float       tx   = d1.x + pad;
+        const float       room = std::max(frame_h, b0.x - pad - tx);
+        const float       line = ImGui::GetTextLineHeight();
+        const float       ty   = std::round(p0.y + 0.5f * (box_h - 2.f * line));
+        m_imgui->push_bold_font();
+        dl->AddText(ImVec2(tx, ty), ImGui::GetColorU32(ImGuiCol_Text), ellipsize(name, room).c_str());
+        m_imgui->pop_bold_font();
+        dl->AddText(ImVec2(tx, ty + line), ImGui::GetColorU32(ImGuiCol_TextDisabled), ellipsize(size, room).c_str());
+
+        dl->AddRectFilled(b0, b1, ImGui::GetColorU32(hot ? ImGuiCol_ButtonHovered : ImGuiCol_Button), round);
+        dl->AddText(ImVec2(b0.x + ImGui::GetStyle().FramePadding.x, b0.y + 0.5f * (frame_h - ts.y)),
+                    ImGui::GetColorU32(ImGuiCol_Text), open.c_str());
+        if (hot)
+            panel_tooltip(_u8L("Choose a frame from the gallery, where its width and how far it stands above the "
+                               "picture are set too, along with adding your own and cutting the plate to an SVG "
+                               "outline."));
+        ImGui::Dummy(ImVec2(1.f, gap_s));
+    }
+}
+
+void GLGizmoTextureDisplacement::render_chroma_placement(TextureDisplacementLayer &layer, float card_pad)
+{
+    const float gap_s = std::round(m_imgui->scaled(0.4f));
+    if (layer.chroma.plate.generated) {
+        // One number for the size, because the other one is the picture's to decide. No rotation: the
+        // plate was built around the picture, so turning one is turning the object.
+        ChromaPlate &plate   = layer.chroma.plate;
+        const float  aspect  = plate.width_mm / std::max(0.1f, plate.height_mm);
+        float        longest = std::max(plate.width_mm, plate.height_mm);
+        render_chroma_frame_picker(layer, card_pad);
+        if (float_row("##hf_plate_size", _L("Picture size"), &longest, 20.f, 400.f, "%.0f mm", true, card_pad,
+                      _L("The longer side of the picture on the plate. The other side follows the picture's own "
+                         "proportions, and the frame is added outside both."))) {
+            chroma_plate_fit(plate, std::clamp(longest, 10.f, 1000.f), aspect);
+            chroma_plate_changed(layer);
+        }
+        // TRN The picture's size on the plate, both sides, in millimetres.
+        ImGui::TextDisabled("%s", Slic3r::format(_u8L("%1$.0f x %2$.0f mm"), plate.width_mm, plate.height_mm).c_str());
+    } else {
+        m_preview_params_dirty |= float_row("##tile_size", _L("Size on the model"), &layer.tiling_scale, 0.2f, 500.f,
+                                            "%.2f mm", true, card_pad,
+                                            _L("How wide the picture is on the model. It is set to cover the painted face "
+                                               "when the picture is chosen; change it to crop in or to leave a margin."),
+                                            { { "tile_size_large.png", _L("Larger") }, { "tile_size_small.png", _L("Smaller") } });
+        m_preview_params_dirty |= float_row("##rotation", _L("Rotation"), &layer.rotation_deg, 0.f, 360.f, "%.0f°", false,
+                                            card_pad, _L("Turns the picture on the surface, in degrees."),
+                                            { { "rotation.gif" } });
+    }
+    ImGui::Dummy(ImVec2(1.f, gap_s));
+}
+
 // The plate's own dimensions. Every row is a measurement of the thing that comes off the bed, which is
 // why the base it measures for itself and which way up it prints are both here: a base is layers of
 // plastic under the picture, and which way up is a fact about how the slab is laid on the bed.
@@ -4364,8 +4949,7 @@ void GLGizmoTextureDisplacement::render_chroma_plate(TextureDisplacementLayer &l
     // the panel's own column is narrower than "Solid backing", and a row whose label overran it pushed
     // its field out of line with the rest.
     float label_w = 0.f;
-    for (const wxString &l : { _L("Layers below it"), _L("Picture is"), _L("Solid backing"), _L("Which way up"),
-                               _L("Flat tile") })
+    for (const wxString &l : { _L("Layers below it"), _L("Solid backing"), _L("Which way up"), _L("Flat tile") })
         label_w = std::max(label_w, ImGui::CalcTextSize(into_u8(l).c_str()).x);
     label_w += m_imgui->scaled(0.8f);
     const auto row_label = [&](const wxString &label) {
@@ -4461,120 +5045,6 @@ void GLGizmoTextureDisplacement::render_chroma_plate(TextureDisplacementLayer &l
     if (layer.chroma.plate.generated) {
         ChromaPlate &plate  = layer.chroma.plate;
         const auto   redraw = [&]() { chroma_plate_changed(layer); };
-
-        // ---- The frame ----
-        //
-        // A row of its own, and the row is the frame: the cross-section the plate is wearing, drawn, with
-        // its name and its two numbers beside it. A frame is something seen, so the thing that opens the
-        // gallery is a picture of what you already have rather than a word and a list of words - and the
-        // gallery is where it is chosen anyway, because that is the only place the width, the rise, your
-        // own mouldings and cutting the plate to an outline all are.
-        ChromaFrame &frame = plate.frame;
-        {
-            const float  box_w = std::max(m_imgui->scaled(6.f),
-                                          ImGui::GetContentRegionMax().x - ImGui::GetCursorPosX() - std::max(card_pad, 1.f));
-            const float  box_h = std::round(frame_h * 2.1f);
-            const ImVec2 p0    = ImGui::GetCursorScreenPos();
-            if (ImGui::InvisibleButton("##hf_frame_pick", ImVec2(box_w, box_h))) {
-                // Modal window, so not from inside the ImGui pass: see chroma_pick_picture().
-                const int         slot_id = layer.slot;
-                const std::string current = frame.frame_id;
-                const float       width   = frame.width_mm;
-                const float       rise    = frame.rise_mm;
-                wxGetApp().CallAfter([this, slot_id, current, width, rise]() {
-                    const ChromaFramePick pick = pick_chroma_frame(nullptr, current, width, rise);
-                    if (pick.chosen)
-                        chroma_set_frame(slot_id, pick);
-                });
-            }
-            const bool  hot   = ImGui::IsItemHovered();
-            const float round = ImGui::GetStyle().FrameRounding;
-            const float pad   = std::round(frame_h * 0.3f);
-            dl->AddRectFilled(p0, ImVec2(p0.x + box_w, p0.y + box_h),
-                              ImGui::GetColorU32(hot ? ImGuiCol_FrameBgHovered : ImGuiCol_FrameBg), round);
-            dl->AddRect(p0, ImVec2(p0.x + box_w, p0.y + box_h),
-                        ImGui::GetColorU32(hot ? ImGuiWrapper::COL_ORCA : ImGui::GetStyleColorVec4(ImGuiCol_Border)), round);
-
-            // The cross-section, at the left of the row.
-            const float  draw_w = std::round(frame_h * 2.4f);
-            const ImVec2 d0(p0.x + pad, p0.y + pad);
-            const ImVec2 d1(d0.x + draw_w, p0.y + box_h - pad);
-            const ImU32  ink    = ImGui::GetColorU32(ImGuiCol_Text, hot ? 1.f : 0.8f);
-            const float  stroke = std::max(1.4f, std::round(frame_h * 0.07f));
-            dl->AddLine(ImVec2(d0.x, d1.y), ImVec2(d1.x, d1.y), ImGui::GetColorU32(ImGuiCol_Separator));
-            const std::vector<Vec2f> profile = frame.frame_id.empty() ? std::vector<Vec2f>() :
-                                                                        chroma_frame_profile(frame, plate.base_mm);
-            if (profile.size() < 2) {
-                // No frame on the plate, so the mark is what the gallery is for rather than what is in
-                // it: a picture inside a moulding, which is the one shape a frame has whatever its profile.
-                const float i = std::max(1.5f, std::round(frame_h * 0.14f));
-                dl->AddRect(d0, d1, ImGui::GetColorU32(ImGuiCol_Text, 0.45f), 0.f, 0, stroke);
-                dl->AddRect(ImVec2(d0.x + i, d0.y + i), ImVec2(d1.x - i, d1.y - i), ImGui::GetColorU32(ImGuiCol_Text, 0.45f));
-            } else {
-                float top = plate.base_mm;
-                for (const Vec2f &v : profile)
-                    top = std::max(top, v.y());
-                const float span = std::max(1e-3f, top - plate.base_mm);
-                // The picture's surface on the left and the plate's outer edge on the right, which is
-                // the way the plate is looked at from above with the moulding running round it.
-                const auto at = [&](const Vec2f &v) {
-                    return ImVec2(d0.x + draw_w * (v.x() / std::max(1e-3f, frame.width_mm)),
-                                  d1.y - (d1.y - d0.y) * (v.y() - plate.base_mm) / span);
-                };
-                for (size_t i = 0; i + 1 < profile.size(); ++i)
-                    dl->AddLine(at(profile[i]), at(profile[i + 1]), ink, stroke);
-            }
-
-            // Its name and its two numbers.
-            const ChromaFrameDef *def = frame.frame_id.empty() ? nullptr :
-                                                                 ChromaFrameLibrary::instance().find(frame.frame_id);
-            const std::string name = def != nullptr          ? Slic3r::format(_u8L("Frame: %1%"), into_u8(def->name)) :
-                                     !frame.frame_id.empty() ? Slic3r::format(_u8L("Frame: %1%"), frame.frame_id) :
-                                                               _u8L("No frame");
-            const std::string size = !frame.frame_id.empty() && frame.width_mm > 0.f ?
-                                         Slic3r::format(_u8L("%1$.1f mm wide, %2$.1f mm rise"), frame.width_mm, frame.rise_mm) :
-                                         _u8L("The picture runs to the edge of the plate.");
-            // What a click does, drawn as the button it behaves as, at the right; the name and the two
-            // numbers fill what is left and are cut short before they reach it.
-            const std::string open = _u8L("Frames");
-            const ImVec2      ts   = ImGui::CalcTextSize(open.c_str());
-            const ImVec2      b1(p0.x + box_w - pad, std::round(p0.y + 0.5f * (box_h + frame_h)));
-            const ImVec2      b0(b1.x - ts.x - 2.f * ImGui::GetStyle().FramePadding.x, b1.y - frame_h);
-            const float       tx   = d1.x + pad;
-            const float       room = std::max(frame_h, b0.x - pad - tx);
-            const float       line = ImGui::GetTextLineHeight();
-            const float       ty   = std::round(p0.y + 0.5f * (box_h - 2.f * line));
-            m_imgui->push_bold_font();
-            dl->AddText(ImVec2(tx, ty), ImGui::GetColorU32(ImGuiCol_Text), ellipsize(name, room).c_str());
-            m_imgui->pop_bold_font();
-            dl->AddText(ImVec2(tx, ty + line), ImGui::GetColorU32(ImGuiCol_TextDisabled), ellipsize(size, room).c_str());
-
-            dl->AddRectFilled(b0, b1, ImGui::GetColorU32(hot ? ImGuiCol_ButtonHovered : ImGuiCol_Button), round);
-            dl->AddText(ImVec2(b0.x + ImGui::GetStyle().FramePadding.x, b0.y + 0.5f * (frame_h - ts.y)),
-                        ImGui::GetColorU32(ImGuiCol_Text), open.c_str());
-            if (hot)
-                panel_tooltip(_u8L("Choose a frame from the gallery, where its width and how far it stands above the "
-                                   "picture are set too, along with adding your own and cutting the plate to an SVG "
-                                   "outline."));
-            ImGui::Dummy(ImVec2(1.f, gap_s));
-        }
-
-        // One number for the size, because the other one is the picture's to decide.
-        const float aspect  = plate.width_mm / std::max(0.1f, plate.height_mm);
-        float       longest = std::max(plate.width_mm, plate.height_mm);
-        row_label(_L("Picture is"));
-        ImGui::SetNextItemWidth(field_w);
-        if (ImGui::InputFloat("##hf_plate_size", &longest, 0.f, 0.f, "%.0f mm")) {
-            chroma_plate_fit(plate, std::clamp(longest, 10.f, 1000.f), aspect);
-            redraw();
-        }
-        ImGui::SameLine(0.f, gap_s);
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextDisabled("%s", Slic3r::format(_u8L("wide, so %1$.0f x %2$.0f"), plate.width_mm,
-                                                 plate.height_mm)
-                                      .c_str());
-        hover_tip(_u8L("The longer side of the picture on the plate. The other side follows the picture's own "
-                 "proportions, and the frame is added outside both."));
 
         row_label(_L("Solid backing"));
         ImGui::SetNextItemWidth(field_w);
@@ -4989,9 +5459,10 @@ void GLGizmoTextureDisplacement::render_chroma_light(TextureDisplacementLayer &l
 // are one layer's views, already conditional on that layer, and a layer's own views belong in its card,
 // where each gets a full row that nothing can clip.
 //
-// The preview's own switches - the softening, seeing through the thin places, the layer slider and the
-// debug views - are not on the card. They keep their defaults, which are the preview a print is judged
-// by; they are for taking a solve apart, not for making a picture.
+// They are on the Plate step, under the light, with the layer slider (render_chroma_layer_slider()).
+// The preview's other switches - the softening, seeing through the thin places and the debug views -
+// are not on the card. They keep their defaults, which are the preview a print is judged by; they are
+// for taking a solve apart, not for making a picture.
 void GLGizmoTextureDisplacement::render_chroma_views(TextureDisplacementLayer &layer)
 {
     const float gap_s = std::round(m_imgui->scaled(0.4f));
@@ -5144,6 +5615,318 @@ void GLGizmoTextureDisplacement::render_chroma_views(TextureDisplacementLayer &l
 // and the stack's reach as the line its levels walk from the base to the top, hue across and
 // lightness up. Drawn into whatever rectangle it is given - the Check step's small copy and the window
 // it opens - with `scale` sizing the dots and the line to the chart.
+namespace {
+// For each column height the stack prints, its entry in diag.reach, or -1.
+std::vector<int> chroma_reach_of_level(const ChromaDiagnostics &diag)
+{
+    std::vector<int> out;
+    for (size_t i = 0; i < diag.reach.size(); ++i) {
+        const int level = std::max(0, diag.reach[i].level);
+        if (size_t(level) >= out.size())
+            out.resize(size_t(level) + 1, -1);
+        out[size_t(level)] = int(i);
+    }
+    return out;
+}
+
+ImU32 chroma_u32_of(const ColorRGB &c, int alpha)
+{
+    return IM_COL32(int(std::lround(255.f * std::clamp(c.r(), 0.f, 1.f))), int(std::lround(255.f * std::clamp(c.g(), 0.f, 1.f))),
+                    int(std::lround(255.f * std::clamp(c.b(), 0.f, 1.f))), alpha);
+}
+
+// The CIE 1931 2-degree spectral locus in xy, 380 to 700 nm: the edge of every colour there is, and
+// the outline of the gamut diagram everyone who has seen one recognises.
+const std::array<std::array<float, 2>, 27> CHROMA_LOCUS = { {
+    { .1741f, .0050f }, { .1714f, .0051f }, { .1644f, .0109f }, { .1566f, .0177f }, { .1440f, .0297f }, { .1241f, .0578f },
+    { .1096f, .0868f }, { .0913f, .1327f }, { .0687f, .2007f }, { .0454f, .2950f }, { .0235f, .4127f }, { .0082f, .5384f },
+    { .0039f, .6548f }, { .0139f, .7502f }, { .0389f, .8120f }, { .0743f, .8338f }, { .1547f, .8059f }, { .2296f, .7543f },
+    { .3016f, .6923f }, { .3731f, .6245f }, { .4441f, .5547f }, { .5125f, .4866f }, { .5752f, .4242f }, { .6270f, .3725f },
+    { .6915f, .3083f }, { .7190f, .2809f }, { .7347f, .2653f },
+} };
+// The part of the xy plane the diagram shows: the gamut map's own grid.
+constexpr float CHROMA_XY_W = ChromaGamutMap::X_SPAN, CHROMA_XY_H = ChromaGamutMap::Y_SPAN;
+
+bool chroma_in_locus(float x, float y)
+{
+    bool         in = false;
+    const size_t n  = CHROMA_LOCUS.size();
+    for (size_t i = 0, j = n - 1; i < n; j = i++) {
+        const float xi = CHROMA_LOCUS[i][0], yi = CHROMA_LOCUS[i][1], xj = CHROMA_LOCUS[j][0], yj = CHROMA_LOCUS[j][1];
+        if ((yi > y) != (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi)
+            in = !in;
+    }
+    return in;
+}
+
+// The diagram's three inks: what the filaments print is a light fill with a white edge, what the
+// picture needs is amber hatching with an amber edge, and the part of the picture out of reach is red.
+// Amber and red against white, over a horseshoe dimmed to grey, so no hue of the diagram itself can
+// be mistaken for either region.
+constexpr std::array<int, 3> CHROMA_GAMUT_REACH   = { 255, 255, 255 };
+constexpr std::array<int, 3> CHROMA_GAMUT_PICTURE = { 255, 176, 46 };
+constexpr std::array<int, 3> CHROMA_GAMUT_MISSED  = { 240, 64, 52 };
+ImU32 chroma_gamut_u32(const std::array<int, 3> &c, int alpha) { return IM_COL32(c[0], c[1], c[2], alpha); }
+
+// The part of the plane worth looking at: what the filaments print and what the picture needs, with a
+// margin, and never less than a third of the plane across so a near-grey stack is still seen in the
+// horseshoe it belongs to. The whole diagram spent most of its area on colours no filament stack comes
+// near, and drew the two regions that matter the size of a fingernail. x0, y0, x1, y1.
+std::array<float, 4> chroma_gamut_view(const ChromaGamutMap &map)
+{
+    constexpr int W = ChromaGamutMap::GRID_W, H = ChromaGamutMap::GRID_H;
+    float         x0 = CHROMA_XY_W, y0 = CHROMA_XY_H, x1 = 0.f, y1 = 0.f;
+    for (int j = 0; j < H; ++j)
+        for (int i = 0; i < W; ++i) {
+            const float x = (float(i) + 0.5f) / float(W) * CHROMA_XY_W, y = (float(j) + 0.5f) / float(H) * CHROMA_XY_H;
+            if (chroma_in_locus(x, y) && (map.reaches(x, y) || map.needed(x, y))) {
+                x0 = std::min(x0, x);
+                x1 = std::max(x1, x);
+                y0 = std::min(y0, y);
+                y1 = std::max(y1, y);
+            }
+        }
+    if (x1 < x0) // nothing to show: the whole diagram
+        return { 0.f, 0.f, CHROMA_XY_W, CHROMA_XY_H };
+    constexpr float margin = 0.05f, min_span = 0.3f;
+    float           cx = 0.5f * (x0 + x1), cy = 0.5f * (y0 + y1);
+    // Square, so it reads the same in the panel's square and the window's taller box.
+    const float     span = std::min(std::max({ x1 - x0 + 2.f * margin, y1 - y0 + 2.f * margin, min_span }),
+                                    std::min(CHROMA_XY_W, CHROMA_XY_H));
+    cx = std::clamp(cx, 0.5f * span, CHROMA_XY_W - 0.5f * span);
+    cy = std::clamp(cy, 0.5f * span, CHROMA_XY_H - 0.5f * span);
+    return { cx - 0.5f * span, cy - 0.5f * span, cx + 0.5f * span, cy + 0.5f * span };
+}
+
+// The diagram as one texture, built once per map over chroma_gamut_view(): the horseshoe, the reach,
+// the picture and the part of it out of reach, finely enough that the edges are smooth at the size the
+// window draws it. Transparent outside the horseshoe. Rows top to bottom, as a texture is.
+std::unique_ptr<GLTexture> make_chroma_gamut_texture(const ChromaGamutMap &map, const std::array<float, 4> &view)
+{
+    constexpr int w = 384;
+    const int     h = std::max(1, int(std::lround(float(w) * (view[3] - view[1]) / std::max(1e-6f, view[2] - view[0]))));
+    const auto    px_x = [&](int i) { return view[0] + (float(i) + 0.5f) / float(w) * (view[2] - view[0]); };
+    const auto    px_y = [&](int j) { return view[3] - (float(j) + 0.5f) / float(h) * (view[3] - view[1]); };
+    enum : unsigned char { Locus = 1, Reach = 2, Picture = 4, Missed = 8 };
+    std::vector<unsigned char> mask(size_t(w) * size_t(h), 0);
+    for (int j = 0; j < h; ++j)
+        for (int i = 0; i < w; ++i) {
+            const float x = px_x(i);
+            const float y = px_y(j);
+            if (!chroma_in_locus(x, y))
+                continue;
+            unsigned char m = Locus;
+            if (map.reaches(x, y))
+                m |= Reach;
+            if (map.needed(x, y))
+                m |= map.needed_out_of_reach(x, y) ? (Picture | Missed) : Picture;
+            mask[size_t(j) * size_t(w) + size_t(i)] = m;
+        }
+    // Whether a pixel carrying `bit` has a neighbour that does not: the region's edge, one pixel in.
+    const auto edge = [&](int i, int j, unsigned char bit) {
+        for (int dj = -1; dj <= 1; ++dj)
+            for (int di = -1; di <= 1; ++di) {
+                const int ii = i + di, jj = j + dj;
+                if (ii < 0 || jj < 0 || ii >= w || jj >= h || (mask[size_t(jj) * size_t(w) + size_t(ii)] & bit) == 0)
+                    return true;
+            }
+        return false;
+    };
+
+    std::vector<unsigned char> rgba(size_t(w) * size_t(h) * 4, 0);
+    for (int j = 0; j < h; ++j)
+        for (int i = 0; i < w; ++i) {
+            const unsigned char m = mask[size_t(j) * size_t(w) + size_t(i)];
+            if ((m & Locus) == 0)
+                continue;
+            // The horseshoe's own colour at full brightness, then dimmed and half greyed: it is the
+            // map the regions sit on, not one of them.
+            const float x = px_x(i);
+            const float y = px_y(j);
+            const float X = x / y, Z = (1.f - x - y) / y;
+            float       c[3] = { std::max(0.f, 3.2406f * X - 1.5372f - 0.4986f * Z), std::max(0.f, -0.9689f * X + 1.8758f + 0.0415f * Z),
+                                 std::max(0.f, 0.0557f * X - 0.2040f + 1.0570f * Z) };
+            const float mx = std::max({ c[0], c[1], c[2], 1e-6f });
+            for (float &v : c) {
+                v /= mx;
+                v = v <= 0.0031308f ? 12.92f * v : 1.055f * std::pow(v, 1.f / 2.4f) - 0.055f;
+            }
+            const float grey = 0.3f * c[0] + 0.59f * c[1] + 0.11f * c[2];
+            for (float &v : c)
+                v = 0.14f + 0.3f * (0.5f * v + 0.5f * grey);
+            const auto mix = [&c](const std::array<int, 3> &ink, float t) {
+                for (int k = 0; k < 3; ++k)
+                    c[k] += (float(ink[size_t(k)]) / 255.f - c[k]) * t;
+            };
+            if (m & Reach)
+                mix(CHROMA_GAMUT_REACH, 0.36f);
+            if (m & Picture) {
+                const bool stripe = (i + j) % 9 < 3;
+                if (m & Missed)
+                    mix(CHROMA_GAMUT_MISSED, stripe ? 0.95f : 0.62f);
+                else
+                    mix(CHROMA_GAMUT_PICTURE, stripe ? 0.92f : 0.14f);
+            }
+            if ((m & Reach) && edge(i, j, Reach))
+                mix(CHROMA_GAMUT_REACH, 1.f);
+            if ((m & Picture) && edge(i, j, Picture))
+                mix((m & Missed) ? CHROMA_GAMUT_MISSED : CHROMA_GAMUT_PICTURE, 1.f);
+            unsigned char *px = rgba.data() + (size_t(j) * size_t(w) + size_t(i)) * 4;
+            for (int k = 0; k < 3; ++k)
+                px[k] = (unsigned char) std::lround(255.f * std::clamp(c[k], 0.f, 1.f));
+            px[3] = 255;
+        }
+    auto tex = std::make_unique<GLTexture>();
+    if (!tex->load_from_raw_data(std::move(rgba), (unsigned int) w, (unsigned int) h, false, false))
+        return nullptr;
+    return tex;
+}
+
+// A legend swatch: a small box drawn the way the diagram draws that region.
+void chroma_gamut_swatch(ImDrawList *dl, const ImVec2 &a, const ImVec2 &b, const std::array<int, 3> &ink, bool hatched)
+{
+    dl->AddRectFilled(a, b, chroma_gamut_u32(ink, hatched ? 40 : 110));
+    if (hatched) {
+        dl->PushClipRect(a, b, true);
+        const float side = b.y - a.y;
+        for (float t = -side; t < (b.x - a.x); t += 0.35f * side)
+            dl->AddLine(ImVec2(a.x + t, b.y), ImVec2(a.x + t + side, a.y), chroma_gamut_u32(ink, 255), 1.5f);
+        dl->PopClipRect();
+    }
+    dl->AddRect(a, b, chroma_gamut_u32(ink, 255), 0.f, 0, 1.5f);
+}
+} // namespace
+
+void GLGizmoTextureDisplacement::draw_chroma_gamut_xy(ImDrawList *dl, const ChromaDiagnostics &diag, const ImVec2 &origin,
+                                                      float w, float h)
+{
+    // A new texture only when the analysis is a new one: the regions are computed once per solve on
+    // the worker, and turning them into pixels is once per solve too.
+    if (!m_chroma_gamut_tex || m_chroma_gamut_serial != diag.gamut.serial) {
+        m_chroma_gamut_view   = chroma_gamut_view(diag.gamut);
+        m_chroma_gamut_tex    = make_chroma_gamut_texture(diag.gamut, m_chroma_gamut_view);
+        m_chroma_gamut_serial = diag.gamut.serial;
+    }
+
+    // The part that matters, at its own shape, centred in the rectangle.
+    const std::array<float, 4> &v  = m_chroma_gamut_view;
+    const float                 vw = v[2] - v[0], vh = v[3] - v[1];
+    const float                 k  = std::min(w / vw, h / vh);
+    const ImVec2                o(origin.x + 0.5f * (w - vw * k), origin.y + 0.5f * (h - vh * k));
+    const ImVec2                o1(o.x + vw * k, o.y + vh * k);
+    if (m_chroma_gamut_tex)
+        dl->AddImage((ImTextureID) (intptr_t) m_chroma_gamut_tex->get_id(), o, o1);
+    std::vector<ImVec2> outline;
+    for (const auto &p : CHROMA_LOCUS)
+        outline.push_back(ImVec2(o.x + (p[0] - v[0]) * k, o.y + (v[3] - p[1]) * k));
+    dl->PushClipRect(o, o1, true);
+    dl->AddPolyline(outline.data(), int(outline.size()), IM_COL32(91, 102, 106, 255), ImDrawFlags_Closed, 1.f);
+    // White, for orientation: the colours a white and a black filament print sit on it.
+    const ImVec2 white(o.x + (0.3127f - v[0]) * k, o.y + (v[3] - 0.3290f) * k);
+    dl->AddCircle(white, std::max(2.f, 0.012f * k), IM_COL32(255, 255, 255, 150), 12, 1.f);
+    dl->PopClipRect();
+}
+
+// The two regions' names, then the one number: how much of the picture is out of reach.
+void GLGizmoTextureDisplacement::draw_chroma_gamut_legend(const ChromaDiagnostics &diag, float width)
+{
+    ImDrawList  *dl  = ImGui::GetWindowDrawList();
+    const float  h   = ImGui::GetTextLineHeight();
+    const float  gap = std::round(m_imgui->scaled(0.4f));
+    const ImVec2 p0  = ImGui::GetCursorScreenPos();
+    float        x = p0.x, y = p0.y;
+    const auto   item = [&](const std::array<int, 3> &ink, bool hatched, const std::string &label, ImU32 text) {
+        const float iw = h + 0.5f * gap + ImGui::CalcTextSize(label.c_str()).x;
+        if (x > p0.x && x + iw > p0.x + width) { // wrap rather than run past the card's edge
+            x = p0.x;
+            y += h + 0.5f * gap;
+        }
+        const float inset = std::round(0.12f * h);
+        chroma_gamut_swatch(dl, ImVec2(x + inset, y + inset), ImVec2(x + h - inset, y + h - inset), ink, hatched);
+        dl->AddText(ImVec2(x + h + 0.5f * gap, y), text, label.c_str());
+        x += iw + 2.f * gap;
+    };
+    const ImU32 faint = ImGui::GetColorU32(ImGuiCol_TextDisabled);
+    // TRN Legend of the ChromaStack color gamut diagram: the region of colors the loaded filaments can print.
+    item(CHROMA_GAMUT_REACH, false, _u8L("Your filaments can print"), faint);
+    // TRN Legend of the ChromaStack color gamut diagram: the region of colors the picture is made of.
+    item(CHROMA_GAMUT_PICTURE, true, _u8L("Your picture needs"), faint);
+    x = p0.x;
+    y += h + gap;
+    const float out = diag.gamut.out_of_reach_weight;
+    if (out < 0.005f)
+        item(CHROMA_GAMUT_PICTURE, true, _u8L("All of the picture is in reach"), ImGui::GetColorU32(CHROMA_COL_GOOD));
+    else
+        // TRN The share of the picture whose colors the loaded filaments cannot print, under the ChromaStack color gamut diagram.
+        item(CHROMA_GAMUT_MISSED, true, Slic3r::format(_u8L("%1$.0f%% of the picture is out of reach"), 100. * double(out)),
+             chroma_gamut_u32(CHROMA_GAMUT_MISSED, 255));
+    ImGui::Dummy(ImVec2(width, y + h - p0.y));
+}
+
+// The picture's colours that are out of reach, grouped by the colour each prints as instead, heaviest
+// group first: the one thing the diagram cannot say, which colour that red area is. Grouped because a
+// photograph's colours come in hundreds of small bins, and listed one by one they were a column of
+// near-identical navies at 2% each that said nothing a single row would not. Each group shows the
+// colour it is mostly made of. As many rows as fit in `max_h`, so the list never runs into what is
+// drawn under it.
+void GLGizmoTextureDisplacement::render_chroma_missed_colors(const ChromaDiagnostics &diag, float width, float max_h)
+{
+    struct Group
+    {
+        const ChromaWant *main   = nullptr;
+        float             weight = 0.f;
+        int               level  = -1;
+    };
+    std::vector<Group> groups;
+    for (const ChromaWant &wa : diag.wants) {
+        if (wa.nearest_de <= CHROMA_DIAG_UNREACHABLE_DE || wa.weight <= 0.f)
+            continue;
+        auto it = std::find_if(groups.begin(), groups.end(), [&wa](const Group &g) { return g.level == wa.nearest_level; });
+        if (it == groups.end()) {
+            groups.push_back({ &wa, 0.f, wa.nearest_level });
+            it = std::prev(groups.end());
+        }
+        it->weight += wa.weight;
+        if (wa.weight > it->main->weight)
+            it->main = &wa;
+    }
+    groups.erase(std::remove_if(groups.begin(), groups.end(), [](const Group &g) { return g.weight < 0.005f; }), groups.end());
+    std::sort(groups.begin(), groups.end(), [](const Group &x, const Group &y) { return x.weight > y.weight; });
+    if (groups.empty()) {
+        ImGui::TextDisabled("%s", _u8L("All of the picture is in reach").c_str());
+        return;
+    }
+    const std::vector<int> reach_of_level = chroma_reach_of_level(diag);
+
+    ImDrawList *dl   = ImGui::GetWindowDrawList();
+    const float fh   = ImGui::GetFrameHeight();
+    const float sw   = std::round(fh * 0.9f);
+    const float gap  = std::round(m_imgui->scaled(0.4f));
+    const ImU32 ink  = ImGui::GetColorU32(ImGuiCol_TextDisabled);
+    const int   rows = std::max(1, int(max_h / fh));
+    for (int i = 0; i < rows && size_t(i) < groups.size(); ++i) {
+        const Group  &g  = groups[size_t(i)];
+        const ImVec2  p  = ImGui::GetCursorScreenPos();
+        const float   y  = std::round(p.y + 0.5f * (fh - sw));
+        const float   ty = p.y + 0.5f * (fh - ImGui::GetTextLineHeight());
+        const auto    swatch = [&](float x, ImU32 col) {
+            dl->AddRectFilled(ImVec2(x, y), ImVec2(x + sw, y + sw), col, 3.f);
+            dl->AddRect(ImVec2(x, y), ImVec2(x + sw, y + sw), ImGui::GetColorU32(ImGuiCol_Border), 3.f);
+        };
+        swatch(p.x, chroma_u32_of(g.main->color, 255));
+        const float ax = p.x + sw + gap;
+        dl->AddText(ImVec2(ax, ty), ink, "->");
+        const float bx = ax + ImGui::CalcTextSize("->").x + gap;
+        const int   ri = g.level >= 0 && size_t(g.level) < reach_of_level.size() ? reach_of_level[size_t(g.level)] : -1;
+        if (ri >= 0)
+            swatch(bx, chroma_u32_of(diag.reach[size_t(ri)].color, 255));
+        // TRN Share of the picture one of its colors covers, in the ChromaStack Color analysis list.
+        const std::string share = Slic3r::format(_u8L("%1$.0f%%"), 100. * double(g.weight));
+        dl->AddText(ImVec2(bx + sw + 2.f * gap, ty), ImGui::GetColorU32(ImGuiCol_Text), share.c_str());
+        ImGui::Dummy(ImVec2(width, fh));
+    }
+}
+
 void GLGizmoTextureDisplacement::draw_chroma_diag_plot(ImDrawList *wdl, const ChromaDiagnostics &diag, const ImVec2 &origin,
                                                        float plot_w, float plot_h, float scale)
 {
@@ -5248,6 +6031,9 @@ void GLGizmoTextureDisplacement::render_chroma_diagnostics()
     ImGui::SetNextWindowPos(ImVec2(0.5f * (screen.x - win_w), 0.5f * (screen.y - win_h)), ImGuiCond_Always);
     ImGui::SetNextWindowSize(ImVec2(win_w, win_h), ImGuiCond_Always);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(pad, pad));
+    // In front of the panel it opens over, every frame: the panel is redrawn after a click in it and would
+    // otherwise come forward and take the clicks meant for this window.
+    ImGui::SetNextWindowFocus();
     bool open = true;
     if (ImGui::Begin("##chroma_diag", &open,
                      ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse |
@@ -5261,22 +6047,53 @@ void GLGizmoTextureDisplacement::render_chroma_diagnostics()
         const ImVec2  origin  = ImGui::GetCursorScreenPos();
         ImGui::Dummy(ImVec2(plot_w, plot_h));
         const ImU32   faint   = ImGui::GetColorU32(ImGuiCol_TextDisabled);
-        draw_chroma_diag_plot(wdl, diag, origin, plot_w, plot_h, 1.f);
-        // The lightness scale up the left, outside the plot.
-        for (int l = 0; l <= 100; l += 25) {
-            const float       y = origin.y + plot_h * (1.f - 0.01f * float(l));
-            const std::string v = std::to_string(l);
-            wdl->AddText(ImVec2(origin.x - m_imgui->scaled(0.3f) - ImGui::CalcTextSize(v.c_str()).x,
-                                y - 0.5f * ImGui::GetTextLineHeight()),
-                         faint, v.c_str());
+        if (m_chroma_diag_view == 1) {
+            // The map on the left; beside it what its regions are, the share out of reach, and which
+            // colours that share is made of.
+            const float map_w  = std::round(plot_w * 0.58f);
+            const float side_w = plot_w - map_w - pad;
+            draw_chroma_gamut_xy(wdl, diag, origin, map_w, plot_h);
+            const ImVec2 back = ImGui::GetCursorScreenPos();
+            ImGui::SetCursorScreenPos(ImVec2(origin.x + map_w + pad, origin.y));
+            ImGui::BeginGroup();
+            draw_chroma_gamut_legend(diag, side_w);
+            if (diag.gamut.out_of_reach_weight >= 0.005f) {
+                ImGui::Dummy(ImVec2(1.f, pad));
+                ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + side_w);
+                ImGui::TextDisabled("%s", _u8L("Out of reach, and what prints instead").c_str());
+                ImGui::PopTextWrapPos();
+                render_chroma_missed_colors(diag, side_w, origin.y + plot_h - ImGui::GetCursorScreenPos().y);
+            }
+            ImGui::EndGroup();
+            ImGui::SetCursorScreenPos(back);
+        } else {
+            draw_chroma_diag_plot(wdl, diag, origin, plot_w, plot_h, 1.f);
+            // The lightness scale up the left, outside the plot.
+            for (int l = 0; l <= 100; l += 25) {
+                const float       y = origin.y + plot_h * (1.f - 0.01f * float(l));
+                const std::string v = std::to_string(l);
+                wdl->AddText(ImVec2(origin.x - m_imgui->scaled(0.3f) - ImGui::CalcTextSize(v.c_str()).x,
+                                    y - 0.5f * ImGui::GetTextLineHeight()),
+                             faint, v.c_str());
+            }
         }
 
+        // Which chart: the two answer different questions, so both are kept.
         ImGui::SetCursorPosX(ImGui::GetCursorPosX() + label_w);
-        ImGui::TextDisabled("%s", _u8L("Across: hue, a full turn, so the two edges of the chart are "
-                                       "neighbours. Up: lightness. Filled dots are the picture, the line "
-                                       "is what this stack can print, and a hollow dot is a layer that "
-                                       "prints none of the picture.")
-                                      .c_str());
+        chroma_segmented("##chroma_diag_view", { _u8L("Hue and lightness"), _u8L("Color gamut") }, m_chroma_diag_view,
+                         std::min(plot_w, m_imgui->scaled(18.f)));
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + label_w);
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + plot_w);
+        if (m_chroma_diag_view == 1) {
+            ImGui::TextDisabled("%s", chroma_gamut_explained().c_str());
+        }
+        else
+            ImGui::TextDisabled("%s", _u8L("Across: hue, a full turn, so the two edges of the chart are "
+                                           "neighbours. Up: lightness. Filled dots are the picture, the line "
+                                           "is what this stack can print, and a hollow dot is a layer that "
+                                           "prints none of the picture.")
+                                          .c_str());
+        ImGui::PopTextWrapPos();
 
         // ---- The numbers, as figures rather than as a sentence ----
         //
@@ -5292,12 +6109,14 @@ void GLGizmoTextureDisplacement::render_chroma_diagnostics()
                 const ImVec4 *color;
             };
             const ImVec4 *avg_col = chroma_match_col(diag.mean_de);
-            const ImVec4 *bad_col = diag.unreachable_weight > 0.15f ? &CHROMA_COL_WARN : nullptr;
+            // Out of reach as the gamut diagram counts it, so the figure and the diagram's own number are
+            // the same number.
+            const float   missed  = diag.gamut.out_of_reach_weight;
+            const ImVec4 *bad_col = missed > 0.15f ? &CHROMA_COL_WARN : nullptr;
             const std::vector<Tile> tiles = {
                 { Slic3r::format("%1$.1f", diag.mean_de), _u8L("average off"), avg_col },
                 { Slic3r::format("%1$.1f", diag.worst_de), _u8L("worst off"), nullptr },
-                { Slic3r::format("%1$.0f%%", 100. * double(diag.matched_weight)), _u8L("matched"), nullptr },
-                { Slic3r::format("%1$.0f%%", 100. * double(diag.unreachable_weight)), _u8L("out of reach"), bad_col },
+                { Slic3r::format("%1$.0f%%", 100. * double(missed)), _u8L("out of reach"), bad_col },
                 { Slic3r::format("%1$d / %2$d", diag.distinct_levels, diag.relief_layers),
                   _u8L("layers that change it"), nullptr },
             };
@@ -5336,9 +6155,14 @@ void GLGizmoTextureDisplacement::render_chroma_diagnostics()
         if (ImGui::Button((close + "##chroma_diag_close").c_str(), ImVec2(cw, ImGui::GetFrameHeight())))
             open = false;
         // Escape and a click outside, because this is something being read rather than answered.
-        if (ImGui::IsKeyPressed(ImGui::GetKeyIndex(ImGuiKey_Escape)) ||
-            (ImGui::IsMouseClicked(ImGuiMouseButton_Left) &&
-             !ImGui::IsWindowHovered(ImGuiHoveredFlags_RootAndChildWindows)))
+        // Outside by the window's own rectangle rather than by which window ImGui calls hovered: the
+        // panel this opens over can be the hovered one for the frame a click lands in, and then a click
+        // on a control in here closed the window instead of reaching the control.
+        const ImVec2 wmin = ImGui::GetWindowPos();
+        const ImVec2 wmax(wmin.x + ImGui::GetWindowWidth(), wmin.y + ImGui::GetWindowHeight());
+        const ImVec2 mouse   = ImGui::GetIO().MousePos;
+        const bool   outside = mouse.x < wmin.x || mouse.y < wmin.y || mouse.x > wmax.x || mouse.y > wmax.y;
+        if (ImGui::IsKeyPressed(ImGui::GetKeyIndex(ImGuiKey_Escape)) || (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && outside))
             open = false;
     }
     ImGui::End();
@@ -5347,75 +6171,93 @@ void GLGizmoTextureDisplacement::render_chroma_diagnostics()
         m_chroma_diag_slot = -1;
 }
 
-// The picture and the print it is predicted to make, at the size of the canvas.
-//
-// The card's two thumbnails answer "is this worth printing"; they cannot answer "is this face still
-// the face", which is the question a portrait or anything with text in it actually turns on. Drawn
-// over the 3D view rather than in the panel, because the panel is 420 px wide and that is the whole
-// problem.
-void GLGizmoTextureDisplacement::render_chroma_zoom()
+void GLGizmoTextureDisplacement::open_chroma_compare(int slot)
 {
-    if (m_chroma_zoom_slot < 0 || size_t(m_chroma_zoom_slot) >= TEXTURE_DISPLACEMENT_MAX_LAYERS)
+    if (m_state != On || slot < 0 || size_t(slot) >= TEXTURE_DISPLACEMENT_MAX_LAYERS)
         return;
-    const size_t     slot = size_t(m_chroma_zoom_slot);
-    const GLTexture *src  = m_chroma_source_thumb[slot].get();
-    const GLTexture *out  = m_show_chroma_error && m_chroma_error_tex[slot] ? m_chroma_error_tex[slot].get() :
-                                                                             m_chroma_preview[slot].get();
-    if (src == nullptr && out == nullptr) {
-        m_chroma_zoom_slot = -1;
+    if (m_chroma_compare_frame == nullptr)
+        m_chroma_compare_frame = new ChromaCompareFrame(wxGetApp().mainframe);
+    if (m_chroma_compare_slot != slot) {
+        m_chroma_compare_slot    = slot;
+        m_chroma_compare_src_key = nullptr; // a different layer: everything is pushed again
+        m_chroma_compare_out_key = nullptr;
+    }
+    // Opens on what the card was showing; the window's own tabs choose after that.
+    m_chroma_compare_frame->set_view(m_show_chroma_error ? ChromaCompareFrame::ViewWrong : ChromaCompareFrame::ViewPrints);
+    sync_chroma_compare();
+    if (!m_chroma_compare_frame->IsShown())
+        m_chroma_compare_frame->Show();
+    m_chroma_compare_frame->Raise();
+}
+
+void GLGizmoTextureDisplacement::sync_chroma_compare()
+{
+    if (m_chroma_compare_frame == nullptr || !m_chroma_compare_frame->IsShown() || m_chroma_compare_slot < 0)
+        return;
+    const size_t slot = size_t(m_chroma_compare_slot);
+
+    const ModelVolume              *mv    = texture_volume();
+    const TextureDisplacementLayer *layer = nullptr;
+    if (mv != nullptr)
+        for (const TextureDisplacementLayer &l : mv->texture_displacement_layers)
+            if (l.slot == m_chroma_compare_slot && l.chroma_enabled)
+                layer = &l;
+    if (layer == nullptr || !layer->chroma_source) {
+        // The picture it was showing is gone - the layer removed, or turned back into relief.
+        m_chroma_compare_frame->Hide();
         return;
     }
 
-    const ImGuiStyle &style  = ImGui::GetStyle();
-    const ImVec2      screen = ImGui::GetIO().DisplaySize;
-    // Two squares side by side with a gap, as large as the shorter axis of the canvas allows. Square
-    // because both textures are, and the pair has to be compared at one size or the comparison is
-    // between two different pictures.
-    const float pad  = std::round(m_imgui->scaled(1.f));
-    const float side = std::max(m_imgui->scaled(8.f),
-                                std::min(0.5f * (screen.x * 0.9f - 3.f * pad),
-                                         screen.y * 0.82f - 4.f * pad - 2.f * ImGui::GetTextLineHeight()));
-    const ImVec2 win(2.f * side + 3.f * pad, side + 4.f * pad + 2.f * ImGui::GetTextLineHeight());
+    const DecodedHeightTexture &print = m_chroma_preview_pixels[slot];
+    // The texture rather than the pixels: every solve uploads a new one, allocated before the last is
+    // freed, so its address changes with each solve where a reused vector's buffer may not.
+    const void *out_key = static_cast<const void *>(m_chroma_preview[slot].get());
+    const TextureAdjustments   adj      = chroma_live_adjust(*layer);
+    const bool src_changed = m_chroma_compare_src_key != layer->chroma_source.get() || m_chroma_compare_adjust != adj;
+    if (!src_changed && out_key == m_chroma_compare_out_key)
+        return;
+    // Not while a filter slider is being dragged: the picture is re-filtered at the solve's resolution
+    // here, which is too much to do every frame, and the drag ends in a moment anyway.
+    if (src_changed && ImGui::IsAnyItemActive())
+        return;
 
-    ImGui::SetNextWindowPos(ImVec2(0.5f * (screen.x - win.x), 0.5f * (screen.y - win.y)), ImGuiCond_Always);
-    ImGui::SetNextWindowSize(win, ImGuiCond_Always);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(pad, pad));
-    bool open = true;
-    if (ImGui::Begin("##chroma_zoom", &open,
-                     ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse |
-                         ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoTitleBar)) {
-        const auto one = [&](const GLTexture *tex, const std::string &caption) {
-            ImGui::BeginGroup();
-            const ImVec2 p = ImGui::GetCursorScreenPos();
-            if (tex != nullptr)
-                ImGui::Image((ImTextureID) (intptr_t) tex->get_id(), ImVec2(side, side));
-            else {
-                ImGui::Dummy(ImVec2(side, side));
-                ImGui::GetWindowDrawList()->AddRect(p, ImVec2(p.x + side, p.y + side),
-                                                    ImGui::GetColorU32(ImGuiCol_Separator));
-            }
-            ImGui::TextDisabled("%s", caption.c_str());
-            ImGui::EndGroup();
-        };
-        one(src, _u8L("Your picture"));
-        ImGui::SameLine(0.f, pad);
-        one(out, m_show_chroma_error && m_chroma_error_tex[slot] ? _u8L("Where it is wrong") : _u8L("What prints"));
-
-        const std::string close = _u8L("Close");
-        const float       cw    = ImGui::CalcTextSize(close.c_str()).x + 2.f * style.FramePadding.x;
-        ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), win.x - pad - cw));
-        if (ImGui::Button((close + "##chroma_zoom_close").c_str(), ImVec2(cw, ImGui::GetFrameHeight())))
-            open = false;
-        // Escape, and a click anywhere outside it, because this is a picture being looked at rather
-        // than a dialog being answered.
-        if (ImGui::IsKeyPressed(ImGui::GetKeyIndex(ImGuiKey_Escape)) ||
-            (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !ImGui::IsWindowHovered(ImGuiHoveredFlags_RootAndChildWindows)))
-            open = false;
+    // The picture at the size the print is solved at, so the two halves of the split are the same
+    // grid and the comparison is between pixels rather than between resolutions.
+    if (m_chroma_compare_base_key != layer->chroma_source.get()) {
+        TextureDisplacementLayer probe;
+        probe.image_data          = layer->chroma_source;
+        m_chroma_compare_base     = downscale_height_texture(decode_height_texture(probe), CHROMA_SOLVE_PREVIEW_PX);
+        m_chroma_compare_base_key = layer->chroma_source.get();
     }
-    ImGui::End();
-    ImGui::PopStyleVar();
-    if (!open)
-        m_chroma_zoom_slot = -1;
+    const DecodedHeightTexture picture = adj.identity() || m_chroma_compare_base.empty() ?
+                                             m_chroma_compare_base :
+                                             apply_texture_adjustments(m_chroma_compare_base, adj);
+    // The print lit as it will be seen: the prediction shaded by the relief the solve wrote, read back
+    // from the layer's height map on the prediction's own grid.
+    DecodedHeightTexture lit;
+    if (print.has_color() && layer->image_data) {
+        TextureDisplacementLayer relief_probe;
+        relief_probe.image_data           = layer->image_data;
+        const DecodedHeightTexture relief = decode_height_texture(relief_probe);
+        if (!relief.empty()) {
+            std::vector<uint8_t> grid(size_t(print.width) * size_t(print.height));
+            for (int y = 0; y < print.height; ++y)
+                for (int x = 0; x < print.width; ++x)
+                    grid[size_t(y) * size_t(print.width) + size_t(x)] =
+                        relief.pixels[size_t(std::min(relief.height - 1, y * relief.height / print.height)) * size_t(relief.width) +
+                                      size_t(std::min(relief.width - 1, x * relief.width / print.width))];
+            ChromaLitOptions options;
+            options.picture_mm = layer->chroma.plate.generated ? layer->chroma.plate.width_mm : layer->tiling_scale;
+            lit.width          = print.width;
+            lit.height         = print.height;
+            lit.rgb            = chroma_render_lit(print.rgb.data(), grid.data(), print.width, print.height, layer->chroma, options);
+            lit.pixels.assign(size_t(print.width) * size_t(print.height), 0);
+        }
+    }
+    m_chroma_compare_frame->set_images(picture, print, lit, m_chroma_error_pixels[slot]);
+    m_chroma_compare_src_key = layer->chroma_source.get();
+    m_chroma_compare_adjust  = adj;
+    m_chroma_compare_out_key = out_key;
 }
 
 bool GLGizmoTextureDisplacement::chroma_commit_adjusted_picture(TextureDisplacementLayer &layer,

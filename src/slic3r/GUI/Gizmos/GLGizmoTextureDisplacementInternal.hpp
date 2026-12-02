@@ -9,6 +9,7 @@
 #include "libslic3r/Point.hpp"
 #include "libslic3r/TextureDisplacement.hpp"
 #include "slic3r/GUI/GLTexture.hpp"
+#include "slic3r/GUI/Jobs/ChromaStackJob.hpp"
 #include "slic3r/GUI/ImGuiWrapper.hpp"
 
 #include <algorithm>
@@ -109,10 +110,12 @@ inline Vec3f srgb_to_lab(const Vec3f &c)
     return Vec3f(116.f * fy - 16.f, 500.f * (fx - fy), 200.f * (fy - fz));
 }
 
-inline std::unique_ptr<GLTexture> upload_height_thumbnail(const DecodedHeightTexture &decoded, int max_px = THUMBNAIL_MAX_PX)
+// The pixels upload_height_thumbnail() uploads, without GL, so a worker thread can build them.
+inline ChromaSolveImage height_thumbnail_pixels(const DecodedHeightTexture &decoded, int max_px = THUMBNAIL_MAX_PX)
 {
+    ChromaSolveImage out;
     if (decoded.empty())
-        return nullptr;
+        return out;
 
     // Preserve aspect; never upscale a texture that is already small.
     const int scale = std::max(1, (std::max(decoded.width, decoded.height) + max_px - 1) / max_px);
@@ -121,8 +124,9 @@ inline std::unique_ptr<GLTexture> upload_height_thumbnail(const DecodedHeightTex
 
     // A colour texture is shown in colour, so it can be told apart from its grey neighbours in the picker; its
     // height is the luminance of those same colours, so nothing about the relief is hidden by that.
-    const bool                 color = decoded.has_color();
-    std::vector<unsigned char> rgba(size_t(w) * size_t(h) * 4);
+    const bool                  color = decoded.has_color();
+    std::vector<unsigned char> &rgba  = out.rgba;
+    rgba.resize(size_t(w) * size_t(h) * 4);
     for (int y = 0; y < h; ++y)
         for (int x = 0; x < w; ++x) {
             // Average the source block this destination pixel covers.
@@ -142,11 +146,24 @@ inline std::unique_ptr<GLTexture> upload_height_thumbnail(const DecodedHeightTex
                 rgba[di + size_t(c)] = (n > 0) ? static_cast<unsigned char>(sum[c] / n) : 0;
             rgba[di + 3] = 255;
         }
+    out.width  = (unsigned int) w;
+    out.height = (unsigned int) h;
+    return out;
+}
 
+inline std::unique_ptr<GLTexture> upload_thumbnail_pixels(ChromaSolveImage &&image)
+{
+    if (image.empty())
+        return nullptr;
     auto texture = std::make_unique<GLTexture>();
-    if (!texture->load_from_raw_data(std::move(rgba), (unsigned int) w, (unsigned int) h, false, /* use_mipmaps */ false))
+    if (!texture->load_from_raw_data(std::move(image.rgba), image.width, image.height, false, /* use_mipmaps */ false))
         return nullptr;
     return texture;
+}
+
+inline std::unique_ptr<GLTexture> upload_height_thumbnail(const DecodedHeightTexture &decoded, int max_px = THUMBNAIL_MAX_PX)
+{
+    return upload_thumbnail_pixels(height_thumbnail_pixels(decoded, max_px));
 }
 
 // The image the adjust panel edits. For a relief layer that is the layer's own texture; for a
@@ -187,8 +204,20 @@ public:
     }
     ~PanelPopup()
     {
-        if (m_open)
+        if (m_open) {
+            // Kept inside the canvas. A popup placed by hand (beside the panel, at the row that opened
+            // it) is not moved by ImGui, so one opened low on a short canvas - a laptop screen - runs
+            // off its bottom edge with its last rows and buttons out of reach. Moved up by what
+            // overhangs; the move lands on the next frame, before anyone can reach for those rows.
+            const ImVec2 display = ImGui::GetIO().DisplaySize;
+            const ImVec2 pos     = ImGui::GetWindowPos();
+            const ImVec2 size    = ImGui::GetWindowSize();
+            const float  margin  = ImGui::GetStyle().DisplaySafeAreaPadding.y;
+            const float  bottom  = display.y - margin;
+            if (pos.y + size.y > bottom && pos.y > margin)
+                ImGui::SetWindowPos(ImVec2(pos.x, std::max(margin, bottom - size.y)));
             ImGui::EndPopup();
+        }
         ImGui::PopStyleVar(2);
         ImGui::PopStyleColor(4);
     }

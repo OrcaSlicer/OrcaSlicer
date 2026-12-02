@@ -191,6 +191,33 @@ enum class TextureBrightnessSpace : int
     PerceptualLab = 1, // lift L* in CIE Lab, a* and b* held
 };
 
+// One entry of TextureAdjustments::remaps: the picture's colours near `from` are moved to `to`.
+//
+// Nearness is the CIE76 colour difference (dE in CIELAB), so `tolerance` reads the same in every part
+// of the colour space: a sky and a shadow of the same dE spread are caught alike. Within half the
+// tolerance a texel moves all the way, and from there it fades out smoothly to nothing at the full
+// tolerance, so a gradient running out of the matched region bends rather than breaks.
+//
+// The move is the shift from `from` to `to`, in Lab, added to each texel rather than the texel replaced
+// by `to`: a sky that is lighter near the horizon is still lighter near the horizon after it is made
+// deeper, where painting `to` over it would flatten it into a single fill.
+struct TextureColorRemap
+{
+    std::array<uint8_t, 3> from{};
+    std::array<uint8_t, 3> to{};
+    float                  tolerance = 20.f; // dE; see TEXTURE_REMAP_TOLERANCE_MAX
+
+    bool operator==(const TextureColorRemap &o) const
+    {
+        return from == o.from && to == o.to && tolerance == o.tolerance;
+    }
+    bool operator!=(const TextureColorRemap &o) const { return !(*this == o); }
+};
+
+// The widest TextureColorRemap::tolerance a panel offers. Sixty dE is already "most of the warm half
+// of the picture"; past it a remap is a hue turn, which the Hue slider does better.
+static constexpr float TEXTURE_REMAP_TOLERANCE_MAX = 60.f;
+
 // Photo-style adjustments to a layer's source image, as the gizmo's image-adjustment panel sets them.
 //
 // These are *not* layer parameters: nothing here is stored on TextureDisplacementLayer and nothing here is
@@ -226,13 +253,33 @@ struct TextureAdjustments
     // has to go.
     TextureBrightnessSpace brightness_space = TextureBrightnessSpace::Rgb;
 
+    // Reduces the picture to at most this many colours (grey levels for a grayscale image), applied after
+    // every other adjustment; below 2 it is off. Flat artwork saved with lossy compression is the reason:
+    // a logo in four colours comes back from a JPEG in thousands, and every one of them is a height of its
+    // own to a ChromaStack solve. At most PALETTE_EXACT_MAX_COLORS, so a reduced picture is palette-exact
+    // (DecodedHeightTexture::palette_exact) and is resampled and solved as artwork from then on.
+    int colors = 0;
+    // Passes of a majority filter after the reduction, each taking a texel to the colour most of its
+    // eight neighbours have: the stray texels the reduction leaves along an edge, where compression
+    // ringing landed nearer a third colour than either of the two it sits between. Nothing without
+    // `colors`, since a picture of thousands of colours has no majority to take a texel to.
+    int cleanup = 0;
+
+    // Colours of the picture moved to others, after the tonal and spatial passes and before `colors`
+    // reduces the picture: so a remap acts on the colours the user sees and picked it from, and the
+    // reduction then counts the remapped colours rather than the ones they replaced. Empty does nothing.
+    // See TextureColorRemap.
+    std::vector<TextureColorRemap> remaps;
+
+    bool quantizes() const { return colors >= 2; }
+
     // The mode is not part of this: with `brightness` at zero it selects between two curves that both do
     // nothing, and reporting such an adjustment as non-identity would send the whole image through the
     // adjustment pass to get a copy of itself back.
     bool identity() const
     {
         return brightness == 0.f && contrast == 0.f && sharpness == 0.f && blur == 0.f && hue_deg == 0.f &&
-               saturation == 0.f;
+               saturation == 0.f && !quantizes() && remaps.empty();
     }
     // Exact equality, which is what is wanted: these come straight off sliders, and the question asked of
     // them is "is this still the value the preview on screen was computed from", not "are these close".
@@ -243,7 +290,8 @@ struct TextureAdjustments
     {
         return brightness == o.brightness && contrast == o.contrast && sharpness == o.sharpness &&
                blur == o.blur && hue_deg == o.hue_deg && saturation == o.saturation &&
-               brightness_space == o.brightness_space;
+               brightness_space == o.brightness_space && colors == o.colors && cleanup == o.cleanup &&
+               remaps == o.remaps;
     }
     bool operator!=(const TextureAdjustments &o) const { return !(*this == o); }
 };
@@ -578,7 +626,7 @@ TextureDetail analyze_texture_detail(const TextureDisplacementLayer &layer);
 
 // The default pipeline's automatic resolution and budget, when the options leave them at "auto":
 // edge = the model's world-space diagonal / 250, clamped to [0.05, 5] mm and rounded up to 0.01;
-// budget 750 k. The texel size of the finest layer and its sharpness class are
+// budget 750 k. A ChromaStack picture gets 0.2 mm and 2000 k instead, whatever its size. The texel size of the finest layer and its sharpness class are
 // reported alongside for the panel. `edge_mm` is 0 for an empty mesh.
 struct V2Resolution
 {
@@ -672,11 +720,46 @@ struct DecodedHeightTexture
 // Sharpness last is what lets the two spatial knobs be used together - blur to kill speckle, then
 // sharpness to put the real edges back - instead of the blur simply undoing the sharpen.
 //
+// Colour remaps (TextureAdjustments::remaps) come after both, and the colour reduction last of all.
+//
 // Grayscale in, grayscale out (`rgb` stays empty): promoting a grey image to RGB would hand the layer's
 // colour feature a row of identical greys to "colour" the model with, and triple the stored PNG for it.
-// For a colour image the height is recomputed as the luminance of the *adjusted* colour, with
+// The one exception is a remap, whose target colour is the point of it: with any remap a grey picture
+// comes out in colour. For a colour image the height is recomputed as the luminance of the *adjusted* colour, with
 // decode_height_texture()'s own coefficients, so the relief and the colour can never drift apart.
 DecodedHeightTexture apply_texture_adjustments(const DecodedHeightTexture &src, const TextureAdjustments &adj);
+
+// The CIE76 colour difference between two 8-bit sRGB colours: the distance TextureColorRemap::tolerance
+// is measured in.
+float texture_color_difference(const std::array<uint8_t, 3> &a, const std::array<uint8_t, 3> &b);
+
+// How much of `remap` a texel of colour `rgb` receives, 0 to 1: 1 within half the tolerance of `from`,
+// fading smoothly to 0 at the full tolerance. What a panel shows as the area a remap affects.
+float texture_color_remap_weight(const TextureColorRemap &remap, const std::array<uint8_t, 3> &rgb);
+
+// Applies `remaps` to the `count` texels of `rgb` (three bytes each), in place. A texel that is exactly
+// some remap's `from` becomes exactly its `to`; one no remap reaches is left byte for byte as it was.
+// Where several remaps reach one texel their shifts are averaged by weight, so the result does not
+// depend on the order of the list.
+void apply_texture_color_remaps(uint8_t *rgb, size_t count, const std::vector<TextureColorRemap> &remaps);
+
+// At most `max_colors` colours that stand for the `count` texels of `rgb` (three bytes each), for
+// TextureAdjustments::colors. A k-means over a histogram of the picture rather than over its texels, so
+// it costs the same on any size of picture and is quick enough to follow a slider, and seeded the same
+// way every time - the busiest colour, then whichever colour is furthest from those already taken,
+// weighted by how much of the picture it covers - so one picture always reduces to one palette. That
+// seeding is also what gives each fill of flat artwork a colour of its own before the ringing between
+// them gets one. Fewer colours come back when the picture has fewer.
+std::vector<std::array<uint8_t, 3>> quantize_palette(const uint8_t *rgb, size_t count, int max_colors);
+
+// Replaces each of the `count` texels of `rgb` with the nearest colour of `palette`. With a positive
+// `max_distance` (8-bit RGB, Euclidean) only the texels that near one are replaced, and the rest left.
+void snap_to_palette(uint8_t *rgb, size_t count, const std::vector<std::array<uint8_t, 3>> &palette,
+                     int max_distance = 0);
+
+// `passes` passes of a majority filter over a picture of few colours: each texel takes the colour that
+// most of it and its eight neighbours share, and keeps its own on a tie. See TextureAdjustments::cleanup.
+void clean_palette_specks(uint8_t *rgb, int width, int height, int passes);
 
 // Blur radius, in texels, that TextureAdjustments::blur == 1 means on a `min(width, height)`-sized image:
 // the same 5%-of-the-short-side span the Smoothing slider uses, under the same 48-texel cost cap, so the

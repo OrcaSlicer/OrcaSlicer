@@ -1,6 +1,7 @@
 #ifndef slic3r_ChromaStack_hpp_
 #define slic3r_ChromaStack_hpp_
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -523,6 +524,12 @@ struct ChromaStack
     // the card says so.
     uint64_t applied_ranges = 0;
 
+    // How many filaments the project had when the stack last looked, or 0 for a stack saved before
+    // this existed. A stack starts with every filament the project has; one loaded afterwards is
+    // added as a band of its own (see the gizmo's chroma_follow_filaments()), and only filaments
+    // numbered from here up count as new - a band the user took out stays out.
+    int filaments_seen = 0;
+
     // Front lit or back lit; see ChromaLighting. Front lit is the default and is bit for bit what the
     // model has always done, so a stack saved before this existed reads back as the print it was.
     ChromaLighting lighting = ChromaLighting::FrontLit;
@@ -590,6 +597,7 @@ struct ChromaStack
         ar(lighting_balance);
         ar(match_strictness);
         ar(led_kelvin);
+        ar(filaments_seen);
     }
 };
 
@@ -1046,6 +1054,22 @@ struct ChromaPaletteReport
 // are only taken for a picture that got that far.
 ChromaPaletteReport chroma_image_is_palette_exact(const uint8_t *rgb, int width, int height, int max_colors = 0);
 
+// The fills of flat artwork that went through lossy compression: a logo or a cartoon saved as JPEG,
+// which chroma_image_is_palette_exact() takes for a photograph because the compression scatters each
+// fill into thousands of colours a few units apart and rings along every edge. Solved as it is, that
+// noise lands on neighbouring heights, and a fill that should print flat comes out pitted.
+//
+// Returns the fills, at most PALETTE_EXACT_MAX_COLORS of them, or nothing when `rgb` is not such a
+// picture. It is when nearly all of it sits tightly around two or more colours that are far apart.
+// The last condition is what tells artwork from a photograph or a texture with a narrow range of tones:
+// those also cluster, but into colours that run into one another, with no gap between them.
+// Judged on a sample of at most about 512 texels a side, so it costs the same on any size of picture.
+std::vector<std::array<uint8_t, 3>> chroma_find_fills(const uint8_t *rgb, int width, int height);
+
+// Replaces each of `count` texels of `rgb` that is near one of `fills` with that fill, and leaves the
+// rest, which are detail in a colour of its own rather than compression noise, as they are.
+void chroma_snap_to_fills(uint8_t *rgb, size_t count, const std::vector<std::array<uint8_t, 3>> &fills);
+
 // How many layers of this filament it takes to hide what is under it, at this layer height. The
 // single most useful number about a stack and the one nothing else makes visible: it is what decides
 // whether a band is a gradient or a step.
@@ -1088,7 +1112,9 @@ int chroma_level_at(const ChromaStack &stack, double z_mm);
 
 // The solve's height map as an 8-bit grayscale PNG, ready to be stored in a
 // TextureDisplacementLayer's `image_data`.
-std::vector<unsigned char> chroma_encode_height_png(const ChromaSolve &solve);
+// `level` is miniz's compression level: the default for what is kept, 1 for a live solve, which a later
+// one replaces before long and where the encode was half the solve's time.
+std::vector<unsigned char> chroma_encode_height_png(const ChromaSolve &solve, int level = 6);
 
 // The solve's error image as an 8-bit grayscale PNG, on the scale ChromaSolve::delta documents: black
 // where the stack reaches the picture and white where it cannot. A PNG rather than the bytes because
@@ -1277,8 +1303,9 @@ std::vector<Vec2f> chroma_frame_profile(const ChromaFrame &frame, float base_mm)
 // around. `grow_mm` is how far outside the picture's own rectangle it runs, which is the frame's
 // width for the plate's edge and less than that for a ring further into the sweep.
 //
-// Shape::Outline returns the frame's own loop, scaled about its centre so that it sits `grow_mm`
-// outside the picture - an SVG is a shape, not a size, and the picture is what has the size.
+// Shape::Outline returns the frame's own loop, scaled about its centre on each axis so that its
+// extent sits `grow_mm` outside the picture's rectangle - an SVG is a shape, not a size, and the
+// picture is what has the size and the proportions.
 std::vector<Vec2f> chroma_frame_outline(const ChromaPlate &plate, float grow_mm);
 
 // The plate as a mesh, sitting on z = 0 and centred on the origin.

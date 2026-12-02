@@ -2,6 +2,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -476,4 +477,99 @@ TEST_CASE("Diagnosing from pixels is diagnosing the histogram the picker would b
 
     REQUIRE(from_pixels.wants.size() == from_bins.wants.size());
     REQUIRE_THAT(from_pixels.mean_de, WithinAbs(from_bins.mean_de, 1e-12));
+}
+
+TEST_CASE("A stack that prints nothing reaches nothing on the gamut diagram", "[ChromaDiagnostics]")
+{
+    const ChromaDiagnostics d = chroma_diagnose(histogram_of(flat_picture(ColorRGB(1.f, 0.f, 0.f), 16)), ChromaStack{});
+
+    REQUIRE(d.gamut.empty());
+    REQUIRE_FALSE(d.gamut.reaches(0.3127f, 0.3290f));
+    REQUIRE(chroma_gamut_map(ChromaDiagnostics{}).empty());
+}
+
+TEST_CASE("A picture in one colour the stack prints is wholly in reach", "[ChromaDiagnostics]")
+{
+    // The top of a white-then-red stack: a red the stack prints exactly.
+    const ChromaStack       stack = stack_of({ band(WHITE, 6), band(RED, 6) });
+    const ColorRGB          top   = chroma_palette(stack).back();
+    const ChromaDiagnostics d     = chroma_diagnose(histogram_of(flat_picture(top, 64)), stack);
+
+    REQUIRE_FALSE(d.gamut.empty());
+    REQUIRE_THAT(d.gamut.out_of_reach_weight, WithinAbs(0.f, 1e-6f));
+    // The picture's region sits on that red, inside the reach, and none of it is out of reach.
+    const ChromaXY red = chroma_gamut_xy(top);
+    REQUIRE(d.gamut.needed(red.x, red.y));
+    REQUIRE(d.gamut.reaches(red.x, red.y));
+    REQUIRE_FALSE(d.gamut.needed_out_of_reach(red.x, red.y));
+    // White is on the path too, and a pure green is nowhere near it.
+    REQUIRE(d.gamut.reaches(0.3127f, 0.3290f));
+    const ChromaXY green = chroma_gamut_xy(ColorRGB(0.f, 1.f, 0.f));
+    REQUIRE_FALSE(d.gamut.reaches(green.x, green.y));
+    REQUIRE_FALSE(d.gamut.needed(green.x, green.y));
+}
+
+TEST_CASE("The share out of reach is the share of the picture the stack misses", "[ChromaDiagnostics]")
+{
+    const ChromaStack stack = stack_of({ band(WHITE, 6), band(BLACK, 6) });
+
+    SECTION("a saturated colour alone is all out of reach")
+    {
+        const ChromaDiagnostics d = chroma_diagnose(histogram_of(flat_picture(ColorRGB(0.f, 1.f, 0.f), 64)), stack);
+        REQUIRE_THAT(d.gamut.out_of_reach_weight, WithinAbs(1.f, 1e-6f));
+        const ChromaXY green = chroma_gamut_xy(ColorRGB(0.f, 1.f, 0.f));
+        REQUIRE(d.gamut.needed_out_of_reach(green.x, green.y));
+        REQUIRE_FALSE(d.gamut.reaches(green.x, green.y));
+    }
+    SECTION("beside a grey the stack prints, it is the green's own share")
+    {
+        const std::vector<ColorRGB> palette = chroma_palette(stack);
+        std::vector<uint8_t> rgb = flat_picture(palette[palette.size() / 2], 96);
+        const std::vector<uint8_t> green = flat_picture(ColorRGB(0.f, 1.f, 0.f), 32);
+        rgb.insert(rgb.end(), green.begin(), green.end());
+        const ChromaHistogram   hist = histogram_of(rgb);
+        const ChromaDiagnostics d    = chroma_diagnose(hist, stack);
+
+        float missed = 0.f;
+        for (const ChromaWant &w : d.wants)
+            if (w.nearest_de > CHROMA_DIAG_UNREACHABLE_DE)
+                missed += w.weight;
+        REQUIRE(missed > 0.1f);
+        REQUIRE(missed < 0.9f);
+        REQUIRE_THAT(d.gamut.out_of_reach_weight, WithinAbs(missed, 1e-4f));
+        // Out of reach is the far end of not matched: never more of the picture than that.
+        REQUIRE(d.gamut.out_of_reach_weight <= 1.f - d.matched_weight + 1e-4f);
+        REQUIRE_FALSE(d.gamut.needed_out_of_reach(0.3127f, 0.3290f));
+    }
+}
+
+TEST_CASE("A colour printed a little off is not out of reach", "[ChromaDiagnostics]")
+{
+    // A grey between two the white-then-black stack prints is matched within the good threshold; one
+    // nudged off that line by more than a good match and less than an unreachable one is a close match,
+    // which the card calls ready to bake, so the diagram must not call it out of reach either.
+    const ChromaStack           stack   = stack_of({ band(WHITE, 6), band(BLACK, 6) });
+    const std::vector<ColorRGB> palette = chroma_palette(stack);
+    const ColorRGB              grey    = palette[palette.size() / 2];
+    const ColorRGB              tinted(std::min(1.f, grey.r() + 0.06f), grey.g(), std::max(0.f, grey.b() - 0.04f));
+    const ChromaDiagnostics     d = chroma_diagnose(histogram_of(flat_picture(tinted, 64)), stack);
+    float                       worst = 0.f;
+    for (const ChromaWant &w : d.wants)
+        worst = std::max(worst, w.nearest_de);
+    INFO("nearest dE " << worst);
+    REQUIRE(worst > CHROMA_DIAG_GOOD_DE);
+    REQUIRE(worst < CHROMA_DIAG_UNREACHABLE_DE);
+    REQUIRE_THAT(d.gamut.out_of_reach_weight, WithinAbs(0.f, 1e-6f));
+}
+
+TEST_CASE("A near-black sits by the white point on the gamut diagram", "[ChromaDiagnostics]")
+{
+    // A hair of red over black has the chromaticity of pure red and none of its colour. Placed by its
+    // plain chromaticity it would stretch a black filament's reach across the diagram.
+    const ChromaXY dark = chroma_gamut_xy(ColorRGB(0.01f, 0.f, 0.f));
+    const ChromaXY red  = chroma_gamut_xy(ColorRGB(1.f, 0.f, 0.f));
+    REQUIRE(std::hypot(dark.x - 0.3127f, dark.y - 0.3290f) < 0.5f * std::hypot(red.x - 0.3127f, red.y - 0.3290f));
+    // A colour bright enough to have a hue keeps its own chromaticity.
+    REQUIRE_THAT(red.x, WithinAbs(0.64f, 0.01f));
+    REQUIRE_THAT(red.y, WithinAbs(0.33f, 0.01f));
 }

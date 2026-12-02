@@ -971,6 +971,138 @@ ChromaPaletteReport chroma_image_is_palette_exact(const uint8_t *rgb, int width,
     return out;
 }
 
+namespace {
+// What chroma_find_fills() calls a fill, as distances in 8-bit RGB. Measured on JPEG artwork against
+// a set of photographs, paintings and material textures: a JPEG'd logo keeps about 90% of its texels
+// within FILL_TIGHT of their fill and 95% or more within FILL_LOOSE, the rest being ringing along its
+// edges; photographs and textures that cluster as tightly do so into colours less than
+// FILL_SEPARATION apart.
+constexpr int    FILL_TIGHT       = 8;
+constexpr int    FILL_LOOSE       = 24;
+constexpr int    FILL_SEPARATION  = 48;
+constexpr double FILL_TIGHT_SHARE = 0.90;
+constexpr double FILL_LOOSE_SHARE = 0.95;
+// The least of the picture a colour must cover to be a fill rather than an edge's ringing.
+constexpr double FILL_MIN_SHARE = 0.002;
+// How far from a fill a texel is still taken for that fill's noise when it is snapped. Wider than
+// FILL_LOOSE because ringing next to a dark outline goes further than noise inside a fill does.
+constexpr int FILL_SNAP = 2 * FILL_LOOSE;
+// The longer side of the grid the judgement is made on.
+constexpr int FILL_SAMPLE_PX = 512;
+
+int fill_distance2(const uint8_t *p, const std::array<int, 3> &c)
+{
+    const int dr = int(p[0]) - c[0], dg = int(p[1]) - c[1], db = int(p[2]) - c[2];
+    return dr * dr + dg * dg + db * db;
+}
+} // namespace
+
+std::vector<std::array<uint8_t, 3>> chroma_find_fills(const uint8_t *rgb, int width, int height)
+{
+    if (rgb == nullptr || width <= 0 || height <= 0)
+        return {};
+
+    const int            step = std::max(1, (std::max(width, height) + FILL_SAMPLE_PX - 1) / FILL_SAMPLE_PX);
+    std::vector<uint8_t> sample;
+    for (int y = step / 2; y < height; y += step)
+        for (int x = step / 2; x < width; x += step) {
+            const uint8_t *p = rgb + (size_t(y) * size_t(width) + size_t(x)) * 3;
+            sample.insert(sample.end(), p, p + 3);
+        }
+    const size_t n = sample.size() / 3;
+    if (n == 0)
+        return {};
+
+    // Seeds: the busiest cells of a 5-bit-per-channel histogram, busiest first, each one far enough
+    // from the seeds already taken to be a fill of its own. A photograph runs out of the budget here.
+    constexpr int         bins = 1 << 15;
+    std::vector<uint32_t> cell_count(bins, 0);
+    std::vector<uint64_t> cell_sum(size_t(bins) * 3, 0);
+    for (size_t i = 0; i < n; ++i) {
+        const uint8_t *p    = sample.data() + i * 3;
+        const int      cell = ((p[0] >> 3) << 10) | ((p[1] >> 3) << 5) | (p[2] >> 3);
+        ++cell_count[size_t(cell)];
+        for (int c = 0; c < 3; ++c)
+            cell_sum[size_t(cell) * 3 + size_t(c)] += p[c];
+    }
+    std::vector<int> busy;
+    for (int cell = 0; cell < bins; ++cell)
+        if (double(cell_count[size_t(cell)]) >= FILL_MIN_SHARE * double(n))
+            busy.push_back(cell);
+    std::sort(busy.begin(), busy.end(), [&cell_count](int a, int b) {
+        return cell_count[size_t(a)] != cell_count[size_t(b)] ? cell_count[size_t(a)] > cell_count[size_t(b)] : a < b;
+    });
+    std::vector<std::array<int, 3>> centres;
+    for (const int cell : busy) {
+        std::array<int, 3> mean{};
+        for (int c = 0; c < 3; ++c)
+            mean[size_t(c)] = int(cell_sum[size_t(cell) * 3 + size_t(c)] / cell_count[size_t(cell)]);
+        const uint8_t probe[3] = { uint8_t(mean[0]), uint8_t(mean[1]), uint8_t(mean[2]) };
+        if (std::all_of(centres.begin(), centres.end(),
+                        [&probe](const std::array<int, 3> &c) { return fill_distance2(probe, c) > FILL_LOOSE * FILL_LOOSE; })) {
+            centres.push_back(mean);
+            if (int(centres.size()) > PALETTE_EXACT_MAX_COLORS)
+                return {};
+        }
+    }
+    if (centres.size() < 2)
+        return {};
+
+    // Each seed moved to the mean of the texels around it, which is the fill the compression scattered.
+    const auto nearest = [&centres](const uint8_t *p, int &best_d2) {
+        size_t best = 0;
+        best_d2     = std::numeric_limits<int>::max();
+        for (size_t k = 0; k < centres.size(); ++k)
+            if (const int d2 = fill_distance2(p, centres[k]); d2 < best_d2) {
+                best_d2 = d2;
+                best    = k;
+            }
+        return best;
+    };
+    for (int pass = 0; pass < 3; ++pass) {
+        std::vector<std::array<uint64_t, 4>> acc(centres.size(), std::array<uint64_t, 4>{});
+        for (size_t i = 0; i < n; ++i) {
+            const uint8_t *p  = sample.data() + i * 3;
+            int            d2 = 0;
+            const size_t   k  = nearest(p, d2);
+            if (d2 > FILL_LOOSE * FILL_LOOSE)
+                continue;
+            for (int c = 0; c < 3; ++c)
+                acc[k][size_t(c)] += p[c];
+            ++acc[k][3];
+        }
+        for (size_t k = 0; k < centres.size(); ++k)
+            if (acc[k][3] > 0)
+                for (int c = 0; c < 3; ++c)
+                    centres[k][size_t(c)] = int((acc[k][size_t(c)] + acc[k][3] / 2) / acc[k][3]);
+    }
+
+    size_t tight = 0, loose = 0;
+    for (size_t i = 0; i < n; ++i) {
+        int d2 = 0;
+        nearest(sample.data() + i * 3, d2);
+        tight += d2 <= FILL_TIGHT * FILL_TIGHT ? 1 : 0;
+        loose += d2 <= FILL_LOOSE * FILL_LOOSE ? 1 : 0;
+    }
+    if (double(tight) < FILL_TIGHT_SHARE * double(n) || double(loose) < FILL_LOOSE_SHARE * double(n))
+        return {};
+
+    std::vector<std::array<uint8_t, 3>> fills;
+    for (size_t a = 0; a < centres.size(); ++a) {
+        const uint8_t own[3] = { uint8_t(centres[a][0]), uint8_t(centres[a][1]), uint8_t(centres[a][2]) };
+        for (size_t b = a + 1; b < centres.size(); ++b)
+            if (fill_distance2(own, centres[b]) < FILL_SEPARATION * FILL_SEPARATION)
+                return {};
+        fills.push_back({ own[0], own[1], own[2] });
+    }
+    return fills;
+}
+
+void chroma_snap_to_fills(uint8_t *rgb, size_t count, const std::vector<std::array<uint8_t, 3>> &fills)
+{
+    snap_to_palette(rgb, count, fills, FILL_SNAP);
+}
+
 ChromaMask chroma_mask_encode(const uint8_t *mask, int width, int height)
 {
     ChromaMask out;
@@ -1154,13 +1286,13 @@ void chroma_invert_relief(ChromaSolve &solve)
         g = uint8_t(255 - int(g));
 }
 
-std::vector<unsigned char> chroma_encode_height_png(const ChromaSolve &solve)
+std::vector<unsigned char> chroma_encode_height_png(const ChromaSolve &solve, int level)
 {
     if (solve.empty())
         return {};
     size_t      size = 0;
     void       *png  = tdefl_write_image_to_png_file_in_memory_ex(solve.grey.data(), solve.width, solve.height, 1, &size,
-                                                                  MZ_DEFAULT_LEVEL, MZ_FALSE);
+                                                                  mz_uint(level), MZ_FALSE);
     if (png == nullptr || size == 0)
         return {};
     const unsigned char       *bytes = static_cast<const unsigned char *>(png);
@@ -1827,13 +1959,16 @@ std::vector<Vec2f> chroma_frame_outline(const ChromaPlate &plate, float grow_mm)
         const Vec2f half   = 0.5f * (hi - lo);
         if (half.x() <= 1e-4f || half.y() <= 1e-4f)
             return rectangle();
-        // Fitted inside the picture at grow 0, so the SVG's shape is the picture's boundary, and
-        // grown from there with the rest of the sweep.
-        const float k = std::min(hw / half.x(), hh / half.y()) * (1.f + g / std::max(hw, hh));
+        // Stretched to the picture on each axis, as the ellipse is, so at grow 0 the loop's extent is
+        // the picture's rectangle and the face carries the picture's proportions. A single scale fitted
+        // the loop inside the shorter side instead: a landscape picture on a square outline got a
+        // square face, which made the plate smaller than its numbers said and laid the picture's
+        // overhang across the frame.
+        const Vec2f k((hw + g) / half.x(), (hh + g) / half.y());
         std::vector<Vec2f> out;
         out.reserve(plate.frame.outline.size());
         for (const Vec2f &p : plate.frame.outline)
-            out.emplace_back((p - centre) * k);
+            out.emplace_back((p - centre).cwiseProduct(k));
         return out;
     }
     default: return rectangle();
@@ -1912,6 +2047,7 @@ ChromaPlateMesh chroma_plate_mesh(const ChromaPlate &plate)
     if (picture.size() < 3)
         return out;
     make_ccw(picture);
+    const size_t outline_count = picture.size();
 
     // ---- The picture's face, first, because that is what gets painted ----
     //
@@ -1929,6 +2065,26 @@ ChromaPlateMesh chroma_plate_mesh(const ChromaPlate &plate)
     constexpr size_t MAX_FILL = 120000;
     while (size_t(span.x() / cell + 1.f) * size_t(span.y() / cell + 1.f) > MAX_FILL)
         cell *= 1.5f;
+
+    // Points along the picture's edge at the grid's own spacing. Without them a straight side is one
+    // edge from corner to corner, and the triangulation fans that whole side out to the first row of
+    // the grid: needles as long as the picture and one cell wide, which the bake's refinement cuts
+    // into slivers a few microns across and a tall relief then folds over each other. Every ring of
+    // the frame is split the same way, segment for segment, so the bands between them still meet
+    // vertex to vertex.
+    std::vector<int> splits(outline_count, 1);
+    for (size_t i = 0; i < outline_count; ++i)
+        splits[i] = std::max(1, int(std::ceil((picture[(i + 1) % outline_count] - picture[i]).norm() / cell)));
+    const auto densify = [&splits, outline_count](const std::vector<Vec2f> &ring) {
+        std::vector<Vec2f> dense;
+        for (size_t i = 0; i < outline_count; ++i) {
+            const Vec2f &a = ring[i], &b = ring[(i + 1) % outline_count];
+            for (int k = 0; k < splits[i]; ++k)
+                dense.emplace_back(a + (b - a) * (float(k) / float(splits[i])));
+        }
+        return dense;
+    };
+    picture = densify(picture);
 
     Polygon boundary;
     boundary.points.reserve(picture.size());
@@ -1977,7 +2133,8 @@ ChromaPlateMesh chroma_plate_mesh(const ChromaPlate &plate)
         if (profile.size() >= 2 && plate.frame.width_mm > 0.f) {
             std::vector<Vec2f> ring = chroma_frame_outline(plate, plate.frame.width_mm);
             make_ccw(ring);
-            if (ring.size() == picture.size()) {
+            if (ring.size() == outline_count) {
+                ring      = densify(ring);
                 bed_first = append_ring(out.its, ring, 0.f);
                 append_band(out.its, down_first, bed_first, picture.size()); // flat, and facing down
             }
@@ -1998,8 +2155,9 @@ ChromaPlateMesh chroma_plate_mesh(const ChromaPlate &plate)
         for (size_t i = 0; i + 1 < profile.size(); ++i) {
             std::vector<Vec2f> ring = chroma_frame_outline(plate, plate.frame.width_mm - profile[i].x());
             make_ccw(ring);
-            if (ring.size() != picture.size())
+            if (ring.size() != outline_count)
                 break; // the shape changed topology on the way in; better a plain plate than a torn one
+            ring = densify(ring);
             const uint32_t here = append_ring(out.its, ring, profile[i].y());
             append_band(out.its, previous, here, picture.size());
             previous = here;
@@ -2036,8 +2194,9 @@ ChromaPlateMesh chroma_plate_mesh(const ChromaPlate &plate)
             // what shows it is an Ogee or a Mat section rendering inside out.
             std::vector<Vec2f> ring = chroma_frame_outline(plate, plate.frame.width_mm - profile[i].x());
             make_ccw(ring);
-            if (ring.size() != count)
+            if (ring.size() != outline_count)
                 break; // the shape changed topology on the way out; better a plain plate than a torn one
+            ring = densify(ring);
             const uint32_t here = append_ring(out.its, ring, profile[i].y());
             if (i + 1 < profile.size())
                 append_band(out.its, here, previous, count);
@@ -2148,6 +2307,7 @@ ChromaStack chroma_default_stack(const std::vector<ChromaFilament> &filaments, f
     ChromaStack stack;
     stack.layer_height_mm = layer_height_mm > 0.f ? layer_height_mm : 0.08f;
     stack.base_layers     = std::max(0, base_layers);
+    stack.filaments_seen  = int(filaments.size());
     if (filaments.empty() || relief_layers <= 0)
         return stack;
 
@@ -2259,6 +2419,7 @@ void chroma_stack_to_json(nlohmann::json &chroma, const ChromaStack &stack)
     chroma["dither"]           = stack.dither;
     chroma["applied_ranges"]   = stack.applied_ranges;
     chroma["match_strictness"] = stack.match_strictness;
+    chroma["filaments_seen"]   = stack.filaments_seen;
 
     nlohmann::json &bands = chroma["bands"];
     bands                 = nlohmann::json::array();
@@ -2354,6 +2515,8 @@ void chroma_stack_from_json(const nlohmann::json &chroma, ChromaStack &stack)
     chroma_read(chroma, "dither", stack.dither);
     chroma_read(chroma, "applied_ranges", stack.applied_ranges);
     chroma_read(chroma, "match_strictness", stack.match_strictness);
+    chroma_read(chroma, "filaments_seen", stack.filaments_seen);
+    stack.filaments_seen = std::max(0, stack.filaments_seen);
     // The slider's own range. A file carrying anything else is a file this build does not understand,
     // and the honest reading of it is the nearest setting that exists: 0 is no cap, which is the match
     // every project written before the key existed was solved with.

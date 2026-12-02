@@ -407,6 +407,9 @@ src/slic3r/GUI/TextureImportDialog.cpp
 src/slic3r/GUI/TextureLibrary.cpp
 src/slic3r/GUI/TextureProjectorFrame.cpp
 src/slic3r/GUI/ToolbarCustomizeDialog.cpp
+src/slic3r/GUI/ChromaCompareFrame.cpp
+src/slic3r/GUI/ChromaCalibrationDialog.cpp
+src/slic3r/GUI/ChromaStackStart.cpp
 src/slic3r/GUI/UVEditorCanvas.cpp
 src/slic3r/GUI/UserManager.cpp
 src/slic3r/GUI/WebViewDialog.cpp
@@ -444,5 +447,6 @@ src/slic3r/GUI/TaskManager.cpp
 src/slic3r/GUI/Widgets/ProgressDialog.hpp
 src/slic3r/GUI/Widgets/StepCtrl.cpp
 src/slic3r/GUI/AssetGallery.cpp
+src/slic3r/GUI/ChromaFrameDesigner.cpp
 src/slic3r/GUI/ChromaLibraries.cpp
 src/slic3r/GUI/Widgets/WebViewHostDialog.cpp

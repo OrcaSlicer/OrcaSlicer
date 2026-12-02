@@ -5,13 +5,18 @@
 #include <vector>
 
 #include <wx/bitmap.h>
+#include <wx/colour.h>
+#include <wx/gdicmn.h>
 #include <wx/string.h>
 #include <wx/window.h>
 
+#include "libslic3r/ChromaFrameDesign.hpp"
 #include "libslic3r/ChromaStack.hpp"
 #include "libslic3r/Point.hpp"
 
 #include "AssetGallery.hpp"
+
+class wxGCDC;
 
 namespace Slic3r::GUI {
 
@@ -131,7 +136,19 @@ struct ChromaFrameDef
     // chroma_plate_mesh() - which sweeps the enum, not a polyline - still comes out close to what the
     // gallery drew. Once the mesh builder takes the polyline this is dead weight.
     ChromaFrame::Profile legacy_profile = ChromaFrame::Profile::Flat;
+
+    // The designer's recipe, when the file has one (its "design" object): what the designer reopens
+    // the frame on. The outline and the profile above are what the plate is built from either way.
+    std::optional<ChromaFrameDesign> design;
 };
+
+// Resolves a designer recipe into the definition's outline, corner, loop, profile, scaling and legacy
+// profile, and keeps the recipe in it.
+void chroma_frame_apply_design(ChromaFrameDef &def, const ChromaFrameDesign &design);
+
+// The recipe the designer opens a frame on: the frame's own, or for a frame drawn without one, the
+// nearest keyword outline and its section kept as drawn (Outline::Custom, Section::Custom).
+ChromaFrameDesign chroma_frame_design_of(const ChromaFrameDef &def);
 
 // The two things chroma_plate_mesh() consumes, resolved for one plate.
 struct ChromaFrameGeometry
@@ -184,6 +201,17 @@ std::optional<ChromaFrameDef> chroma_frame_parse_file(const std::string &path, A
 // free and so both themes get their own.
 wxBitmap chroma_frame_thumbnail(const ChromaFrameDef &def, const AssetThumbnailStyle &style);
 
+// The colours every frame drawing uses, already mapped for the current theme.
+enum class ChromaFrameInk { Line, Band, Picture, Accent, Card, Dim };
+wxColour chroma_frame_ink(ChromaFrameInk ink);
+
+// The two halves of a thumbnail, fitted into `into` with `pad` to spare: the plate seen from above with
+// the picture as a hole in the band, and the cross-section on a slab of backing. Shared by the tiles,
+// the gallery's section drawing and the designer, which have to agree about what a frame looks like.
+void chroma_draw_frame_plan(wxGCDC &gdc, const ChromaFrameDef &def, float width_mm, const wxRect &into, int pad);
+void chroma_draw_frame_section(wxGCDC &gdc, const ChromaFrameDef &def, float width_mm, float rise_mm,
+                               const wxRect &into, int pad);
+
 // The section key the user's own frames are listed under. The built-in sections' keys are whatever
 // the shipped files' "category" says, and the known ones get a translated title (see
 // ChromaFrameLibrary::categories()).
@@ -223,6 +251,11 @@ public:
 
     // Every definition, in the order the gallery lists them.
     const std::vector<ChromaFrameDef> &definitions(bool force_rescan = false);
+
+    // Writes `def` as one of the user's own frames and rescans. `replace_id` names the user frame the
+    // file overwrites, keeping its id so the projects wearing it follow the edit; empty writes a new
+    // file named after the frame. Returns the frame's id, or nullopt with `error` set.
+    std::optional<std::string> save(const ChromaFrameDef &def, const std::string &replace_id, std::string &error);
 
     // What went wrong while scanning, one translated sentence per rejected file. Read after a scan so
     // the GUI can report a broken file instead of silently listing one frame fewer.
@@ -274,6 +307,10 @@ struct ChromaFramePick
 // its fields. Both 0 means there is no frame yet, and then picking one takes that definition's own
 // dimensions; a width the caller passed is kept across a pick, because a width is a dimension and the
 // frame is a design.
+// The frame a new plate gets when nothing else was chosen: the built-in Bevel, or the first built-in
+// moulding if it is missing, or null when there is none.
+const ChromaFrameDef *chroma_start_frame();
+
 ChromaFramePick pick_chroma_frame(wxWindow *parent, const std::string &selected_id = {}, float width_mm = 0.f,
                                   float rise_mm = 0.f);
 

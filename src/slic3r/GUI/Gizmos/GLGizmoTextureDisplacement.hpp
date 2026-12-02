@@ -1,6 +1,8 @@
 #ifndef slic3r_GLGizmoTextureDisplacement_hpp_
 #define slic3r_GLGizmoTextureDisplacement_hpp_
 
+#include <wx/weakref.h>
+#include "slic3r/GUI/ImGuiPanelHost.hpp"
 #include "GLGizmoPainterBase.hpp"
 #include "libslic3r/TextureBake/TextureBakeDebug.hpp"
 #include "libslic3r/ChromaDiagnostics.hpp"
@@ -12,6 +14,7 @@
 #include "slic3r/GUI/I18N.hpp"
 #include "slic3r/GUI/IconManager.hpp"
 #include "slic3r/GUI/Jobs/ChromaStackJob.hpp"
+#include "slic3r/GUI/Jobs/TextureDisplacementPreviewJob.hpp"
 #include "slic3r/GUI/TextureLibrary.hpp"
 
 #include <Eigen/Core>
@@ -41,6 +44,8 @@
 namespace Slic3r::GUI {
 
 class TextureProjectorFrame;
+class ChromaCompareFrame;
+struct ChromaStartChoices;
 // What the frame gallery comes back with: the frame, the two dimensions it was shown beside, and
 // the outline file if the user asked for one. Declared rather than included, so a panel that only
 // hands the answer on does not drag the whole asset gallery into every file that sees this class.
@@ -195,11 +200,7 @@ public:
     // The *index buffer* is what gets reordered, never m_preview_its: the paint overlay and the
     // wireframe index into that by the volume's own triangle numbering (the bake is
     // topology-preserving), and permuting it would silently misplace both.
-    struct PreviewColorRun
-    {
-        std::pair<size_t, size_t> range; // into the GLModel's index buffer, in elements
-        ColorRGBA                 color;
-    };
+    using PreviewColorRun = TextureDisplacementPreviewColorRun;
     std::vector<PreviewColorRun> m_preview_color_runs;
 
     // The displaced preview of each painted model part *other* than the one owning the layer stack. That
@@ -359,7 +360,9 @@ private:
     // picture, a colour picture made of filament swaps. The kind is a property of the layer and is
     // fixed when it is created - there is no panel-wide mode, so a plaque can carry a picture on its
     // face and a knurl on its rim at the same time.
-    void add_texture_layer(bool chroma = false);
+    // `pick_picture` opens the picture gallery on a new ChromaStack layer; the start dialog has already
+    // chosen one and passes false.
+    void add_texture_layer(bool chroma = false, bool pick_picture = true);
     void remove_texture_layer(int slot);
     // Moves the layer in `slot` to position `to_index` of the slot-ordered stack (an insertion index,
     // 0..layer count), which is the order blend modes apply in. Layers keep their data; what moves is
@@ -381,7 +384,11 @@ private:
     // done - so the common case does not require knowing that a height map can only move vertices that
     // already exist. Nothing about Pro changed when Standard was added.
     int  m_panel_mode = 0;
-    bool pro_mode() const { return m_panel_mode != 0; }
+    // The panel as the ChromaStack button opens it (open_chroma_mode()): the picture's card and nothing a
+    // relief layer needs - no other layers, no Standard / Pro, no mesh preparation, and no painting on a
+    // plate made for the picture, whose face is painted already.
+    bool m_chroma_mode = false;
+    bool pro_mode() const { return m_panel_mode != 0 && !m_chroma_mode; }
     // Pins every control Standard mode hides to its preset value. Idempotent, called each frame while
     // Standard is active so what Preview shows is always what Bake will do. Returns true if it actually
     // changed something, so the caller can invalidate the preview.
@@ -593,15 +600,19 @@ private:
     // bake's, for the placement - so both are part of what the cached answer depends on.
     mutable std::array<Transform3d, TEXTURE_DISPLACEMENT_MAX_LAYERS>   m_chroma_patch_bake{};
 
-    // Makes a plate for a picture that has no model of its own: asks for the picture, builds a slab
-    // proportioned by it with a frame around it, puts it on the build plate, paints the picture's face
-    // and opens this gizmo on it with the stack already solved.
-    //
-    // Public because the menu calls it with nothing selected, the way the text and SVG gizmos are
-    // called (see add_volume_with_gizmo()): there is no object to open a gizmo on yet, so the gizmo
-    // has to be the thing that makes one.
+    // Makes a plate for a picture that has no model of its own: builds a slab proportioned by the
+    // chosen picture, with the chosen frame around it, puts it on the build plate, paints the
+    // picture's face and opens this gizmo on it with the stack already solved.
+    void create_picture_plate(const ChromaStartChoices &choices);
+
 public:
-    void create_picture_plate();
+    // A plate made for the picture in `choices`, with the tool open on it in its ChromaStack mode. See
+    // start_chroma_stack() in ChromaStackStart.hpp, which the toolbar's ChromaStack button calls.
+    void start_chroma_stack(const ChromaStartChoices &choices);
+    // Opens the tool on the selected object in its ChromaStack mode: only the picture's card, under its
+    // own name, the way the Texture tool's button opens the tool for relief. The mode lasts until the
+    // tool closes.
+    void open_chroma_mode();
 
 private:
     // Marks the first `count` triangles of the volume's mesh as painted for `slot`, which is the
@@ -711,6 +722,9 @@ private:
     // Keeps an automatic base at the height of the painted face, for a picture painted onto a model.
     // Called every frame, before chroma_settle(), so painting on any step moves the swaps with the face.
     void chroma_follow_face(TextureDisplacementLayer &layer);
+    // Puts a filament loaded into the project after the stack was made into the stack, as a band on
+    // top, and re-solves. Called every frame beside chroma_follow_face(); see ChromaStack::filaments_seen.
+    void chroma_follow_filaments(TextureDisplacementLayer &layer);
     // Marks the stack as changed. The debounce starts from the last change, so a drag settles once.
     void chroma_touch(int slot);
     std::array<int64_t, TEXTURE_DISPLACEMENT_MAX_LAYERS> m_chroma_settle_at{}; // ms, 0 = nothing pending
@@ -794,12 +808,16 @@ private:
     // are a filament's own settings, and two rows open at once is a list that no longer reads as a
     // stack.
     std::array<int, TEXTURE_DISPLACEMENT_MAX_LAYERS> m_chroma_band_open{};
-    // The card's four steps, in the order of the work: the picture, the colours it is printed in, the
-    // plate and its light, and checking the result. One of them is on the card at a time.
+    // The boundary being dragged on the Colors step's ramp: the band below it, or -1.
+    int m_chroma_ramp_drag = -1;
+    // The card's four steps, in the order of the work: the filaments it is printed in, the picture,
+    // the plate and its light, and checking the result. One of them is on the card at a time. The
+    // filaments come first because they are what is loaded in the printer, the one thing the user does
+    // not decide here, and every later step is judged against what they can reach.
     enum ChromaStep
     {
-        ChromaStepPicture = 0,
-        ChromaStepColors,
+        ChromaStepColors = 0,
+        ChromaStepPicture,
         ChromaStepPlate,
         ChromaStepCheck,
         ChromaStepCount
@@ -808,10 +826,40 @@ private:
     // on is a fact about this sitting at the screen, not about the print, and a project file is the
     // wrong place to keep it.
     std::array<int, TEXTURE_DISPLACEMENT_MAX_LAYERS> m_chroma_step{};
+    // The blank plate the Image tool made with nothing selected (create_picture_plate() with no picture).
+    // Closing the tool before a picture is chosen for it removes it again: it was only somewhere to start.
+    ObjectID m_blank_plate_id;
+    // The Suggest colors window, open per picture, and whether it has just been opened (it takes focus).
+    std::array<bool, TEXTURE_DISPLACEMENT_MAX_LAYERS> m_chroma_suggest_open{};
+    bool m_chroma_suggest_appearing = false;
+    // Which parts of the Image tool's card are folded away: where the picture goes, the before and after,
+    // and the steps. For the session, and the same for every picture.
+    enum ChromaFold { ChromaFoldPlace = 0, ChromaFoldPicture, ChromaFoldSteps, ChromaFoldCount };
+    std::array<bool, ChromaFoldCount> m_chroma_fold{};
+    // A section's header row, the whole width: an arrow and the name, and a click folds or unfolds it.
+    // Returns whether the section is open.
+    bool chroma_fold_header(int fold, const std::string &label, float card_pad);
     // Where the divider between the picture and its print sits, as a fraction of the image's width.
     std::array<float, TEXTURE_DISPLACEMENT_MAX_LAYERS> m_chroma_split{};
-    // The layer whose before and after is enlarged over the canvas, or -1.
-    int m_chroma_zoom_slot = -1;
+    // The picture and its print in a window of their own (see ChromaCompareFrame), which can be resized
+    // and moved to another screen. Created on first use and hidden rather than destroyed when closed,
+    // so it reopens where it was left; destroyed with the gizmo.
+    ChromaCompareFrame *m_chroma_compare_frame = nullptr;
+    // Whether the press on the card's comparison began on its open-in-a-window button, which then
+    // opens the window on release instead of moving the divider.
+    bool                m_chroma_compare_icon_press = false;
+    // The layer it shows, and what it was last given, so a new solve or picture is pushed once.
+    int                 m_chroma_compare_slot     = -1;
+    const void         *m_chroma_compare_src_key  = nullptr;
+    TextureAdjustments  m_chroma_compare_adjust;
+    const void         *m_chroma_compare_out_key  = nullptr;
+    // The picture at the solve's own resolution, the same as the print beside it, keyed by the image.
+    DecodedHeightTexture m_chroma_compare_base;
+    const void          *m_chroma_compare_base_key = nullptr;
+    // The last solve's predicted print and error image as pixels, for that window: the card keeps only
+    // their GL textures, which a window outside the canvas cannot draw.
+    std::array<DecodedHeightTexture, TEXTURE_DISPLACEMENT_MAX_LAYERS> m_chroma_preview_pixels;
+    std::array<DecodedHeightTexture, TEXTURE_DISPLACEMENT_MAX_LAYERS> m_chroma_error_pixels;
     // The whole of a ChromaStack card: the picture and what it is predicted to print, whether it is
     // ready, the row of steps, and the step that is open. The blocks below are its steps rather than
     // separate cards, and are called only from here.
@@ -824,6 +872,11 @@ private:
     void chroma_plate_changed(TextureDisplacementLayer &layer);
     // The plate's own dimensions: every row here is a measurement of the thing that comes off the bed,
     // which is why the base and which way up it prints are among them.
+    // The preview cut off at a layer of the stack, on the Plate step.
+    void render_chroma_layer_slider(TextureDisplacementLayer &layer, float card_pad);
+    // The picture's size, and its turn on a model, above the card's steps.
+    void render_chroma_placement(TextureDisplacementLayer &layer, float card_pad);
+    void render_chroma_frame_picker(TextureDisplacementLayer &layer, float card_pad);
     void render_chroma_plate(TextureDisplacementLayer &layer, float card_pad, bool has_ramp);
     // Where the light is and how the rounding error is spread. Both are chosen once for a picture and
     // neither is touched on a normal pass.
@@ -845,16 +898,67 @@ private:
     // Per layer, the filter thumbnails and the picture they were made from.
     std::array<std::vector<std::unique_ptr<GLTexture>>, TEXTURE_DISPLACEMENT_MAX_LAYERS> m_chroma_filter_thumbs;
     std::array<const void *, TEXTURE_DISPLACEMENT_MAX_LAYERS>                          m_chroma_filter_key{};
+
+    // ---- Colour remaps (TextureAdjustments::remaps) on the Picture step ----
+    //
+    // The rows that list them, and the ways to add one: from the picture with the eyedropper, or from
+    // its main colours. A remap is part of the adjustment being tried, like the sliders, so Keep writes
+    // it into a new picture and Undo drops it.
+    void render_chroma_remaps(TextureDisplacementLayer &layer, float width);
+    // Called by the before-and-after comparison once its images are drawn: lights up the area the
+    // hovered remap row (or the colour under the eyedropper) reaches, and with the eyedropper armed
+    // takes the click as the colour to remap.
+    void chroma_remap_compare_overlay(TextureDisplacementLayer &layer, ImDrawList *dl, const ImVec2 &p0,
+                                      const ImVec2 &p1, bool hot);
+    // Whether the eyedropper is armed on this layer, in which case a press on the comparison picks a
+    // colour rather than moving its divider.
+    bool chroma_remap_picking(const TextureDisplacementLayer &layer) const;
+    // The picture as the remaps see it: the thumbnail under the adjustment being tried, without its
+    // remaps and its colour reduction. What the eyedropper samples and the highlight is computed on.
+    const DecodedHeightTexture &chroma_remap_base(const TextureDisplacementLayer &layer);
+    // The colour of the stack's reach nearest to `c`, or `c` when there is no solve to ask.
+    std::array<uint8_t, 3> chroma_nearest_printable(const TextureDisplacementLayer &layer, const std::array<uint8_t, 3> &c) const;
+    // Sets the adjustment being tried on this picture, opening the session on it first if needed.
+    void chroma_set_adjust(TextureDisplacementLayer &layer, const TextureAdjustments &adj);
+
+    int                        m_chroma_remap_pick_slot = -1; // the slot the eyedropper is armed on
+    // The remap row the pointer was over in the last frame, and its slot: the comparison is drawn above
+    // the rows, so it reads the hover a frame late.
+    int                        m_chroma_remap_hover      = -1;
+    int                        m_chroma_remap_hover_slot = -1;
+    int                        m_chroma_remap_hover_frame = 0; // when the rows last said so
+    DecodedHeightTexture       m_chroma_remap_base;
+    const void                *m_chroma_remap_base_key = nullptr;
+    TextureAdjustments         m_chroma_remap_base_adjust;
+    // The highlight drawn over the comparison, and the remap it shows.
+    std::unique_ptr<GLTexture> m_chroma_remap_mask;
+    TextureColorRemap          m_chroma_remap_mask_for;
+    bool                       m_chroma_remap_mask_dirty = true; // the base changed under it
     // The adjustment a picture is being solved and shown with: the adjust session's, while that is
     // open on this layer, and none otherwise.
     TextureAdjustments chroma_live_adjust(const TextureDisplacementLayer &layer) const;
-    // The before and after at the size of the canvas, for a judgement a 190 px thumbnail cannot carry.
-    // Drawn over the 3D view rather than in the panel, and closed by anything that dismisses a modal.
-    void render_chroma_zoom();
+    // Opens the picture and its print in their own window, for a judgement the card's thumbnail is too
+    // small to carry. Run from the event loop, not from inside the ImGui pass that asked for it.
+    void open_chroma_compare(int slot);
+    // Once a frame: hands that window the current picture and print when either changed.
+    void sync_chroma_compare();
     // The chart of a solve's colours against the stack's reach, into any rectangle: the Check step's
     // small copy and the window it opens both draw it. `scale` sizes the dots and the line.
     void draw_chroma_diag_plot(ImDrawList *dl, const ChromaDiagnostics &diag, const ImVec2 &origin, float w, float h,
                                float scale);
+    // The same two sets on the classic gamut diagram: the CIE xy horseshoe, dimmed, with two regions on
+    // it, what the filaments can print and what the picture needs, and the picture's part out of reach
+    // in red. The regions are diag.gamut, drawn as one texture.
+    void draw_chroma_gamut_xy(ImDrawList *dl, const ChromaDiagnostics &diag, const ImVec2 &origin, float w, float h);
+    // The diagram's texture and the gamut map it was built from (ChromaGamutMap::serial).
+    std::unique_ptr<GLTexture> m_chroma_gamut_tex;
+    uint64_t                   m_chroma_gamut_serial = 0;
+    // The part of the xy plane the texture covers: x0, y0, x1, y1.
+    std::array<float, 4>       m_chroma_gamut_view{};
+    // The picture's `rows` largest colors out of reach, each beside the color it prints as and its share.
+    void render_chroma_missed_colors(const ChromaDiagnostics &diag, float width, float max_h);
+    // The two regions' names and the share of the picture out of reach, at the cursor, `width` wide.
+    void draw_chroma_gamut_legend(const ChromaDiagnostics &diag, float width);
     // The hue-against-lightness chart and the ranked findings, over the 3D view. A modal for the same
     // reason the zoom is one: the panel is 420 px wide and a scatter of a picture's colours is not a
     // thing that fits in a column.
@@ -1017,8 +1121,11 @@ private:
     // Why the last solve of each slot came out as it did. Not saved: it is a measurement of a solve,
     // and a reopened project re-solves anyway.
     std::array<ChromaDiagnostics, TEXTURE_DISPLACEMENT_MAX_LAYERS>         m_chroma_diag{};
-    // The slot whose chart is open, or -1. Mirrors m_chroma_zoom_slot, which this window behaves like.
+    // The slot whose chart is open, or -1.
     int                                                                    m_chroma_diag_slot = -1;
+    // Which chart the Color analysis window draws: 0 hue against lightness, 1 the gamut diagram, which
+    // is what it opens on.
+    int m_chroma_diag_view = 1;
     // Whether the solve pulls lone texels down to their neighbours. A property of the printer rather
     // than of the picture, so it lives here and is not saved with the stack: a single-texel column is a
     // retraction and a string on any machine, and nothing on the plate is the width of one texel.
@@ -1733,6 +1840,31 @@ private:
     bool m_undocked = false;
     // The config key behind m_undocked.
     static constexpr const char *UNDOCKED_CONFIG_KEY = "texture_displacement_panel_undocked";
+    // Where the panel is drawn: in a window of its own (the default), which can go anywhere, a second
+    // screen included, so the panel never covers the model being painted; or over the 3D view.
+    enum class PanelPlace
+    {
+        Overlay = 0,
+        Window  = 2,
+    };
+    PanelPlace m_panel_place = PanelPlace::Overlay;
+    static constexpr const char *PANEL_PLACE_CONFIG_KEY = "texture_tool_panel_place";
+    // True while the panel is being drawn into its window rather than over the 3D view.
+    bool m_rendering_in_window = false;
+    wxWeakRef<ImGuiPanelFrame> m_panel_frame;
+    // The window is being made, after the frame that asked for it.
+    bool m_panel_host_pending = false;
+    // The host the panel is drawn into this frame, shown. Null while the window is still being made,
+    // and the panel is then drawn over the 3D view for that frame.
+    ImGuiPanelHost *panel_window();
+    // The panel's fixed content width: every row is laid out against it.
+    float panel_width() const;
+    void  set_panel_place(PanelPlace place);
+    // One frame of the panel into `host`, filling its height, and the host told how wide the panel was.
+    void  draw_panel_in(ImGuiPanelHost *host, float height);
+    void  make_panel_frame();
+
+private:
 
     // Smooth scrolling for a child window, called inside it: the panel body (everything between the header
     // and the pinned Bake footer) and the texture library's grid. ImGui jumps a fixed number of lines per

@@ -2,9 +2,11 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <string>
 #include <utility>
@@ -464,6 +466,177 @@ ChromaDiagnostics chroma_diagnose(const ChromaHistogram &picture, const ChromaSt
         out.findings.push_back(std::move(well));
     }
 
+    out.gamut = chroma_gamut_map(out);
+    return out;
+}
+
+namespace {
+
+// The lightness every colour is compared at on the gamut diagram, and its luminance. L* 50 is the
+// middle of the scale, where a*b* are worth the most: the eye judges hue best at middle tones.
+constexpr float GAMUT_L_REF = 50.f;
+constexpr float GAMUT_Y_REF = (GAMUT_L_REF + 16.f) / 116.f * (GAMUT_L_REF + 16.f) / 116.f * (GAMUT_L_REF + 16.f) / 116.f;
+constexpr float D65_XN = 0.95047f, D65_ZN = 1.08883f;
+
+float lab_f(float t) { return t > 0.008856f ? std::cbrt(t) : (7.787f * t + 16.f / 116.f); }
+float lab_f_inv(float f) { return f * f * f > 0.008856f ? f * f * f : (f - 16.f / 116.f) / 7.787f; }
+
+// a*b* as they would be at GAMUT_L_REF. In the cube-root part of CIELAB, a* and b* grow with L* + 16
+// at a fixed chromaticity, so the scaling keeps a bright colour's chromaticity exactly; in the linear
+// part near black they grow slower than that, so a very dark colour comes out greyer, which is what
+// it looks like.
+std::array<float, 2> gamut_ab(const ColorRGB &c)
+{
+    const Lab   lab = lab_of(c);
+    const float k   = (GAMUT_L_REF + 16.f) / (std::max(0.f, lab.l) + 16.f);
+    return { lab.a * k, lab.b * k };
+}
+
+// a*b* of the chromaticity (x, y) at the reference luminance.
+std::array<float, 2> gamut_ab_of_xy(float x, float y)
+{
+    const float yy = std::max(y, 1e-4f);
+    const float X = x / yy * GAMUT_Y_REF, Z = (1.f - x - yy) / yy * GAMUT_Y_REF;
+    const float fx = lab_f(X / D65_XN), fy = lab_f(GAMUT_Y_REF), fz = lab_f(Z / D65_ZN);
+    return { 500.f * (fx - fy), 200.f * (fy - fz) };
+}
+
+float cell_x(int i) { return (float(i) + 0.5f) / float(ChromaGamutMap::GRID_W) * ChromaGamutMap::X_SPAN; }
+float cell_y(int j) { return (float(j) + 0.5f) / float(ChromaGamutMap::GRID_H) * ChromaGamutMap::Y_SPAN; }
+
+} // namespace
+
+ChromaXY chroma_gamut_xy(const ColorRGB &color)
+{
+    const std::array<float, 2> ab = gamut_ab(color);
+    const float fy = (GAMUT_L_REF + 16.f) / 116.f;
+    const float X = D65_XN * lab_f_inv(fy + ab[0] / 500.f), Y = GAMUT_Y_REF, Z = D65_ZN * lab_f_inv(fy - ab[1] / 200.f);
+    const float sum = X + Y + Z;
+    ChromaXY    out;
+    if (sum > 1e-6f) {
+        out.x = X / sum;
+        out.y = Y / sum;
+    }
+    return out;
+}
+
+float ChromaGamutMap::sample(const std::vector<float> &field, float x, float y) const
+{
+    if (field.size() != size_t(GRID_W) * size_t(GRID_H))
+        return 0.f;
+    const float u  = std::clamp(x / X_SPAN * float(GRID_W) - 0.5f, 0.f, float(GRID_W - 1));
+    const float v  = std::clamp(y / Y_SPAN * float(GRID_H) - 0.5f, 0.f, float(GRID_H - 1));
+    const int   i0 = std::min(int(u), GRID_W - 2), j0 = std::min(int(v), GRID_H - 2);
+    const float fu = u - float(i0), fv = v - float(j0);
+    const auto  at = [&](int i, int j) { return field[size_t(j) * size_t(GRID_W) + size_t(i)]; };
+    return (at(i0, j0) * (1.f - fu) + at(i0 + 1, j0) * fu) * (1.f - fv) + (at(i0, j0 + 1) * (1.f - fu) + at(i0 + 1, j0 + 1) * fu) * fv;
+}
+
+bool ChromaGamutMap::reaches(float x, float y) const { return !empty() && sample(reach_de, x, y) <= CHROMA_DIAG_GOOD_DE; }
+
+bool ChromaGamutMap::needed(float x, float y) const
+{
+    return picture_level > 0.f && sample(picture, x, y) >= picture_level;
+}
+
+bool ChromaGamutMap::needed_out_of_reach(float x, float y) const
+{
+    return needed(x, y) && 2.f * sample(picture_out, x, y) >= sample(picture, x, y);
+}
+
+ChromaGamutMap chroma_gamut_map(const ChromaDiagnostics &diag)
+{
+    ChromaGamutMap out;
+    if (diag.reach.empty())
+        return out;
+    constexpr int W = ChromaGamutMap::GRID_W, H = ChromaGamutMap::GRID_H;
+    const size_t  cells = size_t(W) * size_t(H);
+
+    // The reach. The path through the palette, each step between two consecutive column heights split
+    // in four and mixed in linear light, and a sample dropped when it is within half a dE of the last
+    // one kept: a band that has gone opaque repeats one colour for many levels, and repeating it here
+    // would only cost time.
+    std::vector<std::array<float, 2>> path;
+    const auto keep = [&path](const ColorRGB &c) {
+        const std::array<float, 2> ab = gamut_ab(c);
+        if (path.empty() || std::hypot(ab[0] - path.back()[0], ab[1] - path.back()[1]) > 0.5f)
+            path.push_back(ab);
+    };
+    keep(diag.reach.front().color);
+    for (size_t i = 1; i < diag.reach.size(); ++i) {
+        const ColorRGB a = chroma_srgb_to_linear(diag.reach[i - 1].color), b = chroma_srgb_to_linear(diag.reach[i].color);
+        for (int s = 1; s <= 4; ++s) {
+            const float t = float(s) / 4.f;
+            const auto  enc = [](float v) {
+                v = std::clamp(v, 0.f, 1.f);
+                return v <= 0.0031308f ? 12.92f * v : 1.055f * std::pow(v, 1.f / 2.4f) - 0.055f;
+            };
+            keep(ColorRGB(enc(a.r() + (b.r() - a.r()) * t), enc(a.g() + (b.g() - a.g()) * t), enc(a.b() + (b.b() - a.b()) * t)));
+        }
+    }
+    out.reach_de.assign(cells, std::numeric_limits<float>::max());
+    for (int j = 0; j < H; ++j)
+        for (int i = 0; i < W; ++i) {
+            const std::array<float, 2> ab   = gamut_ab_of_xy(cell_x(i), cell_y(j));
+            float                      best = std::numeric_limits<float>::max();
+            for (const std::array<float, 2> &p : path)
+                best = std::min(best, (ab[0] - p[0]) * (ab[0] - p[0]) + (ab[1] - p[1]) * (ab[1] - p[1]));
+            out.reach_de[size_t(j) * size_t(W) + size_t(i)] = std::sqrt(best);
+        }
+
+    // The picture. Each want spread over the cells around it with a Gaussian two cells wide, so a
+    // photograph's few hundred bins become one region rather than a scatter, normalised per want so
+    // the field still sums to the weight it carries.
+    out.picture.assign(cells, 0.f);
+    out.picture_out.assign(cells, 0.f);
+    constexpr float sigma = 2.f;
+    constexpr int   rad   = 6;
+    float           total = 0.f;
+    for (const ChromaWant &w : diag.wants) {
+        if (w.weight <= 0.f)
+            continue;
+        const bool     missed = w.nearest_de > CHROMA_DIAG_UNREACHABLE_DE;
+        const ChromaXY xy     = chroma_gamut_xy(w.color);
+        const float    u = xy.x / ChromaGamutMap::X_SPAN * float(W) - 0.5f, v = xy.y / ChromaGamutMap::Y_SPAN * float(H) - 0.5f;
+        const int      ci = int(std::lround(u)), cj = int(std::lround(v));
+        std::vector<std::pair<size_t, float>> spread;
+        float                                 sum = 0.f;
+        for (int j = std::max(0, cj - rad); j <= std::min(H - 1, cj + rad); ++j)
+            for (int i = std::max(0, ci - rad); i <= std::min(W - 1, ci + rad); ++i) {
+                const float d2 = (float(i) - u) * (float(i) - u) + (float(j) - v) * (float(j) - v);
+                const float g  = std::exp(-0.5f * d2 / (sigma * sigma));
+                spread.emplace_back(size_t(j) * size_t(W) + size_t(i), g);
+                sum += g;
+            }
+        if (sum <= 0.f)
+            continue;
+        for (const auto &[cell, g] : spread) {
+            out.picture[cell] += w.weight * g / sum;
+            if (missed)
+                out.picture_out[cell] += w.weight * g / sum;
+        }
+        total += w.weight;
+        if (missed)
+            out.out_of_reach_weight += w.weight;
+    }
+    if (total > 0.f) {
+        out.out_of_reach_weight /= total;
+        // The region: the densest cells that together hold nine tenths of the picture. The last tenth
+        // is the scatter a photograph always has, noise and highlights, which would otherwise stretch
+        // the shape across half the diagram.
+        std::vector<float> sorted = out.picture;
+        std::sort(sorted.begin(), sorted.end(), std::greater<float>());
+        float acc = 0.f;
+        for (float d : sorted) {
+            acc += d;
+            out.picture_level = d;
+            if (acc >= 0.9f * total)
+                break;
+        }
+    }
+
+    static std::atomic<uint64_t> next_serial{ 0 };
+    out.serial = ++next_serial;
     return out;
 }
 

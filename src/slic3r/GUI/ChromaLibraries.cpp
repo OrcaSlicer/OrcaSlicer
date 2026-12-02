@@ -1,6 +1,7 @@
 #include "ChromaLibraries.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstddef>
 #include <functional>
@@ -41,12 +42,14 @@
 #include <wx/valtext.h>
 #include <wx/window.h>
 
+#include "libslic3r/ChromaFrameDesign.hpp"
 #include "libslic3r/ChromaStack.hpp"
 #include "libslic3r/Point.hpp"
 #include "libslic3r/Utils.hpp"
 #include "libslic3r/format.hpp"
 
 #include "AssetGallery.hpp"
+#include "ChromaFrameDesigner.hpp"
 #include "GUI.hpp"
 #include "I18N.hpp"
 #include "Widgets/Button.hpp"
@@ -520,9 +523,82 @@ std::optional<ChromaFrameDef> chroma_frame_parse_file(const std::string &path, A
             def.legacy_profile = legacy->second;
     }
 
+    if (const auto it = root.find("design"); it != root.end()) {
+        ChromaFrameDesign design;
+        if (!chroma_frame_design_from_json(*it, design)) {
+            error = Slic3r::format(_u8L("The frame file %1% names a frame design this version does not know."), name);
+            return std::nullopt;
+        }
+        // The file's own outline and profile win over the recipe: they are what the frame was saved
+        // as, and a later version resolving the same recipe a little differently must not change a
+        // frame somebody already printed. A shipped file may leave them out and be the recipe alone.
+        ChromaFrameDef resolved = def;
+        chroma_frame_apply_design(resolved, design);
+        if (root.find("outline") == root.end()) {
+            def.outline        = resolved.outline;
+            def.corner         = resolved.corner;
+            def.outline_points = resolved.outline_points;
+        }
+        if (root.find("profile") == root.end()) {
+            def.profile        = resolved.profile;
+            def.scaling        = resolved.scaling;
+            def.legacy_profile = resolved.legacy_profile;
+        }
+        def.design = design;
+    }
+
     if (!validate(def, name, error))
         return std::nullopt;
     return def;
+}
+
+void chroma_frame_apply_design(ChromaFrameDef &def, const ChromaFrameDesign &design)
+{
+    using Outline = ChromaFrameDesign::Outline;
+    def.outline_points.clear();
+    def.corner = 0.f;
+    if (design.outline == Outline::Rectangle) {
+        def.corner  = std::clamp(design.corner, 0.f, CHROMA_FRAME_CORNER_MAX);
+        def.outline = def.corner > 0.f ? ChromaFrameOutline::Rounded : ChromaFrameOutline::Rectangle;
+    } else if (design.outline == Outline::Oval)
+        def.outline = ChromaFrameOutline::Ellipse;
+    else {
+        def.outline_points = chroma_frame_design_outline(design);
+        def.outline = def.outline_points.size() >= 3 ? ChromaFrameOutline::Points : ChromaFrameOutline::Rectangle;
+    }
+    def.profile        = chroma_frame_design_profile(design);
+    def.scaling        = ChromaFrameScaling::Stretch;
+    def.legacy_profile = chroma_frame_design_legacy_profile(design);
+    def.design         = design;
+}
+
+ChromaFrameDesign chroma_frame_design_of(const ChromaFrameDef &def)
+{
+    using Outline           = ChromaFrameDesign::Outline;
+    ChromaFrameDesign design = def.design.value_or(ChromaFrameDesign{});
+    if (!def.design) {
+        switch (def.outline) {
+        case ChromaFrameOutline::Rounded:
+            design.outline = Outline::Rectangle;
+            design.corner  = def.corner;
+            break;
+        case ChromaFrameOutline::Ellipse: design.outline = Outline::Oval; break;
+        case ChromaFrameOutline::Points: design.outline = Outline::Custom; break;
+        case ChromaFrameOutline::Rectangle:
+        default: design.outline = Outline::Rectangle; break;
+        }
+        design.section = ChromaFrameDesign::Section::Custom;
+    }
+    if (design.outline == Outline::Custom)
+        design.custom_outline = def.outline_points;
+    // A section kept as drawn is the resolved one, with any flip or lip already in it.
+    if (design.section == ChromaFrameDesign::Section::Custom) {
+        design.custom_profile = def.profile;
+        design.flip           = false;
+        design.lip            = 0.f;
+        design.inner_step     = 0.f;
+    }
+    return design;
 }
 
 // ----------------------------------------------------------------------------------------------
@@ -688,6 +764,28 @@ void draw_frame_section(wxGCDC &gdc, const ChromaFrameDef &def, float width_mm, 
     gdc.DrawLine(on_picture.x, on_picture.y, into.GetRight() - pad, on_picture.y);
 }
 
+void draw_frame_plan(wxGCDC &gdc, const ChromaFrameDef &def, float width_mm, const wxRect &into, int pad,
+                     const wxColour &line, const wxColour &band, const wxColour &picture, const wxColour &accent)
+{
+    const std::vector<Vec2f> edge = chroma_frame_ring(def, THUMB_PICTURE_W_MM, THUMB_PICTURE_H_MM, width_mm, width_mm);
+    const std::vector<Vec2f> hole = chroma_frame_ring(def, THUMB_PICTURE_W_MM, THUMB_PICTURE_H_MM, width_mm, 0.f);
+    if (edge.size() < 3)
+        return;
+    const FitToRect            fit(edge, into, pad);
+    const std::vector<wxPoint> outer = to_device(edge, fit);
+    gdc.SetBrush(wxBrush(band));
+    gdc.SetPen(wxPen(line, 1));
+    gdc.DrawPolygon(int(outer.size()), outer.data());
+    if (hole.size() >= 3) {
+        // The picture as a hole in the band: the frame is the part that is left, which is what the
+        // drawing has to show.
+        const std::vector<wxPoint> inner = to_device(hole, fit);
+        gdc.SetBrush(wxBrush(picture));
+        gdc.SetPen(wxPen(accent, 1));
+        gdc.DrawPolygon(int(inner.size()), inner.data());
+    }
+}
+
 // "No frame": the picture's edge with nothing around it, dashed because there is nothing there. Drawn
 // rather than written, so the None cell reads as one of the frames rather than as a button that
 // wandered into the grid.
@@ -737,25 +835,7 @@ wxBitmap chroma_frame_thumbnail(const ChromaFrameDef &def, const AssetThumbnailS
         const wxRect section(0, split, size.x, size.y - split);
 
         // ---- Plan: the plate's edge, with the picture's own boundary inside it ----
-        const std::vector<Vec2f> edge = chroma_frame_ring(def, THUMB_PICTURE_W_MM, THUMB_PICTURE_H_MM, def.width_mm,
-                                                          def.width_mm);
-        const std::vector<Vec2f> hole = chroma_frame_ring(def, THUMB_PICTURE_W_MM, THUMB_PICTURE_H_MM, def.width_mm,
-                                                          0.f);
-        if (edge.size() >= 3) {
-            const FitToRect           fit(edge, plan, pad);
-            const std::vector<wxPoint> outer = to_device(edge, fit);
-            gdc.SetBrush(wxBrush(band));
-            gdc.SetPen(wxPen(line, 1));
-            gdc.DrawPolygon(int(outer.size()), outer.data());
-            if (hole.size() >= 3) {
-                // The picture as a hole in the band: the frame is the part that is left, which is what
-                // the drawing has to show.
-                const std::vector<wxPoint> inner = to_device(hole, fit);
-                gdc.SetBrush(wxBrush(picture));
-                gdc.SetPen(wxPen(accent, 1));
-                gdc.DrawPolygon(int(inner.size()), inner.data());
-            }
-        }
+        draw_frame_plan(gdc, def, def.width_mm, plan, pad, line, band, picture, accent);
 
         gdc.SetPen(wxPen(band, 1));
         gdc.DrawLine(pad, split, size.x - pad, split);
@@ -765,6 +845,33 @@ wxBitmap chroma_frame_thumbnail(const ChromaFrameDef &def, const AssetThumbnailS
     }
     mdc.SelectObject(wxNullBitmap); // the bitmap cannot be handed on while it is still selected
     return bitmap;
+}
+
+wxColour chroma_frame_ink(ChromaFrameInk ink)
+{
+    switch (ink) {
+    case ChromaFrameInk::Line: return StateColor::darkModeColorFor(FRAME_LINE_COLOUR);
+    case ChromaFrameInk::Band: return StateColor::darkModeColorFor(FRAME_BAND_COLOUR);
+    case ChromaFrameInk::Picture: return StateColor::darkModeColorFor(FRAME_PICTURE_COLOUR);
+    case ChromaFrameInk::Accent: return StateColor::darkModeColorFor(FRAME_ACCENT_COLOUR);
+    case ChromaFrameInk::Card: return StateColor::darkModeColorFor(FRAME_CARD_COLOUR);
+    case ChromaFrameInk::Dim: return StateColor::darkModeColorFor(FRAME_DIM_COLOUR);
+    }
+    return StateColor::darkModeColorFor(FRAME_LINE_COLOUR);
+}
+
+void chroma_draw_frame_plan(wxGCDC &gdc, const ChromaFrameDef &def, float width_mm, const wxRect &into, int pad)
+{
+    draw_frame_plan(gdc, def, width_mm, into, pad, chroma_frame_ink(ChromaFrameInk::Line),
+                    chroma_frame_ink(ChromaFrameInk::Band), chroma_frame_ink(ChromaFrameInk::Picture),
+                    chroma_frame_ink(ChromaFrameInk::Accent));
+}
+
+void chroma_draw_frame_section(wxGCDC &gdc, const ChromaFrameDef &def, float width_mm, float rise_mm,
+                               const wxRect &into, int pad)
+{
+    draw_frame_section(gdc, def, width_mm, rise_mm, into, pad, chroma_frame_ink(ChromaFrameInk::Line),
+                       chroma_frame_ink(ChromaFrameInk::Band), chroma_frame_ink(ChromaFrameInk::Accent));
 }
 
 namespace {
@@ -822,6 +929,8 @@ std::vector<AssetCategory> ChromaFrameLibrary::categories() const
         { "classic", _L("Classic") },
         { "mouldings", _L("Mouldings") },
         { "gallery", _L("Gallery") },
+        // TRN A section of the ChromaStack frame gallery: frames whose plate is a shape of its own (a circle, an arch, a heart) rather than the picture's rectangle.
+        { "shapes", _L("Shapes") },
     };
 
     std::vector<AssetCategory> out;
@@ -1006,6 +1115,90 @@ bool ChromaFrameLibrary::remove(const AssetEntry &entry, std::string &error)
     return true;
 }
 
+namespace {
+
+// A file name for a frame the user named: the letters and digits of its name, lower case, and
+// underscores for everything else, so the id it becomes is readable in a project and safe on every
+// file system. A name with nothing usable in it is "frame".
+std::string frame_file_stem(const wxString &name)
+{
+    std::string stem;
+    for (const char c : into_u8(name)) {
+        const unsigned char u = static_cast<unsigned char>(c);
+        if (u < 128 && std::isalnum(u))
+            stem += char(std::tolower(u));
+        else if (!stem.empty() && stem.back() != '_')
+            stem += '_';
+    }
+    while (!stem.empty() && stem.back() == '_')
+        stem.pop_back();
+    return stem.empty() ? std::string("frame") : stem;
+}
+
+} // namespace
+
+std::optional<std::string> ChromaFrameLibrary::save(const ChromaFrameDef &def, const std::string &replace_id,
+                                                    std::string &error)
+{
+    const std::string dir = chroma_user_frame_dir();
+    if (dir.empty()) {
+        error = _u8L("Could not create the folder for your own frames.");
+        return std::nullopt;
+    }
+
+    boost::filesystem::path dest;
+    if (const ChromaFrameDef *old = replace_id.empty() ? nullptr : find(replace_id);
+        old != nullptr && inside(old->path, dir))
+        dest = old->path;
+    else {
+        // Unique as an id as well as a file name, for the same reasons as add_from_file().
+        const std::string base = frame_file_stem(def.name);
+        std::string       stem = base;
+        for (int i = 2; find(stem) != nullptr || stem == CHROMA_FRAME_NONE_ID; ++i)
+            stem = base + "_" + std::to_string(i);
+        dest = unique_path(dir, stem, ".json");
+    }
+
+    nlohmann::json root;
+    root["chroma_frame"] = CHROMA_FRAME_FORMAT_VERSION;
+    root["name"]         = into_u8(def.name);
+    root["width_mm"]     = def.width_mm;
+    root["rise_mm"]      = def.rise_mm;
+    const auto points    = [](const std::vector<Vec2f> &in) {
+        nlohmann::json out = nlohmann::json::array();
+        for (const Vec2f &p : in)
+            out.push_back({ p.x(), p.y() });
+        return out;
+    };
+    nlohmann::json outline;
+    for (const auto &[keyword, shape] : outline_keywords())
+        if (shape == def.outline)
+            outline["shape"] = keyword;
+    if (def.outline == ChromaFrameOutline::Rounded)
+        outline["corner"] = def.corner;
+    if (def.outline == ChromaFrameOutline::Points)
+        outline["points"] = points(def.outline_points);
+    root["outline"]         = outline;
+    root["profile"]         = points(def.profile);
+    root["profile_scaling"] = def.scaling == ChromaFrameScaling::Proportional ? "proportional" : "stretch";
+    for (const auto &[keyword, profile] : legacy_profiles())
+        if (profile == def.legacy_profile)
+            root["legacy_profile"] = keyword;
+    if (def.design)
+        chroma_frame_design_to_json(*def.design, root["design"]);
+
+    boost::nowide::ofstream ofs(dest.string(), std::ios::binary | std::ios::trunc);
+    ofs << root.dump(2) << "\n";
+    ofs.close();
+    if (!ofs) {
+        BOOST_LOG_TRIVIAL(error) << "Could not write the frame " << dest.string();
+        error = _u8L("The frame file could not be written.");
+        return std::nullopt;
+    }
+    scan();
+    return dest.stem().string();
+}
+
 // ----------------------------------------------------------------------------------------------
 // The two calls a card makes
 // ----------------------------------------------------------------------------------------------
@@ -1156,6 +1349,19 @@ public:
         upper->Add(m_section, 0, wxALIGN_TOP | wxLEFT, FromDIP(14));
         sizer->Add(upper, 0, wxEXPAND);
 
+        // Making a frame of one's own starts from the frames on the screen: a new one from a plain
+        // moulding, or a copy of the one selected, opened in the designer where every change is drawn.
+        auto *own = new wxBoxSizer(wxHORIZONTAL);
+        auto *make = new Button(this, _L("New frame"));
+        make->SetStyle(ButtonStyle::Regular, ButtonType::Window);
+        make->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { design(false); });
+        own->Add(make, 0, wxRIGHT, FromDIP(8));
+        m_edit = new Button(this, _L("Edit a copy"));
+        m_edit->SetStyle(ButtonStyle::Regular, ButtonType::Window);
+        m_edit->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { design(true); });
+        own->Add(m_edit, 0);
+        sizer->Add(own, 0, wxTOP, FromDIP(12));
+
         auto *svg = new Button(this, _L("Cut the plate to an SVG outline"));
         svg->SetStyle(ButtonStyle::Regular, ButtonType::Expanded);
         svg->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { choose_svg(); });
@@ -1186,6 +1392,11 @@ public:
         m_width->Enable(def != nullptr);
         m_rise->Enable(def != nullptr);
         m_section->set_frame(def, m_width_mm, m_rise_mm);
+        // One of the user's own frames is edited where it is, so the projects wearing it follow; a
+        // shipped one is copied first.
+        m_edit->SetLabel(def != nullptr && def->origin == AssetOrigin::User ? _L("Edit") : _L("Edit a copy"));
+        m_edit->Enable(def != nullptr);
+        Layout();
     }
 
     // Reads both fields, for a caller about to take the numbers: a field can be left mid-edit, and on
@@ -1266,6 +1477,32 @@ private:
         write_field(m_rise);
     }
 
+    void design(bool from_selection)
+    {
+        const ChromaFrameDef *def = from_selection && !m_frame_id.empty() ?
+                                        ChromaFrameLibrary::instance().find(m_frame_id) :
+                                        nullptr;
+        if (from_selection && def == nullptr)
+            return;
+        const bool                          replace = def != nullptr && def->origin == AssetOrigin::User;
+        const std::optional<ChromaFrameDef> made    = design_chroma_frame(wxGetTopLevelParent(this), def, replace);
+        if (!made)
+            return;
+        // Saved here and the gallery reloaded straight after: the save rescans the library, and the
+        // grid must not paint from the entries it held before that.
+        std::string                      error;
+        const std::optional<std::string> id = ChromaFrameLibrary::instance().save(*made, replace ? def->id : std::string{},
+                                                                                  error);
+        if (!id) {
+            show_error(this, error);
+            return;
+        }
+        // The frame was just drawn at the size it was designed for, so it arrives with it.
+        m_seed_width = m_seed_rise = true;
+        if (auto *gallery = dynamic_cast<AssetGallery *>(wxGetTopLevelParent(this)); gallery != nullptr)
+            gallery->reload(*id);
+    }
+
     void choose_svg()
     {
         wxFileDialog dialog(this, _L("Choose the outline to cut the plate to"), wxEmptyString, wxEmptyString,
@@ -1284,6 +1521,7 @@ private:
     ::TextInput            *m_width   = nullptr;
     ::TextInput            *m_rise    = nullptr;
     ChromaFrameSectionView *m_section = nullptr;
+    Button                 *m_edit    = nullptr;
 
     std::string m_frame_id; // empty for no frame
     std::string m_svg_path;
@@ -1294,6 +1532,21 @@ private:
 };
 
 } // namespace
+
+const ChromaFrameDef *chroma_start_frame()
+{
+    // The plain bevel: a frame that reads as one without competing with the picture. The first
+    // built-in stands in if a library ever ships without it.
+    const ChromaFrameDef *first = nullptr;
+    for (const ChromaFrameDef &def : ChromaFrameLibrary::instance().definitions())
+        if (def.origin == AssetOrigin::BuiltIn) {
+            if (def.id == "bevel")
+                return &def;
+            if (first == nullptr)
+                first = &def;
+        }
+    return first;
+}
 
 ChromaFramePick pick_chroma_frame(wxWindow *parent, const std::string &selected_id, float width_mm, float rise_mm)
 {

@@ -1,0 +1,19 @@
+{
+  "chroma_frame": 1,
+  "name": "Gallery ogee",
+  "category": "classic",
+  "width_mm": 16.0,
+  "rise_mm": 5.0,
+  "profile_scaling": "stretch",
+  "design": {
+    "outline": "rectangle",
+    "corner": 0.0,
+    "aspect": 1.0,
+    "section": "ogee",
+    "curve": 0.5,
+    "count": 1,
+    "flip": false,
+    "lip": 0.15,
+    "inner_step": 0.12
+  }
+}

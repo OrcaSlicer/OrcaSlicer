@@ -1708,6 +1708,160 @@ TEST_CASE("Lab brightness on a grayscale image stays an ordered curve", "[Textur
     CHECK(apply_texture_adjustments(src, rgb_mode).pixels != out.pixels);
 }
 
+TEST_CASE("an empty remap list leaves the adjustment an identity", "[TextureDisplacement]")
+{
+    TextureAdjustments adj;
+    CHECK(adj.remaps.empty());
+    CHECK(adj.identity());
+    const DecodedHeightTexture src = make_rgb_flat(120, 160, 210);
+    CHECK(apply_texture_adjustments(src, adj).rgb == src.rgb);
+
+    adj.remaps.push_back(TextureColorRemap{ { 1, 2, 3 }, { 4, 5, 6 }, 10.f });
+    CHECK_FALSE(adj.identity());
+    TextureAdjustments other = adj;
+    CHECK(other == adj);
+    other.remaps[0].tolerance = 11.f;
+    CHECK(other != adj);
+}
+
+TEST_CASE("a remap turns its source colour into exactly its target colour", "[TextureDisplacement]")
+{
+    const DecodedHeightTexture src = make_rgb_flat(170, 200, 230);
+    TextureAdjustments         adj;
+    adj.remaps.push_back(TextureColorRemap{ { 170, 200, 230 }, { 30, 70, 180 }, 15.f });
+    const DecodedHeightTexture out = apply_texture_adjustments(src, adj);
+    REQUIRE(out.has_color());
+    for (size_t i = 0; i < out.rgb.size(); i += 3) {
+        REQUIRE(out.rgb[i] == 30);
+        REQUIRE(out.rgb[i + 1] == 70);
+        REQUIRE(out.rgb[i + 2] == 180);
+    }
+    // The height follows the new colour.
+    CHECK(out.pixels[0] == uint8_t(std::lround(0.299 * 30 + 0.587 * 70 + 0.114 * 180)));
+}
+
+TEST_CASE("colours out of a remap's reach stay byte for byte as they were", "[TextureDisplacement]")
+{
+    // A strip of the remapped colour and a strip of a far one, both with a little texture of their own.
+    DecodedHeightTexture src = make_rgb_flat(0, 0, 0, 16, 4);
+    for (int x = 0; x < src.width; ++x)
+        for (int y = 0; y < src.height; ++y) {
+            const size_t i = (size_t(y) * size_t(src.width) + size_t(x)) * 3;
+            if (x < 8) {
+                src.rgb[i] = uint8_t(170 + y), src.rgb[i + 1] = 200, src.rgb[i + 2] = 230;
+            } else {
+                src.rgb[i] = uint8_t(200 + y), src.rgb[i + 1] = 60, src.rgb[i + 2] = 40;
+            }
+        }
+    std::vector<uint8_t> rgb = src.rgb;
+    apply_texture_color_remaps(rgb.data(), size_t(src.width) * size_t(src.height),
+                               { TextureColorRemap{ { 170, 200, 230 }, { 30, 70, 180 }, 15.f } });
+    for (int x = 0; x < src.width; ++x)
+        for (int y = 0; y < src.height; ++y) {
+            const size_t i = (size_t(y) * size_t(src.width) + size_t(x)) * 3;
+            if (x < 8) {
+                REQUIRE(rgb[i + 2] < 200); // moved towards the deeper blue
+            } else {
+                REQUIRE(rgb[i] == src.rgb[i]);
+                REQUIRE(rgb[i + 1] == src.rgb[i + 1]);
+                REQUIRE(rgb[i + 2] == src.rgb[i + 2]);
+            }
+        }
+}
+
+TEST_CASE("a remap moves near colours fully and fades out smoothly towards its tolerance", "[TextureDisplacement]")
+{
+    const TextureColorRemap remap{ { 128, 128, 128 }, { 128, 128, 128 }, 20.f };
+    CHECK_THAT(texture_color_remap_weight(remap, { 128, 128, 128 }), Catch::Matchers::WithinAbs(1.f, 1e-6f));
+
+    // Walk away from the source along the grey axis and record the weight against the distance.
+    float previous = 1.f;
+    bool  saw_partial = false;
+    for (int v = 128; v <= 255; ++v) {
+        const std::array<uint8_t, 3> c{ uint8_t(v), uint8_t(v), uint8_t(v) };
+        const float d = texture_color_difference(remap.from, c);
+        const float w = texture_color_remap_weight(remap, c);
+        REQUIRE(w <= previous + 1e-6f); // never rises with distance
+        if (d <= 0.5f * remap.tolerance)
+            REQUIRE_THAT(w, Catch::Matchers::WithinAbs(1.f, 1e-6f));
+        if (d >= remap.tolerance)
+            REQUIRE_THAT(w, Catch::Matchers::WithinAbs(0.f, 1e-6f));
+        if (w > 0.05f && w < 0.95f)
+            saw_partial = true;
+        previous = w;
+    }
+    CHECK(saw_partial);
+
+    // A texel half way into the falloff is moved part of the way: between where it was and where the
+    // full shift would have put it.
+    const TextureColorRemap darken{ { 128, 128, 128 }, { 60, 60, 60 }, 20.f };
+    std::array<uint8_t, 3> probe{ 128, 128, 128 };
+    for (int v = 129; v <= 255; ++v) {
+        const std::array<uint8_t, 3> c{ uint8_t(v), uint8_t(v), uint8_t(v) };
+        const float w = texture_color_remap_weight(darken, c);
+        if (w > 0.3f && w < 0.7f) {
+            probe = c;
+            break;
+        }
+    }
+    REQUIRE(probe[0] != 128);
+    std::array<uint8_t, 3> moved = probe;
+    apply_texture_color_remaps(moved.data(), 1, { darken });
+    CHECK(moved[0] < probe[0]);
+    CHECK(moved[0] > 60);
+}
+
+TEST_CASE("a remap keeps the shading inside the region it moves", "[TextureDisplacement]")
+{
+    // A light sky gradient: after the remap it is a deeper blue, still lighter at one end than the other.
+    std::vector<uint8_t> rgb;
+    for (int i = 0; i < 6; ++i) {
+        rgb.push_back(uint8_t(160 + 2 * i));
+        rgb.push_back(uint8_t(195 + 2 * i));
+        rgb.push_back(uint8_t(230 + 2 * i));
+    }
+    apply_texture_color_remaps(rgb.data(), 6, { TextureColorRemap{ { 165, 200, 235 }, { 40, 80, 190 }, 30.f } });
+    for (int i = 1; i < 6; ++i) {
+        const int prev = rgb[size_t(i - 1) * 3] + rgb[size_t(i - 1) * 3 + 1] + rgb[size_t(i - 1) * 3 + 2];
+        const int cur  = rgb[size_t(i) * 3] + rgb[size_t(i) * 3 + 1] + rgb[size_t(i) * 3 + 2];
+        REQUIRE(cur > prev);
+        REQUIRE(rgb[size_t(i) * 3 + 2] < 230);
+    }
+}
+
+TEST_CASE("a remap gives a grayscale picture colour", "[TextureDisplacement]")
+{
+    const DecodedHeightTexture src = make_gray_ramp();
+    REQUIRE_FALSE(src.has_color());
+    TextureAdjustments adj;
+    adj.remaps.push_back(TextureColorRemap{ { 0, 0, 0 }, { 200, 0, 0 }, 10.f });
+    const DecodedHeightTexture out = apply_texture_adjustments(src, adj);
+    REQUIRE(out.has_color());
+    CHECK(out.rgb[0] == 200);
+    CHECK(out.rgb[1] == 0);
+}
+
+TEST_CASE("colour remaps are not something a project file can carry", "[TextureDisplacement]")
+{
+    // Like the rest of TextureAdjustments, a remap is the state of an open panel: Keep writes it into a
+    // new picture, which is what the project saves. So a project from before remaps existed and one
+    // saved with a remap being tried both load with none.
+    std::vector<TextureDisplacementLayer> layers(1);
+    layers[0].slot = 0;
+    layers[0].preview_adjust.remaps.push_back(TextureColorRemap{ { 1, 2, 3 }, { 4, 5, 6 }, 10.f });
+
+    TextureDisplacementOptions options;
+    const std::string          json = texture_displacement_layers_to_json(layers, options);
+    CHECK(json.find("remap") == std::string::npos);
+
+    std::vector<TextureDisplacementLayer> read_layers;
+    TextureDisplacementOptions            read_options;
+    REQUIRE(texture_displacement_layers_from_json(json, read_layers, read_options));
+    REQUIRE(read_layers.size() == 1);
+    CHECK(read_layers[0].preview_adjust.remaps.empty());
+    CHECK(read_layers[0].preview_adjust.identity());
+}
+
 TEST_CASE("the adjustment blur radius ramps from zero and stays under its cost cap", "[TextureDisplacement]")
 {
     CHECK_THAT(adjustment_blur_radius(0.f, 512, 512), Catch::Matchers::WithinAbs(0.f, 1e-6f));
@@ -4012,4 +4166,197 @@ TEST_CASE("blurring a palette-exact image makes it a photograph", "[PaletteExact
     adjust = TextureAdjustments{};
     adjust.sharpness = 0.5f;
     CHECK_FALSE(apply_texture_adjustments(tex, adjust).palette_exact);
+}
+
+// ---- Reducing the colours -----------------------------------------------------------------------
+
+// Four flat fills in quadrants, every texel a few units off its fill as a JPEG leaves them: thousands of
+// colours, of which four are meant.
+static DecodedHeightTexture noisy_four_fills(int w = 64, int h = 64)
+{
+    const uint8_t        fill[4][3] = { { 40, 140, 60 }, { 210, 40, 40 }, { 20, 20, 20 }, { 240, 240, 235 } };
+    DecodedHeightTexture tex;
+    tex.width  = w;
+    tex.height = h;
+    tex.rgb.resize(size_t(w) * size_t(h) * 3);
+    tex.pixels.resize(size_t(w) * size_t(h));
+    uint32_t state = 2024u;
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            const int    q  = (y < h / 2 ? 0 : 2) + (x < w / 2 ? 0 : 1);
+            const size_t px = size_t(y) * size_t(w) + size_t(x);
+            for (int c = 0; c < 3; ++c) {
+                state = state * 1103515245u + 12345u;
+                tex.rgb[px * 3 + size_t(c)] = uint8_t(std::clamp(int(fill[q][c]) + int((state >> 16) % 7u) - 3, 0, 255));
+            }
+            tex.pixels[px] = tex.rgb[px * 3 + 1];
+        }
+    return tex;
+}
+
+TEST_CASE("Reducing the colours leaves the picture with no more than were asked for", "[TextureAdjustments]")
+{
+    const DecodedHeightTexture tex = noisy_four_fills();
+    REQUIRE(distinct_colors(tex).size() > 100);
+    REQUIRE_FALSE(tex.palette_exact);
+
+    TextureAdjustments adjust;
+    adjust.colors                  = 4;
+    const DecodedHeightTexture out = apply_texture_adjustments(tex, adjust);
+    // One colour per fill, so each quadrant is flat again, and the picture is artwork from here on.
+    REQUIRE(distinct_colors(out).size() == 4);
+    REQUIRE(out.palette_exact);
+    for (const auto [x, y] : { std::pair{ 0, 0 }, std::pair{ 40, 0 }, std::pair{ 0, 40 }, std::pair{ 40, 40 } }) {
+        const size_t corner = size_t(y) * 64 + size_t(x);
+        for (int dy = 0; dy < 20; ++dy)
+            for (int dx = 0; dx < 20; ++dx) {
+                const size_t px = corner + size_t(dy) * 64 + size_t(dx);
+                REQUIRE(std::equal(out.rgb.begin() + std::ptrdiff_t(px * 3), out.rgb.begin() + std::ptrdiff_t(px * 3 + 3),
+                                   out.rgb.begin() + std::ptrdiff_t(corner * 3)));
+            }
+    }
+    // The height is the reduced colour's, like every other adjustment's.
+    for (size_t i = 0; i < out.pixels.size(); ++i)
+        REQUIRE(int(out.pixels[i]) == int(std::lround(0.299 * out.rgb[i * 3] + 0.587 * out.rgb[i * 3 + 1] +
+                                                      0.114 * out.rgb[i * 3 + 2])));
+
+    // Fewer asked for than there are fills: fewer come back.
+    adjust.colors = 2;
+    REQUIRE(distinct_colors(apply_texture_adjustments(tex, adjust)).size() == 2);
+    // And the same picture always reduces to the same palette.
+    REQUIRE(apply_texture_adjustments(tex, adjust).rgb == apply_texture_adjustments(tex, adjust).rgb);
+}
+
+TEST_CASE("A reduction below two colours is no reduction", "[TextureAdjustments]")
+{
+    TextureAdjustments adjust;
+    adjust.colors  = 1;
+    adjust.cleanup = 3;
+    REQUIRE(adjust.identity());
+    const DecodedHeightTexture tex = noisy_four_fills();
+    REQUIRE(apply_texture_adjustments(tex, adjust).rgb == tex.rgb);
+}
+
+TEST_CASE("A grayscale picture is reduced to grey levels and stays grayscale", "[TextureAdjustments]")
+{
+    DecodedHeightTexture tex;
+    tex.width  = 256;
+    tex.height = 4;
+    for (int y = 0; y < tex.height; ++y)
+        for (int x = 0; x < tex.width; ++x)
+            tex.pixels.push_back(uint8_t(x));
+    TextureAdjustments adjust;
+    adjust.colors                  = 3;
+    const DecodedHeightTexture out = apply_texture_adjustments(tex, adjust);
+    REQUIRE_FALSE(out.has_color());
+    REQUIRE(distinct_colors(out).size() == 3);
+    REQUIRE(out.palette_exact);
+    // A ramp, so the levels come out in the order of the texels.
+    REQUIRE(std::is_sorted(out.pixels.begin(), out.pixels.begin() + tex.width));
+}
+
+TEST_CASE("Cleaning up takes a stray texel to its surroundings and keeps a band three wide", "[TextureAdjustments]")
+{
+    constexpr int        w = 16, h = 16;
+    std::vector<uint8_t> rgb(size_t(w) * size_t(h) * 3, 255);
+    const auto paint = [&rgb](int x, int y) {
+        for (int c = 0; c < 3; ++c)
+            rgb[(size_t(y) * size_t(w) + size_t(x)) * 3 + size_t(c)] = 0;
+    };
+    paint(3, 3); // a speck
+    for (int y = 8; y < 11; ++y)
+        for (int x = 0; x < w; ++x)
+            paint(x, y); // an outline
+    clean_palette_specks(rgb.data(), w, h, 1);
+    REQUIRE(rgb[(3 * size_t(w) + 3) * 3] == 255);
+    for (int y = 8; y < 11; ++y)
+        for (int x = 1; x < w - 1; ++x)
+            REQUIRE(rgb[(size_t(y) * size_t(w) + size_t(x)) * 3] == 0);
+}
+
+
+// A needle - three collinear corners - is closed on paper, but a slicer drops it, and then its middle
+// corner sits on the long edge of the face across from it. resolve_t_junctions() drops needles and
+// splits that face at the corner. It must split it at *that* corner only: a flat face meshed in rows
+// has the next row's corners a hundredth of a millimetre off the same edge, and splicing one of those
+// in as well piles extra triangles onto edges that were sound, which is how a bake used to come back
+// with hundreds of "non-manifold edges".
+TEST_CASE("Closing a dropped needle splices in only the corner that lies on the edge", "[TextureDisplacement]")
+{
+    // A diamond in z = 0 with two rows of three corners across its middle, 0.01 mm apart, each row
+    // carrying one needle, closed underneath by a fan to an apex below.
+    indexed_triangle_set its;
+    its.vertices = { Vec3f(1.f, 1.f, 0.f),    Vec3f(2.f, 1.f, 0.f),    Vec3f(3.f, 1.f, 0.f),    // A C B
+                     Vec3f(1.f, 0.99f, 0.f),  Vec3f(2.f, 0.99f, 0.f),  Vec3f(3.f, 0.99f, 0.f),  // D F E
+                     Vec3f(2.f, 2.f, 0.f),    Vec3f(2.f, 0.f, 0.f),                             // X Y
+                     Vec3f(0.f, 0.995f, 0.f), Vec3f(4.f, 0.995f, 0.f),                          // L R
+                     Vec3f(2.f, 1.f, -1.f) };                                                   // Z
+    enum { A, C, B, D, F, E, X, Y, L, R, Z };
+    its.indices = {
+        // Above the rows. A C B under X would be two faces; flipped across C-X it is one face over the
+        // whole row and a needle A C B.
+        { L, A, X }, { A, B, X }, { A, C, B }, { B, R, X },
+        // Between the rows.
+        { L, D, A }, { D, F, C }, { D, C, A }, { F, E, B }, { F, B, C }, { E, R, B },
+        // Below them, with the same flip giving D Y E and the needle E F D.
+        { L, Y, D }, { D, Y, E }, { E, F, D }, { E, Y, R },
+        // The underside.
+        { R, Y, Z }, { X, R, Z }, { L, X, Z }, { Y, L, Z },
+    };
+    // Closed as indexed, needles and all: what a bake hands the repair.
+    REQUIRE(its_num_open_edges(its) == 0);
+
+    const indexed_triangle_set out = TextureBake::to_indexed_triangle_set(
+        TextureBake::resolve_t_junctions(TextureBake::to_soup(its)));
+
+    // Two needles gone, and each of the two faces across from them split in two.
+    CHECK(out.indices.size() == its.indices.size());
+    CHECK(its_num_open_edges(out) == 0);
+    const TextureBake::EdgeDefects defects = TextureBake::count_edge_defects(TextureBake::to_soup(out));
+    CHECK(defects.open == 0);
+    CHECK(defects.non_manifold == 0);
+    for (const stl_triangle_vertex_indices &t : out.indices) {
+        const Vec3f &a = out.vertices[size_t(t[0])];
+        CHECK((out.vertices[size_t(t[1])] - a).cross(out.vertices[size_t(t[2])] - a).norm() > 1e-6f);
+    }
+}
+
+// TEMP-BENCH: decimation at bake scale. Hidden; run with "[.bench]" and BENCH_LEVEL=8|9|10.
+TEST_CASE("TEMP decimate benchmark", "[.bench]")
+{
+    const char *lv    = std::getenv("BENCH_LEVEL");
+    const int   level = lv ? std::atoi(lv) : 8;
+    indexed_triangle_set its = subdivide_mesh_uniform(its_make_cube(40., 40., 40.), 0.f, level);
+    const Vec3f c(20.f, 20.f, 20.f);
+    for (Vec3f &v : its.vertices) {
+        const float h = 0.3f * std::sin(v.x() * 2.f) * std::cos(v.y() * 1.7f) +
+                        (std::sin(v.z() * 0.9f) > 0.f ? 0.4f : 0.f);
+        v += (v - c).normalized() * h;
+    }
+    TextureBake::TriSoup soup = TextureBake::to_soup(its);
+    std::vector<int>     color(soup.triangle_count());
+    for (size_t t = 0; t < color.size(); ++t) {
+        const Vec3f m = (soup.pos[t * 3] + soup.pos[t * 3 + 1] + soup.pos[t * 3 + 2]) / 3.f;
+        color[t]      = int(m.x() > 20.f) + 2 * int(std::sin(m.y() * 0.5f) > 0.f);
+    }
+    const size_t target = soup.triangle_count() * 15 / 100;
+    const auto   t0     = std::chrono::steady_clock::now();
+    const TextureBake::DecimateResult res = TextureBake::decimate(soup, target, true, 0.003, {}, {}, color);
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+
+    const indexed_triangle_set out = TextureBake::to_indexed_triangle_set(res.geometry);
+    const auto tree = AABBTreeIndirect::build_aabb_tree_over_indexed_triangle_set(out.vertices, out.indices);
+    double sum = 0., mx = 0.;
+    size_t n = 0;
+    for (size_t i = 0; i < soup.pos.size(); i += 37, ++n) {
+        size_t hit;
+        Vec3f  hp;
+        const double d = std::sqrt(double(AABBTreeIndirect::squared_distance_to_indexed_triangle_set(
+            out.vertices, out.indices, tree, soup.pos[i], hit, hp)));
+        sum += d;
+        mx = std::max(mx, d);
+    }
+    std::printf("BENCH in=%zu target=%zu out=%zu open_edges=%zu  %.0f ms  dev mean=%.5f max=%.4f  detail=%d\n",
+                soup.triangle_count(), target, res.geometry.triangle_count(), its_num_open_edges(out), ms,
+                sum / double(n), mx, int(res.target_cost_detail));
 }

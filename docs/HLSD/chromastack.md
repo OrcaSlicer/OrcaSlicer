@@ -154,7 +154,14 @@ Optional Floyd-Steinberg error diffusion, serpentine, trades the bands a photogr
 sky or a cheek for fine stipple. Off by default, since stipple is the artifact rather than the cure
 for flat-coloured artwork - and forced off for artwork whatever the setting says, since the decode
 can tell a palette-exact picture from a photograph (`DecodedHeightTexture::palette_exact`) and such a
-picture is also resampled nearest-neighbour so its edges stay hard. The diffusion works at a cell
+picture is also resampled nearest-neighbour so its edges stay hard. Artwork saved with lossy
+compression counts too: a JPEG scatters each fill into thousands of colours a few units apart and
+rings along every edge, so the decode takes it for a photograph, and solved as it is the noise lands
+on neighbouring heights and pits fills that should print flat. `chroma_find_fills()` recognises such a
+picture - nearly every texel close to one of a few colours that lie far apart, where a photograph or
+a material texture that clusters as tightly does so into colours that run into one another - and the
+solve puts every texel near a fill back on it before matching. A picture the user blurred is left
+alone, since soft edges are then what was asked for. The diffusion works at a cell
 sized from the extrusion width rather than per texel: a one-texel column is dropped by the slicer, so
 a per-texel dither promises a colour the print cannot make.
 
@@ -200,6 +207,21 @@ So everything downstream needs no changes at all and knows nothing about colour 
 means the solve writes `depth_mm` (the relief is exactly as tall as the layers above the base) and
 pins `invert`, `midlevel` and `smoothing`: blurring a solved height map moves its steps off the
 layer boundaries they were solved for.
+
+Two things downstream do know. The displacement rounds a ChromaStack layer's height sample to a
+whole number of print layers (`sample_layer_height()`). The height map holds whole layers only, but a
+bilinear tap between two terraces reads a height part way between them, and the colour of a printed
+point is decided by which layer top its surface clears. On a slope those part-way heights are where
+the colour changes, and the bake's simplification flattens such a slope into a few large planes,
+whose straight intersections with the layer tops then cut the picture into shards of the wrong
+colour. Rounded, the edge between two levels still follows the bilinear outline, and each side of it
+is a flat terrace the simplification removes without moving any colour; it is also what the slicer
+does with a slope, printing a layer where the surface is above the middle of it.
+
+And the bake's resolution and budget, when left on automatic, are the print's rather than the
+model's: 0.2 mm triangles and 2000 k of them (`recommend_v2_resolution()`). A picture is judged by
+its colours, and those triangles carry an outline as finely as a 0.4 mm nozzle draws one, so the
+panel does not show the Quality controls in this mode.
 
 Colour by filament swap and the layer's own `color_enabled` (one filament per triangle, via
 `mmu_segmentation_facets`) are mutually exclusive, and the panel enforces it. They are two
@@ -579,6 +601,52 @@ the words there - silk, metallic, pearl, starlight and the like are glossy, matt
 and the shader scales the band's highlight by it, brighter and tighter for gloss, dimmer and wider for
 matte.
 
+### In the sliced preview
+
+The sliced preview has a ChromaStack view, offered only for a print holding a picture and the one the
+automatic default opens on for it. The G-code viewer cannot composite light through a column of
+toolpaths, and has no need to: the swaps sit at fixed heights, so the colour a point of the picture
+shows depends only on how tall the print is there, which is what `chroma_palette()` already tabulates.
+`GCodeViewer::load_chroma_regions()` hands libvgcode one `ChromaRegion` per instance of an object with a
+picture: the instance's convex hull in the toolpaths' world coordinates, the object's bottom (lifted
+by a raft), the stack's layer height, the colour of every printed layer, picked as the shader picks
+it, counted from the top for a plate printed picture down, and a grid of square cells over the hull.
+Supports, the skirt, the brim and the tower keep their filament's colour even inside a hull, since
+they are not the picture, and everything outside a hull is drawn as the Filament view draws it. A belt
+print gets no regions, as its toolpaths are drawn through a transform the hulls are not.
+
+Colouring each extrusion by its own layer is right for the side of the print, which is the cut edge of
+the layers, and wrong for the picture. Seen from above, a column of the picture is the topmost
+extrusion over it, and that one extrusion has to carry the colour of the whole column under it, as
+the Texture tool's shader does by walking the stack. So the view separates the two:
+
+- libvgcode matches every vertex to its region and layer once, after a load, and stamps each
+  extrusion of the picture at its own width into its region's grid, keeping the highest layer per cell
+  (the lowest for a plate printed picture down, which is seen from below). That is the surface the
+  picture is seen on, measured from the toolpaths themselves rather than from the height map, so it is
+  what the G-code prints.
+- `GCodeViewer::update_chroma_fields()` stops that surface at the top layer the slider shows, which is
+  the print as it stood on the bed at that moment: a column taller than that is cut there, and its
+  colour is the palette's for the layers printed so far. It then softens the field by
+  `chroma_scatter_field()`, the same lateral scattering the Texture tool's view applies, with the radius
+  and strength of `chroma_scatter_radius_mm()` and `chroma_scatter_strength()` - functions both views
+  share, taken for the filament on top of the print as far as it has got. The blur is a gaussian of
+  the Texture tool's kernel's second moment, separable on the grid, and counts only cells with print in
+  them, so the edge of a plate does not fade into the bed.
+- libvgcode gives an extrusion at the surface the field's colour of its cell and any extrusion under
+  it its own layer's, so a terrace shows its column and a wall shows its stripes.
+
+The field is worked out again only when the slider's top layer moves and the view is the ChromaStack
+one, and the grid is sized to stay under about 400 000 cells, which keeps a slider step to a blur and
+one upload of the colours. The radius and strength for every height the print can be stopped at are
+worked out at load.
+
+The toolpaths are drawn as ridges, whose facets light a top surface in stripes a line wide and darken
+it overall. In this view the upper half of every extrusion is lit as if it were level, so the top of
+the print reads as the surface it is on a real print and the picture's colours are seen as they are,
+while the underside keeps its shape and the walls still show their layers. Only this view does that,
+and only for a print with a picture.
+
 ### Glow and colour shift
 
 A filament can have one secondary effect, as in HueForge: glow in the dark, or a colour that shifts
@@ -757,6 +825,92 @@ filaments can be made before the face is. For a picture painted onto
 a model the base follows that face (`chroma_follow_face()`), every frame and whichever step is open,
 since the paint can change on any of them.
 
+The filaments follow the project the same way. A stack starts with every filament the project has,
+and remembers how many that was (`ChromaStack::filaments_seen`). A filament loaded afterwards is put
+on top of the stack as a band of the average depth and the picture is solved again
+(`chroma_follow_filaments()`). Only filaments numbered from the remembered count up are new, so a
+band the user took out of the stack stays out; a filament removed from the project only lowers the
+count, and its band stays on the card for the user to replace. A stack saved before the count
+existed reads it as 0 and takes the current number without adding anything.
+
+### Looking at it closely
+
+The card's comparison is the width of the panel, which is too small to tell whether a face is still
+the face. Double-clicking it, or its corner button, opens the same split view in a window of its own
+(`ChromaCompareFrame`): an ordinary top-level window that can be maximised or moved to a second
+screen and left there. It draws the picture and the prediction at the solve's resolution, the
+picture downscaled to match, so both halves of the split are the same grid. The gizmo pushes new
+images into it when a solve lands or the picture or its filter changes, hides it when the layer it
+shows goes away, and destroys it with the tool. It is painted in 2D rather than drawn with GL, so it
+needs no second GL context.
+
+The right side of that split has three views, chosen by tabs along the window's top: the colours the
+solve predicts, the same print lit as it will be seen, and where the picture is out of reach. The lit
+view (`chroma_render_lit()`) is the prediction shaded by the relief the solve wrote: a raking light
+from up and to the left picks out the steps a swap leaves, a band's finish decides how much of a
+highlight its edges throw, and a face-up print shows the extrusion lines of its top layer where the
+grid is fine enough to draw them. None of it changes which colour a column is, so it is drawn over the
+prediction rather than solved into it, and a flat print renders as exactly its prediction. Lit from
+behind, the relief is mostly lost in the light coming through it, and so is most of the shading; face
+down, the picture's face is the build plate's and there is nothing to light but the colours.
+
+The Color analysis window draws the same two sets of colours a second way, on the classic gamut
+diagram: the CIE xy horseshoe of every colour there is. It is the picture people already know as
+"colour gamut", which is why it won over the polar wheel and the a*b* map tried before it. It answers
+one question at a glance, so it holds two regions and one number and nothing else. It shows the part
+of the horseshoe around those regions rather than all of it (`chroma_gamut_view()`): a filament stack
+reaches a small patch around the white point, and drawn whole the diagram spent its area on colours no
+stack comes near. A ring marks white, so the patch can still be placed. The horseshoe is
+dimmed and half greyed so it reads as the map rather than as content, the region the filaments can
+print is a light fill with a white edge, the region the picture needs is amber hatching with an amber
+edge, the part of the picture's region the filaments do not reach is red, and the share of the
+picture out of reach is the number under it. Beside it, the window lists the colours that make up
+that share, grouped by the colour each prints as instead, which is the one thing the diagram cannot
+say; listed one by one, a photograph's hundreds of small bins were a column of near-identical colours
+at a percent or two each.
+Hue against lightness stays as the second view, because the xy diagram leaves lightness out and that
+view says whether the stack has the tones. When the panel is in its own window the analysis window
+opens over the 3D view, where it has room.
+
+The regions are fields on an 80 by 90 grid over the xy plane (`ChromaGamutMap`), computed by
+`chroma_gamut_map()` at the end of `chroma_diagnose()`, so once per solve on the worker; the gizmo
+turns a map into one texture the first time it draws it, keyed by the map's serial number.
+
+- The reach is the palette's path, consecutive column heights joined by the colours mixed in linear
+  light between them, widened by `CHROMA_DIAG_GOOD_DE`. At one filament order every column height is
+  one colour, so a stack alone prints a path, but a printed picture never shows one height alone: the
+  dither puts neighbouring heights side by side and light scattered sideways in the plastic averages
+  them. The widening is the colour difference the card already calls a good match, so a chromaticity
+  inside the region is one the solve would call matched.
+- The picture's region is its histogram bins spread with a Gaussian two cells wide and weighted by
+  their share, cut at the density that holds nine tenths of the weight, so a photograph's stray
+  highlights do not stretch it. A cell is red where most of the weight on it comes from colours whose
+  nearest printable colour is further than `CHROMA_DIAG_UNREACHABLE_DE`.
+- The number is the share of the picture's weight further than `CHROMA_DIAG_UNREACHABLE_DE` from
+  anything the stack prints, measured on full CIELAB. Not the good-match threshold: a colour printed 5
+  to 15 off is a close match, which the card calls ready to bake, and counting it here put half a
+  photograph out of reach beside a verdict of close enough. The Color analysis window's "out of reach"
+  figure is this number too.
+- Lightness is out of the diagram, and that shapes two things. Every colour is placed by its
+  chromaticity at a reference lightness of L* 50 (`chroma_gamut_xy()`): its a*b* scaled by
+  66 / (L* + 16), which keeps the chromaticity of any colour bright enough to have one and moves a
+  near-black towards the white point, where the eye sees it; placed by its plain chromaticity, a hair
+  of red over black would spread a black filament's reach across the diagram. And a colour with a
+  printable hue but the wrong lightness sits inside the reach on the diagram while the number counts
+  it as out of reach, so it is drawn red inside the light area; the window's text says so.
+
+The Plate step also cuts the 3D preview off at a layer, to walk the print up the stack and see what
+each swap adds, and says which filament that layer is printed in.
+
+### After the tool closes
+
+Outside the Texture tool the Prepare tab draws every part that carries a stack in the colours the
+stack prints, with the same shader and the same stack uniforms as the tool (`ChromaStackView`), over
+the part's own surface. Only once the swaps are on the object: without them the part prints in one
+filament and the colours would be a promise the slicer does not keep. Baked or not makes no
+difference to the rule, because the view is what the print will be: an unbaked face prints flat, and
+shows flat.
+
 ### Saving one
 
 The .3mf stores a texture displacement layer as JSON with its image beside it, and a ChromaStack
@@ -787,6 +941,16 @@ because the steps are layers and the layer height is the user's.
 It is reached from the Calibration menu, which picks the darkest other loaded filament as the base
 and confirms before replacing the plate, and from a ruler beside each band's TD in the card, which
 measures that band's filament and offers to put the result straight into the stack.
+
+A photograph of the printed wedge measures it more closely than an eye can (`ChromaCalibration`,
+reached from "Measure from a photo" beside the ruler). The user marks the wedge's four corners on the
+photo; the steps are sampled through the homography those corners give, and the filament's TD and
+colour are fitted to them through `chroma_palette()` itself, so the measurement and the solve share
+one model. TD needs no reference at all: a camera's gain scales the whole curve of step colours and
+TD is its shape. The colour does need one, and the wedge offers the base where it still shows through
+the thinnest steps, or a white disc the user marks on paper beside the print, which is the strongest
+and the only one that works over a black base. Where neither settles a channel, the preset's colour
+does, and the result says so, so a colour that was not measured is never written back as if it were.
 
 The other way to get the number is that somebody else measured it. A shipped table
 (`resources/filament_td`) is matched on vendor **and** colour, because a transmission distance is a
@@ -883,13 +1047,23 @@ than it would in a photo editor, because a stack reaches a limited set of colour
 picture towards what it can reach is often the difference between a print that resembles it and one
 that does not.
 
+Two more reduce the number of colours, last, after the others. Colors is a k-means to at most that
+many colours (`quantize_palette()`), run over a histogram of the picture so it follows the slider on
+any size of picture and is seeded the same way every time, so one picture always gives one palette.
+Clean up is a few passes of a 3x3 majority filter, for the stray texels left along an edge where
+compression ringing fell nearer a third colour; its passes are counted at the picture's own size, so
+the panel's reduced preview is not cleaned harder than the picture it stands for. They exist for flat
+artwork saved as JPEG, which the automatic fill search above handles when it is clear enough to judge.
+These are for when it is not, or when the user wants fewer colours than the drawing has. A reduced
+picture holds at most `PALETTE_EXACT_MAX_COLORS`, so it is palette-exact and is solved as artwork.
+
 Above the sliders sit filters, which are the same adjustments as one named thing. A phone camera
 offers them for a reason: the decision is made by looking rather than by understanding what contrast
 does to a palette of thirty colours, so each filter is shown as a thumbnail of *this* picture under
 it. They are chosen for what a filament print needs - more bite, fewer colours, opened shadows,
 removed speckle, no colour at all - rather than for a look.
 
-The filters are on the card itself, on its first step, as a grid of those thumbnails, because most
+The filters are on the card itself, on its Picture step, as a grid of those thumbnails, because most
 pictures want one and nobody has to understand a slider to pick it. Picking one tries it: the solve
 reads the picture through the filter (`chroma_live_adjust()`), so the prediction beside the picture
 answers at once. The filter goes to the solve rather than to the layer's own preview adjustment,
@@ -898,6 +1072,28 @@ the solve wrote - adjusting that would sharpen the answer rather than the questi
 Undo drops it, and the sliders under the filters take it from there, on the card as well. Until it is
 kept or dropped, a filter lives in this panel and nowhere else, so the readiness line says so and Bake
 waits for it: a bake would print it, and the project would reopen on the picture without it.
+
+Colour remaps change one colour of the picture into another: a pale sky into a deeper blue, or a
+colour the filaments cannot reach into one they can. Each is a source colour, a target and a reach
+(`TextureColorRemap`), measured as a CIE76 colour difference so that it reaches as far in a dark
+part of the picture as in a light one. Within half the reach a texel moves fully, and beyond that the
+move fades out smoothly, so an edge or a gradient that leaves the matched region bends rather than
+breaks. The move is the shift from source to target in Lab, added to each texel rather than the texel
+replaced by the target, so a sky that lightens towards the horizon still does after it is deepened.
+Remaps run after the tonal and spatial adjustments and before the colour reduction: they act on the
+colours the user sees and picks from, and the reduction then counts the remapped colours rather than
+the ones they replaced. Where two remaps reach one texel their shifts are averaged by weight, so the
+order of the list does not matter; a texel no remap reaches is left exactly as it was, and a remap
+gives a grey picture colour.
+
+They are rows on the Picture step under the sliders, added either with an eyedropper on the
+before-and-after picture or from the picture's main colours, which the last solve's diagnostics
+already hold. A new remap's target starts at the nearest colour the stack prints, since the most
+common reason for one is a colour the stack misses; the target's picker also offers every colour of
+the stack's reach. While the pointer is over a row, or over the picture with the eyedropper armed,
+the picture shows what the remap reaches and dims the rest. Remaps are part of the adjustment being
+tried, like the sliders and the filters: a filter picked afterwards keeps them, Keep writes them into
+the new picture, and nothing of them is saved with the layer.
 
 Committing an adjustment writes a new picture into the user's gallery and points the layer at it,
 which is the same shape as the relief path: the edit becomes an asset of its own, so the picture it
@@ -922,13 +1118,46 @@ the frame off is the gallery's first cell for the same reason - it is a choice m
 frames - and so is cutting the plate to an SVG silhouette, which is a separate choice from the
 moulding swept around it and can be used with any frame in the gallery.
 
-A cross-section runs from the plate's outer edge (x 0) to the picture (x 1), and every shipped frame
-rises toward the picture: it starts at the backing at the outside, climbs to its full rise at the
-picture's edge, and drops back to the backing there, so the picture sits in a raised surround. The
-drop is written into each definition as a last sample at `[1, 0]`; the builder forces the last
-sample onto the picture's surface anyway, and without that sample the climb would be pulled down
-into a slope over the last step. A project keeps the section it was built with (`profile_points`),
-so editing a shipped definition never reshapes a plate that has already been saved.
+A cross-section runs from the plate's outer edge (x 0) to the picture (x 1) and ends with a drop to
+the picture's surface, written into each definition as a last sample at `[1, 0]`; the builder
+forces the last sample onto the picture's surface anyway, and without that sample a climb toward the
+picture would be pulled down into a slope over the last step. Most mouldings rise toward the picture,
+so it sits in a raised surround; a flipped one is highest at the outer edge and falls toward the
+picture. A project keeps the section it was built with (`profile_points`), so editing a definition
+never reshapes a plate that has already been saved.
+
+The picture's face is triangulated over a grid at the plate's cell size, with points along its edge
+at the same spacing, and every ring of the frame is split segment for segment the same way, so the
+bands between the rings still meet vertex to vertex. Without the edge points a straight side was one
+edge from corner to corner, fanned out to the first row of the grid: needles as long as the picture
+and one cell wide. The bake refined those into slivers microns across, a tall relief folded them over
+each other, and the simplification could not undo the folds, so a framed picture came out with most
+of its triangles in a one-millimetre strip along the frame.
+
+The gallery's frames are grouped by what they are: plain bands, classic mouldings, gallery styles,
+and shapes, where the plate itself is a circle, an arch, an octagon, a hexagon or a heart rather than
+the picture's rectangle. An outline that keeps its own proportions is fitted inside the picture, so
+the picture is cut to it; the rectangle, the rounded rectangle and the oval follow the picture.
+
+A frame of the user's own is made in the frame designer, opened from the gallery with New frame, or
+with Edit a copy on the selected frame (Edit, for one of the user's own, which is saved over in place
+so the projects wearing it follow). It is the same choice the gallery offers, made one level down:
+the shape and the moulding are picked from drawn examples, never from a list of names, and every
+setting redraws the frame on a plate seen at an angle, which can be dragged round, and its
+cross-section beside it. The shapes are the outlines above; the corner rounding applies only to
+corners between straight edges, since an arch's point and a heart's notch are the shape. The
+mouldings are flat, bevel, cove, quarter round, ogee, steps, beads and scoop, each with the one or
+two settings that move it (a cove's depth, how many steps), plus a flip, a flat lip at the outer edge
+and a small ledge beside the picture. A frame drawn before the designer existed opens with its own
+outline and section as one more example, so a copy can change one and keep the other exactly.
+
+The designer's settings are a recipe (`ChromaFrameDesign` in libslic3r), resolved into the same
+outline and cross-section any definition has. A saved frame is a definition file in the user's frame
+folder carrying both: the resolved geometry, which is what is built and so stays fixed if a later
+version resolves the recipe differently, and the recipe as a `design` object, which is what the
+designer reopens. A shipped frame may carry the recipe alone. Every outline the recipe produces is
+star-shaped about its centre, because the sweep's rings are that loop scaled about the centre and a
+ring that is not star-shaped would cross the next one in.
 
 Choosing another picture for such a plate reshapes the plate to it: the plate is the picture, so a
 portrait laid on a plate built for a landscape would be the picture in the wrong frame. The longer
@@ -1000,38 +1229,88 @@ across the three planes the way an ordinary texture layer is. Its colours are he
 keep its place on the plate as the surface tilts away from level; on a level face that is the plane
 the blend settles on anyway, so nothing about a flat picture changes.
 
+### Where the panel is
+
+The Texture tool's panel is pinned to the right of the 3D view, as every gizmo's is, and a button in
+its header pops it out into a window of its own (`ImGuiPanelFrame`): an ordinary top-level window that
+can go anywhere, a second screen included, for when the tall panel covers the model being painted. A pane docked into the main window was tried and dropped: it
+took width from the 3D view and behaved worse than a window the user places. The panel code is the same
+in both places. The window has its own GL canvas (`ImGuiPanelHost`), sharing the application's one GL
+context the way the 3D view and the preview already do, and its own ImGui context on the main one's
+font atlas, so the fonts and the icons drawn from them are the same objects in both; the style is copied
+from the main context each frame. Its framebuffer is scaled the way the 3D view's is (macOS and HiDPI
+GTK), or ImGui lays out a viewport half its size. Input on the window goes into that context only and
+is drawn at once, since ImGui only sees a click if it draws a frame with the button held. The window
+also draws whenever the 3D view redraws, held to about thirty frames a second, and keeps drawing while a
+frame still changes, so a change made from either side shows in both. A button in the panel's header
+moves it back over the 3D view and another sends it out again; closing the window does the former.
+Where it was left is remembered (`texture_tool_panel_place`). The Color analysis window opens over the
+3D view when the panel is in its own window, where it has room.
+
+The Check step shows the same gamut diagram at the card's width, with its two-entry legend and the
+share of the picture out of reach under it; a click opens the Color analysis window on the same view.
+
+### Starting one
+
+A ChromaStack picture has its own toolbar button, the Image tool, and the 3D view's menu has "Add
+ChromaStack picture". Both open the Texture tool in its ChromaStack mode (`open_chroma_mode()`), which
+is shown as the Image tool: the same gizmo and the same panel code, so a picture and a relief share one
+mesh pipeline, but under its own name and with only the picture's card. With an object selected the
+tool opens on it: on its picture's card if it has one, otherwise on a single "Choose a picture", after
+which the user paints the face the picture goes on. With nothing selected the button makes a blank plate,
+square, at the default size and with the simple frame, the built-in Bevel (`chroma_start_frame()`), and opens the tool on it like on any other
+object, so the card is complete from the first moment: every step is there, and where the picture will
+be is an empty slot, clicked to choose a file, with the gallery under it. The plate takes the picture's
+proportions once one is chosen (`chroma_set_picture()`). There is no separate start screen: the tool
+needs an object to open on, and a blank plate is a better one than a panel of its own.
+
+In this mode the panel carries the picture's card and nothing a relief layer needs: the header says
+Image tool, there is no Standard / Pro and no mesh preparation, other layers on the object are left to
+the plain Texture tool, and on a plate made for its picture, whose face is painted already, the brush,
+its tools and the mesh views are left out too. The mode ends when the tool closes; the Texture tool's
+own button opens it plain, every layer on show, as it always has.
+
 ### The shape of the card
 
-The before and after sit at the top as one image at the picture's own shape: the picture on one side
-of a divider and the print on the other, with the divider dragged across to compare them. A picture
-squeezed into a square is not the picture, and two half-width thumbnails side by side were too small
-for the one judgement the card is for. The line saying whether this is ready to print is under it,
-because every step changes the image and every step is judged by it. Under that the card is four steps,
-in the order of the work, and only one of them is on the card at a time:
+The card opens with where the picture goes, because every preview under it depends on that. On a
+plate made for the picture it is the frame, drawn as its cross-section with its name and a button to
+the frame gallery, and a slider for the picture's longer side, the other side following the picture's
+proportions; on a model it is the picture's size on the surface and its rotation. Below them the before
+and after sit as one image at the picture's own shape: the picture on one side of a divider and the
+print on the other, with the divider dragged across to compare them. A picture squeezed into a square
+is not the picture, and two half-width thumbnails side by side were too small for the one judgement the
+card is for. The line saying whether this is ready to print is under it, because every step changes
+the image and every step is judged by it. Then the card is four steps, in the order of the work, and
+only one of them is on the card at a time:
 
-1. **Picture** - which picture, and the filters and fine adjustments it is solved through.
-2. **Colors** - the ramp first, because it reads the whole stack at once and settles whether any of
-   it is worth printing; then one row per filament, top of the stack first; then the ways of
-   choosing the whole stack again.
+1. **Colors** - the filaments first, because they are what is loaded in the printer, the one thing not
+   decided here, and every later step is judged against what they reach. The ramp first, because it
+   reads the whole stack at once, with a handle wherever one filament gives way to the next: dragged,
+   it moves layers between the two bands and keeps the stack's height, which places a swap by eye
+   rather than by counting layers in two steppers at once. Then one row per filament, top of the
+   stack first; then the ways of choosing the whole stack again.
+2. **Picture** - which picture, and the filters and fine adjustments it is solved through.
 3. **Plate** - every dimension of the physical thing, which is why the base and which way up it
-   prints are among them, and then the light it is seen in, which is chosen once for a picture.
+   prints are among them; the light it is seen in; and how it is previewed: what is drawn over the
+   model and a slider that cuts the preview off at a layer, to see what each swap adds.
 4. **Check** - whether it is ready to bake, the colour analysis that says why the print looks the way
    it does, and the brush that corrects what the previews show, its settings and the corrections made
    with it always on the step.
 
+The card is in three parts, each under a header that folds it away: where the picture goes, the
+before and after, and the steps. Folding is for the session and the same for every picture, so a
+user who knows the plate can keep the card to the steps alone, or to the comparison alone while
+judging it. The step tabs are a segmented bar with the open step filled in, so they read as a control
+of their own rather than as one more row of the settings above them.
+
 Steps rather than sections that fold, because the card's problem was its height: four sections open
 at once were taller than the panel, and the previews the whole card is judged by scrolled away while
 the rows under them were changed. A step keeps the card as tall as one step, and its tab row says
-where the rest is. Two arrows under the open step go back and on, with no words of their own because
-the tab row already names every step; there is no forward arrow on Check, because what comes after
-checking is the panel's own Bake. Leaving a step puts down what it was holding: the brush
-belongs to Check and the placement handle to Plate, and neither stays live with its controls gone.
+where the rest is. Leaving a step puts down what it was holding: the brush belongs to Check and the
+placement handle to Plate, and neither stays live with its controls gone.
 
-Where the picture sits on the model (its size there, its angle, the handle that moves it) is part of
-the Plate step, but only for a picture painted onto somebody's model. A generated plate pins all of it
-- the picture *is* the plate - so for one of those the rows are absent rather than merely disabled. A
-control that cannot act is worse than one that is not there, because the reader has to work out which
-it is.
+A generated plate has no rotation row: the plate was built around the picture, so turning one is
+turning the object.
 
 A filament's row is two lines. The first holds the three things that get changed: which filament, how
 many layers, and the chevron that opens the rest. The second is derived and never interactive: how

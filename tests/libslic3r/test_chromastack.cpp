@@ -4,6 +4,9 @@
 #include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -24,12 +27,16 @@
 #include <catch2/catch_message.hpp>
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/Color.hpp"
+#include "libslic3r/ChromaRender.hpp"
 #include "libslic3r/ChromaStack.hpp"
 #include "libslic3r/TransmissionDistance.hpp"
 #include "libslic3r/TextureDisplacement.hpp"
 #include "libslic3r/PNGReadWrite.hpp"
 #include "libslic3r/TriangleSelector.hpp"
 #include "libslic3r/TriangleMesh.hpp"
+#include "libslic3r/Utils.hpp"
+#include "libslic3r/Model.hpp"
+#include "libslic3r/PrintConfig.hpp"
 
 using namespace Slic3r;
 using Catch::Matchers::WithinAbs;
@@ -331,6 +338,8 @@ TEST_CASE("A default stack puts the lightest filament at the bottom", "[ChromaSt
     REQUIRE(stack.total_layers() == 4 + 24);
     REQUIRE(stack.relief_layers() == 24);
     REQUIRE_THAT(stack.layer_height_mm, WithinRel(0.08f));
+    // It has seen every filament it was made from, so only one loaded later counts as new.
+    REQUIRE(stack.filaments_seen == int(loaded.size()));
 }
 
 TEST_CASE("An empty stack or picture solves to nothing", "[ChromaStack]")
@@ -849,6 +858,30 @@ TEST_CASE("A picture that has no model gets a plate made for it", "[ChromaStack]
         REQUIRE_THAT(box.max.z(), WithinAbs(1.2 + 2., 1e-4));
     }
 
+    SECTION("the picture's face has no needles along its edge, with a frame or without")
+    {
+        // A straight side used to be one edge from corner to corner, fanned out to the first row of the
+        // grid: triangles as long as the picture and one cell wide. The bake refined them into slivers
+        // microns across, and a tall relief folded those over each other into millions of triangles
+        // the simplification could not remove.
+        for (const float frame : { 0.f, 5.f }) {
+            plate.frame.width_mm = frame;
+            plate.frame.rise_mm  = 1.7f;
+            plate.frame.profile  = ChromaFrame::Profile::Bevel;
+            const ChromaPlateMesh mesh = chroma_plate_mesh(plate);
+            REQUIRE(is_closed(mesh.its));
+            double longest = 0.;
+            for (size_t i = 0; i < mesh.picture_triangles; ++i)
+                for (int k = 0; k < 3; ++k) {
+                    const Vec3f &a = mesh.its.vertices[size_t(mesh.its.indices[i][k])];
+                    const Vec3f &b = mesh.its.vertices[size_t(mesh.its.indices[i][(k + 1) % 3])];
+                    longest = std::max(longest, double((a - b).norm()));
+                }
+            INFO("frame " << frame);
+            REQUIRE(longest < 2. * plate.cell_mm);
+        }
+    }
+
     SECTION("a flat frame is level with the picture however much rise it was given")
     {
         plate.frame.width_mm = 5.f;
@@ -873,6 +906,33 @@ TEST_CASE("A picture that has no model gets a plate made for it", "[ChromaStack]
                 worst = std::max(worst, std::hypot(v.x() / 40.f, v.y() / 30.f));
             }
         REQUIRE(worst < 1.001f); // every point of the picture is inside the ellipse
+    }
+
+    SECTION("a shaped outline takes the picture's proportions, not its own")
+    {
+        // A square outline with an arched top, the way the gallery's "Arched top" is drawn. Fitted with
+        // one scale it gave this 80 x 60 picture a 60 x 60 face, so the plate came out smaller than its
+        // numbers and the picture overhung the face onto the frame.
+        plate.frame.shape    = ChromaFrame::Shape::Outline;
+        plate.frame.outline  = { Vec2f(-1.f, -1.f), Vec2f(1.f, -1.f), Vec2f(1.f, 0.f), Vec2f(0.7071f, 0.7071f),
+                                 Vec2f(0.f, 1.f), Vec2f(-0.7071f, 0.7071f), Vec2f(-1.f, 0.f) };
+        plate.frame.width_mm = 5.f;
+        plate.frame.rise_mm  = 2.f;
+        plate.frame.profile  = ChromaFrame::Profile::Round;
+        const ChromaPlateMesh mesh = chroma_plate_mesh(plate);
+        REQUIRE(is_closed(mesh.its));
+        REQUIRE(mesh.picture_triangles > 0);
+
+        BoundingBoxf3 face;
+        for (size_t i = 0; i < mesh.picture_triangles; ++i)
+            for (int k = 0; k < 3; ++k)
+                face.merge(mesh.its.vertices[size_t(mesh.its.indices[i][k])].cast<double>());
+        REQUIRE_THAT(face.size().x(), WithinAbs(80., 1e-3));
+        REQUIRE_THAT(face.size().y(), WithinAbs(60., 1e-3));
+
+        const BoundingBoxf3 box = bounding_box(mesh.its);
+        REQUIRE_THAT(box.size().x(), WithinAbs(80. + 10., 1e-3));
+        REQUIRE_THAT(box.size().y(), WithinAbs(60. + 10., 1e-3));
     }
 }
 
@@ -1510,6 +1570,7 @@ TEST_CASE("A stack's lighting and retouch survive the project file", "[ChromaSta
     lifted.value        = -2;
     stack.retouch.edits = { flattened, lifted };
     stack.lighting_balance = 0.25f;
+    stack.filaments_seen   = 5;
 
     nlohmann::json json;
     chroma_stack_to_json(json, stack);
@@ -1529,6 +1590,8 @@ TEST_CASE("A stack's lighting and retouch survive the project file", "[ChromaSta
     REQUIRE_THAT(back.led_intensity, WithinRel(1.5f, 1e-4f));
     REQUIRE_THAT(back.led_kelvin, WithinRel(2700.f, 1e-4f));
     REQUIRE_THAT(back.lighting_balance, WithinRel(0.25f, 1e-4f));
+    // How many filaments the stack has seen, so one loaded after a reopen is still recognised as new.
+    REQUIRE(back.filaments_seen == 5);
     REQUIRE(back.retouch.edits.size() == 2);
     REQUIRE(back.retouch.edits[0].target == ChromaRetouchEdit::Target::Band);
     REQUIRE(back.retouch.edits[0].value == 1);
@@ -2500,6 +2563,142 @@ TEST_CASE("Flat artwork can be told from a photograph, with the evidence for it"
     }
 }
 
+namespace {
+// Flat artwork after lossy compression: a red disc with a black outline and a white spot on a green
+// field, every texel off its fill by a few units and the texels along each edge by up to twenty, which
+// is what a JPEG does to a logo. `base`, when given, receives the picture before the damage.
+std::vector<uint8_t> compressed_artwork(int width, int height, std::vector<uint8_t> *base = nullptr)
+{
+    const uint8_t fill[4][3] = { { 40, 140, 60 }, { 210, 40, 40 }, { 20, 20, 20 }, { 240, 240, 235 } };
+    std::vector<int> which(size_t(width) * size_t(height));
+    for (int y = 0; y < height; ++y)
+        for (int x = 0; x < width; ++x) {
+            const float r     = std::hypot(float(x - width / 2), float(y - height / 2));
+            const float spot  = std::hypot(float(x - width / 2 - 8), float(y - height / 2 - 8));
+            const int   index = spot < 8.f ? 3 : r < 28.f ? 1 : r < 31.f ? 2 : 0;
+            which[size_t(y) * size_t(width) + size_t(x)] = index;
+        }
+    std::vector<uint8_t> out(which.size() * 3);
+    if (base != nullptr)
+        base->resize(out.size());
+    uint32_t state = 987654321u;
+    const auto noise = [&state](int span) {
+        state = state * 1103515245u + 12345u;
+        return int((state >> 16) % uint32_t(2 * span + 1)) - span;
+    };
+    for (int y = 0; y < height; ++y)
+        for (int x = 0; x < width; ++x) {
+            const size_t px   = size_t(y) * size_t(width) + size_t(x);
+            bool         edge = false;
+            for (const auto [dx, dy] : { std::pair{ 1, 0 }, std::pair{ -1, 0 }, std::pair{ 0, 1 }, std::pair{ 0, -1 } })
+                if (x + dx >= 0 && x + dx < width && y + dy >= 0 && y + dy < height)
+                    edge = edge || which[size_t(y + dy) * size_t(width) + size_t(x + dx)] != which[px];
+            for (int c = 0; c < 3; ++c) {
+                const int v = fill[which[px]][c];
+                out[px * 3 + size_t(c)] = uint8_t(std::clamp(v + noise(edge ? 20 : 3), 0, 255));
+                if (base != nullptr)
+                    (*base)[px * 3 + size_t(c)] = uint8_t(v);
+            }
+        }
+    return out;
+}
+
+int rgb_distance2(const uint8_t *p, const std::array<uint8_t, 3> &q)
+{
+    int d2 = 0;
+    for (int c = 0; c < 3; ++c)
+        d2 += (int(p[c]) - int(q[size_t(c)])) * (int(p[c]) - int(q[size_t(c)]));
+    return d2;
+}
+
+// The fill nearest a colour, out of `fills`.
+const std::array<uint8_t, 3> &nearest_fill(const uint8_t *p, const std::vector<std::array<uint8_t, 3>> &fills)
+{
+    return *std::min_element(fills.begin(), fills.end(), [p](const auto &a, const auto &b) {
+        return rgb_distance2(p, a) < rgb_distance2(p, b);
+    });
+}
+} // namespace
+
+TEST_CASE("Flat artwork that went through lossy compression is put back on its fills", "[ChromaStack]")
+{
+    constexpr int        width = 128, height = 128;
+    std::vector<uint8_t> base;
+    std::vector<uint8_t> art = compressed_artwork(width, height, &base);
+    // What the solve was given before: too many colours to be artwork.
+    REQUIRE_FALSE(chroma_image_is_palette_exact(art.data(), width, height).palette_exact);
+
+    const std::vector<std::array<uint8_t, 3>> fills = chroma_find_fills(art.data(), width, height);
+    REQUIRE(fills.size() == 4);
+    // Each fill found is one the picture was drawn with, to within a few units: the mean of its noise.
+    const std::vector<uint8_t> drawn = { 40, 140, 60, 210, 40, 40, 20, 20, 20, 240, 240, 235 };
+    for (size_t i = 0; i < drawn.size(); i += 3)
+        CHECK(rgb_distance2(drawn.data() + i, nearest_fill(drawn.data() + i, fills)) <= 3 * 5 * 5);
+
+    chroma_snap_to_fills(art.data(), size_t(width) * size_t(height), fills);
+    const ChromaPaletteReport report = chroma_image_is_palette_exact(art.data(), width, height);
+    REQUIRE(report.palette_exact);
+    REQUIRE(report.colors == 4);
+    // Every texel, edges included, is back on the fill it was drawn in.
+    size_t wrong = 0;
+    for (size_t px = 0; px < size_t(width) * size_t(height); ++px)
+        wrong += std::equal(art.begin() + std::ptrdiff_t(px * 3), art.begin() + std::ptrdiff_t(px * 3 + 3),
+                            nearest_fill(base.data() + px * 3, fills).begin()) ? 0 : 1;
+    REQUIRE(wrong == 0);
+}
+
+TEST_CASE("A photograph or a narrow range of tones is not taken for artwork", "[ChromaStack]")
+{
+    constexpr int width = 128, height = 128;
+
+    SECTION("noise")
+    {
+        const std::vector<uint8_t> noise = fixed_picture(width, height);
+        REQUIRE(chroma_find_fills(noise.data(), width, height).empty());
+    }
+    SECTION("a smooth gradient")
+    {
+        std::vector<uint8_t> ramp(size_t(width) * size_t(height) * 3);
+        for (int y = 0; y < height; ++y)
+            for (int x = 0; x < width; ++x) {
+                const size_t px = size_t(y) * size_t(width) + size_t(x);
+                ramp[px * 3]     = uint8_t(x * 2);
+                ramp[px * 3 + 1] = uint8_t(y * 2);
+                ramp[px * 3 + 2] = 128;
+            }
+        REQUIRE(chroma_find_fills(ramp.data(), width, height).empty());
+    }
+    SECTION("two tones that cluster tightly but lie close together, as a material texture's do")
+    {
+        std::vector<uint8_t> tones(size_t(width) * size_t(height) * 3);
+        uint32_t             state = 42u;
+        for (size_t i = 0; i < tones.size(); ++i) {
+            state    = state * 1103515245u + 12345u;
+            tones[i] = uint8_t((i / 3) % size_t(width) < size_t(width / 2) ? 110 : 135) + uint8_t((state >> 16) % 4u);
+        }
+        REQUIRE(chroma_find_fills(tones.data(), width, height).empty());
+    }
+    SECTION("one colour, which has no edges to keep hard")
+    {
+        std::vector<uint8_t> flat = flat_picture(ColorRGB(0.2f, 0.5f, 0.3f), width, height);
+        for (size_t i = 0; i < flat.size(); i += 7)
+            flat[i] = uint8_t(flat[i] + 2);
+        REQUIRE(chroma_find_fills(flat.data(), width, height).empty());
+    }
+    SECTION("nothing at all")
+    {
+        REQUIRE(chroma_find_fills(nullptr, width, height).empty());
+    }
+}
+
+TEST_CASE("Snapping leaves a colour that is near no fill alone", "[ChromaStack]")
+{
+    const std::vector<std::array<uint8_t, 3>> fills = { { { 0, 0, 0 } }, { { 255, 255, 255 } } };
+    std::vector<uint8_t> texels = { 10, 5, 8, 250, 245, 251, 255, 0, 255 };
+    chroma_snap_to_fills(texels.data(), 3, fills);
+    REQUIRE(texels == std::vector<uint8_t>{ 0, 0, 0, 255, 255, 255, 255, 0, 255 });
+}
+
 TEST_CASE("The palette strip is the stack's own bands at the heights they reach", "[ChromaStack]")
 {
     ChromaStack stack;
@@ -2708,6 +2907,16 @@ TEST_CASE("A ChromaStack plate's relief reaches the displaced mesh", "[ChromaSta
     const indexed_triangle_set painted = extract_painted_patch(plate_mesh.its, facets[0]);
     REQUIRE_FALSE(painted.indices.empty());
     REQUIRE(painted.indices.size() == plate_mesh.picture_triangles);
+    // Only the face's own vertices: the patch is measured from them, and the plate's back is a backing
+    // thickness below the face.
+    {
+        float zlo = 1e9f, zhi = -1e9f;
+        for (const Vec3f &v : painted.vertices) {
+            zlo = std::min(zlo, v.z());
+            zhi = std::max(zhi, v.z());
+        }
+        REQUIRE_THAT(zhi - zlo, WithinAbs(0.f, 1e-4f));
+    }
 
     // The picture's own face, by vertex index. chroma_plate_mesh() builds it first for exactly this
     // reason, and pipeline v1 keeps every index it was given, so the same set can be measured on the
@@ -2846,7 +3055,9 @@ TEST_CASE("A ChromaStack plate's relief reaches the displaced mesh", "[ChromaSta
         return zhi - zlo;
     };
     INFO("relief span: pipeline " << relief_span(displaced) << " mm, flat preview " << relief_span(flat) << " mm");
-    CHECK_THAT(relief_span(flat), WithinAbs(relief_span(displaced), stack.layer_height_mm));
+    // Two layers, one for each end: both read heights rounded to whole layers, and the preview's coarser
+    // vertices can land half a layer short of a peak or a pit that the pipeline's finer ones reach.
+    CHECK_THAT(relief_span(flat), WithinAbs(relief_span(displaced), 2.f * stack.layer_height_mm + 1e-4f));
 
     // Nothing of the plate is lost: the flat preview covers the same footprint as the plate itself.
     const auto footprint = [](const indexed_triangle_set &m) {
@@ -3053,4 +3264,353 @@ TEST_CASE("With the lights off only a glowing filament shows, through what is ov
     chroma_stack_from_json(cleared, again);
     REQUIRE(again.bands.size() == 2);
     CHECK(again.bands[1].filament.effect == ChromaEffect::None);
+}
+
+TEST_CASE("The lit render is the prediction where the print is flat, and shades a step by the light", "[ChromaStack]")
+{
+    ChromaStack stack;
+    stack.layer_height_mm = 0.08f;
+    stack.base_layers     = 2;
+    stack.bands           = { band(WHITE_OPAQUE, 2), band(BLACK_TRANSLUCENT, 8) };
+    stack.lighting        = ChromaLighting::FrontLit;
+
+    // 64 texels across 64 mm: a millimetre a texel, far too coarse for the top layer's lines to show.
+    constexpr int          w = 64, h = 64;
+    const std::vector<uint8_t> prediction = flat_picture(ColorRGB(0.5f, 0.4f, 0.3f), w, h);
+    ChromaLitOptions       options;
+    options.picture_mm = 64.f;
+
+    SECTION("flat")
+    {
+        const std::vector<uint8_t> relief(size_t(w) * size_t(h), 128);
+        const std::vector<uint8_t> lit = chroma_render_lit(prediction.data(), relief.data(), w, h, stack, options);
+        REQUIRE(lit.size() == prediction.size());
+        int worst = 0;
+        for (size_t i = 0; i < lit.size(); ++i)
+            worst = std::max(worst, std::abs(int(lit[i]) - int(prediction[i])));
+        // Through linear and back: a rounding step at most.
+        REQUIRE(worst <= 1);
+    }
+    SECTION("a step up across the middle, lit from the left")
+    {
+        options.light_azimuth_deg = 180.f;
+        std::vector<uint8_t> relief(size_t(w) * size_t(h), 0);
+        for (int y = 0; y < h; ++y)
+            for (int x = w / 2; x < w; ++x)
+                relief[size_t(y) * size_t(w) + size_t(x)] = 255;
+        const std::vector<uint8_t> lit = chroma_render_lit(prediction.data(), relief.data(), w, h, stack, options);
+        const auto luma = [&](int x) { return int(lit[(size_t(h / 2) * size_t(w) + size_t(x)) * 3]); };
+        // The face of the step looks towards the light coming from the left, so it is brighter than the
+        // flat on either side of it.
+        REQUIRE(luma(w / 2) > luma(4));
+        REQUIRE(luma(w / 2) > luma(w - 4));
+    }
+    SECTION("face down there is no relief to light")
+    {
+        stack.plate.generated   = true;
+        stack.plate.orientation = ChromaOrientation::FaceDown;
+        std::vector<uint8_t> relief(size_t(w) * size_t(h), 0);
+        for (size_t i = 0; i < relief.size(); i += 3)
+            relief[i] = 255;
+        REQUIRE(chroma_render_lit(prediction.data(), relief.data(), w, h, stack, options) == prediction);
+    }
+}
+
+
+TEST_CASE("The sliced preview's scattering follows the filament on top of the print as far as it has got", "[ChromaStack]")
+{
+    ChromaStack stack;
+    stack.layer_height_mm = 0.1f;
+    stack.base_layers     = 2;
+    // TD 1 at the bottom, TD 8 on top: the base and the first band print in the opaque one.
+    stack.bands    = { band(WHITE_OPAQUE, 3), band(BLACK_TRANSLUCENT, 5) };
+    stack.lighting = ChromaLighting::FrontLit;
+
+    // The finished print, and the print stopped anywhere in the top band, scatter as TD 8 does.
+    CHECK_THAT(chroma_scatter_radius_mm(stack), WithinAbs(CHROMA_TD_OPAQUE_FRACTION * 8.f, 1e-6));
+    CHECK_THAT(chroma_scatter_radius_mm(stack, 7), WithinAbs(CHROMA_TD_OPAQUE_FRACTION * 8.f, 1e-6));
+    CHECK_THAT(chroma_scatter_strength(stack), WithinAbs(1.f, 1e-6));
+    // Stopped in the base or the first band, the opaque filament is on top and sends nothing sideways.
+    CHECK_THAT(chroma_scatter_radius_mm(stack, 1), WithinAbs(CHROMA_TD_OPAQUE_FRACTION * 1.f, 1e-6));
+    CHECK_THAT(chroma_scatter_radius_mm(stack, 5), WithinAbs(CHROMA_TD_OPAQUE_FRACTION * 1.f, 1e-6));
+    CHECK_THAT(chroma_scatter_strength(stack, 5), WithinAbs(0.f, 1e-6));
+
+    // Back lit the light crosses the column, so the spread is at least the depth printed so far.
+    stack.lighting = ChromaLighting::BackLit;
+    CHECK_THAT(chroma_scatter_radius_mm(stack), WithinAbs(stack.total_mm(), 1e-5));
+    CHECK_THAT(chroma_scatter_radius_mm(stack, 6), WithinAbs(0.8f, 1e-5));
+}
+
+TEST_CASE("The sliced preview's surface colours are the columns' own, softened across their edges", "[ChromaStack]")
+{
+    const std::vector<std::array<uint8_t, 3>> colors = { { { 200, 40, 40 } }, { { 40, 40, 200 } } };
+    // A strip 40 cells long with nothing in its first 4 cells, layer 1 up to the middle and layer 2 after.
+    constexpr int          w = 40, h = 3;
+    std::vector<uint16_t>  visible(size_t(w) * size_t(h), 0);
+    for (int y = 0; y < h; ++y)
+        for (int x = 4; x < w; ++x)
+            visible[size_t(y * w + x)] = x < 20 ? 1 : 2;
+    const auto at = [&](const std::vector<uint8_t> &rgb, int x, int c) { return int(rgb[size_t(w + x) * 3 + size_t(c)]); };
+
+    SECTION("without scattering every cell is its own layer's colour")
+    {
+        const std::vector<uint8_t> rgb = chroma_scatter_field(visible.data(), w, h, 0.1f, colors, 0.f, 1.f);
+        REQUIRE(rgb.size() == size_t(w) * size_t(h) * 3);
+        CHECK(at(rgb, 0, 0) == 0);
+        CHECK(at(rgb, 10, 0) == 200);
+        CHECK(at(rgb, 19, 0) == 200);
+        CHECK(at(rgb, 20, 2) == 200);
+    }
+    SECTION("scattering mixes the two colours at the edge and leaves the rest alone")
+    {
+        // A radius of 1 mm on 0.1 mm cells is a sigma of 3.6 cells.
+        const std::vector<uint8_t> rgb = chroma_scatter_field(visible.data(), w, h, 0.1f, colors, 1.f, 1.f);
+        REQUIRE(rgb.size() == size_t(w) * size_t(h) * 3);
+        CHECK(at(rgb, 19, 0) < 200);
+        CHECK(at(rgb, 19, 0) > 40);
+        CHECK(at(rgb, 20, 2) < 200);
+        CHECK(at(rgb, 20, 2) > 40);
+        // The two sides of the edge move towards each other by the same amount.
+        CHECK(std::abs((200 - at(rgb, 19, 0)) - (200 - at(rgb, 20, 2))) <= 2);
+        // Far from the edge, and next to the empty cells, nothing changes: an empty cell is not black.
+        CHECK(at(rgb, 4, 0) == 200);
+        CHECK(at(rgb, 4, 2) == 40);
+        CHECK(at(rgb, 39, 2) == 200);
+        CHECK(at(rgb, 0, 0) == 0);
+    }
+    SECTION("an opaque filament on top scatters nothing whatever the radius")
+    {
+        const std::vector<uint8_t> rgb = chroma_scatter_field(visible.data(), w, h, 0.1f, colors, 1.f, 0.f);
+        REQUIRE(rgb.size() == size_t(w) * size_t(h) * 3);
+        CHECK(at(rgb, 19, 0) == 200);
+        CHECK(at(rgb, 20, 2) == 200);
+    }
+}
+
+// The object list counts a mesh's defects the way TriangleMesh's own stats do: an edge is closed only
+// when two triangles share its two vertex *indices*, walking it in opposite directions. Anything else
+// reads as "non-manifold edges" in the sidebar. A generated plate is the case that showed it: the
+// picture's face is meshed in rows, the relief steps up from it at every layer, and the default
+// pipeline's flat-face harvest used to leave needles there that the T-junction repair then closed
+// with the wrong corners.
+//
+// The picture is busy and the layers thin on purpose, so the bake has to refine finely and harvest a
+// lot of flat ground beside the relief; a smooth gradient does not reach that path.
+TEST_CASE("A baked ChromaStack plate is a closed mesh", "[ChromaStack][Regression]")
+{
+    const bool face_down = GENERATE(false, true);
+    CAPTURE(face_down);
+
+    ChromaPlate plate;
+    plate.generated      = true;
+    plate.width_mm       = 100.f;
+    plate.height_mm      = 75.f;
+    plate.base_mm        = face_down ? 4.f : 1.2f;
+    plate.cell_mm        = 1.f;
+    plate.orientation    = face_down ? ChromaOrientation::FaceDown : ChromaOrientation::FaceUp;
+    plate.frame.shape    = ChromaFrame::Shape::Rounded;
+    plate.frame.profile  = ChromaFrame::Profile::Ogee;
+    plate.frame.width_mm = 6.f;
+    plate.frame.rise_mm  = 2.f;
+
+    const ChromaPlateMesh plate_mesh = chroma_plate_mesh(plate);
+    REQUIRE(plate_mesh.picture_triangles > 0);
+    CHECK(its_num_open_edges(plate_mesh.its) == 0);
+
+    ChromaStack stack;
+    stack.layer_height_mm = 0.08f;
+    stack.base_layers     = 6;
+    stack.bands           = { band(filament(0, ColorRGB(0.95f, 0.95f, 0.92f), 2.f), 6),
+                              band(filament(1, ColorRGB(0.80f, 0.10f, 0.12f), 4.f), 6),
+                              band(filament(2, ColorRGB(0.10f, 0.10f, 0.12f), 4.f), 6) };
+    stack.plate           = plate;
+
+    // A gradient in red, a checkerboard in green and noise in blue.
+    constexpr int        pw = 400, ph = 300;
+    std::vector<uint8_t> picture(size_t(pw) * size_t(ph) * 3);
+    uint32_t             rng = 2654435761u;
+    for (int y = 0; y < ph; ++y)
+        for (int x = 0; x < pw; ++x) {
+            rng = rng * 1664525u + 1013904223u;
+            const size_t px = (size_t(y) * size_t(pw) + size_t(x)) * 3;
+            picture[px]     = uint8_t((x * 255 / pw) ^ int(rng >> 28));
+            picture[px + 1] = ((x / 20 + y / 20) % 2) != 0 ? 230 : 30;
+            picture[px + 2] = uint8_t(rng >> 24);
+        }
+    ChromaSolve solve = chroma_solve(picture.data(), pw, ph, stack);
+    REQUIRE_FALSE(solve.empty());
+    if (face_down)
+        chroma_invert_relief(solve);
+
+    TextureDisplacementLayer layer;
+    layer.slot           = 0;
+    layer.chroma_enabled = true;
+    layer.chroma         = stack;
+    layer.image_data     = std::make_shared<std::vector<unsigned char>>(chroma_encode_height_png(solve));
+    layer.depth_mm       = stack.depth_mm();
+    layer.blend_mode     = TextureBlendMode::Add;
+
+    // One copy of the picture over the picture's face, as the gizmo lays it.
+    Vec2f lo(1e9f, 1e9f), hi(-1e9f, -1e9f);
+    for (size_t i = 0; i < plate_mesh.picture_triangles; ++i)
+        for (int k = 0; k < 3; ++k) {
+            const Vec3f &v = plate_mesh.its.vertices[size_t(plate_mesh.its.indices[i][k])];
+            lo = lo.cwiseMin(Vec2f(v.x(), v.y()));
+            hi = hi.cwiseMax(Vec2f(v.x(), v.y()));
+        }
+    ChromaPatchMetrics metrics;
+    metrics.valid      = true;
+    metrics.planar_min = lo;
+    metrics.planar_max = hi;
+    chroma_fit_layer_to_patch(layer, metrics, float(pw) / float(ph));
+
+    TriangleSelector selector{ TriangleMesh(plate_mesh.its) };
+    for (size_t i = 0; i < plate_mesh.picture_triangles; ++i)
+        selector.set_facet(int(i), EnforcerBlockerType::ENFORCER);
+    TextureDisplacementFacetsData facets{};
+    facets[0] = selector.serialize();
+
+    // The default pipeline, with its automatic resolution and budget, which is what the gizmo bakes.
+    const indexed_triangle_set baked = build_texture_displacement(plate_mesh.its, { layer }, facets);
+    REQUIRE(baked.indices.size() > plate_mesh.its.indices.size());
+    INFO("baked: " << baked.indices.size() << " triangles");
+    CHECK(baked.indices.size() % 2 == 0); // a closed triangle mesh has an even number of faces
+    CHECK(its_num_open_edges(baked) == 0);
+}
+
+// TEMP: the bake of a picture plate as the gizmo runs it, timed. Hidden; run with
+// BENCH_RGB=<raw 8-bit RGB file> BENCH_W=<width> BENCH_H=<height> [BENCH_RES=0.1] [BENCH_BUDGET_K=2000].
+TEST_CASE("TEMP chroma bake benchmark", "[.bench]")
+{
+    const char *rgb_path = std::getenv("BENCH_RGB");
+    REQUIRE(rgb_path != nullptr);
+    const int   pw     = std::atoi(std::getenv("BENCH_W"));
+    const int   ph     = std::atoi(std::getenv("BENCH_H"));
+    const float res    = std::getenv("BENCH_RES") ? float(std::atof(std::getenv("BENCH_RES"))) : 0.1f;
+    const int   budget = std::getenv("BENCH_BUDGET_K") ? std::atoi(std::getenv("BENCH_BUDGET_K")) : 2000;
+    std::vector<uint8_t> picture(size_t(pw) * size_t(ph) * 3);
+    {
+        FILE *f = std::fopen(rgb_path, "rb");
+        REQUIRE(f != nullptr);
+        REQUIRE(std::fread(picture.data(), 1, picture.size(), f) == picture.size());
+        std::fclose(f);
+    }
+    set_logging_level(4);
+
+    ChromaPlate plate;
+    plate.generated      = true;
+    plate.width_mm       = 100.f;
+    plate.height_mm      = 100.f * float(ph) / float(pw);
+    plate.base_mm        = 1.2f;
+    plate.cell_mm        = 1.f;
+    plate.frame.shape    = ChromaFrame::Shape::Rounded;
+    plate.frame.profile  = ChromaFrame::Profile::Ogee;
+    plate.frame.width_mm = 6.f;
+    plate.frame.rise_mm  = 2.f;
+    const ChromaPlateMesh plate_mesh = chroma_plate_mesh(plate);
+
+    ChromaStack stack;
+    stack.layer_height_mm = 0.08f;
+    stack.base_layers     = 6;
+    stack.bands           = { band(filament(0, ColorRGB(0.95f, 0.95f, 0.92f), 2.f), 6),
+                              band(filament(1, ColorRGB(0.10f, 0.55f, 0.85f), 4.f), 6),
+                              band(filament(2, ColorRGB(0.85f, 0.75f, 0.15f), 4.f), 6),
+                              band(filament(3, ColorRGB(0.10f, 0.10f, 0.12f), 4.f), 6) };
+    stack.plate           = plate;
+
+    const auto  t0    = std::chrono::steady_clock::now();
+    ChromaSolve solve = chroma_solve(picture.data(), pw, ph, stack);
+    const auto  t1    = std::chrono::steady_clock::now();
+    REQUIRE_FALSE(solve.empty());
+
+    TextureDisplacementLayer layer;
+    layer.slot           = 0;
+    layer.chroma_enabled = true;
+    layer.chroma         = stack;
+    layer.image_data     = std::make_shared<std::vector<unsigned char>>(chroma_encode_height_png(solve));
+    layer.depth_mm       = stack.depth_mm();
+    layer.blend_mode     = TextureBlendMode::Add;
+
+    Vec2f lo(1e9f, 1e9f), hi(-1e9f, -1e9f);
+    for (size_t i = 0; i < plate_mesh.picture_triangles; ++i)
+        for (int k = 0; k < 3; ++k) {
+            const Vec3f &v = plate_mesh.its.vertices[size_t(plate_mesh.its.indices[i][k])];
+            lo = lo.cwiseMin(Vec2f(v.x(), v.y()));
+            hi = hi.cwiseMax(Vec2f(v.x(), v.y()));
+        }
+    ChromaPatchMetrics metrics;
+    metrics.valid      = true;
+    metrics.planar_min = lo;
+    metrics.planar_max = hi;
+    chroma_fit_layer_to_patch(layer, metrics, float(pw) / float(ph));
+
+    TriangleSelector selector{ TriangleMesh(plate_mesh.its) };
+    for (size_t i = 0; i < plate_mesh.picture_triangles; ++i)
+        selector.set_facet(int(i), EnforcerBlockerType::ENFORCER);
+    TextureDisplacementFacetsData facets{};
+    facets[0] = selector.serialize();
+
+    TextureDisplacementOptions options;
+    options.v2_refine_mm       = res;
+    options.v2_max_triangles_k = budget;
+
+    const auto                 t2    = std::chrono::steady_clock::now();
+    const indexed_triangle_set baked = build_texture_displacement(plate_mesh.its, { layer }, facets, options);
+    const auto                 t3    = std::chrono::steady_clock::now();
+    const auto ms = [](auto a, auto b) { return std::chrono::duration<double, std::milli>(b - a).count(); };
+    std::printf("BENCH solve=%.0f ms bake=%.0f ms out=%zu open_edges=%zu\n", ms(t0, t1), ms(t2, t3),
+                baked.indices.size(), size_t(its_num_open_edges(baked)));
+    if (const char *out = std::getenv("BENCH_OUT"))
+        its_write_stl_binary(out, "bench", baked);
+}
+
+// TEMP: bake a saved project's first textured part, as the gizmo would. BENCH_3MF=<project>.
+TEST_CASE("TEMP project bake benchmark", "[.bench]")
+{
+    const char *path = std::getenv("BENCH_3MF");
+    REQUIRE(path != nullptr);
+    set_logging_level(4);
+    DynamicPrintConfig        config;
+    ConfigSubstitutionContext subs{ ForwardCompatibilitySubstitutionRule::Enable };
+    Model model = Model::read_from_file(path, &config, &subs, LoadStrategy::LoadModel | LoadStrategy::LoadConfig);
+    const ModelVolume *volume = nullptr;
+    for (const ModelObject *o : model.objects)
+        for (const ModelVolume *v : o->volumes)
+            if (volume == nullptr && !v->texture_displacement_layers.empty())
+                volume = v;
+    REQUIRE(volume != nullptr);
+    if (std::getenv("BENCH_NOFRAME") || std::getenv("BENCH_REPLATE")) {
+        ModelVolume *mv = const_cast<ModelVolume *>(volume);
+        for (TextureDisplacementLayer &l : mv->texture_displacement_layers)
+            if (l.chroma_enabled) {
+                if (std::getenv("BENCH_NOFRAME")) {
+                    l.chroma.plate.frame          = ChromaFrame{};
+                    l.chroma.plate.frame.width_mm = 0.f;
+                }
+                const ChromaPlateMesh pm      = chroma_plate_mesh(l.chroma.plate);
+                REQUIRE(!pm.empty());
+                mv->set_mesh(TriangleMesh(pm.its));
+                mv->set_new_unique_id();
+                for (int i = 0; i < int(TEXTURE_DISPLACEMENT_MAX_LAYERS); ++i)
+                    mv->texture_displacement_facet(i).reset();
+                TriangleSelector selector(mv->mesh());
+                for (size_t i = 0; i < std::min(pm.picture_triangles, pm.its.indices.size()); ++i)
+                    selector.set_facet(int(i), EnforcerBlockerType::ENFORCER);
+                mv->texture_displacement_facet(l.slot).set(selector);
+                std::printf("BENCH noframe plate %zu tris, picture %zu\n", pm.its.indices.size(), pm.picture_triangles);
+                break;
+            }
+    }
+    if (const char *res = std::getenv("BENCH_EDGE"))
+        const_cast<ModelVolume *>(volume)->texture_displacement_options.v2_refine_mm = float(std::atof(res));
+    if (const char *b = std::getenv("BENCH_BUDGET"))
+        const_cast<ModelVolume *>(volume)->texture_displacement_options.v2_max_triangles_k = std::atoi(b);
+    const auto                 t0    = std::chrono::steady_clock::now();
+    const indexed_triangle_set baked = build_texture_displacement(*volume);
+    const auto                 t1    = std::chrono::steady_clock::now();
+    std::printf("BENCH bake=%.0f ms in=%zu out=%zu open_edges=%zu\n",
+                std::chrono::duration<double, std::milli>(t1 - t0).count(), volume->mesh().its.indices.size(),
+                baked.indices.size(), size_t(its_num_open_edges(baked)));
+    if (const char *out = std::getenv("BENCH_OUT"))
+        its_write_stl_binary(out, "bench", baked);
 }
