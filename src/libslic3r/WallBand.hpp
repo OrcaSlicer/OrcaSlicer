@@ -107,12 +107,9 @@ struct WallBand
 // so the caller can take the stock wall path unchanged.
 std::optional<WallBand> build_wall_band(const ExPolygon &island, const WallThicknessSampler &thickness, const WallBandParams &params);
 
-// The thickness field of the object, fed by every modifier with the Taper wall thickness transition whose region
-// shares the walls of the region it modifies. nullptr if there is none, or none changes the wall count on the
-// surface of a part. A modifier whose Taper settings or compatibility differ between the object's height ranges gets
-// no zone, and is added to `inconsistent_modifiers` if given.
-std::shared_ptr<const WallThicknessField> build_wall_thickness_field(const PrintObject &object,
-                                                                     std::vector<const ModelVolume*> *inconsistent_modifiers = nullptr);
+// The thickness field of the object, fed by every modifier whose region shares the walls of the region it modifies over a
+// taper. nullptr if there is none, or none changes the wall count on the surface of a part.
+std::shared_ptr<const WallThicknessField> build_wall_thickness_field(const PrintObject &object);
 
 // Why an island within reach of a zone takes the stock walls, as bits of WallThicknessField::skipped().
 enum WallBandSkip : unsigned {

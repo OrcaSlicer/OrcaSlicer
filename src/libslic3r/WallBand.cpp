@@ -124,41 +124,16 @@ float wall_band_transition_angle(float configured_angle, double min_taper_ratio)
 
 namespace {
 
-// A modifier, and the part it modifies.
-using ModifierOnPart = std::pair<const ModelVolume*, const ModelVolume*>;
-
-// The region of a modifier in one height range of an object.
-struct TaperModifier
+// Where a modifier tapers the walls of a height range.
+struct TaperHost
 {
-    const ModelVolume *volume;
-    const PrintRegion *region;
-    // The region of the volume it modifies, a part or another modifier.
-    const PrintRegion *parent;
-    // The part at the root of the volumes it modifies, and the part's region.
+    const ModelVolume *modifier;
     const ModelVolume *part;
-    const PrintRegion *part_region;
-};
+    // The volume whose outline has the walls: the part, or a modifier with walls of its own in it.
+    const ModelVolume *host;
 
-// The modifier regions of each height range of the object, in the order of the volume regions. A modifier nested in
-// another one has a region over the part and one over the outer modifier's region, the latter coming later.
-std::vector<std::vector<TaperModifier>> taper_modifiers(const PrintObject &object)
-{
-    std::vector<std::vector<TaperModifier>> out;
-    if (const PrintObjectRegions *regions = object.shared_regions(); regions != nullptr)
-        for (const PrintObjectRegions::LayerRangeRegions &layer_range : regions->layer_ranges) {
-            std::vector<TaperModifier> &range = out.emplace_back();
-            for (const PrintObjectRegions::VolumeRegion &volume_region : layer_range.volume_regions) {
-                if (volume_region.parent < 0 || volume_region.region == nullptr)
-                    continue;
-                int root = volume_region.parent;
-                while (layer_range.volume_regions[root].parent >= 0)
-                    root = layer_range.volume_regions[root].parent;
-                range.push_back({ volume_region.model_volume, volume_region.region, layer_range.volume_regions[volume_region.parent].region,
-                                  layer_range.volume_regions[root].model_volume, layer_range.volume_regions[root].region });
-            }
-        }
-    return out;
-}
+    bool operator<(const TaperHost &rhs) const { return std::tie(modifier, part, host) < std::tie(rhs.modifier, rhs.part, rhs.host); }
+};
 
 // The volume's mesh in the frame the layers were sliced in, see PrintObjectSlice.cpp.
 indexed_triangle_set sliced_volume_mesh(const PrintObject &object, const ModelVolume &volume)
@@ -179,95 +154,55 @@ double object_max_layer_height(const PrintObject &object)
 
 } // namespace
 
-std::shared_ptr<const WallThicknessField> build_wall_thickness_field(const PrintObject &object, std::vector<const ModelVolume*> *inconsistent_modifiers)
+std::shared_ptr<const WallThicknessField> build_wall_thickness_field(const PrintObject &object)
 {
-    // One zone per modifier and part. A modifier nested in another one has a region over the part and one over
-    // the outer modifier's region; the latter comes later and wins, so its base is the outer modifier's walls.
-    // The zone spans the object's whole height, so the modifier gets one only if its Taper settings are the same in
-    // every height range it appears in, and it shares walls in all of them.
-    struct Candidate
-    {
-        WallTaperZone zone;
-        size_t       compatible   = 0;
-        size_t       incompatible = 0;
-        bool         consistent   = true;
-    };
-    std::map<ModifierOnPart, Candidate> candidates;
-    std::vector<const ModelVolume*>     parts;
-    const PrintRegion                  *first_part_region = nullptr;
-    for (const std::vector<TaperModifier> &range : taper_modifiers(object)) {
-        // What the range gives each modifier and part: its zone, or none if no region of it shares walls.
-        std::map<ModifierOnPart, std::optional<WallTaperZone>> in_range;
-        for (const TaperModifier &taper : range) {
-            const PrintRegion &modifier = *taper.region;
-            const PrintRegion &parent   = *taper.parent;
-            if (modifier.taper_key().wall_base < 0)
+    // One zone per modifier, part and volume whose walls the modifier shares. A modifier nested in another one has a region
+    // over the outer modifier's and one over the part's; both share the same walls, and the latter comes later and wins, so
+    // its base is the part's walls. The zones are the same in every height range, see decide_tapers() in PrintApply.cpp.
+    std::map<TaperHost, const PrintRegion*> modifier_regions;
+    const PrintRegion                      *part_region = nullptr;
+    for (const PrintObjectRegions::LayerRangeRegions &range : object.shared_regions()->layer_ranges)
+        for (size_t i = 0; i < range.volume_regions.size(); ++ i) {
+            const PrintObjectRegions::VolumeRegion &modifier = range.volume_regions[i];
+            if (modifier.region == nullptr || ! modifier.region->has_wall_taper() || modifier.region->config().wall_loops == modifier.region->taper_key().wall_base)
                 continue;
-            auto &entry = in_range[{ taper.volume, taper.part }];
-            // Only a modifier whose region shares the walls of its parent's, see PrintObject::make_perimeters().
-            if (! Layer::shares_tapered_walls(*object.print(), modifier, parent))
-                continue;
-            if (first_part_region == nullptr)
-                first_part_region = taper.part_region;
-            auto it_part = std::find(parts.begin(), parts.end(), taper.part);
-            WallTaperZone zone;
-            zone.part            = size_t(it_part - parts.begin());
-            zone.base_wall_loops = modifier.taper_key().wall_base;
-            zone.wall_loops      = modifier.config().wall_loops.value;
-            zone.taper_ratio     = modifier.config().wall_transition_taper_ratio.value;
-            if (it_part == parts.end())
-                parts.emplace_back(taper.part);
-            entry = std::move(zone);
+            const PrintObjectRegions::VolumeRegion &part = range.volume_regions[range.part_of(int(i))];
+            if (part_region == nullptr)
+                part_region = part.region;
+            modifier_regions[{ modifier.model_volume, part.model_volume, range.volume_regions[range.wall_host(int(i))].model_volume }] = modifier.region;
         }
-        for (auto &[key, zone] : in_range) {
-            Candidate &candidate = candidates[key];
-            if (! zone) {
-                ++ candidate.incompatible;
-                continue;
-            }
-            if (candidate.compatible > 0 && (zone->base_wall_loops != candidate.zone.base_wall_loops || zone->wall_loops != candidate.zone.wall_loops ||
-                                             zone->taper_ratio != candidate.zone.taper_ratio))
-                candidate.consistent = false;
-            candidate.zone = std::move(*zone);
-            ++ candidate.compatible;
-        }
-    }
-    std::map<ModifierOnPart, WallTaperZone> zones;
-    for (auto &[volumes, candidate] : candidates) {
-        if (candidate.compatible == 0)
-            continue;
-        if (candidate.incompatible > 0 || ! candidate.consistent) {
-            if (inconsistent_modifiers != nullptr && std::find(inconsistent_modifiers->begin(), inconsistent_modifiers->end(), volumes.first) == inconsistent_modifiers->end())
-                inconsistent_modifiers->emplace_back(volumes.first);
-            continue;
-        }
-        zones.emplace(volumes, std::move(candidate.zone));
-    }
-    if (zones.empty())
+    if (modifier_regions.empty())
         return nullptr;
 
+    std::vector<const ModelVolume*>   parts;
     std::vector<indexed_triangle_set> part_meshes;
-    part_meshes.reserve(parts.size());
-    for (const ModelVolume *part : parts)
-        part_meshes.emplace_back(sliced_volume_mesh(object, *part));
-    std::vector<WallTaperZone> zone_list;
-    zone_list.reserve(zones.size());
-    for (auto &[volumes, zone] : zones) {
-        zone.mesh = sliced_volume_mesh(object, *volumes.first);
-        zone_list.emplace_back(std::move(zone));
+    std::vector<WallTaperZone>        zones;
+    for (const auto &[taper, region] : modifier_regions) {
+        const auto it_part = std::find(parts.begin(), parts.end(), taper.part);
+        WallTaperZone zone;
+        zone.mesh            = sliced_volume_mesh(object, *taper.modifier);
+        zone.part            = size_t(it_part - parts.begin());
+        zone.base_wall_loops = region->taper_key().wall_base;
+        zone.wall_loops      = region->config().wall_loops.value;
+        zone.taper_ratio     = region->config().wall_transition_taper_ratio.value;
+        if (it_part == parts.end()) {
+            parts.emplace_back(taper.part);
+            part_meshes.emplace_back(sliced_volume_mesh(object, *taper.part));
+        }
+        zones.emplace_back(std::move(zone));
     }
 
     const PrintObjectConfig &config = object.config();
     WallThicknessFieldParams params;
     // The thicknesses are multiples of the spacing of the inner walls, as Arachne lays them.
-    params.bead_width = first_part_region->flow(object, frPerimeter, config.layer_height.value).spacing();
+    params.bead_width = part_region->flow(object, frPerimeter, config.layer_height.value).spacing();
     // A contour lies off its part's surface by the largest of: elephant foot compensation and XY compensation,
     // which move it in or out, and half a layer, the slice plane's distance from the layer's top or bottom on
     // a slope. at_contour() looks it up another contour_offset_fraction * w outside on top of that.
     params.surface_tolerance = WallThicknessField::contour_offset_fraction * params.bead_width +
         std::max({ config.elefant_foot_compensation.value, std::abs(config.xy_contour_compensation.value),
                    std::abs(config.xy_hole_compensation.value), 0.5 * object_max_layer_height(object) });
-    return WallThicknessField::build(part_meshes, zone_list, params);
+    return WallThicknessField::build(part_meshes, zones, params);
 }
 
 std::optional<WallBandPaths> wall_band_paths(const PerimeterGenerator &generator, const Surface &surface, const ExPolygons &island,

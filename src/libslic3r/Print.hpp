@@ -137,19 +137,34 @@ enum class SlicingPipelineStepPlugin {
     psGCodePostProcess
 };
 
-// Orca: Keys the region of a modifier with the Taper transition to the walls it shares with its part, so that modifier
-// regions with the same config over parents with different wall counts are kept apart. Set only for a modifier that
-// sets the transition to Taper.
+// Orca: Keys the region of a modifier that shares the walls of its part over a taper to those walls, so that modifier
+// regions with the same config over parents with different wall counts are kept apart. Other regions have the default key,
+// unless they are nested in such a region.
 struct TaperKey
 {
     // Wall count of the region the modifier modifies, which its wall count changes from over the taper. -1 if none.
     int wall_base { -1 };
     // Wall count of the walls it shares: those of the part, through any modifiers with the Taper transition in between.
     int wall_root { -1 };
+    // A region nested in one that shares walls of as many loops as it has itself, but does not share them, is kept apart from
+    // them by counting one more here.
+    int apart { 0 };
 
-    bool operator==(const TaperKey &rhs) const { return wall_base == rhs.wall_base && wall_root == rhs.wall_root; }
+    bool operator==(const TaperKey &rhs) const { return std::tie(wall_base, wall_root, apart) == std::tie(rhs.wall_base, rhs.wall_root, rhs.apart); }
     bool operator!=(const TaperKey &rhs) const { return ! (*this == rhs); }
-    bool operator<(const TaperKey &rhs) const { return wall_base < rhs.wall_base || (wall_base == rhs.wall_base && wall_root < rhs.wall_root); }
+    bool operator<(const TaperKey &rhs) const { return std::tie(wall_base, wall_root, apart) < std::tie(rhs.wall_base, rhs.wall_root, rhs.apart); }
+};
+
+// Orca: Why a modifier set to the Taper transition uses the Default transition instead, in the order they are reported.
+enum class TaperFallback
+{
+    None,
+    ZeroTaperRatio,
+    AlternateExtraWall,
+    ExtraPerimetersOnOverhangs,
+    PerPartGradient,
+    WallSettings,
+    HeightRanges,
 };
 
 // Orca: whether the Taper wall thickness transition is active for an object. Only Arachne walls follow the taper, and spiral
@@ -162,6 +177,10 @@ inline bool wall_taper_active(const PrintConfig &print_config, const PrintObject
 // Orca: whether the volume is a modifier that sets the wall thickness transition to Taper itself. A transition inherited
 // from the process, the object, a layer range or an enclosing modifier does not count.
 bool is_taper_modifier(const ModelVolume &volume);
+
+// Orca: whether Alternate extra wall or Extra perimeters on overhangs add walls to a region, as in PerimeterGenerator.
+bool alternates_extra_wall(const PrintRegionConfig &config);
+bool adds_walls_on_overhangs(const PrintRegionConfig &config);
 
 // A PrintRegion object represents a group of volumes to print
 // sharing the same config (including the same assigned extruder(s))
@@ -186,11 +205,10 @@ public:
     // Default-constructed (invalid) means this region is not tied to a specific volume — preserves
     // existing behavior for all paths not using per_part_gradient.
     ObjectID                    gradient_volume_id() const throw() { return m_gradient_volume_id; }
-    // Orca: Set for the region of a modifier with the Taper transition, default for any other region.
+    // Orca: Set for the region of a modifier that shares the walls of its part over a taper, see decide_tapers() in PrintApply.cpp.
     const TaperKey&              taper_key() const throw() { return m_taper_key; }
-    // Orca: Whether this region shares the walls of its part over a taper instead of walling its own outline. A taper
-    // ratio of 0 keeps the hard step.
-    bool                        has_wall_taper() const throw() { return m_taper_key.wall_base >= 0 && m_config.wall_transition_taper_ratio.value > 0.; }
+    // Orca: Whether this region shares the walls of its part over a taper instead of walling its own outline.
+    bool                        has_wall_taper() const throw() { return m_taper_key.wall_base >= 0; }
     // Orca: The wall count of the walls this region shares. Regions share walls only when these agree, which for
     // regions without a taper is the plain equality of their wall counts.
     int                         wall_group_loops() const throw() { return this->has_wall_taper() ? m_taper_key.wall_root : m_config.wall_loops.value; }
@@ -320,6 +338,8 @@ public:
         const BoundingBox   *bbox { nullptr };
         // To speed up merging of same regions.
         const VolumeRegion  *prev_same_region { nullptr };
+        // Orca: Why the modifier, set to the Taper transition, uses the Default transition over its parent.
+        TaperFallback        taper_fallback { TaperFallback::None };
     };
 
     struct PaintedRegion
@@ -368,6 +388,11 @@ public:
             auto it = lower_bound_by_predicate(this->volumes.begin(), this->volumes.end(), [id](const VolumeExtents &l) { return l.volume_id < id; });
             return it != this->volumes.end() && it->volume_id == id;
         }
+
+        // Orca: The volume region, idx or one it is nested in, whose outline has the walls idx shares.
+        int wall_host(int idx) const;
+        // Orca: The part at the root of the regions idx is nested in.
+        int part_of(int idx) const;
     };
 
     std::vector<std::unique_ptr<PrintRegion>>   all_regions;

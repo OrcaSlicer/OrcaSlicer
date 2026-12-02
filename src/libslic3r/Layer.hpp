@@ -207,8 +207,6 @@ public:
 
     // Whether two regions can be printed in a continues perimeter
     static bool             is_perimeter_compatible(const Print& print, const PrintRegion& a, const PrintRegion& b);
-    // Orca: Whether the region of a modifier with the Taper transition shares the walls of its parent region over a taper.
-    static bool             shares_tapered_walls(const Print& print, const PrintRegion& modifier, const PrintRegion& parent);
     // Moves a strip of the regions supported next to a bridge of another region to the bridge to anchor on.
     void                    anchor_bridges_in_neighbours();
     // Orca: wall_thickness_field is the object's Taper wall thickness transition, see WallBand.hpp.

@@ -18,6 +18,7 @@
 #include <cmath>
 #include "libslic3r/PrintConfig.hpp"
 #include <cstddef>
+#include <functional>
 #include "libslic3r/libslic3r.h"
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/ClipperUtils.hpp"
@@ -1932,28 +1933,6 @@ TEST_CASE("A modifier on the Default transition slices as one without the wall t
     CHECK(perimeter_warnings(hard_print).empty());
 }
 
-// The Taper transition needs a taper ratio above 0, and the part's walls can only be shared when the rest of the wall
-// settings agree. Otherwise the modifier keeps its own walls, with a warning.
-TEST_CASE("A modifier with the Taper transition that cannot share the part's walls keeps the hard step and warns", "[Perimeters][WallTaper]")
-{
-    const std::string case_name = GENERATE("zero taper ratio", "other wall speed");
-    CAPTURE(case_name);
-    DynamicPrintConfig modifier_config = wall_modifier_config({ { "wall_thickness_transition", "taper" } });
-    if (case_name == "zero taper ratio")
-        modifier_config.set_deserialize_strict({ { "wall_transition_taper_ratio", 0. } });
-    else
-        modifier_config.set_deserialize_strict({ { "outer_wall_speed", "30" } });
-
-    Print print;
-    Model model;
-    part_with_wall_modifier(print, model, wall_taper_config("arachne"), modifier_config);
-    const Layer *layer = layer_at(print, taper_layer_z);
-    REQUIRE(layer != nullptr);
-    CHECK(buried_wall_length(*layer) > 2. * 14.);
-    CHECK(regions_with_walls(*layer) == 2);
-    CHECK_FALSE(perimeter_warnings(print).empty());
-}
-
 // Over two parts with different wall counts, a modifier with the Taper transition gets a region per base wall count, and
 // each one shares the walls of its own part.
 TEST_CASE("A modifier with the Taper transition over parts with different wall counts shares the walls of each part", "[Perimeters][WallTaper]")
@@ -2134,12 +2113,12 @@ TEST_CASE("Switching a modifier's wall thickness transition or taper ratio regen
     REQUIRE(modifier->is_modifier());
     modifier->config.apply(wall_modifier_config({ { "wall_thickness_transition", variant.after }, { "wall_transition_taper_ratio", variant.after_taper_ratio } }));
     print.apply(model, config);
-    CHECK(taper_bases(print).empty() == (std::string(variant.after) == "default"));
+    const bool shared = std::string(variant.after) == "taper" && variant.after_taper_ratio > 0.;
+    CHECK(taper_bases(print).empty() == ! shared);
     CHECK(print.objects().front()->is_step_done(posSlice));
     CHECK_FALSE(print.objects().front()->is_step_done(posPerimeters));
 
     print.process();
-    const bool shared = std::string(variant.after) == "taper" && variant.after_taper_ratio > 0.;
     check_walls(print, shared);
     CHECK(perimeter_warnings(print).empty() == (shared || std::string(variant.after) == "default"));
 }
@@ -2250,28 +2229,6 @@ TEST_CASE("The Taper transition set in the process or on a part keys no region",
     Model model;
     apply_parts_with_modifiers(print, model, config, { where == "part" ? taper : DynamicPrintConfig() }, { modifier_box(15., 25., wall_modifier_config({})) });
     CHECK(taper_bases(print).empty());
-}
-
-// A height range changing the part's wall count keys the modifier's region per range, and both merge.
-TEST_CASE("A height range with its own wall count keys a modifier with the Taper transition per range", "[Perimeters][WallTaper]")
-{
-    Print print;
-    Model model;
-    slice_parts_with_modifiers(print, model, wall_taper_config("arachne"), wall_parts({ -1 }),
-                               { modifier_box(15., 25., wall_modifier_config({ { "wall_thickness_transition", "taper" } })) },
-                               [](ModelObject &object) {
-                                   DynamicPrintConfig range;
-                                   // Every layer range must carry a layer_height (see layer_height_profile_from_ranges).
-                                   range.set_deserialize_strict({ { "wall_loops", 3 }, { "layer_height", 0.2 } });
-                                   object.layer_config_ranges[{ 1., 2. }].assign_config(std::move(range));
-                               });
-    CHECK(taper_bases(print) == std::vector<int>{ 2, 3 });
-    for (const double z : { 0.6, 1.6 }) {
-        CAPTURE(z);
-        const Layer *layer = layer_at(print, z);
-        REQUIRE(layer != nullptr);
-        CHECK_THAT(buried_wall_length(*layer), Catch::Matchers::WithinAbs(0., 0.5));
-    }
 }
 
 // Fuzzy skin painting copies the modifier's region, key included, so the copy shares the walls like the original.
@@ -2432,17 +2389,6 @@ std::string overlapping_walls(const Layer &layer)
 
 } // namespace
 
-// Walls the band does not support yet keep the stock walls, which the object reports rather than leaving silent.
-TEST_CASE("An island in a taper zone that takes alternating extra walls keeps the stock walls and warns", "[Perimeters][WallTaper]")
-{
-    DynamicPrintConfig config = wall_taper_config("arachne");
-    config.set_deserialize_strict({ { "alternate_extra_wall", 1 }, { "sparse_infill_density", "15%" } });
-    Print print;
-    Model model;
-    part_with_wall_modifier(print, model, config, wall_modifier_config({ { "wall_thickness_transition", "taper" }, { "wall_transition_taper_ratio", 5. } }));
-    CHECK_THAT(perimeter_warnings(print), Catch::Matchers::ContainsSubstring("Alternate extra wall"));
-}
-
 // The band wins over only_one_wall_top: the walls of the zone are all kept, and the one-wall-top second pass does not
 // add inner walls on top of them.
 TEST_CASE("The taper walls are kept in the zone where only one wall on top surfaces is enabled", "[Perimeters][WallTaper]")
@@ -2572,29 +2518,6 @@ TEST_CASE("A steep taper raises the transition angle no further than the option 
     const Layer *layer = layer_at(print, taper_layer_z);
     REQUIRE(layer != nullptr);
     CHECK(walls_across_side(*layer, 17.5) == 4);
-}
-
-// The zone spans the object's height, so a modifier cannot take one wall count over one height range and another over
-// the next.
-TEST_CASE("A modifier with the Taper transition whose base wall count differs between height ranges keeps the stock walls and warns", "[Perimeters][WallTaper]")
-{
-    Print print;
-    Model model;
-    slice_parts_with_modifiers(print, model, wall_taper_config("arachne"), wall_parts({ -1 }),
-                               { modifier_box(15., 25., wall_modifier_config({ { "wall_thickness_transition", "taper" }, { "wall_transition_taper_ratio", 5. } })) },
-                               [](ModelObject &object) {
-                                   DynamicPrintConfig range;
-                                   range.set_deserialize_strict({ { "wall_loops", 3 }, { "layer_height", 0.2 } });
-                                   object.layer_config_ranges[{ 1., 2. }].assign_config(std::move(range));
-                               });
-    const Layer *lower = layer_at(print, 0.6);
-    const Layer *upper = layer_at(print, 1.6);
-    REQUIRE(lower != nullptr);
-    REQUIRE(upper != nullptr);
-    // The part's 2 walls below z = 1 and 3 above, also inside the modifier.
-    CHECK(walls_across_side(*lower, 17.5) == 2);
-    CHECK(walls_across_side(*upper, 17.5) == 3);
-    CHECK_THAT(perimeter_warnings(print), Catch::Matchers::ContainsSubstring("every height range"));
 }
 
 namespace {
@@ -3371,3 +3294,171 @@ TEST_CASE("Every wall of a taper band that stops does so between the outer wall 
     CHECK(misplaced.empty());
 }
 
+namespace {
+
+DynamicPrintConfig taper_to(int loops, std::initializer_list<ConfigBase::SetDeserializeItem> items = {})
+{
+    DynamicPrintConfig config = wall_modifier_config({ { "wall_loops", loops }, { "wall_thickness_transition", "taper" }, { "wall_transition_taper_ratio", 10. } });
+    config.set_deserialize_strict(items);
+    return config;
+}
+
+// Sets the options from z = 1 up.
+std::function<void(ModelObject&)> upper_range(std::initializer_list<ConfigBase::SetDeserializeItem> items)
+{
+    DynamicPrintConfig range;
+    // Every layer range must carry a layer_height (see layer_height_profile_from_ranges).
+    range.set_deserialize_strict({ { "layer_height", 0.2 } });
+    range.set_deserialize_strict(items);
+    return [range](ModelObject &object) { object.layer_config_ranges[{ 1., 2. }].assign_config(range); };
+}
+
+// Like wall_taper_config("arachne"), with more filaments.
+DynamicPrintConfig multifilament_wall_config(unsigned int filaments)
+{
+    DynamicPrintConfig config = multifilament_config(filaments);
+    config.set_deserialize_strict({ { "wall_generator", "arachne" }, { "layer_height", 0.2 }, { "initial_layer_print_height", 0.2 }, { "wall_loops", 2 },
+                                    { "line_width", 0.45 }, { "outer_wall_line_width", 0.45 }, { "inner_wall_line_width", 0.45 },
+                                    { "sparse_infill_density", "15%" }, { "enable_prime_tower", 0 }, { "wall_transition_taper_ratio", 10. } });
+    return config;
+}
+
+// Checks that the tapered modifiers slice command for command as on the Default transition, with a warning that says why.
+void check_falls_back(const DynamicPrintConfig &config, const std::vector<DynamicPrintConfig> &parts, std::vector<ModifierBox> modifiers,
+                      const std::string &reason, const std::function<void(ModelObject&)> &edit = {})
+{
+    Print taper_print, default_print;
+    Model taper_model, default_model;
+    slice_parts_with_modifiers(taper_print, taper_model, config, parts, modifiers, edit);
+    const std::vector<std::string> taper = gcode_commands(gcode(taper_print));
+    for (ModifierBox &modifier : modifiers)
+        modifier.config.set_deserialize_strict({ { "wall_thickness_transition", "default" } });
+    slice_parts_with_modifiers(default_print, default_model, config, parts, modifiers, edit);
+    const std::vector<std::string> hard = gcode_commands(gcode(default_print));
+
+    CHECK(taper_bases(taper_print).empty());
+    REQUIRE(hard.size() > 1000);
+    const std::string difference = first_difference(taper, hard);
+    CAPTURE(difference);
+    CHECK(difference.empty());
+    CHECK_THAT(perimeter_warnings(taper_print), Catch::Matchers::ContainsSubstring("falls back to Default"));
+    CHECK_THAT(perimeter_warnings(taper_print), Catch::Matchers::ContainsSubstring(reason));
+    CHECK(perimeter_warnings(default_print).empty());
+}
+
+} // namespace
+
+TEST_CASE("A modifier with the Taper transition that cannot share the part's walls slices as on Default and warns", "[Perimeters][WallTaper]")
+{
+    struct Variant {
+        const char                        *name;
+        DynamicPrintConfig                 modifier;
+        std::string                        reason;
+        std::function<void(ModelObject&)>  edit = {};
+        std::vector<ConfigBase::SetDeserializeItem> process = {};
+        std::vector<ConfigBase::SetDeserializeItem> part = {};
+    };
+    const std::string same_walls = "the same wall settings as the part", ranges = "the same wall settings in every height range",
+                      alternate = "together with Alternate extra wall", overhangs = "together with Extra perimeters on overhangs";
+    const std::vector<Variant> variants {
+        { "zero taper ratio", taper_to(4, { { "wall_transition_taper_ratio", 0. } }), "a taper ratio above 0" },
+        { "other wall speed", taper_to(4, { { "outer_wall_speed", "30" } }), same_walls },
+        { "fewer walls and other wall speed", taper_to(1, { { "outer_wall_speed", "30" } }), same_walls },
+        { "alternate extra wall in the process", taper_to(4), alternate, {}, { { "alternate_extra_wall", 1 } } },
+        { "alternate extra wall on the modifier", taper_to(4, { { "alternate_extra_wall", 1 } }), alternate },
+        { "alternate extra wall on the part", taper_to(4, { { "alternate_extra_wall", 0 } }), alternate, {}, {}, { { "alternate_extra_wall", 1 } } },
+        { "alternate extra wall with infill on the modifier only", taper_to(4, { { "sparse_infill_density", "15%" } }), alternate, {},
+          { { "alternate_extra_wall", 1 }, { "sparse_infill_density", "0%" } } },
+        { "alternate extra wall in a height range", taper_to(4), alternate, upper_range({ { "alternate_extra_wall", 1 } }) },
+        { "extra perimeters on overhangs in the process", taper_to(4), overhangs, {}, { { "detect_overhang_wall", 1 }, { "extra_perimeters_on_overhangs", 1 } } },
+        { "extra perimeters on overhangs on the modifier", taper_to(4, { { "extra_perimeters_on_overhangs", 1 } }), overhangs, {}, { { "detect_overhang_wall", 1 } } },
+        { "other wall count of the part in a height range", taper_to(4), ranges, upper_range({ { "wall_loops", 3 } }) },
+        { "the modifier's wall count for the part in a height range", taper_to(4, { { "sparse_infill_density", "40%" } }), ranges, upper_range({ { "wall_loops", 4 } }) },
+        { "other taper ratio in a height range",
+          wall_modifier_config({ { "wall_thickness_transition", "taper" } }), ranges, upper_range({ { "wall_transition_taper_ratio", 5. } }) },
+        { "other wall speed than the part in a height range", taper_to(4, { { "outer_wall_speed", "60" } }), ranges, upper_range({ { "outer_wall_speed", "30" } }) },
+    };
+    const size_t   idx     = GENERATE(range(0, 14));
+    REQUIRE(variants.size() == 14);
+    const Variant &variant = variants[idx];
+    CAPTURE(variant.name);
+
+    DynamicPrintConfig config = wall_taper_config("arachne"), part;
+    config.set_deserialize_strict({ { "detect_overhang_wall", 0 } });
+    for (const ConfigBase::SetDeserializeItem &item : variant.process)
+        config.set_deserialize_strict({ item });
+    for (const ConfigBase::SetDeserializeItem &item : variant.part)
+        part.set_deserialize_strict({ item });
+    check_falls_back(config, { part }, { modifier_box(15., 25., variant.modifier) }, variant.reason, variant.edit);
+}
+
+// The walls of a part whose mixed filament has a gradient per part are kept apart from all others.
+TEST_CASE("A modifier with the Taper transition on a part with a per-part gradient slices as on Default and warns", "[Perimeters][WallTaper]")
+{
+    DynamicPrintConfig config = multifilament_wall_config(3);
+    config.set_deserialize_strict({ { "filament_is_mixed", "0,0,1" }, { "filament_mixed_components", ";;1,2" }, { "filament_mixed_sublayer_ratios", ";;0.5,0.5" },
+                                    { "filament_mixed_gradient", "0,0,1" }, { "filament_mixed_gradient_range", ";;" }, { "filament_mixed_gradient_curve", ";;" },
+                                    { "filament_mixed_gradient_per_part", "0,0,1" } });
+    for (const char *key : { "outer_wall_filament_id", "inner_wall_filament_id", "sparse_infill_filament_id", "internal_solid_filament_id",
+                             "top_surface_filament_id", "bottom_surface_filament_id" })
+        config.set_deserialize_strict({ { key, 3 } });
+    check_falls_back(config, wall_parts({ -1, -1 }), { modifier_box(15., 18., taper_to(4)) }, "together with a per-part gradient",
+                     [](ModelObject &object) { object.config.set("extruder", 3); });
+}
+
+// Alternate extra wall and Extra perimeters on overhangs act, and rule out the taper, only together with the infill or the
+// overhangs they add walls to. Toggling any of these re-keys the modifier.
+TEST_CASE("Toggling extra walls switches a tapered modifier to the Default transition and back without reslicing", "[Perimeters][WallTaper]")
+{
+    struct Variant { const char *name; const char *other_key; const char *other; const char *key; const char *off; const char *on; };
+    const Variant variant = GENERATE(Variant{ "alternate extra wall", "sparse_infill_density", "15%", "alternate_extra_wall", "0", "1" },
+                                     Variant{ "its infill", "alternate_extra_wall", "1", "sparse_infill_density", "0%", "15%" },
+                                     Variant{ "extra perimeters on overhangs", "detect_overhang_wall", "1", "extra_perimeters_on_overhangs", "0", "1" });
+    CAPTURE(variant.name);
+
+    DynamicPrintConfig config = wall_taper_config("arachne");
+    config.set_deserialize_strict({ { "extra_perimeters_on_overhangs", "0" } });
+    config.set_deserialize_strict({ { variant.other_key, variant.other } });
+    config.set_deserialize_strict({ { variant.key, variant.off } });
+    Print print;
+    Model model;
+    part_with_wall_modifier(print, model, config, taper_to(4));
+    auto check_tapered = [&print](bool tapered) {
+        const Layer *layer = layer_at(print, taper_layer_z);
+        REQUIRE(layer != nullptr);
+        CHECK(taper_bases(print) == (tapered ? std::vector<int>{ 2 } : std::vector<int>{}));
+        CHECK(regions_with_walls(*layer) == (tapered ? 1 : 2));
+        CHECK(walls_across_side(*layer, 17.5) >= 4);
+        CHECK(perimeter_warnings(print).empty() == tapered);
+    };
+    check_tapered(true);
+    for (const char *value : { variant.on, variant.off }) {
+        config.set_deserialize_strict({ { variant.key, value } });
+        print.apply(model, config);
+        CHECK(print.objects().front()->is_step_done(posSlice));
+        CHECK_FALSE(print.objects().front()->is_step_done(posPerimeters));
+        print.process();
+        check_tapered(std::string(value) == variant.off);
+    }
+}
+
+// With the Taper transition in the process, where it does nothing, the modifier's region has it already, so that setting it on
+// the modifier changes the region's key only.
+TEST_CASE("Setting on a modifier the Taper transition its region has from the process regenerates the walls", "[Perimeters][WallTaper]")
+{
+    DynamicPrintConfig config = wall_taper_config("arachne");
+    config.set_deserialize_strict({ { "wall_thickness_transition", "taper" } });
+    Print print;
+    Model model;
+    part_with_wall_modifier(print, model, config, wall_modifier_config({}));
+    REQUIRE(taper_bases(print).empty());
+    ModelVolume *modifier = model.objects.front()->volumes.back();
+    modifier->config.set_key_value("wall_thickness_transition", new ConfigOptionEnum<WallThicknessTransition>(WallThicknessTransition::Taper));
+    print.apply(model, config);
+    CHECK(taper_bases(print) == std::vector<int>{ 2 });
+    CHECK(print.objects().front()->is_step_done(posSlice));
+    CHECK_FALSE(print.objects().front()->is_step_done(posPerimeters));
+    print.process();
+    REQUIRE(layer_at(print, taper_layer_z) != nullptr);
+    CHECK_THAT(buried_wall_length(*layer_at(print, taper_layer_z)), Catch::Matchers::WithinAbs(0., 0.5));
+}

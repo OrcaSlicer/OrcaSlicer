@@ -159,12 +159,6 @@ ExPolygons Layer::merged(float offset_scaled) const
     return out;
 }
 
-bool Layer::shares_tapered_walls(const Print& print, const PrintRegion& modifier, const PrintRegion& parent)
-{
-    return modifier.has_wall_taper() && modifier.config().wall_loops != parent.config().wall_loops &&
-           modifier.gradient_volume_id() == parent.gradient_volume_id() && is_perimeter_compatible(print, modifier, parent);
-}
-
 bool Layer::is_perimeter_compatible(const Print& print, const PrintRegion& a, const PrintRegion& b)
 {
     const PrintRegionConfig& config       = a.config();
@@ -172,7 +166,8 @@ bool Layer::is_perimeter_compatible(const Print& print, const PrintRegion& a, co
 
         return config.outer_wall_filament_id       == other_config.outer_wall_filament_id
 		&& config.inner_wall_filament_id       == other_config.inner_wall_filament_id
-		&& a.wall_group_loops() == b.wall_group_loops() // Orca: the wall_loops of both, unless one has the Taper transition
+		&& a.wall_group_loops() == b.wall_group_loops() // Orca: the wall_loops of both, unless one shares walls over a taper
+		&& a.taper_key().apart == b.taper_key().apart
 		&& config.wall_sequence               == other_config.wall_sequence
 		&& config.is_infill_first             == other_config.is_infill_first
 		&& config.inner_wall_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id)) == other_config.inner_wall_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id))
@@ -483,11 +478,14 @@ void Layer::make_perimeters(const WallThicknessField *wall_thickness_field)
 	                    	layerm_config = layerm;
 	                }
 	                // Orca: A modifier with the Taper transition merged with its part takes the part's walls, so a region
-	                // without a taper supplies them, unless the modifier covers the whole cross-section.
-	                if (layerm_config->region().has_wall_taper())
-	                    if (auto part = std::find_if(layerms.begin(), layerms.end(), [](const LayerRegion *l) { return ! l->region().has_wall_taper(); });
-	                        part != layerms.end())
-	                        layerm_config = *part;
+	                // without a taper supplies them, unless the modifier covers the whole cross-section. One that adds extra
+	                // walls must not: neither the modifier nor its part does, see decide_tapers() in PrintApply.cpp.
+	                auto adds_walls = [](const LayerRegion *l) { return alternates_extra_wall(l->region().config()) || adds_walls_on_overhangs(l->region().config()); };
+	                if (auto taper = std::find_if(layerms.begin(), layerms.end(), [](const LayerRegion *l) { return l->region().has_wall_taper(); });
+	                    taper != layerms.end() && (layerm_config->region().has_wall_taper() || adds_walls(layerm_config))) {
+	                    auto part = std::find_if(layerms.begin(), layerms.end(), [&](const LayerRegion *l) { return ! l->region().has_wall_taper() && ! adds_walls(l); });
+	                    layerm_config = part == layerms.end() ? *taper : *part;
+	                }
 	                for (const ExPolygon &expoly : clipped)
 	                    slices.begin()->second.emplace_back(slices.begin()->second.front(), expoly);
 	                // merge the surfaces assigned to each group
