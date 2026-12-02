@@ -4916,6 +4916,13 @@ void GLCanvas3D::on_char(wxKeyEvent& evt)
     if (m_gizmos.on_char(evt))
         return;
 
+    // Orca: an open plate arrangement dialog closes after the gizmos and before the selection
+    if (keyCode == WXK_ESCAPE && m_plate_arrangement_dialog && m_plate_arrangement_dialog->is_open()) {
+        m_plate_arrangement_dialog->set_open(false);
+        set_as_dirty();
+        return;
+    }
+
     if (const KeyChord chord = KeyChord::from_event(evt); chord.is_punctuation() && handle_shortcut(chord))
         return;
 

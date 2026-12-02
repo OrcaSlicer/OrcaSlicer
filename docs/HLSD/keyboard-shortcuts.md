@@ -68,7 +68,9 @@ An ImGui overlay can take keys of its own ahead of everything else on the canvas
 arrangement dialog (`PlateArrangementDialog::on_key`) takes the arrow keys, Home, End and Esc while its
 window has the ImGui focus and no InputText is active, before ImGui and the shortcuts see them,
 since the arrows would otherwise also move the selected objects. Like the canvas, it applies the
-key-down's decision to that key's char event and release.
+key-down's decision to that key's char event and release. Without the focus, the open dialog is one
+of the things Esc closes one per press on the canvas: after a popup, the section view panel or the
+center of mass details, and a gizmo, and before Esc clears the selection.
 
 The `Plater`, `Preview` and `Painting` shortcuts act on the 3D view, so they run only while
 the 3D view has the keyboard. `GLCanvas3D` feeds every key event to ImGui and asks
