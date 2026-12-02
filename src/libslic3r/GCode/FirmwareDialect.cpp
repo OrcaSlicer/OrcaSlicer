@@ -110,6 +110,14 @@ std::string FirmwareDialect::tool_change(unsigned int filament_id, int /*nozzle_
 
 bool FirmwareDialect::changes_tool_for_filaments_on_one_extruder() const { return true; }
 
+bool FirmwareDialect::sets_units_and_positioning() const { return true; }
+
+bool FirmwareDialect::sets_extrusion_mode() const { return true; }
+
+std::string FirmwareDialect::end_of_program() const { return std::string(); }
+
+bool FirmwareDialect::takes_progress() const { return false; }
+
 std::string FirmwareDialect::set_temperature(unsigned int temperature, bool wait, int tool, std::string comment) const
 {
     if (wait && !waits_for_temperature())
@@ -458,6 +466,7 @@ class Mach3Dialect : public MachDialect
 {
 public:
     bool resets_e() const override { return false; }
+    bool sets_extrusion_mode() const override { return false; }
 };
 
 class MachinekitDialect : public MachDialect
@@ -465,6 +474,8 @@ class MachinekitDialect : public MachDialect
 public:
     std::string firmware_retract() const override { return "G22"; }
     std::string firmware_unretract() const override { return "G23"; }
+    bool        sets_extrusion_mode() const override { return false; }
+    std::string end_of_program() const override { return "M2"; }
 };
 
 class SailfishDialect : public FirmwareDialect
@@ -473,6 +484,8 @@ class SailfishDialect : public FirmwareDialect
 
 public:
     std::string tool_change_prefix() const override { return "M108 T"; }
+    bool        sets_extrusion_mode() const override { return false; }
+    bool        takes_progress() const override { return true; }
     std::string set_fan(unsigned int speed) const override { return speed == 0 ? "M127" : "M126"; }
     bool        resets_e() const override { return false; }
 };
@@ -484,6 +497,13 @@ public:
     std::string extruder_off() const override { return "M103"; }
     std::string extruder_on() const override { return "M101"; }
     std::string tool_change_prefix() const override { return "M135 T"; }
+    bool        sets_units_and_positioning() const override { return false; }
+};
+
+class NoExtrusionDialect : public FirmwareDialect
+{
+public:
+    bool sets_extrusion_mode() const override { return false; }
 };
 
 } // namespace
@@ -501,12 +521,14 @@ const FirmwareDialect &firmware_dialect(GCodeFlavor flavor)
     static const MachinekitDialect     machinekit;
     static const SailfishDialect       sailfish;
     static const MakerWareDialect      makerware;
+    static const NoExtrusionDialect    no_extrusion;
     switch (flavor) {
     case gcfTeacup: return teacup;
     case gcfMach3: return mach3;
     case gcfMachinekit: return machinekit;
     case gcfSailfish: return sailfish;
     case gcfMakerWare: return makerware;
+    case gcfNoExtrusion: return no_extrusion;
     case gcfMarlinLegacy: return marlin_legacy;
     case gcfKlipper: return klipper;
     case gcfRepRapFirmware: return reprap_firmware;

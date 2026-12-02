@@ -442,3 +442,38 @@ TEST_CASE("A tool change is spelled by the flavor, by Bambu's M1020, or by the m
             CHECK(commands(gcode).front() == prefix + "0");
     }
 }
+
+TEST_CASE("The start, the end and the progress lines are written as the flavor takes them", "[GCodeWriter][FirmwareDialect]")
+{
+    const GCodeFlavor flavor     = any_flavor();
+    const bool        relative_e = GENERATE(false, true);
+    CAPTURE(int(flavor), relative_e);
+    PrintConfig config;
+    config.gcode_flavor.value             = flavor;
+    config.use_relative_e_distances.value = relative_e;
+    config.disable_m73.value              = false;
+    GCodeWriter writer;
+    writer.apply_print_config(config);
+
+    // Every flavor but MakerWare sets millimetres and absolute positioning; most also set the extrusion mode.
+    const bool sets_extrusion_mode = flavor != gcfMakerWare && flavor != gcfSailfish && flavor != gcfMach3 &&
+                                     flavor != gcfMachinekit && flavor != gcfNoExtrusion;
+    std::vector<std::string> start;
+    if (flavor != gcfMakerWare) {
+        start.push_back("G90");
+        start.push_back("G21");
+    }
+    if (sets_extrusion_mode) {
+        start.push_back(relative_e ? "M83" : "M82");
+        if (!relative_e)
+            start.push_back("G92 E0");
+    }
+    CHECK(commands(writer.preamble()) == start);
+
+    // Only Machinekit ends the program with M2.
+    CHECK(command(writer.postamble()) == (flavor == gcfMachinekit ? "M2" : ""));
+
+    // Only MakerWare and Sailfish take progress lines from the slicer.
+    const bool progress = flavor == gcfMakerWare || flavor == gcfSailfish;
+    CHECK(command(writer.update_progress(1, 3, false)) == (progress ? "M73 P33" : ""));
+}

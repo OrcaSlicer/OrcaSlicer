@@ -81,6 +81,10 @@ public:
     }
     // A Bambu printer's change G-code loads the next filament of its AMS.
     bool        changes_tool_for_filaments_on_one_extruder() const override { return false; }
+    bool        sets_units_and_positioning() const override { return m_base.sets_units_and_positioning(); }
+    bool        sets_extrusion_mode() const override { return m_base.sets_extrusion_mode(); }
+    std::string end_of_program() const override { return m_base.end_of_program(); }
+    bool        takes_progress() const override { return m_base.takes_progress(); }
 
 private:
     const FirmwareDialect &m_base;

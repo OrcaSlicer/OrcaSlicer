@@ -41,8 +41,6 @@
     #include <boost/spirit/include/karma.hpp>
 #endif
 
-#define FLAVOR_IS(val) this->config.gcode_flavor == val
-#define FLAVOR_IS_NOT(val) this->config.gcode_flavor != val
 
 namespace Slic3r {
 
@@ -284,18 +282,11 @@ std::string GCodeWriter::preamble()
 {
     std::ostringstream gcode;
 
-    if (FLAVOR_IS_NOT(gcfMakerWare)) {
+    if (dialect().sets_units_and_positioning()) {
         gcode << "G90\n";
         gcode << "G21\n";
     }
-    if (FLAVOR_IS(gcfRepRapSprinter) ||
-        FLAVOR_IS(gcfRepRapFirmware) ||
-        FLAVOR_IS(gcfMarlinLegacy) ||
-        FLAVOR_IS(gcfMarlinFirmware) ||
-        FLAVOR_IS(gcfTeacup) ||
-        FLAVOR_IS(gcfRepetier) ||
-        FLAVOR_IS(gcfSmoothie) ||
-        FLAVOR_IS(gcfKlipper))
+    if (dialect().sets_extrusion_mode())
     {
         if (this->config.use_relative_e_distances) {
             gcode << "M83 ; use relative distances for extrusion\n";
@@ -311,8 +302,8 @@ std::string GCodeWriter::preamble()
 std::string GCodeWriter::postamble() const
 {
     std::ostringstream gcode;
-    if (FLAVOR_IS(gcfMachinekit))
-          gcode << "M2 ; end of program\n";
+    if (const std::string end = dialect().end_of_program(); !end.empty())
+        gcode << end << " ; end of program\n";
     return gcode.str();
 }
 
@@ -564,7 +555,7 @@ std::string GCodeWriter::enable_power_loss_recovery(PowerLossRecoveryMode mode)
 
 std::string GCodeWriter::update_progress(unsigned int num, unsigned int tot, bool allow_100) const
 {
-    if (FLAVOR_IS_NOT(gcfMakerWare) && FLAVOR_IS_NOT(gcfSailfish))
+    if (!dialect().takes_progress())
         return "";
 
     if (config.disable_m73) {
