@@ -1,4 +1,5 @@
 #include "MainFrame.hpp"
+#include "ToolbarCustomizeDialog.hpp"
 #include "slic3r/plugin/host/PluginPages.hpp"
 
 #include <wx/event.h>
@@ -116,6 +117,7 @@
 #include "BindDialog.hpp"
 #include "../Utils/MacDarkMode.hpp"
 #include "../Utils/NetworkAgentFactory.hpp"
+#include "../Utils/PresetUpdater.hpp"
 #include "../Utils/PrintHost.hpp"
 
 #include "GUI_App.hpp"
@@ -755,6 +757,9 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
         // Prevent queued selection/UI refresh work from running as normal during reset.
         wxGetApp().set_closing(true);
         wxGetApp().start_exit_watchdog();
+        // The preset sync threads use the plater, which is deleted with this window.
+        if (PresetUpdater* updater = wxGetApp().get_preset_updater())
+            updater->stop();
 
         m_plater->reset();
         this->shutdown();
@@ -770,6 +775,8 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
     Bind(wxEVT_ACTIVATE, [this](wxActivateEvent& event) {
         if (m_plater != nullptr && event.GetActive())
             m_plater->on_activate();
+        if (event.GetActive())
+            wxGetApp().request_subscriptions_fetch();
         event.Skip();
     });
 
@@ -1566,6 +1573,12 @@ void MainFrame::init_tabpanel() {
         //BBS
         wxWindow* panel = m_tabpanel->GetCurrentPage();
         //wxString page_text = m_tabpanel->GetPageText(sel);
+        // Leaving the Home tab with the cloud pane open: a bundle subscribed there never took the focus from
+        // the main window, so ask for it here. The old page comes from the event: the Home page shown at
+        // startup is never recorded in m_last_selected_tab.
+        if (const int old_sel = e.GetOldSelection(); old_sel != wxNOT_FOUND && m_tabpanel->GetPageName(size_t(old_sel)) == TAB_ID_HOME)
+            if (WebViewPanel* home = WebViewPanel::if_built(); home && home->cloud_mode_active())
+                wxGetApp().request_subscriptions_fetch();
         m_last_selected_tab = m_tabpanel->GetSelectedPageName();
         if (panel == m_plater) {
             if (m_last_selected_tab == TAB_ID_PREPARE) {
@@ -3714,6 +3727,11 @@ void MainFrame::init_menubar_as_editor()
             this);
 
         append_menu_item(
+            viewMenu, wxID_ANY, _L("Customize Toolbar..."), _L("Choose which toolbar icons are shown and in what order."),
+            [this](wxCommandEvent&) { show_toolbar_customize_dialog(this); }, "", this,
+            [this]() { return m_plater != nullptr && m_plater->is_view3D_shown(); }, this);
+
+        append_menu_item(
             viewMenu, wxID_ANY, _L("Reset Window Layout"), _L("Reset to default window layout"),
             [this](wxCommandEvent&) { m_plater->reset_window_layout(); }, "", this,
             [this]() {
@@ -4250,7 +4268,7 @@ void MainFrame::load_config_file()
  //   if (!wxGetApp().check_and_save_current_preset_changes(_L("Loading profile file"), "", false))
  //       return;
     wxFileDialog dlg(this, _L("Select profile to load:"),
-        !m_last_config.IsEmpty() ? get_dir_name(m_last_config) : wxGetApp().app_config->get_last_dir(),
+        from_u8(!m_last_config.IsEmpty() ? get_dir_name(m_last_config) : wxGetApp().app_config->get_last_dir()),
         "config.json", _L("Config files (*.json;*.zip;*.orca_printer;*.orca_bundle;*.orca_filament)|*.json;*.zip;*.orca_printer;*.orca_bundle;*.orca_filament"), wxFD_OPEN | wxFD_MULTIPLE | wxFD_FILE_MUST_EXIST);
      wxArrayString files;
     if (dlg.ShowModal() != wxID_OK)
