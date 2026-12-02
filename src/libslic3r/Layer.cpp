@@ -202,8 +202,8 @@ bool Layer::is_perimeter_compatible(const Print& print, const PrintRegion& a, co
         // generator. If two regions disagree on any of them, merging their slices into one shared make_perimeters
         // call would silently use the first region's flag for both.
         && config.only_one_wall_first_layer == other_config.only_one_wall_first_layer
-        && config.only_one_wall_top         == other_config.only_one_wall_top
-        && config.min_width_top_surface     == other_config.min_width_top_surface
+        && a.wall_group_only_one_wall_top()     == b.wall_group_only_one_wall_top() // Orca: as wall_group_loops()
+        && a.wall_group_min_width_top_surface() == b.wall_group_min_width_top_surface()
         && config.seam_slope_type         == other_config.seam_slope_type
         && config.seam_slope_conditional == other_config.seam_slope_conditional
         && config.scarf_angle_threshold  == other_config.scarf_angle_threshold

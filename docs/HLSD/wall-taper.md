@@ -87,10 +87,11 @@ generator over their merged islands and splits the fill area back per region
 afterwards. A region with walls of its own that is nested in a keyed one and has
 the shared walls' count is kept apart from them by the key as well.
 
-The merge is the reason the other wall settings of the modifier must match the
-part's: regions whose wall settings differ cannot share walls. A modifier that
-cannot share the walls of a part in every height range, from and to the same
-wall counts, is not keyed there at all. Its regions are then those of a modifier
+The merge is the reason the other wall settings of the modifier, except Only one
+wall on top surfaces and its threshold, must match the part's: regions whose wall
+settings differ cannot share walls. A modifier that cannot share the walls of a
+part in every height range, from and to the same wall counts, is not keyed there
+at all. Its regions are then those of a modifier
 with the Default transition, which walls its own outline with its own count, and
 a slicing warning says why.
 
@@ -157,6 +158,14 @@ ones that mostly run over it.
 The topmost layer is all top surface, so there the thickness is capped at one
 wall before the band is built. It changes the stock single wall only where a zone
 has no walls.
+
+The modifier may set the option or Min width of top surfaces differently from its
+part without losing the shared walls. `TaperKey` holds the part's values, which
+the regions are grouped by as by the wall count, and for a band the top surface is
+found for each region that sets the option, with that region's threshold, and
+limited to its slices. The taper lies outside the zone, so it follows the part's
+setting. On a topmost layer whose regions differ, the band is cut like on any
+other layer instead of capped.
 
 With Interface shells stock counts what lies under another region as top surface.
 The regions of a band share their walls, so there only what nothing covers counts.

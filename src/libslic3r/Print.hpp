@@ -149,10 +149,15 @@ struct TaperKey
     // A region nested in one that shares walls of as many loops as it has itself, but does not share them, is kept apart from
     // them by counting one more here.
     int apart { 0 };
+    // Only one wall on top surfaces of the part, and its threshold. They act per region, see PerimeterGenerator::process_arachne(),
+    // so the region may differ from the part in them.
+    bool                       only_one_wall_top { false };
+    ConfigOptionFloatOrPercent min_width_top_surface { 0., false };
 
-    bool operator==(const TaperKey &rhs) const { return std::tie(wall_base, wall_root, apart) == std::tie(rhs.wall_base, rhs.wall_root, rhs.apart); }
+    auto tied() const { return std::make_tuple(wall_base, wall_root, apart, only_one_wall_top, min_width_top_surface.value, min_width_top_surface.percent); }
+    bool operator==(const TaperKey &rhs) const { return this->tied() == rhs.tied(); }
     bool operator!=(const TaperKey &rhs) const { return ! (*this == rhs); }
-    bool operator<(const TaperKey &rhs) const { return std::tie(wall_base, wall_root, apart) < std::tie(rhs.wall_base, rhs.wall_root, rhs.apart); }
+    bool operator<(const TaperKey &rhs) const { return this->tied() < rhs.tied(); }
 };
 
 // Orca: Why a modifier set to the Taper transition uses the Default transition instead, in the order they are reported.
@@ -212,6 +217,9 @@ public:
     // Orca: The wall count of the walls this region shares. Regions share walls only when these agree, which for
     // regions without a taper is the plain equality of their wall counts.
     int                         wall_group_loops() const throw() { return this->has_wall_taper() ? m_taper_key.wall_root : m_config.wall_loops.value; }
+    // Orca: Only one wall on top surfaces and its threshold of the walls this region shares, as wall_group_loops().
+    bool                        wall_group_only_one_wall_top() const throw() { return this->shares_part_walls() ? m_taper_key.only_one_wall_top : m_config.only_one_wall_top.value; }
+    const ConfigOptionFloatOrPercent& wall_group_min_width_top_surface() const throw() { return this->shares_part_walls() ? m_taper_key.min_width_top_surface : m_config.min_width_top_surface; }
 	// 1-based extruder identifier for this region and role.
 	unsigned int 				extruder(FlowRole role) const;
     Flow                        flow(const PrintObject &object, FlowRole role, double layer_height, bool first_layer = false) const;
@@ -247,6 +255,9 @@ private:
     // emission. Default invalid -> region keying behaves exactly as before.
     ObjectID           m_gradient_volume_id;
     TaperKey            m_taper_key;
+
+    // Orca: Whether this region has a taper that changes the wall count.
+    bool shares_part_walls() const throw() { return this->has_wall_taper() && m_config.wall_loops.value != m_taper_key.wall_base; }
 };
 
 inline bool operator==(const PrintRegion &lhs, const PrintRegion &rhs) { return lhs.config_hash() == rhs.config_hash() && lhs.config() == rhs.config(); }

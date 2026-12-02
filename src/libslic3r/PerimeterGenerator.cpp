@@ -12,6 +12,8 @@
 #include "Polyline.hpp"
 #include "Point.hpp"
 #include "Flow.hpp"
+#include "Layer.hpp"
+#include "Print.hpp"
 #include "PrintConfig.hpp"
 #include "ShortestPath.hpp"
 #include "Surface.hpp"
@@ -2734,6 +2736,11 @@ void PerimeterGenerator::process_arachne()
     // topmost and first layers - sees the same answer.
     const bool only_one_wall_top         = this->config->only_one_wall_top && has_top_shell_layers(*this->config);
     const bool only_one_wall_first_layer = this->config->only_one_wall_first_layer && has_bottom_shell_layers(*this->config);
+    // Orca: the regions a taper band runs through may differ in only_one_wall_top, which acts on each one's own top surface.
+    std::vector<const LayerRegion*> one_wall_top_regions;
+    std::copy_if(compatible_regions->begin(), compatible_regions->end(), std::back_inserter(one_wall_top_regions), [](const LayerRegion *layerm) {
+        return layerm->region().config().only_one_wall_top && has_top_shell_layers(layerm->region().config()); });
+    const bool one_wall_top_everywhere = one_wall_top_regions.size() == compatible_regions->size();
     // we need to process each island separately because we might have different
     // extra perimeters for each one
     // Each island is independent up to its outputs, so they are generated in parallel - a layer split into thousands
@@ -2796,9 +2803,9 @@ void PerimeterGenerator::process_arachne()
         
             Polygons   last_p = to_polygons(last);
             // Orca: the Taper wall thickness transition walls the band instead of the island, see WallBand.hpp.
-            std::optional<WallBandPaths> band = wall_band_paths(*this, last, input_params_tmp, only_one_wall_top && is_topmost_layer);
+            std::optional<WallBandPaths> band = wall_band_paths(*this, last, input_params_tmp, one_wall_top_everywhere && is_topmost_layer);
             if (band) { last_p = std::move(band->outline); loop_number = band->loop_number; input_params_tmp = band->params;
-                        inner_loop_number = only_one_wall_top && upper_slices != nullptr ? loop_number : -1; }
+                        inner_loop_number = one_wall_top_regions.empty() || (one_wall_top_everywhere && is_topmost_layer) ? -1 : loop_number; }
             Arachne::WallToolPaths wallToolPaths(last_p, bead_width_0, perimeter_spacing, coord_t(loop_number + 1),
                                                    wall_0_inset, layer_height, input_params_tmp);
             std::vector<Arachne::VariableWidthLines>   perimeters = wallToolPaths.getToolPaths();
@@ -2808,13 +2815,15 @@ void PerimeterGenerator::process_arachne()
             // Check if there are some remaining perimeters to generate (the number of perimeters
             // is greater than one together with enabled the single perimeter on top surface feature).
             if (inner_loop_number >= 0) {
-                assert(upper_slices != nullptr);
+                assert(band || upper_slices != nullptr);
 
                 coord_t perimeter_width = this->perimeter_flow.scaled_width();
 
                 // Filter out areas that are too thin and expand top surface polygons a bit to hide the wall line.
                 // ORCA: skip if the top surface area is smaller than "min_width_top_surface"
-                const float top_surface_min_width = std::max<float>(float(ext_perimeter_spacing) / 4.f + scaled<float>(0.00001), float(scale_(config->min_width_top_surface.get_abs_value(unscale_(perimeter_width)))) / 4.f);
+                auto min_width_of = [&](const PrintRegionConfig *config) {
+                    return std::max<float>(float(ext_perimeter_spacing) / 4.f + scaled<float>(0.00001), float(scale_(config->min_width_top_surface.get_abs_value(unscale_(perimeter_width)))) / 4.f); };
+                float top_surface_min_width = min_width_of(config);
 
                 // Get top ExPolygons from the given contour. uncovered reports whether the upper layer leaves any of the
                 // contour uncovered, before bridges and too thin areas are filtered out.
@@ -2827,7 +2836,7 @@ void PerimeterGenerator::process_arachne()
                     if (object_config->interface_shells && ! band) { // Orca: the regions of a band share their walls.
                         auto upper_slicer_same_region = to_expolygons(this->upper_slices_same_region->surfaces);
                         upper_slices_clipped = ClipperUtils::clip_clipper_polygons_with_subject_bbox(upper_slicer_same_region, contour_bbox);
-                    } else
+                    } else if (upper_slices != nullptr)
                         upper_slices_clipped = ClipperUtils::clip_clipper_polygons_with_subject_bbox(*upper_slices, contour_bbox);
 
                     ExPolygons top = diff_ex(contour, upper_slices_clipped);
@@ -2891,11 +2900,17 @@ void PerimeterGenerator::process_arachne()
                 }
 
                 bool uncovered = false;
-                top_expolygons = get_top_expolygons(! band ? infill_contour :
-                    area_inside_outer_wall(perimeters, infill_contour, offset_ex(last, -float(bead_width_0 + wall_0_inset))), uncovered);
+                if (! band)
+                    top_expolygons = get_top_expolygons(infill_contour, uncovered);
 
                 if (band) {
                     // Orca: the band has all its walls, so only those over the top surface have to be cut.
+                    const ExPolygons inside = area_inside_outer_wall(perimeters, infill_contour, offset_ex(last, -float(bead_width_0 + wall_0_inset)));
+                    for (const LayerRegion *layerm : one_wall_top_regions) {
+                        top_surface_min_width = min_width_of(&layerm->region().config());
+                        append(top_expolygons, intersection_ex(get_top_expolygons(inside, uncovered), offset_ex(layerm->slices.surfaces, float(ClipperSafetyOffset))));
+                    }
+                    top_expolygons = union_ex(top_expolygons);
                     if (! top_expolygons.empty()) {
                         cut_band_over_top(perimeters, top_expolygons, perimeter_width);
                         infill_contour = union_ex(top_expolygons, infill_contour);

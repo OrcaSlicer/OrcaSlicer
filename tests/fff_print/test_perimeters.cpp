@@ -3904,3 +3904,71 @@ TEST_CASE("A tapered wall with only one wall on top surfaces validates and slice
     CHECK(perimeter_warnings(print).empty());
     CHECK(walls_across_side(*layer_at(print, taper_ledge_z), 17.5) == size_t(std::min(modifier_wall_loops, 1)));
 }
+
+// The option acts on the top surface of each region that sets it: the modifier's, up to its outline, or the part's, which
+// the taper belongs to.
+TEST_CASE("Only one wall on top surfaces acts on a tapered wall within the regions that set it", "[Perimeters][WallTaper]")
+{
+    const bool   on_modifier = GENERATE(true, false);
+    const double print_z     = GENERATE(taper_ledge_z, taper_topmost_z);
+    CAPTURE(on_modifier, print_z);
+
+    DynamicPrintConfig config = one_wall_top_taper_config(! on_modifier);
+    config.set_deserialize_strict({ { "layer_change_gcode", "G92 E0" } });
+    DynamicPrintConfig modifier = wall_taper_modifier_config();
+    modifier.set_deserialize_strict({ { "only_one_wall_top", on_modifier } });
+    Print print, off_print;
+    Model model, off_model;
+    part_with_ledge(print, model, config, modifier);
+    part_with_ledge(off_print, off_model, one_wall_top_taper_config(false), wall_taper_modifier_config());
+    CHECK(print.validate().string.empty());
+    CHECK(perimeter_warnings(print).empty());
+
+    const Layer *layer = layer_at(print, print_z);
+    const Layer *off   = layer_at(off_print, print_z);
+    REQUIRE(layer != nullptr);
+    REQUIRE(off != nullptr);
+    CHECK(walls_across_side(*layer, 17.5) == (on_modifier ? 1 : 4));
+    CHECK(walls_across_side(*layer, 13.3) == (on_modifier ? walls_across_side(*off, 13.3) : 1));
+    CHECK(walls_across_side(*layer, 5.) == (on_modifier ? 2 : 1));
+    CHECK(outer_walls(*layer) == std::make_pair(size_t(1), size_t(0)));
+    CHECK(shortest_open_wall(*layer) >= std::min(taper_wall_spacing, shortest_open_wall(*off)));
+    const double gap = unfilled_area_mm2(*layer), off_gap = unfilled_area_mm2(*off);
+    const double overlap = walls_under_infill_mm2(*layer), off_overlap = walls_under_infill_mm2(*off);
+    CAPTURE(gap, off_gap, overlap, off_overlap);
+    CHECK(gap < off_gap + 4. * taper_wall_width * taper_wall_width);
+    CHECK(overlap < off_overlap + 4. * taper_wall_width * taper_wall_width);
+    CHECK(layers_with_different_walls(print, off_print) == std::to_string(taper_ledge_z) + " " + std::to_string(taper_topmost_z) + " ");
+}
+
+// The threshold counts per region too: the zone's top surface is narrower than the modifier's, so it keeps its walls.
+TEST_CASE("Only one wall on top surfaces takes a tapered zone's threshold from its modifier", "[Perimeters][WallTaper]")
+{
+    DynamicPrintConfig modifier = wall_taper_modifier_config();
+    modifier.set_deserialize_strict({ { "min_width_top_surface", 30. } });
+    Print print;
+    Model model;
+    part_with_ledge(print, model, one_wall_top_taper_config(true), modifier);
+    CHECK(perimeter_warnings(print).empty());
+    const Layer *layer = layer_at(print, taper_ledge_z);
+    REQUIRE(layer != nullptr);
+    CHECK(walls_across_side(*layer, 17.5) == 4);
+    CHECK(walls_across_side(*layer, 5.) == 1);
+}
+
+// Sharing walls in spite of the option is for a taper that changes the wall count only: without one, the modifier keeps
+// walls of its own.
+TEST_CASE("A modifier without a tapered wall and its part do not share walls when only one of them has only one wall on top surfaces", "[Perimeters][WallTaper]")
+{
+    const char *transition = GENERATE("default", "taper");
+    CAPTURE(transition);
+    DynamicPrintConfig modifier;
+    modifier.set_deserialize_strict({ { "wall_loops", 2 }, { "wall_thickness_transition", transition }, { "only_one_wall_top", 1 } });
+    Print print;
+    Model model;
+    part_with_wall_modifier(print, model, one_wall_top_taper_config(false), modifier);
+    const Layer *layer = layer_at(print, taper_layer_z);
+    REQUIRE(layer != nullptr);
+    CHECK(regions_with_walls(*layer) == 2);
+    CHECK(buried_wall_length(*layer) > 10.);
+}

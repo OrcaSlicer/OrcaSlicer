@@ -933,7 +933,8 @@ static void decide_tapers(const Print &print, const ModelVolume &modifier, bool 
         bool          compatible = false;
         for (ModifierRegion *region : members) {
             const PrintRegion  &parent   = region->parent_region();
-            const TaperKey      key { parent.config().wall_loops.value, parent.wall_group_loops(), parent.taper_key().apart };
+            const TaperKey      key { parent.config().wall_loops.value, parent.wall_group_loops(), parent.taper_key().apart,
+                                      parent.wall_group_only_one_wall_top(), parent.wall_group_min_width_top_surface() };
             auto               &zone     = zones[region->layer_range];
             const TaperFallback obstacle = taper_obstacle(print, *region, key);
             if (obstacle == TaperFallback::None) {
