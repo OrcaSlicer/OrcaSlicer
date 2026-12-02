@@ -2,6 +2,7 @@
 
 #include "libslic3r/Config.hpp"
 #include "libslic3r/Machine.hpp"
+#include "libslic3r/PrintConfig.hpp"
 
 #include <string>
 
@@ -49,4 +50,29 @@ TEST_CASE("A config is a Bambu machine when its printer model starts with Bambu 
     CHECK_FALSE(with_model("").is_bambu());
     CHECK_FALSE(with_model("bambu lab X1 Carbon").is_bambu());
     CHECK_FALSE(Machine::resolve(DynamicConfig{}).is_bambu());
+}
+
+TEST_CASE("A printer's machine_family decides its family before its model does", "[Machine]")
+{
+    const auto resolve = [](const std::string &family, const std::string &model) {
+        DynamicPrintConfig config;
+        config.set_deserialize_strict({{"machine_family", family}, {"printer_model", model}});
+        return Machine::resolve(config);
+    };
+    CHECK(resolve("bambu", "My printer").is_bambu());
+    CHECK_FALSE(resolve("generic", "Bambu Lab X1 Carbon").is_bambu());
+    CHECK(resolve("auto", "Bambu Lab X1 Carbon").is_bambu());
+    CHECK_FALSE(resolve("auto", "MK4").is_bambu());
+    CHECK(DynamicPrintConfig::full_print_config().opt_enum<MachineFamilySetting>("machine_family") == MachineFamilySetting::Auto);
+}
+
+TEST_CASE("A printer has several bed types by its family or by support_multi_bed_types", "[Machine]")
+{
+    DynamicPrintConfig config;
+    config.set_deserialize_strict("support_multi_bed_types", "0");
+    CHECK(Machine::from_bambu_flag(true).has_multiple_bed_types(config));
+    CHECK_FALSE(Machine{}.has_multiple_bed_types(config));
+    config.set_deserialize_strict("support_multi_bed_types", "1");
+    CHECK(Machine{}.has_multiple_bed_types(config));
+    CHECK_FALSE(Machine{}.has_multiple_bed_types(DynamicPrintConfig{}));
 }
