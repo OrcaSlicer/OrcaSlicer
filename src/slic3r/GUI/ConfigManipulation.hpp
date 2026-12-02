@@ -13,6 +13,7 @@
 #include <wx/string.h>
 #include <boost/any.hpp>
 #include "libslic3r/Config.hpp"
+#include "libslic3r/Machine.hpp"
 #include <vector>
 #include <map>
 
@@ -36,7 +37,7 @@ private:
     bool                is_msg_dlg_already_exist{ false };
     bool                m_is_initialized_support_material_overhangs_queried{ false };
     bool                m_support_material_overhangs_queried{ false };
-    bool                is_BBL_Printer{false};
+    Machine             machine;
 
     // function to loading of changed configuration
     std::function<void()>                                       load_config = nullptr;
@@ -105,8 +106,8 @@ public:
     bool    check_layer_height(DynamicPrintConfig* config);
     bool    layer_height_out_of_range_dialog(DynamicPrintConfig* config, double clamp_to);
     void    layer_height_limits(double& min_layer_height, double& max_layer_height) const;
-    void    set_is_BBL_Printer(bool is_bbl_printer) { is_BBL_Printer = is_bbl_printer; };
-    bool    get_is_BBL_Printer() { return is_BBL_Printer; };
+    void           set_machine(const Machine &printer_machine) { machine = printer_machine; }
+    const Machine &get_machine() const { return machine; }
     // SLA print
     void    update_print_sla_config(DynamicPrintConfig* config, const bool is_global_config = false);
     void    toggle_print_sla_options(DynamicPrintConfig* config);

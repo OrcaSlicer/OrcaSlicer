@@ -31,12 +31,14 @@ struct MachineTraits
     // Its nozzles are a left and a right one, each with its own diameter and flow settings, rather than
     // numbered tools.
     bool has_left_and_right_nozzles;
+    // Material changes always use the Type 1 wipe tower, whatever wipe_tower_type says.
+    bool always_uses_type1_wipe_tower;
 };
 
 inline const MachineTraits &machine_traits(MachineFamily family)
 {
-    static constexpr MachineTraits generic{false, false, false, false, false, false, false};
-    static constexpr MachineTraits bambu{true, true, true, true, true, true, true};
+    static constexpr MachineTraits generic{false, false, false, false, false, false, false, false};
+    static constexpr MachineTraits bambu{true, true, true, true, true, true, true, true};
     return family == MachineFamily::Bambu ? bambu : generic;
 }
 
@@ -62,6 +64,7 @@ struct Machine
     bool has_spaghetti_detector() const { return traits().has_spaghetti_detector; }
     bool always_has_multiple_bed_types() const { return traits().always_has_multiple_bed_types; }
     bool has_left_and_right_nozzles() const { return traits().has_left_and_right_nozzles; }
+    bool always_uses_type1_wipe_tower() const { return traits().always_uses_type1_wipe_tower; }
     // Several bed plate types: by family, or because the printer config sets support_multi_bed_types.
     bool has_multiple_bed_types(const ConfigBase &printer_config) const;
 

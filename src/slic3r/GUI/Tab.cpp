@@ -4068,8 +4068,7 @@ void TabPrint::toggle_options()
     if (!m_active_page) return;
     // BBS: whether the preset is Bambu Lab printer
     if (m_preset_bundle) {
-        bool is_BBL_printer = wxGetApp().preset_bundle->is_bbl_vendor();
-        m_config_manipulation.set_is_BBL_Printer(is_BBL_printer);
+        m_config_manipulation.set_machine(wxGetApp().preset_bundle->machine());
     }
 
     m_config_manipulation.toggle_print_fff_options(m_config, int(intptr_t(m_extruder_switch->GetClientData())), m_type < Preset::TYPE_COUNT);
@@ -4137,13 +4136,13 @@ void TabPrint::toggle_options()
         }
     }
 
-    // BBL printers do not support cone wipe tower
+    // The Type 1 wipe tower has no cone wall
     field = m_active_page->get_field("wipe_tower_wall_type");
     if (auto choice = dynamic_cast<Choice*>(field)) {
         auto def = print_config_def.get("wipe_tower_wall_type");
-        std::vector<int> enum_set_bbl      = {wtwRectangle, wtwRib};
-        std::vector<int> enum_set_none_bbl = {wtwRectangle, wtwCone, wtwRib};
-        auto&            set               = m_config_manipulation.get_is_BBL_Printer() ? enum_set_bbl : enum_set_none_bbl;
+        std::vector<int> enum_set_type1    = {wtwRectangle, wtwRib};
+        std::vector<int> enum_set_any      = {wtwRectangle, wtwCone, wtwRib};
+        auto&            set               = m_config_manipulation.get_machine().always_uses_type1_wipe_tower() ? enum_set_type1 : enum_set_any;
         auto&            opt               = const_cast<ConfigOptionDef&>(field->m_opt);
         auto             cb                = dynamic_cast<ComboBox*>(choice->window);
         auto             n                 = cb->GetValue();
@@ -5704,10 +5703,9 @@ void TabFilament::toggle_options()
     const unsigned int variant_index = selected_variant_index();
     if (!m_active_page)
         return;
-    bool is_BBL_printer = false;
-    if (m_preset_bundle) {
-        is_BBL_printer = wxGetApp().preset_bundle->is_bbl_vendor();
-    }
+    const Machine machine        = m_preset_bundle ? m_preset_bundle->machine() : Machine{};
+    const bool    is_BBL_printer = machine.is_bambu();
+    const bool    type1_only     = machine.always_uses_type1_wipe_tower();
 
     auto printer_cfg = m_preset_bundle->printers.get_edited_preset().config;
 
@@ -5820,14 +5818,14 @@ void TabFilament::toggle_options()
         update_filament_overrides_page(&printer_cfg);
 
     if (m_active_page->title() == L("Multimaterial")) {
-        // Orca: hide specific settings for BBL printers
+        // Orca: hide the settings the always-Type-1 tower does not read
         const wxString bambu_printer_reason = _L("This setting is unavailable for Bambu Lab printers.");
-        toggle_option("filament_minimal_purge_on_wipe_tower", !is_BBL_printer, 256 + variant_index, bambu_printer_reason);
+        toggle_option("filament_minimal_purge_on_wipe_tower", !type1_only, 256 + variant_index, bambu_printer_reason);
 
         // Orca: only the Type 1 prime tower reads these. Bambu Lab printers always use the Type 1 tower. The tower
         // takes the hotend change volume only when two filaments share an extruder but not a nozzle, so only on a
         // printer whose extruder holds several nozzles, as has_multiple_nozzle tells in TabPrinter::on_preset_loaded().
-        const bool  type1_tower        = is_BBL_printer || printer_cfg.opt_enum<WipeTowerType>("wipe_tower_type") == WipeTowerType::Type1;
+        const bool  type1_tower        = type1_only || printer_cfg.opt_enum<WipeTowerType>("wipe_tower_type") == WipeTowerType::Type1;
         const auto *max_nozzle_counts  = printer_cfg.option<ConfigOptionIntsNullable>("extruder_max_nozzle_count");
         const bool  has_multiple_nozzle = max_nozzle_counts != nullptr &&
             std::any_of(max_nozzle_counts->values.begin(), max_nozzle_counts->values.end(),
@@ -5838,7 +5836,7 @@ void TabFilament::toggle_options()
         for (auto el : {"filament_loading_speed_start", "filament_loading_speed",
                         "filament_unloading_speed_start", "filament_unloading_speed", "filament_toolchange_delay", "filament_cooling_moves",
                         "filament_cooling_initial_speed", "filament_cooling_final_speed"})
-            toggle_option(el, !is_BBL_printer, -1, bambu_printer_reason);
+            toggle_option(el, !type1_only, -1, bambu_printer_reason);
 
         bool multitool_ramming = m_config->opt_bool("filament_multitool_ramming", variant_index);
         const wxString multitool_ramming_reason = _L("Enable multitool ramming to edit this setting.");
@@ -7382,10 +7380,10 @@ void TabPrinter::toggle_options()
         const bool is_belt_printer = m_config->opt_bool("belt_printer");
         toggle_line("enable_belt_purge_tower", is_belt_printer, -1, _L("Enable belt printer mode to use the belt purge tower."));
 
-        const bool supports_wipe_tower_2 = !is_BBL_printer && m_config->opt_enum<WipeTowerType>("wipe_tower_type") == WipeTowerType::Type2;
-        toggle_line("wipe_tower_type", !is_BBL_printer && !is_belt_printer, -1,
+        const bool supports_wipe_tower_2 = !machine.always_uses_type1_wipe_tower() && m_config->opt_enum<WipeTowerType>("wipe_tower_type") == WipeTowerType::Type2;
+        toggle_line("wipe_tower_type", !machine.always_uses_type1_wipe_tower() && !is_belt_printer, -1,
             _L("Wipe tower type selection is unavailable for Bambu Lab printers and belt printers."));
-        // SoftFever: hide specific settings for BBL printer
+        // SoftFever: hide the settings a printer that always uses the Type 1 tower does not read
         for (auto el : {
                  "enable_filament_ramming",
                  "cooling_tube_retraction",

@@ -3162,7 +3162,7 @@ void GCodeProcessor::apply_config(const PrintConfig& config)
     // On SEMM printers using Type 2 wipe tower with filament ramming (e.g. Prusa MMU),
     // filaments are parked in the cooling tube and oscillate during cooling/stamping/loading.
     // Track per-filament retracted volume so those non-extruding moves are not billed as plastic.
-    const bool is_wipe_tower_type2 = !m_machine.is_bambu() && config.wipe_tower_type.value == WipeTowerType::Type2;
+    const bool is_wipe_tower_type2 = !m_machine.always_uses_type1_wipe_tower() && config.wipe_tower_type.value == WipeTowerType::Type2;
     m_track_retracted_filament = config.single_extruder_multi_material && filament_count > 1
                                  && config.enable_prime_tower && is_wipe_tower_type2
                                  && config.enable_filament_ramming;
@@ -3570,7 +3570,7 @@ void GCodeProcessor::apply_config(const DynamicPrintConfig& config)
     const ConfigOptionBool* enable_filament_ramming = config.option<ConfigOptionBool>("enable_filament_ramming");
     const bool is_semm = single_extruder_multi_material != nullptr && single_extruder_multi_material->getBool();
     const bool has_prime_tower = enable_prime_tower != nullptr && enable_prime_tower->getBool();
-    const bool is_type2 = !m_machine.is_bambu() && (wipe_tower_type == nullptr || wipe_tower_type->value == WipeTowerType::Type2);
+    const bool is_type2 = !m_machine.always_uses_type1_wipe_tower() && (wipe_tower_type == nullptr || wipe_tower_type->value == WipeTowerType::Type2);
     const bool ramming_enabled = enable_filament_ramming == nullptr || enable_filament_ramming->getBool();
     m_track_retracted_filament = is_semm && m_result.filaments_count > 1 && has_prime_tower && is_type2 && ramming_enabled;
     if (m_track_retracted_filament) {

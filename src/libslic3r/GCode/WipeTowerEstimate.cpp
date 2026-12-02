@@ -60,8 +60,8 @@ bool prime_tower_is_printed(const ConfigBase &config, PrintSequence print_sequen
 
 WipeTowerType resolve_wipe_tower_type(const ConfigBase &config)
 {
-    // A Bambu printer always uses the Type 1 tower, as Print::wipe_tower_type() decides.
-    if (Machine::resolve(config).is_bambu())
+    // As Print::wipe_tower_type() decides.
+    if (Machine::resolve(config).always_uses_type1_wipe_tower())
         return WipeTowerType::Type1;
     // By value, not by concrete type: a static PrintConfig holds ConfigOptionEnum<T>, a
     // DynamicConfig built from presets holds ConfigOptionEnumGeneric, and both answer getInt().
