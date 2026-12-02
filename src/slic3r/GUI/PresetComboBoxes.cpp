@@ -1114,34 +1114,11 @@ void PlaterPresetComboBox::OnSelect(wxCommandEvent &evt)
                 : m_preset_bundle->get_preset_name_by_alias(m_type,
                     Preset::remove_suffix_modified(GetString(selected_item).ToUTF8().data()));
             const std::string& previous_preset = m_preset_bundle->filament_presets[m_filament_idx];
-            if (!next_preset.empty() && next_preset != previous_preset) {
-                const auto& printer = m_preset_bundle->printers.get_selected_preset().name;
-                const auto key = SOFIT::slot_key(m_filament_idx);
-                SOFIT::Inventory inventory;
-                auto cancel_selection = [&]() {
-                    SetSelection(m_last_selected);
-                    evt.StopPropagation();
-                };
-                if (!inventory.load()) {
-                    cancel_selection();
-                    wxMessageBox(_L("Could not load filament inventory. No filament was changed."),
-                                 _L("Filament Inventory"), wxOK | wxICON_ERROR, this);
-                    return;
-                }
-                if (inventory.get(printer, key).active()) {
-                    if (wxMessageBox(_L("Changing this filament will permanently erase its inventory data. Continue?"),
-                                     _L("Change tracked filament"),
-                                     wxYES_NO | wxNO_DEFAULT | wxICON_WARNING, this) != wxYES) {
-                        cancel_selection();
-                        return;
-                    }
-                    if (!inventory.clear(printer, key)) {
-                        cancel_selection();
-                        wxMessageBox(_L("Could not save filament inventory. No filament was changed."),
-                                     _L("Filament Inventory"), wxOK | wxICON_ERROR, this);
-                        return;
-                    }
-                }
+            if (!SOFIT::confirm_preset_replacement(m_preset_bundle->printers.get_selected_preset().name,
+                                                   m_filament_idx, previous_preset, next_preset, this)) {
+                SetSelection(m_last_selected);
+                evt.StopPropagation();
+                return;
             }
         }
         item_picked(selected_item);

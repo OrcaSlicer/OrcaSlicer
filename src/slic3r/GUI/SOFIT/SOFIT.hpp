@@ -9,7 +9,14 @@
 namespace Slic3r { struct GCodeProcessorResult; }
 namespace Slic3r::GUI { class Plater; }
 
+class wxWindow;
+
 namespace Slic3r::GUI::SOFIT {
+
+// Shared guard for explicit physical filament preset assignments.
+bool confirm_preset_replacement(const std::string& printer, int slot,
+                                const std::string& previous, const std::string& next,
+                                wxWindow* parent);
 
 // Called once after a user commits a single-plate operation.
 // Unsupported and inactive inventory operations are ignored.

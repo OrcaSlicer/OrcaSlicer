@@ -13548,21 +13548,27 @@ static std::string preset_name_of_item(PlaterPresetComboBox& combo, int selectio
     return wxGetApp().preset_bundle->get_preset_name_by_alias(combo.get_type(), Preset::remove_suffix_modified(wx_name.ToUTF8().data()));
 }
 
-void Sidebar::select_filament_preset(size_t slot_index, const std::string& preset_name, bool switch_tab)
+bool Sidebar::select_filament_preset(size_t slot_index, const std::string& preset_name, bool switch_tab)
 {
     PlaterPresetComboBox* combo = slot_index < p->combos_filament.size() ? p->combos_filament[slot_index] : nullptr;
     const int             item  = combo != nullptr ? combo->item_for_preset(preset_name) : -1;
-    std::string           name  = preset_name;
+    const std::string name = item >= 0 ? preset_name_of_item(*combo, item) : preset_name;
+    const auto& bundle = *wxGetApp().preset_bundle;
+    if (slot_index >= bundle.filament_presets.size())
+        return false;
+    if (!SOFIT::confirm_preset_replacement(bundle.printers.get_selected_preset().name,
+                                           int(slot_index), bundle.filament_presets[slot_index], name, combo))
+        return false;
     if (item >= 0) {
         // The selector's part of a pick, then the plater's, in the order its event runs them.
         combo->SetSelection(item);
         combo->item_picked(item);
-        name = preset_name_of_item(*combo, item);
     }
     p->plater->p->filament_preset_picked(int(slot_index), name, combo, item, switch_tab);
     // What the sidebar's handler does after the plater's part of any selector's pick
     // (Plater::priv::on_combobox_select()).
     update_printer_thumbnail();
+    return true;
 }
 
 void Plater::priv::filament_preset_picked(int idx, const std::string& preset_name, PlaterPresetComboBox* combo, int item, bool switch_tab)

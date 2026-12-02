@@ -6266,7 +6266,7 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
     imgui.title(time_title);
     std::string total_filament_str = _u8L("Total Filament");
     std::string model_filament_str = _u8L("Model Filament");
-    std::string sofit_remaining_str = "Filament Remaining";
+    std::string sofit_remaining_str = _u8L("Filament Remaining");
     std::string cost_str = _u8L("Cost");
     std::string prepare_str = _u8L("Prepare time");
     std::string print_str = _u8L("Model printing time");

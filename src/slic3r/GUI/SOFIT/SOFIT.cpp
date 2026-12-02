@@ -1,6 +1,8 @@
 
 #include "SOFIT.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
+#include "slic3r/GUI/I18N.hpp"
+#include <wx/msgdlg.h>
 #include "slic3r/GUI/Plater.hpp"
 #include "slic3r/GUI/Tab.hpp"
 #include "slic3r/GUI/GLCanvas3D.hpp"
@@ -24,6 +26,34 @@
 #include <system_error>
 
 namespace Slic3r::GUI::SOFIT {
+
+bool confirm_preset_replacement(const std::string& printer, int slot,
+                                const std::string& previous, const std::string& next,
+                                wxWindow* parent)
+{
+    if (next.empty() || next == previous)
+        return true;
+    Inventory inventory;
+    const auto key = slot_key(slot);
+    if (!inventory.load()) {
+        wxMessageBox(_L("Could not load filament inventory. No filament was changed."),
+                     _L("Filament Inventory"), wxOK | wxICON_ERROR, parent);
+        return false;
+    }
+    if (!inventory.get(printer, key).active())
+        return true;
+    if (wxMessageBox(_L("Changing this filament will permanently erase its inventory data. Continue?"),
+                     _L("Change tracked filament"),
+                     wxYES_NO | wxNO_DEFAULT | wxICON_WARNING, parent) != wxYES)
+        return false;
+    if (!inventory.clear(printer, key)) {
+        wxMessageBox(_L("Could not save filament inventory. No filament was changed."),
+                     _L("Filament Inventory"), wxOK | wxICON_ERROR, parent);
+        return false;
+    }
+    return true;
+}
+
 
 namespace {
 
@@ -478,6 +508,8 @@ void deduct_committed_plates(Plater* plater, const std::vector<int>& plate_indic
     std::map<std::string, double> projections;
     if (!inventory.deduct_slots(printer, totals, projections)) {
         BOOST_LOG_TRIVIAL(error) << "SOFIT: failed to save slot deductions";
+        wxMessageBox(_L("Could not record filament usage. The print, send or export operation has already been requested. Check and correct your filament inventory manually."),
+                     _L("Filament Inventory"), wxOK | wxICON_ERROR);
         return;
     }
     if (projections.empty()) return;

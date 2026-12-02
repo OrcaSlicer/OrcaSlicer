@@ -4817,11 +4817,8 @@ void TabFilament::build()
         line.append_option(optgroup->get_option("nozzle_temperature_range_high", 0));
         optgroup->append_line(line);
 
-        // filament inventory is independent of the filament preset.
-        // Keep the successful Revision 4 native-painted row label, while
-        // placing the horizontal fields inside their own wxPanel.  Unlike
-        // Revision 3, the column captions are not direct children of the
-        // OG_CustomCtrl layout surface.
+        // Inventory is independent of the filament preset. Keep the fields and
+        // captions in a separate panel managed by the option group's layout.
         Line sofit_line(L("Filament Inventory"),
             _L("Local inventory for the selected printer and filament preset."));
         ConfigOptionDef sofit_display_opt;
@@ -4842,7 +4839,7 @@ void TabFilament::build()
                 auto* caption = new wxStaticText(panel, wxID_ANY, label);
                 caption->SetFont(font);
                 caption->SetToolTip(tooltip);
-                column->Add(caption, 0, wxBOTTOM, panel->FromDIP(3));
+                column->Add(caption, 0, wxBOTTOM | wxALIGN_CENTER_HORIZONTAL, panel->FromDIP(3));
                 auto* input = new wxTextCtrl(panel, wxID_ANY, wxEmptyString,
                     wxDefaultPosition, wxSize(panel->FromDIP(120), -1),
                     editable ? wxTE_PROCESS_ENTER : wxTE_READONLY);
