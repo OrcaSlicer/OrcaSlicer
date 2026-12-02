@@ -259,6 +259,7 @@ src/libslic3r/GCode/FirmwareDialect.cpp
 src/libslic3r/GCode/ToolOrdering.cpp
 src/libslic3r/GCode/SeamPlacer.cpp
 src/libslic3r/GCode/GCodeStatistics.cpp
+src/libslic3r/GCode/WipeTowerIntegration.cpp
 src/libslic3r/ExtrusionEntity.cpp
 src/libslic3r/Flow.cpp
 src/libslic3r/Format/AMF.cpp

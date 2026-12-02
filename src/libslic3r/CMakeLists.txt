@@ -308,12 +308,15 @@ set(lisbslic3r_sources
     GCode/SmallAreaInfillFlowCompensationModel.hpp
     GCode/SpiralVase.cpp
     GCode/SpiralVase.hpp
+    GCode/Wipe.cpp
+    GCode/Wipe.hpp
     GCode/WipePathHelpers.cpp
     GCode/WipePathHelpers.hpp
     GCode/ThumbnailData.cpp
     GCode/ThumbnailData.hpp
     GCode/Thumbnails.cpp
     GCode/Thumbnails.hpp
+    GCode/ToolChangeHelpers.hpp
     GCode/ToolOrdering.cpp
     GCode/ToolOrdering.hpp
     GCode/OrderingStrategies.cpp
@@ -324,6 +327,8 @@ set(lisbslic3r_sources
     GCode/WipeTower.hpp
     GCode/WipeTowerEstimate.cpp
     GCode/WipeTowerEstimate.hpp
+    GCode/WipeTowerIntegration.cpp
+    GCode/WipeTowerIntegration.hpp
     GCodeWriter.cpp
     GCodeWriter.hpp
     Geometry/ArcWelder.hpp
