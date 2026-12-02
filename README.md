@@ -337,7 +337,7 @@ CAD/Design, customizable keyboard shortcuts, section views and the advanced infi
 
 ## Builds and previews
 
-[Build results](https://github.com/Strata-Print-Works/PorcaSlicer/actions/workflows/build_all.yml?query=branch%3Aporca) include macOS, Windows and Linux downloads. Pushes to `porca` and pull requests targeting it run the builds and tests on GitHub-hosted runners.
+[Build results](https://github.com/Strata-Print-Works/PorcaSlicer/actions/workflows/build_all.yml?query=branch%3Amain) include macOS, Windows and Linux downloads. Pushes to `main` and pull requests targeting it run the builds and tests on GitHub-hosted runners.
 
 The **Porca preview release** workflow assembles a draft from one successful build run, with checksums and its source commit. Preview packages are not Developer ID signed/notarized on macOS or certificate signed on Windows. See [build and release instructions](docs/development-builds.md#github-builds-and-preview-releases).
 
