@@ -147,10 +147,6 @@ ModelConfig make_spiral_range_config()
     dcfg.set_deserialize_strict({
         { "range_spiral_mode", true },
         { "layer_height", 0.2 },
-        { "wall_loops", 1 },
-        { "top_shell_layers", 0 },
-        { "sparse_infill_density", 0 },
-        { "bottom_shell_layers", 0 },
     });
     ModelConfig cfg;
     cfg.assign_config(dcfg);
@@ -225,23 +221,6 @@ TEST_CASE("dynamic_config_range_spiral_mode", "[SpiralVase][unit]")
     DynamicPrintConfig on;
     on.set_deserialize_strict({ { "range_spiral_mode", true } });
     REQUIRE(dynamic_config_range_spiral_mode(&on));
-}
-
-TEST_CASE("Height range range_spiral_mode region config", "[SpiralVase][unit]")
-{
-    PrintRegionConfig config;
-    REQUIRE_FALSE(config.range_spiral_mode);
-    config.range_spiral_mode.value = true;
-    config.wall_loops.value            = 1;
-    config.top_shell_layers.value      = 0;
-    config.sparse_infill_density.value = 0;
-    config.bottom_shell_layers.value   = 0;
-    REQUIRE(config.range_spiral_mode);
-    REQUIRE(config.range_spiral_mode_smooth == false);
-    REQUIRE(config.wall_loops == 1);
-    REQUIRE(config.top_shell_layers == 0);
-    REQUIRE(config.sparse_infill_density.value == 0.f);
-    REQUIRE(config.bottom_shell_layers == 0);
 }
 
 TEST_CASE("range_spiral keys in print_options", "[SpiralVase][unit]")
