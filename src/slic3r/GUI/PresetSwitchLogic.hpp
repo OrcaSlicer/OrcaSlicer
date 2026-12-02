@@ -37,6 +37,14 @@ inline PresetSelectionFollowup preset_selection_followup(Preset::Type preset_typ
         PresetSelectionFollowup::RunGenericTabSelection;
 }
 
+inline bool has_process_transfer_changes(const Preset &base, const Preset &saved, const Preset &edited)
+{
+    // A standalone custom profile has no system baseline to compare against.
+    return (!base.is_system && !base.is_default) ||
+           PresetCollection::is_dirty(&saved, &base) ||
+           PresetCollection::is_dirty(&edited, &saved);
+}
+
 inline TransferPresetOrigin transfer_preset_origin(const Preset *preset, bool project_snapshot, bool snapshot_differs_from_preset)
 {
     if (project_snapshot && (preset == nullptr || preset->is_project_embedded || snapshot_differs_from_preset))

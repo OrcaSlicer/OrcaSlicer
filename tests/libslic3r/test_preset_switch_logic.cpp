@@ -1,5 +1,6 @@
 #include "slic3r/GUI/PresetSwitchLogic.hpp"
 
+#include "libslic3r/Config.hpp"
 #include "libslic3r/Preset.hpp"
 
 #include <string>
@@ -29,6 +30,33 @@ TEST_CASE("Preset selection followup returns none when no tab selection should h
 {
     REQUIRE(preset_selection_followup(Preset::TYPE_PRINT, false, false) == PresetSelectionFollowup::None);
     REQUIRE(preset_selection_followup(Preset::TYPE_PRINTER, false, false) == PresetSelectionFollowup::None);
+}
+
+TEST_CASE("A printer switch offers process transfer for customized source settings", "[PresetSwitchLogic]")
+{
+    Preset base(Preset::TYPE_PRINT, "Standard");
+    base.is_system = true;
+    base.config.set_key_value("layer_height", new ConfigOptionFloat(0.20));
+    Preset saved = base;
+    Preset edited = saved;
+
+    REQUIRE_FALSE(has_process_transfer_changes(base, saved, edited));
+
+    SECTION("unsaved process edit") {
+        edited.config.option<ConfigOptionFloat>("layer_height")->value = 0.30;
+        REQUIRE(has_process_transfer_changes(base, saved, edited));
+    }
+
+    SECTION("project override already saved") {
+        saved.config.option<ConfigOptionFloat>("layer_height")->value = 0.26;
+        edited = saved;
+        REQUIRE(has_process_transfer_changes(base, saved, edited));
+    }
+
+    SECTION("standalone process profile with no system baseline") {
+        base.is_system = false;
+        REQUIRE(has_process_transfer_changes(base, saved, edited));
+    }
 }
 
 TEST_CASE("Transfer preset origin describes project snapshots and stored preset kinds", "[PresetSwitchLogic]")

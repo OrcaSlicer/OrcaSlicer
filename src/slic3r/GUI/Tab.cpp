@@ -1,6 +1,7 @@
 //#include "slic3r/Utils/Serial.hpp"
 #include "Tab.hpp"
 #include "PresetHints.hpp"
+#include "PresetSwitchLogic.hpp"
 #include "libslic3r/IMEXHelpers.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/PrintConfig.hpp"
@@ -7794,6 +7795,7 @@ bool Tab::select_preset(
             auto print_update = std::find_if(updates.begin(), updates.end(), [](const PresetUpdate &update) {
                 return update.tab_type == Preset::Type::TYPE_PRINT;
             });
+            const PresetCollection &prints = m_preset_bundle->prints;
             const bool use_process_transfer_dialog =
                 print_update != updates.end() &&
                 m_dirty_preset_answer == DirtyPresetAnswer::Ask &&
@@ -7801,7 +7803,8 @@ bool Tab::select_preset(
                 !force_no_transfer &&
                 old_printer_technology == ptFFF &&
                 new_printer_technology == ptFFF &&
-                !print_update->new_preset_compatible;
+                !print_update->new_preset_compatible &&
+                has_process_transfer_changes(prints.get_selected_preset_base(), prints.get_saved_preset(), prints.get_edited_preset());
 
             for (PresetUpdate &pu : updates) {
                 const bool handled_by_process_transfer_dialog = use_process_transfer_dialog && pu.tab_type == Preset::Type::TYPE_PRINT;
