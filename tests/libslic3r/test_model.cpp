@@ -763,7 +763,8 @@ TEST_CASE("Converting a part's units keeps an id whose material is missing", "[M
 TEST_CASE("Per-feature filament assignments follow mixed slots at each model scope", "[Model][FilamentMixer]")
 {
     const char *key = GENERATE("outer_wall_filament_id", "inner_wall_filament_id", "sparse_infill_filament_id",
-                               "internal_solid_filament_id", "top_surface_filament_id", "bottom_surface_filament_id");
+                               "internal_solid_filament_id", "top_surface_filament_id", "bottom_surface_filament_id",
+                               "ironing_filament");
     CAPTURE(key);
     Model model;
     ModelObject *object = model.add_object();
