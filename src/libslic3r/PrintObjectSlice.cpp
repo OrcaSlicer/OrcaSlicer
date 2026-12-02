@@ -1334,6 +1334,16 @@ void apply_fuzzy_skin_segmentation(PrintObject &print_object, ThrowOnCancel thro
     }); // end of parallel_for
 }
 
+// A painted region that is the same region as its parent splits nothing off and prints no fuzzy skin.
+static bool fuzzy_skin_painting_applies(const PrintObject &print_object)
+{
+    for (const PrintObjectRegions::LayerRangeRegions &layer_range : print_object.shared_regions()->layer_ranges)
+        for (const PrintObjectRegions::FuzzySkinPaintedRegion &painted_region : layer_range.fuzzy_skin_painted_regions)
+            if (painted_region.region != painted_region.parent_print_object_region(layer_range))
+                return true;
+    return false;
+}
+
 
 // 1) Decides Z positions of the layers,
 // 2) Initializes layers and their regions
@@ -1410,14 +1420,14 @@ void PrintObject::slice_volumes()
 
     this->apply_conical_overhang();
 
-    // Is any ModelVolume multi-material painted?
-    if (const auto& volumes = this->model_object()->volumes;
-        m_print->config().filament_diameter.size() > 1 && // BBS
-        std::find_if(volumes.begin(), volumes.end(), [](const ModelVolume* v) { return !v->mmu_segmentation_facets.empty(); }) != volumes.end()) {
+    // Painting splits its regions from the uncompensated slices, so XY size compensation is
+    // dropped where painting applies.
+    const bool mm_painting_applies    = print->config().filament_diameter.size() > 1 && this->is_mm_painted();
+    const bool fuzzy_painting_applies = fuzzy_skin_painting_applies(*this);
+    const bool has_xy_compensation    = m_config.xy_hole_compensation.value != 0.f || m_config.xy_contour_compensation.value != 0.f;
 
-        // If XY Size compensation is also enabled, notify the user that XY Size compensation
-        // would not be used because the object is multi-material painted.
-        if (m_config.xy_hole_compensation.value != 0.f || m_config.xy_contour_compensation.value != 0.f) {
+    if (mm_painting_applies) {
+        if (has_xy_compensation) {
             this->active_step_add_warning(
                 PrintStateBase::WarningLevel::CRITICAL,
                 L("An object's XY size compensation will not be used because it is also color-painted.\nXY Size "
@@ -1429,11 +1439,8 @@ void PrintObject::slice_volumes()
         apply_mm_segmentation(*this, [print]() { print->throw_if_canceled(); });
     }
 
-    // Is any ModelVolume fuzzy skin painted?
-    if (this->model_object()->is_fuzzy_skin_painted()) {
-        // If XY Size compensation is also enabled, notify the user that XY Size compensation
-        // would not be used because the object has custom fuzzy skin painted.
-        if (m_config.xy_hole_compensation.value != 0.f || m_config.xy_contour_compensation.value != 0.f) {
+    if (this->is_fuzzy_skin_painted()) {
+        if (fuzzy_painting_applies && has_xy_compensation) {
             this->active_step_add_warning(
                 PrintStateBase::WarningLevel::CRITICAL,
                 _u8L("An object has enabled XY Size compensation which will not be used because it is also fuzzy skin painted.\nXY Size "
@@ -1450,10 +1457,9 @@ void PrintObject::slice_volumes()
 
     BOOST_LOG_TRIVIAL(debug) << "Slicing volumes - make_slices in parallel - begin";
     {
-        // Compensation value, scaled. Only applying the negative scaling here, as the positive scaling has already been applied during slicing.
-        const size_t num_extruders = print->config().filament_diameter.size();
-        const auto   xy_hole_scaled = (num_extruders > 1 && this->is_mm_painted()) ? scaled<float>(0.f) : scaled<float>(m_config.xy_hole_compensation.value);
-        const auto   xy_contour_scaled            = (num_extruders > 1 && this->is_mm_painted()) ? scaled<float>(0.f) : scaled<float>(m_config.xy_contour_compensation.value);
+        const bool drop_xy_compensation = mm_painting_applies || fuzzy_painting_applies;
+        const auto xy_hole_scaled       = drop_xy_compensation ? scaled<float>(0.f) : scaled<float>(m_config.xy_hole_compensation.value);
+        const auto xy_contour_scaled    = drop_xy_compensation ? scaled<float>(0.f) : scaled<float>(m_config.xy_contour_compensation.value);
         const float  elephant_foot_compensation_scaled = (m_config.raft_layers == 0) ?
         	// Only enable Elephant foot compensation if printing directly on the print bed.
             float(scale_(m_config.elefant_foot_compensation.value)) :

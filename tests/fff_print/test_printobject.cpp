@@ -9,6 +9,7 @@
 #include <catch2/catch_message.hpp>
 #include "libslic3r/libslic3r.h"
 #include "libslic3r/Print.hpp"
+#include "libslic3r/PrintBase.hpp"
 #include "libslic3r/Layer.hpp"
 #include "libslic3r/GCodeReader.hpp"
 #include "libslic3r/ClipperUtils.hpp"
@@ -897,4 +898,99 @@ TEST_CASE("Z contouring follows the surface of each instance as it is turned", "
         CHECK(matched > 100);
         CHECK(lifted > 0);
     }
+}
+
+static double sliced_area_mm2(const PrintObject &object)
+{
+    double total = 0.;
+    for (const Layer *layer : object.layers()) {
+        Polygons polygons;
+        for (const LayerRegion *region : layer->regions())
+            polygons_append(polygons, to_polygons(region->slices.surfaces));
+        for (const ExPolygon &expolygon : union_ex(polygons))
+            total += expolygon.area() * SCALING_FACTOR * SCALING_FACTOR;
+    }
+    return total;
+}
+
+struct FuzzySkinSlice
+{
+    double area_mm2 { 0. };
+    size_t printing_regions { 0 };
+    bool   warned_about_compensation { false };
+};
+
+static FuzzySkinSlice slice_cube_with_hole(bool paint_fuzzy_skin, const char *fuzzy_skin, double xy_hole_compensation)
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "layer_height",               "0.2" },
+        { "initial_layer_print_height", "0.2" },
+        { "fuzzy_skin",                 fuzzy_skin },
+        { "xy_hole_compensation",       xy_hole_compensation },
+    });
+
+    Print print;
+    Model model;
+    init_print({ Test::mesh(Test::TestMesh::cube_with_hole) }, print, model, config);
+
+    if (paint_fuzzy_skin) {
+        ModelVolume &volume = *model.objects.front()->volumes.front();
+        TriangleSelector selector(volume.mesh());
+        for (int facet = 0; facet < int(volume.mesh().facets_count()); ++ facet)
+            selector.set_facet(facet, EnforcerBlockerType::FUZZY_SKIN);
+        REQUIRE(volume.fuzzy_skin_facets.set(selector));
+        print.apply(model, config);
+    }
+
+    print.process();
+    REQUIRE(print.objects().size() == 1);
+    const PrintObject &object = *print.objects().front();
+    REQUIRE(object.is_fuzzy_skin_painted() == paint_fuzzy_skin);
+
+    FuzzySkinSlice result;
+    result.area_mm2         = sliced_area_mm2(object);
+    result.printing_regions = object.num_printing_regions();
+    for (const PrintStateBase::Warning &warning : object.step_state_with_warnings(posSlice).warnings)
+        if (warning.message.find("fuzzy skin painted") != std::string::npos)
+            result.warned_about_compensation = true;
+    return result;
+}
+
+TEST_CASE("Fuzzy skin painting drops XY size compensation", "[PrintObject][FuzzySkin][Regression]")
+{
+    // Enough to change the 10x10mm hole's area by far more than the margins checked below.
+    const double hole_compensation = 0.3;
+    // "none" is Painted only, where painting is the only source of fuzzy skin, and "all" is
+    // Contour and hole, which is what painting forces a region to.
+    const char *painted_only     = "none";
+    const char *contour_and_hole = "all";
+
+    // Painting applies, so the compensation is dropped.
+    const FuzzySkinSlice painted_uncompensated = slice_cube_with_hole(true, painted_only, 0.);
+    const FuzzySkinSlice painted_compensated   = slice_cube_with_hole(true, painted_only, hole_compensation);
+    CHECK(painted_compensated.printing_regions == 2);
+    CHECK_THAT(painted_compensated.area_mm2, Catch::Matchers::WithinRel(painted_uncompensated.area_mm2, 1e-9));
+    CHECK(painted_compensated.warned_about_compensation);
+
+    // An unpainted object still gets the compensation, which widens the hole.
+    const FuzzySkinSlice plain_uncompensated = slice_cube_with_hole(false, painted_only, 0.);
+    const FuzzySkinSlice plain_compensated   = slice_cube_with_hole(false, painted_only, hole_compensation);
+    CHECK(plain_compensated.printing_regions == 1);
+    CHECK(plain_compensated.area_mm2 < plain_uncompensated.area_mm2 - 1.);
+    CHECK_FALSE(plain_compensated.warned_about_compensation);
+
+    // Fuzzy skin set to Disabled prints no fuzzy skin, so the compensation still applies.
+    const FuzzySkinSlice disabled_uncompensated = slice_cube_with_hole(true, "disabled_fuzzy", 0.);
+    const FuzzySkinSlice disabled_compensated   = slice_cube_with_hole(true, "disabled_fuzzy", hole_compensation);
+    CHECK(disabled_compensated.printing_regions == 1);
+    CHECK(disabled_compensated.area_mm2 < disabled_uncompensated.area_mm2 - 1.);
+    CHECK_FALSE(disabled_compensated.warned_about_compensation);
+
+    // A parent already set to what painting forces splits nothing off, so the compensation still applies.
+    const FuzzySkinSlice all_uncompensated = slice_cube_with_hole(true, contour_and_hole, 0.);
+    const FuzzySkinSlice all_compensated   = slice_cube_with_hole(true, contour_and_hole, hole_compensation);
+    CHECK(all_compensated.printing_regions == 1);
+    CHECK(all_compensated.area_mm2 < all_uncompensated.area_mm2 - 1.);
+    CHECK_FALSE(all_compensated.warned_about_compensation);
 }
