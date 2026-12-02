@@ -3,17 +3,22 @@
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/I18N.hpp"
 #include <wx/msgdlg.h>
+#include <wx/defs.h>
+#include <wx/event.h>
 #include "slic3r/GUI/Plater.hpp"
 #include "slic3r/GUI/Tab.hpp"
 #include "slic3r/GUI/GLCanvas3D.hpp"
 #include "slic3r/GUI/PartPlate.hpp"
 #include "libslic3r/PresetBundle.hpp"
+#include <libslic3r/Config.hpp>
 #include "libslic3r/Print.hpp"
 #include <boost/log/trivial.hpp>
 
 #include "libslic3r/Utils.hpp"
 
 #include <boost/filesystem.hpp>
+#include <boost/filesystem/operations.hpp>
+#include <boost/filesystem/path.hpp>
 #include <nlohmann/json.hpp>
 
 #include "libslic3r/GCode/GCodeProcessor.hpp"
@@ -24,6 +29,13 @@
 #include <cmath>
 #include <fstream>
 #include <system_error>
+#include <cstddef>
+#include <cstdint>
+#include <exception>
+#include <ios>
+#include <map>
+#include <string>
+#include <utility>
 
 namespace Slic3r::GUI::SOFIT {
 

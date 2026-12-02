@@ -1,6 +1,7 @@
 //#include "slic3r/Utils/Serial.hpp"
 #include "Tab.hpp"
 #include <wx/stattext.h>
+#include <wx/textctrl.h>
 #include <wx/msgdlg.h>
 #include <wx/valnum.h>
 #include "PresetHints.hpp"
@@ -54,6 +55,7 @@
 #include "libslic3r/Point.hpp"
 #include "slic3r/GUI/SettingsIndex.hpp"
 #include "slic3r/GUI/Operations/Outcome.hpp"
+#include <slic3r/GUI/SOFIT/SOFIT.hpp>
 #include "slic3r/GUI/DeviceCore/DevDefs.h"
 #include <wx/app.h>
 #include <wx/bookctrl.h>
