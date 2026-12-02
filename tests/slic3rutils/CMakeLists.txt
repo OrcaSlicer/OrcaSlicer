@@ -34,6 +34,7 @@ add_executable(${_TEST_NAME}_tests
     test_scene_benchmark.cpp
     test_preview_frame_rate_monitor.cpp
     test_lazy.cpp
+    test_labeled_static_box.cpp
     test_mcp_activity_log.cpp
     test_mcp_config.cpp
     test_mcp_core.cpp
