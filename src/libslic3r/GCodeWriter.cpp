@@ -609,7 +609,7 @@ std::string GCodeWriter::toolchange(unsigned int filament_id, int nozzle_id)
 // Current parked-retract length of the filament's extruder, share-aware. m_filament_extruders is
 // sorted by id (see toolchange), so a lower_bound lookup finds the entry; unknown filament ids
 // degrade to 0 rather than dereferencing end().
-double GCodeWriter::get_extruder_retracted_length(const int filament_id)
+double GCodeWriter::get_extruder_retracted_length(const int filament_id) const
 {
     double res = 0.0;
     auto filament_extruder_iter = Slic3r::lower_bound_by_predicate(m_filament_extruders.begin(), m_filament_extruders.end(),
