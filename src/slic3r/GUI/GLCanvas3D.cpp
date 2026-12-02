@@ -13832,7 +13832,7 @@ void GLCanvas3D::_set_warning_notification(EWarning warning, bool state)
                 }
             }
             std::string extruder_name;
-            if(wxGetApp().preset_bundle->is_bbl_vendor()){
+            if(wxGetApp().preset_bundle->machine().has_left_and_right_nozzles()){
                 extruder_name = extruder_name_list[extruder_id-1];
             }
             else{

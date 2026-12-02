@@ -28,12 +28,15 @@ struct MachineTraits
     bool has_spaghetti_detector;
     // Several bed plate types without support_multi_bed_types being set.
     bool always_has_multiple_bed_types;
+    // Its nozzles are a left and a right one, each with its own diameter and flow settings, rather than
+    // numbered tools.
+    bool has_left_and_right_nozzles;
 };
 
 inline const MachineTraits &machine_traits(MachineFamily family)
 {
-    static constexpr MachineTraits generic{false, false, false, false, false, false};
-    static constexpr MachineTraits bambu{true, true, true, true, true, true};
+    static constexpr MachineTraits generic{false, false, false, false, false, false, false};
+    static constexpr MachineTraits bambu{true, true, true, true, true, true, true};
     return family == MachineFamily::Bambu ? bambu : generic;
 }
 
@@ -58,6 +61,7 @@ struct Machine
     bool has_first_layer_scanner() const { return traits().has_first_layer_scanner; }
     bool has_spaghetti_detector() const { return traits().has_spaghetti_detector; }
     bool always_has_multiple_bed_types() const { return traits().always_has_multiple_bed_types; }
+    bool has_left_and_right_nozzles() const { return traits().has_left_and_right_nozzles; }
     // Several bed plate types: by family, or because the printer config sets support_multi_bed_types.
     bool has_multiple_bed_types(const ConfigBase &printer_config) const;
 

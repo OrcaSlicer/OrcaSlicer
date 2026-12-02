@@ -1153,7 +1153,7 @@ wxString Tab::translate_category(const wxString& title, Preset::Type preset_type
     auto tr = [translate](const wxString& s) { return translate ? _(s) : s; };
     if (preset_type == Preset::TYPE_PRINTER && title.Contains("Extruder ")) {
         auto preset = wxGetApp().preset_bundle;
-        if (preset && preset->is_bbl_vendor()) {
+        if (preset && preset->machine().has_left_and_right_nozzles()) {
             if (title == "Extruder 1") return tr(L("Left Extruder"));
             if (title == "Extruder 2") return tr(L("Right Extruder"));
         }
@@ -2988,7 +2988,7 @@ void Tab::on_value_change(const std::string& opt_key, const boost::any& value)
 
     // Orca: allow different layer height for non-bbl printers
     // TODO: allow this for BBL printers too?
-    if (m_preset_bundle->get_printer_extruder_count() > 1 && m_preset_bundle->is_bbl_vendor()) {
+    if (m_preset_bundle->get_printer_extruder_count() > 1 && m_preset_bundle->machine().is_bambu()) {
         int extruder_idx = std::atoi(opt_key.substr(opt_key.find_last_of('#') + 1).c_str());
         if (opt_key.find("min_layer_height") != std::string::npos) {
             auto min_layer_height_from_nozzle = m_preset_bundle->full_config().option<ConfigOptionFloats>("min_layer_height")->values;
@@ -6860,7 +6860,7 @@ if (is_marlin_flavor)
                 // The page edits the extruder selected on the variant switch.
                 const size_t extruder_idx = size_t(get_current_active_extruder());
                 bool is_SEMM = m_config->opt_bool("single_extruder_multi_material");
-                bool independent_nozzles = m_preset_bundle && m_preset_bundle->is_bbl_vendor() && m_extruders_count > 1;
+                bool independent_nozzles = m_preset_bundle && m_preset_bundle->machine().is_bambu() && m_extruders_count > 1;
                 if (is_SEMM && m_extruders_count > 1 && !independent_nozzles && boost::starts_with(opt_key, "nozzle_diameter"))
                 {
                     SuppressBackgroundProcessingUpdate sbpu;
@@ -9687,8 +9687,8 @@ static wxString short_nozzle_volume_name(const std::string &volume_name)
     return from_u8(volume_name);
 }
 
-// Orca: Bambu dual-nozzle printers name their toolheads (extruder 0 is the left, deputy one); others number their tools.
-static bool has_toolhead_names(PresetBundle &bundle) { return bundle.get_printer_extruder_count() == 2 && bundle.is_bbl_vendor(); }
+// Two-nozzle printers with a left and a right nozzle name their toolheads (extruder 0 is the left, deputy one); others number their tools.
+static bool has_toolhead_names(PresetBundle &bundle) { return bundle.get_printer_extruder_count() == 2 && bundle.machine().has_left_and_right_nozzles(); }
 
 static wxString extruder_display_name(PresetBundle &bundle, int extruder, ToolHeadNameCase name_case, bool short_name = false)
 {

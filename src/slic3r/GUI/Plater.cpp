@@ -1139,9 +1139,9 @@ void Sidebar::priv::layout_printer(bool isBBL, bool isDual)
         int extruder_count = 0;
         const bool has_flow_variant = cfg.support_different_extruders(extruder_count);
 
-        // ORCA: a non-Bambu printer with several extruders lists one nozzle row per tool; Bambu's own
-        // multi-extruder printers keep the left/right pair above.
-        const bool multi_extruder_rows = !preset_bundle.is_bbl_vendor() && extruder_count > 1;
+        // ORCA: a printer with several numbered tools lists one nozzle row per tool; one with a left and a
+        // right nozzle keeps the pair above.
+        const bool multi_extruder_rows = !preset_bundle.machine().has_left_and_right_nozzles() && extruder_count > 1;
         const auto &diameters = cfg.option<ConfigOptionFloats>("nozzle_diameter")->values;
         const bool mixed_diameters = std::any_of(diameters.begin(), diameters.end(), [&diameters](double value) {
             return get_diameter_string(value) != get_diameter_string(diameters.front());
@@ -1917,9 +1917,9 @@ bool Sidebar::priv::switch_diameter_to(const wxString &diameter, bool device_syn
     // ORCA: Check if the selected diameter matches the current nozzle diameter in the config
     Preset& printer_preset = wxGetApp().preset_bundle->printers.get_edited_preset();
     auto* nozzle_diameter = dynamic_cast<const ConfigOptionFloats*>(printer_preset.config.option("nozzle_diameter"));
-    // ORCA: the left/right combos of a BBL multi-nozzle printer set the nozzles apart without leaving
-    // the preset (see switch_diameter), so there the preset is only kept while every nozzle matches.
-    const bool nozzles_apart = nozzle_diameter && nozzle_diameter->size() > 1 && wxGetApp().preset_bundle->is_bbl_vendor() &&
+    // ORCA: the left/right combos of a printer with a left and a right nozzle set the nozzles apart without
+    // leaving the preset (see switch_diameter), so there the preset is only kept while every nozzle matches.
+    const bool nozzles_apart = nozzle_diameter && nozzle_diameter->size() > 1 && wxGetApp().preset_bundle->machine().has_left_and_right_nozzles() &&
         std::any_of(nozzle_diameter->values.begin(), nozzle_diameter->values.end(),
                     [&diameter](double value) { return get_diameter_string(value) != diameter.ToStdString(); });
     // The combo lists printer variants, and the variant of a mixed-nozzle machine ("0.4+0.6") is no
@@ -4052,12 +4052,12 @@ void Sidebar::update_presets(Preset::Type preset_type)
         auto* nozzle_diameter = dynamic_cast<const ConfigOptionFloats*>(printer_preset.config.option("nozzle_diameter"));
         auto extruder_variants = printer_preset.config.option<ConfigOptionStrings>("extruder_variant_list");
 
-        bool isBBL = preset_bundle.is_bbl_vendor();
+        const bool has_left_and_right_nozzles = preset_bundle.machine().has_left_and_right_nozzles();
         bool is_dual_extruder = extruder_variants->size() == 2;
         // why: agent mode drives the native device tab, so the sidebar lays out like BBL
         // (no physical-printer connect button).
         p->layout_printer(preset_bundle.use_bbl_network() || wxGetApp().app_config->get_bool("use_printer_agents"),
-                          isBBL && is_dual_extruder);
+                          has_left_and_right_nozzles && is_dual_extruder);
 
         // Update nozzle titles from printer config (e.g. "Main Nozzle" / "Auxiliary Nozzle" for N6)
         // UI left = DEPUTY_EXTRUDER_ID(1), UI right = MAIN_EXTRUDER_ID(0)
