@@ -2,6 +2,7 @@
 
 #include "libslic3r/BuildVolume.hpp"
 #include "libslic3r/SVG.hpp"
+#include "libslic3r/Machine.hpp"
 #include "libslic3r/MTUtils.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/ModelArrange.hpp"
@@ -780,8 +781,8 @@ void ArrangeJob::process(Ctl &ctl)
 
     const Slic3r::DynamicPrintConfig& global_config = wxGetApp().preset_bundle->full_config();
     PresetBundle* preset_bundle = wxGetApp().preset_bundle;
-    const bool is_bbl = wxGetApp().preset_bundle->is_bbl_vendor();
-    if (is_bbl && params.avoid_extrusion_cali_region && global_config.opt_bool("scan_first_layer"))
+    const bool has_first_layer_scanner = Machine::resolve(global_config).has_first_layer_scanner();
+    if (has_first_layer_scanner && params.avoid_extrusion_cali_region && global_config.opt_bool("scan_first_layer"))
         partplate_list.preprocess_nonprefered_areas(m_unselected, MAX_NUM_PLATES);
 
     update_arrange_items(m_selected, m_unselected, m_plater->config(), params);

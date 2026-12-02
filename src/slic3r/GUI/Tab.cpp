@@ -7281,11 +7281,8 @@ void TabPrinter::toggle_options()
 
     auto nozzle_volumes = m_preset_bundle->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type");
 
-    //BBS: whether the preset is Bambu Lab printer
-    bool is_BBL_printer = false;
-    if (m_preset_bundle) {
-       is_BBL_printer = wxGetApp().preset_bundle->is_bbl_vendor();
-    }
+    const Machine machine        = m_preset_bundle ? m_preset_bundle->machine() : Machine{};
+    const bool    is_BBL_printer = machine.is_bambu();
 
     bool have_multiple_extruders = true;
     //m_extruders_count > 1;
@@ -7296,8 +7293,9 @@ void TabPrinter::toggle_options()
         const auto &printer_cfg = m_preset_bundle->printers.get_edited_preset().config;
 
         // SoftFever: hide BBL specific settings
-        for (auto el : {"scan_first_layer", "bbl_calib_mark_logo", "bbl_use_printhost"})
-            toggle_line(el, is_BBL_printer, -1, _L("This setting requires a Bambu Lab printer."));
+        for (auto el : {"scan_first_layer", "bbl_calib_mark_logo"})
+            toggle_line(el, machine.has_first_layer_scanner(), -1, _L("This setting requires a Bambu Lab printer."));
+        toggle_line("bbl_use_printhost", is_BBL_printer, -1, _L("This setting requires a Bambu Lab printer."));
 
         // SoftFever: hide non-BBL settings
         for (auto el : {"use_firmware_retraction", "use_relative_e_distances", "support_multi_bed_types", "pellet_modded_printer", "bed_mesh_max", "bed_mesh_min", "bed_mesh_probe_distance", "adaptive_bed_mesh_margin", "thumbnails"})
