@@ -217,6 +217,16 @@ bool GLGizmoTextureDisplacement::on_is_activable() const
     return m_parent.get_canvas_type() != GLCanvas3D::CanvasAssembleView && GLGizmoPainterBase::on_is_activable();
 }
 
+float GLGizmoTextureDisplacement::notification_right_margin() const
+{
+    // Docked over the 3D view, the panel runs most of its height down the right edge, and the
+    // notifications in the bottom-right corner covered its Bake and Close.
+    if (get_state() != On || m_panel_place != PanelPlace::Overlay || m_tooltip_anchor_max.x <= m_tooltip_anchor_min.x)
+        return 0.f;
+    const float canvas_w = float(m_parent.get_canvas_size().get_width());
+    return std::max(0.f, canvas_w - m_tooltip_anchor_min.x);
+}
+
 void GLGizmoTextureDisplacement::on_shutdown()
 {
     // The mode is the button's that opened the tool; the Texture tool's own button opens it plain.
@@ -1115,6 +1125,13 @@ void GLGizmoTextureDisplacement::update_from_model_object(bool first_update)
     if (const ObjectID owner = mo != nullptr ? mo->id() : ObjectID(); owner != m_chroma_state_owner) {
         chroma_reset_object_state();
         m_chroma_state_owner = owner;
+    } else if (!first_update) {
+        // Same object, reloaded - an undo, a redo, a layer switch. The stack may be another one now; a
+        // settle with nothing changed costs a key comparison and solves nothing.
+        if (const ModelVolume *mv = texture_volume(); mv != nullptr)
+            for (const TextureDisplacementLayer &l : mv->texture_displacement_layers)
+                if (l.chroma_enabled && l.chroma_source)
+                    chroma_touch(l.slot);
     }
     m_triangle_selectors.clear();
     // The base keeps the last mesh a fill tool hovered, and render_painter_gizmo() reads it as a hover that is
@@ -1536,6 +1553,8 @@ void GLGizmoTextureDisplacement::bake(bool own_snapshot)
     // untouched and their geometry flat.
     const std::vector<ModelVolume *> parts = painted_parts();
     if (parts.empty()) {
+        if (chroma_try_rebake())
+            return;
         show_error(nullptr, _u8L("Nothing is painted, there is nothing to bake."));
         return;
     }
@@ -1683,6 +1702,8 @@ void GLGizmoTextureDisplacement::bake_standard()
 
     update_model_object(); // flush the active layer's in-progress strokes before anything reads them
     if (!any_part_painted()) {
+        if (chroma_try_rebake())
+            return;
         show_error(nullptr, _u8L("Nothing is painted, there is nothing to bake."));
         return;
     }
@@ -3241,7 +3262,18 @@ void GLGizmoTextureDisplacement::on_render_input_window(float x, float y, float 
                     chroma_touch(layer.slot);
                 }
                 chroma_settle(layer);
+                // A rebake waits for its rebuilt plate and the solve after it, then bakes the new mesh.
+                if (m_chroma_rebake_pending && !m_bake_in_progress) {
+                    const size_t s = size_t(std::clamp(layer.slot, 0, int(TEXTURE_DISPLACEMENT_MAX_LAYERS) - 1));
+                    if (!m_chroma_plate_running[s] && !m_chroma_solve_running[s] && m_chroma_settle_at[s] == 0) {
+                        m_chroma_rebake_pending = false;
+                        if (any_part_painted())
+                            wxGetApp().CallAfter([this]() { pro_mode() ? bake() : bake_standard(); });
+                    }
+                }
+                const ChromaStack chroma_before = layer.chroma;
                 render_chroma_card(layer, card_pad, card_content_w);
+                chroma_snapshot_if_edited(layer, chroma_before);
             } else {
             // The three controls nearly every layer needs; everything else waits behind "More settings".
             // Depth and tile size are logarithmic, so both ends of their wide ranges stay usable.
@@ -4349,7 +4381,8 @@ void GLGizmoTextureDisplacement::on_render_input_window(float x, float y, float 
                     break;
                 }
         // Read before Close below, which releases the selection any_part_painted() finds the parts through.
-        const bool        painted    = mv != nullptr && any_part_painted();
+        // A baked picture plate has no paint, and is still bakeable: Bake rebuilds it first.
+        const bool        painted    = mv != nullptr && (any_part_painted() || chroma_can_rebake(bake_layer));
         const bool        can_bake   = !busy && painted && chroma_block.empty();
         const std::string bake_label = m_prepare_in_progress ? _u8L("Preparing...") :
                                        m_bake_in_progress    ? _u8L("Baking...") :

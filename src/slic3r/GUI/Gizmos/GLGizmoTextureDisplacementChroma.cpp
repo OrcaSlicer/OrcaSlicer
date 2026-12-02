@@ -54,6 +54,7 @@
 #include "slic3r/GUI/MsgDialog.hpp"
 #include "slic3r/GUI/OpenGLManager.hpp"
 #include "slic3r/GUI/Plater.hpp"
+#include "slic3r/GUI/PartPlate.hpp"
 #include "slic3r/GUI/Shortcuts.hpp"
 #include "slic3r/GUI/ChromaLibraries.hpp"
 #include "slic3r/GUI/ChromaStackStart.hpp"
@@ -2110,6 +2111,61 @@ void GLGizmoTextureDisplacement::chroma_apply_swaps(TextureDisplacementLayer &la
     }
 }
 
+// The stack as the user edits it: what the card's controls change, and nothing the tool writes on its
+// own (the swaps it applied, the filament count it has seen, the layer height it follows).
+static bool chroma_stack_user_equal(const ChromaStack &a, const ChromaStack &b)
+{
+    if (a.bands.size() != b.bands.size())
+        return false;
+    for (size_t i = 0; i < a.bands.size(); ++i) {
+        const ChromaBand &x = a.bands[i], &y = b.bands[i];
+        if (x.layers != y.layers || x.filament.filament != y.filament.filament || x.filament.color != y.filament.color ||
+            x.filament.td_mm != y.filament.td_mm)
+            return false;
+    }
+    return a.base_layers == b.base_layers && a.base_auto == b.base_auto && a.dither == b.dither &&
+           a.match_strictness == b.match_strictness && a.lighting == b.lighting && a.led_color == b.led_color &&
+           a.led_intensity == b.led_intensity && a.led_kelvin == b.led_kelvin &&
+           a.lighting_balance == b.lighting_balance && a.plate == b.plate;
+}
+
+void GLGizmoTextureDisplacement::chroma_snapshot_if_edited(TextureDisplacementLayer &layer, const ChromaStack &before)
+{
+    if (!chroma_stack_user_equal(layer.chroma, before) && !m_chroma_edit_snapshotted) {
+        // The snapshot has to hold the state before the edit, and the edit is already in the model: put
+        // the old stack back for the moment the snapshot is taken.
+        ChromaStack after = layer.chroma;
+        layer.chroma      = before;
+        if (Plater *plater = wxGetApp().plater(); plater != nullptr)
+            Plater::TakeSnapshot snapshot(plater, _u8L("Edit ChromaStack colors"), UndoRedo::SnapshotType::GizmoAction);
+        layer.chroma               = std::move(after);
+        m_chroma_edit_snapshotted = true;
+    }
+    // A drag, a held stepper or a typed number is one edit however many frames it changes the stack in.
+    if (!ImGui::IsAnyItemActive() && !ImGui::IsMouseDown(ImGuiMouseButton_Left))
+        m_chroma_edit_snapshotted = false;
+}
+
+bool GLGizmoTextureDisplacement::chroma_can_rebake(const TextureDisplacementLayer *layer) const
+{
+    return layer != nullptr && layer->chroma_enabled && layer->chroma.plate.generated && layer->chroma_source &&
+           !layer->chroma.bands.empty();
+}
+
+bool GLGizmoTextureDisplacement::chroma_try_rebake()
+{
+    TextureDisplacementLayer *layer = active_layer();
+    if (!chroma_can_rebake(layer) || m_chroma_rebake_pending)
+        return false;
+    // The plate is built again from the stack as it is now - frame, size, base, layers - which paints
+    // the picture's face again; the card's frame bakes once that and its solve have landed.
+    m_chroma_plate_dirty[size_t(layer->slot)] = false;
+    if (!chroma_queue_plate(*layer))
+        return false;
+    m_chroma_rebake_pending = true;
+    return true;
+}
+
 void GLGizmoTextureDisplacement::chroma_reset_object_state()
 {
     // A solve still in flight was asked for by the previous object: raising the generation makes it
@@ -2137,6 +2193,8 @@ void GLGizmoTextureDisplacement::chroma_reset_object_state()
         m_chroma_auto_solved[i]  = false;
     }
     m_chroma_suggest_appearing = false;
+    m_chroma_rebake_pending    = false;
+    m_chroma_edit_snapshotted  = false;
     m_chroma_diag_slot         = -1;
     m_chroma_ramp_drag         = -1;
     m_chroma_remap_pick_slot   = -1;
@@ -2167,6 +2225,19 @@ void GLGizmoTextureDisplacement::chroma_touch(int slot)
 
 void GLGizmoTextureDisplacement::chroma_follow_face(TextureDisplacementLayer &layer)
 {
+    // Face down the whole stack prints above the picture, inside the plate: a plate thinner than the
+    // stack is cut through from behind. It was set when the mode was switched on and then left, so one
+    // more layer in any band opened the back. It follows the stack instead, upwards only.
+    // Not on a baked plate: rebuilding one is the user's call (Bake), never a side effect.
+    const ModelVolume *painted_mv = texture_volume();
+    if (layer.chroma.plate.generated && layer.chroma.plate.orientation == ChromaOrientation::FaceDown &&
+        painted_mv != nullptr && painted_mv->is_texture_displacement_painted()) {
+        const float needed = layer.chroma.total_mm();
+        if (needed > layer.chroma.plate.base_mm + 1e-4f) {
+            layer.chroma.plate.base_mm = needed;
+            chroma_plate_changed(layer);
+        }
+    }
     // A generated plate's base is its own number, kept on the Plate step (render_chroma_plate()).
     if (layer.chroma.plate.generated || !layer.chroma.base_auto)
         return;
@@ -2713,9 +2784,9 @@ std::vector<std::string> GLGizmoTextureDisplacement::chroma_problems(const Textu
             // A plate the picture made for itself is painted when it is made, so an unpainted one has been
             // baked: the relief is in the mesh now, and nothing about it is wrong. Said as what it is, so
             // the advice to repaint is not given about a finished print.
-            out.push_back(_u8L("This plate is baked: the relief is part of the model now, so changes made here do not "
-                               "reach it. To change the picture, choose the frame again under Frames, which rebuilds "
-                               "the plate, and bake once more."));
+            out.push_back(_u8L("This plate is baked: the relief is part of the model now, and changes made here reach "
+                               "the print only when it is baked again. Bake rebuilds the plate from these settings "
+                               "and bakes it once more."));
         else if (mv == nullptr || !mv->is_texture_displacement_painted())
             out.push_back(_u8L("No part of this object is marked as the picture's face, so there is nothing for the "
                                "relief to be built on and the colors are read off a flat plate. Paint the face the "
@@ -2756,6 +2827,59 @@ std::vector<std::string> GLGizmoTextureDisplacement::chroma_problems(const Textu
                                "filament swap is then written above the top of the object, so none of them happens "
                                "and the picture prints in one color. The padlock measures it again."));
     }
+
+    // The swaps are heights in millimetres, written for the stack's layer height and counted up from a
+    // first layer of that height. Anything that changes one side and not the other moves every colour
+    // onto the wrong terrace, and the slicer has no way to know.
+    if (const ModelObject *mo = m_c->selection_info()->model_object(); mo != nullptr && !mo->instances.empty()) {
+        const int    inst  = std::max(0, m_c->selection_info()->get_active_instance());
+        const double scale = mo->instances[size_t(std::min<int>(inst, int(mo->instances.size()) - 1))]->get_scaling_factor().z();
+        if (std::abs(scale - 1.) > 1e-4)
+            out.push_back(Slic3r::format(_u8L("This object is scaled to %1$.0f%% of its height. The filament swaps are "
+                                              "written in millimetres and do not scale with it, so the colors land on "
+                                              "the wrong layers. Set its height scale back to 100%%."),
+                                         100. * scale));
+    }
+    if (const PresetBundle *bundle = wxGetApp().preset_bundle; bundle != nullptr && layer.chroma.layer_height_mm > 0.f) {
+        const DynamicPrintConfig &print = bundle->prints.get_edited_preset().config;
+        const double first = print.has("initial_layer_print_height") ? print.opt_float("initial_layer_print_height") : 0.;
+        const double step  = double(layer.chroma.layer_height_mm);
+        if (first > 0. && std::abs(first - step) > 1e-4)
+            // TRN %1% and %2% are layer heights in mm, %3% the distance every filament swap moves by.
+            out.push_back(Slic3r::format(_u8L("The first layer is %1$.2f mm and the picture's layers are %2$.2f mm, so "
+                                              "every filament swap lands %3$.2f mm off its terrace. Set the first "
+                                              "layer height to %2$.2f mm."),
+                                         first, step, std::abs(first - step)));
+    }
+
+    // Two pictures on one plate each swap at their own heights, and a layer is printed whole: the printer
+    // makes both sets of swaps, nearly one a layer between them.
+    if (const ModelObject *mo = m_c->selection_info()->model_object(); mo != nullptr && layer.chroma.applied_ranges != 0)
+        if (Plater *plater = wxGetApp().plater(); plater != nullptr) {
+            const ModelObjectPtrs &objects = plater->model().objects;
+            const auto             self    = std::find(objects.begin(), objects.end(), mo);
+            if (self != objects.end()) {
+                PartPlateList &plates   = plater->get_partplate_list();
+                const int      my_plate = plates.find_instance_belongs(int(self - objects.begin()), 0);
+                for (size_t i = 0; i < objects.size(); ++i) {
+                    if (objects[i] == mo || objects[i]->layer_config_ranges.empty())
+                        continue;
+                    if (plates.find_instance_belongs(int(i), 0) != my_plate)
+                        continue;
+                    bool other_picture = false;
+                    for (const ModelVolume *v : objects[i]->volumes)
+                        for (const TextureDisplacementLayer &l : v->texture_displacement_layers)
+                            other_picture = other_picture || (l.chroma_enabled && l.chroma.applied_ranges != 0 &&
+                                                              l.chroma.applied_ranges != layer.chroma.applied_ranges);
+                    if (other_picture) {
+                        out.push_back(_u8L("Another picture on this plate swaps filament at other heights, so the printer "
+                                           "makes both sets of swaps - nearly one every layer. Move one of them to "
+                                           "another plate, or give both the same stack."));
+                        break;
+                    }
+                }
+            }
+        }
 
     if (layer.chroma.relief_layers() > CHROMA_MAX_RELIEF_LAYERS)
         out.push_back(Slic3r::format(_u8L("The picture cannot be more than %1% layers tall. Give the bands fewer "
@@ -4232,7 +4356,7 @@ void GLGizmoTextureDisplacement::render_chroma_card(TextureDisplacementLayer &la
                     // took the 75 that was left - a filament ten times as clear, without a word.
                     char td_buf[32];
                     std::snprintf(td_buf, sizeof(td_buf), "%s", float_to_string_decimal_point(band.filament.td_mm, 1).c_str());
-                    if (ImGui::InputText("##hf_td", td_buf, sizeof(td_buf), ImGuiInputTextFlags_CharsScientific)) {
+                    if (ImGui::InputText("##hf_td", td_buf, sizeof(td_buf))) {
                         std::string typed(td_buf);
                         std::replace(typed.begin(), typed.end(), ',', '.');
                         size_t       used  = 0;
@@ -4246,7 +4370,8 @@ void GLGizmoTextureDisplacement::render_chroma_card(TextureDisplacementLayer &la
                     // Measure it, rather than guess it: no filament preset ships the number and nothing but
                     // a print can tell you it.
                     ImGui::SameLine(0.f, gap_s);
-                    if (ImGui::Button(_u8L("Measure").c_str())) {
+                    // TRN A button: measure this filament's transmission distance. A verb, unlike the Measure tool.
+                    if (ImGui::Button(_u8L_CONTEXT("Measure", "ChromaStack transmission distance").c_str())) {
                         m_chroma_wedge_step = 0;
                         if (m_chroma_wedge_substrate < 0 || m_chroma_wedge_substrate == band.filament.filament) {
                             // The darkest other filament shows through a pale staircase best.

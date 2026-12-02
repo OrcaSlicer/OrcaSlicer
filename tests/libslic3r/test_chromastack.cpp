@@ -835,14 +835,21 @@ TEST_CASE("A framed plate has no triangle of zero area, face up or face down", "
     REQUIRE(is_closed(mesh.its));
 
     size_t degenerate = 0;
+    float  longest    = 0.f;
     for (const stl_triangle_vertex_indices &t : mesh.its.indices) {
         const Vec3f &a = mesh.its.vertices[size_t(t[0])];
         const Vec3f &b = mesh.its.vertices[size_t(t[1])];
         const Vec3f &c = mesh.its.vertices[size_t(t[2])];
         if ((b - a).cross(c - a).norm() < 1e-6f)
             ++degenerate;
+        longest = std::max({ longest, (b - a).norm(), (c - b).norm(), (a - c).norm() });
     }
     REQUIRE(degenerate == 0);
+    // Face down, the back of the plate is the picture's lid, and a densified loop triangulated with
+    // nothing inside it fans out into needles as long as the plate. The longest honest edge is a frame
+    // band's, across the frame's width, plus a grid cell or two.
+    if (face_down)
+        REQUIRE(longest < plate.frame.width_mm + 2.f * plate.cell_mm);
 }
 
 TEST_CASE("A picture that has no model gets a plate made for it", "[ChromaStack]")

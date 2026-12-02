@@ -837,6 +837,19 @@ private:
     // succeed is asked for once rather than on every settle.
     std::array<bool, TEXTURE_DISPLACEMENT_MAX_LAYERS> m_chroma_auto_solved{};
     void     chroma_reset_object_state();
+public:
+    float notification_right_margin() const override;
+private:
+    // One undo step per edit of the stack, taken with the stack as it was before the edit: the card's
+    // controls change the stack directly, so without this the first Ctrl+Z after an edit went past it
+    // to whatever came before - for a new plate, its creation.
+    void chroma_snapshot_if_edited(TextureDisplacementLayer &layer, const ChromaStack &before);
+    bool m_chroma_edit_snapshotted = false;
+    // A baked plate has no paint left to bake from. Bake on one rebuilds the plate (which paints it
+    // again) and bakes when that has landed; this is the request, consumed by the card's frame.
+    bool chroma_try_rebake();
+    bool chroma_can_rebake(const TextureDisplacementLayer *layer) const;
+    bool m_chroma_rebake_pending = false;
     // The Suggest colors window, open per picture, and whether it has just been opened (it takes focus).
     std::array<bool, TEXTURE_DISPLACEMENT_MAX_LAYERS> m_chroma_suggest_open{};
     bool m_chroma_suggest_appearing = false;

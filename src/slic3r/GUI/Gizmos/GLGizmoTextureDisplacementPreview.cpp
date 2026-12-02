@@ -1485,6 +1485,22 @@ void GLGizmoTextureDisplacement::queue_preview_job()
                     const auto [plo, phi] = span(m_preview_its);
                     m_preview_displaced   = (blo - plo).cwiseAbs().maxCoeff() > 1e-4f ||
                                           (bhi - phi).cwiseAbs().maxCoeff() > 1e-4f;
+                    // A relief that stays inside the part's box moves no side of it: a picture under a frame
+                    // that stands taller, or on a sloped face of a model. So when the boxes agree, ask the
+                    // surface itself - a spread of the preview's vertices, each measured to the base mesh.
+                    if (!m_preview_displaced) {
+                        const indexed_triangle_set &bits = base->mesh().its;
+                        const auto tree = AABBTreeIndirect::build_aabb_tree_over_indexed_triangle_set(bits.vertices, bits.indices);
+                        const size_t n      = m_preview_its.vertices.size();
+                        const size_t stride = std::max<size_t>(1, n / 4096);
+                        for (size_t i = 0; i < n && !m_preview_displaced; i += stride) {
+                            size_t      hit = 0;
+                            Vec3f       closest;
+                            const float d2 = AABBTreeIndirect::squared_distance_to_indexed_triangle_set(
+                                bits.vertices, bits.indices, tree, m_preview_its.vertices[i], hit, closest);
+                            m_preview_displaced = d2 > 1e-6f; // a thousandth of a millimetre
+                        }
+                    }
                 }
                 prof.step("displaced_bbox_check");
 

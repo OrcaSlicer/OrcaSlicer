@@ -233,6 +233,9 @@ public:
     void unregister_raycasters_for_picking() { unregister_grabbers_for_picking(); on_unregister_raycasters_for_picking(); }
 
     virtual bool is_in_editing_mode() const { return false; }
+    // How much of the canvas's right edge this gizmo's panel covers, in pixels, so the notifications
+    // stacked in that corner can stand clear of it. Zero for a gizmo whose panel is elsewhere.
+    virtual float notification_right_margin() const { return 0.f; }
     virtual bool is_selection_rectangle_dragging() const { return false; }
     // Whether work the gizmo started in the background has yet to show its latest result, for
     // automation waiting for the app to settle.

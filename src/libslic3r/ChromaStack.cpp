@@ -2141,8 +2141,10 @@ ChromaPlateMesh chroma_plate_mesh(const ChromaPlate &plate)
         }
 
         // ---- The back: the picture's own lid, and the frame's section swept in from the edge ----
+        // With the fill grid inside, as the face has: a densified loop with nothing inside it
+        // triangulates into needles the length of the plate.
         std::vector<Vec2f>   lid_points;
-        std::vector<Vec3i32> lid       = triangulate_face(picture, {}, lid_points);
+        std::vector<Vec3i32> lid       = triangulate_face(picture, fill, lid_points);
         const uint32_t       lid_first = append_ring(out.its, lid_points, base);
         for (const Vec3i32 &t : lid)
             out.its.indices.emplace_back(lid_first + uint32_t(t.x()), lid_first + uint32_t(t.y()),
