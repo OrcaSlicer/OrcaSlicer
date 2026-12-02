@@ -63,6 +63,13 @@ public:
         return m_base.set_temperature(temperature, wait, tool, std::move(comment));
     }
     std::string set_fan(unsigned int speed) const override { return m_base.set_fan(speed); }
+    std::string firmware_retract() const override { return m_base.firmware_retract(); }
+    std::string firmware_unretract() const override { return m_base.firmware_unretract(); }
+    std::string extruder_off() const override { return m_base.extruder_off(); }
+    std::string extruder_on() const override { return m_base.extruder_on(); }
+    bool        resets_e() const override { return m_base.resets_e(); }
+    // Bambu firmware keeps its precision with relative E without a reset at each layer.
+    bool        needs_e_reset_each_layer_with_relative_e() const override { return false; }
 
 private:
     const FirmwareDialect &m_base;

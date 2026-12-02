@@ -75,6 +75,7 @@
 #include "Time.hpp"
 #include "GCode.hpp"
 #include "GCodeWriter.hpp"
+#include "GCode/FirmwareDialect.hpp"
 #include "BeltGCode.hpp"
 #include "BeltTransform.hpp"
 #include "GCode/WipeTower.hpp"
@@ -3044,9 +3045,7 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
                       "Please change them to the exact uppercase \"G92 E0\"."),
                     nullptr, "layer_change_gcode"};
 
-        // Only Marlin flavours need the reset; BBL printers do not.
-        if ((m_config.gcode_flavor == gcfMarlinLegacy || m_config.gcode_flavor == gcfMarlinFirmware) &&
-            !is_BBL_printer() &&
+        if (firmware_dialect(m_config.gcode_flavor.value, machine()).needs_e_reset_each_layer_with_relative_e() &&
             !before_has_g92_exact && !layer_has_g92_exact)
             return {L("Relative extruder addressing requires resetting the extruder position at each layer to "
                       "prevent loss of floating point accuracy. Add \"G92 E0\" to layer_gcode."),
@@ -3127,7 +3126,7 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
                 std::string warning_key;
 
                 const auto max_junction_deviation = m_config.machine_max_junction_deviation.values[0]; // TODO: fix this
-                const bool ignore_jerk_validation = m_config.gcode_flavor == gcfMarlinFirmware && max_junction_deviation > 0;
+                const bool ignore_jerk_validation = firmware_dialect(m_config.gcode_flavor.value).supports_junction_deviation() && max_junction_deviation > 0;
 
                 // check jerk
                 if (!ignore_jerk_validation) {
@@ -3162,7 +3161,7 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
 
                 // Check junction deviation
                 // Orca: Only marlin FW supports max junction deviation. Dont display warning if firmware is not supporting it.
-                const bool support_max_junction_deviation = ( m_config.gcode_flavor == gcfMarlinFirmware);
+                const bool support_max_junction_deviation = firmware_dialect(m_config.gcode_flavor.value).supports_junction_deviation();
                 if (warning_key.empty() && m_default_object_config.default_junction_deviation.get_at(extruder_id) > max_junction_deviation && support_max_junction_deviation) {
                     motion_warning.string  = L( "Junction deviation setting exceeds the printer's maximum value (machine_max_junction_deviation).\n"
                                           "Orca will automatically cap the junction deviation to ensure it doesn't surpass the printer's capabilities.\n"

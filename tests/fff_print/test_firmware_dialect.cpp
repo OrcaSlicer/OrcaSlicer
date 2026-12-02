@@ -12,10 +12,14 @@
 
 #include "libslic3r/Config.hpp"
 #include "libslic3r/GCodeWriter.hpp"
+#include "libslic3r/Machine.hpp"
+#include "libslic3r/Model.hpp"
+#include "libslic3r/Print.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "test_helpers.hpp"
 
 #include <algorithm>
+#include <cstddef>
 #include <string>
 #include <utility>
 #include <vector>
@@ -329,4 +333,69 @@ TEST_CASE("The part cooling fan is spelled by the flavor after the minimum PWM i
     // 10 % is raised to the 30 % minimum: 255.5 * 30 / 100 = 76 on the 0-255 scale.
     const std::string on = makerware ? "M126" : flavor == gcfMach3 || flavor == gcfMachinekit ? "M106 P76" : "M106 S76";
     CHECK(command(GCodeWriter::set_fan(flavor, 10, 30)) == on);
+}
+
+namespace {
+
+// The commands of a block of G-code, one per line, without comments; empty lines left out.
+std::vector<std::string> commands(const std::string &gcode)
+{
+    std::vector<std::string> out;
+    size_t                   start = 0;
+    while (start < gcode.size()) {
+        const size_t end = std::min(gcode.find('\n', start), gcode.size());
+        if (std::string line = command(gcode.substr(start, end - start)); !line.empty())
+            out.push_back(std::move(line));
+        start = end + 1;
+    }
+    return out;
+}
+
+} // namespace
+
+TEST_CASE("Firmware retraction and the E reset are spelled by the flavor", "[GCodeWriter][FirmwareDialect]")
+{
+    const GCodeFlavor flavor = any_flavor();
+    CAPTURE(int(flavor));
+    PrintConfig config;
+    config.gcode_flavor.value             = flavor;
+    config.use_firmware_retraction.value  = true;
+    config.use_relative_e_distances.value = false;
+    config.filament_diameter.values       = {1.75};
+    config.filament_map.values            = {1};
+    GCodeWriter writer;
+    writer.apply_print_config(config);
+    writer.set_extruders({0});
+    writer.set_extruder(0);
+
+    // Machinekit retracts with G22/G23, the rest with G10/G11; MakerWare also turns the extruder off and on.
+    const bool              machinekit = flavor == gcfMachinekit;
+    const bool              makerware  = flavor == gcfMakerWare;
+    std::vector<std::string> retract   = {machinekit ? "G22" : "G10"};
+    if (makerware)
+        retract.push_back("M103");
+    CHECK(commands(writer.retract()) == retract);
+    const std::vector<std::string> unretract = commands(writer.unretract());
+    REQUIRE_FALSE(unretract.empty());
+    CHECK(unretract.front() == (makerware ? "M101" : machinekit ? "G23" : "G11"));
+
+    // Mach3, MakerWare and Sailfish never reset E; the rest do with absolute E.
+    const bool resets_e = flavor != gcfMach3 && flavor != gcfMakerWare && flavor != gcfSailfish;
+    CHECK(command(writer.reset_e(true)) == (resets_e ? "G92 E0" : ""));
+}
+
+TEST_CASE("Marlin needs G92 E0 at each layer with relative E, except on a Bambu machine", "[GCodeWriter][FirmwareDialect]")
+{
+    const GCodeFlavor flavor = any_flavor();
+    const bool        bambu  = GENERATE(false, true);
+    CAPTURE(int(flavor), bambu);
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_key_value("gcode_flavor", new ConfigOptionEnum<GCodeFlavor>(flavor));
+    config.set_deserialize_strict({{"use_relative_e_distances", "1"}, {"layer_change_gcode", ""}, {"before_layer_change_gcode", ""}});
+    Model model;
+    Print print;
+    Slic3r::Test::init_print({Slic3r::Test::cube(20)}, print, model, config);
+    print.set_machine(Machine::from_bambu_flag(bambu));
+    const bool needs_reset = (flavor == gcfMarlinLegacy || flavor == gcfMarlinFirmware) && !bambu;
+    CHECK((print.validate().string.find("Relative extruder addressing") != std::string::npos) == needs_reset);
 }

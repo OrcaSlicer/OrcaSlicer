@@ -89,6 +89,18 @@ std::string FirmwareDialect::set_fan(unsigned int speed) const
     return gcode.str();
 }
 
+std::string FirmwareDialect::firmware_retract() const { return "G10"; }
+
+std::string FirmwareDialect::firmware_unretract() const { return "G11"; }
+
+std::string FirmwareDialect::extruder_off() const { return std::string(); }
+
+std::string FirmwareDialect::extruder_on() const { return std::string(); }
+
+bool FirmwareDialect::resets_e() const { return true; }
+
+bool FirmwareDialect::needs_e_reset_each_layer_with_relative_e() const { return false; }
+
 std::string FirmwareDialect::set_temperature(unsigned int temperature, bool wait, int tool, std::string comment) const
 {
     if (wait && !waits_for_temperature())
@@ -339,6 +351,7 @@ public:
 class Marlin2Dialect : public FirmwareDialect
 {
 public:
+    bool needs_e_reset_each_layer_with_relative_e() const override { return true; }
     bool supports_input_shaping() const override { return true; }
     bool writes_machine_limits() const override { return true; }
     std::string set_machine_limits(const MachineLimits &l) const override
@@ -395,6 +408,7 @@ public:
 class MarlinLegacyDialect : public FirmwareDialect
 {
 public:
+    bool needs_e_reset_each_layer_with_relative_e() const override { return true; }
     bool writes_machine_limits() const override { return true; }
     std::string set_machine_limits(const MachineLimits &l) const override
     {
@@ -415,8 +429,8 @@ class TeacupDialect : public FirmwareDialect
     bool waits_with_m116() const override { return true; }
 };
 
-// Mach3 and Machinekit
-class Mach3Dialect : public FirmwareDialect
+// What Mach3 and Machinekit share: temperatures and fan speeds take P.
+class MachDialect : public FirmwareDialect
 {
     char temperature_letter() const override { return 'P'; }
 
@@ -431,13 +445,34 @@ public:
     }
 };
 
-// MakerWare and Sailfish
-class MakerWareDialect : public FirmwareDialect
+class Mach3Dialect : public MachDialect
+{
+public:
+    bool resets_e() const override { return false; }
+};
+
+class MachinekitDialect : public MachDialect
+{
+public:
+    std::string firmware_retract() const override { return "G22"; }
+    std::string firmware_unretract() const override { return "G23"; }
+};
+
+class SailfishDialect : public FirmwareDialect
 {
     bool waits_for_temperature() const override { return false; }
 
 public:
     std::string set_fan(unsigned int speed) const override { return speed == 0 ? "M127" : "M126"; }
+    bool        resets_e() const override { return false; }
+};
+
+// Sailfish's commands, and the extruder turned off and on around retractions.
+class MakerWareDialect : public SailfishDialect
+{
+public:
+    std::string extruder_off() const override { return "M103"; }
+    std::string extruder_on() const override { return "M101"; }
 };
 
 } // namespace
@@ -452,13 +487,15 @@ const FirmwareDialect &firmware_dialect(GCodeFlavor flavor)
     static const MarlinLegacyDialect   marlin_legacy;
     static const TeacupDialect         teacup;
     static const Mach3Dialect          mach3;
+    static const MachinekitDialect     machinekit;
+    static const SailfishDialect       sailfish;
     static const MakerWareDialect      makerware;
     switch (flavor) {
     case gcfTeacup: return teacup;
-    case gcfMach3:
-    case gcfMachinekit: return mach3;
-    case gcfMakerWare:
-    case gcfSailfish: return makerware;
+    case gcfMach3: return mach3;
+    case gcfMachinekit: return machinekit;
+    case gcfSailfish: return sailfish;
+    case gcfMakerWare: return makerware;
     case gcfMarlinLegacy: return marlin_legacy;
     case gcfKlipper: return klipper;
     case gcfRepRapFirmware: return reprap_firmware;

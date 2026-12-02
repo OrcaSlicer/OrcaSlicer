@@ -71,6 +71,18 @@ public:
     // Set the part cooling fan to speed percent (0: off), without comment or newline.
     virtual std::string set_fan(unsigned int speed) const;
 
+    // Firmware retraction and unretraction, without comment or newline.
+    virtual std::string firmware_retract() const;
+    virtual std::string firmware_unretract() const;
+    // A command turning the extruder off after a retraction and on before an unretraction, without comment or
+    // newline; empty where the firmware has none.
+    virtual std::string extruder_off() const;
+    virtual std::string extruder_on() const;
+    // Whether the firmware takes G92 E0 to reset the extruder position.
+    virtual bool resets_e() const;
+    // Whether relative extrusion needs G92 E0 at each layer to keep floating point accuracy.
+    virtual bool needs_e_reset_each_layer_with_relative_e() const;
+
 private:
     // How set_temperature() is spelled: whether the firmware can wait for a temperature from the G-code, whether
     // it waits with a separate M116 instead of M109, the command that sets a temperature without waiting, and the
