@@ -28,9 +28,34 @@ public:
         return gcode.str();
     }
     std::string set_power_loss_recovery(bool enable) const override { return std::string("M1003 S") + (enable ? "1" : "0"); }
+    // The flavor's XY jerk, followed by the machine's Z and E jerk limits, on any flavor.
+    std::string set_jerk_xy(double jerk, const JerkLimits &limits) const override
+    {
+        std::ostringstream gcode;
+        gcode << m_base.set_jerk_xy(jerk, limits) << std::setprecision(2) << " Z" << limits.z << " E" << limits.e;
+        return gcode.str();
+    }
+
+    bool supports_separate_travel_acceleration() const override { return m_base.supports_separate_travel_acceleration(); }
+    std::string set_acceleration(unsigned int acceleration, bool travel, bool accel_to_decel_enable, double accel_to_decel_factor,
+                                 bool comments) const override
+    {
+        return m_base.set_acceleration(acceleration, travel, accel_to_decel_enable, accel_to_decel_factor, comments);
+    }
+    bool sets_acceleration_and_jerk_together() const override { return m_base.sets_acceleration_and_jerk_together(); }
+    std::string set_accel_and_jerk(unsigned int acceleration, double jerk, bool accel_to_decel_enable, double accel_to_decel_factor) const override
+    {
+        return m_base.set_accel_and_jerk(acceleration, jerk, accel_to_decel_enable, accel_to_decel_factor);
+    }
+    bool supports_junction_deviation() const override { return m_base.supports_junction_deviation(); }
+    std::string set_junction_deviation(double junction_deviation) const override { return m_base.set_junction_deviation(junction_deviation); }
+    std::string set_input_shaping(char axis, float damp, float freq, const std::string &type, bool disable) const override
+    {
+        return m_base.set_input_shaping(axis, damp, freq, type, disable);
+    }
 
 private:
-    [[maybe_unused]] const FirmwareDialect &m_base;
+    const FirmwareDialect &m_base;
 };
 
 } // namespace

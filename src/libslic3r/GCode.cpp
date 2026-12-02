@@ -35,6 +35,7 @@
 #include "I18N.hpp"
 #include "IMEXHelpers.hpp"
 #include "GCode.hpp"
+#include "GCode/FirmwareDialect.hpp"
 #include "Machine.hpp"
 #include <cstdio>
 #include "Exception.hpp"
@@ -7224,7 +7225,7 @@ LayerResult GCode::process_layer(
             break;
         }
         case CalibMode::Calib_Cornering: {
-            if (m_writer.get_gcode_flavor() == gcfMarlinFirmware &&
+            if (m_writer.dialect().supports_junction_deviation() &&
                 !m_config.machine_max_junction_deviation.values.empty() &&
                 m_config.machine_max_junction_deviation.values.front() > 0) {
                 gcode += writer().set_junction_deviation(this->interpolate_value_across_layers(print.calib_params().start, print.calib_params().end));
@@ -7246,7 +7247,7 @@ LayerResult GCode::process_layer(
             gcode += m_writer.set_jerk_xy(NOZZLE_CONFIG(initial_layer_jerk));
         }
 
-        if (m_writer.get_gcode_flavor() == gcfMarlinFirmware && NOZZLE_CONFIG(default_junction_deviation) > 0) {
+        if (m_writer.dialect().supports_junction_deviation() && NOZZLE_CONFIG(default_junction_deviation) > 0) {
             gcode += m_writer.set_junction_deviation(NOZZLE_CONFIG(default_junction_deviation));
         }
     }
@@ -10198,7 +10199,7 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
         }
     }
 
-    if (m_writer.get_gcode_flavor() == gcfKlipper) {
+    if (m_writer.dialect().sets_acceleration_and_jerk_together()) {
         gcode += m_writer.set_accel_and_jerk(acceleration_i, jerk);
 
     } else {
@@ -11401,7 +11402,7 @@ std::string GCode::travel_to(const Point& point, ExtrusionRole role, std::string
         }
     }
     
-    if (m_writer.get_gcode_flavor() == gcfKlipper) {
+    if (m_writer.dialect().sets_acceleration_and_jerk_together()) {
         gcode += m_writer.set_accel_and_jerk(acceleration_to_set, jerk_to_set);
     } else {
         gcode += m_writer.set_travel_acceleration(acceleration_to_set);
