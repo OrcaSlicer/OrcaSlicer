@@ -108,6 +108,9 @@ EditGCodeDialog::EditGCodeDialog(wxWindow* parent, const std::string& key, const
     m_gcode_editor->SetFont(wxGetApp().code_font());
     m_gcode_editor->SetBackgroundColour(*wxWHITE);
     m_gcode_editor->SetInsertionPointEnd();
+#ifdef __WXOSX__
+    textctrl_disable_code_substitutions(m_gcode_editor);
+#endif
     wxGetApp().UpdateDarkUI(m_gcode_editor);
 
     grid_sizer->Add(param_sizer,  1, wxEXPAND);

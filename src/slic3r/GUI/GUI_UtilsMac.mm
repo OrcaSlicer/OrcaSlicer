@@ -28,10 +28,28 @@ void staticbox_remove_margin(wxStaticBox* sb) {
     [nativeBox setBorderWidth:0];
 }
 
-void textctrl_disable_text_replacement(wxTextCtrl* ctrl) {
+// A multiline wxTextCtrl's peer is an NSTextView inside an NSScrollView, so GetHandle() returns
+// the scroll view; a single-line control's handle is not one, so this returns nil.
+static NSTextView* textctrl_text_view(wxTextCtrl* ctrl) {
     NSScrollView* scrollview = (NSScrollView*) ctrl->GetHandle();
-    if ([scrollview isKindOfClass:[NSScrollView class]])
-        [(NSTextView*) scrollview.documentView setAutomaticTextReplacementEnabled:NO];
+    if (![scrollview isKindOfClass:[NSScrollView class]])
+        return nil;
+    NSView* document = scrollview.documentView;
+    return [document isKindOfClass:[NSTextView class]] ? (NSTextView*) document : nil;
+}
+
+void textctrl_disable_text_replacement(wxTextCtrl* ctrl) {
+    [textctrl_text_view(ctrl) setAutomaticTextReplacementEnabled:NO];
+}
+
+void textctrl_disable_code_substitutions(wxTextCtrl* ctrl) {
+    NSTextView* textview = textctrl_text_view(ctrl);
+    [textview setAutomaticTextReplacementEnabled:NO];
+    [textview setAutomaticQuoteSubstitutionEnabled:NO];
+    [textview setAutomaticDashSubstitutionEnabled:NO];
+    [textview setAutomaticSpellingCorrectionEnabled:NO];
+    [textview setContinuousSpellCheckingEnabled:NO];
+    [textview setSmartInsertDeleteEnabled:NO];
 }
 
 // wxOSX SetShape only clears the window background; it cannot clip to a region. Clipping the

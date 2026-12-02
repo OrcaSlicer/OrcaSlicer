@@ -1040,7 +1040,10 @@ void TextCtrl::BUILD() {
 		temp->SetBackgroundStyle(wxBG_STYLE_PAINT);
 #ifdef __WXOSX__
     text_ctrl->OSXDisableAllSmartSubstitutions(); // BBS
-    textctrl_disable_text_replacement(text_ctrl);
+    if (m_opt.is_code)
+        textctrl_disable_code_substitutions(text_ctrl);
+    else
+        textctrl_disable_text_replacement(text_ctrl);
 #endif // __WXOSX__
 
 	temp->SetToolTip(get_tooltip_text(text_value));
