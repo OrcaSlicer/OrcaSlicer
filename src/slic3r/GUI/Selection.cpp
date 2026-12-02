@@ -2165,6 +2165,8 @@ void Selection::copy_to_clipboard()
         dst_object->brim_points          = src_object->brim_points;
         dst_object->layer_config_ranges  = src_object->layer_config_ranges;     // #ys_FIXME_experiment
         dst_object->layer_height_profile.assign(src_object->layer_height_profile);
+        dst_object->printable            = src_object->printable;
+        dst_object->auto_drop            = src_object->auto_drop;
         dst_object->origin_translation   = src_object->origin_translation;
 
         for (int i : object.second) {

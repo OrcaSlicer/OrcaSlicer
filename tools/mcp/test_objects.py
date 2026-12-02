@@ -1406,6 +1406,15 @@ class Places(Part):
         self.add("cube", I(0))
         self.expect(f"{s} 7: a selected instance is copied as a new object of one instance", '"" 3 *',
                     "cube@0×2 · cube@0 · cube@0")
+        self.run("object_set_auto_drop", objects=[2], auto_drop=False)
+        self.run("object_transform", object=2, translate=[0, 0, 15])
+        self.run("object_clone", objects=[2], arrange=False)
+        self.want[2]["auto_drop"] = False
+        self.inst(2)["z"] = 15
+        self.add("cube", I(0, z=15), auto_drop=False)
+        sc = self.expect(f"{s} 8: copying and pasting an object with Auto Drop off keeps auto_drop and z", '"" 4 *',
+                         "cube@0×2 · cube@0 · cube@0 · cube@0")
+        self.spread_on(f"{s} 8", 0, self.squares(sc, 0))
 
     def printable(self):
         s = "leaving instances out of the print"

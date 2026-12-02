@@ -430,6 +430,7 @@ the number of objects.
 | 5 | `undo` | cube@0 | object 0 at +(60, 60): the copies were one undo step |
 | 6 | `view_set {camera: "iso"}`, `view_set {camera: "fit_objects"}`, `object_select {objects: [0]}`, `app_wait {for: "idle"}`, then a right click on object 0's top (`mouse_gesture`) picking `Clone`, and the dialog answered OK | cube@0 · cube@0 | the gesture's reply `ran` `Clone`; the waits are met; the dialog that opens is titled `Clone`; afterwards no dialog is open, and the two squares are apart and inside plate 0 |
 | 7 | `object_set_instances {object: 0, count: 2}`, `object_select {instances: [[0, 1]]}`, then `object_clone {arrange: false}` | cube@0×2 · cube@0 · cube@0 | the reply's `copied.instances` `[{object: 0, instance: 1}]` and no `copied.objects`, `objects` naming cube at 2, `object_count` 3: a selected instance is copied as a new object of one instance |
+| 8 | `object_set_auto_drop {objects: [2], auto_drop: false}`, `object_transform {object: 2, translate: [0, 0, 15]}`, then `object_clone {objects: [2], arrange: false}` | cube@0×2 · cube@0 · cube@0 · cube@0 | objects 2 and 3 `auto_drop` false and `bbox.min` z 15, every square on plate 0 apart and inside plate 0: copying and pasting an object with Auto Drop off keeps its `auto_drop` and its height |
 
 **Scenario: leaving instances out of the print**
 
