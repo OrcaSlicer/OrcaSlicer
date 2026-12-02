@@ -7472,7 +7472,7 @@
       "additionalProperties": {
        "type": "boolean"
       },
-      "description": "Preview: show (true) or hide (false) legend rows: feature types as `plate_slice_stats` names them (\"Sparse infill\"), travel, wipe, retract, unretract, seams, `filament_changes`, `color_changes`, pauses, `custom_gcode`; any case, _ or a space between words. A row this print lacks is ignored. After `view_type`.",
+      "description": "Preview: show (true) or hide (false) legend rows: feature types as `plate_slice_stats` names them (\"Sparse infill\"), travel, wipe, retract, unretract, seams, scarf_start, scarf_end, `filament_changes`, `color_changes`, pauses, `custom_gcode`; any case, _ or a space between words. A row this print lacks is ignored. After `view_type`.",
       "type": "object"
      },
      "legend_collapsed": {
