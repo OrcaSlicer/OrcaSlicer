@@ -6,6 +6,7 @@
 #include <utility>
 #include <vector>
 
+#include <Eigen/Core>
 #include <Eigen/Geometry>
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>

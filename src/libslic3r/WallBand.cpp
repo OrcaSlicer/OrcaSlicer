@@ -17,6 +17,7 @@
 #include "Polygon.hpp"
 #include "Print.hpp"
 #include "PrintConfig.hpp"
+#include "Slicing.hpp"
 #include "Surface.hpp"
 #include "SurfaceZoneDistance.hpp"
 #include "TriangleMesh.hpp"
