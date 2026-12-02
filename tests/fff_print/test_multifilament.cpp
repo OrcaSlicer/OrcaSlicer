@@ -6,6 +6,8 @@
 #include <catch2/matchers/catch_matchers.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
+#include "libslic3r/BoundingBox.hpp"
+#include "libslic3r/ExPolygon.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "libslic3r/GCodeReader.hpp"
 #include "libslic3r/TriangleSelector.hpp"
@@ -130,6 +132,43 @@ TEST_CASE("Spiral vase mode prints a model painted all over with a filament othe
     const std::string gcode = Test::gcode(print);
     CHECK(tools_for_role(gcode, "perimeter") == std::set<int>{ 1 });
     CHECK(tools_for_role(gcode, "infill") == std::set<int>{ 1 });
+}
+
+TEST_CASE("Filament shrinkage applies to a model painted all over with a filament other than its own", "[MultiFilament]")
+{
+    const bool all_over = GENERATE(true, false);
+    const std::string band_key = GENERATE("", "mmu_segmented_region_max_width");
+    CAPTURE(all_over, band_key);
+    auto config = multifilament_config(2, {
+        { "filament_shrink",         "100%,90%" },
+        { "enable_prime_tower",      0 },
+        { "xy_contour_compensation", 0. },
+        { "layer_change_gcode",      "G92 E0" },
+    });
+    if (!band_key.empty())
+        config.set_deserialize_strict(band_key, "1");
+    Print print;
+    Model model;
+    init_print({cube(20)}, print, model, config);
+    ModelVolume *volume = model.objects.front()->volumes.front();
+    TriangleSelector selector(volume->mesh());
+    const int facets = int(volume->mesh().its.indices.size());
+    for (int facet = 0; facet < (all_over ? facets : facets / 2); ++facet)
+        selector.set_facet(facet, EnforcerBlockerType::Extruder2);
+    REQUIRE(volume->mmu_segmentation_facets.set(selector));
+    print.apply(model, config);
+
+    std::vector<StringObjectException> warnings;
+    REQUIRE(print.validate(&warnings).string.empty());
+    const bool applied = all_over && band_key.empty();
+    const bool mismatch_warning = std::any_of(warnings.begin(), warnings.end(), [](const StringObjectException &w) {
+        return w.string.find("Filament shrinkage will not be used") != std::string::npos;
+    });
+    CHECK(mismatch_warning == !applied);
+    print.process();
+    const PrintObject &object = *print.objects().front();
+    const BoundingBox extents = get_extents(object.get_layer(int(object.layer_count() / 2))->lslices);
+    CHECK_THAT(unscale<double>(extents.size().x()), Catch::Matchers::WithinAbs(applied ? 20. * 100. / 90. : 20., 0.01));
 }
 
 // X where the nozzle sits while each tagged _WAIT_FOR_TEMP_ON_WIPE_TOWER M109 blocks:

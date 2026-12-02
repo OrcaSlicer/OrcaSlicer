@@ -4303,6 +4303,8 @@ bool GUI_App::on_init_network(bool try_backup)
         std::string country_code = app_config->get_country_code();
         m_agent->set_country_code(country_code);
         m_agent->start();
+        // Seed the flag for a restored session, so post_init() can queue its login event.
+        app_config->set_cloud_logged_in(m_agent->is_user_login(ORCA_CLOUD_PROVIDER));
         // Orca: disable Bambu telemetry up-front (before any login) so it never starts.
         check_track_enable();
     }
@@ -5557,6 +5559,7 @@ void GUI_App::request_user_logout(const std::string& provider/* = ORCA_CLOUD_PRO
 {
     if (m_agent && m_agent->is_user_login(provider)) {
         m_agent->user_logout(true, provider);
+        app_config->set_cloud_logged_in(m_agent->is_user_login(ORCA_CLOUD_PROVIDER));
 
         if (provider == get_printer_cloud_provider()) {
             m_agent->set_user_selected_machine("");
@@ -5651,7 +5654,8 @@ std::string GUI_App::handle_web_request(std::string cmd)
                 });
                 return "";
             }
-            if (app_config->get_stealth_mode() && stealth_blocked_login_commands.count(command_str)) {
+            // The setting only: an unfinished wizard must not block sign-in.
+            if (app_config->get_stealth_mode_setting() && stealth_blocked_login_commands.count(command_str)) {
                 CallAfter([this, command_str] {
                     MessageDialog dlg(mainframe,
                         _L("You are currently in Stealth Mode. To log into the Cloud, you need to disable Stealth Mode first."),
@@ -6276,6 +6280,8 @@ void GUI_App::on_cloud_web_session_minted(const std::string& state, uint64_t gen
 void GUI_App::on_user_login_handle(wxCommandEvent &evt)
 {
     if (!m_agent) { return; }
+    // Must precede the stealth check below.
+    app_config->set_cloud_logged_in(m_agent->is_user_login(ORCA_CLOUD_PROVIDER));
     if (app_config->get_stealth_mode()) {
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": stealth mode enabled, skipping cloud connection";
         return;
@@ -8083,7 +8089,12 @@ void GUI_App::check_bundle_updates()
 bool GUI_App::unsubscribe_bundle(const std::string& id)
 {
     auto orca_agent = std::dynamic_pointer_cast<OrcaCloudServiceAgent>(m_agent->get_cloud_agent());
-    return orca_agent->unsubscribe_bundle(id);
+    if (!orca_agent->unsubscribe_bundle(id))
+        return false;
+    // The local copy is removed by the sync loop's next subscriptions fetch, which nothing else asks for while the
+    // Preset Bundle dialog is open.
+    request_subscriptions_fetch();
+    return true;
 }
 
 void GUI_App::start_sync_user_preset(bool with_progress_dlg)
@@ -8208,24 +8219,37 @@ void GUI_App::start_sync_user_preset(bool with_progress_dlg)
             std::unordered_set<std::string> bundles_synced;
 
             std::unordered_set<std::string> known_available_updates;
+            // Local to this thread, so a restarted sync (Sync Presets) fetches the subscribed bundles straight away.
+            OrcaCloudServiceAgent::SubscriptionFetchSchedule subscriptions_fetch;
 
             bool update_available = false;
-            // Sync once immediately, then every 60 seconds.
             while (!t.expired()) {
                 ++tick_tock;
-                // Sync once immediately, then every 60s, or right away when a force-push or a preset migration asked
-                // for it. The request is consumed on every tick, so one made before a scheduled pass is served by it
-                // instead of running a second pass straight after.
+                // Push user presets once immediately, then every 60s, or right away when a force-push or a preset
+                // migration asked for it. The request is consumed on every tick, so one made before a scheduled pass is
+                // served by it instead of running a second pass straight after.
                 const bool push_now = m_sync_user_presets_now.exchange(false, std::memory_order_acq_rel);
-                if (tick_tock % 120 == 0 || push_now) {
-                    tick_tock = 0;
+                const bool push_due = tick_tock % 120 == 0 || push_now;
+                // Fetch the subscribed bundles on their own schedule (see SubscriptionFetchSchedule). A request made
+                // while a fetch is running is kept for the next pass.
+                if (m_subscriptions_fetch_requested.exchange(false, std::memory_order_acq_rel))
+                    subscriptions_fetch.request();
+                const auto now = std::chrono::steady_clock::now();
+                // Only due when this pass can serve it: signed out or without a preset bundle the request stays
+                // pending and the loop sleeps instead of consuming it and spinning.
+                const bool fetch_due = m_agent && m_agent->is_user_login() && preset_bundle && orca_agent &&
+                                       subscriptions_fetch.due(now);
+                if (push_due || fetch_due) {
+                    if (push_due)
+                        tick_tock = 0;
                     if (m_agent) {
                         if (!m_agent->is_user_login()) {
                             continue;
                         }
-                        //sync preset
                         if (!preset_bundle) continue;
-
+                    }
+                    //sync preset
+                    if (m_agent && push_due) {
                         int total_count = 0;
                         sync_count = preset_bundle->prints.get_user_presets(preset_bundle, presets_to_sync);
 
@@ -8280,8 +8304,11 @@ void GUI_App::start_sync_user_preset(bool with_progress_dlg)
                     }
 
                     // sync subscribed bundles, if orca
-                    if (orca_agent)
+                    if (fetch_due)
                     {
+                        // Recorded as the attempt starts, after the checks above: a skipped pass keeps the request,
+                        // and a failed fetch waits for the next slot instead of every half-second tick.
+                        subscriptions_fetch.note_attempt(std::chrono::steady_clock::now());
                         bundles_to_sync.clear();
                         bundles_synced.clear();
                         std::vector<std::string> not_found;

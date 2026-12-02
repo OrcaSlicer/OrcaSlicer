@@ -34,6 +34,7 @@ add_executable(${_TEST_NAME}_tests
     test_scene_benchmark.cpp
     test_preview_frame_rate_monitor.cpp
     test_lazy.cpp
+    test_labeled_static_box.cpp
     test_mcp_activity_log.cpp
     test_mcp_config.cpp
     test_mcp_core.cpp
@@ -85,6 +86,7 @@ add_executable(${_TEST_NAME}_tests
     test_texture_color_palette.cpp
     test_texture_island_view.cpp
     test_timelapse_codecs.cpp
+    test_toolbar_layout.cpp
     test_file_url.cpp
     test_imgui_wrapper.cpp
     test_user_manager.cpp
