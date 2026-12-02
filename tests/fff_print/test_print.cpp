@@ -2016,14 +2016,16 @@ namespace {
 
 // A row of 10 mm wide cubes along X, `gap` mm apart edge to edge, printed by object with two filaments. `overrides[i]`
 // sets the filaments of cube i, `heights[i]` its height (10 mm when not given), `extra` any other setting. The toolhead
-// radius of 20 mm needs a gap of about 20 mm between cubes printed apart.
+// radius of 20 mm needs a gap of about 20 mm between cubes printed apart. `cones` makes each one a cone as high as the
+// cube would be, 20 mm wide at the base.
 void place_cubes_by_filament(const std::vector<std::vector<ConfigBase::SetDeserializeItem>> &overrides, double gap, bool group,
                              Print &print, Model &model, const std::vector<double> &heights = {},
-                             const std::vector<ConfigBase::SetDeserializeItem> &extra = {})
+                             const std::vector<ConfigBase::SetDeserializeItem> &extra = {}, bool cones = false)
 {
     std::vector<TriangleMesh> meshes;
     for (size_t i = 0; i < overrides.size(); ++i) {
-        TriangleMesh box = make_cube(10, 10, i < heights.size() ? heights[i] : 10.);
+        const double height = i < heights.size() ? heights[i] : 10.;
+        TriangleMesh box = cones ? make_cone(10., height) : make_cube(10, 10, height);
         box.translate(float(20. + double(i) * (10. + gap)), 100.f, 0.f);
         meshes.push_back(std::move(box));
     }
@@ -2144,6 +2146,41 @@ TEST_CASE("Sequential printing prints a group of objects with different layer he
     CHECK(layer_changes == heights.size());
     CHECK(layer_count == heights.size());
     CHECK(returns_to_bed(gcode) == 0);
+}
+
+TEST_CASE("Sequential printing counts only the layers that print when grouped by filament", "[Print]")
+{
+    // The top layer of each 10 mm cone slices to a circle 0.2 mm wide, too narrow for a wall, so it prints nothing.
+    // Grouped or not, the layer count in the file is the layer changes in it.
+    const bool group = GENERATE(false, true);
+    CAPTURE(group);
+    Print print;
+    Model model;
+    place_cubes_by_filament({ { { "extruder", 1 } }, { { "extruder", 2 } }, { { "extruder", 1 } }, { { "extruder", 2 } } },
+                            40., group, print, model, {},
+                            { { "layer_height", 0.2 }, { "initial_layer_print_height", 0.2 }, { "wall_generator", "classic" },
+                              { "detect_thin_wall", false }, { "machine_start_gcode", ";TOTAL_LAYERS=[total_layer_count]\n" } },
+                            /*cones=*/true);
+    const std::string error = print.validate().string;
+    INFO(error);
+    REQUIRE(error.empty());
+
+    long layer_changes = 0, placeholder = -1, trailer = -1;
+    std::istringstream lines(Test::gcode(print));
+    for (std::string line; std::getline(lines, line);) {
+        if (line.rfind(";LAYER_CHANGE", 0) == 0)
+            ++layer_changes;
+        else if (line.rfind(";TOTAL_LAYERS=", 0) == 0)
+            placeholder = std::stol(line.substr(14));
+        else if (line.rfind("; total layers count = ", 0) == 0)
+            trailer = std::stol(line.substr(23));
+    }
+    // Every layer of every object, for each group of objects printing together.
+    const long object_layers = long(print.objects().front()->layer_count()) * (group ? 2 : 4);
+    REQUIRE(layer_changes > 0);
+    REQUIRE(layer_changes < object_layers);
+    CHECK(placeholder == layer_changes);
+    CHECK(trailer == layer_changes);
 }
 
 TEST_CASE("Sequential printing needs toolhead clearance only between groups when grouped by filament", "[Print]")
