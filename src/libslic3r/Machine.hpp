@@ -1,5 +1,7 @@
 #pragma once
 
+#include "FilamentAssignment.hpp"
+
 namespace Slic3r {
 
 class ConfigBase;
@@ -60,6 +62,7 @@ struct Machine
     const MachineTraits &traits() const { return machine_traits(family); }
 
     bool groups_filaments_onto_nozzles() const { return traits().groups_filaments_onto_nozzles; }
+    FilamentAssignment filament_assignment() const { return FilamentAssignment(groups_filaments_onto_nozzles()); }
     bool selects_hotend_by_nozzle_group() const { return traits().selects_hotend_by_nozzle_group; }
     bool always_runs_timelapse_gcode() const { return traits().always_runs_timelapse_gcode; }
     bool has_first_layer_scanner() const { return traits().has_first_layer_scanner; }

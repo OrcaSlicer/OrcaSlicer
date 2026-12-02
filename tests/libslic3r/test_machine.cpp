@@ -1,10 +1,17 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "libslic3r/Config.hpp"
+#include "libslic3r/FilamentAssignment.hpp"
 #include "libslic3r/Machine.hpp"
 #include "libslic3r/PrintConfig.hpp"
 
+#include <catch2/generators/catch_generators.hpp>
+#include <catch2/catch_message.hpp>
+#include <catch2/matchers/catch_matchers.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
+
 #include <string>
+#include <vector>
 
 using namespace Slic3r;
 
@@ -81,4 +88,38 @@ TEST_CASE("A printer has several bed types by its family or by support_multi_bed
     config.set_deserialize_strict("support_multi_bed_types", "1");
     CHECK(Machine{}.has_multiple_bed_types(config));
     CHECK_FALSE(Machine{}.has_multiple_bed_types(DynamicPrintConfig{}));
+}
+
+TEST_CASE("A filament prints with the nozzle its machine assigns it", "[Machine]")
+{
+    struct Row
+    {
+        bool             bambu;
+        std::vector<int> filament_map;
+        int              nozzles;
+        int              filament_id;
+        double           diameter;
+    };
+    // Nozzle 1 is 0.4 and nozzle 2 is 0.6, so a wrong nozzle shows as a wrong diameter.
+    const Row row = GENERATE(values<Row>({
+        {false, {1, 2}, 2, 1, 0.4},
+        {false, {1, 2}, 2, 2, 0.6},
+        {false, {2, 1}, 2, 1, 0.4},
+        {false, {2, 1}, 2, 2, 0.6},
+        {true,  {2, 1}, 2, 1, 0.6},
+        {true,  {2, 1}, 2, 2, 0.4},
+        {true,  {2, 1}, 2, 0, 0.4},
+        {true,  {2, 1}, 2, 3, 0.4},
+        {false, {1, 2}, 2, 3, 0.4},
+    }));
+    CAPTURE(row.bambu, row.filament_map, row.nozzles, row.filament_id);
+
+    PrintConfig print_config;
+    print_config.nozzle_diameter.values = row.nozzles == 2 ? std::vector<double>{0.4, 0.6} : std::vector<double>{0.4};
+    print_config.filament_map.values    = row.filament_map;
+
+    // A Bambu machine groups filaments onto nozzles by the filament map; a generic one does not.
+    const FilamentAssignment assignment = Machine::from_bambu_flag(row.bambu).filament_assignment();
+    CHECK(assignment.groups_onto_nozzles() == row.bambu);
+    CHECK_THAT(assignment.nozzle_diameter_for_filament(print_config, row.filament_id), Catch::Matchers::WithinAbs(row.diameter, 1e-9));
 }

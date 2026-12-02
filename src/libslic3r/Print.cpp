@@ -58,6 +58,7 @@
 #include "IMEXHelpers.hpp"
 #include "IMEXZones.hpp"
 #include "Print.hpp"
+#include "FilamentAssignment.hpp"
 #include "Machine.hpp"
 #include "BoundingBox.hpp"
 #include "Brim.hpp"
@@ -2242,9 +2243,10 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
 
     // Orca: on a printer that addresses a filament slot as a physical tool, a used slot past the
     // configured tool count can emit a tool the machine does not have. Warn without blocking.
-    // Bambu Lab and single-extruder multi-material printers map several filaments onto a nozzle.
+    // A printer whose filament map places filaments on nozzles does not address a slot as a tool, and
+    // single-extruder multi-material printers map several filaments onto a nozzle.
     const size_t tool_count = nozzles;
-    if (!this->is_BBL_printer() && !m_config.single_extruder_multi_material.value) {
+    if (!this->machine().groups_filaments_onto_nozzles() && !m_config.single_extruder_multi_material.value) {
         // extruders includes the wipe tower. Add plate tool changes that match ToolOrdering's mode,
         // sequence and index conditions, then expand mixed slots. Layers do not exist yet here, so
         // a change stored above the final printed layer can still be included.
@@ -2991,7 +2993,7 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
             for (const PrintRegion &region : object->all_regions()) {
                 const auto &bridge_width_opt = region.config().bridge_line_width;
                 for (FlowRole bridge_role : { frPerimeter, frInfill, frSolidInfill, frTopSolidInfill }) {
-                    const double nozzle_diameter = nozzle_diameter_for_filament(m_config, region.extruder(bridge_role), this->machine().groups_filaments_onto_nozzles());
+                    const double nozzle_diameter = this->machine().filament_assignment().nozzle_diameter_for_filament(m_config, region.extruder(bridge_role));
                     const double bridge_width    = bridge_width_opt.get_abs_value(nozzle_diameter);
                     if (bridge_width <= 0.)
                         continue;
@@ -3371,7 +3373,7 @@ Flow Print::brim_flow() const
         frPerimeter,
         // Flow::new_from_config_width takes care of the percent to value substitution
 		width,
-        (float)nozzle_diameter_for_filament(m_config, brim_filament > 0 ? brim_filament : m_print_regions.front()->config().outer_wall_filament_id.value, this->machine().groups_filaments_onto_nozzles()),
+        (float)this->machine().filament_assignment().nozzle_diameter_for_filament(m_config, brim_filament > 0 ? brim_filament : m_print_regions.front()->config().outer_wall_filament_id.value),
 		(float)this->skirt_first_layer_height());
 }
 
@@ -3393,7 +3395,7 @@ Flow Print::skirt_flow() const
         // Flow::new_from_config_width takes care of the percent to value substitution
         width,
         // ORCA: resolve the actual nozzle the support filament is printed with (dual-nozzle printers).
-        (float)nozzle_diameter_for_filament(m_config, m_objects.empty() ? 0 : m_objects.front()->config().support_filament, this->machine().groups_filaments_onto_nozzles()),
+        (float)this->machine().filament_assignment().nozzle_diameter_for_filament(m_config, m_objects.empty() ? 0 : m_objects.front()->config().support_filament),
         (float)this->skirt_first_layer_height());
 }
 

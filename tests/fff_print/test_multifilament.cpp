@@ -3039,3 +3039,21 @@ TEST_CASE("Filament order follows the flush volumes when the firmware purges", "
     const double filament_area = 0.25 * PI * diameter * diameter;
     CHECK_THAT(flush_length, Catch::Matchers::WithinAbs(changes * cycle_flush / filament_area, 1e-3 * changes));
 }
+
+TEST_CASE("A used filament slot past the tool count warns only on a printer that addresses slots as tools", "[MultiFilament]")
+{
+    const bool bambu = GENERATE(false, true);
+    CAPTURE(bambu);
+
+    DynamicPrintConfig config = slot_tool_warning_config(/*tools=*/2, /*filaments=*/3);
+    auto overrides = slot_tool_overrides({ 3 });
+    Print print;
+    Model model;
+    init_print(std::vector<TriangleMesh>{ cube(20) }, print, model, config, &overrides);
+    print.set_machine(Machine::from_bambu_flag(bambu));
+
+    std::vector<StringObjectException> warnings;
+    const StringObjectException err = print.validate(&warnings);
+    CHECK(err.string.empty());
+    CHECK(has_slot_tool_warning(warnings, "3") == !bambu);
+}

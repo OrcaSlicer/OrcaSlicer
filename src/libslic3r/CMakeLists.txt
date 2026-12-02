@@ -375,6 +375,8 @@ set(lisbslic3r_sources
     Line.hpp
     LocalesUtils.cpp
     LocalesUtils.hpp
+    FilamentAssignment.cpp
+    FilamentAssignment.hpp
     Machine.cpp
     Machine.hpp
     MarchingSquares.hpp

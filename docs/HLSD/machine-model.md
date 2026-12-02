@@ -59,6 +59,13 @@ new family is one row; a trait becomes a printer option of its own only once a s
 `Machine::is_bambu()` remains for the few questions that are policy rather than capability, and for the
 network and device code, which choose their stack by vendor.
 
+### Filament assignment
+
+`Machine::filament_assignment()` returns a `FilamentAssignment`, which answers which extruder, and so which
+nozzle diameter, prints a filament: the `filament_map` entry on a machine that groups filaments onto nozzles,
+extruder n for filament n elsewhere. It covers the per-filament nozzle lookup only; the extruder index of
+`get_extruder_index`, the bed exclusion lookup and `GCode::get_extruder_id` keep their own inputs.
+
 ## The firmware dialect
 
 `FirmwareDialect` (`src/libslic3r/GCode/FirmwareDialect.hpp`) spells the commands the G-code writer and the
