@@ -315,3 +315,18 @@ TEST_CASE("Nozzle temperature is spelled by the flavor, waiting where the firmwa
     CHECK(command(first_line) == code + " " + value + tool_word);
     CHECK(command(gcode.substr(first_line.size())) == (wait && waits_with_m116 ? "M116" : ""));
 }
+
+TEST_CASE("The part cooling fan is spelled by the flavor after the minimum PWM is applied", "[GCodeWriter][FirmwareDialect]")
+{
+    const GCodeFlavor flavor   = any_flavor();
+    const bool        comments = GENERATE(false, true);
+    CAPTURE(int(flavor), comments);
+    FullCommentsScope scope(comments);
+    const bool makerware = flavor == gcfMakerWare || flavor == gcfSailfish;
+
+    // Off stays off whatever the minimum PWM.
+    CHECK(command(GCodeWriter::set_fan(flavor, 0, 30)) == (makerware ? "M127" : "M106 S0"));
+    // 10 % is raised to the 30 % minimum: 255.5 * 30 / 100 = 76 on the 0-255 scale.
+    const std::string on = makerware ? "M126" : flavor == gcfMach3 || flavor == gcfMachinekit ? "M106 P76" : "M106 S76";
+    CHECK(command(GCodeWriter::set_fan(flavor, 10, 30)) == on);
+}
