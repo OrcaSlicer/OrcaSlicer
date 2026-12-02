@@ -6,6 +6,7 @@
 #include "Tab.hpp"
 
 #include "slic3r/GUI/GUI_Utils.hpp"
+#include "libslic3r/Machine.hpp"
 #include "libslic3r/Preset.hpp"
 #include <wx/wx.h>
 #include <wx/gdicmn.h>
@@ -88,8 +89,8 @@ ParamsDialog::ParamsDialog(wxWindow * parent)
         if (tab && tab->type() == Preset::TYPE_PRINTER) {
             // Normalize only after the dialog closes, when the final capability is known.
             auto &preset_bundle = *wxGetApp().preset_bundle;
-            const bool supports_multiple_bed_types = preset_bundle.is_bbl_vendor() ||
-                preset_bundle.printers.get_edited_preset().config.opt_bool("support_multi_bed_types");
+            const auto &printer_config = preset_bundle.printers.get_edited_preset().config;
+            const bool supports_multiple_bed_types = Machine::resolve(printer_config).has_multiple_bed_types(printer_config);
             if (m_initial_multi_bed_types != supports_multiple_bed_types)
                 wxGetApp().plater()->normalize_bed_types(true);
         }
@@ -118,8 +119,8 @@ void ParamsDialog::Popup()
             // Remember the initial capability and compare it when the dialog closes.
             // Bambu profiles support multiple bed types even when this option is unset.
             auto &preset_bundle = *wxGetApp().preset_bundle;
-            m_initial_multi_bed_types = preset_bundle.is_bbl_vendor() ||
-                preset_bundle.printers.get_edited_preset().config.opt_bool("support_multi_bed_types");
+            const auto &printer_config = preset_bundle.printers.get_edited_preset().config;
+            m_initial_multi_bed_types = Machine::resolve(printer_config).has_multiple_bed_types(printer_config);
         }
     }
     Show();
