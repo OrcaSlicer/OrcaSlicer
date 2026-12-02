@@ -246,8 +246,8 @@ GLGizmoCut3D::GLGizmoCut3D(GLCanvas3D& parent, const std::string& icon_filename,
     , m_connector_style (int(CutConnectorStyle::Prism))
     , m_connector_shape_id (int(CutConnectorShape::Circle))
 {
-    m_modes = { _u8L("Planar"), _u8L("Dovetail")//, _u8L("Grid")
-//              , _u8L("Radial"), _u8L("Modular")
+    m_modes = { _u8L("Planar"), _u8L("Dovetail"), _u8L_CONTEXT("Concentric", "Cut mode")//, _u8L("Grid")
+//              , _u8L("Modular")
     };
 
     m_connector_modes = { _u8L("Auto"), _u8L("Manual") };
@@ -295,6 +295,15 @@ GLGizmoCut3D::GLGizmoCut3D(GLCanvas3D& parent, const std::string& icon_filename,
 std::string GLGizmoCut3D::get_tooltip() const
 {
     std::string tooltip;
+    if (CutMode(m_mode) == CutMode::cutConcentric) {
+        // TRN: The grabber moves the cylinder axis along the cut plane normal.
+        if (m_hover_id == Z)
+            return _u8L("Cylinder axis position");
+        if (m_hover_id == CutPlane)
+            return _u8L("Drag to move the cylinder axis\n"
+                        "Rotate the cut plane to change the cylinder direction");
+    }
+
     if (m_hover_id == Z || (m_dragging && m_hover_id == CutPlane)) {
         double koef = m_imperial_units ? GizmoObjectManipulation::mm_to_in : 1.0;
         std::string unit_str = " " + (m_imperial_units ? _u8L_CONTEXT("in", "inches") : _u8L("mm"));
@@ -535,6 +544,10 @@ void GLGizmoCut3D::update_clipper()
     normal.normalize();
     m_cut_normal = normal;
 
+    // Keep the radial color clip in step with a dragged or rotated axis or an edited radius.
+    if (CutMode(m_mode) == CutMode::cutConcentric)
+        m_parent.set_color_clip_cylinder(m_plane_center, normal, m_concentric_radius);
+
     // calculate normal and offset for clipping plane
     Vec3d beg = m_bb_center;
     beg[Z] -= m_radius;
@@ -580,15 +593,20 @@ void GLGizmoCut3D::set_center(const Vec3d& center, bool update_tbb /*=false*/)
 void GLGizmoCut3D::switch_to_mode(size_t new_mode)
 {
     m_mode = new_mode;
+    if (CutMode(m_mode) == CutMode::cutConcentric) {
+        m_place_on_cut_upper = m_place_on_cut_lower = false;
+        m_rotate_upper = m_rotate_lower = false;
+    }
     update_raycasters_for_picking();
 
     apply_color_clip_plane_colors();
     if (auto oc = m_c->object_clipper()) {
-        m_contour_width = CutMode(m_mode) == CutMode::cutTongueAndGroove ? 0.f : 0.4f;
+        m_contour_width = (CutMode(m_mode) == CutMode::cutTongueAndGroove || CutMode(m_mode) == CutMode::cutConcentric) ? 0.f : 0.4f;
         oc->set_behavior(m_connectors_editing, m_connectors_editing, double(m_contour_width));
     }
 
     update_plane_model();
+    update_concentric_model();
     reset_cut_by_contours();
 }
 
@@ -1434,6 +1452,15 @@ void GLGizmoCut3D::on_load(cereal::BinaryInputArchive& ar)
         groove_depth, groove_width, groove_flaps_angle, groove_angle, groove_depth_tolerance, groove_width_tolerance,
         groove_count, groove_gap);
 
+    try {
+        double radius;
+        ar(radius);
+        m_concentric_radius = radius;
+    } catch (...) {
+        // App config saved before the concentric mode has no radius field.
+    }
+    m_concentric_radius = std::max(0.1, m_concentric_radius);
+
     m_start_dragging_m = m_rotation_m;
 
     m_transformed_bounding_box = transformed_bounding_box(m_ar_plane_center, m_rotation_m);
@@ -1475,7 +1502,8 @@ void GLGizmoCut3D::on_save(cereal::BinaryOutputArchive& ar) const
     ar( m_keep_upper, m_keep_lower, m_rotate_lower, m_rotate_upper, m_hide_cut_plane, m_mode, m_connectors_editing,
         m_ar_plane_center, m_start_dragging_m,
         m_groove.depth, m_groove.width, m_groove.flaps_angle, m_groove.angle, m_groove.depth_tolerance, m_groove.width_tolerance,
-        m_groove_count, m_groove_gap);
+        m_groove_count, m_groove_gap,
+        m_concentric_radius);
 }
 
 std::string GLGizmoCut3D::on_get_name() const
@@ -1485,6 +1513,20 @@ std::string GLGizmoCut3D::on_get_name() const
 
 void GLGizmoCut3D::apply_color_clip_plane_colors()
 {
+    if (CutMode(m_mode) == CutMode::cutConcentric) {
+        // A circular split has no upper/lower plane, so the object is colored by
+        // radius from the cylinder axis instead: the inner piece takes the upper
+        // color, the outer the lower one. The planar clipper itself stays alive,
+        // because unproject_on_cut_plane() uses its plane for picking and dragging.
+        m_parent.set_use_color_clip_plane(false);
+        m_parent.set_use_color_clip_cylinder(true);
+        m_parent.set_color_clip_cylinder(m_plane_center, (m_rotation_m * Vec3d::UnitZ()).normalized(), m_concentric_radius);
+        m_parent.set_color_clip_plane_colors({ UPPER_PART_COLOR , LOWER_PART_COLOR });
+        return;
+    }
+
+    m_parent.set_use_color_clip_cylinder(false);
+    m_parent.set_use_color_clip_plane(true);
     if (CutMode(m_mode) == CutMode::cutTongueAndGroove)
         m_parent.set_color_clip_plane_colors({ CUT_PLANE_DEF_COLOR , CUT_PLANE_DEF_COLOR });
     else
@@ -1494,7 +1536,7 @@ void GLGizmoCut3D::apply_color_clip_plane_colors()
 void GLGizmoCut3D::on_set_state()
 {
     if (m_state == On) {
-        m_parent.set_use_color_clip_plane(true);
+        apply_color_clip_plane_colors();
 
         update_bb();
         m_connectors_editing = !m_selected.empty();
@@ -1514,6 +1556,7 @@ void GLGizmoCut3D::on_set_state()
         }
         m_selected.clear();
         m_parent.set_use_color_clip_plane(false);
+        m_parent.set_use_color_clip_cylinder(false);
         //m_c->selection_info()->set_use_shift(false);
 
         // Make sure that the part selection data are released when the gizmo is closed.
@@ -1692,6 +1735,52 @@ void GLGizmoCut3D::update_raycasters_for_picking_transform()
             }
         }
     }
+}
+
+void GLGizmoCut3D::update_concentric_model()
+{
+    m_concentric_cylinder.reset();
+    if (CutMode(m_mode) != CutMode::cutConcentric)
+        return;
+
+    const Vec3d size   = m_bounding_box.max - m_bounding_box.min;
+    const double height = 2.0 * size.norm() + 10.0;
+    TriangleMesh mesh(its_make_cylinder(m_concentric_radius, height, float(PI / 90.)));
+    mesh.translate(Vec3f(0.f, 0.f, float(-0.5 * height)));
+    m_concentric_cylinder.init_from(mesh.its);
+}
+
+void GLGizmoCut3D::render_concentric_preview()
+{
+    if (! m_concentric_cylinder.is_initialized())
+        return;
+
+    GLShaderProgram* shader = wxGetApp().get_shader("flat");
+    if (shader == nullptr)
+        return;
+
+    glsafe(::glEnable(GL_DEPTH_TEST));
+    glsafe(::glDisable(GL_CULL_FACE));
+    glsafe(::glEnable(GL_BLEND));
+    glsafe(::glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA));
+
+    shader->start_using();
+
+    const Camera& camera = wxGetApp().plater()->get_camera();
+    shader->set_uniform("projection_matrix", camera.get_projection_matrix());
+
+    ColorRGBA clr = can_perform_cut() ? CUT_PLANE_DEF_COLOR : CUT_PLANE_ERR_COLOR;
+    clr.a(clr.a() - 0.1f);
+    m_concentric_cylinder.set_color(clr);
+
+    const Transform3d view_model_matrix = camera.get_view_matrix() * translation_transform(m_plane_center) * m_rotation_m;
+    shader->set_uniform("view_model_matrix", view_model_matrix);
+    m_concentric_cylinder.render();
+
+    glsafe(::glEnable(GL_CULL_FACE));
+    glsafe(::glDisable(GL_BLEND));
+
+    shader->stop_using();
 }
 
 void GLGizmoCut3D::update_plane_model()
@@ -2385,17 +2474,23 @@ void GLGizmoCut3D::on_render()
 
     init_rendering_items();
 
-    render_connectors();
+    const bool concentric = CutMode(m_mode) == CutMode::cutConcentric;
+    if (!concentric) {
+        render_connectors();
 
-    if (!m_connectors_editing)
-        m_part_selection.render(nullptr, m_sphere.model);
-    else
-        m_part_selection.render(&m_cut_normal, m_sphere.model);
+        if (!m_connectors_editing)
+            m_part_selection.render(nullptr, m_sphere.model);
+        else
+            m_part_selection.render(&m_cut_normal, m_sphere.model);
 
-    render_clipper_cut();
+        render_clipper_cut();
+    }
 
     if (!m_hide_cut_plane && !m_connectors_editing) {
-        render_cut_plane();
+        if (CutMode(m_mode) == CutMode::cutConcentric)
+            render_concentric_preview();
+        else
+            render_cut_plane();
         render_cut_plane_grabbers();
     }
 
@@ -2962,12 +3057,23 @@ void GLGizmoCut3D::render_cut_plane_input_window(CutConnectors &connectors, floa
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6.0f, 4.0f * f_scale));
     
     CutMode mode = CutMode(m_mode);
-    if (mode == CutMode::cutPlanar || mode == CutMode::cutTongueAndGroove) {
+    if (mode == CutMode::cutPlanar || mode == CutMode::cutTongueAndGroove || mode == CutMode::cutConcentric) {
 
         m_imgui->disabled_begin(has_connectors);
         if (render_cut_mode_combo())
             mode = CutMode(m_mode);
         m_imgui->disabled_end();
+
+        if (mode == CutMode::cutConcentric) {
+            ImGui::Separator();
+            if (render_double_input(_u8L("Cut radius"), m_concentric_radius)) {
+                Plater::TakeSnapshot snapshot(wxGetApp().plater(), _u8L("Change cut radius"), UndoRedo::SnapshotType::GizmoAction);
+                m_concentric_radius = std::max(0.1, m_concentric_radius);
+                update_concentric_model();
+            }
+            // TRN: Explains how the radius and the cut plane center define the cylindrical cut.
+            m_imgui->text_wrapped(_L("The cut cylinder is coaxial with the cut plane normal and passes through its center."), m_control_width);
+        }
 
         render_build_size();
 
@@ -3021,8 +3127,11 @@ void GLGizmoCut3D::render_cut_plane_input_window(CutConnectors &connectors, floa
 
         // render "After Cut" section
 
+        const wxString upper_label = mode == CutMode::cutConcentric ? _L("Inner part") : _L("Upper part");
+        const wxString lower_label = mode == CutMode::cutConcentric ? _L("Outer part") : _L("Lower part");
+
         ImVec2 label_size;
-        for (const wxString &label : {_L("Upper part"), _L("Lower part")}) {
+        for (const wxString &label : {upper_label, lower_label}) {
             const ImVec2 text_size = ImGuiWrapper::calc_text_size(label);
             if (label_size.x < text_size.x)
                 label_size.x = text_size.x;
@@ -3033,7 +3142,7 @@ void GLGizmoCut3D::render_cut_plane_input_window(CutConnectors &connectors, floa
         const float marker_size = label_size.y;
         const float h_shift     = marker_size + label_size.x + m_imgui->scaled(2.f);
 
-        auto render_part_action_line = [this, h_shift, marker_size, &connectors](const wxString &label, const wxString &suffix, bool &keep_part,
+        auto render_part_action_line = [this, h_shift, marker_size, &connectors, mode](const wxString &label, const wxString &suffix, bool &keep_part,
                                                                         bool &place_on_cut_part, bool &rotate_part) {
             bool keep = true;
 
@@ -3049,7 +3158,7 @@ void GLGizmoCut3D::render_cut_plane_input_window(CutConnectors &connectors, floa
 
             ImGui::SameLine();
 
-            m_imgui->disabled_begin(!keep_part || m_keep_as_parts);
+            m_imgui->disabled_begin(!keep_part || m_keep_as_parts || mode == CutMode::cutConcentric);
             if (m_imgui->bbl_checkbox(_L("Place on cut") + suffix, place_on_cut_part))
                 rotate_part = false;
             ImGui::SameLine();
@@ -3059,8 +3168,8 @@ void GLGizmoCut3D::render_cut_plane_input_window(CutConnectors &connectors, floa
         };
 
         m_imgui->text(_L("After cut") + ": ");
-        render_part_action_line(_L("Upper part"), "##upper", m_keep_upper, m_place_on_cut_upper, m_rotate_upper);
-        render_part_action_line(_L("Lower part"), "##lower", m_keep_lower, m_place_on_cut_lower, m_rotate_lower);
+        render_part_action_line(upper_label, "##upper", m_keep_upper, m_place_on_cut_upper, m_rotate_upper);
+        render_part_action_line(lower_label, "##lower", m_keep_lower, m_place_on_cut_lower, m_rotate_lower);
 
         m_imgui->disabled_begin(has_connectors || m_part_selection.valid() || mode == CutMode::cutTongueAndGroove);
 
@@ -3215,12 +3324,18 @@ void GLGizmoCut3D::render_input_window_warning() const
 {
     const bool invalid_connector_warning = !m_invalid_connectors_idxs.empty();
     const bool keep_after_cut_warning    = !m_keep_upper && !m_keep_lower;
-    const bool invalid_contour_warning   = !has_valid_contour();
+    const bool invalid_contour_warning   = CutMode(m_mode) != CutMode::cutConcentric && !has_valid_contour();
     const bool invalid_groove_warning    = !has_valid_groove();
+    const ModelObject* mo = m_c->selection_info() ? m_c->selection_info()->model_object() : nullptr;
+    const bool concentric_connectors_warning = CutMode(m_mode) == CutMode::cutConcentric && mo && !mo->cut_connectors.empty();
 
-    if (invalid_connector_warning || keep_after_cut_warning || invalid_contour_warning || invalid_groove_warning) {
+    if (invalid_connector_warning || keep_after_cut_warning || invalid_contour_warning || invalid_groove_warning ||
+        concentric_connectors_warning) {
         ImGui::Separator();
     }
+
+    if (concentric_connectors_warning)
+        m_imgui->warning_text(_L("Warning") + ": " + _L("Connectors are not supported by the concentric cut."));
 
     if (invalid_connector_warning) {
         wxString out = /*wxString(ImGui::WarningMarkerSmall)*/ _L("Warning") + ": " + _L("Invalid connectors detected") + ":";
@@ -3479,6 +3594,14 @@ bool GLGizmoCut3D::can_perform_cut() const
     if (! m_invalid_connectors_idxs.empty() || (!m_keep_upper && !m_keep_lower) || m_connectors_editing)
         return false;
 
+    if (CutMode(m_mode) == CutMode::cutConcentric) {
+        if (m_concentric_radius <= 0.)
+            return false;
+        // A circular seam cannot carry the existing planar connectors.
+        const ModelObject* mo = m_c->selection_info() ? m_c->selection_info()->model_object() : nullptr;
+        return mo == nullptr || mo->cut_connectors.empty();
+    }
+
     if (CutMode(m_mode) == CutMode::cutTongueAndGroove)
         return has_valid_groove();
 
@@ -3650,13 +3773,14 @@ void GLGizmoCut3D::perform_cut(const Selection& selection)
 
     // perform cut
     {
-        Plater::TakeSnapshot snapshot(wxGetApp().plater(), _u8L("Cut by Plane"));
+        const bool cut_concentric = CutMode(m_mode) == CutMode::cutConcentric;
+        Plater::TakeSnapshot snapshot(wxGetApp().plater(), cut_concentric ? _u8L("Cut by Cylinder") : _u8L("Cut by Plane"));
 
         // This shall delete the part selection class and deallocate the memory.
         ScopeGuard part_selection_killer([this]() { m_part_selection = PartSelection(); });
 
         const bool cut_with_groove = CutMode(m_mode) == CutMode::cutTongueAndGroove;
-        const bool cut_by_contour = !cut_with_groove && m_part_selection.valid();
+        const bool cut_by_contour = !cut_with_groove && !cut_concentric && m_part_selection.valid();
 
         ModelObject* cut_mo = cut_by_contour ? m_part_selection.model_object() : nullptr;
         if (cut_mo)
@@ -3675,21 +3799,29 @@ void GLGizmoCut3D::perform_cut(const Selection& selection)
         ModelObjectCutAttributes attributes = only_if(has_connectors ? true : m_keep_upper, ModelObjectCutAttribute::KeepUpper) |
                                               only_if(has_connectors ? true : m_keep_lower, ModelObjectCutAttribute::KeepLower) |
                                               only_if(has_connectors ? false : m_keep_as_parts, ModelObjectCutAttribute::KeepAsParts) |
-                                              only_if(m_place_on_cut_upper, ModelObjectCutAttribute::PlaceOnCutUpper) |
-                                              only_if(m_place_on_cut_lower, ModelObjectCutAttribute::PlaceOnCutLower) |
-                                              only_if(m_rotate_upper, ModelObjectCutAttribute::FlipUpper) |
-                                              only_if(m_rotate_lower, ModelObjectCutAttribute::FlipLower) |
+                                              only_if(!cut_concentric && m_place_on_cut_upper, ModelObjectCutAttribute::PlaceOnCutUpper) |
+                                              only_if(!cut_concentric && m_place_on_cut_lower, ModelObjectCutAttribute::PlaceOnCutLower) |
+                                              only_if(!cut_concentric && m_rotate_upper, ModelObjectCutAttribute::FlipUpper) |
+                                              only_if(!cut_concentric && m_rotate_lower, ModelObjectCutAttribute::FlipLower) |
                                               only_if(dowels_count > 0, ModelObjectCutAttribute::CreateDowels) |
-                                              only_if(!has_connectors && !cut_with_groove && cut_mo->cut_id.id().invalid(), ModelObjectCutAttribute::InvalidateCutInfo) |
+                                              only_if(!has_connectors && !cut_with_groove && !cut_concentric && cut_mo->cut_id.id().invalid(), ModelObjectCutAttribute::InvalidateCutInfo) |
                                               only_if(keep_painting, ModelObjectCutAttribute::KeepPaint);
 
         // update cut_id for the cut object in respect to the attributes
         update_object_cut_id(cut_mo->cut_id, attributes, dowels_count);
 
         Cut cut(cut_mo, instance_idx, get_cut_matrix(selection), attributes);
-        const ModelObjectPtrs& new_objects = cut_by_contour    ? cut.perform_by_contour(mo, m_part_selection.get_cut_parts(), dowels_count):
+        ConcentricCutParams concentric_params;
+        concentric_params.radius = m_concentric_radius;
+        const ModelObjectPtrs& new_objects = cut_concentric ? cut.perform_with_concentric(concentric_params) :
+                                             cut_by_contour    ? cut.perform_by_contour(mo, m_part_selection.get_cut_parts(), dowels_count):
                                              cut_with_groove   ? cut.perform_with_groove(m_groove, m_rotation_m, m_groove_count, m_groove_gap, m_radius) :
                                                                  cut.perform_with_plane();
+        if (new_objects.empty()) {
+            MessageDialog dlg(nullptr, _L("The concentric cut failed. Check the radius and the model."), "", wxOK | wxICON_ERROR);
+            dlg.ShowModal();
+            return;
+        }
 
         // fix_non_manifold_edges
         {

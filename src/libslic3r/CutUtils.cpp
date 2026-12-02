@@ -9,10 +9,13 @@
 #include "TriangleMeshSlicer.hpp"
 #include "TriangleSelector.hpp"
 #include "ObjectID.hpp"
+#include "MeshBoolean.hpp"
 
 #include <algorithm>
 #include <boost/log/trivial.hpp>
 #include <cassert>
+#include <exception>
+#include <limits>
 #include <string>
 #include <vector>
 #include <utility>
@@ -418,6 +421,147 @@ const ModelObjectPtrs& Cut::perform_with_plane()
 
     BOOST_LOG_TRIVIAL(trace) << "ModelObject::cut - end";
 
+    return m_model.objects;
+}
+
+const ModelObjectPtrs& Cut::perform_with_concentric(const ConcentricCutParams& params)
+{
+    if (params.radius <= 0. || (!m_attributes.has(ModelObjectCutAttribute::KeepUpper) &&
+                                !m_attributes.has(ModelObjectCutAttribute::KeepLower))) {
+        m_model.clear_objects();
+        return m_model.objects;
+    }
+
+    ModelObject* mo = m_model.objects.front();
+    if (mo == nullptr || mo->instances.empty() || mo->instances[m_instance] == nullptr) {
+        m_model.clear_objects();
+        return m_model.objects;
+    }
+
+    BOOST_LOG_TRIVIAL(trace) << "ModelObject::concentric cut - start";
+
+    const auto        instance_matrix   = mo->instances[m_instance]->get_transformation().get_matrix_no_offset();
+    const Transformation cut_transformation(m_cut_matrix);
+    const Transform3d inverse_cut_matrix = cut_transformation.get_rotation_matrix().inverse() *
+                                           translation_transform(-1. * cut_transformation.get_offset());
+
+    // Save painting before any mesh is replaced, as perform_with_plane() does.
+    std::vector<std::optional<TriangleSelector::SavedPainting>> saved_paintings;
+    if (m_attributes.has(ModelObjectCutAttribute::KeepPaint)) {
+        for (const ModelVolume* volume : mo->volumes) {
+            saved_paintings.emplace_back(volume->save_painting());
+            if (saved_paintings.back())
+                saved_paintings.back()->transform(instance_matrix * volume->get_matrix());
+        }
+    }
+
+    // The cutter is a closed cylinder spanning the whole object in cut-local Z.
+    BoundingBoxf3 local_bb;
+    for (const ModelVolume* volume : mo->volumes) {
+        if (!volume->is_model_part() || volume->mesh().empty())
+            continue;
+        TriangleMesh mesh(volume->mesh());
+        mesh.transform(inverse_cut_matrix * instance_matrix * volume->get_matrix(), true);
+        local_bb.merge(mesh.bounding_box());
+    }
+    if (!local_bb.defined) {
+        m_model.clear_objects();
+        return m_model.objects;
+    }
+
+    ModelObject* inner{ nullptr };
+    if (m_attributes.has(ModelObjectCutAttribute::KeepUpper))
+        mo->clone_for_cut(&inner);
+    ModelObject* outer{ nullptr };
+    if (m_attributes.has(ModelObjectCutAttribute::KeepLower) && !m_attributes.has(ModelObjectCutAttribute::KeepAsParts))
+        mo->clone_for_cut(&outer);
+
+    const double span   = local_bb.max.z() - local_bb.min.z();
+    const double margin = std::max(1.0, 0.01 * span);
+    TriangleMesh cutter(its_make_cylinder(params.radius, span + 2. * margin, float(PI / 180.)));
+    cutter.translate(Vec3f(0.f, 0.f, float(local_bb.min.z() - margin)));
+
+    // Radial extent of an already transformed mesh around the cut-local Z axis.
+    auto radial_range = [](const TriangleMesh& mesh) {
+        double rmin = std::numeric_limits<double>::max();
+        double rmax = 0.;
+        for (const Vec3f& v : mesh.its.vertices) {
+            const double r = std::sqrt(double(v.x()) * double(v.x()) + double(v.y()) * double(v.y()));
+            rmin = std::min(rmin, r);
+            rmax = std::max(rmax, r);
+        }
+        return std::make_pair(rmin, rmax);
+    };
+
+    for (ModelVolume* volume : mo->volumes) {
+        const Transform3d volume_matrix = inverse_cut_matrix * instance_matrix * volume->get_matrix();
+
+        if (!volume->is_model_part()) {
+            // Connectors on a circular seam are not supported yet. Modifiers are
+            // assigned as a whole, except that a modifier crossing the cut is
+            // copied to both sides, matching the planar cut's behaviour.
+            if (volume->is_cut_connector())
+                continue;
+            TriangleMesh modifier(volume->mesh());
+            modifier.transform(volume_matrix, true);
+            const auto [rmin, rmax] = radial_range(modifier);
+            volume->set_transformation(Transformation(instance_matrix * volume->get_matrix()));
+            const bool crosses = rmin < params.radius && rmax > params.radius;
+            if (inner && (rmax <= params.radius || crosses))
+                inner->add_volume(*volume);
+            if (outer && (rmin >= params.radius || crosses))
+                outer->add_volume(*volume);
+            continue;
+        }
+
+        if (volume->mesh().empty())
+            continue;
+
+        TriangleMesh mesh(volume->mesh());
+        mesh.transform(volume_matrix, true);
+
+        TriangleMesh inside(mesh);
+        TriangleMesh outside(mesh);
+        try {
+            MeshBoolean::cgal::intersect(inside, cutter);
+            MeshBoolean::cgal::minus(outside, cutter);
+        } catch (const std::exception& e) {
+            BOOST_LOG_TRIVIAL(error) << "Concentric cut failed: " << e.what();
+            if (inner) m_model.objects.push_back(inner);
+            if (outer) m_model.objects.push_back(outer);
+            m_model.clear_objects();
+            return m_model.objects;
+        }
+
+        if (m_attributes.has(ModelObjectCutAttribute::KeepAsParts)) {
+            if (!inside.its.indices.empty())
+                add_cut_volume(inside, inner, volume, m_cut_matrix, "_A");
+            if (!outside.its.indices.empty()) {
+                add_cut_volume(outside, inner, volume, m_cut_matrix, "_B");
+                inner->volumes.back()->cut_info.is_from_upper = false;
+            }
+        } else {
+            if (inner && !inside.its.indices.empty())
+                add_cut_volume(inside, inner, volume, m_cut_matrix);
+            if (outer && !outside.its.indices.empty())
+                add_cut_volume(outside, outer, volume, m_cut_matrix);
+        }
+    }
+
+    ModelObjectPtrs cut_object_ptrs;
+    if (m_attributes.has(ModelObjectCutAttribute::KeepAsParts)) {
+        if (inner != nullptr && !inner->volumes.empty()) {
+            reset_instance_transformation(inner, m_instance, m_cut_matrix);
+            cut_object_ptrs.push_back(inner);
+        }
+        else
+            m_model.objects.push_back(inner); // owned until finalize() clears temporary objects
+    } else {
+        post_process(inner, outer, cut_object_ptrs);
+    }
+
+    finalize(cut_object_ptrs, saved_paintings);
+    BOOST_LOG_TRIVIAL(trace) << "ModelObject::concentric cut - end";
     return m_model.objects;
 }
 

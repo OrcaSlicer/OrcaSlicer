@@ -1130,6 +1130,11 @@ void GLVolumeCollection::render(GLVolumeCollection::ERenderType       type,
         shader->set_uniform("color_clip_plane", m_color_clip_plane);
         shader->set_uniform("uniform_color_clip_plane_1", m_color_clip_plane_colors[0]);
         shader->set_uniform("uniform_color_clip_plane_2", m_color_clip_plane_colors[1]);
+        shader->set_uniform("use_color_clip_cylinder", m_use_color_clip_cylinder);
+        shader->set_uniform("color_clip_cylinder_center", Vec3f(m_color_clip_cylinder_center.cast<float>()));
+        shader->set_uniform("color_clip_cylinder_axis_radius",
+                            std::array<float, 4>{ float(m_color_clip_cylinder_axis.x()), float(m_color_clip_cylinder_axis.y()),
+                                                  float(m_color_clip_cylinder_axis.z()), float(m_color_clip_cylinder_radius) });
         const unsigned int volume_id = volume.second.first;
         const FlatFaces* flat_faces = volume_id < m_flat_faces.size() ? &m_flat_faces[volume_id] : nullptr;
         const bool flat_face_colors = flat_faces != nullptr && (flat_faces->colors[0].has_value() || flat_faces->colors[1].has_value());

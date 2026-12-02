@@ -1,8 +1,10 @@
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/catch_approx.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
+#include <math.h>
 #include <cmath>
 #include <cstddef>
 #include <limits>
@@ -11,8 +13,10 @@
 #include <utility>
 #include <vector>
 
+#include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/Config.hpp"
 #include "libslic3r/CutUtils.hpp"
+#include "libslic3r/libslic3r.h"
 #include "libslic3r/Geometry.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Point.hpp"
@@ -423,4 +427,119 @@ TEST_CASE("Cut by contour keeps each part's filament", "[Cut]")
         filaments.push_back(part->extruder_id());
     std::sort(filaments.begin(), filaments.end());
     REQUIRE(filaments == std::vector<int>{ 1, 2 });
+}
+
+const ModelObjectPtrs& run_concentric(Cut& cut, double radius)
+{
+    ConcentricCutParams params;
+    params.radius = radius;
+    return cut.perform_with_concentric(params);
+}
+
+double max_local_radius(const ModelVolume& volume, const Transform3d& cut_matrix)
+{
+    const Geometry::Transformation transformation(cut_matrix);
+    const Transform3d     inverse = transformation.get_rotation_matrix().inverse() *
+                                   Geometry::translation_transform(-1. * transformation.get_offset());
+    double result = 0.;
+    for (const Vec3f& vertex : volume.mesh().its.vertices) {
+        const Vec3d p = inverse * (volume.get_matrix() * vertex.cast<double>());
+        result = std::max(result, std::sqrt(p.x() * p.x() + p.y() * p.y()));
+    }
+    return result;
+}
+
+TEST_CASE("A concentric cut conserves volume and closes both pieces", "[Cut]")
+{
+    Model        model;
+    ModelObject* object = add_single_part_box(model);
+    const double original = its_volume(object->volumes.front()->mesh().its);
+
+    Cut cut(object, 0, Transform3d::Identity(),
+            ModelObjectCutAttribute::KeepUpper | ModelObjectCutAttribute::KeepLower);
+    const ModelObjectPtrs& pieces = run_concentric(cut, 5.);
+    REQUIRE(pieces.size() == 2);
+
+    const TriangleMesh& inner = pieces[0]->volumes.front()->mesh();
+    const TriangleMesh& outer = pieces[1]->volumes.front()->mesh();
+    REQUIRE(its_num_open_edges(inner.its) == 0);
+    REQUIRE(its_num_open_edges(outer.its) == 0);
+    REQUIRE(its_volume(inner.its) == Catch::Approx(M_PI * 25. * 25.).epsilon(0.01));
+    REQUIRE(its_volume(inner.its) + its_volume(outer.its) == Catch::Approx(original).epsilon(0.001));
+    REQUIRE(max_local_radius(*pieces[0]->volumes.front(), Transform3d::Identity()) <= 5.05);
+}
+
+TEST_CASE("A concentric cut follows the cut plane normal as its axis", "[Cut]")
+{
+    Model        model;
+    ModelObject* object = add_single_part_box(model);
+    const double original = its_volume(object->volumes.front()->mesh().its);
+
+    const Transform3d matrix = Geometry::translation_transform(Vec3d(1., 2., 0.)) *
+                               Geometry::rotation_transform(0.5 * PI * Vec3d::UnitX());
+    Cut cut(object, 0, matrix,
+            ModelObjectCutAttribute::KeepUpper | ModelObjectCutAttribute::KeepLower);
+    const ModelObjectPtrs& pieces = run_concentric(cut, 4.);
+    REQUIRE(pieces.size() == 2);
+    REQUIRE(max_local_radius(*pieces[0]->volumes.front(), matrix) <= 4.05);
+    REQUIRE(its_volume(pieces[0]->volumes.front()->mesh().its) +
+            its_volume(pieces[1]->volumes.front()->mesh().its) == Catch::Approx(original).epsilon(0.001));
+}
+
+TEST_CASE("A concentric cut uses the plane center as a point on the axis", "[Cut]")
+{
+    Model        model;
+    ModelObject* object = add_single_part_box(model);
+    const Transform3d matrix = Geometry::translation_transform(Vec3d(5., 0., 0.));
+
+    Cut cut(object, 0, matrix,
+            ModelObjectCutAttribute::KeepUpper | ModelObjectCutAttribute::KeepLower);
+    const ModelObjectPtrs& pieces = run_concentric(cut, 5.);
+    REQUIRE(pieces.size() == 2);
+
+    const ModelVolume* vol = pieces[0]->volumes.front();
+    const BoundingBoxf3 bb = vol->mesh().transformed_bounding_box(vol->get_matrix());
+    REQUIRE(bb.min.x() >= -0.05);
+    REQUIRE(bb.max.x() <= 10.05);
+    REQUIRE(bb.center().x() == Catch::Approx(5.).margin(0.2));
+}
+
+TEST_CASE("A concentric cut with degenerate radii does not produce two pieces", "[Cut]")
+{
+    const double radius = GENERATE(0., 100.);
+    CAPTURE(radius);
+
+    Model        model;
+    ModelObject* object = add_single_part_box(model);
+    const double original = its_volume(object->volumes.front()->mesh().its);
+
+    Cut cut(object, 0, Transform3d::Identity(),
+            ModelObjectCutAttribute::KeepUpper | ModelObjectCutAttribute::KeepLower);
+    const ModelObjectPtrs& pieces = run_concentric(cut, radius);
+
+    if (radius == 0.) {
+        REQUIRE(pieces.empty());
+    } else {
+        REQUIRE(pieces.size() == 1);
+        REQUIRE(its_volume(pieces[0]->volumes.front()->mesh().its) == Catch::Approx(original).epsilon(0.001));
+    }
+}
+
+TEST_CASE("A concentric cut can keep both pieces as parts of one object", "[Cut]")
+{
+    Model        model;
+    ModelObject* object = add_single_part_box(model);
+    const double original = its_volume(object->volumes.front()->mesh().its);
+
+    Cut cut(object, 0, Transform3d::Identity(),
+            ModelObjectCutAttribute::KeepUpper | ModelObjectCutAttribute::KeepLower |
+            ModelObjectCutAttribute::KeepAsParts);
+    const ModelObjectPtrs& pieces = run_concentric(cut, 5.);
+    REQUIRE(pieces.size() == 1);
+    REQUIRE(pieces[0]->volumes.size() == 2);
+
+    double total = 0.;
+    for (const ModelVolume* volume : pieces[0]->volumes)
+        total += its_volume(volume->mesh().its);
+    REQUIRE(total == Catch::Approx(original).epsilon(0.001));
 }

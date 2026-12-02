@@ -1203,6 +1203,8 @@ public:
     void set_use_color_clip_plane(bool use) { m_volumes.set_use_color_clip_plane(use); }
     void set_color_clip_plane(const Vec3d& cp_normal, double offset) { m_volumes.set_color_clip_plane(cp_normal, offset); }
     void set_color_clip_plane_colors(const std::array<ColorRGBA, 2>& colors) { m_volumes.set_color_clip_plane_colors(colors); }
+    void set_use_color_clip_cylinder(bool use) { m_volumes.set_use_color_clip_cylinder(use); }
+    void set_color_clip_cylinder(const Vec3d& center, const Vec3d& axis, double radius) { m_volumes.set_color_clip_cylinder(center, axis, radius); }
 
     bool is_section_view_active() const { return m_section_view->ratio > 0.; }
     double get_section_view_ratio() const { return m_section_view->ratio; }
