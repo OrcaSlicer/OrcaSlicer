@@ -49,6 +49,21 @@ public:
     // Input shaping for axis ('A': all) with type ("Default": the firmware's own), without comment or
     // newline; disable turns it off. Throws where the firmware has no input shaping.
     virtual std::string set_input_shaping(char axis, float damp, float freq, const std::string &type, bool disable) const;
+    // Whether the firmware takes input shaping, and whether one command shapes every axis (no per-axis lines).
+    virtual bool supports_input_shaping() const;
+    virtual bool shapes_all_axes_at_once() const;
+
+    // The machine limits a print starts with, in mm and seconds.
+    struct MachineLimits
+    {
+        double acceleration_x, acceleration_y, acceleration_z, acceleration_e;
+        double speed_x, speed_y, speed_z, speed_e;
+        double acceleration_extruding, acceleration_retracting, acceleration_travel;
+        double jerk_x, jerk_y, jerk_z, jerk_e;
+    };
+    // Whether the firmware takes machine limits from the G-code, and the lines that set them, each ending in a newline.
+    virtual bool writes_machine_limits() const;
+    virtual std::string set_machine_limits(const MachineLimits &limits) const;
 };
 
 // Klipper's accel_to_decel limit for acceleration, appended to its SET_VELOCITY_LIMIT command: the legacy

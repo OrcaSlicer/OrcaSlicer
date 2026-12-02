@@ -53,6 +53,10 @@ public:
     {
         return m_base.set_input_shaping(axis, damp, freq, type, disable);
     }
+    bool supports_input_shaping() const override { return m_base.supports_input_shaping(); }
+    bool shapes_all_axes_at_once() const override { return m_base.shapes_all_axes_at_once(); }
+    bool writes_machine_limits() const override { return m_base.writes_machine_limits(); }
+    std::string set_machine_limits(const MachineLimits &limits) const override { return m_base.set_machine_limits(limits); }
 
 private:
     const FirmwareDialect &m_base;
