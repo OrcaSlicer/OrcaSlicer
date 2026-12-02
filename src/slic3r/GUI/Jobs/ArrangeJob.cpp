@@ -70,10 +70,10 @@ void set_arrange_polygon_bed_exclusion_extruders(ArrangePolygon &polygon, const 
         return;
 
     const DynamicPrintConfig &project_config = preset_bundle->project_config;
-    // Automatic Bambu mapping may be recalculated after arrangement or differ
+    // Automatic nozzle grouping may be recalculated after arrangement or differ
     // between destination plates. Leave it unresolved so every nozzle volume
     // is checked rather than embedding a temporary assignment in the item.
-    if (preset_bundle->is_bbl_vendor() &&
+    if (preset_bundle->machine().groups_filaments_onto_nozzles() &&
         is_auto_filament_map_mode(plate.get_real_filament_map_mode(project_config)))
         return;
 

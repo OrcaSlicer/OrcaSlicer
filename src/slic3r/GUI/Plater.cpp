@@ -5981,7 +5981,7 @@ bool Sidebar::delete_shifts_tools(size_t filament_id) const
     auto&       bundle         = *wxGetApp().preset_bundle;
     const auto& printer_config = bundle.printers.get_edited_preset().config;
     const auto* nozzles        = printer_config.option<ConfigOptionFloats>("nozzle_diameter");
-    return p != nullptr && filament_id + 1 < p->combos_filament.size() && !bundle.is_bbl_vendor() &&
+    return p != nullptr && filament_id + 1 < p->combos_filament.size() && !bundle.machine().groups_filaments_onto_nozzles() &&
            !printer_config.opt_bool("single_extruder_multi_material") && nozzles != nullptr &&
            nozzles->values.size() > 1;
 }

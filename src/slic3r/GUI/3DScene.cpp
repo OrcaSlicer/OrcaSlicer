@@ -1529,8 +1529,8 @@ bool GLVolumeCollection::check_outside_state(const BuildVolume &build_volume, Mo
     if (object_results && (extruder_count > 1))
     {
         object_results->mode = curr_plate->get_real_filament_map_mode(plate_project_config);
-        // Only Bambu printers regroup filaments; check the others against the map they print with.
-        const bool supports_filament_grouping = GUI::wxGetApp().preset_bundle->is_bbl_vendor();
+        // Only a machine that groups filaments onto nozzles regroups them; check the others against the map they print with.
+        const bool supports_filament_grouping = GUI::wxGetApp().preset_bundle->machine().groups_filaments_onto_nozzles();
         if (!supports_filament_grouping && object_results->mode < FilamentMapMode::fmmManual)
             object_results->mode = FilamentMapMode::fmmManual;
         if (object_results->mode < FilamentMapMode::fmmManual)
