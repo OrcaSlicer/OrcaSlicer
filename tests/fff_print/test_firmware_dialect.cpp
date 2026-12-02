@@ -13,6 +13,7 @@
 #include "libslic3r/Config.hpp"
 #include "libslic3r/GCodeWriter.hpp"
 #include "libslic3r/PrintConfig.hpp"
+#include "test_helpers.hpp"
 
 #include <algorithm>
 #include <string>
@@ -227,4 +228,67 @@ TEST_CASE("Input shaping is spelled by Klipper, RepRapFirmware and Marlin 2 and 
         CHECK(command(writer.set_input_shaping('X', 0.1f, 40.f, "Disable")) == "M593 F0.00 D0.000");
     } else
         CHECK_THROWS(writer.set_input_shaping('X', 0.1f, 40.f, "MZV"));
+}
+
+TEST_CASE("Machine limits are written by Marlin and RepRapFirmware in their own units and commands", "[GCodeWriter][FirmwareDialect]")
+{
+    const GCodeFlavor flavor = GENERATE(gcfMarlinLegacy, gcfMarlinFirmware, gcfRepRapFirmware, gcfKlipper, gcfRepetier);
+    CAPTURE(int(flavor));
+    DynamicPrintConfig defaults;
+    defaults.set_key_value("gcode_flavor", new ConfigOptionEnum<GCodeFlavor>(flavor));
+    const std::string gcode = Slic3r::Test::slice({Slic3r::Test::cube(20)}, {
+        {"gcode_flavor", defaults.opt_serialize("gcode_flavor")},
+        {"emit_machine_limits_to_gcode", "1"},
+        {"machine_start_gcode", ""},
+        {"layer_height", "0.2"},
+        {"initial_layer_print_height", "0.2"},
+        {"machine_max_acceleration_x", "500,600"},
+        {"machine_max_acceleration_y", "700,800"},
+        {"machine_max_acceleration_z", "100,200"},
+        {"machine_max_acceleration_e", "5000,6000"},
+        {"machine_max_acceleration_extruding", "1200,1300"},
+        {"machine_max_acceleration_retracting", "1400,1500"},
+        {"machine_max_acceleration_travel", "1600,1700"},
+        {"machine_max_speed_x", "100,100"},
+        {"machine_max_speed_y", "110,110"},
+        {"machine_max_speed_z", "10,10"},
+        {"machine_max_speed_e", "50,50"},
+        {"machine_max_jerk_x", "8,8"},
+        {"machine_max_jerk_y", "9,9"},
+        {"machine_max_jerk_z", "0.4,0.4"},
+        {"machine_max_jerk_e", "5,5"},
+        {"input_shaping_emit", "1"},
+        {"input_shaping_type", "MZV"},
+        {"input_shaping_freq_x", "40"},
+        {"input_shaping_freq_y", "38"},
+        {"input_shaping_damp_x", "0.1"},
+        {"input_shaping_damp_y", "0.12"},
+    });
+    const auto has = [&gcode](const std::string &token) { return gcode.find(token) != std::string::npos; };
+
+    if (flavor == gcfKlipper || flavor == gcfRepetier) {
+        CHECK_FALSE(has("M201 X500 Y700 Z100 E5000"));
+        return;
+    }
+    CHECK(has("M201 X500 Y700 Z100 E5000"));
+    if (flavor == gcfRepRapFirmware) {
+        // RepRapFirmware takes speeds and jerk in mm/min, sets no retract acceleration, and shapes all axes at once.
+        CHECK(has("M203 X6000 Y6600 Z600 E3000"));
+        CHECK(has("M204 P1200 T1600"));
+        CHECK(has("M566 X480.00 Y540.00 Z24.00 E300.00"));
+        CHECK(has("M593 P\"MZV\" F40.00 S0.100"));
+        CHECK_FALSE(has("F38.00"));
+        return;
+    }
+    CHECK(has("M203 X100 Y110 Z10 E50"));
+    CHECK(has("M205 X8.00 Y9.00 Z0.40 E5.00"));
+    if (flavor == gcfMarlinLegacy) {
+        // Marlin legacy has no separate travel acceleration: travel gets the printing value. It has no input shaping.
+        CHECK(has("M204 P1200 R1400 T1200"));
+        CHECK_FALSE(has("M593"));
+    } else {
+        CHECK(has("M204 P1200 R1400 T1600"));
+        CHECK(has("M593 X F40.00 D0.100"));
+        CHECK(has("M593 Y F38.00 D0.120"));
+    }
 }

@@ -6,6 +6,9 @@
 #include "../Machine.hpp"
 #include "../PrintConfig.hpp"
 
+#include <cassert>
+#include <cstdarg>
+#include <cstdio>
 #include <iomanip>
 #include <ios>
 #include <sstream>
@@ -71,7 +74,46 @@ std::string FirmwareDialect::set_input_shaping(char /*axis*/, float /*damp*/, fl
     throw std::runtime_error(_u8L("Input shaping is only supported by Klipper, RepRapFirmware and Marlin 2."));
 }
 
+bool FirmwareDialect::supports_input_shaping() const { return false; }
+
+bool FirmwareDialect::shapes_all_axes_at_once() const { return false; }
+
+bool FirmwareDialect::writes_machine_limits() const { return false; }
+
+std::string FirmwareDialect::set_machine_limits(const MachineLimits & /*limits*/) const { return std::string(); }
+
 namespace {
+
+std::string format_line(const char *format, ...)
+{
+    va_list args;
+    va_start(args, format);
+    va_list size_args;
+    va_copy(size_args, args);
+    const int length = std::vsnprintf(nullptr, 0, format, size_args);
+    va_end(size_args);
+    std::string line(length > 0 ? size_t(length) : 0, '\0');
+    if (length > 0)
+        std::vsnprintf(line.data(), size_t(length) + 1, format, args);
+    va_end(args);
+    return line;
+}
+
+// The M201 maximum accelerations and M203 maximum speeds; factor converts the speeds to the firmware's unit.
+std::string max_acceleration_and_speed(const FirmwareDialect::MachineLimits &l, int factor)
+{
+    return format_line("M201 X%d Y%d Z%d E%d\n", int(l.acceleration_x + 0.5), int(l.acceleration_y + 0.5), int(l.acceleration_z + 0.5),
+                       int(l.acceleration_e + 0.5)) +
+           format_line("M203 X%d Y%d Z%d E%d\n", int(l.speed_x * factor + 0.5), int(l.speed_y * factor + 0.5), int(l.speed_z * factor + 0.5),
+                       int(l.speed_e * factor + 0.5));
+}
+
+// Marlin's M205 jerk limits, in mm/s.
+std::string marlin_jerk_limits(const FirmwareDialect::MachineLimits &l)
+{
+    assert(is_decimal_separator_point());
+    return format_line("M205 X%.2lf Y%.2lf Z%.2lf E%.2lf ; sets the jerk limits, mm/sec\n", l.jerk_x, l.jerk_y, l.jerk_z, l.jerk_e);
+}
 
 class KlipperDialect : public FirmwareDialect
 {
@@ -102,6 +144,7 @@ public:
         return gcode.str();
     }
     bool sets_acceleration_and_jerk_together() const override { return true; }
+    bool supports_input_shaping() const override { return true; }
     std::string set_accel_and_jerk(unsigned int acceleration, double jerk, bool accel_to_decel_enable, double accel_to_decel_factor) const override
     {
         std::string gcode;
@@ -165,6 +208,20 @@ public:
 class RepRapFirmwareDialect : public FirmwareDialect
 {
 public:
+    bool supports_input_shaping() const override { return true; }
+    bool shapes_all_axes_at_once() const override { return true; }
+    bool writes_machine_limits() const override { return true; }
+    std::string set_machine_limits(const MachineLimits &l) const override
+    {
+        // RRF M203 and M566 are in mm/min
+        const int factor = 60;
+        assert(is_decimal_separator_point());
+        return max_acceleration_and_speed(l, factor) +
+               format_line("M204 P%d T%d ; sets acceleration (P, T), mm/sec^2\n", int(l.acceleration_extruding + 0.5),
+                           int(l.acceleration_travel + 0.5)) +
+               format_line("M566 X%.2lf Y%.2lf Z%.2lf E%.2lf ; sets the jerk limits, mm/min\n", l.jerk_x * factor, l.jerk_y * factor,
+                           l.jerk_z * factor, l.jerk_e * factor);
+    }
     bool supports_separate_travel_acceleration() const override { return true; }
     std::string set_acceleration(unsigned int acceleration, bool travel, bool, double, bool) const override
     {
@@ -242,6 +299,16 @@ public:
 class Marlin2Dialect : public FirmwareDialect
 {
 public:
+    bool supports_input_shaping() const override { return true; }
+    bool writes_machine_limits() const override { return true; }
+    std::string set_machine_limits(const MachineLimits &l) const override
+    {
+        // New Marlin uses M204 P[print] R[retract] T[travel]
+        return max_acceleration_and_speed(l, 1) +
+               format_line("M204 P%d R%d T%d ; sets acceleration (P, T) and retract acceleration (R), mm/sec^2\n",
+                           int(l.acceleration_extruding + 0.5), int(l.acceleration_retracting + 0.5), int(l.acceleration_travel + 0.5)) +
+               marlin_jerk_limits(l);
+    }
     bool supports_separate_travel_acceleration() const override { return true; }
     std::string set_acceleration(unsigned int acceleration, bool travel, bool, double, bool) const override
     {
@@ -288,6 +355,15 @@ public:
 class MarlinLegacyDialect : public FirmwareDialect
 {
 public:
+    bool writes_machine_limits() const override { return true; }
+    std::string set_machine_limits(const MachineLimits &l) const override
+    {
+        // Legacy Marlin should export travel acceleration the same as printing acceleration.
+        const int travel = int(l.acceleration_extruding + 0.5);
+        return max_acceleration_and_speed(l, 1) +
+               format_line("M204 P%d R%d T%d\n", int(l.acceleration_extruding + 0.5), int(l.acceleration_retracting + 0.5), travel) +
+               marlin_jerk_limits(l);
+    }
     std::string set_input_shaping(char, float, float, const std::string &, bool) const override
     {
         throw std::runtime_error(_u8L("Input shaping is not supported by Marlin < 2.1.2.\nCheck your firmware version and update your G-code flavor to ´Marlin 2´."));

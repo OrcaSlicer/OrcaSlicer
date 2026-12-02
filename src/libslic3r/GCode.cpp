@@ -5487,9 +5487,8 @@ PlaceholderParserIntegration &ppi = m_placeholder_parser_integration;
 // Do not process this piece of G-code by the time estimator, it already knows the values through another sources.
 void GCode::print_machine_envelope(GCodeOutputStream &file, Print &print)
 {
-    const auto flavor = print.config().gcode_flavor.value;
-    if ((flavor == gcfMarlinLegacy || flavor == gcfMarlinFirmware || flavor == gcfRepRapFirmware) &&
-        print.config().emit_machine_limits_to_gcode.value == true) {
+    const FirmwareDialect &dialect = m_writer.dialect();
+    if (dialect.writes_machine_limits() && print.config().emit_machine_limits_to_gcode.value == true) {
 
         // Get all physical tool ids current print will use
         std::unordered_set<unsigned int> used_extruders;
@@ -5514,58 +5513,25 @@ void GCode::print_machine_envelope(GCodeOutputStream &file, Print &print)
         };
 #define MAX_LIMIT(OPT) get_max_value(#OPT, print.config().OPT)
 
-        int factor = flavor == gcfRepRapFirmware ? 60 : 1; // RRF M203 and M566 are in mm/min
-        file.write_format("M201 X%d Y%d Z%d E%d\n",
-            int(MAX_LIMIT(machine_max_acceleration_x) + 0.5),
-            int(MAX_LIMIT(machine_max_acceleration_y) + 0.5),
-            int(MAX_LIMIT(machine_max_acceleration_z) + 0.5),
-            int(MAX_LIMIT(machine_max_acceleration_e) + 0.5));
-        file.write_format("M203 X%d Y%d Z%d E%d\n",
-            int(MAX_LIMIT(machine_max_speed_x) * factor + 0.5),
-            int(MAX_LIMIT(machine_max_speed_y) * factor + 0.5),
-            int(MAX_LIMIT(machine_max_speed_z) * factor + 0.5),
-            int(MAX_LIMIT(machine_max_speed_e) * factor + 0.5));
-
-        // Now M204 - acceleration. This one is quite hairy thanks to how Marlin guys care about
-        // Legacy Marlin should export travel acceleration the same as printing acceleration.
-        // MarlinFirmware has the two separated.
-        int travel_acc = flavor == gcfMarlinLegacy
-                       ? int(MAX_LIMIT(machine_max_acceleration_extruding) + 0.5)
-                       : int(MAX_LIMIT(machine_max_acceleration_travel) + 0.5);
-        if (flavor == gcfRepRapFirmware)
-            file.write_format("M204 P%d T%d ; sets acceleration (P, T), mm/sec^2\n",
-                int(MAX_LIMIT(machine_max_acceleration_extruding) + 0.5),
-                travel_acc);
-        else if (flavor == gcfMarlinFirmware)
-            // New Marlin uses M204 P[print] R[retract] T[travel]
-            file.write_format("M204 P%d R%d T%d ; sets acceleration (P, T) and retract acceleration (R), mm/sec^2\n",
-                int(MAX_LIMIT(machine_max_acceleration_extruding) + 0.5),
-                int(MAX_LIMIT(machine_max_acceleration_retracting) + 0.5),
-                int(MAX_LIMIT(machine_max_acceleration_travel) + 0.5));
-        else
-            file.write_format("M204 P%d R%d T%d\n",
-                int(MAX_LIMIT(machine_max_acceleration_extruding) + 0.5),
-                int(MAX_LIMIT(machine_max_acceleration_retracting) + 0.5),
-                travel_acc);
-
-        assert(is_decimal_separator_point());
-        file.write_format(flavor == gcfRepRapFirmware
-            ? "M566 X%.2lf Y%.2lf Z%.2lf E%.2lf ; sets the jerk limits, mm/min\n"
-            : "M205 X%.2lf Y%.2lf Z%.2lf E%.2lf ; sets the jerk limits, mm/sec\n",
-            MAX_LIMIT(machine_max_jerk_x) * factor,
-            MAX_LIMIT(machine_max_jerk_y) * factor,
-            MAX_LIMIT(machine_max_jerk_z) * factor,
-            MAX_LIMIT(machine_max_jerk_e) * factor);
+        file.write(dialect.set_machine_limits({MAX_LIMIT(machine_max_acceleration_x), MAX_LIMIT(machine_max_acceleration_y),
+                                               MAX_LIMIT(machine_max_acceleration_z), MAX_LIMIT(machine_max_acceleration_e),
+                                               MAX_LIMIT(machine_max_speed_x), MAX_LIMIT(machine_max_speed_y),
+                                               MAX_LIMIT(machine_max_speed_z), MAX_LIMIT(machine_max_speed_e),
+                                               MAX_LIMIT(machine_max_acceleration_extruding),
+                                               MAX_LIMIT(machine_max_acceleration_retracting),
+                                               MAX_LIMIT(machine_max_acceleration_travel), MAX_LIMIT(machine_max_jerk_x),
+                                               MAX_LIMIT(machine_max_jerk_y), MAX_LIMIT(machine_max_jerk_z),
+                                               MAX_LIMIT(machine_max_jerk_e)}));
 
         // New Marlin uses M205 J[mm] for junction deviation (only apply if it is > 0)
         file.write_format(writer().set_junction_deviation(MAX_LIMIT(machine_max_junction_deviation)).c_str());
 
         // Orca: Override input shaping values
-        if (print.config().input_shaping_emit.value && flavor != gcfMarlinLegacy) {
+        if (print.config().input_shaping_emit.value && dialect.supports_input_shaping()) {
             const bool input_shaping_disable = print.config().input_shaping_type.value == InputShaperType::Disable;
             file.write_format(writer().set_input_shaping('X', print.config().input_shaping_damp_x.value,
                 print.config().input_shaping_freq_x.value, print.config().opt_serialize("input_shaping_type")).c_str());
-            if (flavor != gcfRepRapFirmware && !input_shaping_disable) {
+            if (!dialect.shapes_all_axes_at_once() && !input_shaping_disable) {
                 file.write_format(writer().set_input_shaping('Y', print.config().input_shaping_damp_y.value,
                     print.config().input_shaping_freq_y.value, "").c_str());
             }
