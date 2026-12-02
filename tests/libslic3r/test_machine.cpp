@@ -1,6 +1,9 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include "libslic3r/Config.hpp"
 #include "libslic3r/Machine.hpp"
+
+#include <string>
 
 using namespace Slic3r;
 
@@ -31,4 +34,19 @@ TEST_CASE("A machine's traits follow its family for now", "[Machine]")
     CHECK_FALSE(generic.has_spaghetti_detector());
     CHECK(bambu.always_has_multiple_bed_types());
     CHECK_FALSE(generic.always_has_multiple_bed_types());
+}
+
+TEST_CASE("A config is a Bambu machine when its printer model starts with Bambu Lab", "[Machine]")
+{
+    const auto with_model = [](const std::string &model) {
+        DynamicConfig config;
+        config.set_key_value("printer_model", new ConfigOptionString(model));
+        return Machine::resolve(config);
+    };
+    CHECK(with_model("Bambu Lab X1 Carbon").is_bambu());
+    CHECK(with_model("Bambu Lab my custom printer").is_bambu());
+    CHECK_FALSE(with_model("MK4").is_bambu());
+    CHECK_FALSE(with_model("").is_bambu());
+    CHECK_FALSE(with_model("bambu lab X1 Carbon").is_bambu());
+    CHECK_FALSE(Machine::resolve(DynamicConfig{}).is_bambu());
 }
