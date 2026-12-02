@@ -85,7 +85,7 @@ public:
     void init_extruder(unsigned int filament_id);
     // Current parked-retract length of a filament's extruder (share-aware). Used for the
     // new_extruder_retracted_length change-filament placeholder. Returns 0 if the filament is unknown.
-    double get_extruder_retracted_length(const int filament_id);
+    double get_extruder_retracted_length(const int filament_id) const;
     // Prefix of the toolchange G-code line, to be used by the CoolingBuffer to separate sections of the G-code
     // printed with the same extruder.
     std::string toolchange_prefix() const;

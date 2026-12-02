@@ -752,6 +752,35 @@ protected:
     Point3                              m_last_pos;
     bool                                m_last_pos_defined;
 
+    // The tool-change placeholders both tool-change paths (the wipe tower and set_extruder) give
+    // change_filament_gcode. Each field is a value whose source differs between the paths; the rest is
+    // derived from the print and the config.
+    struct ToolChangePlaceholderValues
+    {
+        int    old_filament_id{-1};
+        int    old_extruder_id{-1};
+        int    new_filament_id{0};
+        int    new_extruder_id{0};
+        int    nozzle_layer_index{-1}; // layer the nozzle and hotend lookups resolve at
+        double layer_z{0.};
+        double toolchange_z{0.};
+        int    toolchange_count{0};
+        int    old_filament_temp{0};
+        int    new_filament_temp{0};
+        // Set when the new filament prints at another temperature than its own: the temperature and
+        // first_layer_temperature placeholders then carry it for the new filament.
+        std::optional<int> temperature_override;
+        double x_after_toolchange{0.};
+        double y_after_toolchange{0.};
+        double z_after_toolchange{0.};
+        float  flush_volume{0.f};
+        bool   zero_cooling_before_tower{false};
+        bool   wipe_avoid_perimeter{false};
+        float  wipe_avoid_pos_x{0.f};
+        bool   is_prime_tower_interface{false};
+    };
+    void set_tool_change_placeholders(DynamicConfig &config, const ToolChangePlaceholderValues &values) const;
+
     struct ToolchangePositionState
     {
         Vec2d emitted_xy{Vec2d::Zero()};

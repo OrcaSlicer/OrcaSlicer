@@ -90,6 +90,17 @@ G-code: the Type 1 tower's acceleration (`set_tower_acceleration`) writes `M204 
 accel_to_decel and sets Repetier's travel acceleration with the printing one. The G-code processor and fan
 mover read commands by flavor.
 
+## Tool changes
+
+Both tool-change paths, the wipe tower (`WipeTowerIntegration::append_tcr`) and `GCode::set_extruder`, give
+`change_filament_gcode` the same placeholders. `GCode::set_tool_change_placeholders` sets them from a
+`ToolChangePlaceholderValues`, which holds only the values whose source differs between the paths (positions,
+temperatures, the flush volume, the layer and the tool-change count); the placeholders only one path offers
+(`wipe_tower_*`, `nozzle_temperature*`) stay in that path. `tests/fff_print/test_tool_change_placeholders.cpp`
+pins the values of the keys the paths share, the tower path's `wipe_tower_*` and the `nozzle_temperature*` keys
+under a tower interface temperature override, on selected tool changes of each tower type and of a print without
+a tower, for a generic and a Bambu machine.
+
 ## Checking a change
 
 A change to either part must leave every other printer's output alone. `OrcaSlicer_profile_validator -s`

@@ -493,74 +493,41 @@ static const float g_min_purge_volume = 100.f;
             DynamicConfig config;
             int old_filament_id = gcodegen.writer().filament() ? (int)gcodegen.writer().filament()->id() : -1;
             int old_extruder_id = gcodegen.writer().filament() ? (int)gcodegen.writer().filament()->extruder_id() : -1;
-            // Logical nozzle ids for old/new filament (null-safe -> extruder id).
-            int old_nozzle_id  = nozzle_id_for_gcode_placeholder(group_result, old_filament_id, old_extruder_id, m_layer_idx);
-            int next_nozzle_id = nozzle_id_for_gcode_placeholder(group_result, new_filament_id, new_extruder_id, m_layer_idx);
 
-            config.set_key_value("previous_extruder", new ConfigOptionInt(old_filament_id));
-            config.set_key_value("next_extruder", new ConfigOptionInt(new_filament_id));
-            const bool selects_hotend_by_nozzle_group = gcodegen.m_print->machine().selects_hotend_by_nozzle_group();
-            config.set_key_value("current_hotend", new ConfigOptionInt(
-                hotend_id_for_gcode_placeholder(group_result, selects_hotend_by_nozzle_group, old_filament_id, old_extruder_id, m_layer_idx)));
-            config.set_key_value("next_hotend", new ConfigOptionInt(
-                hotend_id_for_gcode_placeholder(group_result, selects_hotend_by_nozzle_group, new_filament_id, (int) gcodegen.get_extruder_id(new_filament_id), m_layer_idx)));
-            config.set_key_value("current_nozzle_id", new ConfigOptionInt(old_nozzle_id));
-            config.set_key_value("next_nozzle_id", new ConfigOptionInt(next_nozzle_id));
-            config.set_key_value("current_filament_id", new ConfigOptionInt(old_filament_id));
-            config.set_key_value("next_filament_id", new ConfigOptionInt(new_filament_id));
-            // Orca: nozzle-volume variant of the old/new extruder (e.g. "Direct Drive TPU High Flow"),
-            // consumed by H2D's variant-aware change_filament_gcode. Null-safe: old_extruder_id may be -1.
-            {
-                const auto &extruder_variants = m_print_config->printer_extruder_variant.values;
-                config.set_key_value("old_extruder_variant", new ConfigOptionString(
-                    (old_extruder_id >= 0 && old_extruder_id < (int) extruder_variants.size()) ? extruder_variants[old_extruder_id] : std::string()));
-                config.set_key_value("new_extruder_variant", new ConfigOptionString(
-                    (new_extruder_id >= 0 && new_extruder_id < (int) extruder_variants.size()) ? extruder_variants[new_extruder_id] : std::string()));
-            }
-            config.set_key_value("nozzle_diameter_at_nozzle_id", new ConfigOptionFloats(get_nozzle_diameters_by_nozzle_id(group_result.get())));
-            config.set_key_value("nozzle_volume_types", new ConfigOptionStrings(get_nozzle_volume_types_by_nozzle_id(group_result.get())));
-            config.set_key_value("layer_num", new ConfigOptionInt(gcodegen.m_layer_index));
-            config.set_key_value("layer_z", new ConfigOptionFloat(tcr.print_z));
-            config.set_key_value("toolchange_z", new ConfigOptionFloat(z));
-            //            config.set_key_value("max_layer_z", new ConfigOptionFloat(m_max_layer_z));
-            // BBS
+            GCode::ToolChangePlaceholderValues values;
+            values.old_filament_id = old_filament_id;
+            values.old_extruder_id = old_extruder_id;
+            values.new_filament_id = new_filament_id;
+            values.new_extruder_id = new_extruder_id;
+            values.nozzle_layer_index = m_layer_idx;
+            values.layer_z = tcr.print_z;
+            values.toolchange_z = z;
+            values.toolchange_count = (int) gcodegen.m_toolchange_count + 1;
+            values.zero_cooling_before_tower = tcr.is_contact || gcodegen.m_layer_index == 0;
+            values.wipe_avoid_perimeter = is_used_travel_avoid_perimeter;
+            values.is_prime_tower_interface = tcr.is_contact;
             {
                 GCodeWriter& gcode_writer = gcodegen.m_writer;
                 FullPrintConfig& full_config = gcodegen.m_config;
 
-                // Per-variant filament arrays can hold one column per variant a filament uses
-                // under a per-layer nozzle grouping; resolve the column instead of the raw id.
                 // The old filament resolves at the current layer, which is safe because the
                 // per-layer maps are gap-filled carry-forward.
                 size_t old_fi = (old_filament_id != -1) ? gcodegen.get_filament_config_index(old_filament_id) : 0;
                 size_t new_fi = gcodegen.get_filament_config_index(new_filament_id);
 
-                // set volumetric speed of outer wall ,ignore per obejct,just use default setting
-                float outer_wall_volumetric_speed = get_outer_wall_volumetric_speed(full_config, *gcodegen.m_print, new_filament_id, (int)new_fi, gcodegen.get_extruder_id(new_filament_id));
-                config.set_key_value("outer_wall_volumetric_speed", new ConfigOptionFloat(outer_wall_volumetric_speed));
+                values.old_filament_temp = (old_filament_id != -1) ? (gcodegen.on_first_layer()? full_config.nozzle_temperature_initial_layer.get_at(old_fi) : full_config.nozzle_temperature.get_at(old_fi)) : 210;
+                values.new_filament_temp = gcodegen.on_first_layer() ? full_config.nozzle_temperature_initial_layer.get_at(new_fi) : full_config.nozzle_temperature.get_at(new_fi);
+                const Vec3d nozzle_pos = gcode_writer.get_position();
+                values.x_after_toolchange = tool_change_start_pos(0);
+                values.y_after_toolchange = tool_change_start_pos(1);
+                values.z_after_toolchange = nozzle_pos(2);
 
-                float old_retract_length = (old_filament_id != -1) ? full_config.retraction_length.get_at(old_fi) : 0;
-                float new_retract_length = full_config.retraction_length.get_at(new_fi);
-                float old_retract_length_toolchange = (old_filament_id != -1) ? full_config.retract_length_toolchange.get_at(old_fi) : 0;
-                float new_retract_length_toolchange = full_config.retract_length_toolchange.get_at(new_fi);
-                int old_filament_temp = (old_filament_id != -1) ? (gcodegen.on_first_layer()? full_config.nozzle_temperature_initial_layer.get_at(old_fi) : full_config.nozzle_temperature.get_at(old_fi)) : 210;
-                int new_filament_temp = gcodegen.on_first_layer() ? full_config.nozzle_temperature_initial_layer.get_at(new_fi) : full_config.nozzle_temperature.get_at(new_fi);
-                Vec3d nozzle_pos = gcode_writer.get_position();
-
-                float purge_volume = tcr.purge_volume < EPSILON ? 0 : std::max(tcr.purge_volume, g_min_purge_volume);
-                float filament_area = float((M_PI / 4.f) * pow(full_config.filament_diameter.get_at(new_filament_id), 2));
-                float purge_length = purge_volume / filament_area;
-
-                int old_filament_e_feedrate = (old_filament_id != -1) ? (int)(60.0 * full_config.filament_max_volumetric_speed.get_at(old_fi) / filament_area) : 200;
-                old_filament_e_feedrate = old_filament_e_feedrate == 0 ? 100 : old_filament_e_feedrate;
-                int new_filament_e_feedrate = (int)(60.0 * full_config.filament_max_volumetric_speed.get_at(new_fi) / filament_area);
-                new_filament_e_feedrate = new_filament_e_feedrate == 0 ? 100 : new_filament_e_feedrate;
-                float wipe_avoid_pos_x      = 0.f;
+                values.flush_volume = tcr.purge_volume < EPSILON ? 0 : std::max(tcr.purge_volume, g_min_purge_volume);
                 {
                     //set wipe_avoid_pos_x
                     Vec2f box_min = transform_wt_pt(m_wipe_tower_bbx.min.cast<float>());
                     Vec2f box_max = transform_wt_pt(m_wipe_tower_bbx.max.cast<float>());
-                    wipe_avoid_pos_x = get_wipe_avoid_pos_x(box_min, box_max, 3.f);
+                    values.wipe_avoid_pos_x = get_wipe_avoid_pos_x(box_min, box_max, 3.f);
                 }
 
                 // Position where the nozzle waits to heat, just outside the wipe tower. Clamp X to the
@@ -583,107 +550,15 @@ static const float g_min_purge_volume = 100.f;
                 config.set_key_value("wipe_tower_center_pos_y", new ConfigOptionFloat(stop_pos.y()));
                 config.set_key_value("wipe_tower_center_pos_valid", new ConfigOptionBool(true));
 
-                config.set_key_value("max_layer_z", new ConfigOptionFloat(gcodegen.m_max_layer_z));
-                config.set_key_value("relative_e_axis", new ConfigOptionBool(full_config.use_relative_e_distances));
-                config.set_key_value("toolchange_count", new ConfigOptionInt((int) gcodegen.m_toolchange_count + 1));
-                // BBS: fan speed is useless placeholer now, but we don't remove it to avoid
-                // slicing error in old change_filament_gcode in old 3MF
-                config.set_key_value("fan_speed", new ConfigOptionInt((int) 0));
-                config.set_key_value("old_retract_length", new ConfigOptionFloat(old_retract_length));
-                config.set_key_value("new_retract_length", new ConfigOptionFloat(new_retract_length));
-                // Expose the old filament's nozzle-change retract length (filament_retract_length_nc; nil/-1 -> 0).
-                config.set_key_value("filament_retract_length_nc", new ConfigOptionFloat(
-                    (old_filament_id != -1) ? (float) full_config.filament_retract_length_nc.get_at(old_fi) : 0.f));
-                config.set_key_value("old_retract_length_toolchange", new ConfigOptionFloat(old_retract_length_toolchange));
-                config.set_key_value("new_retract_length_toolchange", new ConfigOptionFloat(new_retract_length_toolchange));
-                // Current parked-retract length of the incoming filament's extruder.
-                config.set_key_value("new_extruder_retracted_length",
-                    new ConfigOptionFloat(gcode_writer.get_extruder_retracted_length((int) new_filament_id)));
-                config.set_key_value("old_filament_temp", new ConfigOptionInt(old_filament_temp));
-                int interface_temp = full_config.filament_tower_interface_print_temp.get_at(new_filament_id);
-                if (interface_temp == -1)
-                    interface_temp = full_config.nozzle_temperature_range_high.get_at(new_fi);
-                if (full_config.enable_tower_interface_features && tcr.is_contact)
-                    new_filament_temp = interface_temp;
-                config.set_key_value("new_filament_temp", new ConfigOptionInt(new_filament_temp));
                 if (full_config.enable_tower_interface_features && tcr.is_contact) {
-                    // Rebuild in filament order: the config arrays may carry per-variant columns,
-                    // while these placeholder vectors are consumed indexed by filament id.
-                    size_t num_filaments = full_config.filament_type.values.size();
-                    std::vector<int> temps(num_filaments);
-                    std::vector<int> first_layer_temps(num_filaments);
-                    for (size_t i = 0; i < num_filaments; ++i) {
-                        size_t fi_i = gcodegen.get_filament_config_index((int)i);
-                        temps[i]             = full_config.nozzle_temperature.get_at(fi_i);
-                        first_layer_temps[i] = full_config.nozzle_temperature_initial_layer.get_at(fi_i);
-                    }
-                    if (new_filament_id >= 0 && new_filament_id < (int)temps.size())
-                        temps[new_filament_id] = interface_temp;
-                    config.set_key_value("temperature", new ConfigOptionInts(temps));
-                    if (new_filament_id >= 0 && new_filament_id < (int)first_layer_temps.size())
-                        first_layer_temps[new_filament_id] = interface_temp;
-                    config.set_key_value("first_layer_temperature", new ConfigOptionInts(first_layer_temps));
-                }
-                config.set_key_value("x_after_toolchange", new ConfigOptionFloat(tool_change_start_pos(0)));
-                config.set_key_value("y_after_toolchange", new ConfigOptionFloat(tool_change_start_pos(1)));
-                config.set_key_value("z_after_toolchange", new ConfigOptionFloat(nozzle_pos(2)));
-                config.set_key_value("first_flush_volume", new ConfigOptionFloat(purge_length / 2.f));
-                config.set_key_value("second_flush_volume", new ConfigOptionFloat(purge_length / 2.f));
-                config.set_key_value("old_filament_e_feedrate", new ConfigOptionInt(old_filament_e_feedrate));
-                config.set_key_value("new_filament_e_feedrate", new ConfigOptionInt(new_filament_e_feedrate));
-                config.set_key_value("travel_point_1_x", new ConfigOptionFloat(float(travel_point_1.x())));
-                config.set_key_value("travel_point_1_y", new ConfigOptionFloat(float(travel_point_1.y())));
-                config.set_key_value("travel_point_2_x", new ConfigOptionFloat(float(travel_point_2.x())));
-                config.set_key_value("travel_point_2_y", new ConfigOptionFloat(float(travel_point_2.y())));
-                config.set_key_value("travel_point_3_x", new ConfigOptionFloat(float(travel_point_3.x())));
-                config.set_key_value("travel_point_3_y", new ConfigOptionFloat(float(travel_point_3.y())));
-
-                {
-                    size_t num_filaments = m_print_config->filament_type.values.size();
-                    // Fast purge mode uses filament_flush_temp_fast; Default is inert.
-                    bool   use_fast_flush = m_print_config->prime_volume_mode == PrimeVolumeMode::pvmFast;
-                    std::vector<double> flush_v_speed(num_filaments);
-                    std::vector<int>    flush_temps(num_filaments);
-                    std::vector<double> filament_cooling_before_tower(num_filaments);
-                    for (size_t idx = 0; idx < num_filaments; ++idx) {
-                        size_t fi = gcodegen.get_filament_config_index(idx);
-                        flush_v_speed[idx] = m_print_config->filament_flush_volumetric_speed.get_at(fi);
-                        if (flush_v_speed[idx] == 0)
-                            flush_v_speed[idx] = m_print_config->filament_max_volumetric_speed.get_at(fi);
-                        flush_temps[idx] = use_fast_flush ? m_print_config->filament_flush_temp_fast.get_at(fi)
-                                                          : m_print_config->filament_flush_temp.get_at(fi);
-                        if (flush_temps[idx] == 0)
-                            flush_temps[idx] = m_print_config->nozzle_temperature_range_high.get_at(fi);
-                        filament_cooling_before_tower[idx] = m_print_config->filament_cooling_before_tower.get_at(fi);
-                    }
-                    if (tcr.is_contact || gcodegen.m_layer_index == 0)
-                        std::fill(filament_cooling_before_tower.begin(), filament_cooling_before_tower.end(), 0);
-                    config.set_key_value("flush_volumetric_speeds", new ConfigOptionFloats(flush_v_speed));
-                    config.set_key_value("flush_temperatures", new ConfigOptionInts(flush_temps));
-                    config.set_key_value("filament_cooling_before_tower", new ConfigOptionFloats(filament_cooling_before_tower));
-                }
-                config.set_key_value("flush_length", new ConfigOptionFloat(purge_length));
-                config.set_key_value("wipe_avoid_perimeter", new ConfigOptionBool(is_used_travel_avoid_perimeter));
-                config.set_key_value("wipe_avoid_pos_x", new ConfigOptionFloat(wipe_avoid_pos_x));
-                config.set_key_value("is_prime_tower_interface", new ConfigOptionBool(tcr.is_contact));
-                config.set_key_value("filament_tower_interface_purge_volume", new ConfigOptionFloat(full_config.filament_tower_interface_purge_volume.get_at(new_filament_id)));
-                config.set_key_value("filament_tower_interface_print_temp", new ConfigOptionInt(interface_temp));
-
-                int   flush_count = std::min(g_max_flush_count, (int) std::round(purge_volume / g_purge_volume_one_time));
-                float flush_unit  = purge_length / flush_count;
-                int   flush_idx   = 0;
-                for (; flush_idx < flush_count; flush_idx++) {
-                    char key_value[64] = {0};
-                    snprintf(key_value, sizeof(key_value), "flush_length_%d", flush_idx + 1);
-                    config.set_key_value(key_value, new ConfigOptionFloat(flush_unit));
-                }
-
-                for (; flush_idx < g_max_flush_count; flush_idx++) {
-                    char key_value[64] = {0};
-                    snprintf(key_value, sizeof(key_value), "flush_length_%d", flush_idx + 1);
-                    config.set_key_value(key_value, new ConfigOptionFloat(0.f));
+                    int interface_temp = full_config.filament_tower_interface_print_temp.get_at(new_filament_id);
+                    if (interface_temp == -1)
+                        interface_temp = full_config.nozzle_temperature_range_high.get_at(new_fi);
+                    values.new_filament_temp = interface_temp;
+                    values.temperature_override = interface_temp;
                 }
             }
+            gcodegen.set_tool_change_placeholders(config, values);
             toolchange_gcode_str = gcodegen.placeholder_parser_process("change_filament_gcode", change_filament_gcode, new_filament_id, &config);
 
             check_add_eol(toolchange_gcode_str);
