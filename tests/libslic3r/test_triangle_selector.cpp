@@ -607,6 +607,8 @@ TEST_CASE("Planar fill preview follows the cursor to a previewed facet of anothe
     planar_preview(selector, mesh, 2 * Top11, 1.5f); // Top12 is within the offset of Top11
     selector.seed_fill_apply_on_triangles(EnforcerBlockerType::ENFORCER);
     REQUIRE(painted_facets(selector) == facets_of({Top10, Top10Apart, Top11, Top12}));
+}
+
 // Paints a sphere of the given radius at the middle of the top face of a cube of the given size,
 // shown at the given scale, and returns how many painted triangles that left.
 static size_t painted_triangles(float size, float scale, float radius_world)
