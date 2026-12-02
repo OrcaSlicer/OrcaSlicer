@@ -399,3 +399,46 @@ TEST_CASE("Marlin needs G92 E0 at each layer with relative E, except on a Bambu 
     const bool needs_reset = (flavor == gcfMarlinLegacy || flavor == gcfMarlinFirmware) && !bambu;
     CHECK((print.validate().string.find("Relative extruder addressing") != std::string::npos) == needs_reset);
 }
+
+TEST_CASE("A tool change is spelled by the flavor, by Bambu's M1020, or by the manual change tag", "[GCodeWriter][FirmwareDialect]")
+{
+    const GCodeFlavor flavor = any_flavor();
+    const bool        bambu  = GENERATE(false, true);
+    const bool        manual = GENERATE(false, true);
+    CAPTURE(int(flavor), bambu, manual);
+    PrintConfig config;
+    config.gcode_flavor.value             = flavor;
+    config.manual_filament_change.value   = manual;
+    config.use_relative_e_distances.value = false;
+    config.filament_diameter.values       = {1.75, 1.75};
+    config.filament_map.values            = {1, 1};
+    GCodeWriter writer;
+    writer.set_is_bbl_machine(bambu);
+    writer.apply_print_config(config);
+
+    const std::string prefix = flavor == gcfMakerWare ? "M135 T" : flavor == gcfSailfish ? "M108 T" : "T";
+    {
+        // A print using both filaments changes tools.
+        writer.set_extruders({0, 1});
+        const std::string gcode = writer.toolchange(1, 0);
+        if (manual)
+            CHECK_THAT(gcode, StartsWith(";")); // the manual change tag is a comment line
+        else
+            CHECK(commands(gcode).front() == (bambu ? "M1020 S1 H0" : prefix + "1"));
+    }
+    {
+        // A print using one of several filaments on one extruder names it, except on a Bambu machine, whose
+        // change template loads it.
+        GCodeWriter single;
+        single.set_is_bbl_machine(bambu);
+        single.apply_print_config(config);
+        single.set_extruders({0});
+        const std::string gcode = single.toolchange(0, 0);
+        if (bambu)
+            CHECK(gcode.empty());
+        else if (manual)
+            CHECK_THAT(gcode, StartsWith(";"));
+        else
+            CHECK(commands(gcode).front() == prefix + "0");
+    }
+}

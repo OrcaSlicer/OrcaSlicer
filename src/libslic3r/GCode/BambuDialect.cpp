@@ -70,6 +70,17 @@ public:
     bool        resets_e() const override { return m_base.resets_e(); }
     // Bambu firmware keeps its precision with relative E without a reset at each layer.
     bool        needs_e_reset_each_layer_with_relative_e() const override { return false; }
+    std::string tool_change_prefix() const override { return m_base.tool_change_prefix(); }
+    // nozzle_id is signed: the null-safe nozzle lookup yields -1 ("no specific nozzle"), matching the literal
+    // H-1 the stock change templates emit.
+    std::string tool_change(unsigned int filament_id, int nozzle_id) const override
+    {
+        std::ostringstream gcode;
+        gcode << "M1020 S" << filament_id << " H" << nozzle_id;
+        return gcode.str();
+    }
+    // A Bambu printer's change G-code loads the next filament of its AMS.
+    bool        changes_tool_for_filaments_on_one_extruder() const override { return false; }
 
 private:
     const FirmwareDialect &m_base;
