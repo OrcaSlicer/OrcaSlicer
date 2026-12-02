@@ -1,0 +1,17 @@
+{
+	"type": "filament",
+	"name": "PrintaLot PLA Flex @BBL A1 0.4 nozzle",
+	"inherits": "PrintaLot PLA Flex @base",
+	"from": "system",
+	"setting_id": "sQuSij19mxszh0Lf",
+	"instantiation": "true",
+	"filament_flush_temp_fast": [
+		"0"
+	],
+	"filament_preheat_temperature_delta": [
+		"0"
+	],
+	"compatible_printers": [
+		"Bambu Lab A1 0.4 nozzle"
+	]
+}

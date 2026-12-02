@@ -1,6 +1,6 @@
 {
 	"name": "OrcaFilamentLibrary",
-	"version": "02.04.00.26",
+	"version": "02.04.00.27",
 	"force_update": "0",
 	"description": "Orca Filament Library",
 	"filament_list": [
@@ -1163,6 +1163,10 @@
 		{
 			"name": "PrintaLot PLA @base",
 			"sub_path": "filament/Printalot/PrintaLot PLA @base.json"
+		},
+		{
+			"name": "PrintaLot PLA Flex @base",
+			"sub_path": "filament/Printalot/PrintaLot PLA Flex @base.json"
 		},
 		{
 			"name": "Recycling Fabrik rPLA @base",
@@ -4179,6 +4183,14 @@
 		{
 			"name": "PrintaLot PLA @BBL X2D 0.4 nozzle",
 			"sub_path": "filament/Printalot/BBL/PrintaLot PLA @BBL X2D 0.4 nozzle.json"
+		},
+		{
+			"name": "PrintaLot PLA Flex @BBL A1 0.4 nozzle",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL A1 0.4 nozzle.json"
+		},
+		{
+			"name": "PrintaLot PLA Flex @BBL P1P 0.4 nozzle",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL P1P 0.4 nozzle.json"
 		},
 		{
 			"name": "Recycling Fabrik rPLA @System",
