@@ -7891,7 +7891,7 @@ void PrintConfigDef::init_fff_params()
     def->category = L("Support");
     def->tooltip = L("Length of one stub along the tear line. Used by the Perforated support style.");
     def->sidetext = L("mm");
-    def->min = 0;
+    def->min = 0.1;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(1.5));
 
@@ -7909,16 +7909,16 @@ void PrintConfigDef::init_fff_params()
     def->category = L("Support");
     def->tooltip = L("Width of a stub at the model contact, across the tear line. 0.4 mm is one line on a 0.4 mm nozzle. Used by the Perforated support style.");
     def->sidetext = L("mm");
-    def->min = 0;
+    def->min = 0.1;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(0.4));
 
     def = this->add("perforation_row_pitch", coFloat);
     def->label = L("Tear line pitch");
     def->category = L("Support");
-    def->tooltip = L("Distance between neighbouring tear lines. Used by the Perforated support style.");
+    def->tooltip = L("Distance between neighbouring tear lines. Must not be smaller than the neck width. Used by the Perforated support style.");
     def->sidetext = L("mm");
-    def->min = 0;
+    def->min = 0.1;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(3.0));
 

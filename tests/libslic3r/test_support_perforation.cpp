@@ -1,6 +1,8 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include <stdexcept>
+
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/Polygon.hpp"
@@ -71,4 +73,20 @@ TEST_CASE("Perforated contact is empty when there is no contact", "[SupportPerfo
     const PerforationParams params{ 2.0, 1.0, 0.4, 3.0 };
 
     REQUIRE(perforate_contact({}, params).empty());
+}
+
+TEST_CASE("Perforation rejects a zero tear line pitch instead of looping forever", "[SupportPerforation]")
+{
+    const Polygons contact = square_mm(0., 0., 20.);
+    const PerforationParams params{ 2.0, 1.0, 0.4, 0.0 };
+
+    REQUIRE_THROWS_AS(perforate_contact(contact, params), std::invalid_argument);
+}
+
+TEST_CASE("Perforation rejects a zero stub length instead of looping forever", "[SupportPerforation]")
+{
+    const Polygons contact = square_mm(0., 0., 20.);
+    const PerforationParams params{ 0.0, 0.0, 0.4, 3.0 };
+
+    REQUIRE_THROWS_AS(perforate_contact(contact, params), std::invalid_argument);
 }

@@ -4,7 +4,7 @@
 #include "../ClipperUtils.hpp"
 #include "../Point.hpp"
 
-#include <cassert>
+#include <stdexcept>
 
 namespace Slic3r {
 
@@ -19,14 +19,25 @@ Polygon stub_rectangle(double x_min, double y_min, double x_max, double y_max)
         Point::new_scale(x_min, y_max) });
 }
 
+// Zero or negative extents would make the grid loops below never advance.
+// Checked in every build type, because asserts are compiled out of Release.
+void validate(const PerforationParams &params)
+{
+    if (params.stub_length <= 0.)
+        throw std::invalid_argument("perforation stub length must be positive");
+    if (params.gap_length < 0.)
+        throw std::invalid_argument("perforation gap length must not be negative");
+    if (params.neck_width <= 0.)
+        throw std::invalid_argument("perforation neck width must be positive");
+    if (params.row_pitch < params.neck_width)
+        throw std::invalid_argument("perforation row pitch must not be smaller than the neck width");
+}
+
 } // namespace
 
 Polygons perforate_contact(const Polygons &contact, const PerforationParams &params)
 {
-    assert(params.stub_length > 0.);
-    assert(params.gap_length >= 0.);
-    assert(params.neck_width > 0.);
-    assert(params.row_pitch >= params.neck_width);
+    validate(params);
 
     if (contact.empty())
         return {};
