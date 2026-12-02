@@ -339,6 +339,10 @@ set(SLIC3R_GUI_SOURCES
     GUI/GuiColor.cpp
     GUI/GuiColor.hpp
     GUI/GLToolbar.hpp
+    GUI/ToolbarCustomizeDialog.cpp
+    GUI/ToolbarCustomizeDialog.hpp
+    GUI/ToolbarLayout.cpp
+    GUI/ToolbarLayout.hpp
     GUI/ImageDPIFrame.cpp
     GUI/ImageDPIFrame.hpp
     GUI/IMediaController.hpp
@@ -570,6 +574,7 @@ set(SLIC3R_GUI_SOURCES
     GUI/PresetComboBoxes.hpp
     GUI/PresetHints.cpp
     GUI/PresetHints.hpp
+    GUI/PreviewFrameRateMonitor.hpp
     GUI/PrimitiveSizeDialog.cpp
     GUI/PrimitiveSizeDialog.hpp
     GUI/PrinterCloudAuthDialog.cpp
