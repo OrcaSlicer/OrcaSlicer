@@ -118,6 +118,28 @@ std::string FirmwareDialect::end_of_program() const { return std::string(); }
 
 bool FirmwareDialect::takes_progress() const { return false; }
 
+bool FirmwareDialect::defines_objects() const { return false; }
+
+std::string FirmwareDialect::define_object(const std::string & /*name*/, size_t /*unique_id*/, double /*center_x*/, double /*center_y*/,
+                                           const LazyText & /*outline*/) const
+{
+    return std::string();
+}
+
+std::string FirmwareDialect::start_object(size_t /*label_id*/, const std::string & /*name*/, size_t /*unique_id*/, const LazyText & /*label_mask*/) const
+{
+    return std::string();
+}
+
+std::string FirmwareDialect::end_object(size_t /*label_id*/, const std::string & /*name*/) const { return std::string(); }
+
+std::string FirmwareDialect::start_layer_objects(int /*layer*/, const std::string & /*ids*/, const LazyText & /*label_mask*/) const
+{
+    return std::string();
+}
+
+std::string FirmwareDialect::end_layer_objects(int /*layer*/, const std::string & /*ids*/) const { return std::string(); }
+
 std::string FirmwareDialect::set_temperature(unsigned int temperature, bool wait, int tool, std::string comment) const
 {
     if (wait && !waits_for_temperature())
@@ -172,12 +194,35 @@ std::string max_acceleration_and_speed(const FirmwareDialect::MachineLimits &l, 
                        int(l.speed_e * factor + 0.5));
 }
 
+// M486, the object labels of Marlin and RepRapFirmware: an object starts with its number and ends with S-1.
+std::string m486_start_object(size_t unique_id) { return "M486 S" + std::to_string(unique_id) + "\n"; }
+std::string m486_end_object() { return "M486 S-1\n"; }
+// Marlin names an object on a line of its own.
+std::string marlin_define_object(const std::string &name, size_t unique_id)
+{
+    return "M486 S" + std::to_string(unique_id) + "\nM486 A" + name + "\nM486 S-1\n";
+}
+
 // Marlin's M205 jerk limits, in mm/s.
 std::string marlin_jerk_limits(const FirmwareDialect::MachineLimits &l)
 {
     assert(is_decimal_separator_point());
     return format_line("M205 X%.2lf Y%.2lf Z%.2lf E%.2lf ; sets the jerk limits, mm/sec\n", l.jerk_x, l.jerk_y, l.jerk_z, l.jerk_e);
 }
+
+// What Marlin legacy and Marlin 2 share: M486 object labels, and G92 E0 at each layer with relative E.
+class MarlinDialect : public FirmwareDialect
+{
+public:
+    bool needs_e_reset_each_layer_with_relative_e() const override { return true; }
+    bool defines_objects() const override { return true; }
+    std::string define_object(const std::string &name, size_t unique_id, double, double, const LazyText &) const override
+    {
+        return marlin_define_object(name, unique_id);
+    }
+    std::string start_object(size_t, const std::string &, size_t unique_id, const LazyText &) const override { return m486_start_object(unique_id); }
+    std::string end_object(size_t, const std::string &) const override { return m486_end_object(); }
+};
 
 class KlipperDialect : public FirmwareDialect
 {
@@ -209,6 +254,18 @@ public:
     }
     bool sets_acceleration_and_jerk_together() const override { return true; }
     bool supports_input_shaping() const override { return true; }
+    bool defines_objects() const override { return true; }
+    std::string define_object(const std::string &name, size_t /*unique_id*/, double center_x, double center_y, const LazyText &outline) const override
+    {
+        std::ostringstream gcode;
+        gcode << "EXCLUDE_OBJECT_DEFINE NAME=" << name << " CENTER=" << center_x << "," << center_y << " POLYGON=" << outline() << "\n";
+        return gcode.str();
+    }
+    std::string start_object(size_t, const std::string &name, size_t, const LazyText &) const override
+    {
+        return "EXCLUDE_OBJECT_START NAME=" + name + "\n";
+    }
+    std::string end_object(size_t, const std::string &name) const override { return "EXCLUDE_OBJECT_END NAME=" + name + "\n"; }
     std::string set_accel_and_jerk(unsigned int acceleration, double jerk, bool accel_to_decel_enable, double accel_to_decel_factor) const override
     {
         std::string gcode;
@@ -279,6 +336,14 @@ class RepRapFirmwareDialect : public FirmwareDialect
 public:
     bool supports_input_shaping() const override { return true; }
     bool shapes_all_axes_at_once() const override { return true; }
+    bool defines_objects() const override { return true; }
+    // RepRapFirmware names an object on the line that numbers it.
+    std::string define_object(const std::string &name, size_t unique_id, double, double, const LazyText &) const override
+    {
+        return "M486 S" + std::to_string(unique_id) + " A\"" + name + "\"\nM486 S-1\n";
+    }
+    std::string start_object(size_t, const std::string &, size_t unique_id, const LazyText &) const override { return m486_start_object(unique_id); }
+    std::string end_object(size_t, const std::string &) const override { return m486_end_object(); }
     bool writes_machine_limits() const override { return true; }
     std::string set_machine_limits(const MachineLimits &l) const override
     {
@@ -365,10 +430,9 @@ public:
     }
 };
 
-class Marlin2Dialect : public FirmwareDialect
+class Marlin2Dialect : public MarlinDialect
 {
 public:
-    bool needs_e_reset_each_layer_with_relative_e() const override { return true; }
     bool supports_input_shaping() const override { return true; }
     bool writes_machine_limits() const override { return true; }
     std::string set_machine_limits(const MachineLimits &l) const override
@@ -422,10 +486,9 @@ public:
     std::string set_power_loss_recovery(bool enable) const override { return std::string("M413 S") + (enable ? "1" : "0"); }
 };
 
-class MarlinLegacyDialect : public FirmwareDialect
+class MarlinLegacyDialect : public MarlinDialect
 {
 public:
-    bool needs_e_reset_each_layer_with_relative_e() const override { return true; }
     bool writes_machine_limits() const override { return true; }
     std::string set_machine_limits(const MachineLimits &l) const override
     {

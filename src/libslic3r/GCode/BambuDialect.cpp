@@ -86,6 +86,26 @@ public:
     std::string end_of_program() const override { return m_base.end_of_program(); }
     bool        takes_progress() const override { return m_base.takes_progress(); }
 
+    // Bambu firmware skips an object by the bit of its label in a mask (M624), with no definitions, so
+    // define_object() is never asked for.
+    bool        defines_objects() const override { return false; }
+    std::string start_object(size_t label_id, const std::string &, size_t, const LazyText &label_mask) const override
+    {
+        return "; start printing object, unique label id: " + std::to_string(label_id) + "\nM624 " + label_mask() + "\n";
+    }
+    std::string end_object(size_t label_id, const std::string &) const override
+    {
+        return "; stop printing object, unique label id: " + std::to_string(label_id) + "\nM625\n";
+    }
+    std::string start_layer_objects(int layer, const std::string &ids, const LazyText &label_mask) const override
+    {
+        return "; object ids of layer " + std::to_string(layer) + " start: " + ids + "\nM624 " + label_mask() + "\n";
+    }
+    std::string end_layer_objects(int layer, const std::string &ids) const override
+    {
+        return "; object ids of this layer" + std::to_string(layer) + " end: " + ids + "\nM625\n";
+    }
+
 private:
     const FirmwareDialect &m_base;
 };

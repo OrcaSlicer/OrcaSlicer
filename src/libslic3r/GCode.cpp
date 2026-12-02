@@ -2680,13 +2680,6 @@ namespace DoExport {
     }
 } // namespace DoExport
 
-bool GCode::is_BBL_Printer()
-{
-    if (m_curr_print)
-        return m_curr_print->is_BBL_printer();
-    return false;
-}
-
 bool GCode::always_runs_timelapse_gcode() const
 {
     return m_curr_print != nullptr && m_curr_print->machine().always_runs_timelapse_gcode();
@@ -4278,8 +4271,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
             file.write_format(";%s\n", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Estimated_Printing_Time_Placeholder, m_writer.is_bbl_printers()).c_str());
         //BBS: total layer number
         file.write_format(";%s\n", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Total_Layer_Number_Placeholder, m_writer.is_bbl_printers()).c_str());
-        //Orca: extra check for bbl printer
-        if (is_bbl_printers) {
+        if (print.machine().always_labels_objects()) {
             if (print.calib_params().mode == CalibMode::Calib_None) { // Don't support skipping in cali mode
                 // list all label_object_id with sorted order here
                 m_enable_exclude_object = true;
@@ -6567,7 +6559,6 @@ std::string GCode::generate_timelapse_gcode(const Print &print, coordf_t print_z
 
     // (layer_object_label_ids->size() < 64) this restriction comes from _encode_label_ids_to_base64()
     if (layer_object_label_ids &&
-        is_BBL_Printer() &&
         (print.num_object_instances() <= g_max_label_object) && // Don't support too many objects on one plate
         (print.num_object_instances() > 1) &&                 // Don't support skipping single object
         (!layer_object_label_ids->empty()) &&
@@ -6578,13 +6569,11 @@ std::string GCode::generate_timelapse_gcode(const Print &print, coordf_t print_z
             oss << *it;
         }
 
-        std::string start_str = std::string("; object ids of layer ") + std::to_string(m_layer_index + 1) + (" start: ") + oss.str() + "\n";
-        start_str += "M624 " + _encode_label_ids_to_base64(std::vector<size_t>(layer_object_label_ids->begin(), layer_object_label_ids->end())) + "\n";
-
-        std::string end_str = std::string("; object ids of this layer") + std::to_string(m_layer_index + 1) + (" end: ") + oss.str() + "\n";
-        end_str   += "M625\n";
-
-        timelapse_gcode = start_str + timelapse_gcode + end_str;
+        const std::string start_str = m_writer.dialect().start_layer_objects(m_layer_index + 1, oss.str(), [&] {
+            return _encode_label_ids_to_base64(std::vector<size_t>(layer_object_label_ids->begin(), layer_object_label_ids->end()));
+        });
+        if (!start_str.empty())
+            timelapse_gcode = start_str + timelapse_gcode + m_writer.dialect().end_layer_objects(m_layer_index + 1, oss.str());
     }
 
     return timelapse_gcode;
@@ -7738,22 +7727,11 @@ LayerResult GCode::process_layer(
                 }
                 // exclude objects
                 if (m_enable_exclude_object) {
-                    if (is_BBL_Printer()) {
-                        m_writer.set_object_start_str(
-                            std::string("; start printing object, unique label id: ") +
-                            std::to_string(instance_to_print.label_object_id) + "\n" + "M624 " +
-                            _encode_label_ids_to_base64({instance_to_print.label_object_id}) + "\n");
-                    } else {
-                        const auto gflavor = print.config().gcode_flavor.value;
-                        if (gflavor == gcfKlipper) {
-                            m_writer.set_object_start_str(std::string("EXCLUDE_OBJECT_START NAME=") +
-                                                          instance_name(inst) + "\n");
-                        }
-                        else if (gflavor == gcfMarlinLegacy || gflavor == gcfMarlinFirmware || gflavor == gcfRepRapFirmware) {
-                            std::string str = std::string("M486 S") + std::to_string(inst.unique_id) + "\n";
-                            m_writer.set_object_start_str(str);
-                        }
-                    }
+                    if (std::string start = m_writer.dialect().start_object(
+                            instance_to_print.label_object_id, instance_name(inst), inst.unique_id,
+                            [&] { return _encode_label_ids_to_base64({instance_to_print.label_object_id}); });
+                        !start.empty())
+                        m_writer.set_object_start_str(start);
                 }
 
                 // Orca(#7946): set current obj regardless of the `enable_overhang_speed` value, because
@@ -7897,19 +7875,9 @@ LayerResult GCode::process_layer(
                 if (!m_writer.is_object_start_str_empty()) {
                     m_writer.set_object_start_str("");
                 } else if (m_enable_exclude_object) {
-                    if (is_BBL_Printer()) {
-                        m_writer.set_object_end_str(std::string("; stop printing object, unique label id: ") +
-                                                    std::to_string(instance_to_print.label_object_id) + "\n" +
-                                                    "M625\n");
-                    } else {
-                        const auto gflavor = print.config().gcode_flavor.value;
-                        if (gflavor == gcfKlipper) {
-                            m_writer.set_object_end_str(std::string("EXCLUDE_OBJECT_END NAME=") +
-                                                        instance_name(inst) + "\n");
-                        } else if (gflavor == gcfMarlinLegacy || gflavor == gcfMarlinFirmware || gflavor == gcfRepRapFirmware) {
-                            m_writer.set_object_end_str(std::string("M486 S-1\n"));
-                        }
-                    }
+                    if (std::string end = m_writer.dialect().end_object(instance_to_print.label_object_id, instance_name(inst));
+                        !end.empty())
+                        m_writer.set_object_end_str(end);
                 }
             }
         }
@@ -7971,20 +7939,11 @@ LayerResult GCode::process_layer(
                              std::to_string(inst.id) + "\n";
                 }
                 if (m_enable_exclude_object) {
-                    if (is_BBL_Printer()) {
-                        m_writer.set_object_start_str(
-                            std::string("; start printing object, unique label id: ") +
-                            std::to_string(instance_to_print.label_object_id) + "\n" + "M624 " +
-                            _encode_label_ids_to_base64({instance_to_print.label_object_id}) + "\n");
-                    } else {
-                        const auto gflavor = print.config().gcode_flavor.value;
-                        if (gflavor == gcfKlipper) {
-                            m_writer.set_object_start_str(std::string("EXCLUDE_OBJECT_START NAME=") +
-                                                          instance_name(inst) + "\n");
-                        } else if (gflavor == gcfMarlinLegacy || gflavor == gcfMarlinFirmware || gflavor == gcfRepRapFirmware) {
-                            m_writer.set_object_start_str(std::string("M486 S") + std::to_string(inst.unique_id) + "\n");
-                        }
-                    }
+                    if (std::string start = m_writer.dialect().start_object(
+                            instance_to_print.label_object_id, instance_name(inst), inst.unique_id,
+                            [&] { return _encode_label_ids_to_base64({instance_to_print.label_object_id}); });
+                        !start.empty())
+                        m_writer.set_object_start_str(start);
                 }
 
                 m_extrusion_quality_estimator.set_current_object(&instance_to_print.print_object);
@@ -8201,19 +8160,9 @@ LayerResult GCode::process_layer(
                 if (!m_writer.is_object_start_str_empty()) {
                     m_writer.set_object_start_str("");
                 } else if (m_enable_exclude_object) {
-                    if (is_BBL_Printer()) {
-                        m_writer.set_object_end_str(std::string("; stop printing object, unique label id: ") +
-                                                    std::to_string(instance_to_print.label_object_id) + "\n" +
-                                                    "M625\n");
-                    } else {
-                        const auto gflavor = print.config().gcode_flavor.value;
-                        if (gflavor == gcfKlipper) {
-                            m_writer.set_object_end_str(std::string("EXCLUDE_OBJECT_END NAME=") +
-                                                        instance_name(inst) + "\n");
-                        } else if (gflavor == gcfMarlinLegacy || gflavor == gcfMarlinFirmware || gflavor == gcfRepRapFirmware) {
-                            m_writer.set_object_end_str(std::string("M486 S-1\n"));
-                        }
-                    }
+                    if (std::string end = m_writer.dialect().end_object(instance_to_print.label_object_id, instance_name(inst));
+                        !end.empty())
+                        m_writer.set_object_end_str(end);
                 }
             }
 
@@ -11743,9 +11692,8 @@ void GCode::assign_object_label_ids(Print &print)
 
 // Writes the exclude-object definitions for the ids assign_object_label_ids() set.
 std::string GCode::set_object_info(Print *print) {
-    const auto gflavor = print->config().gcode_flavor.value;
-    if (print->is_BBL_printer() ||
-        (gflavor != gcfKlipper && gflavor != gcfMarlinLegacy && gflavor != gcfMarlinFirmware && gflavor != gcfRepRapFirmware))
+    const FirmwareDialect &dialect = firmware_dialect(print->config().gcode_flavor.value, print->machine());
+    if (!dialect.defines_objects())
         return "";
     std::ostringstream gcode;
     // Orca: check if we are in pa calib mode
@@ -11771,19 +11719,8 @@ std::string GCode::set_object_info(Print *print) {
                 // object picker shows. Klipper cancels by name, so nothing depends on more.
                 auto bbox      = inst.get_bounding_box();
                 auto center    = print->translate_to_print_space(Vec2d(bbox.center().x(), bbox.center().y()));
-                const std::string &inst_name = instance_name(inst);
-                if (gflavor == gcfKlipper) {
-                    gcode << "EXCLUDE_OBJECT_DEFINE NAME=" << inst_name << " CENTER=" << center.x() << "," << center.y()
-                          << " POLYGON=" << polygon_to_string(inst.get_convex_hull_2d(), print) << "\n";
-                } else if (gflavor == gcfMarlinLegacy || gflavor == gcfMarlinFirmware || gflavor == gcfRepRapFirmware) {
-                    gcode << "M486 S" << std::to_string(inst.unique_id);
-                    if (gflavor == gcfRepRapFirmware)
-                        gcode << " A"
-                              << "\"" << inst_name << "\"";
-                    else
-                        gcode << "\nM486 A" << inst_name;
-                    gcode << "\nM486 S-1\n";
-                }
+                gcode << dialect.define_object(instance_name(inst), inst.unique_id, center.x(), center.y(),
+                                               [&] { return polygon_to_string(inst.get_convex_hull_2d(), print); });
             }
         }
     }

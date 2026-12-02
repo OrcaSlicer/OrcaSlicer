@@ -2,6 +2,8 @@
 
 #include "../PrintConfig.hpp"
 
+#include <cstddef>
+#include <functional>
 #include <string>
 
 namespace Slic3r {
@@ -99,6 +101,20 @@ public:
     virtual std::string end_of_program() const;
     // Whether the firmware takes its print progress (M73) from the slicer.
     virtual bool takes_progress() const;
+
+    // Labelling objects so the printer can skip them. label_mask gives the machine's encoding of the labels,
+    // and outline the object's outline; each is worked out only when a firmware that writes it asks.
+    using LazyText = std::function<std::string()>;
+    // Whether the firmware defines the objects at the start of the print, and one object's definition, whole lines.
+    virtual bool defines_objects() const;
+    virtual std::string define_object(const std::string &name, size_t unique_id, double center_x, double center_y, const LazyText &outline) const;
+    // The lines before and after an object's moves; empty where the firmware does not label objects.
+    virtual std::string start_object(size_t label_id, const std::string &name, size_t unique_id, const LazyText &label_mask) const;
+    virtual std::string end_object(size_t label_id, const std::string &name) const;
+    // The lines around a layer's own moves (a timelapse) that name the objects on it (ids, comma separated),
+    // so skipping an object skips them too; empty where the firmware has none.
+    virtual std::string start_layer_objects(int layer, const std::string &ids, const LazyText &label_mask) const;
+    virtual std::string end_layer_objects(int layer, const std::string &ids) const;
 
 private:
     // How set_temperature() is spelled: whether the firmware can wait for a temperature from the G-code, whether
