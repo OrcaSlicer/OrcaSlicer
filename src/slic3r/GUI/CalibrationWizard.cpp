@@ -442,6 +442,8 @@ void CalibrationWizard::cache_preset_info(MachineObject *obj, float nozzle_dia, 
             result.extruder_id = 0;
         }
         result.nozzle_volume_type = preset_page->get_nozzle_volume_type(result.extruder_id);
+        result.nozzle_pos_id      = preset_page->get_nozzle_pos_id_by_tray_id(result.tray_id);
+        result.nozzle_sn          = preset_page->get_nozzle_sn(result.nozzle_pos_id);
 
         obj->selected_cali_preset.push_back(result);
     }
@@ -796,6 +798,8 @@ void PressureAdvanceWizard::on_cali_start()
             calib_info.extruder_type     = preset_page->get_extruder_type(calib_info.extruder_id);
             calib_info.nozzle_volume_type = preset_page->get_nozzle_volume_type(calib_info.extruder_id);
             calib_info.nozzle_diameter    = preset_page->get_nozzle_diameter(calib_info.extruder_id);
+            calib_info.nozzle_pos_id      = preset_page->get_nozzle_pos_id_by_tray_id(selected_filaments.begin()->first);
+            calib_info.nozzle_sn          = preset_page->get_nozzle_sn(calib_info.nozzle_pos_id);
             calib_info.select_ams         = std::to_string(selected_tray_id);
             Preset *preset               = selected_filaments.begin()->second;
             Preset * temp_filament_preset = new Preset(preset->type, preset->name + "_temp");
@@ -879,6 +883,8 @@ void PressureAdvanceWizard::on_cali_start()
             calib_info.index              = preset_page->get_index_by_tray_id(item.first);
             calib_info.extruder_id        = preset_page->get_extruder_id_by_tray_id(item.first);
             calib_info.nozzle_diameter    = preset_page->get_nozzle_diameter(calib_info.extruder_id);
+            calib_info.nozzle_pos_id      = preset_page->get_nozzle_pos_id_by_tray_id(item.first);
+            calib_info.nozzle_sn          = preset_page->get_nozzle_sn(calib_info.nozzle_pos_id);
             calib_info.extruder_type      = preset_page->get_extruder_type(calib_info.extruder_id);
             calib_info.nozzle_volume_type = preset_page->get_nozzle_volume_type(calib_info.extruder_id);
             calib_info.select_ams         = std::to_string(selected_tray_id);
@@ -1320,6 +1326,8 @@ void FlowRateWizard::on_cali_start(CaliPresetStage stage, float cali_value, Flow
             calib_info.extruder_type      = preset_page->get_extruder_type(calib_info.extruder_id);
             calib_info.nozzle_volume_type = preset_page->get_nozzle_volume_type(calib_info.extruder_id);
             calib_info.nozzle_diameter    = preset_page->get_nozzle_diameter(calib_info.extruder_id);
+            calib_info.nozzle_pos_id      = preset_page->get_nozzle_pos_id_by_tray_id(selected_filaments.begin()->first);
+            calib_info.nozzle_sn          = preset_page->get_nozzle_sn(calib_info.nozzle_pos_id);
             Preset* preset = selected_filaments.begin()->second;
             temp_filament_preset = new Preset(preset->type, preset->name + "_temp");
             temp_filament_preset->config = preset->config;
@@ -1736,6 +1744,8 @@ void MaxVolumetricSpeedWizard::on_cali_start()
         calib_info.extruder_type      = preset_page->get_extruder_type(calib_info.extruder_id);
         calib_info.nozzle_volume_type = preset_page->get_nozzle_volume_type(calib_info.extruder_id);
         calib_info.nozzle_diameter    = preset_page->get_nozzle_diameter(calib_info.extruder_id);
+        calib_info.nozzle_pos_id      = preset_page->get_nozzle_pos_id_by_tray_id(selected_filaments.begin()->first);
+        calib_info.nozzle_sn          = preset_page->get_nozzle_sn(calib_info.nozzle_pos_id);
         calib_info.filament_prest = selected_filaments.begin()->second;
         std::map<int, DynamicPrintConfig> filament_list = preset_page->get_filament_ams_list();
         calib_info.filament_color = filament_list[selected_filaments.begin()->first].opt_string("filament_colour", 0u);

@@ -27,6 +27,8 @@ public:
     int                                ams_id = 0;
     int                                slot_id = 0;
     float                              nozzle_diameter = 0.0f;
+    int                                nozzle_pos_id = -1; // -1: none; 0/1: the toolhead's nozzle; 0x10 + n: rack nozzle n
+    std::string                        nozzle_sn;
     ExtruderType                       extruder_type{ExtruderType::etDirectDrive};
     NozzleVolumeType                   nozzle_volume_type;
     Calib_Params                       params;

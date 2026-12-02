@@ -24,6 +24,7 @@
 #include "../GUI/DeviceCore/DevConfig.h"
 #include "../GUI/DeviceCore/DevExtruderSystem.h"
 #include "../GUI/DeviceCore/DevFilaSystem.h"
+#include "../GUI/DeviceCore/DevNozzleSystem.h"
 #include "../GUI/DeviceCore/DevManager.h"
 #include "../GUI/Plater.hpp"
 #include <memory>
@@ -1685,7 +1686,12 @@ bool CalibUtils::check_printable_status_before_cali(const MachineObject *obj, co
             return false;
         }
 
-        if (!obj->GetExtderSystem()->NozzleDiameterMatchesOrUnknown(extruder_id, cali_info.nozzle_diameter)) {
+        // a rack hotend is checked itself, not the one on the toolhead
+        const bool      on_rack     = cali_info.nozzle_pos_id >= 0x10;
+        const DevNozzle rack_nozzle = on_rack ? obj->GetNozzleSystem()->GetNozzleByIdCode(cali_info.nozzle_pos_id) : DevNozzle();
+        const bool diameter_matches = on_rack ? is_approx(rack_nozzle.GetNozzleDiameter(), cali_info.nozzle_diameter)
+                                              : obj->GetExtderSystem()->NozzleDiameterMatchesOrUnknown(extruder_id, cali_info.nozzle_diameter);
+        if (!diameter_matches) {
             if (is_multi_extruder)
                 error_message = wxString::Format(_L("The currently selected nozzle diameter of %s extruder does not match the actual nozzle diameter.\n"
                                                     "Please click the Sync button above and restart the calibration."), name);
@@ -1696,7 +1702,7 @@ bool CalibUtils::check_printable_status_before_cali(const MachineObject *obj, co
         }
 
                 
-        NozzleFlowType nozzle_volume_type = obj->GetExtderSystem()->GetNozzleFlowType(extruder_id);
+        NozzleFlowType nozzle_volume_type = on_rack ? rack_nozzle.GetNozzleFlowType() : obj->GetExtderSystem()->GetNozzleFlowType(extruder_id);
         
         if (nozzle_volume_type == NozzleFlowType::NONE_FLOWTYPE) {
             if (is_multi_extruder)

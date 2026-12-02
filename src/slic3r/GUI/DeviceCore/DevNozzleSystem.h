@@ -106,6 +106,7 @@ using DevAmsSlotId = std::pair<int, int>; // H3C_DATA_LAYER (same as DevDefs.h)
        std::vector<int> GetBindAms() const { return m_bind_ams; }
        bool IsInBindAms(int ams_id) const { for (int id : m_bind_ams) { if (id == ams_id) return true; } return false; }
        int  GetSwitchCount() const { return m_nozzle_switch_count; }
+       std::string GetSerialNumber() const;// the hotend's own "sn", else the one in its firmware info
        void SetStatus(int stat) { m_stat = stat; }
 
    private:
@@ -133,6 +134,7 @@ using DevAmsSlotId = std::pair<int, int>; // H3C_DATA_LAYER (same as DevDefs.h)
        std::optional<DevAmsSlotId> m_slot_now;  // "snow": low byte slot, high byte ams id, 0xff = none
        std::vector<int> m_bind_ams;             // "bind_ams"
        int  m_nozzle_switch_count = -1;         // "c_t"
+       std::string m_sn;                        // "sn"
    };
 
    class DevNozzleSystem
@@ -185,6 +187,9 @@ using DevAmsSlotId = std::pair<int, int>; // H3C_DATA_LAYER (same as DevDefs.h)
         std::optional<DevNozzle>    GetNozzleByAddrId(int addr_id) const;   // rack or mounted nozzle at this address
         std::optional<DevAmsSlotId> GetBindAmsSlot(const DevNozzle& nozzle) const; // Studio sTraverseBindAmsSlot
         std::optional<int>          GetMountedNozzleAddrId(int ext_id = 0) const;  // address of the nozzle on the toolhead
+        // nozzle by the id code calibration uses ("nozzle_pos"): 0/1 the toolhead's, 0x10 + n rack nozzle n,
+        // where n is the address on a direct-connected rack (Bambu Studio MachineObject::get_nozzle_by_id_code)
+        DevNozzle                   GetNozzleByIdCode(int id_code) const;
 
        int GetReadingIdx() const { return m_reading_idx; }
        int GetReadingCount() const { return m_reading_count; }
