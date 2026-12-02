@@ -15,6 +15,8 @@
 #include <wx/bitmap.h>
 #include <wx/colour.h>
 #include <wx/dc.h>
+#include <wx/event.h>
+#include <wx/eventfilter.h>
 #include <wx/font.h>
 #include <wx/gdicmn.h>
 #include <wx/panel.h>

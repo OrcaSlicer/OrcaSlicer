@@ -3,8 +3,14 @@
 #include <algorithm>
 #include <vector>
 
+#include <wx/dc.h>
 #include <wx/dcclient.h>
+#include <wx/gdicmn.h>
+#include <wx/event.h>
+#include <wx/frame.h>
 #include <wx/image.h>
+#include <wx/string.h>
+#include <wx/panel.h>
 #include <wx/tokenzr.h>
 
 #if defined(__WXGTK__)
