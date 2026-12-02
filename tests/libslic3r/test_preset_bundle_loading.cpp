@@ -9470,3 +9470,94 @@ TEST_CASE("The cloud diff force-emits a disabled override only where the cloud w
     // An ironing override defaults to nil: an absent key stays nil, so it is not sent.
     CHECK(key_values.count("filament_ironing_flow") == 0);
 }
+
+TEST_CASE("Preset::normalize keeps a filament past the printer's nozzle count", "[Preset]")
+{
+    // Five filaments on a four-nozzle printer: a fifth filament_settings_id cut here comes back as a
+    // "(project)" preset when the project loads.
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_key_value("single_extruder_multi_material", new ConfigOptionBool(false));
+    config.set_key_value("nozzle_diameter", new ConfigOptionFloats({0.4, 0.4, 0.4, 0.4}));
+    config.set_key_value("filament_diameter", new ConfigOptionFloats({1.75, 1.75, 1.75, 1.75, 1.75}));
+    config.set_key_value("filament_settings_id", new ConfigOptionStrings({"F1", "F2", "F3", "F4", "F5"}));
+    config.set_key_value("filament_type", new ConfigOptionStrings({"PLA", "PLA", "PLA", "PLA", "PETG"}));
+
+    Preset::normalize(config);
+
+    const auto &ids = config.option<ConfigOptionStrings>("filament_settings_id")->values;
+    REQUIRE(ids.size() == 5);
+    CHECK(ids[4] == "F5");
+    REQUIRE(config.option<ConfigOptionStrings>("filament_type")->values.size() == 5);
+    CHECK(config.option<ConfigOptionStrings>("filament_type")->values[4] == "PETG");
+    CHECK(config.option<ConfigOptionFloats>("nozzle_diameter")->values.size() == 4);
+}
+
+namespace {
+// A system printer with `nozzles` tools.
+Preset &add_printer(PresetCollection &printers, const std::string &name, size_t nozzles, bool semm)
+{
+    Preset &printer   = add_inmemory_preset(printers, name);
+    printer.is_system = true;
+    printer.config.option<ConfigOptionFloats>("nozzle_diameter", true)->values.assign(nozzles, 0.4);
+    printer.config.option<ConfigOptionBool>("single_extruder_multi_material", true)->value = semm;
+    return printer;
+}
+
+// System filament presets "Test Filament 0" .. "Test Filament <count - 1>"; returns their names.
+std::vector<std::string> add_filaments(PresetBundle &bundle, size_t count)
+{
+    std::vector<std::string> names;
+    for (size_t i = 0; i < count; ++i) {
+        names.push_back("Test Filament " + std::to_string(i));
+        add_inmemory_preset(bundle.filaments, names.back()).is_system = true;
+    }
+    return names;
+}
+} // namespace
+
+TEST_CASE("A printer switch keeps a project's filaments and gives an empty one the printer's", "[Preset][Bundle]")
+{
+    struct Case { const char* name; size_t nozzles; bool semm; size_t remembered; };
+    const Case c = GENERATE(
+        Case{ "a toolchanger remembering four",         4, false, 4 },
+        Case{ "a single-nozzle multi-material printer", 1, true,  1 },
+        Case{ "a single-nozzle printer",                1, false, 1 },
+        Case{ "a toolchanger remembering eight",        4, false, 8 });
+    const bool keep_project_filaments = GENERATE(true, false);
+
+    DYNAMIC_SECTION(c.name << (keep_project_filaments ? ", project kept" : ", empty project")) {
+        AppConfig    config;
+        PresetBundle bundle;
+        const std::vector<std::string> filament_names = add_filaments(bundle, 8);
+        add_printer(bundle.printers, "Target Printer", c.nozzles, c.semm);
+        config.set_printer_setting("Target Printer", PRESET_FILAMENT_NAME, filament_names[0]);
+        for (size_t i = 1; i < c.remembered; ++i)
+            config.set_printer_setting("Target Printer", "filament_0" + std::to_string(i), filament_names[i]);
+
+        // The project: six filaments, the last a mix of the first two.
+        const std::vector<std::string> project_filaments(filament_names.begin(), filament_names.begin() + 6);
+        const std::vector<std::string> project_colours{ "#000000", "#000001", "#000002", "#000003", "#000004", "#000005" };
+        bundle.filament_presets = project_filaments;
+        bundle.project_config.option<ConfigOptionStrings>("filament_colour", true)->values       = project_colours;
+        bundle.project_config.option<ConfigOptionStrings>("filament_multi_colour", true)->values = project_colours;
+        bundle.project_config.option<ConfigOptionBools>("filament_is_mixed", true)->values       = { 0, 0, 0, 0, 0, 1 };
+        bundle.project_config.option<ConfigOptionStrings>("filament_mixed_components", true)->values = { "", "", "", "", "", "1,2" };
+
+        bundle.printers.select_preset_by_name("Target Printer", true);
+        bundle.update_selections(config, keep_project_filaments);
+
+        const auto &colours = bundle.project_config.option<ConfigOptionStrings>("filament_colour")->values;
+        if (keep_project_filaments) {
+            CHECK(bundle.filament_presets == project_filaments);
+            CHECK(colours == project_colours);
+            CHECK(bundle.project_config.option<ConfigOptionStrings>("filament_multi_colour")->values == project_colours);
+            REQUIRE(bundle.project_config.option<ConfigOptionBools>("filament_is_mixed")->values.size() == 6);
+            CHECK(bundle.project_config.option<ConfigOptionBools>("filament_is_mixed")->values[5]);
+            CHECK(bundle.project_config.option<ConfigOptionStrings>("filament_mixed_components")->values[5] == "1,2");
+            CHECK(bundle.project_config.option<ConfigOptionInts>("filament_map")->values.size() == 6);
+        } else {
+            CHECK(bundle.filament_presets == std::vector<std::string>(filament_names.begin(), filament_names.begin() + c.remembered));
+            CHECK(colours.size() == c.remembered);
+        }
+    }
+}

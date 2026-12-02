@@ -98,6 +98,7 @@
 #include "Tab.hpp"
 #include "GUI_Preview.hpp"
 #include "OpenGLManager.hpp"
+#include "PartPlate.hpp"
 #include "Plater.hpp"
 #include "MainFrame.hpp"
 #include "WipeTowerDialog.hpp"
@@ -1256,9 +1257,20 @@ std::vector<int> GLCanvas3D::LayersEditing::edited_object_ids() const
     return object_ids;
 }
 
+static std::vector<int> current_plate_tool_of_filaments(const DynamicPrintConfig& config)
+{
+    const auto*      colours = config.option<ConfigOptionStrings>("filament_colour");
+    const PartPlate* plate   = wxGetApp().plater()->get_partplate_list().get_curr_plate();
+    std::vector<int> tools(colours != nullptr ? colours->size() : 0);
+    for (size_t i = 0; i < tools.size(); ++i)
+        tools[i] = plate->tool_of_filament(int(i));
+    return tools;
+}
+
 SlicingParameters GLCanvas3D::LayersEditing::slicing_parameters_of(const ModelObject& model_object) const
 {
-    return PrintObject::slicing_parameters(*m_config, model_object, float(model_object.max_z()), m_shrinkage_compensation);
+    return PrintObject::slicing_parameters(*m_config, model_object, float(model_object.max_z()), m_shrinkage_compensation, {},
+                                           current_plate_tool_of_filaments(*m_config));
 }
 
 // profiles[0] is the profile of the object shown.
@@ -1389,7 +1401,8 @@ void GLCanvas3D::LayersEditing::update_slicing_parameters()
 {
     if (m_slicing_parameters == nullptr) {
         m_slicing_parameters = new SlicingParameters();
-        *m_slicing_parameters = PrintObject::slicing_parameters(*m_config, *m_model_object, m_object_max_z, m_shrinkage_compensation);
+        *m_slicing_parameters = PrintObject::slicing_parameters(*m_config, *m_model_object, m_object_max_z, m_shrinkage_compensation, {},
+                                                                current_plate_tool_of_filaments(*m_config));
     }
 
 }
@@ -4601,7 +4614,8 @@ void GLCanvas3D::load_shells(const Print& print, bool force_previewing)
     {
         _set_shown_canvas_current();
         m_gcode_viewer.load_shells(print, m_initialized, force_previewing);
-        m_gcode_viewer.update_shells_color_by_extruder(m_config);
+        // Orca: the shells use the print's (possibly compacted) extruder ids; m_config is project-indexed.
+        m_gcode_viewer.update_shells_color_by_extruder(&print.full_print_config());
     }
 }
 

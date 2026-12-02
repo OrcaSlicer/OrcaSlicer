@@ -32,6 +32,7 @@
 #include "libslic3r/ParameterUtils.hpp"
 #include <imgui.h>
 #include "libslic3r/Format/bbs_3mf.hpp"
+#include "libslic3r/FilamentCompaction.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/LocalesUtils.hpp"
 #include <cstdlib>
@@ -3535,6 +3536,19 @@ int PartPlate::get_logical_extruder_by_filament_id(const DynamicConfig& g_config
 	return filament_map[idx - 1] - 1;
 }
 
+int PartPlate::tool_of_filament(int filament) const
+{
+    if (filament < 0 || !decouples_filaments_from_tools(wxGetApp().preset_bundle->printers.get_edited_preset().config))
+        return filament;
+    if (get_filament_map_mode() == FilamentMapMode::fmmManual) {
+        const std::vector<int> manual = get_filament_maps();
+        if (size_t(filament) < manual.size() && manual[filament] >= 1)
+            return manual[filament] - 1;
+    }
+    const int tool = m_print != nullptr ? m_print->filament_compaction().tool_of_slot(filament) : filament;
+    return tool >= 0 ? tool : filament;
+}
+
 std::vector<int> PartPlate::get_effective_exclusion_filament_maps(
     const DynamicConfig &g_config, const size_t filament_count, const size_t extruder_count) const
 {
@@ -3676,12 +3690,21 @@ std::vector<int> PartPlate::get_used_filaments()
 	return std::vector(used_extruders_set.begin(), used_extruders_set.end());
 }
 
+int PartPlate::project_slot_of_tool(int tool) const
+{
+    return m_print != nullptr ? m_print->filament_compaction().project_slot_of_tool(tool) : tool;
+}
+
 bool PartPlate::check_filament_printable(const DynamicPrintConfig &config, wxString& error_message)
 {
     error_message.clear();
     FilamentMapMode mode = this->get_real_filament_map_mode(config);
     // only check printablity if we have explicit map result
     if (mode != fmmManual)
+        return true;
+
+    // Orca: filament_printable is a two-nozzle bitmask.
+    if (decouples_filaments_from_tools(config))
         return true;
 
     std::vector<int> used_filaments = get_extruders(true);  // 1 base
@@ -8509,6 +8532,17 @@ int PartPlateList::store_to_3mf_structure(PlateDataPtrs& plate_data_list, bool w
 		PlateData* plate_data_item = new PlateData();
 		// TODO: write if needed
 		plate_data_item->filament_maps = m_plate_list[i]->get_filament_maps();
+		// Orca: a decoupled plate in automatic mode has no map of its own; publish the one it was
+		// sliced with, so the slice info names each filament's nozzle (FilamentCompaction). The CLI
+		// builds its plates through this list too, with no plater and no GUI app behind it.
+		if (plate_data_item->filament_maps.empty() && m_plater != nullptr && m_plate_list[i]->m_print != nullptr) {
+			const DynamicPrintConfig& printer_config = wxGetApp().preset_bundle->printers.get_edited_preset().config;
+			if (decouples_filaments_from_tools(printer_config)) {
+				const auto* nozzles = printer_config.option<ConfigOptionFloats>("nozzle_diameter");
+				plate_data_item->filament_maps = m_plate_list[i]->m_print->filament_compaction().project_filament_map(
+					wxGetApp().preset_bundle->filament_presets.size(), nozzles == nullptr ? 0 : nozzles->size());
+			}
+		}
 		plate_data_item->locked = m_plate_list[i]->m_locked;
 		plate_data_item->plate_index = m_plate_list[i]->m_plate_index;
 		plate_data_item->plate_name  = m_plate_list[i]->get_plate_name();

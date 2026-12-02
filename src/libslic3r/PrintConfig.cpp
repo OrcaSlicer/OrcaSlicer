@@ -34,6 +34,7 @@
 #include <boost/preprocessor/seq/for_each.hpp>
 #include <boost/preprocessor/tuple/to_seq.hpp>
 #include <cstdint>
+#include <algorithm>
 #include <set>
 #include <optional>
 #include <boost/algorithm/string.hpp>
@@ -147,6 +148,15 @@ size_t get_extruder_index(const GCodeConfig& config, unsigned int filament_id)
 
 double nozzle_diameter_for_filament(const PrintConfig& config, int filament_id, bool is_bbl_printer)
 {
+    // Orca: a mixed filament's own column sits past the nozzles and would fall back to nozzle 1. It
+    // prints through its components' nozzles, which Print::validate requires to be of one diameter,
+    // so its diameter is its first component's.
+    if (filament_id >= 1 && size_t(filament_id - 1) < config.filament_is_mixed.size() && config.filament_is_mixed.values[filament_id - 1] &&
+        size_t(filament_id - 1) < config.filament_mixed_components.size()) {
+        for (unsigned int component : parse_mixed_components(config.filament_mixed_components.values[filament_id - 1]))
+            if (component >= 1 && (size_t(component - 1) >= config.filament_is_mixed.size() || !config.filament_is_mixed.values[component - 1]))
+                return nozzle_diameter_for_filament(config, int(component), is_bbl_printer);
+    }
     int extruder = filament_id;
     if (is_bbl_printer && config.nozzle_diameter.size() > 1 &&
         filament_id >= 1 && static_cast<size_t>(filament_id - 1) < config.filament_map.size())
@@ -168,6 +178,27 @@ ConfigOptionInts effective_physical_extruder_map(const ConfigOptionInts* explici
     return derived;
 }
 
+bool decouples_filaments_from_tools(const ConfigBase& printer_config)
+{
+    const ConfigOptionFloats* nozzle_diameter = printer_config.option<ConfigOptionFloats>("nozzle_diameter");
+    if (nozzle_diameter == nullptr || nozzle_diameter->size() < 2)
+        return false;
+    if (const ConfigOption* semm = printer_config.option("single_extruder_multi_material"); semm != nullptr && semm->getBool())
+        return false;
+    // Bambu printers assign filaments to nozzles through filament_map.
+    const ConfigOptionString* model = printer_config.option<ConfigOptionString>("printer_model");
+    return model == nullptr || !boost::algorithm::starts_with(model->value, "Bambu Lab");
+}
+
+std::vector<int> non_bbl_identity_filament_extruder_map(const ConfigBase& config, size_t filament_count)
+{
+    const ConfigOptionFloats* nozzle_diameter    = config.option<ConfigOptionFloats>("nozzle_diameter");
+    const ConfigOptionInt*    master_extruder_id = config.option<ConfigOptionInt>("master_extruder_id");
+    std::vector<int> map(filament_count, master_extruder_id ? std::max(1, master_extruder_id->value) : 1);
+    for (size_t i = 0; nozzle_diameter && i < filament_count && i < nozzle_diameter->size(); ++i)
+        map[i] = int(i) + 1;
+    return map;
+}
 
 // Orca: input shaping values types by flavor
 std::vector<std::string> get_shaper_type_values_for_flavor(GCodeFlavor flavor)
@@ -10726,6 +10757,31 @@ void DynamicPrintConfig::normalize_fdm_1()
     if (auto *opt_gcode_resolution = this->opt<ConfigOptionFloat>("resolution", false); opt_gcode_resolution)
         // Resolution will be above 1um.
         opt_gcode_resolution->value = std::max(opt_gcode_resolution->value, 0.001);
+
+    if (decouples_filaments_from_tools(*this)) {
+        const ConfigOptionStrings* colours = this->option<ConfigOptionStrings>("filament_colour");
+        const size_t filament_count = colours ? colours->size() : 0;
+        const std::vector<int> extruder_of_filament = non_bbl_identity_filament_extruder_map(*this, filament_count);
+        const ConfigOptionEnumsGeneric* nozzle_volume_types = this->option<ConfigOptionEnumsGeneric>("nozzle_volume_type");
+        ConfigOptionInts* map  = this->option<ConfigOptionInts>("filament_map");
+        ConfigOptionInts* vmap = this->option<ConfigOptionInts>("filament_volume_map");
+        ConfigOptionInts* nmap = this->option<ConfigOptionInts>("filament_nozzle_map");
+        for (ConfigOptionInts* opt : {map, vmap, nmap})
+            if (opt != nullptr && filament_count > 0)
+                opt->values.resize(filament_count);
+        for (size_t i = 0; i < filament_count; ++i) {
+            const size_t extruder = (size_t) extruder_of_filament[i] - 1;
+            if (map)
+                map->values[i] = int(extruder) + 1;
+            if (vmap)
+                vmap->values[i] = (nozzle_volume_types && extruder < nozzle_volume_types->size()) ? nozzle_volume_types->values[extruder] : (int) nvtStandard;
+            if (nmap)
+                nmap->values[i] = int(extruder);
+        }
+        // Not fmmDefault: it is a GUI-only sentinel with no serialization entry.
+        if (auto* mode = this->option<ConfigOptionEnum<FilamentMapMode>>("filament_map_mode"))
+            mode->value = FilamentMapMode::fmmAutoForFlush;
+    }
 
     return;
 }
