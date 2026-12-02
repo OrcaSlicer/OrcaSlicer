@@ -616,7 +616,7 @@ void LayerRegion::process_external_surfaces(const Layer *lower_layer, const Poly
     Surfaces tops = expand_merge_surfaces(this->fill_surfaces.surfaces, stTop, expansion_zones, closing_radius);
 
     // turn too small internal regions into solid regions according to the user setting
-    if (!this->is_spiral_vase_active() && this->region().config().sparse_infill_density.value > 0) {
+    if (!this->layer()->object()->print()->config().spiral_mode && !this->is_spiral_vase_active() && this->region().config().sparse_infill_density.value > 0) {
         // scaling an area requires two calls!
         double min_area = scale_(scale_(this->region().config().minimum_sparse_infill_area.value));
         ExPolygons small_regions{};
@@ -979,7 +979,8 @@ void LayerRegion::prepare_fill_surfaces()
         alter fill_surfaces boundaries on which our idempotency relies since that's
         the only meaningful information returned by psPerimeters. */
     
-    const bool spiral_mode = this->is_spiral_vase_active();
+    // Global spiral vase mode applies to every layer here, including the bottom layers.
+    const bool spiral_mode = this->layer()->object()->print()->config().spiral_mode || this->is_spiral_vase_active();
 
     // if no solid layers are requested, turn top/bottom surfaces to internal
     if (!spiral_mode && this->region().config().top_shell_layers == 0) {
@@ -1111,7 +1112,7 @@ void LayerRegion::simplify_path(ExtrusionPath* path)
     const bool is_sparse_infill = path->role() == erInternalInfill;
     const auto scaled_resolution = scaled<double>(print_config.resolution.value);
 
-    if (!this->is_spiral_vase_active() &&
+    if (!print_config.spiral_mode && !this->is_spiral_vase_active() &&
         (arc_fitting == ArcFittingMode::Enabled || (arc_fitting == ArcFittingMode::SparseInfill && is_sparse_infill))) {
         path->simplify_by_fitting_arc(is_sparse_infill ? SCALED_SPARSE_INFILL_RESOLUTION : scaled_resolution);
     } else {
