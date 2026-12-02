@@ -91,6 +91,15 @@ public:
     // command; otherwise its change G-code loads it.
     virtual bool changes_tool_for_filaments_on_one_extruder() const;
 
+    // Whether a print starts by setting millimetres and absolute positioning (G21, G90), and the extrusion mode
+    // (M82 or M83).
+    virtual bool sets_units_and_positioning() const;
+    virtual bool sets_extrusion_mode() const;
+    // The command ending the program, without comment or newline; empty where the firmware has none.
+    virtual std::string end_of_program() const;
+    // Whether the firmware takes its print progress (M73) from the slicer.
+    virtual bool takes_progress() const;
+
 private:
     // How set_temperature() is spelled: whether the firmware can wait for a temperature from the G-code, whether
     // it waits with a separate M116 instead of M109, the command that sets a temperature without waiting, and the
