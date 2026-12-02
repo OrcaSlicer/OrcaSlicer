@@ -95,6 +95,7 @@ add_executable(${_TEST_NAME}_tests
     test_ordering_strategies.cpp
     test_parameter_utils.cpp
     test_shortest_path.cpp
+    test_support_perforation.cpp
     # test_png_io.cpp
     test_indexed_triangle_set.cpp
     test_connected_bodies.cpp
