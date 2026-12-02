@@ -8,6 +8,7 @@
 #include "../ExPolygon.hpp"
 #include "../Geometry/ConvexHull.hpp"
 #include "../Line.hpp"
+#include "../Machine.hpp"
 #include "../FilamentMixer.hpp"
 #include "../Point.hpp"
 #include "../PrintConfig.hpp"
@@ -59,10 +60,8 @@ bool prime_tower_is_printed(const ConfigBase &config, PrintSequence print_sequen
 
 WipeTowerType resolve_wipe_tower_type(const ConfigBase &config)
 {
-    // printer_model is what the CLI keys its Bambu Lab detection on; the GUI's vendor flag
-    // agrees for every shipped profile.
-    if (const auto *model = dynamic_cast<const ConfigOptionString *>(config.option("printer_model"));
-        model != nullptr && model->value.compare(0, 9, "Bambu Lab") == 0)
+    // A Bambu printer always uses the Type 1 tower, as Print::wipe_tower_type() decides.
+    if (Machine::resolve(config).is_bambu())
         return WipeTowerType::Type1;
     // By value, not by concrete type: a static PrintConfig holds ConfigOptionEnum<T>, a
     // DynamicConfig built from presets holds ConfigOptionEnumGeneric, and both answer getInt().

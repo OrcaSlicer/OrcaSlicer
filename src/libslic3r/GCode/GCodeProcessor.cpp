@@ -3958,12 +3958,10 @@ void GCodeProcessor::process_file(const std::string& filename, std::function<voi
             // thus a probability of incorrect substitution is low and the G-code viewer is a consumer-only anyways.
             config.load_from_gcode_file(filename, ForwardCompatibilitySubstitutionRule::EnableSilent);
 
-            // Get the correct printer vendor based on the `printer_model` field
+            // A file that names its printer model is read as that machine; one without keeps the processor's.
             auto printer_model_opt = config.opt<ConfigOptionString>("printer_model");
-            if (printer_model_opt && !printer_model_opt->value.empty()) {
-                // TODO: Orca hack, proper vendor check?
-                m_machine = Machine::from_bambu_flag(boost::starts_with(printer_model_opt->value, "Bambu Lab"));
-            }
+            if (printer_model_opt && !printer_model_opt->value.empty())
+                m_machine = Machine::resolve(config);
 
             ConfigOptionStrings *filament_color = config.opt<ConfigOptionStrings>("filament_colour");
             ConfigOptionInts    *filament_map   = config.opt<ConfigOptionInts>("filament_map", true);

@@ -7490,10 +7490,8 @@ int CLI::run(int argc, char **argv)
 #ifdef SLIC3R_GUI
         // A Bambu printer reads slice_info.config and knows only its own catalog ids. The GUI
         // gates the same translation on PresetBundle::is_bbl_vendor(); the CLI has no
-        // PresetBundle, so reuse the printer_model prefix that already decides
-        // Print::is_BBL_printer() for this same run.
-        auto* printer_model_option = dynamic_cast<const ConfigOptionString*>(m_print_config.option("printer_model"));
-        const bool is_bbl_printer = printer_model_option && printer_model_option->value.compare(0, 9, "Bambu Lab") == 0;
+        // PresetBundle, so it asks the machine resolver.
+        const bool is_bbl_printer = Machine::resolve(m_print_config).is_bambu();
         // No wxApp on the CLI path, so there is no live agent to ask; the translator is stateless
         // over a lazily loaded map, so one instance serves every plate and filament below.
         // ORCA TODO: this assumes Bambu's is the only agent with a catalog of its own. Once another

@@ -364,6 +364,7 @@ set(lisbslic3r_sources
     Line.hpp
     LocalesUtils.cpp
     LocalesUtils.hpp
+    Machine.cpp
     Machine.hpp
     MarchingSquares.hpp
     Measure.cpp

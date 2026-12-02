@@ -2,6 +2,8 @@
 
 namespace Slic3r {
 
+class ConfigBase;
+
 // The printer family a print is made for. Shared code should ask the machine what it does
 // rather than who made it, through the questions below. Each answers by family for now.
 enum class MachineFamily : unsigned char { Generic, Bambu };
@@ -9,6 +11,10 @@ enum class MachineFamily : unsigned char { Generic, Bambu };
 struct Machine
 {
     MachineFamily family = MachineFamily::Generic;
+
+    // The one rule for which family a config is for: a printer_model starting with "Bambu Lab" is a
+    // Bambu printer, anything else (an empty or missing model included) is generic.
+    static Machine resolve(const ConfigBase &config);
 
     // Bridge for callers that still decide the family as a single Bambu flag.
     static Machine from_bambu_flag(bool is_bambu) { return Machine{is_bambu ? MachineFamily::Bambu : MachineFamily::Generic}; }
