@@ -5,6 +5,7 @@
 #include "SupportParameters.hpp"
 #include "TreeSupportCommon.hpp"
 #include "../AABBTreeIndirect.hpp"
+#include "../AABBTreeLines.hpp"
 #include "../BoundingBox.hpp"
 #include "../ClipperUtils.hpp"
 #include "../ExPolygon.hpp"
@@ -39,9 +40,11 @@
 #include <tbb/parallel_for.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <functional>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <memory>
@@ -443,23 +446,33 @@ void organic_generate_inner_tree_paths(ExtrusionEntitiesPtr &dst, const Polygons
         ExtrusionRole::erSupportMaterial, flow.mm3_per_mm(), flow.width(), flow.height());
 }
 
-std::vector<SupportGeneratorLayer> organic_bottom_interface_layers(const SupportGeneratorLayersPtr &interfaces)
+std::vector<SupportGeneratorLayer> organic_interface_layers(const SupportGeneratorLayersPtr &interfaces,
+    const SupportGeneratorLayersPtr &top_contacts)
 {
     std::vector<SupportGeneratorLayer> result;
+    const auto add = [&result](const SupportGeneratorLayer &layer, Polygons &&polygons, const SupporLayerType type) {
+        if (polygons.empty())
+            return;
+        SupportGeneratorLayer &copy = result.emplace_back();
+        copy.layer_type = type;
+        copy.print_z = layer.print_z;
+        copy.bottom_z = layer.bottom_z;
+        copy.height = layer.height;
+        copy.bridging = layer.bridging;
+        copy.polygons = std::move(polygons);
+    };
     for (const SupportGeneratorLayer *layer : interfaces)
         if (layer != nullptr) {
-            Polygons polygons = layer->bottom_interface_polygons.empty() && layer->layer_type == SupporLayerType::BottomInterface ?
-                layer->polygons : intersection(layer->polygons, layer->bottom_interface_polygons);
-            if (! polygons.empty()) {
-                SupportGeneratorLayer &copy = result.emplace_back();
-                copy.layer_type = SupporLayerType::BottomInterface;
-                copy.print_z = layer->print_z;
-                copy.bottom_z = layer->bottom_z;
-                copy.height = layer->height;
-                copy.bridging = layer->bridging;
-                copy.polygons = std::move(polygons);
-            }
+            // An interface layer holds the bottom interfaces it took in, and the rest of it is the top interface.
+            const bool bottom = layer->bottom_interface_polygons.empty() && layer->layer_type == SupporLayerType::BottomInterface;
+            add(*layer, bottom ? Polygons(layer->polygons) : intersection(layer->polygons, layer->bottom_interface_polygons),
+                SupporLayerType::BottomInterface);
+            if (! bottom)
+                add(*layer, diff(layer->polygons, layer->bottom_interface_polygons), SupporLayerType::TopInterface);
         }
+    for (const SupportGeneratorLayer *layer : top_contacts)
+        if (layer != nullptr)
+            add(*layer, Polygons(layer->polygons), SupporLayerType::TopContact);
     return result;
 }
 
@@ -652,11 +665,9 @@ static size_t varying_bead_hanging_runs(const std::vector<BeadPiece> &pieces, co
     }));
 }
 
-void organic_anchor_bottom_interfaces(const std::vector<SupportLayer*> &layers,
-    const std::vector<SupportGeneratorLayer> &interfaces, const SupportParameters &support_params)
+void organic_anchor_interfaces(const std::vector<SupportLayer*> &layers,
+    const std::vector<SupportGeneratorLayer> &interfaces, const SupportParameters &support_params, const bool on_belt)
 {
-    if (support_params.num_bottom_interface_layers == 0)
-        return;
     struct Load {
         Polyline axis;
         double width;
@@ -665,6 +676,11 @@ void organic_anchor_bottom_interfaces(const std::vector<SupportLayer*> &layers,
         SupportLayer *layer { nullptr };
         std::vector<const SupportGeneratorLayer*> interfaces;
         std::vector<Load> loads;
+        // Whether it holds a bottom interface, whose loads go down to the model through all of its paths under them, and
+        // where, and whether it holds a roof as well.
+        bool     bottom { false };
+        Polygons bottom_area;
+        bool     roof { false };
     };
     std::map<coord_t, Plane> planes;
     for (const SupportGeneratorLayer &interface : interfaces)
@@ -675,6 +691,11 @@ void organic_anchor_bottom_interfaces(const std::vector<SupportLayer*> &layers,
                 Plane &plane = planes[scaled<coord_t>((*layer)->print_z)];
                 plane.layer = *layer;
                 plane.interfaces.push_back(&interface);
+                if (interface.layer_type == SupporLayerType::BottomInterface) {
+                    plane.bottom = true;
+                    append(plane.bottom_area, interface.polygons);
+                } else
+                    plane.roof = true;
             }
         }
     if (planes.empty())
@@ -692,21 +713,90 @@ void organic_anchor_bottom_interfaces(const std::vector<SupportLayer*> &layers,
         });
     for (auto it = planes.rbegin(); it != planes.rend(); ++ it) {
         Plane &plane = it->second;
+        // Only the loads over the interfaces of the plane can be anchored on them: the rest stand on what the bodies
+        // stand on. Most of a layer of bodies over a roof lies beside it, and so does the material near them.
+        if (! plane.loads.empty()) {
+            Polygons area;
+            for (const SupportGeneratorLayer *interface : plane.interfaces)
+                append(area, interface->polygons);
+            coord_t widest = 0;
+            for (const Load &load : plane.loads)
+                widest = std::max(widest, coord_t(load.width));
+            const BoundingBox box = get_extents(area).inflated(widest);
+            Polygons          near;
+            plane.loads.erase(std::remove_if(plane.loads.begin(), plane.loads.end(), [&](const Load &load) {
+                if (! get_extents(load.axis).overlap(box))
+                    return true;
+                if (near.empty())
+                    near = offset(area, float(widest));
+                return intersection_pl(Polylines{ load.axis }, near).empty();
+            }), plane.loads.end());
+        }
         if (plane.loads.empty())
             continue;
+        // Most loads stand on the paths printed beneath them, every point of their axis within reach of the axis of the
+        // nearest, as unsupported() below finds it: such loads are only carried down.
+        bool hanging = false;
+        {
+            Lines               axes;
+            std::vector<double> widths;
+            for_each_extrusion_path(plane.layer->support_fills, [&](const ExtrusionPath &path) {
+                const Lines lines = path.as_polyline().lines();
+                append(axes, lines);
+                widths.insert(widths.end(), lines.size(), scale_(path.width));
+            });
+            const AABBTreeLines::LinesDistancer<Line> below_axes(std::move(axes));
+            const double step = scaled<double>(0.05);
+            hanging = std::any_of(plane.loads.begin(), plane.loads.end(), [&](const Load &load) {
+                const auto held = [&](const Point &point) {
+                    const auto [distance, line, nearest] = below_axes.distance_from_lines_extra<false>(point);
+                    return line < widths.size() &&
+                        distance + 2. * SCALED_EPSILON < 0.5 * (load.width + widths[line]) + scaled<double>(0.01);
+                };
+                if (! held(load.axis.points.front()))
+                    return true;
+                for (const Line &line : load.axis.lines()) {
+                    const size_t samples = size_t(std::ceil(line.length() / step));
+                    for (size_t k = 1; k <= samples; ++ k)
+                        if (! held(line.a + ((line.b - line.a).cast<double>() * (double(k) / double(samples))).cast<coord_t>()))
+                            return true;
+                }
+                return false;
+            });
+        }
         Polygons loaded, printed;
-        for (const Load &load : plane.loads)
-            polygons_append(loaded, organic_bead(load.axis, load.width));
+        BoundingBox around;
+        for (const Load &load : plane.loads) {
+            if (hanging || plane.bottom)
+                polygons_append(loaded, organic_bead(load.axis, load.width));
+            const BoundingBox extents = get_extents(load.axis);
+            around.merge(BoundingBox(extents.min - Point(1, 1), extents.max + Point(1, 1)));
+        }
         loaded = union_(loaded);
+        // Anchors and the runs they hold lie within a few widths of the loads, and a line spacing.
+        around = around.inflated(scaled<coord_t>(2.) +
+            scale_(std::max(support_params.bottom_interface_spacing, support_params.top_interface_spacing)));
         for_each_extrusion_path(plane.layer->support_fills, [&](const ExtrusionPath &path) {
-            polygons_append(printed, organic_bead(path.as_polyline(), scale_(path.width)));
+            if (hanging && get_extents(path.as_polyline()).overlap(around))
+                polygons_append(printed, organic_bead(path.as_polyline(), scale_(path.width)));
         });
         printed = union_(printed);
-        const ExPolygons loads = union_ex(loaded);
+        const ExPolygons loads = hanging ? union_ex(loaded) : ExPolygons();
         // The loads touching nothing printed, and the runs of the others hanging over it farther than a load spans between
         // two lines of the pattern, see hanging_parts(): a wall touching a line at a crossing and running on past the
-        // outermost one in the air.
-        const double max_span = scale_(support_params.bottom_interface_spacing);
+        // outermost one in the air. A load over a bottom interface spans its lines, one over a roof alone the lines of
+        // the roof: a load over both, each of its runs the lines of the interface under it.
+        const auto hanging_runs = [&](const Load &load, const Polygons &reach) {
+            const double bottom_span = scale_(support_params.bottom_interface_spacing);
+            const double roof_span   = scale_(support_params.top_interface_spacing);
+            if (! plane.roof)
+                return hanging_parts(load.axis, load.width, reach, bottom_span);
+            if (! plane.bottom || intersection_pl(Polylines{ load.axis }, plane.bottom_area).empty())
+                return hanging_parts(load.axis, load.width, reach, roof_span);
+            Polylines runs = intersection_pl(hanging_parts(load.axis, load.width, reach, bottom_span), plane.bottom_area);
+            append(runs, diff_pl(hanging_parts(load.axis, load.width, reach, roof_span), plane.bottom_area));
+            return runs;
+        };
         const auto unsupported = [&]() {
             Polygons result;
             const Polygons footing = offset(printed, float(scaled<double>(0.01)));
@@ -718,12 +808,13 @@ void organic_anchor_bottom_interfaces(const std::vector<SupportLayer*> &layers,
                 auto [it, inserted] = reach_by_width.try_emplace(coord_t(load.width));
                 if (inserted)
                     it->second = offset(footing, float(0.5 * load.width), jtRound, SCALED_EPSILON);
-                for (const Polyline &run : hanging_parts(load.axis, load.width, it->second, max_span))
+                for (const Polyline &run : hanging_runs(load, it->second))
                     polygons_append(result, organic_bead(run, load.width));
             }
             return union_(result);
         };
-        Polygons unheld = unsupported();
+        Polygons unheld = hanging ? unsupported() : Polygons();
+        const size_t first_anchor = plane.layer->support_fills.entities.size();
         if (! unheld.empty())
             for (const SupportGeneratorLayer *interface : plane.interfaces) {
                 const Flow flow = interface->bridging ?
@@ -854,14 +945,70 @@ void organic_anchor_bottom_interfaces(const std::vector<SupportLayer*> &layers,
                 add_axes(continuations);
                 add_axes(axes);
             }
+        // An anchor on a roof stands on what the layer below prints there, the support, which may print a gap, the bed,
+        // or an interface it is carried down to below: one over a roof touching none of them is left out, and the load
+        // over it hangs as it did. On a belt it may rest on the sloping floor.
+        if (plane.roof && ! on_belt && plane.layer->support_fills.entities.size() > first_anchor &&
+            plane.layer->print_z - plane.layer->height > EPSILON) {
+            ExtrusionEntitiesPtr &anchors = plane.layer->support_fills.entities;
+            const auto layer = std::find(layers.begin(), layers.end(), plane.layer);
+            const SupportLayer *under = layer == layers.begin() ? nullptr : *std::prev(layer);
+            Polygons footing;
+            if (under != nullptr && std::abs(under->print_z - (plane.layer->print_z - plane.layer->height)) < EPSILON)
+                for_each_extrusion_path(under->support_fills, [&](const ExtrusionPath &path) {
+                    polygons_append(footing, organic_bead(path.as_polyline(), scale_(path.width)));
+                });
+            footing = offset(union_(footing), float(scaled<double>(0.01)));
+            // A bottom interface of the plane goes down to the model, and an interface below holds what is carried to it.
+            Polygons held = plane.bottom_area;
+            if (auto lower = below(plane.layer->print_z - plane.layer->height); lower != planes.end())
+                for (const SupportGeneratorLayer *interface : lower->second.interfaces)
+                    append(held, interface->polygons);
+            for (size_t k = anchors.size(); k-- > first_anchor;) {
+                bool stands = false;
+                for_each_extrusion_path(*anchors[k], [&](const ExtrusionPath &path) {
+                    const Polygons bead = organic_bead(path.as_polyline(), scale_(path.width));
+                    stands |= ! intersection(bead, footing).empty() || ! intersection(bead, held).empty();
+                });
+                if (! stands)
+                    plane.layer->support_fills.remove(k);
+            }
+        }
         // Carry only real interface paths that touch this load, rather than an unprinted projection of it. A new
         // anchor on the upper bottom-interface layer must itself acquire footing on the next one down.
-        for_each_extrusion_path(plane.layer->support_fills, [&](const ExtrusionPath &path) {
+        // A roof prints its pattern whatever lies over it, and holds the lines of the roof over it: only the anchors laid
+        // on it carry their loads down.
+        const BoundingBox           loaded_box = get_extents(loaded);
+        std::map<coord_t, Polygons> loaded_reach;
+        const auto carry = [&](const ExtrusionPath &path, const Polyline &axis) {
             if (path.role() == ExtrusionRole::erSupportMaterialInterface)
-                if (auto lower = below(plane.layer->print_z - path.height); lower != planes.end() && lower->first < it->first)
-                    for (Polyline &axis : intersection_pl(Polylines{path.as_polyline()}, offset(loaded, 0.5 * scale_(path.width))))
-                        lower->second.loads.push_back({std::move(axis), scale_(path.width)});
-        });
+                if (auto lower = below(plane.layer->print_z - path.height); lower != planes.end() && lower->first < it->first) {
+                    const coord_t  width = scale_(path.width);
+                    if (! get_extents(axis).inflated(width).overlap(loaded_box))
+                        return;
+                    auto [reach, inserted] = loaded_reach.try_emplace(width);
+                    if (inserted)
+                        reach->second = offset(loaded, 0.5 * double(width));
+                    for (Polyline &part : intersection_pl(Polylines{axis}, reach->second))
+                        lower->second.loads.push_back({std::move(part), double(width)});
+                }
+        };
+        // Of a plane with a roof as well as a bottom interface, the pattern of the bottom interface alone, as far as its
+        // beads reach into it.
+        std::map<coord_t, Polygons> pattern;
+        const ExtrusionEntitiesPtr &entities = plane.layer->support_fills.entities;
+        for (size_t k = plane.bottom ? 0 : first_anchor; k < entities.size(); ++ k)
+            for_each_extrusion_path(*entities[k], [&](const ExtrusionPath &path) {
+                if (k >= first_anchor || ! plane.roof)
+                    carry(path, path.as_polyline());
+                else {
+                    auto [area, inserted] = pattern.try_emplace(coord_t(scale_(path.width)));
+                    if (inserted)
+                        area->second = offset(plane.bottom_area, float(0.5 * scale_(path.width)));
+                    for (const Polyline &part : intersection_pl(Polylines{ path.as_polyline() }, area->second))
+                        carry(path, part);
+                }
+            });
     }
 }
 
@@ -1279,6 +1426,11 @@ struct ModelFootprints {
     // only read, by the layers checked in parallel too, see remove_floating_support_crumbs(). With one, the layers
     // are indexed as they are asked for, by one thread.
     std::once_flag indexed;
+    // With watched, the support of each layer, whether model_footing() was asked for footing where the slices of the
+    // model lie within near_margin of it, and so where other paths of the model could change it.
+    const std::vector<Polygons> *watched = nullptr;
+    coord_t                      near_margin = 0;
+    std::atomic<bool>            near_model { false };
 };
 
 // Nozzle variants are assigned after support generation. With an unresolved assignment, keep a top path
@@ -1673,6 +1825,32 @@ static double model_footing_gap(const PrintObject &object)
     return std::max({ gap, layers * layer, 0.1 });
 }
 
+// Whether the slices of the model layers printed from min_z to max_z lie within margin of support.
+static bool model_slices_near(const PrintObject &object, const Polygons &support, const double min_z, const double max_z,
+    const coord_t margin)
+{
+    if (support.empty())
+        return false;
+    const BoundingBox box = get_extents(support).inflated(margin);
+    Polygons          grown;
+    for (const Layer *model_layer : object.layers()) {
+        if (model_layer->print_z > max_z)
+            break;
+        if (model_layer->print_z < min_z)
+            continue;
+        for (size_t k = 0; k < model_layer->lslices.size(); ++ k) {
+            const ExPolygon &slice = model_layer->lslices[k];
+            if (! (k < model_layer->lslices_bboxes.size() ? model_layer->lslices_bboxes[k] : get_extents(slice.contour)).overlap(box))
+                continue;
+            if (grown.empty())
+                grown = offset(support, float(margin));
+            if (! intersection(grown, to_polygons(slice)).empty())
+                return true;
+        }
+    }
+    return false;
+}
+
 // The model material within model_footing_gap() below support layer i, which the support may stand on unless it is on the
 // build plate only.
 static Polygons model_footing(const PrintObject &object, const size_t i, ModelFootprints &model, const ToolOrdering *ordering)
@@ -1682,6 +1860,9 @@ static Polygons model_footing(const PrintObject &object, const size_t i, ModelFo
     const SupportLayer &layer  = *object.support_layers()[i];
     const double        bottom = layer.print_z - layer.height;
     const double        gap    = model_footing_gap(object);
+    if (model.watched != nullptr && ! model.near_model.load(std::memory_order_relaxed) &&
+        model_slices_near(object, (*model.watched)[i], bottom - gap - EPSILON, bottom + EPSILON, model.near_margin))
+        model.near_model.store(true, std::memory_order_relaxed);
     Polygons            material;
     for (const Layer *model_layer : object.layers())
         append(material, model_material(object, *model_layer, bottom - gap - EPSILON, bottom + EPSILON, model, ordering));
@@ -3005,14 +3186,30 @@ static size_t trim_unsupported_base(ExtrusionEntityCollection &collection, const
     return trimmed;
 }
 
-size_t remove_floating_support_crumbs(PrintObject &object, const double max_area, std::vector<coordf_t> *floating)
+size_t remove_floating_support_crumbs(PrintObject &object, const double max_area, std::vector<coordf_t> *floating,
+    bool *read_model)
 {
+    if (read_model != nullptr)
+        *read_model = false;
     if (on_belt(object))
         return 0;
     std::vector<Polygons> covered   = support_covered(object);
     size_t                removed   = 0;
     const coord_t         base_span = organic_base_span(object);
     ModelFootprints       model;
+    // Contoured paths leave the height of their layer and fuzzy walls the slices, by as much as their noise adds up to:
+    // the slices near the support then do not bound them. Fuzzy skin painted on has regions of its own.
+    bool unbound = false;
+    for (size_t r = 0; r < object.num_printing_regions(); ++ r) {
+        const PrintRegionConfig &region = object.printing_region(r).config();
+        unbound |= region.zaa_enabled.value || (region.fuzzy_skin.value != FuzzySkinType::None &&
+            region.fuzzy_skin.value != FuzzySkinType::Disabled_fuzzy);
+    }
+    if (! unbound) {
+        // A support bead stands on what lies within its width of it.
+        model.watched     = &covered;
+        model.near_margin = SupportParameters(object).support_material_flow.scaled_width();
+    }
     std::vector<Polygons> rooted;
     size_t rooted_layers = 0;
     double contact_margin = 0.;
@@ -3309,6 +3506,10 @@ size_t remove_floating_support_crumbs(PrintObject &object, const double max_area
                         });
                     if (!interfaces.empty())
                         legal = diff(legal, union_(interfaces));
+                    // Its joins and routes round may stand on the model farther from the support than model_footing()
+                    // looks for it near, see ModelFootprints::near_model.
+                    if (with_model)
+                        model.near_model.store(true, std::memory_order_relaxed);
                     const size_t trimmed = trim_unsupported_base(fills, region, footing.polygons(with_model),
                         layer.support_islands.empty() ? nullptr : &legal, neighbours, config, base_span);
                     removed += trimmed;
@@ -3326,6 +3527,9 @@ size_t remove_floating_support_crumbs(PrintObject &object, const double max_area
         if (floating != nullptr)
             append_floating_heights(*floating, object, i, kept, footing, base_span);
     }
+    // The paths of the model are read only into the footprints, see model_material().
+    if (read_model != nullptr)
+        *read_model = unbound ? ! model.layers.empty() : model.near_model.load();
     return removed;
 }
 
