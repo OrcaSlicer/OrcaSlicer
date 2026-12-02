@@ -101,6 +101,15 @@ bool FirmwareDialect::resets_e() const { return true; }
 
 bool FirmwareDialect::needs_e_reset_each_layer_with_relative_e() const { return false; }
 
+std::string FirmwareDialect::tool_change_prefix() const { return "T"; }
+
+std::string FirmwareDialect::tool_change(unsigned int filament_id, int /*nozzle_id*/) const
+{
+    return tool_change_prefix() + std::to_string(filament_id);
+}
+
+bool FirmwareDialect::changes_tool_for_filaments_on_one_extruder() const { return true; }
+
 std::string FirmwareDialect::set_temperature(unsigned int temperature, bool wait, int tool, std::string comment) const
 {
     if (wait && !waits_for_temperature())
@@ -463,6 +472,7 @@ class SailfishDialect : public FirmwareDialect
     bool waits_for_temperature() const override { return false; }
 
 public:
+    std::string tool_change_prefix() const override { return "M108 T"; }
     std::string set_fan(unsigned int speed) const override { return speed == 0 ? "M127" : "M126"; }
     bool        resets_e() const override { return false; }
 };
@@ -473,6 +483,7 @@ class MakerWareDialect : public SailfishDialect
 public:
     std::string extruder_off() const override { return "M103"; }
     std::string extruder_on() const override { return "M101"; }
+    std::string tool_change_prefix() const override { return "M135 T"; }
 };
 
 } // namespace

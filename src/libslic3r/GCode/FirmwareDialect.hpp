@@ -83,6 +83,14 @@ public:
     // Whether relative extrusion needs G92 E0 at each layer to keep floating point accuracy.
     virtual bool needs_e_reset_each_layer_with_relative_e() const;
 
+    // What comes before the tool number in a tool change command.
+    virtual std::string tool_change_prefix() const;
+    // The command that changes to filament on nozzle (-1: no particular nozzle), without comment or newline.
+    virtual std::string tool_change(unsigned int filament_id, int nozzle_id) const;
+    // Whether a printer with one extruder and several filaments names the next filament with a tool change
+    // command; otherwise its change G-code loads it.
+    virtual bool changes_tool_for_filaments_on_one_extruder() const;
+
 private:
     // How set_temperature() is spelled: whether the firmware can wait for a temperature from the G-code, whether
     // it waits with a separate M116 instead of M109, the command that sets a temperature without waiting, and the
