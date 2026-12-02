@@ -139,6 +139,28 @@ so wall order, seams and speeds behave as for stock walls.
 Drop stations are shifted by delta = rho * w / 4 along the surface on alternate
 layers (a brick bond), so bead ends do not stack vertically.
 
+## Only one wall on top surfaces
+
+The option wins over the taper, but only on the top surface: the part is
+reinforced through its height, and its top shows one wall. The band is laid as
+usual, so beside the top surface, and on every layer without one, its walls are
+those with the option off. The top surface is the one stock finds, in the area
+inside the outer wall (`area_inside_outer_wall()`), which reaches the outline
+where a zone has no walls: one wall is a maximum. `cut_band_over_top()` cuts the
+inner walls over it with the stock clip, at every Top surface expansion, as laying
+new walls around the top surface, as stock does without the expansion, would
+change the band beside it. Walls are numbered before they are cut and keep their
+numbers, and the outer wall is never cut. What the cut walls leave next to the top
+surface goes to the infill with it, as the clip pulls walls back and drops the
+ones that mostly run over it.
+
+The topmost layer is all top surface, so there the thickness is capped at one
+wall before the band is built. It changes the stock single wall only where a zone
+has no walls.
+
+With Interface shells stock counts what lies under another region as top surface.
+The regions of a band share their walls, so there only what nothing covers counts.
+
 ## Constraints
 
 - **Off by default.** The transition is Default unless set, and nothing is
@@ -147,8 +169,6 @@ layers (a brick bond), so bead ends do not stack vertically.
 - **Arachne only.** With the Classic wall generator a modifier set to a tapered wall
   uses the Default transition, and `Print::validate()` warns once per object.
 - **No spiral vase mode.** A tapered wall modifier is an error there.
-- **Only one wall on top surfaces** set on a tapered wall modifier itself is an
-  error, as the taper keeps all its walls under top surfaces.
 - **Consistent settings.** A modifier whose tapered wall settings, part wall
   count or wall compatibility differ between the object's height ranges falls
   back to Default, with a warning. A taper that reaches a range the modifier is

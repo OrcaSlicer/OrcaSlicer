@@ -142,8 +142,10 @@ struct WallBandPaths
 
 // The band of one island of the generator's layer, `island` being the island as offset for the outer wall. None
 // if the generator has no thickness field, the field leaves the island at its base thickness, or Only one wall on
-// first layer applies. The band wins over one wall on top surfaces.
-std::optional<WallBandPaths> wall_band_paths(const PerimeterGenerator &generator, const ExPolygons &island, const Arachne::WallToolPathsParams &params);
+// first layer applies. With `one_wall`, for only one wall on the topmost layer, the band is at most one wall thick, so
+// that there is one only where the taper takes away the last wall or brings it back.
+std::optional<WallBandPaths> wall_band_paths(const PerimeterGenerator &generator, const ExPolygons &island,
+                                             const Arachne::WallToolPathsParams &params, bool one_wall);
 
 // Renumbers the walls Arachne laid in a band by their depth from the outer wall, as stock walls are numbered, and
 // groups `perimeters` by the new insets, so that its size is the wall count. Arachne numbers the band's walls from

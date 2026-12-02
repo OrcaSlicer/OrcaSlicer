@@ -29,6 +29,7 @@
 #include <algorithm>
 #include <cassert>
 #include <cmath>
+#include <limits>
 #include <cstddef>
 #include <iterator>
 #include <map>
@@ -282,7 +283,8 @@ std::shared_ptr<const WallThicknessField> build_wall_thickness_field(const Print
     return field;
 }
 
-std::optional<WallBandPaths> wall_band_paths(const PerimeterGenerator &generator, const ExPolygons &island, const Arachne::WallToolPathsParams &params)
+std::optional<WallBandPaths> wall_band_paths(const PerimeterGenerator &generator, const ExPolygons &island,
+                                             const Arachne::WallToolPathsParams &params, bool one_wall)
 {
     const WallThicknessField *field = generator.wall_thickness_field;
     if (field == nullptr || island.empty())
@@ -306,6 +308,8 @@ std::optional<WallBandPaths> wall_band_paths(const PerimeterGenerator &generator
     const double to_layer     = layer_w / w;
     // Where no zone reaches the group has the walls it shares, also where a modifier covers the whole cross-section.
     const double default_base = group.wall_group_loops() * w;
+    // The thickest walls the layer takes.
+    const double max_thickness = one_wall ? w : std::numeric_limits<double>::max();
     // Brick bond: the taper moves by a quarter of a drop spacing towards the zone on even layers, away on odd ones.
     const double shift = generator.layer_id % 2 == 0 ? 0.25 : -0.25;
     const WallThicknessSampler sampler = [&](const Points &points, const std::vector<Vec2d> &normals) {
@@ -316,7 +320,7 @@ std::optional<WallBandPaths> wall_band_paths(const PerimeterGenerator &generator
         std::vector<WallThicknessSample> out;
         out.reserve(points.size());
         for (const WallThickness &t : field->at_contour(unscaled_points, normals, generator.slice_z, shift, default_base, region))
-            out.push_back({ t.thickness * to_layer, t.base * to_layer });
+            out.push_back({ std::min(t.thickness, max_thickness) * to_layer, std::min(t.base, max_thickness) * to_layer });
         return out;
     };
     const WallBandParams band_params = WallBandParams::for_bead_width(layer_w, std::max(params.min_bead_width, params.min_feature_size));
@@ -330,7 +334,7 @@ std::optional<WallBandPaths> wall_band_paths(const PerimeterGenerator &generator
             append(inner, std::move(piece_band->inner));
         } else {
             // A piece at its base thickness takes the same walls, so that one wall count fits all pieces.
-            ExPolygons piece_inner = offset_ex(piece, - float(scale_(default_base * to_layer)));
+            ExPolygons piece_inner = offset_ex(piece, - float(scale_(std::min(default_base, max_thickness) * to_layer)));
             append(band, diff_ex(piece, piece_inner));
             append(inner, std::move(piece_inner));
         }

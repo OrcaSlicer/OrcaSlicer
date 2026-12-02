@@ -823,6 +823,49 @@ static Polygons walls_footprint(const Arachne::VariableWidthLines &walls)
     return union_(footprint);
 }
 
+// Orca: only_one_wall_top for a taper band, see WallBand.hpp - the area inside the outer wall: `infill_contour`, the
+// area inside all of the band's walls, which reaches the outline where there are none, and `inside_nominal_wall`, the
+// area inside an outer wall of the nominal width, without the part the outer wall takes where it is wider.
+static ExPolygons area_inside_outer_wall(const std::vector<Arachne::VariableWidthLines> &perimeters, const ExPolygons &infill_contour,
+                                         const ExPolygons &inside_nominal_wall)
+{
+    ExPolygons inside = infill_contour;
+    append(inside, inside_nominal_wall);
+    inside = union_ex(inside);
+    return perimeters.empty() ? inside : diff_ex(inside, walls_footprint(perimeters.front()), ApplySafetyOffset::Yes);
+}
+
+// Orca: only_one_wall_top for a taper band - cut the band's inner walls over the top surface, and make top_expolygons
+// the area left to the top fill there: the top surface and what the cut walls leave next to it, around the walls kept.
+static void cut_band_over_top(std::vector<Arachne::VariableWidthLines> &perimeters, ExPolygons &top_expolygons, coord_t perimeter_width)
+{
+    if (perimeters.empty())
+        return;
+    std::vector<Arachne::VariableWidthLines> inner_perimeters(std::make_move_iterator(perimeters.begin() + 1), std::make_move_iterator(perimeters.end()));
+    perimeters.resize(1);
+    Polygons all, kept = walls_footprint(perimeters.front());
+    for (const Arachne::VariableWidthLines &inner_perimeter : inner_perimeters)
+        append(all, walls_footprint(inner_perimeter));
+    clip_inner_walls_over_top(inner_perimeters, top_expolygons, perimeter_width, kept);
+    for (const Arachne::VariableWidthLines &inner_perimeter : inner_perimeters) {
+        append(kept, walls_footprint(inner_perimeter));
+        // The ends of the cut walls are rounded, so half a width past them is covered too.
+        for (const Arachne::ExtrusionLine &el : inner_perimeter)
+            if (! el.is_closed && el.size() >= 2)
+                for (const auto &[from, to] : { std::make_pair(el.junctions[1].p, el.junctions.front().p),
+                                                std::make_pair(el.junctions[el.size() - 2].p, el.junctions.back().p) }) {
+                    Polyline end(from, to);
+                    end.extend_end(double(perimeter_width) / 2.);
+                    append(kept, offset(end, float(perimeter_width) / 2.f));
+                }
+    }
+    append(top_expolygons, opening_ex(diff_ex(all, kept), float(perimeter_width) / 8.f));
+    top_expolygons = diff_ex(union_ex(top_expolygons), kept);
+    while (! inner_perimeters.empty() && inner_perimeters.back().empty())
+        inner_perimeters.pop_back();
+    append(perimeters, std::move(inner_perimeters));
+}
+
 void PerimeterGenerator::split_top_surfaces(const ExPolygons &orig_polygons, ExPolygons &top_fills,
                                             ExPolygons &non_top_polygons, ExPolygons &fill_clip) const {
     // other perimeters
@@ -2753,8 +2796,9 @@ void PerimeterGenerator::process_arachne()
         
             Polygons   last_p = to_polygons(last);
             // Orca: the Taper wall thickness transition walls the band instead of the island, see WallBand.hpp.
-            std::optional<WallBandPaths> band = wall_band_paths(*this, last, input_params_tmp);
-            if (band) { last_p = std::move(band->outline); loop_number = band->loop_number; input_params_tmp = band->params; inner_loop_number = -1; }
+            std::optional<WallBandPaths> band = wall_band_paths(*this, last, input_params_tmp, only_one_wall_top && is_topmost_layer);
+            if (band) { last_p = std::move(band->outline); loop_number = band->loop_number; input_params_tmp = band->params;
+                        inner_loop_number = only_one_wall_top && upper_slices != nullptr ? loop_number : -1; }
             Arachne::WallToolPaths wallToolPaths(last_p, bead_width_0, perimeter_spacing, coord_t(loop_number + 1),
                                                    wall_0_inset, layer_height, input_params_tmp);
             std::vector<Arachne::VariableWidthLines>   perimeters = wallToolPaths.getToolPaths();
@@ -2780,7 +2824,7 @@ void PerimeterGenerator::process_arachne()
                     contour_bbox.offset(SCALED_EPSILON);
 
                     Polygons upper_slices_clipped;
-                    if (object_config->interface_shells) {
+                    if (object_config->interface_shells && ! band) { // Orca: the regions of a band share their walls.
                         auto upper_slicer_same_region = to_expolygons(this->upper_slices_same_region->surfaces);
                         upper_slices_clipped = ClipperUtils::clip_clipper_polygons_with_subject_bbox(upper_slicer_same_region, contour_bbox);
                     } else
@@ -2830,7 +2874,7 @@ void PerimeterGenerator::process_arachne()
                 // Walls closer than outer_wall_tolerance count as the same wall: a widened bead's centerline moves by half
                 // the width added, and only beads widened by more than twice the tolerance are looked for.
                 const coord_t outer_wall_tolerance = bead_width_0 / 10;
-                if (widest_bead(perimeters) > bead_width_0 + 2 * outer_wall_tolerance) {
+                if (! band && widest_bead(perimeters) > bead_width_0 + 2 * outer_wall_tolerance) {
                     // The single wall pass's inner contour where it widens no bead: inside nominal width outer walls.
                     const ExPolygons nominal_infill_contour = offset_ex(last, -float(bead_width_0 + wall_0_inset));
                     bool             nominal_uncovered      = false;
@@ -2847,9 +2891,16 @@ void PerimeterGenerator::process_arachne()
                 }
 
                 bool uncovered = false;
-                top_expolygons = get_top_expolygons(infill_contour, uncovered);
+                top_expolygons = get_top_expolygons(! band ? infill_contour :
+                    area_inside_outer_wall(perimeters, infill_contour, offset_ex(last, -float(bead_width_0 + wall_0_inset))), uncovered);
 
-                if (uncovered) {
+                if (band) {
+                    // Orca: the band has all its walls, so only those over the top surface have to be cut.
+                    if (! top_expolygons.empty()) {
+                        cut_band_over_top(perimeters, top_expolygons, perimeter_width);
+                        infill_contour = union_ex(top_expolygons, infill_contour);
+                    }
+                } else if (uncovered) {
                     // ORCA: onion the real region (inside the outer wall) so the remaining walls follow the actual
                     // geometry, then cut away the parts over the top surface. Re-onioning the non-top complement
                     // instead - the fallback when there is no top fill - walls the top/non-top interface and rings

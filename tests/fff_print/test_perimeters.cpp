@@ -2391,45 +2391,6 @@ std::string overlapping_walls(const Layer &layer)
 
 } // namespace
 
-// The band wins over only_one_wall_top: the walls of the zone are all kept, and the one-wall-top second pass does not
-// add inner walls on top of them.
-TEST_CASE("The taper walls are kept in the zone where only one wall on top surfaces is enabled", "[Perimeters][WallTaper]")
-{
-    DynamicPrintConfig config = wall_taper_config("arachne");
-    config.set_deserialize_strict({ { "only_one_wall_top", 1 }, { "top_shell_layers", 3 } });
-    Print print;
-    Model model;
-    part_with_wall_modifier(print, model, config, wall_modifier_config({ { "wall_thickness_transition", "taper" }, { "wall_transition_taper_ratio", 5. } }));
-    const Layer *layer = layer_at(print, taper_layer_z);
-    REQUIRE(layer != nullptr);
-    CHECK(walls_across_side(*layer, 17.5) == 4);
-    CHECK(perimeter_warnings(print).empty());
-
-    // A 1mm slab over x = 0..8 on top of the part leaves a top surface across the zone on the part's last layer
-    // below it, where only one wall on top surfaces would lay inner walls of its own. The walls there are the
-    // ones the option leaves out.
-    auto ledge_wall_length = [&](int one_wall_top) {
-        DynamicPrintConfig ledge_config = config;
-        ledge_config.set_deserialize_strict({ { "only_one_wall_top", one_wall_top } });
-        Print ledge_print;
-        Model ledge_model;
-        slice_parts_with_modifiers(ledge_print, ledge_model, ledge_config, wall_parts({ -1 }),
-                                   { modifier_box(15., 25., wall_modifier_config({ { "wall_thickness_transition", "taper" }, { "wall_transition_taper_ratio", 5. } })) },
-                                   [](ModelObject &object) {
-                                       TriangleMesh slab = make_cube(8., 20., 1.);
-                                       slab.translate(0.f, 0.f, 2.f);
-                                       object.add_volume(std::move(slab), ModelVolumeType::MODEL_PART, false);
-                                   });
-        const Layer *ledge = layer_at(ledge_print, 2.0);
-        REQUIRE(ledge != nullptr);
-        Polylines walls;
-        for (const LayerRegion *region : ledge->regions())
-            append(walls, region->perimeters.as_polylines());
-        return unscaled<double>(total_length(walls));
-    };
-    CHECK_THAT(ledge_wall_length(1), Catch::Matchers::WithinAbs(ledge_wall_length(0), 1.));
-}
-
 // Alternate extra wall adds a wall only with sparse infill to alternate it with, as in process_arachne().
 TEST_CASE("The taper walls apply without a warning where alternate extra wall has no sparse infill to act on", "[Perimeters][WallTaper]")
 {
@@ -2442,68 +2403,6 @@ TEST_CASE("The taper walls apply without a warning where alternate extra wall ha
     REQUIRE(layer != nullptr);
     CHECK(walls_across_side(*layer, 17.5) == 4);
     CHECK(perimeter_warnings(print).empty());
-}
-
-// Only one wall on top surfaces set on a modifier that keeps all its walls under top surfaces contradicts it. The
-// modifier is a taper modifier only if it sets the transition itself, and its wall count is its own, else the object's,
-// else the process's.
-TEST_CASE("Print validation rejects a taper modifier with its own only one wall on top surfaces setting", "[Perimeters][WallTaper]")
-{
-    struct Variant {
-        const char *name;
-        const char *wall_generator;
-        // The modifier's transition, nullptr if it sets none.
-        const char *transition;
-        bool        explicit_on_modifier;
-        // The modifier's wall count, -1 if it sets none.
-        int         wall_loops;
-        // The object's wall count, -1 if it sets none.
-        int         object_wall_loops;
-        // The process's transition, nullptr to leave the default.
-        const char *process_transition;
-        bool        error;
-    };
-    const Variant variant = GENERATE(
-        Variant{ "explicit on a taper modifier",                          "arachne", "taper",  true,  4, -1, nullptr, true },
-        Variant{ "inherited from the process",                           "arachne", "taper",  false, 4, -1, nullptr, false },
-        Variant{ "explicit on a Default modifier",                       "arachne", "default",  true,  4, -1, nullptr, false },
-        Variant{ "explicit on a one wall modifier",                      "arachne", "taper",  true,  1, -1, nullptr, false },
-        // With Classic the modifier uses the Default transition, which honours the setting.
-        Variant{ "explicit on a taper modifier with Classic",             "classic", "taper",  true,  4, -1, nullptr, false },
-        // A transition in the process does not make a modifier a taper modifier.
-        Variant{ "explicit on a plain modifier, taper in the process",    "arachne", nullptr, true,  4, -1, "taper", false },
-        // The modifier's walls come from the object when it sets none, and from the process otherwise.
-        Variant{ "taper modifier over an object with one wall",           "arachne", "taper",  true, -1,  1, nullptr, false },
-        Variant{ "taper modifier over an object with three walls",        "arachne", "taper",  true, -1,  3, nullptr, true },
-        Variant{ "taper modifier over the process's two walls",           "arachne", "taper",  true, -1, -1, nullptr, true });
-    CAPTURE(variant.name);
-
-    DynamicPrintConfig config = wall_taper_config(variant.wall_generator);
-    // Resetting the extruder at each layer keeps relative extrusion from failing validation for its own reason, so
-    // that the only error left to report is this one.
-    config.set_deserialize_strict({ { "only_one_wall_top", variant.explicit_on_modifier ? 0 : 1 }, { "top_shell_layers", 3 },
-                                    { "layer_change_gcode", "G92 E0" } });
-    if (variant.process_transition != nullptr)
-        config.set_deserialize_strict({ { "wall_thickness_transition", variant.process_transition } });
-    DynamicPrintConfig modifier;
-    modifier.set_deserialize_strict({ { "wall_transition_taper_ratio", 5. } });
-    if (variant.wall_loops >= 0)
-        modifier.set_deserialize_strict({ { "wall_loops", variant.wall_loops } });
-    if (variant.transition != nullptr)
-        modifier.set_deserialize_strict({ { "wall_thickness_transition", variant.transition } });
-    if (variant.explicit_on_modifier)
-        modifier.set_deserialize_strict({ { "only_one_wall_top", 1 } });
-    DynamicPrintConfig object;
-    if (variant.object_wall_loops >= 0)
-        object.set_deserialize_strict({ { "wall_loops", variant.object_wall_loops } });
-    Print print;
-    Model model;
-    part_with_wall_modifier(print, model, config, modifier, object);
-    const std::string error = print.validate().string;
-    if (variant.error)
-        CHECK_THAT(error, Catch::Matchers::ContainsSubstring("has a tapered wall"));
-    else
-        CHECK(error.empty());
 }
 
 TEST_CASE("A steep taper raises the transition angle no further than the option allows", "[Perimeters][WallTaper]")
@@ -3674,4 +3573,334 @@ TEST_CASE("The walls of a taper do not take extra walls from another modifier of
         CHECK(walls_across_side(*layer, 17.5) == 4);
         CHECK(walls_across_side(*layer, 4.5) == 2);
     }
+}
+
+namespace {
+
+// wall_band_config() with every setting only one wall on top surfaces depends on.
+DynamicPrintConfig one_wall_top_taper_config(bool only_one_wall_top, int part_wall_loops = 2)
+{
+    DynamicPrintConfig config = wall_band_config(part_wall_loops);
+    config.set_deserialize_strict({
+        { "only_one_wall_top",               only_one_wall_top },
+        { "min_width_top_surface",           "100%" },
+        { "top_shell_layers",                3 },
+        { "top_surface_density",             "100%" },
+        { "top_surface_expansion",           0. },
+        { "infill_wall_overlap",             "15%" },
+        { "top_bottom_infill_wall_overlap",  "15%" },
+        { "ensure_vertical_shell_thickness", "ensure_all" },
+        { "interface_shells",                0 },
+        { "wall_sequence",                   "inner wall/outer wall" },
+    });
+    return config;
+}
+
+// The layer of part_with_ledge() its top surface is on, and the topmost layer.
+const double taper_ledge_z = 2.0;
+const double taper_topmost_z = 3.0;
+
+// The 20x20x2 part with a modifier over x = 15..25 and a 1mm tall slab over its y = 10..20 half. The part's last layer
+// has a top surface over y = 0..10, which crosses the zone and the taper.
+Print &part_with_ledge(Print &print, Model &model, const DynamicPrintConfig &config, const DynamicPrintConfig &modifier_config)
+{
+    ModifierBox modifier = modifier_box(15., 25., modifier_config);
+    modifier.z1 = 4.;
+    // A modifier modifies the parts before it, so it comes after the slab.
+    return slice_parts_with_modifiers(print, model, config, wall_parts({ -1 }), {}, [&modifier](ModelObject &object) {
+        TriangleMesh slab = make_cube(20., 10., 1.);
+        slab.translate(0.f, 10.f, 2.f);
+        object.add_volume(std::move(slab), ModelVolumeType::MODEL_PART, false);
+        add_modifiers(object, { modifier });
+    });
+}
+
+// The insets of the walls across the layer's x = 20 side at y mm from its -Y side, from the outside in.
+std::vector<int> insets_across_x_side(const Layer &layer, double y)
+{
+    const BoundingBox part = get_extents(layer.lslices);
+    const coord_t     py   = part.min.y() + scaled<coord_t>(y);
+    const BoundingBox strip(Point(part.max.x() - scaled<coord_t>(3.), py - scaled<coord_t>(0.01)), Point(part.max.x() + scaled<coord_t>(1.), py + scaled<coord_t>(0.01)));
+    std::vector<std::pair<coord_t, int>> crossings;
+    for (const LayerRegion *region : layer.regions())
+        for (const ExtrusionEntity *entity : region->perimeters.flatten().entities)
+            for (const Polyline &piece : intersection_pl(entity->as_polylines(), strip.polygon()))
+                crossings.emplace_back(piece.first_point().x(), entity->inset_idx);
+    std::sort(crossings.begin(), crossings.end());
+    std::vector<int> insets;
+    for (auto it = crossings.rbegin(); it != crossings.rend(); ++ it)
+        insets.push_back(it->second);
+    return insets;
+}
+
+Polylines wall_polylines(const Layer &layer)
+{
+    Polylines out;
+    for (const LayerRegion *region : layer.regions())
+        append(out, region->perimeters.as_polylines());
+    return out;
+}
+
+// The layers, by print_z, whose walls are not the same in both prints.
+std::string layers_with_different_walls(const Print &a, const Print &b)
+{
+    const auto layers_a = a.objects().front()->layers();
+    const auto layers_b = b.objects().front()->layers();
+    if (layers_a.size() != layers_b.size())
+        return "layer count";
+    std::string out;
+    for (size_t i = 0; i < layers_a.size(); ++ i) {
+        const Polylines walls_a = wall_polylines(*layers_a[i]), walls_b = wall_polylines(*layers_b[i]);
+        bool same = walls_a.size() == walls_b.size();
+        for (size_t k = 0; same && k < walls_a.size(); ++ k)
+            same = walls_a[k].points == walls_b[k].points;
+        if (! same)
+            out += std::to_string(layers_a[i]->print_z) + " ";
+    }
+    return out;
+}
+
+// The area in mm^2 of the layer's slices that neither the walls nor the infill cover.
+double unfilled_area_mm2(const Layer &layer)
+{
+    Polygons covered;
+    for (const Polygons &wall : footprints(wall_paths(layer)))
+        append(covered, wall);
+    for (const LayerRegion *region : layer.regions())
+        append(covered, to_polygons(region->fill_expolygons));
+    // The seams between beads and fill, closed over by rounding and the bead ends, do not count.
+    return area(opening_ex(diff_ex(layer.lslices, union_ex(covered)), scaled<float>(0.05))) * SCALING_FACTOR * SCALING_FACTOR;
+}
+
+// The area in mm^2 the walls and the infill, without its overlap with the walls, both cover.
+double walls_under_infill_mm2(const Layer &layer)
+{
+    Polygons walls;
+    for (const Polygons &wall : footprints(wall_paths(layer)))
+        append(walls, wall);
+    return area(opening_ex(intersection_ex(union_ex(walls), unfilled_area(layer)), scaled<float>(0.02))) * SCALING_FACTOR * SCALING_FACTOR;
+}
+
+// The shortest open wall of the layer in mm.
+double shortest_open_wall(const Layer &layer)
+{
+    double shortest = std::numeric_limits<double>::max();
+    for (const LayerRegion *region : layer.regions())
+        for (const ExtrusionEntity *entity : region->perimeters.flatten().entities)
+            if (! entity->is_loop())
+                shortest = std::min(shortest, unscaled<double>(total_length(entity->as_polylines())));
+    return shortest;
+}
+
+// Outer walls of the layer that are loops, and that are not.
+std::pair<size_t, size_t> outer_walls(const Layer &layer)
+{
+    std::pair<size_t, size_t> out { 0, 0 };
+    for (const LayerRegion *region : layer.regions())
+        for (const ExtrusionEntity *entity : region->perimeters.flatten().entities)
+            if (entity->role() == erExternalPerimeter)
+                ++ (entity->is_loop() ? out.first : out.second);
+    return out;
+}
+
+} // namespace
+
+// The top surface takes one wall in the zone, on the taper and on the part. The walls of the zone's x = 20 side are under
+// the slab from y = 10 on, so there the band keeps all of them, as it does on the layers below.
+TEST_CASE("Only one wall on top surfaces leaves a tapered wall one wall on a top surface and all its walls elsewhere", "[Perimeters][WallTaper]")
+{
+    const double      top_surface_expansion = GENERATE(0., 2.);
+    const std::string wall_sequence = GENERATE("inner wall/outer wall", "outer wall/inner wall", "inner-outer-inner wall");
+    const bool        precise_outer_wall = GENERATE(false, true);
+    CAPTURE(top_surface_expansion, wall_sequence, precise_outer_wall);
+
+    Print print, off_print;
+    Model model, off_model;
+    for (const bool one_wall : { true, false }) {
+        DynamicPrintConfig config = one_wall_top_taper_config(one_wall);
+        config.set_deserialize_strict({ { "top_surface_expansion", top_surface_expansion }, { "wall_sequence", wall_sequence },
+                                        { "precise_outer_wall", precise_outer_wall } });
+        part_with_ledge(one_wall ? print : off_print, one_wall ? model : off_model, config, wall_taper_modifier_config());
+    }
+    CHECK(perimeter_warnings(print).empty());
+
+    const Layer *layer = layer_at(print, taper_ledge_z);
+    const Layer *off   = layer_at(off_print, taper_ledge_z);
+    REQUIRE(layer != nullptr);
+    REQUIRE(off != nullptr);
+    // The zone, the taper, which is about 4.1mm long, and the part.
+    REQUIRE(walls_across_side(*off, 17.5) == 4);
+    REQUIRE(walls_across_side(*off, 13.3) >= 3);
+    REQUIRE(walls_across_side(*off, 5.) == 2);
+    CHECK(walls_across_side(*layer, 17.5) == 1);
+    CHECK(walls_across_side(*layer, 13.3) == 1);
+    CHECK(walls_across_side(*layer, 5.) == 1);
+    // The zone's side is cut where the top surface ends.
+    const std::vector<int> band { 0, 1, 2, 3 };
+    CHECK(insets_across_x_side(*layer, 8.) == std::vector<int>{ 0 });
+    CHECK(insets_across_x_side(*layer, 11.) == band);
+    CHECK(insets_across_x_side(*layer, 15.) == band);
+
+    CHECK(outer_walls(*layer) == std::make_pair(size_t(1), size_t(0)));
+    CHECK(shortest_open_wall(*layer) >= std::min(taper_wall_spacing, shortest_open_wall(*off)));
+
+    // No other layer has a top surface under the slab. The topmost one has the slab's.
+    CHECK(layers_with_different_walls(print, off_print) == std::to_string(taper_ledge_z) + " " + std::to_string(taper_topmost_z) + " ");
+}
+
+// The infill takes the area the cut walls leave, up to the walls kept.
+TEST_CASE("Over a top surface with one wall the infill takes the place of a tapered wall's other walls", "[Perimeters][WallTaper]")
+{
+    const double      top_surface_expansion = GENERATE(0., 2.);
+    const int         zone_loops = GENERATE(0, 1, 4, 6);
+    CAPTURE(top_surface_expansion, zone_loops);
+
+    Print print, off_print;
+    Model model, off_model;
+    for (const bool one_wall : { true, false }) {
+        DynamicPrintConfig config = one_wall_top_taper_config(one_wall, zone_loops == 0 ? 3 : 2);
+        config.set_deserialize_strict({ { "top_surface_expansion", top_surface_expansion } });
+        part_with_ledge(one_wall ? print : off_print, one_wall ? model : off_model, config,
+                        wall_modifier_config({ { "wall_loops", zone_loops }, { "wall_thickness_transition", "taper" }, { "wall_transition_taper_ratio", 5. } }));
+    }
+    const Layer *layer = layer_at(print, taper_ledge_z);
+    const Layer *off   = layer_at(off_print, taper_ledge_z);
+    REQUIRE(layer != nullptr);
+    REQUIRE(off != nullptr);
+    const double gap = unfilled_area_mm2(*layer), off_gap = unfilled_area_mm2(*off);
+    const double overlap = walls_under_infill_mm2(*layer), off_overlap = walls_under_infill_mm2(*off);
+    CAPTURE(gap, off_gap, overlap, off_overlap);
+    // Within a few beads' area of what the band leaves with the option off.
+    CHECK(gap < off_gap + 4. * taper_wall_width * taper_wall_width);
+    CHECK(overlap < off_overlap + 4. * taper_wall_width * taper_wall_width);
+
+    // The infill starts inside the one wall.
+    if (zone_loops > 0) {
+        CHECK_THAT(depth_from_side(*layer, unfilled_area(*layer), 17.5), Catch::Matchers::WithinAbs(taper_wall_width, 0.1));
+        CHECK_THAT(depth_from_side(*layer, unfilled_area(*layer), 13.3), Catch::Matchers::WithinAbs(taper_wall_width, 0.1));
+    }
+}
+
+// The topmost layer is all top surface, so wherever there are walls there is one.
+TEST_CASE("Only one wall on top surfaces leaves the topmost layer of a tapered wall one wall", "[Perimeters][WallTaper]")
+{
+    const int part_wall_loops = GENERATE(0, 1, 2);
+    CAPTURE(part_wall_loops);
+
+    Print print, stock_print;
+    Model model, stock_model;
+    const DynamicPrintConfig config = one_wall_top_taper_config(true, part_wall_loops);
+    part_with_wall_modifier(print, model, config, wall_taper_modifier_config());
+    slice_parts_with_modifiers(stock_print, stock_model, config, wall_parts({ -1 }), {});
+    const Layer *layer = layer_at(print, 2.0);
+    const Layer *below = layer_at(print, 1.8);
+    REQUIRE(layer != nullptr);
+    REQUIRE(below != nullptr);
+    CHECK(walls_across_side(*below, 17.5) == 4);
+    CHECK(walls_across_side(*layer, 17.5) == 1);
+    CHECK(walls_across_side(*layer, 5.) == size_t(std::min(part_wall_loops, 1)));
+    if (part_wall_loops > 0) {
+        // The taper changes nothing there, so the walls are those of the part without it.
+        CHECK_THAT(wall_length_between(*layer, -1., 21.), Catch::Matchers::WithinAbs(wall_length_between(*layer_at(stock_print, 2.0), -1., 21.), 0.01));
+        CHECK(outer_walls(*layer) == std::make_pair(size_t(1), size_t(0)));
+    }
+}
+
+// One wall is a maximum: a zone without walls gets none. The wall ends where it ends with the option off, and the infill
+// reaches the outline.
+TEST_CASE("Only one wall on top surfaces adds no wall to a tapered zone without walls", "[Perimeters][WallTaper]")
+{
+    const double print_z = GENERATE(taper_ledge_z, taper_topmost_z);
+    CAPTURE(print_z);
+
+    Print print, off_print;
+    Model model, off_model;
+    const DynamicPrintConfig no_walls =
+        wall_modifier_config({ { "wall_loops", 0 }, { "wall_thickness_transition", "taper" }, { "wall_transition_taper_ratio", modifier_taper_ratio } });
+    part_with_ledge(print, model, one_wall_top_taper_config(true, 3), no_walls);
+    part_with_ledge(off_print, off_model, one_wall_top_taper_config(false, 3), no_walls);
+    CHECK(perimeter_warnings(print).empty());
+    const Layer *layer = layer_at(print, print_z);
+    const Layer *off   = layer_at(off_print, print_z);
+    REQUIRE(layer != nullptr);
+    REQUIRE(off != nullptr);
+
+    REQUIRE(walls_across_side(*off, 5.) == 3);
+    CHECK(walls_across_side(*layer, 5.) == 1);
+    CHECK(walls_across_side(*layer, 17.5) == 0);
+    // The infill area is measured in the outline less the outer wall's half width past its spacing, 0.0215mm.
+    CHECK(depth_from_side(*layer, unfilled_area(*layer), 17.5) < 0.03);
+    CHECK_THAT(first_x_below(*layer, 1), Catch::Matchers::WithinAbs(17.5, 0.01));
+    // From the part inward, where the last wall across the side ends.
+    auto end_x = [](const Layer &l) {
+        double x = 5.;
+        while (x < 17.5 && walls_across_side(l, x) > 0)
+            x += 0.05;
+        return x;
+    };
+    CHECK_THAT(end_x(*layer), Catch::Matchers::WithinAbs(end_x(*off), taper_wall_width));
+}
+
+// As with stock walls, the option acts on top surfaces at least min_width_top_surface wide, and only with a top shell.
+TEST_CASE("Only one wall on top surfaces leaves a tapered wall alone where it has no top surface to act on", "[Perimeters][WallTaper]")
+{
+    const int variant = GENERATE(0, 1);
+    CAPTURE(variant);
+
+    Print print, off_print;
+    Model model, off_model;
+    for (const bool one_wall : { true, false }) {
+        DynamicPrintConfig config = one_wall_top_taper_config(one_wall);
+        if (variant == 0)
+            config.set_deserialize_strict({ { "top_shell_layers", 0 } });
+        else
+            // The top surface is 10mm wide.
+            config.set_deserialize_strict({ { "min_width_top_surface", 30. } });
+        part_with_ledge(one_wall ? print : off_print, one_wall ? model : off_model, config, wall_taper_modifier_config());
+    }
+    REQUIRE(walls_across_side(*layer_at(print, taper_ledge_z), 17.5) == 4);
+    CHECK(layers_with_different_walls(print, off_print) == (variant == 0 ? std::string() : std::to_string(taper_topmost_z) + " "));
+}
+
+// Interface shells count a layer's surfaces under another region as top. The regions of a tapered wall share their
+// walls, so those are top surfaces only where nothing is above them.
+TEST_CASE("Only one wall on top surfaces keeps a tapered wall under its own regions with interface shells", "[Perimeters][WallTaper]")
+{
+    Print print, off_print;
+    Model model, off_model;
+    for (const bool one_wall : { true, false }) {
+        DynamicPrintConfig config = one_wall_top_taper_config(one_wall);
+        config.set_deserialize_strict({ { "interface_shells", 1 } });
+        part_with_ledge(one_wall ? print : off_print, one_wall ? model : off_model, config, wall_taper_modifier_config());
+    }
+    CHECK(walls_across_side(*layer_at(print, taper_ledge_z), 17.5) == 1);
+    CHECK(layers_with_different_walls(print, off_print) == std::to_string(taper_ledge_z) + " " + std::to_string(taper_topmost_z) + " ");
+}
+
+// Where the modifier's region takes only one wall on top surfaces from does not matter.
+TEST_CASE("A tapered wall with only one wall on top surfaces validates and slices without an error or warning", "[Perimeters][WallTaper]")
+{
+    const bool explicit_on_modifier = GENERATE(false, true);
+    const int  modifier_wall_loops  = GENERATE(0, 1, 4);
+    CAPTURE(explicit_on_modifier, modifier_wall_loops);
+
+    DynamicPrintConfig config = one_wall_top_taper_config(true);
+    // Resetting the extruder at each layer keeps relative extrusion from failing validation for its own reason.
+    config.set_deserialize_strict({ { "layer_change_gcode", "G92 E0" } });
+    DynamicPrintConfig modifier = wall_taper_modifier_config();
+    modifier.set_deserialize_strict({ { "wall_loops", modifier_wall_loops } });
+    if (explicit_on_modifier)
+        modifier.set_deserialize_strict({ { "only_one_wall_top", 1 } });
+    Print print;
+    Model model;
+    part_with_ledge(print, model, config, modifier);
+    std::vector<StringObjectException> warnings;
+    CHECK(print.validate(&warnings).string.empty());
+    std::string text;
+    for (const StringObjectException &warning : warnings)
+        text += warning.string + "\n";
+    CAPTURE(text);
+    CHECK_THAT(text, ! Catch::Matchers::ContainsSubstring("wall"));
+    CHECK(perimeter_warnings(print).empty());
+    CHECK(walls_across_side(*layer_at(print, taper_ledge_z), 17.5) == size_t(std::min(modifier_wall_loops, 1)));
 }

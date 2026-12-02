@@ -86,6 +86,8 @@ wall narrower than three outer walls, which leaves no room for the inner walls o
 outer walls run more than a tenth of an outer wall width away from the full pass's, for more than a wall width
 outside the top surface, the full pass's outer walls and the area inside them are used instead.
 
+A tapered wall is cut with the same clip, see [wall-taper.md](wall-taper.md).
+
 ## Constraints
 
 - A kept inner wall is never under the top fill; a wall that grazes the top has the fill routed around it.
