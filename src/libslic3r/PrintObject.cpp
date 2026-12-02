@@ -686,8 +686,20 @@ void PrintObject::make_perimeters()
     // Orca: the walls of modifiers with the Taper transition follow the object's thickness field, see WallBand.hpp.
     // Only Arachne walls follow it, and spiral vase mode builds none, see wall_taper_active() and LayerRegion::make_perimeters().
     std::shared_ptr<const WallThicknessField> wall_thickness_field;
-    if (wall_taper_active(m_print->config(), m_config))
-        wall_thickness_field = build_wall_thickness_field(*this);
+    if (wall_taper_active(m_print->config(), m_config)) {
+        std::set<WallTaperCut> cuts;
+        wall_thickness_field = build_wall_thickness_field(*this, &cuts);
+        for (const WallTaperCut &cut : cuts)
+            this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL, cut.negative ?
+                // TRN: %1% is the name of a modifier, %2% the name of an object. A tapered wall is the value "Tapered wall (no inner loops)" of the
+                // setting "Wall thickness transition". A negative volume is a volume type that is cut from the object.
+                Slic3r::format(_u8L("The tapered wall of modifier %1% of object %2% does not apply to the walls around negative volumes. "
+                                    "They keep the wall count of the part."), cut.modifier->name, this->model_object()->name) :
+                // TRN: %1% is the name of a modifier, %2% the name of an object. A tapered wall is the value "Tapered wall (no inner loops)" of the
+                // setting "Wall thickness transition".
+                Slic3r::format(_u8L("The tapered wall of modifier %1% of object %2% does not apply to the walls around other modifiers with their own walls. "
+                                    "They keep the wall count of the part."), cut.modifier->name, this->model_object()->name));
+    }
     m_print->throw_if_canceled();
 
     BOOST_LOG_TRIVIAL(debug) << "Generating perimeters in parallel - start";

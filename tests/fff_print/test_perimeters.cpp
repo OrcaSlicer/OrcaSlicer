@@ -3619,6 +3619,44 @@ TEST_CASE("Away from its zones the walls of nested tapered modifiers covering th
     CHECK(at.size() == 2);
 }
 
+// The taper is measured on the part's own mesh, so the walls around what is cut from it are not tapered.
+TEST_CASE("Volumes cut from the walls within reach of a taper are reported", "[Perimeters][WallTaper]")
+{
+    const std::string negative = "around negative volumes", modifiers = "around other modifiers with their own walls";
+    struct Variant { const char *name; ModelVolumeType type; DynamicPrintConfig config; Vec3d min; Vec3d max; std::string warning; };
+    const ModelVolumeType NEGATIVE = ModelVolumeType::NEGATIVE_VOLUME, MODIFIER = ModelVolumeType::PARAMETER_MODIFIER;
+    const std::vector<Variant> variants {
+        { "negative volume in the zone", NEGATIVE, {}, Vec3d(16., 9., -1.), Vec3d(17., 11., 3.), negative },
+        { "negative volume on the taper", NEGATIVE, {}, Vec3d(10., 9., -1.), Vec3d(11., 11., 3.), negative },
+        { "negative volume out of reach", NEGATIVE, {}, Vec3d(1., 9., -1.), Vec3d(3., 11., 3.), {} },
+        { "negative volume touching the part", NEGATIVE, {}, Vec3d(16., -3., -1.), Vec3d(17., 0., 3.), {} },
+        { "Default modifier on the taper", MODIFIER, walls_of(3), Vec3d(10., 9., -1.), Vec3d(11., 11., 3.), modifiers },
+        { "Default modifier out of reach", MODIFIER, walls_of(3), Vec3d(1., 9., -1.), Vec3d(3., 11., 3.), {} },
+        { "Default modifier outside the part", MODIFIER, walls_of(3), Vec3d(16., -3., -1.), Vec3d(17., -1., 3.), {} },
+        { "modifier with the part's walls on the taper", MODIFIER, walls_of(2), Vec3d(10., 9., -1.), Vec3d(11., 11., 3.), {} },
+    };
+    const size_t   idx     = GENERATE(range(0, 8));
+    REQUIRE(variants.size() == 8);
+    const Variant &variant = variants[idx];
+    CAPTURE(variant.name);
+
+    Print print;
+    Model model;
+    // The taper reaches x = 15 - 8.2 = 6.8.
+    slice_parts_with_modifiers(print, model, wall_taper_config("arachne"), wall_parts({ -1 }), { modifier_box(15., 25., taper_to(4)) }, [&variant](ModelObject &object) {
+        object.volumes.back()->name = "taper";
+        object.name                 = "plate";
+        object.add_volume(box_mesh(variant.min, variant.max), variant.type, false)->config.apply(variant.config);
+    });
+    const std::string warnings = perimeter_warnings(print);
+    if (variant.warning.empty())
+        CHECK(warnings.empty());
+    else {
+        CHECK_THAT(warnings, Catch::Matchers::ContainsSubstring("modifier taper of object plate"));
+        CHECK_THAT(warnings, Catch::Matchers::ContainsSubstring(variant.warning));
+    }
+}
+
 // A modifier merged into the part's walls with an option that adds walls, which neither the part nor the tapered modifier has.
 TEST_CASE("The walls of a taper do not take extra walls from another modifier of denser infill", "[Perimeters][WallTaper]")
 {

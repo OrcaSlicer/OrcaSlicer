@@ -42,6 +42,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <memory>
+#include <optional>
 #include <vector>
 
 #include <admesh/stl.h>
@@ -144,6 +145,9 @@ public:
     // Whether any zone or its taper may reach into the box, for queries at the height z. If not, every point in it gets the
     // caller's default, and a layer or contour within it can be skipped.
     bool may_affect(const BoundingBoxf3 &box, int region = -1, double z = 0.) const;
+
+    // The box the zone of this index and its taper lie in, none if the zone is not active.
+    std::optional<BoundingBoxf3> reach(size_t zone) const;
 
     // The largest thickness over the active zones and their tapers, max(N0, N1) * w. The caller's
     // default applies elsewhere.

@@ -17,6 +17,7 @@
 #include "Polygon.hpp"
 #include "Print.hpp"
 #include "PrintConfig.hpp"
+#include "Surface.hpp"
 #include "SurfaceZoneDistance.hpp"
 #include "TriangleMesh.hpp"
 #include "WallThicknessField.hpp"
@@ -32,6 +33,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -181,9 +183,43 @@ double object_max_layer_height(const PrintObject &object)
     return out;
 }
 
+// Adds the cases of volumes within reach of the taper that cut its walls. The reach is a box around the zone, and so are
+// the cuts, so a cut near the taper that it does not quite reach is reported as well.
+void find_cuts(const PrintObject &object, const TaperHost &taper, const WallTaperZone &zone, const BoundingBoxf3 &reach, std::set<WallTaperCut> &cuts)
+{
+    BoundingBoxf3 part_box = bounding_box(sliced_volume_mesh(object, *taper.part));
+    // Touching boxes do not count.
+    auto within_reach = [&reach, &part_box](const BoundingBoxf3 &box) {
+        return ((reach.max.cwiseMin(part_box.max).cwiseMin(box.max) - reach.min.cwiseMax(part_box.min).cwiseMax(box.min)).array() > EPSILON).all();
+    };
+    auto shares_walls = [&zone](const PrintRegion &region, const t_layer_height_range &range) {
+        return std::any_of(zone.regions.begin(), zone.regions.end(), [&](const WallTaperRegion &r) {
+            return r.region == region.print_object_region_id() && r.z_min == range.first; });
+    };
+    auto has_slices_within_reach = [&](const PrintRegion &region, const t_layer_height_range &range) {
+        return std::any_of(object.layers().begin(), object.layers().end(), [&](const Layer *layer) {
+            if (layer->slice_z < range.first || layer->slice_z >= range.second || layer->slice_z < reach.min.z() || layer->slice_z > reach.max.z())
+                return false;
+            const BoundingBox box = get_extents(layer->get_region(region.print_object_region_id())->slices.surfaces);
+            return box.defined && within_reach(BoundingBoxf3(to_3d(unscaled(box.min), layer->slice_z - layer->height), to_3d(unscaled(box.max), layer->slice_z + layer->height)));
+        });
+    };
+    for (const PrintObjectRegions::LayerRangeRegions &range : object.shared_regions()->layer_ranges)
+        for (size_t i = 0; i < range.volume_regions.size(); ++ i) {
+            const PrintObjectRegions::VolumeRegion &cut = range.volume_regions[i];
+            if (cut.model_volume->is_negative_volume()) {
+                if (within_reach(bounding_box(sliced_volume_mesh(object, *cut.model_volume))))
+                    cuts.insert({ taper.modifier, true });
+            } else if (cut.parent >= 0 && range.volume_regions[range.part_of(int(i))].model_volume == taper.part &&
+                       shares_walls(*range.volume_regions[cut.parent].region, range.layer_height_range) &&
+                       ! shares_walls(*cut.region, range.layer_height_range) && has_slices_within_reach(*cut.region, range.layer_height_range))
+                cuts.insert({ taper.modifier, false });
+        }
+}
+
 } // namespace
 
-std::shared_ptr<const WallThicknessField> build_wall_thickness_field(const PrintObject &object)
+std::shared_ptr<const WallThicknessField> build_wall_thickness_field(const PrintObject &object, std::set<WallTaperCut> *cuts)
 {
     // One zone per modifier, part and volume whose walls the modifier shares. A modifier nested in another one has a region
     // over the outer modifier's and one over the part's; both share the same walls, and the latter comes later and wins, so
@@ -205,6 +241,7 @@ std::shared_ptr<const WallThicknessField> build_wall_thickness_field(const Print
 
     std::vector<const ModelVolume*>   parts;
     std::vector<indexed_triangle_set> part_meshes;
+    std::vector<TaperHost>            tapers;
     std::vector<WallTaperZone>        zones;
     for (const auto &[taper, region] : modifier_regions) {
         const auto it_part = std::find(parts.begin(), parts.end(), taper.part);
@@ -219,9 +256,13 @@ std::shared_ptr<const WallThicknessField> build_wall_thickness_field(const Print
             parts.emplace_back(taper.part);
             part_meshes.emplace_back(sliced_volume_mesh(object, *taper.part));
         }
+        tapers.emplace_back(taper);
         zones.emplace_back(std::move(zone));
     }
 
+    // TODO: the distance is measured on the part's own mesh, so the walls around holes cut by negative volumes, a valid use that
+    // is not handled yet, and around modifiers with walls of their own keep the part's wall count, also inside the zone. To
+    // handle them, measure on the part minus the volumes cut from its wall group. Until then they are reported in `cuts`.
     const PrintObjectConfig &config = object.config();
     WallThicknessFieldParams params;
     // The thicknesses are multiples of the spacing of the inner walls, as Arachne lays them.
@@ -232,7 +273,12 @@ std::shared_ptr<const WallThicknessField> build_wall_thickness_field(const Print
     params.surface_tolerance = WallThicknessField::contour_offset_fraction * params.bead_width +
         std::max({ config.elefant_foot_compensation.value, std::abs(config.xy_contour_compensation.value),
                    std::abs(config.xy_hole_compensation.value), 0.5 * object_max_layer_height(object) });
-    return WallThicknessField::build(part_meshes, zones, params);
+    std::shared_ptr<const WallThicknessField> field = WallThicknessField::build(part_meshes, zones, params);
+    if (field && cuts != nullptr)
+        for (size_t i = 0; i < zones.size(); ++ i)
+            if (const std::optional<BoundingBoxf3> reach = field->reach(i); reach)
+                find_cuts(object, tapers[i], zones[i], *reach, *cuts);
+    return field;
 }
 
 std::optional<WallBandPaths> wall_band_paths(const PerimeterGenerator &generator, const ExPolygons &island, const Arachne::WallToolPathsParams &params)

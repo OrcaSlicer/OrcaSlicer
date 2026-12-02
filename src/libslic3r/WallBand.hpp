@@ -18,6 +18,8 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <set>
+#include <tuple>
 #include <vector>
 
 namespace Slic3r {
@@ -105,9 +107,20 @@ struct WallBand
 // so the caller can take the stock wall path unchanged.
 std::optional<WallBand> build_wall_band(const ExPolygon &island, const WallThicknessSampler &thickness, const WallBandParams &params);
 
+// A case of volumes that cut the walls a modifier tapers, around which the walls are not tapered: negative volumes, or else
+// modifiers with walls of their own.
+struct WallTaperCut
+{
+    const ModelVolume *modifier;
+    bool               negative;
+
+    bool operator<(const WallTaperCut &rhs) const { return std::tie(modifier, negative) < std::tie(rhs.modifier, rhs.negative); }
+};
+
 // The thickness field of the object, fed by every modifier whose region shares the walls of the region it modifies over a
-// taper. nullptr if there is none, or none changes the wall count on the surface of a part.
-std::shared_ptr<const WallThicknessField> build_wall_thickness_field(const PrintObject &object);
+// taper. nullptr if there is none, or none changes the wall count on the surface of a part. Adds the cuts within reach of the
+// tapers to `cuts` if given.
+std::shared_ptr<const WallThicknessField> build_wall_thickness_field(const PrintObject &object, std::set<WallTaperCut> *cuts = nullptr);
 
 // The Arachne transition angle for a band whose taper is at most atan(1 / min_taper_ratio) steep: the configured
 // angle, raised 5 degrees above the taper's, and capped at the option's maximum.

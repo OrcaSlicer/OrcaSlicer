@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <vector>
 
 #include <Eigen/Geometry>
@@ -104,6 +105,14 @@ bool WallThicknessField::may_affect(const BoundingBoxf3 &box, int region, double
     const Eigen::AlignedBox3d query(box.min, box.max);
     return std::any_of(m_zones.begin(), m_zones.end(), [&](const ZoneField &zone) {
         return zone.active() && zone.applies_to(region, z) && zone.distance.reach().intersects(query); });
+}
+
+std::optional<BoundingBoxf3> WallThicknessField::reach(size_t zone) const
+{
+    if (! m_zones[zone].active())
+        return std::nullopt;
+    const Eigen::AlignedBox3d &box = m_zones[zone].distance.reach();
+    return BoundingBoxf3(box.min(), box.max());
 }
 
 double WallThicknessField::max_thickness() const
