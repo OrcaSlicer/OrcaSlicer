@@ -17,7 +17,6 @@
 #include "Polygon.hpp"
 #include "Print.hpp"
 #include "PrintConfig.hpp"
-#include "Surface.hpp"
 #include "SurfaceZoneDistance.hpp"
 #include "TriangleMesh.hpp"
 #include "WallThicknessField.hpp"
@@ -77,12 +76,8 @@ std::optional<WallBand> build_wall_band(const ExPolygon &island, const WallThick
     for (size_t idx = 0; idx <= resampled.holes.size(); ++ idx) {
         Polygon &poly = idx == 0 ? resampled.contour : resampled.holes[idx - 1];
         poly.points   = resample_polygon(poly.points, spacing);
-        if (poly.points.size() < 3)
-            return std::nullopt;
         const std::vector<WallThicknessSample> samples = thickness(poly.points, vertex_normals(poly.points));
         assert(samples.size() == poly.points.size());
-        if (samples.size() != poly.points.size())
-            return std::nullopt;
         std::vector<float> &ds = deltas.emplace_back();
         ds.reserve(samples.size());
         for (const WallThicknessSample &sample : samples) {
@@ -135,6 +130,40 @@ struct TaperHost
     bool operator<(const TaperHost &rhs) const { return std::tie(modifier, part, host) < std::tie(rhs.modifier, rhs.part, rhs.host); }
 };
 
+// The regions that share walls tapered from the wall count of `key` in each height range, for the host's walls: those of the
+// host there, if they have that count, and painted copies of them, which have walls of their own.
+std::vector<WallTaperRegion> taper_regions(const PrintObject &object, const TaperHost &taper, const TaperKey &key)
+{
+    std::vector<WallTaperRegion> out;
+    for (const PrintObjectRegions::LayerRangeRegions &range : object.shared_regions()->layer_ranges) {
+        // By print_object_region_id().
+        std::vector<char> shares(object.num_printing_regions(), 0);
+        for (size_t i = 0; i < range.volume_regions.size(); ++ i) {
+            const PrintObjectRegions::VolumeRegion &host = range.volume_regions[i];
+            // Extra walls rule the taper out where the modifier is, see decide_tapers(), and where only its taper reaches.
+            if (host.model_volume != taper.host || range.volume_regions[range.part_of(int(i))].model_volume != taper.part ||
+                host.region->wall_group_loops() != key.wall_root || host.region->taper_key().apart != key.apart ||
+                alternates_extra_wall(host.region->config()) || adds_walls_on_overhangs(host.region->config()))
+                continue;
+            for (size_t id = 0; id < shares.size(); ++ id) {
+                const PrintRegion &region = object.printing_region(id);
+                if (region.gradient_volume_id() == host.region->gradient_volume_id() && Layer::is_perimeter_compatible(*object.print(), *host.region, region))
+                    shares[id] = 1;
+            }
+        }
+        for (const PrintObjectRegions::PaintedRegion &painted : range.painted_regions)
+            if (shares[range.volume_regions[painted.parent].region->print_object_region_id()])
+                shares[painted.region->print_object_region_id()] = 1;
+        for (const PrintObjectRegions::FuzzySkinPaintedRegion &painted : range.fuzzy_skin_painted_regions)
+            if (shares[painted.parent_print_object_region_id(range)])
+                shares[painted.region->print_object_region_id()] = 1;
+        for (size_t id = 0; id < shares.size(); ++ id)
+            if (shares[id])
+                out.push_back({ int(id), range.layer_height_range.first, range.layer_height_range.second });
+    }
+    return out;
+}
+
 // The volume's mesh in the frame the layers were sliced in, see PrintObjectSlice.cpp.
 indexed_triangle_set sliced_volume_mesh(const PrintObject &object, const ModelVolume &volume)
 {
@@ -185,6 +214,7 @@ std::shared_ptr<const WallThicknessField> build_wall_thickness_field(const Print
         zone.base_wall_loops = region->taper_key().wall_base;
         zone.wall_loops      = region->config().wall_loops.value;
         zone.taper_ratio     = region->config().wall_transition_taper_ratio.value;
+        zone.regions         = taper_regions(object, taper, region->taper_key());
         if (it_part == parts.end()) {
             parts.emplace_back(taper.part);
             part_meshes.emplace_back(sliced_volume_mesh(object, *taper.part));
@@ -205,49 +235,30 @@ std::shared_ptr<const WallThicknessField> build_wall_thickness_field(const Print
     return WallThicknessField::build(part_meshes, zones, params);
 }
 
-std::optional<WallBandPaths> wall_band_paths(const PerimeterGenerator &generator, const Surface &surface, const ExPolygons &island,
-                                             const Arachne::WallToolPathsParams &params)
+std::optional<WallBandPaths> wall_band_paths(const PerimeterGenerator &generator, const ExPolygons &island, const Arachne::WallToolPathsParams &params)
 {
     const WallThicknessField *field = generator.wall_thickness_field;
     if (field == nullptr || island.empty())
         return std::nullopt;
     const PrintRegionConfig &config = *generator.config;
+    // Only one wall on first layer keeps its one wall. It acts only with a bottom shell, as in process_arachne().
+    if (config.only_one_wall_first_layer && config.bottom_shell_layers.value > 0 && generator.layer_id == generator.object_config->raft_layers)
+        return std::nullopt;
+    // The regions sharing the island's walls, all of them in a zone's regions or none.
+    const PrintRegion &group  = generator.compatible_regions->front()->region();
+    const int          region = group.print_object_region_id();
     const BoundingBox extents = get_extents(island);
     // A box needs some height to be defined: the layer's.
     if (! field->may_affect(BoundingBoxf3(Vec3d(unscaled(extents.min.x()), unscaled(extents.min.y()), generator.slice_z - 0.5 * generator.layer_height),
-                                          Vec3d(unscaled(extents.max.x()), unscaled(extents.max.y()), generator.slice_z + 0.5 * generator.layer_height))))
+                                          Vec3d(unscaled(extents.max.x()), unscaled(extents.max.y()), generator.slice_z + 0.5 * generator.layer_height)), region, generator.slice_z))
         return std::nullopt;
-
-    // Wall paths the band does not support yet, see WallBand.hpp. Only one wall on top surfaces is not among them:
-    // the band wins, and process_arachne() skips the one-wall-top second pass for an island with a band. The
-    // options act only with the shell or infill they apply to, as in PerimeterGenerator::process_arachne(). An
-    // island within reach of a zone that takes one keeps the stock walls, which the object reports.
-    unsigned skip = 0;
-    if (config.only_one_wall_first_layer && config.bottom_shell_layers.value > 0 && generator.layer_id == generator.object_config->raft_layers)
-        skip |= wbsOnlyOneWallFirstLayer;
-    if (config.alternate_extra_wall && config.sparse_infill_density.value > 0)
-        skip |= wbsAlternateExtraWall;
-    if (config.detect_overhang_wall && config.extra_perimeters_on_overhangs)
-        skip |= wbsExtraWallsOnOverhangs;
-    if (surface.extra_perimeters != 0)
-        skip |= wbsExtraPerimeters;
-    if (skip != 0) {
-        field->note_skipped(skip);
-        return std::nullopt;
-    }
 
     // The field's thicknesses are multiples of its bead width, the band's of the layer's.
     const double w            = field->bead_width();
     const double layer_w      = generator.perimeter_flow.spacing();
     const double to_layer     = layer_w / w;
-    // The walls where no zone reaches are the part's, but the generator's config is a modifier's if it covers the
-    // whole cross-section.
-    int base_loops = config.wall_loops.value;
-    if (generator.compatible_regions != nullptr)
-        for (const LayerRegion *layer_region : *generator.compatible_regions)
-            if (&layer_region->region().config() == &config && layer_region->region().taper_key().wall_base >= 0)
-                base_loops = layer_region->region().taper_key().wall_base;
-    const double default_base = base_loops * w;
+    // Where no zone reaches the group has the walls it shares, also where a modifier covers the whole cross-section.
+    const double default_base = group.wall_group_loops() * w;
     // Brick bond: the taper moves by a quarter of a drop spacing towards the zone on even layers, away on odd ones.
     const double shift = generator.layer_id % 2 == 0 ? 0.25 : -0.25;
     const WallThicknessSampler sampler = [&](const Points &points, const std::vector<Vec2d> &normals) {
@@ -257,7 +268,7 @@ std::optional<WallBandPaths> wall_band_paths(const PerimeterGenerator &generator
             unscaled_points.emplace_back(unscaled(point));
         std::vector<WallThicknessSample> out;
         out.reserve(points.size());
-        for (const WallThickness &t : field->at_contour(unscaled_points, normals, generator.slice_z, shift, default_base))
+        for (const WallThickness &t : field->at_contour(unscaled_points, normals, generator.slice_z, shift, default_base, region))
             out.push_back({ t.thickness * to_layer, t.base * to_layer });
         return out;
     };

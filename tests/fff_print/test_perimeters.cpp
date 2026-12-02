@@ -3296,12 +3296,21 @@ TEST_CASE("Every wall of a taper band that stops does so between the outer wall 
 
 namespace {
 
+TriangleMesh box_mesh(const Vec3d &min, const Vec3d &max)
+{
+    TriangleMesh mesh = make_cube(max.x() - min.x(), max.y() - min.y(), max.z() - min.z());
+    mesh.translate(min.cast<float>());
+    return mesh;
+}
+
 DynamicPrintConfig taper_to(int loops, std::initializer_list<ConfigBase::SetDeserializeItem> items = {})
 {
     DynamicPrintConfig config = wall_modifier_config({ { "wall_loops", loops }, { "wall_thickness_transition", "taper" }, { "wall_transition_taper_ratio", 10. } });
     config.set_deserialize_strict(items);
     return config;
 }
+
+DynamicPrintConfig walls_of(int loops) { return wall_modifier_config({ { "wall_loops", loops } }); }
 
 // Sets the options from z = 1 up.
 std::function<void(ModelObject&)> upper_range(std::initializer_list<ConfigBase::SetDeserializeItem> items)
@@ -3311,6 +3320,18 @@ std::function<void(ModelObject&)> upper_range(std::initializer_list<ConfigBase::
     range.set_deserialize_strict({ { "layer_height", 0.2 } });
     range.set_deserialize_strict(items);
     return [range](ModelObject &object) { object.layer_config_ranges[{ 1., 2. }].assign_config(range); };
+}
+
+// Paints the side of the part at y = 0, the lowest y of its mesh.
+void paint_front_side(FacetsAnnotation &annotation, const ModelVolume &part, EnforcerBlockerType paint)
+{
+    const indexed_triangle_set &its = part.mesh().its;
+    const float                 front = bounding_box(its).min.y() + 0.01f;
+    TriangleSelector            selector(part.mesh());
+    for (size_t i = 0; i < its.indices.size(); ++ i)
+        if (its.vertices[its.indices[i][0]].y() < front && its.vertices[its.indices[i][1]].y() < front && its.vertices[its.indices[i][2]].y() < front)
+            selector.set_facet(int(i), paint);
+    annotation.set(selector);
 }
 
 // Like wall_taper_config("arachne"), with more filaments.
@@ -3461,4 +3482,156 @@ TEST_CASE("Setting on a modifier the Taper transition its region has from the pr
     print.process();
     REQUIRE(layer_at(print, taper_layer_z) != nullptr);
     CHECK_THAT(buried_wall_length(*layer_at(print, taper_layer_z)), Catch::Matchers::WithinAbs(0., 0.5));
+}
+
+TEST_CASE("Only one wall on first layer keeps its one wall in a taper zone without a warning", "[Perimeters][WallTaper]")
+{
+    DynamicPrintConfig config = wall_taper_config("arachne");
+    config.set_deserialize_strict({ { "only_one_wall_first_layer", 1 }, { "bottom_shell_layers", 3 } });
+    Print print;
+    Model model;
+    part_with_wall_modifier(print, model, config, taper_to(4));
+    const Layer *first = layer_at(print, 0.2), *second = layer_at(print, 0.4);
+    REQUIRE(first != nullptr);
+    REQUIRE(second != nullptr);
+    CHECK(walls_across_side(*first, 17.5) == 1);
+    CHECK(walls_across_side(*second, 17.5) == 4);
+    CHECK(perimeter_warnings(print).empty());
+}
+
+// A taper of 2 * 10 * 0.41 = 8.2 mm along the sides of the part starts at x = 15.
+TEST_CASE("A modifier with walls of its own on the taper of another modifier keeps its wall count", "[Perimeters][WallTaper]")
+{
+    struct Variant { const char *name; DynamicPrintConfig modifier; size_t walls; };
+    const Variant variant = GENERATE(Variant{ "Default with 3 walls", walls_of(3), 3 }, Variant{ "Default with 5 walls", walls_of(5), 5 },
+                                     Variant{ "fallen back for its other wall settings", taper_to(5, { { "outer_wall_speed", "30" } }), 5 });
+    CAPTURE(variant.name);
+    Print print;
+    Model model;
+    slice_parts_with_modifiers(print, model, wall_taper_config("arachne"), wall_parts({ -1 }),
+                               { modifier_box(15., 25., taper_to(4)), modifier_box(7., 13., variant.modifier) });
+    const Layer *layer = layer_at(print, taper_layer_z);
+    REQUIRE(layer != nullptr);
+    for (double x : { 9.6, 10., 10.4 })
+        CHECK(walls_across_side(*layer, x) == variant.walls);
+    CHECK(walls_across_side(*layer, 17.5) == 4);
+}
+
+// The part's walls, shared by the outer modifier, have as many loops as the inner one asks for.
+TEST_CASE("A modifier with the part's wall count nested in a tapered one keeps its wall count and walls its outline", "[Perimeters][WallTaper]")
+{
+    Print print;
+    Model model;
+    slice_parts_with_modifiers(print, model, wall_taper_config("arachne"), wall_parts({ -1 }),
+                               { modifier_box(6., 25., taper_to(4)), modifier_box(11., 25., walls_of(2)) });
+    const Layer *layer = layer_at(print, taper_layer_z);
+    REQUIRE(layer != nullptr);
+    CHECK(walls_across_side(*layer, 8.) == 4);
+    CHECK(walls_across_side(*layer, 16.) == 2);
+    CHECK(buried_wall_length(*layer, 11.) > 2. * 14.);
+}
+
+// The second part stands on the first one, its sides flush with those the walls are tapered on.
+TEST_CASE("A part next to a taper with other walls than the tapered part keeps its wall count", "[Perimeters][WallTaper]")
+{
+    Print print;
+    Model model;
+    slice_parts_with_modifiers(print, model, wall_taper_config("arachne"), wall_parts({ -1 }), { ModifierBox{ 15., 25., -1., 2., taper_to(4) } }, [](ModelObject &object) {
+        object.add_volume(box_mesh(Vec3d(0., 0., 2.), Vec3d(20., 20., 4.)), ModelVolumeType::MODEL_PART, false)->config.apply(walls_of(3));
+    });
+    const Layer *below = layer_at(print, 1.8), *above = layer_at(print, 2.2);
+    REQUIRE(below != nullptr);
+    REQUIRE(above != nullptr);
+    CHECK(walls_across_side(*below, 17.5) == 4);
+    CHECK(walls_across_side(*above, 17.5) == 3);
+}
+
+// The modifier ends at z = 0.8, below the range, with a taper of 8.2 mm on the side above it.
+TEST_CASE("A taper stops at a height range with another wall count of the part", "[Perimeters][WallTaper]")
+{
+    const int upper_loops = GENERATE(2, 3);
+    CAPTURE(upper_loops);
+    Print print;
+    Model model;
+    slice_parts_with_modifiers(print, model, wall_taper_config("arachne"), wall_parts({ -1 }), { ModifierBox{ 8., 25., -1., 0.8, taper_to(6) } },
+                               upper_range({ { "wall_loops", upper_loops }, { "layer_height", 0.1 } }));
+    const Layer *below = layer_at(print, 1.), *above = layer_at(print, 1.5);
+    REQUIRE(below != nullptr);
+    REQUIRE(above != nullptr);
+    CHECK(walls_across_side(*below, 14.) > 4);
+    if (upper_loops == 3)
+        CHECK(walls_across_side(*above, 14.) == 3);
+    else
+        CHECK(walls_across_side(*above, 14.) > 4);
+}
+
+// The painted copy of a region belongs with its parent: that of the part tapers, that of a modifier with walls of its own does
+// not.
+TEST_CASE("Painted regions on a taper have the walls of the regions they were painted over", "[Perimeters][WallTaper]")
+{
+    const std::string paint = GENERATE("multi-material", "fuzzy skin");
+    CAPTURE(paint);
+    DynamicPrintConfig config = multifilament_wall_config(2);
+    if (paint == "fuzzy skin")
+        // Painted all over with a thickness that leaves the walls where they are.
+        config.set_deserialize_strict({ { "fuzzy_skin", "none" }, { "fuzzy_skin_thickness", 0.01 } });
+    Print print;
+    Model model;
+    slice_parts_with_modifiers(print, model, config, wall_parts({ -1 }), { modifier_box(12., 25., taper_to(4)), modifier_box(4., 9., walls_of(5)) },
+                               [&paint](ModelObject &object) {
+                                   ModelVolume &part = *object.volumes.front();
+                                   if (paint == "fuzzy skin")
+                                       paint_front_side(part.fuzzy_skin_facets, part, EnforcerBlockerType::FUZZY_SKIN);
+                                   else
+                                       paint_front_side(part.mmu_segmentation_facets, part, EnforcerBlockerType::Extruder2);
+                               });
+    const Layer *layer = layer_at(print, taper_layer_z);
+    REQUIRE(layer != nullptr);
+    size_t painted = 0;
+    for (const LayerRegion *region : layer->regions())
+        painted += ! region->slices.empty() && (paint == "fuzzy skin" ? region->region().config().fuzzy_skin.value == FuzzySkinType::All :
+                                                                        region->region().config().outer_wall_filament_id.value == 2);
+    REQUIRE(painted > 0);
+    CHECK(walls_across_side(*layer, 14.) == 4);
+    CHECK(walls_across_side(*layer, 6.5) == 5);
+}
+
+// Both modifiers cover the part from z = 0.5 up, so that only the inner one's region is left there. A hole through it, away
+// from the zones on the part's outside, has the walls the part has, not those of the outer modifier.
+TEST_CASE("Away from its zones the walls of nested tapered modifiers covering the part have the part's wall count", "[Perimeters][WallTaper]")
+{
+    Print print;
+    Model model;
+    slice_parts_with_modifiers(print, model, wall_taper_config("arachne"), wall_parts({ -1 }),
+                               { ModifierBox{ -5., 25., 0.5, 3., taper_to(4) }, ModifierBox{ -5., 25., 0.5, 3., taper_to(6) } }, [](ModelObject &object) {
+                                   object.add_volume(box_mesh(Vec3d(9., 9., -1.), Vec3d(11., 11., 3.)), ModelVolumeType::NEGATIVE_VOLUME, false);
+                               });
+    const Layer *layer = layer_at(print, taper_layer_z);
+    REQUIRE(layer != nullptr);
+    CHECK(walls_across_side(*layer, 5.) == 6);
+    // From the hole at x = 11 to x = 14, at the height of its middle.
+    const BoundingBox   part = get_extents(layer->lslices);
+    const BoundingBox   strip(part.min + Point::new_scale(11., 9.99), part.min + Point::new_scale(14., 10.01));
+    std::vector<double> at;
+    for (const LayerRegion *region : layer->regions())
+        for (const Polyline &piece : intersection_pl(region->perimeters.as_polylines(), strip.polygon()))
+            at.emplace_back(unscaled<double>(piece.first_point().x()));
+    CHECK(at.size() == 2);
+}
+
+// A modifier merged into the part's walls with an option that adds walls, which neither the part nor the tapered modifier has.
+TEST_CASE("The walls of a taper do not take extra walls from another modifier of denser infill", "[Perimeters][WallTaper]")
+{
+    Print print;
+    Model model;
+    slice_parts_with_modifiers(print, model, wall_taper_config("arachne"), wall_parts({ -1 }),
+                               { modifier_box(15., 25., taper_to(4)),
+                                 modifier_box(-5., 3., wall_modifier_config({ { "wall_loops", 2 }, { "alternate_extra_wall", 1 }, { "sparse_infill_density", "40%" } })) });
+    for (const double z : { 0.8, 1.0 }) {
+        const Layer *layer = layer_at(print, z);
+        REQUIRE(layer != nullptr);
+        CAPTURE(z);
+        CHECK(walls_across_side(*layer, 17.5) == 4);
+        CHECK(walls_across_side(*layer, 4.5) == 2);
+    }
 }

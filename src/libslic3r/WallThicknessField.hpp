@@ -37,10 +37,9 @@
 // The part and modifier meshes have to be closed and consistently oriented: whether a point is in
 // the zone is decided by winding numbers. A zone narrower than about w/2 may be missed.
 //
-// The field is built once per object and only queried afterwards; the one thing a query writes is the
-// note_skipped() flags.
+// The field is built once per object and only queried afterwards.
 
-#include <atomic>
+#include <algorithm>
 #include <cstddef>
 #include <memory>
 #include <vector>
@@ -53,6 +52,14 @@
 namespace Slic3r {
 
 class BoundingBoxf3;
+
+// A print region, by print_object_region_id(), over a range of heights.
+struct WallTaperRegion
+{
+    int    region { -1 };
+    double z_min { 0. };
+    double z_max { 0. };
+};
 
 // One Taper modifier's piece on one part.
 struct WallTaperZone
@@ -68,6 +75,8 @@ struct WallTaperZone
     int                  wall_loops { 0 };
     // rho, mm of taper per mm of wall thickness changed. A zone is ignored unless this is positive.
     double               taper_ratio { 10. };
+    // The regions whose islands the zone and its taper apply to.
+    std::vector<WallTaperRegion> regions;
 };
 
 struct WallThicknessFieldParams
@@ -94,7 +103,8 @@ struct WallThickness
 // to be the frame of the layer slices, so that a point of a layer's contour, with the layer's
 // slice_z as its Z, lies on a part mesh.
 //
-// Immutable once built, apart from the note_skipped() flags: any number of threads may query it concurrently.
+// Immutable once built: any number of threads may query it concurrently. The queries take the region an island belongs to, and
+// only the zones that apply to it count; all of them for the default, no region.
 class WallThicknessField
 {
 public:
@@ -124,16 +134,16 @@ public:
     // zone's taper along the surface: t is evaluated at d + shift_fraction * rho * w, so a positive
     // value moves the taper towards the zone (the brick bond passes +1/4 and -1/4 on alternate
     // layers). It is clamped to max_shift_fraction.
-    WallThickness at(const Vec3d &p, double shift_fraction, double default_base) const;
+    WallThickness at(const Vec3d &p, double shift_fraction, double default_base, int region = -1) const;
 
     // at() for each point of a contour of the slice at slice_z, looked up contour_offset_fraction *
     // w outside it along its outward normal (any length; a zero normal looks up the point itself).
     std::vector<WallThickness> at_contour(const std::vector<Vec2d> &points, const std::vector<Vec2d> &outward_normals, double slice_z,
-                                          double shift_fraction, double default_base) const;
+                                          double shift_fraction, double default_base, int region = -1) const;
 
-    // Whether any zone or its taper may reach into the box. If not, every point in it gets the
+    // Whether any zone or its taper may reach into the box, for queries at the height z. If not, every point in it gets the
     // caller's default, and a layer or contour within it can be skipped.
-    bool may_affect(const BoundingBoxf3 &box) const;
+    bool may_affect(const BoundingBoxf3 &box, int region = -1, double z = 0.) const;
 
     // The largest thickness over the active zones and their tapers, max(N0, N1) * w. The caller's
     // default applies elsewhere.
@@ -142,11 +152,6 @@ public:
     double bead_width() const { return m_params.bead_width; }
     // The smallest taper ratio rho of the active zones, which gives the steepest taper.
     double min_taper_ratio() const;
-
-    // Bits of the reasons islands within reach of a zone took the stock walls instead of a band, see WallBandSkip in
-    // WallBand.hpp. The one thing queries may write, so that the layers, generated in parallel, can report it.
-    void     note_skipped(unsigned reasons) const { m_skipped.fetch_or(reasons, std::memory_order_relaxed); }
-    unsigned skipped() const { return m_skipped.load(std::memory_order_relaxed); }
 
 private:
     // The thickness field of one modifier: the wall counts and taper of its zone, and the distance from
@@ -157,15 +162,20 @@ private:
         int                 wall_loops { 0 };
         double              taper_ratio { 0. };
         SurfaceZoneDistance distance;
+        std::vector<WallTaperRegion> regions;
 
         bool active() const { return distance.active(); }
+        bool applies_to(int region, double z) const
+        {
+            return region < 0 || std::any_of(regions.begin(), regions.end(), [region, z](const WallTaperRegion &r) {
+                return r.region == region && r.z_min <= z && z < r.z_max; });
+        }
     };
 
     WallThicknessField() = default;
 
-    WallThicknessFieldParams      m_params;
-    std::vector<ZoneField>        m_zones;
-    mutable std::atomic<unsigned> m_skipped { 0 };
+    WallThicknessFieldParams m_params;
+    std::vector<ZoneField>   m_zones;
 };
 
 // t(d) of one zone, see the top of the file. All lengths in mm.

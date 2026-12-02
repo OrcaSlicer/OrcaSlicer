@@ -703,25 +703,6 @@ void PrintObject::make_perimeters()
     m_print->throw_if_canceled();
     BOOST_LOG_TRIVIAL(debug) << "Generating perimeters in parallel - end";
 
-    // Orca: islands in a Taper zone that took the stock walls, see wall_band_paths().
-    if (wall_thickness_field) {
-        const unsigned skipped = wall_thickness_field->skipped();
-        auto warn = [this](const std::string &text) { this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL, text); };
-        const std::string &name = this->model_object()->name;
-        if (skipped & wbsAlternateExtraWall)
-            // TRN: %1% is the name of an object. The tapered wall is the value "Tapered wall (no inner loops)" of Wall thickness transition.
-            warn(Slic3r::format(_u8L("The tapered wall is not applied to some layers of object %1% because Alternate extra wall is enabled."), name));
-        if (skipped & wbsOnlyOneWallFirstLayer)
-            // TRN: %1% is the name of an object. The tapered wall is the value "Tapered wall (no inner loops)" of Wall thickness transition.
-            warn(Slic3r::format(_u8L("The tapered wall is not applied to the first layer of object %1% because Only one wall on first layer is enabled."), name));
-        if (skipped & wbsExtraWallsOnOverhangs)
-            // TRN: %1% is the name of an object. The tapered wall is the value "Tapered wall (no inner loops)" of Wall thickness transition.
-            warn(Slic3r::format(_u8L("The tapered wall is not applied to some layers of object %1% because Extra perimeters on overhangs is enabled."), name));
-        if (skipped & wbsExtraPerimeters)
-            // TRN: %1% is the name of an object. The tapered wall is the value "Tapered wall (no inner loops)" of Wall thickness transition.
-            warn(Slic3r::format(_u8L("The tapered wall is not applied to some layers of object %1% because they have extra walls."), name));
-    }
-
     this->set_done(posPerimeters);
 }
 

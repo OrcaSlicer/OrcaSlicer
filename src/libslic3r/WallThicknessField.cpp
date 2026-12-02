@@ -39,6 +39,7 @@ std::shared_ptr<const WallThicknessField> WallThicknessField::build(const std::v
             zone.base_wall_loops = in.base_wall_loops;
             zone.wall_loops      = in.wall_loops;
             zone.taper_ratio     = in.taper_ratio;
+            zone.regions         = in.regions;
             if (in.wall_loops == in.base_wall_loops || ! (in.taper_ratio > 0.))
                 continue;
             SurfaceZoneDistanceParams distance_params;
@@ -56,7 +57,7 @@ std::shared_ptr<const WallThicknessField> WallThicknessField::build(const std::v
     return field;
 }
 
-WallThickness WallThicknessField::at(const Vec3d &p, double shift_fraction, double default_base) const
+WallThickness WallThicknessField::at(const Vec3d &p, double shift_fraction, double default_base, int region) const
 {
     const double  shift   = std::clamp(shift_fraction, - max_shift_fraction, max_shift_fraction) * m_params.bead_width;
     // Thicker wins: the thickest of the zones that thicken the walls here, else the thinnest of
@@ -64,7 +65,7 @@ WallThickness WallThicknessField::at(const Vec3d &p, double shift_fraction, doub
     WallThickness thicker { - std::numeric_limits<double>::infinity(), 0. };
     WallThickness thinner { std::numeric_limits<double>::infinity(), 0. };
     for (const ZoneField &zone : m_zones) {
-        if (! zone.active())
+        if (! zone.active() || ! zone.applies_to(region, p.z()))
             continue;
         const double base      = zone.base_wall_loops * m_params.bead_width;
         const double thickness = wall_taper_thickness(zone.distance.signed_distance(p) + shift * zone.taper_ratio, zone.base_wall_loops, zone.wall_loops,
@@ -82,27 +83,27 @@ WallThickness WallThicknessField::at(const Vec3d &p, double shift_fraction, doub
 }
 
 std::vector<WallThickness> WallThicknessField::at_contour(const std::vector<Vec2d> &points, const std::vector<Vec2d> &outward_normals, double slice_z,
-                                                          double shift_fraction, double default_base) const
+                                                          double shift_fraction, double default_base, int region) const
 {
     const double               offset = contour_offset_fraction * m_params.bead_width;
     std::vector<WallThickness> out;
     out.reserve(points.size());
     for (size_t i = 0; i < points.size(); ++ i) {
         Vec2d point = points[i];
-        if (i < outward_normals.size())
-            if (const double length = outward_normals[i].norm(); length > 0.)
-                point += (offset / length) * outward_normals[i];
-        out.emplace_back(this->at(Vec3d(point.x(), point.y(), slice_z), shift_fraction, default_base));
+        if (const double length = outward_normals[i].norm(); length > 0.)
+            point += (offset / length) * outward_normals[i];
+        out.emplace_back(this->at(Vec3d(point.x(), point.y(), slice_z), shift_fraction, default_base, region));
     }
     return out;
 }
 
-bool WallThicknessField::may_affect(const BoundingBoxf3 &box) const
+bool WallThicknessField::may_affect(const BoundingBoxf3 &box, int region, double z) const
 {
     if (! box.defined)
         return false;
     const Eigen::AlignedBox3d query(box.min, box.max);
-    return std::any_of(m_zones.begin(), m_zones.end(), [&query](const ZoneField &zone) { return zone.active() && zone.distance.reach().intersects(query); });
+    return std::any_of(m_zones.begin(), m_zones.end(), [&](const ZoneField &zone) {
+        return zone.active() && zone.applies_to(region, z) && zone.distance.reach().intersects(query); });
 }
 
 double WallThicknessField::max_thickness() const

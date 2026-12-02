@@ -694,6 +694,26 @@ TEST_CASE("An open or degenerate part does not stop the build", "[WallBand]")
     }
 }
 
+TEST_CASE("A zone applies to the print regions and heights it was given", "[WallBand]")
+{
+    WallTaperZone zone = taper_zone(plate_cylinder(8.), 2, 4, 10.);
+    zone.regions = { { 3, 0., 2. }, { 5, 2., 10. } };
+    const auto field = build_on(make_plate(), { zone });
+    REQUIRE(field);
+    auto walls = [&field](double z, int region) { return field->at(plate_point(3., 30., z), 0., 7. * W, region).thickness / W; };
+    for (const double z : { 0., PLATE_HEIGHT }) {
+        CAPTURE(z);
+        CHECK_THAT(walls(z, -1), WithinAbs(4., 1e-9));
+        CHECK_THAT(walls(z, 3), WithinAbs(z < 2. ? 4. : 7., 1e-9));
+        CHECK_THAT(walls(z, 5), WithinAbs(z < 2. ? 7. : 4., 1e-9));
+        CHECK_THAT(walls(z, 4), WithinAbs(7., 1e-9));
+    }
+    const BoundingBoxf3 box(Vec3d(25., 15., 0.), Vec3d(35., 25., 4.));
+    CHECK(field->may_affect(box, 3, 1.));
+    CHECK_FALSE(field->may_affect(box, 5, 1.));
+    CHECK_FALSE(field->may_affect(box, 4, 1.));
+}
+
 // A 20 x 20 x 2 plate with a notch 2 mm wide and 10 mm deep, as a boolean leaves it, with vertices along its straight edges.
 // Turned, a point that the remeshing put inside its top face landed on the outline of it, and the triangles leaked across
 // the notch or came apart at the edge.

@@ -2753,7 +2753,7 @@ void PerimeterGenerator::process_arachne()
         
             Polygons   last_p = to_polygons(last);
             // Orca: the Taper wall thickness transition walls the band instead of the island, see WallBand.hpp.
-            std::optional<WallBandPaths> band = wall_band_paths(*this, surface, last, input_params_tmp);
+            std::optional<WallBandPaths> band = wall_band_paths(*this, last, input_params_tmp);
             if (band) { last_p = std::move(band->outline); loop_number = band->loop_number; input_params_tmp = band->params; inner_loop_number = -1; }
             Arachne::WallToolPaths wallToolPaths(last_p, bead_width_0, perimeter_spacing, coord_t(loop_number + 1),
                                                    wall_0_inset, layer_height, input_params_tmp);

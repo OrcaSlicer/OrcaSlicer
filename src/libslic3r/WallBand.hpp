@@ -24,7 +24,6 @@ namespace Slic3r {
 
 class PerimeterGenerator;
 class PrintObject;
-class Surface;
 class WallThicknessField;
 class ModelVolume;
 
@@ -47,10 +46,9 @@ struct WallThicknessSample
 {
     // Wall thickness t there. Negative values are treated as 0.
     double thickness { 0. };
-    // Base thickness N0 * w of the part the sample lies on: the thickness its walls have outside the
-    // zone and the taper. Regions are keyed so that parts with different wall counts are in separate
-    // wall groups, so the base is the same at every sample of an island. The builder still compares
-    // each sample with its own base.
+    // Base thickness N0 * w: the thickness the walls would have at the sample without the zone that decided its thickness, or
+    // the thickness of the walls outside every zone and taper. It can differ between the samples of an island where zones nest,
+    // so the builder compares each sample with its own base.
     double base { 0. };
 };
 
@@ -60,7 +58,7 @@ struct WallThicknessSample
 // the right face of a thin wall, or find the surface after XY or elephant foot compensation. Returns
 // one sample per point, in order.
 //
-// The caller maps each point to the part surface at the layer's print_z, looks up the distance d
+// The caller maps each point to the part surface at the layer's slice_z, looks up the distance d
 // from the zone there and evaluates t(d). The brick-bond shift belongs to the caller as well: it
 // shifts d by +delta on even layers and by -delta on odd layers (delta = rho * w / 4) before
 // evaluating t, which moves the whole taper, and with it the drop stations, by delta along the surface.
@@ -111,14 +109,6 @@ std::optional<WallBand> build_wall_band(const ExPolygon &island, const WallThick
 // taper. nullptr if there is none, or none changes the wall count on the surface of a part.
 std::shared_ptr<const WallThicknessField> build_wall_thickness_field(const PrintObject &object);
 
-// Why an island within reach of a zone takes the stock walls, as bits of WallThicknessField::skipped().
-enum WallBandSkip : unsigned {
-    wbsOnlyOneWallFirstLayer  = 1,
-    wbsAlternateExtraWall     = 2,
-    wbsExtraWallsOnOverhangs  = 4,
-    wbsExtraPerimeters        = 8,
-};
-
 // The Arachne transition angle for a band whose taper is at most atan(1 / min_taper_ratio) steep: the configured
 // angle, raised 5 degrees above the taper's, and capped at the option's maximum.
 float wall_band_transition_angle(float configured_angle, double min_taper_ratio);
@@ -138,11 +128,9 @@ struct WallBandPaths
 };
 
 // The band of one island of the generator's layer, `island` being the island as offset for the outer wall. None
-// if the generator has no thickness field, the field leaves the island at its base thickness, or the island
-// takes a wall path the band does not support yet (one wall on the first layer, alternating extra walls,
-// extra walls on overhangs). The band wins over one wall on top surfaces.
-std::optional<WallBandPaths> wall_band_paths(const PerimeterGenerator &generator, const Surface &surface, const ExPolygons &island,
-                                             const Arachne::WallToolPathsParams &params);
+// if the generator has no thickness field, the field leaves the island at its base thickness, or Only one wall on
+// first layer applies. The band wins over one wall on top surfaces.
+std::optional<WallBandPaths> wall_band_paths(const PerimeterGenerator &generator, const ExPolygons &island, const Arachne::WallToolPathsParams &params);
 
 // Renumbers the walls Arachne laid in a band by their depth from the outer wall, as stock walls are numbered, and
 // groups `perimeters` by the new insets, so that its size is the wall count. Arachne numbers the band's walls from
