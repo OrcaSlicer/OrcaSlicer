@@ -5467,9 +5467,7 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
                 columns_offsets.push_back({ distance_text, offsets[3] });
             if (full_layout && !count_text.empty())
                 columns_offsets.push_back({ count_text, distance_text.empty() ? offsets[3] : offsets[4] });
-            const EItemType swatch = (type == libvgcode::EOptionType::ScarfSeamStarts || type == libvgcode::EOptionType::ScarfSeamEnds)
-                ? EItemType::Circle : EItemType::Rect;
-            append_item(swatch, color, columns_offsets, true, offsets.back()/*ORCA checkbox_pos*/, visible, [this, type]() {
+            append_item(EItemType::Rect, color, columns_offsets, true, offsets.back()/*ORCA checkbox_pos*/, visible, [this, type]() {
                 toggle_option_visibility(type);
                 });
         };
