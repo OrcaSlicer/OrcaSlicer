@@ -73,9 +73,9 @@ static bool printer_has_multi_nozzle_extruder()
     return has_multi_nozzle_extruder(max_nozzle_counts(*wxGetApp().preset_bundle));
 }
 
-static bool groups_filaments_onto_nozzles(PresetBundle &preset_bundle)
+static bool groups_filaments_onto_nozzles(const PresetBundle &preset_bundle)
 {
-    return Machine::from_bambu_flag(preset_bundle.is_bbl_vendor()).groups_filaments_onto_nozzles();
+    return Machine::resolve(preset_bundle.printers.get_edited_preset().config).groups_filaments_onto_nozzles();
 }
 
 static bool takes_filament_mapping()
