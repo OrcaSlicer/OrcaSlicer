@@ -27,6 +27,7 @@ add_executable(${_TEST_NAME}_tests
     test_scene_raycaster.cpp
     test_scene_benchmark.cpp
     test_lazy.cpp
+    test_labeled_static_box.cpp
     test_prebuild_queue.cpp
     test_staged_build.cpp
     test_network_versions.cpp
