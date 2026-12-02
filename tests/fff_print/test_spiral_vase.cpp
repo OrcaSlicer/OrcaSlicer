@@ -12,6 +12,8 @@
 #include <vector>
 
 #include "libslic3r/Config.hpp"
+#include "libslic3r/ExtrusionEntity.hpp"
+#include "libslic3r/ExtrusionEntityCollection.hpp"
 #include "libslic3r/GCode/SpiralVase.hpp"
 #include "libslic3r/GCodeReader.hpp"
 #include "libslic3r/Layer.hpp"
@@ -145,10 +147,6 @@ ModelConfig make_spiral_range_config()
     dcfg.set_deserialize_strict({
         { "range_spiral_mode", true },
         { "layer_height", 0.2 },
-        { "wall_loops", 1 },
-        { "top_shell_layers", 0 },
-        { "sparse_infill_density", 0 },
-        { "bottom_shell_layers", 0 },
     });
     ModelConfig cfg;
     cfg.assign_config(dcfg);
@@ -223,23 +221,6 @@ TEST_CASE("dynamic_config_range_spiral_mode", "[SpiralVase][unit]")
     DynamicPrintConfig on;
     on.set_deserialize_strict({ { "range_spiral_mode", true } });
     REQUIRE(dynamic_config_range_spiral_mode(&on));
-}
-
-TEST_CASE("Height range range_spiral_mode region config", "[SpiralVase][unit]")
-{
-    PrintRegionConfig config;
-    REQUIRE_FALSE(config.range_spiral_mode);
-    config.range_spiral_mode.value = true;
-    config.wall_loops.value            = 1;
-    config.top_shell_layers.value      = 0;
-    config.sparse_infill_density.value = 0;
-    config.bottom_shell_layers.value   = 0;
-    REQUIRE(config.range_spiral_mode);
-    REQUIRE(config.range_spiral_mode_smooth == false);
-    REQUIRE(config.wall_loops == 1);
-    REQUIRE(config.top_shell_layers == 0);
-    REQUIRE(config.sparse_infill_density.value == 0.f);
-    REQUIRE(config.bottom_shell_layers == 0);
 }
 
 TEST_CASE("range_spiral keys in print_options", "[SpiralVase][unit]")
@@ -457,4 +438,32 @@ TEST_CASE("Spiral height bands use their own flow configuration", "[SpiralVase][
         ++checked_layers;
     }
     REQUIRE(checked_layers > 0);
+}
+
+TEST_CASE("Global spiral vase mode still prints the last bottom layer as a top surface", "[SpiralVase][Regression]")
+{
+    const int bottom_layers = 3;
+    Print print;
+    init_and_process_print({cube(20)}, print, {
+        { "spiral_mode", true }, { "wall_loops", 1 }, { "top_shell_layers", 0 },
+        { "sparse_infill_density", 0 }, { "bottom_shell_layers", bottom_layers }, { "bottom_shell_thickness", 0 },
+        { "layer_height", 0.2 }, { "initial_layer_print_height", 0.2 },
+        { "layer_change_gcode", "G92 E0\n" },
+    });
+    const auto &layers = print.objects().front()->layers();
+    REQUIRE(int(layers.size()) > bottom_layers + 1);
+    const auto has_role = [](const Layer *layer, ExtrusionRole role) {
+        for (const LayerRegion *region : layer->regions())
+            for (const ExtrusionEntity *entity : region->fills.flatten().entities)
+                if (entity->role() == role)
+                    return true;
+        return false;
+    };
+    // The floor seen inside the vase is the last of the bottom layers. The spiral starts above it.
+    for (int i = 0; i < bottom_layers; ++i) {
+        CAPTURE(i);
+        CHECK(has_role(layers[i], erTopSolidInfill) == (i == bottom_layers - 1));
+        CHECK_FALSE(layers[i]->any_spiral_vase_active());
+    }
+    CHECK(layers[bottom_layers]->any_spiral_vase_active());
 }

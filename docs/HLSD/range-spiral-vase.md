@@ -1,6 +1,6 @@
 # Spiral vase mode in height ranges
 
-A height range can print a continuous single wall while the rest of the same object retains its normal wall, infill and shell settings. The implementation extends the C++ slicing and G-code pipeline; Python plugins, including printer/cloud integrations, remain available independently.
+A height range can print a continuous single wall while the rest of the same object retains its normal wall, infill and shell settings.
 
 ## Configuration and interface
 
