@@ -306,6 +306,13 @@ static t_config_enum_values s_keys_map_WipeTowerType {
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(WipeTowerType)
 
+static t_config_enum_values s_keys_map_MachineFamilySetting {
+    { "auto",           int(MachineFamilySetting::Auto) },
+    { "generic",        int(MachineFamilySetting::Generic) },
+    { "bambu",          int(MachineFamilySetting::Bambu) }
+};
+CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(MachineFamilySetting)
+
 
 static t_config_enum_values s_keys_map_FuzzySkinMode {
     { "displacement",   int(FuzzySkinMode::Displacement) },
@@ -6471,6 +6478,21 @@ void PrintConfigDef::init_fff_params()
     def->tooltip = L("Type of the printer.");
     def->set_default_value(new ConfigOptionString());
     def->cli = ConfigOptionDef::nocli;
+
+    def = this->add("machine_family", coEnum);
+    def->label = L("Printer family");
+    def->tooltip = L("The family of printers this printer belongs to, which decides the printer-specific "
+                     "features the slicer uses. Auto decides it from the printer type.");
+    def->enum_keys_map = &ConfigOptionEnum<MachineFamilySetting>::get_enum_values();
+    def->enum_values.emplace_back("auto");
+    def->enum_values.emplace_back("generic");
+    def->enum_values.emplace_back("bambu");
+    def->enum_labels.emplace_back(L("Auto"));
+    def->enum_labels.emplace_back(L("Generic"));
+    def->enum_labels.emplace_back(L("Bambu Lab"));
+    def->mode = comAdvanced;
+    def->cli = ConfigOptionDef::nocli;
+    def->set_default_value(new ConfigOptionEnum<MachineFamilySetting>(MachineFamilySetting::Auto));
 
     def = this->add("printer_notes", coString);
     def->label = L("Printer notes");

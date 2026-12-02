@@ -436,7 +436,7 @@ const std::set<std::string>& publish_structural_keys()
         "default_sla_print_profile", "default_sla_material_profile",
         "extruder_count", "bed_shape",
         "inherits", "inherits_group",
-        "printer_technology", "printer_model", "printer_variant",
+        "printer_technology", "printer_model", "machine_family", "printer_variant",
         "physical_printer_settings_id", "filament_ids",
         "different_settings_to_system"
     };

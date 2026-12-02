@@ -1708,7 +1708,7 @@ static std::vector<std::string> s_Preset_printer_options {
     "gcode_flavor", "gcode_skip_config_block",
     "fan_kickstart", "part_cooling_fan_min_pwm", "fan_speedup_time", "fan_speedup_overhangs",
     "single_extruder_multi_material", "manual_filament_change", "file_start_gcode", "machine_start_gcode", "machine_end_gcode", "before_layer_change_gcode", "printing_by_object_gcode", "layer_change_gcode", "time_lapse_gcode", "wrapping_detection_gcode", "change_filament_gcode", "change_extrusion_role_gcode",
-    "printer_model", "printer_variant", "printer_extruder_id", "printer_extruder_variant", "extruder_variant_list", "default_nozzle_volume_type",
+    "printer_model", "machine_family", "printer_variant", "printer_extruder_id", "printer_extruder_variant", "extruder_variant_list", "default_nozzle_volume_type",
     "printable_height", "extruder_printable_height", "extruder_clearance_radius", "extruder_clearance_height_to_lid", "extruder_clearance_height_to_rod", "extruder_clearance_dist_to_rod",
     "nozzle_height", "master_extruder_id",
     "default_print_profile", "inherits",
@@ -3119,6 +3119,11 @@ static bool profile_print_params_same(const DynamicPrintConfig &cfg_old, const D
                              "printer_model", "printer_variant", "default_print_profile", "default_filament_profile", "default_sla_print_profile", "default_sla_material_profile"
                              })
         diff.erase(std::remove(diff.begin(), diff.end(), key), diff.end());
+    // A loaded config with machine_family auto, as every config from before the option has, matches a
+    // preset of any family; an explicit family must match.
+    if (const ConfigOption *family = cfg_new.option("machine_family");
+        family == nullptr || family->getInt() == int(MachineFamilySetting::Auto))
+        diff.erase(std::remove(diff.begin(), diff.end(), "machine_family"), diff.end());
     // Preset with the same name as stored inside the config exists.
     return diff.empty();
 }

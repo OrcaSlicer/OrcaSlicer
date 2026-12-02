@@ -3958,9 +3958,10 @@ void GCodeProcessor::process_file(const std::string& filename, std::function<voi
             // thus a probability of incorrect substitution is low and the G-code viewer is a consumer-only anyways.
             config.load_from_gcode_file(filename, ForwardCompatibilitySubstitutionRule::EnableSilent);
 
-            // A file that names its printer model is read as that machine; one without keeps the processor's.
+            // A file that names its printer model or family is read as that machine; one without keeps the processor's.
             auto printer_model_opt = config.opt<ConfigOptionString>("printer_model");
-            if (printer_model_opt && !printer_model_opt->value.empty())
+            if ((printer_model_opt && !printer_model_opt->value.empty()) ||
+                config.opt_enum<MachineFamilySetting>("machine_family") != MachineFamilySetting::Auto)
                 m_machine = Machine::resolve(config);
 
             ConfigOptionStrings *filament_color = config.opt<ConfigOptionStrings>("filament_colour");
