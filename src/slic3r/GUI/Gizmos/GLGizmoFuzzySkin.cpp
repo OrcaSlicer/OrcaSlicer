@@ -71,6 +71,7 @@ bool GLGizmoFuzzySkin::on_init()
     m_desc["add_fuzzy_skin"]    = _L("Add fuzzy skin");
     m_desc["remove_fuzzy_skin"] = _L("Remove fuzzy skin");
     m_desc["smart_fill_angle"]  = _L("Smart fill angle");
+    m_desc["planar_fill_offset"] = _L("Plane offset");
 
     std::pair<wxString, wxString> add_fuzzy_skin_shortcut    = {_L("Left mouse button"),         m_desc["add_fuzzy_skin"]};
     std::pair<wxString, wxString> remove_fuzzy_skin_shortcut = {shift + _L("Left mouse button"), m_desc["remove_fuzzy_skin"]};
@@ -90,6 +91,12 @@ bool GLGizmoFuzzySkin::on_init()
         add_fuzzy_skin_shortcut,
         remove_fuzzy_skin_shortcut,
         {ctrl + _L("Mouse wheel"), m_desc["smart_fill_angle"]}
+    };
+
+    m_shortcuts_planar_fill = {
+        add_fuzzy_skin_shortcut,
+        remove_fuzzy_skin_shortcut,
+        {ctrl + _L("Mouse wheel"), m_desc["planar_fill_offset"]}
     };
 
     return true;
@@ -121,7 +128,7 @@ void GLGizmoFuzzySkin::render_tooltip_button(float x, float y)
         switch (m_tool_type) {
         case ToolType::BRUSH: return m_cursor_type == TriangleSelector::POINTER ? m_shortcuts_triangle : m_shortcuts_brush;
 
-        case ToolType::SMART_FILL: return m_shortcuts_smart_fill;
+        case ToolType::SMART_FILL: return m_fill_mode == FillMode::Planar ? m_shortcuts_planar_fill : m_shortcuts_smart_fill;
         default: return {};
         }
     };
@@ -163,7 +170,7 @@ void GLGizmoFuzzySkin::on_render_input_window(float x, float y, float bottom_lim
     // First calculate width of all the texts that are could possibly be shown. We will decide set the dialog width based on that:
     const float space_size = m_imgui->get_style_scaling() * 8;
     const float cursor_slider_left     = m_imgui->calc_text_size(m_desc.at("cursor_size")).x + m_imgui->scaled(1.5f);
-    const float smart_fill_slider_left = m_imgui->calc_text_size(m_desc.at("smart_fill_angle")).x + m_imgui->scaled(1.5f);
+    const float smart_fill_slider_left = std::max(m_imgui->calc_text_size(m_desc.at("smart_fill_angle")).x, m_imgui->calc_text_size(m_desc.at("planar_fill_offset")).x) + m_imgui->scaled(1.5f);
 
     const float cursor_type_radio_circle  = m_imgui->calc_text_size(m_desc["circle"]).x + m_imgui->scaled(2.5f);
     const float cursor_type_radio_sphere  = m_imgui->calc_text_size(m_desc["sphere"]).x + m_imgui->scaled(2.5f);
@@ -274,22 +281,27 @@ void GLGizmoFuzzySkin::on_render_input_window(float x, float y, float bottom_lim
         m_cursor_type = TriangleSelector::CursorType::POINTER;
         m_tool_type = ToolType::SMART_FILL;
 
-        ImGui::AlignTextToFramePadding();
-        m_imgui->text(m_desc["smart_fill_angle"]);
-        std::string format_str = std::string("%.f") + I18N::translate_utf8("°",
-                                                                            "Face angle threshold,"
-                                                                            "placed after the number with no whitespace in between.");
-        ImGui::SameLine(sliders_left_width);
-        ImGui::PushItemWidth(sliders_width);
-        if (m_imgui->bbl_slider_float_style("##smart_fill_angle", &m_smart_fill_angle, SmartFillAngleMin, SmartFillAngleMax,
-                                            format_str.data(), 1.0f, true))
-            for (auto& triangle_selector : m_triangle_selectors) {
-                triangle_selector->seed_fill_unselect_all_triangles();
-                triangle_selector->request_update_render_data();
-            }
-        ImGui::SameLine(drag_left_width + sliders_left_width);
-        ImGui::PushItemWidth(1.5 * slider_icon_width);
-        ImGui::BBLDragFloat("##smart_fill_angle_input", &m_smart_fill_angle, 0.05f, 0.0f, 0.0f, "%.2f");
+        render_fill_mode_switch(scale);
+        if (m_fill_mode == FillMode::Smart) {
+            ImGui::AlignTextToFramePadding();
+            m_imgui->text(m_desc["smart_fill_angle"]);
+            std::string format_str = std::string("%.f") + I18N::translate_utf8("°",
+                                                                                "Face angle threshold,"
+                                                                                "placed after the number with no whitespace in between.");
+            ImGui::SameLine(sliders_left_width);
+            ImGui::PushItemWidth(sliders_width);
+            if (m_imgui->bbl_slider_float_style("##smart_fill_angle", &m_smart_fill_angle, SmartFillAngleMin, SmartFillAngleMax,
+                                                format_str.data(), 1.0f, true))
+                for (auto& triangle_selector : m_triangle_selectors) {
+                    triangle_selector->seed_fill_unselect_all_triangles();
+                    triangle_selector->request_update_render_data();
+                }
+            ImGui::SameLine(drag_left_width + sliders_left_width);
+            ImGui::PushItemWidth(1.5 * slider_icon_width);
+            ImGui::BBLDragFloat("##smart_fill_angle_input", &m_smart_fill_angle, 0.05f, 0.0f, 0.0f, "%.2f");
+        } else if (m_fill_mode == FillMode::Planar) {
+            render_planar_fill_options(m_desc["planar_fill_offset"], sliders_left_width, drag_left_width, sliders_width, slider_icon_width);
+        }
     }
 
     ImGui::Separator();
