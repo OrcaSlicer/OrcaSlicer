@@ -2441,6 +2441,19 @@ void Sidebar::priv::add_nozzle_size_to_user_printer()
     std::sort(addable.begin(), addable.end(),
               [](const std::string& a, const std::string& b) { return string_to_double_decimal_point(a) < string_to_double_decimal_point(b); });
 
+    // Adding a nozzle switches the printer preset away and saves it under a new name, so its unsaved
+    // changes are settled first, as any other switch settles them. A change left pending would be
+    // written into the selected preset by the save below.
+    auto* tab = wxGetApp().get_tab(Preset::TYPE_PRINTER);
+    if (printers.current_is_dirty()) {
+        if (!tab->may_discard_current_dirty_preset())
+            return;
+        if (printers.current_is_dirty()) { // Discard; Save has already written them
+            printers.discard_current_changes();
+            tab->load_current_preset();
+        }
+    }
+
     AddNozzleSizeDialog dlg(plater, user_model, addable,
                             std::vector<std::string>(existing.begin(), existing.end()));
     if (dlg.ShowModal() != wxID_OK)
@@ -2451,18 +2464,26 @@ void Sidebar::priv::add_nozzle_size_to_user_printer()
     // the nozzle_diameter max, not a duplicate); empty if the field was left blank.
     const std::string custom_variant = dlg.get_custom_variant();
 
-    auto* tab = wxGetApp().get_tab(Preset::TYPE_PRINTER);
     const std::string original = sel.name; // fallback selection if nothing was added
     std::string last_added;                // newly-created variant to land on afterwards
     int added = 0;
+    bool canceled = false;                 // a switch was refused: add nothing more
 
     // Fork a system preset into a new user variant of `user_model`. For a custom size that the system
     // model doesn't ship, `override_size` overrides nozzle_diameter on the (nearest-system) base so
     // Tab::save_preset derives the right "<model> <size> nozzle" name and stamps printer_variant.
     auto fork_from_system = [&](const std::string& size, const Preset* sys_preset, bool override_size) {
-        if (sys_preset == nullptr) return;
-        if (Preset* v = printers.find_preset(sys_preset->name, false)) v->is_visible = true;
-        tab->select_preset(sys_preset->name);
+        if (sys_preset == nullptr || canceled) return;
+        Preset*    shown       = printers.find_preset(sys_preset->name, false);
+        const bool was_visible = shown != nullptr && shown->is_visible;
+        if (shown != nullptr) shown->is_visible = true;
+        // The switch can still be refused over a process or filament preset with unsaved changes.
+        // The printer then stays as it is, and saving it would only rewrite the selected preset.
+        if (!tab->select_preset(sys_preset->name)) {
+            if (shown != nullptr) shown->is_visible = was_visible;
+            canceled = true;
+            return;
+        }
         if (override_size) {
             auto& cfg = printers.get_edited_preset().config;
             if (auto* nd = dynamic_cast<ConfigOptionFloats*>(cfg.option("nozzle_diameter"))) {
@@ -2513,7 +2534,8 @@ void Sidebar::priv::add_nozzle_size_to_user_printer()
     // Land on the just-added nozzle variant (so the dropdown reflects the new selection); if nothing
     // was added, stay on the printer the user started on.
     const std::string select_name = !last_added.empty() ? last_added : original;
-    if (printers.find_preset(select_name, false) != nullptr)
+    // Selecting the preset that is already selected would only ask again about the other unsaved presets.
+    if (printers.get_selected_preset_name() != select_name && printers.find_preset(select_name, false) != nullptr)
         tab->select_preset(select_name);
 
     if (added > 0)
