@@ -1,6 +1,6 @@
 # OrcaOSSNetworkPlugin.cmake
 #
-# The open-source network plugin (open-bamboo-networking, the bambu_network_oss
+# The open-source network plugin (bamboo-network, the bambu_network_oss
 # submodule) is BUILT IN CI per platform and STAGED into resources/plugins/
 # BEFORE the OrcaSlicer package step (see .github/workflows/build_all.yml +
 # build_orca.yml). OrcaSlicer's top-level install(DIRECTORY resources/ ...)
@@ -54,5 +54,5 @@ set(_oss_staged_path "${_oss_plugins_dir}/${_oss_staged_main}")
 if (EXISTS "${_oss_staged_path}")
     message(STATUS "ORCA_OSS_NETWORK_PLUGIN: found pre-staged plugin v${ORCA_OSS_NETWORK_PLUGIN_VERSION} at ${_oss_staged_path} (will be bundled via resources/).")
 else()
-    message(WARNING "ORCA_OSS_NETWORK_PLUGIN: no pre-staged plugin at ${_oss_staged_path}. The OrcaSlicer package will NOT bundle the OSS network plugin. CI stages it before packaging; for a local build, build open-bamboo-networking (--client-type=orca_slicer --with-version=${ORCA_OSS_NETWORK_PLUGIN_VERSION}) and copy plugins/* into resources/plugins/.")
+    message(WARNING "ORCA_OSS_NETWORK_PLUGIN: no pre-staged plugin at ${_oss_staged_path}. The OrcaSlicer package will NOT bundle the OSS network plugin. CI stages it before packaging; for a local build, build bamboo-network (--client-type=orca_slicer --with-version=${ORCA_OSS_NETWORK_PLUGIN_VERSION}) and copy plugins/* into resources/plugins/.")
 endif()
