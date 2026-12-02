@@ -987,9 +987,7 @@ void ToolOrdering::collect_extruders(const PrintObject &object, const std::vecto
                         cast<float>(get_flush_volumes_matrix(object.print()->config().flush_volumes_matrix.values, 0, object.print()->config().nozzle_diameter.values.size())));
                     const unsigned int number_of_extruders = (unsigned int) (sqrt(flush_matrix.size()) + EPSILON);
                     // Extract purging volumes for each extruder pair:
-                    std::vector<std::vector<float>> wipe_volumes;
-                    for (unsigned int i = 0; i < number_of_extruders; ++i)
-                        wipe_volumes.push_back(std::vector<float>(flush_matrix.begin() + i * number_of_extruders, flush_matrix.begin() + (i + 1) * number_of_extruders));
+                    const std::vector<std::vector<float>> wipe_volumes = split_flush_volumes(flush_matrix, number_of_extruders);
                     int   next_extruder = current_extruder;
                     float min_flush     = std::numeric_limits<float>::max();
                     for (auto extruder_id : extruders) {
@@ -1530,11 +1528,7 @@ static std::vector<FlushMatrix> prepare_flush_matrices(const PrintConfig& print_
     size_t filament_nums = print_config.filament_colour.values.size();
     std::vector<FlushMatrix> nozzle_flush_mtx;
     for (size_t nozzle_id = 0; nozzle_id < extruder_nums; ++nozzle_id) {
-        std::vector<float> flush_matrix(cast<float>(get_flush_volumes_matrix(print_config.flush_volumes_matrix.values, nozzle_id, extruder_nums)));
-        std::vector<std::vector<float>> wipe_volumes;
-        for (unsigned int i = 0; i < filament_nums; ++i)
-            wipe_volumes.push_back(std::vector<float>(flush_matrix.begin() + i * filament_nums, flush_matrix.begin() + (i + 1) * filament_nums));
-        nozzle_flush_mtx.emplace_back(wipe_volumes);
+        nozzle_flush_mtx.emplace_back(flush_volumes_for_nozzle(print_config.flush_volumes_matrix.values, nozzle_id, extruder_nums, filament_nums));
     }
 
     // Fast purge mode uses flush_multiplier_fast; Default is inert.
@@ -2957,12 +2951,10 @@ void ToolOrdering::reorder_extruders_for_minimum_flush_volume(bool reorder_first
 
     std::vector<FlushMatrix> nozzle_flush_mtx;
     for (size_t nozzle_id = 0; nozzle_id < nozzle_nums; ++nozzle_id) {
-        std::vector<float> flush_matrix(cast<float>(get_flush_volumes_matrix(print_config->flush_volumes_matrix.values, nozzle_id, nozzle_nums)));
         std::vector<std::vector<float>> wipe_volumes;
         // A single extruder multi-material printer flushes these volumes at each change, in the prime tower or by the firmware from the flush length.
         if (print_config->single_extruder_multi_material || wipe_tower_type == WipeTowerType::Type1) {
-            for (unsigned int i = 0; i < number_of_extruders; ++i)
-                wipe_volumes.push_back(std::vector<float>(flush_matrix.begin() + i * number_of_extruders, flush_matrix.begin() + (i + 1) * number_of_extruders));
+            wipe_volumes = flush_volumes_for_nozzle(print_config->flush_volumes_matrix.values, nozzle_id, nozzle_nums, number_of_extruders);
         } else {
             // populate wipe_volumes with prime_volume
             for (unsigned int i = 0; i < number_of_extruders; ++i)

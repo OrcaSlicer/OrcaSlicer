@@ -5485,9 +5485,7 @@ LayerResult GCode::process_layer(
         std::vector<float> flush_matrix(cast<float>(get_flush_volumes_matrix(m_config.flush_volumes_matrix.values, 0, m_config.nozzle_diameter.values.size())));
         const unsigned int number_of_extruders = (unsigned int)(sqrt(flush_matrix.size()) + EPSILON);
         // Extract purging volumes for each extruder pair:
-        std::vector<std::vector<float>> wipe_volumes;
-        for (unsigned int i = 0; i < number_of_extruders; ++i)
-            wipe_volumes.push_back(std::vector<float>(flush_matrix.begin() + i * number_of_extruders, flush_matrix.begin() + (i + 1) * number_of_extruders));
+        const std::vector<std::vector<float>> wipe_volumes = split_flush_volumes(flush_matrix, number_of_extruders);
         unsigned int next_extruder = current_extruder;
         float min_flush = std::numeric_limits<float>::max();
         for (auto extruder_id : extruders) {

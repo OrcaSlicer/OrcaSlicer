@@ -2789,6 +2789,23 @@ static std::vector<T> get_flush_volumes_matrix(const std::vector<T> &fv_matrix, 
     return fv_matrix;
 }
 
+// Row i of the result is flat[i * filament_count, (i + 1) * filament_count). Needs flat.size() >= filament_count^2;
+// anything past that is ignored.
+inline std::vector<std::vector<float>> split_flush_volumes(const std::vector<float> &flat, size_t filament_count)
+{
+    std::vector<std::vector<float>> rows;
+    rows.reserve(filament_count);
+    for (size_t i = 0; i < filament_count; ++i)
+        rows.emplace_back(flat.begin() + i * filament_count, flat.begin() + (i + 1) * filament_count);
+    return rows;
+}
+
+// The flush volumes of one nozzle's block of the raw matrix, one row per filament.
+inline std::vector<std::vector<float>> flush_volumes_for_nozzle(const std::vector<double> &matrix, size_t nozzle_id, size_t nozzle_count, size_t filament_count)
+{
+    return split_flush_volumes(cast<float>(get_flush_volumes_matrix(matrix, nozzle_id, nozzle_count)), filament_count);
+}
+
 // std::vector<double> &out_matrix:
 // const std::vector<double> &fv_matrix: the matrix of one nozzle
 // size_t extruder_id: -1 means single-nozzle for old file, 0 means the 1st extruder, 1 means the 2nd extruder
