@@ -110,7 +110,8 @@ static std::vector<int> get_extruder_id_for_volumes(const ModelObject &model_obj
 void GLGizmoMmuSegmentation::init_extruders_data()
 {
     m_extruders_colors      = wxGetApp().plater()->get_extruders_colors();
-    m_selected_extruder_idx = 0;
+    if (m_selected_extruder_idx >= m_extruders_colors.size())
+        m_selected_extruder_idx = 0;
 
     m_gradient_ramps = wxGetApp().plater()->get_filament_gradient_ramps();
     m_gradient_ramps.resize(m_extruders_colors.size());
