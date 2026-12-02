@@ -45,12 +45,15 @@ void organic_fill_first_layer(ExtrusionEntitiesPtr &dst, const Polygons &polygon
 void organic_generate_inner_tree_paths(ExtrusionEntitiesPtr &dst, const Polygons &trees, const Polygons &printed, const Flow &flow,
     const ExtrusionEntitiesPtr *walls = nullptr);
 
-// Supply local interface paths beneath unheld base paths, carrying their load down through consecutive bottom
-// interface layers. Uses actual extrusions so sparse interface polygons alone cannot terminate a tree in a gap.
-// Take copies before toolpath ownership merges move or clear the original interface polygons.
-std::vector<SupportGeneratorLayer> organic_bottom_interface_layers(const SupportGeneratorLayersPtr &interfaces);
-void organic_anchor_bottom_interfaces(const std::vector<SupportLayer*> &layers,
-    const std::vector<SupportGeneratorLayer> &interfaces, const SupportParameters &support_params);
+// Supply local interface paths beneath unheld base paths, carrying their load down through consecutive interface
+// layers. Uses actual extrusions so sparse interface polygons alone cannot terminate a tree in a gap, and a wall of a
+// body over a roof receding going up does not stand between its lines. Take copies of the bottom interfaces, the top
+// interfaces and the top contacts before toolpath ownership merges move or clear the original interface polygons.
+std::vector<SupportGeneratorLayer> organic_interface_layers(const SupportGeneratorLayersPtr &interfaces,
+    const SupportGeneratorLayersPtr &top_contacts);
+// On a belt the floor slopes, and an anchor may rest on it at any height.
+void organic_anchor_interfaces(const std::vector<SupportLayer*> &layers,
+    const std::vector<SupportGeneratorLayer> &interfaces, const SupportParameters &support_params, bool on_belt = false);
 
 // Contact obligations use the original overhang, independently of fill expansion.
 Polylines organic_contact_axes(const ExPolygon &region, coord_t width);
@@ -215,8 +218,11 @@ double organic_sliver_area(const PrintObject &object);
 // base, base paths no longer than they are wide, whose axis lies over nothing. Returning unloaded walls are shortened while
 // preserving wall continuity. Returns the number of removed islands, dots and trimmed paths. With floating,
 // also appends what is left standing on nothing as floating_support_islands(object, max_area) would find it, without
-// going over the layers again.
-size_t remove_floating_support_crumbs(PrintObject &object, double max_area, std::vector<coordf_t> *floating = nullptr);
+// going over the layers again. With read_model, also tells whether it looked for the paths of the model near the support,
+// which it does only where some support stands on no support below and the model lies near it: else other paths of the
+// model, which keep within its slices, cannot change what it does.
+size_t remove_floating_support_crumbs(PrintObject &object, double max_area, std::vector<coordf_t> *floating = nullptr,
+    bool *read_model = nullptr);
 
 // Organic: splice each loop whose axis lies within a line of a wall into the closest wall, which runs to the loop, around it
 // and back: the bottom of a tree leaning into a wall then prints with it, beside the part of it already printed, rather
