@@ -16,15 +16,72 @@
 #include "Jobs/BoostThreadWorker.hpp"
 #include "Jobs/PlaterWorker.hpp"
 
+#include <wx/containr.h>
+#include <wx/event.h>
+#include <map>
+#include <string>
+#include "slic3r/GUI/Auxiliary.hpp"
+#include "libslic3r/Preset.hpp"
+#include <cstddef>
+#include <cstring>
+#include "slic3r/GUI/MsgDialog.hpp"
+#include "slic3r/GUI/GUI_Utils.hpp"
+#include <wx/gdicmn.h>
+#include "slic3r/GUI/SelectMachine.hpp"
+#include "slic3r/GUI/wxExtensions.hpp"
+#include "slic3r/GUI/Widgets/Label.hpp"
+#include "slic3r/GUI/Widgets/ComboBox.hpp"
+#include "slic3r/GUI/Widgets/Button.hpp"
+#include <vector>
+#include "slic3r/GUI/Widgets/AnimaController.hpp"
+#include <memory>
+#include "slic3r/GUI/BBLStatusBarSend.hpp"
+#include "slic3r/GUI/Widgets/HyperLink.hpp"
+#include <wx/chartype.h>
+#include <wx/busycursor.h>
+#include <boost/log/trivial.hpp>
+#include <cassert>
+#include <ostream>
+#include "slic3r/GUI/PrePrintChecker.hpp"
+#include "slic3r/GUI/Jobs/PrintJob.hpp"
+#include "slic3r/GUI/Jobs/SendJob.hpp"
+#include "slic3r/GUI/Jobs/Worker.hpp"
+#include <utility>
+#include <wx/datetime.h>
+#include <wx/arrstr.h>
+#include "slic3r/GUI/PartPlate.hpp"
+#include "libslic3r/GCode/ThumbnailData.hpp"
+#include <wx/image.h>
+#include <cstdio>
+#include <exception>
+#include <boost/algorithm/string/predicate.hpp>
+#include <boost/lexical_cast.hpp>
+#include <cmath>
 #include <wx/progdlg.h>
 #include <wx/clipbrd.h>
 #include <wx/dcgraph.h>
 #include <miniz.h>
 #include <algorithm>
+#include <wx/string.h>
+#include <wx/wx.h>
+#include <wx/toplevel.h>
+#include <wx/scrolwin.h>
+#include <wx/stattext.h>
+#include <wx/textctrl.h>
+#include <wx/types.h>
+#include <wx/timer.h>
 #include "BitmapCache.hpp"
 
 #include "DeviceCore/DevManager.h"
+#include "DeviceCore/DevConfigUtil.h"
 #include "DeviceCore/DevStorage.h"
+#include "libslic3r_version.h"
+#include "slic3r/Utils/FileTransferUtils.hpp"
+#include "slic3r/Utils/NetworkAgent.hpp"
+#include <boost/filesystem.hpp>
+#include <nlohmann/json.hpp>
+
+namespace fs = boost::filesystem;
 
 
 namespace Slic3r {
@@ -35,18 +92,43 @@ namespace GUI {
 #define MACHINE_LIST_REFRESH_INTERVAL 2000
 #define EMMC_STORAGE "emmc"
 
-constexpr int timeout_period = 15000; // ms
+constexpr int timeout_period = 200000; // ms
 
 wxDEFINE_EVENT(EVT_UPDATE_USER_MACHINE_LIST, wxCommandEvent);
 wxDEFINE_EVENT(EVT_PRINT_JOB_CANCEL, wxCommandEvent);
 wxDEFINE_EVENT(EVT_SEND_JOB_SUCCESS, wxCommandEvent);
 wxDEFINE_EVENT(EVT_CLEAR_IPADDRESS, wxCommandEvent);
 
+static const std::map<int, std::string> error_messages = {
+    {SendToPrinterDialog::ERROR_PIPE, L("Reconnecting the printer, the operation cannot be completed immediately, please try again later.")},
+    {SendToPrinterDialog::ERROR_RES_BUSY, L("The device cannot handle more conversations. Please retry later.")},
+    {SendToPrinterDialog::ERROR_TIME_OUT, L("Timeout, please try again.")},
+    {SendToPrinterDialog::FILE_NO_EXIST, L("File does not exist.")},
+    {SendToPrinterDialog::FILE_CHECK_ERR, L("File checksum error. Please retry.")},
+    {SendToPrinterDialog::FILE_TYPE_ERR, L("Not supported on the current printer version.")},
+    {SendToPrinterDialog::STORAGE_UNAVAILABLE, L("Current firmware does not support file transfer to internal storage.")},
+    {SendToPrinterDialog::API_VERSION_UNSUPPORT, L("The firmware version of the printer is too low. Please update the firmware and try again.")},
+    {SendToPrinterDialog::FILE_EXIST, L("The file already exists, do you want to replace it?")},
+    {SendToPrinterDialog::STORAGE_SPACE_NOT_ENOUGH, L("Insufficient storage space, please clear the space and try again.")},
+    {SendToPrinterDialog::FILE_CREATE_ERR, L("File creation failed, please try again.")},
+    {SendToPrinterDialog::FILE_WRITE_ERR, L("File write failed, please try again.")},
+    {SendToPrinterDialog::MD5_COMPARE_ERR, L("MD5 verification failed, please try again.")},
+    {SendToPrinterDialog::FILE_RENAME_ERR, L("File renaming failed, please try again.")},
+    {SendToPrinterDialog::SEND_ERR, L("File upload failed, please try again.")}
+};
+
+static wxString ParseErrorCode(int errorcde)
+{
+    auto it = error_messages.find(errorcde);
+    if (it != error_messages.end()) { return _L(it->second); }
+    return "";
+}
+
 void SendToPrinterDialog::stripWhiteSpace(std::string& str)
 {
     if (str == "") { return; }
 
-    string::iterator cur_it;
+    std::string::iterator cur_it;
     cur_it = str.begin();
 
     while (cur_it != str.end()) {
@@ -150,17 +232,17 @@ void SendToPrinterDialog::on_rename_enter()
     }
 
     if (m_valid_type == Valid && new_file_name.empty()) {
-        info_line = _L("The name is not allowed to be empty.");
+        info_line = _L("The name field is not allowed to be empty.");
         m_valid_type = NoValid;
     }
 
     if (m_valid_type == Valid && new_file_name.find_first_of(' ') == 0) {
-        info_line = _L("The name is not allowed to start with space character.");
+        info_line = _L("The name is not allowed to start with a space.");
         m_valid_type = NoValid;
     }
 
     if (m_valid_type == Valid && new_file_name.find_last_of(' ') == new_file_name.length() - 1) {
-        info_line = _L("The name is not allowed to end with space character.");
+        info_line = _L("The name is not allowed to end with a space.");
         m_valid_type = NoValid;
     }
 
@@ -259,16 +341,9 @@ SendToPrinterDialog::SendToPrinterDialog(Plater *plater)
     m_comboBox_printer->Bind(wxEVT_COMBOBOX, &SendToPrinterDialog::on_selection_changed, this);
 
     m_sizer_printer->Add(m_comboBox_printer, 1, wxEXPAND | wxRIGHT, FromDIP(5));
-    btn_bg_enable = StateColor(std::pair<wxColour, int>(wxColour(0, 137, 123), StateColor::Pressed), std::pair<wxColour, int>(wxColour(38, 166, 154), StateColor::Hovered),
-                               std::pair<wxColour, int>(wxColour(0, 150, 136), StateColor::Normal));
 
     m_button_refresh = new Button(this, _L("Refresh"));
-    m_button_refresh->SetBackgroundColor(btn_bg_enable);
-    m_button_refresh->SetBorderColor(btn_bg_enable);
-    m_button_refresh->SetTextColor(StateColor::darkModeColorFor("#FFFFFE"));
-    m_button_refresh->SetSize(SELECT_MACHINE_DIALOG_BUTTON_SIZE);
-    m_button_refresh->SetMinSize(SELECT_MACHINE_DIALOG_BUTTON_SIZE);
-    m_button_refresh->SetCornerRadius(FromDIP(10));
+    m_button_refresh->SetStyle(ButtonStyle::Confirm, ButtonType::Window);
     m_button_refresh->Bind(wxEVT_BUTTON, &SendToPrinterDialog::on_refresh, this);
 
     m_sizer_printer->Add(m_button_refresh, 0, wxALL | wxLEFT, FromDIP(5));
@@ -281,7 +356,7 @@ SendToPrinterDialog::SendToPrinterDialog(Plater *plater)
     m_storage_panel->Layout();
 
     // try to connect
-    m_statictext_printer_msg = new wxStaticText(this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize, wxALIGN_CENTER_HORIZONTAL);
+    m_statictext_printer_msg = new wxStaticText(this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxSize(FromDIP(400), -1), wxALIGN_CENTER_HORIZONTAL);
     m_statictext_printer_msg->SetFont(::Label::Body_13);
     m_statictext_printer_msg->SetForegroundColour(*wxBLACK);
     m_statictext_printer_msg->Hide();
@@ -306,17 +381,6 @@ SendToPrinterDialog::SendToPrinterDialog(Plater *plater)
     m_connecting_panel->Fit();
     m_connecting_panel->Hide();
 
-    m_animaicon->Bind(wxEVT_LEFT_DOWN, [this](wxMouseEvent &e) {
-        if (m_file_sys) {
-            /* static int i = 0;
-             i++;
-             OutputDebugStringA(std::to_string(i).c_str());
-             OutputDebugStringA("\n");*/
-            m_file_sys->Retry();
-            wxLogMessage(_L("click to retry"));
-        }
-    });
-
     // line schedule
     m_line_schedule = new wxPanel(this, wxID_ANY, wxDefaultPosition, wxSize(-1, 1));
     m_line_schedule->SetBackgroundColour(wxColour(238, 238, 238));
@@ -332,12 +396,7 @@ SendToPrinterDialog::SendToPrinterDialog(Plater *plater)
     m_sizer_prepare->Add(0, 0, 1, wxTOP, FromDIP(22));
     m_sizer_pcont->Add(0, 0, 1, wxEXPAND, 0);
     m_button_ensure = new Button(m_panel_prepare, _L("Send"));
-    m_button_ensure->SetBackgroundColor(btn_bg_enable);
-    m_button_ensure->SetBorderColor(btn_bg_enable);
-    m_button_ensure->SetTextColor(StateColor::darkModeColorFor("#FFFFFE"));
-    m_button_ensure->SetSize(SELECT_MACHINE_DIALOG_BUTTON_SIZE);
-    m_button_ensure->SetMinSize(SELECT_MACHINE_DIALOG_BUTTON_SIZE);
-    m_button_ensure->SetCornerRadius(6);
+    m_button_ensure->SetStyle(ButtonStyle::Confirm, ButtonType::Choice);
 
     m_button_ensure->Bind(wxEVT_BUTTON, &SendToPrinterDialog::on_ok, this);
     m_sizer_pcont->Add(m_button_ensure, 0, wxEXPAND | wxBOTTOM, FromDIP(10));
@@ -364,7 +423,7 @@ SendToPrinterDialog::SendToPrinterDialog(Plater *plater)
     auto completedimg = new wxStaticBitmap(m_panel_finish, wxID_ANY, create_scaled_bitmap("completed", m_panel_finish, 25), wxDefaultPosition, wxSize(imgsize, imgsize), 0);
     m_sizer_finish_h->Add(completedimg, 0, wxALIGN_CENTER | wxALL, FromDIP(5));
 
-    m_statictext_finish = new wxStaticText(m_panel_finish, wxID_ANY, L("send completed"), wxDefaultPosition, wxDefaultSize, 0);
+    m_statictext_finish = new wxStaticText(m_panel_finish, wxID_ANY, _L("Send complete"), wxDefaultPosition, wxDefaultSize, 0);
     m_statictext_finish->Wrap(-1);
     m_statictext_finish->SetForegroundColour(wxColour(0, 150, 136));
     m_sizer_finish_h->Add(m_statictext_finish, 0, wxALIGN_CENTER | wxALL, FromDIP(5));
@@ -381,7 +440,7 @@ SendToPrinterDialog::SendToPrinterDialog(Plater *plater)
     //show bind failed info
     m_sw_print_failed_info = new wxScrolledWindow(this, wxID_ANY, wxDefaultPosition, wxSize(FromDIP(380), FromDIP(125)), wxVSCROLL);
     m_sw_print_failed_info->SetBackgroundColour(*wxWHITE);
-    m_sw_print_failed_info->SetScrollRate(0, 5);
+    m_sw_print_failed_info->SetScrollRate(0, FromDIP(20));
     m_sw_print_failed_info->SetMinSize(wxSize(FromDIP(380), FromDIP(125)));
     m_sw_print_failed_info->SetMaxSize(wxSize(FromDIP(380), FromDIP(125)));
 
@@ -409,7 +468,7 @@ SendToPrinterDialog::SendToPrinterDialog(Plater *plater)
     sizer_error_code->Add(st_title_error_code_doc, 0, wxALL, 0);
     sizer_error_code->Add(m_st_txt_error_code, 0, wxALL, 0);
 
-    auto st_title_error_desc = new wxStaticText(m_sw_print_failed_info, wxID_ANY, wxT("Error desc"));
+    auto st_title_error_desc = new wxStaticText(m_sw_print_failed_info, wxID_ANY, _L("Error desc"));
     auto st_title_error_desc_doc = new wxStaticText(m_sw_print_failed_info, wxID_ANY, ": ");
     m_st_txt_error_desc = new Label(m_sw_print_failed_info, wxEmptyString);
     st_title_error_desc->SetForegroundColour(0x909090);
@@ -426,7 +485,7 @@ SendToPrinterDialog::SendToPrinterDialog(Plater *plater)
     sizer_error_desc->Add(st_title_error_desc_doc, 0, wxALL, 0);
     sizer_error_desc->Add(m_st_txt_error_desc, 0, wxALL, 0);
 
-    auto st_title_extra_info = new wxStaticText(m_sw_print_failed_info, wxID_ANY, wxT("Extra info"));
+    auto st_title_extra_info = new wxStaticText(m_sw_print_failed_info, wxID_ANY, _L("Extra info"));
     auto st_title_extra_info_doc = new wxStaticText(m_sw_print_failed_info, wxID_ANY, ": ");
     m_st_txt_extra_info = new Label(m_sw_print_failed_info, wxEmptyString);
     st_title_extra_info->SetForegroundColour(0x909090);
@@ -443,11 +502,9 @@ SendToPrinterDialog::SendToPrinterDialog(Plater *plater)
     sizer_extra_info->Add(st_title_extra_info_doc, 0, wxALL, 0);
     sizer_extra_info->Add(m_st_txt_extra_info, 0, wxALL, 0);
 
-    m_link_network_state = new wxHyperlinkCtrl(m_sw_print_failed_info, wxID_ANY,_L("Check the status of current system services"),"");
+    // ORCA standardized HyperLink
+    m_link_network_state = new HyperLink(m_sw_print_failed_info, _L("Check the status of current system services"), wxGetApp().link_to_network_check());
     m_link_network_state->SetFont(::Label::Body_12);
-    m_link_network_state->Bind(wxEVT_LEFT_DOWN, [this](auto& e) {wxGetApp().link_to_network_check(); });
-    m_link_network_state->Bind(wxEVT_ENTER_WINDOW, [this](auto& e) {m_link_network_state->SetCursor(wxCURSOR_HAND); });
-    m_link_network_state->Bind(wxEVT_LEAVE_WINDOW, [this](auto& e) {m_link_network_state->SetCursor(wxCURSOR_ARROW); });
 
     sizer_print_failed_info->Add(m_link_network_state, 0, wxLEFT, 5);
     sizer_print_failed_info->Add(sizer_error_code, 0, wxLEFT, 5);
@@ -566,7 +623,7 @@ SendToPrinterDialog::SendToPrinterDialog(Plater *plater)
     m_sizer_main->Add(m_line_materia, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(30));
     m_sizer_main->Add(0, 0, 0, wxEXPAND | wxTOP, FromDIP(12));
     m_sizer_main->Add(m_sizer_printer, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(30));
-    m_sizer_main->Add(m_storage_panel, 0, wxALIGN_CENTER | wxTOP, FromDIP(8));
+    m_sizer_main->Add(m_storage_panel, 0, wxALIGN_CENTER_HORIZONTAL | wxTOP , FromDIP(8));
     m_sizer_main->Add(0, 0, 0, wxEXPAND | wxTOP, FromDIP(11));
     m_sizer_main->Add(m_statictext_printer_msg, 0, wxALIGN_CENTER_HORIZONTAL, 0);
     m_sizer_main->Add(m_connecting_panel, 0, wxALIGN_CENTER_HORIZONTAL, 0);
@@ -576,6 +633,7 @@ SendToPrinterDialog::SendToPrinterDialog(Plater *plater)
     m_sizer_main->Add(m_sw_print_failed_info, 0, wxALIGN_CENTER, 0);
     m_sizer_main->Add(0, 0, 0, wxEXPAND | wxTOP, FromDIP(13));
 
+     m_last_refresh_time = wxDateTime::Now();
     show_print_failed_info(false);
     SetSizer(m_sizer_main);
     Layout();
@@ -591,6 +649,9 @@ SendToPrinterDialog::SendToPrinterDialog(Plater *plater)
 
 std::string SendToPrinterDialog::get_storage_selected()
 {
+    if (!m_selected_storage.empty())
+        return m_selected_storage;
+
     for (const auto& radio : m_storage_radioBox) {
         if (radio->GetValue()) {
             return radio->GetLabel().ToStdString();
@@ -599,27 +660,51 @@ std::string SendToPrinterDialog::get_storage_selected()
     return "";
 }
 
-void SendToPrinterDialog::update_storage_list(const std::vector<std::string>& storages)
+void SendToPrinterDialog::update_storage_list(const std::vector<std::string> &storages)
 {
     m_storage_sizer->Clear();
     m_storage_radioBox.clear();
     m_storage_panel->DestroyChildren();
 
     for (int i=0; i < storages.size(); i++) {
-        if (storages[i] == EMMC_STORAGE) continue;
         RadioBox* radiobox = new RadioBox(m_storage_panel);
-        Label* storage_text = new Label(m_storage_panel, storages[i]);
-        radiobox->SetLabel(storages[i]);
-        radiobox->Bind(wxEVT_LEFT_DOWN, [this, radiobox](auto& e) {
+        Label    *storage_text = new Label(m_storage_panel);
+
+        if (storages[i] == "emmc")
+        {
+            storage_text->SetLabel(_L("Internal Storage"));
+            storage_text->SetForegroundColour(StateColor::darkModeColorFor(wxColour("#000000")));
+        }
+        else
+        {
+            storage_text->SetLabel(_L("External Storage"));
+            storage_text->SetForegroundColour(StateColor::darkModeColorFor(wxColour("#000000")));
+        }
+
+
+        //radiobox->SetLabel(storages[i]);
+        if (storages[i] != "emmc" && m_if_has_sdcard == false)
+        {
+            storage_text->SetLabel(_L("External Storage"));
+            radiobox->Disable();
+            storage_text->SetForegroundColour(StateColor::darkModeColorFor(wxColour("#CECECE")));
+        }
+        else
+        {
+            radiobox->Enable();
+        }
+        radiobox->Bind(wxEVT_LEFT_DOWN, [this, radiobox, selectd_storage = storages[i]](auto& e) {
             for (const auto& radio : m_storage_radioBox) {
                 radio->SetValue(false);
             }
             radiobox->SetValue(true);
+            m_selected_storage = selectd_storage;
         });
 
         m_storage_sizer->Add(radiobox, 0, wxALIGN_CENTER, 0);
         m_storage_sizer->Add(0, 0, 0, wxEXPAND|wxLEFT, FromDIP(6));
         m_storage_sizer->Add(storage_text, 0, wxALIGN_CENTER,0);
+        m_storage_sizer->AddSpacer(20);
         m_storage_radioBox.push_back(radiobox);
     }
 
@@ -627,6 +712,8 @@ void SendToPrinterDialog::update_storage_list(const std::vector<std::string>& st
         m_storage_sizer->Add(0, 0, 0, wxEXPAND, FromDIP(6));
         auto radio = m_storage_radioBox.front();
         radio->SetValue(true);
+        if (storages.size() > 0)
+           m_selected_storage = storages[0];
     }
 
     m_storage_panel->Layout();
@@ -654,6 +741,9 @@ void SendToPrinterDialog::show_print_failed_info(bool show, int code, wxString d
             m_st_txt_error_code->Wrap(FromDIP(260));
             m_st_txt_error_desc->Wrap(FromDIP(260));
             m_st_txt_extra_info->Wrap(FromDIP(260));
+
+            // Lays out the fixed-size panel, which gets no size event on macOS
+            m_sw_print_failed_info->FitInside();
         }
         else {
             m_sw_print_failed_info->Show(false);
@@ -729,9 +819,25 @@ void SendToPrinterDialog::update_priner_status_msg(wxString msg, bool is_warning
         if (str_new != str_old) {
             if (m_statictext_printer_msg->GetLabel() != msg) {
                 m_statictext_printer_msg->SetLabel(msg);
-                m_statictext_printer_msg->SetMinSize(wxSize(FromDIP(400), -1));
-                m_statictext_printer_msg->SetMaxSize(wxSize(FromDIP(400), -1));
-                m_statictext_printer_msg->Wrap(FromDIP(400));
+                const int wrap_width = FromDIP(400);
+                m_statictext_printer_msg->Wrap(wrap_width);
+                int line_count = 1;
+                const wxString wrapped_label = m_statictext_printer_msg->GetLabel();
+                for (size_t i = 0; i < wrapped_label.length(); ++i) {
+                    if (wrapped_label[i] == '\n')
+                        ++line_count;
+                }
+                wxCoord text_width = 0;
+                wxCoord text_height = 0;
+                m_statictext_printer_msg->GetTextExtent(msg, &text_width, &text_height);
+                const int extent_line_count = text_width > 0 ?
+                    std::max(1, (static_cast<int>(text_width) + wrap_width - 1) / wrap_width) : 1;
+                line_count = std::max(line_count, extent_line_count);
+                const int line_height = std::max(m_statictext_printer_msg->GetCharHeight(), static_cast<int>(text_height));
+                const int min_height = std::max(m_statictext_printer_msg->GetBestSize().GetHeight(),
+                                                line_count * line_height + FromDIP(2));
+                m_statictext_printer_msg->SetMinSize(wxSize(wrap_width, min_height));
+                m_statictext_printer_msg->SetMaxSize(wxDefaultSize);
                 m_statictext_printer_msg->Show();
                 Layout();
                 Fit();
@@ -765,21 +871,13 @@ void SendToPrinterDialog::init_timer()
 void SendToPrinterDialog::on_cancel(wxCloseEvent &event)
 {
     m_worker->cancel_all();
-    if (m_file_sys) {
-        m_file_sys->CancelUploadTask();
 
-        if (m_task_timer && m_task_timer->IsRunning()) {
-            m_task_timer->Stop();
-            m_task_timer.reset();
-        }
-        m_file_sys->Stop(true);
-        m_file_sys.reset();
+    if (m_task_timer && m_task_timer->IsRunning()) {
+        m_task_timer->Stop();
+        m_task_timer.reset();
     }
-    m_tcp_try_connect = true;
-    m_tutk_try_connect = false;
-    m_ftp_try_connect  = false;
-    m_connect_try_times = 0;
 
+    Reset();
     this->EndModal(wxID_CANCEL);
 }
 
@@ -817,12 +915,15 @@ void SendToPrinterDialog::on_ok(wxCommandEvent &event)
         BOOST_LOG_TRIVIAL(info) << "print_job: enter canceled";
         m_worker->cancel_all();
 
-        if (m_file_sys) {
-            m_file_sys->CancelUploadTask();
-            if (m_task_timer && m_task_timer->IsRunning()) {
-                m_task_timer->Stop();
-                m_task_timer.reset();
-            }
+        if (m_task_timer && m_task_timer->IsRunning()) {
+            m_task_timer->Stop();
+            m_task_timer.reset();
+        }
+
+        if (m_filetransfer_uploadfile_job) {
+            m_filetransfer_uploadfile_job->cancel();
+            m_filetransfer_uploadfile_job.reset();
+            m_filetransfer_uploadfile_job = nullptr;
         }
 
         m_is_canceled = true;
@@ -854,12 +955,14 @@ void SendToPrinterDialog::on_ok(wxCommandEvent &event)
      }
 
     if (m_is_canceled || m_export_3mf_cancel) {
+        BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": send progress 10";
         BOOST_LOG_TRIVIAL(info) << "send_job: m_export_3mf_cancel or m_is_canceled";
         //m_status_bar->set_status_text(task_canceled_text);
         return;
     }
 
     if (result < 0) {
+        BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": Abnormal print file data. Please slice again";
         wxString msg = _L("Abnormal print file data. Please slice again");
         m_status_bar->set_status_text(msg);
         return;
@@ -891,124 +994,75 @@ void SendToPrinterDialog::on_ok(wxCommandEvent &event)
     if (obj_->is_support_brtc && (m_tcp_try_connect || m_tutk_try_connect))
     {
         update_print_status_msg(wxEmptyString, false, false);
-        if (m_file_sys) {
-            PrintPrepareData print_data;
 
+        PrintPrepareData print_data;
 
-            m_plater->get_print_job_data(&print_data);
-            std::string project_name = m_current_project_name.utf8_string() + ".gcode.3mf";
+        m_plater->get_print_job_data(&print_data);
+        std::string project_name = m_current_project_name.utf8_string() + ".gcode.3mf";
 
-            std::string _3mf_path;
-            if (wxGetApp().plater()->using_exported_file())
-                _3mf_path = wxGetApp().plater()->get_3mf_filename();
-            else
-                 _3mf_path = print_data._3mf_path.string();
+        std::string _3mf_path;
+        if (wxGetApp().plater()->using_exported_file())
+            _3mf_path = wxGetApp().plater()->get_3mf_filename();
+        else
+             _3mf_path = print_data._3mf_path.string();
 
-            auto it = std::find_if(m_ability_list.begin(), m_ability_list.end(), [](const std::string& s) {
-                return s != EMMC_STORAGE;
-            });
+        CreateUploadFileJob(_3mf_path, project_name);
 
-            if (it != m_ability_list.end()) {
-                m_file_sys->SetUploadFile(_3mf_path, project_name, *it);
-                m_file_sys->RequestUploadFile();
+        // time out
+        if (m_task_timer && m_task_timer->IsRunning()) m_task_timer->Stop();
 
-                // time out
-                if (m_task_timer && m_task_timer->IsRunning()) m_task_timer->Stop();
+        m_task_timer.reset(new wxTimer());
+        m_task_timer->SetOwner(this);
 
-                m_task_timer.reset(new wxTimer());
-                m_task_timer->SetOwner(this);
-
-                this->Bind(
-                    wxEVT_TIMER,
-                    [this, wfs = boost::weak_ptr(m_file_sys), obj_](auto e) {
-                        show_status(PrintDialogStatus::PrintStatusPublicUploadFiled);
-                        boost::shared_ptr fs(wfs.lock());
-                        if (!fs) return;
-                        fs->CancelUploadTask(false);
-
-                       //first time use tcp, second time use tutk , secnod time use ftp
-                        if (m_connect_try_times < 2) {
-                            bool is_lan = (obj_->connection_type() == "lan");
-                            m_tcp_try_connect = false;
-
-                            if (is_lan) {
-                                m_ftp_try_connect  = true;
-                                m_tutk_try_connect = false;
-                            } else {
-                                if (m_connect_try_times == 0) {
-                                    m_ftp_try_connect  = false;
-                                    m_tutk_try_connect = true;
-                                } else {
-                                    m_ftp_try_connect  = true;
-                                    m_tutk_try_connect = false;
-                                }
-                            }
-                            BOOST_LOG_TRIVIAL(info) << "send  failed";
-                            BOOST_LOG_TRIVIAL(info) << "m_ftp_try_connect is  " << m_ftp_try_connect ;
-                            BOOST_LOG_TRIVIAL(info) << "m_tutk_try_connect is  " << m_tutk_try_connect ;
-                            BOOST_LOG_TRIVIAL(info) << "m_tcp_try_connect is  " << m_tcp_try_connect ;
-                        } else
-                            update_print_status_msg(_L("Upload file timeout, please check if the firmware version supports it."), false, true);
-                        m_connect_try_times++;
-                    },
-                    m_task_timer->GetId());
-                    m_task_timer->StartOnce(timeout_period);
-            }
-            else {
-                BOOST_LOG_TRIVIAL(error) << "SendToPrinter::send job: The printer media capability set is incorrect.";
+        this->Bind(wxEVT_TIMER, [this](auto e){
                 show_status(PrintDialogStatus::PrintStatusPublicUploadFiled);
-                update_print_status_msg(_L("No available external storage was obtained. Please confirm and try again."), true, true);
-            }
-        }
-    } else {   
-
+                m_filetransfer_uploadfile_job->cancel();
+                update_print_status_msg(_L("Upload file timeout, please check if the firmware version supports it."), false, true);
+        },m_task_timer->GetId());
+        m_task_timer->StartOnce(timeout_period);
+    }
+    else
+    {
         auto m_send_job           = std::make_unique<SendJob>(m_printer_last_select);
         m_send_job->m_dev_ip      = obj_->get_dev_ip();
         m_send_job->m_access_code = obj_->get_access_code();
 
 
-
         BOOST_LOG_TRIVIAL(info) << "send_job: use ftp send job";
-
 
 
 #if !BBL_RELEASE_TO_PUBLIC
         m_send_job->m_local_use_ssl_for_ftp  = wxGetApp().app_config->get("enable_ssl_for_ftp") == "true" ? true : false;
-        m_send_job->m_local_use_ssl_for_mqtt = wxGetApp().app_config->get("enable_ssl_for_mqtt") == "true" ? true : false;
+        m_send_job->m_local_use_ssl = wxGetApp().app_config->get("enable_ssl_for_mqtt") == "true" ? true : false;
 #else
         m_send_job->m_local_use_ssl_for_ftp  = obj_->local_use_ssl_for_ftp;
-        m_send_job->m_local_use_ssl_for_mqtt = obj_->local_use_ssl_for_mqtt;
+        m_send_job->m_local_use_ssl = obj_->local_use_ssl;
 
 #endif
         m_send_job->connection_type     = obj_->connection_type();
         m_send_job->cloud_print_only    = true;
-    
-
-        m_send_job->sdcard_state = obj_->GetStorage()->get_sdcard_state();        
+        m_send_job->sdcard_state = obj_->GetStorage()->get_sdcard_state();
         m_send_job->has_sdcard = wxGetApp().app_config->get("allow_abnormal_storage") == "true"
             ? (m_send_job->sdcard_state == DevStorage::SdcardState::HAS_SDCARD_NORMAL
                || m_send_job->sdcard_state == DevStorage::SdcardState::HAS_SDCARD_ABNORMAL)
-            : m_send_job->sdcard_state == DevStorage::SdcardState::HAS_SDCARD_NORMAL;        
-            
-        m_send_job->set_project_name(m_current_project_name.utf8_string());        
+            : m_send_job->sdcard_state == DevStorage::SdcardState::HAS_SDCARD_NORMAL;
+        m_send_job->set_project_name(m_current_project_name.utf8_string());
 
         enable_prepare_mode = false;
 
         m_send_job->on_check_ip_address_fail([this, token = std::weak_ptr(m_token)](int result) {
              CallAfter([token, this] {
                 if (token.expired()) { return; }
-                if (this) {
-                    SendFailedConfirm sfcDlg;
-                    auto res = sfcDlg.ShowModal();
-                    m_status_bar->cancel();
+                SendFailedConfirm sfcDlg;
+                auto res = sfcDlg.ShowModal();
+                m_status_bar->cancel();
 
-                    if (res == wxYES) {
-                        wxQueueEvent(m_button_ensure, new wxCommandEvent(wxEVT_BUTTON));
-                    } else if (res == wxAPPLY) {
-                        wxCommandEvent *evt = new wxCommandEvent(EVT_CLEAR_IPADDRESS);
-                        wxQueueEvent(this, evt);
-                        wxGetApp().show_ip_address_enter_dialog();
-                    }
+                if (res == wxYES) {
+                    wxQueueEvent(m_button_ensure, new wxCommandEvent(wxEVT_BUTTON));
+                } else if (res == wxAPPLY) {
+                    wxCommandEvent *evt = new wxCommandEvent(EVT_CLEAR_IPADDRESS);
+                    wxQueueEvent(this, evt);
+                    wxGetApp().show_ip_address_enter_dialog();
                 }
             });
         });
@@ -1019,7 +1073,6 @@ void SendToPrinterDialog::on_ok(wxCommandEvent &event)
         }
         replace_job(*m_worker, std::move(m_send_job));
     }
-
 
     BOOST_LOG_TRIVIAL(info) << "send_job: send print job";
 }
@@ -1033,12 +1086,13 @@ void SendToPrinterDialog::clear_ip_address_config(wxCommandEvent& e)
 void SendToPrinterDialog::update_user_machine_list()
 {
     NetworkAgent* m_agent = wxGetApp().getAgent();
-    if (m_agent && m_agent->is_user_login()) {
-        boost::thread get_print_info_thread = Slic3r::create_thread([this, token = std::weak_ptr<int>(m_token)] {
+    const std::string provider = wxGetApp().get_printer_cloud_provider();
+    if (m_agent && m_agent->is_user_login(provider)) {
+        boost::thread get_print_info_thread = Slic3r::create_thread([this, token = std::weak_ptr<int>(m_token), provider] {
             NetworkAgent* agent = wxGetApp().getAgent();
             unsigned int http_code;
             std::string body;
-            int result = agent->get_user_print_info(&http_code, &body);
+            int result = agent->get_user_print_info(&http_code, &body, provider);
             CallAfter([token, this, result, body] {
                 if (token.expired()) {return;}
                 if (result == 0) {
@@ -1061,14 +1115,16 @@ void SendToPrinterDialog::update_user_machine_list()
 
 void SendToPrinterDialog::on_refresh(wxCommandEvent &event)
 {
+    wxDateTime now     = wxDateTime::Now();
+    wxTimeSpan elapsed = now - m_last_refresh_time;
+
+    if (elapsed.GetMilliseconds() < 500) return;
+
+    m_last_refresh_time = now;
+
     BOOST_LOG_TRIVIAL(info) << "m_printer_last_select: on_refresh";
-     show_status(PrintDialogStatus::PrintStatusRefreshingMachineList);
-     update_user_machine_list();
-    /*todo refresh*/
-    if (m_file_sys) {
-        m_file_sys->Stop(true);
-        m_file_sys.reset();
-    }
+    show_status(PrintDialogStatus::PrintStatusRefreshingMachineList);
+    update_user_machine_list();
 }
 
 void SendToPrinterDialog::on_print_job_cancel(wxCommandEvent &evt)
@@ -1078,17 +1134,6 @@ void SendToPrinterDialog::on_print_job_cancel(wxCommandEvent &evt)
     // enter prepare mode
     prepare_mode();
 }
-
-std::vector<std::string> SendToPrinterDialog::sort_string(std::vector<std::string> strArray)
-{
-    std::vector<std::string> outputArray;
-    std::sort(strArray.begin(), strArray.end());
-    std::vector<std::string>::iterator st;
-    for (st = strArray.begin(); st != strArray.end(); st++) { outputArray.push_back(*st); }
-
-    return outputArray;
-}
-
 
 bool  SendToPrinterDialog::is_timeout()
 {
@@ -1117,32 +1162,21 @@ void SendToPrinterDialog::update_user_printer()
     // clear machine list
     m_list.clear();
     m_comboBox_printer->Clear();
-    std::vector<std::string>              machine_list;
     wxArrayString                         machine_list_name;
     std::map<std::string, MachineObject*> option_list;
 
-    option_list = dev->get_my_machine_list();
+    option_list = dev->get_my_machine_list(dev->get_current_printer_agent_id());
 
-    // same machine only appear once
     for (auto it = option_list.begin(); it != option_list.end(); it++) {
         if (it->second && (it->second->is_online() || it->second->is_connected())) {
-            machine_list.push_back(it->second->get_dev_name());
+            m_list.push_back(it->second);
         }
     }
-    machine_list = sort_string(machine_list);
-    for (auto tt = machine_list.begin(); tt != machine_list.end(); tt++) {
-        for (auto it = option_list.begin(); it != option_list.end(); it++) {
-            if (it->second->get_dev_name() == *tt) {
-                m_list.push_back(it->second);
-                wxString dev_name_text = from_u8(it->second->get_dev_name());
-                if (it->second->is_lan_mode_printer()) {
-                    dev_name_text += "(LAN)";
-                }
-                machine_list_name.Add(dev_name_text);
-                break;
-            }
-        }
-    }
+    // Printers that share a name keep separate entries, ordered by device id.
+    std::stable_sort(m_list.begin(), m_list.end(),
+                     [](const MachineObject* a, const MachineObject* b) { return a->get_dev_name() < b->get_dev_name(); });
+    for (const MachineObject* obj : m_list)
+        machine_list_name.Add(get_shown_printer_name(obj));
 
     m_comboBox_printer->Set(machine_list_name);
 
@@ -1178,7 +1212,7 @@ void SendToPrinterDialog::update_user_printer()
     }
     else {
         m_printer_last_select = "";
-        m_comboBox_printer->SetTextLabel("");
+        m_comboBox_printer->SetValue(_L("No available printers"));
     }
 
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << "for send task, current printer id =  " << m_printer_last_select << std::endl;
@@ -1204,11 +1238,8 @@ void SendToPrinterDialog::on_selection_changed(wxCommandEvent &event)
     auto selection = m_comboBox_printer->GetSelection();
     DeviceManager* dev = Slic3r::GUI::wxGetApp().getDeviceManager();
     if (!dev) return;
-    m_tcp_try_connect  = true;
-    m_tutk_try_connect = false;
-    m_ftp_try_connect  = false;
 
-    m_connect_try_times = 0;
+    Reset();
 
     MachineObject* obj = nullptr;
     for (int i = 0; i < m_list.size(); i++) {
@@ -1225,12 +1256,10 @@ void SendToPrinterDialog::on_selection_changed(wxCommandEvent &event)
         obj->command_request_push_all();
         if (!dev->get_selected_machine()) {
             dev->set_selected_machine(m_printer_last_select);
-            if (m_file_sys) m_file_sys.reset();
+
         }else if (dev->get_selected_machine()->get_dev_id() != m_printer_last_select) {
-            m_ability_list.clear();
-            //update_storage_list(std::vector<std::string>());
+            update_storage_list(std::vector<std::string>());
             dev->set_selected_machine(m_printer_last_select);
-            if (m_file_sys) m_file_sys.reset();
         }
     }
     else {
@@ -1247,21 +1276,21 @@ void SendToPrinterDialog::update_show_status()
     DeviceManager* dev = Slic3r::GUI::wxGetApp().getDeviceManager();
     if (!agent) return;
     if (!dev) return;
+    const std::string provider = wxGetApp().get_printer_cloud_provider();
     MachineObject* obj_ = dev->get_my_machine(m_printer_last_select);
 
     if (!obj_) {
         if (agent) {
-            if (agent->is_user_login()) {
+            if (agent->is_user_login(provider)) {
                 show_status(PrintDialogStatus::PrintStatusInvalidPrinter);
             }
         }
         return;
     }
 
-
     /* check cloud machine connections */
     if (!obj_->is_lan_mode_printer()) {
-        if (!agent->is_server_connected()) {
+        if (!agent->is_server_connected(provider)) {
             show_status(PrintDialogStatus::PrintStatusConnectingServer);
             reset_timeout();
             return;
@@ -1284,7 +1313,7 @@ void SendToPrinterDialog::update_show_status()
     reset_timeout();
 
     // reading done
-    if (is_blocking_printing(obj_)) {
+    if (wxGetApp().is_blocking_printing(obj_)) {
         show_status(PrintDialogStatus::PrintStatusUnsupportedPrinter);
         return;
     }
@@ -1300,244 +1329,74 @@ void SendToPrinterDialog::update_show_status()
     // check sdcard when if lan mode printer
    /* if (obj_->is_lan_mode_printer()) {
     }*/
-	if (obj_->GetStorage()->get_sdcard_state() == DevStorage::SdcardState::NO_SDCARD) {
-		show_status(PrintDialogStatus::PrintStatusNoSdcard);
-		return;
-	}
-
-
     if (!obj_->is_support_send_to_sdcard) {
         show_status(PrintDialogStatus::PrintStatusNotSupportedSendToSDCard);
         return;
     }
 
-
-
-    if (!m_is_in_sending_mode) {
-        if (!obj_->is_support_brtc || m_ftp_try_connect) {
-            if (m_file_sys) {
-                m_device_select.clear();
-                m_file_sys->Stop(true);
-                m_file_sys.reset();
-            }
-            BOOST_LOG_TRIVIAL(info) << "m_ftp_try_connect is ok" << m_ftp_try_connect;
-
-            // add log
-            show_status(PrintDialogStatus::PrintStatusReadingFinished);
-            return;
-        } else/* if (obj_->connection_type() == "cloud")*/ {
+    if (!m_is_in_sending_mode)
+    {
+        if (obj_->is_support_brtc && !m_ftp_try_connect)
+        {
             std::string dev_id = obj_->get_dev_ip();
-            if (m_file_sys) {
-                if (dev_id == m_device_select) {
-                    if ((m_waiting_enable && IsEnabled()) || (m_waiting_support && obj_->get_file_remote()))
-                    {
-                        m_file_sys->Retry();
-                        BOOST_LOG_TRIVIAL(info) << "m_file_sys  Retry success!" ;
-                    }
-                    return;
-                } else {
-                    m_file_sys->Stop(true);
+            if (m_device_select != dev_id)
+            {
+                show_status(PrintDialogStatus::PrintStatusConnecting);
+                m_device_select.swap(dev_id);
+                if (obj_->GetStorage()->get_sdcard_state() == DevStorage::SdcardState::NO_SDCARD)
+                    m_if_has_sdcard = false;
+                else
+                    m_if_has_sdcard = true;
+
+                if (m_filetransfer_tunnel) {
+                    m_filetransfer_tunnel.reset();
+                    m_filetransfer_tunnel = nullptr;
                 }
+
+                GetConnection();
             }
-
-            m_device_select.swap(dev_id);
-            m_file_sys = boost::make_shared<PrinterFileSystem>();
-            m_file_sys->Attached();
-
-            m_file_sys->Bind(EVT_STATUS_CHANGED, [this, wfs = boost::weak_ptr(m_file_sys),obj_](auto e) {
-                e.Skip();
-                boost::shared_ptr fs(wfs.lock());
-                if (!fs) return;
-
-                wxString msg;
-                int      status = e.GetInt();
-                int      extra  = e.GetExtraLong();
-
-                switch (status) {
-                case PrinterFileSystem::Initializing:
-                case PrinterFileSystem::Connecting: show_status(PrintDialogStatus::PrintStatusConnecting); break;
-
-                case PrinterFileSystem::ListSyncing: {
-                    show_status(PrintDialogStatus::PrintStatusReading);
-                    boost::uint32_t seq = fs->RequestMediaAbility(3);
-
-                    if (m_task_timer && m_task_timer->IsRunning())
-                        m_task_timer->Stop();
-
-                    m_task_timer.reset(new wxTimer());
-                    m_task_timer->SetOwner(this);
-
-                    this->Bind(wxEVT_TIMER, [this, wfs_1 = boost::weak_ptr(fs), seq](auto e) {
-                            show_status(PrintDialogStatus::PrintStatusPublicInitFailed);
-                            update_print_status_msg(_L("Media capability acquisition timeout, please check if the firmware version supports it."), true, true);
-                        }, m_task_timer->GetId());
-                    m_task_timer->StartOnce(timeout_period);
-
-                    break;
-                }
-                case PrinterFileSystem::Failed: {
-                    if (m_connect_try_times < 2) {
-                        bool is_lan = (obj_->connection_type() == "lan");
-
-                         m_tcp_try_connect = false;
-
-                         if (is_lan) {
-                             m_ftp_try_connect = true;
-                             m_tutk_try_connect = false;
-                         } else {
-                             if (m_connect_try_times == 0) {
-                                 m_ftp_try_connect  = false;
-                                 m_tutk_try_connect = true;
-                             } else {
-                                 m_ftp_try_connect  = true;
-                                 m_tutk_try_connect = false;
-                             }
-                         }
-                        BOOST_LOG_TRIVIAL(info) << "connect  failed"  ;
-                        BOOST_LOG_TRIVIAL(info) << "m_ftp_try_connect1 is  " << m_ftp_try_connect;
-                        BOOST_LOG_TRIVIAL(info) << "m_tutk_try_connect1 is  " << m_tutk_try_connect ;
-                        BOOST_LOG_TRIVIAL(info) << "m_tcp_try_connect1 is  " << m_tcp_try_connect;
-                    }
-                    else
-                        msg = _L("Please check the network and try again, You can restart or update the printer if the issue persists.");
-
-                    fs->Stop();
-                    m_connect_try_times++;
-                    BOOST_LOG_TRIVIAL(info) << "m_connect_try_times is  " << m_connect_try_times;
-
-                    break;
-                }
-
-                case PrinterFileSystem::Reconnecting: show_status(PrintDialogStatus::PrintStatusReconnecting);
-
-                }
-
-                if (!msg.empty()) {
-                    show_status(PrintDialogStatus::PrintStatusPublicInitFailed);
-                    update_print_status_msg(msg, false, true);
-                }
-
-                if (e.GetInt() == PrinterFileSystem::Initializing) {
-                    CallAfter([=] {
-                        boost::shared_ptr fs(wfs.lock());
-                        if (!fs) return;
-                        fetchUrl(boost::weak_ptr(fs));
-                    });
-                }
-            });
-
-        m_file_sys->Bind(EVT_MEDIA_ABILITY_CHANGED, [this, wfs = boost::weak_ptr(m_file_sys)](auto e) {
-            boost::shared_ptr fs(wfs.lock());
-            if (!fs) return;
-
-            if (m_task_timer && m_task_timer->IsRunning()) {
-                m_task_timer->Stop();
-                m_task_timer.reset();
-            }
-
-            m_ability_list = fs->GetMediaAbilityList();
-
-            if (e.GetInt() == PrinterFileSystem::RequestMediaAbilityStatus::S_SUCCESS) {
-                //update_storage_list(m_ability_list);
-                show_status(PrintDialogStatus::PrintStatusReadingFinished);
-            } else {
+        }
+        else
+        {
+            if (obj_->is_support_brtc && !obj_->is_lan_mode_printer())
+            {
                 show_status(PrintDialogStatus::PrintStatusPublicInitFailed);
-                update_print_status_msg(e.GetString(), false, true);
+                update_print_status_msg(_L("Connection timed out, please check your network."), true, true);
             }
-        });
+            else
+            {
+                //use ftp
+                if (obj_->GetStorage()->get_sdcard_state() == DevStorage::SdcardState::NO_SDCARD) {
+                    show_status(PrintDialogStatus::PrintStatusNoSdcard);
+                    return;
+                }
 
-        m_file_sys->Bind(EVT_UPLOADING, [this, wfs = boost::weak_ptr(m_file_sys)](auto e) {
-            boost::shared_ptr fs(wfs.lock());
-            if (!fs) return;
-            int progress = e.GetInt();
-            bool cancelled = false;
-            wxString msg       = _L("Sending...");
-            m_status_bar->update_status(msg, cancelled, 10 + std::floor(progress * 0.9), true);
-
-           if (m_task_timer && m_task_timer->IsRunning()) m_task_timer->Stop();
-
-           if (progress == 99) {
-               m_task_timer.reset(new wxTimer());
-               m_task_timer->SetOwner(this);
-
-               this->Bind(
-                   wxEVT_TIMER,
-                   [this, wfs = boost::weak_ptr(m_file_sys)](auto e) {
-                       show_status(PrintDialogStatus::PrintStatusPublicUploadFiled);
-                       boost::shared_ptr fs(wfs.lock());
-                       if (!fs) return;
-                       fs->CancelUploadTask(false);
-                       update_print_status_msg(_L("File upload timed out. Please check if the firmware version supports this operation or verify if the printer is functioning properly."), false, true);
-                   },
-                   m_task_timer->GetId());
-               m_task_timer->StartOnce(timeout_period);
-           }
-        });
-        m_file_sys->Bind(EVT_UPLOAD_CHANGED, [this, wfs = boost::weak_ptr(m_file_sys)](auto e) {
-            boost::shared_ptr fs(wfs.lock());
-            if (!fs) return;
-
-            if (m_task_timer && m_task_timer->IsRunning()) m_task_timer->Stop();
-
-            if (e.GetInt() == PrinterFileSystem::FF_UPLOADDONE) {
                 show_status(PrintDialogStatus::PrintStatusReadingFinished);
-                wxCommandEvent *evt = new wxCommandEvent(m_plater->get_send_finished_event());
-                evt->SetString(from_u8(m_current_project_name.utf8_string()));
-                wxQueueEvent(m_plater, evt);
-            } else if (e.GetInt() == PrinterFileSystem::FF_UPLOADCANCEL) {
-                show_status(PrintDialogStatus::PrintStatusPublicUploadFiled);
-                wxString err_msg = e.GetString();
-                if (err_msg.IsEmpty())
-                    err_msg = _L("Sending failed, please try again!");
-                update_print_status_msg(err_msg, false, true);
+                return;
             }
-        });
-        m_file_sys->Start();
         }
     }
-}
-
-bool SendToPrinterDialog::is_blocking_printing(MachineObject* obj_)
-{
-    DeviceManager* dev = Slic3r::GUI::wxGetApp().getDeviceManager();
-    if (!dev) return true;
-
-    PresetBundle* preset_bundle = wxGetApp().preset_bundle;
-    auto source_model = preset_bundle->printers.get_edited_preset().get_printer_type(preset_bundle);
-    auto target_model = obj_->printer_type;
-
-    if (source_model != target_model) {
-        std::vector<std::string> compatible_machine = obj_->get_compatible_machine();
-        vector<std::string>::iterator it = find(compatible_machine.begin(), compatible_machine.end(), source_model);
-        if (it == compatible_machine.end()) {
-            return true;
-        }
-    }
-
-    return false;
 }
 
 void SendToPrinterDialog::Enable_Refresh_Button(bool en)
 {
     if (!en) {
         if (m_button_refresh->IsEnabled()) {
-            m_button_refresh->Disable();
-            m_button_refresh->SetBackgroundColor(wxColour(0x90, 0x90, 0x90));
-            m_button_refresh->SetBorderColor(wxColour(0x90, 0x90, 0x90));
+            m_button_refresh->Disable(); // ORCA no need to set colors again
         }
     } else {
         if (!m_button_refresh->IsEnabled()) {
-            m_button_refresh->Enable();
-            m_button_refresh->SetBackgroundColor(btn_bg_enable);
-            m_button_refresh->SetBorderColor(btn_bg_enable);
+            m_button_refresh->Enable(); // ORCA no need to set colors again
         }
     }
 }
 
 void SendToPrinterDialog::show_status(PrintDialogStatus status, std::vector<wxString> params)
 {
-	if (m_print_status != status)
-		BOOST_LOG_TRIVIAL(info) << "select_machine_dialog: show_status = " << status;
+    if (m_print_status != status)
+        BOOST_LOG_TRIVIAL(info) << "select_machine_dialog: show_status = " << status;
+    else
+        return;
 	m_print_status = status;
 
 	// m_comboBox_printer
@@ -1557,7 +1416,7 @@ void SendToPrinterDialog::show_status(PrintDialogStatus status, std::vector<wxSt
 
         Layout();
         Enable_Send_Button(false);
-        Enable_Refresh_Button(true);
+        Enable_Refresh_Button(false);
         return;
 
     } else if (status == PrintDialogStatus::PrintStatusReconnecting) {
@@ -1565,7 +1424,7 @@ void SendToPrinterDialog::show_status(PrintDialogStatus status, std::vector<wxSt
             update_print_status_msg(wxEmptyString, true, true);
             m_connecting_panel->Show();
             m_animaicon->Stop();
-            m_animaicon->Enable();
+            m_animaicon->ShowEnabledIcon();
 
             Layout();
             Enable_Send_Button(false);
@@ -1587,79 +1446,68 @@ void SendToPrinterDialog::show_status(PrintDialogStatus status, std::vector<wxSt
 		update_print_status_msg(wxEmptyString, false, false);
 		Enable_Send_Button(false);
 		Enable_Refresh_Button(true);
-	}
-	else if (status == PrintDialogStatus::PrintStatusInvalidPrinter) {
+	} else if (status == PrintDialogStatus::PrintStatusInvalidPrinter) {
 		update_print_status_msg(wxEmptyString, true, true);
 		Enable_Send_Button(false);
 		Enable_Refresh_Button(true);
-	}
-	else if (status == PrintDialogStatus::PrintStatusConnectingServer) {
+	} else if (status == PrintDialogStatus::PrintStatusConnectingServer) {
 		wxString msg_text = _L("Connecting to server...");
 		update_print_status_msg(msg_text, true, true);
 		Enable_Send_Button(true);
 		Enable_Refresh_Button(true);
-    }
-    else if (status == PrintDialogStatus::PrintStatusReading) {
+    } else if (status == PrintDialogStatus::PrintStatusReading) {
         wxString msg_text = _L("Synchronizing device information...");
         update_print_status_msg(msg_text, false, true);
         Enable_Send_Button(false);
-        Enable_Refresh_Button(true);
-    }
-
-	else if (status == PrintDialogStatus::PrintStatusReadingFinished) {
+        Enable_Refresh_Button(false);
+    } else if (status == PrintDialogStatus::PrintStatusReadingFinished) {
 		update_print_status_msg(wxEmptyString, false, true);
 		Enable_Send_Button(true);
 		Enable_Refresh_Button(true);
-	}
-	else if (status == PrintDialogStatus::PrintStatusReadingTimeout) {
+	} else if (status == PrintDialogStatus::PrintStatusReadingTimeout) {
 		wxString msg_text = _L("Synchronizing device information timed out.");
 		update_print_status_msg(msg_text, true, true);
 		Enable_Send_Button(true);
 		Enable_Refresh_Button(true);
-	}
-	else if (status == PrintDialogStatus::PrintStatusInUpgrading) {
-		wxString msg_text = _L("Cannot send the print task when the upgrade is in progress");
+	} else if (status == PrintDialogStatus::PrintStatusInUpgrading) {
+		wxString msg_text = _L("Cannot send print tasks when an update is in progress");
 		update_print_status_msg(msg_text, true, true);
 		Enable_Send_Button(false);
 		Enable_Refresh_Button(true);
-	}
-    else if (status == PrintDialogStatus::PrintStatusUnsupportedPrinter) {
+	} else if (status == PrintDialogStatus::PrintStatusUnsupportedPrinter) {
         wxString msg_text = _L("The selected printer is incompatible with the chosen printer presets.");
         update_print_status_msg(msg_text, true, true);
-        Enable_Send_Button(false);
+        Enable_Send_Button(true);
         Enable_Refresh_Button(true);
-    }
-	else if (status == PrintDialogStatus::PrintStatusRefreshingMachineList) {
+    } else if (status == PrintDialogStatus::PrintStatusRefreshingMachineList) {
 		update_print_status_msg(wxEmptyString, false, true);
 		Enable_Send_Button(false);
 		Enable_Refresh_Button(false);
-	}
-	else if (status == PrintDialogStatus::PrintStatusSending) {
+	} else if (status == PrintDialogStatus::PrintStatusSending) {
 		Enable_Send_Button(false);
 		Enable_Refresh_Button(false);
-	}
-	else if (status == PrintDialogStatus::PrintStatusSendingCanceled) {
+	} else if (status == PrintDialogStatus::PrintStatusSendingCanceled) {
 		Enable_Send_Button(true);
 		Enable_Refresh_Button(true);
-	}
-	else if (status == PrintDialogStatus::PrintStatusNoSdcard) {
-		wxString msg_text = _L("Storage needs to be inserted before send to printer.");
+	} else if (status == PrintDialogStatus::PrintStatusNoSdcard) {
+		wxString msg_text = _L("Insert storage or free up space before sending to the printer.");
 		update_print_status_msg(msg_text, true, true);
 		Enable_Send_Button(false);
 		Enable_Refresh_Button(true);
-    }
-    else if (status == PrintDialogStatus::PrintStatusNotOnTheSameLAN) {
-        wxString msg_text = _L("The printer is required to be in the same LAN as Orca Slicer.");
+    } else if (status == PrintDialogStatus::PrintStatusNotOnTheSameLAN) {
+        wxString msg_text = _L("The printer is required to be on the same LAN as Orca Slicer.");
         update_print_status_msg(msg_text, true, true);
         Enable_Send_Button(false);
         Enable_Refresh_Button(true);
-    }
-    else if (status == PrintDialogStatus::PrintStatusNotSupportedSendToSDCard) {
+    } else if (status == PrintDialogStatus::PrintStatusNotSupportedSendToSDCard) {
         wxString msg_text = _L("The printer does not support sending to printer storage.");
         update_print_status_msg(msg_text, true, true);
         Enable_Send_Button(false);
         Enable_Refresh_Button(true);
     } else if (status == PrintDialogStatus::PrintStatusPublicInitFailed) {
+        wxString msg_text = _L(
+            "Failed to initialize the printer file transfer. Please check the connection and try again.");
+        update_print_status_msg(msg_text, true, true);
         Enable_Send_Button(false);
         Enable_Refresh_Button(true);
     } else if (status == PrintDialogStatus::PrintStatusPublicUploadFiled) {
@@ -1679,15 +1527,11 @@ void SendToPrinterDialog::Enable_Send_Button(bool en)
     if (!en) {
         if (m_button_ensure->IsEnabled()) {
             m_button_ensure->Disable();
-            m_button_ensure->SetBackgroundColor(wxColour(0x90, 0x90, 0x90));
-            m_button_ensure->SetBorderColor(wxColour(0x90, 0x90, 0x90));
             m_storage_panel->Hide();
         }
     } else {
         if (!m_button_ensure->IsEnabled()) {
             m_button_ensure->Enable();
-            m_button_ensure->SetBackgroundColor(btn_bg_enable);
-            m_button_ensure->SetBorderColor(btn_bg_enable);
             m_storage_panel->Show();
         }
     }
@@ -1695,10 +1539,8 @@ void SendToPrinterDialog::Enable_Send_Button(bool en)
 
 void SendToPrinterDialog::on_dpi_changed(const wxRect &suggested_rect)
 {
-    m_button_refresh->SetMinSize(SELECT_MACHINE_DIALOG_BUTTON_SIZE);
-    m_button_refresh->SetCornerRadius(FromDIP(12));
-    m_button_ensure->SetMinSize(SELECT_MACHINE_DIALOG_BUTTON_SIZE);
-    m_button_ensure->SetCornerRadius(FromDIP(12));
+    m_button_refresh->Rescale(); // ORCA
+    m_button_ensure->Rescale(); // ORCA
     m_status_bar->msw_rescale();
     Fit();
     Refresh();
@@ -1721,7 +1563,7 @@ void SendToPrinterDialog::set_default()
     }
 
     fs::path filename_path(filename.c_str());
-    m_current_project_name = wxString::FromUTF8(filename_path.filename().string());
+    m_current_project_name = from_path(filename_path.filename());
 
     //unsupported character filter
     m_current_project_name = from_u8(filter_characters(m_current_project_name.ToUTF8().data(), "<>[]:/\\|?*\""));
@@ -1744,7 +1586,7 @@ void SendToPrinterDialog::set_default()
 
     NetworkAgent* agent = wxGetApp().getAgent();
     if (agent) {
-        if (agent->is_user_login()) {
+        if (agent->is_user_login(wxGetApp().get_printer_cloud_provider())) {
             show_status(PrintDialogStatus::PrintStatusInit);
         }
     }
@@ -1765,6 +1607,8 @@ void SendToPrinterDialog::set_default()
         }
         image  = image.Rescale(FromDIP(256), FromDIP(256));
         m_thumbnailPanel->set_thumbnail(image);
+    } else {
+        BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << " : thumbnail_data invalid." << "current plater: " << m_plater->get_partplate_list().get_curr_plate_index();
     }
 
     std::vector<std::string> materials;
@@ -1818,21 +1662,12 @@ bool SendToPrinterDialog::Show(bool show)
 
     // set default value when show this dialog
     if (show) {
-        m_ability_list.clear();
-        //update_storage_list(std::vector<std::string>());
+        update_storage_list(std::vector<std::string>());
         set_default();
         update_user_machine_list();
-    }
-
-
-
-    if (show) {
+        Reset();
         m_refresh_timer->Start(LIST_REFRESH_INTERVAL);
-        m_tcp_try_connect   = true;
-        m_ftp_try_connect   = false;
-        m_tutk_try_connect  = false;
-     //BOOST_LOG_TRIVIAL(info) << "m_ftp_try_connect is  " << m_ftp_try_connect << boost::stacktrace::stacktrace();
-        m_connect_try_times = 0;
+
     } else {
         m_refresh_timer->Stop();
     }
@@ -1841,100 +1676,400 @@ bool SendToPrinterDialog::Show(bool show)
     Fit();
     if (show) { CenterOnParent(); }
 
-    if (m_file_sys) {
-        m_waiting_enable = false;
-        m_waiting_support = false;
-        show ? m_file_sys->Start() : m_file_sys->Stop();
-    }
     return DPIDialog::Show(show);
 }
 
 extern wxString hide_passwd(wxString url, std::vector<wxString> const &passwords);
 extern void     refresh_agora_url(char const *device, char const *dev_ver, char const *channel, void *context, void (*callback)(void *context, char const *url));
 
-void SendToPrinterDialog::fetchUrl(boost::weak_ptr<PrinterFileSystem> wfs)
+void SendToPrinterDialog::GetConnection()
 {
-    boost::shared_ptr fs(wfs.lock());
-    if (!fs) return;
+    DeviceManager *dm  = GUI::wxGetApp().getDeviceManager();
+    MachineObject *obj = dm ? dm->get_selected_machine() : nullptr;
 
-    if (!IsEnabled()) {
-        m_waiting_enable = true;
-        fs->SetUrl("0");
-        return;
-    }
+    if (!obj)
+        BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << " : obj is empty";
+    if (obj && !obj->get_file_remote())
+        BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << " : remote_proto is not support";
+    if (obj && obj->is_camera_busy_off())
+    BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << " : camera is busy";
 
-    m_waiting_enable = false;
-    DeviceManager *dm = GUI::wxGetApp().getDeviceManager();
-    MachineObject *obj = dm->get_selected_machine();
+    NetworkAgent* agent = wxGetApp().getAgent();
 
-    if (obj == nullptr) {
-        fs->SetUrl("0");
-        return;
-    }
+    if (m_url_timer && m_url_timer->IsRunning())
+     {
+         m_url_timer->Stop();
+     }
 
-    std::string dev_ver = obj->get_ota_version();
-    std::string dev_id = obj->get_dev_id();
-    int remote_proto = obj->get_file_remote();
-    if (!remote_proto) {
-        m_waiting_support = true;
-        fs->SetUrl("0");
-        return;
-    }
+     m_url_timer.reset(new wxTimer());
+     m_url_timer->SetOwner(this);
+     this->Bind(
+         wxEVT_TIMER,
+         [this](wxTimerEvent &e) {
+             BOOST_LOG_TRIVIAL(info) << "Timer callback triggered!";
+             m_connection_status = ConnectionStatus::CONNECTION_FAILED;
+             m_ftp_try_connect   = true;
+             if (m_filetransfer_tunnel)
+             {
+                 m_filetransfer_tunnel.reset();
+                 m_filetransfer_tunnel = nullptr;
+             }
 
-    if (obj->is_camera_busy_off()) {
-        fs->SetUrl("0");
-        return;
-    }
+         },
+         m_url_timer->GetId());
+     m_url_timer->StartOnce(8000);
 
-    m_waiting_support           = false;
-    NetworkAgent *agent         = wxGetApp().getAgent();
-    std::string   agent_version = agent ? agent->get_version() : "";
+    if (obj && agent)
+    {
+        std::string dev_ver = obj->get_ota_version();
+        std::string dev_id = obj->get_dev_id();
 
+        if (m_tcp_try_connect) {
+            std::string devIP      = obj->get_dev_ip();
+            std::string accessCode = obj->get_access_code();
+            std::string url        = "bambu:///local/" + devIP + "?port=6000&user=" + "bblp" + "&passwd=" + accessCode;
+            BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": Connect method tcp, dev_id=" << dev_id
+                                    << ", dev_ip=" << devIP << ", access_code_len=" << accessCode.size();
 
-
-       if (agent) {
-            if (m_tcp_try_connect) {
-                std::string devIP      = obj->get_dev_ip();
-                std::string accessCode = obj->get_access_code();
-                std::string tcp_url    = "bambu:///local/" + devIP + "?port=6000&user=" + "bblp" + "&passwd=" + accessCode;
-                CallAfter([=] {
-                    boost::shared_ptr fs(wfs.lock());
-                    if (!fs) return;
-                    if (boost::algorithm::starts_with(tcp_url, "bambu:///")) {
-                        fs->SetUrl(tcp_url);
-                    } else {
-                        fs->SetUrl("3");
-                    }
-                });
-            }
-            else if (m_tutk_try_connect){
-                std::string protocols[] = {"", "\"tutk\"", "\"agora\"", "\"tutk\",\"agora\""};
-                agent->get_camera_url(obj->get_dev_id() + "|" + dev_ver + "|" + protocols[1], [this, wfs, m = dev_id, v = agent->get_version(), dv = dev_ver](std::string url) {
-                    if (boost::algorithm::starts_with(url, "bambu:///")) {
-                        url += "&device=" + m;
-                        url += "&net_ver=" + v;
-                        url += "&dev_ver=" + dv;
-                        url += "&refresh_url=" + boost::lexical_cast<std::string>(&refresh_agora_url);
-                        url += "&cli_id=" + wxGetApp().app_config->get("slicer_uuid");
-                        url += "&cli_ver=" + std::string(SLIC3R_VERSION);
-                    }
-                    BOOST_LOG_TRIVIAL(info) << "SendToPrinter::fetchUrl: camera_url: " << hide_passwd(url, {"?uid=", "authkey=", "passwd="});
-                    std::cout << "SendToPrinter::fetchUrl: camera_url: " << hide_passwd(url, {"?uid=", "authkey=", "passwd="});
-                    CallAfter([=] {
-                        boost::shared_ptr fs(wfs.lock());
-                        if (!fs) return;
-                        if (boost::algorithm::starts_with(url, "bambu:///")) {
-                            fs->SetUrl(url);
-                        } else {
-                            fs->SetUrl("3");
-                        }
+            try
+            {
+                m_filetransfer_tunnel = std::make_unique<FileTransferTunnel>(module(), url);
+                m_filetransfer_tunnel->on_connection([this](bool is_success, int err_code, std::string error_msg)
+                {
+                    CallAfter([this, is_success, err_code, error_msg]()
+                    {
+                        OnConnection(is_success, err_code, error_msg);
                     });
                 });
+                m_filetransfer_tunnel->start_connect();
+            }
+            catch (const std::exception& e)
+            {
+                BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << ": tcp FileTransferTunnel unavailable for dev_id=" <<
+ dev_id
+                                           << " dev_ip=" << devIP << ": " << e.what();
+                if (m_url_timer && m_url_timer->IsRunning()) m_url_timer->Stop();
+                m_filetransfer_tunnel.reset();
+                m_connection_status = ConnectionStatus::CONNECTION_FAILED;
+                show_status(PrintDialogStatus::PrintStatusPublicInitFailed);
+            }
+        }
+        else if (m_tutk_try_connect)
+        {
+            std::string protocols[] = {"", "\"tutk\"", "\"agora\"", "\"tutk\",\"agora\""};
+            agent->get_camera_url(obj->get_dev_id() + "|" + dev_ver + "|" + protocols[1], [this, m = dev_id, v = agent->get_version(), dv = dev_ver](std::string url) {
+                if (boost::algorithm::starts_with(url, "bambu:///")) {
+                    url += "&device=" + m;
+                    url += "&net_ver=" + v;
+                    url += "&dev_ver=" + dv;
+                    url += "&refresh_url=" + boost::lexical_cast<std::string>(&refresh_agora_url);
+                    url += "&cli_id=" + wxGetApp().app_config->get("slicer_uuid");
+                    url += "&cli_ver=" + std::string(SLIC3R_VERSION);
+                }
+
+                if (m_url_timer && m_url_timer->IsRunning())
+                {
+                    m_url_timer->Stop();
+                }
+
+                #if !BBL_RELEASE_TO_PUBLIC
+                                BOOST_LOG_TRIVIAL(info) << "SendToPrinter::camera_url: " << hide_passwd(url, {"?uid=", "authkey=", "passwd="});
+                #endif
+
+
+                if (boost::algorithm::starts_with(url, "bambu:///"))
+                {
+                    BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": Connect method tutk";
+                    try
+                    {
+                        m_filetransfer_tunnel = std::make_unique<FileTransferTunnel>(module(), url);
+                        m_filetransfer_tunnel->on_connection(
+                            [this](bool is_success, int err_code, std::string error_msg)
+                            {
+                                CallAfter([this, is_success, err_code, error_msg]()
+                                {
+                                    OnConnection(is_success, err_code, error_msg);
+                                });
+                            });
+                        m_filetransfer_tunnel->start_connect();
+                    }
+                    catch (const std::exception& e)
+                    {
+                        BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << ": tutk FileTransferTunnel unavailable: " << e.
+what();
+                        if (m_url_timer && m_url_timer->IsRunning()) m_url_timer->Stop();
+                        m_filetransfer_tunnel.reset();
+                        m_connection_status = ConnectionStatus::CONNECTION_FAILED;
+                        show_status(PrintDialogStatus::PrintStatusPublicInitFailed);
+                    }
+                }
+                else
+                {
+                    std::string res = "";
+                    if (!url.empty() && boost::ends_with(url, "]"))
+                    {
+                        size_t n = url.find_last_of('[');
+                        if (n != std::string::npos)
+                            res = url.substr(n + 1, url.length() - n - 2);
+                    }
+                    BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << " : Tutk url error: ress = " << res;
+                }
+            }, wxGetApp().get_printer_cloud_provider());
+        }
+    }
+}
+
+void SendToPrinterDialog::OnConnection(bool is_success, int error_code, std::string error_msg) {
+    if (is_success)
+    {
+        if (m_url_timer && m_url_timer->IsRunning()) { m_url_timer->Stop(); }
+        BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << "Connect success";
+        m_connection_status = ConnectionStatus::CONNECTED;
+        CreateMediaAbilityJob();
+    }
+    else
+    {
+        BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << "Connect failed, error_code is:" << error_code << "error_msg is :" << error_msg;
+        m_connection_status = ConnectionStatus::CONNECTION_FAILED;
+        ChangeConnectMethod();
+        if (!m_tcp_try_connect && !m_tutk_try_connect) {
+             show_status(PrintDialogStatus::PrintStatusPublicInitFailed);
+             return;
+        }
+        m_filetransfer_tunnel.reset();
+        m_filetransfer_tunnel = nullptr;
+        GetConnection();
+    }
+}
+
+void SendToPrinterDialog::ChangeConnectMethod()
+{
+    DeviceManager *dev = Slic3r::GUI::wxGetApp().getDeviceManager();
+    if (!dev) return;
+    MachineObject *obj = dev->get_my_machine(m_printer_last_select);
+    if (!obj) return;
+
+    bool is_lan = (obj->connection_type() == "lan");
+
+    m_tcp_try_connect = false;
+
+    if (is_lan) {
+        m_ftp_try_connect  = true;
+        m_tutk_try_connect = false;
+    } else {
+        if (m_connect_try_times == 0) {
+            m_ftp_try_connect  = false;
+            m_tutk_try_connect = true;
+        } else {
+            m_ftp_try_connect  = true;
+            m_tutk_try_connect = false;
+        }
+    }
+    m_connect_try_times++;
+}
+
+void SendToPrinterDialog::ResetConnectMethod()
+{
+    m_tcp_try_connect   = true;
+    m_ftp_try_connect   = false;
+    m_tutk_try_connect  = false;
+    m_connect_try_times = 0;
+}
+
+
+void SendToPrinterDialog::ResetTunnelAndJob()
+{
+    if (m_filetransfer_uploadfile_job)
+    {
+        m_filetransfer_uploadfile_job->cancel();
+        m_filetransfer_uploadfile_job.reset();
+        m_filetransfer_uploadfile_job = nullptr;
+    }
+    if (m_filetransfer_mediability_job)
+    {
+        m_filetransfer_mediability_job->cancel();
+        m_filetransfer_mediability_job.reset();
+        m_filetransfer_mediability_job = nullptr;
+    }
+    if (m_filetransfer_tunnel)
+    {
+        m_filetransfer_tunnel.reset();
+        m_filetransfer_tunnel = nullptr;
+    }
+}
+
+void SendToPrinterDialog::CreateMediaAbilityJob()
+{
+    nlohmann::json media_ability = {{"cmd_type", 7}};
+    try
+    {
+        m_filetransfer_mediability_job = std::make_unique<FileTransferJob>(module(), std::string(media_ability.dump()));
+    }
+    catch (const std::exception& e)
+    {
+        BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << ": FileTransferJob unavailable: " << e.what();
+         show_status(PrintDialogStatus::PrintStatusPublicInitFailed);
+         return;
+     }
+     m_filetransfer_mediability_job->on_result([this](int res, int resp_ec, std::string json_res, std::vector<std::byte> bin_res) {
+         //this pl
+         CallAfter([this, res, resp_ec, json_res] {
+             if (res == 0) // 0 is success
+             {
+                 show_status(PrintDialogStatus::PrintStatusReadingFinished);
+                 try
+                 {
+                     auto media_set = nlohmann::json::parse(json_res);
+                     for (const auto &it : media_set)
+                         m_ability_list.push_back(it.get<std::string>());
+
+                     BOOST_LOG_TRIVIAL(info) << "CreateMediaAbilityJob::" << "request mediaability success." << json_res;
+                     if (m_if_has_sdcard == false && m_ability_list.size() == 1)
+                     {
+                         show_status(PrintDialogStatus::PrintStatusNoSdcard);
+                         return;
+                     }
+                     else
+                     {
+                         update_storage_list(m_ability_list);
+                     }
+                 }
+                 catch (const nlohmann::json::exception &e)
+                 {
+                    BOOST_LOG_TRIVIAL(error) << "CreateMediaAbilityJob::" << ": " << e.what();
+                 }
+                 catch (...)
+                 {
+                     BOOST_LOG_TRIVIAL(error) << "CreateMediaAbilityJob::" << ": " << "parse error!";
+                 }
+             }
+             else
+             {
+                 BOOST_LOG_TRIVIAL(error) << "CreateMediaAbilityJob::" << ":request mediaability failed. res =" << res << "resp_ec is:" << resp_ec;
+                 show_status(PrintDialogStatus::PrintStatusPublicInitFailed);
+                 update_print_status_msg(ParseErrorCode(resp_ec), false, true);
+             }
+         });
+     });
+     // Guard against a null transfer tunnel before dereferencing.
+     if (m_filetransfer_tunnel) {
+        m_filetransfer_mediability_job->start_on(*m_filetransfer_tunnel);
+     } else {
+        BOOST_LOG_TRIVIAL(info) << "CreateMediaAbilityJob: file transfer tunnel is null";
+     }
+}
+
+void SendToPrinterDialog::CreateUploadFileJob(const std::string &path, const std::string &name)
+{
+    nlohmann::json upload_params = {
+        {"cmd_type", 5},
+    };
+    upload_params["dest_storage"] = m_selected_storage;
+    upload_params["dest_name"] = name; // filenme no path
+    upload_params["file_path"] = path;
+
+    BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": Begin CreateUploadFileJob";
+    try
+    {
+        m_filetransfer_uploadfile_job = std::make_unique<FileTransferJob>(module(), std::string(upload_params.dump()));
+    }
+    catch (const std::exception& e)
+    {
+        BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << ": FileTransferJob unavailable: " << e.what();
+        show_status(PrintDialogStatus::PrintStatusPublicUploadFiled);
+        return;
+    }
+    m_filetransfer_uploadfile_job->on_result([this](int res, int resp_ec, std::string json_res, std::vector<std::byte> bin_res) { //
+        CallAfter([this, res, resp_ec, json_res, bin_res] {
+            UploadFileRessultCallback(res, resp_ec,json_res, bin_res);
+        });
+    });
+
+    m_filetransfer_uploadfile_job->on_msg([this](int kind, std::string json_res) {
+        CallAfter([this, kind, json_res] {
+            if (kind == 0) {
+                try
+                {
+                    auto js       = nlohmann::json::parse(json_res);
+                    int  progress = js["progress"].get<int>();
+                    UploadFileProgressCallback(progress);
+                }
+                catch (const nlohmann::json::exception& e)
+                {
+                    BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << ": " << e.what();
+                }
+                catch (...)
+                {
+                    BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << ": " << "parse_json failed! ";
                 }
             }
+        });
+    });
+    // Guard against a null transfer tunnel before dereferencing.
+    if (m_filetransfer_tunnel) {
+        m_filetransfer_uploadfile_job->start_on(*m_filetransfer_tunnel);
+    } else {
+        BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": file transfer tunnel is null";
+    }
+}
 
+void SendToPrinterDialog::UploadFileProgressCallback(int progress)
+{
+    bool     cancelled = false;
+    wxString msg       = _L("Sending...");
+    m_status_bar->update_status(msg, cancelled, 10 + std::floor(progress * 0.9), true);
 
-    return;
+    if (m_task_timer && m_task_timer->IsRunning()) m_task_timer->Stop();
+
+    if (progress == 99) {
+        m_task_timer.reset(new wxTimer());
+        m_task_timer->SetOwner(this);
+
+        this->Bind(
+            wxEVT_TIMER,
+            [this](auto e) {
+                show_status(PrintDialogStatus::PrintStatusPublicUploadFiled);
+                update_print_status_msg(
+                    _L("File upload timed out. Please check if the firmware version supports this operation or verify if the printer is functioning properly."), false, true);
+            },
+            m_task_timer->GetId());
+        m_task_timer->StartOnce(timeout_period);
+    }
+}
+
+void SendToPrinterDialog::UploadFileRessultCallback(int res, int resp_ec, std::string json_res, std::vector<std::byte> bin_res)
+{
+        if (m_task_timer && m_task_timer->IsRunning()) m_task_timer->Stop();
+
+        if (res == 0)
+        {
+            BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << ":upload success to:" << m_selected_storage ;
+            show_status(PrintDialogStatus::PrintStatusReadingFinished);
+            wxCommandEvent *evt = new wxCommandEvent(m_plater->get_send_finished_event());
+            evt->SetString(from_u8(m_current_project_name.utf8_string()));
+            wxQueueEvent(m_plater, evt);
+        }
+        else {
+            BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << ":upload failed to:"<< m_selected_storage << "res:" << res << "resp_ec is:" << resp_ec;
+            show_status(PrintDialogStatus::PrintStatusPublicUploadFiled)    ;
+           // if (err_msg.IsEmpty()) err_msg = _L("Sending failed, please try again!"); // TODO error code
+            if (ParseErrorCode(resp_ec) != "")
+                update_print_status_msg(ParseErrorCode(resp_ec), false, true);
+            else
+                update_print_status_msg(_L("Sending failed, please try again!"), false, true);
+            m_filetransfer_uploadfile_job.reset();
+            m_filetransfer_uploadfile_job = nullptr;
+        }
+}
+
+void SendToPrinterDialog::Reset() {
+    if (m_url_timer && m_url_timer->IsRunning()) { m_url_timer->Stop(); }
+    m_ability_list.clear();
+    update_storage_list(std::vector<std::string>());
+    m_device_select.clear();
+    ResetConnectMethod();
+    ResetTunnelAndJob();
+
 }
 
 SendToPrinterDialog::~SendToPrinterDialog()
@@ -1942,6 +2077,8 @@ SendToPrinterDialog::~SendToPrinterDialog()
     delete m_refresh_timer;
     if (m_task_timer && m_task_timer->IsRunning())
         m_task_timer->Stop();
+    if (m_url_timer && m_url_timer->IsRunning())
+         m_url_timer->Stop();
 }
 
 }

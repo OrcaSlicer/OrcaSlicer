@@ -1,12 +1,34 @@
 #include "FanControl.hpp"
 #include "Label.hpp"
-#include "../BitmapCache.hpp"
 #include "../I18N.hpp"
 #include "../GUI_App.hpp"
 #include "../MsgDialog.hpp"
+#include <nlohmann/json.hpp>
 
+#include <wx/anybutton.h>
+#include <wx/event.h>
+#include <wx/checklst.h>
+#include <wx/gdicmn.h>
+#include <wx/dcclient.h>
+#include <wx/dc.h>
+#include <wx/chartype.h>
+#include "slic3r/GUI/Widgets/StateColor.hpp"
+#include <wx/colour.h>
+#include "slic3r/GUI/DeviceCore/DevFan.h"
+#include <boost/log/trivial.hpp>
+#include <cmath>
+#include <algorithm>
+#include <wx/panel.h>
+#include "slic3r/GUI/SelectMachine.hpp"
+#include "slic3r/GUI/DeviceCore/DevConfigUtil.h"
+#include <map>
 #include <wx/simplebook.h>
 #include <wx/dcgraph.h>
+#include <wx/string.h>
+#include <wx/stattext.h>
+#include <wx/sizer.h>
+
+using json = nlohmann::json;
 
 namespace Slic3r { namespace GUI {
 
@@ -370,14 +392,14 @@ FanControlNew::FanControlNew(wxWindow *parent, const AirDuctData &fan_data, int 
     sizer_control_top->Add(m_static_bitmap_fan, 0, wxLEFT | wxTOP, FromDIP(8));
     sizer_control_top->Add(m_static_name, 0, wxLEFT | wxTOP, FromDIP(5));
     sizer_control_top->Add(0, 0, 1, wxEXPAND, 0);
-    sizer_control_top->Add(m_switch_button, 0, wxALIGN_RIGHT | wxRIGHT | wxTOP, FromDIP(10));
+    sizer_control_top->Add(m_switch_button, 0, wxALIGN_RIGHT | wxRIGHT | wxTOP, FromDIP(5));
 
     sizer_control->Add(sizer_control_top, 0, wxEXPAND, 0);
 
     m_static_status_name = new wxStaticText(this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize, wxST_ELLIPSIZE_END | wxALIGN_CENTER_HORIZONTAL);
     m_static_status_name->SetForegroundColour(wxColour("#009688"));
     m_static_status_name->SetBackgroundColour(wxColour(248, 248, 248));
-    m_static_status_name->SetFont(Label::Head_18);
+    m_static_status_name->SetFont(Label::Head_16);
     m_static_status_name->SetMinSize(wxSize(FromDIP(100), -1));
     m_static_status_name->SetMaxSize(wxSize(FromDIP(100), -1));
     m_fan_operate = new FanOperate(this, wxID_ANY, wxDefaultPosition, wxDefaultSize);
@@ -403,10 +425,10 @@ FanControlNew::FanControlNew(wxWindow *parent, const AirDuctData &fan_data, int 
         command_control_fan();
     });
 
-    m_sizer_control_bottom->Add(m_static_status_name, 0, wxALL, FromDIP(10));
-    m_sizer_control_bottom->Add(m_fan_operate, 0, wxALL, FromDIP(10));
+    m_sizer_control_bottom->Add(m_static_status_name, 0, wxLEFT | wxALIGN_CENTER, FromDIP(30));
+    m_sizer_control_bottom->Add(m_fan_operate, 0, wxALL, FromDIP(5));
 
-    sizer_control->Add(m_sizer_control_bottom, 0, wxALL, 0);
+    sizer_control->Add(m_sizer_control_bottom, 0, wxALL | wxEXPAND, 0);
     m_sizer_main->Add(sizer_control, 0, wxALIGN_CENTER, 0);
     update_mode();
 
@@ -554,7 +576,24 @@ void FanControlNew::set_machine_obj(MachineObject* obj)
 
 void FanControlNew::set_name(wxString name)
 {
+    if (name.Contains('(') && name.Contains(')'))
+    {
+        wxClientDC dc(m_static_name);
+        dc.SetFont(m_static_name->GetFont());
+        if (dc.GetTextExtent(name).GetWidth() > m_static_name->GetSize().GetWidth())
+        {
+            const wxString& name_without_brackets = name.BeforeFirst('(');
+            const wxString& bracket_content = name.Right(name.Length() - name_without_brackets.Length());
+            const wxString& content = name_without_brackets + "\n" + bracket_content;
+            m_static_name->SetLabelText(content);
+
+            Layout();
+            return;
+        }
+    }
+
     m_static_name->SetLabelText(name);
+    Layout();
 }
 
 void FanControlNew::set_fan_speed(int g)
@@ -763,7 +802,7 @@ void FanControlPopupNew::UpdatePartSubMode()
     // Submode for cooling filter
     if (AIR_DUCT(m_data.curren_mode) == AIR_DUCT::AIR_DUCT_COOLING_FILT && m_data.IsSupportCoolingFilter()) {
         if (!m_cooling_filter_switch_panel) {
-            m_cooling_filter_switch_panel = new FanControlNewSwitchPanel(m_sub_mode_panel, _L("Filter"), _L("Enabling filtration redirects the right fan to filter gas, which may reduce cooling performance."));
+            m_cooling_filter_switch_panel = new FanControlNewSwitchPanel(m_sub_mode_panel, _L_CONTEXT("Filter", "air_duct"), _L("Enabling filtration redirects the right fan to filter gas, which may reduce cooling performance."));
             m_cooling_filter_switch_panel->Bind(EVT_FANCTRL_SWITCH, [this] (wxCommandEvent& evt) 
                 {
                   if (m_obj && m_obj->is_in_printing()) {
@@ -880,6 +919,10 @@ void FanControlPopupNew::on_left_down(wxMouseEvent& evt)
         fan->on_left_down(evt);
     }
 
+    Layout();
+    Fit();
+    Refresh();
+
     evt.Skip();
 }
 
@@ -956,6 +999,10 @@ void FanControlPopupNew::on_mode_changed(const wxMouseEvent &event)
             btn_iter.second->setSelected(false);
         }
     }
+
+    Layout();
+    Fit();
+    Refresh();
 }
 
 void FanControlPopupNew::on_fan_changed(const wxCommandEvent &event)
@@ -970,13 +1017,13 @@ void FanControlPopupNew::init_names(MachineObject* obj) {
     radio_btn_name[AIR_DUCT::AIR_DUCT_HEATING_INTERNAL_FILT] = _L("Heating");
     radio_btn_name[AIR_DUCT::AIR_DUCT_EXHAUST] = _L("Exhaust");
     radio_btn_name[AIR_DUCT::AIR_DUCT_FULL_COOLING] = _L("Full Cooling");
-    radio_btn_name[AIR_DUCT::AIR_DUCT_INIT] = L("Init");
+    radio_btn_name[AIR_DUCT::AIR_DUCT_INIT] = _L("Init");
 
     air_door_func_name[AIR_DOOR::AIR_DOOR_FUNC_CHAMBER] = _L("Chamber");
     air_door_func_name[AIR_DOOR::AIR_DOOR_FUNC_INNERLOOP] = _L("Innerloop");
     air_door_func_name[AIR_DOOR::AIR_DOOR_FUNC_TOP] = L("Top");/*UNUSED*/
 
-    label_text[AIR_DUCT::AIR_DUCT_NONE] = _L("The fan controls the temperature during printing to improve print quality."
+    label_text[AIR_DUCT::AIR_DUCT_NONE] = _L("The fan controls the temperature during printing to improve print quality. "
                                              "The system automatically adjusts the fan's switch and speed "
                                              "according to different printing materials.");
     label_text[AIR_DUCT::AIR_DUCT_COOLING_FILT] = _L("Cooling mode is suitable for printing PLA/PETG/TPU materials and filters the chamber air.");
@@ -989,8 +1036,13 @@ void FanControlPopupNew::init_names(MachineObject* obj) {
     if (obj) {
         const std::string& special_cooling_text = DevPrinterConfigUtil::get_fan_text(obj->printer_type, "special_cooling_text");
         if (!special_cooling_text.empty()) {
-            L("Cooling mode is suitable for printing PLA/PETG/TPU materials."); //some potential text, add i18n flags
-            label_text[AIR_DUCT::AIR_DUCT_COOLING_FILT] = special_cooling_text;
+            // Possible runtime values of special_cooling_text, marked for extraction.
+            static const char *const markers[] = {
+                L("Cooling mode is suitable for printing PLA/PETG/TPU materials."),
+                L("Cooling mode is suitable for printing PLA/PETG/TPU materials and filters the chamber air."),
+            };
+            (void) markers;
+            label_text[AIR_DUCT::AIR_DUCT_COOLING_FILT] = _L(special_cooling_text);
         }
     }
 }
@@ -1002,15 +1054,20 @@ wxString FanControlPopupNew::get_fan_func_name(int mode, int submode, AIR_FUN fu
         const std::string& func_text = DevPrinterConfigUtil::get_fan_text(m_obj->printer_type, mode, (int)func, submode);
         if (!func_text.empty())
         {
-            L_CONTEXT("Right(Aux)", "air_duct");
-            L_CONTEXT("Right(Filter)", "air_duct");
-            return _CTX(func_text, "air_duct");
+            // Possible runtime values of func_text, marked for extraction.
+            static const char *const markers[] = {
+                L_CONTEXT("Right(Aux)", "air_duct"),
+                L_CONTEXT("Right(Filter)", "air_duct"),
+                L_CONTEXT("Left(Aux)", "air_duct"),
+            };
+            (void) markers;
+            return _L_CONTEXT(func_text, "air_duct");
         }
     }
 
     static std::map<AIR_FUN, wxString> s_fan_func_name
     {
-        { AIR_FUN::FAN_HEAT_BREAK_0_IDX,     _L("Hotend") },
+        { AIR_FUN::FAN_HEAT_BREAK_0_IDX,     _L_CONTEXT("Hotend", "Hotend Heat Breaker Fan") },
         { AIR_FUN::FAN_COOLING_0_AIRDOOR,     _L("Parts") },
         { AIR_FUN::FAN_REMOTE_COOLING_0_IDX,  _L("Aux") },
         { AIR_FUN::FAN_CHAMBER_0_IDX,         _L("Exhaust") },
@@ -1058,6 +1115,8 @@ FanControlNewSwitchPanel::FanControlNewSwitchPanel(wxWindow* parent, const wxStr
 
     SetBackgroundColour(wxColour(248, 248, 248));
     Layout();
+
+    wxGetApp().UpdateDarkUIWin(this);
 }
 
 void FanControlNewSwitchPanel::SetSwitchOn(bool on)

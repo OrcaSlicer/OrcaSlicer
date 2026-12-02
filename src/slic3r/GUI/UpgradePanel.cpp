@@ -1,8 +1,31 @@
 #include "UpgradePanel.hpp"
+#include "slic3r/GUI/Widgets/Button.hpp"
+#include "slic3r/GUI/Widgets/ProgressBar.hpp"
+#include <exception>
+#include <boost/log/trivial.hpp>
+#include "slic3r/GUI/DeviceCore/DevDefs.h"
+#include <map>
+#include <cstdlib>
+#include <cstddef>
+#include "slic3r/GUI/ReleaseNote.hpp"
 #include <slic3r/GUI/Widgets/SideTools.hpp>
 #include <slic3r/GUI/Widgets/Label.hpp>
 #include <slic3r/GUI/I18N.hpp>
+#include <wx/anybutton.h>
+#include <wx/colour.h>
+#include <unordered_map>
+#include <wx/string.h>
+#include <wx/event.h>
+#include <wx/gdicmn.h>
+#include <wx/panel.h>
+#include <wx/sizer.h>
+#include <string>
+#include "slic3r/GUI/Widgets/StateColor.hpp"
+#include <utility>
+#include <wx/scrolwin.h>
+#include <wx/statline.h>
 #include "slic3r/GUI/DeviceTab/uiDeviceUpdateVersion.h"
+#include "slic3r/GUI/DeviceTab/wgtDeviceNozzleRackUpdate.h"
 
 #include "GUI.hpp"
 #include "GUI_App.hpp"
@@ -24,9 +47,10 @@ static const std::unordered_map<wxString, wxString> ACCESSORY_DISPLAY_STR = {
     {"O2L_10B", L("Laser 10W")},
     {"O2L_40B", L("Laser 40W")},
     {"O2L_PCM", L("Cutting Module")},
-    {"O2L_ACM", "Active Cutting Module"},
-    {"O2L_UCM", "Ultrasonic Cutting Module"},
+    {"O2L_ACM", L("Active Cutting Module")},
+    {"O2L_UCM", L("Ultrasonic Cutting Module")},
     {"O2L-AFP", L("Auto Fire Extinguishing System")},
+    {"O2L-FTS", L("Filament Track Switch")},
 };
 
 enum FIRMWARE_STASUS
@@ -109,7 +133,7 @@ MachineInfoPanel::MachineInfoPanel(wxWindow* parent, wxWindowID id, const wxPoin
     m_staticText_ver_val->Wrap(-1);
 
 
-    m_staticText_beta_version = new wxStaticText(this, wxID_ANY, "Beta", wxDefaultPosition, wxDefaultSize, 0);
+    m_staticText_beta_version = new wxStaticText(this, wxID_ANY, _L("Beta"), wxDefaultPosition, wxDefaultSize, 0);
     m_staticText_beta_version->SetForegroundColour("#778899");
     m_staticText_beta_version->Wrap(-1);
     m_staticText_beta_version->Hide();
@@ -145,7 +169,6 @@ MachineInfoPanel::MachineInfoPanel(wxWindow* parent, wxWindowID id, const wxPoin
 
 
     m_ahb_panel = new AmsPanel(this, wxID_ANY);
-    m_ahb_panel->m_staticText_ams->SetLabel("AMS HUB");
     m_ams_content_sizer->Add(m_ahb_panel, 0, wxEXPAND, 0);
 
 
@@ -183,7 +206,6 @@ MachineInfoPanel::MachineInfoPanel(wxWindow* parent, wxWindowID id, const wxPoin
     wxBoxSizer* extra_ams_content_sizer = new wxBoxSizer(wxVERTICAL);
     extra_ams_content_sizer->Add(0, 40, 0, wxEXPAND, FromDIP(5));
     m_extra_ams_panel = new ExtraAmsPanel(this);
-    m_extra_ams_panel->m_staticText_ams->SetLabel("AMS Lite");
     extra_ams_content_sizer->Add(m_extra_ams_panel, 0, wxEXPAND, 0);
 
     m_extra_ams_sizer->Add(extra_ams_content_sizer, 1, wxEXPAND, 0);
@@ -218,6 +240,13 @@ MachineInfoPanel::MachineInfoPanel(wxWindow* parent, wxWindowID id, const wxPoin
     createLaserWidgets(m_main_left_sizer);
     createAirPumpWidgets(m_main_left_sizer);
     createExtinguishWidgets(m_main_left_sizer);
+    createFilaTrackSwitchWidgets(m_main_left_sizer);
+    createRotaryWidgets(m_main_left_sizer);   // Orca: accessory firmware version display
+    createExhaustFan(m_main_left_sizer);      // Orca: accessory firmware version display
+    createAmshubWidgets(m_main_left_sizer);   // Orca: accessory firmware version display
+
+    // nozzle rack widgets (H2C induction hotend rack; hidden unless GetNozzleRack()->IsSupported())
+    createNozzleRackWidgets(m_main_left_sizer);
 
     m_main_sizer->Add(m_main_left_sizer, 1, wxEXPAND, 0);
 
@@ -228,17 +257,7 @@ MachineInfoPanel::MachineInfoPanel(wxWindow* parent, wxWindowID id, const wxPoin
     m_main_right_sizer->Add(0, FromDIP(50), 0, wxEXPAND, FromDIP(5));
 
     m_button_upgrade_firmware = new Button(this, _L("Update firmware"));
-    StateColor btn_bg(std::pair<wxColour, int>(wxColour(255, 255, 255), StateColor::Disabled), std::pair<wxColour, int>(wxColour(0, 137, 123), StateColor::Pressed),
-                      std::pair<wxColour, int>(wxColour(38, 166, 154), StateColor::Hovered), std::pair<wxColour, int>(wxColour(0, 150, 136), StateColor::Enabled),
-                      std::pair<wxColour, int>(wxColour(0, 150, 136), StateColor::Normal));
-    StateColor btn_bd(std::pair<wxColour, int>(wxColour(144, 144, 144), StateColor::Disabled), std::pair<wxColour, int>(wxColour(0, 150, 136), StateColor::Enabled));
-    StateColor btn_text(std::pair<wxColour, int>(wxColour(144, 144, 144), StateColor::Disabled), std::pair<wxColour, int>(wxColour(255, 255, 255), StateColor::Enabled));
-    m_button_upgrade_firmware->SetBackgroundColor(btn_bg);
-    m_button_upgrade_firmware->SetBorderColor(btn_bd);
-    m_button_upgrade_firmware->SetTextColor(btn_text);
-    m_button_upgrade_firmware->SetFont(Label::Body_10);
-    m_button_upgrade_firmware->SetMinSize(wxSize(FromDIP(-1), FromDIP(24)));
-    m_button_upgrade_firmware->SetCornerRadius(FromDIP(12));
+    m_button_upgrade_firmware->SetStyle(ButtonStyle::Confirm, ButtonType::Choice);
     m_main_right_sizer->Add(m_button_upgrade_firmware, 0, wxALIGN_CENTER_HORIZONTAL | wxALL, FromDIP(5));
 
     m_staticText_upgrading_info = new wxStaticText(this, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, 0);
@@ -414,6 +433,90 @@ void MachineInfoPanel::createExtinguishWidgets(wxBoxSizer* main_left_sizer)
     main_left_sizer->Add(m_extinguish_sizer, 0, wxEXPAND, 0);
 }
 
+void MachineInfoPanel::createFilaTrackSwitchWidgets(wxBoxSizer* main_left_sizer)
+{
+    m_filatrack_line_above = new wxStaticLine(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxLI_HORIZONTAL);
+    m_filatrack_line_above->SetBackgroundColour(wxColour(206, 206, 206));
+    main_left_sizer->Add(m_filatrack_line_above, 0, wxEXPAND | wxLEFT, FromDIP(40));
+
+    m_filatrack_img = new wxStaticBitmap(this, wxID_ANY, wxNullBitmap, wxDefaultPosition, wxSize(FromDIP(200), FromDIP(200)));
+    m_filatrack_img->SetBitmap(m_img_filatrack.bmp());
+
+    wxBoxSizer* content_sizer = new wxBoxSizer(wxVERTICAL);
+    content_sizer->Add(0, 40, 0, wxEXPAND, FromDIP(5));
+    m_filatrack_version = new uiDeviceUpdateVersion(this, wxID_ANY);
+    content_sizer->Add(m_filatrack_version, 0, wxEXPAND, 0);
+
+    m_filatrack_sizer = new wxBoxSizer(wxHORIZONTAL);
+    m_filatrack_sizer->Add(m_filatrack_img, 0, wxALIGN_TOP | wxALL, FromDIP(5));
+    m_filatrack_sizer->Add(content_sizer, 1, wxEXPAND, 0);
+
+    main_left_sizer->Add(m_filatrack_sizer, 0, wxEXPAND, 0);
+}
+
+// Orca: accessory firmware version display (device photo asset not shipped, so no left icon)
+void MachineInfoPanel::createRotaryWidgets(wxBoxSizer* main_left_sizer)
+{
+    m_rotary_line_above = new wxStaticLine(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxLI_HORIZONTAL);
+    m_rotary_line_above->SetBackgroundColour(wxColour(206, 206, 206));
+    main_left_sizer->Add(m_rotary_line_above, 0, wxEXPAND | wxLEFT, FromDIP(40));
+
+    m_rotary_img = new wxStaticBitmap(this, wxID_ANY, wxNullBitmap, wxDefaultPosition, wxSize(FromDIP(200), FromDIP(200)));
+
+    wxBoxSizer* content_sizer = new wxBoxSizer(wxVERTICAL);
+    content_sizer->Add(0, 40, 0, wxEXPAND, FromDIP(5));
+    m_rotary_version = new uiDeviceUpdateVersion(this, wxID_ANY);
+    content_sizer->Add(m_rotary_version, 0, wxEXPAND, 0);
+
+    m_rotary_sizer = new wxBoxSizer(wxHORIZONTAL);
+    m_rotary_sizer->Add(m_rotary_img, 0, wxALIGN_TOP | wxALL, FromDIP(5));
+    m_rotary_sizer->Add(content_sizer, 1, wxEXPAND, 0);
+
+    main_left_sizer->Add(m_rotary_sizer, 0, wxEXPAND, 0);
+}
+
+// Orca: accessory firmware version display (device photo asset not shipped, so no left icon)
+void MachineInfoPanel::createExhaustFan(wxBoxSizer* main_left_sizer)
+{
+    m_exhaustfan_line_above = new wxStaticLine(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxLI_HORIZONTAL);
+    m_exhaustfan_line_above->SetBackgroundColour(wxColour(206, 206, 206));
+    main_left_sizer->Add(m_exhaustfan_line_above, 0, wxEXPAND | wxLEFT, FromDIP(40));
+
+    m_exhaustfan_img = new wxStaticBitmap(this, wxID_ANY, wxNullBitmap, wxDefaultPosition, wxSize(FromDIP(200), FromDIP(200)));
+
+    wxBoxSizer* content_sizer = new wxBoxSizer(wxVERTICAL);
+    content_sizer->Add(0, 40, 0, wxEXPAND, FromDIP(5));
+    m_exhaustfan_version = new uiDeviceUpdateVersion(this, wxID_ANY);
+    content_sizer->Add(m_exhaustfan_version, 0, wxEXPAND, 0);
+
+    m_exhaustfan_sizer = new wxBoxSizer(wxHORIZONTAL);
+    m_exhaustfan_sizer->Add(m_exhaustfan_img, 0, wxALIGN_TOP | wxALL, FromDIP(5));
+    m_exhaustfan_sizer->Add(content_sizer, 1, wxEXPAND, 0);
+
+    main_left_sizer->Add(m_exhaustfan_sizer, 0, wxEXPAND, 0);
+}
+
+// Orca: accessory firmware version display (device photo asset not shipped, so no left icon)
+void MachineInfoPanel::createAmshubWidgets(wxBoxSizer* main_left_sizer)
+{
+    m_amshub_line_above = new wxStaticLine(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxLI_HORIZONTAL);
+    m_amshub_line_above->SetBackgroundColour(wxColour(206, 206, 206));
+    main_left_sizer->Add(m_amshub_line_above, 0, wxEXPAND | wxLEFT, FromDIP(40));
+
+    m_amshub_img = new wxStaticBitmap(this, wxID_ANY, wxNullBitmap, wxDefaultPosition, wxSize(FromDIP(200), FromDIP(200)));
+
+    wxBoxSizer* content_sizer = new wxBoxSizer(wxVERTICAL);
+    content_sizer->Add(0, 40, 0, wxEXPAND, FromDIP(5));
+    m_amshub_version = new uiDeviceUpdateVersion(this, wxID_ANY);
+    content_sizer->Add(m_amshub_version, 0, wxEXPAND, 0);
+
+    m_amshub_sizer = new wxBoxSizer(wxHORIZONTAL);
+    m_amshub_sizer->Add(m_amshub_img, 0, wxALIGN_TOP | wxALL, FromDIP(5));
+    m_amshub_sizer->Add(content_sizer, 1, wxEXPAND, 0);
+
+    main_left_sizer->Add(m_amshub_sizer, 0, wxEXPAND, 0);
+}
+
 void MachineInfoPanel::msw_rescale()
 {
     rescale_bitmaps();
@@ -433,9 +536,9 @@ void MachineInfoPanel::msw_rescale()
 void MachineInfoPanel::init_bitmaps()
 {
     try {
-        m_img_printer        = ScalableBitmap(this, "printer_thumbnail_png", 160);
-        m_img_monitor_ams    = ScalableBitmap(this, "monitor_upgrade_ams_png", 160);
-        m_img_ext            = ScalableBitmap(this, "monitor_upgrade_ext", 160);
+        m_img_printer     = ScalableBitmap(this, "printer_thumbnail_png", 160);
+        m_img_monitor_ams = ScalableBitmap(this, "monitor_upgrade_ams_png", 150);
+        m_img_ext         = ScalableBitmap(this, "monitor_upgrade_ext", 160);
 
         m_img_air_pump  = ScalableBitmap(this, "air_pump", 160);
         m_img_extra_ams = ScalableBitmap(this, "extra_icon_png", 160);
@@ -443,6 +546,8 @@ void MachineInfoPanel::init_bitmaps()
         m_img_laser          = ScalableBitmap(this, "laser", 160);
         m_img_cutting        = ScalableBitmap(this, "cut", 160);
         m_img_extinguish     = ScalableBitmap(this, "extinguish", 160);
+        m_img_filatrack      = ScalableBitmap(this, "filament_track_switch", 160);
+        m_img_nozzle_rack    = ScalableBitmap(this, "nozzle_rack", 160);
 
         upgrade_green_icon   = ScalableBitmap(this, "monitor_upgrade_online", 5);
         upgrade_gray_icon    = ScalableBitmap(this, "monitor_upgrade_offline", 5);
@@ -551,6 +656,11 @@ void MachineInfoPanel::update(MachineObject* obj)
         update_cut(obj);
         update_laszer(obj);
         update_extinguish(obj);
+        update_filatrack(obj);
+        update_rotary(obj);       // Orca: accessory firmware version display
+        update_exhaustfan(obj);   // Orca: accessory firmware version display
+        update_amshub(obj);       // Orca: accessory firmware version display
+        update_nozzle_rack(obj);
 
         //update progress
         int upgrade_percent = obj->get_upgrade_percent();
@@ -575,7 +685,6 @@ void MachineInfoPanel::update(MachineObject* obj)
 
 void MachineInfoPanel::update_version_text(MachineObject* obj)
 {
-
     if (obj->upgrade_display_state == DevFirmwareUpgradingState::UpgradingInProgress) {
         m_staticText_ver_val->SetLabelText("-");
         //m_staticText_ams_ver_val->SetLabelText("-");
@@ -686,7 +795,18 @@ void MachineInfoPanel::update_ams_ext(MachineObject *obj)
             amspanel->Hide();
         }
 
+
         m_ahb_panel->Show();
+        wxString hub_name = "-";
+        if (!obj->module_vers.find("ahb")->second.product_name.empty())
+        {
+            hub_name = obj->module_vers.find("ahb")->second.product_name;
+        }
+        else
+        {
+            hub_name = "AMS HUB";
+        }
+
 
         wxString hub_sn = "-";
         if (!obj->module_vers.find("ahb")->second.sn.empty()) {
@@ -743,14 +863,14 @@ void MachineInfoPanel::update_ams_ext(MachineObject *obj)
                 }
             }
         }
-
+        m_ahb_panel->m_staticText_ams->SetLabel(hub_name);
         m_ahb_panel->m_staticText_ams_sn_val->SetLabelText(hub_sn);
         m_ahb_panel->m_staticText_ams_ver_val->SetLabelText(hub_ver);
     }
 
     //ams
-    if (obj->ams_exist_bits != 0) {
-
+    if (obj->ams_exist_bits != 0)
+    {
         std::string extra_ams_str = (boost::format("ams_f1/%1%") % 0).str();
         auto extra_ams_it = obj->module_vers.find(extra_ams_str);
         if (extra_ams_it != obj->module_vers.end()) {
@@ -764,7 +884,6 @@ void MachineInfoPanel::update_ams_ext(MachineObject *obj)
             if (new_extra_ams_ver != obj->new_ver_list.end())
                 has_new_version = true;
 
-            extra_ams_it->second.sw_new_ver;
             if (has_new_version) {
                 m_extra_ams_panel->m_ams_new_version_img->Show();
                 ver_text = new_extra_ams_ver->second.sw_ver;
@@ -786,6 +905,13 @@ void MachineInfoPanel::update_ams_ext(MachineObject *obj)
                     m_extra_ams_panel->m_staticText_beta_version->Hide();
                 }
             }
+            wxString name_text = "-";
+            if (!extra_ams_it->second.product_name.empty())
+                name_text = extra_ams_it->second.product_name;
+            else
+                name_text = "AMS Lite";
+
+            m_extra_ams_panel->m_staticText_ams->SetLabel(name_text);
             m_extra_ams_panel->m_staticText_ams_sn_val->SetLabelText(sn_text);
             m_extra_ams_panel->m_staticText_ams_ver_val->SetLabelText(ver_text);
             show_ams(false);
@@ -838,19 +964,26 @@ void MachineInfoPanel::update_ams_ext(MachineObject *obj)
                 auto ams_id = std::stoi(iter->second->GetAmsId());
                 ams_id -= ams_id >= 128 ? 128 : 0;
 
-                size_t pos = it->second.name.find('/');
-                wxString ams_device_name = "AMS-%s";
-
-                if (pos != std::string::npos) {
-                    wxString result = it->second.name.substr(0, pos);
-                    result.MakeUpper();
-                    if (auto str_it = ACCESSORY_DISPLAY_STR.find(result); str_it != ACCESSORY_DISPLAY_STR.end())
-                        result = str_it->second;
-                    ams_device_name = result + "-%s";
+                if (!it->second.product_name.empty())
+                {
+                    ams_name = it->second.product_name;
                 }
+                else
+                {
+                     size_t pos = it->second.name.find('/');
+                     wxString ams_device_name = "AMS-%s";
 
-                wxString ams_text = wxString::Format(ams_device_name, std::to_string(ams_id + 1));
-                ams_name = ams_text;
+                     if (pos != std::string::npos) {
+                         wxString result = it->second.name.substr(0, pos);
+                         result.MakeUpper();
+                         if (auto str_it = ACCESSORY_DISPLAY_STR.find(result); str_it != ACCESSORY_DISPLAY_STR.end())
+                             result = _L(str_it->second);
+                         ams_device_name = result + "-%s";
+                     }
+
+                     wxString ams_text = wxString::Format(ams_device_name, std::to_string(ams_id + 1));
+                     ams_name = ams_text;
+                }
 
                 if (it == ver_list.end()) {
                     // hide this ams
@@ -1025,7 +1158,7 @@ void MachineInfoPanel::update_ams_ext(MachineObject *obj)
 
     if (contain_four_slot) {
         if (m_img_monitor_ams.name() != "monitor_upgrade_ams") {
-            m_img_monitor_ams = ScalableBitmap(this, "monitor_upgrade_ams_png", 160);
+            m_img_monitor_ams = ScalableBitmap(this, "monitor_upgrade_ams_png", 150);
             m_ams_img->SetBitmap(m_img_monitor_ams.bmp());
         }
     } else if (contain_one_slot) {
@@ -1108,6 +1241,62 @@ void MachineInfoPanel::update_extinguish(MachineObject* obj)
     else
     {
         show_extinguish(false);
+    }
+}
+
+void MachineInfoPanel::update_filatrack(MachineObject* obj)
+{
+    if (obj && obj->filatrack_version_info.isValid())
+    {
+        m_filatrack_version->UpdateInfo(obj->filatrack_version_info);
+        show_filatrack(true);
+    }
+    else
+    {
+        show_filatrack(false);
+    }
+}
+
+void MachineInfoPanel::update_rotary(MachineObject* obj)
+{
+    if (obj && obj->rotary_version_info.isValid())
+    {
+        m_rotary_version->UpdateInfo(obj->rotary_version_info);
+        show_rotary(true);
+    }
+    else
+    {
+        show_rotary(false);
+    }
+}
+
+void MachineInfoPanel::update_exhaustfan(MachineObject* obj)
+{
+    if (obj && obj->exhaustfan_version_info.isValid())
+    {
+        m_exhaustfan_version->UpdateInfo(obj->exhaustfan_version_info);
+        show_exhaustfan(true);
+    }
+    else
+    {
+        show_exhaustfan(false);
+    }
+}
+
+// Shown only when the m_ahb_panel path (module_vers["ahb"]) does NOT fire, so no printer gets a
+// double AMS-hub row. X2D/P2S report the buffer via amshub_version_info.product_name instead of module_vers.
+void MachineInfoPanel::update_amshub(MachineObject* obj)
+{
+    bool ahb_panel_fires = obj && obj->online_ahb
+        && obj->module_vers.find("ahb") != obj->module_vers.end() && !obj->is_series_o();
+    if (obj && !ahb_panel_fires && obj->amshub_version_info.isValid())
+    {
+        m_amshub_version->UpdateInfo(obj->amshub_version_info);
+        show_amshub(true);
+    }
+    else
+    {
+        show_amshub(false);
     }
 }
 
@@ -1245,6 +1434,123 @@ void MachineInfoPanel::show_extinguish(bool show)
     }
 }
 
+void MachineInfoPanel::show_filatrack(bool show)
+{
+    if (m_filatrack_version->IsShown() != show)
+    {
+        m_filatrack_img->Show(show);
+        m_filatrack_line_above->Show(show);
+        m_filatrack_version->Show(show);
+    }
+}
+
+// Orca: accessory firmware version display
+void MachineInfoPanel::show_rotary(bool show)
+{
+    if (m_rotary_version->IsShown() != show)
+    {
+        m_rotary_img->Show(show);
+        m_rotary_line_above->Show(show);
+        m_rotary_version->Show(show);
+    }
+}
+
+// Orca: accessory firmware version display
+void MachineInfoPanel::show_exhaustfan(bool show)
+{
+    if (m_exhaustfan_version->IsShown() != show)
+    {
+        m_exhaustfan_img->Show(show);
+        m_exhaustfan_line_above->Show(show);
+        m_exhaustfan_version->Show(show);
+    }
+}
+
+// Orca: accessory firmware version display
+void MachineInfoPanel::show_amshub(bool show)
+{
+    if (m_amshub_version->IsShown() != show)
+    {
+        m_amshub_img->Show(show);
+        m_amshub_line_above->Show(show);
+        m_amshub_version->Show(show);
+    }
+}
+
+void MachineInfoPanel::createNozzleRackWidgets(wxBoxSizer *main_left_sizer)
+{
+    // horizontal line above
+    m_nozzle_rack_line_above = new wxStaticLine(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxLI_HORIZONTAL);
+    m_nozzle_rack_line_above->SetBackgroundColour(wxColour(206, 206, 206));
+    main_left_sizer->Add(m_nozzle_rack_line_above, 0, wxEXPAND | wxLEFT, FromDIP(40));
+
+    m_nozzle_rack_sizer = new wxBoxSizer(wxHORIZONTAL);
+
+    // left placeholder icon (keep consistent spacing with others)
+    m_nozzle_rack_img = new wxStaticBitmap(this, wxID_ANY, wxNullBitmap, wxDefaultPosition, wxSize(FromDIP(200), FromDIP(200)));
+    m_nozzle_rack_img->SetBitmap(m_img_nozzle_rack.bmp());
+    m_nozzle_rack_sizer->Add(m_nozzle_rack_img, 0, wxALIGN_CENTER_VERTICAL | wxALL, FromDIP(5));
+
+    // right content: label + update button
+    auto *content_sizer = new wxBoxSizer(wxHORIZONTAL);
+    m_nozzle_rack_text  = new wxStaticText(this, wxID_ANY, _L("Hotends on Rack"), wxDefaultPosition, wxDefaultSize, 0);
+    m_nozzle_rack_text->Wrap(-1);
+    m_nozzle_rack_text->SetFont(Label::Head_14);
+    content_sizer->Add(m_nozzle_rack_text, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT | wxLEFT, FromDIP(50));
+
+    m_nozzle_rack_update_btn = new Button(this, _L("Info"));
+    StateColor btn_bg(std::pair<wxColour, int>(wxColour(255, 255, 255), StateColor::Disabled), std::pair<wxColour, int>(wxColour(200, 200, 200), StateColor::Pressed),
+                      std::pair<wxColour, int>(wxColour(240, 240, 240), StateColor::Hovered), std::pair<wxColour, int>(wxColour(255, 255, 255), StateColor::Enabled),
+                      std::pair<wxColour, int>(wxColour(255, 255, 255), StateColor::Normal));
+    StateColor btn_bd(std::pair<wxColour, int>(wxColour(200, 200, 200), StateColor::Disabled), std::pair<wxColour, int>(wxColour(150, 150, 150), StateColor::Enabled));
+    StateColor btn_text(std::pair<wxColour, int>(wxColour(150, 150, 150), StateColor::Disabled), std::pair<wxColour, int>(wxColour(0, 0, 0), StateColor::Enabled));
+    m_nozzle_rack_update_btn->SetBackgroundColor(btn_bg);
+    m_nozzle_rack_update_btn->SetBorderColor(btn_bd);
+    m_nozzle_rack_update_btn->SetTextColor(btn_text);
+    m_nozzle_rack_update_btn->SetFont(Label::Body_10.Bold());
+    m_nozzle_rack_update_btn->SetMinSize(wxSize(FromDIP(-1), FromDIP(24)));
+    m_nozzle_rack_update_btn->SetCornerRadius(FromDIP(12));
+    m_nozzle_rack_update_btn->Bind(wxEVT_BUTTON, &MachineInfoPanel::on_nozzle_rack_update, this);
+    content_sizer->Add(m_nozzle_rack_update_btn, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(350));
+
+    m_nozzle_rack_sizer->Add(content_sizer, 1, wxEXPAND, 0);
+
+    main_left_sizer->Add(m_nozzle_rack_sizer, 0, wxEXPAND, 0);
+}
+
+void MachineInfoPanel::update_nozzle_rack(MachineObject* obj)
+{
+    if (obj && obj->GetNozzleSystem()) {
+        auto rack = obj->GetNozzleSystem()->GetNozzleRack();
+        if (rack && rack->IsSupported()) {
+            show_nozzle_rack(true);
+        }
+        else {
+            show_nozzle_rack(false);
+        }
+    }
+}
+
+void MachineInfoPanel::show_nozzle_rack(bool show)
+{
+    if (m_nozzle_rack_img->IsShown() != show) {
+        m_nozzle_rack_line_above->Show(show);
+        m_nozzle_rack_update_btn->Show(show);
+        m_nozzle_rack_img->Show(show);
+        m_nozzle_rack_text->Show(show);
+    }
+}
+
+void MachineInfoPanel::on_nozzle_rack_update(wxCommandEvent &event)
+{
+    if (!m_obj || !m_obj->GetNozzleSystem()) return;
+    auto rack = m_obj->GetNozzleSystem()->GetNozzleRack();
+    if (!rack) return;
+
+    wgtDeviceNozzleRackUpgradeDlg dlg(this, rack);
+    dlg.ShowModal();
+}
+
 
 void MachineInfoPanel::on_sys_color_changed()
 {
@@ -1345,7 +1651,7 @@ UpgradePanel::UpgradePanel(wxWindow *parent, wxWindowID id, const wxPoint &pos, 
     auto m_main_sizer = new wxBoxSizer(wxVERTICAL);
 
     m_scrolledWindow = new wxScrolledWindow(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxVSCROLL);
-    m_scrolledWindow->SetScrollRate(5, 25);
+    m_scrolledWindow->SetScrollRate(5, FromDIP(20));
 
     m_machine_list_sizer = new wxBoxSizer(wxVERTICAL);
 
@@ -1418,7 +1724,7 @@ void UpgradePanel::update(MachineObject *obj)
         if (m_obj->upgrade_force_upgrade) {
             m_show_forced_hint = false;   //lock hint
             if (force_dlg == nullptr) {
-                force_dlg = new SecondaryCheckDialog(this->GetParent(), wxID_ANY, _L("Update firmware"), SecondaryCheckDialog::ButtonStyle::CONFIRM_AND_CANCEL, wxDefaultPosition, wxDefaultSize);
+                force_dlg = new SecondaryCheckDialog(this->GetParent(), wxID_ANY, _L("Update firmware"), SecondaryCheckDialog::VisibleButtons::CONFIRM_AND_CANCEL, wxDefaultPosition, wxDefaultSize);  // ORCA VisibleButtons instead ButtonStyle 
                 force_dlg->Bind(EVT_SECONDARY_CHECK_CONFIRM, [this](wxCommandEvent& e) {
                     if (m_obj) {
                         m_obj->command_upgrade_confirm();
@@ -1427,9 +1733,7 @@ void UpgradePanel::update(MachineObject *obj)
                     }
                 });
             }
-            force_dlg->update_text(_L(
-                 "An important update was detected and needs to be run before printing can continue. Do you want to update now? You can also update later from 'Upgrade firmware'."
-            ));
+            force_dlg->update_text(_L("An important update was detected and needs to be run before printing can continue. Do you want to update now\? You can also update later from \'Update firmware\'."));
             force_dlg->on_show();
         }
     }
@@ -1443,16 +1747,14 @@ void UpgradePanel::update(MachineObject *obj)
         if (m_obj->upgrade_consistency_request) {
             m_show_consistency_hint = false;
             if (consistency_dlg == nullptr) {
-                consistency_dlg = new SecondaryCheckDialog(this->GetParent(), wxID_ANY, _L("Update firmware"), SecondaryCheckDialog::ButtonStyle::CONFIRM_AND_CANCEL, wxDefaultPosition, wxDefaultSize);
+                consistency_dlg = new SecondaryCheckDialog(this->GetParent(), wxID_ANY, _L("Update firmware"), SecondaryCheckDialog::VisibleButtons::CONFIRM_AND_CANCEL, wxDefaultPosition, wxDefaultSize);  // ORCA VisibleButtons instead ButtonStyle 
                 consistency_dlg->Bind(EVT_SECONDARY_CHECK_CONFIRM, [this](wxCommandEvent& e) {
                     if (m_obj) {
                         m_obj->command_consistency_upgrade_confirm();
                     }
                 });
             }
-            consistency_dlg->update_text(_L(
-                 "The firmware version is abnormal. Repairing and updating are required before printing. Do you want to update now? You can also update later on printer or update next time starting Orca."
-            ));
+            consistency_dlg->update_text(_L("The firmware version is abnormal. Repairing and updating are required before printing. Do you want to update now\? You can also update later on the printer or update next time you start Orca Slicer."));
             consistency_dlg->on_show();
         }
     }
@@ -1515,12 +1817,18 @@ bool UpgradePanel::Show(bool show)
                    const wxString &name /*= wxEmptyString*/)
     : wxPanel(parent,id,pos,size,style)
 {
+     SetBackgroundColour(*wxWHITE);
+
      upgrade_green_icon = ScalableBitmap(this, "monitor_upgrade_online", 5);
 
      auto ams_sizer = new wxFlexGridSizer(0, 2, 0, 0);
      ams_sizer->AddGrowableCol(1);
      ams_sizer->SetFlexibleDirection(wxHORIZONTAL);
      ams_sizer->SetNonFlexibleGrowMode(wxFLEX_GROWMODE_SPECIFIED);
+
+     m_staticText_ams_model_id = new wxStaticText(this, wxID_ANY, _L("Model:"), wxDefaultPosition, wxDefaultSize, 0);
+     m_staticText_ams_model_id->Wrap(-1);
+     m_staticText_ams_model_id->SetFont(Label::Head_14);
 
      m_staticText_ams = new wxStaticText(this, wxID_ANY, "-", wxDefaultPosition, wxDefaultSize, 0);
      m_staticText_ams->SetForegroundColour("#262E30");
@@ -1555,7 +1863,7 @@ bool UpgradePanel::Show(bool show)
      m_staticText_ams_ver_val->SetForegroundColour("#262E30");
      m_staticText_ams_ver_val->Wrap(-1);
 
-     m_staticText_beta_version = new wxStaticText(this, wxID_ANY, "Beta", wxDefaultPosition, wxDefaultSize, 0);
+     m_staticText_beta_version = new wxStaticText(this, wxID_ANY, _L("Beta"), wxDefaultPosition, wxDefaultSize, 0);
      m_staticText_beta_version->SetForegroundColour("#778899");
      m_staticText_beta_version->Wrap(-1);
      m_staticText_beta_version->Hide();
@@ -1564,8 +1872,8 @@ bool UpgradePanel::Show(bool show)
      content_info->Add(m_staticText_ams_ver_val, 0, wxALL | wxEXPAND, FromDIP(5));
      content_info->Add(m_staticText_beta_version, 0, wxALL | wxEXPAND, FromDIP(5));
 
-     ams_sizer->Add(m_staticText_ams, 0, wxALIGN_RIGHT | wxALL, FromDIP(5));
-     ams_sizer->Add(0, 0, 1, wxEXPAND, 5);
+     ams_sizer->Add(m_staticText_ams_model_id, 0, wxALIGN_RIGHT | wxALL, FromDIP(5));
+     ams_sizer->Add(m_staticText_ams, 0,  wxALL, FromDIP(5));
      ams_sizer->Add(m_staticText_ams_sn, 0, wxALIGN_RIGHT | wxALL, FromDIP(5));
      ams_sizer->Add(m_staticText_ams_sn_val, 0, wxALL | wxEXPAND, FromDIP(5));
      ams_sizer->Add(m_ams_ver_sizer, 1, wxEXPAND, FromDIP(5));
@@ -1594,6 +1902,7 @@ bool UpgradePanel::Show(bool show)
      const wxString& name /*= wxEmptyString*/)
      : wxPanel(parent, id, pos, size, style)
  {
+     SetBackgroundColour(*wxWHITE);
 
      upgrade_green_icon = ScalableBitmap(this, "monitor_upgrade_online", 5);
 
@@ -1604,12 +1913,16 @@ bool UpgradePanel::Show(bool show)
      ext_sizer->SetFlexibleDirection(wxHORIZONTAL);
      ext_sizer->SetNonFlexibleGrowMode(wxFLEX_GROWMODE_SPECIFIED);
 
-     auto title_sizer = new wxBoxSizer(wxHORIZONTAL);
-     m_staticText_ext = new wxStaticText(this, wxID_ANY, _L("Extension Board"), wxDefaultPosition, wxDefaultSize, 0);
+
+     m_staticText_ext = new wxStaticText(this, wxID_ANY, _L("Model:"), wxDefaultPosition, wxDefaultSize, 0);
      m_staticText_ext->SetForegroundColour("#262E30");
-     m_staticText_ext->SetFont(Label::Head_14);
      m_staticText_ext->Wrap(-1);
-     title_sizer->Add(m_staticText_ext, 0, wxALL, FromDIP(5));
+     m_staticText_ext->SetFont(Label::Head_14);
+
+     m_staticText_ext_val = new wxStaticText(this, wxID_ANY, _L("Extension Board"), wxDefaultPosition, wxDefaultSize, 0);
+     m_staticText_ext_val->SetForegroundColour("#262E30");
+     m_staticText_ext_val->SetFont(Label::Head_14);
+     m_staticText_ext_val->Wrap(-1);
 
      auto m_staticText_ext_sn = new wxStaticText(this, wxID_ANY, _L("Serial:"), wxDefaultPosition, wxDefaultSize, 0);
      m_staticText_ext_sn->SetForegroundColour("#262E30");
@@ -1637,13 +1950,14 @@ bool UpgradePanel::Show(bool show)
      m_staticText_ext_ver_val->SetForegroundColour("#262E30");
      m_staticText_ext_ver_val->Wrap(-1);
 
+     ext_sizer->Add(m_staticText_ext, 0, wxALIGN_RIGHT | wxALL, FromDIP(5));
+     ext_sizer->Add(m_staticText_ext_val, 0, wxALL | wxEXPAND, FromDIP(5));
      ext_sizer->Add(m_staticText_ext_sn, 0, wxALIGN_RIGHT | wxALL, FromDIP(5));
      ext_sizer->Add(m_staticText_ext_sn_val, 0, wxALL | wxEXPAND, FromDIP(5));
      ext_sizer->Add(m_ext_ver_sizer, 1, wxEXPAND, FromDIP(5));
      ext_sizer->Add(m_staticText_ext_ver_val, 0, wxALL | wxEXPAND, FromDIP(5));
      ext_sizer->Add(0, 0, 1, wxEXPAND, 0);
 
-     top_sizer->Add(title_sizer);
      top_sizer->Add(ext_sizer);
      SetSizer(top_sizer);
      Layout();

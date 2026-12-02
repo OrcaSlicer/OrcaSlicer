@@ -1,7 +1,17 @@
 #include "AnimaController.hpp"
 
+#include <wx/anybutton.h>
+#include <wx/checklst.h>
+#include <vector>
+#include <string>
+#include "slic3r/GUI/wxExtensions.hpp"
 #include <wx/dcclient.h>
 #include <wx/dcgraph.h>
+#include <wx/panel.h>
+#include <wx/gdicmn.h>
+#include <wx/sizer.h>
+#include <wx/timer.h>
+#include <wx/event.h>
 #ifdef __APPLE__
 #include "libslic3r/MacUtils.hpp"
 #endif
@@ -55,9 +65,16 @@ AnimaIcon::AnimaIcon(wxWindow *parent, wxWindowID id, std::vector<std::string> i
     SetMinSize(wxSize(FromDIP(m_size), FromDIP(m_size)));
     Layout();
     Fit();
-    Play();
 }
 
+AnimaIcon::~AnimaIcon()
+{
+    if (m_timer) {
+        m_timer->Stop();
+        delete m_timer;
+        m_timer = nullptr;
+    }
+}
 
 void AnimaIcon::Play()
 {
@@ -71,7 +88,12 @@ void AnimaIcon::Stop()
     m_timer->Stop();
 }
 
-void AnimaIcon::Enable()
+void AnimaIcon::ShowEnabledIcon()
 {
     if (m_bitmap) { m_bitmap->SetBitmap(m_image_enable); }
+}
+
+bool AnimaIcon::IsRunning() const
+{
+    return m_timer ? m_timer->IsRunning() : false;
 }

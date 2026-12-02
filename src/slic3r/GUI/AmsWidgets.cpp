@@ -1,16 +1,16 @@
 #include "AmsWidgets.hpp"
+#include <map>
+#include <string>
 #include <wx/button.h>
 #include <wx/sizer.h>
 #include <wx/dataview.h>
+#include <wx/string.h>
+#include <wx/variant.h>
 
-#include "GUI_App.hpp"
-#include "GUI_ObjectList.hpp"
-#include "Plater.hpp"
-#include "MainFrame.hpp"
-#include "Widgets/Label.hpp"
-#include "format.hpp"
 
 #include "DeviceCore/DevFilaSystem.h"
+#include "slic3r/GUI/DeviceCore/DevUtil.h"
+#include "slic3r/GUI/DeviceManager.hpp"
 
 
 namespace Slic3r {
@@ -157,7 +157,7 @@ void TrayListModel::update(MachineObject* obj)
                     m_titleColValues.push_back(title_text);
                     wxString color_text = wxString::Format("%s", tray->wx_color.GetAsString());
                     m_colorColValues.push_back(color_text);
-                    wxString meterial_text = wxString::Format("%s", tray->type);
+                    wxString meterial_text = wxString::Format("%s", tray->m_fila_type);
                     m_meterialColValues.push_back(meterial_text);
                     wxString weight_text = wxString::Format("%sg", tray->weight);
                     m_weightColValues.push_back(weight_text);

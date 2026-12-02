@@ -1,6 +1,9 @@
 #include "GLGizmoEmboss.hpp"
+#include "EmbossStyleManager.hpp"
 #include "slic3r/GUI/GLCanvas3D.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
+#include "slic3r/GUI/ImGuiWrapper.hpp"
+#include "slic3r/GUI/Shortcuts.hpp"
 #include "slic3r/GUI/GUI_ObjectList.hpp"
 #include "slic3r/GUI/Gizmos/GizmoObjectManipulation.hpp"
 #include "slic3r/GUI/MainFrame.hpp" // to update title when add text
@@ -12,21 +15,65 @@
 #include "slic3r/GUI/CameraUtils.hpp"
 #include "slic3r/GUI/Jobs/EmbossJob.hpp"
 #include "slic3r/GUI/Jobs/CreateFontNameImageJob.hpp"
-#include "slic3r/GUI/Jobs/NotificationProgressIndicator.hpp"
 #include "slic3r/Utils/WxFontUtils.hpp"
 #include "slic3r/Utils/UndoRedo.hpp"
+#include "GLGizmoUtils.hpp"
 
 #include "libslic3r/Geometry.hpp" // to range pi pi
 #include "libslic3r/Timer.hpp" 
 
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Preset.hpp"
-#include "libslic3r/ClipperUtils.hpp" // union_ex
 #include "libslic3r/AppConfig.hpp"    // store/load font list
-#include "libslic3r/Format/OBJ.hpp" // load obj file for default object
-#include "libslic3r/BuildVolume.hpp"
 
 #include "imgui/imgui_stdlib.h" // using std::string for inputs
+#include <string>
+#include "libslic3r/Point.hpp"
+#include <memory>
+#include "slic3r/GUI/TextLines.hpp"
+#include <atomic>
+#include <imgui.h>
+#include "libslic3r/Emboss.hpp"
+#include "libslic3r/TextConfiguration.hpp"
+#include "libslic3r/EmbossShape.hpp"
+#include "slic3r/GUI/IconManager.hpp"
+#include <cstddef>
+#include <vector>
+#include <wx/fontenc.h>
+#include "slic3r/GUI/Gizmos/GLGizmoBase.hpp"
+#include <utility>
+#include <cassert>
+#include <optional>
+#include "libslic3r/libslic3r.h"
+#include "slic3r/GUI/SurfaceDrag.hpp"
+#include <Eigen/Geometry>
+#include "slic3r/GUI/Selection.hpp"
+#include "slic3r/GUI/3DScene.hpp"
+#include "libslic3r/Color.hpp"
+#include <algorithm>
+#include <cstdio>
+#include <wx/gdicmn.h>
+#include "libslic3r/Utils.hpp"
+#include <wx/settings.h>
+#include <cmath>
+#include <string_view>
+#include "libslic3r/Config.hpp"
+#include <wx/dataview.h>
+#include <limits>
+#include <wx/intl.h>
+#include <math.h>
+#include <boost/container_hash/hash.hpp>
+#include <cstdint>
+#include <boost/nowide/convert.hpp>
+#include "libslic3r/Polygon.hpp"
+#include <sstream>
+#include <boost/filesystem/path.hpp>
+#include <ios>
+#include <exception>
+#include <boost/filesystem/operations.hpp>
+#include "slic3r/GUI/Jobs/Worker.hpp"
+#include <cfloat>
+#include <wx/string.h>
 #ifndef IMGUI_DEFINE_MATH_OPERATORS
 #define IMGUI_DEFINE_MATH_OPERATORS
 #endif
@@ -50,7 +97,7 @@
 #include <cereal/types/string.hpp>
 #include <cereal/archives/binary.hpp>
 
-#include <GL/glew.h>
+#include <glad/gl.h>
 #include <chrono> // measure enumeration of fonts
 
 // uncomment for easier debug
@@ -100,6 +147,7 @@ static const struct Limits
     Limit<float> skew{{-1.f, 1.f}, {-100.f, 100.f}}; // ration without unit
     MinMax<int>  char_gap{-20000, 20000}; // in font points
     MinMax<int>  line_gap{-20000, 20000}; // in font points
+    MinMax<float> arc_radius{-1e4f, 1e4f}; // in mm
     // distance text object from surface
     MinMax<float> angle{-180.f, 180.f}; // in degrees
 } limits;
@@ -180,6 +228,7 @@ enum class IconState : unsigned { activable = 0, hovered /*1*/, disabled /*2*/ }
 const IconManager::Icon &get_icon(const IconManager::VIcons& icons, IconType type, IconState state);
 // short call of Slic3r::GUI::button
 bool draw_button(const IconManager::VIcons& icons, IconType type, bool disable = false);
+std::string icon_button_name(IconType type);
 
 struct FaceName
 {
@@ -289,6 +338,8 @@ struct GuiCfg
         std::string alignment;
         std::string char_gap;
         std::string line_gap;
+        std::string curve;
+        std::string radius;
         std::string boldness;
         std::string skew_ration;
         std::string from_surface;
@@ -346,20 +397,41 @@ bool GLGizmoEmboss::create_volume(ModelVolumeType volume_type)
 }
 
 
-void GLGizmoEmboss::on_shortcut_key() {
+bool GLGizmoEmboss::on_shortcut_key() {
+    // Already opened: close it like the other gizmos do. Text stays selected, so next press edits it again.
+    auto& mng = m_parent.get_gizmos_manager();
+    if (mng.get_current_type() == GLGizmosManager::Emboss) {
+        close();
+        return false;
+    }
+
+    // Text object selected with more instances: edit works with one of them, so keep selected only the first.
+    Selection& selection = m_parent.get_selection();
+    bool is_selection_reduced = false;
+    if (selection.get_object_idx() >= 0 && selection.get_volume_idxs().size() > 1) {
+        const ModelVolume *volume = get_model_volume(*selection.get_first_volume(), selection.get_model()->objects);
+        if (volume != nullptr && volume->is_text() && volume->get_object()->volumes.size() == 1) {
+            selection.add_volumes(selection.get_mode(), {*selection.get_volume_idxs().begin()});
+            is_selection_reduced = true;
+        }
+    }
+
     set_volume_by_selection();
+    bool creation_started = false;
     if (m_volume == nullptr) {
         // No volume to select from selection so create volume.
         // NOTE: After finish job for creation emboss Text volume,
         // GLGizmoEmboss will be opened
-        create_volume(ModelVolumeType::MODEL_PART);
+        creation_started = create_volume(ModelVolumeType::MODEL_PART);
     }
     else {
         // shortcut is pressed when text is selected soo start edit it.
-        auto& mng = m_parent.get_gizmos_manager();
-        if (mng.get_current_type() != GLGizmosManager::Emboss)
-            mng.open_gizmo(GLGizmosManager::Emboss);
+        mng.open_gizmo(GLGizmosManager::Emboss);
     }
+
+    if (is_selection_reduced)
+        wxGetApp().obj_list()->update_selections();
+    return creation_started;
 }
 
 bool GLGizmoEmboss::re_emboss(const ModelVolume &text_volume, std::shared_ptr<std::atomic<bool>> job_cancel)
@@ -472,6 +544,48 @@ bool check(ModelVolumeType volume_type) {
            volume_type == ModelVolumeType::NEGATIVE_VOLUME ||
            volume_type == ModelVolumeType::PARAMETER_MODIFIER;
 }
+
+// Text of a new text volume
+const char *const default_text = L("Embossed text");
+
+// Whether the loaded font of the style manager has a glyph for every character of the text
+bool can_write(StyleManager &style_manager, const std::string &text)
+{
+    bool exist_unknown = false;
+    create_range_text(text, *style_manager.get_font_file_with_cache().font_file,
+                      style_manager.get_font_prop().collection_number.value_or(0), &exist_unknown);
+    return !exist_unknown;
+}
+
+bool can_write(const EmbossStyle &style, const std::string &text)
+{
+    StyleManager style_manager(nullptr, {});
+    return style_manager.load_style(StyleManager::Style{style}) && can_write(style_manager, text);
+}
+
+// The default styles use system fonts, which can lack the script of the translated default text, e.g. with
+// a Chinese UI on an English system. Then put first a style with a bundled font that can write it. Only
+// registered faces are used: a text volume can be edited again only when its font is found by face name.
+void add_style_for_default_text(EmbossStyles &styles)
+{
+    const std::string text = _u8L(default_text);
+    // the untranslated text is Latin, which the system fonts have
+    if (text == default_text || can_write(styles.front(), text))
+        return;
+
+    // Sarabun ships as Medium and SemiBold only. Windows lists such weights as families of their own,
+    // "Sarabun Medium" and "Sarabun SemiBold", so the plain family name is not a valid face name there.
+    for (const char *face_name : {"HarmonyOS Sans SC", "NanumGothic", "Sarabun", "Sarabun Medium"}) {
+        wxFont wx_font = *wxNORMAL_FONT;
+        if (!wx_font.SetFaceName(face_name))
+            continue;
+        EmbossStyle style = WxFontUtils::create_emboss_style(wx_font, _u8L("Default font"));
+        if (can_write(style, text)) {
+            styles.insert(styles.begin(), std::move(style));
+            return;
+        }
+    }
+}
 }
 
 bool GLGizmoEmboss::init_create(ModelVolumeType volume_type)
@@ -496,8 +610,10 @@ bool GLGizmoEmboss::init_create(ModelVolumeType volume_type)
 
     m_style_manager.discard_style_changes();
 
-    // set default text
-    m_text = _u8L("Embossed text");
+    // set default text, in English when the active font cannot write its translation
+    m_text = _u8L(default_text);
+    if (m_style_manager.is_active_font() && !can_write(m_style_manager, m_text))
+        m_text = default_text;
     return true;
 }
 
@@ -565,8 +681,11 @@ bool GLGizmoEmboss::on_mouse_for_translate(const wxMouseEvent &mouse_event)
 
 void GLGizmoEmboss::on_mouse_change_selection(const wxMouseEvent &mouse_event)
 {
-    static bool was_dragging = true;  
-    if ((mouse_event.LeftUp() || mouse_event.RightUp()) && !was_dragging) {
+    static bool was_dragging = true;
+    // The left up may be the end of a drag that started on the gizmo floating window (e.g. selecting
+    // text in the input field). Such a release is not a click on the scene and must not close the gizmo.
+    // (The flag is only set for left up events, so right up behavior is unchanged.)
+    if ((mouse_event.LeftUp() || mouse_event.RightUp()) && !was_dragging && !m_parent.is_mouse_left_up_ignored()) {
         // is hovered volume closest hovered?
         int hovered_idx = m_parent.get_first_hover_volume_idx();
         if (hovered_idx < 0) 
@@ -723,7 +842,11 @@ bool GLGizmoEmboss::on_init()
     m_rotate_gizmo.set_highlight_color(gray_color);
 
     // NOTE: It has special handling in GLGizmosManager::handle_shortcut
-    m_shortcut_key = WXK_CONTROL_T;
+    m_shortcut = Shortcut::GizmoEmboss;
+
+    m_shortcuts = {
+        {_L("Drag"),        _L("Position on surface")}
+    };
 
     // initialize text styles
     m_style_manager.init(wxGetApp().app_config);
@@ -846,9 +969,9 @@ void GLGizmoEmboss::on_render_input_window(float x, float y, float bottom_limit)
 
     // Not known situation when could happend this is only for sure
     if (!m_is_unknown_font && !m_style_manager.is_active_font())
-        create_notification_not_valid_font("No active font in style. Select correct one.");
+        create_notification_not_valid_font(_u8L("No active font in style. Select correct one."));
     else if (!m_is_unknown_font && !m_style_manager.get_wx_font().IsOk())
-        create_notification_not_valid_font("WxFont is not loaded properly.");
+        create_notification_not_valid_font(_u8L("WxFont is not loaded properly."));
 
     double screen_scale = wxDisplay(wxGetApp().plater()).GetScaleFactor();
 
@@ -918,7 +1041,7 @@ void GLGizmoEmboss::on_render_input_window(float x, float y, float bottom_limit)
     
     GizmoImguiBegin(get_name(), ImGuiWindowFlags_NoMove | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoTitleBar);
 
-    draw_window();
+    draw_window(x, y);
 
     GizmoImguiEnd();
 
@@ -1018,29 +1141,28 @@ EmbossStyles GLGizmoEmboss::create_default_styles()
         }),styles.end()
     );
 
-    // exist some valid style?
-    if (!styles.empty())
-        return styles;
-
     // No valid style in defult list
     // at least one style must contain loadable font
-    wxFont wx_font;
-    for (const wxString &face : facenames) {
-        wx_font = wxFont(face);
-        if (WxFontUtils::create_font_file(wx_font) != nullptr)
-            break;
-        wx_font = wxFont(); // NotOk
-    }
+    if (styles.empty()) {
+        wxFont wx_font;
+        for (const wxString &face : facenames) {
+            wx_font = wxFont(face);
+            if (WxFontUtils::create_font_file(wx_font) != nullptr)
+                break;
+            wx_font = wxFont(); // NotOk
+        }
 
-    if (wx_font.IsOk()) {
-        // use first alphabetic sorted installed font
-        styles.push_back(WxFontUtils::create_emboss_style(wx_font, _u8L("First font")));
-    } else {
-        // On current OS is not installed any correct TTF font
-        // use font packed with Slic3r
-        std::string font_path = Slic3r::resources_dir() + "/fonts/NotoSans-Regular.ttf";
-        styles.push_back(EmbossStyle{_u8L("Default font"), font_path, EmbossStyle::Type::file_path});
+        if (wx_font.IsOk()) {
+            // use first alphabetic sorted installed font
+            styles.push_back(WxFontUtils::create_emboss_style(wx_font, _u8L("First font")));
+        } else {
+            // On current OS is not installed any correct TTF font
+            // use font packed with OrcaSlicer
+            std::string font_path = Slic3r::resources_dir() + "/fonts/HarmonyOS_Sans_SC_Regular.ttf";
+            styles.push_back(EmbossStyle{_u8L("Default font"), font_path, EmbossStyle::Type::file_path});
+        }
     }
+    add_style_for_default_text(styles);
     return styles;
 }
 
@@ -1237,6 +1359,7 @@ void GLGizmoEmboss::set_volume_by_selection()
     m_text   = tc.text;
     m_volume = volume;
     m_volume_id = volume->id();
+    m_arc_radius_typed.reset();
         
     if (tc.style.prop.per_glyph)
         reinit_text_lines();
@@ -1260,6 +1383,59 @@ void GLGizmoEmboss::reset_volume()
 
     // No more need of current notification
     remove_notification_not_valid_font();
+}
+
+namespace {
+// FIX IT: It should not change volume position before successfull change volume by process
+void fix_transformation(const StyleManager::Style& from, const StyleManager::Style& to, GLCanvas3D& canvas)
+{
+    // fix Z rotation when exists difference in styles
+    const std::optional<float>& f_angle_opt = from.angle;
+    const std::optional<float>& t_angle_opt = to.angle;
+    if (!is_approx(f_angle_opt, t_angle_opt)) {
+        // fix rotation
+        float f_angle = f_angle_opt.value_or(.0f);
+        float t_angle = t_angle_opt.value_or(.0f);
+        do_local_z_rotate(canvas.get_selection(), t_angle - f_angle);
+        std::string no_snapshot;
+        canvas.do_rotate(no_snapshot);
+    }
+
+    // fix distance (Z move) when exists difference in styles
+    const std::optional<float>& f_move_opt = from.distance;
+    const std::optional<float>& t_move_opt = to.distance;
+    if (!is_approx(f_move_opt, t_move_opt)) {
+        float f_move = f_move_opt.value_or(.0f);
+        float t_move = t_move_opt.value_or(.0f);
+        do_local_z_move(canvas.get_selection(), t_move - f_move);
+        std::string no_snapshot;
+        canvas.do_move(no_snapshot);
+    }
+}
+} // namespace
+
+bool GLGizmoEmboss::is_changed_from_default_style()
+{
+    int                        default_index = 0;
+    const StyleManager::Style& default_style = m_style_manager.get_styles()[default_index];
+    const StyleManager::Style& current_style = m_style_manager.get_style();
+
+    return default_style == current_style;
+}
+
+void GLGizmoEmboss::reset_to_default_style()
+{
+    int                        default_index = 0;
+    const StyleManager::Style& current_style = m_style_manager.get_style();
+    const StyleManager::Style& default_style = m_style_manager.get_styles()[default_index];
+
+    StyleManager::Style cur_s = current_style; // copy
+    StyleManager::Style new_s = default_style; // copy
+
+    if (m_style_manager.load_style(default_index)) {
+        ::fix_transformation(cur_s, new_s, m_parent);
+        process();
+    }
 }
 
 void GLGizmoEmboss::calculate_scale() {
@@ -1320,6 +1496,7 @@ bool GLGizmoEmboss::process(bool make_snapshot)
 
 void GLGizmoEmboss::close()
 {
+    m_arc_radius_typed.reset();
     // remove volume when text is empty
     if (m_volume != nullptr && 
         m_volume->text_configuration.has_value() &&
@@ -1341,7 +1518,7 @@ void GLGizmoEmboss::close()
         mng.open_gizmo(GLGizmosManager::Emboss);
 }
 
-void GLGizmoEmboss::draw_window()
+void GLGizmoEmboss::draw_window(float x, float y)
 {
 #ifdef ALLOW_DEBUG_MODE
     if (ImGui::Button("re-process")) process();
@@ -1357,21 +1534,30 @@ void GLGizmoEmboss::draw_window()
 
     draw_text_input();
 
-    ImGui::Indent();
-        // When unknown font is inside .3mf only font selection is allowed
-        m_imgui->disabled_end(/*m_is_unknown_font*/);
-        draw_font_list_line();
-        m_imgui->disabled_begin(m_is_unknown_font);
-        bool use_inch = wxGetApp().app_config->get_bool("use_inches");
-        draw_height(use_inch);
-        draw_depth(use_inch);
-    ImGui::Unindent();
+    // subtract 4.0f to counteract weird additional spacing/padding of the revert buttons
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(10.0f, 10.0f - 4.0f));
+    ScopeGuard spacing_sc([](){ ImGui::PopStyleVar(/*ImGuiStyleVar_ItemSpacing*/); });
+
+    draw_style_list();
+
+    // When unknown font is inside .3mf only font selection is allowed
+    m_imgui->disabled_end(/*m_is_unknown_font*/);
+    draw_font_list_line();
+    m_imgui->disabled_begin(m_is_unknown_font);
+
+    bool use_inch = wxGetApp().app_config->get_bool("use_inches");
+    draw_height(use_inch);
+    draw_depth(use_inch);
+
+    ImGui::Spacing();
 
     // close advanced style property when unknown font is selected
     if (m_is_unknown_font && m_is_advanced_edit_style) 
         ImGui::SetNextTreeNodeOpen(false);
 
-    if (ImGui::TreeNode(_u8L("Advanced").c_str())) {
+    // ImGui Bug: After switching to another window and switching back, clicking the text doesnt open/close the TreeNode anymore
+    ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_FramePadding;
+    if (ImGui::TreeNodeEx(_u8L("Advanced").c_str(), flags)) {
         if (!m_is_advanced_edit_style) {
             m_is_advanced_edit_style = true;
             m_imgui->set_requires_extra_frame();
@@ -1384,15 +1570,37 @@ void GLGizmoEmboss::draw_window()
         m_imgui->set_requires_extra_frame();
     }
 
-    ImGui::Separator();
-
-    draw_style_list();
+    ImGui::Spacing();
 
     // Do not select volume type, when it is text object
     if (!m_volume->is_the_only_one_part()) {
         ImGui::Separator();
         draw_model_type();
     }
+
+    ImGui::Spacing();
+    ImGui::Separator();
+    ImGui::Spacing();
+    float f_scale = m_parent.get_gizmos_manager().get_layout_scale();
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6.0f, 4.0f * f_scale));
+
+    GLGizmoUtils::render_tooltip_button(m_imgui, m_parent, m_shortcuts, x, y);
+
+    ImGui::SameLine();
+    m_imgui->disabled_begin(is_changed_from_default_style());
+    if (m_imgui->button(_L("Reset"), _L("Reset all options except the text and operation"))) {
+        reset_to_default_style();
+    }
+    m_imgui->disabled_end();
+
+    ImGui::SameLine();
+    GLGizmoUtils::begin_right_aligned_buttons({_L("Done")});
+
+    if (m_imgui->button(_L("Done"))) {
+        m_parent.reset_all_gizmos();
+    }
+
+    ImGui::PopStyleVar(1); // ImGuiStyleVar_FramePadding
        
 #ifdef SHOW_WX_FONT_DESCRIPTOR
     if (is_selected_style)
@@ -1443,6 +1651,14 @@ void GLGizmoEmboss::draw_window()
  }
 
 #include "imgui/imgui_internal.h" // scroll bar existence
+#include "libslic3r/CutUtils.hpp"
+#include "libslic3r/ObjectID.hpp"
+#include "slic3r/GUI/GUI_Geometry.hpp"
+#include "slic3r/GUI/Gizmos/GLGizmoRotate.hpp"
+#include "slic3r/GUI/Gizmos/GLGizmosManager.hpp"
+#include "slic3r/Utils/RaycastManager.hpp"
+
+namespace Slic3r::GUI { struct Camera; }
 
 void GLGizmoEmboss::draw_text_input()
 {
@@ -1535,7 +1751,7 @@ void GLGizmoEmboss::draw_text_input()
         float width = ImGui::GetContentRegionAvailWidth();
         const ImVec2& padding = style.FramePadding;
         ImVec2 icon_pos(width - m_gui_cfg->icon_width - scrollbar_width + padding.x, 
-                        cursor.y - m_gui_cfg->icon_width - scrollbar_height - 2*padding.y);
+                        cursor.y - 2 * m_gui_cfg->icon_width - scrollbar_height - 2*padding.y);  // ORCA fix vertical position
         
         ImGui::SetCursorPos(icon_pos);
         draw(get_icon(m_icons, IconType::exclamation, IconState::hovered));
@@ -1646,7 +1862,7 @@ void GLGizmoEmboss::draw_font_list_line()
     bool exist_change_in_font = m_style_manager.is_font_changed();
     const std::string& font_text = m_gui_cfg->translations.font;
     if (exist_change_in_font || !exist_stored_style)
-        ImGuiWrapper::text_colored(ImGuiWrapper::COL_ORCA, font_text);
+        ImGuiWrapper::text_colored(ImGuiWrapper::COL_MODIFIED, font_text); // ORCA match color
     else
         ImGuiWrapper::text(font_text);
 
@@ -1671,20 +1887,29 @@ void GLGizmoEmboss::draw_font_list_line()
     }
 
     EmbossStyle &style = m_style_manager.get_style();
-    if (exist_change_in_font) {
-        ImGui::SameLine(ImGui::GetStyle().WindowPadding.x);
-        if (draw_button(m_icons, IconType::undo)) {
-            const EmbossStyle *stored_style = m_style_manager.get_stored_style();
+    auto r_icon = get_icon(m_icons, IconType::undo, IconState::hovered);
+    if (exist_change_in_font == false) {
+        ImGui::PushStyleVar(ImGuiStyleVar_Alpha, 0.0f);
+        m_imgui->disabled_begin(true);
+    }
 
-            style.path          = stored_style->path;
-            style.prop.boldness = stored_style->prop.boldness;
-            style.prop.skew     = stored_style->prop.skew;
+    ImGui::SameLine();
+    if (Slic3r::GUI::button(r_icon, r_icon, r_icon, false, "Revert font")) { // ORCA draw bottom with same orange color
+        const EmbossStyle *stored_style = m_style_manager.get_stored_style();
 
-            wxFont new_wx_font = WxFontUtils::load_wxFont(style.path);
-            if (new_wx_font.IsOk() && m_style_manager.set_wx_font(new_wx_font))
-                exist_change = true;
+        style.path          = stored_style->path;
+        style.prop.boldness = stored_style->prop.boldness;
+        style.prop.skew     = stored_style->prop.skew;
+
+        wxFont new_wx_font = WxFontUtils::load_wxFont(style.path);
+        if (new_wx_font.IsOk() && m_style_manager.set_wx_font(new_wx_font))
+            exist_change = true;
         } else if (ImGui::IsItemHovered())
-            m_imgui->tooltip(_u8L("Revert font changes."), m_gui_cfg->max_tooltip_width);
+        m_imgui->tooltip(_u8L("Revert font changes."), m_gui_cfg->max_tooltip_width);
+
+    if (exist_change_in_font == false) {
+        ImGui::PopStyleVar();
+        m_imgui->disabled_end();
     }
 
     if (exist_change) {
@@ -1740,6 +1965,7 @@ void GLGizmoEmboss::draw_font_list()
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 0));
         ImGui::PushStyleVar(ImGuiStyleVar_ItemInnerSpacing, ImVec2(0, 0));
         ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 0);
+        ImGui::PushStyleVar(ImGuiStyleVar_SelectableTextAlign, ImVec2(0.0f, 0.5f)); // vertically align label
 
         for (int i = 0; i < show_items_count; i++) {
             int idx = is_filtered ? filtered_items_idx[i] : i;
@@ -1773,7 +1999,7 @@ void GLGizmoEmboss::draw_font_list()
             ::draw_font_preview(face, m_text, *m_face_names, *m_gui_cfg, ImGui::IsItemVisible());
         }
         
-        ImGui::PopStyleVar(3);
+        ImGui::PopStyleVar(4); // ImGuiStyleVar_ItemSpacing, ImGuiStyleVar_ItemInnerSpacing, ImGuiStyleVar_FrameRounding, ImGuiStyleVar_SelectableTextAlign
         ImGui::EndListBox();
         ImGui::EndPopup();
     } else if (m_face_names->is_init) {
@@ -1831,7 +2057,8 @@ void GLGizmoEmboss::draw_font_list()
 
 void GLGizmoEmboss::draw_model_type()
 {
-    ImGui::AlignTextToFramePadding();
+    ImGui::Spacing();
+
     bool is_last_solid_part = m_volume->is_the_only_one_part();
     std::string title = _u8L("Operation");
     if (is_last_solid_part) {
@@ -1848,15 +2075,20 @@ void GLGizmoEmboss::draw_model_type()
     ModelVolumeType type = m_volume->type();
 
     //TRN EmbossOperation
-    ImGuiWrapper::push_radio_style();
+    float minimum_spacing_x = 8.0f;
+    float minimum_offset_x  = ImGui::GetCursorPosX() + minimum_spacing_x;
+    float offset_x          = std::max(m_gui_cfg->input_offset, minimum_offset_x);
+    ImGui::SameLine();
+    
+    ImGuiWrapper::push_radio_style(m_parent.get_scale()); // ORCA
     if (ImGui::RadioButton(_u8L("Join").c_str(), type == part))
         new_type = part;
     else if (ImGui::IsItemHovered())
         m_imgui->tooltip(_u8L("Click to change text into object part."), m_gui_cfg->max_tooltip_width);
-    ImGui::SameLine();
 
+    ImGui::SameLine();
     std::string last_solid_part_hint = _u8L("You can't change a type of the last solid part of the object.");
-    if (ImGui::RadioButton(_CTX_utf8(L_CONTEXT("Cut", "EmbossOperation"), "EmbossOperation").c_str(), type == negative))
+    if (ImGui::RadioButton(_u8L_CONTEXT(L_CONTEXT("Cut", "EmbossOperation"), "EmbossOperation").c_str(), type == negative))
         new_type = negative;
     else if (ImGui::IsItemHovered()) {
         if (is_last_solid_part)
@@ -1891,7 +2123,7 @@ void GLGizmoEmboss::draw_model_type()
         if ((is_volume_move_inside || is_volume_move_outside))
             process();
 
-        // inspiration in ObjectList::change_part_type()
+        // inspiration in ObjectList::set_volume_type()
         // how to view correct side panel with objects
         ObjectList *obj_list = app.obj_list();
         wxDataViewItemArray sel = obj_list->reorder_volumes_and_get_selection(
@@ -2123,34 +2355,6 @@ void GLGizmoEmboss::draw_delete_style_button() {
     }
 }
 
-namespace {
-// FIX IT: It should not change volume position before successfull change volume by process
-void fix_transformation(const StyleManager::Style &from, const StyleManager::Style &to, GLCanvas3D &canvas) {
-    // fix Z rotation when exists difference in styles
-    const std::optional<float> &f_angle_opt = from.angle;
-    const std::optional<float> &t_angle_opt = to.angle;
-    if (!is_approx(f_angle_opt, t_angle_opt)) {
-        // fix rotation
-        float f_angle = f_angle_opt.value_or(.0f);
-        float t_angle = t_angle_opt.value_or(.0f);
-        do_local_z_rotate(canvas.get_selection(), t_angle - f_angle);
-        std::string no_snapshot;
-        canvas.do_rotate(no_snapshot);
-    }
-
-    // fix distance (Z move) when exists difference in styles
-    const std::optional<float> &f_move_opt = from.distance;
-    const std::optional<float> &t_move_opt = to.distance;
-    if (!is_approx(f_move_opt, t_move_opt)) {
-        float f_move = f_move_opt.value_or(.0f);
-        float t_move = t_move_opt.value_or(.0f);
-        do_local_z_move(canvas.get_selection(), t_move - f_move);
-        std::string no_snapshot;
-        canvas.do_move(no_snapshot);
-    }
-}
-} // namesapce
-
 void GLGizmoEmboss::draw_style_list() {
     if (!m_style_manager.is_active_font()) return;
 
@@ -2171,13 +2375,17 @@ void GLGizmoEmboss::draw_style_list() {
         trunc_name = ImGuiWrapper::trunc(current_name, max_style_name_width);
     }
 
+    ImGui::AlignTextToFramePadding();
+
     std::string title = _u8L("Style");
     if (m_style_manager.exist_stored_style())
         ImGui::Text("%s", title.c_str());
     else
         ImGui::TextColored(ImGuiWrapper::COL_ORCA, "%s", title.c_str());
         
-    ImGui::SetNextItemWidth(m_gui_cfg->input_width);
+    ImGui::SameLine(m_gui_cfg->input_offset);
+
+    ImGui::SetNextItemWidth(2 * m_gui_cfg->input_width);
     auto add_text_modify = [&is_modified](const std::string& name) {
         if (!is_modified) return name;
         return name + Preset::suffix_modified();
@@ -2189,6 +2397,14 @@ void GLGizmoEmboss::draw_style_list() {
         m_style_manager.init_style_images(m_gui_cfg->max_style_image_size, m_text);
         m_style_manager.init_trunc_names(max_style_name_width);
         std::optional<std::pair<size_t,size_t>> swap_indexes;
+
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 0));
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemInnerSpacing, ImVec2(0, 0));
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 0);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0)); 
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0, 0));
+        ImGui::PushStyleVar(ImGuiStyleVar_SelectableTextAlign, ImVec2(0.0f, 0.5f)); // vertically align label
+
         const StyleManager::Styles &styles = m_style_manager.get_styles();
         for (const StyleManager::Style &style : styles) {
             size_t index = &style - &styles.front();
@@ -2196,12 +2412,10 @@ void GLGizmoEmboss::draw_style_list() {
             ImGui::PushID(actual_style_name.c_str());
             bool is_selected = (index == m_style_manager.get_style_index());
 
-            float select_height = static_cast<float>(m_gui_cfg->max_style_image_size.y());
-            ImVec2 select_size(0.f, select_height); // 0,0 --> calculate in draw
-            const std::optional<StyleManager::StyleImage> &img = style.image;            
+            ImVec2 selectable_size(0, m_imgui->scaled(32.f / 15.f)); // 0.0f -> calculated during draw
             // allow click delete button
             ImGuiSelectableFlags_ flags = ImGuiSelectableFlags_AllowItemOverlap; 
-            if (ImGui::BBLSelectable(style.truncated_name.c_str(), is_selected, flags, select_size)) {
+            if (ImGui::BBLSelectable(style.truncated_name.c_str(), is_selected, flags, selectable_size)) {
                 selected_style_index = index;
             } else if (ImGui::IsItemHovered())
                 tooltip = actual_style_name;
@@ -2217,6 +2431,7 @@ void GLGizmoEmboss::draw_style_list() {
                     ImGui::ResetMouseDragDelta();
             }
 
+            const std::optional<StyleManager::StyleImage> &img = style.image;            
             // draw style name
             if (img.has_value()) {
                 ImGui::SameLine(max_style_name_width);
@@ -2229,6 +2444,10 @@ void GLGizmoEmboss::draw_style_list() {
         if (swap_indexes.has_value()) 
             m_style_manager.swap(swap_indexes->first,
                                 swap_indexes->second);
+
+        // ImGuiStyleVar_ItemSpacing, ImGuiStyleVar_ItemInnerSpacing, ImGuiStyleVar_FrameRounding, 
+        // ImGuiStyleVar_WindowPadding, ImGuiStyleVar_FramePadding, ImGuiStyleVar_SelectableTextAlign
+        ImGui::PopStyleVar(6); 
         ImGui::EndCombo();
     } else {
         // do not keep in memory style images when no combo box open
@@ -2299,7 +2518,7 @@ bool GLGizmoEmboss::draw_italic_button()
     if (is_font_italic) {
         // unset italic
         if (clickable(get_icon(m_icons, IconType::italic, IconState::hovered),
-                      get_icon(m_icons, IconType::unitalic, IconState::hovered))) {
+                      get_icon(m_icons, IconType::unitalic, IconState::hovered), icon_button_name(IconType::italic))) {
             skew.reset();
             if (wx_font.GetStyle() != wxFontStyle::wxFONTSTYLE_NORMAL) {
                 wxFont new_wx_font = wx_font; // copy
@@ -2345,7 +2564,7 @@ bool GLGizmoEmboss::draw_bold_button() {
     if (is_font_bold) {
         // unset bold
         if (clickable(get_icon(m_icons, IconType::bold, IconState::hovered),
-                      get_icon(m_icons, IconType::unbold, IconState::hovered))) {
+                      get_icon(m_icons, IconType::unbold, IconState::hovered), icon_button_name(IconType::bold))) {
             boldness.reset();
             if (wx_font.GetWeight() != wxFontWeight::wxFONTWEIGHT_NORMAL) {
                 wxFont new_wx_font = wx_font; // copy
@@ -2403,29 +2622,43 @@ bool GLGizmoEmboss::revertible(const std::string &name,
                                Draw               draw) const
 {
     ImGui::AlignTextToFramePadding();
-    bool changed = exist_change(value, default_value);
-    if (changed || default_value == nullptr)
-        ImGuiWrapper::text_colored(ImGuiWrapper::COL_ORCA, name);
+    bool changed_from_default = exist_change(value, default_value);
+    if (changed_from_default || default_value == nullptr)
+        ImGuiWrapper::text_colored(ImGuiWrapper::COL_MODIFIED, name); // ORCA Match color
     else
         ImGuiWrapper::text(name);
 
-    // render revert changes button
-    if (changed) {
-        ImGuiWindow *window = ImGui::GetCurrentWindow();
-        float prev_x = window->DC.CursorPosPrevLine.x;
-        ImGui::SameLine(undo_offset); // change cursor postion
-        if (draw_button(m_icons, IconType::undo)) {
-            value = *default_value;
+    bool changed = draw();
 
-            // !! Fix to detect change of value after revert of float-slider
-            m_imgui->get_last_slider_status().deactivated_after_edit = true;
-
-            return true;
-        } else if (ImGui::IsItemHovered())
-            m_imgui->tooltip(undo_tooltip, m_gui_cfg->max_tooltip_width);
-        window->DC.CursorPosPrevLine.x = prev_x; // set back previous position
+    if (changed_from_default == false) {
+        ImGui::PushStyleVar(ImGuiStyleVar_Alpha, 0.0f);
+        m_imgui->disabled_begin(true);
     }
-    return draw();
+
+    // render revert changes button
+    auto r_icon = get_icon(m_icons, IconType::undo, IconState::hovered);
+    ImGuiWindow *window = ImGui::GetCurrentWindow();
+    float prev_x = window->DC.CursorPosPrevLine.x;
+    ImGui::SameLine(undo_offset); // change cursor postion
+    if (Slic3r::GUI::button(r_icon, r_icon, r_icon, false, icon_button_name(IconType::undo) + " " + name)) { // ORCA draw bottom with same orange color
+        value = *default_value;
+
+        // !! Fix to detect change of value after revert of float-slider
+        m_imgui->get_last_slider_status().deactivated_after_edit = true;
+
+        return true;
+    } else if (ImGui::IsItemHovered()) 
+        m_imgui->tooltip(undo_tooltip, m_gui_cfg->max_tooltip_width);
+
+    if (undo_offset != 0.0f)
+        window->DC.CursorPosPrevLine.x = prev_x; // set back previous position
+
+    if (changed_from_default == false) {
+        ImGui::PopStyleVar();
+        m_imgui->disabled_end();
+    }
+
+    return changed;
 }
 // May be move to ImGuiWrapper
 template<typename T> bool imgui_input(const char *label, T *v, T step, T step_fast, const char *format, ImGuiInputTextFlags flags);
@@ -2439,15 +2672,17 @@ bool GLGizmoEmboss::rev_input(const std::string &name, T &value, const T *defaul
     const std::string &undo_tooltip, T step, T step_fast, const char *format, ImGuiInputTextFlags flags) const
 {
     // draw offseted input
-    auto draw_offseted_input = [&offset = m_gui_cfg->input_offset, &width = m_gui_cfg->input_width,
+    auto draw_offseted_input = [this, &offset = m_gui_cfg->input_offset, &width = m_gui_cfg->input_width,
                                 &name, &value, &step, &step_fast, format, flags](){
         ImGui::SameLine(offset);
         ImGui::SetNextItemWidth(width);
-        return imgui_input(("##" + name).c_str(),
+        bool changed = imgui_input(("##" + name).c_str(),
             &value, step, step_fast, format, flags);
+        m_imgui->request_frames_while_held(); // ORCA auto-repeat of the +/- buttons
+        return changed;
     };
-    float undo_offset = ImGui::GetStyle().WindowPadding.x;
-    return revertible(name, value, default_value, undo_tooltip, undo_offset, draw_offseted_input);
+    return revertible(name, value, default_value, undo_tooltip, 
+                      0.0f, draw_offseted_input);
 }
 
 template<typename T>
@@ -2488,6 +2723,20 @@ bool GLGizmoEmboss::rev_input_mm(const std::string          &name,
     return false;
 }
 
+const ::Slic3r::Emboss::ArcRadiusLimits &GLGizmoEmboss::arc_radius_limits(const std::shared_ptr<const ::Slic3r::Emboss::FontFile> &font, const FontProp &prop)
+{
+    // the limits do not depend on the radius itself, so bending never lays the text out again
+    FontProp straight = prop;
+    straight.arc_radius.reset();
+    straight.per_glyph = false;
+    const unsigned collection = prop.collection_number.value_or(0); // not compared by FontProp's ==
+    if (!m_arc_fit.has_value() || m_arc_fit->text != m_text || m_arc_fit->font != font ||
+        m_arc_fit->collection != collection || !(m_arc_fit->prop == straight))
+        m_arc_fit = ArcFit{m_text, font, collection, straight,
+                           ::Slic3r::Emboss::arc_radius_limits(font, boost::nowide::widen(m_text), straight)};
+    return m_arc_fit->limits;
+}
+
 bool GLGizmoEmboss::rev_checkbox(const std::string &name,
                                  bool              &value,
                                  const bool        *default_value,
@@ -2498,9 +2747,8 @@ bool GLGizmoEmboss::rev_checkbox(const std::string &name,
         ImGui::SameLine(offset);
         return m_imgui->bbl_checkbox(wxString::FromUTF8("##" + name), value);
     };
-    float undo_offset  = ImGui::GetStyle().WindowPadding.x;
     return revertible(name, value, default_value, undo_tooltip,
-                      undo_offset, draw_offseted_input);
+                      0.0f, draw_offseted_input);
 }
 
 bool GLGizmoEmboss::set_height() {
@@ -2581,9 +2829,8 @@ bool GLGizmoEmboss::rev_slider(const std::string &name,
         return m_imgui->slider_optional_int( ("##" + name).c_str(), value, 
             v_min, v_max, format.c_str(), 1.f, false, tooltip);
     };
-    float undo_offset = ImGui::GetStyle().WindowPadding.x;
     return revertible(name, value, default_value,
-        undo_tooltip, undo_offset, draw_slider_optional_int);
+        undo_tooltip, 0.0f, draw_slider_optional_int);
 }
 
 bool GLGizmoEmboss::rev_slider(const std::string &name,
@@ -2603,9 +2850,8 @@ bool GLGizmoEmboss::rev_slider(const std::string &name,
         return m_imgui->slider_optional_float(("##" + name).c_str(), value,
             v_min, v_max, format.c_str(), 1.f, false, tooltip);
     };
-    float undo_offset = ImGui::GetStyle().WindowPadding.x;
     return revertible(name, value, default_value,
-        undo_tooltip, undo_offset, draw_slider_optional_float);
+        undo_tooltip, 0.0f, draw_slider_optional_float);
 }
 
 bool GLGizmoEmboss::rev_slider(const std::string &name,
@@ -2625,9 +2871,8 @@ bool GLGizmoEmboss::rev_slider(const std::string &name,
         return m_imgui->slider_float("##" + name, &value, v_min, v_max,
             format.c_str(), 1.f, false, tooltip);
     };
-    float undo_offset = ImGui::GetStyle().WindowPadding.x;
     return revertible(name, value, default_value,
-        undo_tooltip, undo_offset, draw_slider_float);
+        undo_tooltip, 0.0f, draw_slider_float);
 }
 
 void GLGizmoEmboss::draw_advanced()
@@ -2656,6 +2901,8 @@ void GLGizmoEmboss::draw_advanced()
     }
     m_imgui->text_colored(ImGuiWrapper::COL_GREY_DARK, ff_property);
 #endif // SHOW_FONT_FILE_PROPERTY
+
+    ImGui::Spacing();
 
     auto &tr = m_gui_cfg->translations;
 
@@ -2707,33 +2954,33 @@ void GLGizmoEmboss::draw_advanced()
         ImGui::SameLine(input_offset);
         if (align.first==FontProp::HorizontalAlign::left) draw(get_icon(icons, IconType::align_horizontal_left, IconState::hovered));
         else if (draw_button(icons, IconType::align_horizontal_left)) { align.first=FontProp::HorizontalAlign::left; is_change = true; }
-        else if (ImGui::IsItemHovered()) m_imgui->tooltip(_CTX_utf8(L_CONTEXT("Left", "Alignment"), "Alignment"), m_gui_cfg->max_tooltip_width);
+        else if (ImGui::IsItemHovered()) m_imgui->tooltip(_u8L_CONTEXT(L_CONTEXT("Left", "Alignment"), "Alignment"), m_gui_cfg->max_tooltip_width);
         ImGui::SameLine();
         if (align.first==FontProp::HorizontalAlign::center) draw(get_icon(icons, IconType::align_horizontal_center, IconState::hovered));
         else if (draw_button(icons, IconType::align_horizontal_center)) { align.first=FontProp::HorizontalAlign::center; is_change = true; }
-        else if (ImGui::IsItemHovered()) m_imgui->tooltip(_CTX_utf8(L_CONTEXT("Center", "Alignment"), "Alignment"), m_gui_cfg->max_tooltip_width);
+        else if (ImGui::IsItemHovered()) m_imgui->tooltip(_u8L_CONTEXT(L_CONTEXT("Center", "Alignment"), "Alignment"), m_gui_cfg->max_tooltip_width);
         ImGui::SameLine();
         if (align.first==FontProp::HorizontalAlign::right) draw(get_icon(icons, IconType::align_horizontal_right, IconState::hovered));
         else if (draw_button(icons, IconType::align_horizontal_right)) { align.first=FontProp::HorizontalAlign::right; is_change = true; }
-        else if (ImGui::IsItemHovered()) m_imgui->tooltip(_CTX_utf8(L_CONTEXT("Right", "Alignment"), "Alignment"), m_gui_cfg->max_tooltip_width);
+        else if (ImGui::IsItemHovered()) m_imgui->tooltip(_u8L_CONTEXT(L_CONTEXT("Right", "Alignment"), "Alignment"), m_gui_cfg->max_tooltip_width);
 
-        ImGui::SameLine();
+        ImGui::SameLine(0, ImGui::GetStyle().ItemSpacing.x * 2.f); // ORCA use wider spacing for separation between horizontal / vertical alignment
+
         if (align.second==FontProp::VerticalAlign::top) draw(get_icon(icons, IconType::align_vertical_top, IconState::hovered));
         else if (draw_button(icons, IconType::align_vertical_top)) { align.second=FontProp::VerticalAlign::top; is_change = true; }
-        else if (ImGui::IsItemHovered()) m_imgui->tooltip(_CTX_utf8(L_CONTEXT("Top", "Alignment"), "Alignment"), m_gui_cfg->max_tooltip_width);
+        else if (ImGui::IsItemHovered()) m_imgui->tooltip(_u8L_CONTEXT(L_CONTEXT("Top", "Alignment"), "Alignment"), m_gui_cfg->max_tooltip_width);
         ImGui::SameLine();
         if (align.second==FontProp::VerticalAlign::center) draw(get_icon(icons, IconType::align_vertical_center, IconState::hovered));
         else if (draw_button(icons, IconType::align_vertical_center)) { align.second=FontProp::VerticalAlign::center; is_change = true; }
-        else if (ImGui::IsItemHovered()) m_imgui->tooltip(_CTX_utf8(L_CONTEXT("Middle", "Alignment"), "Alignment"), m_gui_cfg->max_tooltip_width);
+        else if (ImGui::IsItemHovered()) m_imgui->tooltip(_u8L_CONTEXT(L_CONTEXT("Middle", "Alignment"), "Alignment"), m_gui_cfg->max_tooltip_width);
         ImGui::SameLine();
         if (align.second==FontProp::VerticalAlign::bottom) draw(get_icon(icons, IconType::align_vertical_bottom, IconState::hovered));
         else if (draw_button(icons, IconType::align_vertical_bottom)) { align.second=FontProp::VerticalAlign::bottom; is_change = true; }
-        else if (ImGui::IsItemHovered()) m_imgui->tooltip(_CTX_utf8(L_CONTEXT("Bottom", "Alignment"), "Alignment"), m_gui_cfg->max_tooltip_width);
+        else if (ImGui::IsItemHovered()) m_imgui->tooltip(_u8L_CONTEXT(L_CONTEXT("Bottom", "Alignment"), "Alignment"), m_gui_cfg->max_tooltip_width);
         return is_change;
     };
     const FontProp::Align * def_align = stored_style ? &stored_style->prop.align : nullptr;
-    float undo_offset = ImGui::GetStyle().WindowPadding.x;
-    if (revertible(tr.alignment, font_prop.align, def_align, _u8L("Revert alignment."), undo_offset, draw_align)) {
+    if (revertible(tr.alignment, font_prop.align, def_align, _u8L("Revert alignment."), 0.0f, draw_align)) {
         if (font_prop.per_glyph)
             reinit_text_lines(m_text_lines.get_lines().size());
         // TODO: move with text in finalize to not change position
@@ -2792,6 +3039,147 @@ void GLGizmoEmboss::draw_advanced()
         last_change = true;
     m_imgui->disabled_end(); // !is_multiline
 
+    // the text bent along a circle: Curve in percent of the tightest circle the text fits on, Radius exactly
+    bool use_inch = wxGetApp().app_config->get_bool("use_inches");
+    const ::Slic3r::Emboss::ArcRadiusLimits &arc_limits = arc_radius_limits(ff.font_file, current_prop);
+    const double line_height_mm = ::Slic3r::Emboss::get_line_height(*ff.font_file, current_prop) *
+                                  ::Slic3r::Emboss::get_text_shape_scale(current_prop, *ff.font_file);
+    // What the controls produce: 1 % above the limit, which the job may see a little larger, as its glyph cache is not
+    // cleared when only the height changes; a line height on a side with nothing in the way, so that side still bends.
+    auto work_min = [&](bool outward) {
+        const double fit_min = outward ? arc_limits.outward : arc_limits.inward;
+        return static_cast<float>((fit_min > 0. ? fit_min : line_height_mm) * 1.01);
+    };
+    auto to_percent = [&](float radius) {
+        if (is_approx(radius, 0.f))
+            return 0.f;
+        return std::clamp(100.f * work_min(radius > 0.f) / std::abs(radius), 0.f, 100.f) * (radius > 0.f ? 1.f : -1.f);
+    };
+    auto from_percent = [&](float percent) {
+        if (std::abs(percent) < .5f)
+            return 0.f;
+        return (percent > 0.f ? 1.f : -1.f) * work_min(percent > 0.f) * 100.f / std::abs(percent);
+    };
+    // TRN - Tooltip of the Curve and Radius rows while they are disabled. "Per glyph" is the label of the checkbox above them.
+    const std::string per_glyph_tooltip = _u8L("Curve does not apply to letters placed one by one (Per glyph).");
+    auto tooltip_when_disabled = [&]() {
+        if (font_prop.per_glyph && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            m_imgui->tooltip(per_glyph_tooltip, m_gui_cfg->max_tooltip_width);
+    };
+    // letters placed one by one on the model do not follow the circle
+    m_imgui->disabled_begin(font_prop.per_glyph);
+    const std::optional<float> previous_arc_radius = current_prop.arc_radius;
+    float arc_radius = current_prop.arc_radius.value_or(0.f); // [in mm]
+    const float stored_arc_radius = stored_style ? stored_style->prop.arc_radius.value_or(0.f) : 0.f;
+    auto draw_curve = [&]() {
+        ImGui::SameLine(m_gui_cfg->advanced_input_offset);
+        ImGui::SetNextItemWidth(m_gui_cfg->input_width);
+        const float shown   = to_percent(arc_radius);
+        float       percent = shown;
+        // no tooltip while dragging: it would cover the Radius row, which follows the drag
+        const std::string label    = "##" + tr.curve;
+        const bool        dragging = ImGui::GetActiveID() == ImGui::GetID(label.c_str());
+        ImGui::BeginGroup();
+        bool changed = m_imgui->slider_float(label, &percent, -100.f, 100.f, "%.0f %%", 1.f, true,
+                                             dragging ? wxString() :
+                                                        _L("Bend the text along a circle. 0 keeps it straight, 100 closes it into a ring, negative values bend it the other way."));
+        ImGui::EndGroup();
+        tooltip_when_disabled();
+        // a percentage worked out from a radius is rarely whole, and the slider reports it changed whenever its rounding differs
+        if (!changed || std::round(percent) == std::round(shown))
+            return false;
+        arc_radius = from_percent(percent);
+        return true;
+    };
+    bool arc_radius_edited = revertible(tr.curve, arc_radius, stored_style ? &stored_arc_radius : nullptr, _u8L("Revert the curve."), 0.f, draw_curve);
+    if (arc_radius_edited)
+        exist_change = true; // one job per changed frame and one undo step when the drag ends, as for the sliders below
+    if (m_imgui->get_last_slider_status().deactivated_after_edit)
+        last_change = true;
+
+    // the radius, shown in the units and at the scale the text's height is shown in
+    const float shown_per_mm = (use_inch ? static_cast<float>(GizmoObjectManipulation::mm_to_in) : 1.f) * m_scale_height.value_or(1.f);
+    ImGui::AlignTextToFramePadding();
+    ImGuiWrapper::text(tr.radius);
+    ImGui::SameLine(m_gui_cfg->advanced_input_offset);
+    const float button_size = ImGui::GetFrameHeight();
+    const float spacing     = ImGui::GetStyle().ItemInnerSpacing.x;
+    ImGui::SetNextItemWidth(m_gui_cfg->input_width - 2.f * (button_size + spacing));
+    float shown_radius = arc_radius * shown_per_mm;
+    const bool radius_changed = ImGui::InputFloat(("##" + tr.radius).c_str(), &shown_radius, 0.f, 0.f, use_inch ? "%.2f in" : "%.1f mm");
+    // The field writes what is typed even when it reports no change, as for text that reads as the value it started with.
+    if (radius_changed || ImGui::IsItemActive())
+        m_arc_radius_typed = shown_radius;
+    if (ImGui::IsItemHovered() && !font_prop.per_glyph)
+        m_imgui->tooltip(_u8L("The radius of that circle. A negative radius bends the text the other way."), m_gui_cfg->max_tooltip_width);
+    tooltip_when_disabled();
+    std::optional<float> radius_edit; // [in mm]
+    if (ImGui::IsItemDeactivatedAfterEdit()) {
+        // Escape gives the field back its value but still ends it as an edit
+        if (m_arc_radius_typed.has_value() && !ImGui::IsKeyPressed(ImGui::GetKeyIndex(ImGuiKey_Escape))) {
+            float typed = *m_arc_radius_typed / shown_per_mm;
+            // nearer zero than the tightest circle the text fits on becomes that circle
+            if (!std::isnan(typed) && !is_approx(typed, 0.f) && std::abs(typed) < work_min(typed > 0.f))
+                typed = (typed > 0.f ? 1.f : -1.f) * work_min(typed > 0.f);
+            radius_edit = typed;
+        }
+        m_arc_radius_typed.reset();
+    }
+    // a step that would land closer to zero than the tightest circle crosses through straight instead
+    auto step_radius = [&](float step) {
+        const float next = arc_radius + step / shown_per_mm;
+        if (is_approx(arc_radius, 0.f))
+            return (step > 0.f ? 1.f : -1.f) * work_min(step > 0.f);
+        if ((next > 0.f) != (arc_radius > 0.f) || std::abs(next) < work_min(arc_radius > 0.f))
+            return 0.f;
+        return next;
+    };
+    const float step = (use_inch ? 0.1f : 1.f) * (ImGui::GetIO().KeyCtrl ? 10.f : 1.f);
+    ImGui::PushButtonRepeat(true);
+    ImGui::SameLine(0.f, spacing);
+    if (ImGui::Button("-", ImVec2(button_size, button_size)))
+        radius_edit = step_radius(-step);
+    tooltip_when_disabled();
+    ImGui::SameLine(0.f, spacing);
+    if (ImGui::Button("+", ImVec2(button_size, button_size)))
+        radius_edit = step_radius(step);
+    tooltip_when_disabled();
+    ImGui::PopButtonRepeat();
+    if (radius_edit.has_value()) {
+        arc_radius        = *radius_edit;
+        arc_radius_edited = true;
+    }
+
+    if (arc_radius_edited) {
+        // the field takes "*1e39" as "times 1e39", and zero times that is not a number
+        if (std::isnan(arc_radius))
+            arc_radius = 0.f;
+        apply(arc_radius, limits.arc_radius);
+        if (is_approx(arc_radius, 0.f))
+            current_prop.arc_radius.reset();
+        else
+            current_prop.arc_radius = arc_radius;
+        // The volume's radius alone does not tell whether this edit needs a job: one for an earlier keystroke
+        // may still be running. Nothing is needed only when the edit leaves the radius as it was and as the volume has it.
+        if (radius_edit.has_value() && (!is_approx(current_prop.arc_radius, previous_arc_radius) ||
+                                        !is_approx(current_prop.arc_radius, m_volume->text_configuration->style.prop.arc_radius)))
+            process();
+    }
+    m_imgui->disabled_end(); // per_glyph
+
+    // the stored radius is kept while the text no longer fits on its circle; the text is straight until it does
+    if (current_prop.arc_radius.has_value() && !font_prop.per_glyph) {
+        const float  radius  = *current_prop.arc_radius;
+        const double fit_min = radius > 0.f ? arc_limits.outward : arc_limits.inward;
+        if (std::abs(radius) <= fit_min) {
+            char value[32];
+            snprintf(value, sizeof(value), use_inch ? "%.2f in" : "%.1f mm", work_min(radius > 0.f) * shown_per_mm);
+            ImGuiWrapper::text_colored(ImGuiWrapper::COL_ORANGE_DARK,
+                                       // TRN - %1% is a length with its unit, as "12.4 mm" or "0.49 in"
+                                       GUI::format(_u8L("The text does not fit on this circle. The smallest radius is %1%."), value));
+        }
+    }
+
     // input boldness
     auto def_boldness = stored_style ?
         &stored_style->prop.boldness : nullptr;
@@ -2829,7 +3217,6 @@ void GLGizmoEmboss::draw_advanced()
     auto def_distance = stored_style ?
         &stored_style->distance : nullptr;    
     m_imgui->disabled_begin(!allowe_surface_distance);    
-    bool use_inch = wxGetApp().app_config->get_bool("use_inches");
     const std::string undo_move_tooltip = _u8L("Undo translation");
     const wxString move_tooltip = _L("Distance of the center of the text to the model surface.");
     bool is_moved = false;
@@ -2925,7 +3312,7 @@ void GLGizmoEmboss::draw_advanced()
         const IconManager::Icon &icon = get_icon(m_icons, m_keep_up ? IconType::lock : IconType::unlock, IconState::activable);
         const IconManager::Icon &icon_hover = get_icon(m_icons, m_keep_up ? IconType::lock_bold : IconType::unlock_bold, IconState::activable);
         const IconManager::Icon &icon_disable = get_icon(m_icons, m_keep_up ? IconType::lock : IconType::unlock, IconState::disabled);
-        if (button(icon, icon_hover, icon_disable))
+        if (button(icon, icon_hover, icon_disable, false, icon_button_name(IconType::lock)))
             m_keep_up = !m_keep_up;
     
         if (ImGui::IsItemHovered())
@@ -3219,12 +3606,41 @@ namespace {
 const IconManager::Icon &get_icon(const IconManager::VIcons& icons, IconType type, IconState state) { 
     return *icons[(unsigned) type][(unsigned) state]; }
 
+// English names of the icon buttons, for automation.
+std::string icon_button_name(IconType type)
+{
+    switch (type) {
+    case IconType::rename: return "Rename style";
+    case IconType::erase: return "Remove style";
+    case IconType::add: return "Add style";
+    case IconType::save: return "Save style";
+    case IconType::undo: return "Revert";
+    case IconType::italic:
+    case IconType::unitalic: return "Italic";
+    case IconType::bold:
+    case IconType::unbold: return "Bold";
+    case IconType::system_selector: return "Font selector";
+    case IconType::open_file: return "Open font file";
+    case IconType::lock:
+    case IconType::lock_bold:
+    case IconType::unlock:
+    case IconType::unlock_bold: return "Keep up";
+    case IconType::align_horizontal_left: return "Align left";
+    case IconType::align_horizontal_center: return "Align center";
+    case IconType::align_horizontal_right: return "Align right";
+    case IconType::align_vertical_top: return "Align top";
+    case IconType::align_vertical_center: return "Align middle";
+    case IconType::align_vertical_bottom: return "Align bottom";
+    default: return {};
+    }
+}
+
 bool draw_button(const IconManager::VIcons &icons, IconType type, bool disable){
     return Slic3r::GUI::button(
         get_icon(icons, type, IconState::activable),
         get_icon(icons, type, IconState::hovered),
         get_icon(icons, type, IconState::disabled),
-        disable);}
+        disable, icon_button_name(type));}
 
 TextDataBase::TextDataBase(DataBase               &&parent,
                            const FontFileWithCache &font_file,
@@ -3398,8 +3814,11 @@ bool load(Facenames &facenames) {
 
     facenames.hash = data.hash;
     facenames.faces.reserve(data.good.size());
-    for (const wxString &face : data.good)
+    facenames.faces_names.reserve(data.good.size());
+    for (const wxString &face : data.good) {
         facenames.faces.push_back({face});
+        facenames.faces_names.push_back(face.utf8_string());
+    }
     facenames.bad = data.bad;
     return true;
 }
@@ -3626,7 +4045,7 @@ GuiCfg create_gui_configuration()
         ImGui::CalcTextSize(tr.font.c_str()).x,
         ImGui::CalcTextSize(tr.height.c_str()).x,
         ImGui::CalcTextSize(tr.depth.c_str()).x});
-    cfg.indent       = static_cast<float>(cfg.icon_width);
+    cfg.indent       = 20.0f;
     cfg.input_offset = style.WindowPadding.x + cfg.indent + max_text_width + space;
 
     // TRN - Input label. Be short as possible
@@ -3643,6 +4062,12 @@ GuiCfg create_gui_configuration()
     tr.char_gap = _u8L("Char gap");
     // TRN - Input label. Be short as possible
     tr.line_gap = _u8L("Line gap");
+    // TRN - Input label. Be short as possible
+    // How far the text is bent along a circle, from straight to a closed ring
+    tr.curve = _u8L("Curve");
+    // TRN - Input label. Be short as possible
+    // Radius of the circle the text is bent along
+    tr.radius = _u8L("Radius");
     // TRN - Input label. Be short as possible
     tr.boldness = _u8L("Boldness");
 
@@ -3675,6 +4100,8 @@ GuiCfg create_gui_configuration()
         ImGui::CalcTextSize(tr.alignment.c_str()).x,
         ImGui::CalcTextSize(tr.char_gap.c_str()).x,
         ImGui::CalcTextSize(tr.line_gap.c_str()).x,
+        ImGui::CalcTextSize(tr.curve.c_str()).x,
+        ImGui::CalcTextSize(tr.radius.c_str()).x,
         ImGui::CalcTextSize(tr.boldness.c_str()).x,
         ImGui::CalcTextSize(tr.skew_ration.c_str()).x,
         ImGui::CalcTextSize(tr.from_surface.c_str()).x,
@@ -3693,8 +4120,7 @@ GuiCfg create_gui_configuration()
     cfg.height_of_volume_type_selector = separator_height + line_height_with_spacing + input_height;
 
     int max_style_image_width = static_cast<int>(std::round(cfg.max_style_name_width - 2 * style.FramePadding.x));
-    int max_style_image_height = static_cast<int>(std::round(input_height));
-    cfg.max_style_image_size = Vec2i32(max_style_image_width, line_height);
+    cfg.max_style_image_size = Vec2i32(max_style_image_width, line_height_with_spacing);
     cfg.face_name_size = Vec2i32(cfg.input_width, line_height_with_spacing);
     cfg.face_name_texture_offset_x = cfg.face_name_size.x() + style.WindowPadding.x + space;
 
