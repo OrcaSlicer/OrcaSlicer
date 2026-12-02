@@ -82,6 +82,13 @@ bool FirmwareDialect::writes_machine_limits() const { return false; }
 
 std::string FirmwareDialect::set_machine_limits(const MachineLimits & /*limits*/) const { return std::string(); }
 
+std::string FirmwareDialect::set_fan(unsigned int speed) const
+{
+    std::ostringstream gcode;
+    gcode << "M106 S" << (speed == 0 ? 0 : static_cast<unsigned int>(255.5 * speed / 100.0));
+    return gcode.str();
+}
+
 std::string FirmwareDialect::set_temperature(unsigned int temperature, bool wait, int tool, std::string comment) const
 {
     if (wait && !waits_for_temperature())
@@ -412,12 +419,25 @@ class TeacupDialect : public FirmwareDialect
 class Mach3Dialect : public FirmwareDialect
 {
     char temperature_letter() const override { return 'P'; }
+
+public:
+    std::string set_fan(unsigned int speed) const override
+    {
+        if (speed == 0)
+            return "M106 S0";
+        std::ostringstream gcode;
+        gcode << "M106 P" << static_cast<unsigned int>(255.5 * speed / 100.0);
+        return gcode.str();
+    }
 };
 
 // MakerWare and Sailfish
 class MakerWareDialect : public FirmwareDialect
 {
     bool waits_for_temperature() const override { return false; }
+
+public:
+    std::string set_fan(unsigned int speed) const override { return speed == 0 ? "M127" : "M126"; }
 };
 
 } // namespace

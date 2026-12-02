@@ -62,6 +62,7 @@ public:
     {
         return m_base.set_temperature(temperature, wait, tool, std::move(comment));
     }
+    std::string set_fan(unsigned int speed) const override { return m_base.set_fan(speed); }
 
 private:
     const FirmwareDialect &m_base;

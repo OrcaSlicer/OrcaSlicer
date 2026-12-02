@@ -1357,34 +1357,10 @@ std::string GCodeWriter::set_fan(const GCodeFlavor gcode_flavor, unsigned int sp
     // cycles still start reliably. Zero (fan off) is preserved exactly so disable-fan commands are never altered.
     if (speed > 0 && part_cooling_fan_min_pwm > 0 && speed < part_cooling_fan_min_pwm)
         speed = part_cooling_fan_min_pwm;
-    if (speed == 0) {
-        switch (gcode_flavor) {
-        case gcfTeacup:
-            gcode << "M106 S0"; break;
-        case gcfMakerWare:
-        case gcfSailfish:
-            gcode << "M127";    break;
-        default:
-            gcode << "M106 S0";    break;
-        }
-        if (GCodeWriter::full_gcode_comment)
-            gcode << " ; disable fan";
-        gcode << "\n";
-    } else {
-        switch (gcode_flavor) {
-        case gcfMakerWare:
-        case gcfSailfish:
-            gcode << "M126";    break;
-        case gcfMach3:
-        case gcfMachinekit:
-            gcode << "M106 P" << static_cast<unsigned int>(255.5 * speed / 100.0); break;
-        default:
-            gcode << "M106 S" << static_cast<unsigned int>(255.5 * speed / 100.0); break;
-        }
-        if (GCodeWriter::full_gcode_comment)
-            gcode << " ; enable fan";
-        gcode << "\n";
-    }
+    gcode << firmware_dialect(gcode_flavor).set_fan(speed);
+    if (GCodeWriter::full_gcode_comment)
+        gcode << (speed == 0 ? " ; disable fan" : " ; enable fan");
+    gcode << "\n";
     return gcode.str();
 }
 

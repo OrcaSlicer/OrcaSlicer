@@ -68,6 +68,8 @@ public:
     // Set the nozzle temperature of tool (-1: the current one), waiting for it when wait is set and the firmware can;
     // the whole lines, with comment (a default one when comment is empty). Empty when the firmware cannot wait.
     virtual std::string set_temperature(unsigned int temperature, bool wait, int tool, std::string comment) const;
+    // Set the part cooling fan to speed percent (0: off), without comment or newline.
+    virtual std::string set_fan(unsigned int speed) const;
 
 private:
     // How set_temperature() is spelled: whether the firmware can wait for a temperature from the G-code, whether
