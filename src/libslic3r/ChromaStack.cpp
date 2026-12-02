@@ -1246,34 +1246,32 @@ float chroma_tilt_relief(ChromaSolve &solve, const ChromaStack &stack, const Chr
     if (surface.facing.size() != count)
         return depth;
 
+    // A relief of d along the normal of a face tilted by t is the face moved by d along its normal, and
+    // the moved face stands d / cos(t) above the old one at any one point of the bed - which is where
+    // the slicer measures it, one column at a time. So a tilted texel needs *less* relief along the
+    // normal, d * cos(t), to put its step on the print height its colour was solved for.
     const float floor_cos = std::cos(CHROMA_MAX_TILT_DEG * float(M_PI) / 180.f);
-    // What the deepest texel asks for. Measured rather than assumed, so a picture that only clips a
-    // tilted corner keeps nearly all of the 8 bits for its own relief.
-    float boost = 1.f;
-    for (size_t i = 0; i < count; ++i) {
-        const float facing = surface.facing[i];
-        if (facing <= 0.f || solve.grey[i] == 0)
-            continue; // unpainted, or a texel that displaces by nothing and cannot be deepened
-        boost = std::max(boost, 1.f / std::max(facing, floor_cos));
-    }
-    if (boost <= 1.f + 1e-4f)
-        return depth; // level enough that the correction is below the encoding's own step
-
-    // The grey map is "displace this fraction of depth_mm along the normal", so deepening the layer
-    // and scaling every texel by its own factor leaves a level texel displacing exactly as far as it
-    // did and a tilted one reaching the print height its colour was solved for.
-    for (size_t i = 0; i < count; ++i) {
-        const float facing = surface.facing[i];
-        if (facing <= 0.f) {
-            // Nothing painted here. The texel is outside the patch and is never sampled, but it is
-            // rescaled with the rest so the map stays a map rather than a cliff at the patch edge.
-            solve.grey[i] = uint8_t(std::lround(float(solve.grey[i]) / boost));
-            continue;
+    // The most level painted texel sets the layer's depth, so a plane at one tilt - the usual case -
+    // keeps its grey map exactly as solved, on the layer grid sample_layer_height() rounds to.
+    float level = 0.f, steepest = 1.f;
+    for (size_t i = 0; i < count; ++i)
+        if (surface.facing[i] > 0.f && solve.grey[i] != 0) {
+            const float c = std::max(surface.facing[i], floor_cos);
+            level         = std::max(level, c);
+            steepest      = std::min(steepest, c);
         }
-        const float scaled = float(solve.grey[i]) / (std::max(facing, floor_cos) * boost);
+    if (level <= 0.f || steepest >= 1.f - 1e-4f)
+        return depth; // nothing painted, or level enough that the correction is below the encoding's step
+
+    // Only a texel tilted further than that one is scaled down, by how much further it is tilted.
+    for (size_t i = 0; i < count; ++i) {
+        const float facing = surface.facing[i];
+        if (facing <= 0.f)
+            continue; // outside the patch, never sampled
+        const float scaled = float(solve.grey[i]) * std::min(1.f, std::max(facing, floor_cos) / level);
         solve.grey[i]      = uint8_t(std::clamp(std::lround(scaled), 0L, 255L));
     }
-    return depth * boost;
+    return depth * level;
 }
 
 void chroma_invert_relief(ChromaSolve &solve)

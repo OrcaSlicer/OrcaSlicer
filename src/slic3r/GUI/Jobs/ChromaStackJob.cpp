@@ -260,10 +260,10 @@ ChromaSolveResult chroma_run_solve(ChromaSolveInput &input, const std::function<
     if (solve.empty() || stop())
         return result;
 
-    // A relief of d mm along a tilted surface's normal only raises the print by d*cos(tilt), so on
-    // anything but a level face the steps would land below the heights their colours were solved for.
-    // Deepening the map texel by texel puts them back; the depth it asks for is what the layer then
-    // carries. A level patch comes back untouched.
+    // A face moved d mm along its normal stands d/cos(tilt) higher at any point of the bed, so on
+    // anything but a level face the steps would land above the heights their colours were solved for.
+    // chroma_tilt_relief() makes the relief shallower by cos(tilt); the depth it returns is what the
+    // layer then carries. A level patch comes back untouched.
     const float depth_mm = chroma_tilt_relief(solve, layer.chroma, surface);
     prof.step("tilt_relief");
 

@@ -725,12 +725,12 @@ TEST_CASE("A layer's optical depth is what both the palette and the shader absor
     REQUIRE_THAT(chroma_layer_density(4.f, 0.f), WithinAbs(0.f, 1e-6f));
 }
 
-TEST_CASE("A tilted surface's relief is deepened so its steps still land on the solved heights",
+TEST_CASE("A tilted surface's relief is corrected so its steps still land on the solved heights",
           "[ChromaStack]")
 {
-    // A relief of d mm along a surface's normal only raises the print by d * cos(tilt), so on a face
-    // that is not level the steps would land low and every colour in the picture would come out as
-    // the one below it. The correction is a per-texel factor on the height map and a deeper layer.
+    // A face moved d mm along its normal stands d / cos(tilt) higher at any point of the bed, and the
+    // slicer measures a column at one point of the bed. On a face that is not level the steps would land
+    // high and every colour would come out as one above it, so a tilted relief is made shallower.
     ChromaStack stack;
     stack.layer_height_mm = 0.1f;
     stack.base_layers     = 10;
@@ -760,37 +760,46 @@ TEST_CASE("A tilted surface's relief is deepened so its steps still land on the 
         REQUIRE(solve.grey == std::vector<uint8_t>{ 0, 255 });
     }
 
-    SECTION("a 60 degree texel reaches the same print height as a level one did")
+    SECTION("a plane at one tilt keeps its map and rises the stack's height above the face")
     {
+        // The usual case, a picture on one sloped face: the whole patch at 60 degrees.
         ChromaSurface tilted;
         tilted.width  = 2;
         tilted.height = 1;
-        tilted.facing = { 1.f, 0.5f }; // level, and 60 degrees off it
-        const float deepened = chroma_tilt_relief(solve, stack, tilted);
-        // The steepest texel needed twice the relief, so the layer carries twice the depth.
-        REQUIRE_THAT(deepened, WithinAbs(2.f * depth, 1e-4f));
-        // ...and that texel still displaces the full relief, which at 60 degrees is twice as far
-        // along the normal as it rises in Z.
-        const float along_normal = float(solve.grey[1]) / 255.f * deepened;
-        REQUIRE_THAT(along_normal * 0.5f, WithinAbs(depth, 0.02f));
-        // The level texel beside it is untouched in Z: it now reads a smaller fraction of a deeper
-        // layer, and the product is what it always was.
-        solve.grey = { 128, 255 };
-        ChromaSolve same = solve;
-        const float again = chroma_tilt_relief(same, stack, tilted);
-        REQUIRE_THAT(float(same.grey[0]) / 255.f * again, WithinAbs(128.f / 255.f * depth, 0.02f));
+        tilted.facing = { 0.5f, 0.5f };
+        const float along_normal = chroma_tilt_relief(solve, stack, tilted);
+        // The map is untouched, so it stays on the layer grid the bake rounds heights to...
+        REQUIRE(solve.grey == std::vector<uint8_t>{ 0, 255 });
+        // ...and the full relief, measured straight up from the face, is the stack's own height.
+        REQUIRE_THAT(along_normal / 0.5f, WithinAbs(depth, 1e-4f));
     }
 
-    SECTION("past the limit the correction stops rather than running away")
+    SECTION("a texel steeper than the rest is made shallower by how much steeper it is")
     {
-        // cos(89 degrees) is almost nothing, and 1/it is almost everything. The clamp is what keeps a
-        // sliver of a nearly vertical wall from deepening the whole layer by a factor of fifty.
+        ChromaSurface mixed;
+        mixed.width  = 2;
+        mixed.height = 1;
+        mixed.facing = { 1.f, 0.5f }; // level, and 60 degrees off it
+        solve.grey   = { 128, 255 };
+        const float layer_depth = chroma_tilt_relief(solve, stack, mixed);
+        // The level texel sets the depth and keeps its value.
+        REQUIRE_THAT(layer_depth, WithinAbs(depth, 1e-5f));
+        REQUIRE(solve.grey[0] == 128);
+        // The steep one rises the full relief in Z: half as far along its normal, divided by cos.
+        const float along_normal = float(solve.grey[1]) / 255.f * layer_depth;
+        REQUIRE_THAT(along_normal / 0.5f, WithinAbs(depth, 0.02f));
+    }
+
+    SECTION("past the limit the correction stops")
+    {
+        // cos(89 degrees) is almost nothing; the clamp keeps a sliver of a nearly vertical wall from
+        // flattening the relief on it to nothing.
         ChromaSurface steep;
         steep.width  = 2;
         steep.height = 1;
-        steep.facing = { 1.f, float(std::cos(89. * M_PI / 180.)) };
+        steep.facing = { float(std::cos(89. * M_PI / 180.)), float(std::cos(89. * M_PI / 180.)) };
         const float capped = chroma_tilt_relief(solve, stack, steep);
-        REQUIRE_THAT(capped, WithinAbs(depth / std::cos(CHROMA_MAX_TILT_DEG * float(M_PI) / 180.f), 1e-3f));
+        REQUIRE_THAT(capped, WithinAbs(depth * std::cos(CHROMA_MAX_TILT_DEG * float(M_PI) / 180.f), 1e-3f));
     }
 }
 

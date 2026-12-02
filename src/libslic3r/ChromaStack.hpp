@@ -80,10 +80,11 @@ static constexpr int CHROMA_MAX_RELIEF_LAYERS = 255;
 //
 // A swap happens at one print Z across the whole plate, so what a point shows depends on how high it
 // is, not on how far the relief stands off the surface it sits on. On a tilted face a relief of d mm
-// along the normal only raises the print by d*cos(tilt), so the relief has to be deepened by
-// 1/cos(tilt) to put its steps at the heights the colours were solved for - which runs away as the
-// surface approaches vertical, and at 60 degrees has already doubled. Past here the correction is
-// clamped and those texels print the wrong colour, which chroma_problems() reports.
+// along the normal raises the print at that point of the bed by d/cos(tilt), so the relief is made
+// shallower by cos(tilt) to put its steps at the heights the colours were solved for - which leaves
+// almost nothing of it as the surface approaches vertical, and at 60 degrees has already halved it.
+// Past here the correction is clamped and those texels print the wrong colour, which
+// chroma_problems() reports.
 static constexpr float CHROMA_MAX_TILT_DEG = 60.f;
 
 // The most filament changes one stack may hold. Every band is a swap the printer has to make, so this is
@@ -944,13 +945,14 @@ struct ChromaSurface
     bool empty() const { return width <= 0 || height <= 0 || facing.empty(); }
 };
 
-// Deepens the solved relief where the surface is tilted, so its steps still land on the print heights
+// Corrects the solved relief where the surface is tilted, so its steps still land on the print heights
 // the colours were solved for, and returns the depth in millimetres the layer must carry for the
 // rewritten grey map to mean the same thing.
 //
-// The grey map is a linear encoding of "how far to displace along the normal", so the correction is a
-// per-texel factor on it: 1/cos(tilt), clamped at CHROMA_MAX_TILT_DEG. The deepest texel sets the
-// layer's depth and keeps the full 8 bits in use.
+// The grey map is a linear encoding of "how far to displace along the normal", and a face moved d along
+// its normal stands d / cos(tilt) higher at any point of the bed. So the correction is a factor of
+// cos(tilt), clamped at CHROMA_MAX_TILT_DEG: the most level painted texel's goes on the layer's depth,
+// and only texels tilted further than it are scaled in the map, so a plane at one tilt keeps its map.
 //
 // A level patch leaves the map and the depth exactly as they were, so nothing about a flat picture
 // changes by passing through here.
