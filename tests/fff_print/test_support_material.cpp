@@ -836,3 +836,30 @@ TEST_CASE("Bottom-only support interface keeps the dense interface density", "[S
     REQUIRE(sp.bottom_interface_density > sp.support_density);
 }
 
+TEST_CASE("Grid style normal support generates base and interface layers on overhanging geometry", "[SupportMaterial]")
+{
+    const std::string g_capital = slice({ support_capital() }, {
+        { "enable_support",                  1 },
+        { "layer_height",                    0.2 },
+        { "support_on_build_plate_only",     0 },
+        { "support_type",                    "normal(auto)" },
+        { "support_style",                   "grid" },
+        { "support_interface_top_layers",    2 },
+        { "support_interface_bottom_layers", 2 },
+    });
+    REQUIRE(support_base_layer_count(g_capital) > 0);
+    REQUIRE(support_interface_layer_count(g_capital) > 0);
+
+    const std::string g_overhang = slice({ Test::mesh(TestMesh::overhang) }, {
+        { "enable_support",                  1 },
+        { "layer_height",                    0.2 },
+        { "support_on_build_plate_only",     1 },
+        { "support_type",                    "normal(auto)" },
+        { "support_style",                   "grid" },
+        { "support_interface_top_layers",    2 },
+        { "support_interface_bottom_layers", 0 },
+    });
+    REQUIRE(support_base_layer_count(g_overhang) > 0);
+    REQUIRE(support_interface_layer_count(g_overhang) > 0);
+}
+
