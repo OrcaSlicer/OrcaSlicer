@@ -62,3 +62,11 @@ ctest_results.xml
 /base/
 # Separately versioned website checkout and its tool caches.
 /website/
+
+# Local environment overrides and private signing material.
+.env
+.env.*
+!.env.example
+!.env.sample
+*.p12
+*.pfx
