@@ -101,7 +101,7 @@ Vec3d GCodeWriter::apply_axis_remap(const Vec3d &pos) const
 
 bool GCodeWriter::supports_separate_travel_acceleration(GCodeFlavor flavor)
 {
-    return (flavor == gcfRepetier || flavor == gcfMarlinFirmware ||  flavor == gcfRepRapFirmware);
+    return firmware_dialect(flavor).supports_separate_travel_acceleration();
 }
 
 void GCodeWriter::apply_print_config(const PrintConfig &print_config)
@@ -444,29 +444,8 @@ std::string GCodeWriter::set_acceleration_internal(Acceleration type, unsigned i
 
     last_value = acceleration;
 
-    const std::string value = std::to_string(acceleration);
-    std::string       gcode;
-    if (FLAVOR_IS(gcfRepetier)) {
-        gcode += separate_travel ? "M202 X" : "M201 X";
-        gcode += value;
-        gcode += " Y";
-        gcode += value;
-    } else if (FLAVOR_IS(gcfRepRapFirmware) || FLAVOR_IS(gcfMarlinFirmware)) {
-        gcode += separate_travel ? "M204 T" : "M204 P";
-        gcode += value;
-    } else if (FLAVOR_IS(gcfKlipper)) {
-        gcode.reserve(128);
-        gcode += "SET_VELOCITY_LIMIT ACCEL=";
-        gcode += value;
-        if (this->config.accel_to_decel_enable) {
-            append_klipper_accel_to_decel(gcode, acceleration, this->config.accel_to_decel_factor.value);
-            if (GCodeWriter::full_gcode_comment)
-                gcode += " ; adjust ACCEL_TO_DECEL";
-        }
-    } else {
-        gcode += "M204 S";
-        gcode += value;
-    }
+    std::string gcode = dialect().set_acceleration(acceleration, separate_travel, this->config.accel_to_decel_enable,
+                                                   this->config.accel_to_decel_factor.value, GCodeWriter::full_gcode_comment);
 
     if (GCodeWriter::full_gcode_comment) gcode += " ; adjust acceleration";
     gcode += "\n";
@@ -476,10 +455,7 @@ std::string GCodeWriter::set_acceleration_internal(Acceleration type, unsigned i
 
 void GCodeWriter::append_klipper_accel_to_decel(std::string &gcode, unsigned int acceleration, double accel_to_decel_factor)
 {
-    gcode += " ACCEL_TO_DECEL=";
-    gcode += float_to_string_decimal_point(acceleration * accel_to_decel_factor / 100);
-    gcode += " MINIMUM_CRUISE_RATIO=";
-    gcode += float_to_string_decimal_point(1. - accel_to_decel_factor / 100);
+    Slic3r::append_klipper_accel_to_decel(gcode, acceleration, accel_to_decel_factor);
 }
 
 std::string GCodeWriter::set_jerk_xy(double jerk)
@@ -490,43 +466,8 @@ std::string GCodeWriter::set_jerk_xy(double jerk)
     m_last_jerk = jerk;
 
     std::ostringstream gcode;
-    if (FLAVOR_IS(gcfKlipper)) {
-        // Clamp the jerk to the allowed maximum.
-        if (EXTRUDER_LIMIT(m_max_jerk_x) > 0 && jerk > EXTRUDER_LIMIT(m_max_jerk_x))
-            jerk = EXTRUDER_LIMIT(m_max_jerk_x);
-        if (EXTRUDER_LIMIT(m_max_jerk_y) > 0 && jerk > EXTRUDER_LIMIT(m_max_jerk_y))
-            jerk = EXTRUDER_LIMIT(m_max_jerk_y);
-        
-        gcode << "SET_VELOCITY_LIMIT SQUARE_CORNER_VELOCITY=" << jerk;
-        
-    } else if (FLAVOR_IS(gcfRepetier)) {
-        // Repetier uses M207 for temporary Jerk and combines X/Y into a single 'X' parameter.
-        double jerk_xy = jerk;
-        
-        // Clamp against the X machine limit
-        if (EXTRUDER_LIMIT(m_max_jerk_x) > 0 && jerk_xy > EXTRUDER_LIMIT(m_max_jerk_x))
-            jerk_xy = EXTRUDER_LIMIT(m_max_jerk_x);
-            
-        // Clamp against the Y machine limit as well to be safe
-        if (EXTRUDER_LIMIT(m_max_jerk_y) > 0 && jerk_xy > EXTRUDER_LIMIT(m_max_jerk_y))
-            jerk_xy = EXTRUDER_LIMIT(m_max_jerk_y);
-            
-        // Output the lowest safe limit using ONLY the X parameter
-        gcode << "M207 X" << jerk_xy;
-    } else {
-        double jerk_x = jerk;
-        double jerk_y = jerk;
-        // Clamp the axis jerk to the allowed maximum.
-        if (EXTRUDER_LIMIT(m_max_jerk_x) > 0 && jerk > EXTRUDER_LIMIT(m_max_jerk_x))
-            jerk_x = EXTRUDER_LIMIT(m_max_jerk_x);
-        if (EXTRUDER_LIMIT(m_max_jerk_y) > 0 && jerk > EXTRUDER_LIMIT(m_max_jerk_y))
-            jerk_y = EXTRUDER_LIMIT(m_max_jerk_y);
-        
-        gcode << "M205 X" << jerk_x << " Y" << jerk_y;
-    }
-    //the is_bbl check should be in the else statement above so that it doesn't inadverently added Z & E to klipper  
-    if (m_is_bbl_printers)
-        gcode << std::setprecision(2) << " Z" << EXTRUDER_LIMIT(m_max_jerk_z) << " E" << EXTRUDER_LIMIT(m_max_jerk_e);
+    gcode << dialect().set_jerk_xy(jerk, {EXTRUDER_LIMIT(m_max_jerk_x), EXTRUDER_LIMIT(m_max_jerk_y), EXTRUDER_LIMIT(m_max_jerk_z),
+                                          EXTRUDER_LIMIT(m_max_jerk_e)});
 
     if (GCodeWriter::full_gcode_comment) gcode << " ; adjust jerk";
     gcode << "\n";
@@ -538,7 +479,7 @@ std::string GCodeWriter::set_jerk_xy(double jerk)
 std::string GCodeWriter::set_accel_and_jerk(unsigned int acceleration, double jerk)
 {
     // Only Klipper supports setting acceleration and jerk at the same time. Throw an error if we try to do this on other flavours.
-    if(FLAVOR_IS_NOT(gcfKlipper))
+    if (!dialect().sets_acceleration_and_jerk_together())
         throw std::runtime_error(_u8L("set_accel_and_jerk() is only supported by Klipper"));
 
     // Clamp the acceleration to the allowed maximum.
@@ -556,21 +497,12 @@ std::string GCodeWriter::set_accel_and_jerk(unsigned int acceleration, double je
     if (!set_acceleration && !set_jerk)
         return std::string();
 
-    std::string gcode;
-    gcode.reserve(128);
-    gcode += "SET_VELOCITY_LIMIT";
-    if (set_acceleration) {
-        gcode += " ACCEL=";
-        gcode += std::to_string(acceleration);
-        if (this->config.accel_to_decel_enable)
-            append_klipper_accel_to_decel(gcode, acceleration, this->config.accel_to_decel_factor.value);
+    std::string gcode = dialect().set_accel_and_jerk(set_acceleration ? acceleration : 0, set_jerk ? jerk : 0.,
+                                                     this->config.accel_to_decel_enable, this->config.accel_to_decel_factor.value);
+    if (set_acceleration)
         m_last_acceleration = acceleration;
-    }
-    if (set_jerk) {
-        gcode += " SQUARE_CORNER_VELOCITY=";
-        gcode += float_to_string_decimal_point(jerk);
+    if (set_jerk)
         m_last_jerk = jerk;
-    }
 
     if (GCodeWriter::full_gcode_comment)
         gcode += " ; adjust VELOCITY_LIMIT(accel/jerk)";
@@ -582,14 +514,9 @@ std::string GCodeWriter::set_accel_and_jerk(unsigned int acceleration, double je
 
 std::string GCodeWriter::set_junction_deviation(double junction_deviation){
     std::ostringstream gcode;
-    if (FLAVOR_IS(gcfMarlinFirmware) && EXTRUDER_LIMIT(m_max_junction_deviation) > 0 && junction_deviation > 0) {
-        // Clamp the junction deviation to the allowed maximum.
-        gcode << "M205 J";
-        if (junction_deviation <= EXTRUDER_LIMIT(m_max_junction_deviation)) {
-            gcode << std::fixed << std::setprecision(3) << junction_deviation;
-        } else {
-            gcode << std::fixed << std::setprecision(3) << EXTRUDER_LIMIT(m_max_junction_deviation);
-        }
+    if (dialect().supports_junction_deviation() && EXTRUDER_LIMIT(m_max_junction_deviation) > 0 && junction_deviation > 0) {
+        // The junction deviation, clamped to the allowed maximum.
+        gcode << dialect().set_junction_deviation(std::min(junction_deviation, double(EXTRUDER_LIMIT(m_max_junction_deviation))));
         if (GCodeWriter::full_gcode_comment) {
             gcode << " ; Junction Deviation";
         }
@@ -623,69 +550,7 @@ std::string GCodeWriter::set_input_shaping(char axis, float damp, float freq, st
         throw std::runtime_error("Invalid input shaping parameters: axis=" + std::string(1, axis) + ", freq=" + std::to_string(freq) + ", damp=" + std::to_string(damp));
     }
     std::ostringstream gcode;
-    std::ostringstream params;
-    switch (this->config.gcode_flavor) {
-    case gcfKlipper: {
-        if (!type.empty() && type != "Default") {
-            params << " SHAPER_TYPE=" << type;
-        }
-        if (axis != 'A')
-        {
-            if (freq > 0.0f) {
-                params << " SHAPER_FREQ_" << axis << "=" << std::fixed << std::setprecision(2) << freq;
-            }
-            if (damp > 0.0f) {
-                params << " DAMPING_RATIO_" << axis << "=" << std::fixed << std::setprecision(3) << damp;
-            }
-        } else {
-            if (freq > 0.0f || disable) {
-                params << " SHAPER_FREQ_X=" << std::fixed << std::setprecision(2) << freq << " SHAPER_FREQ_Y=" << std::fixed << std::setprecision(2) << freq;
-            }
-            if (damp > 0.0f || disable) {
-                params << " DAMPING_RATIO_X=" << std::fixed << std::setprecision(3) << damp << " DAMPING_RATIO_Y=" << std::fixed << std::setprecision(3) << damp;
-            }
-        }
-        if (!params.str().empty()) {
-            gcode << "SET_INPUT_SHAPER" << params.str();
-        }
-        break;
-    }
-    case gcfRepRapFirmware: {
-        if (!type.empty() && type != "Default" && type != "DAA") {
-            params << " P\"" << type << "\"";
-        }
-        if (freq > 0.0f || disable) {
-            params << " F" << std::fixed << std::setprecision(2) << freq;
-        }
-        if (damp > 0.0f || disable) {
-            params << " S" << std::fixed << std::setprecision(3) << damp;
-        }
-        if (!params.str().empty()) {
-            gcode << "M593" << params.str();
-        }
-        break;
-    }
-    case gcfMarlinFirmware: {
-        if (axis != 'A') {
-            params << " " << axis;
-        }
-        if (freq > 0.0f || disable) {
-            params << " F" << std::fixed << std::setprecision(2) << freq;
-        }
-        if (damp > 0.0f || disable) {
-            params << " D" << std::fixed << std::setprecision(3) << damp;
-        }
-        if (!params.str().empty()) {
-            gcode << "M593" << params.str();
-        }
-        break;
-    }
-    case gcfMarlinLegacy: {
-        throw std::runtime_error(_u8L("Input shaping is not supported by Marlin < 2.1.2.\nCheck your firmware version and update your G-code flavor to ´Marlin 2´."));
-    }
-    default:
-        throw std::runtime_error(_u8L("Input shaping is only supported by Klipper, RepRapFirmware and Marlin 2."));
-    }
+    gcode << dialect().set_input_shaping(axis, damp, freq, type, disable);
     if (!gcode.str().empty()) {
         if (GCodeWriter::full_gcode_comment) {
             gcode << " ; Override input shaping";

@@ -1,11 +1,15 @@
 #include "FirmwareDialect.hpp"
 
 #include "BambuDialect.hpp"
+#include "../I18N.hpp"
+#include "../LocalesUtils.hpp"
 #include "../Machine.hpp"
 #include "../PrintConfig.hpp"
 
 #include <iomanip>
+#include <ios>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 
 namespace Slic3r {
@@ -20,11 +24,129 @@ std::string FirmwareDialect::set_pressure_advance(double pa, int /*tool*/) const
 
 std::string FirmwareDialect::set_power_loss_recovery(bool /*enable*/) const { return std::string(); }
 
+void append_klipper_accel_to_decel(std::string &gcode, unsigned int acceleration, double accel_to_decel_factor)
+{
+    gcode += " ACCEL_TO_DECEL=";
+    gcode += float_to_string_decimal_point(acceleration * accel_to_decel_factor / 100);
+    gcode += " MINIMUM_CRUISE_RATIO=";
+    gcode += float_to_string_decimal_point(1. - accel_to_decel_factor / 100);
+}
+
+bool FirmwareDialect::supports_separate_travel_acceleration() const { return false; }
+
+std::string FirmwareDialect::set_acceleration(unsigned int acceleration, bool /*travel*/, bool /*accel_to_decel_enable*/,
+                                              double /*accel_to_decel_factor*/, bool /*comments*/) const
+{
+    return "M204 S" + std::to_string(acceleration);
+}
+
+std::string FirmwareDialect::set_jerk_xy(double jerk, const JerkLimits &limits) const
+{
+    double jerk_x = jerk;
+    double jerk_y = jerk;
+    // Clamp the axis jerk to the allowed maximum.
+    if (limits.x > 0 && jerk > limits.x)
+        jerk_x = limits.x;
+    if (limits.y > 0 && jerk > limits.y)
+        jerk_y = limits.y;
+    std::ostringstream gcode;
+    gcode << "M205 X" << jerk_x << " Y" << jerk_y;
+    return gcode.str();
+}
+
+bool FirmwareDialect::sets_acceleration_and_jerk_together() const { return false; }
+
+std::string FirmwareDialect::set_accel_and_jerk(unsigned int /*acceleration*/, double /*jerk*/, bool /*accel_to_decel_enable*/,
+                                                double /*accel_to_decel_factor*/) const
+{
+    return std::string();
+}
+
+bool FirmwareDialect::supports_junction_deviation() const { return false; }
+
+std::string FirmwareDialect::set_junction_deviation(double /*junction_deviation*/) const { return std::string(); }
+
+std::string FirmwareDialect::set_input_shaping(char /*axis*/, float /*damp*/, float /*freq*/, const std::string & /*type*/, bool /*disable*/) const
+{
+    throw std::runtime_error(_u8L("Input shaping is only supported by Klipper, RepRapFirmware and Marlin 2."));
+}
+
 namespace {
 
 class KlipperDialect : public FirmwareDialect
 {
 public:
+    std::string set_acceleration(unsigned int acceleration, bool /*travel*/, bool accel_to_decel_enable, double accel_to_decel_factor,
+                                 bool comments) const override
+    {
+        std::string gcode;
+        gcode.reserve(128);
+        gcode += "SET_VELOCITY_LIMIT ACCEL=";
+        gcode += std::to_string(acceleration);
+        if (accel_to_decel_enable) {
+            append_klipper_accel_to_decel(gcode, acceleration, accel_to_decel_factor);
+            if (comments)
+                gcode += " ; adjust ACCEL_TO_DECEL";
+        }
+        return gcode;
+    }
+    std::string set_jerk_xy(double jerk, const JerkLimits &limits) const override
+    {
+        // Clamp the jerk to the allowed maximum.
+        if (limits.x > 0 && jerk > limits.x)
+            jerk = limits.x;
+        if (limits.y > 0 && jerk > limits.y)
+            jerk = limits.y;
+        std::ostringstream gcode;
+        gcode << "SET_VELOCITY_LIMIT SQUARE_CORNER_VELOCITY=" << jerk;
+        return gcode.str();
+    }
+    bool sets_acceleration_and_jerk_together() const override { return true; }
+    std::string set_accel_and_jerk(unsigned int acceleration, double jerk, bool accel_to_decel_enable, double accel_to_decel_factor) const override
+    {
+        std::string gcode;
+        gcode.reserve(128);
+        gcode += "SET_VELOCITY_LIMIT";
+        if (acceleration != 0) {
+            gcode += " ACCEL=";
+            gcode += std::to_string(acceleration);
+            if (accel_to_decel_enable)
+                append_klipper_accel_to_decel(gcode, acceleration, accel_to_decel_factor);
+        }
+        if (jerk > 0) {
+            gcode += " SQUARE_CORNER_VELOCITY=";
+            gcode += float_to_string_decimal_point(jerk);
+        }
+        return gcode;
+    }
+    std::string set_input_shaping(char axis, float damp, float freq, const std::string &type, bool disable) const override
+    {
+        std::ostringstream gcode;
+        std::ostringstream params;
+        if (!type.empty() && type != "Default") {
+            params << " SHAPER_TYPE=" << type;
+        }
+        if (axis != 'A')
+        {
+            if (freq > 0.0f) {
+                params << " SHAPER_FREQ_" << axis << "=" << std::fixed << std::setprecision(2) << freq;
+            }
+            if (damp > 0.0f) {
+                params << " DAMPING_RATIO_" << axis << "=" << std::fixed << std::setprecision(3) << damp;
+            }
+        } else {
+            if (freq > 0.0f || disable) {
+                params << " SHAPER_FREQ_X=" << std::fixed << std::setprecision(2) << freq << " SHAPER_FREQ_Y=" << std::fixed << std::setprecision(2) << freq;
+            }
+            if (damp > 0.0f || disable) {
+                params << " DAMPING_RATIO_X=" << std::fixed << std::setprecision(3) << damp << " DAMPING_RATIO_Y=" << std::fixed << std::setprecision(3) << damp;
+            }
+        }
+        if (!params.str().empty()) {
+            gcode << "SET_INPUT_SHAPER" << params.str();
+        }
+        return gcode.str();
+    }
     std::string set_pressure_advance(double pa, int tool) const override
     {
         // Klipper routes PA by extruder name, not active tool.
@@ -43,6 +165,29 @@ public:
 class RepRapFirmwareDialect : public FirmwareDialect
 {
 public:
+    bool supports_separate_travel_acceleration() const override { return true; }
+    std::string set_acceleration(unsigned int acceleration, bool travel, bool, double, bool) const override
+    {
+        return (travel ? "M204 T" : "M204 P") + std::to_string(acceleration);
+    }
+    std::string set_input_shaping(char /*axis*/, float damp, float freq, const std::string &type, bool disable) const override
+    {
+        std::ostringstream gcode;
+        std::ostringstream params;
+        if (!type.empty() && type != "Default" && type != "DAA") {
+            params << " P\"" << type << "\"";
+        }
+        if (freq > 0.0f || disable) {
+            params << " F" << std::fixed << std::setprecision(2) << freq;
+        }
+        if (damp > 0.0f || disable) {
+            params << " S" << std::fixed << std::setprecision(3) << damp;
+        }
+        if (!params.str().empty()) {
+            gcode << "M593" << params.str();
+        }
+        return gcode.str();
+    }
     std::string set_pressure_advance(double pa, int tool) const override
     {
         // RRF: M572 D<n> targets a specific extruder; a bare M572 applies to whatever tool is
@@ -58,6 +203,32 @@ public:
 class RepetierDialect : public FirmwareDialect
 {
 public:
+    bool supports_separate_travel_acceleration() const override { return true; }
+    std::string set_acceleration(unsigned int acceleration, bool travel, bool, double, bool) const override
+    {
+        const std::string value = std::to_string(acceleration);
+        std::string       gcode;
+        gcode += travel ? "M202 X" : "M201 X";
+        gcode += value;
+        gcode += " Y";
+        gcode += value;
+        return gcode;
+    }
+    std::string set_jerk_xy(double jerk, const JerkLimits &limits) const override
+    {
+        // Repetier uses M207 for temporary Jerk and combines X/Y into a single 'X' parameter.
+        double jerk_xy = jerk;
+        // Clamp against the X machine limit
+        if (limits.x > 0 && jerk_xy > limits.x)
+            jerk_xy = limits.x;
+        // Clamp against the Y machine limit as well to be safe
+        if (limits.y > 0 && jerk_xy > limits.y)
+            jerk_xy = limits.y;
+        // Output the lowest safe limit using ONLY the X parameter
+        std::ostringstream gcode;
+        gcode << "M207 X" << jerk_xy;
+        return gcode.str();
+    }
     std::string set_pressure_advance(double pa, int /*tool*/) const override
     {
         // Repetier M233: X is quadratic (K), Y is linear (L).
@@ -71,6 +242,36 @@ public:
 class Marlin2Dialect : public FirmwareDialect
 {
 public:
+    bool supports_separate_travel_acceleration() const override { return true; }
+    std::string set_acceleration(unsigned int acceleration, bool travel, bool, double, bool) const override
+    {
+        return (travel ? "M204 T" : "M204 P") + std::to_string(acceleration);
+    }
+    bool supports_junction_deviation() const override { return true; }
+    std::string set_junction_deviation(double junction_deviation) const override
+    {
+        std::ostringstream gcode;
+        gcode << "M205 J" << std::fixed << std::setprecision(3) << junction_deviation;
+        return gcode.str();
+    }
+    std::string set_input_shaping(char axis, float damp, float freq, const std::string & /*type*/, bool disable) const override
+    {
+        std::ostringstream gcode;
+        std::ostringstream params;
+        if (axis != 'A') {
+            params << " " << axis;
+        }
+        if (freq > 0.0f || disable) {
+            params << " F" << std::fixed << std::setprecision(2) << freq;
+        }
+        if (damp > 0.0f || disable) {
+            params << " D" << std::fixed << std::setprecision(3) << damp;
+        }
+        if (!params.str().empty()) {
+            gcode << "M593" << params.str();
+        }
+        return gcode.str();
+    }
     std::string set_pressure_advance(double pa, int tool) const override
     {
         // Marlin 2.x supports T parameter for per-extruder LA
@@ -84,6 +285,15 @@ public:
     std::string set_power_loss_recovery(bool enable) const override { return std::string("M413 S") + (enable ? "1" : "0"); }
 };
 
+class MarlinLegacyDialect : public FirmwareDialect
+{
+public:
+    std::string set_input_shaping(char, float, float, const std::string &, bool) const override
+    {
+        throw std::runtime_error(_u8L("Input shaping is not supported by Marlin < 2.1.2.\nCheck your firmware version and update your G-code flavor to ´Marlin 2´."));
+    }
+};
+
 } // namespace
 
 const FirmwareDialect &firmware_dialect(GCodeFlavor flavor)
@@ -93,7 +303,9 @@ const FirmwareDialect &firmware_dialect(GCodeFlavor flavor)
     static const RepRapFirmwareDialect reprap_firmware;
     static const RepetierDialect       repetier;
     static const Marlin2Dialect        marlin2;
+    static const MarlinLegacyDialect   marlin_legacy;
     switch (flavor) {
+    case gcfMarlinLegacy: return marlin_legacy;
     case gcfKlipper: return klipper;
     case gcfRepRapFirmware: return reprap_firmware;
     case gcfRepetier: return repetier;

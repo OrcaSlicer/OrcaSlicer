@@ -74,6 +74,7 @@
 #include "Thread.hpp"
 #include "Time.hpp"
 #include "GCode.hpp"
+#include "GCodeWriter.hpp"
 #include "BeltGCode.hpp"
 #include "BeltTransform.hpp"
 #include "GCode/WipeTower.hpp"
@@ -3172,8 +3173,7 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
                 // check acceleration
                 const auto max_accel = m_config.machine_max_acceleration_extruding.values[0];
                 if (warning_key.empty() && m_default_object_config.default_acceleration.get_at(extruder_id) > 0 && max_accel > 0) {
-                   const bool support_travel_acc = (m_config.gcode_flavor == gcfRepetier || m_config.gcode_flavor == gcfMarlinFirmware ||
-                                                    m_config.gcode_flavor == gcfRepRapFirmware);
+                   const bool support_travel_acc = GCodeWriter::supports_separate_travel_acceleration(m_config.gcode_flavor.value);
 
                    std::vector<std::string> accel_to_check;
                    if (!support_travel_acc)

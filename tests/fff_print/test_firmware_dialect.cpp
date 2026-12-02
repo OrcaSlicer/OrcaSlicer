@@ -7,13 +7,21 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/generators/catch_generators_range.hpp>
+#include <catch2/matchers/catch_matchers.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 
+#include "libslic3r/Config.hpp"
 #include "libslic3r/GCodeWriter.hpp"
 #include "libslic3r/PrintConfig.hpp"
 
+#include <algorithm>
 #include <string>
+#include <utility>
+#include <vector>
 
 using namespace Slic3r;
+using Catch::Matchers::ContainsSubstring;
+using Catch::Matchers::StartsWith;
 
 namespace {
 
@@ -34,6 +42,46 @@ GCodeWriter writer_for(GCodeFlavor flavor, bool bambu)
     writer.config.gcode_flavor.value = flavor;
     return writer;
 }
+
+// The flavors whose machine limits the writer applies to acceleration and jerk.
+bool applies_machine_limits(GCodeFlavor flavor)
+{
+    return flavor == gcfMarlinLegacy || flavor == gcfMarlinFirmware || flavor == gcfKlipper || flavor == gcfRepRapFirmware;
+}
+
+// A writer with machine limits: print acceleration 5000 (X 6000, Y 4000), travel 7000, jerk X 9, Y 8, Z 3,
+// E 2.5, junction deviation 0.05.
+GCodeWriter limited_writer_for(GCodeFlavor flavor, bool bambu, bool accel_to_decel)
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_key_value("gcode_flavor", new ConfigOptionEnum<GCodeFlavor>(flavor));
+    config.set_key_value("accel_to_decel_enable", new ConfigOptionBool(accel_to_decel));
+    config.set_key_value("accel_to_decel_factor", new ConfigOptionPercent(50));
+    const std::vector<std::pair<const char *, double>> limits = {
+        {"machine_max_acceleration_extruding", 5000}, {"machine_max_acceleration_x", 6000}, {"machine_max_acceleration_y", 4000},
+        {"machine_max_acceleration_travel", 7000},    {"machine_max_jerk_x", 9},            {"machine_max_jerk_y", 8},
+        {"machine_max_jerk_z", 3},                    {"machine_max_jerk_e", 2.5},          {"machine_max_junction_deviation", 0.05}};
+    for (const auto &[key, value] : limits) {
+        std::vector<double> &values = config.option<ConfigOptionFloats>(key)->values;
+        std::fill(values.begin(), values.end(), value);
+    }
+    PrintConfig print_config;
+    print_config.apply(config, true);
+    GCodeWriter writer;
+    writer.set_is_bbl_machine(bambu);
+    writer.apply_print_config(print_config);
+    return writer;
+}
+
+// Restores the process-wide comment switch the writer reads.
+struct FullCommentsScope
+{
+    explicit FullCommentsScope(bool on) : saved(GCodeWriter::full_gcode_comment) { GCodeWriter::full_gcode_comment = on; }
+    ~FullCommentsScope() { GCodeWriter::full_gcode_comment = saved; }
+    FullCommentsScope(const FullCommentsScope &)            = delete;
+    FullCommentsScope &operator=(const FullCommentsScope &) = delete;
+    bool saved;
+};
 
 } // namespace
 
@@ -77,4 +125,106 @@ TEST_CASE("Power-loss recovery is spelled by Bambu or Marlin 2 and left out else
             expected = "M413 S" + value;
     }
     CHECK(command(writer_for(flavor, bambu).enable_power_loss_recovery(mode)) == expected);
+}
+
+TEST_CASE("Print and travel acceleration are spelled and clamped by the flavor", "[GCodeWriter][FirmwareDialect]")
+{
+    const GCodeFlavor flavor         = any_flavor();
+    const bool        bambu          = GENERATE(false, true);
+    const bool        accel_to_decel = GENERATE(false, true);
+    CAPTURE(int(flavor), bambu, accel_to_decel);
+    GCodeWriter writer = limited_writer_for(flavor, bambu, accel_to_decel);
+
+    // Klipper caps print acceleration at the smallest of the extruding, X and Y limits.
+    const std::string print = command(writer.set_print_acceleration(4500));
+    const std::string print_value = flavor == gcfKlipper ? "4000" : "4500";
+    if (flavor == gcfRepetier)
+        CHECK(print == "M201 X4500 Y4500");
+    else if (flavor == gcfRepRapFirmware || flavor == gcfMarlinFirmware)
+        CHECK(print == "M204 P4500");
+    else if (flavor == gcfKlipper) {
+        CHECK_THAT(print, StartsWith("SET_VELOCITY_LIMIT ACCEL=" + print_value));
+        CHECK((print.find(" ACCEL_TO_DECEL=") != std::string::npos) == accel_to_decel);
+    } else
+        CHECK(print == "M204 S4500");
+
+    // Only Repetier, RepRapFirmware and Marlin 2 set travel acceleration apart; the last two clamp it.
+    CHECK(GCodeWriter::supports_separate_travel_acceleration(flavor) ==
+          (flavor == gcfRepetier || flavor == gcfRepRapFirmware || flavor == gcfMarlinFirmware));
+    const std::string travel = command(writer.set_travel_acceleration(8000));
+    if (flavor == gcfRepetier)
+        CHECK(travel == "M202 X8000 Y8000");
+    else if (flavor == gcfRepRapFirmware || flavor == gcfMarlinFirmware)
+        CHECK(travel == "M204 T7000");
+    else if (flavor == gcfKlipper)
+        CHECK_THAT(travel, StartsWith("SET_VELOCITY_LIMIT ACCEL=8000"));
+    else
+        CHECK(travel == "M204 S8000");
+}
+
+TEST_CASE("Jerk is spelled and clamped by the flavor, and a Bambu machine adds its Z and E jerk", "[GCodeWriter][FirmwareDialect]")
+{
+    const GCodeFlavor flavor = any_flavor();
+    const bool        bambu  = GENERATE(false, true);
+    CAPTURE(int(flavor), bambu);
+    GCodeWriter writer = limited_writer_for(flavor, bambu, false);
+    CHECK(writer.set_jerk_xy(0.005).empty());
+
+    const bool  limited = applies_machine_limits(flavor);
+    std::string expected;
+    if (flavor == gcfKlipper)
+        expected = "SET_VELOCITY_LIMIT SQUARE_CORNER_VELOCITY=8";
+    else if (flavor == gcfRepetier)
+        expected = "M207 X10";
+    else
+        expected = limited ? "M205 X9 Y8" : "M205 X10 Y10";
+    if (bambu)
+        expected += " Z3 E2.5";
+    CHECK(command(writer.set_jerk_xy(10)) == expected);
+}
+
+TEST_CASE("Only Klipper sets acceleration and jerk in one command", "[GCodeWriter][FirmwareDialect]")
+{
+    const GCodeFlavor flavor = any_flavor();
+    const bool        bambu  = GENERATE(false, true);
+    CAPTURE(int(flavor), bambu);
+    GCodeWriter writer = limited_writer_for(flavor, bambu, false);
+    if (flavor == gcfKlipper) {
+        const std::string both = command(writer.set_accel_and_jerk(4500, 10));
+        CHECK_THAT(both, StartsWith("SET_VELOCITY_LIMIT ACCEL=4000"));
+        CHECK_THAT(both, ContainsSubstring(" SQUARE_CORNER_VELOCITY=8"));
+    } else
+        CHECK_THROWS(writer.set_accel_and_jerk(4500, 10));
+}
+
+TEST_CASE("Only Marlin 2 sets junction deviation, clamped to the machine limit", "[GCodeWriter][FirmwareDialect]")
+{
+    const GCodeFlavor flavor = any_flavor();
+    const bool        bambu  = GENERATE(false, true);
+    CAPTURE(int(flavor), bambu);
+    GCodeWriter writer = limited_writer_for(flavor, bambu, false);
+    CHECK(command(writer.set_junction_deviation(0.02)) == (flavor == gcfMarlinFirmware ? "M205 J0.020" : ""));
+    CHECK(command(writer.set_junction_deviation(0.08)) == (flavor == gcfMarlinFirmware ? "M205 J0.050" : ""));
+}
+
+TEST_CASE("Input shaping is spelled by Klipper, RepRapFirmware and Marlin 2 and refused elsewhere", "[GCodeWriter][FirmwareDialect]")
+{
+    const GCodeFlavor flavor = any_flavor();
+    const bool        bambu  = GENERATE(false, true);
+    CAPTURE(int(flavor), bambu);
+    const GCodeWriter writer = writer_for(flavor, bambu);
+    if (flavor == gcfKlipper) {
+        CHECK(command(writer.set_input_shaping('X', 0.1f, 40.f, "MZV")) == "SET_INPUT_SHAPER SHAPER_TYPE=MZV SHAPER_FREQ_X=40.00 DAMPING_RATIO_X=0.100");
+        CHECK(command(writer.set_input_shaping('X', 0.1f, 40.f, "Disable")) ==
+              "SET_INPUT_SHAPER SHAPER_FREQ_X=0.00 SHAPER_FREQ_Y=0.00 DAMPING_RATIO_X=0.000 DAMPING_RATIO_Y=0.000");
+        CHECK(command(writer.set_input_shaping('A', 0.1f, 40.f, "MZV")) ==
+              "SET_INPUT_SHAPER SHAPER_TYPE=MZV SHAPER_FREQ_X=40.00 SHAPER_FREQ_Y=40.00 DAMPING_RATIO_X=0.100 DAMPING_RATIO_Y=0.100");
+    } else if (flavor == gcfRepRapFirmware) {
+        CHECK(command(writer.set_input_shaping('X', 0.1f, 40.f, "MZV")) == "M593 P\"MZV\" F40.00 S0.100");
+        CHECK(command(writer.set_input_shaping('X', 0.1f, 40.f, "Disable")) == "M593 F0.00 S0.000");
+    } else if (flavor == gcfMarlinFirmware) {
+        CHECK(command(writer.set_input_shaping('X', 0.1f, 40.f, "MZV")) == "M593 X F40.00 D0.100");
+        CHECK(command(writer.set_input_shaping('X', 0.1f, 40.f, "Disable")) == "M593 F0.00 D0.000");
+    } else
+        CHECK_THROWS(writer.set_input_shaping('X', 0.1f, 40.f, "MZV"));
 }

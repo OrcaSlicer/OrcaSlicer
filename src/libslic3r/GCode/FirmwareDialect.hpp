@@ -21,7 +21,39 @@ public:
     virtual std::string set_pressure_advance(double pa, int tool) const;
     // Turn power-loss recovery on or off, without comment or newline; empty when the firmware has no command for it.
     virtual std::string set_power_loss_recovery(bool enable) const;
+
+    // Whether travel moves get their own acceleration, apart from printing moves.
+    virtual bool supports_separate_travel_acceleration() const;
+    // Set the printing acceleration, or the travel acceleration where supports_separate_travel_acceleration(),
+    // without the trailing comment or newline. Klipper's accel_to_decel options and the comment switch are passed
+    // for the firmware that writes them.
+    virtual std::string set_acceleration(unsigned int acceleration, bool travel, bool accel_to_decel_enable,
+                                         double accel_to_decel_factor, bool comments) const;
+    // Set the XY jerk, clamped to the machine's limits (0: none), without comment or newline.
+    struct JerkLimits
+    {
+        double x;
+        double y;
+        double z;
+        double e;
+    };
+    virtual std::string set_jerk_xy(double jerk, const JerkLimits &limits) const;
+    // Whether one command sets acceleration and jerk together (set_accel_and_jerk).
+    virtual bool sets_acceleration_and_jerk_together() const;
+    // Set acceleration (0: leave) and jerk (0: leave) in one command, without comment or newline.
+    virtual std::string set_accel_and_jerk(unsigned int acceleration, double jerk, bool accel_to_decel_enable,
+                                           double accel_to_decel_factor) const;
+    // Whether the firmware takes a junction deviation, and its command, without comment or newline.
+    virtual bool supports_junction_deviation() const;
+    virtual std::string set_junction_deviation(double junction_deviation) const;
+    // Input shaping for axis ('A': all) with type ("Default": the firmware's own), without comment or
+    // newline; disable turns it off. Throws where the firmware has no input shaping.
+    virtual std::string set_input_shaping(char axis, float damp, float freq, const std::string &type, bool disable) const;
 };
+
+// Klipper's accel_to_decel limit for acceleration, appended to its SET_VELOCITY_LIMIT command: the legacy
+// ACCEL_TO_DECEL and the MINIMUM_CRUISE_RATIO that replaced it.
+void append_klipper_accel_to_decel(std::string &gcode, unsigned int acceleration, double accel_to_decel_factor);
 
 // The dialect of a flavor. Callers without a machine (the cooling buffer, the fan mover, the G-code
 // processor) get the flavor's own spelling; a family's overrides need the machine.

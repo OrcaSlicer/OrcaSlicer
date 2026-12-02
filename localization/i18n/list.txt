@@ -255,6 +255,7 @@ src/slic3r/Utils/Http.cpp
 src/slic3r/Utils/Process.cpp
 src/libslic3r/GCode.cpp
 src/libslic3r/GCodeWriter.cpp
+src/libslic3r/GCode/FirmwareDialect.cpp
 src/libslic3r/GCode/ToolOrdering.cpp
 src/libslic3r/GCode/SeamPlacer.cpp
 src/libslic3r/GCode/GCodeStatistics.cpp
