@@ -6,6 +6,7 @@
 #include <utility>
 #include <vector>
 
+#include <Eigen/Geometry>
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -691,4 +692,40 @@ TEST_CASE("An open or degenerate part does not stop the build", "[WallBand]")
         CHECK(thickness >= 2 * W);
         CHECK(thickness <= 4 * W);
     }
+}
+
+// A 20 x 20 x 2 plate with a notch 2 mm wide and 10 mm deep, as a boolean leaves it, with vertices along its straight edges.
+// Turned, a point that the remeshing put inside its top face landed on the outline of it, and the triangles leaked across
+// the notch or came apart at the edge.
+TEST_CASE("Distance does not shortcut across a notch in a flat face", "[WallBand]")
+{
+    indexed_triangle_set plate;
+    plate.vertices = { { 13.f, 0.f, 0.f }, { 13.f, 0.f, 0.333333343f }, { 13.f, 0.f, 0.699999988f }, { 13.f, 0.f, 2.f }, { 13.f, 6.25f, 2.f }, { 13.f, 10.f, 2.f },
+                       { 14.5f, 10.f, 2.f }, { 15.f, 10.f, 2.f }, { 15.f, 0.f, 2.f }, { 15.f, 0.f, 1.66666663f }, { 15.f, 0.f, 0.5f }, { 15.f, 0.f, 0.f },
+                       { 15.f, 6.25f, 0.f }, { 15.f, 10.f, 0.f }, { 13.5f, 10.f, 0.f }, { 13.f, 10.f, 0.f }, { 0.f, 20.f, 2.f }, { 0.f, 20.f, 0.f },
+                       { 0.f, 0.f, 2.f }, { 20.f, 20.f, 2.f }, { 0.f, 0.f, 0.f }, { 20.f, 20.f, 0.f }, { 20.f, 0.f, 0.f }, { 20.f, 0.f, 2.f } };
+    plate.indices = { { 21, 20, 17 }, { 19, 16, 18 }, { 21, 19, 23 }, { 21, 23, 22 }, { 20, 18, 16 }, { 20, 16, 17 }, { 19, 21, 17 }, { 19, 17, 16 }, { 19, 5, 6 },
+                      { 3, 4, 18 }, { 5, 19, 18 }, { 4, 5, 18 }, { 19, 6, 7 }, { 19, 7, 23 }, { 8, 23, 7 }, { 10, 11, 22 }, { 2, 18, 20 }, { 1, 2, 20 }, { 0, 1, 20 },
+                      { 21, 22, 13 }, { 15, 0, 20 }, { 21, 15, 20 }, { 21, 14, 15 }, { 12, 22, 11 }, { 21, 13, 14 }, { 12, 13, 22 }, { 2, 3, 18 }, { 10, 22, 23 },
+                      { 9, 10, 23 }, { 8, 9, 23 }, { 7, 13, 12 }, { 0, 4, 1 }, { 6, 5, 14 }, { 4, 15, 5 }, { 15, 4, 0 }, { 9, 12, 10 }, { 12, 11, 10 }, { 1, 4, 2 },
+                      { 4, 3, 2 }, { 12, 9, 8 }, { 7, 12, 8 }, { 5, 15, 14 }, { 6, 13, 7 }, { 14, 13, 6 } };
+    REQUIRE(its_num_open_edges(plate) == 0);
+    REQUIRE_THAT(its_volume(plate), WithinRel(760., 1e-4));
+
+    struct Turn { Vec3f axis; float angle; };
+    const Turn turn = GENERATE(Turn{ { 0.f, 0.f, 1.f }, 0.f }, Turn{ { 0.f, 0.f, 1.f }, 0.0417f * 105 }, Turn{ { 1.f, 0.f, 0.f }, 0.0417f * 3 },
+                               Turn{ { 0.f, 0.f, 1.f }, 0.0417f * 66 });
+    CAPTURE(turn.angle);
+    const Eigen::Matrix3f rotation = Eigen::AngleAxisf(turn.angle, turn.axis).toRotationMatrix();
+    auto turned = [&rotation](indexed_triangle_set its) {
+        for (stl_vertex &v : its.vertices)
+            v = rotation * v;
+        return its;
+    };
+    // The zone is the plate beyond x = 16. Taper length 2 * 20 * 0.45 = 18 mm.
+    const SurfaceZoneDistance zone = zone_distance(turned(plate), taper_zone(turned(box_between(Vec3d(16., - 5., - 1.), Vec3d(25., 25., 3.))), 2, 4, 20.));
+    REQUIRE(zone.active());
+    // On the side across the notch, 1 mm below the top face, over which the way round the notch's end leads. The heat method smooths it there.
+    const double geodesic = 3. + std::hypot(1., 10.) + 1.;
+    CHECK_THAT(zone.signed_distance((rotation * Vec3f(12.f, 0.f, 1.f)).cast<double>()), WithinRel(geodesic, 0.05));
 }

@@ -306,7 +306,9 @@ void remesh_graded(std::vector<Vec3d> &vertices, std::vector<Vec3i32> &faces, co
                 outline_sides.emplace_back(on_outline);
                 triangle_boxes.emplace_back(triangle_box);
             }
-            // On an edge between two of the facet's triangles counts as inside, on its outline not.
+            // On an edge between two of the facet's triangles counts as inside, on its outline not. A point within rounding of
+            // the outline may land on one of its edges and split it, where the fill leaks out of the facet or loses the
+            // connection to the neighboring one.
             auto inside = [&](const Vec2d &p, const std::vector<int> &candidates) {
                 for (int idx : candidates) {
                     const std::array<Vec2d, 3> &t      = triangles[idx];
@@ -314,7 +316,7 @@ void remesh_graded(std::vector<Vec3d> &vertices, std::vector<Vec3i32> &faces, co
                     for (int i = 0; i < 3 && within; ++ i) {
                         const Vec2d &a = t[i], &b = t[(i + 1) % 3];
                         const double side = (b - a).x() * (p - a).y() - (b - a).y() * (p - a).x();
-                        within = side > 0. || (side == 0. && ! outline_sides[idx][i]);
+                        within = outline_sides[idx][i] ? side > FACET_PLANE_TOLERANCE * (b - a).norm() : side >= 0.;
                     }
                     if (within)
                         return true;
