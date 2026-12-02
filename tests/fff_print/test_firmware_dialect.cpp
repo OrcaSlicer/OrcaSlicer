@@ -477,3 +477,45 @@ TEST_CASE("The start, the end and the progress lines are written as the flavor t
     const bool progress = flavor == gcfMakerWare || flavor == gcfSailfish;
     CHECK(command(writer.update_progress(1, 3, false)) == (progress ? "M73 P33" : ""));
 }
+
+TEST_CASE("Objects are labelled for skipping in the firmware's own commands", "[GCodeWriter][FirmwareDialect]")
+{
+    const GCodeFlavor flavor  = GENERATE(gcfMarlinLegacy, gcfMarlinFirmware, gcfRepRapFirmware, gcfKlipper, gcfRepetier);
+    const bool        bambu   = GENERATE(false, true);
+    const bool        exclude = GENERATE(false, true);
+    CAPTURE(int(flavor), bambu, exclude);
+    DynamicPrintConfig flavor_config;
+    flavor_config.set_key_value("gcode_flavor", new ConfigOptionEnum<GCodeFlavor>(flavor));
+    Print print;
+    Model model;
+    Slic3r::Test::place_two_cubes_apart(20, {{"gcode_flavor", flavor_config.opt_serialize("gcode_flavor")},
+                                             {"exclude_object", exclude ? "1" : "0"}},
+                                        print, model);
+    print.set_machine(Machine::from_bambu_flag(bambu));
+    const std::string gcode = Slic3r::Test::gcode(print);
+    const auto        has   = [&gcode](const std::string &token) { return gcode.find(token) != std::string::npos; };
+
+    // A Bambu printer labels every object, whatever exclude_object says, with M624 and M625 and no definitions.
+    if (bambu) {
+        CHECK(has("; model label id: "));
+        CHECK(has("; start printing object, unique label id: "));
+        // A layer's timelapse moves are wrapped in the labels of the objects on it, so skipping one skips them.
+        CHECK(has("; object ids of layer "));
+        CHECK(has("\nM624 "));
+        CHECK(has("\nM625\n"));
+        CHECK_FALSE(has("EXCLUDE_OBJECT"));
+        CHECK_FALSE(has("M486"));
+        return;
+    }
+    CHECK_FALSE(has("\nM624 "));
+    const bool klipper = flavor == gcfKlipper;
+    const bool m486    = flavor == gcfMarlinLegacy || flavor == gcfMarlinFirmware || flavor == gcfRepRapFirmware;
+    CHECK(has("EXCLUDE_OBJECT_DEFINE NAME=") == (exclude && klipper));
+    CHECK(has("EXCLUDE_OBJECT_START NAME=") == (exclude && klipper));
+    CHECK(has("EXCLUDE_OBJECT_END NAME=") == (exclude && klipper));
+    CHECK(has("M486 S-1") == (exclude && m486));
+    CHECK(has("M486 S1\n") == (exclude && m486)); // the second object starts
+    // RepRapFirmware names an object on the same line; Marlin on a line of its own.
+    CHECK(has("\nM486 A") == (exclude && m486 && flavor != gcfRepRapFirmware));
+    CHECK(has(" A\"") == (exclude && flavor == gcfRepRapFirmware));
+}
