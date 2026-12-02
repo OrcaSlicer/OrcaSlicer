@@ -345,7 +345,13 @@ static const std::array<Color, size_t(EOptionType::COUNT)> DEFAULT_OPTIONS_COLOR
     { 193, 190,  99 }, // ToolChanges
     { 218, 148, 139 }, // ColorChanges
     {  82, 240, 131 }, // PausePrints
-    { 226, 210,  67 }  // CustomGCodes
+    { 226, 210,  67 }, // CustomGCodes
+#if VGCODE_ENABLE_COG_AND_TOOL_MARKERS
+    {}, // CenterOfGravity
+    {}, // ToolMarker
+#endif
+    {  75, 220, 230 }, // ScarfSeamStarts
+    { 255, 174,  65 }  // ScarfSeamEnds
 } };
 
 #ifdef ENABLE_OPENGL_ES
@@ -1129,10 +1135,12 @@ static void extract_pos_and_or_hwa(const std::vector<PathVertex>& vertices, floa
     }
 }
 
-static Vec4 scarf_seam_marker_hwa(const ScarfSeamMarker& marker)
+// Scarf dots use a sentinel outside the ordinary [-pi, pi] angle range.
+static constexpr Vec4 SCARF_SEAM_DOT_HWA{ 0.0f, 0.8f, -4.0f, 0.15f };
+
+static EOptionType scarf_seam_option(const ScarfSeamMarker& marker)
 {
-    // The option-only entries use the angle slot for their shape. Both values are outside [-pi, pi].
-    return { 0.0f, 1.2f, marker.start ? -4.0f : -5.0f, 0.15f };
+    return marker.start ? EOptionType::ScarfSeamStarts : EOptionType::ScarfSeamEnds;
 }
 
 void ViewerImpl::load(GCodeInputData&& gcode_data)
@@ -1167,7 +1175,9 @@ void ViewerImpl::load(GCodeInputData&& gcode_data)
         }
 
         const EOptionType option_type = move_type_to_option(v.type);
-        if (option_type != EOptionType::COUNT)
+        if (option_type != EOptionType::COUNT &&
+            (option_type != EOptionType::Seams ||
+             !std::binary_search(m_replaced_seam_vertices.begin(), m_replaced_seam_vertices.end(), static_cast<uint32_t>(i))))
             m_options.emplace_back(option_type);
 
         if (v.type == EMoveType::Extrude) {
@@ -1241,8 +1251,11 @@ void ViewerImpl::load(GCodeInputData&& gcode_data)
         m_layers.set_view_range(0, static_cast<uint32_t>(m_layers.count()) - 1);
     m_layers.set_closed_layers(gcode_data.layers_closed);
 
-    if (!m_scarf_seam_markers.empty())
-        m_options.emplace_back(EOptionType::Seams);
+    for (EOptionType type : { EOptionType::ScarfSeamStarts, EOptionType::ScarfSeamEnds }) {
+        if (std::any_of(m_scarf_seam_markers.begin(), m_scarf_seam_markers.end(),
+                [type](const ScarfSeamMarker& marker) { return scarf_seam_option(marker) == type; }))
+            m_options.emplace_back(type);
+    }
     std::sort(m_options.begin(), m_options.end());
     m_options.erase(std::unique(m_options.begin(), m_options.end()), m_options.end());
     m_options.shrink_to_fit();
@@ -1265,7 +1278,7 @@ void ViewerImpl::load(GCodeInputData&& gcode_data)
     for (const ScarfSeamMarker& marker : m_scarf_seam_markers) {
         const Vec3& position = marker.position;
         positions.push_back({ position[0], position[1], position[2], static_cast<float>(m_vertices[marker.anchor].layer_id) });
-        heights_widths_angles.push_back(scarf_seam_marker_hwa(marker));
+        heights_widths_angles.push_back(SCARF_SEAM_DOT_HWA);
     }
 
     if (!positions.empty()) {
@@ -1414,11 +1427,13 @@ void ViewerImpl::update_enabled_entities()
 #endif // ENABLE_OPENGL_ES
     }
 
-    if (is_option_visible(EOptionType::Seams)) {
+    if (is_option_visible(EOptionType::ScarfSeamStarts) || is_option_visible(EOptionType::ScarfSeamEnds)) {
         const auto first = std::lower_bound(m_scarf_seam_markers.begin(), m_scarf_seam_markers.end(), range[0],
             [](const ScarfSeamMarker& marker, uint32_t vertex) { return marker.anchor < vertex; });
         const uint32_t last_anchor = m_view_range.get_visible()[1];
         for (auto it = first; it != m_scarf_seam_markers.end() && it->anchor <= last_anchor; ++it) {
+            if (!is_option_visible(scarf_seam_option(*it)))
+                continue;
             const auto index = static_cast<uint32_t>(m_vertices.size() + (it - m_scarf_seam_markers.begin()));
             enabled_options.push_back(index);
 #ifndef ENABLE_OPENGL_ES
@@ -1587,7 +1602,7 @@ void ViewerImpl::update_colors()
         m_has_translucent_colors |= alpha < 255;
     }
     for (size_t i = 0; i < m_scarf_seam_markers.size(); ++i) {
-        const Color& color = m_scarf_seam_markers[i].start ? ScarfSeamMarker::StartColor : ScarfSeamMarker::EndColor;
+        const Color& color = get_option_color(scarf_seam_option(m_scarf_seam_markers[i]));
         m_vertices_colors[m_vertices.size() + i] = { color[0], color[1], color[2], 255 };
     }
 
@@ -2366,8 +2381,7 @@ void ViewerImpl::update_heights_widths()
     std::vector<Vec4> heights_widths_angles;
     heights_widths_angles.reserve(m_vertices.size() + m_scarf_seam_markers.size());
     extract_pos_and_or_hwa(m_vertices, m_travels_radius, m_wipes_radius, m_valid_lines_bitset, nullptr, &heights_widths_angles);
-    for (const ScarfSeamMarker& marker : m_scarf_seam_markers)
-        heights_widths_angles.push_back(scarf_seam_marker_hwa(marker));
+    heights_widths_angles.insert(heights_widths_angles.end(), m_scarf_seam_markers.size(), SCARF_SEAM_DOT_HWA);
     m_texture_data.set_heights_widths_angles(heights_widths_angles);
 #else
     if (m_heights_widths_angles_buf_id == 0)

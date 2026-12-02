@@ -14,9 +14,6 @@ namespace libvgcode {
 
 struct ScarfSeamMarker
 {
-    static constexpr Color StartColor{ 75, 220, 230 };
-    static constexpr Color EndColor{ 255, 174, 65 };
-
     Vec3 position;
     uint32_t anchor;
     bool start;
