@@ -7,6 +7,7 @@
 #include "../PrintConfig.hpp"
 
 #include <cassert>
+#include <cmath>
 #include <cstdarg>
 #include <cstdio>
 #include <iomanip>
@@ -26,6 +27,25 @@ std::string FirmwareDialect::set_pressure_advance(double pa, int /*tool*/) const
 }
 
 std::string FirmwareDialect::set_power_loss_recovery(bool /*enable*/) const { return std::string(); }
+
+std::string FirmwareDialect::flush_planner_queue() const { return "G4 S0"; }
+
+std::string FirmwareDialect::dwell(float seconds) const { return "G4 S" + float_to_string_decimal_point(seconds, 3); }
+
+bool FirmwareDialect::flushes_planner_before_tool_change() const { return true; }
+
+std::string FirmwareDialect::backup_speed_override() const { return std::string(); }
+
+std::string FirmwareDialect::restore_speed_override() const { return std::string(); }
+
+std::string FirmwareDialect::disable_pressure_advance(int /*tool*/) const { return "M900 K0"; }
+
+std::string FirmwareDialect::set_extruder_motor_current(int current) const { return "M907 E" + std::to_string(current); }
+
+std::string FirmwareDialect::set_tower_acceleration(unsigned int acceleration, bool accel_to_decel_enable, double accel_to_decel_factor) const
+{
+    return set_acceleration(acceleration, false, accel_to_decel_enable, accel_to_decel_factor, false);
+}
 
 void append_klipper_accel_to_decel(std::string &gcode, unsigned int acceleration, double accel_to_decel_factor)
 {
@@ -210,10 +230,16 @@ std::string marlin_jerk_limits(const FirmwareDialect::MachineLimits &l)
     return format_line("M205 X%.2lf Y%.2lf Z%.2lf E%.2lf ; sets the jerk limits, mm/sec\n", l.jerk_x, l.jerk_y, l.jerk_z, l.jerk_e);
 }
 
+// RepRapFirmware and RepRapSprinter turn pressure advance off for a tool with M572, and set the motor current with M906.
+std::string m572_pressure_advance_off(int tool) { return "M572 D" + std::to_string(tool) + " S0"; }
+std::string m906_motor_current(int current) { return "M906 E" + std::to_string(current); }
+
 // What Marlin legacy and Marlin 2 share: M486 object labels, and G92 E0 at each layer with relative E.
 class MarlinDialect : public FirmwareDialect
 {
 public:
+    std::string backup_speed_override() const override { return "M220 B"; }
+    std::string restore_speed_override() const override { return "M220 R"; }
     bool needs_e_reset_each_layer_with_relative_e() const override { return true; }
     bool defines_objects() const override { return true; }
     std::string define_object(const std::string &name, size_t unique_id, double, double, const LazyText &) const override
@@ -227,6 +253,18 @@ public:
 class KlipperDialect : public FirmwareDialect
 {
 public:
+    std::string flush_planner_queue() const override { return "M400"; }
+    std::string dwell(float seconds) const override { return "G4 P" + std::to_string(std::lround(seconds * 1000.f)); }
+    bool flushes_planner_before_tool_change() const override { return false; }
+    std::string disable_pressure_advance(int /*tool*/) const override { return "SET_PRESSURE_ADVANCE ADVANCE=0"; }
+    std::string set_extruder_motor_current(int /*current*/) const override { return std::string(); }
+    std::string set_tower_acceleration(unsigned int acceleration, bool accel_to_decel_enable, double accel_to_decel_factor) const override
+    {
+        if (!accel_to_decel_enable)
+            return "M204 S" + std::to_string(acceleration);
+        // One line, so Klipper derives the limit from this acceleration rather than the previous one.
+        return set_acceleration(acceleration, false, true, accel_to_decel_factor, false);
+    }
     std::string set_acceleration(unsigned int acceleration, bool /*travel*/, bool accel_to_decel_enable, double accel_to_decel_factor,
                                  bool comments) const override
     {
@@ -334,6 +372,8 @@ class RepRapFirmwareDialect : public FirmwareDialect
     char        temperature_tool_letter() const override { return 'P'; }
 
 public:
+    std::string disable_pressure_advance(int tool) const override { return m572_pressure_advance_off(tool); }
+    std::string set_extruder_motor_current(int current) const override { return m906_motor_current(current); }
     bool supports_input_shaping() const override { return true; }
     bool shapes_all_axes_at_once() const override { return true; }
     bool defines_objects() const override { return true; }
@@ -394,6 +434,10 @@ public:
 class RepetierDialect : public FirmwareDialect
 {
 public:
+    std::string set_tower_acceleration(unsigned int acceleration, bool, double) const override
+    {
+        return set_acceleration(acceleration, false, false, 0, false) + "\n" + set_acceleration(acceleration, true, false, 0, false);
+    }
     bool supports_separate_travel_acceleration() const override { return true; }
     std::string set_acceleration(unsigned int acceleration, bool travel, bool, double, bool) const override
     {
@@ -504,6 +548,13 @@ public:
     }
 };
 
+class RepRapSprinterDialect : public FirmwareDialect
+{
+public:
+    std::string disable_pressure_advance(int tool) const override { return m572_pressure_advance_off(tool); }
+    std::string set_extruder_motor_current(int current) const override { return m906_motor_current(current); }
+};
+
 class TeacupDialect : public FirmwareDialect
 {
     bool waits_with_m116() const override { return true; }
@@ -576,6 +627,7 @@ const FirmwareDialect &firmware_dialect(GCodeFlavor flavor)
     static const FirmwareDialect       generic;
     static const KlipperDialect        klipper;
     static const RepRapFirmwareDialect reprap_firmware;
+    static const RepRapSprinterDialect reprap_sprinter;
     static const RepetierDialect       repetier;
     static const Marlin2Dialect        marlin2;
     static const MarlinLegacyDialect   marlin_legacy;
@@ -595,6 +647,7 @@ const FirmwareDialect &firmware_dialect(GCodeFlavor flavor)
     case gcfMarlinLegacy: return marlin_legacy;
     case gcfKlipper: return klipper;
     case gcfRepRapFirmware: return reprap_firmware;
+    case gcfRepRapSprinter: return reprap_sprinter;
     case gcfRepetier: return repetier;
     case gcfMarlinFirmware: return marlin2;
     default: return generic;

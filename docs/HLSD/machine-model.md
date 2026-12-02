@@ -64,12 +64,14 @@ network and device code, which choose their stack by vendor.
 `FirmwareDialect` (`src/libslic3r/GCode/FirmwareDialect.hpp`) spells the commands the G-code writer and the
 export emit: pressure advance, power-loss recovery, acceleration, jerk, junction deviation, input shaping,
 machine limits, nozzle temperature, the part cooling fan, firmware retraction, the E reset, tool changes,
-the start and end of the file, progress, and object labels. It also answers questions the writer needs
+the start and end of the file, progress, and object labels. It spells the wipe tower writers' commands too:
+the planner flush and the dwell, the speed override, pressure advance off, the extruder motor current and the
+Type 1 tower's acceleration. It also answers questions the writer needs
 before it writes, such as whether a firmware resets E or takes travel acceleration apart.
 
 - The base class spells the generic form. A firmware whose commands differ has its own class (Marlin
   legacy and Marlin 2 under a shared Marlin base, Klipper, RepRapFirmware, Repetier, Teacup, Mach3 and
-  Machinekit under a shared base, Sailfish, MakerWare, no extrusion). Flavors with nothing of their own use
+  Machinekit under a shared base, RepRapSprinter, Sailfish, MakerWare, no extrusion). Flavors with nothing of their own use
   the base.
 - `firmware_dialect(flavor)` returns one shared instance per flavor. Dialects hold no state, so the cooling
   buffer, the fan mover and the G-code processor use them from their own threads with only a flavor.
@@ -82,8 +84,11 @@ before it writes, such as whether a firmware resets E or takes travel accelerati
   decision whether a line is written at all, the optional comments and the newline. A dialect command
   returns the command only, so the Bambu dialect can extend a flavor's line.
 
-The wipe tower generators still spell their own commands by flavor, and the G-code processor and fan mover
-read commands by flavor.
+Both wipe tower writers take the flavor-only dialect: no tower command has a Bambu form, and the Bambu dialect
+forwards none of them. Where the two towers differ, each keeps its own form because aligning them changes the
+G-code: the Type 1 tower's acceleration (`set_tower_acceleration`) writes `M204 S` on Klipper without
+accel_to_decel and sets Repetier's travel acceleration with the printing one. The G-code processor and fan
+mover read commands by flavor.
 
 ## Checking a change
 

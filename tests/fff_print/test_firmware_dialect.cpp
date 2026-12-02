@@ -11,6 +11,8 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include "libslic3r/Config.hpp"
+#include "libslic3r/GCode/FirmwareDialect.hpp"
+#include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "libslic3r/GCodeWriter.hpp"
 #include "libslic3r/Machine.hpp"
 #include "libslic3r/Model.hpp"
@@ -20,6 +22,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -518,4 +521,229 @@ TEST_CASE("Objects are labelled for skipping in the firmware's own commands", "[
     // RepRapFirmware names an object on the same line; Marlin on a line of its own.
     CHECK(has("\nM486 A") == (exclude && m486 && flavor != gcfRepRapFirmware));
     CHECK(has(" A\"") == (exclude && flavor == gcfRepRapFirmware));
+}
+
+namespace {
+
+// What a two-filament slice with a prime tower writes, with settings that make the tower ramm, cool and wait on
+// a single extruder: the tower writers' own commands, on top of the flavor's.
+enum class TowerCase {
+    Ramming,   // single-extruder multi-material with ramming, a toolchange delay and the extruder current raised
+    Monitored, // Ramming on a Prusa MK4 with the MMU, which also pauses the filament sensor
+    Interface  // Ramming with tower interface temperatures, so the toolchange sets a temperature and strips one
+};
+
+std::string tower_gcode(GCodeFlavor flavor, const std::string &tower_type, bool bambu, TowerCase tower_case)
+{
+    DynamicPrintConfig config = Slic3r::Test::multifilament_config(2, {
+        {"sparse_infill_filament_id", 1},
+        {"internal_solid_filament_id", 1},
+        {"top_surface_filament_id", 1},
+        {"bottom_surface_filament_id", 1},
+        {"outer_wall_filament_id", 2},
+        {"inner_wall_filament_id", 2},
+        {"enable_prime_tower", true},
+        {"wipe_tower_x", 50},
+        {"wipe_tower_y", 50},
+        {"layer_height", 0.3},
+        {"gcode_flavor", ConfigOptionEnum<GCodeFlavor>::get_enum_names()[int(flavor)]},
+        {"wipe_tower_type", tower_type},
+        {"single_extruder_multi_material", "1"},
+        {"enable_filament_ramming", "1"},
+        {"filament_toolchange_delay", "2,2"},
+        {"high_current_on_filament_swap", "1"},
+    });
+    if (tower_case == TowerCase::Monitored)
+        config.set_deserialize_strict({{"printer_notes", "PRINTER_MODEL_MK4 MMU"}});
+    if (tower_case == TowerCase::Interface)
+        config.set_deserialize_strict({{"enable_tower_interface_features", "1"}, {"nozzle_temperature_range_high", "250,250"}});
+    Print print;
+    Model model;
+    // A brand-new Print counts one filament in use on its first apply and drops the tower; the second sees both.
+    Slic3r::Test::init_print({Slic3r::Test::cube(10)}, print, model, config);
+    print.apply(model, config);
+    print.set_machine(Machine::from_bambu_flag(bambu));
+    return Slic3r::Test::gcode(print);
+}
+
+size_t count_of(const std::vector<std::string> &cmds, const std::string &token)
+{
+    return size_t(std::count(cmds.begin(), cmds.end(), token));
+}
+
+} // namespace
+
+TEST_CASE("A tower writes each firmware's own planner flush, dwell, speed override, pressure advance off and motor current",
+          "[FirmwareDialect][WipeTower]")
+{
+    const GCodeFlavor flavor     = any_flavor();
+    const std::string tower_type = GENERATE("type1", "type2");
+    const bool        bambu      = GENERATE(false, true);
+    const TowerCase   tower_case = GENERATE(TowerCase::Ramming, TowerCase::Monitored, TowerCase::Interface);
+    CAPTURE(int(flavor), tower_type, bambu, int(tower_case));
+    // A Bambu machine always prints the Type 1 tower.
+    const bool type2   = tower_type == "type2" && !bambu;
+    const bool klipper = flavor == gcfKlipper;
+    const bool marlin  = flavor == gcfMarlinLegacy || flavor == gcfMarlinFirmware;
+    const bool reprap  = flavor == gcfRepRapFirmware || flavor == gcfRepRapSprinter;
+
+    const std::vector<std::string> cmds  = commands(tower_gcode(flavor, tower_type, bambu, tower_case));
+    const std::string              flush = klipper ? "M400" : "G4 S0";
+
+    // Klipper syncs with M400, every other flavor with a zero dwell.
+    CHECK((count_of(cmds, "G4 S0") > 0) == !klipper);
+    if (type2)
+        CHECK((count_of(cmds, "M400") > 0) == klipper);
+
+    // Marlin backs up and restores the speed override; no other flavor has the command.
+    CHECK((count_of(cmds, "M220 B") > 0) == marlin);
+    CHECK((count_of(cmds, "M220 R") > 0) == marlin);
+
+    // The Type 1 tower never turns pressure advance off, waits or sets the motor current in these slices.
+    const auto pressure_advance_off = [&cmds] {
+        std::set<std::string> forms;
+        for (const std::string &c : cmds) {
+            if (c == "SET_PRESSURE_ADVANCE ADVANCE=0")
+                forms.insert("SET_PRESSURE_ADVANCE ADVANCE=0");
+            else if (c == "M900 K0")
+                forms.insert("M900 K0");
+            else if (c.rfind("M572 D", 0) == 0 && c.size() > 3 && c.compare(c.size() - 3, 3, " S0") == 0)
+                forms.insert("M572 D<tool> S0");
+        }
+        return forms;
+    };
+    const std::string dwell_2s = klipper ? "G4 P2000" : "G4 S2.000";
+    const std::string dwell_1_5s = klipper ? "G4 P1500" : "G4 S1.500";
+    const std::string current    = std::string(reprap ? "M906" : "M907") + " E750";
+    if (!type2) {
+        CHECK(pressure_advance_off().empty());
+        CHECK(count_of(cmds, dwell_2s) == 0);
+        CHECK(count_of(cmds, current) == 0);
+        return;
+    }
+
+    // Type 2 rams (pressure advance off), waits the filament's delay, and raises the extruder current.
+    const std::string off = klipper ? "SET_PRESSURE_ADVANCE ADVANCE=0" : reprap ? "M572 D<tool> S0" : "M900 K0";
+    CHECK(pressure_advance_off() == std::set<std::string>{off});
+    CHECK(count_of(cmds, dwell_2s) > 0);
+    if (klipper)
+        CHECK(count_of(cmds, current) == 0); // Klipper sets no motor current
+    else
+        CHECK(count_of(cmds, current) > 0);
+    CHECK(count_of(cmds, reprap ? "M907 E750" : "M906 E750") == 0);
+
+    if (tower_case == TowerCase::Interface) {
+        // The interface temperature's wait is stripped from the toolchange together with the flush before it; what
+        // the toolchange adds is the cooldown to the base temperature, flushed first except on Klipper.
+        const std::vector<std::string> plain = commands(tower_gcode(flavor, tower_type, bambu, TowerCase::Ramming));
+        const size_t added_flushes   = count_of(cmds, flush) - count_of(plain, flush);
+        const size_t added_cooldowns = count_of(cmds, "M104 S200") - count_of(plain, "M104 S200");
+        REQUIRE(added_cooldowns > 0);
+        CHECK(added_flushes == (klipper ? 0 : added_cooldowns));
+    }
+    if (tower_case == TowerCase::Monitored) {
+        // The filament sensor is paused behind a planner flush, which Klipper keeps too, and the tower waits 1.5 s.
+        CHECK(count_of(cmds, dwell_1_5s) > 0);
+        const auto paused = std::find(cmds.begin(), cmds.end(), "M591 S0");
+        REQUIRE(paused != cmds.end());
+        REQUIRE(paused != cmds.begin());
+        CHECK(*(paused - 1) == flush);
+    }
+}
+
+TEST_CASE("A Type 1 tower's acceleration keeps its own Klipper and Repetier forms", "[FirmwareDialect][WipeTower]")
+{
+    const GCodeFlavor flavor         = GENERATE(gcfMarlinLegacy, gcfMarlinFirmware, gcfRepRapFirmware, gcfKlipper, gcfRepetier);
+    const bool        accel_to_decel = GENERATE(false, true);
+    CAPTURE(int(flavor), accel_to_decel);
+    DynamicPrintConfig config = Slic3r::Test::multifilament_config(2, {
+        {"sparse_infill_filament_id", 1},
+        {"internal_solid_filament_id", 1},
+        {"top_surface_filament_id", 1},
+        {"bottom_surface_filament_id", 1},
+        {"outer_wall_filament_id", 2},
+        {"inner_wall_filament_id", 2},
+        {"enable_prime_tower", true},
+        {"wipe_tower_x", 50},
+        {"wipe_tower_y", 50},
+        {"layer_height", 0.3},
+        {"gcode_flavor", ConfigOptionEnum<GCodeFlavor>::get_enum_names()[int(flavor)]},
+        {"wipe_tower_type", "type1"},
+        {"accel_to_decel_enable", accel_to_decel ? "1" : "0"},
+        {"accel_to_decel_factor", "50%"},
+        {"default_acceleration", "1000"},
+        {"travel_acceleration", "2000"},
+        {"machine_max_acceleration_extruding", "5000"},
+    });
+    Print print;
+    Model model;
+    Slic3r::Test::init_print({Slic3r::Test::cube(10)}, print, model, config);
+    print.apply(model, config);
+    const std::string &start = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_Start, false);
+    const std::string &end   = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_End, false);
+    const std::string  gcode = Slic3r::Test::gcode(print);
+    std::string        tower;
+    for (size_t pos = gcode.find(start); pos != std::string::npos;) {
+        const size_t stop = gcode.find(end, pos);
+        if (stop == std::string::npos)
+            break;
+        tower.append(gcode, pos, stop - pos);
+        pos = gcode.find(start, stop);
+    }
+    const std::vector<std::string> cmds = commands(tower);
+    REQUIRE_FALSE(cmds.empty());
+
+    // The accelerations the tower sets, by the command that sets them.
+    const auto with_prefix = [&cmds](const std::string &prefix) {
+        std::vector<std::string> out;
+        for (const std::string &c : cmds)
+            if (c.rfind(prefix, 0) == 0)
+                out.push_back(c);
+        return out;
+    };
+    const std::vector<std::string> limits = with_prefix("SET_VELOCITY_LIMIT");
+    const std::vector<std::string> m201   = with_prefix("M201 ");
+    const std::vector<std::string> m202   = with_prefix("M202 ");
+    const std::vector<std::string> m204   = with_prefix("M204 ");
+    if (flavor == gcfKlipper && accel_to_decel) {
+        // One line, so Klipper derives the limit from this acceleration.
+        REQUIRE_FALSE(limits.empty());
+        for (const std::string &c : limits) {
+            CHECK_THAT(c, ContainsSubstring(" ACCEL_TO_DECEL="));
+            CHECK_THAT(c, ContainsSubstring(" MINIMUM_CRUISE_RATIO=0.5"));
+        }
+        CHECK(m204.empty());
+    } else if (flavor == gcfKlipper) {
+        // Without accel_to_decel the tower writes M204 S, not SET_VELOCITY_LIMIT.
+        CHECK(limits.empty());
+        REQUIRE_FALSE(m204.empty());
+        for (const std::string &c : m204)
+            CHECK_THAT(c, StartsWith("M204 S"));
+    } else if (flavor == gcfRepetier) {
+        // The print and the travel acceleration, both set to the same value.
+        REQUIRE_FALSE(m201.empty());
+        REQUIRE(m201.size() == m202.size());
+        for (size_t i = 0; i < m201.size(); ++i)
+            CHECK(m201[i].substr(5) == m202[i].substr(5));
+        CHECK(m204.empty());
+    } else {
+        REQUIRE_FALSE(m204.empty());
+        const std::string prefix = flavor == gcfMarlinLegacy ? "M204 S" : "M204 P";
+        for (const std::string &c : m204)
+            CHECK_THAT(c, StartsWith(prefix));
+    }
+}
+
+// The slices above reach the tower commands for tools 0 and 1 and a 1.5 s and a 2 s wait; these are the values
+// they never reach, pinned on the dialect the towers ask.
+TEST_CASE("The dialect spells the tower's pressure advance off for any tool and its dwell for any length", "[FirmwareDialect][WipeTower]")
+{
+    const GCodeFlavor flavor = any_flavor();
+    CAPTURE(int(flavor));
+    const FirmwareDialect &dialect = firmware_dialect(flavor);
+    const bool             reprap  = flavor == gcfRepRapFirmware || flavor == gcfRepRapSprinter;
+
+    CHECK(dialect.disable_pressure_advance(2) == (flavor == gcfKlipper ? "SET_PRESSURE_ADVANCE ADVANCE=0" : reprap ? "M572 D2 S0" : "M900 K0"));
+    CHECK(dialect.dwell(0.25f) == (flavor == gcfKlipper ? "G4 P250" : "G4 S0.250"));
+    CHECK(dialect.set_extruder_motor_current(550) == (flavor == gcfKlipper ? "" : reprap ? "M906 E550" : "M907 E550"));
 }

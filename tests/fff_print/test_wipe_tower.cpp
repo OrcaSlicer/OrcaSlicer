@@ -28,6 +28,7 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/ClipperUtils.hpp"
+#include "libslic3r/GCode/FirmwareDialect.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "libslic3r/GCodeReader.hpp"
 #include "libslic3r/GCode/ToolOrdering.hpp"
@@ -63,27 +64,27 @@ static std::string flavor_name(GCodeFlavor flavor)
 
 TEST_CASE("Klipper flushes the wipe tower planner queue with M400", "[WipeTower]")
 {
-    CHECK(std::string(flush_planner_queue_command(gcfKlipper)) == "M400\n");
+    CHECK(firmware_dialect(gcfKlipper).flush_planner_queue() == "M400");
 }
 
 TEST_CASE("Other flavors flush the wipe tower planner queue with a zero dwell", "[WipeTower]")
 {
     const GCodeFlavor flavor = GENERATE(from_range(non_klipper_flavors()));
     INFO("gcode flavor: " << flavor_name(flavor));
-    CHECK(std::string(flush_planner_queue_command(flavor)) == "G4 S0\n");
+    CHECK(firmware_dialect(flavor).flush_planner_queue() == "G4 S0");
 }
 
 // 1.5s is exactly representable as a float, so neither form can drift when rounded.
 TEST_CASE("Klipper waits in the wipe tower with a millisecond dwell", "[WipeTower]")
 {
-    CHECK(wait_command(gcfKlipper, 1.5f) == "G4 P1500\n");
+    CHECK(firmware_dialect(gcfKlipper).dwell(1.5f) == "G4 P1500");
 }
 
 TEST_CASE("Other flavors wait in the wipe tower with a seconds dwell", "[WipeTower]")
 {
     const GCodeFlavor flavor = GENERATE(from_range(non_klipper_flavors()));
     INFO("gcode flavor: " << flavor_name(flavor));
-    CHECK(wait_command(flavor, 1.5f) == "G4 S1.500\n");
+    CHECK(firmware_dialect(flavor).dwell(1.5f) == "G4 S1.500");
 }
 
 // The prime tower is validated against the real printable outline, so the placement clamps have to

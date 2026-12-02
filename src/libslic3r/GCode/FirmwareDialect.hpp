@@ -116,6 +116,29 @@ public:
     virtual std::string start_layer_objects(int layer, const std::string &ids, const LazyText &label_mask) const;
     virtual std::string end_layer_objects(int layer, const std::string &ids) const;
 
+    // The commands the wipe tower writers spell. They are the flavor's own: no tower command has a Bambu form, so
+    // BambuDialect forwards none of them and callers take firmware_dialect(flavor). Each is without comment or
+    // newline, and empty where the firmware has none.
+    // Finish the queued moves. Klipper acts on a command the moment it parses it, so a zero-second dwell does not
+    // synchronize there and M400 does.
+    virtual std::string flush_planner_queue() const;
+    // Pause for seconds. Klipper's G4 reads only P, in milliseconds.
+    virtual std::string dwell(float seconds) const;
+    // Whether the tower flushes the planner queue at a tool change boundary; on Klipper M400 there only stalls the
+    // toolhead over the tower. The flushes that guard a following command stay either way.
+    virtual bool flushes_planner_before_tool_change() const;
+    // Back up and restore the active speed override.
+    virtual std::string backup_speed_override() const;
+    virtual std::string restore_speed_override() const;
+    // Turn pressure advance off for tool.
+    virtual std::string disable_pressure_advance(int tool) const;
+    // Set the extruder motor current.
+    virtual std::string set_extruder_motor_current(int current) const;
+    // Set the acceleration the Type 1 tower writes for itself. It differs from set_acceleration(): Klipper without
+    // accel_to_decel writes M204 S, where set_acceleration() writes SET_VELOCITY_LIMIT, and Repetier sets the
+    // travel acceleration (M202) with the printing one (M201). Aligning the two changes the tower's G-code.
+    virtual std::string set_tower_acceleration(unsigned int acceleration, bool accel_to_decel_enable, double accel_to_decel_factor) const;
+
 private:
     // How set_temperature() is spelled: whether the firmware can wait for a temperature from the G-code, whether
     // it waits with a separate M116 instead of M109, the command that sets a temperature without waiting, and the

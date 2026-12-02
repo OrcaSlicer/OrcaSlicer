@@ -8,6 +8,7 @@
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/Exception.hpp"
 #include "libslic3r/ExtrusionEntity.hpp"
+#include "libslic3r/GCode/FirmwareDialect.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "libslic3r/GCode/ToolChangeHelpers.hpp"
 #include "libslic3r/GCode/WipeTower.hpp"
@@ -1152,7 +1153,7 @@ static const float g_min_purge_volume = 100.f;
                 }
                 if (skip_line) {
                     // Also drop the planner sync WipeTower2 put right before the stripped M109.
-                    const std::string sync = flush_planner_queue_command(gcodegen.config().gcode_flavor.value);
+                    const std::string sync = firmware_dialect(gcodegen.config().gcode_flavor.value).flush_planner_queue() + "\n";
                     if (boost::ends_with(out, sync))
                         out.resize(out.size() - sync.size());
                 } else {
