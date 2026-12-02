@@ -1,0 +1,94 @@
+# Machine model
+
+Printers differ in what they can do and in how their firmware spells commands. OrcaSlicer describes both
+through a `Machine` (what the printer is and does) and a `FirmwareDialect` (how its firmware writes each
+command). Shared slicing and export code asks these two instead of asking which vendor made the printer,
+so a change for one family of printers cannot reach code the others run.
+
+## The machine
+
+`Machine` (`src/libslic3r/Machine.hpp`) holds the printer's family, `MachineFamily::Generic` or
+`MachineFamily::Bambu`.
+
+### Which family a printer is
+
+`Machine::resolve(config)` is the only rule:
+
+1. The printer option `machine_family` (`auto`, `generic`, `bambu`) decides when a profile sets it. The
+   Bambu Lab profiles set `bambu` on the root every Bambu Lab machine preset inherits.
+2. `auto`, the default, is what every config from before the option holds (a config is laid over the
+   defaults, so a missing key cannot be seen). It falls back to the printer model: a `printer_model`
+   starting with "Bambu Lab" is a Bambu printer; anything else, an empty or missing model included, is
+   generic.
+
+Every place that needs the family resolves it from the printer config it already has:
+
+| Where | Config |
+|---|---|
+| Slicing in the GUI | the config the print was applied with |
+| Slicing from the CLI | the plate's print config |
+| The GUI's own questions (plate icons, bed types, settings pages) | the edited printer preset (`PresetBundle::machine()`) |
+| Calibration | the calibration print's config |
+| 3MF export | the edited printer preset |
+| Opening a G-code file | the file's own config; a file without one is read as generic |
+
+A `Print` and each `GCodeProcessor` hold their own `Machine`, so slicing one printer never changes how
+another print in the same process is written or read.
+
+`machine_family` is not shown in the settings tabs. Create Printer resets it to `auto` on a printer made
+from a template, so a copy of a Bambu Lab template is not a Bambu printer. When a loaded config is compared
+with its preset, a difference in `machine_family` is ignored only when the loaded value is `auto`.
+
+### What a machine does
+
+Shared code asks a trait, never the family. Each family's traits are one row of `machine_traits()`, so a
+new family is one row; a trait becomes a printer option of its own only once a second family needs it.
+
+| Trait | Means |
+|---|---|
+| `groups_filaments_onto_nozzles` | Which nozzle prints a filament comes from `filament_map` and the slicer's nozzle grouping |
+| `selects_hotend_by_nozzle_group` | The hotend placeholders hold a nozzle id under a dynamic nozzle map |
+| `always_runs_timelapse_gcode` | The timelapse path runs even when `time_lapse_gcode` is empty |
+| `has_first_layer_scanner` | A first-layer scanner that `scan_first_layer` switches on |
+| `has_spaghetti_detector` | A spaghetti detector, switched on at the start and off at the end |
+| `always_has_multiple_bed_types` | Several bed plate types without `support_multi_bed_types`; `has_multiple_bed_types(config)` adds the option |
+| `has_left_and_right_nozzles` | Two nozzles named left and right rather than numbered tools |
+| `always_uses_type1_wipe_tower` | Material changes use the Type 1 wipe tower whatever `wipe_tower_type` says |
+| `always_labels_objects` | Objects are labelled for skipping whatever `exclude_object` says |
+
+`Machine::is_bambu()` remains for the few questions that are policy rather than capability, and for the
+network and device code, which choose their stack by vendor.
+
+## The firmware dialect
+
+`FirmwareDialect` (`src/libslic3r/GCode/FirmwareDialect.hpp`) spells the commands the G-code writer and the
+export emit: pressure advance, power-loss recovery, acceleration, jerk, junction deviation, input shaping,
+machine limits, nozzle temperature, the part cooling fan, firmware retraction, the E reset, tool changes,
+the start and end of the file, progress, and object labels. It also answers questions the writer needs
+before it writes, such as whether a firmware resets E or takes travel acceleration apart.
+
+- The base class spells the generic form. A firmware whose commands differ has its own class (Marlin
+  legacy and Marlin 2 under a shared Marlin base, Klipper, RepRapFirmware, Repetier, Teacup, Mach3 and
+  Machinekit under a shared base, Sailfish, MakerWare, no extrusion). Flavors with nothing of their own use
+  the base.
+- `firmware_dialect(flavor)` returns one shared instance per flavor. Dialects hold no state, so the cooling
+  buffer, the fan mover and the G-code processor use them from their own threads with only a flavor.
+- `firmware_dialect(flavor, machine)` adds the machine family: for a Bambu printer it returns a dialect
+  (`src/libslic3r/GCode/BambuDialect.cpp`) that overrides only Bambu's own commands (`M900 … L1000 M10`
+  pressure advance, `M1003`, the Z and E jerk, `M1020` tool changes, `M624`/`M625` object labels) and
+  passes every other command to the dialect of whichever flavor the printer sets. Shared code never names
+  it. Callers that hold only a flavor never see these overrides.
+- The writer keeps everything that is not spelling: the values it last wrote, machine limit clamps, the
+  decision whether a line is written at all, the optional comments and the newline. A dialect command
+  returns the command only, so the Bambu dialect can extend a flavor's line.
+
+The wipe tower generators still spell their own commands by flavor, and the G-code processor and fan mover
+read commands by flavor.
+
+## Checking a change
+
+A change to either part must leave every other printer's output alone. `OrcaSlicer_profile_validator -s`
+slices every shipped printer preset, and `scripts/gcode_fingerprint.py` compares the G-code of two such runs
+and lists the presets whose G-code changed. `tests/fff_print/test_firmware_dialect.cpp` pins each
+dialect command for every flavor and for a Bambu machine, including flavors and commands no shipped preset
+reaches.
