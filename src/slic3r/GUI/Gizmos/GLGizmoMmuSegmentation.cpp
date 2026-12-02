@@ -206,8 +206,7 @@ void GLGizmoMmuSegmentation::render_painter_gizmo()
 void GLGizmoMmuSegmentation::data_changed(bool is_serializing)
 {
     GLGizmoPainterBase::data_changed(is_serializing);
-    // Orca: gate on the filament count, not the nozzle count. extruders_edited_cnt() is 1 on every
-    // single-nozzle printer, which made this return before the filament list was ever compared.
+
     if (m_state != On || wxGetApp().preset_bundle->printers.get_edited_preset().printer_technology() != ptFFF || wxGetApp().filaments_cnt() <= 1)
         return;
 
