@@ -101,6 +101,33 @@ pins the values of the keys the paths share, the tower path's `wipe_tower_*` and
 under a tower interface temperature override, on selected tool changes of each tower type and of a print without
 a tower, for a generic and a Bambu machine.
 
+### Purge towers
+
+A `PurgeTower` (`src/libslic3r/GCode/PurgeTower.hpp`) stands for one of the two tower designs, Type 1 and
+Type 2, and `purge_tower(WipeTowerType)` returns it. `Print::purge_tower()` picks the one the print is built
+with (a Bambu machine always prints Type 1), and `GCode::purge_tower()` reads it from the print being
+exported, or answers Type 2 when there is none. A tower does two things for its callers.
+
+- It builds itself: `build(print, data, fake)` plans the tool changes of the print's tool ordering and
+  generates the tower into the print's `WipeTowerData` and `FakeWipeTower`. `Print::_make_wipe_tower` keeps
+  the steps both designs share, the tool ordering and the virtual support layers the tower layers need, and
+  the check that the finished footprint is printable.
+- It answers what its design means for the surrounding code: whether the tool ordering primes every
+  filament (`primes_every_extruder`), whether the priming towers are printed before the first layer
+  (`primes_at_print_start`), whether the print ends with a final purge (`has_final_purge`), whether the rib
+  offset is applied before the tower is rotated (`offsets_ribs_before_rotating`), whether a cone wall prints
+  a stabilization cone (`supports_cone_wall`) and whether a tool change purges the flush volume of the
+  filament pair rather than the prime volume (`purges_flush_volumes`). The tool ordering, the G-code
+  export, the clearance check and the tower outline ask these instead of comparing the type.
+
+The type is still named where the design itself differs: the tool-change bodies of
+`WipeTowerIntegration`, which emit each tower's own G-code, the footprint estimate in
+`WipeTowerEstimate.cpp` and its callers (`Print.cpp`, `PartPlate.cpp`, `3DScene.cpp` and the profile
+validator), which size a tower before it exists, and the prime tower settings in the GUI, which show the
+options of the chosen type. `tests/fff_print/test_wipe_tower.cpp` pins what the answers change for both designs:
+the filament the print starts on, the final purge, the purge volume, the tool order that follows the flush
+volumes, the cone outline and the rib offset clearance.
+
 ## Checking a change
 
 A change to either part must leave every other printer's output alone. `OrcaSlicer_profile_validator -s`

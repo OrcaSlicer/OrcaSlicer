@@ -279,6 +279,8 @@ set(lisbslic3r_sources
     GCode/FanMover.hpp
     GCode/FirmwareDialect.cpp
     GCode/FirmwareDialect.hpp
+    GCode/PurgeTower.cpp
+    GCode/PurgeTower.hpp
     GCode/GCodeProcessor.cpp
     GCode/GCodeProcessor.hpp
     GCode/GCodeStatistics.cpp
