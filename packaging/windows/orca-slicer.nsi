@@ -217,6 +217,15 @@ Function GetMachineRoot
   !insertmacro ReadRecordRoot HKLM $MachineRoot machine
 FunctionEnd
 
+; The tree the 32-bit view records on its own. An installer built before this script wrote
+; its Apps & features entry there, so an install that replaces that tree has to clear it.
+Function GetMachineRoot32
+  StrCpy $MachineRoot32 ""
+  SetRegView 32
+  !insertmacro ReadRecordRootView HKLM $MachineRoot32 machine32
+  SetRegView 64
+FunctionEnd
+
 ; A CPack-era install recorded its tree only in LEGACY_KEY's default value,
 ; which every later install reads as a machine record and would retarget to.
 ; The value is this tree's when it names $INSTDIR exactly; one that names
@@ -613,6 +622,18 @@ installed:
   SetRegView 32
   !insertmacro DeleteLegacyRoot HKLM install32
   SetRegView 64
+
+  ; An installer built before this script wrote its Apps & features entry into
+  ; the 32-bit view, for the same tree. Left alone it is a second OrcaSlicer in
+  ; the list, so it goes. Only a record that names this tree is removed: another
+  ; tree's record says nothing about this install.
+  Call GetMachineRoot32
+  StrCmp $MachineRoot32 $INSTDIR 0 install_view_done
+  SetRegView 32
+  DeleteRegKey HKLM "${UNINST_KEY}"
+  SetRegView 64
+install_view_done:
+
   !insertmacro IfElevatedEnd writes
 
   ; Only an old tree that a held file kept beside the new one is reported, and
