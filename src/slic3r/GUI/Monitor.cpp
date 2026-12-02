@@ -1,13 +1,21 @@
 #include "Tab.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/AppConfig.hpp"
+#include "libslic3r/PresetBundle.hpp"
+#include "libslic3r/Preset.hpp"
+#include "libslic3r/PrintConfig.hpp"
 #include "slic3r/Utils/bambu_networking.hpp"
 #include "slic3r/Utils/NetworkAgent.hpp"
+#include "slic3r/Utils/NetworkAgentFactory.hpp"
 #include "slic3r/Utils/IPrinterAgent.hpp"
+#include "slic3r/Utils/Http.hpp"
+
+#include <boost/algorithm/string/predicate.hpp>
 
 #include "slic3r/GUI/Monitor.hpp"
 #include "slic3r/GUI/Widgets/StateColor.hpp"
 #include <utility>
+#include <string>
 #include "slic3r/GUI/Field.hpp"
 #include <cstddef>
 #include "slic3r/GUI/SelectMachinePop.hpp"
@@ -72,6 +80,77 @@ class SidebarPrinterWebView : public PrinterWebView
 public:
     explicit SidebarPrinterWebView(wxWindow* parent) : PrinterWebView(parent, true) {}
 };
+
+namespace {
+
+// A preset's print host belongs to the selected device only when it names the same host:port the
+// device manager uses for that device. Some printer agents report an opaque device id, so also
+// compare the address the device reports; an uncertain port never counts as a match.
+bool printer_host_targets_machine(const DynamicPrintConfig& config, const MachineObject& machine)
+{
+    const std::string host = config.opt_string("print_host");
+    if (host.empty())
+        return false;
+
+    const std::string port = config.opt_string("printhost_port");
+    if (MachineObject::dev_id_from_address(host, port) == machine.get_dev_id())
+        return true;
+
+    std::string configured_port;
+    const std::string configured_host = Http::get_host_from_url(host, &configured_port);
+    if (!port.empty())
+        configured_port = port;
+    if (configured_host.empty())
+        return false;
+
+    std::string reported_port;
+    const std::string reported_address = machine.get_dev_ip();
+    if (reported_address.empty())
+        return false;
+    const std::string reported_host = Http::get_host_from_url(reported_address, &reported_port);
+    if (reported_host.empty() || !boost::algorithm::iequals(configured_host, reported_host))
+        return false;
+
+    // An opaque id can carry a port beside the reported host. Take it only when its parsed host
+    // is the same, so a colon in an unrelated id cannot supply a port.
+    if (reported_port.empty() && !machine.get_dev_id().empty()) {
+        std::string id_port;
+        const std::string id_host = Http::get_host_from_url(machine.get_dev_id(), &id_port);
+        if (!id_port.empty() && boost::algorithm::iequals(id_host, reported_host))
+            reported_port = id_port;
+    }
+
+    // Without both ports there is no evidence one way or the other; do not guess.
+    return !configured_port.empty() && !reported_port.empty() ? configured_port == reported_port :
+                                                                configured_port.empty() && reported_port.empty();
+}
+
+const DynamicPrintConfig* printer_config_for_machine(const MachineObject& machine)
+{
+    PresetBundle* bundle = wxGetApp().preset_bundle;
+    if (!bundle)
+        return nullptr;
+
+    // The network settings dialog edits the selected printer preset's config, so that config is
+    // also the source of the web address. Accept it only when it names the selected device.
+    const DynamicPrintConfig& config = bundle->printers.get_edited_preset().config;
+    return printer_host_targets_machine(config, machine) ? &config : nullptr;
+}
+
+// The configured device page, or the print host when the two are the same. PrintHost keeps
+// host-type specific handling, but its ElegooLink path can query the printer, so do not call it
+// from update_web_tab() on the UI thread.
+std::string configured_web_address(const DynamicPrintConfig& config)
+{
+    std::string address = config.opt_string("print_host_webui");
+    if (address.empty())
+        address = config.opt_string("print_host");
+    if (!address.empty() && !boost::algorithm::istarts_with(address, "http") && !boost::algorithm::istarts_with(address, "file:"))
+        address = "http://" + address;
+    return address;
+}
+
+} // namespace
 
 #define REFRESH_INTERVAL       1000
 
@@ -272,7 +351,28 @@ void MonitorPanel::update_web_tab()
     if (agent_id.empty() || (machine && machine->printer_agent_id != agent_id))
         machine = nullptr;
     const std::string device_id = machine ? machine->get_dev_id() : std::string();
-    const wxString url = machine ? wxString::FromUTF8(agent->get_printer_web_url(device_id).c_str()) : wxString();
+
+    std::string url_str;
+    if (machine) {
+        url_str = agent->get_printer_web_url(device_id);
+
+        // Bambu printers are driven by the native network module; their print_host is a device
+        // address, not a web interface, so only their agent-provided page is used.
+        if (agent_id != BBL_PRINTER_AGENT_ID) {
+            const DynamicPrintConfig* config   = printer_config_for_machine(*machine);
+            const std::string configured_webui = config ? config->opt_string("print_host_webui") : std::string();
+            if (config && !configured_webui.empty()) {
+                // An explicitly configured page may carry a port and path that the agent's
+                // host-only default URL cannot reconstruct.
+                url_str = configured_web_address(*config);
+            } else if (config && url_str.empty()) {
+                // Agents without a get_printer_web_url implementation still have the selected
+                // device's configured address, verified by the lookup above.
+                url_str = configured_web_address(*config);
+            }
+        }
+    }
+    const wxString url = wxString::FromUTF8(url_str.c_str());
 
     if (m_web_agent.lock() != agent || m_web_device_id != device_id) {
         if (auto* view = m_web_page->get())
@@ -364,7 +464,6 @@ void MonitorPanel::on_timer(wxTimerEvent& event)
     // during window teardown. Do not let a queued monitor refresh touch panels
     // that are already being destroyed.
     if (!wxGetApp().is_closing() && update_flag) {
-        update_web_tab();
         update_all();
         //Layout();
     }

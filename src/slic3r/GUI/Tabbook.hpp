@@ -193,7 +193,6 @@ public:
         if (!wxBookCtrlBase::RemovePage(n))
             return false;
 
-        GetBtnsListCtrl()->RemovePage(n);
         return true;
     }
 
