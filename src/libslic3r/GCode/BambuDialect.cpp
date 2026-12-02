@@ -7,6 +7,7 @@
 #include <iomanip>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace Slic3r {
@@ -57,6 +58,10 @@ public:
     bool shapes_all_axes_at_once() const override { return m_base.shapes_all_axes_at_once(); }
     bool writes_machine_limits() const override { return m_base.writes_machine_limits(); }
     std::string set_machine_limits(const MachineLimits &limits) const override { return m_base.set_machine_limits(limits); }
+    std::string set_temperature(unsigned int temperature, bool wait, int tool, std::string comment) const override
+    {
+        return m_base.set_temperature(temperature, wait, tool, std::move(comment));
+    }
 
 private:
     const FirmwareDialect &m_base;

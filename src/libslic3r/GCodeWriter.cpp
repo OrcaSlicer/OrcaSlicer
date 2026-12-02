@@ -317,45 +317,7 @@ std::string GCodeWriter::postamble() const
 }
 
 std::string GCodeWriter::set_temperature(unsigned int temperature, GCodeFlavor flavor, bool wait, int tool, std::string comment){
-    if (wait && (flavor == gcfMakerWare || flavor == gcfSailfish))
-        return "";
-
-    std::string code;
-    if (wait && flavor != gcfTeacup && flavor != gcfRepRapFirmware) {
-        code    = "M109";
-        if(comment.empty())
-            comment = "set nozzle temperature and wait for it to be reached";
-    } else {
-        if (flavor == gcfRepRapFirmware) { // M104 is deprecated on RepRapFirmware
-            code = "G10";
-        } else {
-            code = "M104";
-        }
-        if(comment.empty())
-            comment = "set nozzle temperature";
-    }
-
-    std::ostringstream gcode;
-    gcode << code << " ";
-    if (flavor == gcfMach3 || flavor == gcfMachinekit) {
-        gcode << "P";
-    } else {
-        gcode << "S";
-    }
-    gcode << temperature;
-    if (tool != -1) {
-        if (flavor == gcfRepRapFirmware) {
-            gcode << " P" << tool;
-        } else {
-            gcode << " T" << tool;
-        }
-    }
-    gcode << " ; " << comment << "\n";
-
-    if ((flavor == gcfTeacup || flavor == gcfRepRapFirmware) && wait)
-        gcode << "M116 ; wait for temperature to be reached\n";
-
-    return gcode.str();
+    return firmware_dialect(flavor).set_temperature(temperature, wait, tool, std::move(comment));
 }
 
 std::string GCodeWriter::set_temperature(unsigned int temperature, bool wait, int tool) const

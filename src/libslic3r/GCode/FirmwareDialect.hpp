@@ -64,6 +64,20 @@ public:
     // Whether the firmware takes machine limits from the G-code, and the lines that set them, each ending in a newline.
     virtual bool writes_machine_limits() const;
     virtual std::string set_machine_limits(const MachineLimits &limits) const;
+
+    // Set the nozzle temperature of tool (-1: the current one), waiting for it when wait is set and the firmware can;
+    // the whole lines, with comment (a default one when comment is empty). Empty when the firmware cannot wait.
+    virtual std::string set_temperature(unsigned int temperature, bool wait, int tool, std::string comment) const;
+
+private:
+    // How set_temperature() is spelled: whether the firmware can wait for a temperature from the G-code, whether
+    // it waits with a separate M116 instead of M109, the command that sets a temperature without waiting, and the
+    // letters of the temperature and of the tool.
+    virtual bool        waits_for_temperature() const { return true; }
+    virtual bool        waits_with_m116() const { return false; }
+    virtual const char *set_temperature_command() const { return "M104"; }
+    virtual char        temperature_letter() const { return 'S'; }
+    virtual char        temperature_tool_letter() const { return 'T'; }
 };
 
 // Klipper's accel_to_decel limit for acceleration, appended to its SET_VELOCITY_LIMIT command: the legacy

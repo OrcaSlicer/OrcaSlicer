@@ -82,6 +82,34 @@ bool FirmwareDialect::writes_machine_limits() const { return false; }
 
 std::string FirmwareDialect::set_machine_limits(const MachineLimits & /*limits*/) const { return std::string(); }
 
+std::string FirmwareDialect::set_temperature(unsigned int temperature, bool wait, int tool, std::string comment) const
+{
+    if (wait && !waits_for_temperature())
+        return "";
+
+    std::string code;
+    if (wait && !waits_with_m116()) {
+        code    = "M109";
+        if(comment.empty())
+            comment = "set nozzle temperature and wait for it to be reached";
+    } else {
+        code = set_temperature_command();
+        if(comment.empty())
+            comment = "set nozzle temperature";
+    }
+
+    std::ostringstream gcode;
+    gcode << code << " " << temperature_letter() << temperature;
+    if (tool != -1)
+        gcode << " " << temperature_tool_letter() << tool;
+    gcode << " ; " << comment << "\n";
+
+    if (waits_with_m116() && wait)
+        gcode << "M116 ; wait for temperature to be reached\n";
+
+    return gcode.str();
+}
+
 namespace {
 
 std::string format_line(const char *format, ...)
@@ -207,6 +235,11 @@ public:
 
 class RepRapFirmwareDialect : public FirmwareDialect
 {
+    bool        waits_with_m116() const override { return true; }
+    // M104 is deprecated on RepRapFirmware
+    const char *set_temperature_command() const override { return "G10"; }
+    char        temperature_tool_letter() const override { return 'P'; }
+
 public:
     bool supports_input_shaping() const override { return true; }
     bool shapes_all_axes_at_once() const override { return true; }
@@ -370,6 +403,23 @@ public:
     }
 };
 
+class TeacupDialect : public FirmwareDialect
+{
+    bool waits_with_m116() const override { return true; }
+};
+
+// Mach3 and Machinekit
+class Mach3Dialect : public FirmwareDialect
+{
+    char temperature_letter() const override { return 'P'; }
+};
+
+// MakerWare and Sailfish
+class MakerWareDialect : public FirmwareDialect
+{
+    bool waits_for_temperature() const override { return false; }
+};
+
 } // namespace
 
 const FirmwareDialect &firmware_dialect(GCodeFlavor flavor)
@@ -380,7 +430,15 @@ const FirmwareDialect &firmware_dialect(GCodeFlavor flavor)
     static const RepetierDialect       repetier;
     static const Marlin2Dialect        marlin2;
     static const MarlinLegacyDialect   marlin_legacy;
+    static const TeacupDialect         teacup;
+    static const Mach3Dialect          mach3;
+    static const MakerWareDialect      makerware;
     switch (flavor) {
+    case gcfTeacup: return teacup;
+    case gcfMach3:
+    case gcfMachinekit: return mach3;
+    case gcfMakerWare:
+    case gcfSailfish: return makerware;
     case gcfMarlinLegacy: return marlin_legacy;
     case gcfKlipper: return klipper;
     case gcfRepRapFirmware: return reprap_firmware;
