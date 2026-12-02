@@ -124,6 +124,7 @@
 #include <wx/eventfilter.h>
 #include <wx/toplevel.h>
 #include <wx/window.h>
+#include <wx/process.h>
 
 // Localization headers: include libslic3r version first so everything in this file
 // uses the slic3r/GUI version (the macros will take precedence over the functions).
@@ -7052,8 +7053,8 @@ UpdateHandoff make_update_handoff(const UpdateCandidate& candidate)
 
 // Starts the helper with the handoff and the mode flags it was asked for, from the helper's
 // own folder: it outlives this process and must not keep the log folder as its working
-// directory. False when wx could not start it.
-bool launch_updater_helper(const std::string& helper, std::initializer_list<const wchar_t*> flags,
+// directory. Returns its process id, 0 when wx could not start it.
+long launch_updater_helper(const std::string& helper, std::initializer_list<const wchar_t*> flags,
                            const std::string& job)
 {
     wxExecuteEnv exec_env;
@@ -7068,7 +7069,15 @@ bool launch_updater_helper(const std::string& helper, std::initializer_list<cons
     argv.insert(argv.end(), flags.begin(), flags.end());
     argv.push_back(nullptr);
 
-    return wxExecute(argv.data(), wxEXEC_ASYNC, nullptr, &exec_env) > 0;
+    return wxExecute(argv.data(), wxEXEC_ASYNC, nullptr, &exec_env);
+}
+
+// A pid wx reports is not a helper that runs: a process that stops while it loads, from a
+// missing DLL or an antivirus block, has one too. Give it a moment, then ask again.
+bool helper_is_running(long pid)
+{
+    wxMilliSleep(500);
+    return wxProcess::Exists(static_cast<int>(pid));
 }
 
 // True when this process runs from `path`. Compared on disk, so a differently spelled path still matches.
@@ -7215,22 +7224,29 @@ bool GUI_App::start_in_app_update()
         return false;
     }
 
-    // Close the app before the helper starts: the running binary cannot be replaced.
-    // Close(false) keeps the normal prompts (save project, empty the print queue).
-    if (!mainframe || !mainframe->Close(false)) {
+    // The helper starts first, and waits for this process to exit before it touches the tree:
+    // a helper that cannot start is reported by a window that is still there, and the candidate
+    // stays offered for a retry.
+    const long helper_pid = launch_updater_helper(helper, {}, updater_install_job);
+    if (helper_pid <= 0 || !helper_is_running(helper_pid)) {
+        if (helper_pid > 0)
+            wxProcess::Kill(static_cast<int>(helper_pid));
         release_install_lock(lock_path);
         release_install_lock(download_lock);
         remove_handoff(updater_install_job);
+        MessageDialog dlg(this->mainframe, _L("Could not start the updater."), _L("Update"), wxOK | wxICON_ERROR);
+        dlg.ShowModal();
         return false;
     }
 
-    // The helper outlives this process and must not keep the log folder as its working directory.
-    if (!launch_updater_helper(helper, {}, updater_install_job)) {
+    // Close the app before the helper installs: the running binary cannot be replaced.
+    // Close(false) keeps the normal prompts (save project, empty the print queue).
+    if (!mainframe || !mainframe->Close(false)) {
+        // The close was refused, so the helper must not wait for a process that stays up.
+        wxProcess::Kill(static_cast<int>(helper_pid));
         release_install_lock(lock_path);
         release_install_lock(download_lock);
         remove_handoff(updater_install_job);
-        MessageDialog dlg(nullptr, _L("Could not start the updater."), _L("Update"), wxOK | wxICON_ERROR);
-        dlg.ShowModal();
         return false;
     }
     return true;
@@ -7266,7 +7282,7 @@ bool GUI_App::prefetch_update()
     }
 
     m_prefetching_artifact = artifact;
-    if (!launch_updater_helper(helper, {L"--silent"}, updater_prefetch_job)) {
+    if (launch_updater_helper(helper, {L"--silent"}, updater_prefetch_job) <= 0) {
         m_prefetching_artifact.clear();
         remove_handoff(updater_prefetch_job);
         BOOST_LOG_TRIVIAL(warning) << "Could not start the background download of " << m_update_candidate.asset.name;
