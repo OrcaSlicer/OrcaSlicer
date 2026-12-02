@@ -292,3 +292,26 @@ TEST_CASE("Machine limits are written by Marlin and RepRapFirmware in their own 
         CHECK(has("M593 Y F38.00 D0.120"));
     }
 }
+
+TEST_CASE("Nozzle temperature is spelled by the flavor, waiting where the firmware can", "[GCodeWriter][FirmwareDialect]")
+{
+    const GCodeFlavor flavor = any_flavor();
+    const bool        wait   = GENERATE(false, true);
+    const int         tool   = GENERATE(-1, 1);
+    CAPTURE(int(flavor), wait, tool);
+    const std::string gcode = GCodeWriter::set_temperature(215, flavor, wait, tool);
+
+    // MakerWare and Sailfish cannot wait for a temperature from the G-code.
+    if (wait && (flavor == gcfMakerWare || flavor == gcfSailfish)) {
+        CHECK(gcode.empty());
+        return;
+    }
+    // Teacup and RepRapFirmware wait with a separate M116; RepRapFirmware sets temperatures with G10.
+    const bool        waits_with_m116 = flavor == gcfTeacup || flavor == gcfRepRapFirmware;
+    const std::string code            = wait && !waits_with_m116 ? "M109" : flavor == gcfRepRapFirmware ? "G10" : "M104";
+    const std::string value           = flavor == gcfMach3 || flavor == gcfMachinekit ? "P215" : "S215";
+    const std::string tool_word       = tool == -1 ? "" : flavor == gcfRepRapFirmware ? " P1" : " T1";
+    const std::string first_line      = gcode.substr(0, gcode.find('\n') + 1);
+    CHECK(command(first_line) == code + " " + value + tool_word);
+    CHECK(command(gcode.substr(first_line.size())) == (wait && waits_with_m116 ? "M116" : ""));
+}
