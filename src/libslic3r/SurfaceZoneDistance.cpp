@@ -902,8 +902,7 @@ SurfaceZoneDistance SurfaceZoneDistance::build(const indexed_triangle_set &part,
         }
         boundary_surface.build_tree();
     }
-    const double infinite_distance = std::numeric_limits<double>::infinity();
-    auto distance_to_boundary = [&](const Vec3d &p) { return boundary_surface.tree.empty() ? infinite_distance : boundary_surface.distance(p); };
+    auto distance_to_boundary = [&](const Vec3d &p) { return boundary_surface.tree.empty() ? infinity : boundary_surface.distance(p); };
 
     // Remesh: edges of fine_edge at the boundary, growing with the distance from it by edge_growth
     // up to coarse_edge while the distance is solved, and coarsening fast beyond. Inside the zone
@@ -976,7 +975,6 @@ SurfaceZoneDistance SurfaceZoneDistance::build(const indexed_triangle_set &part,
     // Solve the distance on the band around the boundary where it is read.
     auto limit_at = [&](size_t v) { return level[v] < 0. ? zone.m_inside_limit : zone.m_outside_limit; };
     std::vector<double> solved(vertices.size(), infinity);
-    bool                heat_failed = false;
     {
         std::vector<int>     band_index(vertices.size(), -1);
         std::vector<int>     band_vertices;
@@ -1012,7 +1010,6 @@ SurfaceZoneDistance SurfaceZoneDistance::build(const indexed_triangle_set &part,
         const double time_edge = std::min(longest_edge, coarse_edge);
         if (any_source) {
             const std::vector<double> band_distances = heat_distances(band_positions, band_faces, band_sources, HEAT_TIME_FACTOR * time_edge * time_edge);
-            heat_failed = band_distances.empty();
             for (size_t i = 0; i < band_distances.size(); ++ i)
                 solved[band_vertices[i]] = band_distances[i];
         }
@@ -1027,7 +1024,7 @@ SurfaceZoneDistance SurfaceZoneDistance::build(const indexed_triangle_set &part,
             // The straight line distance bounds the geodesic one from below. It stands in for it
             // where the solve did not reach, on a shell or a piece of the band with no boundary of
             // its own, or failed, and catches what the heat flow does not resolve far away.
-            d = heat_failed || ! std::isfinite(solved[v]) ? lower_bound[v] : std::max(solved[v], lower_bound[v]);
+            d = ! std::isfinite(solved[v]) ? lower_bound[v] : std::max(solved[v], lower_bound[v]);
             d = level[v] < 0. ? - std::min(d, limit) : std::min(d, limit);
         }
         zone.m_distance[v]             = float(d);
