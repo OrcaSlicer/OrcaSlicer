@@ -38,6 +38,7 @@
 #include "libslic3r/WallBand.hpp"
 #include <initializer_list>
 #include <limits>
+#include <math.h>
 #include <string>
 #include <string_view>
 #include <utility>

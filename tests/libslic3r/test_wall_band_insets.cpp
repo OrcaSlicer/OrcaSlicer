@@ -3,6 +3,7 @@
 
 #include <catch2/matchers/catch_matchers.hpp>
 #include "libslic3r/Arachne/WallToolPaths.hpp"
+#include "libslic3r/Arachne/utils/ExtrusionJunction.hpp"
 #include "libslic3r/Arachne/utils/ExtrusionLine.hpp"
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/ExPolygon.hpp"
