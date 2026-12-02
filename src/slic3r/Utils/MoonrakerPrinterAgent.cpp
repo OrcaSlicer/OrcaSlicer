@@ -434,6 +434,21 @@ int MoonrakerPrinterAgent::set_user_selected_machine(std::string dev_id)
     return BAMBU_NETWORK_SUCCESS;
 }
 
+std::string MoonrakerPrinterAgent::get_printer_web_url(const std::string& dev_id) const
+{
+    std::lock_guard<std::recursive_mutex> lock(connect_mutex);
+    if (device_info.dev_id.empty() || dev_id != device_info.dev_id || device_info.dev_ip.empty())
+        return {};
+
+    // The web interface answers on the scheme's standard port, so neither the Moonraker API port nor a
+    // path is appended. IPv6 literals need their brackets; a host that already has them is left alone.
+    std::string host = device_info.dev_ip;
+    if (host.front() != '[' && host.find(':') != std::string::npos)
+        host = "[" + host + "]";
+
+    return (device_info.use_ssl ? "https://" : "http://") + host;
+}
+
 int MoonrakerPrinterAgent::start_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn)
 {
     (void) params;
@@ -1334,6 +1349,7 @@ bool MoonrakerPrinterAgent::init_device_info(const std::string& dev_id, const st
     device_info.model_name = printer_cfg.opt_string("printer_model");
     device_info.model_id   = preset.get_printer_type(preset_bundle);
     device_info.base_url   = normalize_base_url(use_ssl, dev_ip, port);
+    device_info.use_ssl    = use_ssl;
     device_info.dev_id     = dev_id;
     device_info.version    = "";
     device_info.dev_name   = device_info.dev_id;

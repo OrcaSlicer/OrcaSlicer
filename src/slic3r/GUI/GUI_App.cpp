@@ -9099,6 +9099,9 @@ void GUI_App::update_mode()
         mainframe->m_param_dialog->panel()->update_mode();
     if (PrinterWebView* view = PrinterWebView::if_built())
         view->update_mode();
+    if (MonitorPanel* monitor = MonitorPanel::if_built())
+        if (PrinterWebView* view = monitor->web_view())
+            view->update_mode();
     if (WebViewPanel* home = WebViewPanel::if_built())
         home->update_mode();
 
@@ -9122,6 +9125,9 @@ void GUI_App::update_internal_development() {
         home->update_mode();
     if (PrinterWebView* view = PrinterWebView::if_built())
         view->update_mode();
+    if (MonitorPanel* monitor = MonitorPanel::if_built())
+        if (PrinterWebView* view = monitor->web_view())
+            view->update_mode();
 }
 
 void GUI_App::show_ip_address_enter_dialog(wxString title)

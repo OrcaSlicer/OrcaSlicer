@@ -129,7 +129,7 @@ static void add_page_strings(wxWebView *webView)
     webView->AddUserScript(wxString::FromUTF8(WebViewHostDialog::localized_strings_script(strings)));
 }
 
-PrinterWebView::PrinterWebView(wxWindow *parent)
+PrinterWebView::PrinterWebView(wxWindow *parent, bool agent_view)
         : wxPanel(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize)
     , m_browser(nullptr)
     , m_zoomFactor(100)
@@ -137,6 +137,7 @@ PrinterWebView::PrinterWebView(wxWindow *parent)
     , m_apikey_sent(false)
     , m_url_deferred()
     , m_handler(std::make_unique<PrinterWebViewHandler>(*this))
+    , m_agent_view(agent_view)
  {
 
     wxBoxSizer* topsizer = new wxBoxSizer(wxVERTICAL);
@@ -253,12 +254,41 @@ void PrinterWebView::load_url(wxString& url, wxString apikey)
     UpdateState();
 }
 
+void PrinterWebView::load_agent_url(const wxString& url)
+{
+    if (url == m_url)
+        return;
+    clear_agent_page();
+    m_url = url;
+    m_url_deferred = url;
+    m_url_loaded = false;
+    if (!url.empty() && IsShownOnScreen()) {
+        m_url_deferred.clear();
+        m_browser->LoadURL(url);
+    }
+}
+
+void PrinterWebView::clear_agent_page()
+{
+    if (m_url.empty())
+        return;
+    m_url.clear();
+    m_url_deferred.clear();
+    // Navigation to about:blank is asynchronous. Hide and replace the old browser
+    // immediately so its printer page cannot remain visible during a switch.
+    m_browser->Hide();
+    reset_browser();
+}
+
 bool PrinterWebView::Show(bool show)
 {
     if (show && std::exchange(m_reset_on_show, false))
         reset_browser();
     if (show && !m_url_deferred.empty()) {
-        m_browser->LoadURL(m_url_deferred);
+        const wxString url = m_url_deferred;
+        if (m_agent_view)
+            m_url_deferred.clear();
+        m_browser->LoadURL(url);
         //ORCA: m_url_deferred will be cleared on load success
         //m_url_deferred.clear();
     }
@@ -362,6 +392,8 @@ void PrinterWebView::OnLoaded(wxWebViewEvent& evt)
 {
     // The web view's initial empty document (about:blank on WebKit) is not the requested page.
     if (evt.GetURL().IsEmpty() || evt.GetURL() == "about:blank")
+        return;
+    if (m_agent_view)
         return;
     //ORCA: url loaded successfully, safe to clear
     m_url_deferred.clear();

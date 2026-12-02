@@ -476,6 +476,14 @@ public:
      * Only meaningful when get_camera_stream_mode() returns an HTTP, HTTPS, or RTSP mode.
      */
     virtual std::string get_camera_url() const { return {}; }
+
+    /**
+     * Get the web interface URL of the printer with the given device id, for opening its own page.
+     *
+     * Returns the connected printer's host with its http/https scheme and without its API port, or an
+     * empty string when this agent has no web interface or dev_id is not the connected printer.
+     */
+    virtual std::string get_printer_web_url(const std::string& dev_id) const { (void) dev_id; return {}; }
 };
 
 } // namespace Slic3r

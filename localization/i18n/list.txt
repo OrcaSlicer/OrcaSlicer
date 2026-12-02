@@ -437,4 +437,3 @@ src/slic3r/GUI/TaskManager.cpp
 src/slic3r/GUI/Widgets/ProgressDialog.hpp
 src/slic3r/GUI/Widgets/StepCtrl.cpp
 src/slic3r/GUI/Widgets/WebViewHostDialog.cpp
-src/slic3r/GUI/Notebook.cpp

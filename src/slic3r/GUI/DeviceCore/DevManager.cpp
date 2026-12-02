@@ -20,6 +20,7 @@
 #include <wx/object.h>
 #include <wx/app.h>
 #include <wx/timer.h>
+#include <wx/thread.h>
 #include "CloudProvider.hpp"
 #include "DevUtil.h"
 
@@ -27,7 +28,7 @@
 #include "slic3r/GUI/DeviceManager.hpp"
 #include "slic3r/GUI/I18N.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
-#include "slic3r/GUI/MainFrame.hpp"
+#include "slic3r/GUI/Monitor.hpp"
 #include "slic3r/GUI/Plater.hpp"
 #include "slic3r/plugin/PluginManager.hpp"
 #include "slic3r/Utils/NetworkAgentFactory.hpp"
@@ -43,12 +44,16 @@ namespace {
     {
         if (!wxTheApp)
             return;
-        Slic3r::GUI::wxGetApp().CallAfter([] {
+        auto refresh = [] {
             auto& app = Slic3r::GUI::wxGetApp();
-            if (!app.is_closing() && app.mainframe && app.app_config &&
-                app.app_config->get_bool("use_printer_agents"))
-                app.mainframe->load_printer_url();
-        });
+            if (!app.is_closing() && app.app_config && app.app_config->get_bool("use_printer_agents"))
+                if (auto* monitor = Slic3r::GUI::MonitorPanel::if_built())
+                    monitor->update_web_tab();
+        };
+        if (wxIsMainThread())
+            refresh();
+        else
+            Slic3r::GUI::wxGetApp().CallAfter(refresh);
     }
 
     // The printer last selected under each printer agent, keyed by agent id.
