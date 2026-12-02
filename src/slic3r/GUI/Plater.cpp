@@ -19082,7 +19082,8 @@ void Plater::load_gcode(const wxString& filename)
     processor.init_filament_maps_and_nozzle_type_when_import_only_gcode();
     try
     {
-        processor.set_machine(Machine::from_bambu_flag(wxGetApp().preset_bundle->is_bbl_vendor()));
+        // The file names its printer through its own config; one without (another slicer's) is read as generic.
+        processor.set_machine(Machine{});
         processor.process_file(filename.ToUTF8().data());
     }
     catch (const std::exception& ex)

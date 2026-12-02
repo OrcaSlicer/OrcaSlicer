@@ -1535,6 +1535,29 @@ TEST_CASE("A G-code file's printer model overrides the processor's machine", "[G
     CHECK_FALSE(process("", false));
 }
 
+// A file from another slicer carries no Orca config block, so nothing in it names the printer and
+// the processor reads it with the tags of the machine it was given. The G-code viewer gives it a
+// generic one, whose ";TYPE:" table matches what other slicers write.
+TEST_CASE("A G-code file without a printer model is read with the tags of the processor's machine", "[GCodeProcessor][Machine]")
+{
+    const auto outer_wall_moves = [](const Machine &machine) {
+        ScopedTemporaryFile temp(".gcode");
+        {
+            std::ofstream out(temp.string());
+            out << "G90\nM83\nG1 Z0.2 F3000\n;TYPE:Outer wall\nG1 X10 Y10 E1 F1800\nG1 X20 Y10 E1\n";
+        }
+        GCodeProcessor processor;
+        processor.set_machine(machine);
+        processor.process_file(temp.string());
+        const auto &moves = processor.get_result().moves;
+        return std::count_if(moves.begin(), moves.end(), [](const GCodeProcessorResult::MoveVertex &move) {
+            return move.type == EMoveType::Extrude && move.extrusion_role == erExternalPerimeter;
+        });
+    };
+    CHECK(outer_wall_moves(Machine{}) == 2);
+    CHECK(outer_wall_moves(Machine::from_bambu_flag(true)) == 0);
+}
+
 // A G29 in a non-Bambu layer counts as 260 s of levelling, so the cooling buffer's own layer timer
 // sees a long layer and does not slow it down. If that timer answered as a Bambu printer it would
 // skip the G29 time and slow the layer like one without a G29.
