@@ -1,9 +1,11 @@
 #ifndef slic3r_Updater_UpdateHelperFrame_hpp_
 #define slic3r_Updater_UpdateHelperFrame_hpp_
 
-// The updater helper's only window: version label, progress gauge, status line
-// and a Cancel button. Everything slow happens on a worker thread; the frame
-// only ever touches wxWidgets on the main thread.
+// The updater helper's only window: the art the application shows while it loads, carrying
+// the version, the current step and a progress bar. It is an ordinary frame, not the
+// application's borderless splash, because it has to be reachable from the taskbar and can be
+// raised while the install runs. Everything slow happens on a worker thread; the window only
+// ever touches wxWidgets on the main thread.
 
 #include <atomic>
 #include <mutex>
@@ -17,11 +19,10 @@
 #include <wx/string.h>
 
 #include "libslic3r/UpdateHandoff.hpp"
+#include "slic3r/GUI/Widgets/SplashScreen.hpp"
 #include "slic3r/UpdateHelper/InstallApply.hpp"
 
 class wxButton;
-class wxGauge;
-class wxStaticText;
 
 namespace Slic3r {
 namespace Updater {
@@ -72,6 +73,9 @@ private:
 
     void on_cancel(wxCommandEvent& event);
     void on_close(wxCloseEvent& event);
+    void on_size(wxSizeEvent& event);
+    // The painted area fills the window; the button sits over its lower right corner.
+    void layout_children();
 
     bool silent() const { return m_mode == Mode::Prefetch; }
 
@@ -93,13 +97,13 @@ private:
     void show_progress(Stage stage, int percent, const wxString& message);
     void finish(int code, const wxString& message, bool alert);
 
-    UpdateHandoff      m_handoff;
-    Mode               m_mode = Mode::Interactive;
-    LogFile            m_log;
-    wxStaticText*      m_version_label = nullptr;
-    wxStaticText*      m_status = nullptr;
-    wxGauge*           m_gauge = nullptr;
-    wxButton*          m_cancel = nullptr;
+    UpdateHandoff             m_handoff;
+    Mode                      m_mode = Mode::Interactive;
+    LogFile                   m_log;
+    wxString                  m_status_text;
+    int                       m_percent = 0;
+    Slic3r::GUI::SplashPanel* m_view = nullptr;
+    wxButton*                 m_cancel = nullptr;
 
     Stage              m_stage = Stage::Idle;
     std::atomic<bool>  m_cancel_requested{ false };

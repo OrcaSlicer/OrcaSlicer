@@ -248,6 +248,10 @@ if (SLIC3R_GUI AND WIN32)
         slic3r/UpdateHelper/InstallDecision.hpp
         slic3r/UpdateHelper/InstallPlatform.hpp
         slic3r/UpdateHelper/apply_windows.cpp
+        # The helper's window is the application's startup splash, compiled from the same
+        # file: the widget holds no dependency on libslic3r_gui, so both targets can build it.
+        slic3r/GUI/Widgets/SplashScreen.cpp
+        slic3r/GUI/Widgets/SplashScreen.hpp
     )
 
     add_executable(OrcaSlicerUpdater WIN32 ${UPDATER_HELPER_SOURCES})

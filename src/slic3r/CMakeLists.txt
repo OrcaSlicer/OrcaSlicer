@@ -251,6 +251,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/WebPanel.hpp
     GUI/Widgets/WebHosting.cpp
     GUI/Widgets/WebHosting.hpp
+    GUI/Widgets/SplashScreen.cpp
+    GUI/Widgets/SplashScreen.hpp
     GUI/AuiMgr.cpp
     GUI/AuiMgr.hpp
     GUI/AuiPaneLayout.cpp

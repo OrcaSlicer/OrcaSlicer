@@ -241,6 +241,7 @@
 #include "BitmapCache.hpp"
 #include "Notebook.hpp"
 #include "Widgets/Label.hpp"
+#include "Widgets/SplashScreen.hpp"
 #include "Widgets/ProgressDialog.hpp"
 
 //BBS: DailyTip and UserGuide Dialog
@@ -471,140 +472,61 @@ bool is_associate_files(std::wstring extend)
 }
 #endif
 
-class SplashScreen : public wxSplashScreen
+// The splash art, at the size the window uses.
+static wxBitmap splash_logo(const char* key, const wxSize& size)
 {
-public:
-    SplashScreen(wxPoint pos = wxDefaultPosition)
-        // No wxSPLASH_TIMEOUT — the splash is closed explicitly once MainFrame
-        // is shown. The previous 1500 ms auto-timeout closed the splash long
-        // before init finished, leaving the user staring at a frozen blank
-        // screen during the slow load_presets / new MainFrame phases.
-        : wxSplashScreen(wxBitmap(FromDIP(wxSize(480,480),nullptr)), wxSPLASH_CENTRE_ON_SCREEN, 0, nullptr, wxID_ANY, wxDefaultPosition, wxDefaultSize,
-#ifdef __APPLE__
-            wxBORDER_NONE | wxFRAME_NO_TASKBAR | wxSTAY_ON_TOP
-#else
-            wxBORDER_NONE | wxFRAME_NO_TASKBAR
-#endif // !__APPLE__
-        )
-    {
-#if defined(__WXGTK__)
-        Slic3r::GUI::remove_wayland_titlebar(this);
-#endif
-		
-        this->SetPosition(pos);
-        this->CenterOnScreen();
+    BitmapCache     bmp_cache;
+    const wxBitmap* logo = bmp_cache.load_svg(key, size.GetWidth(), size.GetHeight());
+    return logo != nullptr ? *logo : wxBitmap();
+}
 
-        scale_font(m_font_version, 1.65f); // only scale this one since it hasnt a preloaded font like Label::Body_24;
+// The variant the application's own theme needs. The updater's window picks its variant from
+// the system theme instead, which is why both are written out below.
+static const char* splash_logo_key()
+{
+    const bool dark_mode = StateColor::darkModeColorFor(wxColour("#6B6A6A")) != wxColour("#6B6A6A");
+    return dark_mode ? "splash_logo_dark" : "splash_logo";
+}
 
-        m_bg_color = StateColor::darkModeColorFor(wxColour("#FFFFFF"));
-        m_fg_color = StateColor::darkModeColorFor(wxColour("#6B6A6A"));
-        m_progress_bg_color = StateColor::darkModeColorFor(wxColour("#DFDFDF"));
-        m_progress_fg_color = StateColor::darkModeColorFor(wxColour("#009688"));
-        m_progress_h = FromDIP(6);
-        bool dark_mode = m_fg_color != wxColour("#6B6A6A");
-        wxSize sz  = m_window->GetClientSize();
-        BitmapCache bmp_cache;
-        m_logo_bmp = *bmp_cache.load_svg(dark_mode ? "splash_logo_dark" : "splash_logo", sz.GetWidth(), sz.GetHeight());
-
-        m_window->Bind(wxEVT_PAINT, &SplashScreen::OnPaint, this);
-        m_window->Refresh();
-        m_window->Update();
-    }
-
-    void OnPaint(wxPaintEvent& evt)
-    {
-        wxPaintDC dc(m_window);
-        wxSize c_sz = m_window->GetClientSize();
-
-        dc.SetBackground(wxBrush(m_bg_color));
-        dc.Clear();
-        if (m_logo_bmp.IsOk())
-            dc.DrawBitmap(m_logo_bmp, 0, 0, true);
-
-        wxRect rc = wxRect(0, 0, c_sz.GetWidth(), 0);
-        dc.SetTextForeground(m_fg_color);
-
-        dc.SetFont(m_font_version);
-        rc.y      = c_sz.GetHeight() * 0.72;
-        rc.height = dc.GetTextExtent(m_text_version).GetHeight();
-        dc.DrawLabel(m_text_version, rc, wxALIGN_CENTER);
-
-        dc.SetFont(m_font_action);
-        rc.y      = c_sz.GetHeight() * 0.85;
-        rc.height = dc.GetTextExtent(m_text_action).GetHeight();
-        dc.DrawLabel(m_text_action, rc, wxALIGN_CENTER);
-
-        const wxRect progress_rc(0, c_sz.GetHeight() - m_progress_h, c_sz.GetWidth(), m_progress_h);
-                
-        dc.SetPen(*wxTRANSPARENT_PEN);
-        dc.SetBrush(wxBrush(m_progress_bg_color));
-        dc.DrawRectangle(progress_rc);
-
-        const int fill_width = progress_rc.GetWidth() * m_progress * 0.01;
-        if (fill_width > 0) {
-            dc.SetBrush(wxBrush(m_progress_fg_color));
-            dc.DrawRectangle(0, progress_rc.GetTop(), fill_width, m_progress_h);
-        }
-    }
-
-    void SetText(const wxString& text, int progress)
-    {
-        int calc_progress = std::max(m_progress, std::clamp(progress, 0, 100));
-        if (m_text_action != text || m_progress != calc_progress){
-            m_text_action = text;
-            m_progress = calc_progress;
-            m_window->Refresh();
-            m_window->Update();
-#ifdef __WXOSX__
-        // without this code splash screen wouldn't be updated under OSX
-        wxYield();
-#endif
-        }
-    }
-
-    // Orca: keep the splash alive until it is explicitly destroyed.
-    // wxSplashScreen installs an application-wide event filter that calls
-    // Close() (which Destroy()s the window) on ANY key press or mouse-button
-    // down. Since startup keeps the splash up across the whole load_presets()
-    // and main-window-creation phase, a single stray click/keypress would
-    // destroy it while on_init_inner() still holds the pointer, causing an
-    // intermittent use-after-free crash. Override the filter to a no-op so the
-    // splash can only be removed via the explicit Destroy() once the main frame
-    // is shown.
-    int FilterEvent(wxEvent& /*event*/) override { return wxEventFilter::Event_Skip; }
-
-    void scale_font(wxFont& font, float scale)
-    {
+// Scales a font for the display the window is on: the generic scaling in Font.cpp uses
+// the primary display. Without this the version line is wrong on a second monitor.
+static void splash_scale_font(wxFont& font, float scale, const wxWindow* window)
+{
 #ifdef __WXMSW__
-        // Workaround for the font scaling in respect to the current active display,
-        // not for the primary display, as it's implemented in Font.cpp
-        // See https://github.com/wxWidgets/wxWidgets/blob/master/src/msw/font.cpp
-        // void wxNativeFontInfo::SetFractionalPointSize(float pointSizeNew)
-        wxNativeFontInfo nfi= *font.GetNativeFontInfo();
-        float pointSizeNew  = scale * font.GetPointSize();
-        nfi.lf.lfHeight     = nfi.GetLogFontHeightAtPPI(pointSizeNew, get_dpi_for_window(this));
-        nfi.pointSize       = pointSizeNew;
-        font = wxFont(nfi);
+    wxNativeFontInfo nfi = *font.GetNativeFontInfo();
+    const float      point_size_new = scale * font.GetPointSize();
+    nfi.lf.lfHeight                 = nfi.GetLogFontHeightAtPPI(point_size_new, get_dpi_for_window(window));
+    nfi.pointSize                   = point_size_new;
+    font                            = wxFont(nfi);
 #else
-        font.Scale(scale);
-#endif //__WXMSW__
+    (void) window;
+    font.Scale(scale);
+#endif
+}
+
+// The helper's window paints the startup splash, so it needs the same art, in both theme
+// variants: the helper follows the system theme, which need not be the application's. Written
+// beside the extracted helper, because a separate process cannot read the bitmap cache.
+static void write_updater_splash_logo()
+{
+    const wxSize logo_size = wxWindow::FromDIP(wxSize(480, 480), nullptr);
+    const struct
+    {
+        const char* key;
+        const char* file;
+    } variants[] = {
+        { "splash_logo",      "splash_logo.png"      },
+        { "splash_logo_dark", "splash_logo_dark.png" },
+    };
+    for (const auto& variant : variants) {
+        const wxBitmap logo = splash_logo(variant.key, logo_size);
+        if (!logo.IsOk())
+            continue;
+        const std::string path = (fs::path(updater_helper_dir()) / variant.file).string();
+        if (!logo.ConvertToImage().SaveFile(wxString::FromUTF8(path), wxBITMAP_TYPE_PNG))
+            BOOST_LOG_TRIVIAL(warning) << "Could not write the updater's splash art to " << path;
     }
-
-private:
-    wxBitmap m_logo_bmp;
-    wxColour m_fg_color;
-    wxColour m_bg_color;
-    wxColour m_progress_bg_color;
-    wxColour m_progress_fg_color;
-
-    wxString m_text_version = GUI_App::format_display_version();
-    wxString m_text_action  = _L("Loading configuration") + dots;
-    int      m_progress     = 0;
-    int      m_progress_h   = 6;
-
-    wxFont m_font_version = Label::Body_16;
-    wxFont m_font_action  = Label::Body_16;
-};
+}
 
 #ifdef __linux__
 static void migrate_flatpak_legacy_datadir(const boost::filesystem::path &data_dir_path)
@@ -3583,7 +3505,20 @@ bool GUI_App::on_init_inner()
 
         BOOST_LOG_TRIVIAL(info) << "begin to show the splash screen...";
         //BBS use BBL splashScreen
-        scrn = new SplashScreen(splashscreen_pos);
+        const wxSize splash_size = wxWindow::FromDIP(wxSize(480, 480), nullptr);
+        SplashArt    art;
+        art.logo                        = splash_logo(splash_logo_key(), splash_size);
+        art.palette.background          = StateColor::darkModeColorFor(wxColour("#FFFFFF"));
+        art.palette.text                = StateColor::darkModeColorFor(wxColour("#6B6A6A"));
+        art.palette.progress_background = StateColor::darkModeColorFor(wxColour("#DFDFDF"));
+        art.palette.progress            = StateColor::darkModeColorFor(wxColour("#009688"));
+        art.version_text                = wxString::FromUTF8(GUI_App::format_display_version());
+        art.action_text                 = _L("Loading configuration") + dots;
+        art.version_font                = Label::Body_16;
+        art.action_font                 = Label::Body_16;
+        art.scaler                      = &splash_scale_font;
+        art.progress_h                  = 6;
+        scrn = new SplashScreen(splash_size, art, splashscreen_pos);
         wxYield();
         scrn->SetText(_L("Loading configuration") + dots, 5);
     }
@@ -7267,6 +7202,10 @@ bool GUI_App::start_in_app_update()
         // The page has been offered in place of the install, so the dialog is answered.
         return true;
     }
+
+    // The helper's window is the startup splash, so it needs the same art. It is written
+    // here, beside the helper, because the helper cannot read the application's bitmap cache.
+    write_updater_splash_logo();
 
     if (!write_handoff(handoff, updater_install_job)) {
         release_install_lock(lock_path);

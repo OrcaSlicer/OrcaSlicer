@@ -31,11 +31,12 @@
 #include <wx/app.h>
 #include <wx/button.h>
 #include <wx/event.h>
-#include <wx/gauge.h>
+#include <wx/font.h>
 #include <wx/gdicmn.h>
+#include <wx/image.h>
+#include <wx/imagpng.h>
 #include <wx/msgdlg.h>
-#include <wx/sizer.h>
-#include <wx/stattext.h>
+#include <wx/settings.h>
 #include <wx/utils.h>
 
 #if defined(_WIN32)
@@ -256,16 +257,37 @@ void LogFile::write(const std::string& message)
 // UpdateHelperFrame
 // ---------------------------------------------------------------------------
 
-UpdateHelperFrame::UpdateHelperFrame(const UpdateHandoff& handoff, Mode mode)
-    : wxFrame(nullptr, wxID_ANY, "OrcaSlicer Update")
-    , m_handoff(handoff)
-    , m_mode(mode)
-    , m_log(handoff.log_path)
+namespace {
+
+// The helper starts no palette of its own, so the window follows the system look with the
+// same colours the startup splash uses.
+bool system_is_dark()
 {
-    SetClientSize(wxSize(480, 200));
+    const wxColour window = wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOW);
+    // Rec. 601 luma is enough to tell a dark scheme from a light one.
+    return (window.Red() * 299 + window.Green() * 587 + window.Blue() * 114) / 1000 < 128;
+}
 
-    auto* root = new wxBoxSizer(wxVERTICAL);
+Slic3r::GUI::SplashPalette splash_palette(bool dark)
+{
+    Slic3r::GUI::SplashPalette palette;
+    if (dark) {
+        palette.background          = wxColour("#2D2D31");
+        palette.text                = wxColour("#909090");
+        palette.progress_background = wxColour("#3E3E45");
+        palette.progress            = wxColour("#00675B");
+    } else {
+        palette.background          = wxColour("#FFFFFF");
+        palette.text                = wxColour("#6B6A6A");
+        palette.progress_background = wxColour("#DFDFDF");
+        palette.progress            = wxColour("#009688");
+    }
+    return palette;
+}
 
+// The line the splash shows where the version sits.
+wxString version_line(const UpdateHandoff& handoff)
+{
     wxString label = "OrcaSlicer";
     if (!handoff.version_label.empty())
         label += " " + wxString::FromUTF8(handoff.version_label);
@@ -275,34 +297,95 @@ UpdateHelperFrame::UpdateHelperFrame(const UpdateHandoff& handoff, Mode mode)
                                                                  : "Stable channel";
         label += " (" + channel + ")";
     }
+    return label;
+}
 
-    m_version_label = new wxStaticText(this, wxID_ANY, label);
-    wxFont title_font = m_version_label->GetFont();
-    title_font.MakeBold();
-    m_version_label->SetFont(title_font);
+// One of the two art files the application left beside the handoff, in this theme first and
+// the other one after it. Missing art only costs the logo: the window still shows the version,
+// the step and the bar.
+wxBitmap load_splash_logo(bool dark)
+{
+    static bool handler_added = false;
+    if (!handler_added) {
+        wxImage::AddHandler(new wxPNGHandler());
+        handler_added = true;
+    }
 
-    m_status = new wxStaticText(this, wxID_ANY, "Waiting for OrcaSlicer to close...");
-    m_gauge  = new wxGauge(this, wxID_ANY, 100, wxDefaultPosition, wxSize(-1, 16));
-    m_gauge->SetValue(0);
+    const char* names[] = { dark ? "splash_logo_dark.png" : "splash_logo.png",
+                            dark ? "splash_logo.png" : "splash_logo_dark.png" };
+    for (const char* name : names) {
+        const std::string path = (fs::path(Slic3r::updater_helper_dir()) / name).string();
+        boost::system::error_code ec;
+        if (!fs::is_regular_file(fs::path(path), ec))
+            continue;
+        wxImage image;
+        if (image.LoadFile(wxString::FromUTF8(path), wxBITMAP_TYPE_PNG))
+            return wxBitmap(image);
+    }
+    return wxBitmap();
+}
 
-    m_cancel = new wxButton(this, wxID_CANCEL, "Cancel");
+} // namespace
+
+UpdateHelperFrame::UpdateHelperFrame(const UpdateHandoff& handoff, Mode mode)
+    : wxFrame(nullptr, wxID_ANY, "OrcaSlicer Update")
+    , m_handoff(handoff)
+    , m_mode(mode)
+    , m_log(handoff.log_path)
+    , m_status_text("Waiting for OrcaSlicer to close...")
+{
+    const bool dark = system_is_dark();
+
+    SplashArt art;
+    art.logo         = load_splash_logo(dark);
+    art.palette      = splash_palette(dark);
+    art.version_text = version_line(handoff);
+    art.action_text  = m_status_text;
+    art.version_font = wxSystemSettings::GetFont(wxSYS_DEFAULT_GUI_FONT);
+    art.action_font  = art.version_font;
+    art.progress_h   = FromDIP(6);
+    // The Cancel button sits here, so the status line stays above it.
+    art.action_reserved_bottom = FromDIP(50);
+
+    SetClientSize(FromDIP(wxSize(480, 480)));
+    m_view = new SplashPanel(this, art);
+
+    // The one control the art does not draw. It is a child of the painted panel, not of the
+    // frame: Windows clips a window's own children out of its paint, but not its siblings, so a
+    // button beside the panel would be painted over as the bar advances. It is enabled only
+    // while a download can be stopped.
+    m_cancel = new wxButton(m_view, wxID_CANCEL, "Cancel", wxDefaultPosition, wxDefaultSize, wxBU_EXACTFIT);
     m_cancel->Enable(false);
+    m_cancel->Bind(wxEVT_BUTTON, &UpdateHelperFrame::on_cancel, this);
 
-    root->Add(m_version_label, 0, wxLEFT | wxRIGHT | wxTOP, 16);
-    root->Add(m_status, 0, wxLEFT | wxRIGHT | wxTOP | wxEXPAND, 16);
-    root->Add(m_gauge, 0, wxLEFT | wxRIGHT | wxTOP | wxEXPAND, 16);
-    root->AddStretchSpacer(1);
-    root->Add(m_cancel, 0, wxALIGN_RIGHT | wxALL, 16);
-    SetSizer(root);
-    Layout();
-    Centre();
-
-    Bind(wxEVT_BUTTON, &UpdateHelperFrame::on_cancel, this, wxID_CANCEL);
+    Bind(wxEVT_SIZE, &UpdateHelperFrame::on_size, this);
     Bind(wxEVT_CLOSE_WINDOW, &UpdateHelperFrame::on_close, this);
+    layout_children();
+    Centre();
 
     const char* mode_name = m_mode == Mode::Prefetch ? "prefetch" : "interactive";
     m_log.write(std::string("update helper started in ") + mode_name + " mode for version " + handoff.version +
                 " on the " + handoff.channel + " channel");
+}
+
+void UpdateHelperFrame::layout_children()
+{
+    const wxSize area = GetClientSize();
+    if (m_view != nullptr)
+        m_view->SetSize(area);
+    if (m_cancel != nullptr && m_view != nullptr) {
+        // The button is a child of the panel, so it is placed in the panel's own coordinates.
+        const wxSize button = m_cancel->GetSize();
+        const wxSize inside = m_view->GetClientSize();
+        m_cancel->SetPosition(wxPoint(std::max<int>(0, inside.GetWidth() - button.GetWidth() - FromDIP(16)),
+                                      std::max<int>(0, inside.GetHeight() - button.GetHeight() - FromDIP(24))));
+    }
+}
+
+void UpdateHelperFrame::on_size(wxSizeEvent& event)
+{
+    layout_children();
+    event.Skip();
 }
 
 UpdateHelperFrame::~UpdateHelperFrame()
@@ -322,9 +405,11 @@ void UpdateHelperFrame::on_cancel(wxCommandEvent& /*event*/)
     if (m_worker_done)
         return;
     m_cancel_requested = true;
-    m_cancel->Disable();
-    m_status->SetLabel("Cancelling...");
-    Layout();
+    if (m_cancel != nullptr)
+        m_cancel->Disable();
+    m_status_text = "Cancelling...";
+    if (m_view != nullptr)
+        m_view->SetText(m_status_text, -1);
     m_log.write("cancel requested");
 }
 
@@ -337,15 +422,18 @@ void UpdateHelperFrame::on_close(wxCloseEvent& event)
         return;
     }
     if (m_stage == Stage::Installing || m_stage == Stage::Launching) {
-        m_status->SetLabel("Installing the update. Please wait...");
-        Layout();
+        m_status_text = "Installing the update. Please wait...";
+        if (m_view != nullptr)
+            m_view->SetText(m_status_text, -1);
         event.Veto();
         return;
     }
     m_cancel_requested = true;
-    m_cancel->Disable();
-    m_status->SetLabel("Cancelling...");
-    Layout();
+    if (m_cancel != nullptr)
+        m_cancel->Disable();
+    m_status_text = "Cancelling...";
+    if (m_view != nullptr)
+        m_view->SetText(m_status_text, -1);
     event.Veto();
 }
 
@@ -358,17 +446,17 @@ void UpdateHelperFrame::post(Stage stage, int percent, const std::string& messag
 void UpdateHelperFrame::show_progress(Stage stage, int percent, const wxString& message)
 {
     m_stage = stage;
-    if (!message.empty()) {
-        m_status->SetLabel(message);
-        m_status->Wrap(GetClientSize().x - 32);
-    }
-    if (percent < 0)
-        m_gauge->Pulse();
-    else
-        m_gauge->SetValue(std::clamp(percent, 0, 100));
+    if (!message.empty())
+        m_status_text = message;
+    if (percent >= 0)
+        m_percent = std::clamp(percent, 0, 100);
 
-    m_cancel->Enable(stage == Stage::Downloading && !m_cancel_requested.load());
-    Layout();
+    // The art draws text and a bar only; a waiting step keeps the bar where it is.
+    if (m_view != nullptr)
+        m_view->SetText(m_status_text, percent < 0 ? -1 : m_percent);
+
+    if (m_cancel != nullptr)
+        m_cancel->Enable(stage == Stage::Downloading && !m_cancel_requested.load());
 }
 
 void UpdateHelperFrame::finish(int code, const wxString& message, bool alert)
@@ -387,8 +475,10 @@ void UpdateHelperFrame::finish(int code, const wxString& message, bool alert)
                 m_log.write("could not start the application again");
         }
         if (!message.empty()) {
-            m_status->SetLabel(message);
-            Layout();
+            m_status_text = message;
+            // A finished install fills the bar; a run that stopped keeps it where it stopped.
+            if (m_view != nullptr)
+                m_view->SetText(m_status_text, code == 0 ? 100 : -1);
         }
         if (alert) {
             wxString text = message;
