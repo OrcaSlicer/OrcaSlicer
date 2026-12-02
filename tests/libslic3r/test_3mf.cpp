@@ -3029,4 +3029,9 @@ TEST_CASE("Plate JSON preserves first-layer print bounds and reads older metadat
     REQUIRE_NOTHROW(legacy.from_json(json));
     CHECK(legacy.first_layer_print_min.empty());
     CHECK(legacy.first_layer_print_max.empty());
+
+    // Reading legacy data into a reused result must not retain an earlier plate's bounds.
+    restored.from_json(json);
+    CHECK(restored.first_layer_print_min.empty());
+    CHECK(restored.first_layer_print_max.empty());
 }

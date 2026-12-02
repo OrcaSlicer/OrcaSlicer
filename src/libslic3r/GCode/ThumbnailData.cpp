@@ -50,6 +50,8 @@ void PlateBBoxData::to_json(nlohmann::json& j) const
 void PlateBBoxData::from_json(const nlohmann::json& j)
 {
     j.at("bbox_all").get_to(bbox_all);
+    first_layer_print_min.clear();
+    first_layer_print_max.clear();
     if (j.contains("first_layer_print_min") && j.contains("first_layer_print_max")) {
         j.at("first_layer_print_min").get_to(first_layer_print_min);
         j.at("first_layer_print_max").get_to(first_layer_print_max);

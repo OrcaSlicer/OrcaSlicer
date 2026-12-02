@@ -3,6 +3,7 @@
 #include "catch2/matchers/catch_matchers_floating_point.hpp"
 #include "catch2/catch_test_macros.hpp"
 #include "catch2/matchers/catch_matchers.hpp"
+#include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "libslic3r/GCodeReader.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Point.hpp"
@@ -224,13 +225,14 @@ static void check_zero(const Vec2d &offset)
 
 // Slice one 20mm cube. Note what is NOT here: no offset is handed to the Print. Whatever shift
 // the G-code comes out with, the Print derived on its own from `config`.
-static std::string slice_cube(const DynamicPrintConfig &config, const Vec3d &plate_origin = Vec3d::Zero())
+static std::string slice_cube(const DynamicPrintConfig &config, const Vec3d &plate_origin = Vec3d::Zero(),
+                              GCodeProcessorResult* result = nullptr)
 {
     Print print;
     Model model;
     init_print({ cube(20) }, print, model, config);
     print.set_plate_origin(plate_origin);
-    return gcode(print);
+    return gcode(print, result);
 }
 
 } // namespace
@@ -451,13 +453,19 @@ TEST_CASE("first_layer_print_min/max track the derived IMEX slice offset",
     };
 
     const std::string baseline_gcode = slice_cube(with_markers(false));
-    const std::string shifted_gcode  = slice_cube(with_markers(true));
+    GCodeProcessorResult result;
+    const std::string shifted_gcode  = slice_cube(with_markers(true), Vec3d::Zero(), &result);
 
     Vec2d baseline_min, baseline_max, shifted_min, shifted_max;
     REQUIRE(read_marker(baseline_gcode, ";FLMIN:", baseline_min));
     REQUIRE(read_marker(baseline_gcode, ";FLMAX:", baseline_max));
     REQUIRE(read_marker(shifted_gcode, ";FLMIN:", shifted_min));
     REQUIRE(read_marker(shifted_gcode, ";FLMAX:", shifted_max));
+    REQUIRE(result.first_layer_print_bbox.has_value());
+    CHECK_THAT(result.first_layer_print_bbox->min.x(), WithinAbs(shifted_min.x(), 1e-3));
+    CHECK_THAT(result.first_layer_print_bbox->min.y(), WithinAbs(shifted_min.y(), 1e-3));
+    CHECK_THAT(result.first_layer_print_bbox->max.x(), WithinAbs(shifted_max.x(), 1e-3));
+    CHECK_THAT(result.first_layer_print_bbox->max.y(), WithinAbs(shifted_max.y(), 1e-3));
 
     CHECK_THAT(shifted_min.x(), WithinAbs(baseline_min.x() - kPrimaryZoneCentre.x(), 1e-3));
     CHECK_THAT(shifted_min.y(), WithinAbs(baseline_min.y() - kPrimaryZoneCentre.y(), 1e-3));
