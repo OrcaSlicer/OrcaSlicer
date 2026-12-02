@@ -6220,8 +6220,8 @@ void PrintConfigDef::init_fff_params()
                      "Tapered wall (no inner loops): removes those wall loops. The modifier shares the walls of the part, and the "
                      "wall thickness changes gradually from the part's to the modifier's, outside the modifier, over a length set "
                      "by Wall transition taper ratio.\n\n"
-                     "A tapered wall needs the Arachne wall generator and can't be used with Spiral vase. The other wall settings "
-                     "of the modifier must match the part's.\n\n"
+                     "A tapered wall needs the Arachne wall generator and can't be used with Spiral vase, Alternate extra wall or "
+                     "Extra perimeters on overhangs. The other wall settings of the modifier must match the part's.\n\n"
                      "This applies only to a modifier that sets it. It has no effect in the process or object settings, on parts "
                      "or on painted modifiers, and nested modifiers do not inherit it.");
     def->enum_keys_map = &ConfigOptionEnum<WallThicknessTransition>::get_enum_values();

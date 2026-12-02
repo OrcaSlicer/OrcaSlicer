@@ -76,23 +76,30 @@ threads.
 ## The region merge
 
 A modifier region with a tapered wall must share the walls of its part, or
-the stock code would wall its outline. `PrintApply.cpp` keys the modifier's
-`PrintRegion` with a `TaperKey` holding the wall counts of the region it
-modifies and of the walls it shares. The key keeps two modifiers with the same
+the stock code would wall its outline. `decide_tapers()` in `PrintApply.cpp`
+decides which regions do, and keys their `PrintRegion` with a `TaperKey` holding
+the wall counts of the region the modifier modifies and of the walls it shares.
+The key keeps two modifiers with the same
 config over parents with different wall counts in separate regions, and through
 `wall_group_loops()` makes `Layer::is_perimeter_compatible()` group the
 modifier with its part, so that `Layer::make_perimeters()` runs one wall
 generator over their merged islands and splits the fill area back per region
-afterwards.
+afterwards. A region with walls of its own that is nested in a keyed one and has
+the shared walls' count is kept apart from them by the key as well.
 
 The merge is the reason the other wall settings of the modifier must match the
-part's: regions whose wall settings differ cannot share walls. Where the merge
-fails, the modifier keeps the hard step and a slicing warning says why.
+part's: regions whose wall settings differ cannot share walls. A modifier that
+cannot share the walls of a part in every height range, from and to the same
+wall counts, is not keyed there at all. Its regions are then those of a modifier
+with the Default transition, which walls its own outline with its own count, and
+a slicing warning says why.
 
 The key is set only where the transition is active: with the Arachne wall
 generator and outside spiral vase mode (`wall_taper_active()`). Elsewhere the
 modifier keeps the Default transition, and its region is the stock one, so a
-project with the options off slices exactly as before.
+project with the options off slices exactly as before. The keys are verified on
+every `Print::apply()`, as they depend on more than the region's own config, and
+a change of a key alone regenerates the walls.
 
 ## The wall band
 
@@ -107,6 +114,11 @@ taken as 0, which is where a taper to no walls ends.
 `PerimeterGenerator::process_arachne()` swaps the band in for the island only
 where the field changes the thickness, so the stock wall path is untouched
 elsewhere. The infill gets the island minus the band.
+
+A zone acts only on the islands of the regions that share the walls it tapers,
+in each height range (`WallTaperRegion`), including painted copies of them.
+Islands of other parts, and of modifiers with walls of their own, keep their own
+wall count where they lie within its reach.
 
 ## Why Arachne on a band
 
@@ -137,19 +149,27 @@ layers (a brick bond), so bead ends do not stack vertically.
 - **No spiral vase mode.** A tapered wall modifier is an error there.
 - **Only one wall on top surfaces** set on a tapered wall modifier itself is an
   error, as the taper keeps all its walls under top surfaces.
-- **Consistent settings.** A modifier whose tapered wall settings or wall
-  compatibility differ between the object's height ranges gets no zone and
-  keeps the hard step, with a warning.
-- **Unsupported wall paths.** Islands that take Alternate extra wall, Only one
-  wall on first layer, Extra perimeters on overhangs, or extra walls keep the
-  stock walls on those layers, with a warning.
-- **Per-part gradients.** A modifier whose region is kept apart from its
-  part's by a per-part mixed-filament gradient keeps the hard wall step, with a
-  warning.
+- **Consistent settings.** A modifier whose tapered wall settings, part wall
+  count or wall compatibility differ between the object's height ranges falls
+  back to Default, with a warning. A taper that reaches a range the modifier is
+  not in stops there if the part has another wall count or extra walls in it.
+- **Only one wall on first layer** keeps its one wall.
+- **Extra walls.** Alternate extra wall (with sparse infill) and Extra perimeters
+  on overhangs (with Detect overhang walls), on the modifier or its part, make the
+  modifier fall back to Default, with a warning. Supporting them would mean
+  skipping the taper only on the layers where the option acts.
+- **Per-part gradients.** A modifier whose part is kept apart by a per-part
+  mixed-filament gradient falls back to Default, with a warning.
+- **The part's own mesh.** The distance is measured on the mesh of the part alone.
+  The walls around a hole or cut made by a negative volume, or around a modifier
+  with walls of its own, are not on it and keep the part's wall count, also inside
+  the zone. This is a valid use that is not handled yet; a warning reports such
+  volumes within reach of a taper, by bounding boxes. Handling them would mean
+  measuring on the part minus the volumes cut from its wall group.
 - **Closed meshes.** Zone membership uses winding numbers; a zone narrower than
   about the fine edge of the remesh may be missed.
 
-All of these fallbacks are reported as slicing warnings (`Print::validate()`
-for configuration errors and the Classic generator, `active_step_add_warning()`
-in `PrintObject::make_perimeters()` for the rest), which the GUI shows as
+The warnings are raised by `Print::validate()` for configuration errors and the
+Classic generator, and by `active_step_add_warning()` in
+`PrintObject::make_perimeters()` for the rest, and the GUI shows them as
 notifications.
