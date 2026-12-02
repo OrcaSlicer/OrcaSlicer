@@ -1068,8 +1068,9 @@ bool verify_update_print_object_regions(
                             if (! update_key(*region.region, {}, false))
                                 return false;
                         } else if (const PrintRegion &parent = *layer_range.volume_regions[region.parent].region; region.region != &parent) {
-                            if (region.region->config() == parent.config())
-                                // The modifier no longer overrides its parent. We need to reslice.
+                            if (region.region->config() == parent.config() && (parent.has_wall_taper() || (wall_taper_enabled && is_taper_modifier(*volume))))
+                                // The modifier no longer overrides its parent, so it has the parent's key, which its own region does not get.
+                                // We need to reslice. Regions with the same key are verified below.
                                 return false;
                             modifier_regions.push_back({ &layer_range, region.parent, region.region->config() });
                             volume_regions.emplace_back(&region);

@@ -256,8 +256,8 @@ private:
     ObjectID           m_gradient_volume_id;
     TaperKey            m_taper_key;
 
-    // Orca: Whether this region has a taper that changes the wall count.
-    bool shares_part_walls() const throw() { return this->has_wall_taper() && m_config.wall_loops.value != m_taper_key.wall_base; }
+    // Orca: Whether this region has a taper that changes the wall count, of the region it modifies or of the walls it shares.
+    bool shares_part_walls() const throw() { return this->has_wall_taper() && (m_config.wall_loops.value != m_taper_key.wall_base || m_config.wall_loops.value != m_taper_key.wall_root); }
 };
 
 inline bool operator==(const PrintRegion &lhs, const PrintRegion &rhs) { return lhs.config_hash() == rhs.config_hash() && lhs.config() == rhs.config(); }

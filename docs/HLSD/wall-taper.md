@@ -167,6 +167,9 @@ limited to its slices. The taper lies outside the zone, so it follows the part's
 setting. On a topmost layer whose regions differ, the band is cut like on any
 other layer instead of capped.
 
+Height ranges may differ in the two settings as well: the taper spans them, and
+each range has its own value.
+
 With Interface shells stock counts what lies under another region as top surface.
 The regions of a band share their walls, so there only what nothing covers counts.
 

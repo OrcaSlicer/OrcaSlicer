@@ -2643,7 +2643,7 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
         }
 
     // Orca: only Arachne walls follow the Taper wall thickness transition, so with the Classic wall generator a modifier set
-    // to Taper uses the Default transition, see taper_key() in PrintApply.cpp. Warn once per object.
+    // to Taper uses the Default transition, see decide_tapers() in PrintApply.cpp. Warn once per object.
     std::set<const ModelObject*> classic_taper_objects;
     for (const PrintObject *print_object : m_objects) {
         const ModelObject *model_object = print_object->model_object();

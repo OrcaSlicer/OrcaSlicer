@@ -2821,9 +2821,9 @@ void PerimeterGenerator::process_arachne()
 
                 // Filter out areas that are too thin and expand top surface polygons a bit to hide the wall line.
                 // ORCA: skip if the top surface area is smaller than "min_width_top_surface"
-                auto min_width_of = [&](const PrintRegionConfig *config) {
-                    return std::max<float>(float(ext_perimeter_spacing) / 4.f + scaled<float>(0.00001), float(scale_(config->min_width_top_surface.get_abs_value(unscale_(perimeter_width)))) / 4.f); };
-                float top_surface_min_width = min_width_of(config);
+                auto min_width_of = [&](const PrintRegionConfig &region_config) {
+                    return std::max<float>(float(ext_perimeter_spacing) / 4.f + scaled<float>(0.00001), float(scale_(region_config.min_width_top_surface.get_abs_value(unscale_(perimeter_width)))) / 4.f); };
+                float top_surface_min_width = min_width_of(*config);
 
                 // Get top ExPolygons from the given contour. uncovered reports whether the upper layer leaves any of the
                 // contour uncovered, before bridges and too thin areas are filtered out.
@@ -2907,7 +2907,7 @@ void PerimeterGenerator::process_arachne()
                     // Orca: the band has all its walls, so only those over the top surface have to be cut.
                     const ExPolygons inside = area_inside_outer_wall(perimeters, infill_contour, offset_ex(last, -float(bead_width_0 + wall_0_inset)));
                     for (const LayerRegion *layerm : one_wall_top_regions) {
-                        top_surface_min_width = min_width_of(&layerm->region().config());
+                        top_surface_min_width = min_width_of(layerm->region().config());
                         append(top_expolygons, intersection_ex(get_top_expolygons(inside, uncovered), offset_ex(layerm->slices.surfaces, float(ClipperSafetyOffset))));
                     }
                     top_expolygons = union_ex(top_expolygons);

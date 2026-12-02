@@ -570,9 +570,10 @@ static std::string taper_fallback_warning(TaperFallback fallback, const std::str
                                    "available together with a per-part gradient."), modifier, object);
     case TaperFallback::WallSettings:
         // TRN: %1% is the name of a modifier, %2% the name of an object. "Default (full modifier loop)" is a value of the setting "Wall thickness
-        // transition", and a tapered wall is its value "Tapered wall (no inner loops)".
+        // transition", and a tapered wall is its value "Tapered wall (no inner loops)". "Wall loops", "Only one wall on top surfaces" and "One wall
+        // threshold" are the names of settings.
         return Slic3r::format(_u8L("Modifier %1% of object %2% falls back to Default (full modifier loop): a tapered wall needs "
-                                   "the same wall settings as the part except for the wall loops."), modifier, object);
+                                   "the same wall settings as the part, except for Wall loops, Only one wall on top surfaces and One wall threshold."), modifier, object);
     case TaperFallback::HeightRanges:
         // TRN: %1% is the name of a modifier, %2% the name of an object. "Default (full modifier loop)" is a value of the setting "Wall thickness
         // transition", and a tapered wall is its value "Tapered wall (no inner loops)".
