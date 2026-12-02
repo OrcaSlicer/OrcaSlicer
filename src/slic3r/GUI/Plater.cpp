@@ -20228,7 +20228,7 @@ void Plater::increase_instances(size_t num)
     const double base_fallback_offset = canvas3D()->get_size_proportional_to_max_bed_size(0.05);
     double fallback_offset            = base_fallback_offset;
 
-    const std::vector<Vec2f> empty_cells = canvas3D()->get_empty_cells({start_point(0), start_point(1)}, step, {0, 0}, {}, plate);
+    const std::vector<Vec2f> empty_cells = canvas3D()->get_empty_cells({start_point(0), start_point(1)}, step, {0, 0}, {}, {}, plate);
 
     for (size_t i = 0; i < num; i++) {
         Vec3d offset_vec;

@@ -3336,11 +3336,19 @@ void Selection::paste_objects_from_clipboard()
     PartPlateList& plates = wxGetApp().plater()->get_partplate_list();
     PartPlate* plate      = plates.get_curr_plate();
 
+    std::vector<BoundingBoxf> footprints;
     BoundingBoxf3 bbox_all;
     for (const ModelObject *src_object : src_objects) {
-        for (size_t inst_idx = 0; inst_idx < src_object->instances.size(); ++inst_idx)
-            bbox_all.merge(src_object->instance_convex_hull_bounding_box(inst_idx));
+        for (size_t inst_idx = 0; inst_idx < src_object->instances.size(); ++inst_idx) {
+            const BoundingBoxf3 bb = src_object->instance_convex_hull_bounding_box(inst_idx);
+            if (!bb.defined)
+                continue;
+            bbox_all.merge(bb);
+            footprints.emplace_back(Vec2d(bb.min.x(), bb.min.y()), Vec2d(bb.max.x(), bb.max.y()));
+        }
     }
+    if (!bbox_all.defined)
+        return;
 
     // Determine the start_point
     Vec3d start_point     = bbox_all.center();
@@ -3358,16 +3366,22 @@ void Selection::paste_objects_from_clipboard()
         }
     }
 
-    // Determine spacing and steps for get_nearest_empty_cell
+    // Determine spacing, steps, and per-instance footprints relative to bbox_all.center()
     const double arrange_spacing = wxGetApp().plater()->canvas3D()->get_arrange_settings().distance;
     const double spacing         = arrange_spacing > 0.0 ? arrange_spacing : 1.0;
     const Vec2f step(bbox_all.size()(0) + spacing, bbox_all.size()(1) + spacing);
+    const Vec2d center_2d(bbox_all.center().x(), bbox_all.center().y());
+    const Vec2d margin(0.5 * spacing, 0.5 * spacing);
+    for (BoundingBoxf &fp : footprints) {
+        fp.min = fp.min - center_2d - margin;
+        fp.max = fp.max - center_2d + margin;
+    }
 
     // Determine the nearest empty cell to place the new objects
     const Vec2f empty_cell  = m_model->objects.empty()
         ? Vec2f(start_point(0), start_point(1))
         : wxGetApp().plater()->canvas3D()->get_nearest_empty_cell(
-              {start_point(0), start_point(1)}, step);
+              {start_point(0), start_point(1)}, step, true, {}, footprints, nullptr);
     const Vec3d delta(empty_cell.x() - bbox_all.center().x(),
                       empty_cell.y() - bbox_all.center().y(),
                       0.0);

@@ -7112,7 +7112,8 @@ double GLCanvas3D::get_size_proportional_to_max_bed_size(double factor) const
 std::vector<Vec2f> GLCanvas3D::get_empty_cells(const Vec2f start_point,
                                                const Vec2f step,
                                                const Vec2f grid_stride,
-                                               const std::vector<const ModelInstance *> &excluded_instances,
+                                               const std::vector<const ModelInstance*>& excluded_instances,
+                                               const std::vector<BoundingBoxf>& footprints,
                                                PartPlate *target_plate)
 {
     if (step(0) <= 0.0f || step(1) <= 0.0f)
@@ -7136,6 +7137,12 @@ std::vector<Vec2f> GLCanvas3D::get_empty_cells(const Vec2f start_point,
     if (bbox.min.x() + half_x > bbox.max.x() - half_x ||
         bbox.min.y() + half_y > bbox.max.y() - half_y)
         return {};
+
+    // If no parts are specified, use a single part that is the size of the step.
+    const std::vector<BoundingBoxf>& parts = 
+        footprints.empty() 
+        ? std::vector<BoundingBoxf>{ BoundingBoxf(Vec2d(-half_x, -half_y), Vec2d(half_x, half_y)) } 
+        : footprints;
 
     const int min_ix = static_cast<int>(std::ceil((bbox.min.x() + half_x - start_point.x()) / stride(0)));
     const int max_ix = static_cast<int>(std::floor((bbox.max.x() - half_x - start_point.x()) / stride(0)));
@@ -7166,10 +7173,13 @@ std::vector<Vec2f> GLCanvas3D::get_empty_cells(const Vec2f start_point,
         const double x = start_point.x() + ix * static_cast<double>(stride(0));
         for (int iy = min_iy; iy <= max_iy; ++iy) {
             const double y = start_point.y() + iy * static_cast<double>(stride(1));
-            const BoundingBoxf cell_bb(Vec2d(x - half_x, y - half_y),
-                                       Vec2d(x + half_x, y + half_y));
-            const bool overlaps = std::any_of(occupied_boxes.begin(), occupied_boxes.end(),
-                                              [&cell_bb](const BoundingBoxf &box) { return box.overlap(cell_bb); });
+            const Vec2d pos(x, y);
+            // check if any part overlaps
+            const bool overlaps = std::any_of(parts.begin(), parts.end(), [&](const BoundingBoxf &part) {
+                const BoundingBoxf cell_bb(part.min + pos, part.max + pos);
+                return std::any_of(occupied_boxes.begin(), occupied_boxes.end(),
+                                   [&cell_bb](const BoundingBoxf &box) { return box.overlap(cell_bb); });
+            });
             if (!overlaps)
                 cells.emplace_back(static_cast<float>(x), static_cast<float>(y));
         }
@@ -7185,16 +7195,17 @@ std::vector<Vec2f> GLCanvas3D::get_empty_cells(const Vec2f start_point,
 Vec2f GLCanvas3D::get_nearest_empty_cell(const Vec2f start_point,
                                          const Vec2f step,
                                          const bool offset_on_fallback,
-                                         const std::vector<const ModelInstance *> &excluded_instances,
+                                         const std::vector<const ModelInstance*>& excluded_instances,
+                                         const std::vector<BoundingBoxf>& footprints,
                                          PartPlate *target_plate)
 {
-    std::vector<Vec2f> empty_cells = get_empty_cells(start_point, step, step, excluded_instances, target_plate);
+    std::vector<Vec2f> empty_cells = get_empty_cells(start_point, step, step, excluded_instances, footprints, target_plate);
     if (empty_cells.empty()) {
         const float fine = std::max(5.0f, static_cast<float>(get_size_proportional_to_max_bed_size(0.02)));
         if (step(0) > fine || step(1) > fine) {
             const Vec2f fine_stride(std::max(1.0f, std::min(step(0), fine)),
                                     std::max(1.0f, std::min(step(1), fine)));
-            empty_cells = get_empty_cells(start_point, step, fine_stride, excluded_instances, target_plate);
+            empty_cells = get_empty_cells(start_point, step, fine_stride, excluded_instances, footprints, target_plate);
         }
     }
     if (!empty_cells.empty())
