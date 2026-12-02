@@ -4,7 +4,6 @@ on:
   push:
     branches:
      - main
-     - porca
      - release/*
     paths:
      - 'deps/**'
@@ -34,7 +33,6 @@ on:
   pull_request:
     branches:
      - main
-     - porca
      - release/*
     paths:
      - 'deps/**'
