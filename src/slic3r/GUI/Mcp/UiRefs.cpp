@@ -259,7 +259,7 @@ bool row_matches(const std::vector<std::string>& path, const std::vector<std::st
 namespace {
 
 constexpr const char* kPlateIcons[kPlateIconCount] = {"plate", "delete", "orient", "arrange", "lock",
-                                                      "settings", "name", "move_to_front", "filament_map", "imex_mode"};
+                                                      "settings", "name", "arrange_plates", "filament_map", "imex_mode"};
 
 } // namespace
 
