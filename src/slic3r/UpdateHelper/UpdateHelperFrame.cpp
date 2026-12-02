@@ -336,7 +336,7 @@ UpdateHelperFrame::UpdateHelperFrame(const UpdateHandoff& handoff, Mode mode)
 {
     const bool dark = system_is_dark();
 
-    SplashArt art;
+    Slic3r::GUI::SplashArt art;
     art.logo         = load_splash_logo(dark);
     art.palette      = splash_palette(dark);
     art.version_text = version_line(handoff);
@@ -348,7 +348,7 @@ UpdateHelperFrame::UpdateHelperFrame(const UpdateHandoff& handoff, Mode mode)
     art.action_reserved_bottom = FromDIP(50);
 
     SetClientSize(FromDIP(wxSize(480, 480)));
-    m_view = new SplashPanel(this, art);
+    m_view = new Slic3r::GUI::SplashPanel(this, art);
 
     // The one control the art does not draw. It is a child of the painted panel, not of the
     // frame: Windows clips a window's own children out of its paint, but not its siblings, so a
