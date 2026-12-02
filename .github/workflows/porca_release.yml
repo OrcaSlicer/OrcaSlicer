@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       run_id:
-        description: Successful Build all run on porca
+        description: Successful Porca Build all run on main
         required: true
         type: string
       tag:
@@ -22,7 +22,7 @@ concurrency:
 
 jobs:
   prepare:
-    if: github.repository == 'Strata-Print-Works/PorcaSlicer' && github.ref == 'refs/heads/porca'
+    if: github.repository == 'Strata-Print-Works/PorcaSlicer' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -43,7 +43,7 @@ jobs:
           jq -e --arg repo "$GITHUB_REPOSITORY" '
             .repository.full_name == $repo and
             .path == ".github/workflows/build_all.yml" and
-            .head_branch == "porca" and .status == "completed" and .conclusion == "success" and
+            .head_branch == "main" and .status == "completed" and .conclusion == "success" and
             (.event == "push" or .event == "workflow_dispatch")
           ' "$RUNNER_TEMP/build-run.json"
           commit=$(jq -r .head_sha "$RUNNER_TEMP/build-run.json")
