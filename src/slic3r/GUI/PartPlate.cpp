@@ -3547,7 +3547,7 @@ std::vector<int> PartPlate::get_effective_exclusion_filament_maps(
     const FilamentMapMode map_mode = get_real_filament_map_mode(g_config);
     PresetBundle *preset_bundle = wxGetApp().preset_bundle;
     const bool groups_filaments_onto_nozzles =
-        Machine::from_bambu_flag(preset_bundle != nullptr && preset_bundle->is_bbl_vendor()).groups_filaments_onto_nozzles();
+        preset_bundle != nullptr && Machine::resolve(preset_bundle->printers.get_edited_preset().config).groups_filaments_onto_nozzles();
     const bool automatic = is_auto_filament_map_mode(map_mode);
     const bool automatic_map_resolved = !automatic || !get_filament_maps().empty();
     for (size_t filament_id = 0; filament_id < filament_count; ++filament_id) {

@@ -4,6 +4,7 @@
 #include "libslic3r/IMEXHelpers.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/Machine.hpp"
 #include "libslic3r/BeltTransform.hpp"
 #include "libslic3r/FilamentMixer.hpp"
 #include "libslic3r/Utils.hpp"
@@ -4902,7 +4903,8 @@ void TabPrintLayer::update_custom_dirty(std::vector<std::string> &dirty_options,
 bool Tab::validate_custom_gcode(const wxString& title, const std::string& gcode)
 {
     std::vector<std::string> tags;
-    bool invalid = GCodeProcessor::contains_reserved_tags(gcode, 5, tags, wxGetApp().preset_bundle->is_bbl_vendor());
+    bool invalid = GCodeProcessor::contains_reserved_tags(gcode, 5, tags,
+        Machine::resolve(wxGetApp().preset_bundle->printers.get_edited_preset().config).is_bambu());
     if (invalid) {
         std::string lines = ":\n";
         for (const std::string& keyword : tags)

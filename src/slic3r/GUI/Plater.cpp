@@ -17769,7 +17769,7 @@ void Plater::_calib_pa_pattern(const Calib_Params& params)
 
     const DynamicPrintConfig full_config = wxGetApp().preset_bundle->full_config();
     PresetBundle* preset_bundle = wxGetApp().preset_bundle;
-    const bool is_bbl_machine = preset_bundle->is_bbl_vendor();
+    const bool is_bbl_machine = Machine::resolve(preset_bundle->printers.get_edited_preset().config).is_bambu();
     auto cur_plate = get_partplate_list().get_plate(0);
 
     // add "handle" cube
@@ -17879,7 +17879,7 @@ void Plater::_calib_pa_pattern_gen_gcode()
     for (auto obj : cur_plate->get_objects_on_this_plate()) {
         auto gcode = model().calib_pa_pattern->generate_custom_gcodes(
                                 preset_bundle->full_config(),
-                                preset_bundle->is_bbl_vendor(),
+                                Machine::resolve(preset_bundle->printers.get_edited_preset().config).is_bambu(),
                                 *obj,
                                 cur_plate->get_origin()
         );
@@ -21571,9 +21571,11 @@ int Plater::export_3mf(const boost::filesystem::path& output_path, SaveStrategy 
         }
     });
 
+    const Machine machine = Machine::resolve(wxGetApp().preset_bundle->printers.get_edited_preset().config);
+
     // Backups (SkipStatic) don't pack G-code, so don't run user scripts for them.
     if ((strategy & SaveStrategy::WithGcode) && !(strategy & SaveStrategy::SkipStatic) &&
-        p->printer_technology == ptFFF && !wxGetApp().preset_bundle->is_bbl_vendor()) {
+        p->printer_technology == ptFFF && !machine.is_bambu()) {
         try {
             for (PlateData* pd : plate_data_list) {
                 if (pd == nullptr || pd->gcode_file.empty())
@@ -21633,7 +21635,7 @@ int Plater::export_3mf(const boost::filesystem::path& output_path, SaveStrategy 
 
     std::string printer_model_id = preset_bundle.printers.get_edited_preset().get_printer_type(&preset_bundle);
     // The printer reads slice_info.config and knows only its own catalog ids.
-    auto* id_agent = preset_bundle.is_bbl_vendor() ? wxGetApp().getAgent() : nullptr;
+    auto* id_agent = machine.is_bambu() ? wxGetApp().getAgent() : nullptr;
 
     // The bbox data outlives an export, so plates left out of this one must not keep a previous export's filaments.
     for (PlateBBoxData* bbox : store_params.id_bboxes) {
@@ -21688,7 +21690,7 @@ int Plater::export_3mf(const boost::filesystem::path& output_path, SaveStrategy 
 
     for (ModelObject *model_object : p->model.objects)
         model_object->sync_painted_modifiers();
-    store_params.machine = Machine::from_bambu_flag(wxGetApp().preset_bundle->is_bbl_vendor());
+    store_params.machine = machine;
     bool store_result = Slic3r::store_bbs_3mf(store_params);
     // reset designed info
     if (!has_design_info)

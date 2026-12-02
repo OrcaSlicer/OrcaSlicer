@@ -7478,9 +7478,7 @@ int CLI::run(int argc, char **argv)
         if (nozzle_diameter_option)
             nozzle_diameter_str = nozzle_diameter_option->serialize();
 #ifdef SLIC3R_GUI
-        // A Bambu printer reads slice_info.config and knows only its own catalog ids. The GUI
-        // gates the same translation on PresetBundle::is_bbl_vendor(); the CLI has no
-        // PresetBundle, so it asks the machine resolver.
+        // A Bambu printer reads slice_info.config and knows only its own catalog ids.
         const bool is_bbl_printer = Machine::resolve(m_print_config).is_bambu();
         // No wxApp on the CLI path, so there is no live agent to ask; the translator is stateless
         // over a lazily loaded map, so one instance serves every plate and filament below.

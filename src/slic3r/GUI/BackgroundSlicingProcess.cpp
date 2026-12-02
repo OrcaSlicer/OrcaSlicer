@@ -225,7 +225,7 @@ void BackgroundSlicingProcess::process_fff()
 {
     assert(m_print == m_fff_print);
     PresetBundle& preset_bundle   = *GUI::wxGetApp().preset_bundle;
-    m_fff_print->set_machine(Machine::from_bambu_flag(preset_bundle.is_bbl_vendor()));
+    m_fff_print->set_machine(Machine::resolve(m_fff_print->full_print_config()));
     // BBS: add the logic to process from an existed gcode file
     if (m_print->finished()) {
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(" %1%: skip slicing, to process previous gcode file") % __LINE__;
@@ -741,7 +741,7 @@ StringObjectException BackgroundSlicingProcess::validate(std::vector<StringObjec
     assert(m_print != nullptr);
     assert(m_print == m_fff_print);
 
-    m_fff_print->set_machine(Machine::from_bambu_flag(GUI::wxGetApp().preset_bundle->is_bbl_vendor()));
+    m_fff_print->set_machine(Machine::resolve(m_fff_print->full_print_config()));
     return m_print->validate(warnings, collison_polygons, height_polygons);
 }
 
