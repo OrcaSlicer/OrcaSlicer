@@ -27,3 +27,5 @@ git merge --no-ff upstream/main
 ```
 
 Resolve conflicts on the topic branch and run the affected checks. Push the topic to Porca and open a pull request against `main`. Include the upstream commit and verification results. After review, use **Create a merge commit** so Git retains the upstream ancestry for the next update.
+
+When resolving CI conflicts, check which jobs can publish packages, update tags or write to other repositories. Keep upstream deployments scoped to OrcaSlicer. Porca builds and pull requests run without signing credentials. Keep local credentials out of tracked files, build artifacts and test logs.
