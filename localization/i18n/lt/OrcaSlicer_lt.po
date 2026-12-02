@@ -15325,13 +15325,13 @@ msgstr "Modifikatorius %1% „%2%“ objekto „%3%“ (iš viso %4%) apima vis�
 
 # AI Translated
 #, boost-format
-msgid "modifier \"%1%\" of \"%2%\" had no effect on the seam (it might not reach the centerline of the printed perimeter)"
-msgstr "objekto „%2%“ modifikatorius „%1%“ neturėjo įtakos siūlei (galbūt jis nesiekia spausdinamo perimetro vidurio linijos)"
+msgid "modifier \"%1%\" of \"%2%\" had no effect on the seam"
+msgstr "objekto „%2%“ modifikatorius „%1%“ neturėjo įtakos siūlei"
 
 # AI Translated
 #, boost-format
-msgid "modifier \"%1%\" of \"%2%\" (%3% in total) had no effect on the seam (it might not reach the centerline of the printed perimeter)"
-msgstr "objekto „%2%“ modifikatorius „%1%“ (iš viso %3%) neturėjo įtakos siūlei (galbūt jis nesiekia spausdinamo perimetro vidurio linijos)"
+msgid "modifier \"%1%\" of \"%2%\" (%3% in total) had no effect on the seam"
+msgstr "objekto „%2%“ modifikatorius „%1%“ (iš viso %3%) neturėjo įtakos siūlei"
 
 # AI Translated
 msgid "Seam placement may differ from expected."
@@ -15590,8 +15590,8 @@ msgstr "Pasirinktos purkštuko temperatūros yra nesuderinamos. Kiekvienos gijos
 msgid "Invalid recommended nozzle temperature range. The lower bound must be lower than the upper bound."
 msgstr "Neteisingas rekomenduojamas purkštuko temperatūros diapazonas. Žemutinė riba turi būti mažesnė už viršutinę ribą."
 
-msgid "If you still want to print, you can enable the option in Preferences / Control / Slicing / Remove mixed temperature restriction."
-msgstr "Jei vis tiek norite spausdinti, galite įjungti šią parinktį skiltyje Nuostatos (Preferences) / Valdymas / Pjaustymas / Pašalinti mišrios temperatūros ribojimą."
+msgid "If you still want to print, you can enable the option in Preferences / Behaviour / Prepare / Remove mixed temperature restriction."
+msgstr "Jei vis tiek norite spausdinti, galite įjungti šią parinktį skiltyje Parinktys / Elgsena / Paruošimas / Pašalinti mišrios temperatūros ribojimą."
 
 msgid "No extrusions under current settings."
 msgstr "Pagal dabartinius nustatymus nėra išspaudimų."

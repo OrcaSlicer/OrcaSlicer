@@ -242,6 +242,7 @@ public:
         //m_volumetric_speed(0),
         m_last_pos_defined(false),
         m_last_extrusion_role(erNone),
+        m_last_notgapfill_extrusion_role(erNone),
         m_last_width(0.0f),
 #if ENABLE_GCODE_VIEWER_DATA_CHECKING
         m_last_mm3_per_mm(0.0),
@@ -415,6 +416,8 @@ protected:
 
         bool is_open() const { return f; }
         bool is_error() const;
+        // The OS error of the first failed write or flush, empty if none.
+        std::string last_error() const;
 
         void flush();
         void close();
@@ -434,6 +437,7 @@ protected:
     private:
         FILE *f = nullptr;
         GCodeProcessor &m_processor;
+        int m_write_errno = 0;
     };
 
     // Virtual hooks for belt printer subclass (BeltGCode).
@@ -935,6 +939,19 @@ protected:
 
     // BBS
     Print* m_curr_print = nullptr;
+    // The layers of every object below the layer being exported, which needs_retraction() searches for
+    // overhangs a travel crosses: collected once per z range rather than once per travel.
+    struct OverhangLayersCache
+    {
+        bool                     valid = false;
+        float                    z_min = 0.f;
+        float                    z_max = 0.f;
+        std::vector<size_t>      idx_of_object_sorted;
+        // Of each object, sorted by the area of their overhangs' bounding box, largest first.
+        std::vector<LayerPtrs>   layers_of_objects;
+        std::vector<BoundingBox> boundingBox_for_objects;
+        VecOfPoints              objects_instances_shift;
+    } m_overhang_layers_cache;
     unsigned int m_toolchange_count;
     coordf_t m_nominal_z;
     // Mixed-color sublayer state. Non-zero only while emitting a mixed slot's sub-layer:

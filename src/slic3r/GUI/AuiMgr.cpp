@@ -1,6 +1,7 @@
 #include "AuiMgr.hpp"
 
 #include "GUI_App.hpp"
+#include "Mcp/WindowNames.hpp"
 #ifdef __WXGTK__
 #include "LinuxDisplayBackend.hpp"
 #endif
@@ -11,6 +12,10 @@
 #include <wx/colour.h>
 #include <wx/event.h>
 #include <wx/gdicmn.h>
+#include <wx/toplevel.h>
+#include <wx/frame.h>
+
+#include <cstddef>
 
 namespace Slic3r { namespace GUI {
 
@@ -20,9 +25,37 @@ namespace {
 class FloatFrame : public wxAuiFloatingFrame
 {
 public:
-    FloatFrame(wxWindow* parent, wxAuiManager* ownerMgr, const wxAuiPaneInfo& pane) : wxAuiFloatingFrame(parent, ownerMgr, pane)
+    // wxAUI gives the frame of a pane without a close button (a sidebar) no close box, which leaves a dead close
+    // button in its title bar. Every frame gets a working one here: it closes a pane that can be closed, and docks
+    // one that cannot.
+    FloatFrame(wxWindow* parent, wxAuiManager* ownerMgr, const wxAuiPaneInfo& pane)
+        : wxAuiFloatingFrame(parent, ownerMgr, pane, wxID_ANY,
+                             wxRESIZE_BORDER | wxSYSTEM_MENU | wxCAPTION | wxCLOSE_BOX | wxFRAME_NO_TASKBAR |
+                                 wxFRAME_FLOAT_ON_PARENT | wxCLIP_CHILDREN)
     {
         wxGetApp().UpdateFrameDarkUI(this);
+        // Bound handlers run before wxAuiFloatingFrame's own, which closes the pane.
+        Bind(wxEVT_CLOSE_WINDOW, [this, pane_window = pane.window](wxCloseEvent& evt) {
+            wxAuiManager*  mgr     = GetOwnerManager();
+            wxWindow*      managed = mgr != nullptr ? mgr->GetManagedWindow() : nullptr;
+            wxAuiPaneInfo* info    = managed != nullptr ? &mgr->GetPane(pane_window) : nullptr;
+            if (info == nullptr || !info->IsOk() || info->HasCloseButton() || !evt.CanVeto()) {
+                evt.Skip();
+                return;
+            }
+            evt.Veto();
+            // Docking destroys this frame, so it waits until the close event is done with it.
+            managed->CallAfter([managed, pane_window] {
+                wxAuiManager* owner = wxAuiManager::GetManager(managed);
+                if (owner == nullptr)
+                    return;
+                wxAuiPaneInfo& floating = owner->GetPane(pane_window);
+                if (floating.IsOk() && floating.IsFloating()) {
+                    floating.Dock();
+                    owner->Update();
+                }
+            });
+        });
     }
 };
 
@@ -65,6 +98,21 @@ void AuiMgr::track_docked_size(wxWindow* window)
     });
 }
 
+void AuiMgr::set_docked_width(wxWindow* window, int width)
+{
+    wxAuiPaneInfo& pane = GetPane(window);
+    if (!pane.IsOk())
+        return;
+    pane.BestSize(width, pane.best_size.GetHeight());
+    // A dock keeps its size from layout to layout; one of size 0 takes its panes' best size at the next.
+    for (std::size_t i = 0; i < m_docks.size(); ++i) {
+        wxAuiDockInfo& dock = m_docks[i];
+        if (dock.dock_direction == pane.dock_direction && dock.dock_layer == pane.dock_layer && dock.dock_row == pane.dock_row)
+            dock.size = 0;
+    }
+    Update();
+}
+
 wxAuiPaneInfo AuiMgr::sidebar_pane_info()
 {
     return wxAuiPaneInfo()
@@ -78,7 +126,12 @@ wxAuiPaneInfo AuiMgr::sidebar_pane_info()
 
 wxAuiFloatingFrame* AuiMgr::CreateFloatingFrame(wxWindow* parent, const wxAuiPaneInfo& pane)
 {
-    return new FloatFrame(parent, this, pane);
+    auto* frame = new FloatFrame(parent, this, pane);
+    // A pane kept from the automation (the Run Script panel) floats in a window kept from it too, which captures then
+    // leave out as they leave out the person's own dialogs.
+    if (pane.window != nullptr && pane.window->GetName() == Mcp::kHiddenFromAutomation)
+        frame->SetName(Mcp::kHiddenFromAutomation);
+    return frame;
 }
 
 }} // namespace Slic3r::GUI
