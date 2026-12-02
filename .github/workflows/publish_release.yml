@@ -27,6 +27,7 @@ permissions:
 
 jobs:
   publish:
+    if: github.repository == 'OrcaSlicer/OrcaSlicer'
     name: Publish binaries to draft release
     runs-on: ubuntu-latest
     env:
