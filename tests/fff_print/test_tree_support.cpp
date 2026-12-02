@@ -4140,7 +4140,7 @@ TEST_CASE("Organic leaning roots acquire a printable interface under their bead 
     interfaces.front().print_z = .4;
     interfaces.front().height = .1;
     interfaces.front().polygons = {make_circle_num_segments(scale_(.4), 256)};
-    organic_anchor_bottom_interfaces({&lower, &upper}, interfaces, params);
+    organic_anchor_interfaces({&lower, &upper}, interfaces, params);
     const auto material = [](const SupportLayer &layer) {
         Polygons result;
         for_each_extrusion_path(layer.support_fills, [&](const ExtrusionPath &path) {
@@ -4203,7 +4203,7 @@ TEST_CASE("Organic bottom interfaces anchor the run of a load hanging on from wh
     interfaces.front().print_z = .4;
     interfaces.front().height = .1;
     interfaces.front().polygons = {strip};
-    organic_anchor_bottom_interfaces({&lower, &upper}, interfaces, params);
+    organic_anchor_interfaces({&lower, &upper}, interfaces, params);
     Polygons material;
     for_each_extrusion_path(lower.support_fills, [&](const ExtrusionPath &path) {
         append(material, organic_bead(path.as_polyline(), scale_(path.width)));
@@ -4213,6 +4213,128 @@ TEST_CASE("Organic bottom interfaces anchor the run of a load hanging on from wh
     for (const Polyline &run : diff_pl(Polylines{load}, offset(union_(material), scale_(.11), jtRound, SCALED_EPSILON)))
         hanging += unscale<double>(run.length());
     CHECK_THAT(hanging, Catch::Matchers::WithinAbs(0., 1e-6));
+}
+
+TEST_CASE("Organic top interfaces anchor a body wall running between their lines", "[TreeSupport][Organic][Material][Regression]")
+{
+    // A wall of a body 0.2 mm wide and 10 mm long stands at its start on an interface path 1 mm long, its run beyond in
+    // the air over a strip of a roof receding going up: the top interface or the top contact of the layer below, which
+    // the bodies stand on as on solid material while its lines are 2.5 mm apart. Its lines anchor the wall as those of a
+    // bottom interface do, where the body under the roof prints a wall under the anchor. Where it prints a gap there,
+    // the anchor would stand on nothing, and the wall hangs as it did, with a bottom interface elsewhere on the layer
+    // too. On a belt the anchor may rest on the sloping floor, and is kept.
+    const SupporLayerType type = GENERATE(SupporLayerType::TopInterface, SupporLayerType::TopContact);
+    const bool body_under = GENERATE(true, false);
+    const bool beside_bottom = GENERATE(false, true);
+    const bool belt = GENERATE(false, true);
+    CAPTURE(int(type), body_under, beside_bottom, belt);
+    DynamicPrintConfig settings = DynamicPrintConfig::full_print_config();
+    settings.set_deserialize_strict({{"enable_support", 1}, {"support_type", "tree(auto)"}, {"support_style", "organic"},
+        {"support_interface_bottom_layers", 0}, {"support_on_build_plate_only", 0}, {"layer_height", .1},
+        {"initial_layer_print_height", .1}});
+    Model model;
+    Print print;
+    init_print(std::vector<TriangleMesh>{make_cube(1., 1., .1)}, print, model, settings, nullptr, false);
+    PrintObject &object = *print.get_object(0);
+    object.slice();
+    SupportParameters params(object);
+    params.support_material_interface_flow = Flow(.4f, .1f, .4f);
+    params.top_interface_spacing = 2.5;
+    SupportLayer &body  = *object.add_support_layer(0, 0, .1, .3);
+    SupportLayer &lower = *object.add_support_layer(1, 1, .1, .4);
+    SupportLayer &upper = *object.add_support_layer(2, 2, .1, .5);
+    const Flow base(.2f, .1f, .4f), interface(.4f, .1f, .4f);
+    const Polyline body_wall(Point::new_scale(0., body_under ? 0. : 1.), Point::new_scale(10., body_under ? 0. : 1.));
+    extrusion_entities_append_paths(body.support_fills.entities, Polylines{body_wall}, erSupportMaterial, interface.mm3_per_mm(),
+        interface.width(), interface.height());
+    const Polyline load(Point::new_scale(0., 0.), Point::new_scale(10., 0.));
+    const Polyline footing(Point::new_scale(0., 0.), Point::new_scale(1., 0.));
+    const Polygon  strip({ Point::new_scale(-.3, -.25), Point::new_scale(10.3, -.25), Point::new_scale(10.3, .25),
+        Point::new_scale(-.3, .25) });
+    extrusion_entities_append_paths(upper.support_fills.entities, Polylines{load}, erSupportMaterial, base.mm3_per_mm(), base.width(),
+        base.height());
+    extrusion_entities_append_paths(lower.support_fills.entities, Polylines{footing}, erSupportMaterialInterface, interface.mm3_per_mm(),
+        interface.width(), interface.height());
+    SupportGeneratorLayer roof;
+    roof.layer_type = type;
+    roof.print_z = .4;
+    roof.height = .1;
+    roof.polygons = {strip};
+    SupportGeneratorLayer bottom;
+    bottom.layer_type = SupporLayerType::BottomInterface;
+    bottom.print_z    = .4;
+    bottom.height     = .1;
+    bottom.polygons   = { Polygon({ Point::new_scale(50., 0.), Point::new_scale(51., 0.), Point::new_scale(51., 1.),
+        Point::new_scale(50., 1.) }) };
+    const SupportGeneratorLayersPtr roofs{&roof}, none;
+    std::vector<SupportGeneratorLayer> interfaces = type == SupporLayerType::TopContact ?
+        organic_interface_layers(none, roofs) : organic_interface_layers(roofs, none);
+    if (beside_bottom)
+        interfaces.push_back(std::move(bottom));
+    organic_anchor_interfaces({&body, &lower, &upper}, interfaces, params, belt);
+    Polygons material;
+    for_each_extrusion_path(lower.support_fills, [&](const ExtrusionPath &path) {
+        append(material, organic_bead(path.as_polyline(), scale_(path.width)));
+    });
+    // What of the wall lies farther than half its width from the interface below.
+    double hanging = 0.;
+    for (const Polyline &run : diff_pl(Polylines{load}, offset(union_(material), scale_(.11), jtRound, SCALED_EPSILON)))
+        hanging += unscale<double>(run.length());
+    if (body_under || belt)
+        CHECK_THAT(hanging, Catch::Matchers::WithinAbs(0., 1e-6));
+    else
+        CHECK(lower.support_fills.entities.size() == 1);
+}
+
+TEST_CASE("Organic roofs carry none of their pattern down to the roof below", "[TreeSupport][Organic][Material][Regression]")
+{
+    // A wall 10 mm long stands on a line of the top interface of the layer below, which lies over another layer of top
+    // interface printing no line there. The roof prints its pattern whatever lies over it: the line holding the wall is
+    // no load of the roof below, which gets no anchor. So it is where a bottom interface lies elsewhere on the layer of
+    // the line, whose own pattern goes down.
+    const bool beside_bottom = GENERATE(false, true);
+    CAPTURE(beside_bottom);
+    DynamicPrintConfig settings = DynamicPrintConfig::full_print_config();
+    settings.set_deserialize_strict({{"enable_support", 1}, {"support_type", "tree(auto)"}, {"support_style", "organic"},
+        {"support_on_build_plate_only", 0}, {"layer_height", .1}, {"initial_layer_print_height", .1}});
+    Model model;
+    Print print;
+    init_print(std::vector<TriangleMesh>{make_cube(1., 1., .1)}, print, model, settings, nullptr, false);
+    PrintObject &object = *print.get_object(0);
+    object.slice();
+    SupportParameters params(object);
+    params.support_material_interface_flow = Flow(.4f, .1f, .4f);
+    params.top_interface_spacing = 2.5;
+    params.bottom_interface_spacing = 2.5;
+    SupportLayer &lowest = *object.add_support_layer(0, 0, .1, .4);
+    SupportLayer &lower  = *object.add_support_layer(1, 1, .1, .5);
+    SupportLayer &upper  = *object.add_support_layer(2, 2, .1, .6);
+    const Flow base(.2f, .1f, .4f), interface(.4f, .1f, .4f);
+    const Polyline line(Point::new_scale(0., 0.), Point::new_scale(10., 0.));
+    const Polygon  strip({ Point::new_scale(-.3, -.25), Point::new_scale(10.3, -.25), Point::new_scale(10.3, .25),
+        Point::new_scale(-.3, .25) });
+    extrusion_entities_append_paths(upper.support_fills.entities, Polylines{line}, erSupportMaterial, base.mm3_per_mm(), base.width(),
+        base.height());
+    extrusion_entities_append_paths(lower.support_fills.entities, Polylines{line}, erSupportMaterialInterface, interface.mm3_per_mm(),
+        interface.width(), interface.height());
+    SupportGeneratorLayer roof_upper, roof_lower, bottom;
+    for (auto [roof, z] : { std::make_pair(&roof_upper, .5), std::make_pair(&roof_lower, .4) }) {
+        roof->layer_type = SupporLayerType::TopInterface;
+        roof->print_z    = z;
+        roof->height     = .1;
+        roof->polygons   = { strip };
+    }
+    bottom.layer_type = SupporLayerType::BottomInterface;
+    bottom.print_z    = .5;
+    bottom.height     = .1;
+    bottom.polygons   = { Polygon({ Point::new_scale(50., 0.), Point::new_scale(51., 0.), Point::new_scale(51., 1.),
+        Point::new_scale(50., 1.) }) };
+    SupportGeneratorLayersPtr roofs{ &roof_upper, &roof_lower };
+    if (beside_bottom)
+        roofs.push_back(&bottom);
+    organic_anchor_interfaces({&lowest, &lower, &upper}, organic_interface_layers(roofs, {}), params);
+    CHECK(lowest.support_fills.entities.empty());
+    CHECK(lower.support_fills.entities.size() == 1);
 }
 
 TEST_CASE("Organic support loaded with its object warns of what stands on nothing as when generated", "[TreeSupport][Organic][Material][Regression]")
@@ -4762,6 +4884,74 @@ TEST_CASE("Model role flow changes refresh only Organic support with model roots
     }
 }
 
+TEST_CASE("Model path edits regenerate Organic support only where it stands on the model", "[TreeSupport][Organic][Regression]")
+{
+    using namespace organic_tdd;
+    // Trees under a plate 4 mm up, kept on the bed by two posts, stand on the bed, or on a pedestal 0.96 mm high under
+    // the plate. Another wall or another infill density changes the paths of the model, which the support standing on
+    // the bed never reads: it is kept, and generated again only where it stands on the pedestal. Fuzzy walls leave the
+    // slices by as much as their noise adds up to, and the support is generated again whatever it stands on.
+    const bool pedestal = GENERATE(false, true);
+    const bool fuzzy = GENERATE(false, true);
+    const auto [key, value] = GENERATE(table<std::string, std::string>({ { "wall_loops", "3" },
+        { "sparse_infill_density", "40%" } }));
+    CAPTURE(pedestal, fuzzy, key, value);
+    auto settings = config("default");
+    settings.set_deserialize_strict({{"layer_change_gcode", "G92 E0\n"}, {"layer_height", .2}, {"initial_layer_print_height", .2},
+        {"support_on_build_plate_only", 0}, {"wall_loops", 2}, {"sparse_infill_density", "15%"},
+        {"printable_area", "-40x-40,40x-40,40x40,-40x40"}, {"fuzzy_skin", fuzzy ? "external" : "none"}});
+    TriangleMesh mesh = make_cube(4., 4., .5);
+    mesh.translate(-2.f, -2.f, 4.f);
+    if (pedestal) {
+        TriangleMesh base = make_cube(24., 24., .96);
+        base.translate(-12.f, -12.f, 0.f);
+        mesh.merge(base);
+    }
+    for (float x : {-20.5f, 19.5f}) {
+        TriangleMesh post = make_cube(1., 1., 4.);
+        post.translate(x, -.5f, 0.f);
+        mesh.merge(post);
+    }
+    Model model;
+    Print print;
+    init_print(std::vector<TriangleMesh>{std::move(mesh)}, print, model, settings, nullptr, false);
+    const auto validation = print.validate();
+    INFO(validation.string);
+    REQUIRE(validation.string.empty());
+    print.process();
+    const PrintObject &object = *print.get_object(0);
+    REQUIRE(object.is_step_done(posSupportMaterial));
+    REQUIRE_FALSE(object.support_layers().empty());
+    settings.set_deserialize_strict({{key, value}});
+    print.apply(model, settings);
+    CHECK_FALSE(print.get_object(0)->is_step_done(posInfill));
+    CHECK(print.get_object(0)->is_step_done(posSupportMaterial) == ! (pedestal || fuzzy));
+    print.process();
+    CHECK(print.get_object(0)->is_step_done(posSupportMaterial));
+    CHECK_FALSE(print.get_object(0)->support_layers().empty());
+}
+
+TEST_CASE("Infill filament edits regenerate support printed with the filament at hand", "[TreeSupport][Regression]")
+{
+    // Support printed with the filament at hand merges its base and interface only while the object prints with one
+    // filament: another infill filament changes that, and the support is generated again. With its own filaments, it is
+    // kept.
+    const int support_filament = GENERATE(0, 1);
+    CAPTURE(support_filament);
+    auto settings = multifilament_config(2, {{"filament_map_mode", "Manual"}, {"filament_map", "1,2"},
+        {"enable_support", 1}, {"support_type", "normal(auto)"}, {"support_filament", support_filament},
+        {"support_interface_filament", support_filament}});
+    Model model;
+    Print print;
+    init_print(std::vector<TriangleMesh>{make_cube(8., 8., 1.)}, print, model, settings, nullptr, false);
+    print.process();
+    REQUIRE(print.get_object(0)->is_step_done(posSupportMaterial));
+    settings.set_deserialize_strict({{"sparse_infill_filament_id", 2}});
+    print.apply(model, settings);
+    CHECK_FALSE(print.get_object(0)->is_step_done(posInfill));
+    CHECK(print.get_object(0)->is_step_done(posSupportMaterial) == (support_filament != 0));
+}
+
 TEST_CASE("Organic support footing follows delivered body and first layer material", "[TreeSupport][Organic][Material][Regression]")
 {
     const std::string key = GENERATE("support_flow_ratio", "first_layer_flow_ratio");
@@ -4937,6 +5127,7 @@ TEST_CASE("Changes to the model paths regenerate only Organic support that may s
 {
     // Organic cleanup and its warning read the paths printed on the model below the support. The other styles, and
     // Organic support on the build plate only, do not: a change of the walls or the infill leaves their support as it is.
+    // Support under a plate 4 mm up stands on a pedestal 0.96 mm high, two posts keeping the plate on the bed.
     const int kind = GENERATE(0, 1, 2, 3); // normal, tree default (Organic), Organic, Tree Slim
     const bool plate_only = GENERATE(false, true);
     // Enforced support layers generate support with the support itself off.
@@ -4947,15 +5138,30 @@ TEST_CASE("Changes to the model paths regenerate only Organic support that may s
     auto settings = organic_tdd::config("default");
     settings.set_deserialize_strict({{"support_type", kind == 0 ? "normal(auto)" : "tree(auto)"},
         {"support_style", kind == 2 ? "organic" : kind == 3 ? "tree_slim" : "default"}, {"support_on_build_plate_only", plate_only},
-        {"enable_support", !enforced}, {"enforce_support_layers", enforced ? 5 : 0}});
+        {"enable_support", !enforced}, {"enforce_support_layers", enforced ? 30 : 0},
+        {"printable_area", "-40x-40,40x-40,40x40,-40x40"}});
+    TriangleMesh mesh = make_cube(24., 24., .96), plate = make_cube(4., 4., .5);
+    mesh.translate(-12.f, -12.f, 0.f);
+    plate.translate(-2.f, -2.f, 4.f);
+    mesh.merge(plate);
+    for (float x : {-20.5f, 19.5f}) {
+        TriangleMesh post = make_cube(1., 1., 4.);
+        post.translate(x, -.5f, 0.f);
+        mesh.merge(post);
+    }
     Model model;
     Print print;
-    init_print(std::vector<TriangleMesh>{make_cube(4., 4., .5)}, print, model, settings, nullptr, false);
+    init_print(std::vector<TriangleMesh>{std::move(mesh)}, print, model, settings, nullptr, false);
     print.process();
     REQUIRE(print.get_object(0)->is_step_done(posSupportMaterial));
+    // Enforced layers that reach no overhang, and support on the build plate only under the plate, generate none.
+    const bool none = print.get_object(0)->support_layers().empty();
+    if ((kind == 1 || kind == 2) && ! plate_only && ! enforced)
+        REQUIRE_FALSE(none);
     settings.set_deserialize_strict({{std::get<0>(change), std::get<1>(change)}});
     print.apply(model, settings);
-    const bool kept = kind == 0 || kind == 3 || plate_only;
+    // Support that is not there reads nothing of the model.
+    const bool kept = kind == 0 || kind == 3 || plate_only || none;
     CHECK(print.get_object(0)->is_step_done(posSupportMaterial) == kept);
     // The brim and the lift read the support and the overhangs it finds: both follow it.
     if (!kept) {

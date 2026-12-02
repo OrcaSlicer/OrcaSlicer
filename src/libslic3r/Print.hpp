@@ -557,6 +557,8 @@ public:
     };
     const OrganicSupportHeights& organic_support_heights() const { return m_organic_support_heights; }
     void         set_organic_support_heights(OrganicSupportHeights heights) { m_organic_support_heights = std::move(heights); }
+    // Whether the cleanup of the Organic support read the paths of the model, see remove_floating_support_crumbs().
+    void         set_organic_support_read_model(bool read) { m_organic_support_read_model = read; }
 
     // BBS: Boundingbox of the first layer
     BoundingBox                 firstLayerObjectBrimBoundingBox;
@@ -734,6 +736,8 @@ private:
 
     PrintObject*                            m_shared_object{ nullptr };
     OrganicSupportHeights                   m_organic_support_heights;
+    // Until the support of this object is generated, and when it is loaded or shared, assumed read.
+    bool                                    m_organic_support_read_model { true };
 
     // Belt printer: global Z offset applied to this object's layers for shear positioning.
     double                                  m_belt_global_z_offset { 0.0 };

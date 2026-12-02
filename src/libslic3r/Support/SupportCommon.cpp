@@ -1633,8 +1633,8 @@ void generate_support_toolpaths(
     const SupportGeneratorLayersPtr     &interface_layers,
     const SupportGeneratorLayersPtr     &base_interface_layers)
 {
-    const auto organic_bottom_layers = support_params.support_style == smsTreeOrganic ?
-        organic_bottom_interface_layers(interface_layers) : std::vector<SupportGeneratorLayer>();
+    const auto organic_interfaces = support_params.support_style == smsTreeOrganic ?
+        organic_interface_layers(interface_layers, top_contacts) : std::vector<SupportGeneratorLayer>();
     // loop_interface_processor with a given circle radius.
     LoopInterfaceProcessor loop_interface_processor(1.5 * support_params.support_material_interface_flow.scaled_width());
     loop_interface_processor.n_contact_loops = config.support_interface_loop_pattern.value ? 1 : 0;
@@ -2340,7 +2340,8 @@ void generate_support_toolpaths(
     });
 
     if (support_params.support_style == smsTreeOrganic)
-        organic_anchor_bottom_interfaces(support_layers, organic_bottom_layers, support_params);
+        organic_anchor_interfaces(support_layers, organic_interfaces, support_params,
+            std::abs(slicing_params.belt_floor_shear_factor) > EPSILON);
 
 #ifndef NDEBUG
     struct Test {

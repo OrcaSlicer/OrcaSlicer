@@ -354,7 +354,8 @@ layer bridges between what it passes over, not between what lies within reach of
 it: a line running along the gap between two bodies passes over neither. So every
 line of it is to touch the material below, by half a line, at least every span of
 a line across the gap of the base, and its ends are to rest on it, a stretch ending
-in the air no longer than a line. The gap of the base is the spacing of the lines of
+in the air no longer than half a line: farther out, a bead would start or end
+in the air. The gap of the base is the spacing of the lines of
 a filled base pattern. A hollow base lays no lines, and the base pattern spacing
 sets nothing of its gap: that grows with the line, as everything of the trees
 does, and with the layer height, seven layer heights but no less than one line
@@ -394,8 +395,8 @@ hangs as a line does: a loop
 running along a gap between two bodies passes over neither, though every point of
 it lies within reach of them. A loop also bends, and a bend of a bead over nothing
 hangs, so a stretch of a loop that bends away from the line between its ends by
-more than a line is to be no longer than a line, as one ending in the air. Where a
-line or a loop hangs, the top layers of the bodies
+more than a line is to be no longer than half a line, as one ending in the air.
+Where a line or a loop hangs, the top layers of the bodies
 near it widen going up
 by the branch angle, by half a line a layer at most, the overhang a wall prints
 over the wall below it, over as many layers as they need, up to two and a half
@@ -415,8 +416,17 @@ rest on it: its top a Z distance below widened by the XY distance, so that on a
 slope a body beside it stands on it, not the collision of the layer, which holds
 the gaps around the model, the model within the Z distances and the support
 blockers; a body standing on none of them, or with no layer right below it,
-widens as it is. The side a body leans to moves by the lean already, so that it
-gains that much less a layer. Where the flare unclipped would hold the interface
+widens as it is. A piece of a body narrower than half a line, a sliver as a cut
+leaves along another, prints nothing: it is no such body, nor is a body that
+stands on such pieces only, the layer widening near them only as far as what
+prints below reaches, and such a piece holds up nothing of the layer above.
+On the bed the first layer grows by its expansion, its pieces together and kept
+off the model and the gap round it, and prints in lines of its own, its sheath
+half of one in from the outline, so a piece of it prints where it grows to room
+for a first-layer line.
+The side a body leans to moves by the lean already, so that it
+gains that much less a layer.
+Where the flare unclipped would hold the interface
 but it then hangs, the bodies widen by a step more, a layer lower down, or as
 many as the step holds moves of the branch angle, up to the widest, keeping, of
 the flares whose steps pay for themselves, the one that
@@ -601,20 +611,27 @@ passing over a bead of its own layer ploughs it, at coarse layers into the part.
 The intermediate layers of a raft print these inner loops too, with the same
 clipping and splicing as the body layers above, after accounting for the raft
 material already printed on their layer.
-Bottom interfaces may be sparse. Their contours reserve material ownership,
-but the spaces between their lines cannot carry a tree. Once the paths are
-known, a base path with no contact below, or a run of one hanging past the lines
-of the pattern farther than their spacing, receives a local interface path inside
-the permitted bottom-interface area. It uses the interface flow and stays clear
-  of material already printed. Where the projected axis cannot fit, a straight
-  bead or an axis through the remaining legal space can carry the edge of the
-  load. With a wider interface flow, parallel beads are planned together and
-  accepted only if they hold every remaining stem; choosing one stem's footing
-  first can occupy the only space for its neighbour. Anchoring and floating-island cleanup use the same bead footprint with
-  round ends. The load is carried down through consecutive bottom-interface layers by
-the actual interface paths touching it. The rest of the sparse pattern stays as
-selected. This also supplies a root when the pattern misses a whole small
-bottom-interface island.
+Bottom interfaces may be sparse. Their contours reserve material ownership, but
+the spaces between their lines cannot carry a tree. Once the paths are known, a
+base path with no contact below, or a run of one hanging past the lines of the
+pattern farther than their spacing, receives a local interface path inside the
+permitted bottom-interface area. It uses the interface flow and stays clear of
+material already printed. Where the projected axis cannot fit, a straight bead
+or an axis through the remaining legal space can carry the edge of the load.
+With a wider interface flow, parallel beads are planned together and accepted
+only if they hold every remaining stem; choosing one stem's footing first can
+occupy the only space for its neighbour. Anchoring and floating-island cleanup
+use the same bead footprint with round ends. The load is carried down through
+consecutive bottom-interface layers by the actual interface paths touching it.
+The rest of the sparse pattern stays as selected. This also supplies a root when
+the pattern misses a whole small bottom-interface island. Roofs may be sparse
+too, and a body over a roof receding going up stands its wall on what the
+generator took for solid: the top interfaces and the top contacts are anchored
+the same way, with the spacing of their own lines. A roof prints its pattern
+whatever lies over it and holds the roof over it, so only the anchors laid on it
+carry their loads down. A load standing on the paths beneath it at every point
+of its axis, within reach of the nearest of them, is only carried down, which
+spares a layer the unions most layers do not need.
 A loop shorter than a line is a dot and is left out, so a part of a tree that
 would print one is not grown at all, and what stands on it gets trees under it
 instead: left out only when printed, it would leave the loops above it standing
@@ -640,7 +657,12 @@ inside it, and it narrows going down by the branch angle into them, a gap
 between them opening from its mouth as it narrows. Kept whole straight down to
 the bed it would stand the trees up as pillars. It stays away from the model on
 its layer and below it, as the body stands beside the model rather than on it.
-On a belt, whose floor slopes, a body is not kept whole.
+Where the trunks lean apart going down faster than the body narrows, it would
+end in the air between them: a part of it that touches no trunk of its layer
+and stands on nothing below is not kept, nor what stands on that alone, up to
+where it touches the trunks; one that reaches the bed or meets the trunks again
+lower down stays, and so does one ending over the first layer as it grows on the
+bed. On a belt, whose floor slopes, a body is not kept whole.
 
 The bodies keep their distance from the model on each layer alone. Where the
 model narrows going up, a body would move into the room it leaves at once, by
@@ -656,8 +678,30 @@ support may not rest on the model, a body widens over the model of the layers
 below by the branch angle only, as the trees lean. Elsewhere it keeps half a
 line: the branches of a tree splitting going up move apart by more than the
 branch angle, and cut, would leave their tops in the air. A body standing on
-none of them is left to the checks below. On a belt a body is not limited
-either.
+none of them is left to the checks below, but where the support may not rest
+on the model, a part over the model of the layers below that touches neither
+the layer below nor its roofs stands on nothing at all, as the bottom of a
+branch that the model cut short does. Up to where it joins a body that stands
+on something, the paths would leave it out layer by layer and print the layer
+that joins it over nothing. So it is dropped, with all that stands on it alone,
+but where that holds a roof of its own, or the model over it with no interface
+between: the paths keep that too, and the warning tells of its bottom. The model
+a part meets in the gap round the model of its own layer is the wall the gap
+goes round, and holds nothing. The branches are drawn the least distance from
+the model, so a tip may lie in that gap under a ledge, told from the wall by the
+model with the least distance: the ledge comes out over it by more than a step,
+which a wall leaning out by less does not, going up as the walls of the bodies
+do. A column is kept as well where the end of a top of it that nothing lies over
+comes within half a line and a step of a roof beside it, as far as the top of a
+body widens to a roof over the layer;
+a body over a spur of it, or over its far end, does not join it there. Where it
+goes on up past the layers of bodies, what lies over it is not known, and it is
+kept too. A column kept is support as any other, so the layers from its lowest
+up are limited again, keeping it: a body joining it or standing on it reaches
+from it, and from a strip beside it too where that prints a bead, half a line
+wide at least, in a hollow body. A body over a part dropped does not reach from
+it; over such a part and a strip, it keeps within reach of the strip. On a belt
+a body is not limited either.
 
 A hollow body is walls only, so a wall that goes in by more than half a line
 prints over the inside of the body below, and at layers lower than a sixth of a
@@ -818,4 +862,9 @@ objects with model roots and a zero-flow Scarf region.
 Changing model perimeters, infill, ironing, Z contouring, role flow ratios or
 fixed nozzle/volume assignments
 invalidates Organic support with model roots so that cleanup and warnings are
-refreshed on a repeated slice.
+refreshed on a repeated slice. Changing perimeters, infill, ironing or Z
+contouring keeps the support when its cleanup looked for no model footing where
+the model's slices lie within a support line of it: model paths keep within the
+slices, so other ones cannot change it. Contoured paths leave their layer's
+height and fuzzy walls the slices, by as much as their noise adds up to: with Z
+contouring or fuzzy skin any look at the model counts.
