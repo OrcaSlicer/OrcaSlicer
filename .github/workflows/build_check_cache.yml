@@ -43,6 +43,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
         with:
+          persist-credentials: false
           lfs: 'false'
           # The wait check compares the merge commit with its first parent.
           fetch-depth: ${{ startsWith(inputs.os, 'macos-') && 2 || 1 }}
@@ -112,6 +113,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
         with:
+          persist-credentials: false
           sparse-checkout: scripts/ci_deps_cache.sh
           sparse-checkout-cone-mode: false
 
@@ -153,6 +155,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
         with:
+          persist-credentials: false
           sparse-checkout: scripts/ci_macos_admission.py
           sparse-checkout-cone-mode: false
 
@@ -197,4 +200,3 @@ jobs:
       compiler: ${{ inputs.compiler }}
       build-deps-only: ${{ inputs.build-deps-only }}
       force-build: ${{ inputs.force-build }}
-    secrets: inherit
