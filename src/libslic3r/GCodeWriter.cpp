@@ -1,4 +1,6 @@
 #include "GCodeWriter.hpp"
+#include "GCode/FirmwareDialect.hpp"
+#include "Machine.hpp"
 #include "Config.hpp"
 #include "Extruder.hpp"
 #include "Geometry.hpp"
@@ -596,45 +598,16 @@ std::string GCodeWriter::set_junction_deviation(double junction_deviation){
     return gcode.str();
 }
 
+const FirmwareDialect &GCodeWriter::dialect() const
+{
+    return firmware_dialect(config.gcode_flavor.value, Machine::from_bambu_flag(m_is_bbl_printers));
+}
+
 std::string GCodeWriter::set_pressure_advance(double pa, int tool) const
 {
-    std::ostringstream gcode;
     if (pa < 0)
-        return gcode.str();
-    if (m_is_bbl_printers) {
-        // SoftFever: set L1000 to use linear model
-        gcode << "M900 K" << std::setprecision(4) << pa << " L1000 M10 ; Override pressure advance value\n";
-    } else if (FLAVOR_IS(gcfKlipper)) {
-        // Klipper routes PA by extruder name, not active tool.
-        // Convention: first extruder is "extruder", subsequent are "extruder1", "extruder2", etc.
-        gcode << "SET_PRESSURE_ADVANCE ADVANCE=" << std::setprecision(4) << pa;
-        if (tool > 0)
-            gcode << " EXTRUDER=extruder" << tool;
-        else if (tool == 0)
-            gcode << " EXTRUDER=extruder";
-        gcode << "; Override pressure advance value\n";
-    } else if (FLAVOR_IS(gcfRepRapFirmware)) {
-        // RRF: M572 D<n> targets a specific extruder; a bare M572 applies to whatever tool is
-        // currently selected and errors when there isn't one. Callers with no tool index keep
-        // the historical D0 rather than the bare form: PA would otherwise depend on
-        // tool-selection state for every RRF user, none of whom are asking for IMEX.
-        gcode << "M572 D" << (tool >= 0 ? tool : 0)
-              << " S" << std::setprecision(4) << pa << "; Override pressure advance value\n";
-    } else if (FLAVOR_IS(gcfRepetier)) {
-        // Repetier M233: X is quadratic (K), Y is linear (L).
-        // Applying the value to both parameters simultaneously.
-        gcode << "M233 X" << std::setprecision(4) << pa << " Y" << std::setprecision(4) << pa << " ; Override pressure advance value\n";
-    } else if (FLAVOR_IS(gcfMarlinFirmware)) {
-        // Marlin 2.x supports T parameter for per-extruder LA
-        gcode << "M900 K" << std::setprecision(4) << pa;
-        if (tool >= 0)
-            gcode << " T" << tool;
-        gcode << "; Override pressure advance value\n";
-    } else {
-        // Marlin Legacy and everything else: single-extruder M900, no tool parameter
-        gcode << "M900 K" << std::setprecision(4) << pa << "; Override pressure advance value\n";
-    }
-    return gcode.str();
+        return std::string();
+    return dialect().set_pressure_advance(pa, tool);
 }
 
 // Orca: input shaping support
@@ -755,16 +728,10 @@ std::string GCodeWriter::enable_power_loss_recovery(PowerLossRecoveryMode mode)
     if (mode == PowerLossRecoveryMode::PrinterConfiguration)
         return std::string();
 
-    const bool enable = mode == PowerLossRecoveryMode::Enable;
-
-    if (m_is_bbl_printers) {
-        gcode << "M1003 S" << (enable ? "1" : "0");
-    }
-    else if (FLAVOR_IS(gcfMarlinFirmware)) {
-        gcode << "M413 S" << (enable ? "1" : "0");
-    } else {
+    const std::string command = dialect().set_power_loss_recovery(mode == PowerLossRecoveryMode::Enable);
+    if (command.empty())
         return std::string();
-    }
+    gcode << command;
     if (GCodeWriter::full_gcode_comment) gcode << " ; set Power-loss Recovery";
     gcode << "\n";
     return gcode.str();

@@ -22,6 +22,8 @@
 
 namespace Slic3r {
 
+class FirmwareDialect;
+
 
 class GCodeWriter {
 public:
@@ -162,6 +164,8 @@ public:
     const bool is_bbl_printers() const {return m_is_bbl_printers;}
     void set_is_first_layer(bool bval) { m_is_first_layer = bval; }
     GCodeFlavor get_gcode_flavor() const { return config.gcode_flavor; }
+    // How this writer's firmware spells its commands, with the machine family's overrides.
+    const FirmwareDialect &dialect() const;
     void invalidate_acceleration() { m_last_acceleration = 0; m_last_travel_acceleration = 0; }
     void invalidate_jerk() { m_last_jerk = 0; }
 

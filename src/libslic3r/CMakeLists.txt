@@ -273,8 +273,12 @@ set(lisbslic3r_sources
     GCode/TimelapsePosPicker.hpp
     GCode.cpp
     GCode/ExtrusionProcessor.hpp
+    GCode/BambuDialect.cpp
+    GCode/BambuDialect.hpp
     GCode/FanMover.cpp
     GCode/FanMover.hpp
+    GCode/FirmwareDialect.cpp
+    GCode/FirmwareDialect.hpp
     GCode/GCodeProcessor.cpp
     GCode/GCodeProcessor.hpp
     GCode/GCodeStatistics.cpp
