@@ -525,9 +525,7 @@ std::string GCodeWriter::set_input_shaping(char axis, float damp, float freq, st
 
 std::string GCodeWriter::reset_e(bool force)
 {
-    if (FLAVOR_IS(gcfMach3)
-        || FLAVOR_IS(gcfMakerWare)
-        || FLAVOR_IS(gcfSailfish))
+    if (!dialect().resets_e())
         return "";
 
     if (m_curr_extruder_id!=-1 && m_curr_filament_extruder[m_curr_extruder_id] != nullptr) {
@@ -1288,7 +1286,7 @@ std::string GCodeWriter::_retract(double length, double restart_extra, const std
     std::string gcode;
     if (double dE = filament()->retract(length, restart_extra);  !is_zero(dE)) {
         if (this->config.use_firmware_retraction) {
-            gcode = FLAVOR_IS(gcfMachinekit) ? "G22 ; retract\n" : "G10 ; retract\n";
+            gcode = dialect().firmware_retract() + " ; retract\n";
         }
         else {
             // BBS
@@ -1302,8 +1300,8 @@ std::string GCodeWriter::_retract(double length, double restart_extra, const std
         }
     }
 
-    if (FLAVOR_IS(gcfMakerWare))
-        gcode += "M103 ; extruder off\n";
+    if (const std::string off = dialect().extruder_off(); !off.empty())
+        gcode += off + " ; extruder off\n";
 
     return gcode;
 }
@@ -1312,12 +1310,12 @@ std::string GCodeWriter::unretract(float extra_retract)
 {
     std::string gcode;
 
-    if (FLAVOR_IS(gcfMakerWare))
-        gcode = "M101 ; extruder on\n";
+    if (const std::string on = dialect().extruder_on(); !on.empty())
+        gcode = on + " ; extruder on\n";
 
     if (double dE = filament()->unretract(); !is_zero(dE)) {
         if (this->config.use_firmware_retraction) {
-            gcode += FLAVOR_IS(gcfMachinekit) ? "G23 ; unretract\n" : "G11 ; unretract\n";
+            gcode += dialect().firmware_unretract() + " ; unretract\n";
             gcode += this->reset_e();
         }
         else {
