@@ -296,6 +296,44 @@ const char* newer_prerelease_release_json()
     ])JSON";
 }
 
+// The 2.7.0 alpha was published without the release page's prerelease checkbox, so only
+// its tag says what it is.
+const char* unflagged_prerelease_release_json()
+{
+    return R"JSON([
+        {
+            "tag_name": "v2.6.0",
+            "prerelease": false,
+            "html_url": "https://example.invalid/releases/v2.6.0",
+            "body": "2.6.0",
+            "updated_at": "2026-11-20T10:00:00Z",
+            "assets": [
+                {
+                    "name": "OrcaSlicer_Windows_Installer_V2.6.0_x64.exe",
+                    "browser_download_url": "https://example.invalid/OrcaSlicer_Windows_Installer_V2.6.0_x64.exe",
+                    "digest": "sha256:2600",
+                    "size": 400
+                }
+            ]
+        },
+        {
+            "tag_name": "v2.7.0-alpha",
+            "prerelease": false,
+            "html_url": "https://example.invalid/releases/v2.7.0-alpha",
+            "body": "2.7.0 alpha",
+            "updated_at": "2026-12-02T09:00:00Z",
+            "assets": [
+                {
+                    "name": "OrcaSlicer_Windows_Installer_V2.7.0-alpha_x64.exe",
+                    "browser_download_url": "https://example.invalid/OrcaSlicer_Windows_Installer_V2.7.0-alpha_x64.exe",
+                    "digest": "sha256:2700alpha",
+                    "size": 410
+                }
+            ]
+        }
+    ])JSON";
+}
+
 // v2.3.2-rc shipped its assets with the suffix spelled in upper case.
 const char* mixed_case_asset_release_json()
 {
@@ -576,6 +614,18 @@ TEST_CASE("Stable never offers a prerelease that outranks every final release", 
 
     CHECK(candidate.available);
     CHECK(candidate.version == "2.6.0");
+}
+
+TEST_CASE("Stable never offers a prerelease whose release flag was not set", "[UpdateChannel]")
+{
+    // The tag alone says what it is: a checkbox ticked by hand must not be what keeps an alpha
+    // away from Stable.
+    const UpdateCandidate candidate = resolve_update(unflagged_prerelease_release_json(), UpdateChannel::Stable, "",
+                                                     "", "2.5.0", "", InstallFlavour::WindowsInstaller, "x86_64");
+
+    CHECK(candidate.available);
+    CHECK(candidate.version == "2.6.0");
+    CHECK(candidate.asset.name == "OrcaSlicer_Windows_Installer_V2.6.0_x64.exe");
 }
 
 TEST_CASE("The pre-release channel offers nothing when the running build is the final release", "[UpdateChannel]")

@@ -354,10 +354,13 @@ UpdateCandidate resolve_update(const std::string& releases_json,
         for (const auto& entry : releases) {
             if (!entry.is_object())
                 continue;
-            if (channel == UpdateChannel::Stable && bool_field(entry, "prerelease"))
-                continue;
             Semver parsed;
             if (!parse_tag_version(string_field(entry, "tag_name"), parsed))
+                continue;
+            // Stable never offers a prerelease, whichever way the entry says so. The flag is one
+            // checkbox on the release page and is often missed, while the version suffix is what
+            // channel_of_version() reads everywhere else.
+            if (channel == UpdateChannel::Stable && (bool_field(entry, "prerelease") || parsed.prerelease() != nullptr))
                 continue;
             if (!have_best || parsed > best) {
                 best      = parsed;
