@@ -1032,6 +1032,9 @@ void PrintObject::generate_support_material(bool with_belt_brim)
             this->_generate_support_material();
             m_print->throw_if_canceled();
         }
+        // No support stands on anything the paths of the model could change.
+        if (m_support_layers.empty())
+            m_organic_support_read_model = false;
         // Orca: the tree support collision/avoidance caches and support nodes are only used while this step runs
         // (detect_overhangs() rebuilds them from scratch), so don't keep them resident until the next slice.
         this->clear_tree_support_preview_cache();
@@ -1387,6 +1390,7 @@ void PrintObject::clear_support_layers()
     // invalidate-without-rerun would leave stale bands (and stale prologue Zs)
     // behind.  Unconditional: unlike support layers it is never shared.
     this->clear_belt_brim();
+    m_organic_support_read_model = true;
 }
 
 // Belt brim ------------------------------------------------------------------
@@ -1729,10 +1733,6 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "bottom_surface_expansion_margin"
             || opt_key == "bottom_surface_expansion_direction"
             || opt_key == "minimum_sparse_infill_area"
-            || opt_key == "sparse_infill_filament_id"
-            || opt_key == "internal_solid_filament_id"
-            || opt_key == "top_surface_filament_id"
-            || opt_key == "bottom_surface_filament_id"
             || opt_key == "sparse_infill_line_width"
             || opt_key == "skin_infill_line_width"
             || opt_key == "skeleton_infill_line_width"
@@ -1773,6 +1773,12 @@ bool PrintObject::invalidate_state_by_config_options(
             // Orca: regions differing in it no longer share a sparse infill fill.
             || opt_key == "sparse_infill_flow_ratio") {
             steps.emplace_back(posInfill);
+            // A sparse infill delivering nothing is no footing of Organic support, as with the other flow ratios below.
+            if (opt_key == "sparse_infill_flow_ratio" && ! m_config.support_on_build_plate_only &&
+                flow_ratio_zero_changed(old_config.option(opt_key), new_config.option(opt_key)) &&
+                this->has_support_material() && is_tree(m_config.support_type) && m_config.support_style != smsTreeSlim &&
+                m_config.support_style != smsTreeStrong && m_config.support_style != smsTreeHybrid)
+                steps.emplace_back(posSupportMaterial);
         } else if (opt_key == "sparse_infill_pattern"
                    || opt_key == "adaptive_infill_mode"
                    || opt_key == "adaptive_infill_interior_density"
@@ -1794,6 +1800,16 @@ bool PrintObject::invalidate_state_by_config_options(
                    || opt_key == "infill_lock_depth"
                    || opt_key == "skin_infill_depth") {
             steps.emplace_back(posPrepareInfill);
+        } else if (
+               opt_key == "sparse_infill_filament_id"
+            || opt_key == "internal_solid_filament_id"
+            || opt_key == "top_surface_filament_id"
+            || opt_key == "bottom_surface_filament_id") {
+            steps.emplace_back(posPrepareInfill);
+            // Support printed with the filament at hand merges its base and interface only where the object prints with
+            // one filament, see SupportParameters::can_merge_support_regions.
+            if (m_config.support_filament == 0 || m_config.support_interface_filament == 0)
+                steps.emplace_back(posSupportMaterial);
         } else if (opt_key == "sparse_infill_density") {
             // One likely wants to reslice only when switching between zero infill to simulate boolean difference (subtracting volumes),
             // normal infill and 100% (solid) infill.
@@ -1987,8 +2003,10 @@ bool PrintObject::invalidate_step(PrintObjectStep step)
 	bool invalidated = Inherited::invalidate_step(step);
 
     // Organic cleanup and warnings use the model's printed footing. Regenerate support when that
-    // material changes; the other tree styles do not depend on model extrusion paths.
+    // material changes; the other tree styles do not depend on model extrusion paths, nor does a cleanup that never
+    // read them, where all the support stood on support or the bed.
     if ((step == posPerimeters || step == posPrepareInfill || step == posInfill || step == posIroning || step == posContouring) &&
+        m_organic_support_read_model &&
         this->has_support_material() && ! m_config.support_on_build_plate_only && is_tree(m_config.support_type) &&
         m_config.support_style != smsTreeSlim && m_config.support_style != smsTreeStrong && m_config.support_style != smsTreeHybrid) {
         // As invalidate_step(posSupportMaterial), which would also invalidate the slicing parameters, here unchanged.
