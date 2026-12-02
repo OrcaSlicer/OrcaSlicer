@@ -3330,6 +3330,10 @@ void TabPrint::build()
         optgroup->append_single_option_line("enable_support", "support_settings_support");
         optgroup->append_single_option_line("support_type", "support_settings_support#type");
         optgroup->append_single_option_line("support_style", "support_settings_support#style");
+        optgroup->append_single_option_line("perforation_stub_length", "support_settings_support#style");
+        optgroup->append_single_option_line("perforation_gap_length", "support_settings_support#style");
+        optgroup->append_single_option_line("perforation_neck_width", "support_settings_support#style");
+        optgroup->append_single_option_line("perforation_row_pitch", "support_settings_support#style");
         optgroup->append_single_option_line("support_threshold_angle", "support_settings_support#threshold-angle");
         optgroup->append_single_option_line("support_threshold_overlap", "support_settings_support#threshold-overlap");
         optgroup->append_single_option_line("raft_first_layer_density", "support_settings_support#initial-layer-density");

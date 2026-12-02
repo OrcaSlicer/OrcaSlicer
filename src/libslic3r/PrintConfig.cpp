@@ -484,7 +484,8 @@ static t_config_enum_values s_keys_map_SupportMaterialStyle {
     { "organic",        smsTreeOrganic },
     { "tree_slim",      smsTreeSlim },
     { "tree_strong",    smsTreeStrong },
-    { "tree_hybrid",    smsTreeHybrid }
+    { "tree_hybrid",    smsTreeHybrid },
+    { "perforated",     smsPerforated }
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(SupportMaterialStyle)
 
@@ -7872,6 +7873,7 @@ void PrintConfigDef::init_fff_params()
     def->enum_values.push_back("tree_slim");
     def->enum_values.push_back("tree_strong");
     def->enum_values.push_back("tree_hybrid");
+    def->enum_values.push_back("perforated");
     def->enum_labels.push_back(L("Default (Grid/Organic)"));
     def->enum_labels.push_back(L("Grid"));
     def->enum_labels.push_back(L("Snug"));
@@ -7879,9 +7881,46 @@ void PrintConfigDef::init_fff_params()
     def->enum_labels.push_back(L("Tree Slim"));
     def->enum_labels.push_back(L("Tree Strong"));
     def->enum_labels.push_back(L("Tree Hybrid"));
+    def->enum_labels.push_back(L("Perforated (breakaway)"));
 
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionEnum<SupportMaterialStyle>(smsDefault));
+
+    def = this->add("perforation_stub_length", coFloat);
+    def->label = L("Stub length");
+    def->category = L("Support");
+    def->tooltip = L("Length of one stub along the tear line. Used by the Perforated support style.");
+    def->sidetext = L("mm");
+    def->min = 0;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(1.5));
+
+    def = this->add("perforation_gap_length", coFloat);
+    def->label = L("Gap length");
+    def->category = L("Support");
+    def->tooltip = L("Free space between two neighbouring stubs on one tear line. Used by the Perforated support style.");
+    def->sidetext = L("mm");
+    def->min = 0;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0.6));
+
+    def = this->add("perforation_neck_width", coFloat);
+    def->label = L("Neck width");
+    def->category = L("Support");
+    def->tooltip = L("Width of a stub at the model contact, across the tear line. 0.4 mm is one line on a 0.4 mm nozzle. Used by the Perforated support style.");
+    def->sidetext = L("mm");
+    def->min = 0;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0.4));
+
+    def = this->add("perforation_row_pitch", coFloat);
+    def->label = L("Tear line pitch");
+    def->category = L("Support");
+    def->tooltip = L("Distance between neighbouring tear lines. Used by the Perforated support style.");
+    def->sidetext = L("mm");
+    def->min = 0;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(3.0));
 
     def = this->add("independent_support_layer_height", coBool);
     def->label = L("Independent support layer height");
