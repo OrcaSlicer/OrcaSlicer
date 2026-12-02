@@ -299,7 +299,7 @@ static const std::unordered_map<std::string, std::string> pre_family_model_map {
 
 // Orca: update_diff_values_to_child_config() only fills the parent's variant slots, so grow a printer
 // parent to the child's extruder count first.
-static void extend_parent_extruders_to_child(DynamicPrintConfig& parent_config, const DynamicPrintConfig& child_config, Preset::Type type)
+void extend_parent_extruders_to_child(DynamicPrintConfig& parent_config, const DynamicPrintConfig& child_config, Preset::Type type)
 {
     if (type != Preset::TYPE_PRINTER)
         return;
@@ -372,7 +372,7 @@ void extend_default_config_length(DynamicPrintConfig& config, const bool set_nil
 
 // Inherited per-variant printer vectors keep the parent's length; pad them up to this config's
 // variant count. Never truncates, so a longer child vector is left alone.
-static void pad_printer_variant_vectors(DynamicPrintConfig &config)
+void pad_printer_variant_vectors(DynamicPrintConfig &config)
 {
     const auto *variants = config.option<ConfigOptionStrings>("printer_extruder_variant");
     if (variants == nullptr || variants->values.empty())
@@ -3064,6 +3064,7 @@ std::pair<Preset*, bool> PresetCollection::load_external_preset(
         it = this->find_preset_renamed(original_name);
         found = it != m_presets.end();
     }
+    const bool found_by_name = found;
 
     t_config_option_keys keys;
     DynamicPrintConfig cfg = Preset::load_external_config(m_type, this->default_preset_for(combined_config).config, combined_config, different_settings_list,
@@ -3083,6 +3084,11 @@ std::pair<Preset*, bool> PresetCollection::load_external_preset(
             }
             return nullptr;
         }, &keys);
+    // A project stores no filament compatible lists and a process's only as print_compatible_printers, so cfg fills a missing list from the default or parent preset, which is not applied over an existing preset.
+    if (m_type == Preset::TYPE_FILAMENT || (m_type == Preset::TYPE_PRINT && found_by_name && !combined_config.has("compatible_printers")))
+        keys.erase(std::remove_if(keys.begin(), keys.end(),
+                                  [](const std::string &key) { return key == "compatible_printers" || key == "compatible_prints"; }),
+                   keys.end());
     std::string                 &inherits = Preset::inherits(cfg);
 
     //BBS: add config related logs
@@ -3183,6 +3189,9 @@ std::pair<Preset*, bool> PresetCollection::load_external_preset(
             // There is a profile with the same name already loaded. Should we update the "inherits" field?
             inherits = it->vendor ? it->name : it->inherits();
         }
+        // The new preset built from cfg copies compatible_printers and compatible_prints from the filament the project names, since the project does not store them.
+        if (m_type == Preset::TYPE_FILAMENT && found_by_name)
+            cfg.apply_only(it->config, {"compatible_printers", "compatible_prints"});
     }
 
     // The external preset does not match an internal preset, load the external preset.
