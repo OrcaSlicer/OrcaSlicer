@@ -23,6 +23,7 @@
 #include "slic3r/GUI/Widgets/TextInput.hpp"
 #include "libslic3r/Config.hpp"
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/Machine.hpp"
 #include "libslic3r/FilamentMixer.hpp"
 #include "slic3r/GUI/Widgets/StateColor.hpp"
 #include "libslic3r/ParameterUtils.hpp"
@@ -433,7 +434,7 @@ PlateSettingsDialog::PlateSettingsDialog(wxWindow* parent, const wxString& title
 
     auto &preset_bundle = *wxGetApp().preset_bundle;
     const auto &printer_config = preset_bundle.printers.get_edited_preset().config;
-    m_bed_type_choice->Enable(preset_bundle.is_bbl_vendor() || printer_config.opt_bool("support_multi_bed_types"));
+    m_bed_type_choice->Enable(Machine::resolve(printer_config).has_multiple_bed_types(printer_config));
 
     wxStaticText* m_bed_type_txt = new wxStaticText(this, wxID_ANY, _L("Bed type"));
     m_bed_type_txt->SetFont(Label::Body_14);

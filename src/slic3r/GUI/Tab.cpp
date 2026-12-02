@@ -4076,7 +4076,7 @@ void TabPrint::toggle_options()
 
     if (m_type == Preset::TYPE_PLATE) {
         const auto &printer_config = m_preset_bundle->printers.get_edited_preset().config;
-        toggle_option("curr_bed_type", m_preset_bundle->is_bbl_vendor() || printer_config.opt_bool("support_multi_bed_types"), -1,
+        toggle_option("curr_bed_type", Machine::resolve(printer_config).has_multiple_bed_types(printer_config), -1,
             _L("The selected printer does not support multiple bed types."));
     }
 
@@ -5782,7 +5782,7 @@ void TabFilament::toggle_options()
 
         bool support_multi_bed_types = std::find(bed_temp_keys.begin(), bed_temp_keys.end(), bed_temp_1st_layer_key) ==
                                            bed_temp_keys.end() ||
-                                       is_BBL_printer || printer_cfg.opt_bool("support_multi_bed_types");
+                                       Machine::resolve(printer_cfg).has_multiple_bed_types(printer_cfg);
 
         for (const auto& key : bed_temp_keys)
         {

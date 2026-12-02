@@ -1128,9 +1128,7 @@ void Sidebar::priv::layout_printer(bool isBBL, bool isDual)
     // ORCA show plate type combo box only when its supported
     PresetBundle &preset_bundle = *wxGetApp().preset_bundle;
     const auto& cfg = preset_bundle.printers.get_edited_preset().config;
-    // Orca: we use preset_bundle.is_bbl_vendor() instead of isBBL to determine if the plate type combo box should be shown
-    // ref: https://github.com/OrcaSlicer/OrcaSlicer/pull/11610#discussion_r2607411847
-    panel_printer_bed->Show(preset_bundle.is_bbl_vendor() || cfg.opt_bool("support_multi_bed_types"));
+    panel_printer_bed->Show(Machine::resolve(cfg).has_multiple_bed_types(cfg));
 
     extruder_dual_sizer->Show(isDual);
 
@@ -3852,10 +3850,9 @@ void Sidebar::update_all_preset_comboboxes(bool update_filament_combos)
     PresetBundle &preset_bundle = *wxGetApp().preset_bundle;
     const auto print_tech = preset_bundle.printers.get_edited_preset().printer_technology();
 
-    bool is_bbl_vendor = preset_bundle.is_bbl_vendor();
-
     auto p_mainframe = wxGetApp().mainframe;
     auto cfg = preset_bundle.printers.get_edited_preset().config;
+    const bool has_multiple_bed_types = Machine::resolve(cfg).has_multiple_bed_types(cfg);
     const bool use_printer_agents = wxGetApp().app_config->get_bool("use_printer_agents");
     const bool use_native_device_tab = preset_bundle.use_bbl_device_tab() || use_printer_agents;
 
@@ -3919,7 +3916,7 @@ void Sidebar::update_all_preset_comboboxes(bool update_filament_combos)
 
     //p->m_staticText_filament_settings->Update();
 
-    if (is_bbl_vendor || cfg.opt_bool("support_multi_bed_types")) {
+    if (has_multiple_bed_types) {
         p->combo_printer_bed->Enable();
         // Orca: don't update bed type if loading project
         if (!p->plater->is_loading_project()) {
@@ -3951,7 +3948,7 @@ void Sidebar::update_all_preset_comboboxes(bool update_filament_combos)
     }
 
     // ORCA Hide plate selector if not supported by printer
-    p->panel_printer_bed->Show(is_bbl_vendor || cfg.opt_bool("support_multi_bed_types"));
+    p->panel_printer_bed->Show(has_multiple_bed_types);
 
     // Update the print choosers to only contain the compatible presets, update the dirty flags.
     //BBS
@@ -10118,8 +10115,7 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                             if (bed_type_opt != nullptr) {
                                 BedType bed_type = (BedType)bed_type_opt->getInt();
                                 // update app config for bed type
-                                bool is_bbl_preset = preset_bundle->is_bbl_vendor();
-                                if (is_bbl_preset) {
+                                if (preset_bundle->machine().always_has_multiple_bed_types()) {
                                     AppConfig* app_config = wxGetApp().app_config;
                                     if (app_config)
                                         app_config->set("curr_bed_type", std::to_string(int(bed_type)));
@@ -16406,8 +16402,7 @@ void Plater::normalize_bed_types(bool multi_bed_changed)
 
     const auto &printer_config = preset_bundle.printers.get_edited_preset().config;
 
-    const bool supports_multiple_bed_types =
-        preset_bundle.is_bbl_vendor() || printer_config.opt_bool("support_multi_bed_types");
+    const bool supports_multiple_bed_types = Machine::resolve(printer_config).has_multiple_bed_types(printer_config);
     // Clear local overrides for single-bed printers.
     const bool overrides_reset = !supports_multiple_bed_types &&
         !p->partplate_list.check_all_plate_local_bed_type({});
