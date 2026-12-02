@@ -221,6 +221,10 @@ void GLGizmoTextureDisplacement::on_shutdown()
 {
     // The mode is the button's that opened the tool; the Texture tool's own button opens it plain.
     m_chroma_mode = false;
+    // Nothing of this session's card survives the tool: the next opening may be on another object, and
+    // an analysis window, a suggestion list or an armed eyedropper left over from here would act on it.
+    chroma_reset_object_state();
+    m_chroma_state_owner = ObjectID();
     // A blank plate the Image tool made and nobody chose a picture for is taken away with the tool.
     // After this pass: the gizmo is still closing, and deleting an object rebuilds the scene under it.
     if (const ObjectID blank = std::exchange(m_blank_plate_id, ObjectID()); blank.valid())
@@ -232,10 +236,18 @@ void GLGizmoTextureDisplacement::on_shutdown()
             for (size_t i = 0; i < objects.size(); ++i) {
                 if (objects[i]->id() != blank)
                     continue;
+                // Empty means a picture card still waiting for its picture, and nothing else: a picture
+                // chosen after all, or a plate already turned into something else - a flat tile has no
+                // texture layers left at all - is the user's work and stays.
+                bool waiting = false;
                 for (const ModelVolume *v : objects[i]->volumes)
-                    for (const TextureDisplacementLayer &l : v->texture_displacement_layers)
+                    for (const TextureDisplacementLayer &l : v->texture_displacement_layers) {
                         if (l.chroma_source)
                             return; // a picture was chosen after all
+                        waiting = waiting || l.chroma_enabled;
+                    }
+                if (!waiting || objects[i]->volumes.size() != 1)
+                    return;
                 Plater::TakeSnapshot snapshot(plater, _u8L("Remove the empty picture plate"));
                 plater->delete_object_from_model(i);
                 return;
@@ -1098,6 +1110,12 @@ void GLGizmoTextureDisplacement::update_from_model_object(bool first_update)
     }
 
     const ModelObject *mo = m_c->selection_info()->model_object();
+    // Another object is another stack: none of the last one's per-slot state applies to it. Keyed on
+    // the object rather than the volume, since a bake gives the volume a new id and keeps the picture.
+    if (const ObjectID owner = mo != nullptr ? mo->id() : ObjectID(); owner != m_chroma_state_owner) {
+        chroma_reset_object_state();
+        m_chroma_state_owner = owner;
+    }
     m_triangle_selectors.clear();
     // The base keeps the last mesh a fill tool hovered, and render_painter_gizmo() reads it as a hover that is
     // still on: a new set of selectors has none.
@@ -3213,6 +3231,15 @@ void GLGizmoTextureDisplacement::on_render_input_window(float x, float y, float 
                 // are not decisions - they follow the stack by themselves (see chroma_settle()).
                 chroma_follow_filaments(layer);
                 chroma_follow_face(layer);
+                // A card with a picture and a stack but no prediction - a project just opened, or another
+                // object just selected - has nothing to show until something solves it. No edit is going
+                // to come along and ask, so the card asks for itself, once.
+                if (const size_t s = size_t(layer.slot); s < TEXTURE_DISPLACEMENT_MAX_LAYERS && layer.chroma_source &&
+                    !layer.chroma.bands.empty() && !m_chroma_preview[s] && !m_chroma_solve_running[s] &&
+                    m_chroma_settle_at[s] == 0 && !m_chroma_plate_running[s] && !m_chroma_auto_solved[s]) {
+                    m_chroma_auto_solved[s] = true;
+                    chroma_touch(layer.slot);
+                }
                 chroma_settle(layer);
                 render_chroma_card(layer, card_pad, card_content_w);
             } else {

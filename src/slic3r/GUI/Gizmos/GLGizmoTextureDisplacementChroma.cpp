@@ -18,6 +18,7 @@
 #include <boost/log/trivial.hpp>
 
 #include "ColorSpaceConvert.hpp"
+#include "libslic3r/LocalesUtils.hpp"
 #include "libslic3r/AABBTreeIndirect.hpp"
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/Color.hpp"
@@ -958,7 +959,8 @@ void GLGizmoTextureDisplacement::chroma_set_frame(int slot, const ChromaFramePic
             plate.frame.outline = std::move(loop);
             plate.frame.shape   = ChromaFrame::Shape::Outline;
         } else
-            show_error(nullptr, _u8L("Could not read a closed outline from that SVG."));
+            show_error(nullptr, _u8L("Could not read an outline from that SVG. The plate is cut to the largest "
+                                     "filled shape in the file, and none was found."));
     }
 
     m_chroma_plate_dirty[size_t(slot)] = true;
@@ -1092,6 +1094,10 @@ void GLGizmoTextureDisplacement::start_chroma_stack(const ChromaStartChoices &ch
 {
     m_chroma_mode = true;
     create_picture_plate(choices);
+    // create_picture_plate() can give up before the tool opens, and then on_shutdown() never runs to
+    // take the mode back: the next plain Texture tool would open as the Image tool.
+    if (m_parent.get_gizmos_manager().get_current_type() != GLGizmosManager::EType::TextureDisplacement)
+        m_chroma_mode = false;
 }
 
 void GLGizmoTextureDisplacement::open_chroma_mode()
@@ -1277,6 +1283,8 @@ void GLGizmoTextureDisplacement::chroma_set_picture(int slot, const std::string 
     }
 
     Plater::TakeSnapshot snapshot(wxGetApp().plater(), _u8L("Set ChromaStack picture"), UndoRedo::SnapshotType::GizmoAction);
+    // The plate is no longer a blank one waiting for its picture, whatever becomes of it next.
+    m_blank_plate_id = ObjectID();
     layer.chroma_source  = std::move(bytes);
     layer.chroma_enabled = true;
     layer.name             = boost::filesystem::path(path).stem().string();
@@ -1816,6 +1824,8 @@ bool GLGizmoTextureDisplacement::chroma_solve_layer_blocking(TextureDisplacement
 // volume the gizmo is attached to and adds more beside it, and the panel is drawn from that volume
 // while the click is being handled. By the time the event loop comes back round, nothing is reading
 // it, which is why the slot is carried rather than the layer.
+static uint64_t chroma_ranges_signature(const t_layer_config_ranges &ranges);
+
 void GLGizmoTextureDisplacement::chroma_make_flat_tile(int slot)
 {
     Plater      *plater = wxGetApp().plater();
@@ -1944,6 +1954,21 @@ void GLGizmoTextureDisplacement::chroma_make_flat_tile(int slot)
     // volume the gizmo is attached to would leave the panel, the selectors and the preview all
     // holding a volume that is gone; replacing its mesh is the same operation a bake already does to
     // it, and the paint and the layers go with the picture they described.
+    // The filament swaps the terraced plate wrote are height ranges on the object, and a range's
+    // extruder overrides a part's. Left in place they would print every part of the tile in the
+    // band of its height, which is the terraced plate's colouring and not the tile's. Only ranges
+    // this stack wrote are touched; the layer height they carry stays, since the parts are cut at it.
+    if (!mo->layer_config_ranges.empty() &&
+        chroma_ranges_signature(mo->layer_config_ranges) == layer.chroma.applied_ranges) {
+        for (auto &range : mo->layer_config_ranges)
+            range.second.erase("extruder");
+        if (ObjectList *list = wxGetApp().obj_list(); list != nullptr) {
+            const int obj_idx = m_parent.get_selection().get_object_idx();
+            if (obj_idx >= 0)
+                list->rebuild_layer_ranges(obj_idx);
+        }
+    }
+
     for (int i = 0; i < TEXTURE_DISPLACEMENT_MAX_LAYERS; ++i)
         mv->texture_displacement_facet(i).reset();
     mv->texture_displacement_layers.clear();
@@ -2083,6 +2108,49 @@ void GLGizmoTextureDisplacement::chroma_apply_swaps(TextureDisplacementLayer &la
         if (obj_idx >= 0)
             list->rebuild_layer_ranges(obj_idx);
     }
+}
+
+void GLGizmoTextureDisplacement::chroma_reset_object_state()
+{
+    // A solve still in flight was asked for by the previous object: raising the generation makes it
+    // land as superseded, which discards it and asks the current layer for a fresh one instead.
+    m_chroma_generation->fetch_add(1);
+    for (size_t i = 0; i < TEXTURE_DISPLACEMENT_MAX_LAYERS; ++i) {
+        m_chroma_report[i]         = ChromaReport{};
+        m_chroma_palette_report[i] = ChromaPaletteReport{};
+        m_chroma_diag[i]           = ChromaDiagnostics{};
+        m_chroma_preview[i].reset();
+        m_chroma_preview_pixels[i] = DecodedHeightTexture{};
+        m_chroma_error_pixels[i]   = DecodedHeightTexture{};
+        m_chroma_scatter_tex[i].reset();
+        m_chroma_level_tex[i].reset();
+        m_chroma_source_thumb[i].reset();
+        m_chroma_source_key[i] = nullptr;
+        m_chroma_thumb_base[i] = DecodedHeightTexture{};
+        m_chroma_thumb_base_key[i] = nullptr;
+        m_chroma_filter_thumbs[i].clear();
+        m_chroma_filter_key[i] = nullptr;
+        m_chroma_suggestion[i].clear();
+        m_chroma_suggest_open[i] = false;
+        m_chroma_solve_key[i]    = 0;
+        m_chroma_settle_at[i]    = 0;
+        m_chroma_auto_solved[i]  = false;
+    }
+    m_chroma_suggest_appearing = false;
+    m_chroma_diag_slot         = -1;
+    m_chroma_ramp_drag         = -1;
+    m_chroma_remap_pick_slot   = -1;
+    m_chroma_remap_hover       = -1;
+    m_chroma_remap_hover_slot  = -1;
+    m_chroma_remap_base        = DecodedHeightTexture{};
+    m_chroma_remap_base_key    = nullptr;
+    m_chroma_remap_mask.reset();
+    m_chroma_remap_mask_dirty  = true;
+    m_chroma_compare_base      = DecodedHeightTexture{};
+    m_chroma_compare_base_key  = nullptr;
+    m_chroma_compare_src_key   = nullptr;
+    m_chroma_compare_out_key   = nullptr;
+    m_chroma_compare_slot      = -1;
 }
 
 void GLGizmoTextureDisplacement::chroma_touch(int slot)
@@ -2641,6 +2709,13 @@ std::vector<std::string> GLGizmoTextureDisplacement::chroma_problems(const Textu
             out.push_back(_u8L("The View is set to Fast, which shades the relief on instead of building it, so the "
                                "colors are read off a flat plate and come out as one color. Switch the View to "
                                "Normal to see them."));
+        else if (mv != nullptr && !mv->is_texture_displacement_painted() && layer.chroma.plate.generated)
+            // A plate the picture made for itself is painted when it is made, so an unpainted one has been
+            // baked: the relief is in the mesh now, and nothing about it is wrong. Said as what it is, so
+            // the advice to repaint is not given about a finished print.
+            out.push_back(_u8L("This plate is baked: the relief is part of the model now, so changes made here do not "
+                               "reach it. To change the picture, choose the frame again under Frames, which rebuilds "
+                               "the plate, and bake once more."));
         else if (mv == nullptr || !mv->is_texture_displacement_painted())
             out.push_back(_u8L("No part of this object is marked as the picture's face, so there is nothing for the "
                                "relief to be built on and the colors are read off a flat plate. Paint the face the "
@@ -2932,6 +3007,39 @@ GLGizmoTextureDisplacement::chroma_readiness(const TextureDisplacementLayer &lay
     if (layer.chroma.bands.size() < 2) {
         out.text = _u8L("Pick at least two filaments.");
         return out;
+    }
+
+    // What prints is the project's filaments, written as swaps between bands. A band whose filament is
+    // gone, or whose colour is not the colour of the filament it will print in, makes a prediction of
+    // something that will not come out of the printer - and "Use suggested" deliberately builds such
+    // bands, to show what filaments one does not own would do. Two bands in a row on one filament have
+    // no swap between them at all, so the picture loses that colour without a word.
+    {
+        const std::vector<ChromaFilament> loaded = chroma_filaments();
+        const std::vector<ChromaBand>    &bands  = layer.chroma.bands;
+        for (size_t i = 0; i < bands.size(); ++i) {
+            const ChromaBandDrift drift = chroma_band_drift(bands[i].filament, loaded);
+            if (drift.missing) {
+                out.text = Slic3r::format(_u8L("A band prints in filament %1%, which this project does not have. "
+                                               "Give it one of the loaded filaments."),
+                                          bands[i].filament.filament + 1);
+                return out;
+            }
+            if (drift.color) {
+                // TRN %1% is a filament slot number.
+                out.text = Slic3r::format(_u8L("Filament %1% is not the color this stack was planned with, so the "
+                                               "print will not look like the prediction. Load that color in slot %1%, "
+                                               "or click the band's swatch to plan with the filament that is there."),
+                                          bands[i].filament.filament + 1);
+                return out;
+            }
+            if (i > 0 && bands[i].filament.filament == bands[i - 1].filament.filament) {
+                out.text = Slic3r::format(_u8L("Two bands in a row print in filament %1%, so no swap happens between "
+                                               "them and one of their colors is lost. Give one of them another filament."),
+                                          bands[i].filament.filament + 1);
+                return out;
+            }
+        }
     }
 
     const size_t slot = size_t(layer.slot);
@@ -3887,8 +3995,13 @@ void GLGizmoTextureDisplacement::render_chroma_card(TextureDisplacementLayer &la
                 if (drag >= 0 && size_t(drag) + 1 < layer.chroma.bands.size()) {
                     // Each side keeps at least a layer: a band dragged to nothing is a band to remove,
                     // which the drawer does on purpose.
-                    const int lo = start[size_t(drag)] + 1, hi = start[size_t(drag) + 2] - 1;
-                    const int to = std::clamp(int(std::lround((mx - p.x) / w * float(count))), lo, hi);
+                    // Neither side may pass CHROMA_MAX_RELIEF_LAYERS either: the field and the steppers
+                    // cap a band there, and a drag that did not would make a stack nothing can solve.
+                    const int lo = std::max(start[size_t(drag)] + 1, start[size_t(drag) + 2] - CHROMA_MAX_RELIEF_LAYERS);
+                    const int hi = std::min(start[size_t(drag) + 2] - 1, start[size_t(drag)] + CHROMA_MAX_RELIEF_LAYERS);
+                    // std::clamp needs lo <= hi, which two bands of fewer than two layers between them do not give.
+                    const int to = lo <= hi ? std::clamp(int(std::lround((mx - p.x) / w * float(count))), lo, hi) :
+                                              start[size_t(drag) + 1];
                     if (lo <= hi && to != start[size_t(drag) + 1]) {
                         layer.chroma.bands[size_t(drag)].layers     = to - start[size_t(drag)];
                         layer.chroma.bands[size_t(drag) + 1].layers = start[size_t(drag) + 2] - to;
@@ -4063,7 +4176,11 @@ void GLGizmoTextureDisplacement::render_chroma_card(TextureDisplacementLayer &la
                 // Minus, the count, plus: a count is changed a layer at a time far more often than it is
                 // typed, and the field between them still takes a typed one.
                 ImGui::SameLine(0.f, gap_s);
-                if (chroma_stepper("##hf_layers", band.layers, 1, CHROMA_MAX_RELIEF_LAYERS, step_w))
+                // The cap is on the whole stack, not on one band: what the other bands hold is not this
+                // band's to take. A stack already past it (an old project) can still be brought down.
+                const int others   = layer.chroma.relief_layers() - std::max(0, band.layers);
+                const int band_max = std::max({ 1, band.layers, CHROMA_MAX_RELIEF_LAYERS - others });
+                if (chroma_stepper("##hf_layers", band.layers, 1, std::min(band_max, CHROMA_MAX_RELIEF_LAYERS), step_w))
                     chroma_touch(layer.slot);
                 hover_tip(_u8L("How many printed layers this filament gets, counting up the stack."));
 
@@ -4110,9 +4227,19 @@ void GLGizmoTextureDisplacement::render_chroma_card(TextureDisplacementLayer &la
                     ImGui::TextDisabled("TD");
                     ImGui::SameLine(0.f, gap_s);
                     ImGui::SetNextItemWidth(std::round(frame_h * 2.2f));
-                    float td = band.filament.td_mm;
-                    if (ImGui::InputFloat("##hf_td", &td, 0.f, 0.f, "%.1f"))
-                        set_td(std::clamp(td, 0.05f, 100.f));
+                    // Typed as text and read either way round: ImGui's own float field formats and filters
+                    // by the process locale, so under a decimal comma it threw away the point in "7.5" and
+                    // took the 75 that was left - a filament ten times as clear, without a word.
+                    char td_buf[32];
+                    std::snprintf(td_buf, sizeof(td_buf), "%s", float_to_string_decimal_point(band.filament.td_mm, 1).c_str());
+                    if (ImGui::InputText("##hf_td", td_buf, sizeof(td_buf), ImGuiInputTextFlags_CharsScientific)) {
+                        std::string typed(td_buf);
+                        std::replace(typed.begin(), typed.end(), ',', '.');
+                        size_t       used  = 0;
+                        const double value = typed.empty() ? 0. : string_to_double_decimal_point(typed, &used);
+                        if (used > 0 && std::isfinite(value))
+                            set_td(std::clamp(float(value), 0.05f, 100.f));
+                    }
                     if (ImGui::IsItemHovered())
                         panel_tooltip(td_said(), { { "chroma_td.gif" } });
 

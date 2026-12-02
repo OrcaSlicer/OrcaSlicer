@@ -2178,9 +2178,13 @@ ChromaPlateMesh chroma_plate_mesh(const ChromaPlate &plate)
     std::vector<Vec2f> edge       = picture; // the plate's outer loop, the picture's own when there is no frame
     uint32_t           edge_first = face_first; // and its vertices, which the outer wall hangs from
     if (profile.size() >= 2) {
-        uint32_t     previous = 0;
         const size_t count    = picture.size();
-        for (size_t i = profile.size(); i-- > 0;) {
+        // The profile's last sample is the picture's own loop at the picture's height
+        // (chroma_frame_profile() pins it there), which is the face's ring already built above. A
+        // second ring in the same place joined to it would be a band of zero area - degenerate
+        // triangles and edges shared by four of them - so the sweep starts from the face's ring.
+        uint32_t previous = face_first;
+        for (size_t i = profile.size() - 1; i-- > 0;) {
             // Walked from the picture outwards, and handed to append_band() outer ring first.
             //
             // That order is the whole correctness of the sweep's winding. append_band() orients a quad
@@ -2198,10 +2202,7 @@ ChromaPlateMesh chroma_plate_mesh(const ChromaPlate &plate)
                 break; // the shape changed topology on the way out; better a plain plate than a torn one
             ring = densify(ring);
             const uint32_t here = append_ring(out.its, ring, profile[i].y());
-            if (i + 1 < profile.size())
-                append_band(out.its, here, previous, count);
-            else
-                append_band(out.its, here, face_first, count); // the picture's own edge to the first ring
+            append_band(out.its, here, previous, count); // the inner ring - the face's on the first pass
             previous   = here;
             edge       = ring;
             edge_first = here;

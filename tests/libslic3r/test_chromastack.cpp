@@ -810,6 +810,41 @@ static bool is_closed(const indexed_triangle_set &its)
     return true;
 }
 
+TEST_CASE("A framed plate has no triangle of zero area, face up or face down", "[ChromaStack]")
+{
+    // The frame's last ring is the picture's own loop at the picture's height. Built a second time
+    // and joined to the face, it made a band of degenerate triangles whose edges four triangles
+    // shared - a mesh that is_closed() cannot see is broken, since its edges still pair up in fours.
+    const int  profile   = GENERATE(0, 1, 2, 3, 4, 5, 6, 7);
+    const bool face_down = GENERATE(false, true);
+
+    ChromaPlate plate;
+    plate.generated      = true;
+    plate.width_mm       = 40.f;
+    plate.height_mm      = 30.f;
+    plate.base_mm        = 1.f;
+    plate.cell_mm        = 4.f;
+    plate.orientation    = face_down ? ChromaOrientation::FaceDown : ChromaOrientation::FaceUp;
+    plate.frame.width_mm = 5.f;
+    plate.frame.rise_mm  = 1.5f;
+    plate.frame.profile  = ChromaFrame::Profile(profile);
+
+    const ChromaPlateMesh mesh = chroma_plate_mesh(plate);
+    INFO("profile " << profile << (face_down ? ", face down" : ", face up"));
+    REQUIRE_FALSE(mesh.empty());
+    REQUIRE(is_closed(mesh.its));
+
+    size_t degenerate = 0;
+    for (const stl_triangle_vertex_indices &t : mesh.its.indices) {
+        const Vec3f &a = mesh.its.vertices[size_t(t[0])];
+        const Vec3f &b = mesh.its.vertices[size_t(t[1])];
+        const Vec3f &c = mesh.its.vertices[size_t(t[2])];
+        if ((b - a).cross(c - a).norm() < 1e-6f)
+            ++degenerate;
+    }
+    REQUIRE(degenerate == 0);
+}
+
 TEST_CASE("A picture that has no model gets a plate made for it", "[ChromaStack]")
 {
     ChromaPlate plate;

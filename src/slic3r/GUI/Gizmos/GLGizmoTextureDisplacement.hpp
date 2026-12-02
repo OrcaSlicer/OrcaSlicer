@@ -829,6 +829,14 @@ private:
     // The blank plate the Image tool made with nothing selected (create_picture_plate() with no picture).
     // Closing the tool before a picture is chosen for it removes it again: it was only somewhere to start.
     ObjectID m_blank_plate_id;
+    // The object the per-slot ChromaStack state below was built for. The state is indexed by slot, and
+    // a slot is a layer's name within one volume, so another object's slot 0 must not inherit it: its
+    // prediction, its suggestions, an armed eyedropper or an open analysis window.
+    ObjectID m_chroma_state_owner;
+    // Per slot: the card has already asked for its first solve on this object, so a solve that cannot
+    // succeed is asked for once rather than on every settle.
+    std::array<bool, TEXTURE_DISPLACEMENT_MAX_LAYERS> m_chroma_auto_solved{};
+    void     chroma_reset_object_state();
     // The Suggest colors window, open per picture, and whether it has just been opened (it takes focus).
     std::array<bool, TEXTURE_DISPLACEMENT_MAX_LAYERS> m_chroma_suggest_open{};
     bool m_chroma_suggest_appearing = false;

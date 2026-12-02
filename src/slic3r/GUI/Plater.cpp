@@ -18418,7 +18418,10 @@ void Plater::_calib_temp_belt_sectioned(const Calib_Params& params, double belt_
 void Plater::calib_transmission_distance(const ChromaWedge &wedge, int substrate, int test)
 {
     const auto name = _L("Transmission distance test");
-    new_project(Ops::Prompts::Ask, false, name);
+    // Declined at the save prompt, nothing may change: the code below takes the first object of the
+    // model to be the wedge, and in the project that was kept that is the user's own work.
+    if (new_project(Ops::Prompts::Ask, false, name) == wxID_CANCEL)
+        return;
     wxGetApp().mainframe->select_tab(TAB_ID_PREPARE);
 
     // Every other calibration loads its model from the shipped assets. This one cannot: the steps are
@@ -18435,7 +18438,8 @@ void Plater::calib_transmission_distance(const ChromaWedge &wedge, int substrate
     }
     if (!add_model(false, path.string()))
         return;
-    if (model().objects.empty())
+    // The project was emptied above, so the wedge is the only object; anything else means it was not.
+    if (model().objects.size() != 1)
         return;
 
     ModelObject *obj = model().objects.front();

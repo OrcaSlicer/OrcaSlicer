@@ -294,13 +294,18 @@ void ImGuiPanelHost::on_key(wxKeyEvent &evt)
 
 ImGuiPanelFrame::ImGuiPanelFrame(wxWindow *parent, const wxString &title, ImGuiPanelHost::Draw draw,
                                  std::function<void()> on_close)
-    : DPIFrame(parent, wxID_ANY, title, wxDefaultPosition, wxDefaultSize, wxDEFAULT_FRAME_STYLE)
+    // Floating on the main window: a tool window that drops behind it - as it did after any modal dialog
+    // the panel opened, the picture gallery among them - looks to the user like the tool closed.
+    : DPIFrame(parent, wxID_ANY, title, wxDefaultPosition, wxDefaultSize, wxDEFAULT_FRAME_STYLE | wxFRAME_FLOAT_ON_PARENT)
     , m_on_close(std::move(on_close))
 {
     m_host      = new ImGuiPanelHost(this, std::move(draw));
     auto *sizer = new wxBoxSizer(wxVERTICAL);
     sizer->Add(m_host, 1, wxEXPAND);
     SetSizer(sizer);
+    // The size is set below rather than fitted to the host, which has no natural size of its own; the
+    // hints still have to come from the sizer, as AGENTS.md asks of a top-level window built this way.
+    sizer->SetSizeHints(this);
     // The panel's width comes from the host once it has drawn (ImGuiPanelHost::fit_width()); most of a
     // screen tall, since the panel scrolls its own body.
     SetClientSize(FromDIP(wxSize(400, 800)));
