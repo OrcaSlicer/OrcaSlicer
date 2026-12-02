@@ -385,7 +385,8 @@ void register_project_tools(CommandCatalog& catalog)
         "files (each file written); for stl and drc, objects (those written).",
         with_targets(object_schema({{"format", enum_prop({"gcode", "sliced_3mf", "3mf", "stl", "drc", "toolpaths_obj"},
                                                          "What to write; default from the path's extension.")},
-                                    {"publish", prop("boolean", "Open the Publish Settings dialog instead of writing a file.")},
+                                    {"publish", prop("boolean", "true, alone: open the Publish Settings dialog instead of writing a "
+                                                                "file; with any other argument the call is refused.")},
                                     {"path", prop("string", "Absolute output path: the file, or with `per_object` an existing folder.")},
                                     {"plates", {{"type", {"string", "integer"}},
                                                 {"description", "\"current\" (default), a plate index, which is selected first and is "
@@ -395,6 +396,8 @@ void register_project_tools(CommandCatalog& catalog)
                                    {"path"}),
                      kObjects, false),
         [](const json& args, ToolContext& ctx) {
+            if (arg_bool(args, "publish", false))
+                throw ToolFailure("publish opens the Publish Settings dialog, so it goes alone; a path writes the file without it");
             const std::string format     = args.contains("format") ? arg_string(args, "format") : format_of(arg_string(args, "path"));
             const bool        per_object = arg_bool(args, "per_object", false);
             const bool        meshes     = format == "stl" || format == "drc";

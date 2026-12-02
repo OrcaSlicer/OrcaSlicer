@@ -122,7 +122,7 @@ schema's conditional parts as sentences, and says whether other arguments are ac
 | `project_import` | Add the models of files, or of a ZIP archive's entries, to the project, in one undo step | `paths`; `archive`, `entries` |
 | `project_new` | Start a new, empty project | `discard_changes`; `preset_changes`: keep, discard |
 | `project_save` | Save the project to its file, or as a .3mf at a path, which becomes its file | `path`, `overwrite`; `save_as` |
-| `project_export` | Write a plate's G-code, a sliced 3MF, a 3MF, the objects as STL or Draco, the shown toolpaths as OBJ, or a 3MF published with the settings a person picks | `format`: gcode, sliced_3mf, 3mf, stl, drc, toolpaths_obj; `path`, `overwrite`; `plates`; `per_object`, `objects`; `publish` |
+| `project_export` | Write a plate's G-code, a sliced 3MF, a 3MF, the objects as STL or Draco, the shown toolpaths as OBJ, or a 3MF published with the settings a person picks | `format`: gcode, sliced_3mf, 3mf, stl, drc, toolpaths_obj; `path`, `overwrite`; `plates`; `per_object`, `objects`; `publish` (alone) |
 | `project_get_settings` | The project's own settings for its plates: the plate type, prime tower positions and filament grouping (read only: every plate carries its own, which `plate_set_settings` sets, so a project-wide one would change no slice) | `keys`, `include_meta` |
 | `project_set_settings` | Change those settings as their controls write them | `values` |
 
@@ -637,7 +637,8 @@ and opens nothing.** A command's own action is `{}`.
 | `project_import {}`, `project_import {archive: true}` | a file dialog; the archive, then its file list | `paths`, and `entries` for an archive |
 | `project_new {}` | the unsaved changes question | `discard_changes`, `preset_changes`, or `silent: true` |
 | `project_save {}`, `project_save {save_as: true}` | a file, when the project has none; always | `path` |
-| `project_export {format}`, also with `plates: "all"` or `per_object: true`; `project_export {publish: true}` | a file or folder dialog; the Publish Settings dialog | `path` |
+| `project_export {format}`, also with `plates: "all"` or `per_object: true` | a file or folder dialog | `path` |
+| `project_export {publish: true}` | the Publish Settings dialog | none: `publish` goes alone, and a call with any other argument is refused |
 | `object_add_primitive {shape}` | the size, in the Primitive size dialog | `size`, or `silent: true` for the built-in size |
 | `object_rename {}`, `plate_rename {}` | the name | `name` |
 | `object_set_instances {}` | the count | `count` or `delta` |

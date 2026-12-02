@@ -1221,7 +1221,7 @@
       ]
      },
      "publish": {
-      "description": "Open the Publish Settings dialog instead of writing a file.",
+      "description": "true, alone: open the Publish Settings dialog instead of writing a file; with any other argument the call is refused.",
       "type": "boolean"
      },
      "silent": {
