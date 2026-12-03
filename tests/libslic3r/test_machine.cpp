@@ -48,6 +48,8 @@ TEST_CASE("A machine's traits follow its family for now", "[Machine]")
     CHECK_FALSE(generic.always_uses_type1_wipe_tower());
     CHECK(bambu.always_labels_objects());
     CHECK_FALSE(generic.always_labels_objects());
+    CHECK(bambu.starts_first_filament_after_machine_start());
+    CHECK_FALSE(generic.starts_first_filament_after_machine_start());
 }
 
 TEST_CASE("A config is a Bambu machine when its printer model starts with Bambu Lab", "[Machine]")

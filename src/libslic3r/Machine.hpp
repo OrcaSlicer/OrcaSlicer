@@ -37,12 +37,15 @@ struct MachineTraits
     bool always_uses_type1_wipe_tower;
     // Objects are always labelled so the printer can skip them, whatever exclude_object says.
     bool always_labels_objects;
+    // After the machine start G-code, the slicer runs the first filament's start G-code, marks it (;VT),
+    // sets its pressure advance, and waits for its first-layer nozzle temperature.
+    bool starts_first_filament_after_machine_start;
 };
 
 inline const MachineTraits &machine_traits(MachineFamily family)
 {
-    static constexpr MachineTraits generic{false, false, false, false, false, false, false, false, false};
-    static constexpr MachineTraits bambu{true, true, true, true, true, true, true, true, true};
+    static constexpr MachineTraits generic{false, false, false, false, false, false, false, false, false, false};
+    static constexpr MachineTraits bambu{true, true, true, true, true, true, true, true, true, true};
     return family == MachineFamily::Bambu ? bambu : generic;
 }
 
@@ -71,6 +74,7 @@ struct Machine
     bool has_left_and_right_nozzles() const { return traits().has_left_and_right_nozzles; }
     bool always_uses_type1_wipe_tower() const { return traits().always_uses_type1_wipe_tower; }
     bool always_labels_objects() const { return traits().always_labels_objects; }
+    bool starts_first_filament_after_machine_start() const { return traits().starts_first_filament_after_machine_start; }
     // Several bed plate types: by family, or because the printer config sets support_multi_bed_types.
     bool has_multiple_bed_types(const ConfigBase &printer_config) const;
 

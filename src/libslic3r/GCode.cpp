@@ -1869,7 +1869,6 @@ struct GCode::ExportState
     ExportState &operator=(ExportState &&)      = delete;
     ~ExportState()                              = default;
 
-    bool                    is_bbl_printers        = false;
     bool                    has_spaghetti_detector = false;
     bool                    skip_config_block      = false;
     const PurgeTower       *tower                  = nullptr;
@@ -1923,8 +1922,7 @@ void GCode::export_prepare(Print& print, ExportState &state)
 
     DoExport::init_gcode_processor(print.config(), m_processor, print.get_layered_nozzle_group_result());
     set_mass_locator(m_processor, print);
-    state.is_bbl_printers = print.is_BBL_printer();
-    state.envelope        = &output_envelope(print.machine());
+    state.envelope = &output_envelope(print.machine());
     const bool selects_hotend_by_nozzle_group = print.machine().selects_hotend_by_nozzle_group();
     state.has_spaghetti_detector = print.machine().has_spaghetti_detector();
     state.skip_config_block = print.config().gcode_skip_config_block;
@@ -1958,7 +1956,7 @@ void GCode::export_prepare(Print& print, ExportState &state)
 
     // Belt printer: initialize belt-specific writer via virtual hook.
     this->init_belt_writer(print);
-    m_writer.set_is_bbl_machine(state.is_bbl_printers);
+    m_writer.set_is_bbl_machine(print.is_BBL_printer());
 
     // G-code axis remap. Only belt printers get one (see
     // BeltTransformPipeline::axis_remap_enabled): a remap left in a profile must
@@ -2931,7 +2929,7 @@ void GCode::export_start_sequence(Print& print, GCodeOutputStream &file, ExportS
     m_writer.set_current_position_clear(false);
     m_start_gcode_filament = GCodeProcessor::get_gcode_last_filament(machine_start_gcode);
 
-    if (state.is_bbl_printers) {
+    if (print.machine().starts_first_filament_after_machine_start()) {
         m_writer.init_extruder(state.initial_non_support_extruder_id);
         // add the missing filament start gcode in machine start gcode
         {
@@ -2979,7 +2977,7 @@ void GCode::export_start_sequence(Print& print, GCodeOutputStream &file, ExportS
             file.writeln(this->placeholder_parser_process("filament_start_gcode", print.config().filament_start_gcode.values[initial_extruder_id], initial_extruder_id, &config));
     }
 */
-    if (state.is_bbl_printers) {
+    if (print.machine().starts_first_filament_after_machine_start()) {
         this->_print_first_layer_extruder_temperatures(file, print, machine_start_gcode, state.initial_extruder_id, true);
     }
 
