@@ -7048,6 +7048,8 @@ UpdateHandoff make_update_handoff(const UpdateCandidate& candidate)
     handoff.parent_pid    = current_process_id();
     handoff.log_path      = updater_log_path();
     handoff.lock_path     = updater_lock_path();
+    // The helper's window shows the startup splash, so it follows the theme this window uses.
+    handoff.theme         = wxGetApp().dark_mode() ? "dark" : "light";
     return handoff;
 }
 

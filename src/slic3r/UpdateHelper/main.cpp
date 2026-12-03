@@ -9,6 +9,9 @@
 #include <wx/app.h>
 #include <wx/chartype.h>
 #include <wx/event.h>
+#ifdef __WXMSW__
+#include <wx/msw/app.h>
+#endif
 #include <wx/msgdlg.h>
 #include <wx/string.h>
 
@@ -173,6 +176,13 @@ bool UpdateHelperApp::OnInit()
         m_startup_failed = true;
         return true;
     }
+
+    // The window's own controls are native, so a dark window needs this process in dark mode as
+    // well; the painted colours come from the handoff. Set before the frame is created.
+#ifdef __WXMSW__
+    if (Slic3r::Updater::dark_theme(handoff))
+        MSWEnableDarkMode(DarkMode_Always);
+#endif
 
     m_frame = new Slic3r::Updater::UpdateHelperFrame(handoff, mode);
     // A silent run has no window: the frame exists only to keep the main loop running.

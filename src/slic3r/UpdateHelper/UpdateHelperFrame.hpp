@@ -30,6 +30,10 @@ namespace Updater {
 // Starts the application again after an update that did not install. False when it could not be started.
 bool relaunch_app(const UpdateHandoff& handoff);
 
+// The theme the window draws in: the application's own choice, which the handoff carries, and
+// the system's when the handoff does not name one.
+bool dark_theme(const UpdateHandoff& handoff);
+
 // Writes timestamped lines to handoff.log_path, appended across runs and rotated once
 // it grows past a few hundred kilobytes. Safe to call from any thread.
 class LogFile

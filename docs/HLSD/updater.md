@@ -128,6 +128,12 @@ A failed download leaves a message in `update_failed-<install>.txt`, which the n
 shows as a notification; the detailed trail is in `updater.log`. A failed install is
 visible in the helper window instead, because every install is started by the user.
 
+The helper's window is the startup splash, in an ordinary frame so that the user can reach
+it from the taskbar. It draws in the theme the handoff names, because the application's own
+window is the one the user was using a moment before, and falls back to the system theme.
+Its Cancel button exists only while the download runs: before it the helper waits for the
+application to close, and an install already in flight cannot be undone.
+
 ## What the two processes exchange
 
 Everything travels through the OS cache directory, never the data directory: it holds
@@ -146,7 +152,7 @@ way, so one install cannot settle, overwrite or delete the record of another.
 
 | File | Written by | Read by | Purpose |
 |---|---|---|---|
-| `handoff-<install>-<job>.json` | app | helper, once | the job: asset, digest, size, install root, parent pid, lock path. A prefetch and an install each get their own, so neither consumes the other's |
+| `handoff-<install>-<job>.json` | app | helper, once | the job: asset, digest, size, install root, parent pid, lock path, theme. A prefetch and an install each get their own, so neither consumes the other's |
 | `installed-<install>.json` | helper | app, next start | what was installed, and the tree it belongs to |
 | `pending-<install>.json` | helper, before the swap | app, next start | the swap in flight; on macOS the tree moved aside, for rollback and cleanup |
 | `install.lock` | app, then helper | both | an OS file lock held for the life of the holder |

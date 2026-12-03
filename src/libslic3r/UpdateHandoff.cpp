@@ -581,6 +581,7 @@ std::string handoff_to_json(const UpdateHandoff& handoff)
     j["parent_pid"]    = handoff.parent_pid;
     j["log_path"]      = handoff.log_path;
     j["lock_path"]     = handoff.lock_path;
+    j["theme"]         = handoff.theme;
     return j.dump();
 }
 
@@ -604,6 +605,7 @@ bool handoff_from_json(const std::string& text, UpdateHandoff& out)
     out.parent_pid    = integer_field(j, "parent_pid");
     out.log_path      = text_field(j, "log_path");
     out.lock_path     = text_field(j, "lock_path");
+    out.theme         = text_field(j, "theme");
     return true;
 }
 

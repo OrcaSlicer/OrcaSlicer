@@ -42,6 +42,10 @@ struct UpdateHandoff
     std::string log_path;
     // Set when the application already took the install lock.
     std::string lock_path;
+    // "dark" | "light": the theme the application's own window uses. The helper draws its
+    // window in that theme rather than the system's, so the two agree. Empty when the handoff
+    // was written before this field existed, which leaves the helper to follow the system.
+    std::string theme;
 };
 
 // Recorded by the helper once an install has been laid down, read by the

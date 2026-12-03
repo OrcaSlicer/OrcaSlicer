@@ -578,12 +578,14 @@ TEST_CASE("The handoff round-trips through a cache directory with non-ASCII char
     UpdateHandoff written;
     written.version = "2.5.0";
     written.url     = "https://github.com/OrcaSlicer/OrcaSlicer/releases/download/v2.5.0/app.AppImage";
+    written.theme   = "dark";
     CHECK(write_handoff(written));
 
     UpdateHandoff read;
     CHECK(read_handoff(read));
     CHECK(read.version == "2.5.0");
     CHECK(read.url == written.url);
+    CHECK(read.theme == "dark");
 
     clear_updater_cache_dir();
 }
@@ -609,6 +611,20 @@ TEST_CASE("A prefetch and an install job do not overwrite or consume each other"
     UpdateHandoff read;
     CHECK(read_handoff(read, "install"));
     CHECK(read.version == "from the install");
+
+    clear_updater_cache_dir();
+}
+
+TEST_CASE("A handoff that names no theme leaves the helper to follow the system", "[UpdateHandoff]")
+{
+    ScopedTemporaryDir dir;
+    set_updater_cache_dir(dir.path().string());
+    write_text(updater_handoff_path(), R"({"version":"2.4.0"})");
+
+    UpdateHandoff read;
+    CHECK(read_handoff(read));
+    CHECK(read.version == "2.4.0");
+    CHECK(read.theme.empty());
 
     clear_updater_cache_dir();
 }

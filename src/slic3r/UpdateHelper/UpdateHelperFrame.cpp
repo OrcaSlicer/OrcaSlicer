@@ -259,13 +259,17 @@ void LogFile::write(const std::string& message)
 
 namespace {
 
-// The helper starts no palette of its own, so the window follows the system look with the
-// same colours the startup splash uses.
+// The helper starts no palette of its own, so a handoff that names no theme leaves the window
+// following the system look.
 bool system_is_dark()
 {
-    const wxColour window = wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOW);
-    // Rec. 601 luma is enough to tell a dark scheme from a light one.
-    return (window.Red() * 299 + window.Green() * 587 + window.Blue() * 114) / 1000 < 128;
+#ifdef __WXMSW__
+    // IsDark() reports the scheme of this process, which is light until MSWEnableDarkMode() is
+    // called; AreAppsDark() reads the Windows setting itself and needs no opt-in.
+    return wxSystemSettings::GetAppearance().AreAppsDark();
+#else
+    return wxSystemSettings::GetAppearance().IsDark();
+#endif
 }
 
 Slic3r::GUI::SplashPalette splash_palette(bool dark)
@@ -327,6 +331,15 @@ wxBitmap load_splash_logo(bool dark)
 
 } // namespace
 
+bool dark_theme(const UpdateHandoff& handoff)
+{
+    if (handoff.theme == "dark")
+        return true;
+    if (handoff.theme == "light")
+        return false;
+    return system_is_dark();
+}
+
 UpdateHelperFrame::UpdateHelperFrame(const UpdateHandoff& handoff, Mode mode)
     : wxFrame(nullptr, wxID_ANY, "OrcaSlicer Update")
     , m_handoff(handoff)
@@ -334,7 +347,7 @@ UpdateHelperFrame::UpdateHelperFrame(const UpdateHandoff& handoff, Mode mode)
     , m_log(handoff.log_path)
     , m_status_text("Waiting for OrcaSlicer to close...")
 {
-    const bool dark = system_is_dark();
+    const bool dark = dark_theme(handoff);
 
     Slic3r::GUI::SplashArt art;
     art.logo         = load_splash_logo(dark);
@@ -344,7 +357,8 @@ UpdateHelperFrame::UpdateHelperFrame(const UpdateHandoff& handoff, Mode mode)
     art.version_font = wxSystemSettings::GetFont(wxSYS_DEFAULT_GUI_FONT);
     art.action_font  = art.version_font;
     art.progress_h   = FromDIP(6);
-    // The Cancel button sits here, so the status line stays above it.
+    // The Cancel button sits here while a download runs, so the status line stays above it and
+    // does not move when the button appears.
     art.action_reserved_bottom = FromDIP(50);
 
     SetClientSize(FromDIP(wxSize(480, 480)));
@@ -352,10 +366,10 @@ UpdateHelperFrame::UpdateHelperFrame(const UpdateHandoff& handoff, Mode mode)
 
     // The one control the art does not draw. It is a child of the painted panel, not of the
     // frame: Windows clips a window's own children out of its paint, but not its siblings, so a
-    // button beside the panel would be painted over as the bar advances. It is enabled only
-    // while a download can be stopped.
+    // button beside the panel would be painted over as the bar advances. It is shown only while
+    // a download runs, because that is the only step it can stop.
     m_cancel = new wxButton(m_view, wxID_CANCEL, "Cancel", wxDefaultPosition, wxDefaultSize, wxBU_EXACTFIT);
-    m_cancel->Enable(false);
+    m_cancel->Hide();
     m_cancel->Bind(wxEVT_BUTTON, &UpdateHelperFrame::on_cancel, this);
 
     Bind(wxEVT_SIZE, &UpdateHelperFrame::on_size, this);
@@ -406,7 +420,7 @@ void UpdateHelperFrame::on_cancel(wxCommandEvent& /*event*/)
         return;
     m_cancel_requested = true;
     if (m_cancel != nullptr)
-        m_cancel->Disable();
+        m_cancel->Hide();
     m_status_text = "Cancelling...";
     if (m_view != nullptr)
         m_view->SetText(m_status_text, -1);
@@ -430,7 +444,7 @@ void UpdateHelperFrame::on_close(wxCloseEvent& event)
     }
     m_cancel_requested = true;
     if (m_cancel != nullptr)
-        m_cancel->Disable();
+        m_cancel->Hide();
     m_status_text = "Cancelling...";
     if (m_view != nullptr)
         m_view->SetText(m_status_text, -1);
@@ -455,8 +469,14 @@ void UpdateHelperFrame::show_progress(Stage stage, int percent, const wxString& 
     if (m_view != nullptr)
         m_view->SetText(m_status_text, percent < 0 ? -1 : m_percent);
 
-    if (m_cancel != nullptr)
-        m_cancel->Enable(stage == Stage::Downloading && !m_cancel_requested.load());
+    // The button is shown only while a download can be stopped: while the helper waits for the
+    // application to close, and while it verifies and installs, cancelling is useless or unsafe.
+    if (m_cancel != nullptr) {
+        const bool can_cancel = stage == Stage::Downloading && !m_cancel_requested.load();
+        if (m_cancel->IsShown() != can_cancel)
+            m_cancel->Show(can_cancel);
+        m_cancel->Enable(can_cancel);
+    }
 }
 
 void UpdateHelperFrame::finish(int code, const wxString& message, bool alert)
@@ -468,6 +488,9 @@ void UpdateHelperFrame::finish(int code, const wxString& message, bool alert)
     // has no window to say that in, so it leaves the message for the next start.
     const bool relaunch = code != 0 && m_parent_gone && !silent();
     wxTheApp->CallAfter([this, message, alert, relaunch, code]() {
+        // The run is over, so there is nothing left to cancel.
+        if (m_cancel != nullptr)
+            m_cancel->Hide();
         if (relaunch) {
             // The new start settles the install records; it must not find this run's lock.
             Slic3r::release_install_lock(m_handoff.lock_path);
