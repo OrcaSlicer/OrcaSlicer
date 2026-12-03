@@ -121,6 +121,24 @@ static wxString get_tray_name_by_tray_id(int tray_id, MachineObject* obj)
     return tray_name;
 }
 
+// A column's title: the slot, and on a rack (H3C) the hotend that slot fed, since the result belongs to the hotend.
+static wxString get_result_title(int tray_id, MachineObject* obj)
+{
+    const wxString tray_name = get_tray_name_by_tray_id(tray_id, obj);
+    if (!obj)
+        return tray_name;
+    const auto &presets = obj->selected_cali_preset;
+    const auto  preset  = std::find_if(presets.begin(), presets.end(), [tray_id](const CaliPresetInfo &info) { return info.tray_id == tray_id; });
+    if (preset == presets.end() || preset->nozzle_pos_id < 0x10)
+        return tray_name;
+    const int hotend = (preset->nozzle_pos_id & 0x0f) + 1;
+    if (tray_name.empty())
+        // TRN: %d is the number of a hotend in the printer's rack.
+        return wxString::Format(_L("Hotend %d"), hotend);
+    // TRN: %1% is an AMS slot such as A1, %2% the number of the rack hotend it feeds.
+    return format_wxstr(_L("%1% | Hotend %2%"), tray_name, hotend);
+}
+
 CalibrationCommonSavePage::CalibrationCommonSavePage(wxWindow* parent, wxWindowID id, const wxPoint& pos, const wxSize& size, long style)
     : CalibrationWizardPage(parent, id, pos, size, style)
 {
@@ -328,8 +346,7 @@ void CaliPASaveAutoPanel::sync_cali_result(const std::vector<PACalibResult>& cal
         wxBoxSizer* column_data_sizer = new wxBoxSizer(wxVERTICAL);
         auto tray_title = new Label(m_grid_panel, "");
         tray_title->SetFont(Label::Head_14);
-        wxString tray_name = get_tray_name_by_tray_id(item.tray_id, m_obj);
-        tray_title->SetLabel(tray_name);
+        tray_title->SetLabel(get_result_title(item.tray_id, m_obj));
 
         auto k_value = new GridTextInput(m_grid_panel, "", "", CALIBRATION_SAVE_INPUT_SIZE, item.tray_id, GridTextInputType::K, item.extruder_id);
         auto n_value = new GridTextInput(m_grid_panel, "", "", CALIBRATION_SAVE_INPUT_SIZE, item.tray_id, GridTextInputType::N, item.extruder_id);
