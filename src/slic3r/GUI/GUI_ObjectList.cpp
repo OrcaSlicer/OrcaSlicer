@@ -7094,7 +7094,7 @@ void sort_objects(std::vector<ModelObject*>& objects, ObjectOrder order, bool de
     std::stable_sort(entries.begin(), entries.end(), [order, descending](const Entry& l, const Entry& r) {
         const Entry& a = descending ? r : l;
         const Entry& b = descending ? l : r;
-        return order == ObjectOrder::Name ? wxCmpNatural(a.name, b.name) < 0 : a.value < b.value;
+        return order == ObjectOrder::Name ? wxCmpNaturalGeneric(a.name, b.name) < 0 : a.value < b.value;
     });
     for (size_t i = 0; i < objects.size(); ++i)
         objects[i] = entries[i].object;

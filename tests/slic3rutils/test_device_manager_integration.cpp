@@ -85,6 +85,17 @@ private:
     int m_error;
 };
 
+// LAN commands are routed through a registered session. The fake agent uses
+// OrcaPrinterAgent's inert connect method and records the outgoing payload.
+void bind_test_printer(NetworkAgent& network, MachineObject& object, const std::shared_ptr<TestPrinterAgent>& agent)
+{
+    if (object.is_lan_mode_printer()) {
+        PrinterConnectionParams params;
+        params.dev_id = object.get_dev_id();
+        REQUIRE(network.connect_printer(params, agent) == 0);
+    }
+}
+
 struct ScopedAppConfig
 {
     AppConfig config;
@@ -309,6 +320,7 @@ TEST_CASE("AMS filament settings keep legacy single-color commands compatible", 
     DeviceManager manager(&network, false, &app_config.config);
     MachineObject object(&manager, &network, "Test printer", "integration-device", "192.0.2.10");
     object.dev_connection_type = GENERATE("lan", "cloud");
+    bind_test_printer(network, object, agent);
 
     REQUIRE(object.command_ams_filament_settings(1, 2, "filament-id", "setting-id", "FF000080", "PLA", 190, 220) == 0);
 
@@ -330,6 +342,7 @@ TEST_CASE("AMS filament settings preserve ordered gradient and multicolor RGBA c
     DeviceManager manager(&network, false, &app_config.config);
     MachineObject object(&manager, &network, "Test printer", "integration-device", "192.0.2.10");
     object.dev_connection_type = GENERATE("lan", "cloud");
+    bind_test_printer(network, object, agent);
     const int color_type = GENERATE(0, 1);
     const std::vector<std::string> colors{"FF000000", "0000FF40", "00FF00FF", "FF000000", "12345601", "FEDCBAFE", "ABCDEF80"};
 
@@ -350,6 +363,7 @@ TEST_CASE("AMS filament settings default a supplied single-color list to type tw
     DeviceManager manager(&network, false, &app_config.config);
     MachineObject object(&manager, &network, "Test printer", "integration-device", "192.0.2.10");
     object.dev_connection_type = GENERATE("lan", "cloud");
+    bind_test_printer(network, object, agent);
     const std::vector<std::string> colors{"FF000080"};
 
     REQUIRE(object.command_ams_filament_settings(1, 2, "filament-id", "setting-id", colors.front(), "PLA", 190, 220,

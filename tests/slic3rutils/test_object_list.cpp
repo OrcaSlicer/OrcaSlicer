@@ -41,9 +41,10 @@ TEST_CASE("Objects sort by name in natural, case-insensitive order", "[ObjectLis
     Model model;
     add_box(model, "part 10", {10., 10., 10.});
     add_box(model, "Part 2", {10., 10., 10.});
+    add_box(model, "part 2", {10., 10., 10.});
     add_box(model, "part 1", {10., 10., 10.});
 
-    CHECK(sorted_names(model, ObjectOrder::Name) == std::vector<std::string>{"part 1", "Part 2", "part 10"});
+    CHECK(sorted_names(model, ObjectOrder::Name) == std::vector<std::string>{"part 1", "Part 2", "part 2", "part 10"});
 }
 
 TEST_CASE("Objects sort by filament and keep their order within a filament", "[ObjectList]")

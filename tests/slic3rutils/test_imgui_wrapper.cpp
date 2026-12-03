@@ -128,10 +128,10 @@ wxKeyEvent key_event(wxEventType type, int key_code, int modifiers = wxMOD_NONE)
 
 } // namespace
 
-TEST_CASE("a vertical wheel event steps ImGui's wheel in its own direction", "[ImGuiWrapper]")
+TEST_CASE("vertical wheel input preserves the direction and size of fractional steps", "[ImGuiWrapper]")
 {
     const int rotation = GENERATE(1, 7, 120, -1, -7, -120);
-    CHECK_THAT(wheel_after(rotation, wxMOUSE_WHEEL_VERTICAL), WithinAbs(rotation > 0 ? 1.0 : -1.0, 0.0));
+    CHECK_THAT(wheel_after(rotation, wxMOUSE_WHEEL_VERTICAL), WithinAbs(rotation / 10.0, 1e-6));
 }
 
 // Both kinds arrive from a macOS trackpad while scrolling; see ImGuiWrapper::update_mouse_data().
