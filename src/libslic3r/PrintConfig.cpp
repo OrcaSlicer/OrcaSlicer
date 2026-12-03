@@ -47,6 +47,7 @@
 #include <boost/thread.hpp>
 #include <float.h>
 #include <string>
+#include <string_view>
 #include <vector>
 #include <utility>
 #include <sstream>
@@ -15023,6 +15024,17 @@ bool is_XL_printer(const DynamicPrintConfig &cfg)
 bool is_XL_printer(const PrintConfig &cfg)
 {
     return is_XL_printer(cfg.printer_notes.value);
+}
+
+bool is_mk4_mmu3_printer(const PrintConfig &cfg)
+{
+    return boost::algorithm::icontains(cfg.printer_notes.value, "PRINTER_MODEL_MK4")
+        && boost::algorithm::icontains(cfg.printer_notes.value, "MMU");
+}
+
+bool is_elegoo_printer_model(std::string_view printer_model)
+{
+    return boost::algorithm::istarts_with(printer_model, "elegoo");
 }
 } // namespace Slic3r
 

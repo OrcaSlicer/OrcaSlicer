@@ -10,6 +10,10 @@ so a change for one family of printers cannot reach code the others run.
 `Machine` (`src/libslic3r/Machine.hpp`) holds the printer's family, `MachineFamily::Generic` or
 `MachineFamily::Bambu`.
 
+In libslic3r, model sniffing remains in three predicates (`is_XL_printer`, `is_mk4_mmu3_printer` and
+`is_elegoo_printer_model`), the Elegoo model table in `ElegooGCodeProcessorHelper.cpp`, and the "Bambu Lab"
+prefix in `Machine::resolve`'s fallback.
+
 ### Which family a printer is
 
 `Machine::resolve(config)` is the only rule:

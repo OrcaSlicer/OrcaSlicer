@@ -2947,7 +2947,7 @@ void GCodeProcessor::register_commands()
 
 void GCodeProcessor::process_M6211(const GCodeReader::GCodeLine& line)
 {
-    if (boost::algorithm::istarts_with(m_printer_model, "elegoo"))
+    if (is_elegoo_printer_model(m_printer_model))
         process_elegoo_M6211(line);
 }
 

@@ -2203,6 +2203,31 @@ TEST_CASE("effective_physical_extruder_map - degenerate nozzle count still yield
     REQUIRE(effective_physical_extruder_map(nullptr, 0).values == std::vector<int>{0});
 }
 
+TEST_CASE("Printer models named in the notes are recognised in one place", "[Config]")
+{
+    const auto [notes, mk4_mmu3, xl] = GENERATE(table<const char*, bool, bool>({
+        {"PRINTER_MODEL_MK4\nMMU", true, false},
+        {"printer_model_mk4 mmu", true, false},
+        {"PRINTER_MODEL_MK4", false, false},
+        {"PRINTER_VENDOR_PRUSA3D\nPRINTER_MODEL_XL", false, true},
+        {"PRINTER_MODEL_XL", false, false},
+    }));
+    PrintConfig cfg;
+    cfg.printer_notes.value = notes;
+    CHECK(is_mk4_mmu3_printer(cfg) == mk4_mmu3);
+    CHECK(is_XL_printer(cfg) == xl);
+}
+
+TEST_CASE("Elegoo printers are recognised by the start of the model name", "[Config]")
+{
+    const auto [model, expected] = GENERATE(table<const char*, bool>({
+        {"Elegoo Centauri Carbon", true},
+        {"elegoo neptune", true},
+        {"Neptune Elegoo", false},
+    }));
+    CHECK(is_elegoo_printer_model(model) == expected);
+}
+
 TEST_CASE("The flush matrix splits into one row per filament for each nozzle", "[Config]")
 {
     using Rows = std::vector<std::vector<float>>;

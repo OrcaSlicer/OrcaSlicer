@@ -33,6 +33,7 @@
 #include <set>
 #include <unordered_map>
 #include <string>
+#include <string_view>
 #include <vector>
 #include <map>
 #include <memory>
@@ -2629,6 +2630,10 @@ private:
 
 bool is_XL_printer(const DynamicPrintConfig &cfg);
 bool is_XL_printer(const PrintConfig &cfg);
+// An MK4 with the MMU3 named in the printer notes.
+bool is_mk4_mmu3_printer(const PrintConfig &cfg);
+// An Elegoo printer, by the printer model's case-insensitive "elegoo" prefix.
+bool is_elegoo_printer_model(std::string_view printer_model);
 
 // The area every extruder can reach: the whole bed when no extruder has an area of its own, and empty
 // when the extruder areas do not overlap.
