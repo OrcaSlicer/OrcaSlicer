@@ -2154,6 +2154,24 @@ bool Print::wipe_tower_certain_before_slicing() const
     return extruders.size() > 1;
 }
 
+// Painted all over, the object prints only its painted filaments, unless the segmented region
+// max width or interlocking depth limits the paint to a band and fills the rest with its own filament.
+// Beam interlocking turns that band off.
+bool Print::append_painted_everywhere_extruders(const PrintObjectConfig &config, const ModelObject &mo, std::vector<unsigned int> &extruders)
+{
+    if (! ((config.interlocking_beam.value ||
+            (config.mmu_segmented_region_max_width.value == 0. && config.mmu_segmented_region_interlocking_depth.value == 0.)) &&
+           std::all_of(mo.volumes.begin(), mo.volumes.end(), [](const ModelVolume *volume) {
+               return !volume->is_model_part() || volume->is_mm_painted_everywhere();
+           })))
+        return false;
+    for (const ModelVolume *volume : mo.volumes)
+        if (volume->is_model_part())
+            for (size_t filament_id : volume->get_extruders_from_multi_material_painting())
+                extruders.push_back(static_cast<unsigned int>(filament_id));
+    return true;
+}
+
 StringObjectException Print::validate(std::vector<StringObjectException> *warnings, Polygons* collison_polygons, std::vector<std::pair<Polygon, float>>* height_polygons) const
 {
     auto add_warning = [warnings](StringObjectException w) {
@@ -2568,25 +2586,10 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
         // spiral vase cannot print.
         const auto &is_mixed = m_config.filament_is_mixed.values;
         for (const PrintObject *object : m_objects) {
-            auto used_filament_ids = object->object_extruders();
-            // Painted all over, the object prints only its painted filaments, unless the segmented region
-            // max width or interlocking depth limits the paint to a band and fills the rest with its own filament.
-            // Beam interlocking turns that band off.
-            const PrintObjectConfig &object_config = object->config();
-            const ModelVolumePtrs   &volumes       = object->model_object()->volumes;
-            if ((object_config.interlocking_beam.value ||
-                 (object_config.mmu_segmented_region_max_width.value == 0. &&
-                  object_config.mmu_segmented_region_interlocking_depth.value == 0.)) &&
-                std::all_of(volumes.begin(), volumes.end(), [](const ModelVolume *volume) {
-                    return !volume->is_model_part() || volume->is_mm_painted_everywhere();
-                })) {
-                used_filament_ids.clear();
-                for (const ModelVolume *volume : volumes)
-                    if (volume->is_model_part())
-                        for (size_t filament_id : volume->get_extruders_from_multi_material_painting())
-                            used_filament_ids.push_back(static_cast<unsigned int>(filament_id));
-                sort_remove_duplicates(used_filament_ids);
-            }
+            std::vector<unsigned int> used_filament_ids;
+            if (! append_painted_everywhere_extruders(object->config(), *object->model_object(), used_filament_ids))
+                used_filament_ids = object->object_extruders();
+            sort_remove_duplicates(used_filament_ids);
             if (used_filament_ids.size() > 1 ||
                 std::any_of(used_filament_ids.begin(), used_filament_ids.end(), [&is_mixed](unsigned int filament_id) {
                     return filament_id < is_mixed.size() && is_mixed[filament_id];
@@ -3443,12 +3446,16 @@ BoundingBox PrintObject::get_first_layer_bbox(float& a, float& layer_height, std
     if (layer_count() > 0) {
         auto layer = get_layer(0);
         layer_height = layer->height;
-        // only work for object with single instance
-        auto shift = instances()[0].shift_without_plate_offset();
-        for (auto bb : layer->lslices_bboxes)
-        {
-            bb.translate(shift.x(), shift.y());
-            bbox.merge(bb);
+        // Instances share the same slices, but have different positions on the plate.
+        BoundingBox layer_bbox;
+        for (const auto &bb : layer->lslices_bboxes)
+            layer_bbox.merge(bb);
+        if (layer_bbox.defined) {
+            for (const auto &instance : instances()) {
+                BoundingBox bb = layer_bbox;
+                bb.translate(instance.shift_without_plate_offset());
+                bbox.merge(bb);
+            }
         }
         for (auto slice : layer->lslices) {
             a += area(slice);
