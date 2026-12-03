@@ -35,6 +35,8 @@
 #include <cstdint>
 #include <wx/gbsizer.h>
 #include <wx/gdicmn.h>
+#include <wx/display.h>
+#include <wx/window.h>
 #include <wx/tglbtn.h>
 #include <wx/panel.h>
 #include <wx/timer.h>
@@ -519,6 +521,20 @@ void HistoryWindow::sync_history_data() {
         column_idx = 0;
         i++;
         m_ui_op_lock = false;
+    }
+
+    // Widen the window to the table, up to most of the screen, so the Delete and Edit buttons are not hidden
+    // past the right edge: the Nozzle ID and Nozzle Flow columns make it wider than the default size.
+    if (wxWindow *scroll_window = m_history_data_panel->GetParent()) {
+        const int display     = wxDisplay::GetFromWindow(this);
+        const int max_width   = display == wxNOT_FOUND ? HISTORY_WINDOW_SIZE.GetWidth()
+                                                       : wxDisplay(unsigned(display)).GetClientArea().GetWidth() * 9 / 10;
+        const int table_width = m_history_data_panel->GetBestSize().GetWidth() + FromDIP(30);
+        const wxSize size(std::clamp(table_width, HISTORY_WINDOW_SIZE.GetWidth(), std::max(max_width, HISTORY_WINDOW_SIZE.GetWidth())),
+                          HISTORY_WINDOW_SIZE.GetHeight());
+        scroll_window->SetMinSize(size);
+        scroll_window->SetMaxSize(size);
+        scroll_window->SetSize(size);
     }
 
     wxGetApp().UpdateDlgDarkUI(this);
