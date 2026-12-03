@@ -1627,3 +1627,104 @@ TEST_CASE("A mixed definition key resolves to the project config", "[PublishSett
         /*full_owner=*/false);
     CHECK(printer.target == PublishWriteTarget::None);
 }
+
+TEST_CASE("A key the project cannot carry is named, not skipped", "[PublishSettings]")
+{
+    DynamicPrintConfig project = make_variant_config();
+    // filament_retraction_length carries one element per (slot, variant): three here.
+    REQUIRE(project.opt<ConfigOptionFloatsNullable>("filament_retraction_length")->size() == 3);
+
+    CHECK(publish_unknown_keys({ "outer_wall_speed", "filament_retraction_length", "filament_retraction_length#2" }, project)
+              .empty());
+
+    // A base the project has no option for, an index past its vector, an element of a scalar option
+    // above 0, a structural key that is never applied on import, and an empty key.
+    const std::vector<std::string> unknown = publish_unknown_keys(
+        { "filament_retraction_length#3", "not_a_key", "filament_ids", "", "outer_wall_speed#1" }, project);
+    CHECK(unknown == std::vector<std::string>{ "", "filament_ids", "filament_retraction_length#3", "not_a_key",
+                                               "outer_wall_speed#1" });
+
+    // A repeated key is named once.
+    CHECK(publish_unknown_keys({ "not_a_key", "not_a_key" }, project) == std::vector<std::string>{ "not_a_key" });
+}
+
+TEST_CASE("A material entry takes its identity from the project", "[PublishSettings]")
+{
+    DynamicPrintConfig project = DynamicPrintConfig::full_print_config();
+    project.option<ConfigOptionStrings>("filament_type", true)->values    = { "PLA", "PETG" };
+    project.option<ConfigOptionStrings>("filament_vendor", true)->values  = { "Generic", "Bambu" };
+    project.option<ConfigOptionStrings>("filament_ids", true)->values     = { "GFL99", "GFG99" };
+    project.option<ConfigOptionStrings>("filament_colour", true)->values  = { "#FF0000", "#00FF00" };
+
+    PublishedMaterialEntry partial;
+    partial.slot  = 1;
+    partial.keys  = { "filament_retraction_length#3" };
+    publish_fill_material_identity(partial, project);
+    CHECK(partial.filament_type == "PETG");
+    CHECK(partial.filament_vendor == "Bambu");
+    CHECK(partial.keys == std::vector<std::string>{ "filament_retraction_length#3" }); // kept as given
+    CHECK(partial.full_keys.empty());
+    // The identity is filled, the decision to publish it is not.
+    CHECK_FALSE(partial.publish_color);
+    CHECK_FALSE(partial.publish_type);
+
+    PublishedMaterialEntry full;
+    full.slot = 0;
+    full.full = true;
+    publish_fill_material_identity(full, project);
+    CHECK(full.filament_type == "PLA");
+    CHECK(full.color == "#FF0000");
+    CHECK(std::find(full.full_keys.begin(), full.full_keys.end(), "filament_colour") != full.full_keys.end());
+    CHECK(std::find(full.full_keys.begin(), full.full_keys.end(), "filament_settings_id") == full.full_keys.end());
+
+    // A slot the config has no filament for keeps what it was given.
+    PublishedMaterialEntry missing;
+    missing.slot          = 4;
+    missing.filament_type = "ABS";
+    publish_fill_material_identity(missing, project);
+    CHECK(missing.filament_type == "ABS");
+    CHECK(missing.full_keys.empty());
+}
+
+TEST_CASE("A mixed filament reports a component that ships no material", "[PublishSettings]")
+{
+    DynamicPrintConfig project = DynamicPrintConfig::full_print_config();
+    // Slot 2 is a mix of the 1-based filaments 1 and 2, which are slots 0 and 1.
+    project.option<ConfigOptionBools>("filament_is_mixed", true)->values           = { 0, 0, 1 };
+    project.option<ConfigOptionStrings>("filament_mixed_components", true)->values = { "", "", "1,2" };
+    project.option<ConfigOptionStrings>("filament_type", true)->values             = { "PLA", "PETG", "PLA" };
+
+    PublishedSelection selection;
+    PublishedMaterialEntry mix;
+    mix.slot = 2;
+    mix.keys = { "filament_mixed_components" };
+    selection.materials.push_back(mix);
+    // Slot 0 publishes a key but not its material type; slot 1 has no entry at all.
+    PublishedMaterialEntry keyed;
+    keyed.slot = 0;
+    keyed.keys = { "filament_retraction_length#1" };
+    selection.materials.push_back(keyed);
+
+    std::vector<MixedDependencyIssue> issues = publish_unpublished_mixed_components(selection, project);
+    REQUIRE(issues.size() == 2);
+    CHECK(issues[0].mixed_slot == 2);
+    CHECK(issues[0].component_slot == 0);
+    CHECK(issues[1].mixed_slot == 2);
+    CHECK(issues[1].component_slot == 1);
+
+    // The type with a value, or the whole preset, publishes the material.
+    selection.materials[1].publish_type       = true;
+    selection.materials[1].publish_type_value = "PLA";
+    PublishedMaterialEntry whole;
+    whole.slot = 1;
+    whole.full = true;
+    selection.materials.push_back(whole);
+    CHECK(publish_unpublished_mixed_components(selection, project).empty());
+
+    // A component that is itself mixed has no material of its own to ship.
+    project.option<ConfigOptionBools>("filament_is_mixed", true)->values = { 1, 0, 1 };
+    CHECK(publish_unpublished_mixed_components(selection, project).empty());
+
+    // A project without mixed filaments reports nothing.
+    CHECK(publish_unpublished_mixed_components(selection, DynamicPrintConfig()).empty());
+}

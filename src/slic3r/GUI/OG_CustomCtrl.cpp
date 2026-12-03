@@ -1204,6 +1204,48 @@ wxCoord OG_CustomCtrl::row_toggle_width()
     return get_bitmap_size(m_bmp_check_on.bmp()).GetWidth();
 }
 
+// The key a line's toggle is named by: its first option's id, or its English label for a line that
+// holds no option.
+static std::string row_toggle_name(const Line &line)
+{
+    return line.get_options().empty() ? into_u8(line.label_en) : line.get_options().front().opt_id;
+}
+
+std::vector<CustomHitTargets::Target> OG_CustomCtrl::hit_targets() const
+{
+    std::vector<Target> out;
+    for (const CtrlLine &line : ctrl_lines) {
+        // A row the tab's rule hides is not shown, so a tool cannot reach what it cannot see.
+        const RowToggle *toggle = line.is_visible ? line.row_toggle() : nullptr;
+        if (toggle == nullptr || line.rect_row_toggle.IsEmpty())
+            continue;
+        out.push_back(Target{row_toggle_name(line.og_line), line.og_line.label, line.rect_row_toggle, toggle->checked,
+                             toggle->enabled});
+    }
+    return out;
+}
+
+bool OG_CustomCtrl::set_hit_target(const std::string &name, bool checked)
+{
+    for (CtrlLine &line : ctrl_lines) {
+        if (!line.is_visible)
+            continue;
+        RowToggle *toggle = line.row_toggle();
+        if (toggle == nullptr || !toggle->enabled || row_toggle_name(line.og_line) != name)
+            continue;
+        // The same path a click takes, so the row's own handler and the page's rules run.
+        if (toggle->checked != checked) {
+            toggle->checked = checked;
+            if (toggle->on_change)
+                toggle->on_change(checked);
+            Refresh();
+            Update();
+        }
+        return true;
+    }
+    return false;
+}
+
 void OG_CustomCtrl::init_multi_extruder_bitmap()
 {
     if (!m_bmp_multi_extruder.bmp().IsOk())

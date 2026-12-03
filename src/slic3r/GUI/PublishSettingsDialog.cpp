@@ -4229,16 +4229,10 @@ void PublishSettingsDialog::refresh_page_indicators(size_t category_index)
 std::vector<std::string> PublishSettingsDialog::full_keys_for_slot() const
 {
     // The canonical filament preset keys minus the structural keys the published overlay must
-    // never touch (inherits, compatibility, *_settings_id, ...), plus filament_colour (not a
-    // member of Preset::filament_options). Values travel in the exported config, masked to
-    // this slot, and are applied on load onto the receiver's slot.
-    const std::set<std::string>& denylist = publish_structural_keys();
-    std::vector<std::string> keys;
-    for (const std::string& key : Preset::filament_options())
-        if (denylist.count(key) == 0)
-            keys.emplace_back(key);
-    keys.emplace_back("filament_colour");
-    return keys;
+    // never touch (inherits, compatibility, *_settings_id, ...), plus filament_colour. Values
+    // travel in the exported config, masked to this slot, and are applied on load onto the
+    // receiver's slot.
+    return publish_full_filament_keys();
 }
 
 void PublishSettingsDialog::on_dpi_changed(const wxRect& suggested_rect)

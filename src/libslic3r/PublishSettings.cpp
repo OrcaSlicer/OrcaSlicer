@@ -4,6 +4,7 @@
 #include "PresetBundle.hpp"
 #include "Preset.hpp"
 #include "PrintConfig.hpp"
+#include "PublishSelection.hpp"
 #include "MaterialType.hpp"
 #include "I18N.hpp"
 
@@ -18,6 +19,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -321,6 +323,60 @@ void publish_normalize_material_entries(std::vector<PublishedMaterialEntry> &ent
         }
         entry.keys = std::move(keys);
     }
+}
+
+std::vector<std::string> publish_full_filament_keys()
+{
+    const std::set<std::string> &denylist = publish_structural_keys();
+    std::vector<std::string>     keys;
+    for (const std::string &key : Preset::filament_options())
+        if (denylist.count(key) == 0)
+            keys.emplace_back(key);
+    keys.emplace_back("filament_colour");
+    return keys;
+}
+
+void publish_fill_material_identity(PublishedMaterialEntry &entry, const DynamicPrintConfig &project)
+{
+    if (entry.full)
+        entry.full_keys = publish_full_filament_keys();
+    if (entry.slot < 0)
+        return;
+    const size_t slot = size_t(entry.slot);
+    if (const auto *types = project.opt<ConfigOptionStrings>("filament_type"); types != nullptr && slot < types->size())
+        entry.filament_type = types->get_at(slot);
+    if (const auto *vendors = project.opt<ConfigOptionStrings>("filament_vendor"); vendors != nullptr && slot < vendors->size())
+        entry.filament_vendor = vendors->get_at(slot);
+    if (const auto *ids = project.opt<ConfigOptionStrings>("filament_ids"); ids != nullptr && slot < ids->size())
+        entry.filament_id = ids->get_at(slot);
+    if (const auto *colours = project.opt<ConfigOptionStrings>("filament_colour"); colours != nullptr && slot < colours->size())
+        entry.color = colours->get_at(slot);
+}
+
+std::vector<std::string> publish_unknown_keys(const std::vector<std::string> &keys, const DynamicPrintConfig &project)
+{
+    std::set<std::string>        unknown;
+    const std::set<std::string> &structural = publish_structural_keys();
+    for (const std::string &key : keys) {
+        const std::string base = publish_base_key(key);
+        if (base.empty() || structural.count(base) != 0) {
+            unknown.insert(key);
+            continue;
+        }
+        const ConfigOption *option = project.option(base);
+        if (option == nullptr) {
+            unknown.insert(key);
+            continue;
+        }
+        // A per-extruder key addresses one element of a vector option; a scalar holds element 0
+        // alone. An index past either is no key the file could carry.
+        if (const int index = publish_key_index(key); index >= 0) {
+            const auto *values = dynamic_cast<const ConfigOptionVectorBase *>(option);
+            if (values == nullptr ? index > 0 : size_t(index) >= values->size())
+                unknown.insert(key);
+        }
+    }
+    return { unknown.begin(), unknown.end() };
 }
 
 std::string normalize_filament_type(const std::string& type)
@@ -775,6 +831,50 @@ int resolve_published_extruder_slot(const PublishedExtruderLayout &author, size_
     if (nozzle_type == nvtHybrid || author.variants[author_index] != get_extruder_variant_string(extruder_type, nozzle_type))
         return -1;
     return receiver_target.get_index_for_extruder(author_extruder, id_key, extruder_type, nozzle_type, variant_key);
+}
+
+std::vector<MixedDependencyIssue> publish_unpublished_mixed_components(const PublishedSelection &selection,
+                                                                      const DynamicPrintConfig &project)
+{
+    std::vector<MixedDependencyIssue> out;
+    const auto *mixed = project.opt<ConfigOptionBools>("filament_is_mixed");
+    if (mixed == nullptr)
+        return out;
+    std::map<int, const PublishedMaterialEntry *> entries;
+    for (const PublishedMaterialEntry &entry : selection.materials)
+        entries.emplace(entry.slot, &entry);
+    for (const auto &[slot, entry] : entries) {
+        if (slot < 0 || size_t(slot) >= mixed->size() || !mixed->values[size_t(slot)])
+            continue;
+        // Components are 1-based physical filament indices; a repeated component is one issue.
+        std::set<unsigned int> seen;
+        for (const unsigned int component : publish_mixed_components(project, size_t(slot))) {
+            if (component == 0 || !seen.insert(component).second)
+                continue;
+            const int component_slot = int(component) - 1;
+            // A mixed slot is not a physical filament, and a component the project has no filament
+            // for cannot ship anything.
+            if (component_slot < 0 || size_t(component_slot) >= mixed->size() || mixed->values[size_t(component_slot)])
+                continue;
+            const auto found = entries.find(component_slot);
+            // A component publishes its material through its type carrying a value, or its whole
+            // preset; a component the caller left out ships nothing.
+            const bool publishes = found != entries.end() &&
+                                   ((found->second->publish_type &&
+                                     !normalize_filament_type(found->second->publish_type_value.empty() ?
+                                                                  found->second->filament_type :
+                                                                  found->second->publish_type_value)
+                                          .empty()) ||
+                                    found->second->full);
+            if (!publishes)
+                out.push_back({ size_t(slot), size_t(component_slot) });
+        }
+    }
+    // Deterministic order for the warning rows: by mixed slot, then component slot.
+    std::sort(out.begin(), out.end(), [](const MixedDependencyIssue &a, const MixedDependencyIssue &b) {
+        return std::tie(a.mixed_slot, a.component_slot) < std::tie(b.mixed_slot, b.component_slot);
+    });
+    return out;
 }
 
 } // namespace Slic3r

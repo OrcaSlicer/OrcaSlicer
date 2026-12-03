@@ -20,6 +20,7 @@
 
 #include "libslic3r/Config.hpp"
 
+#include "slic3r/GUI/CustomHitTargets.hpp"
 #include "slic3r/GUI/wxExtensions.hpp"
 
 #include "OptionsGroup.hpp"
@@ -44,7 +45,8 @@ namespace Slic3r { namespace GUI {
 class OptionStateRegistry;
 
 //  Static text shown among the options.
-class OG_CustomCtrl :public wxPanel
+//  Its row toggles are drawn, not widget-held, so it publishes them to input tools as custom hit targets.
+class OG_CustomCtrl :public wxPanel, public CustomHitTargets
 {
     wxFont  m_font;
     int     m_v_gap;
@@ -168,6 +170,11 @@ public:
 
     wxPoint get_pos(const Line& line, Field* field = nullptr);
     int     get_height(const Line& line);
+
+    // CustomHitTargets: one target per shown line that has a row toggle, named by the line's first
+    // option key (its label when it has none).
+    std::vector<Target> hit_targets() const override;
+    bool                set_hit_target(const std::string& name, bool checked) override;
 
     OptionsGroup*  opt_group;
 

@@ -127,6 +127,14 @@ struct MixedDependencyIssue
     size_t component_slot{0};
 };
 
+// What a published 3MF carries, as a caller builds it without the dialog: the print and printer
+// keys ("base", or "base#N" for a per-extruder one), and one entry per filament slot.
+struct PublishedSelection
+{
+    std::vector<std::string>            keys;
+    std::vector<PublishedMaterialEntry> materials;
+};
+
 // The author's printer_extruder_id and printer_extruder_variant, one entry per per-variant index
 // of a published printer key. Ids are 1-based extruder numbers.
 struct PublishedExtruderLayout
@@ -197,6 +205,31 @@ std::string publish_variant_notice(const DynamicPrintConfig &uncompacted, size_t
 void publish_normalize_material_entries(std::vector<PublishedMaterialEntry> &entries,
                                         const DynamicPrintConfig &uncompacted,
                                         std::vector<std::string> *notices = nullptr);
+
+// The keys a Full Publish entry carries: Preset::filament_options() without the structural keys,
+// plus filament_colour (not a member of that list).
+std::vector<std::string> publish_full_filament_keys();
+
+// Fills an entry's identity from the project's config: the slot's material type, vendor and id, and
+// its colour, plus the whole preset's keys when the entry is a Full Publish. `preset_name` and
+// `setting_id` are left alone: the loader falls back to the identity when a name is missing. No
+// publish flag is changed: `publish_color` and `publish_type` stay the caller's decision, and so do
+// `keys` and `full_keys` of a partial entry. A slot the config has no filament for keeps what it has.
+void publish_fill_material_identity(PublishedMaterialEntry &entry, const DynamicPrintConfig &project);
+
+// The keys of `keys` that `project` cannot publish, each as it was given and sorted: an empty key, a
+// "base" or "base#N" whose base is not an option of `project`, whose variant index is past the
+// option's size, or whose base is structural (never applied on import). filter_published_config()
+// skips such a key silently, so a caller that names one has to be told.
+std::vector<std::string> publish_unknown_keys(const std::vector<std::string> &keys, const DynamicPrintConfig &project);
+
+// Mixed slots of `selection` whose component filaments ship no material: a component slot with no
+// entry of its own, or one that neither publishes its type with a type value nor publishes the
+// whole preset. This is the dialog's rule (unpublished_mixed_components) over a selection built
+// without its rows, so an entry the caller left out counts as missing. A component the project has
+// no filament for, and a mixed component, are ignored. Slots are 0-based.
+std::vector<MixedDependencyIssue> publish_unpublished_mixed_components(const PublishedSelection &selection,
+                                                                      const DynamicPrintConfig &project);
 
 // Clear the compatibility lists/conditions on a filament config so it is universally
 // compatible once detached (empty lists + empty conditions = compatible with everything).
