@@ -60,11 +60,17 @@
 	"filament_dev_drying_softening_temperature": [
 		"60"
 	],
+	"filament_end_gcode": [
+		"; filament end gcode \n\n"
+	],
 	"filament_flow_ratio": [
 		"0.95"
 	],
 	"filament_notes": [
 		"PrintaLot PETG-CF, 1.75 mm. Use a hardened nozzle."
+	],
+	"filament_start_gcode": [
+		"; filament start gcode\n"
 	],
 	"filament_type": [
 		"PETG-CF"
@@ -98,6 +104,9 @@
 	],
 	"slow_down_layer_time": [
 		"6"
+	],
+	"slow_down_min_speed": [
+		"10"
 	],
 	"textured_plate_temp": [
 		"70"

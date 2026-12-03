@@ -36,14 +36,6 @@
 		"11.5",
 		"11.5"
 	],
-	"filament_start_gcode": [
-		"; filament start gcode\n"
-	],
-	"slow_down_min_speed": [
-		"10",
-		"10",
-		"10"
-	],
 	"compatible_printers": [
 		"Bambu Lab H2S 0.4 nozzle",
 		"Bambu Lab H2S 0.6 nozzle",

@@ -31,16 +31,9 @@
 		"10",
 		"10"
 	],
-	"filament_start_gcode": [
-		"; filament start gcode\n"
-	],
 	"long_retractions_when_ec": [
 		"1",
 		"1"
-	],
-	"slow_down_min_speed": [
-		"10",
-		"10"
 	],
 	"compatible_printers": [
 		"Bambu Lab H2D Pro 0.4 nozzle",

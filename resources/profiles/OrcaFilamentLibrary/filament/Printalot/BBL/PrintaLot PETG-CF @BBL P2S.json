@@ -18,9 +18,6 @@
 		"5",
 		"5"
 	],
-	"filament_end_gcode": [
-		"; filament end gcode \n\n"
-	],
 	"filament_extruder_variant": [
 		"Direct Drive Standard",
 		"Direct Drive High Flow",
@@ -30,14 +27,6 @@
 		"11.5",
 		"11.5",
 		"11.5"
-	],
-	"filament_start_gcode": [
-		"; filament start gcode\n"
-	],
-	"slow_down_min_speed": [
-		"10",
-		"10",
-		"10"
 	],
 	"compatible_printers": [
 		"Bambu Lab P2S 0.4 nozzle",

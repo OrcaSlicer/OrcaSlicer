@@ -17,9 +17,6 @@
 	"filament_cooling_before_tower": [
 		"0"
 	],
-	"filament_end_gcode": [
-		"; filament end gcode \n\n"
-	],
 	"filament_max_volumetric_speed": [
 		"8"
 	],
