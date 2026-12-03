@@ -118,7 +118,9 @@ public:
 		m_mode(EAppMode::Editor),
 		m_legacy_datadir(false)
 	{
-		this->reset();
+        // Defaults only: publishing here would wipe the overrides a transient instance has no
+        // opinion about, which is exactly what a headless run creates on its way to the presets.
+        this->set_defaults();
 	}
 
 	std::string get_language_code();

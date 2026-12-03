@@ -209,5 +209,13 @@ TEST_CASE("Loading the settings file publishes the overrides a headless slice ob
         CHECK_FALSE(config_to_slice.opt_bool("reduce_infill_retraction"));
     }
 
+    // A transient instance, as the CLI's preset resolution creates on its way to the presets, has
+    // no opinion about the overrides and must not wipe the published ones.
+    {
+        ScopedDataDir data_dir_guard(dir);
+        AppConfig     transient;
+        CHECK(global_config_overrides().size() == 1);
+    }
+
     set_global_config_overrides({});
 }
