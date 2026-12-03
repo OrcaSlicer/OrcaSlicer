@@ -7561,7 +7561,7 @@
       ]
      },
      "tab": {
-      "description": "Main window tab: home, design, prepare, preview, device, multi_device, project, calibration, or another page's id (`monitor_web`, the web Device page where the app shows one, or a plugin's page).",
+      "description": "Main window tab: home, design, prepare, preview, device, multi_device, project, calibration, or another page's id (a plugin's page).",
       "type": "string"
      },
      "time_mode": {
