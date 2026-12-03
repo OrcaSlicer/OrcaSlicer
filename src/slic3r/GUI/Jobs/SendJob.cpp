@@ -250,7 +250,10 @@ void SendJob::process(Ctl &ctl)
         100  // PrintingStageFinished
     };
 
-    auto update_fn = [this, &ctl,
+    // Whether the agent described a failure itself, with a code and its own detail.
+    bool error_info_reported = false;
+
+    auto update_fn = [this, &ctl, &error_info_reported,
         &msg, &curr_percent, StagePercentPoint](int stage, int code, std::string info) {
                         if (stage == SendingPrintJobStage::PrintingStageCreate) {
                             if (this->connection_type == "lan") {
@@ -295,6 +298,7 @@ void SendJob::process(Ctl &ctl)
 
                         //get errors
                         if (code > 100 || code < 0 || stage == SendingPrintJobStage::PrintingStageERROR) {
+                            error_info_reported = true;
                             if (code == BAMBU_NETWORK_ERR_PRINT_WR_FILE_OVER_SIZE || code == BAMBU_NETWORK_ERR_PRINT_SP_FILE_OVER_SIZE) {
                                 m_plater->update_print_error_info(code, desc_file_too_large, info);
                             }
@@ -407,8 +411,10 @@ void SendJob::process(Ctl &ctl)
         }
 
         if (result != BAMBU_NETWORK_ERR_CANCELED) {
-            // Same as PrintJob: the panel reads only what update_print_error_info() stores.
-            m_plater->update_print_error_info(result, msg_text, "");
+            // Same as PrintJob: the panel reads only what update_print_error_info() stores, and an
+            // agent that described the failure has stored more detail than is known here.
+            if (!error_info_reported)
+                m_plater->update_print_error_info(result, msg_text, "");
             ctl.show_error_info(msg_text, result, msg_text, "");
         }
         BOOST_LOG_TRIVIAL(error) << "send_job: failed, result = " << result;
