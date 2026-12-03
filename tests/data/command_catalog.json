@@ -1222,7 +1222,7 @@
      },
      "publish": {
       "additionalProperties": false,
-      "description": "true: open the Publish Settings dialog, which writes the .3mf with the settings a person picks. An object: write the file from those settings, with no dialog, which an unattended run asks for: only a call with silent: true may do it. The dialog applies each edit to the project's presets as it is made, and its Close ",
+      "description": "true: open the Publish Settings dialog, which writes the .3mf with the settings a person picks. An object: write the file from those settings, with no dialog, which an unattended run asks for: only a call with silent: true may do it. The dialog applies each edit to the project's presets as it is made, and its Close button keeps them.",
       "properties": {
        "filaments": {
         "description": "One entry per filament slot to publish; a slot with no entry publishes no material.",
