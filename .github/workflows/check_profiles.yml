@@ -90,10 +90,12 @@ jobs:
         run: |
           set -o pipefail
           base="${{ runner.temp }}/v2.4.2"
-          # Forks such as Porca do not carry Orca's release tags; fetch the baseline from Orca.
-          git fetch --no-tags --depth=1 https://github.com/OrcaSlicer/OrcaSlicer.git refs/tags/v2.4.2:refs/tags/v2.4.2
+          baseline_repo="$RUNNER_TEMP/orca-v2.4.2.git"
+          git init --bare --quiet "$baseline_repo"
+          git -C "$baseline_repo" fetch --no-tags --depth=1 https://github.com/OrcaSlicer/OrcaSlicer.git refs/tags/v2.4.2
+          test "$(git -C "$baseline_repo" rev-parse 'FETCH_HEAD^{commit}')" = 8500fcdccaa10b5099ac20d252af3a7c560046f1
           mkdir -p "$base"
-          git archive v2.4.2 resources/profiles | tar -x -C "$base"
+          git -C "$baseline_repo" archive FETCH_HEAD resources/profiles | tar -x -C "$base"
           python3 ./scripts/orca_profile_tool.py legacy-compat --base "$base/resources/profiles" --check 2>&1 | tee ${{ runner.temp }}/legacy_compat.log
 
       # download
@@ -314,7 +316,7 @@ jobs:
               head -c 30000 ${{ runner.temp }}/legacy_compat.log || echo "No output captured"
               echo '```'
               echo ""
-              echo 'Regenerate it: `git archive v2.4.2 resources/profiles | tar -x -C /tmp/v2.4.2`, then `python3 scripts/orca_profile_tool.py legacy-compat --base /tmp/v2.4.2/resources/profiles`.'
+              echo 'Regenerate the map with `python3 scripts/orca_profile_tool.py legacy-compat --base /path/to/OrcaSlicer-v2.4.2/resources/profiles` using the upstream OrcaSlicer v2.4.2 release.'
               echo ""
             fi
 
