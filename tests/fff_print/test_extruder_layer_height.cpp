@@ -588,7 +588,7 @@ TEST_CASE("Type 2 keeps one outer wall with ordinary or per-tool heights", "[Ext
 TEST_CASE("Height ranges select the mapped tool and can override its deposited height", "[ExtruderLayerHeight]")
 {
     auto config = layer_config();
-    config.set_deserialize_strict({{"extruder_layer_height", "0,0.2"}, {"filament_map", "2,1"}});
+    config.set_deserialize_strict({{"extruder_layer_height", "0,0.2"}, {"filament_map", "2,1"}, {"layer_change_gcode", "G92 E0"}});
     Print print;
     Model model;
     init_print({make_cube(8., 8., 2.5)}, print, model, config);
