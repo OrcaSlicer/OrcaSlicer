@@ -340,6 +340,9 @@ public:
     MachineObject* GetOwner() const { return m_owner; }
 
     bool        HasAms() const { return !amsList.empty(); }
+    // An AMS-3P (P3C) feeds each slot straight into its own rack hotend, so choosing the slot
+    // also chooses the hotend.
+    bool        HasSlotBoundHotends() const;
     bool        IsAmsSettingUp() const;
 
     /* ams */

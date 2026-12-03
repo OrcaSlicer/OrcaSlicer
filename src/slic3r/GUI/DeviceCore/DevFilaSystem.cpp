@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <array>
 #include <charconv>
 #include <cstddef>
@@ -290,6 +291,12 @@ DevAms* DevFilaSystem::GetAmsById(const std::string& ams_id) const
     }
 
     return nullptr;
+}
+
+bool DevFilaSystem::HasSlotBoundHotends() const
+{
+    return std::any_of(amsList.begin(), amsList.end(),
+                       [](const auto& item) { return item.second && item.second->GetAmsType() == DevAmsType::ZMULTI_B; });
 }
 
 DevAmsTray* DevFilaSystem::GetAmsTray(const std::string& ams_id, const std::string& tray_id) const
