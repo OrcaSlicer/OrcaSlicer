@@ -33,6 +33,7 @@
 #include <boost/log/trivial.hpp>
 #include "slic3r/GUI/DeviceCore/DevCalib.h"
 #include <cassert>
+#include <cstddef>
 #include "slic3r/GUI/DeviceCore/DevDefs.h"
 #include "slic3r/GUI/Widgets/CheckBox.hpp"
 #include <wx/tglbtn.h>
