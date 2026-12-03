@@ -1383,6 +1383,80 @@ struct ChromaPaletteStrip
 // the shape of the plate they are a strip of.
 indexed_triangle_set chroma_palette_strip_mesh(const ChromaStack &stack, const ChromaPaletteStrip &strip);
 
+// A test print of every colour a stack can print: one tile per column height, from the bare base to the
+// top of the stack, layer by layer.
+//
+// The strip above shows the top of each band, which says whether a band's TD is right. It cannot say
+// whether the ramp in between is: a picture is printed mostly from the heights inside the bands, and a
+// filament whose fade the model gets wrong prints wrong there and right at its top. This is the whole
+// ramp the card draws, as tiles, so each of them can be held against its square on the ramp.
+//
+// The tiles stand on a slab of the base, so the chart is one object, and the stack's own swaps print it:
+// every tile at a given height is in the filament the picture uses at that height.
+struct ChromaPaletteChart
+{
+    float swatch_mm = 8.f; // one tile, square
+    float gap_mm    = 1.f; // between two tiles
+    // Tiles per row; 0 makes the chart as square as the number of tiles allows.
+    int   columns   = 0;
+};
+
+// The stack the chart is printed from: `stack` with its base no thicker than it has to be to hide the
+// build plate. A picture's base is a measurement of the model under the painted face and can be hundreds
+// of layers; the colour model only needs it opaque, and a chart on that base is a tower. Lit from behind
+// the base is part of the column (see chroma_palette()) and is kept as it is.
+ChromaStack chroma_palette_chart_stack(const ChromaStack &stack);
+
+// The chart for chroma_palette_chart_stack(stack), on z = 0, its first tile at the origin, rows along +x,
+// tile k (in row-major order) the column of k layers above the base. Empty for a stack with no relief.
+// Face down a tile is the complement, as on the strip, and the slab is at the top, where the base prints.
+indexed_triangle_set chroma_palette_chart_mesh(const ChromaStack &stack, const ChromaPaletteChart &chart);
+
+// A test print of every colour a set of filaments makes two at a time: each filament as the base, every
+// other one over it at 1 to `steps` layers.
+//
+// The stack card shows one order of the filaments. Choosing that order is the question the card cannot
+// answer from inside one stack, and the printed answer to it is this chart: a row per pair, so the pair
+// that gives the colours a picture needs can be found by looking. Tiles on the same layer are in
+// different filaments, so it needs a printer that changes filament within a layer.
+struct ChromaComboChart
+{
+    int   steps           = 8;     // tiles per pair, 1 to `steps` layers of the top filament
+    float layer_height_mm = 0.08f;
+    float swatch_mm       = 7.f;
+    float gap_mm          = 1.f;
+    // Layers of each base under its tiles; 0 picks enough to hide the build plate under the most
+    // transparent of the filaments.
+    int   base_layers     = 0;
+};
+
+struct ChromaComboTile
+{
+    int base   = -1; // index into the filaments the chart was made from
+    int top    = -1;
+    int layers = 0;  // of `top` over `base`
+};
+
+struct ChromaComboChartMesh
+{
+    // One part per filament, in the order the filaments were given: everything printed in it, the slabs
+    // of the pairs it is the base of and the tiles of the pairs it tops. Empty for a filament with none.
+    std::vector<indexed_triangle_set> parts;
+    std::vector<ChromaComboTile>      tiles;
+    int                               base_layers = 0;
+
+    bool empty() const { return tiles.empty(); }
+};
+
+// The chart on z = 0. Each base filament gets a block of rows, one row per other filament on a slab of
+// the base, and the blocks are laid out in a grid so the chart stays near square. Fewer than two
+// filaments, or no steps, give an empty chart.
+ChromaComboChartMesh chroma_combo_chart_mesh(const std::vector<ChromaFilament> &filaments, const ChromaComboChart &chart);
+
+// The colour chroma_palette() predicts for one tile of the chart, front lit.
+ColorRGB chroma_combo_tile_color(const std::vector<ChromaFilament> &filaments, const ChromaComboChart &chart,
+                                 const ChromaComboTile &tile, int base_layers);
+
 // A starting point for a stack: the given filaments, lightest at the bottom, each with an equal
 // share of `relief_layers` on top of `base_layers`.
 //

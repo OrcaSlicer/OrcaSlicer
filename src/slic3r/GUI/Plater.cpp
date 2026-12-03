@@ -18473,6 +18473,98 @@ void Plater::calib_transmission_distance(const ChromaWedge &wedge, int substrate
         list->rebuild_layer_ranges(0);
 }
 
+void Plater::calib_chroma_palette(const ChromaStack &stack)
+{
+    const ChromaStack          chart_stack = chroma_palette_chart_stack(stack);
+    const indexed_triangle_set its         = chroma_palette_chart_mesh(chart_stack, ChromaPaletteChart{});
+    if (its.empty())
+        return;
+    const auto name = _L("ChromaStack palette test");
+    if (new_project(Ops::Prompts::Ask, false, name) == wxID_CANCEL)
+        return;
+    wxGetApp().mainframe->select_tab(TAB_ID_PREPARE);
+
+    ObjectList *list = wxGetApp().obj_list();
+    if (list == nullptr)
+        return;
+    list->load_mesh_object(TriangleMesh(its), name);
+    // The project was emptied above, so the chart is the only object; anything else means it was not.
+    if (model().objects.size() != 1)
+        return;
+    ModelObject *obj = model().objects.front();
+    obj->name        = into_u8(name);
+
+    // Every tile is a whole number of the stack's layers above the slab, first layer included, as on
+    // the transmission distance wedge.
+    const double h = double(chart_stack.layer_height_mm);
+    obj->config.set_key_value("layer_height", new ConfigOptionFloat(h));
+    obj->config.set_key_value("initial_layer_print_height", new ConfigOptionFloat(h));
+
+    // The stack's own swaps, so each tile prints in the filaments a picture would at that height.
+    obj->layer_config_ranges.clear();
+    for (const ChromaRange &range : chroma_ranges(chart_stack, 0.)) {
+        ModelConfig &cfg = obj->layer_config_ranges[{ range.z_min, range.z_max }];
+        cfg.set_key_value("extruder", new ConfigOptionInt(range.filament + 1));
+        cfg.set_key_value("layer_height", new ConfigOptionFloat(h));
+    }
+
+    changed_objects({ 0 });
+    wxGetApp().get_tab(Preset::TYPE_PRINT)->update_dirty();
+    wxGetApp().get_tab(Preset::TYPE_PRINT)->reload_config();
+    list->rebuild_layer_ranges(0);
+}
+
+void Plater::calib_chroma_combinations(const std::vector<ChromaFilament> &filaments, const ChromaComboChart &chart)
+{
+    const ChromaComboChartMesh mesh = chroma_combo_chart_mesh(filaments, chart);
+    if (mesh.empty())
+        return;
+    const auto name = _L("ChromaStack filament combinations test");
+    if (new_project(Ops::Prompts::Ask, false, name) == wxID_CANCEL)
+        return;
+    wxGetApp().mainframe->select_tab(TAB_ID_PREPARE);
+
+    ObjectList *list = wxGetApp().obj_list();
+    if (list == nullptr)
+        return;
+    // One part per filament, named for the filament it prints in so the extruder can be set on it below
+    // whatever order the object list puts the parts in.
+    std::vector<TriangleMesh>                              meshes;
+    std::vector<wxString>                                  names;
+    std::map<std::string, int>                             filament_of;
+    std::vector<std::pair<const TriangleMesh *, wxString>> parts;
+    for (size_t i = 0; i < mesh.parts.size(); ++i) {
+        if (mesh.parts[i].empty())
+            continue;
+        // TRN A part of the filament combinations test print. %1% is the filament's number in the project.
+        const std::string part = Slic3r::format(_u8L("Filament %1%"), filaments[i].filament + 1);
+        meshes.emplace_back(mesh.parts[i]);
+        names.push_back(from_u8(part));
+        filament_of[part] = filaments[i].filament;
+    }
+    for (size_t i = 0; i < meshes.size(); ++i)
+        parts.emplace_back(&meshes[i], names[i]);
+    list->load_mesh_object(parts, name);
+    if (model().objects.size() != 1)
+        return;
+    ModelObject *obj = model().objects.front();
+    obj->name        = into_u8(name);
+
+    const double h = double(chart.layer_height_mm);
+    obj->config.set_key_value("layer_height", new ConfigOptionFloat(h));
+    obj->config.set_key_value("initial_layer_print_height", new ConfigOptionFloat(h));
+    for (ModelVolume *volume : obj->volumes)
+        if (const auto it = filament_of.find(volume->name); it != filament_of.end())
+            volume->config.set_key_value("extruder", new ConfigOptionInt(it->second + 1));
+    // The list was filled before the parts had their filaments; listed again, it shows them.
+    list->delete_object_from_list(0);
+    list->add_object_to_list(0);
+
+    changed_objects({ 0 });
+    wxGetApp().get_tab(Preset::TYPE_PRINT)->update_dirty();
+    wxGetApp().get_tab(Preset::TYPE_PRINT)->reload_config();
+}
+
 void Plater::calib_max_vol_speed(const Calib_Params& params, Ops::Prompts prompts)
 {
     const auto calib_vol_speed_name = _L("Max volumetric speed test");

@@ -4094,6 +4094,76 @@ void GLGizmoTextureDisplacement::render_chroma_card(TextureDisplacementLayer &la
         ImGui::Dummy(ImVec2(1.f, pad - style.ItemSpacing.y));
         dl->AddRect(top, ImVec2(top.x + row_w, ImGui::GetCursorScreenPos().y - style.ItemSpacing.y),
                     ImGui::GetColorU32(ImGuiCol_Separator), style.FrameRounding);
+
+        // ---- Test prints of the palette ----
+        //
+        // What the filaments really print, as tiles to hold against the card: every height of this stack,
+        // and every pair of the project's filaments. Both open as a new project, as the wedge does.
+        ImGui::Dummy(ImVec2(1.f, gap_s));
+        heading(_L("Test prints"), std::string(), card_pad);
+        {
+            const int tiles = layer.chroma.relief_layers() + 1;
+            m_imgui->disabled_begin(layer.chroma.bands.empty() || layer.chroma.relief_layers() <= 0);
+            if (m_imgui->button(_L("Print every color of this stack"))) {
+                // After this frame: the new project frees the volume `layer` lives in.
+                const ChromaStack stack = layer.chroma;
+                wxGetApp().CallAfter([stack]() {
+                    if (Plater *plater = wxGetApp().plater(); plater != nullptr)
+                        plater->calib_chroma_palette(stack);
+                });
+            }
+            m_imgui->disabled_end();
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                panel_tooltip(Slic3r::format(into_u8(_L_PLURAL("Replaces what is on the plate with %1% tile, one per "
+                                                               "height of this stack, printed with its filament swaps. "
+                                                               "Each tile is a square of the color ramp above, so the "
+                                                               "print can be held against the prediction.",
+                                                               "Replaces what is on the plate with %1% tiles, one per "
+                                                               "height of this stack, printed with its filament swaps. "
+                                                               "Each tile is a square of the color ramp above, so the "
+                                                               "print can be held against the prediction.",
+                                                               tiles)),
+                                             tiles));
+
+            const std::vector<ChromaFilament> loaded = chroma_filaments();
+            const int                         n      = int(loaded.size());
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(_u8L("Layers per pair").c_str());
+            ImGui::SameLine(0.f, gap_s);
+            ImGui::SetNextItemWidth(m_imgui->scaled(3.4f));
+            if (ImGui::InputInt("##hf_combo_steps", &m_chroma_combo_steps, 0, 0))
+                m_chroma_combo_steps = std::clamp(m_chroma_combo_steps, 1, 30);
+            if (ImGui::IsItemHovered())
+                panel_tooltip(_u8L("How many thicknesses of each filament over each other one, one layer apart."));
+            const int combos = n * (n - 1) * m_chroma_combo_steps;
+            m_imgui->disabled_begin(n < 2);
+            if (m_imgui->button(_L("Print every pair of my filaments"))) {
+                ChromaComboChart chart;
+                chart.steps           = m_chroma_combo_steps;
+                chart.layer_height_mm = layer.chroma.layer_height_mm;
+                wxGetApp().CallAfter([loaded, chart]() {
+                    if (Plater *plater = wxGetApp().plater(); plater != nullptr)
+                        plater->calib_chroma_combinations(loaded, chart);
+                });
+            }
+            m_imgui->disabled_end();
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                panel_tooltip(n < 2 ? _u8L("Needs at least two filaments in the project.") :
+                                      Slic3r::format(into_u8(_L_PLURAL("Replaces what is on the plate with %1% tile: each "
+                                                                       "filament as the base, every other one over it at "
+                                                                       "one layer and up. It shows which order of the "
+                                                                       "filaments gives which colors. Tiles on one layer "
+                                                                       "are in different filaments, so it needs a printer "
+                                                                       "that changes filament within a layer.",
+                                                                       "Replaces what is on the plate with %1% tiles: each "
+                                                                       "filament as the base, every other one over it at "
+                                                                       "one layer and up. It shows which order of the "
+                                                                       "filaments gives which colors. Tiles on one layer "
+                                                                       "are in different filaments, so it needs a printer "
+                                                                       "that changes filament within a layer.",
+                                                                       combos)),
+                                                     combos));
+        }
     }
 
     // ---- The colours the picture is printed in ----

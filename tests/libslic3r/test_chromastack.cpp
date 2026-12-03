@@ -16,7 +16,9 @@
 #include <map>
 #include <math.h>
 #include <memory>
+#include <set>
 #include <sstream>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -2856,6 +2858,141 @@ TEST_CASE("The palette strip is the stack's own bands at the heights they reach"
         for (ChromaBand &b : no_relief.bands)
             b.layers = 0;
         REQUIRE(chroma_palette_strip_mesh(no_relief, strip).indices.empty());
+    }
+}
+
+namespace {
+
+// The distinct heights a mesh's vertices sit at, lowest first.
+std::vector<double> distinct_heights(const indexed_triangle_set &its)
+{
+    std::vector<double> heights;
+    for (const Vec3f &v : its.vertices)
+        if (std::find_if(heights.begin(), heights.end(),
+                         [&v](double z) { return std::abs(z - double(v.z())) < 1e-6; }) == heights.end())
+            heights.push_back(double(v.z()));
+    std::sort(heights.begin(), heights.end());
+    return heights;
+}
+
+} // namespace
+
+TEST_CASE("The palette chart has a tile for every column height the stack can print", "[ChromaStack]")
+{
+    ChromaStack stack;
+    stack.layer_height_mm = 0.1f;
+    stack.base_layers     = 4;
+    stack.bands           = { band(WHITE_OPAQUE, 3), band(BLACK_TRANSLUCENT, 5) };
+    const int relief      = stack.relief_layers(); // 8
+
+    ChromaPaletteChart chart;
+    chart.swatch_mm = 8.f;
+    chart.gap_mm    = 1.f;
+
+    const indexed_triangle_set its = chroma_palette_chart_mesh(stack, chart);
+    // The base slab plus one box per height above it; the bare base is the slab itself.
+    REQUIRE(its.vertices.size() == size_t(8 * (1 + relief)));
+    REQUIRE(is_closed(its));
+
+    // Every height from the top of the base to the top of the stack is some tile's top, one layer apart.
+    const std::vector<double> heights = distinct_heights(its);
+    REQUIRE(heights.size() == size_t(relief + 2));
+    REQUIRE_THAT(heights.front(), WithinAbs(0., 1e-6));
+    for (int k = 0; k <= relief; ++k)
+        REQUIRE_THAT(heights[size_t(k + 1)], WithinAbs(double(stack.base_layers + k) * 0.1, 1e-5));
+
+    SECTION("and a face-down plate hangs the tiles from the base, the deepest one reaching the bed")
+    {
+        ChromaStack down       = stack;
+        down.plate.orientation = ChromaOrientation::FaceDown;
+        const indexed_triangle_set flipped = chroma_palette_chart_mesh(down, chart);
+        REQUIRE(flipped.vertices.size() == its.vertices.size());
+        BoundingBoxf3 box;
+        for (const Vec3f &v : flipped.vertices)
+            box.merge(v.cast<double>());
+        REQUIRE_THAT(box.min.z(), WithinAbs(0., 1e-6));
+        REQUIRE_THAT(box.max.z(), WithinAbs(double(down.total_layers()) * 0.1, 1e-5));
+    }
+
+    SECTION("and a stack with no relief makes no chart")
+    {
+        REQUIRE(chroma_palette_chart_mesh(ChromaStack{}, chart).indices.empty());
+        ChromaStack flat = stack;
+        for (ChromaBand &b : flat.bands)
+            b.layers = 0;
+        REQUIRE(chroma_palette_chart_mesh(flat, chart).indices.empty());
+    }
+}
+
+TEST_CASE("A front-lit palette chart keeps no more base than it takes to hide the bed", "[ChromaStack]")
+{
+    ChromaStack stack;
+    stack.layer_height_mm = 0.1f;
+    stack.base_layers     = 30;
+    stack.bands           = { band(WHITE_OPAQUE, 3), band(BLACK_TRANSLUCENT, 5) };
+
+    const ChromaStack chart = chroma_palette_chart_stack(stack);
+    REQUIRE(chart.base_layers < stack.base_layers);
+    REQUIRE(chart.base_layers >= 2);
+    REQUIRE(chart.bands.size() == stack.bands.size());
+
+    // A base already that thin, or a back-lit stack whose base is part of the colour, is left as it is.
+    ChromaStack thin = stack;
+    thin.base_layers = 1;
+    REQUIRE(chroma_palette_chart_stack(thin).base_layers == 1);
+    ChromaStack back = stack;
+    back.lighting    = ChromaLighting::BackLit;
+    REQUIRE(chroma_palette_chart_stack(back).base_layers == stack.base_layers);
+}
+
+TEST_CASE("The pairs chart prints every filament over every other one at every step", "[ChromaStack]")
+{
+    const ChromaFilament RED = filament(3, ColorRGB(1.f, 0.f, 0.f), 4.f);
+    const std::vector<ChromaFilament> loaded = { WHITE_OPAQUE, BLACK_TRANSLUCENT, RED };
+    const int n = int(loaded.size());
+
+    ChromaComboChart chart;
+    chart.steps           = 5;
+    chart.layer_height_mm = 0.1f;
+
+    const ChromaComboChartMesh mesh = chroma_combo_chart_mesh(loaded, chart);
+    REQUIRE_FALSE(mesh.empty());
+    REQUIRE(mesh.parts.size() == size_t(n));
+    REQUIRE(mesh.base_layers >= 2);
+
+    // One tile per ordered pair and step, and each pair appears exactly once at each step.
+    REQUIRE(mesh.tiles.size() == size_t(n * (n - 1) * chart.steps));
+    std::set<std::tuple<int, int, int>> seen;
+    for (const ChromaComboTile &t : mesh.tiles) {
+        REQUIRE(t.base != t.top);
+        REQUIRE(t.layers >= 1);
+        REQUIRE(t.layers <= chart.steps);
+        seen.insert({ t.base, t.top, t.layers });
+    }
+    REQUIRE(seen.size() == mesh.tiles.size());
+
+    // Each filament's part holds its own base slab and its tiles over the n - 1 other filaments.
+    for (const indexed_triangle_set &part : mesh.parts) {
+        REQUIRE(part.vertices.size() == size_t(8 * (1 + (n - 1) * chart.steps)));
+        REQUIRE(is_closed(part));
+        const std::vector<double> heights = distinct_heights(part);
+        REQUIRE_THAT(heights.front(), WithinAbs(0., 1e-6));
+        REQUIRE_THAT(heights.back(), WithinAbs(double(mesh.base_layers + chart.steps) * 0.1, 1e-5));
+    }
+
+    SECTION("and a tile's predicted colour moves from the base's colour to the top filament's")
+    {
+        const ChromaComboTile thin{ 0, 1, 1 };
+        const ChromaComboTile thick{ 0, 1, chart.steps };
+        // White under translucent black: more black layers, darker tile.
+        REQUIRE(luminance(chroma_combo_tile_color(loaded, chart, thick, mesh.base_layers)) <
+                luminance(chroma_combo_tile_color(loaded, chart, thin, mesh.base_layers)));
+    }
+
+    SECTION("and fewer than two filaments make no chart")
+    {
+        REQUIRE(chroma_combo_chart_mesh({ WHITE_OPAQUE }, chart).empty());
+        REQUIRE(chroma_combo_chart_mesh({}, chart).empty());
     }
 }
 

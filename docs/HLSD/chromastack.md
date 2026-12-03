@@ -962,6 +962,27 @@ library a user points at, in JSON or CSV, normalizes it into the same shape and 
 card says so, and anything the user set on a preset themselves still outranks both. We import such a
 file rather than shipping one: the data is somebody else's.
 
+### Test prints of the palette
+
+The palette strip shows the prediction; two test prints show what the filaments actually do, as tiles
+to hold against it. Both open as a new project, the way the wedge does, and both force the layer
+height their tiles are counted in.
+
+- **Every colour of one stack** (`chroma_palette_chart_mesh()`, `Plater::calib_chroma_palette()`).
+  A stack's colour depends only on a column's height, so its whole palette is one tile per height,
+  from the bare base to the top: relief + 1 tiles in a grid, on a slab of the base that holds them
+  together. The plate is printed with the stack's own swaps (`chroma_ranges()`), so a tile is exactly
+  the column the picture would have at that height. Face down the tiles hang from the slab, as the
+  plate's relief does. Front lit, `chroma_palette_chart_stack()` thins the base to what hides the bed,
+  since more of it changes nothing a viewer sees; back lit the base is part of the colour and stays.
+- **Every pair of the loaded filaments** (`chroma_combo_chart_mesh()`,
+  `Plater::calib_chroma_combinations()`). One block per filament as the base, and on it a row for
+  each other filament, one to N layers thick. This is the question a single stack cannot answer:
+  which order of the filaments gives which colours. Every tile has a different filament on the same
+  layer, so the parts are separate volumes, one per filament, and the print needs a printer that
+  changes filament within a layer (an AMS or MMU). `chroma_combo_tile_color()` gives each tile's
+  predicted colour from the same model.
+
 ### Choosing the filaments
 
 `chroma_auto_stack()` answers the question the panel could previously only report on: which of the

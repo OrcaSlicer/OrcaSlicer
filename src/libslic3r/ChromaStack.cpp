@@ -2294,6 +2294,121 @@ indexed_triangle_set chroma_palette_strip_mesh(const ChromaStack &stack, const C
     return its;
 }
 
+// Layers of `filament` that hide what is under them, at least two so the base is a printable slab.
+static int chroma_opaque_base_layers(const ChromaFilament &filament, float layer_height_mm)
+{
+    return std::max(2, int(std::ceil(chroma_layers_to_opaque(filament.td_mm, layer_height_mm))));
+}
+
+ChromaStack chroma_palette_chart_stack(const ChromaStack &stack)
+{
+    ChromaStack out = stack;
+    if (out.lighting == ChromaLighting::FrontLit && !out.bands.empty())
+        out.base_layers = std::min(std::max(0, out.base_layers),
+                                   chroma_opaque_base_layers(out.bands.front().filament, out.layer_height_mm));
+    return out;
+}
+
+indexed_triangle_set chroma_palette_chart_mesh(const ChromaStack &stack, const ChromaPaletteChart &chart)
+{
+    indexed_triangle_set its;
+    const int            relief = stack.relief_layers();
+    if (stack.bands.empty() || relief <= 0 || stack.layer_height_mm <= 0.f)
+        return its;
+
+    const float h      = stack.layer_height_mm;
+    const int   base   = std::max(0, stack.base_layers);
+    const float swatch = std::max(2.f, chart.swatch_mm);
+    const float gap    = std::max(0.f, chart.gap_mm);
+    const float pitch  = swatch + gap;
+    const float total  = float(base + relief) * h;
+    const bool  down   = stack.plate.orientation == ChromaOrientation::FaceDown;
+
+    // Every height from the bare base to the top: relief + 1 tiles.
+    const int count   = relief + 1;
+    const int columns = chart.columns > 0 ? chart.columns : std::max(1, int(std::ceil(std::sqrt(double(count)))));
+    const int rows    = (count + columns - 1) / columns;
+
+    // The slab the tiles stand on, or hang from face down: the base, under every tile, which is what
+    // makes the chart one object and gives the thinnest tiles something to hold on to.
+    const float width  = float(columns) * pitch - gap;
+    const float height = float(rows) * pitch - gap;
+    const float slab   = float(base) * h;
+    if (slab > 0.f)
+        append_box(its, Vec3f(0.f, 0.f, down ? total - slab : 0.f), Vec3f(width, height, down ? total : slab));
+
+    for (int k = 1; k < count; ++k) {
+        const float x = float(k % columns) * pitch;
+        const float y = float(k / columns) * pitch;
+        if (down)
+            // Printed to the full thickness with the relief missing from underneath, as the plate is.
+            append_box(its, Vec3f(x, y, float(relief - k) * h), Vec3f(x + swatch, y + swatch, total - slab));
+        else
+            append_box(its, Vec3f(x, y, slab), Vec3f(x + swatch, y + swatch, slab + float(k) * h));
+    }
+    return its;
+}
+
+ChromaComboChartMesh chroma_combo_chart_mesh(const std::vector<ChromaFilament> &filaments, const ChromaComboChart &chart)
+{
+    ChromaComboChartMesh out;
+    const int            n = int(filaments.size());
+    if (n < 2 || chart.steps <= 0 || chart.layer_height_mm <= 0.f)
+        return out;
+
+    const float h      = chart.layer_height_mm;
+    const float swatch = std::max(2.f, chart.swatch_mm);
+    const float gap    = std::max(0.f, chart.gap_mm);
+    const float pitch  = swatch + gap;
+    int         base   = chart.base_layers;
+    if (base <= 0)
+        for (const ChromaFilament &f : filaments)
+            base = std::max(base, chroma_opaque_base_layers(f, h));
+    out.base_layers = base;
+    const float slab = float(base) * h;
+
+    // A block per base filament: n - 1 rows of `steps` tiles. The blocks go in a grid, a block's width
+    // apart plus two gaps so the blocks read as groups.
+    const float block_w = float(chart.steps) * pitch - gap;
+    const float block_h = float(n - 1) * pitch - gap;
+    const float apart   = 3.f * gap + swatch * 0.5f;
+    const int   grid    = std::max(1, int(std::ceil(std::sqrt(double(n)))));
+
+    out.parts.assign(size_t(n), indexed_triangle_set());
+    for (int a = 0; a < n; ++a) {
+        const float bx = float(a % grid) * (block_w + apart);
+        const float by = float(a / grid) * (block_h + apart);
+        append_box(out.parts[size_t(a)], Vec3f(bx, by, 0.f), Vec3f(bx + block_w, by + block_h, slab));
+        int row = 0;
+        for (int b = 0; b < n; ++b) {
+            if (b == a)
+                continue;
+            const float y = by + float(row++) * pitch;
+            for (int k = 1; k <= chart.steps; ++k) {
+                const float x = bx + float(k - 1) * pitch;
+                append_box(out.parts[size_t(b)], Vec3f(x, y, slab), Vec3f(x + swatch, y + swatch, slab + float(k) * h));
+                out.tiles.push_back({ a, b, k });
+            }
+        }
+    }
+    return out;
+}
+
+ColorRGB chroma_combo_tile_color(const std::vector<ChromaFilament> &filaments, const ChromaComboChart &chart,
+                                 const ChromaComboTile &tile, int base_layers)
+{
+    if (tile.base < 0 || tile.top < 0 || size_t(tile.base) >= filaments.size() || size_t(tile.top) >= filaments.size())
+        return ColorRGB();
+    // The tile as a stack of its own: the base filament's band carries only the base, the top one the tile.
+    ChromaStack stack;
+    stack.layer_height_mm = chart.layer_height_mm;
+    stack.base_layers     = std::max(0, base_layers);
+    stack.bands.push_back({ filaments[size_t(tile.base)], 0 });
+    stack.bands.push_back({ filaments[size_t(tile.top)], std::max(0, tile.layers) });
+    const std::vector<ColorRGB> palette = chroma_palette(stack);
+    return palette.empty() ? ColorRGB() : palette.back();
+}
+
 float chroma_td_from_step(int step, float layer_height_mm)
 {
     if (step <= 0 || layer_height_mm <= 0.f)

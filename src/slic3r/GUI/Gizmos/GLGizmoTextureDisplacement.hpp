@@ -805,6 +805,8 @@ private:
     // Panel state rather than per layer - one of these is open at a time, and none of it outlives it.
     int m_chroma_wedge_substrate = -1;
     int m_chroma_wedge_steps     = 16;
+    // Layers per pair on the filament combinations test print (chroma_combo_chart_mesh()).
+    int m_chroma_combo_steps     = 8;
     int m_chroma_wedge_step      = 0;
     std::array<std::vector<ChromaSuggestion>, TEXTURE_DISPLACEMENT_MAX_LAYERS> m_chroma_suggestion;
 
