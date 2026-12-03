@@ -1380,12 +1380,15 @@ int CLI::run(int argc, char **argv)
     // Install-level print overrides are read from OrcaSlicer.conf, and only AppConfig publishes
     // them to the slicing core. A headless run only reaches AppConfig when it happens to resolve
     // preset inheritance, so `--slice` could otherwise slice with the overrides silently ignored.
-    // Read the file once here, before any slice, from the same configuration the editor uses:
-    // --datadir when one was given, else the default data directory.
+    // Read the file once here, before any slice: --datadir when one was given, else the default
+    // data directory, which only Linux has a helper for - elsewhere a run without --datadir has no
+    // configuration file to read and is left as it was.
     {
         AppConfig app_config;
+#ifdef __linux__
         if (data_dir().empty())
             app_config.set_loading_path(AppConfig::config_path(default_data_dir(), AppConfig::EAppMode::Editor));
+#endif
         const std::string app_config_error = app_config.load_if_exists();
         if (!app_config_error.empty())
             BOOST_LOG_TRIVIAL(warning) << "Ignoring invalid app config, print_config_overrides are not applied: " << app_config_error;
