@@ -121,6 +121,15 @@ static wxString get_tray_name_by_tray_id(int tray_id, MachineObject* obj)
     return tray_name;
 }
 
+// The wizard keys a slot by the printer's tray map (rack AMS: 28+slot), as Bambu Studio; a new-method result
+// carries ams_id/slot_id, so key it the same way to find the slot's preset.
+static int get_result_tray_id(const PACalibResult &result, MachineObject *obj)
+{
+    if (result.ams_id == VIRTUAL_TRAY_MAIN_ID || result.ams_id == VIRTUAL_TRAY_DEPUTY_ID)
+        return result.ams_id;
+    return obj->GetFilaSystem()->GetTrayIdByAmsSlotId(result.ams_id, result.slot_id);
+}
+
 // A column's title: the slot, and on a rack (H3C) the hotend that slot fed, since the result belongs to the hotend.
 static wxString get_result_title(int tray_id, MachineObject* obj)
 {
@@ -346,7 +355,9 @@ void CaliPASaveAutoPanel::sync_cali_result(const std::vector<PACalibResult>& cal
         wxBoxSizer* column_data_sizer = new wxBoxSizer(wxVERTICAL);
         auto tray_title = new Label(m_grid_panel, "");
         tray_title->SetFont(Label::Head_14);
-        tray_title->SetLabel(get_result_title(item.tray_id, m_obj));
+        // the widgets and saved rows keep the printer's tray id; the preset lookups use the wizard's
+        const int preset_tray_id = m_obj->is_support_new_auto_cali_method ? get_result_tray_id(item, m_obj) : item.tray_id;
+        tray_title->SetLabel(get_result_title(preset_tray_id, m_obj));
 
         auto k_value = new GridTextInput(m_grid_panel, "", "", CALIBRATION_SAVE_INPUT_SIZE, item.tray_id, GridTextInputType::K, item.extruder_id);
         auto n_value = new GridTextInput(m_grid_panel, "", "", CALIBRATION_SAVE_INPUT_SIZE, item.tray_id, GridTextInputType::N, item.extruder_id);
@@ -411,7 +422,7 @@ void CaliPASaveAutoPanel::sync_cali_result(const std::vector<PACalibResult>& cal
             n_value->GetTextCtrl()->SetValue(n_str);
 
             for (auto& name : preset_names) {
-                int tray_id = item.tray_id;
+                int tray_id = preset_tray_id;
                 /* upgrade single extruder printer tray_id from 254 to 255 */
                 if (!m_obj->is_multi_extruders() && tray_id == VIRTUAL_TRAY_DEPUTY_ID) {
                     tray_id = VIRTUAL_TRAY_MAIN_ID;
@@ -547,10 +558,7 @@ void CaliPASaveAutoPanel::sync_cali_result_for_multi_extruder(const std::vector<
     for (auto &item : cali_result) {
         if (item.confidence == 0) {
             PACalibResult result = item;
-            result.tray_id = m_obj->GetFilaSystem()->GetTrayIdByAmsSlotId(item.ams_id, item.slot_id); // as Bambu Studio
-            if (item.ams_id == VIRTUAL_TRAY_MAIN_ID || item.ams_id == VIRTUAL_TRAY_DEPUTY_ID) {
-                result.tray_id = item.ams_id;
-            }
+            result.tray_id = get_result_tray_id(item, m_obj);
             m_calib_results.push_back(result);
         }
     }
@@ -677,13 +685,8 @@ void CaliPASaveAutoPanel::sync_cali_result_for_multi_extruder(const std::vector<
     bool right_first_add_item = true;
     std::vector<PACalibResult> sorted_cali_result   = cali_result;
     if (m_obj && m_obj->is_support_new_auto_cali_method) {
-        for (auto &res : sorted_cali_result) {
-            if (res.ams_id == VIRTUAL_TRAY_MAIN_ID || res.ams_id == VIRTUAL_TRAY_DEPUTY_ID) {
-                res.tray_id = res.ams_id;
-            } else {
-                res.tray_id = m_obj->GetFilaSystem()->GetTrayIdByAmsSlotId(res.ams_id, res.slot_id); // as Bambu Studio
-            }
-        }
+        for (auto &res : sorted_cali_result)
+            res.tray_id = get_result_tray_id(res, m_obj);
     }
 
     std::sort(sorted_cali_result.begin(), sorted_cali_result.end(), [](const PACalibResult &left, const PACalibResult &right) {
