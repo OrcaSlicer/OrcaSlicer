@@ -2770,6 +2770,11 @@ void GCodeViewer::set_clipping_plane(const ClippingPlane& plane)
     m_viewer.set_clipping_plane(m_clipping_plane);
 }
 
+void GCodeViewer::set_clipping_box(const std::array<float, 4>& box)
+{
+    m_viewer.set_clipping_box(box);
+}
+
 void GCodeViewer::render_overlay(int canvas_width, int canvas_height, int right_margin)
 {
     if (m_viewer.get_extrusion_roles().empty())

@@ -3604,6 +3604,7 @@ void GLCanvas3D::_render_scene(const Camera& camera, const Size& cnv_size)
     else if (m_canvas_type == ECanvasType::CanvasPreview && m_render_preview) {
         // Before the shadow pass, so the cut away part casts no shadow.
         m_gcode_viewer.set_clipping_plane(_get_section_view_plane());
+        m_gcode_viewer.set_clipping_box(_get_preview_cut_box());
         _render_objects(GLVolumeCollection::ERenderType::Opaque, !m_gizmos.is_running());
         _render_sla_slices();
         _render_selection();
@@ -12521,6 +12522,9 @@ void GLCanvas3D::_render_section_view_panel(const ImVec2& bottom_left)
     ImGui::PopStyleColor(3);
     imgui.disabled_end();
 
+    if (m_canvas_type == ECanvasType::CanvasPreview)
+        _render_preview_cut_rows(imgui);
+
     imgui.end();
 
     ImGui::PopStyleVar(3);
@@ -13270,6 +13274,86 @@ Vec3d GLCanvas3D::_mouse_to_3d(const Point& mouse_pos, float* z)
 Vec3d GLCanvas3D::_mouse_to_bed_3d(const Point& mouse_pos)
 {
     return mouse_ray(mouse_pos).intersect_plane(0.0);
+}
+
+// The X / Y range of the toolpaths the preview shows, in millimeters from the origin of the plate, or false without any.
+static bool preview_cut_extent(const BoundingBoxf3& paths, const Vec3d& origin, std::array<double, 4>& extent)
+{
+    if (!paths.defined)
+        return false;
+    extent = { paths.min.x() - origin.x(), paths.max.x() - origin.x(), paths.min.y() - origin.y(), paths.max.y() - origin.y() };
+    return extent[1] > extent[0] && extent[3] > extent[2];
+}
+
+std::array<float, 4> GLCanvas3D::_get_preview_cut_box() const
+{
+    constexpr float far_away = 1.0e9f;
+    std::array<float, 4> box{ -far_away, far_away, -far_away, far_away };
+    PartPlateList& plates = wxGetApp().plater()->get_partplate_list();
+    const auto it = m_preview_cuts.find(plates.get_curr_plate_index());
+    if (it == m_preview_cuts.end())
+        return box;
+    const Vec3d origin = plates.get_curr_plate()->get_origin();
+    for (int i = 0; i < 4; ++i)
+        if (it->second.active[i])
+            box[i] = float(it->second.mm[i] + origin[i / 2]);
+    return box;
+}
+
+// X and Y cuts of the preview, below the section view: each axis keeps the part of the toolpaths between its two
+// bounds, and a bound at the end of the extent cuts nothing. The cut faces show the real section of the beads.
+void GLCanvas3D::_render_preview_cut_rows(ImGuiWrapper& imgui)
+{
+    PartPlateList& plates = wxGetApp().plater()->get_partplate_list();
+    std::array<double, 4> extent;
+    if (!preview_cut_extent(m_gcode_viewer.get_paths_bounding_box(), plates.get_curr_plate()->get_origin(), extent))
+        return;
+
+    PreviewCut& cut = m_preview_cuts[plates.get_curr_plate_index()];
+    constexpr double min_gap = 0.1;
+    const char* const axis_names[2] = { "X", "Y" };
+    bool changed = false;
+    for (int axis = 0; axis < 2; ++axis) {
+        const float lo = float(extent[2 * axis]);
+        const float hi = float(extent[2 * axis + 1]);
+        // A remembered bound that no longer lies within the extent is dropped.
+        for (int side = 0; side < 2; ++side) {
+            const int i = 2 * axis + side;
+            if (cut.active[i] && !(cut.mm[i] > lo && cut.mm[i] < hi))
+                cut.active[i] = false;
+        }
+        float bounds[2] = { cut.active[2 * axis] ? float(cut.mm[2 * axis]) : lo, cut.active[2 * axis + 1] ? float(cut.mm[2 * axis + 1]) : hi };
+
+        ImGui::AlignTextToFramePadding();
+        imgui.text(axis == 0 ? _L("Cut X") : _L("Cut Y"));
+        for (int side = 0; side < 2; ++side) {
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(imgui.scaled(8.f));
+            const std::string id = std::string("##preview_cut_") + axis_names[axis] + (side == 0 ? "_min" : "_max");
+            if (imgui.bbl_slider_float_style(id, &bounds[side], lo, hi, "%.1f mm", 1.0f, true)) {
+                if (side == 0)
+                    bounds[0] = std::min(bounds[0], bounds[1] - float(min_gap));
+                else
+                    bounds[1] = std::max(bounds[1], bounds[0] + float(min_gap));
+                changed = true;
+            }
+        }
+        const double eps = 1.0e-3;
+        cut.active[2 * axis]     = bounds[0] > lo + eps;
+        cut.active[2 * axis + 1] = bounds[1] < hi - eps;
+        cut.mm[2 * axis]         = bounds[0];
+        cut.mm[2 * axis + 1]     = bounds[1];
+    }
+
+    imgui.disabled_begin(!cut.any());
+    if (imgui.button(_L("Reset cuts") + "##preview_cut_reset")) {
+        cut = PreviewCut();
+        changed = true;
+    }
+    imgui.disabled_end();
+
+    if (changed)
+        set_as_dirty();
 }
 
 ClippingPlane GLCanvas3D::_get_section_view_plane() const

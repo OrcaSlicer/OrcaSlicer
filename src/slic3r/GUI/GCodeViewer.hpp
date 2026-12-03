@@ -478,6 +478,8 @@ public:
     void set_tone(float exposure, float saturation);
     // ORCA: section view
     void set_clipping_plane(const ClippingPlane& plane);
+    // Keeps what lies within { x_min, x_max, y_min, y_max } (world coordinates).
+    void set_clipping_box(const std::array<float, 4>& box);
     void set_light_top_dir(const Vec3d& direction);
     // ORCA: the untinted highlight of the filaments, which the canvas gives them in realistic view only
     void set_gloss(bool gloss) { m_viewer.set_gloss(gloss); }
