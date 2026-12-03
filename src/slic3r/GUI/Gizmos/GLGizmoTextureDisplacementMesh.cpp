@@ -340,7 +340,7 @@ std::unique_ptr<GLTexture> upload_color_texture(const DecodedHeightTexture &deco
 int GLGizmoTextureDisplacement::select_visible_faces(const std::array<float, 12> *uv_clip)
 {
     const ModelVolume *owner = texture_volume();
-    ModelObject       *mo    = m_c->selection_info()->model_object();
+    ModelObject       *mo    = selected_object();
     // Every model part, at its selector's and its raycaster's index (see texture_parts()): what is in
     // view gets painted whichever part it belongs to, and one part can hide another.
     const std::vector<ModelVolume *>         parts      = texture_parts();
@@ -468,7 +468,7 @@ int GLGizmoTextureDisplacement::select_visible_faces(const std::array<float, 12>
 
 void GLGizmoTextureDisplacement::select_whole_model()
 {
-    ModelObject *mo = m_c->selection_info()->model_object();
+    ModelObject *mo = selected_object();
     if (!mo)
         return;
 
@@ -490,7 +490,7 @@ void GLGizmoTextureDisplacement::select_whole_model()
 
 void GLGizmoTextureDisplacement::subdivide_model()
 {
-    ModelObject *mo = m_c->selection_info()->model_object();
+    ModelObject *mo = selected_object();
     // Every model part, like the remesh: this is a plain mesh operation on the object, and a part left
     // coarse is a part no height map can raise relief on.
     const std::vector<ModelVolume *> parts = texture_parts();
@@ -1398,7 +1398,7 @@ void GLGizmoTextureDisplacement::subdivide_model_adaptive()
 void GLGizmoTextureDisplacement::smooth_model()
 {
     ModelVolume *mv = texture_volume();
-    ModelObject *mo = m_c->selection_info()->model_object();
+    ModelObject *mo = selected_object();
     if (mv == nullptr || mo == nullptr)
         return;
     const TextureDisplacementOptions &opts = mv->texture_displacement_options;
@@ -1602,7 +1602,7 @@ void GLGizmoTextureDisplacement::rebuild_subdivide_preview()
 
 void GLGizmoTextureDisplacement::render_subdivide_preview()
 {
-    const ModelObject *mo = m_c->selection_info()->model_object();
+    const ModelObject *mo = selected_object();
     const ModelVolume *mv = texture_volume();
     if (mo == nullptr || mv == nullptr || !m_subdivide_preview_glmodel.is_initialized())
         return;

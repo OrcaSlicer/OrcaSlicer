@@ -125,7 +125,7 @@ constexpr int PALETTE_MAX_ENTRIES = 64;
 
 void GLGizmoTextureDisplacement::render_preview_mesh()
 {
-    const ModelObject *mo = m_c->selection_info()->model_object();
+    const ModelObject *mo = selected_object();
     if (mo == nullptr)
         return;
 
@@ -172,7 +172,7 @@ void GLGizmoTextureDisplacement::render_preview_mesh()
 
 const ModelVolume *GLGizmoTextureDisplacement::preview_part(const PartPreview &preview) const
 {
-    const ModelObject *mo = m_c->selection_info()->model_object();
+    const ModelObject *mo = selected_object();
     if (mo == nullptr)
         return nullptr;
     for (const ModelVolume *mv : mo->volumes)
@@ -513,7 +513,7 @@ std::vector<int> GLGizmoTextureDisplacement::build_island_move_set(const Texture
 
 void GLGizmoTextureDisplacement::render_shaded_preview_mesh()
 {
-    const ModelObject *mo = m_c->selection_info()->model_object();
+    const ModelObject *mo = selected_object();
     const ModelVolume  *mv = texture_volume();
     if (mo == nullptr || mv == nullptr || !m_shaded_preview_glmodel.is_initialized())
         return;
@@ -649,7 +649,7 @@ bool GLGizmoTextureDisplacement::shaded_preview_ready() const
 {
     // Mirrors render_shaded_preview_mesh()'s own preconditions. Kept as a separate query because the
     // caller has to know whether the shaded pass will draw *before* it hides the real volume for it.
-    if (m_c->selection_info() == nullptr || m_c->selection_info()->model_object() == nullptr)
+    if (selected_object() == nullptr)
         return false;
     if (texture_volume() == nullptr)
         return false;
@@ -819,7 +819,7 @@ void GLGizmoTextureDisplacement::rebuild_painted_colors(bool whole_stack)
 bool GLGizmoTextureDisplacement::render_painted_colors(bool whole_stack)
 {
     rebuild_painted_colors(whole_stack);
-    const ModelObject *mo     = m_c->selection_info()->model_object();
+    const ModelObject *mo     = selected_object();
     const ModelVolume *mv     = texture_volume();
     GLShaderProgram   *shader = wxGetApp().get_shader("mm_gouraud");
     if (mo == nullptr || mv == nullptr || shader == nullptr || !m_painted_colors_glmodel.is_initialized())
@@ -904,7 +904,7 @@ void GLGizmoTextureDisplacement::rebuild_paint_overlay()
 
 void GLGizmoTextureDisplacement::render_paint_overlay(GLModel &overlay)
 {
-    const ModelObject *mo = m_c->selection_info()->model_object();
+    const ModelObject *mo = selected_object();
     const ModelVolume *mv = texture_volume();
     if (mo == nullptr || mv == nullptr || !overlay.is_initialized())
         return;
@@ -991,7 +991,7 @@ void GLGizmoTextureDisplacement::rebuild_island_overlay(const std::vector<int> &
 
 void GLGizmoTextureDisplacement::render_island_overlay()
 {
-    const ModelObject *mo = m_c->selection_info()->model_object();
+    const ModelObject *mo = selected_object();
     const ModelVolume *mv = texture_volume();
     if (mo == nullptr || mv == nullptr || !m_island_overlay_glmodel.is_initialized())
         return;
@@ -1111,7 +1111,7 @@ void GLGizmoTextureDisplacement::rebuild_uvcheck_mesh()
 
 void GLGizmoTextureDisplacement::render_uvcheck_mesh()
 {
-    const ModelObject *mo = m_c->selection_info()->model_object();
+    const ModelObject *mo = selected_object();
     const ModelVolume *mv = texture_volume();
     if (mo == nullptr || mv == nullptr || !m_uvcheck_glmodel.is_initialized())
         return;
@@ -1222,7 +1222,7 @@ void GLGizmoTextureDisplacement::refresh_wireframe()
 
 void GLGizmoTextureDisplacement::render_wireframe_overlay()
 {
-    const ModelObject *mo = m_c->selection_info()->model_object();
+    const ModelObject *mo = selected_object();
     const ModelVolume *mv = texture_volume();
     if (mo == nullptr || mv == nullptr || !m_wireframe_overlay_glmodel.is_initialized())
         return;

@@ -325,6 +325,10 @@ private:
     // displacement ignore every part of a multibody object but the first.
     ModelVolume*       texture_volume();
     const ModelVolume* texture_volume() const;
+    // The object and instance the tool is on, or nullptr and 0. The selection data is released when
+    // the tool closes, and jobs and deferred calls land after that, so nothing here may assume it.
+    ModelObject*       selected_object() const;
+    int                selected_instance() const;
 
     // Every model part of the current object, in the object's own volume order - which is also the
     // order update_from_model_object() builds m_triangle_selectors in, so index i here is selector i.

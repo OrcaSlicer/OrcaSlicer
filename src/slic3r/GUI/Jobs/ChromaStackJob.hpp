@@ -54,6 +54,8 @@ public:
 
     void process(Ctl &ctl) override;
     void finalize(bool canceled, std::exception_ptr &eptr) override;
+    // Settles like a cancelled run, so the owner's in-flight latch clears.
+    void dropped() override { std::exception_ptr none; finalize(true, none); }
 
 private:
     ChromaPlateInput                                m_input;
@@ -185,6 +187,8 @@ public:
 
     void process(Ctl &ctl) override;
     void finalize(bool canceled, std::exception_ptr &eptr) override;
+    // Settles like a cancelled run, so the owner's in-flight latch clears.
+    void dropped() override { std::exception_ptr none; finalize(true, none); }
 
 private:
     ChromaSolveInput                                m_input;

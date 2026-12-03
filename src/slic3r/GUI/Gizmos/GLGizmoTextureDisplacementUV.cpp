@@ -174,7 +174,7 @@ bool GLGizmoTextureDisplacement::on_mouse_seam(const wxMouseEvent &mouse_event)
 int GLGizmoTextureDisplacement::texture_volume_raycaster_index() const
 {
     const ModelVolume *mv = texture_volume();
-    const ModelObject *mo = m_c->selection_info()->model_object();
+    const ModelObject *mo = selected_object();
     if (mv == nullptr || mo == nullptr)
         return -1;
 
@@ -191,7 +191,7 @@ int GLGizmoTextureDisplacement::texture_volume_raycaster_index() const
 std::pair<int, int> GLGizmoTextureDisplacement::seam_edge_at(const Vec2d &mouse_pos) const
 {
     const ModelVolume *mv = texture_volume();
-    const ModelObject *mo = m_c->selection_info()->model_object();
+    const ModelObject *mo = selected_object();
     if (mv == nullptr || mo == nullptr)
         return { -1, -1 };
 
@@ -253,7 +253,7 @@ void GLGizmoTextureDisplacement::toggle_seam_at(const Vec2d &mouse_pos)
 int GLGizmoTextureDisplacement::seam_vertex_at(const Vec2d &mouse_pos) const
 {
     const ModelVolume *mv = texture_volume();
-    const ModelObject *mo = m_c->selection_info()->model_object();
+    const ModelObject *mo = selected_object();
     if (mv == nullptr || mo == nullptr)
         return -1;
     const int idx = texture_volume_raycaster_index();
@@ -442,7 +442,7 @@ void GLGizmoTextureDisplacement::rebuild_seam_overlay()
 
 void GLGizmoTextureDisplacement::render_seam_overlay()
 {
-    const ModelObject *mo = m_c->selection_info()->model_object();
+    const ModelObject *mo = selected_object();
     const ModelVolume *mv = texture_volume();
     const bool         have_marked = m_seam_glmodel.is_initialized();
     const bool         have_hover  = m_seam_edit_mode && m_seam_hover_glmodel.is_initialized();
@@ -1070,7 +1070,7 @@ void GLGizmoTextureDisplacement::run_uv_command(int cmd, float value)
 void GLGizmoTextureDisplacement::capture_view_projection(TextureDisplacementLayer &layer)
 {
     const ModelVolume *mv = texture_volume();
-    const ModelObject *mo = m_c->selection_info()->model_object();
+    const ModelObject *mo = selected_object();
     if (mv == nullptr || mo == nullptr)
         return;
 
@@ -1154,7 +1154,7 @@ int GLGizmoTextureDisplacement::apply_projection_frame()
 {
     TextureDisplacementLayer *layer = active_layer();
     const ModelVolume        *mv    = texture_volume();
-    const ModelObject        *mo    = m_c->selection_info()->model_object();
+    const ModelObject        *mo    = selected_object();
     wxGLCanvas               *cnv   = m_parent.get_wxglcanvas();
     if (layer == nullptr || mv == nullptr || mo == nullptr || cnv == nullptr || m_projector_frame == nullptr ||
         !m_projector_frame->IsShown())

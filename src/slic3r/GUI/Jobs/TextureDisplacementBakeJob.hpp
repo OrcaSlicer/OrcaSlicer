@@ -70,6 +70,8 @@ public:
 
     void process(Ctl &ctl) override;
     void finalize(bool canceled, std::exception_ptr &eptr) override;
+    // Settles like a cancelled run, so the owner's in-flight latch clears.
+    void dropped() override { std::exception_ptr none; finalize(true, none); }
 
 private:
     // What the bake produced for one part of m_input.volumes, at the same index.

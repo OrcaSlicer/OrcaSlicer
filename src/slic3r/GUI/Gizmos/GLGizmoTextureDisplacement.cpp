@@ -81,6 +81,7 @@
 #include "libslic3r/TextureDisplacement.hpp"
 #include <string>
 #include "slic3r/GUI/Gizmos/GLGizmoPainterBase.hpp"
+#include "slic3r/GUI/Gizmos/GLGizmosCommon.hpp"
 #include "slic3r/GUI/3DScene.hpp"
 #include "slic3r/GUI/GLShader.hpp"
 #include <math.h>
@@ -453,7 +454,7 @@ void GLGizmoTextureDisplacement::render_painter_gizmo()
         // through it; there is no scene behind it left to show. The shader keeps the plate opaque in that
         // mode, so hiding the surface under it would buy nothing and risk the model.
         chroma_layer->chroma.lighting == ChromaLighting::FrontLit && texture_volume() != nullptr &&
-        m_c->selection_info()->model_object() != nullptr && wxGetApp().get_shader("chromastack") != nullptr) {
+        selected_object() != nullptr && wxGetApp().get_shader("chromastack") != nullptr) {
         rebuild_chroma_colors(*chroma_layer);
         chroma_see_through = m_chroma_color_model.is_initialized();
     }
@@ -491,17 +492,17 @@ void GLGizmoTextureDisplacement::render_painter_gizmo()
     }
     m_parent.toggle_model_objects_visibility(
         true,
-        m_c->selection_info()->model_object(),
-        m_c->selection_info()->get_active_instance()
+        selected_object(),
+        selected_instance()
     );
     for (const ModelVolume *volume : previewed)
-        m_parent.toggle_model_objects_visibility(false, m_c->selection_info()->model_object(),
-                                                  m_c->selection_info()->get_active_instance(), volume);
+        m_parent.toggle_model_objects_visibility(false, selected_object(),
+                                                  selected_instance(), volume);
     // A see-through or layered chroma view draws the plate itself, so the textured volume is hidden
     // with the previews whether or not a preview mesh is standing over it.
     if ((chroma_see_through || chroma_layered) && mv != nullptr)
-        m_parent.toggle_model_objects_visibility(false, m_c->selection_info()->model_object(),
-                                                  m_c->selection_info()->get_active_instance(), mv);
+        m_parent.toggle_model_objects_visibility(false, selected_object(),
+                                                  selected_instance(), mv);
 
     // Over a preview, the paint feedback - the selectors' highlight in the Normal view, the tint in both -
     // is drawn only while a mouse button is down: during a stroke, a fill click included. Between strokes
@@ -600,7 +601,7 @@ void GLGizmoTextureDisplacement::render_painter_gizmo()
     const int  textured_mesh_id = texture_volume_raycaster_index();
     if (painted_colors_drawn && textured_selector_drawn && fill_tool && textured_mesh_id >= 0 &&
         textured_mesh_id == m_seed_fill_last_mesh_id && size_t(textured_mesh_id) < m_triangle_selectors.size()) {
-        const ModelObject *mo = m_c->selection_info()->model_object();
+        const ModelObject *mo = selected_object();
         GLint depth_func = GL_LESS;
         glsafe(::glGetIntegerv(GL_DEPTH_FUNC, &depth_func));
         glsafe(::glDepthFunc(GL_LEQUAL));
@@ -747,7 +748,7 @@ void GLGizmoTextureDisplacement::render_adjust_texture_gizmo()
     if (!m_adjust_anchor_valid)
         return;
 
-    const ModelObject              *mo    = m_c->selection_info()->model_object();
+    const ModelObject              *mo    = selected_object();
     const ModelVolume              *mv    = texture_volume();
     const TextureDisplacementLayer *layer = active_layer();
     if (mo == nullptr || mv == nullptr || layer == nullptr)
@@ -855,7 +856,7 @@ bool GLGizmoTextureDisplacement::on_mouse_adjust_texture(const wxMouseEvent &mou
         return false;
 
     ModelVolume              *mv    = texture_volume();
-    ModelObject              *mo    = m_c->selection_info()->model_object();
+    ModelObject              *mo    = selected_object();
     TextureDisplacementLayer *layer = active_layer();
     if (mv == nullptr || mo == nullptr || layer == nullptr)
         return false;
@@ -975,9 +976,21 @@ bool GLGizmoTextureDisplacement::on_mouse_adjust_texture(const wxMouseEvent &mou
     return false;
 }
 
+ModelObject* GLGizmoTextureDisplacement::selected_object() const
+{
+    const CommonGizmosDataObjects::SelectionInfo *info = m_c->selection_info();
+    return info != nullptr ? info->model_object() : nullptr;
+}
+
+int GLGizmoTextureDisplacement::selected_instance() const
+{
+    const CommonGizmosDataObjects::SelectionInfo *info = m_c->selection_info();
+    return info != nullptr ? info->get_active_instance() : 0;
+}
+
 ModelVolume* GLGizmoTextureDisplacement::texture_volume()
 {
-    ModelObject *mo = m_c->selection_info()->model_object();
+    ModelObject *mo = selected_object();
     if (!mo)
         return nullptr;
     for (ModelVolume *mv : mo->volumes)
@@ -994,7 +1007,7 @@ const ModelVolume* GLGizmoTextureDisplacement::texture_volume() const
 std::vector<ModelVolume *> GLGizmoTextureDisplacement::texture_parts()
 {
     std::vector<ModelVolume *> out;
-    ModelObject               *mo = m_c->selection_info()->model_object();
+    ModelObject               *mo = selected_object();
     if (mo == nullptr)
         return out;
     for (ModelVolume *mv : mo->volumes)
@@ -1071,7 +1084,7 @@ void GLGizmoTextureDisplacement::update_model_object()
 {
     store_panel_state();
     bool         updated = false;
-    ModelObject *mo      = m_c->selection_info()->model_object();
+    ModelObject *mo      = selected_object();
     int          idx     = -1;
     for (ModelVolume *mv : mo->volumes) {
         if (!mv->is_model_part())
@@ -1126,7 +1139,7 @@ void GLGizmoTextureDisplacement::update_from_model_object(bool first_update)
                                                                                          PanelPlace::Overlay;
     }
 
-    const ModelObject *mo = m_c->selection_info()->model_object();
+    const ModelObject *mo = selected_object();
     // Another object is another stack: none of the last one's per-slot state applies to it. Keyed on
     // the object rather than the volume, since a bake gives the volume a new id and keeps the picture.
     if (const ObjectID owner = mo != nullptr ? mo->id() : ObjectID(); owner != m_chroma_state_owner) {
@@ -1474,7 +1487,7 @@ void GLGizmoTextureDisplacement::remove_texture_layer(int slot)
 
 void GLGizmoTextureDisplacement::swap_layer_slots(int slot_a, int slot_b)
 {
-    ModelObject *mo = m_c->selection_info()->model_object();
+    ModelObject *mo = selected_object();
     ModelVolume *mv = texture_volume();
     const int    n  = int(TEXTURE_DISPLACEMENT_MAX_LAYERS);
     if (mo == nullptr || mv == nullptr || slot_a == slot_b || slot_a < 0 || slot_b < 0 || slot_a >= n || slot_b >= n)
@@ -1641,7 +1654,7 @@ void GLGizmoTextureDisplacement::bake(bool own_snapshot)
         // notices it needs to reload - do it explicitly here, otherwise the gizmo keeps painting
         // and rendering against the stale, pre-bake TriangleSelectorPatch until the object is
         // deselected and reselected.
-        if (m_state == On && m_c->selection_info() && m_c->selection_info()->model_object())
+        if (m_state == On && selected_object())
             update_from_model_object(false);
         m_parent.set_as_dirty();
     });
@@ -1977,7 +1990,7 @@ void GLGizmoTextureDisplacement::queue_prepare(const TextureDisplacementPrepareP
         // or volume count, which is not something GLGizmoPainterBase::data_changed() can detect - so the
         // reload is explicit, exactly as it is after a bake. Done for every outcome: even a run that
         // committed nothing may have left the panel showing a stale triangle count.
-        if (m_state == On && m_c->selection_info() && m_c->selection_info()->model_object())
+        if (m_state == On && selected_object())
             update_from_model_object(false);
         m_parent.set_as_dirty();
 
@@ -2344,7 +2357,7 @@ std::string GLGizmoTextureDisplacement::layer_name(const TextureDisplacementLaye
 
 bool GLGizmoTextureDisplacement::slot_painted(int slot) const
 {
-    const ModelObject *mo = m_c->selection_info()->model_object();
+    const ModelObject *mo = selected_object();
     if (mo == nullptr)
         return false;
     for (const ModelVolume *v : mo->volumes)
@@ -2432,7 +2445,7 @@ void GLGizmoTextureDisplacement::on_render_input_window(float x, float y, float 
 {
     // Every frame, so only the slow ones are reported: see ChromaProfileScope's min_ms.
     ChromaProfileScope prof("panel_frame", {}, 12.0);
-    ModelObject *mo = m_c->selection_info()->model_object();
+    ModelObject *mo = selected_object();
     if (!mo)
         return;
 

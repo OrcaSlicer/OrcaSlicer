@@ -132,7 +132,7 @@ using namespace gizmo_td;
 
 void GLGizmoTextureDisplacement::rebuild_chroma_colors(const TextureDisplacementLayer &layer)
 {
-    const ModelObject *mo = m_c->selection_info()->model_object();
+    const ModelObject *mo = selected_object();
     const ModelVolume *mv = texture_volume();
     const auto drop = [this]() {
         m_chroma_color_model.reset();
@@ -180,7 +180,7 @@ enum ChromaDebugView : int {
 bool GLGizmoTextureDisplacement::render_chroma_colors(const TextureDisplacementLayer &layer, bool see_through)
 {
     rebuild_chroma_colors(layer);
-    const ModelObject *mo     = m_c->selection_info()->model_object();
+    const ModelObject *mo     = selected_object();
     const ModelVolume *mv     = texture_volume();
     GLShaderProgram   *shader = wxGetApp().get_shader("chromastack");
     if (mo == nullptr || mv == nullptr || shader == nullptr || !m_chroma_color_model.is_initialized() ||
@@ -354,7 +354,7 @@ bool GLGizmoTextureDisplacement::render_chroma_colors(const TextureDisplacementL
 
 void GLGizmoTextureDisplacement::rebuild_chroma_sheet(const TextureDisplacementLayer &layer)
 {
-    const ModelObject *mo = m_c->selection_info()->model_object();
+    const ModelObject *mo = selected_object();
     const ModelVolume *mv = texture_volume();
     if (mo == nullptr || mv == nullptr || mo->instances.empty() || layer.tiling_scale <= 1e-3f) {
         m_chroma_sheet.reset();
@@ -412,7 +412,7 @@ void GLGizmoTextureDisplacement::rebuild_chroma_sheet(const TextureDisplacementL
 
 bool GLGizmoTextureDisplacement::chroma_layers_ready(const TextureDisplacementLayer &layer)
 {
-    const ModelObject *mo        = m_c->selection_info()->model_object();
+    const ModelObject *mo        = selected_object();
     const GLTexture   *level_tex = (layer.slot >= 0 && size_t(layer.slot) < TEXTURE_DISPLACEMENT_MAX_LAYERS) ?
                                        m_chroma_level_tex[size_t(layer.slot)].get() :
                                        nullptr;
@@ -432,7 +432,7 @@ bool GLGizmoTextureDisplacement::render_chroma_layers(const TextureDisplacementL
     if (!chroma_layers_ready(layer))
         return false;
 
-    const ModelObject *mo        = m_c->selection_info()->model_object();
+    const ModelObject *mo        = selected_object();
     const ModelVolume *mv        = texture_volume();
     GLShaderProgram   *shader    = wxGetApp().get_shader("chroma_layers");
     const GLTexture   *level_tex = m_chroma_level_tex[size_t(layer.slot)].get();
@@ -686,14 +686,14 @@ GLGizmoTextureDisplacement::ChromaPatch GLGizmoTextureDisplacement::chroma_patch
 {
     ChromaPatch      out;
     const ModelVolume *mv = texture_volume();
-    const ModelObject *mo = m_c->selection_info()->model_object();
+    const ModelObject *mo = selected_object();
     if (mv == nullptr || mo == nullptr || mo->instances.empty() || layer.slot < 0)
         return out;
 
     // The patch in the object's printed coordinates: a filament swap happens at a print Z, so the
     // stack has to be measured against the same frame the slicer will see, instance transform
     // included.
-    const size_t      inst  = size_t(std::max(0, m_c->selection_info()->get_active_instance()));
+    const size_t      inst  = size_t(std::max(0, selected_instance()));
     const Transform3d trafo = mo->instances[inst]->get_transformation().get_matrix() * mv->get_matrix();
     // The frame the bake projects the texture in, which is where tiling_scale and offset live. Not the
     // same as `trafo`: it drops the translation, so the texture rides with the model, and it is built
@@ -738,7 +738,7 @@ ChromaSurface GLGizmoTextureDisplacement::chroma_surface(const TextureDisplaceme
 {
     ChromaSurface      out;
     const ModelVolume *mv = texture_volume();
-    const ModelObject *mo = m_c->selection_info()->model_object();
+    const ModelObject *mo = selected_object();
     if (mv == nullptr || mo == nullptr || mo->instances.empty() || layer.slot < 0 || width <= 0 || height <= 0)
         return out;
 
@@ -749,7 +749,7 @@ ChromaSurface GLGizmoTextureDisplacement::chroma_surface(const TextureDisplaceme
 
     // The same two frames chroma_patch() measures in, for the same reasons: the bake's for where the
     // picture lands, the instance's for how the surface sits on the plate.
-    const size_t      inst  = size_t(std::max(0, m_c->selection_info()->get_active_instance()));
+    const size_t      inst  = size_t(std::max(0, selected_instance()));
     const Transform3d trafo = mo->instances[inst]->get_transformation().get_matrix() * mv->get_matrix();
     const Transform3d bake  = texture_displacement_bake_frame(texture_displacement_volume_to_world(*mv));
 
@@ -832,7 +832,7 @@ void GLGizmoTextureDisplacement::chroma_convert_layer(TextureDisplacementLayer &
     } else {
         // It stops printing in colour, so the swaps it wrote stop being wanted. Only the ones it wrote:
         // anything else on the object was never ours to remove.
-        ModelObject *mo = m_c->selection_info()->model_object();
+        ModelObject *mo = selected_object();
         if (mo != nullptr && !mo->layer_config_ranges.empty() && !chroma_swaps_blocked(layer)) {
             mo->layer_config_ranges.clear();
             layer.chroma.applied_ranges = 0;
@@ -1004,7 +1004,7 @@ void GLGizmoTextureDisplacement::chroma_apply_plate(int slot, ChromaPlateResult 
         return;
     TextureDisplacementLayer *layer  = chroma_layer_in_slot(slot);
     ModelVolume              *mv     = texture_volume();
-    ModelObject              *mo     = m_c->selection_info()->model_object();
+    ModelObject              *mo     = selected_object();
     Plater                   *plater = wxGetApp().plater();
     if (layer == nullptr || mv == nullptr || mo == nullptr || plater == nullptr)
         return;
@@ -1531,11 +1531,11 @@ bool GLGizmoTextureDisplacement::chroma_solve_input(const TextureDisplacementLay
                                                     int max_solve_px) const
 {
     const ModelVolume *mv = texture_volume();
-    const ModelObject *mo = m_c->selection_info()->model_object();
+    const ModelObject *mo = selected_object();
     if (mv == nullptr || mo == nullptr || mo->instances.empty() || layer.slot < 0)
         return false;
 
-    const size_t inst = size_t(std::max(0, m_c->selection_info()->get_active_instance()));
+    const size_t inst = size_t(std::max(0, selected_instance()));
     out.layer             = layer;
     out.base_mesh         = mv->mesh().its;
     out.facet_data        = mv->texture_displacement_facet(layer.slot).get_data();
@@ -1721,6 +1721,12 @@ bool GLGizmoTextureDisplacement::chroma_solve_layer(TextureDisplacementLayer &la
                           std::move(input), generation, m_chroma_generation,
                           [this, slot](ChromaSolveResult result, uint64_t result_generation) {
                               m_chroma_solve_running[slot] = false;
+                              // The tool closed while this ran: the card it was for is gone, and a
+                              // follow-up solve would have no object to read.
+                              if (m_state != On) {
+                                  m_chroma_solve_pending[slot] = false;
+                                  return;
+                              }
                               chroma_profile_mark("solve/landed",
                                                   std::string(result.ok ? "ok" : "empty") + " gen " +
                                                       std::to_string(result_generation));
@@ -1830,7 +1836,7 @@ static uint64_t chroma_ranges_signature(const t_layer_config_ranges &ranges);
 void GLGizmoTextureDisplacement::chroma_make_flat_tile(int slot)
 {
     Plater      *plater = wxGetApp().plater();
-    ModelObject *mo     = m_c->selection_info() ? m_c->selection_info()->model_object() : nullptr;
+    ModelObject *mo     = selected_object();
     ModelVolume *mv     = texture_volume();
     if (plater == nullptr || mo == nullptr || mv == nullptr)
         return;
@@ -2035,7 +2041,7 @@ static uint64_t chroma_ranges_signature(const t_layer_config_ranges &ranges)
 
 bool GLGizmoTextureDisplacement::chroma_swaps_applied(const TextureDisplacementLayer &layer) const
 {
-    const ModelObject *mo = m_c->selection_info()->model_object();
+    const ModelObject *mo = selected_object();
     if (mo == nullptr)
         return false;
     const std::vector<ChromaRange> ranges = chroma_ranges(layer.chroma, 0.);
@@ -2055,7 +2061,7 @@ bool GLGizmoTextureDisplacement::chroma_swaps_applied(const TextureDisplacementL
 
 bool GLGizmoTextureDisplacement::chroma_swaps_blocked(const TextureDisplacementLayer &layer) const
 {
-    const ModelObject *mo = m_c->selection_info()->model_object();
+    const ModelObject *mo = selected_object();
     if (mo == nullptr || mo->layer_config_ranges.empty())
         return false; // nothing there to take over
     if (chroma_swaps_applied(layer))
@@ -2065,7 +2071,7 @@ bool GLGizmoTextureDisplacement::chroma_swaps_blocked(const TextureDisplacementL
 
 void GLGizmoTextureDisplacement::chroma_apply_swaps(TextureDisplacementLayer &layer, bool silent)
 {
-    ModelObject *mo = m_c->selection_info()->model_object();
+    ModelObject *mo = selected_object();
     if (mo == nullptr)
         return;
     // The swaps sit at the height of the face the picture is painted on, which is what the base counts
@@ -2540,7 +2546,7 @@ void GLGizmoTextureDisplacement::render_chroma_brush()
 {
     if (!m_chroma_brush_valid)
         return;
-    const ModelObject *mo = m_c->selection_info()->model_object();
+    const ModelObject *mo = selected_object();
     const ModelVolume *mv = texture_volume();
     GLShaderProgram   *shader = wxGetApp().get_shader("flat");
     if (mo == nullptr || mv == nullptr || shader == nullptr || mo->instances.empty())
@@ -2622,7 +2628,7 @@ bool GLGizmoTextureDisplacement::on_mouse_chroma_retouch(const wxMouseEvent &mou
 
     // Where the pointer is on the model, for the ring and for the stroke alike: one raycast per event,
     // on hover as well as while painting, which is what the painter base class does for its own brush.
-    const ModelObject *mo  = m_c->selection_info()->model_object();
+    const ModelObject *mo  = selected_object();
     const ModelVolume *mv  = texture_volume();
     const int          idx = texture_volume_raycaster_index();
     const bool         was = m_chroma_brush_valid;
@@ -2834,8 +2840,8 @@ std::vector<std::string> GLGizmoTextureDisplacement::chroma_problems(const Textu
     // The swaps are heights in millimetres, written for the stack's layer height and counted up from a
     // first layer of that height. Anything that changes one side and not the other moves every colour
     // onto the wrong terrace, and the slicer has no way to know.
-    if (const ModelObject *mo = m_c->selection_info()->model_object(); mo != nullptr && !mo->instances.empty()) {
-        const int    inst  = std::max(0, m_c->selection_info()->get_active_instance());
+    if (const ModelObject *mo = selected_object(); mo != nullptr && !mo->instances.empty()) {
+        const int    inst  = std::max(0, selected_instance());
         const double scale = mo->instances[size_t(std::min<int>(inst, int(mo->instances.size()) - 1))]->get_scaling_factor().z();
         if (std::abs(scale - 1.) > 1e-4)
             out.push_back(Slic3r::format(_u8L("This object is scaled to %1$.0f%% of its height. The filament swaps are "
@@ -2857,7 +2863,7 @@ std::vector<std::string> GLGizmoTextureDisplacement::chroma_problems(const Textu
 
     // Two pictures on one plate each swap at their own heights, and a layer is printed whole: the printer
     // makes both sets of swaps, nearly one a layer between them.
-    if (const ModelObject *mo = m_c->selection_info()->model_object(); mo != nullptr && layer.chroma.applied_ranges != 0)
+    if (const ModelObject *mo = selected_object(); mo != nullptr && layer.chroma.applied_ranges != 0)
         if (Plater *plater = wxGetApp().plater(); plater != nullptr) {
             const ModelObjectPtrs &objects = plater->model().objects;
             const auto             self    = std::find(objects.begin(), objects.end(), mo);
