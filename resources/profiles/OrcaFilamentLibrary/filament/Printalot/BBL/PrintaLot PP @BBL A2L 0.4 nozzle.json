@@ -14,9 +14,6 @@
 	"filament_start_gcode": [
 		""
 	],
-	"retraction_distances_when_ec": [
-		"0"
-	],
 	"slow_down_min_speed": [
 		"15"
 	],

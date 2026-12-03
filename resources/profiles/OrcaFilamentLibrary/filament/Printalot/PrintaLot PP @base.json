@@ -60,9 +60,6 @@
 	"filament_notes": [
 		"PrintaLot PP, 1.75 mm. Textured PEI with Magigoo PP. Use an outer brim of 20 mm with zero gap in the process preset."
 	],
-	"filament_retract_length_nc": [
-		"14"
-	],
 	"filament_type": [
 		"PP"
 	],
@@ -89,8 +86,5 @@
 	],
 	"textured_plate_temp_initial_layer": [
 		"85"
-	],
-	"volumetric_speed_coefficients": [
-		"0 0 0 0 0 0"
 	]
 }
