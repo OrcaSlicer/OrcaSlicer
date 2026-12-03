@@ -10156,6 +10156,14 @@ ConfigOptionsGroupShp Page::new_optgroup(const wxString &title, const wxString &
         ctrl->SetBitmap(reinterpret_cast<ScalableBitmap*>(ctrl->GetClientData())->bmp());
     };
 
+    // The group's rows can be starred from here, and unstarred from the Favorites page too.
+    if (static_cast<Tab*>(tab)->supports_favorites()) {
+        optgroup->can_favorite = [tab, group = optgroup.get()](const Line& line) {
+            return static_cast<Tab*>(tab)->can_favorite(*group, line);
+        };
+        optgroup->toggle_favorite = &Tab::toggle_favorite;
+    }
+
     m_optgroups.push_back(optgroup);
 
     return optgroup;

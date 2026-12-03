@@ -178,6 +178,12 @@ public:
 
     std::function<void(const t_config_option_key& opt_key)> edit_custom_gcode { nullptr };
 
+    // Favorite settings: set for the groups of the settings tabs whose rows can be starred
+    // (Tab::can_favorite()). OG_CustomCtrl draws a star on such a row, and calls toggle_favorite
+    // with the key of the row's first option when the star is clicked.
+    std::function<bool(const Line& line)>           can_favorite { nullptr };
+    std::function<void(const std::string& opt_key)> toggle_favorite { nullptr };
+
     wxFont			sidetext_font {wxSystemSettings::GetFont(wxSYS_DEFAULT_GUI_FONT) };
     wxFont			label_font {wxSystemSettings::GetFont(wxSYS_DEFAULT_GUI_FONT) };
 	int				sidetext_width{ -1 };

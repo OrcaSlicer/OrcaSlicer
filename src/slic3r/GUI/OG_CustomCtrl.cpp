@@ -5,6 +5,7 @@
 #include "Plater.hpp"
 #include "GUI_App.hpp"
 #include "MsgDialog.hpp"
+#include "FavoriteSettings.hpp"
 
 #include <wx/gdicmn.h>
 #include <wx/panel.h>
@@ -383,8 +384,17 @@ void OG_CustomCtrl::OnMotion(wxMouseEvent& event)
 
     bool suppress_hyperlinks = false;
 
+    // A row that can be starred shows its star while the mouse is over any part of it.
+    for (CtrlLine& line : ctrl_lines)
+        line.is_hovered = line.is_visible && is_point_in_rect(pos, line.rect_line);
+
     for (CtrlLine& line : ctrl_lines) {
         if (!line.is_visible) continue;
+        if (is_point_in_rect(pos, line.rect_star)) {
+            tooltip = FavoriteSettings::is_favorite(line.og_line.get_options().front().opt.opt_key) ?
+                          _L("Remove from Favorites") : _L("Add to Favorites");
+            break;
+        }
         line.is_focused = is_point_in_rect(pos, line.rect_label);
         if (line.is_focused) {
             if (!suppress_hyperlinks && !line.og_line.label_path.empty())
@@ -473,6 +483,13 @@ void OG_CustomCtrl::OnLeftDown(wxMouseEvent& event)
 
     for (const CtrlLine& line : ctrl_lines) {
         if (!line.is_visible) continue;
+        if (is_point_in_rect(pos, line.rect_star) && opt_group->toggle_favorite) {
+            // Toggled after this event is handled: toggling rebuilds the Favorites page, and this
+            // control may be on it.
+            const std::string opt_key = line.og_line.get_options().front().opt.opt_key;
+            wxGetApp().CallAfter([toggle = opt_group->toggle_favorite, opt_key] { toggle(opt_key); });
+            return;
+        }
         if (line.launch_browser())
             return;
         size_t undo_icons_cnt = line.rects_undo_icon.size();
@@ -516,8 +533,10 @@ void OG_CustomCtrl::OnLeftDown(wxMouseEvent& event)
 
 void OG_CustomCtrl::OnLeaveWin(wxMouseEvent& event)
 {
-    for (CtrlLine& line : ctrl_lines)
+    for (CtrlLine& line : ctrl_lines) {
         line.is_focused = false;
+        line.is_hovered = false;
+    }
 
     // BBS: markdown tip
     MarkdownTip::ShowTip("", "", {});
@@ -646,6 +665,10 @@ void OG_CustomCtrl::msw_rescale()
     m_bmp_blinking_sz = create_scaled_bitmap("blank_16", this).GetSize();
     if (m_bmp_multi_extruder.bmp().IsOk())
         m_bmp_multi_extruder.msw_rescale();
+    if (m_bmp_star.bmp().IsOk())
+        m_bmp_star.msw_rescale();
+    if (m_bmp_star_outline.bmp().IsOk())
+        m_bmp_star_outline.msw_rescale();
 
     m_max_win_width = 0;
 
@@ -677,6 +700,10 @@ void OG_CustomCtrl::sys_color_changed()
 {
     if (m_bmp_multi_extruder.bmp().IsOk())
         m_bmp_multi_extruder.msw_rescale();
+    if (m_bmp_star.bmp().IsOk())
+        m_bmp_star.msw_rescale();
+    if (m_bmp_star_outline.bmp().IsOk())
+        m_bmp_star_outline.msw_rescale();
 }
 
 OG_CustomCtrl::CtrlLine::CtrlLine(  wxCoord         height,
@@ -846,19 +873,37 @@ void OG_CustomCtrl::CtrlLine::render(wxDC& dc, wxCoord h_pos, wxCoord v_pos)
 
     const std::vector<Option>& option_set = og_line.get_options();
 
+    rect_line = wxRect(0, v_pos, ctrl->GetSize().GetWidth(), height);
+    rect_star = wxRect();
+
+    // Draws an icon on the left margin, before the label, and returns where it was drawn.
+    auto draw_margin_icon = [&dc, h_pos, v_pos, this](const wxBitmap& bmp) {
+        const wxSize  bmp_sz = get_bitmap_size(bmp); // Logical size. GetWidth() returns physical pixels on macOS retina which pushes icon outside of control
+        const wxCoord icon_x = std::max(0, h_pos - bmp_sz.GetWidth() - ctrl->m_h_gap);
+        const wxCoord icon_y = v_pos + lround((height - bmp_sz.GetHeight()) / 2);
+        dc.DrawBitmap(bmp, icon_x, icon_y, true);
+        return wxRect(wxPoint(icon_x, icon_y), bmp_sz);
+    };
+
     // ORCA draw multi_extruder icon to spacing before field lines so labels keep aligned
     bool is_multi_extruder = false;
     if (ctrl->opt_group->draw_multi_extruder)
         for (const Option& opt : option_set)
             is_multi_extruder |= opt.opt_id.find_last_of('#') != std::string::npos;
-    if (is_multi_extruder) {
+
+    // Favorite settings: the star of a row that can be starred uses the same margin while the row is
+    // starred or hovered. A multi-extruder icon is drawn there the rest of the time.
+    const bool can_star = ctrl->opt_group->can_favorite && ctrl->opt_group->can_favorite(og_line);
+    const bool starred  = can_star && FavoriteSettings::is_favorite(option_set.front().opt.opt_key);
+    if (can_star && (starred || is_hovered)) {
+        ScalableBitmap& star = starred ? ctrl->m_bmp_star : ctrl->m_bmp_star_outline;
+        if (!star.bmp().IsOk())
+            star = ScalableBitmap(ctrl, starred ? "score_star_light" : "score_star_outline", 16);
+        rect_star = draw_margin_icon(star.bmp());
+    } else if (is_multi_extruder) {
         if (!ctrl->m_bmp_multi_extruder.bmp().IsOk())
             ctrl->m_bmp_multi_extruder = ScalableBitmap(ctrl, "multi_extruder");
-        const wxBitmap& bmp    = ctrl->m_bmp_multi_extruder.bmp();
-        const wxSize    bmp_sz = get_bitmap_size(bmp); // Logical size. GetWidth() returns physical pixels on macOS retina which pushes icon outside of control
-        const wxCoord   icon_x = std::max(0, h_pos - bmp_sz.GetWidth() - ctrl->m_h_gap);
-        const wxCoord   icon_y = v_pos + lround((height - bmp_sz.GetHeight()) / 2);
-        dc.DrawBitmap(bmp, icon_x, icon_y, true);
+        draw_margin_icon(ctrl->m_bmp_multi_extruder.bmp());
     }
 
     if (og_line.near_label_widget_win)
