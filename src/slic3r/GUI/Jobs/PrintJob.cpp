@@ -53,6 +53,8 @@ static auto file_over_size_str = _u8L("The print file exceeds the maximum allowa
 static auto print_canceled_str    = _u8L("Task canceled.");
 static auto send_print_failed_str = _u8L("Failed to send the print job. Please try again.");
 static auto upload_ftp_failed_str = _u8L("Failed to upload file to ftp. Please try again.");
+// TRN: shown when the G-code file reached the printer but the command that starts the print did not.
+static auto start_command_failed_str = _u8L("The file was uploaded, but the command to start the print did not reach the printer.");
 
 static auto     desc_network_error          = _u8L("Check the current status of the Bambu Lab server by clicking on the link above.");
 static auto     desc_file_too_large         = _u8L("The size of the print file is too large. Please adjust the file size and try again.");
@@ -701,6 +703,9 @@ void PrintJob::process(Ctl &ctl)
             msg_text = timeout_to_upload_str;
         } else if (result == BAMBU_NETWORK_ERR_PRINT_LP_UPLOAD_FTP_FAILED || result == BAMBU_NETWORK_ERR_PRINT_SG_UPLOAD_FTP_FAILED) {
             msg_text = upload_ftp_failed_str;
+        } else if (result == BAMBU_NETWORK_ERR_PRINT_LP_PUBLISH_MSG_FAILED) {
+            // The upload is done by the time this code comes back, so the two stages are told apart.
+            msg_text = start_command_failed_str;
         } else if (result == BAMBU_NETWORK_ERR_CANCELED) {
             msg_text = print_canceled_str;
             ctl.update_status(0, msg_text);
@@ -709,7 +714,9 @@ void PrintJob::process(Ctl &ctl)
         }
 
         if (result != BAMBU_NETWORK_ERR_CANCELED) {
-            ctl.show_error_info(msg_text, 0, "", "");
+            // The panel shows its own fields, which only update_print_error_info() fills.
+            m_plater->update_print_error_info(result, msg_text, "");
+            ctl.show_error_info(msg_text, result, msg_text, "");
         }
 
         BOOST_LOG_TRIVIAL(error) << "print_job: failed, result = " << result;

@@ -407,7 +407,9 @@ void SendJob::process(Ctl &ctl)
         }
 
         if (result != BAMBU_NETWORK_ERR_CANCELED) {
-            ctl.show_error_info(msg_text, 0, "", "");
+            // Same as PrintJob: the panel reads only what update_print_error_info() stores.
+            m_plater->update_print_error_info(result, msg_text, "");
+            ctl.show_error_info(msg_text, result, msg_text, "");
         }
         BOOST_LOG_TRIVIAL(error) << "send_job: failed, result = " << result;
 
