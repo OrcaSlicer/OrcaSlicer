@@ -2228,7 +2228,7 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
         if (const double height = extruder_layer_height_for_filament(m_config, filament + 1, 0.); !std::isfinite(height) || height < 0.)
             return {L("Extruder layer heights must be finite, non-negative values."), nullptr, "extruder_layer_height"};
     // Automatic grouping has not chosen physical tools yet, so their height overrides cannot be resolved.
-    if (has_extruder_layer_heights(m_config) && is_BBL_printer() && is_auto_filament_map_mode(m_config.filament_map_mode.value))
+    if ((m_range_layer_height_grid > 0. || has_extruder_layer_heights(m_config)) && is_BBL_printer() && is_auto_filament_map_mode(m_config.filament_map_mode.value))
         return {L("Assign filaments to extruders manually before using per-extruder layer heights."), nullptr, "filament_map_mode"};
     if (std::any_of(m_objects.begin(), m_objects.end(), [](const PrintObject *object) { return has_extruder_layer_heights(*object); })) {
         if (m_config.spiral_mode)

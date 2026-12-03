@@ -36,6 +36,8 @@
 #include <unordered_set>
 #include <unordered_map>
 #include <mutex>
+#include <cmath>
+#include <numeric>
 #include "FilamentGroupUtils.hpp"
 #include "MultiNozzleUtils.hpp"
 #include "ObjectID.hpp"
@@ -1368,7 +1370,7 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
 #endif /* _DEBUG */
 
     const auto previous_layer_filaments = layer_height_filaments();
-    const bool previous_layer_heights = has_extruder_layer_heights(m_config, previous_layer_filaments);
+    const bool previous_layer_heights = m_range_layer_height_grid > 0. || has_extruder_layer_heights(m_config, previous_layer_filaments);
     //BBS: add more logs
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(", Line %1%: enter")%__LINE__;
     // Normalize the config.
@@ -2341,7 +2343,36 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
     // Update SlicingParameters for each object where the SlicingParameters is not valid.
     // If it is not valid, then it is ensured that PrintObject.m_slicing_params is not in use
     // (posSlicing and posSupportMaterial was invalidated).
-    const bool current_layer_heights = has_extruder_layer_heights(m_config, layer_height_filaments());
+    const auto grid_filaments = layer_height_filaments();
+    bool current_layer_heights = has_extruder_layer_heights(m_config, grid_filaments);
+    long long range_step = 0;
+    if (std::any_of(m_objects.begin(), m_objects.end(), [](const PrintObject *object) {
+            return !object->model_object()->layer_config_ranges.empty();
+        })) {
+        auto include_height = [&](double height) {
+            if (std::isfinite(height) && height > 0. && height < 1000.)
+                range_step = std::gcd(range_step, std::llround(height * 1000.));
+        };
+        for (const PrintObject *object : m_objects) {
+            include_height(extruder_layer_height_grid(m_config, object->config().layer_height.value, grid_filaments));
+            for (const PrintRegion &region : object->all_regions()) {
+                const auto &config = region.config();
+                std::vector<unsigned int> used;
+                region.collect_object_printing_extruders(*this, used);
+                for (unsigned int filament : used) {
+                    if (has_range_extruder_layer_height(m_config, config, filament + 1))
+                        current_layer_heights = true;
+                    include_height(region_layer_height_for_filament(m_config, config, filament + 1, object->config().layer_height.value));
+                }
+            }
+        }
+    }
+    const double shared_grid = current_layer_heights ? double(range_step) / 1000. : 0.;
+    if (shared_grid != m_range_layer_height_grid) {
+        m_range_layer_height_grid = shared_grid;
+        for (PrintObject *object : m_objects)
+            update_apply_status(object->invalidate_step(posSlice));
+    }
     for (PrintObject *object : m_objects)
     {
         // Keep automatic assignments in the project, but choose a stable physical

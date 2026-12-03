@@ -127,12 +127,17 @@ double extruder_layer_height_for_filament(const PrintConfig &config, unsigned in
     return height == 0. ? fallback : height;
 }
 
-double region_layer_height_for_filament(const PrintConfig &config, const PrintRegionConfig &region, unsigned int filament, double fallback)
+bool has_range_extruder_layer_height(const PrintConfig &config, const PrintRegionConfig &region, unsigned int filament)
 {
     const size_t tool = layer_height_extruder(config, filament);
-    const auto &heights = region.range_extruder_layer_height.values;
-    if (tool < heights.size() && !region.range_extruder_layer_height.is_nil(tool) && heights[tool] != 0.)
-        return heights[tool];
+    const auto &heights = region.range_extruder_layer_height;
+    return tool < heights.size() && !heights.is_nil(tool) && heights.values[tool] != 0.;
+}
+
+double region_layer_height_for_filament(const PrintConfig &config, const PrintRegionConfig &region, unsigned int filament, double fallback)
+{
+    if (has_range_extruder_layer_height(config, region, filament))
+        return region.range_extruder_layer_height.values[layer_height_extruder(config, filament)];
     const double range_height = region.range_base_layer_height.value;
     if (range_height > 0. && region.range_height_all_extruders.value)
         return range_height;
