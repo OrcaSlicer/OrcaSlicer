@@ -26,6 +26,8 @@
 #include "slic3r/GUI/DeviceManager.hpp"
 #include "slic3r/GUI/DeviceCore/DevMapping.h"
 #include "slic3r/GUI/DeviceCore/DevFilaSystem.h"
+#include "slic3r/GUI/DeviceCore/DevNozzleSystem.h"
+#include "slic3r/GUI/DeviceCore/DevNozzleRack.h"
 
 #include <nlohmann/json.hpp>
 #include "slic3r/GUI/DeviceCore/DevFilaSwitch.h"
@@ -295,4 +297,20 @@ TEST_CASE("Tray colours decode with or without a leading hash", "[DevFilaSystem]
     CHECK(DevAmsTray::decode_color("#E03020FF") == red);
     CHECK(DevAmsTray::decode_color("#E03020") == wxColour(255, 255, 255, 255));
     CHECK(DevAmsTray::decode_color("") == wxColour(255, 255, 255, 255));
+}
+
+TEST_CASE("Only the P3C rack is direct-connected", "[DevNozzleRack]")
+{
+    // On a direct-connected rack each AMS slot feeds its own hotend, so the send dialog hides the
+    // hotend picker and re-requests the nozzle mapping when a slot changes.
+    MachineObject p3c(nullptr, nullptr, "test", "p3c", "127.0.0.1");
+    p3c.printer_type = "N11";
+    CHECK(p3c.GetNozzleSystem()->GetNozzleRack()->IsDirectConnectedRack());
+
+    MachineObject h2c(nullptr, nullptr, "test", "h2c", "127.0.0.1");
+    h2c.printer_type = "O1C2";
+    CHECK_FALSE(h2c.GetNozzleSystem()->GetNozzleRack()->IsDirectConnectedRack());
+
+    MachineObject unknown(nullptr, nullptr, "test", "unknown", "127.0.0.1");
+    CHECK_FALSE(unknown.GetNozzleSystem()->GetNozzleRack()->IsDirectConnectedRack());
 }
