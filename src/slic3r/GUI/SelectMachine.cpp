@@ -3940,6 +3940,19 @@ void SelectMachineDialog::on_set_finish_mapping(wxCommandEvent &evt)
             BOOST_LOG_TRIVIAL(trace) << "The ams mapping result: id is " << m_ams_mapping_result[i].id << "tray_id is " << m_ams_mapping_result[i].tray_id;
         }
 
+        // On a P3C the AMS-3P slot fixes the hotend, and the printer computed the cached nozzle
+        // mapping from the AMS mapping at request time. A new slot therefore makes that mapping
+        // stale: the print job would carry a hotend that disagrees with the slot. Drop it so the
+        // next status poll asks the printer again with the new AMS mapping (Send waits for it).
+        if (m_print_type == PrintFromType::FROM_NORMAL && !use_dynamic_nozzle_map()) {
+            DeviceManager* dev  = wxGetApp().getDeviceManager();
+            MachineObject* obj_ = dev ? dev->get_selected_machine() : nullptr;
+            if (obj_ && obj_->printer_type == "N11") {
+                clear_nozzle_mapping();
+                s_nozzle_mapping_last_request_time = 0;
+            }
+        }
+
         MaterialHash::iterator iter = m_materialList.begin();
         while (iter != m_materialList.end()) {
             Material*        item = iter->second;

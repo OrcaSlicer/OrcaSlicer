@@ -295,6 +295,9 @@ DevAms* DevFilaSystem::GetAmsById(const std::string& ams_id) const
 
 bool DevFilaSystem::HasSlotBoundHotends() const
 {
+    // The P3C (N11) is checked by model too, so the answer holds while no AMS-3P is reported.
+    if (m_owner && m_owner->printer_type == "N11")
+        return true;
     return std::any_of(amsList.begin(), amsList.end(),
                        [](const auto& item) { return item.second && item.second->GetAmsType() == DevAmsType::ZMULTI_B; });
 }
