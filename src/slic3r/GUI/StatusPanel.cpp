@@ -1,6 +1,5 @@
 #include "StatusPanel.hpp"
 #include "I18N.hpp"
-#include "format.hpp"
 #include "IPrinterAgent.hpp"
 #include "Widgets/Label.hpp"
 #include "Widgets/Button.hpp"
@@ -578,6 +577,14 @@ PrintingTaskPanel::PrintingTaskPanel(wxWindow* parent, PrintingTaskType type)
     m_type = type;
     m_question_button = nullptr;
     create_panel(this);
+    // A calibration is mostly the printer's own preparation steps (homing, heating the chamber, measuring each
+    // hotend), which the slicer's time estimate cannot see, so its time left and finish time are never right.
+    // The calibration page shows the printer's steps instead.
+    if (m_type == PrintingTaskType::CALIBRATION) {
+        m_staticText_progress_left->Hide();
+        m_staticText_progress_end->Hide();
+        m_finish_day->Hide();
+    }
     SetBackgroundColour(*wxWHITE);
     m_bitmap_background = ScalableBitmap(this, "thumbnail_grid", m_bitmap_thumbnail->GetSize().y);
 
@@ -1417,6 +1424,10 @@ void H3CNozzleBadge::OnPaint(wxPaintEvent& WXUNUSED(evt))
 
 void PrintingTaskPanel::update_left_time(int mc_left_time)
 {
+    // a calibration shows no time (see the constructor)
+    if (m_type == PrintingTaskType::CALIBRATION)
+        return;
+
     // update gcode progress
     std::string left_time;
     wxString    left_time_text = NA_STR;
@@ -1428,13 +1439,7 @@ void PrintingTaskPanel::update_left_time(int mc_left_time)
         ;
     }
 
-    if (!left_time.empty()) {
-        if (m_type == PrintingTaskType::CALIBRATION)
-            // TRN: time left in a calibration run, such as "9m left" or "1h5m left".
-            left_time_text = format_wxstr(_L("%1% left"), left_time);
-        else
-            left_time_text = wxString::Format("-%s", left_time);
-    }
+    if (!left_time.empty()) left_time_text = wxString::Format("-%s", left_time);
     update_left_time(left_time_text);
 
     //Update end time
