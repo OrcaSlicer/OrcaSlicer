@@ -72,6 +72,9 @@
 	"filament_flush_volumetric_speed": [
 		"0"
 	],
+	"filament_max_volumetric_speed": [
+		"12"
+	],
 	"filament_notes": [
 		"PrintaLot PP, 1.75 mm. Textured PEI with Magigoo PP. Use an outer brim of 20 mm with zero gap in the process preset."
 	],
@@ -104,6 +107,9 @@
 	],
 	"filament_tower_ironing_area": [
 		"4"
+	],
+	"filament_type": [
+		"PP"
 	],
 	"filament_vendor": [
 		"PrintaLot"
