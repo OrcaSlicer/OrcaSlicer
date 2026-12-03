@@ -375,17 +375,20 @@ void CalibrationCaliPage::update_stage_list(MachineObject* obj)
         // TRN: %1% is the step the printer is on, %2% the number of steps it plans for the job.
         m_stage_count->SetLabel(format_wxstr(_L("Step %1% of %2%"), m_stage_reached + 1, count));
 
+    // the last step done, the current one and the next STAGE_LIST_AHEAD; the picture beside it leaves room for that
+    constexpr int STAGE_LIST_AHEAD = 5;
     const int first = std::max(0, m_stage_reached - 1);
     if (first != m_stage_window_first) {
         m_stage_window_first = first;
-        const int last = std::min(count, std::max(m_stage_reached, 0) + 3);
+        const int last = std::min(count, std::max(m_stage_reached, 0) + 1 + STAGE_LIST_AHEAD);
         m_stage_flow->DeleteAllItems();
         for (int i = first; i < last; ++i) {
             wxString name = get_stage_string(stages[i]);
             // TRN: a printer step OrcaSlicer has no name for; %d is the printer's step number.
             m_stage_flow->AppendItem(name.empty() ? wxString::Format(_L("Step %d"), stages[i]) : name, wxString::Format("%d", i + 1));
         }
-        const wxSize size(FromDIP(260), (last - first) * FromDIP(35));
+        // a row tall enough for a name that wraps to two lines
+        const wxSize size(FromDIP(260), (last - first) * FromDIP(42));
         m_stage_flow->SetMinSize(size);
         m_stage_flow->SetMaxSize(size);
         m_stage_flow->SetSize(size);
