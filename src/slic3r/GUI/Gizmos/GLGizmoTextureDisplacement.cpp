@@ -267,7 +267,7 @@ void GLGizmoTextureDisplacement::on_shutdown()
                 if (!waiting || objects[i]->volumes.size() != 1)
                     return;
                 Plater::TakeSnapshot snapshot(plater, _u8L("Remove the empty picture plate"));
-                plater->delete_object_from_model(i);
+                plater->remove(i); // the model and the object list both, or the list keeps a row for it
                 return;
             }
         });
