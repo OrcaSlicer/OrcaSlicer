@@ -101,6 +101,61 @@ pins the values of the keys the paths share, the tower path's `wipe_tower_*` and
 under a tower interface temperature override, on selected tool changes of each tower type and of a print without
 a tower, for a generic and a Bambu machine.
 
+### Purge towers
+
+A `PurgeTower` (`src/libslic3r/GCode/PurgeTower.hpp`) stands for one of the two tower designs, Type 1 and
+Type 2, and `purge_tower(WipeTowerType)` returns it. `Print::purge_tower()` picks the one the print is built
+with (a Bambu machine always prints Type 1), and `GCode::purge_tower()` reads it from the print being
+exported, or answers Type 2 when there is none. A tower does two things for its callers.
+
+- It builds itself: `build(print, data, fake)` plans the tool changes of the print's tool ordering and
+  generates the tower into the print's `WipeTowerData` and `FakeWipeTower`. `Print::_make_wipe_tower` keeps
+  the steps both designs share, the tool ordering and the virtual support layers the tower layers need, and
+  the check that the finished footprint is printable.
+- It answers what its design means for the surrounding code: whether the tool ordering primes every
+  filament (`primes_every_extruder`), whether the priming towers are printed before the first layer
+  (`primes_at_print_start`), whether the print ends with a final purge (`has_final_purge`), whether the rib
+  offset is applied before the tower is rotated (`offsets_ribs_before_rotating`) and whether a cone wall
+  prints a stabilization cone (`supports_cone_wall`). The tool ordering, the G-code export, the clearance
+  check and the tower outline ask these instead of comparing the type.
+
+The type is still named where the design itself differs: the tool-change bodies of
+`WipeTowerIntegration`, which emit each tower's own G-code, the footprint estimate in
+`WipeTowerEstimate.cpp` and its callers, which size a tower before it exists, and the prime tower settings
+in the GUI, which show the options of the chosen type. The tool ordering in `ToolOrdering.cpp` also names
+it when it picks the flush volumes to order by: a Type 1 tool change flushes them, and a single extruder
+multi-material printer or a toolhead that changes between filaments of its own flushes them whether or not
+its tower purges them, so this is not the tower's question.
+
+## Export stages
+
+`GCode::_do_export` writes a file in six stages, called in this order:
+
+1. `export_prepare` sets up the writer, the tool ordering and the start-up placeholders, and expands the
+   IDEX/IQEX mode script. It writes nothing.
+2. `export_header` writes `file_start_gcode`, the header block, the config block at the top of the file or
+   the thumbnails, the belt printer header and the extrusion widths.
+3. `export_start_sequence` writes from `EXECUTABLE_BLOCK_START` through the start G-code, the first
+   filament's start G-code and pressure advance when the machine's `starts_first_filament_after_machine_start`
+   trait is set, to the first tool and its priming.
+4. `export_layers` opens the spaghetti detector and prints the layers, object by object or all objects
+   together, or prints the pressure-advance line calibration in their place.
+5. `export_end_sequence` writes the end G-code, closes the spaghetti detector and ends with
+   `EXECUTABLE_BLOCK_END`.
+6. `export_footer` writes the config block at the bottom of the file and the print statistics.
+
+`GCode::ExportState` holds what more than one stage reads: the tool ordering, the first filament, whether
+the print has a wipe tower, the instance order with its two iterators, the machine answers taken at the
+start and the values computed for the later blocks. Its iterators point into its own instance order, so it
+can be neither copied nor moved. A value only one stage reads stays local to that stage.
+
+Where each block lands depends on the machine and on a few settings. A Bambu machine reads the config block
+from the top of the file, where it takes the place of the thumbnails, and gets its print time in the header;
+other machines read the config block and the statistics from the bottom. `gcode_skip_config_block` leaves the
+config block out, and a `BTT_TFT` thumbnail leaves out the header block. `tests/fff_print/test_export_layout.cpp`
+pins these positions for every combination, and the start sequence and spaghetti detector commands a Bambu
+machine gets.
+
 ## Checking a change
 
 A change to either part must leave every other printer's output alone. `OrcaSlicer_profile_validator -s`
