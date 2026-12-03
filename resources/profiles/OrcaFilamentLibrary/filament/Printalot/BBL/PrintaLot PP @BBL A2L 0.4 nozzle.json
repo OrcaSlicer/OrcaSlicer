@@ -8,14 +8,8 @@
 	"filament_cooling_before_tower": [
 		"0"
 	],
-	"filament_end_gcode": [
-		"; filament end gcode \n\n"
-	],
 	"filament_start_gcode": [
 		""
-	],
-	"slow_down_min_speed": [
-		"15"
 	],
 	"compatible_printers": [
 		"Bambu Lab A2L 0.4 nozzle"

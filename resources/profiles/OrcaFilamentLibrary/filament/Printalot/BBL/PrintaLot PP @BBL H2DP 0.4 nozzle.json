@@ -29,10 +29,6 @@
 		"1",
 		"1"
 	],
-	"slow_down_min_speed": [
-		"15",
-		"15"
-	],
 	"compatible_printers": [
 		"Bambu Lab H2D Pro 0.4 nozzle"
 	]

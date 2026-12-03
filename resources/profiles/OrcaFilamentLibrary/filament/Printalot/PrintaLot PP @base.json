@@ -51,6 +51,9 @@
 	"filament_dev_drying_softening_temperature": [
 		"55"
 	],
+	"filament_end_gcode": [
+		"; filament end gcode \n\n"
+	],
 	"filament_flow_ratio": [
 		"0.94"
 	],
@@ -59,6 +62,9 @@
 	],
 	"filament_notes": [
 		"PrintaLot PP, 1.75 mm. Textured PEI with Magigoo PP. Use an outer brim of 20 mm with zero gap in the process preset."
+	],
+	"filament_start_gcode": [
+		"; filament start gcode\n{if  (bed_temperature[current_extruder] >45)||(bed_temperature_initial_layer[current_extruder] >45)}M106 P3 S255\n{elsif(bed_temperature[current_extruder] >35)||(bed_temperature_initial_layer[current_extruder] >35)}M106 P3 S180\n{endif}\n\n{if activate_air_filtration[current_extruder] && support_air_filtration}\nM106 P3 S{during_print_exhaust_fan_speed_num[current_extruder]} \n{endif}"
 	],
 	"filament_type": [
 		"PP"
@@ -80,6 +86,9 @@
 	],
 	"overhang_fan_speed": [
 		"20"
+	],
+	"slow_down_min_speed": [
+		"15"
 	],
 	"textured_plate_temp": [
 		"80"
