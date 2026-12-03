@@ -4321,24 +4321,12 @@
 			"sub_path": "filament/Printalot/BBL/PrintaLot PP @BBL P1P 0.4 nozzle.json"
 		},
 		{
-			"name": "PrintaLot PP @BBL P1S 0.4 nozzle",
-			"sub_path": "filament/Printalot/BBL/PrintaLot PP @BBL P1S 0.4 nozzle.json"
-		},
-		{
 			"name": "PrintaLot PP @BBL P2S 0.4 nozzle",
 			"sub_path": "filament/Printalot/BBL/PrintaLot PP @BBL P2S 0.4 nozzle.json"
 		},
 		{
-			"name": "PrintaLot PP @BBL X1 0.4 nozzle",
-			"sub_path": "filament/Printalot/BBL/PrintaLot PP @BBL X1 0.4 nozzle.json"
-		},
-		{
 			"name": "PrintaLot PP @BBL X1C 0.4 nozzle",
 			"sub_path": "filament/Printalot/BBL/PrintaLot PP @BBL X1C 0.4 nozzle.json"
-		},
-		{
-			"name": "PrintaLot PP @BBL X1E 0.4 nozzle",
-			"sub_path": "filament/Printalot/BBL/PrintaLot PP @BBL X1E 0.4 nozzle.json"
 		},
 		{
 			"name": "PrintaLot PP @BBL X2D 0.4 nozzle",

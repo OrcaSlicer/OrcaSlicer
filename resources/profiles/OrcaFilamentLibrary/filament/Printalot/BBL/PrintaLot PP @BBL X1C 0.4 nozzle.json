@@ -14,6 +14,9 @@
 		"Direct Drive High Flow"
 	],
 	"compatible_printers": [
-		"Bambu Lab X1 Carbon 0.4 nozzle"
+		"Bambu Lab X1 Carbon 0.4 nozzle",
+		"Bambu Lab X1 0.4 nozzle",
+		"Bambu Lab X1E 0.4 nozzle",
+		"Bambu Lab P1S 0.4 nozzle"
 	]
 }
