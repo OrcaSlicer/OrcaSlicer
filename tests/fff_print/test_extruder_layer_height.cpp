@@ -158,6 +158,11 @@ TEST_CASE("Adjoining materials retain separate layer schedules in one object", "
     second.translate(8., 0., 0.);
     ModelVolume *volume = object->add_volume(std::move(second));
     volume->config.set_key_value("extruder", new ConfigOptionInt(2));
+    // Both colors occupy the same height range. A scalar written by the editor
+    // must not flatten the two nozzle schedules just because the range exists.
+    DynamicPrintConfig range;
+    range.set_deserialize_strict("layer_height", "0.125");
+    object->layer_config_ranges[{0., 1.1}].assign_config(std::move(range));
     print.apply(model, config);
     print.set_status_silent();
     print.process();
@@ -595,7 +600,7 @@ TEST_CASE("Height ranges select the mapped tool and can override its deposited h
         if (all_tools)
             settings.set_deserialize_strict("range_height_all_extruders", "1");
         if (per_tool)
-            settings.set_deserialize_strict("range_extruder_layer_height", "0,0.3");
+            settings.set_deserialize_strict("range_extruder_layer_height", "nil,0.3");
         model.objects.front()->layer_config_ranges[{0.1 + index * 1.2, 0.1 + (index + 1) * 1.2}].assign_config(std::move(settings));
     }
     print.apply(model, config);

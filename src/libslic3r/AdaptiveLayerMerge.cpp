@@ -131,7 +131,7 @@ double region_layer_height_for_filament(const PrintConfig &config, const PrintRe
 {
     const size_t tool = layer_height_extruder(config, filament);
     const auto &heights = region.range_extruder_layer_height.values;
-    if (tool < heights.size() && heights[tool] != 0.)
+    if (tool < heights.size() && !region.range_extruder_layer_height.is_nil(tool) && heights[tool] != 0.)
         return heights[tool];
     const double range_height = region.range_base_layer_height.value;
     if (range_height > 0. && region.range_height_all_extruders.value)

@@ -3917,6 +3917,10 @@ void TabPrintModel::update_model_config()
         return;
     }
     m_config->apply(*m_parent_tab->m_config);
+    if (dynamic_cast<TabPrintLayer *>(this) != nullptr) {
+        auto *heights = m_config->option<ConfigOptionFloatsNullable>("range_extruder_layer_height", true);
+        heights->values.resize(m_preset_bundle->get_printer_extruder_count(), 0.);
+    }
     if (m_type != Preset::TYPE_PLATE) {
         m_config->apply_only(*wxGetApp().plate_tab->get_config(), plate_keys);
     }

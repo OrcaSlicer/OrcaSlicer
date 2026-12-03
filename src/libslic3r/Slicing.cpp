@@ -159,13 +159,12 @@ SlicingParameters SlicingParameters::create_from_config(
             if (const auto *height = settings.get().option<ConfigOptionFloat>("layer_height"))
                 region.range_base_layer_height.value = height->value;
             const auto &overrides = region.range_extruder_layer_height.values;
-            if (std::any_of(overrides.begin(), overrides.end(), [](double height) { return height != 0.; }))
+            if (std::any_of(overrides.begin(), overrides.end(), [](double height) { return !std::isnan(height) && height != 0.; }))
                 params.use_extruder_layer_heights = true;
             for (unsigned int filament : used_filaments) {
                 const double height = region_layer_height_for_filament(print_config, region, filament + 1, object_config.layer_height.value);
                 if (std::isfinite(height) && height > 0. && height < 1000.)
                     step = std::gcd(step, std::llround(height * 1000.));
-
             }
         }
         if (params.use_extruder_layer_heights && step > 0)
