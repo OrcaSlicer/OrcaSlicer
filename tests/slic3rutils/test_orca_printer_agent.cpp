@@ -773,6 +773,42 @@ TEST_CASE("a refusal for bad credentials after a drop is reported as a failed co
     agent.disconnect_printer();
 }
 
+TEST_CASE("a dropped LAN session is reported lost once while its retries fail", "[OrcaPrinterAgent]") {
+    orca_mqtt_test::MockBroker broker;
+    // Declared before the agent, so they outlive any callback it makes while it is destroyed.
+    std::mutex mutex;
+    std::condition_variable changed;
+    std::vector<int> statuses;
+    OrcaPrinterAgent agent("/tmp");
+    agent.set_on_local_connect_fn([&](int status, std::string /*dev_id*/, std::string /*msg*/) {
+        std::lock_guard<std::mutex> lock(mutex);
+        statuses.push_back(status);
+        changed.notify_all();
+    });
+    const auto wait_for_statuses = [&](int status, int count) {
+        std::unique_lock<std::mutex> lock(mutex);
+        return changed.wait_for(lock, std::chrono::seconds(30), [&] { return std::count(statuses.begin(), statuses.end(), status) >= count; });
+    };
+
+    agent.connect_printer(Slic3r::PrinterConnectionParams{"dev-1", "127.0.0.1:" + std::to_string(broker.port()), "", "orcasonar", "code", false, ""});
+    REQUIRE(wait_for_statuses(Slic3r::ConnectStatusOk, 1));
+
+    broker.set_close_on_accept(true); // the retries after the drop fail
+    const int accepts_before_drop = broker.accept_count();
+    broker.drop_client();
+    REQUIRE(broker.wait_accepts(accepts_before_drop + 1)); // one retry has failed
+    broker.set_close_on_accept(false);
+    // Callbacks arrive in order, so every failed retry has been reported by the time this one is.
+    REQUIRE(wait_for_statuses(Slic3r::ConnectStatusOk, 2));
+
+    const std::vector<int> reported = [&] {
+        std::lock_guard<std::mutex> lock(mutex);
+        return statuses;
+    }();
+    CHECK(reported == std::vector<int>{Slic3r::ConnectStatusOk, Slic3r::ConnectStatusLost, Slic3r::ConnectStatusOk});
+    agent.disconnect_printer();
+}
+
 TEST_CASE("a command is numbered inside the app's own band", "[OrcaPrinterAgent]") {
     orca_mqtt_test::MockBroker broker;
     OrcaPrinterAgent agent("/tmp");
