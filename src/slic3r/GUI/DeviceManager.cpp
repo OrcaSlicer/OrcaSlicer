@@ -131,7 +131,7 @@ int get_tray_id_by_ams_id_and_slot_id(int ams_id, int slot_id)
     if (ams_id >= 240 && ams_id <= 255)
         return ams_id;
     if (ams_id == 32 || ams_id == 33)
-        return 28 + (ams_id - 32) * 9 + slot_id;
+        return Slic3r::ams_3h_tray_index(ams_id, slot_id);
     return ams_id * 4 + slot_id;
 }
 
