@@ -694,7 +694,8 @@ Polygons collect_slices_outer(const Layer &layer)
 
 struct SupportGridParams {
     SupportGridParams(const PrintObjectConfig &object_config, const Flow &support_material_flow) :
-        style(object_config.support_style.value),
+        // Perforated supports reuse the grid base until their own extraction path exists.
+        style(object_config.support_style.value == smsPerforated ? smsGrid : object_config.support_style.value),
         grid_resolution(object_config.support_base_pattern_spacing.value + support_material_flow.spacing()),
         support_angle(Geometry::deg2rad(object_config.support_angle.value)),
         extrusion_width(support_material_flow.spacing()),
