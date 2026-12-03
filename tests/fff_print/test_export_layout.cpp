@@ -3,6 +3,7 @@
 #include <catch2/generators/catch_generators.hpp>
 #include "libslic3r/Config.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
+#include "libslic3r/GCode/OutputEnvelope.hpp"
 #include "libslic3r/GCode/ThumbnailData.hpp"
 #include "libslic3r/Machine.hpp"
 #include "libslic3r/Model.hpp"
@@ -160,4 +161,15 @@ TEST_CASE("A pressure-advance line calibration closes the spaghetti detector wit
 
     CHECK(gcode.find("M981 S0") != npos);
     CHECK(gcode.find("M981 S1") == npos);
+}
+
+TEST_CASE("Each output layout answers where its blocks go", "[GCodeExport]")
+{
+    const bool bambu = GENERATE(false, true);
+    const OutputEnvelope &envelope = output_envelope(Machine::from_bambu_flag(bambu));
+
+    CHECK(envelope.writes_estimated_time_in_header() == bambu);
+    CHECK(envelope.writes_config_block_before_gcode() == bambu);
+    CHECK(envelope.writes_summary_after_config_block() == !bambu);
+    CHECK(std::string(envelope.layer_z_comment_format()) == (bambu ? "; Z_HEIGHT: %g\n" : ";Z:%g\n"));
 }

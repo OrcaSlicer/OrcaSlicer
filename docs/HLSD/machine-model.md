@@ -164,6 +164,17 @@ config block out, and a `BTT_TFT` thumbnail leaves out the header block. `tests/
 pins these positions for every combination, and the start sequence and spaghetti detector commands a Bambu
 machine gets.
 
+### Output envelope
+
+`output_envelope(machine)` answers where each block of the file goes, so the stages ask it instead of
+testing for a Bambu machine. `writes_estimated_time_in_header` puts the print time placeholder in the
+header, `writes_config_block_before_gcode` puts the config block after the header rather than after
+`EXECUTABLE_BLOCK_END`, and `writes_summary_after_config_block` writes the filament and cost summary after
+the config block. The thumbnails are written when the config block is not written before the G-code.
+`layer_z_comment_format` gives the comment that carries a layer's Z. The defaults are the standard layout;
+the Bambu envelope overrides all four. Like the purge tower, an envelope has no state, so
+`output_envelope` returns one shared instance per layout.
+
 ## Checking a change
 
 A change to either part must leave every other printer's output alone. `OrcaSlicer_profile_validator -s`
