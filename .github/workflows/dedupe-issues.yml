@@ -1,5 +1,4 @@
 name: Orca Issue Dedupe
-description: Automatically dedupe GitHub issues using AI
 on:
   issues:
     types: [opened]
@@ -12,6 +11,7 @@ on:
 
 jobs:
   dedupe-issues:
+    if: github.repository == 'OrcaSlicer/OrcaSlicer'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
