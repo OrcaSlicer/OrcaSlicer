@@ -32,6 +32,7 @@
 #include "slic3r/GUI/Widgets/StateColor.hpp"
 #include <vector>
 #include <algorithm>
+#include <utility>
 
 class wxWindow;
 
