@@ -1246,6 +1246,7 @@ bool Preset::has_cali_lines(PresetBundle* preset_bundle)
 static std::vector<std::string> s_Preset_print_options{
     "layer_height",
     "extruder_layer_height",
+    "range_base_layer_height",
     "range_extruder_layer_height",
     "range_height_all_extruders",
     "initial_layer_print_height",
