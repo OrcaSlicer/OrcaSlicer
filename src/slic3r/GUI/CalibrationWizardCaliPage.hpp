@@ -9,6 +9,11 @@
 #include "slic3r/GUI/DeviceManager.hpp"
 #include <wx/sizer.h>
 #include "slic3r/GUI/ReleaseNote.hpp"
+#include <vector>
+
+class StepIndicator;
+class Label;
+class wxPanel;
 
 namespace Slic3r { namespace GUI {
 
@@ -30,6 +35,7 @@ public:
     void set_cali_img();
     void update(MachineObject* obj) override;
     void update_subtask(MachineObject* obj);
+    void update_stage_list(MachineObject* obj);
     void update_basic_print_data(bool def, float weight = 0.0, int prediction = 0);
     void reset_printing_values();
     void clear_last_job_status();
@@ -50,6 +56,14 @@ protected:
     CaliPageStepGuide*  m_step_panel { nullptr };
     PrintingTaskPanel*  m_printing_panel { nullptr };
     CaliPagePicture*    m_picture_panel;
+    // the printer's planned steps for the running calibration: a count and a short window around the
+    // current step (the last one done, the current one and the next two)
+    wxPanel*            m_stage_panel { nullptr };
+    Label*              m_stage_count { nullptr };
+    StepIndicator*      m_stage_flow { nullptr };
+    std::vector<int>    m_last_stage_list;
+    int                 m_stage_reached { -1 };
+    int                 m_stage_window_first { -2 };
     SecondaryCheckDialog* abort_dlg { nullptr };
     int                 m_cur_extruder_id{0};
 };

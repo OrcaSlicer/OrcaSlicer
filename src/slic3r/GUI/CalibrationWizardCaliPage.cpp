@@ -26,6 +26,12 @@
 #include "slic3r/GUI/Monitor.hpp"
 #include "slic3r/GUI/Widgets/Button.hpp"
 #include "slic3r/GUI/wxExtensions.hpp"
+#include "slic3r/GUI/format.hpp"
+#include "slic3r/GUI/Widgets/Label.hpp"
+#include "slic3r/GUI/Widgets/StepCtrl.hpp"
+#include "slic3r/GUI/Widgets/StateColor.hpp"
+#include <vector>
+#include <algorithm>
 
 class wxWindow;
 
@@ -71,8 +77,23 @@ void CalibrationCaliPage::create_page(wxWindow* parent)
     m_step_panel->set_steps(1);
     m_top_sizer->Add(m_step_panel, 0, wxEXPAND, 0);
 
+    auto picture_sizer = new wxBoxSizer(wxHORIZONTAL);
     m_picture_panel = new CaliPagePicture(parent);
-    m_top_sizer->Add(m_picture_panel, 0, wxEXPAND, 0);
+    picture_sizer->Add(m_picture_panel, 1, wxEXPAND, 0);
+
+    m_stage_panel = new wxPanel(parent);
+    m_stage_panel->SetBackgroundColour(*wxWHITE);
+    auto stage_sizer = new wxBoxSizer(wxVERTICAL);
+    m_stage_count = new Label(m_stage_panel, Label::Head_14);
+    stage_sizer->Add(m_stage_count, 0, wxBOTTOM, FromDIP(10));
+    m_stage_flow = new StepIndicator(m_stage_panel, wxID_ANY);
+    m_stage_flow->SetBackgroundColor(StateColor(std::pair<wxColour, int>(*wxWHITE, StateColor::Normal)));
+    m_stage_flow->SetFont(Label::Body_12);
+    stage_sizer->Add(m_stage_flow, 0, 0, 0);
+    m_stage_panel->SetSizer(stage_sizer);
+    m_stage_panel->Hide();
+    picture_sizer->Add(m_stage_panel, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(20));
+    m_top_sizer->Add(picture_sizer, 0, wxEXPAND, 0);
     m_top_sizer->AddSpacer(FromDIP(20));
 
     set_cali_img();
@@ -316,9 +337,66 @@ void CalibrationCaliPage::update(MachineObject* obj)
     // only display calibration printing status
     if (get_obj_calibration_mode(obj) == m_cali_mode) {
         update_subtask(obj);
+        update_stage_list(obj);
     } else {
         update_subtask(nullptr);
+        update_stage_list(nullptr);
     }
+}
+
+void CalibrationCaliPage::update_stage_list(MachineObject* obj)
+{
+    const bool running = obj && obj->is_in_printing() && !obj->stage_list_info.empty();
+    if (!running) {
+        if (m_stage_panel->IsShown()) {
+            m_stage_panel->Hide();
+            Layout();
+        }
+        m_last_stage_list.clear();
+        m_stage_reached      = -1;
+        m_stage_window_first = -2;
+        return;
+    }
+
+    const std::vector<int> &stages = obj->stage_list_info;
+    if (stages != m_last_stage_list) {
+        m_last_stage_list    = stages;
+        m_stage_reached      = -1;
+        m_stage_window_first = -2;
+    }
+    // A step can come back after the list ends (a second filament changes filament and prints again);
+    // keep the furthest step reached instead of jumping back to its first place in the list.
+    m_stage_reached = std::max(m_stage_reached, obj->get_curr_stage_idx());
+
+    const int count = int(stages.size());
+    if (m_stage_reached < 0)
+        m_stage_count->SetLabel(wxString::Format(_L_PLURAL("%d step", "%d steps", count), count));
+    else
+        // TRN: %1% is the step the printer is on, %2% the number of steps it plans for the job.
+        m_stage_count->SetLabel(format_wxstr(_L("Step %1% of %2%"), m_stage_reached + 1, count));
+
+    const int first = std::max(0, m_stage_reached - 1);
+    if (first != m_stage_window_first) {
+        m_stage_window_first = first;
+        const int last = std::min(count, std::max(m_stage_reached, 0) + 3);
+        m_stage_flow->DeleteAllItems();
+        for (int i = first; i < last; ++i) {
+            wxString name = get_stage_string(stages[i]);
+            // TRN: a printer step OrcaSlicer has no name for; %d is the printer's step number.
+            m_stage_flow->AppendItem(name.empty() ? wxString::Format(_L("Step %d"), stages[i]) : name, wxString::Format("%d", i + 1));
+        }
+        const wxSize size(FromDIP(260), (last - first) * FromDIP(35));
+        m_stage_flow->SetMinSize(size);
+        m_stage_flow->SetMaxSize(size);
+        m_stage_flow->SetSize(size);
+    }
+    m_stage_flow->SelectItem(m_stage_reached < 0 ? -1 : m_stage_reached - first);
+
+    if (!m_stage_panel->IsShown())
+        m_stage_panel->Show();
+    m_stage_panel->Layout();
+    m_stage_panel->Fit();
+    Layout();
 }
 
 void CalibrationCaliPage::update_subtask(MachineObject* obj)
