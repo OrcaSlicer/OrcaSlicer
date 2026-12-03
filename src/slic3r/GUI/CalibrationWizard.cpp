@@ -891,6 +891,8 @@ void PressureAdvanceWizard::on_cali_start()
             Preset *preset                = item.second;
             Preset *temp_filament_preset  = new Preset(preset->type, preset->name + "_temp");
             temp_filament_preset->config  = preset->config;
+            if (preset->type == Preset::TYPE_FILAMENT)
+                temp_filament_preset->filament_id = preset->filament_id;
 
             calib_info.bed_type       = plate_type;
             calib_info.process_bar    = preset_page->get_sending_progress_bar();
