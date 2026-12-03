@@ -4144,8 +4144,8 @@ TEST_CASE("A Default modifier that stops overriding the tapered one it is nested
 
 namespace {
 
-// The area in mm^2 of the layer's slices that neither the walls nor the surfaces the infill is laid in cover.
-double void_area_mm2(const Layer &layer)
+// The area of the layer's slices that neither the walls nor the surfaces the infill is laid in cover.
+ExPolygons void_area(const Layer &layer)
 {
     Polygons covered;
     for (const Polygons &wall : footprints(wall_paths(layer)))
@@ -4153,8 +4153,10 @@ double void_area_mm2(const Layer &layer)
     for (const LayerRegion *region : layer.regions())
         for (const Surface &surface : region->fill_surfaces.surfaces)
             append(covered, to_polygons(surface.expolygon));
-    return area(opening_ex(diff_ex(layer.lslices, union_ex(covered)), scaled<float>(0.05))) * SCALING_FACTOR * SCALING_FACTOR;
+    return opening_ex(diff_ex(layer.lslices, union_ex(covered)), scaled<float>(0.05));
 }
+
+double void_area_mm2(const Layer &layer) { return area(void_area(layer)) * SCALING_FACTOR * SCALING_FACTOR; }
 
 // The area in mm^2 of the layer's sparse infill.
 double sparse_area_mm2(const Layer &layer)
@@ -4262,4 +4264,103 @@ TEST_CASE("Only one wall on top surfaces leaves a narrow tapered rib one wall on
     CHECK(void_area_mm2(*layer) < void_area_mm2(*off) + tolerance);
     CHECK(walls_under_infill_mm2(*layer) < walls_under_infill_mm2(*off) + tolerance);
     CHECK(overlap_area(footprints(wall_paths(*layer))) < overlap_area(footprints(wall_paths(*off))) + tolerance);
+}
+
+namespace {
+
+// A rib along x whose width goes from `width0` at x = 0 to `width1` at x = `length`, 2mm tall.
+TriangleMesh rib_mesh(double length, double width0, double width1)
+{
+    indexed_triangle_set its = its_make_cube(length, 1., 2.);
+    for (stl_vertex &v : its.vertices)
+        v.y() *= v.x() > 0.5 * length ? float(width1) : float(width0);
+    return TriangleMesh(std::move(its));
+}
+
+// The rib with `part_loops` walls, and `zone_loops` from x = `zone_x0` on if not negative.
+Print &slice_rib(Print &print, Model &model, TriangleMesh rib, int part_loops, double zone_x0 = 0., int zone_loops = -1)
+{
+    Test::init_print({ std::move(rib) }, print, model, wall_band_config(part_loops), nullptr, false);
+    if (zone_loops >= 0)
+        add_modifiers(*model.objects.front(), { modifier_box(zone_x0, zone_x0 + 100., taper_to(zone_loops, { { "wall_transition_taper_ratio", 5. } })) });
+    print.apply(model, wall_band_config(part_loops));
+    print.process();
+    return print;
+}
+
+// void_area() over x0..x1 from the part's -X side, in mm^2.
+double void_between_mm2(const Layer &layer, double x0, double x1)
+{
+    const BoundingBox part = get_extents(layer.lslices);
+    const BoundingBox box(Point(part.min.x() + scaled<coord_t>(x0), part.min.y()), Point(part.min.x() + scaled<coord_t>(x1), part.max.y()));
+    return area(intersection_ex(void_area(layer), Polygons{ box.polygon() })) * SCALING_FACTOR * SCALING_FACTOR;
+}
+
+} // namespace
+
+// A rib in which the walls of both sides leave a slit too narrow for infill is all walls, as in a stock part of that wall
+// count: up to a rib of about 2.07mm for 2 walls, and 3.7mm for 4.
+TEST_CASE("A tapered wall leaves no more of a narrow rib unfilled than stock walls", "[Perimeters][WallTaper]")
+{
+    // The second range for the slit between the zone's 4 walls.
+    const double width      = 0.05 * GENERATE(range(20, 24), range(32, 53), range(66, 74));
+    const int    zone_loops = GENERATE(0, 1, 4);
+    CAPTURE(width, zone_loops);
+
+    Print taper, part, zone;
+    Model taper_model, part_model, zone_model;
+    slice_rib(taper, taper_model, rib_mesh(40., width, width), 2, 30., zone_loops);
+    slice_rib(part, part_model, rib_mesh(40., width, width), 2);
+    slice_rib(zone, zone_model, rib_mesh(40., width, width), zone_loops);
+    for (const double print_z : { 1.0, 1.2 }) {
+        CAPTURE(print_z);
+        const Layer *layer = layer_at(taper, print_z), *part_layer = layer_at(part, print_z), *zone_layer = layer_at(zone, print_z);
+        REQUIRE(layer != nullptr);
+        REQUIRE(part_layer != nullptr);
+        REQUIRE(zone_layer != nullptr);
+        // A bead's end or two more than stock, beyond the taper on both sides of it.
+        const double tolerance = 1.5 * taper_wall_width * taper_wall_width;
+        CHECK(void_between_mm2(*layer, 0., 24.) <= void_between_mm2(*part_layer, 0., 24.) + tolerance);
+        CHECK(void_between_mm2(*layer, 31.5, 40.) <= void_between_mm2(*zone_layer, 31.5, 40.) + tolerance);
+        const std::vector<double> widths = side_widths(*layer, wall_paths(*layer), 10.), stock_widths = side_widths(*part_layer, wall_paths(*part_layer), 10.);
+        CHECK(*std::max_element(widths.begin(), widths.end()) <= *std::max_element(stock_widths.begin(), stock_widths.end()) + 0.01);
+        if (zone_loops == 0)
+            CHECK(walls_across_side(*layer, 35.) == 0);
+    }
+}
+
+// From a rib the walls fill to one with infill between them, once.
+TEST_CASE("A rib of varying width with a tapered wall has infill only where it fits", "[Perimeters][WallTaper]")
+{
+    const double wide       = GENERATE(2.1, 2.3, 3.);
+    const bool   narrow_end = GENERATE(false, true);
+    CAPTURE(wide, narrow_end);
+    const TriangleMesh rib = narrow_end ? rib_mesh(60., wide, 1.5) : rib_mesh(60., 1.5, wide);
+    Print taper, stock;
+    Model taper_model, stock_model;
+    slice_rib(taper, taper_model, rib, 2, 50., 4);
+    slice_rib(stock, stock_model, rib, 2);
+    for (const double print_z : { 1.0, 1.2 }) {
+        CAPTURE(print_z);
+        const Layer *layer = layer_at(taper, print_z), *stock_layer = layer_at(stock, print_z);
+        REQUIRE(layer != nullptr);
+        REQUIRE(stock_layer != nullptr);
+        CHECK(void_between_mm2(*layer, 0., 44.) <= void_between_mm2(*stock_layer, 0., 44.) + 1.5 * taper_wall_width * taper_wall_width);
+        CHECK(unfilled_area(*layer).size() <= 1);
+    }
+}
+
+TEST_CASE("Only one wall on top surfaces leaves a narrow rib with a taper to no walls one wall per side on the topmost layer", "[Perimeters][WallTaper]")
+{
+    const double width = GENERATE(0.95, 1.1, 1.2, 1.24);
+    CAPTURE(width);
+    Print print;
+    Model model;
+    Test::init_print({ rib_mesh(40., width, width) }, print, model, one_wall_top_taper_config(true), nullptr, false);
+    add_modifiers(*model.objects.front(), { modifier_box(30., 50., taper_to(0, { { "wall_transition_taper_ratio", 5. } })) });
+    print.apply(model, one_wall_top_taper_config(true));
+    print.process();
+    const Layer *layer = print.objects().front()->layers().back();
+    CHECK(walls_across_side(*layer, 15.) == 2);
+    CHECK(walls_across_side(*layer, 35.) == 0);
 }

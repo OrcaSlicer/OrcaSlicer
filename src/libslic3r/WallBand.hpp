@@ -15,6 +15,7 @@
 #include "Polygon.hpp"
 #include "libslic3r.h"
 
+#include <algorithm>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -77,22 +78,29 @@ struct WallBandParams
     double min_band_width { 0. };
     // A thickness within this many mm of its sample's base counts as the base.
     double thickness_tolerance { 0.001 };
+    // Where the region inside the band is narrower than this (mm), it goes to the band; 0 for nowhere.
+    double narrow_width { 0. };
+    // Such a region that narrows to a tip at this angle (degrees) or more keeps the tip, as Arachne only fits beads into
+    // wedges narrower than its transition angle.
+    double transition_angle { 10. };
 
-    // Samples every w / 4 for bead width w (mm).
+    // Samples every w / 4 for bead width w (mm). Arachne widens its walls or adds one, rather than leave infill inside
+    // them, until the gap holds a bead but for 0.01mm, see LimitedBeadingStrategy.
     static WallBandParams for_bead_width(double bead_width, double min_band_width)
     {
         WallBandParams out;
         out.sample_spacing = bead_width / 4.;
         out.min_band_width = min_band_width;
+        out.narrow_width   = std::max(0., bead_width - 0.01);
         return out;
     }
 };
 
 struct WallBand
 {
-    // The band. Where the island is narrower than 2t, it is the whole island there, as with today's
-    // thin features. It is empty where t = 0, and may be empty altogether. Its outer edge is the
-    // island's contour, simplified by SCALED_EPSILON.
+    // The band. Where the island is narrower than 2t, or wider by too little to be filled with infill, it is
+    // the whole island there, as with today's thin features. It is empty where t = 0, and may be empty
+    // altogether. Its outer edge is the island's contour, simplified by SCALED_EPSILON.
     ExPolygons band;
     // The island minus the band, before the infill/wall overlap is applied. Where t = 0 it reaches
     // the island's contour.
@@ -102,9 +110,9 @@ struct WallBand
 // Builds the wall band of one island. The island is simplified by SCALED_EPSILON, its contour and
 // holes are resampled so that consecutive vertices are at most params.sample_spacing apart, and t
 // is looked up at every vertex. `inner` is the island offset inward by t per vertex with
-// variable_offset_inner_ex(), as elephant foot compensation does, without pieces too small to fill;
-// the band is the island minus `inner`. Returns no band when t is its sample's base at every sample,
-// so the caller can take the stock wall path unchanged.
+// variable_offset_inner_ex(), as elephant foot compensation does, without pieces too small or too narrow
+// to fill, except beside a contour without walls; the band is the island minus `inner`. Returns no band
+// when t is its sample's base at every sample, so the caller can take the stock wall path unchanged.
 std::optional<WallBand> build_wall_band(const ExPolygon &island, const WallThicknessSampler &thickness, const WallBandParams &params);
 
 // A case of volumes that cut the walls a modifier tapers, around which the walls are not tapered: negative volumes, or else
@@ -131,7 +139,7 @@ struct WallBandPaths
 {
     // The band, in place of the island.
     Polygons                     outline;
-    // 0-based wall count: the band's thickest walls plus one, so the count never cuts the band short.
+    // 0-based wall count: the band's thickest walls plus one, so the count never cuts the band short; 0 with `one_wall`.
     int                          loop_number { 0 };
     // The island's parameters with the transition angle raised above the taper's and the distribution count
     // at 1, so that walls drop one at a time along the taper and only the middle bead flexes.

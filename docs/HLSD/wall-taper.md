@@ -112,6 +112,11 @@ height, offset slightly outward along its normal so that on a thin wall the
 right face is found. Where t is below the thinnest wall the region allows, t is
 taken as 0, which is where a taper to no walls ends.
 
+Where the walls of opposite sides would leave a slit narrower than about a bead, as in
+a narrow rib, the slit belongs to the band too: infill does not fit in it, and stock Arachne
+widens its walls or adds one there. Only tips sharper than Arachne's transition angle count,
+so the corners of wide islands stay, and beside a contour without walls the infill stays.
+
 `PerimeterGenerator::process_arachne()` swaps the band in for the island only
 where the field changes the thickness, so the stock wall path is untouched
 elsewhere. The infill gets the island minus the band.

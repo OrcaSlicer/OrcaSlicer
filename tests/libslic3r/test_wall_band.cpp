@@ -450,3 +450,67 @@ TEST_CASE("An island narrower than twice the thickness is all band", "[WallBand]
     CHECK(band->inner.empty());
     CHECK_THAT(area(band->band), WithinRel(island.area(), 1e-6));
 }
+
+TEST_CASE("A stretch of the island too narrow for infill between its walls is all band", "[WallBand]")
+{
+    const double  gap = GENERATE(0.02, 0.2, 0.4);
+    CAPTURE(gap);
+    CHECK(build_wall_band(rectangle_mm(0., 0., 20., 4. * W + gap), sampler([](const Vec2d &) { return 2. * W; }, 3. * W), band_params())->inner.empty());
+    // Infill from where it fits on.
+    const std::optional<WallBand> wide = build_wall_band(rectangle_mm(0., 0., 20., 5. * W), sampler([](const Vec2d &) { return 2. * W; }, 3. * W), band_params());
+    REQUIRE(wide.has_value());
+    CHECK_THAT(area_mm2(wide->inner), WithinAbs((20. - 4. * W) * W, 0.01));
+
+    // A rib between two wide ends.
+    ExPolygon    island;
+    const double rib = 4. * W + gap;
+    island.contour.points = { Point::new_scale(0., 0.), Point::new_scale(20., 0.), Point::new_scale(20., 3.), Point::new_scale(40., 3.), Point::new_scale(40., 0.), Point::new_scale(60., 0.),
+                              Point::new_scale(60., 3. + rib + 3.), Point::new_scale(40., 3. + rib + 3.), Point::new_scale(40., 3. + rib), Point::new_scale(20., 3. + rib),
+                              Point::new_scale(20., 3. + rib + 3.), Point::new_scale(0., 3. + rib + 3.) };
+    WallBandParams without = band_params();
+    without.narrow_width   = 0.;
+    const std::optional<WallBand> band = build_wall_band(island, sampler([](const Vec2d &) { return 2. * W; }, 3. * W), band_params());
+    const std::optional<WallBand> before = build_wall_band(island, sampler([](const Vec2d &) { return 2. * W; }, 3. * W), without);
+    REQUIRE(band.has_value());
+    REQUIRE(before.has_value());
+    REQUIRE(before->inner.size() == 1);
+    CHECK(band->inner.size() == 2);
+    // Only the slit of the rib changes, up to less than a bead from its mouths, and the ends keep their corners.
+    CHECK_THAT(area_mm2(diff_ex(band->inner, before->inner)), WithinAbs(0., 1e-3));
+    CHECK_THAT(area_mm2(diff_ex(before->inner, band->inner)), WithinAbs((20. + 4. * W) * gap, 2. * W * W));
+    const ExPolygons rib_box { rectangle_mm(20. - 2. * W, 0., 40. + 2. * W, 20.) };
+    CHECK_THAT(area_mm2(xor_ex(diff_ex(band->inner, rib_box), diff_ex(before->inner, rib_box))), WithinAbs(0., 1e-6));
+    check_band_and_inner(*band, island);
+}
+
+TEST_CASE("The band of an island wide enough for infill is the plain offset", "[WallBand]")
+{
+    const double angle = GENERATE(12., 20., 45., 60., 90., 150.) * PI / 180.;
+    CAPTURE(angle);
+    // A wedge whose tip has the angle.
+    const double length = 60.;
+    ExPolygon    island;
+    island.contour.points = { Point::new_scale(0., 0.), Point::new_scale(length * std::cos(angle / 2.), - length * std::sin(angle / 2.)),
+                              Point::new_scale(length * std::cos(angle / 2.), length * std::sin(angle / 2.)) };
+    const FieldMm t = [](const Vec2d &pt) { return taper_thickness(pt.y(), 10., W, 2. * W); };
+    WallBandParams without = band_params();
+    without.narrow_width   = 0.;
+    const std::optional<WallBand> band   = build_wall_band(island, sampler(t, 2. * W), band_params());
+    const std::optional<WallBand> before = build_wall_band(island, sampler(t, 2. * W), without);
+    REQUIRE(band.has_value());
+    REQUIRE(before.has_value());
+    CHECK(band->inner == before->inner);
+    CHECK(band->band == before->band);
+}
+
+TEST_CASE("A narrow rib keeps its walls off a contour without walls", "[WallBand]")
+{
+    // 0 walls from x = 20 on, where the whole rib is narrower than a wall.
+    const ExPolygon island = rectangle_mm(0., 0., 40., 0.4);
+    const FieldMm   t      = [](const Vec2d &pt) { return taper_thickness(20. - pt.x(), 5., 0., W); };
+    const std::optional<WallBand> band = build_wall_band(island, sampler(t, W), band_params());
+    REQUIRE(band.has_value());
+    CHECK(strictly_inside(band->band, Vec2d(5., 0.2)));
+    CHECK(strictly_inside(band->inner, Vec2d(21., 0.2)));
+    CHECK(strictly_inside(band->inner, Vec2d(39., 0.2)));
+}

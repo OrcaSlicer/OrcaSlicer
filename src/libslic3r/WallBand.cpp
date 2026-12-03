@@ -15,6 +15,7 @@
 #include "PerimeterGenerator.hpp"
 #include "Point.hpp"
 #include "Polygon.hpp"
+#include "Polyline.hpp"
 #include "Print.hpp"
 #include "PrintConfig.hpp"
 #include "Slicing.hpp"
@@ -64,6 +65,25 @@ static std::vector<Vec2d> vertex_normals(const Points &pts)
     return out;
 }
 
+// Takes the stretches too narrow for infill out of `inner`, the island without its walls, so that they are left to the
+// walls as in a stock island. `wall_less` is the contour without walls, beside which there are none to take them.
+static void remove_narrow_inner(ExPolygons &inner, const Polylines &wall_less, const WallBandParams &params)
+{
+    if (params.narrow_width <= 0. || inner.empty())
+        return;
+    // An opening whose miters restore the corners, but for the tips sharper than the transition angle.
+    const float  r           = float(scale_(0.5 * params.narrow_width));
+    const double miter_limit = 1. / std::sin(0.5 * Geometry::deg2rad(params.transition_angle));
+    Polygons     wide        = offset(offset_ex(inner, - r, jtRound, scaled<double>(0.001)), r, jtMiter, miter_limit);
+    append(wide, offset(wall_less, float(scale_(params.narrow_width))));
+    // Without films of rounding errors along the edges, and scraps too small for a bead.
+    ExPolygons   narrow      = opening_ex(diff_ex(inner, wide), scaled<float>(0.005));
+    const double min_area    = sqr(scale_(params.min_band_width));
+    narrow.erase(std::remove_if(narrow.begin(), narrow.end(), [min_area](const ExPolygon &expoly) { return expoly.area() < min_area; }), narrow.end());
+    if (! narrow.empty())
+        inner = diff_ex(inner, offset(narrow, float(SCALED_EPSILON)));
+}
+
 std::optional<WallBand> build_wall_band(const ExPolygon &island, const WallThicknessSampler &thickness, const WallBandParams &params)
 {
     const double spacing = std::max<double>(scale_(params.sample_spacing), SCALED_EPSILON);
@@ -77,6 +97,8 @@ std::optional<WallBand> build_wall_band(const ExPolygon &island, const WallThick
     std::vector<std::vector<float>> deltas;
     deltas.reserve(resampled.holes.size() + 1);
     bool all_base = true;
+    // The contour edges at t = 0.
+    Polylines wall_less;
     for (size_t idx = 0; idx <= resampled.holes.size(); ++ idx) {
         Polygon &poly = idx == 0 ? resampled.contour : resampled.holes[idx - 1];
         poly.points   = resample_polygon(poly.points, spacing);
@@ -93,6 +115,9 @@ std::optional<WallBand> build_wall_band(const ExPolygon &island, const WallThick
                 t = 0.;
             ds.emplace_back(- float(scale_(t)));
         }
+        for (size_t i = 0, n = ds.size(); i < n; ++ i)
+            if (ds[i] == 0.f && ds[(i + 1) % n] == 0.f)
+                wall_less.emplace_back(poly.points[i], poly.points[(i + 1) % n]);
     }
 
     // Base thickness everywhere: the stock walls are the right answer.
@@ -103,6 +128,7 @@ std::optional<WallBand> build_wall_band(const ExPolygon &island, const WallThick
     // there. Where t = 0 the offset runs along the resampled contour, so the band below is empty there.
     WallBand out;
     out.inner = variable_offset_inner_ex(resampled, deltas);
+    remove_narrow_inner(out.inner, wall_less, params);
     // Pieces of inner region too small to fill go to the band.
     const double min_area = std::max<double>(sqr(scale_(params.min_band_width)), sqr(double(SCALED_EPSILON)));
     out.inner.erase(std::remove_if(out.inner.begin(), out.inner.end(), [min_area](const ExPolygon &expoly) { return expoly.area() < min_area; }),
@@ -323,7 +349,8 @@ std::optional<WallBandPaths> wall_band_paths(const PerimeterGenerator &generator
             out.push_back({ std::min(t.thickness, max_thickness) * to_layer, std::min(t.base, max_thickness) * to_layer });
         return out;
     };
-    const WallBandParams band_params = WallBandParams::for_bead_width(layer_w, std::max(params.min_bead_width, params.min_feature_size));
+    WallBandParams band_params = WallBandParams::for_bead_width(layer_w, std::max(params.min_bead_width, params.min_feature_size));
+    band_params.transition_angle = params.wall_transition_angle;
 
     bool       has_band = false;
     ExPolygons band, inner;
@@ -335,6 +362,8 @@ std::optional<WallBandPaths> wall_band_paths(const PerimeterGenerator &generator
         } else {
             // A piece at its base thickness takes the same walls, so that one wall count fits all pieces.
             ExPolygons piece_inner = offset_ex(piece, - float(scale_(std::min(default_base, max_thickness) * to_layer)));
+            if (default_base > 0.)
+                remove_narrow_inner(piece_inner, {}, band_params);
             append(band, diff_ex(piece, piece_inner));
             append(inner, std::move(piece_inner));
         }
@@ -343,7 +372,8 @@ std::optional<WallBandPaths> wall_band_paths(const PerimeterGenerator &generator
 
     WallBandPaths out;
     out.outline     = to_polygons(band);
-    out.loop_number = std::max<int>(int(std::lround(field->max_thickness() / w)), config.wall_loops.value);
+    // A single wall widens in a rib too narrow for infill instead of taking a wall between its two sides.
+    out.loop_number = one_wall ? 0 : std::max<int>(int(std::lround(field->max_thickness() / w)), config.wall_loops.value);
     out.params      = params;
     out.params.wall_distribution_count = 1;
     // Arachne suppresses a bead count drop on a wedge narrower than its transition angle, and the taper's inner
