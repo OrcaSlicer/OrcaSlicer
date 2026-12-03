@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cassert>
@@ -166,7 +167,9 @@ static std::unordered_map<int, wxString> s_ams_display_formats = {
     {DevAms::AMS,      "AMS-%d"},
     {DevAms::AMS_LITE, "AMS Lite-%d"},
     {DevAms::N3F,      "AMS 2 PRO-%d"},
-    {DevAms::N3S,      "AMS HT-%d"}
+    {DevAms::N3S,      "AMS HT-%d"},
+    {DevAms::ZMULTI_A, "AMS-3H"},
+    {DevAms::ZMULTI_B, "AMS-B"}
 };
 
 wxString DevAms::GetDisplayName() const
@@ -204,6 +207,13 @@ wxString DevAms::GetDisplayName() const
     }
 
     int loc = (num_id > 127) ? (num_id - 127) : (num_id + 1);
+    if (num_id >= 0x10 && num_id <= 0x1f) {
+        loc = num_id - 15; // rack AMS ids, as Bambu Studio
+    }
+
+    if (!ams_display_format.Contains("%")) {
+        return ams_display_format; // e.g. "AMS-3H" / "AMS-B" carry no index
+    }
     return wxString::Format(ams_display_format, loc);
 }
 
@@ -235,6 +245,12 @@ int DevAms::GetSlotCount() const
     else if (ams_type == N3S)
     {
         return 1;
+    }
+
+    // other types (e.g. ZMULTI_A/B, 9 slots) report what the printer sent, as Bambu Studio
+    if (!m_trays.empty())
+    {
+        return (int)m_trays.size();
     }
 
     return 1;
@@ -358,11 +374,13 @@ std::map<int, DevAmsSlotId> DevFilaSystem::GetTrayIndexMap()
     std::map<int, DevAmsSlotId> tray_id_map;
     tray_id_map[VIRTUAL_TRAY_MAIN_ID]   = DevAmsSlotId{VIRTUAL_TRAY_MAIN_ID, 0};
     tray_id_map[VIRTUAL_TRAY_DEPUTY_ID] = DevAmsSlotId{VIRTUAL_TRAY_DEPUTY_ID, 0};
-    if (GetOwner()->printer_type == "N10")
-        for (const auto &tray : GetOwner()->vt_slot) {
-            const int id = std::stoi(tray.id);
-            tray_id_map[id] = DevAmsSlotId{id, 0};
+    // extra virtual slots reported by the printer (e.g. H3C 247..253), as Bambu Studio maps every virtual tray
+    if (m_owner) {
+        for (const auto& vt_tray : m_owner->vt_slot) {
+            const int vt_id = atoi(vt_tray.id.c_str());
+            if (vt_id > 0) { tray_id_map[vt_id] = DevAmsSlotId{vt_id, 0}; }
         }
+    }
 
     for (auto& [ams_id, ams_item] : GetAmsList()) {
         for (auto &[slot_id, slot_item] : ams_item->GetTrays()) {
@@ -389,6 +407,20 @@ std::map<int, DevAmsSlotId> DevFilaSystem::GetTrayIndexMap()
     }
 
     return  tray_id_map;
+}
+
+int DevFilaSystem::GetTrayIdByAmsSlotId(int ams_id, int slot_id)
+{
+    auto tray_ams_slot_map = GetTrayIndexMap();
+    auto tray_it = std::find_if(tray_ams_slot_map.begin(), tray_ams_slot_map.end(),
+                                [ams_id, slot_id](auto& item) {
+        return ams_id == item.second.first && slot_id == item.second.second;
+    });
+
+    if (tray_it != tray_ams_slot_map.end())
+        return tray_it->first;
+    else
+        return -1;
 }
 
 bool DevFilaSystem::IsAmsSettingUp() const
@@ -425,12 +457,12 @@ void DevFilaSystemParser::ParseV1_0(const json& jj, MachineObject* obj, DevFilaS
         {
             if (jj["ams"].contains("ams_exist_bits"))
             {
-                obj->ams_exist_bits = std::stoull(jj["ams"]["ams_exist_bits"].get<std::string>(), nullptr, 16);
+                DevJsonValParser::ParseUInt64Val(jj["ams"]["ams_exist_bits"], obj->ams_exist_bits, 16);
             }
 
             if (jj["ams"].contains("tray_exist_bits"))
             {
-                obj->tray_exist_bits = std::stoull(jj["ams"]["tray_exist_bits"].get<std::string>(), nullptr, 16);
+                DevJsonValParser::ParseUInt64Val(jj["ams"]["tray_exist_bits"], obj->tray_exist_bits, 16);
             }
 
             if (jj["ams"].contains("cali_stat")) { system->m_ams_cali_stat = jj["ams"]["cali_stat"].get<int>(); }
@@ -448,15 +480,15 @@ void DevFilaSystemParser::ParseV1_0(const json& jj, MachineObject* obj, DevFilaS
 
                 if (jj["ams"].contains("tray_read_done_bits"))
                 {
-                    obj->tray_read_done_bits = std::stoull(jj["ams"]["tray_read_done_bits"].get<std::string>(), nullptr, 16);
+                    DevJsonValParser::ParseUInt64Val(jj["ams"]["tray_read_done_bits"], obj->tray_read_done_bits, 16);
                 }
                 if (jj["ams"].contains("tray_reading_bits"))
                 {
-                    obj->tray_reading_bits = std::stoull(jj["ams"]["tray_reading_bits"].get<std::string>(), nullptr, 16);
+                    DevJsonValParser::ParseUInt64Val(jj["ams"]["tray_reading_bits"], obj->tray_reading_bits, 16);
                 }
                 if (jj["ams"].contains("tray_is_bbl_bits"))
                 {
-                    obj->tray_is_bbl_bits = std::stoull(jj["ams"]["tray_is_bbl_bits"].get<std::string>(), nullptr, 16);
+                    DevJsonValParser::ParseUInt64Val(jj["ams"]["tray_is_bbl_bits"], obj->tray_is_bbl_bits, 16);
                 }
                 if (jj["ams"].contains("version"))
                 {
@@ -524,6 +556,11 @@ void DevFilaSystemParser::ParseV1_0(const json& jj, MachineObject* obj, DevFilaS
                             // Orca: the switch feeds every AMS to both extruders; pin a deterministic
                             // single-extruder id so legacy GetExtruderId() consumers keep a valid value
                             // while switch-aware code reads the binding set instead.
+                            extuder_id = MAIN_EXTRUDER_ID;
+                        } else if (extuder_id == 0xE && (type_id == DevAms::ZMULTI_A || type_id == DevAms::ZMULTI_B)) {
+                            // Rack AMS (H3C AMS-3H / AMS-B) reports extruder 0xE; Bambu Studio binds it to the
+                            // main extruder, so it is kept instead of being dropped as uninitialized below.
+                            binded_extruder_set = { MAIN_EXTRUDER_ID };
                             extuder_id = MAIN_EXTRUDER_ID;
                         } else if (extuder_id != 0xE) {
                             binded_extruder_set = { extuder_id };
@@ -593,7 +630,7 @@ void DevFilaSystemParser::ParseV1_0(const json& jj, MachineObject* obj, DevFilaS
                             }
                             else if (type_id < 4)
                             {
-                                curr_ams->m_exist = (obj->ams_exist_bits & (1 << ams_id_int)) != 0 ? true : false;
+                                curr_ams->m_exist = (obj->ams_exist_bits & (1LL << ams_id_int)) != 0 ? true : false;
                             }
                             else if (type_id == DevAms::AMS_LITE_MIXED)
                             {
@@ -677,6 +714,48 @@ void DevFilaSystemParser::ParseV1_0(const json& jj, MachineObject* obj, DevFilaS
 
                         if (it->contains("dry_sf_reason")) {
                             curr_ams->m_dry_cannot_reasons = DevJsonValParser::GetVal<std::vector<DevAms::CannotDryReason>>((*it), "dry_sf_reason");
+                        }
+                    }
+
+                    // H3C_DATA_LAYER: zone_info (Bambu Studio DevFilaSystemParser, DevFilaSystem.cpp 1560-1630)
+                    curr_ams->m_zones.clear();
+                    if (it->contains("zone_info") && (*it)["zone_info"].is_array()) {
+                        for (const auto& j_zone : (*it)["zone_info"]) {
+                            DevAms::DevAmsZone zone;
+                            DevJsonValParser::ParseVal(j_zone, "zone_id", zone.zone_id);
+                            if (j_zone.contains("zone_slots") && j_zone["zone_slots"].is_array()) {
+                                for (const auto& j_slot : j_zone["zone_slots"]) {
+                                    try {
+                                        if (j_slot.is_number_integer()) zone.zone_slots.insert(j_slot.get<int>());
+                                        else if (j_slot.is_string()) zone.zone_slots.insert(std::stoi(j_slot.get<std::string>()));
+                                    } catch (...) {}
+                                }
+                            }
+                            try {
+                                if (j_zone.contains("temp") && j_zone["temp"].is_string()) zone.current_temperature = DevUtil::string_to_float(j_zone["temp"].get<std::string>());
+                            } catch (...) { zone.current_temperature = INVALID_AMS_TEMPERATURE; }
+                            if (j_zone.contains("humidity") && j_zone["humidity"].is_string()) zone.humidity_level = atoi(j_zone["humidity"].get<std::string>().c_str());
+                            if (j_zone.contains("humidity_raw") && j_zone["humidity_raw"].is_string()) zone.humidity_percent = atoi(j_zone["humidity_raw"].get<std::string>().c_str());
+                            DevJsonValParser::ParseVal(j_zone, "dry_time", zone.left_dry_time);
+                            if (j_zone.contains("info") && j_zone["info"].is_string()) {
+                                zone.info = j_zone["info"].get<std::string>();
+                                zone.dry_status      = (DevAms::DryStatus) DevUtil::get_flag_bits(zone.info, 4, 4);
+                                zone.dry_fan1_status = (DevAms::DryFanStatus) DevUtil::get_flag_bits(zone.info, 18, 2);
+                                zone.dry_fan2_status = (DevAms::DryFanStatus) DevUtil::get_flag_bits(zone.info, 20, 2);
+                                zone.dry_sub_status  = (DevAms::DrySubStatus) DevUtil::get_flag_bits(zone.info, 22, 2);
+                            }
+                            if (j_zone.contains("dry_setting")) {
+                                const auto& j_ds = j_zone["dry_setting"];
+                                DevAms::DrySettings ds;
+                                DevJsonValParser::ParseVal(j_ds, "dry_filament", ds.dry_filament);
+                                DevJsonValParser::ParseVal(j_ds, "dry_temperature", ds.dry_temp);
+                                DevJsonValParser::ParseVal(j_ds, "dry_duration", ds.dry_hour);
+                                zone.dry_settings = ds;
+                            }
+                            if (j_zone.contains("dry_sf_reason")) {
+                                zone.dry_cannot_reasons = DevJsonValParser::GetVal<std::vector<DevAms::CannotDryReason>>(j_zone, "dry_sf_reason");
+                            }
+                            curr_ams->m_zones[zone.zone_id] = zone;
                         }
                     }
 
@@ -1047,6 +1126,23 @@ void DevFilaSystemParser::ParseAgentFilament(const json& data, MachineObject* ob
             obj->vt_slot.push_back(tray);
         }
     }
+}
+
+// H3C_DATA_LAYER
+const DevAms::DevAmsZone* DevAms::FindZoneBySlot(int slot_id) const
+{
+    for (const auto& [id, zone] : m_zones) {
+        if (zone.zone_slots.count(slot_id)) { return &zone; }
+    }
+    return nullptr;
+}
+
+const DevAms::DevAmsZone* DevAms::FindEnvZone() const
+{
+    for (const auto& [id, zone] : m_zones) {
+        if (!zone.SupportDrying()) { return &zone; }
+    }
+    return nullptr;
 }
 
 }

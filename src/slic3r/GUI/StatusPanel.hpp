@@ -79,6 +79,7 @@ namespace GUI {
 // Previous definitions
 class MessageDialog;
 class wgtDeviceNozzleRack;
+class wgtDeviceH3CFilament; // H3C_FILA
 
 enum CameraRecordingStatus {
     RECORDING_NONE,
@@ -283,6 +284,33 @@ protected:
 
 };
 
+// H3C_P4: small self-drawn badges, ported from Studio's RectTextPanel and wgtCircleItem
+class H3CDayBox : public wxPanel
+{
+public:
+    explicit H3CDayBox(wxWindow* parent);
+    void     SetText(const wxString& text);
+    wxString GetText() const { return m_text; }
+    void     Rescale();
+
+private:
+    void     OnPaint(wxPaintEvent& evt);
+    wxString m_text;
+};
+
+class H3CNozzleBadge : public wxPanel
+{
+public:
+    explicit H3CNozzleBadge(wxWindow* parent);
+    void SetInfo(int number, const wxString& text);
+    void Rescale();
+
+private:
+    void     OnPaint(wxPaintEvent& evt);
+    int      m_number = -1;
+    wxString m_text;
+};
+
 class PrintingTaskPanel : public wxPanel
 {
 public:
@@ -317,6 +345,8 @@ private:
     wxStaticText*   m_staticText_progress_left;
     // Orca: show print end time
     wxStaticText * m_staticText_progress_end;
+    H3CDayBox*     m_finish_day{ nullptr };          // H3C_P4: "+N" when the print ends on a later day
+    wxStaticText*  m_staticText_subtitle{ nullptr }; // H3C_P4: subtitle under the design title
     wxStaticText*   m_staticText_layers;
     wxStaticText *  m_has_rated_prompt;
     wxStaticText *  m_request_failed_info;
@@ -363,6 +393,7 @@ public:
     void enable_pause_resume_button(bool enable, std::string type);
     void enable_abort_button(bool enable);
     void update_subtask_name(wxString name);
+    void update_task_subtitle(const wxString& subtitle); // H3C_P4
     void update_stage_value(wxString stage, int val);
     void update_stage_value_with_machine(wxString stage, int val, MachineObject* obj = nullptr);
     void on_stage_clicked(wxMouseEvent& event);
@@ -510,6 +541,7 @@ protected:
     StaticBox*      m_fan_panel;
     StaticLine *    m_line_nozzle;
     TempInput*      m_tempCtrl_nozzle;
+    H3CNozzleBadge* m_h3c_nozzle_badge{ nullptr }; // H3C_P4: active hotend on a direct-connected rack
     int             m_temp_nozzle_timeout{ 0 };
     TempInput*      m_tempCtrl_nozzle_deputy;
     int             m_temp_nozzle_deputy_timeout{ 0 };
@@ -555,6 +587,11 @@ protected:
 
     AMSControl*     m_ams_control;
     StaticBox*      m_ams_control_box;
+    wgtDeviceH3CFilament* m_h3c_fila_panel{ nullptr }; // H3C_FILA: native Filament view (H3C)
+    bool            m_h3c_direct_rack{ false };        // H3C_FILA
+    wxPanel*        m_h3c_fila_btns{ nullptr };        // H3C_P5: Load / Unload row under the Filament view
+    Button*         m_h3c_btn_load{ nullptr };
+    Button*         m_h3c_btn_unload{ nullptr };
     wxStaticBitmap *m_ams_extruder_img;
     wxStaticBitmap* m_bitmap_extruder_img;
 
@@ -756,6 +793,13 @@ protected:
     void on_ams_load(SimpleEvent &event);
     void update_load_with_temp();
     void on_ams_load_curr();
+    // H3C_P5: the Filament view's picked position drives the same load / unload flow
+    void        h3c_run_with_selection(bool load);
+    void        h3c_update_fila_buttons();
+    void        h3c_compute_load_errors(const std::string& ams_id, const std::string& slot_id, wxString& load_error_info, wxString& unload_error_info);
+    std::string m_h3c_sel_ams;
+    std::string m_h3c_sel_can;
+    bool        m_h3c_use_sel{ false };
     void on_ams_load_vams(wxCommandEvent& event);
     void on_ams_switch(SimpleEvent &event);
     void on_ams_unload(SimpleEvent &event);

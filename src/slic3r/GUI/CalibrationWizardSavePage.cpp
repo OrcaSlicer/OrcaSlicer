@@ -92,7 +92,7 @@ static wxString get_default_name(wxString filament_name, CalibMode mode){
     return filament_name;
 }
 
-static wxString get_tray_name_by_tray_id(int tray_id)
+static wxString get_tray_name_by_tray_id(int tray_id, MachineObject* obj)
 {
     wxString tray_name;
     if (tray_id == VIRTUAL_TRAY_MAIN_ID || tray_id == VIRTUAL_TRAY_DEPUTY_ID) {
@@ -101,6 +101,14 @@ static wxString get_tray_name_by_tray_id(int tray_id)
     else {
         int  ams_id = tray_id / 4;
         int slot_id = tray_id % 4;
+        // decode through the printer's tray map, as Bambu Studio GetTrayNameByTrayId (rack AMS: 28+slot / 37+slot)
+        if (obj) {
+            auto tray_ams_slot_map = obj->GetFilaSystem()->GetTrayIndexMap();
+            if (auto it = tray_ams_slot_map.find(tray_id); it != tray_ams_slot_map.end()) {
+                ams_id  = it->second.first;
+                slot_id = it->second.second;
+            }
+        }
         if (ams_id >= 0 && ams_id < 26) {
             char prefix = 'A' + ams_id;
             char suffix = '0' + 1 + slot_id;
@@ -320,7 +328,7 @@ void CaliPASaveAutoPanel::sync_cali_result(const std::vector<PACalibResult>& cal
         wxBoxSizer* column_data_sizer = new wxBoxSizer(wxVERTICAL);
         auto tray_title = new Label(m_grid_panel, "");
         tray_title->SetFont(Label::Head_14);
-        wxString tray_name = get_tray_name_by_tray_id(item.tray_id);
+        wxString tray_name = get_tray_name_by_tray_id(item.tray_id, m_obj);
         tray_title->SetLabel(tray_name);
 
         auto k_value = new GridTextInput(m_grid_panel, "", "", CALIBRATION_SAVE_INPUT_SIZE, item.tray_id, GridTextInputType::K, item.extruder_id);
@@ -509,12 +517,8 @@ void CaliPASaveAutoPanel::sync_cali_result_for_multi_extruder(const std::vector<
     if (!m_obj)
         return;
 
-    std::map<int, DynamicPrintConfig> old_full_filament_ams_list = wxGetApp().sidebar().build_filament_ams_list(m_obj);
-    std::map<int, DynamicPrintConfig> full_filament_ams_list;
-    for (auto ams_item : old_full_filament_ams_list) {
-        int key = ams_item.first & 0x0FFFF;
-        full_filament_ams_list[key] = std::move(ams_item.second);
-    }
+    // keyed by tray id, as Bambu Studio (rack AMS slots are 28+slot / 37+slot)
+    std::map<int, DynamicPrintConfig> full_filament_ams_list = CalibUtils::build_filament_ams_list(m_obj);
 
     m_is_all_failed  = true;
     bool part_failed = false;
@@ -526,7 +530,7 @@ void CaliPASaveAutoPanel::sync_cali_result_for_multi_extruder(const std::vector<
     for (auto &item : cali_result) {
         if (item.confidence == 0) {
             PACalibResult result = item;
-            result.tray_id = 4 * item.ams_id + item.slot_id;
+            result.tray_id = m_obj->GetFilaSystem()->GetTrayIdByAmsSlotId(item.ams_id, item.slot_id); // as Bambu Studio
             if (item.ams_id == VIRTUAL_TRAY_MAIN_ID || item.ams_id == VIRTUAL_TRAY_DEPUTY_ID) {
                 result.tray_id = item.ams_id;
             }
@@ -605,7 +609,9 @@ void CaliPASaveAutoPanel::sync_cali_result_for_multi_extruder(const std::vector<
         } else if (info.tray_id == VIRTUAL_TRAY_DEPUTY_ID) {
             extruder_id = 1;
         } else {
-            int ams_id  = info.tray_id / 4;
+            auto tray_ams_slot_map = m_obj->GetFilaSystem()->GetTrayIndexMap(); // rack AMS: 28+slot / 37+slot
+            auto it = tray_ams_slot_map.find(info.tray_id);
+            int ams_id  = it != tray_ams_slot_map.end() ? it->second.first : info.tray_id / 4;
             extruder_id = m_obj->get_extruder_id_by_ams_id(std::to_string(ams_id));
         }
         {
@@ -658,7 +664,7 @@ void CaliPASaveAutoPanel::sync_cali_result_for_multi_extruder(const std::vector<
             if (res.ams_id == VIRTUAL_TRAY_MAIN_ID || res.ams_id == VIRTUAL_TRAY_DEPUTY_ID) {
                 res.tray_id = res.ams_id;
             } else {
-                res.tray_id = res.ams_id * 4 + res.slot_id;
+                res.tray_id = m_obj->GetFilaSystem()->GetTrayIdByAmsSlotId(res.ams_id, res.slot_id); // as Bambu Studio
             }
         }
     }
@@ -675,7 +681,7 @@ void CaliPASaveAutoPanel::sync_cali_result_for_multi_extruder(const std::vector<
             m_is_all_failed = false;
         }
 
-        wxString tray_name = get_tray_name_by_tray_id(item.tray_id);
+        wxString tray_name = get_tray_name_by_tray_id(item.tray_id, m_obj);
         wxButton *tray_title = new wxButton(m_multi_extruder_grid_panel, wxID_ANY, {}, wxDefaultPosition, wxSize(FromDIP(20), FromDIP(20)), wxBU_EXACTFIT | wxBU_AUTODRAW | wxBORDER_NONE);
         tray_title->SetBackgroundColour(*wxWHITE);
         tray_title->SetBitmap(*get_extruder_color_icon(full_filament_ams_list[item.tray_id].opt_string("filament_colour", 0u), tray_name.ToStdString(), FromDIP(20), FromDIP(20)));
@@ -1019,7 +1025,9 @@ bool CaliPASaveManualPanel::Show(bool show) {
                         } else if (info.tray_id == VIRTUAL_TRAY_DEPUTY_ID) {
                             extruder_id = 1;
                         } else {
-                            int ams_id  = info.tray_id / 4;
+                            auto tray_ams_slot_map = m_obj->GetFilaSystem()->GetTrayIndexMap(); // rack AMS: 28+slot / 37+slot
+                            auto it = tray_ams_slot_map.find(info.tray_id);
+                            int ams_id  = it != tray_ams_slot_map.end() ? it->second.first : info.tray_id / 4;
                             extruder_id = m_obj->get_extruder_id_by_ams_id(std::to_string(ams_id));
                         }
 
@@ -1485,7 +1493,7 @@ void CalibrationFlowX1SavePage::sync_cali_result(const std::vector<FlowRatioCali
         wxBoxSizer* column_data_sizer = new wxBoxSizer(wxVERTICAL);
         auto tray_title = new Label(m_grid_panel, "");
         tray_title->SetFont(Label::Head_14);
-        wxString tray_name = get_tray_name_by_tray_id(item.tray_id);
+        wxString tray_name = get_tray_name_by_tray_id(item.tray_id, curr_obj);
         tray_title->SetLabel(tray_name);
 
         auto flow_ratio_value = new GridTextInput(m_grid_panel, "", "", CALIBRATION_SAVE_INPUT_SIZE, item.tray_id, GridTextInputType::FlowRatio);
