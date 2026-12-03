@@ -31,6 +31,7 @@
 #include "slic3r/GUI/Jobs/Worker.hpp"
 #include "slic3r/GUI/format.hpp"
 #include <optional>
+#include <exception>
 #include <string>
 #include <vector>
 #include "libslic3r/PrintConfig.hpp"
@@ -1080,8 +1081,14 @@ void CalibUtils::set_for_auto_pa_model_and_config(const std::vector<CalibInfo> &
 
     std::vector<std::string> &filament_colors = full_config.option<ConfigOptionStrings>("filament_colour")->values;
     filament_colors.resize(sorted_calib_infos.size(), "#000000");
+    // construct_full_config() fills filament_ids for one filament only; start G-code that indexes it
+    // (A2L, H3C) fails on a run with several filaments.
+    std::vector<std::string> &filament_ids = full_config.option<ConfigOptionStrings>("filament_ids", true)->values;
+    filament_ids.resize(sorted_calib_infos.size());
     for (size_t i = 0; i < sorted_calib_infos.size(); ++i) {
         filament_colors[i] = sorted_calib_infos[i].filament_color;
+        if (sorted_calib_infos[i].filament_prest)
+            filament_ids[i] = sorted_calib_infos[i].filament_prest->filament_id;
     }
 
     // Add flush volume matrix
@@ -1806,11 +1813,18 @@ bool CalibUtils::process_and_store_3mf(Model *model, const DynamicPrintConfig &f
     if (!check_nozzle_diameter_and_type(full_config, error_message))
         return false;
 
-    fff_print->process();
-    part_plate->update_slice_result_valid_state(true);
+    try {
+        fff_print->process();
+        part_plate->update_slice_result_valid_state(true);
 
-    gcode_result->reset();
-    fff_print->export_gcode(calib_temp_file(gcode_filename), gcode_result, nullptr);
+        gcode_result->reset();
+        fff_print->export_gcode(calib_temp_file(gcode_filename), gcode_result, nullptr);
+    } catch (const std::exception &e) {
+        // slicing and custom G-code errors throw; report them instead of ending the app
+        BOOST_LOG_TRIVIAL(error) << "calibration slicing failed: " << e.what();
+        error_message = from_u8(e.what());
+        return false;
+    }
 
     std::vector<ThumbnailData*> thumbnails;
     PlateDataPtrs plate_data_list;
