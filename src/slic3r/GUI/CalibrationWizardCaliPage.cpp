@@ -345,6 +345,18 @@ void CalibrationCaliPage::update(MachineObject* obj)
     }
 }
 
+// The job's own percent comes from the slicer's time estimate, which counts the printer's preparation steps
+// (homing, leveling, each hotend's flow measurement) as seconds although they are most of the run, so it sits
+// at a few percent for most of it. Count the steps done as well, and show whichever is further.
+int CalibrationCaliPage::get_progress_percent(int task_progress) const
+{
+    const int count = int(m_last_stage_list.size());
+    if (count == 0 || m_stage_reached < 0)
+        return task_progress;
+    // 99 at most: only the job itself says when it is done
+    return std::max(task_progress, std::min(99, m_stage_reached * 100 / count));
+}
+
 void CalibrationCaliPage::update_stage_list(MachineObject* obj)
 {
     const bool running = obj && obj->is_in_printing() && !obj->stage_list_info.empty();
@@ -500,7 +512,7 @@ void CalibrationCaliPage::update_subtask(MachineObject* obj)
             m_printing_panel->update_left_time(obj->mc_left_time);
             if (obj->subtask_) {
                 m_printing_panel->update_stage_value(obj->get_curr_stage(), obj->subtask_->task_progress);
-                m_printing_panel->update_progress_percent(wxString::Format("%d", obj->subtask_->task_progress), "%");
+                m_printing_panel->update_progress_percent(wxString::Format("%d", get_progress_percent(obj->subtask_->task_progress)), "%");
                 m_printing_panel->update_layers_num(true, wxString::Format(_L("Layer: %d/%d"), obj->curr_layer, obj->total_layers));
 
             }

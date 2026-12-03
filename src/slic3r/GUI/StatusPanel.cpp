@@ -1,5 +1,6 @@
 #include "StatusPanel.hpp"
 #include "I18N.hpp"
+#include "format.hpp"
 #include "IPrinterAgent.hpp"
 #include "Widgets/Label.hpp"
 #include "Widgets/Button.hpp"
@@ -1427,7 +1428,13 @@ void PrintingTaskPanel::update_left_time(int mc_left_time)
         ;
     }
 
-    if (!left_time.empty()) left_time_text = wxString::Format("-%s", left_time);
+    if (!left_time.empty()) {
+        if (m_type == PrintingTaskType::CALIBRATION)
+            // TRN: time left in a calibration run, such as "9m left" or "1h5m left".
+            left_time_text = format_wxstr(_L("%1% left"), left_time);
+        else
+            left_time_text = wxString::Format("-%s", left_time);
+    }
     update_left_time(left_time_text);
 
     //Update end time

@@ -35,6 +35,7 @@ public:
     void set_cali_img();
     void update(MachineObject* obj) override;
     void update_subtask(MachineObject* obj);
+    int  get_progress_percent(int task_progress) const;
     void update_stage_list(MachineObject* obj);
     void update_basic_print_data(bool def, float weight = 0.0, int prediction = 0);
     void reset_printing_values();
