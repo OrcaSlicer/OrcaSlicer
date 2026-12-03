@@ -1,4 +1,5 @@
 #include "libslic3r/calib.hpp"
+#include "libslic3r/libslic3r.h"
 #include <functional>
 #include <cstddef>
 #include <boost/log/trivial.hpp>
