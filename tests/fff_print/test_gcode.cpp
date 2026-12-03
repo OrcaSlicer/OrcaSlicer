@@ -29,6 +29,9 @@
 #include <cstddef>
 #include <fstream>
 #include <initializer_list>
+#if defined(__GLIBC__)
+#include <malloc.h>
+#endif
 #include <ios>
 #include <regex>
 #include <set>
@@ -85,6 +88,33 @@ TEST_CASE("Kobra 2 layer-change templates do not emit numeric commands", "[GCode
             CHECK_FALSE(std::isdigit(static_cast<unsigned char>(command.front())));
         }
     });
+}
+
+TEST_CASE("ORCA_SOURCE_DATE_EPOCH makes custom G-code print the same time and random numbers on every export", "[GCode]")
+{
+    const ScopedEnvVar epoch("ORCA_SOURCE_DATE_EPOCH", "1000000000"); // 2001-09-09 01:46:40 UTC
+    const auto config = Test::multifilament_config(1, {
+        {"layer_height", "0.2"},
+        {"first_layer_height", "0.2"},
+        {"layer_change_gcode", "; clock [timestamp] roll {random(0, 1000000)}"},
+    });
+    const auto clock_lines = [&config]() {
+        std::vector<std::string> lines;
+        // A 2 mm cube at 0.2 mm layers changes layer several times, so random() is drawn several times.
+        std::istringstream gcode(Test::slice({Test::cube(2.)}, config));
+        for (std::string line; std::getline(gcode, line);)
+            if (line.rfind("; clock ", 0) == 0)
+                lines.push_back(line);
+        return lines;
+    };
+
+    const std::vector<std::string> first = clock_lines();
+    REQUIRE(first.size() > 1);
+    for (const std::string &line : first)
+        CHECK(line.rfind("; clock 20010909-014640 roll ", 0) == 0);
+    // The sequence still advances from layer to layer. Only its starting point is fixed.
+    CHECK(std::set<std::string>(first.begin(), first.end()).size() > 1);
+    CHECK(clock_lines() == first);
 }
 
 TEST_CASE("Klipper object labels name each copy without the characters Klipper cannot parse", "[GCode]")
@@ -646,8 +676,12 @@ TEST_CASE("Exported moves use the decimal places selected by the G-code precisio
 TEST_CASE("An exported G-code's settings load back as the settings it was sliced with", "[GCode]")
 {
     // Two filaments, so the config block carries the flush matrix already multiplied by flush_multiplier.
+    const double file_multiplier = GENERATE(0.5, 0.);
+    // The config block leaves prime_volume_mode out, so the receiver's choice has to survive the load.
+    const PrimeVolumeMode mode = GENERATE(PrimeVolumeMode::pvmDefault, PrimeVolumeMode::pvmFast);
+    CAPTURE(file_multiplier, int(mode));
     const DynamicPrintConfig config = Test::multifilament_config(2, {
-        { "flush_multiplier", "0.5" },
+        { "flush_multiplier", std::to_string(file_multiplier) },
         { "printable_area", "0x0,250x0,250x210,0x210" },
         { "printable_height", "180" },
     });
@@ -662,21 +696,29 @@ TEST_CASE("An exported G-code's settings load back as the settings it was sliced
     }
 
     PresetBundle bundle;
-    // The config block leaves prime_volume_mode out, so the receiver's choice has to survive the load.
-    bundle.project_config.option<ConfigOptionEnum<PrimeVolumeMode>>("prime_volume_mode")->value = PrimeVolumeMode::pvmFast;
+    bundle.project_config.option<ConfigOptionEnum<PrimeVolumeMode>>("prime_volume_mode")->value = mode;
+    const std::vector<double> fast_multiplier = bundle.project_config.option<ConfigOptionFloats>("flush_multiplier_fast")->values;
     ConfigSubstitutions substitutions;
     bundle.load_config_model(file.string(), bundle.config_from_gcode(file.string(), ForwardCompatibilitySubstitutionRule::Enable, substitutions));
 
     const DynamicPrintConfig &printer = bundle.printers.get_edited_preset().config;
     CHECK(printer.opt_serialize("printable_area") == config.opt_serialize("printable_area"));
     CHECK_THAT(printer.opt_float("printable_height"), Catch::Matchers::WithinAbs(180., 1e-6));
-    // The purge between the two filaments is what the slice used: 280 at a 0.5 multiplier.
-    const std::vector<double> &matrix     = bundle.project_config.option<ConfigOptionFloats>("flush_volumes_matrix")->values;
+    // The multipliers stay with the project after the file is closed and scale every table the app recalculates,
+    // so they are the file's own and, for Fast mode, which the block leaves out, the receiver's.
     const std::vector<double> &multiplier = bundle.project_config.option<ConfigOptionFloats>("flush_multiplier")->values;
-    REQUIRE(matrix.size() == 4);
+    const std::vector<double> &fast_after = bundle.project_config.option<ConfigOptionFloats>("flush_multiplier_fast")->values;
     REQUIRE(multiplier.size() == 1);
-    CHECK_THAT(matrix[1] * multiplier[0], Catch::Matchers::WithinAbs(140., 1e-6));
-    CHECK(bundle.project_config.option<ConfigOptionEnum<PrimeVolumeMode>>("prime_volume_mode")->value == PrimeVolumeMode::pvmFast);
+    REQUIRE(fast_multiplier.size() == 1);
+    REQUIRE(fast_after.size() == 1);
+    CHECK_THAT(multiplier[0], Catch::Matchers::WithinAbs(file_multiplier, 1e-9));
+    CHECK_THAT(fast_after[0], Catch::Matchers::WithinAbs(fast_multiplier[0], 1e-9));
+    // The purge between the two filaments is what the slice used: 280 at the file's multiplier.
+    const std::vector<double> &matrix = bundle.project_config.option<ConfigOptionFloats>("flush_volumes_matrix")->values;
+    REQUIRE(matrix.size() == 4);
+    const double slicing_multiplier = mode == PrimeVolumeMode::pvmFast ? fast_after[0] : multiplier[0];
+    CHECK_THAT(matrix[1] * slicing_multiplier, Catch::Matchers::WithinAbs(280. * file_multiplier, 1e-6));
+    CHECK(bundle.project_config.option<ConfigOptionEnum<PrimeVolumeMode>>("prime_volume_mode")->value == mode);
 }
 
 TEST_CASE("Z hop follows the lift settings of the filament printing", "[GCode]")
@@ -735,6 +777,51 @@ TEST_CASE("Z hop follows the lift settings of the filament printing", "[GCode]")
         CHECK(first > 1. - EPSILON);
     else
         CHECK(last < 0.2 + EPSILON);
+}
+
+// With lifts enforced on top surfaces only, nothing lifts before a top surface is printed. The
+// role of the last fill decides it, and the first travel of the print comes before any fill, so
+// that role must start empty rather than hold whatever was in memory. On glibc the test fills new
+// memory with the byte of a top solid infill role, so a missing initial value always shows.
+TEST_CASE("A lift enforced on top surfaces only never lifts before the first top surface", "[GCode]")
+{
+    DynamicPrintConfig config = Test::multifilament_config(1, {
+        {"filament_retract_lift_enforce", "Top Only"},
+        {"z_hop", "0.6"},
+        {"retraction_length", "1"},
+        {"layer_height", "0.2"},
+        {"initial_layer_print_height", "0.2"},
+    });
+#if defined(__GLIBC__)
+    mallopt(M_PERTURB, int(erTopSolidInfill) ^ 0xff);
+#endif
+    Print print;
+    Model model;
+    // Two objects, so the first layer travels between them with a retraction.
+    Test::init_print({Test::cube(20), Test::cube(20)}, print, model, config);
+    const std::string gcode = Test::gcode(print);
+#if defined(__GLIBC__)
+    mallopt(M_PERTURB, 0);
+#endif
+
+    double             layer_z = 0.;
+    size_t             first_layer_lifts = 0;
+    std::istringstream lines(gcode);
+    std::string        line;
+    const std::regex   z_word(R"(\bZ([-0-9.]+))");
+    while (std::getline(lines, line)) {
+        if (line.rfind(";Z:", 0) == 0) {
+            layer_z = std::stod(line.substr(3));
+            continue;
+        }
+        if (layer_z <= 0. || layer_z > 0.2 + EPSILON || (line.rfind("G1 ", 0) != 0 && line.rfind("G0 ", 0) != 0))
+            continue;
+        const std::string move = line.substr(0, line.find(';'));
+        std::smatch       match;
+        first_layer_lifts += std::regex_search(move, match, z_word) && std::stod(match[1]) > layer_z + 0.3;
+    }
+    CHECK(layer_z > 0.2); // the print has more than the first layer
+    CHECK(first_layer_lifts == 0);
 }
 
 // A temperature tower re-targets the hotend at every layer. On a multi-tool printer that
@@ -955,4 +1042,90 @@ TEST_CASE("Resonance avoidance keeps outer walls within their volumetric speed l
         CHECK(extruded_flow <= limit * 1.01);
         CHECK_THAT(speed, Catch::Matchers::WithinAbs(expected_speed, 0.5));
     }
+}
+
+TEST_CASE("The layer count leaves out layers that print nothing", "[GCode][Regression]")
+{
+    const std::string sequence = GENERATE(as<std::string>{}, "by layer", "by object");
+    CAPTURE(sequence);
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({{"print_sequence", sequence},
+                                   {"layer_height", 0.2},
+                                   {"initial_layer_print_height", 0.2},
+                                   {"wall_generator", "classic"},
+                                   {"detect_thin_wall", false},
+                                   {"extruder_clearance_radius", 20},
+                                   {"machine_start_gcode", ";TOTAL_LAYERS=[total_layer_count]\n"}});
+    Print print;
+    Model model;
+    // The top layer of each 10 mm cone slices to a circle 0.2 mm wide, too narrow for a wall, so it prints nothing.
+    Slic3r::Test::init_print({make_cone(10., 10.), make_cone(10., 10.)}, print, model, config, nullptr, false);
+    model.objects[0]->instances.front()->set_offset(Vec3d(60., 100., 0.));
+    model.objects[1]->instances.front()->set_offset(Vec3d(140., 100., 0.));
+    print.apply(model, config);
+    const std::string gcode = Slic3r::Test::gcode(print);
+
+    long layer_changes = 0;
+    long placeholder   = -1;
+    long trailer       = -1;
+    std::istringstream lines(gcode);
+    for (std::string line; std::getline(lines, line);) {
+        if (line.rfind(";LAYER_CHANGE", 0) == 0)
+            ++layer_changes;
+        else if (line.rfind(";TOTAL_LAYERS=", 0) == 0)
+            placeholder = std::stol(line.substr(14));
+        else if (line.rfind("; total layers count = ", 0) == 0)
+            trailer = std::stol(line.substr(23));
+    }
+    const long object_layers = long(print.objects().front()->layer_count()) * (sequence == "by object" ? 2 : 1);
+    REQUIRE(layer_changes > 0);
+    REQUIRE(layer_changes < object_layers);
+    CHECK(placeholder == layer_changes);
+    CHECK(trailer == layer_changes);
+}
+
+TEST_CASE("Layer changes leave no fan speed marker in the G-code", "[GCode][Regression]")
+{
+    // Nothing reads the marker that Bambu Studio's cooling buffer took out again.
+    const std::string gcode = Test::slice({ Test::cube(5) }, DynamicPrintConfig::full_print_config());
+    CHECK(gcode.find("_SET_FAN_SPEED_CHANGING_LAYER") == std::string::npos);
+}
+
+TEST_CASE("A filament change lifts the way the Z hop type says", "[GCode][Regression]")
+{
+    // Without a prime tower GCode::set_extruder() changes the filament, here between two objects printed one by one.
+    const std::string z_hop_type = GENERATE(as<std::string>{}, "Normal Lift", "Slope Lift", "Spiral Lift");
+    CAPTURE(z_hop_type);
+    DynamicPrintConfig config = Test::multifilament_config(2, {
+        { "z_hop_types",        z_hop_type },
+        { "z_hop",              0.4 },
+        { "gcode_comments",     1 },
+        // Around the objects, which are not arranged, so a spiral lift fits.
+        { "printable_area",     "-100x-100,100x-100,100x100,-100x100" },
+        { "enable_prime_tower", 0 },
+        { "print_sequence",     "by object" },
+        { "skirt_loops",        0 },
+        { "brim_type",          "no_brim" },
+    });
+    const std::string gcode = Test::slice_with_object_overrides({ Test::cube(20), Test::cube(20) }, config,
+        { {}, { { "outer_wall_filament_id", "2" }, { "inner_wall_filament_id", "2" } } });
+    // The G-code writer comments every spiral lift it writes.
+    const bool spiral = gcode.find("spiral lift Z") != std::string::npos;
+    CHECK(spiral == (z_hop_type == "Spiral Lift"));
+}
+
+TEST_CASE("A timelapse frame on a bed slinger lifts straight up with slope lift", "[GCode][Regression]")
+{
+    // A bed slinger with Timelapse G-code takes a frame every layer, after a lift with no travel.
+    const std::string gcode = Test::slice({ Test::cube(20) }, {
+        { "z_hop_types",       "Slope Lift" },
+        { "z_hop",             0.4 },
+        { "gcode_comments",    1 },
+        { "printer_structure", "i3" },
+        { "time_lapse_gcode",  ";timelapse frame" },
+        // Around the object, which is not arranged, so a spiral lift fits.
+        { "printable_area",    "-100x-100,100x-100,100x100,-100x100" },
+    });
+    REQUIRE(gcode.find(";timelapse frame") != std::string::npos);
+    CHECK(gcode.find("spiral lift Z") == std::string::npos);
 }

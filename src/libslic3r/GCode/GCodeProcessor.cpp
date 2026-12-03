@@ -42,6 +42,7 @@
 #include <exception>
 #include <deque>
 #include <cstdio>
+#include <cerrno>
 #include <cstring>
 #include <cctype>
 #include <cstdlib>
@@ -885,11 +886,17 @@ public:
     {
         if (m_buffer.empty())
             return;
+        errno = 0;
         fwrite(m_buffer.data(), 1, m_buffer.size(), m_out.f);
         if (ferror(m_out.f)) {
+            // Below the message, the system error says what went wrong.
+            const int   error   = errno;
+            std::string message = m_error_message;
+            if (error != 0)
+                message += (message.back() == '\n' ? "" : "\n") + std::string(::strerror(error)) + "\n";
             m_out.close();
             boost::nowide::remove(m_out_path.c_str());
-            throw Slic3r::RuntimeError(m_error_message);
+            throw Slic3r::RuntimeError(message);
         }
         m_file_pos += m_buffer.size();
         m_buffer.clear();
@@ -2787,6 +2794,8 @@ bool GCodeProcessor::contains_reserved_tag(const std::string& gcode, std::string
     auto& _tags = s_IsBBLPrinter ? Reserved_Tags : Reserved_Tags_compatible;
     parser.parse_buffer(gcode, [&ret, &found_tag, _tags](GCodeReader& parser, const GCodeReader::GCodeLine& line) {
         std::string comment = line.raw();
+        // Orca: an indented tag is processed as a tag too, see process_gcode_line()
+        comment.erase(0, std::min(comment.find_first_not_of(" \t"), comment.size()));
         if (comment.length() > 2 && comment.front() == ';') {
             comment = comment.substr(1);
             for (const std::string& s : _tags) {
@@ -2815,6 +2824,8 @@ bool GCodeProcessor::contains_reserved_tags(const std::string& gcode, unsigned i
     auto& _tags = is_bbl_printer ? Reserved_Tags : Reserved_Tags_compatible;
     parser.parse_buffer(gcode, [&ret, &found_tag, max_count, _tags](GCodeReader& parser, const GCodeReader::GCodeLine& line) {
         std::string comment = line.raw();
+        // Orca: an indented tag is processed as a tag too, see process_gcode_line()
+        comment.erase(0, std::min(comment.find_first_not_of(" \t"), comment.size()));
         if (comment.length() > 2 && comment.front() == ';') {
             comment = comment.substr(1);
             for (const std::string& s : _tags) {
@@ -4237,10 +4248,15 @@ void GCodeProcessor::process_gcode_line(const GCodeReader::GCodeLine& line, bool
         m_command_processor.process_comand(cmd, line);
     }
     else {
-        const std::string &comment = line.raw();
+        // Orca: skip the indentation before the ';', as parse_file() does when a .gcode file is opened, so an
+        // indented ";VG1" or tag (e.g. inside a custom G-code {if} block) is processed like an unindented one.
+        const std::string &raw = line.raw();
+        const char *raw_end = raw.data() + raw.size();
+        const char *comment_begin = skip_whitespaces(raw.data(), raw_end);
+        const std::string_view comment(comment_begin, raw_end - comment_begin);
         if (comment.length() > 2 && comment.front() == ';')
         {
-            std::string comment_content = comment.substr(1); // only format like ";V{cmd}" is valid
+            std::string comment_content(comment.substr(1)); // only format like ";V{cmd}" is valid
             if (comment_content[0] == 'V' || comment_content[0] == 'v') {
                 GCodeReader reader;
                 GCodeReader::GCodeLine new_line;
@@ -5467,6 +5483,13 @@ void GCodeProcessor::process_G1(const std::array<std::optional<double>, 4>& axes
         if (!is_extrusion_only_move(delta_pos))
             curr.enter_direction = curr.enter_direction / norm;
         curr.exit_direction = curr.enter_direction;
+        // Orca: a smooth arc meets the moves around it along its tangents, not along its end chords.
+        if (m_smooth_arc) {
+            if (m_smooth_arc->first_chord)
+                curr.enter_direction = m_smooth_arc->start_tangent;
+            if (m_smooth_arc->last_chord)
+                curr.exit_direction = m_smooth_arc->end_tangent;
+        }
         curr.jd_unit_vec = Vec4f(static_cast<float>(delta_pos[X]),
                                  static_cast<float>(delta_pos[Y]),
                                  static_cast<float>(delta_pos[Z]),
@@ -5489,7 +5512,11 @@ void GCodeProcessor::process_G1(const std::array<std::optional<double>, 4>& axes
 
         //BBS: limite the cruise according to centripetal acceleration
         //Only need to handle when both prev and curr segment has movement in x-y plane
-        if (m_flavor != gcfKlipper && (prev.exit_direction(0) != 0.0f || prev.exit_direction(1) != 0.0f) &&
+        // Orca: a smooth arc takes its own radius. The estimate below would read the turn from the previous
+        // move into the arc's first chord as its curvature.
+        if (m_smooth_arc)
+            curr.feedrate = std::min(curr.feedrate, std::sqrt(get_acceleration(static_cast<PrintEstimatedStatistics::ETimeMode>(i)) * m_smooth_arc->radius));
+        else if (m_flavor != gcfKlipper && (prev.exit_direction(0) != 0.0f || prev.exit_direction(1) != 0.0f) &&
             (curr.enter_direction(0) != 0.0f || curr.enter_direction(1) != 0.0f)) {
             Vec3f v1 = prev.exit_direction;
             v1(2, 0) = 0.0f;
@@ -5610,7 +5637,10 @@ void GCodeProcessor::process_G1(const std::array<std::optional<double>, 4>& axes
 
         // calculates block entry feedrate
         float vmax_junction = use_junction_deviation ? vmax_junction_jd : curr.safe_feedrate;
-        if (!use_junction_deviation && has_prev_move) {
+        // Orca: the chords of a smooth arc do not meet at jerk limited corners.
+        if (!use_junction_deviation && has_prev_move && m_smooth_arc && !m_smooth_arc->first_chord)
+            vmax_junction = std::min(prev.feedrate, block.feedrate_profile.cruise);
+        else if (!use_junction_deviation && has_prev_move) {
             bool prev_speed_larger = prev.feedrate > block.feedrate_profile.cruise;
             float smaller_speed_factor = prev_speed_larger ? (block.feedrate_profile.cruise / prev.feedrate) : (prev.feedrate / block.feedrate_profile.cruise);
             // Pick the smaller of the nominal speeds. Higher speed shall not be achieved at the junction during coasting.
@@ -6257,6 +6287,14 @@ void GCodeProcessor::process_G2_G3(const GCodeReader::GCodeLine& line, bool cloc
         return ret;
     };
 
+    // Orca: see m_smooth_arc. Other firmware splits an arc into segments it plans like any other moves.
+    if (s_IsBBLPrinter && m_flavor != gcfKlipper) {
+        const auto tangent = [clockwise](const Vec3d& radial) {
+            return Vec3f(clockwise ? Vec3f(radial.y(), -radial.x(), 0.0f) : Vec3f(-radial.y(), radial.x(), 0.0f)).normalized();
+        };
+        m_smooth_arc = SmoothArc{ float(arc.start_radius()), tangent(rel_arc_start), tangent(rel_arc_end), true, false };
+    }
+
     auto internal_only_g1_line = [this](const AxisCoords& target, bool has_z, const std::optional<float>& feedrate,
         const std::optional<float>& extrusion, const std::optional<unsigned int>& remaining_internal_g1_lines = std::nullopt) {
           std::array<std::optional<double>, 4> g1_axes = { target[X], target[Y], std::nullopt, std::nullopt };
@@ -6267,7 +6305,11 @@ void GCodeProcessor::process_G2_G3(const GCodeReader::GCodeLine& line, bool cloc
               g1_axes[E] = target[E];
           if (feedrate.has_value())
               g1_feedrate = (double)*feedrate / MMMIN_TO_MMSEC;
+          if (m_smooth_arc)
+              m_smooth_arc->last_chord = !remaining_internal_g1_lines.has_value();
           process_G1(g1_axes, g1_feedrate, G1DiscretizationOrigin::G2G3, remaining_internal_g1_lines);
+          if (m_smooth_arc)
+              m_smooth_arc->first_chord = false;
     };
 
     if (m_flavor == gcfMarlinFirmware) {
@@ -6404,6 +6446,8 @@ void GCodeProcessor::process_G2_G3(const GCodeReader::GCodeLine& line, bool cloc
         m_start_position = m_end_position; // this is required because we are skipping the call to process_gcode_line()
         internal_only_g1_line(adjust_target(end_position, prev_target), arc.delta_z() != 0.0, (segments == 1) ? feedrate : std::nullopt, extrusion);
     }
+
+    m_smooth_arc.reset();
 
     // Internal linearized arc segments inherit the arc's starting certainty.
     // Only the original absolute command may establish a newly known endpoint.

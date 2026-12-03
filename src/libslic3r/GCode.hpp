@@ -242,6 +242,7 @@ public:
         //m_volumetric_speed(0),
         m_last_pos_defined(false),
         m_last_extrusion_role(erNone),
+        m_last_notgapfill_extrusion_role(erNone),
         m_last_width(0.0f),
 #if ENABLE_GCODE_VIEWER_DATA_CHECKING
         m_last_mm3_per_mm(0.0),
@@ -425,6 +426,8 @@ protected:
 
         bool is_open() const { return f; }
         bool is_error() const;
+        // The OS error of the first failed write or flush, empty if none.
+        std::string last_error() const;
 
         void flush();
         void close();
@@ -444,6 +447,7 @@ protected:
     private:
         FILE *f = nullptr;
         GCodeProcessor &m_processor;
+        int m_write_errno = 0;
     };
 
     // Virtual hooks for belt printer subclass (BeltGCode).

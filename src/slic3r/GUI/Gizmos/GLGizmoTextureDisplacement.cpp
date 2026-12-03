@@ -673,11 +673,10 @@ void GLGizmoTextureDisplacement::render_painter_gizmo()
 
     // Once anything is painted, m_preview_glmodel holds the true displaced result (same algorithm
     // Bake uses). The untouched original topology (what render_triangles() draws) coincides exactly
-    // with it everywhere except the displaced area, so both can be drawn: the real preview geometry
-    // first, then the selectors' highlight with a small depth bias so it wins the depth test on the
+    // with it everywhere except the displaced area, so both can be drawn: the real preview geometry,
+    // and the selectors' highlight with a small depth bias so it wins the depth test on the
     // coincident surface. Where the surface has actually been displaced, the raised preview geometry
-    // legitimately occludes the flat highlight - that visible relief is itself the "this is painted"
-    // indicator in that area.
+    // stands in front of the flat highlight, so during a stroke it is drawn see-through.
     //
     // The shaded preview never actually moves geometry (it only shades), so its depth is identical to
     // the highlight's *everywhere*: the depth-biased opaque highlight would win the depth test across the
@@ -756,13 +755,18 @@ void GLGizmoTextureDisplacement::render_painter_gizmo()
         render_triangles(selection, previewed);
         textured_selector_drawn = false;
     } else if (use_true_preview) {
-        render_preview_mesh();
+        // While painting, draw preview see-through and after highlight, which existing relief would otherwise hide
+        const bool see_through = is_painting() && m_debug_stage < 0;
+        if (!see_through)
+            render_preview_mesh();
         glsafe(::glEnable(GL_POLYGON_OFFSET_FILL));
         glsafe(::glPolygonOffset(-1.0f, -1.0f));
         // Without paint feedback, only the parts with no preview over them: render_preview_mesh() draws
         // the rest.
         render_triangles(selection, paint_feedback ? std::vector<const ModelVolume *>{} : previewed);
         glsafe(::glDisable(GL_POLYGON_OFFSET_FILL));
+        if (see_through)
+            render_preview_mesh(0.35f);
         textured_selector_drawn = paint_feedback;
     } else {
         // render_triangles() *is* the model in a painter gizmo (it draws every model-part volume with the
@@ -864,6 +868,16 @@ bool GLGizmoTextureDisplacement::on_mouse(const wxMouseEvent &mouse_event)
                     mouse_event.LeftUp() || mouse_event.RightUp()))
         m_paint_overlay_dirty = true;
     return handled;
+}
+
+bool GLGizmoTextureDisplacement::gizmo_event(SLAGizmoEventType action, const Vec2d &mouse_position, bool shift_down, bool alt_down, bool control_down)
+{
+    // No brush is shown in these modes, so Ctrl + wheel has nothing to resize: let the canvas zoom.
+    if ((m_seam_edit_mode || m_adjust_texture_mode) &&
+        (action == SLAGizmoEventType::MouseWheelUp || action == SLAGizmoEventType::MouseWheelDown))
+        return false;
+
+    return GLGizmoPainterBase::gizmo_event(action, mouse_position, shift_down, alt_down, control_down);
 }
 
 bool GLGizmoTextureDisplacement::on_mouse_seam(const wxMouseEvent &mouse_event)
@@ -1256,7 +1270,7 @@ void GLGizmoTextureDisplacement::render_seam_overlay()
     shader->stop_using();
 }
 
-void GLGizmoTextureDisplacement::render_preview_mesh()
+void GLGizmoTextureDisplacement::render_preview_mesh(float alpha)
 {
     const ModelObject *mo = m_c->selection_info()->model_object();
     if (mo == nullptr)
@@ -1271,6 +1285,11 @@ void GLGizmoTextureDisplacement::render_preview_mesh()
     const Camera      &camera          = wxGetApp().plater()->get_camera();
     const Transform3d &view_matrix     = camera.get_view_matrix();
 
+    const auto faded = [alpha](ColorRGBA color) {
+        color.a(color.a() * alpha);
+        return color;
+    };
+
     shader->start_using();
     // Each part is drawn through its own matrix: a multibody object's parts sit in different places
     // inside the object, so one matrix for all of them would pile every preview onto the first part.
@@ -1284,22 +1303,43 @@ void GLGizmoTextureDisplacement::render_preview_mesh()
                                             trafo_matrix.matrix().block(0, 0, 3, 3).inverse().transpose();
         shader->set_uniform("view_normal_matrix", view_normal_matrix);
         if (runs.empty()) {
+            const ColorRGBA own = model.get_color();
+            model.set_color(faded(own));
             model.render();
+            model.set_color(own);
         } else {
             // set_color() writes the uniform the shader reads, so one call per group is all the
             // per-triangle colour this needs.
             for (const PreviewColorRun &run : runs) {
-                model.set_color(run.color);
+                model.set_color(faded(run.color));
                 model.render(run.range, shader);
             }
         }
     };
+    const auto draw_all = [&]() {
+        if (const ModelVolume *owner = texture_volume(); owner != nullptr)
+            draw(*owner, m_preview_glmodel, m_preview_color_runs);
+        for (const std::unique_ptr<PartPreview> &preview : m_part_previews)
+            if (const ModelVolume *part = preview_part(*preview); part != nullptr)
+                draw(*part, preview->glmodel, preview->color_runs);
+    };
 
-    if (const ModelVolume *owner = texture_volume(); owner != nullptr)
-        draw(*owner, m_preview_glmodel, m_preview_color_runs);
-    for (const std::unique_ptr<PartPreview> &preview : m_part_previews)
-        if (const ModelVolume *part = preview_part(*preview); part != nullptr)
-            draw(*part, preview->glmodel, preview->color_runs);
+    GLint depth_func = GL_LESS;
+    if (alpha < 1.f) {
+        // Depth only first, so overlapping relief blends as one layer whatever the triangle order.
+        glsafe(::glGetIntegerv(GL_DEPTH_FUNC, &depth_func));
+        glsafe(::glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE));
+        draw_all();
+        glsafe(::glDepthFunc(GL_LEQUAL));
+        // No alpha writes: destination alpha stays 1, so a compositor (Wayland) does not see the
+        // canvas as transparent here.
+        glsafe(::glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_FALSE));
+    }
+    draw_all();
+    if (alpha < 1.f) {
+        glsafe(::glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE));
+        glsafe(::glDepthFunc(GLenum(depth_func)));
+    }
     shader->stop_using();
 }
 
@@ -4349,17 +4389,31 @@ void GLGizmoTextureDisplacement::import_custom_texture(TextureDisplacementLayer 
                          wxFD_OPEN | wxFD_FILE_MUST_EXIST);
     if (dialog.ShowModal() != wxID_OK)
         return;
+    std::string error;
+    if (!import_texture(layer, into_u8(dialog.GetPath()), error))
+        show_error(nullptr, error);
+}
 
+bool GLGizmoTextureDisplacement::import_texture(TextureDisplacementLayer &layer, const std::string &path, std::string &error)
+{
     // Converts to the 8-bit grayscale PNG the bake code understands and copies it into the user's
     // own texture folder, so it stays available for later models (and survives an app update, which
     // rewrites the shipped folder wholesale).
-    std::string                              error;
-    const std::optional<TextureLibraryEntry> entry = import_texture_to_library(into_u8(dialog.GetPath()), error);
-    if (!entry) {
-        show_error(nullptr, error);
-        return;
-    }
+    const std::optional<TextureLibraryEntry> entry = import_texture_to_library(path, error);
+    if (!entry)
+        return false;
     set_layer_texture(layer, *entry);
+    return true;
+}
+
+bool GLGizmoTextureDisplacement::import_texture(const std::string &path, std::string &error)
+{
+    TextureDisplacementLayer *layer = active_layer();
+    if (layer == nullptr) {
+        error = "There is no active layer to put the texture on; add a layer first";
+        return false;
+    }
+    return import_texture(*layer, path, error);
 }
 
 void GLGizmoTextureDisplacement::ease_wheel_scroll(float &target, float &applied)
@@ -4581,6 +4635,7 @@ void GLGizmoTextureDisplacement::render_texture_library_popup(const ImVec2 &pane
             } else {
                 clicked = ImGui::Button("?", ImVec2(tile, tile));
             }
+            m_imgui->record_named_item(entry->name);
             if (removable)
                 ImGui::SetItemAllowOverlap(); // the remove button drawn over its corner takes its own clicks
             const ImVec2 a       = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
@@ -4602,6 +4657,7 @@ void GLGizmoTextureDisplacement::render_texture_library_popup(const ImVec2 &pane
                 const ImVec2 c(b.x - r - 2.f, a.y + r + 2.f);
                 ImGui::SetCursorScreenPos(ImVec2(c.x - r, c.y - r));
                 const bool remove_clicked = ImGui::InvisibleButton("##remove", ImVec2(2.f * r, 2.f * r));
+                m_imgui->record_named_item("Remove " + entry->name);
                 const bool hot            = ImGui::IsItemHovered();
                 dl->AddCircleFilled(c, r, hot ? IM_COL32(214, 72, 64, 235) : IM_COL32(0, 0, 0, 170));
                 const float k = 0.42f * r;
@@ -4929,6 +4985,11 @@ void GLGizmoTextureDisplacement::close_image_adjust()
         rebuild_preview();
         m_parent.set_as_dirty();
     }
+}
+
+bool GLGizmoTextureDisplacement::is_busy() const
+{
+    return !m_adjust_preview_source.empty() && (m_adjust_preview_job.valid() || m_adjust != m_adjust_preview_shown);
 }
 
 void GLGizmoTextureDisplacement::update_image_adjust_preview()
@@ -7148,6 +7209,7 @@ void GLGizmoTextureDisplacement::on_render_input_window(float x, float y, float 
         } else {
             clicked = ImGui::Button(label.ToUTF8().data(), ImVec2(0.f, sz)); // the control is never lost to a missing icon
         }
+        m_imgui->record_named_item(into_u8(label), "toggle", active ? 1 : 0);
         ImGui::GetWindowDrawList()->AddRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(),
                                             ImGui::GetColorU32(active ? orca : col_frame), style.FrameRounding);
         ImGui::PopStyleColor(na ? 3 : 1);
@@ -7173,6 +7235,7 @@ void GLGizmoTextureDisplacement::on_render_input_window(float x, float y, float 
         } else {
             clicked = ImGui::Button(label.ToUTF8().data(), ImVec2(0.f, sz));
         }
+        m_imgui->record_named_item(into_u8(label));
         ImGui::PopStyleColor();
         ImGui::PopStyleVar();
         ImGui::PopID();
@@ -7750,6 +7813,8 @@ void GLGizmoTextureDisplacement::on_render_input_window(float x, float y, float 
                 } else if (ImGui::Button("?##thumb", ImVec2(frame_h, frame_h))) {
                     open_picker(layer.slot);
                 }
+                // Named by position for automation: texture names repeat ("heightmap (2)").
+                m_imgui->record_named_item("Layer " + std::to_string(li + 1) + " image");
                 hover_tip(_u8L("Pick a different image for this layer. The paint, depth and tiling stay as they are."));
                 {
                     // The teal outline on the thumbnail is what marks this card as the layer being painted.
@@ -8240,6 +8305,7 @@ void GLGizmoTextureDisplacement::on_render_input_window(float x, float y, float 
             const float  row_w = content_rx - p0.x;
             if (ImGui::InvisibleButton("##row", ImVec2(row_w, row_h)))
                 activate_slot = layer.slot;
+            m_imgui->record_named_item("Layer " + std::to_string(li + 1));
             const bool row_hovered = ImGui::IsItemHovered();
             ImGui::SetItemAllowOverlap(); // the row's own buttons, submitted after it, still take their clicks
             drop_target(li, layer.slot, p0, ImVec2(p0.x + row_w, p0.y + row_h));
@@ -8268,6 +8334,7 @@ void GLGizmoTextureDisplacement::on_render_input_window(float x, float y, float 
             } else if (ImGui::Button("?##thumb", ImVec2(th, th))) {
                 open_picker(layer.slot);
             }
+            m_imgui->record_named_item("Layer " + std::to_string(li + 1) + " image");
             hover_tip(_u8L("Pick a different image for this layer. The paint, depth and tiling stay as they are."));
             ImGui::SameLine();
 
