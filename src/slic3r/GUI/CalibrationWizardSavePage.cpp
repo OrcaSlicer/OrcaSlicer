@@ -130,6 +130,23 @@ static int get_result_tray_id(const PACalibResult &result, MachineObject *obj)
     return obj->GetFilaSystem()->GetTrayIdByAmsSlotId(result.ams_id, result.slot_id);
 }
 
+// On a rack (H3C) one filament is often calibrated on several hotends, so name each result after its hotend:
+// "Polymaker PETG 0.4 N1", "Polymaker PETG 0.6 HF N4". Empty when the slot did not feed a rack hotend.
+static std::string get_rack_default_name(const CaliPresetInfo &info)
+{
+    if (info.nozzle_pos_id < 0x10)
+        return {};
+    const bool high_flow = info.nozzle_volume_type == NozzleVolumeType::nvtHighFlow ||
+                           info.nozzle_volume_type == NozzleVolumeType::nvtTPUHighFlow ||
+                           info.nozzle_volume_type == NozzleVolumeType::nvtE3DHighFlow;
+    std::string name = get_default_name(from_u8(info.name), CalibMode::Calib_PA_Line).ToUTF8().data();
+    name += " " + wxString::Format("%g", info.nozzle_diameter).ToStdString();
+    if (high_flow)
+        name += " HF";
+    name += " N" + std::to_string((info.nozzle_pos_id & 0x0f) + 1);
+    return name;
+}
+
 // A column's title: the slot, and on a rack (H3C) the hotend that slot fed, since the result belongs to the hotend.
 static wxString get_result_title(int tray_id, MachineObject* obj)
 {
@@ -336,6 +353,10 @@ void CaliPASaveAutoPanel::sync_cali_result(const std::vector<PACalibResult>& cal
         preset_names.push_back({ info.tray_id, info.name });
     }
     preset_names = default_naming(preset_names);
+    for (size_t i = 0; i < preset_names.size(); ++i) {
+        if (std::string rack_name = get_rack_default_name(m_obj->selected_cali_preset[i]); !rack_name.empty())
+            preset_names[i].second = std::move(rack_name);
+    }
 
     std::vector<PACalibResult> sorted_cali_result = cali_result;
     std::sort(sorted_cali_result.begin(), sorted_cali_result.end(), [](const PACalibResult &left, const PACalibResult& right) {
