@@ -1,4 +1,3 @@
-#include <algorithm>
 #include <array>
 #include <charconv>
 #include <cstddef>
@@ -291,15 +290,6 @@ DevAms* DevFilaSystem::GetAmsById(const std::string& ams_id) const
     }
 
     return nullptr;
-}
-
-bool DevFilaSystem::HasSlotBoundHotends() const
-{
-    // The P3C (N11) is checked by model too, so the answer holds while no AMS-3P is reported.
-    if (m_owner && m_owner->printer_type == "N11")
-        return true;
-    return std::any_of(amsList.begin(), amsList.end(),
-                       [](const auto& item) { return item.second && item.second->GetAmsType() == DevAmsType::ZMULTI_B; });
 }
 
 DevAmsTray* DevFilaSystem::GetAmsTray(const std::string& ams_id, const std::string& tray_id) const

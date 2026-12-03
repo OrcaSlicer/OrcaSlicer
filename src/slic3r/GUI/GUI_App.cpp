@@ -5413,8 +5413,7 @@ void GUI_App::load_gcode(wxWindow* parent, wxString& input_file) const
 
 wxString GUI_App::transition_tridid(int trid_id) const
 {
-    // AMS-3P slot N feeds rack hotend N directly, so the slot is labelled by that shared number, as
-    // Bambu Studio does. "AMS-3P-N" did not fit the 48 px mapping item and was cut to "AMS-3P-".
+    // AMS-3P slot N feeds rack hotend N; label it by that shared number.
     if (trid_id >= AMS_3P_TRAY_INDEX_OFFSET && trid_id < AMS_3P_TRAY_INDEX_OFFSET + 7)
         return wxString::Format("%d", trid_id - AMS_3P_TRAY_INDEX_OFFSET + 1);
 

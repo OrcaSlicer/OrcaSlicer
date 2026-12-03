@@ -2048,9 +2048,9 @@ MappingContainer::MappingContainer(wxWindow *parent, const wxString &ams_type, i
     }
     else
     {
-        ams_mapping_item_container = create_scaled_bitmap("ams_mapping_container_4", this, 82);
-        // Units with more than four slots (AMS-3P: 7) need room for every slot; a fixed 4-slot
-        // width clipped slots 5+ out of the mapping popup. Width formula follows Bambu Studio.
+        // Units with more than 4 slots (AMS-3P: 7) get a wider, hand-drawn frame (see doRender).
+        if (slots_num <= 4)
+            ams_mapping_item_container = create_scaled_bitmap("ams_mapping_container_4", this, 82);
         const int width = slots_num > 4 ? slots_num * 54 + 20 : 230;
         SetMinSize(wxSize(FromDIP(width), FromDIP(82)));
         SetMaxSize(wxSize(FromDIP(width), FromDIP(82)));
@@ -2102,10 +2102,9 @@ void MappingContainer::render(wxDC& dc)
 
 void MappingContainer::doRender(wxDC& dc)
 {
+    const wxSize size = GetSize();
     if (m_slots_num > 4) {
-        // The container artwork is a fixed 4-slot bitmap; draw the same frame (grey border with
-        // a grey label strip at the bottom) at the wider size instead of clipping or stretching it.
-        const wxSize size = GetSize();
+        // Same frame as ams_mapping_container_4.svg: grey border, grey label strip at the bottom.
         const double radius = FromDIP(3);
         dc.SetPen(*wxTRANSPARENT_PEN);
         dc.SetBrush(wxBrush(wxColour("#AAAAAA")));
@@ -2117,7 +2116,6 @@ void MappingContainer::doRender(wxDC& dc)
     }
 
     dc.SetFont(::Label::Head_11);
-    auto size   = GetSize();
     auto extent = dc.GetTextExtent(m_ams_type);
     dc.SetTextForeground(wxColour("#F1F1F1"));
     dc.DrawText(m_ams_type, FromDIP(10), size.GetHeight() - extent.GetHeight());
