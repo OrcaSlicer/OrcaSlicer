@@ -8346,6 +8346,7 @@ Plater::priv::priv(Plater *q, MainFrame *main_frame)
         view3D_canvas->Bind(EVT_GLTOOLBAR_CUT, [q](SimpleEvent&) { q->cut_selection_to_clipboard(); });
         view3D_canvas->Bind(EVT_GLTOOLBAR_COPY, [q](SimpleEvent&) { q->copy_selection_to_clipboard(); });
         view3D_canvas->Bind(EVT_GLTOOLBAR_PASTE, [q](SimpleEvent&) { q->paste_from_clipboard(); });
+        view3D_canvas->Bind(EVT_GLTOOLBAR_PASTE_IN_PLACE, [q](SimpleEvent&) { q->paste_from_clipboard(true); });
         view3D_canvas->Bind(EVT_GLTOOLBAR_LAYERSEDITING, &priv::on_action_layersediting, this);
         //BBS: add clone
         view3D_canvas->Bind(EVT_GLTOOLBAR_CLONE, [q](SimpleEvent&) { q->clone_selection(); });
@@ -23532,18 +23533,18 @@ void Plater::copy_selection_to_clipboard()
         p->view3D->get_canvas3d()->get_selection().copy_to_clipboard();
 }
 
-void Plater::paste_from_clipboard()
+void Plater::paste_from_clipboard(bool paste_in_place)
 {
     if (!can_paste_from_clipboard())
         return;
 
-    Plater::TakeSnapshot snapshot(this, "Paste From Clipboard");
+    Plater::TakeSnapshot snapshot(this, paste_in_place ? "Paste in Place" : "Paste From Clipboard");
 
     // At first try to paste values from the ObjectList's clipboard
     // to check if Settings or Layers were copied
     // and then paste from the 3DCanvas's clipboard if not
     if (!p->sidebar->obj_list()->paste_from_clipboard())
-        p->view3D->get_canvas3d()->get_selection().paste_from_clipboard();
+        p->view3D->get_canvas3d()->get_selection().paste_from_clipboard(paste_in_place);
 }
 
 //BBS: add clone

@@ -2192,7 +2192,7 @@ void Selection::copy_to_clipboard()
     m_clipboard.set_mode(m_mode);
 }
 
-void Selection::paste_from_clipboard()
+void Selection::paste_from_clipboard(bool paste_in_place)
 {
     if (!m_valid || m_clipboard.is_empty())
         return;
@@ -2209,7 +2209,7 @@ void Selection::paste_from_clipboard()
     case Instance:
     {
         if (m_mode == Instance)
-            paste_objects_from_clipboard();
+            paste_objects_from_clipboard(paste_in_place);
 
         break;
     }
@@ -3324,7 +3324,7 @@ void Selection::paste_volumes_from_clipboard()
 #endif /* _DEBUG */
 }
 
-void Selection::paste_objects_from_clipboard()
+void Selection::paste_objects_from_clipboard(bool paste_in_place)
 {
 #ifdef _DEBUG
     check_model_ids_validity(*m_model);
@@ -3346,7 +3346,8 @@ void Selection::paste_objects_from_clipboard()
             if (!bb.defined)
                 continue;
             bbox_all.merge(bb);
-            footprints.emplace_back(Vec2d(bb.min.x(), bb.min.y()), Vec2d(bb.max.x(), bb.max.y()));
+            if (!paste_in_place)
+                footprints.emplace_back(Vec2d(bb.min.x(), bb.min.y()), Vec2d(bb.max.x(), bb.max.y()));
         }
     }
     if (!bbox_all.defined)
@@ -3368,25 +3369,31 @@ void Selection::paste_objects_from_clipboard()
         }
     }
 
-    // Determine spacing, steps, and per-instance footprints relative to bbox_all.center()
-    const double arrange_spacing = wxGetApp().plater()->canvas3D()->get_arrange_settings().distance;
-    const double spacing         = arrange_spacing > 0.0 ? arrange_spacing : 1.0;
-    const Vec2f step(bbox_all.size()(0) + spacing, bbox_all.size()(1) + spacing);
-    const Vec2d center_2d(bbox_all.center().x(), bbox_all.center().y());
-    const Vec2d margin(0.5 * spacing, 0.5 * spacing);
-    for (BoundingBoxf &fp : footprints) {
-        fp.min = fp.min - center_2d - margin;
-        fp.max = fp.max - center_2d + margin;
-    }
+    Vec3d delta = Vec3d::Zero();
+    if (paste_in_place || m_model->objects.empty()) {
+        // Paste at the same relative position as on the source plate
+        delta = Vec3d(start_point.x() - bbox_all.center().x(),
+                      start_point.y() - bbox_all.center().y(),
+                      0.0);
+    } else {
+        // Determine spacing, steps, and per-instance footprints relative to bbox_all.center()
+        const double arrange_spacing = wxGetApp().plater()->canvas3D()->get_arrange_settings().distance;
+        const double spacing         = arrange_spacing > 0.0 ? arrange_spacing : 1.0;
+        const Vec2f step(bbox_all.size()(0) + spacing, bbox_all.size()(1) + spacing);
+        const Vec2d center_2d(bbox_all.center().x(), bbox_all.center().y());
+        const Vec2d margin(0.5 * spacing, 0.5 * spacing);
+        for (BoundingBoxf &fp : footprints) {
+            fp.min = fp.min - center_2d - margin;
+            fp.max = fp.max - center_2d + margin;
+        }
 
-    // Determine the nearest empty cell to place the new objects
-    const Vec2f empty_cell  = m_model->objects.empty()
-        ? Vec2f(start_point(0), start_point(1))
-        : wxGetApp().plater()->canvas3D()->get_nearest_empty_cell(
-              {start_point(0), start_point(1)}, step, true, {}, footprints, nullptr);
-    const Vec3d delta(empty_cell.x() - bbox_all.center().x(),
+        // Determine the nearest empty cell to place the new objects
+        const Vec2f empty_cell = wxGetApp().plater()->canvas3D()->get_nearest_empty_cell(
+            {start_point(0), start_point(1)}, step, true, {}, footprints, nullptr);
+        delta = Vec3d(empty_cell.x() - bbox_all.center().x(),
                       empty_cell.y() - bbox_all.center().y(),
                       0.0);
+    }
 
     // Execute the paste operation for each object 
     for (const ModelObject *src_object : src_objects) {

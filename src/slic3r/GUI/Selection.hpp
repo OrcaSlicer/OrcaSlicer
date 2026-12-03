@@ -408,7 +408,7 @@ public:
     //BBS
     void cut_to_clipboard();
     void copy_to_clipboard();
-    void paste_from_clipboard();
+    void paste_from_clipboard(bool paste_in_place = false);
     //BBS get selected object instance lists
     std::set<std::pair<int, int>> get_selected_object_instances();
 
@@ -473,7 +473,7 @@ private:
     bool is_from_fully_selected_instance(unsigned int volume_idx) const;
 
     void paste_volumes_from_clipboard();
-    void paste_objects_from_clipboard();
+    void paste_objects_from_clipboard(bool paste_in_place = false);
 
     void transform_instance_relative(GLVolume& volume, const VolumeCache& volume_data, TransformationType transformation_type,
         const Transform3d& transform, const Vec3d& world_pivot);

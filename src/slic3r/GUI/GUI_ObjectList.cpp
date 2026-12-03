@@ -1792,6 +1792,11 @@ void ObjectList::paste()
     wxPostEvent((wxEvtHandler*)wxGetApp().plater()->canvas3D()->get_wxglcanvas(), SimpleEvent(EVT_GLTOOLBAR_PASTE));
 }
 
+void ObjectList::paste_in_place()
+{
+    wxPostEvent((wxEvtHandler*)wxGetApp().plater()->canvas3D()->get_wxglcanvas(), SimpleEvent(EVT_GLTOOLBAR_PASTE_IN_PLACE));
+}
+
 void ObjectList::cut()
 {
     wxPostEvent((wxEvtHandler*)wxGetApp().plater()->canvas3D()->get_wxglcanvas(), SimpleEvent(EVT_GLTOOLBAR_CUT));
@@ -1910,6 +1915,7 @@ bool ObjectList::dispatch_shortcut(Shortcut shortcut)
     case Shortcut::SelectAll:       select_item_all_children(); break;
     case Shortcut::Copy:            copy(); break;
     case Shortcut::Paste:           paste(); break;
+    case Shortcut::PasteInPlace:    paste_in_place(); break;
     case Shortcut::Cut:             cut(); break;
     case Shortcut::Undo:            undo(); break;
     case Shortcut::Redo:            redo(); break;

@@ -4989,9 +4989,10 @@ bool GLCanvas3D::handle_shortcut(const KeyChord& chord)
         if (!painting && !m_layers_editing.is_enabled())
             post_event(SimpleEvent(EVT_GLCANVAS_SELECT_ALL));
         break;
-    case Shortcut::Copy:  if (!painting) post_event(SimpleEvent(EVT_GLTOOLBAR_COPY)); break;
-    case Shortcut::Paste: if (!painting) post_event(SimpleEvent(EVT_GLTOOLBAR_PASTE)); break;
-    case Shortcut::Cut:   if (!painting) post_event(SimpleEvent(EVT_GLTOOLBAR_CUT)); break;
+    case Shortcut::Copy:         if (!painting) post_event(SimpleEvent(EVT_GLTOOLBAR_COPY)); break;
+    case Shortcut::Paste:        if (!painting) post_event(SimpleEvent(EVT_GLTOOLBAR_PASTE)); break;
+    case Shortcut::PasteInPlace: if (!painting) post_event(SimpleEvent(EVT_GLTOOLBAR_PASTE_IN_PLACE)); break;
+    case Shortcut::Cut:          if (!painting) post_event(SimpleEvent(EVT_GLTOOLBAR_CUT)); break;
     case Shortcut::Undo:  if (can_edit) post_event(SimpleEvent(EVT_GLCANVAS_UNDO)); break;
     case Shortcut::Redo:  if (can_edit) post_event(SimpleEvent(EVT_GLCANVAS_REDO)); break;
     case Shortcut::DeleteSelected:
