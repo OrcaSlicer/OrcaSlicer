@@ -1,6 +1,7 @@
 #ifndef slic3r_OG_CustomCtrl_hpp_
 #define slic3r_OG_CustomCtrl_hpp_
 
+#include <string>
 #include <wx/panel.h>
 #include <wx/gdicmn.h>
 #include <wx/dc.h>

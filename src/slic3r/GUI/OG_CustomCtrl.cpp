@@ -6,6 +6,7 @@
 #include "GUI_App.hpp"
 #include "MsgDialog.hpp"
 
+#include <slic3r/GUI/CustomHitTargets.hpp>
 #include <wx/gdicmn.h>
 #include <wx/panel.h>
 #include <wx/stattext.h>
