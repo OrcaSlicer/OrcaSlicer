@@ -3446,9 +3446,11 @@ void GLCanvas3D::_render_frame(bool scene_dirty, bool only_init)
             right_margin = SLIDER_RIGHT_MARGIN * scale_factor * GCODE_VIEWER_SLIDER_SCALE;
             bottom_margin = SLIDER_BOTTOM_MARGIN * scale_factor * GCODE_VIEWER_SLIDER_SCALE;
         }
+        GLGizmoBase::NotificationObstacle obstacle;
         if (const GLGizmoBase *gizmo = m_gizmos.get_current(); gizmo != nullptr)
-            right_margin += gizmo->notification_right_margin();
-        wxGetApp().plater()->get_notification_manager()->render_notifications(*this, get_overlay_window_width(), bottom_margin, right_margin);
+            obstacle = gizmo->notification_obstacle();
+        wxGetApp().plater()->get_notification_manager()->render_notifications(*this, get_overlay_window_width(), bottom_margin, right_margin,
+                                                                              obstacle.margin, obstacle.clear_below);
         wxGetApp().plater()->get_dailytips()->render();
     }
     m_frame_profiler.mark("notifications");

@@ -217,14 +217,21 @@ bool GLGizmoTextureDisplacement::on_is_activable() const
     return m_parent.get_canvas_type() != GLCanvas3D::CanvasAssembleView && GLGizmoPainterBase::on_is_activable();
 }
 
-float GLGizmoTextureDisplacement::notification_right_margin() const
+GLGizmoBase::NotificationObstacle GLGizmoTextureDisplacement::notification_obstacle() const
 {
-    // Docked over the 3D view, the panel runs most of its height down the right edge, and the
-    // notifications in the bottom-right corner covered its Bake and Close.
+    // Docked over the 3D view, the panel runs down the right edge, and the notifications in the
+    // bottom-right corner covered its Bake and Close. They move left of it only where they would
+    // cover it: not when their column (25 lines wide, as NotificationManager makes it) fits to the
+    // panel's right, and not below a panel short enough to end above them.
     if (get_state() != On || m_panel_place != PanelPlace::Overlay || m_tooltip_anchor_max.x <= m_tooltip_anchor_min.x)
-        return 0.f;
-    const float canvas_w = float(m_parent.get_canvas_size().get_width());
-    return std::max(0.f, canvas_w - m_tooltip_anchor_min.x);
+        return {};
+    const Size  canvas   = m_parent.get_canvas_size();
+    const float canvas_w = float(canvas.get_width());
+    const float column_w = ImGui::GetTextLineHeight() * 25.f + 20.f;
+    if (canvas_w - m_tooltip_anchor_max.x >= column_w)
+        return {};
+    return { std::max(0.f, canvas_w - m_tooltip_anchor_min.x),
+             std::max(0.f, float(canvas.get_height()) - m_tooltip_anchor_max.y) };
 }
 
 void GLGizmoTextureDisplacement::on_shutdown()
@@ -4427,8 +4434,10 @@ void GLGizmoTextureDisplacement::on_render_input_window(float x, float y, float 
             hover_tip(_u8L("Closes the tool without baking. Your paint, layers and settings stay with the model."));
         }
 
-        // What Bake will produce, and which layers it will skip.
-        if (mv != nullptr) {
+        // What Bake will produce, and which layers it will skip. Not in the Image tool: a picture's
+        // plate is built for it, so its triangle count is nothing anyone decides on, and the line only
+        // took room under Bake.
+        if (mv != nullptr && !m_chroma_mode) {
             const std::string base_count = base_k > 0 ? Slic3r::format(_u8L("%1% k"), base_k) :
                                                         std::to_string(base_facets);
             const unsigned    base_n     = base_k > 0 ? unsigned(base_k) * 1000 : unsigned(base_facets);

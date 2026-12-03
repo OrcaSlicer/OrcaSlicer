@@ -838,7 +838,7 @@ private:
     std::array<bool, TEXTURE_DISPLACEMENT_MAX_LAYERS> m_chroma_auto_solved{};
     void     chroma_reset_object_state();
 public:
-    float notification_right_margin() const override;
+    NotificationObstacle notification_obstacle() const override;
 private:
     // One undo step per edit of the stack, taken with the stack as it was before the edit: the card's
     // controls change the stack directly, so without this the first Ctrl+Z after an edit went past it
@@ -853,6 +853,14 @@ private:
     // The Suggest colors window, open per picture, and whether it has just been opened (it takes focus).
     std::array<bool, TEXTURE_DISPLACEMENT_MAX_LAYERS> m_chroma_suggest_open{};
     bool m_chroma_suggest_appearing = false;
+    // The Measure window, open for one band of one picture (slot and band index, -1 when closed), and
+    // whether it has just been opened.
+    int  m_chroma_measure_slot      = -1;
+    int  m_chroma_measure_band      = -1;
+    bool m_chroma_measure_appearing = false;
+    // The window both of them are drawn in, beside the panel; see the definition.
+    bool chroma_side_window_begin(const char *id, const std::string &title, bool &open, bool &appearing);
+    void chroma_side_window_end();
     // Which parts of the Image tool's card are folded away: where the picture goes, the before and after,
     // and the steps. For the session, and the same for every picture.
     enum ChromaFold { ChromaFoldPlace = 0, ChromaFoldPicture, ChromaFoldSteps, ChromaFoldCount };

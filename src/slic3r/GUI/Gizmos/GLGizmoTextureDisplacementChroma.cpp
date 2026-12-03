@@ -2193,6 +2193,9 @@ void GLGizmoTextureDisplacement::chroma_reset_object_state()
         m_chroma_auto_solved[i]  = false;
     }
     m_chroma_suggest_appearing = false;
+    m_chroma_measure_slot      = -1;
+    m_chroma_measure_band      = -1;
+    m_chroma_measure_appearing = false;
     m_chroma_rebake_pending    = false;
     m_chroma_edit_snapshotted  = false;
     m_chroma_diag_slot         = -1;
@@ -3098,19 +3101,65 @@ static void chroma_draw_cross(ImDrawList *dl, const ImVec2 &c, float a, ImU32 co
     dl->AddLine(ImVec2(c.x - a, c.y + a), ImVec2(c.x + a, c.y - a), col, 1.6f);
 }
 
-// A popup of `width` beside the panel rather than over it, its top level with the cursor: a list read
-// against the rows it belongs to must not cover them.
-static void chroma_place_beside_panel(float width, float gap)
+// A window of its own beside the panel, for Suggest colors and Measure: a popup closes on the first
+// click outside it, while both are used by trying one band after another, and a popup cannot be moved
+// off the rows it is read against. It opens beside the panel on whichever side has room, otherwise over
+// it, level with the cursor; it stays inside the view, and its header is the panel's kind: the title in
+// bold and a cross that clears `open`. Called from inside the panel, before anything else is begun;
+// chroma_side_window_end() always follows, whatever this returned.
+bool GLGizmoTextureDisplacement::chroma_side_window_begin(const char *id, const std::string &title, bool &open,
+                                                          bool &appearing)
 {
-    const ImVec2 panel = ImGui::GetWindowPos();
-    ImGui::SetNextWindowPos(ImVec2(std::max(0.f, panel.x - width - gap), ImGui::GetCursorScreenPos().y), ImGuiCond_Always);
-    ImGui::SetNextWindowSize(ImVec2(width, 0.f));
-    // No taller than the canvas: what does not fit scrolls rather than running off the bottom, where
-    // PanelPopup can only move it up so far. A laptop screen is short enough for the suggestions.
-    const float margin = ImGui::GetStyle().DisplaySafeAreaPadding.y;
-    ImGui::SetNextWindowSizeConstraints(ImVec2(width, 0.f),
-                                        ImVec2(width, std::max(1.f, ImGui::GetIO().DisplaySize.y - 2.f * margin)));
+    const float  win_w   = m_imgui->scaled(21.5f);
+    const ImVec2 display = ImGui::GetIO().DisplaySize;
+    const float  margin  = m_imgui->scaled(0.5f);
+    if (appearing) {
+        const ImVec2 panel   = ImGui::GetWindowPos();
+        const ImVec2 panel_s = ImGui::GetWindowSize();
+        float        x       = panel.x - win_w - margin;
+        if (x < margin)
+            x = panel.x + panel_s.x + margin;
+        if (x + win_w > display.x - margin)
+            x = std::max(margin, panel.x + margin);
+        // Level with the button, as high as it has to be to fit: the list is about a third of the
+        // screen tall, and the clamp below keeps it inside afterwards.
+        const float y = std::clamp(ImGui::GetCursorScreenPos().y - 0.3f * display.y, margin,
+                                   std::max(margin, display.y - 0.45f * display.y));
+        ImGui::SetNextWindowPos(ImVec2(x, y), ImGuiCond_Always);
+        ImGui::SetNextWindowFocus();
+        appearing = false;
+    }
+    ImGui::SetNextWindowSizeConstraints(ImVec2(win_w, 0.f), ImVec2(win_w, std::max(1.f, display.y - 2.f * margin)));
+    const bool shown = ImGui::Begin(id, nullptr,
+                                    ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse |
+                                        ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings);
+    // Inside the view, opened or dragged: moved back by what overhangs, on the next frame.
+    const ImVec2 pos  = ImGui::GetWindowPos();
+    const ImVec2 size = ImGui::GetWindowSize();
+    const ImVec2 kept(std::clamp(pos.x, margin, std::max(margin, display.x - size.x - margin)),
+                      std::clamp(pos.y, margin, std::max(margin, display.y - size.y - margin)));
+    if (kept.x != pos.x || kept.y != pos.y)
+        ImGui::SetWindowPos(kept);
+    if (!shown)
+        return false;
+    ImGui::AlignTextToFramePadding();
+    m_imgui->push_bold_font();
+    ImGui::TextUnformatted(title.c_str());
+    m_imgui->pop_bold_font();
+    ImGui::SameLine();
+    const float cross = ImGui::GetFrameHeight();
+    ImGui::SetCursorPosX(ImGui::GetContentRegionMax().x - cross);
+    const ImVec2 cp = ImGui::GetCursorScreenPos();
+    if (ImGui::InvisibleButton("##side_close", ImVec2(cross, cross)))
+        open = false;
+    chroma_draw_cross(ImGui::GetWindowDrawList(), ImVec2(cp.x + 0.5f * cross, cp.y + 0.5f * cross),
+                      std::round(0.22f * cross),
+                      ImGui::IsItemHovered() ? CHROMA_REMOVE_HOT : ImGui::GetColorU32(ImGuiCol_Text));
+    ImGui::Separator();
+    return true;
 }
+
+void GLGizmoTextureDisplacement::chroma_side_window_end() { ImGui::End(); }
 
 // The colour a match of this average difference is said in, or null between the two thresholds.
 static const ImVec4 *chroma_match_col(double mean)
@@ -4131,6 +4180,12 @@ void GLGizmoTextureDisplacement::render_chroma_card(TextureDisplacementLayer &la
                         layer.chroma.bands[size_t(drag) + 1].layers = start[size_t(drag) + 2] - to;
                         start[size_t(drag) + 1]                     = to;
                         chroma_touch(layer.slot);
+                        // Solved while held, not only on release: until it solves, the model shows the
+                        // old height map in the new colours, and letting go then re-fitted the picture
+                        // into something else (the sky jumped from blue back to beige). One solve runs at
+                        // a time and the moves made meanwhile collapse into one more; the swaps are still
+                        // written once, by the settle after release, which finds this solve's key.
+                        chroma_solve_layer(layer, true);
                     }
                 }
                 if (nearest >= 0 || drag >= 0)
@@ -4385,7 +4440,9 @@ void GLGizmoTextureDisplacement::render_chroma_card(TextureDisplacementLayer &la
                                     }
                                 }
                         }
-                        ImGui::OpenPopup("hf_measure_pop");
+                        m_chroma_measure_slot      = layer.slot;
+                        m_chroma_measure_band      = int(bi);
+                        m_chroma_measure_appearing = true;
                     }
                     if (ImGui::IsItemHovered())
                         panel_tooltip(_u8L("Measure this filament's transmission distance by printing a step wedge: a "
@@ -4441,9 +4498,13 @@ void GLGizmoTextureDisplacement::render_chroma_card(TextureDisplacementLayer &la
                 // Beside the panel, not over it, for the same reason the suggestion list is: the wedge
                 // is set up by reading it against the row it belongs to - the filament, its current
                 // number and where that number came from - and a window over the card hides all three.
-                chroma_place_beside_panel(m_imgui->scaled(21.5f), m_imgui->scaled(0.5f));
-                if (PanelPopup popup{"hf_measure_pop"}) {
-                    ImGui::TextDisabled("%s", _u8L("Measure transmission distance").c_str());
+                // A window rather than a popup, so it stays open while the card is used and can be moved.
+                const bool measure_begun = m_chroma_measure_slot == layer.slot && m_chroma_measure_band == int(bi);
+                bool       measure_open  = measure_begun;
+                if (measure_begun &&
+                    chroma_side_window_begin("##hf_measure", _u8L("Measure transmission distance"), measure_open,
+                                             m_chroma_measure_appearing)) {
+                    ImGui::TextDisabled("%s", chroma_filament_label(band.filament).c_str());
                     ImGui::Dummy(ImVec2(1.f, gap_s));
 
                     ImGui::AlignTextToFramePadding();
@@ -4490,7 +4551,7 @@ void GLGizmoTextureDisplacement::render_chroma_card(TextureDisplacementLayer &la
                         // draws from freed memory.
                         const int substrate = m_chroma_wedge_substrate;
                         const int test      = band.filament.filament;
-                        ImGui::CloseCurrentPopup();
+                        measure_open = false;
                         wxGetApp().CallAfter([wedge, substrate, test]() {
                             if (Plater *plater = wxGetApp().plater(); plater != nullptr)
                                 plater->calib_transmission_distance(wedge, substrate, test);
@@ -4523,7 +4584,7 @@ void GLGizmoTextureDisplacement::render_chroma_card(TextureDisplacementLayer &la
                     m_imgui->disabled_begin(measured_td <= 0.f);
                     if (m_imgui->button(_L("Use it"))) {
                         set_td(measured_td);
-                        ImGui::CloseCurrentPopup();
+                        measure_open = false;
                     }
                     m_imgui->disabled_end();
                     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
@@ -4544,7 +4605,7 @@ void GLGizmoTextureDisplacement::render_chroma_card(TextureDisplacementLayer &la
                         const ChromaFilament test     = band.filament;
                         const int            slot_id  = layer.slot;
                         const int            filament = band.filament.filament;
-                        ImGui::CloseCurrentPopup();
+                        measure_open = false;
                         // Modal, so after this frame; and the layer is found again by slot on the other
                         // side, since nothing captured here is safe to hold across the dialog.
                         wxGetApp().CallAfter([this, wedge, base, test, slot_id, filament]() {
@@ -4623,6 +4684,11 @@ void GLGizmoTextureDisplacement::render_chroma_card(TextureDisplacementLayer &la
                                            "measurements beside the ones that ship with OrcaSlicer. A number you set on a "
                                            "preset yourself still beats both, and a number measured for one color is "
                                            "never used for another."));
+                }
+                if (measure_begun) {
+                    chroma_side_window_end();
+                    if (!measure_open)
+                        m_chroma_measure_band = -1;
                 }
 
                 ImGui::EndGroup();
@@ -4744,64 +4810,15 @@ void GLGizmoTextureDisplacement::render_chroma_card(TextureDisplacementLayer &la
                                              distinct, relief),
                               { { "chroma_trim.png" } });
 
-            // A window of its own rather than a popup: a popup closes on the first row clicked, while
-            // suggestions are tried one band after another, and it cannot be moved off the bands it is
-            // read against. It looks like the panel, opens where there is room for it - beside the
-            // panel on whichever side has the space, otherwise over it - and is kept inside the view.
+            // Its own window beside the panel: see chroma_side_window_begin().
             bool       suggest_shown = false;
             const bool suggest_begun = m_chroma_suggest_open[slot];
             if (suggest_begun) {
-                const float  sug_win_w = m_imgui->scaled(21.5f);
-                const ImVec2 display   = ImGui::GetIO().DisplaySize;
-                const float  margin    = m_imgui->scaled(0.5f);
-                if (m_chroma_suggest_appearing) {
-                    const ImVec2 panel   = ImGui::GetWindowPos();
-                    const ImVec2 panel_s = ImGui::GetWindowSize();
-                    float        x       = panel.x - sug_win_w - margin;
-                    if (x < margin)
-                        x = panel.x + panel_s.x + margin;
-                    if (x + sug_win_w > display.x - margin)
-                        x = std::max(margin, panel.x + margin);
-                    // Level with the button, as high as it has to be to fit: the list is about a third
-                    // of the screen tall, and its own frame keeps it inside afterwards.
-                    const float y = std::clamp(ImGui::GetCursorScreenPos().y - 0.3f * display.y, margin,
-                                               std::max(margin, display.y - 0.45f * display.y));
-                    ImGui::SetNextWindowPos(ImVec2(x, y), ImGuiCond_Always);
-                    ImGui::SetNextWindowFocus();
-                    m_chroma_suggest_appearing = false;
-                }
-                ImGui::SetNextWindowSizeConstraints(ImVec2(sug_win_w, 0.f),
-                                                    ImVec2(sug_win_w, std::max(1.f, display.y - 2.f * margin)));
                 ImGui::PushStyleColor(ImGuiCol_Header, ImGuiWrapper::COL_ORCA);
                 ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImGuiWrapper::COL_ORCA);
                 ImGui::PushStyleColor(ImGuiCol_HeaderActive, ImGuiWrapper::COL_ORCA);
-                suggest_shown = ImGui::Begin("##hf_suggest", nullptr,
-                                             ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse |
-                                                 ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings);
-                // Inside the view, opened or dragged: moved back by what overhangs, on the next frame.
-                const ImVec2 pos  = ImGui::GetWindowPos();
-                const ImVec2 size = ImGui::GetWindowSize();
-                const ImVec2 kept(std::clamp(pos.x, margin, std::max(margin, display.x - size.x - margin)),
-                                  std::clamp(pos.y, margin, std::max(margin, display.y - size.y - margin)));
-                if (kept.x != pos.x || kept.y != pos.y)
-                    ImGui::SetWindowPos(kept);
-                if (suggest_shown) {
-                    // The panel's own kind of header: the name in bold, and a cross that closes it.
-                    ImGui::AlignTextToFramePadding();
-                    m_imgui->push_bold_font();
-                    ImGui::TextUnformatted(_u8L("Suggested colors").c_str());
-                    m_imgui->pop_bold_font();
-                    ImGui::SameLine();
-                    const float  cross = frame_h;
-                    ImGui::SetCursorPosX(ImGui::GetContentRegionMax().x - cross);
-                    const ImVec2 cp = ImGui::GetCursorScreenPos();
-                    if (ImGui::InvisibleButton("##hf_suggest_close", ImVec2(cross, cross)))
-                        m_chroma_suggest_open[slot] = false;
-                    chroma_draw_cross(ImGui::GetWindowDrawList(), ImVec2(cp.x + 0.5f * cross, cp.y + 0.5f * cross),
-                                      std::round(0.22f * cross),
-                                      ImGui::IsItemHovered() ? CHROMA_REMOVE_HOT : ImGui::GetColorU32(ImGuiCol_Text));
-                    ImGui::Separator();
-                }
+                suggest_shown = chroma_side_window_begin("##hf_suggest", _u8L("Suggested colors"),
+                                                         m_chroma_suggest_open[slot], m_chroma_suggest_appearing);
             }
             if (suggest_shown) {
                 const std::vector<ChromaSuggestion> &found = m_chroma_suggestion[slot];
@@ -4939,17 +4956,21 @@ void GLGizmoTextureDisplacement::render_chroma_card(TextureDisplacementLayer &la
                             layer.chroma.bands = built;
                             chroma_touch(layer.slot);
                         }
+                        // Taken, so it has done its job: what follows is read on the card, not here.
+                        m_chroma_suggest_open[slot] = false;
                     }
                     ImGui::SameLine(0.f, gap_s);
                     m_imgui->disabled_begin(reachable == 0);
-                    if (ImGui::Button(_u8L("Use my closest").c_str(), ImVec2(sug_half, frame_h)))
+                    if (ImGui::Button(_u8L("Use my closest").c_str(), ImVec2(sug_half, frame_h))) {
                         chroma_apply_suggestions(layer);
+                        m_chroma_suggest_open[slot] = false;
+                    }
                     m_imgui->disabled_end();
 
                 }
             }
             if (suggest_begun) {
-                ImGui::End();
+                chroma_side_window_end();
                 ImGui::PopStyleColor(3);
             }
         }
