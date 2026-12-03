@@ -42,6 +42,7 @@
 #include <exception>
 #include <deque>
 #include <cstdio>
+#include <cerrno>
 #include <cstring>
 #include <cctype>
 #include <cstdlib>
@@ -885,11 +886,17 @@ public:
     {
         if (m_buffer.empty())
             return;
+        errno = 0;
         fwrite(m_buffer.data(), 1, m_buffer.size(), m_out.f);
         if (ferror(m_out.f)) {
+            // Below the message, the system error says what went wrong.
+            const int   error   = errno;
+            std::string message = m_error_message;
+            if (error != 0)
+                message += (message.back() == '\n' ? "" : "\n") + std::string(::strerror(error)) + "\n";
             m_out.close();
             boost::nowide::remove(m_out_path.c_str());
-            throw Slic3r::RuntimeError(m_error_message);
+            throw Slic3r::RuntimeError(message);
         }
         m_file_pos += m_buffer.size();
         m_buffer.clear();
@@ -2787,6 +2794,8 @@ bool GCodeProcessor::contains_reserved_tag(const std::string& gcode, std::string
     auto& _tags = s_IsBBLPrinter ? Reserved_Tags : Reserved_Tags_compatible;
     parser.parse_buffer(gcode, [&ret, &found_tag, _tags](GCodeReader& parser, const GCodeReader::GCodeLine& line) {
         std::string comment = line.raw();
+        // Orca: an indented tag is processed as a tag too, see process_gcode_line()
+        comment.erase(0, std::min(comment.find_first_not_of(" \t"), comment.size()));
         if (comment.length() > 2 && comment.front() == ';') {
             comment = comment.substr(1);
             for (const std::string& s : _tags) {
@@ -2815,6 +2824,8 @@ bool GCodeProcessor::contains_reserved_tags(const std::string& gcode, unsigned i
     auto& _tags = is_bbl_printer ? Reserved_Tags : Reserved_Tags_compatible;
     parser.parse_buffer(gcode, [&ret, &found_tag, max_count, _tags](GCodeReader& parser, const GCodeReader::GCodeLine& line) {
         std::string comment = line.raw();
+        // Orca: an indented tag is processed as a tag too, see process_gcode_line()
+        comment.erase(0, std::min(comment.find_first_not_of(" \t"), comment.size()));
         if (comment.length() > 2 && comment.front() == ';') {
             comment = comment.substr(1);
             for (const std::string& s : _tags) {
@@ -4237,10 +4248,15 @@ void GCodeProcessor::process_gcode_line(const GCodeReader::GCodeLine& line, bool
         m_command_processor.process_comand(cmd, line);
     }
     else {
-        const std::string &comment = line.raw();
+        // Orca: skip the indentation before the ';', as parse_file() does when a .gcode file is opened, so an
+        // indented ";VG1" or tag (e.g. inside a custom G-code {if} block) is processed like an unindented one.
+        const std::string &raw = line.raw();
+        const char *raw_end = raw.data() + raw.size();
+        const char *comment_begin = skip_whitespaces(raw.data(), raw_end);
+        const std::string_view comment(comment_begin, raw_end - comment_begin);
         if (comment.length() > 2 && comment.front() == ';')
         {
-            std::string comment_content = comment.substr(1); // only format like ";V{cmd}" is valid
+            std::string comment_content(comment.substr(1)); // only format like ";V{cmd}" is valid
             if (comment_content[0] == 'V' || comment_content[0] == 'v') {
                 GCodeReader reader;
                 GCodeReader::GCodeLine new_line;

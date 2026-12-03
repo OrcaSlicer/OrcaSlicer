@@ -66,6 +66,8 @@ TEST_CASE("Reserved keyword detection follows the printer kind it is given", "[G
         // nor one trailing a real command is a reserved use.
         {"tag text later in the comment", "; the TYPE:Prime tower marker", false, false},
         {"tag trailing a command", "G1 X10 ;TYPE:Prime tower", false, false},
+        // The processor takes an indented tag as a tag, so it is a reserved use too.
+        {"indented tag", "  ;TYPE:Prime tower", false, true},
     }));
 
     DYNAMIC_SECTION(test_case.name)
@@ -1085,4 +1087,60 @@ TEST_CASE("A cube on the 64th nozzle of a 64-nozzle printer slices, and fails th
     CHECK(result.gcode_check_result.print_area_error_infos.count(nozzles - 1) == size_t(expected));
     REQUIRE(result.limit_filament_maps.size() == 1);
     CHECK(result.limit_filament_maps[0] == uint64_t(expected) << (nozzles - 1));
+}
+
+namespace {
+
+struct VirtualFlushEstimate
+{
+    double time;
+    double flush;
+};
+
+// The estimate of G-code with a virtual flush whose lines are indented by `indent`, as in a custom G-code
+// {if} block, streamed through the processor as an export does or loaded from a .gcode file.
+VirtualFlushEstimate estimate_virtual_flush(const std::string &indent, bool load_from_file)
+{
+    const std::string gcode = "M83\nG90\nG1 X10 Y10 Z0.2 F3000\nG1 X20 Y10 E1 F1200\n" +
+                              indent + "; VFLUSH_START\n" +
+                              indent + ";VG1 E4 F200\n" +
+                              indent + "; VFLUSH_END\n" +
+                              "G1 X30 Y10 E1 F1200\n";
+    FullPrintConfig config;
+    config.gcode_flavor.value       = gcfMarlinFirmware;
+    config.filament_diameter.values = { 1.75 };
+    GCodeProcessor processor;
+    if (load_from_file) {
+        ScopedTemporaryFile temp(".gcode");
+        std::ofstream(temp.string()) << gcode;
+        processor.apply_config(config);
+        processor.process_file(temp.string());
+    } else {
+        processor.reset();
+        processor.initialize("stream.gcode");
+        processor.initialize_result_moves();
+        processor.apply_config(config);
+        processor.process_buffer(gcode);
+        processor.finalize(false);
+    }
+    double flush = 0.;
+    for (const auto &[filament, volume] : processor.get_result().print_statistics.flush_per_filament)
+        flush += volume;
+    return { processor.get_time(PrintEstimatedStatistics::ETimeMode::Normal), flush };
+}
+
+} // namespace
+
+TEST_CASE("Indented virtual commands and tags count in the estimate like unindented ones", "[GCodeProcessor][Regression]")
+{
+    const bool        load_from_file = GENERATE(false, true);
+    const std::string indent         = GENERATE(std::string("  "), std::string("\t"));
+    CAPTURE(load_from_file, indent.size());
+
+    const VirtualFlushEstimate flat     = estimate_virtual_flush("", load_from_file);
+    const VirtualFlushEstimate indented = estimate_virtual_flush(indent, load_from_file);
+    // The ";VG1 E4" inside the VFLUSH markers flushes 4 mm of the 1.75 mm filament.
+    CHECK_THAT(flat.flush, Catch::Matchers::WithinRel(PI * 0.875 * 0.875 * 4., 1e-4));
+    CHECK_THAT(indented.flush, Catch::Matchers::WithinRel(flat.flush, 1e-6));
+    CHECK_THAT(indented.time, Catch::Matchers::WithinRel(flat.time, 1e-6));
 }
