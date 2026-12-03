@@ -287,6 +287,8 @@ set(lisbslic3r_sources
     GCode/FanMover.hpp
     GCode/FirmwareDialect.cpp
     GCode/FirmwareDialect.hpp
+    GCode/OutputEnvelope.cpp
+    GCode/OutputEnvelope.hpp
     GCode/GCodeProcessor.cpp
     GCode/GCodeProcessor.hpp
     GCode/GCodeStatistics.cpp
