@@ -78,6 +78,8 @@ private:
     std::unique_ptr<PrinterWebViewHandler> m_handler;
     bool m_reset_on_show{false};
     bool m_agent_view{false};
+    bool m_agent_loading{false};
+    bool m_agent_attempted{false};
 
     // DECLARE_EVENT_TABLE()
 };
