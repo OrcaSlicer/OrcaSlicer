@@ -3,7 +3,8 @@ require "minitest/autorun"
 
 class CiPermissionsTest < Minitest::Test
   def workflow(name)
-    YAML.load_file(File.expand_path("../.github/workflows/#{name}.yml", __dir__))
+    path = File.expand_path("../.github/workflows/#{name}.yml", __dir__)
+    YAML.safe_load(File.read(path), filename: path, aliases: true)
   end
 
   def test_build_chain_never_inherits_all_secrets
