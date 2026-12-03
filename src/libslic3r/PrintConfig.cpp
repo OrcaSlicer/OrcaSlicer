@@ -1192,6 +1192,27 @@ void PrintConfigDef::init_common_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloats{0.});
 
+    def = this->add("range_extruder_layer_height", coFloats);
+    def->label = L("Extruder layer height override");
+    def->category = L("Quality");
+    def->tooltip = L("Layer height for this extruder inside the selected height range. Zero inherits the height otherwise used by this extruder.");
+    def->sidetext = L("mm");
+    def->min = 0;
+    def->mode = comAdvanced;
+    def->nullable = true;
+    def->set_default_value(new ConfigOptionFloatsNullable{0.});
+
+    def = this->add("range_height_all_extruders", coBool);
+    def->label = L("Use range layer height for all extruders");
+    def->category = L("Quality");
+    def->tooltip = L("Use the layer height of this range for every extruder unless it has its own override in this range.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(false));
+
+    // Resolved from the scalar object setting when building a region for a height range.
+    def = this->add("range_base_layer_height", coFloat);
+    def->set_default_value(new ConfigOptionFloat(0.));
+
     def = this->add("printable_height", coFloat);
     def->label = L("Printable height");
     def->tooltip = L("This is the maximum printable height which is limited by the height of the build area.");

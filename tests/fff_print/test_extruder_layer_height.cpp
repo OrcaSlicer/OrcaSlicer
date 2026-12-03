@@ -158,6 +158,11 @@ TEST_CASE("Adjoining materials retain separate layer schedules in one object", "
     second.translate(8., 0., 0.);
     ModelVolume *volume = object->add_volume(std::move(second));
     volume->config.set_key_value("extruder", new ConfigOptionInt(2));
+    // Both colors occupy the same height range. A scalar written by the editor
+    // must not flatten the two nozzle schedules just because the range exists.
+    DynamicPrintConfig range;
+    range.set_deserialize_strict("layer_height", "0.125");
+    object->layer_config_ranges[{0., 1.1}].assign_config(std::move(range));
     print.apply(model, config);
     print.set_status_silent();
     print.process();
@@ -578,6 +583,51 @@ TEST_CASE("Type 2 keeps one outer wall with ordinary or per-tool heights", "[Ext
             }
     REQUIRE(first_layer_parts >= 2);
     CHECK_THAT(wall_length, WithinAbs(2. * (tower.width + tower.depth), 0.02));
+}
+
+TEST_CASE("Height ranges select the mapped tool and can override its deposited height", "[ExtruderLayerHeight]")
+{
+    auto config = layer_config();
+    config.set_deserialize_strict({{"extruder_layer_height", "0,0.2"}, {"filament_map", "2,1"}, {"layer_change_gcode", "G92 E0"}});
+    Print print;
+    Model model;
+    init_print({make_cube(8., 8., 2.5)}, print, model, config);
+    const bool all_tools = GENERATE(false, true);
+    const bool per_tool = GENERATE(false, true);
+    for (int index = 0; index < 2; ++index) {
+        DynamicPrintConfig settings;
+        settings.set_deserialize_strict({{"extruder", index == 0 ? "1" : "2"}, {"layer_height", "0.15"}});
+        if (all_tools)
+            settings.set_deserialize_strict("range_height_all_extruders", "1");
+        if (per_tool)
+            settings.set_deserialize_strict("range_extruder_layer_height", "nil,0.3");
+        model.objects.front()->layer_config_ranges[{0.1 + index * 1.2, 0.1 + (index + 1) * 1.2}].assign_config(std::move(settings));
+    }
+    print.apply(model, config);
+    const auto error = print.validate();
+    INFO(error.string);
+    REQUIRE(error.string.empty());
+    print.set_status_silent();
+    print.process();
+    size_t deposited[2] = {};
+    for (const Layer *layer : print.objects().front()->layers()) {
+        if (layer->id() == 0)
+            continue;
+        const int index = layer->slice_z < 1.3 ? 0 : 1;
+        for (const LayerRegion *region : layer->regions()) {
+            std::vector<double> heights;
+            collect_heights(region->perimeters, heights);
+            if (heights.empty())
+                continue;
+            REQUIRE(region->region().extruder(frExternalPerimeter) == unsigned(index + 1));
+            const double expected = index == 1 ? 0.15 : per_tool ? 0.3 : all_tools ? 0.15 : 0.2;
+            for (double height : heights)
+                REQUIRE_THAT(height, WithinAbs(expected, 1e-5));
+            ++deposited[index];
+        }
+    }
+    REQUIRE(deposited[0] > 0);
+    REQUIRE(deposited[1] > 0);
 }
 
 TEST_CASE("Unsupported layer schedules are rejected before slicing", "[ExtruderLayerHeight]")

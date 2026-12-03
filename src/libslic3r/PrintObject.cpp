@@ -2567,7 +2567,7 @@ static int shell_layers_on_grid(const PrintObject &object, const PrintRegionConf
     if (layers <= 0 || !has_extruder_layer_heights(object))
         return layers;
     const unsigned int filament = top ? config.top_surface_filament_id.value : config.bottom_surface_filament_id.value;
-    const double height = extruder_layer_height_for_filament(object.print()->config(), filament, object.config().layer_height.value);
+    const double height = region_layer_height_for_filament(object.print()->config(), config, filament, object.config().layer_height.value);
     const double grid = object.slicing_parameters().layer_height;
     return top ? int(std::ceil(layers * height / grid - EPSILON)) :
                  1 + int(std::ceil((layers - 1) * height / grid - EPSILON));
@@ -4504,6 +4504,8 @@ PrintRegionConfig region_config_from_model_volume(const PrintRegionConfig &defau
     if (layer_range_config != nullptr) {
         // Not applicable to modifiers.
         assert(volume.is_model_part());
+        if (const auto *height = layer_range_config->option<ConfigOptionFloat>("layer_height"))
+            config.range_base_layer_height.value = height->value;
     	apply_to_print_region_config(config, *layer_range_config, feature_overrides, variant_index);
     }
     // Resolve feature defaults and clamp invalid extruders to index 1.
@@ -4578,7 +4580,7 @@ void PrintObject::update_slicing_parameters()
           }
           const auto layer_filaments = this->print()->layer_height_filaments();
           m_slicing_params = SlicingParameters::create_from_config(pcfg, m_config, object_height,
-                                                                   this->object_extruders(), shrinkage_compensation, &layer_filaments);
+                                                                   this->object_extruders(), shrinkage_compensation, &layer_filaments, nullptr, this->print()->m_range_layer_height_grid);
           // Populate belt floor parameters into slicing params for support clipping.
           m_slicing_params.belt_floor_shear_factor = belt_floor.shear_factor;
           m_slicing_params.belt_floor_from_axis    = belt_floor.from_axis;
@@ -4645,7 +4647,7 @@ SlicingParameters PrintObject::slicing_parameters(const DynamicPrintConfig &full
             belt_floor   = hr.floor_params;
         }
     }
-    SlicingParameters params = SlicingParameters::create_from_config(print_config, object_config, object_max_z, object_extruders, object_shrinkage_compensation);
+    SlicingParameters params = SlicingParameters::create_from_config(print_config, object_config, object_max_z, object_extruders, object_shrinkage_compensation, nullptr, &model_object);
     params.belt_floor_shear_factor = belt_floor.shear_factor;
     params.belt_floor_from_axis    = belt_floor.from_axis;
     params.belt_floor_z_shift     = belt_floor.z_shift;
@@ -4717,7 +4719,9 @@ bool PrintObject::update_layer_height_profile(const ModelObject &model_object, c
 
     if (layer_height_profile.empty() || layer_height_profile[1] != slicing_parameters.first_object_layer_height) {
         //layer_height_profile = layer_height_profile_adaptive(slicing_parameters, model_object.layer_config_ranges, model_object.volumes);
-        layer_height_profile = layer_height_profile_from_ranges(slicing_parameters, model_object.layer_config_ranges);
+        layer_height_profile = slicing_parameters.use_extruder_layer_heights ?
+            layer_height_profile_from_ranges(slicing_parameters, {}) :
+            layer_height_profile_from_ranges(slicing_parameters, model_object.layer_config_ranges);
         // The layer height profile is already compressed.
         updated = true;
     }
