@@ -6758,9 +6758,11 @@ void GCodeProcessor::process_SET_PRESSURE_ADVANCE(const GCodeReader::GCodeLine& 
 // Value of a Klipper "KEY=value" parameter, or the fallback when the line has none.
 static std::string klipper_param(const std::string& raw, const char* key, const std::string& fallback)
 {
+    // Klipper cuts the line at the first ';' before it reads the parameters.
+    const std::string command = raw.substr(0, raw.find(';'));
     const std::regex regex(std::string(R"((?:^|\s))") + key + R"(\s*=\s*(\S+))", std::regex::icase);
     std::smatch matches;
-    return std::regex_search(raw, matches, regex) && matches.size() > 1 ? matches[1].str() : fallback;
+    return std::regex_search(command, matches, regex) && matches.size() > 1 ? matches[1].str() : fallback;
 }
 
 void GCodeProcessor::process_SAVE_GCODE_STATE(const GCodeReader::GCodeLine& line)
@@ -6769,6 +6771,7 @@ void GCodeProcessor::process_SAVE_GCODE_STATE(const GCodeReader::GCodeLine& line
     state.origin                   = m_origin;
     state.axis_origin_known        = m_axis_origin_known;
     state.position                 = m_end_position;
+    state.axis_position_known      = m_axis_position_known;
     state.e_position               = m_end_position[E];
     state.global_positioning_type  = m_global_positioning_type;
     state.e_local_positioning_type = m_e_local_positioning_type;
@@ -6786,7 +6789,25 @@ void GCodeProcessor::process_RESTORE_GCODE_STATE(const GCodeReader::GCodeLine& l
     // Klipper restores the G92 offsets, so later moves use the coordinates in force at save time.
     for (unsigned char a = X; a <= Z; ++a)
         m_origin[a] = state.origin[a];
-    m_axis_origin_known        = state.axis_origin_known;
+    m_axis_origin_known = state.axis_origin_known;
+
+    // MOVE=1 travels back to the saved position, at MOVE_SPEED (mm/s) or the restored speed.
+    if (klipper_param(line.raw(), "MOVE", "0") != "0") {
+        float speed = state.feedrate;
+        try {
+            const float move_speed = std::stof(klipper_param(line.raw(), "MOVE_SPEED", ""));
+            if (std::isfinite(move_speed) && move_speed > 0.0f)
+                speed = move_speed;
+        } catch (const std::exception&) {
+            // No usable MOVE_SPEED: keep the restored speed.
+        }
+        m_global_positioning_type = EPositioningType::Absolute;
+        process_G1({ double(state.position[X]) - m_origin[X], double(state.position[Y]) - m_origin[Y],
+                     double(state.position[Z]) - m_origin[Z], std::nullopt },
+                   double(speed) / MMMIN_TO_MMSEC);
+        m_axis_position_known = state.axis_position_known;
+    }
+
     m_global_positioning_type  = state.global_positioning_type;
     m_e_local_positioning_type = state.e_local_positioning_type;
     m_feedrate                 = state.feedrate;
@@ -6794,12 +6815,6 @@ void GCodeProcessor::process_RESTORE_GCODE_STATE(const GCodeReader::GCodeLine& l
     // reads as it did at save time.
     m_origin[E]       = state.origin[E];
     m_end_position[E] = state.e_position;
-
-    // MOVE=1 moves the toolhead back to the saved position.
-    if (klipper_param(line.raw(), "MOVE", "0") != "0") {
-        for (unsigned char a = X; a <= Z; ++a)
-            m_end_position[a] = state.position[a];
-    }
 }
 
 void GCodeProcessor::process_M107(const GCodeReader::GCodeLine& line)

@@ -702,6 +702,7 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
             AxisCoords origin;                     // G92 offsets, mm
             std::array<bool, 3> axis_origin_known;
             AxisCoords position;                   // mm, used by RESTORE_GCODE_STATE MOVE=1
+            std::array<bool, 3> axis_position_known;
             float e_position;                      // E in G-code coordinates at save time, mm
             EPositioningType global_positioning_type;
             EPositioningType e_local_positioning_type;
