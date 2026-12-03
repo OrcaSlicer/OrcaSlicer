@@ -3041,8 +3041,12 @@ void TabPrint::build()
         auto optgroup = page->new_optgroup(L("Layer height"), L"param_layer_height");
         optgroup->append_single_option_line("layer_height","quality_settings_layer_height");
         optgroup->append_single_option_line("initial_layer_print_height","quality_settings_layer_height");
+        const bool height_range = dynamic_cast<TabPrintLayer *>(this) != nullptr;
+        const char *height_key = height_range ? "range_extruder_layer_height" : "extruder_layer_height";
+        if (height_range)
+            optgroup->append_single_option_line("range_height_all_extruders");
         for (int extruder = 0; extruder < m_preset_bundle->get_printer_extruder_count(); ++extruder) {
-            Line line = optgroup->create_single_option_line("extruder_layer_height", std::string(), extruder);
+            Line line = optgroup->create_single_option_line(height_key, std::string(), extruder);
             // TRN %1% is the one-based physical extruder number.
             line.label = format_wxstr(_L("Extruder %1% layer height"), extruder + 1);
             optgroup->append_line(line);
@@ -3600,14 +3604,16 @@ void TabPrint::reload_config()
 {
     // Printer changes can add tools after the process tab's metadata was built.
     // Keep existing rows for undo/preset switching, and hide tools absent from this printer.
-    if (m_type == Preset::TYPE_PRINT) {
+    const bool height_range = dynamic_cast<TabPrintLayer *>(this) != nullptr;
+    if (m_type == Preset::TYPE_PRINT || height_range) {
+        const std::string height_key = height_range ? "range_extruder_layer_height" : "extruder_layer_height";
         const int count = m_preset_bundle->get_printer_extruder_count();
         for (const PageShp &page : m_pages) {
             for (const ConfigOptionsGroupShp &group : page->m_optgroups) {
                 size_t existing = 0;
                 for (const Line &line : group->get_lines())
                     for (const Option &option : line.get_options())
-                        if (option.opt_id.rfind("extruder_layer_height#", 0) == 0)
+                        if (option.opt_id.rfind(height_key + "#", 0) == 0)
                             ++existing;
                 if (existing == 0)
                     continue;
@@ -3615,13 +3621,13 @@ void TabPrint::reload_config()
                 if (rebuild)
                     clear_pages();
                 for (int extruder = int(existing); extruder < count; ++extruder) {
-                    Line line = group->create_single_option_line("extruder_layer_height", std::string(), extruder);
+                    Line line = group->create_single_option_line(height_key, std::string(), extruder);
                     // TRN %1% is the one-based physical extruder number.
                     line.label = format_wxstr(_L("Extruder %1% layer height"), extruder + 1);
                     group->append_line(line);
                 }
                 for (int extruder = 0; extruder < int(std::max(existing, size_t(count))); ++extruder)
-                    if (Line *line = page->get_line("extruder_layer_height", extruder))
+                    if (Line *line = page->get_line(height_key, extruder))
                         line->toggle_visible = extruder < count;
                 if (existing < size_t(count))
                     init_options_list();
@@ -9522,7 +9528,7 @@ void Tab::switch_excluder(int extruder_id, bool reload)
             for (auto &opt : group->opt_map()) {
                 // These rows each name a physical tool. Unlike speed/flow variants,
                 // switching the selected tool must not retarget their array entries.
-                if (opt.second.first == "extruder_layer_height") {
+                if (opt.second.first == "extruder_layer_height" || opt.second.first == "range_extruder_layer_height") {
                     const_cast<int &>(opt.second.second) = std::stoi(opt.first.substr(opt.first.find('#') + 1));
                     page->m_opt_id_map.insert({opt.first, opt.first});
                     continue;
@@ -9614,7 +9620,7 @@ void Tab::sync_excluder()
     for (int i = 0; i < dirty_options.size(); ++i) {
         auto &opt = dirty_options[i];
         auto n= opt.find('#');
-        if (n == std::string::npos || opt.substr(0, n) == "extruder_layer_height")
+        if (n == std::string::npos || opt.substr(0, n) == "extruder_layer_height" || opt.substr(0, n) == "range_extruder_layer_height")
             continue;
         const std::string key  = opt.substr(0, n);
         const int         from = position(key, source);

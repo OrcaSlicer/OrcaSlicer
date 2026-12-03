@@ -244,6 +244,12 @@ static bool layer_height_ranges_equal(const t_layer_config_ranges &lr1, const t_
     auto it2 = lr2.begin();
     for (const auto &kvp1 : lr1) {
         const auto &kvp2 = *it2 ++;
+        for (const char *key : {"range_extruder_layer_height", "range_height_all_extruders"}) {
+            const ConfigOption *lhs = kvp1.second.option(key);
+            const ConfigOption *rhs = kvp2.second.option(key);
+            if ((lhs == nullptr) != (rhs == nullptr) || (lhs && *lhs != *rhs))
+                return false;
+        }
         if (!kvp2.second.has("layer_height") || !kvp1.second.has("layer_height"))
             return false;
         if (std::abs(kvp1.first.first  - kvp2.first.first ) > EPSILON ||

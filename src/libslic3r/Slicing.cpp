@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdlib>
 #include <limits>
+#include <numeric>
 #include <vector>
 #include <utility>
 #include <math.h>
@@ -92,7 +93,8 @@ SlicingParameters SlicingParameters::create_from_config(
     coordf_t                         object_height,
     const std::vector<unsigned int> &object_extruders,
     const Vec3d                     &object_shrinkage_compensation,
-    const std::vector<unsigned int> *print_filaments)
+    const std::vector<unsigned int> *print_filaments,
+    const ModelObject               *model_object)
 {
     coordf_t initial_layer_print_height                      = (print_config.initial_layer_print_height.value <= 0) ? 
         object_config.layer_height.value : print_config.initial_layer_print_height.value;
@@ -149,6 +151,26 @@ SlicingParameters SlicingParameters::create_from_config(
     params.use_extruder_layer_heights = has_extruder_layer_heights(print_config, used_filaments);
 
     params.layer_height               = extruder_layer_height_grid(print_config, object_config.layer_height.value, used_filaments);
+    if (model_object && !model_object->layer_config_ranges.empty()) {
+        long long step = std::llround(params.layer_height * 1000.);
+        for (const auto &[bounds, settings] : model_object->layer_config_ranges) {
+            PrintRegionConfig region;
+            region.apply_only(settings.get(), {"range_extruder_layer_height", "range_height_all_extruders"});
+            if (const auto *height = settings.get().option<ConfigOptionFloat>("layer_height"))
+                region.range_base_layer_height.value = height->value;
+            const auto &overrides = region.range_extruder_layer_height.values;
+            if (std::any_of(overrides.begin(), overrides.end(), [](double height) { return height != 0.; }))
+                params.use_extruder_layer_heights = true;
+            for (unsigned int filament : used_filaments) {
+                const double height = region_layer_height_for_filament(print_config, region, filament + 1, object_config.layer_height.value);
+                if (std::isfinite(height) && height > 0. && height < 1000.)
+                    step = std::gcd(step, std::llround(height * 1000.));
+
+            }
+        }
+        if (params.use_extruder_layer_heights && step > 0)
+            params.layer_height = double(step) / 1000.;
+    }
     params.first_print_layer_height   = initial_layer_print_height;
     params.first_object_layer_height  = initial_layer_print_height;
     params.object_print_z_min         = 0.0;

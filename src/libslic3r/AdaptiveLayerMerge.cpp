@@ -127,6 +127,18 @@ double extruder_layer_height_for_filament(const PrintConfig &config, unsigned in
     return height == 0. ? fallback : height;
 }
 
+double region_layer_height_for_filament(const PrintConfig &config, const PrintRegionConfig &region, unsigned int filament, double fallback)
+{
+    const size_t tool = layer_height_extruder(config, filament);
+    const auto &heights = region.range_extruder_layer_height.values;
+    if (tool < heights.size() && heights[tool] != 0.)
+        return heights[tool];
+    const double range_height = region.range_base_layer_height.value;
+    if (range_height > 0. && region.range_height_all_extruders.value)
+        return range_height;
+    return extruder_layer_height_for_filament(config, filament, range_height > 0. ? range_height : fallback);
+}
+
 double extruder_layer_height_grid(const PrintConfig &config, double fallback, const std::vector<unsigned int> &used_filaments)
 {
     if (!has_extruder_layer_heights(config, used_filaments))
