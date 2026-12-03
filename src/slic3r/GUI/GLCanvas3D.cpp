@@ -6302,9 +6302,12 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
                 click_plate(m_hover_plate_idxs.front(), false, Vec2d::Zero());
         }
         else if (evt.RightUp() && !is_layers_editing_enabled()) {
-            // forces a frame render to ensure that m_hover_volume_idxs is updated even when the user right clicks while
-            // the context menu is already shown
-            render();
+            // Refresh picking even when another context menu was already open,
+            // reusing the cached scene when Prepare is clean.
+            if (m_canvas_type == CanvasView3D && !m_dirty)
+                _render_frame(false);
+            else
+                render();
             // Orca: do not select the hovered volume when ending a camera pan/rotation
             const bool camera_dragged = m_mouse.ignore_right_up;
             if (!camera_dragged && !m_hover_volume_idxs.empty()) {
