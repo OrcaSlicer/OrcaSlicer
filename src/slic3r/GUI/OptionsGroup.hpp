@@ -328,6 +328,9 @@ public:
     void        set_config(DynamicPrintConfig* config) {
 		m_config = config; m_modelconfig = nullptr; }
 	Option		get_option(const std::string& opt_key, int opt_index = -1);
+	// Appends a copy of a row that `source` owns, so the same options can be edited from a second
+	// place (the Favorites page of a settings tab). See the definition for what is and is not copied.
+	void		append_line_copy(const ConfigOptionsGroup& source, const Line& line);
 	Line		create_single_option_line(const std::string& title, const std::string& path = std::string(), int idx = -1) /*const*/{
 		Option option = get_option(title, idx);
 		return OptionsGroup::create_single_option_line(option, path);

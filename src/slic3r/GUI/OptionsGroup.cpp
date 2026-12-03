@@ -691,6 +691,27 @@ Option ConfigOptionsGroup::get_option(const std::string& opt_key, int opt_index 
     return Option(*m_config->def()->get(opt_key), opt_id);
 }
 
+void ConfigOptionsGroup::append_line_copy(const ConfigOptionsGroup& source, const Line& line)
+{
+    // A change made in this group is committed through m_opt_map, so the copied options need the
+    // entries the source made for them. They are copied instead of calling get_option(), because
+    // get_option() would also add this group to the settings search index, and a search has to
+    // keep jumping to the page the row really belongs to.
+    for (const Option& option : line.get_options())
+        if (auto it = source.m_opt_map.find(option.opt_id); it != source.m_opt_map.end())
+            m_opt_map.emplace(*it);
+
+    // The window pointers belong to the source row's controls, which are built and destroyed with
+    // the source page. This group builds its own controls from the same creators when activated.
+    Line copy                  = line;
+    copy.near_label_widget_win = nullptr;
+    copy.label_widget          = nullptr;
+    copy.widget_sizer          = nullptr;
+    copy.extra_widget_sizer    = nullptr;
+    copy.extra_widget_win      = nullptr;
+    append_line(copy);
+}
+
 void ConfigOptionsGroup::on_change_OG(const t_config_option_key& opt_id, const boost::any& value)
 {
     if (opt_id == "printer_agent") {
