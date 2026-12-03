@@ -5,24 +5,11 @@
 	"from": "system",
 	"setting_id": "X6wQIZg87Bj3XdLk",
 	"instantiation": "true",
-	"enable_pressure_advance": [
-		"0",
-		"0",
-		"0"
-	],
 	"eng_plate_temp": [
 		"55"
 	],
 	"eng_plate_temp_initial_layer": [
 		"55"
-	],
-	"filament_change_length": [
-		"10"
-	],
-	"filament_cooling_before_tower": [
-		"10",
-		"10",
-		"10"
 	],
 	"filament_end_gcode": [
 		"; filament end gcode \n"
@@ -32,47 +19,18 @@
 		"Direct Drive High Flow",
 		"Direct Drive E3D High Flow"
 	],
-	"filament_flush_temp_fast": [
-		"0",
-		"0",
-		"0"
-	],
-	"filament_pre_cooling_temperature_nc": [
-		"0",
-		"0",
-		"0"
-	],
 	"filament_preheat_temperature_delta": [
 		"10",
 		"10",
 		"10"
 	],
-	"filament_prime_volume": [
-		"45"
-	],
-	"filament_prime_volume_nc": [
-		"60"
-	],
-	"filament_ramming_travel_time_nc": [
-		"0",
-		"0",
-		"0"
-	],
 	"filament_start_gcode": [
 		"; filament start gcode\n"
-	],
-	"filament_tower_interface_print_temp": [
-		"-1"
 	],
 	"long_retractions_when_ec": [
 		"1",
 		"1",
 		"1"
-	],
-	"retraction_distances_when_ec": [
-		"10",
-		"10",
-		"10"
 	],
 	"slow_down_min_speed": [
 		"15",

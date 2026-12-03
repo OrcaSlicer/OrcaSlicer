@@ -5,47 +5,14 @@
 	"from": "system",
 	"setting_id": "bi5nV34RwkSMOtVt",
 	"instantiation": "true",
-	"enable_pressure_advance": [
-		"0"
-	],
-	"filament_change_length": [
-		"10"
-	],
 	"filament_cooling_before_tower": [
 		"0"
 	],
 	"filament_end_gcode": [
 		"; filament end gcode \n\n"
 	],
-	"filament_extruder_variant": [
-		"Direct Drive Standard"
-	],
-	"filament_flush_temp_fast": [
-		"0"
-	],
-	"filament_pre_cooling_temperature_nc": [
-		"0"
-	],
-	"filament_preheat_temperature_delta": [
-		"0"
-	],
-	"filament_prime_volume": [
-		"45"
-	],
-	"filament_prime_volume_nc": [
-		"60"
-	],
-	"filament_ramming_travel_time_nc": [
-		"0"
-	],
 	"filament_start_gcode": [
 		""
-	],
-	"filament_tower_interface_print_temp": [
-		"-1"
-	],
-	"long_retractions_when_ec": [
-		"0"
 	],
 	"retraction_distances_when_ec": [
 		"0"
