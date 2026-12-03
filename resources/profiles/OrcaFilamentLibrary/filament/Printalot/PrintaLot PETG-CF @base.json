@@ -126,6 +126,12 @@
 	"hot_plate_temp_initial_layer": [
 		"70"
 	],
+	"nozzle_temperature": [
+		"255"
+	],
+	"nozzle_temperature_initial_layer": [
+		"255"
+	],
 	"nozzle_temperature_range_high": [
 		"270"
 	],
