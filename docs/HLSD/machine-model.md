@@ -55,6 +55,7 @@ new family is one row; a trait becomes a printer option of its own only once a s
 | `has_left_and_right_nozzles` | Two nozzles named left and right rather than numbered tools |
 | `always_uses_type1_wipe_tower` | Material changes use the Type 1 wipe tower whatever `wipe_tower_type` says |
 | `always_labels_objects` | Objects are labelled for skipping whatever `exclude_object` says |
+| `starts_first_filament_after_machine_start` | After the machine start G-code the slicer runs the first filament's start G-code, marks it, sets its pressure advance and waits for its first-layer nozzle temperature |
 
 `Machine::is_bambu()` remains for the few questions that are policy rather than capability, and for the
 network and device code, which choose their stack by vendor.
