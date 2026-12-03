@@ -123,11 +123,11 @@ Var OldLeft
 
 
 ; A record names the tree its uninstaller sits in: $MachineRoot is the root the machine
-; hive names, $MachineRoot32 the one the 32-bit view names on its own, and "" means
-; there is no record. NSIS has no function locals, so the strings these helpers need
-; live here.
+; hive names, and "" means there is no record. $UserSid names the account whose own hive
+; can hold an entry a per-user build wrote. NSIS has no function locals, so the strings
+; these helpers need live here.
 Var MachineRoot
-Var MachineRoot32
+Var UserSid
 Var RegRoot
 Var RegChar
 Var RegLen
@@ -198,9 +198,9 @@ read_root_trim_${Tag}:
 read_root_view_done_${Tag}:
 !macroend
 
-; The record is asked for in both views, because installers built before this
-; script were 32-bit and wrote under WOW6432Node. The view is left at 64, which
-; is where this script writes. Tag keeps the labels apart per insertion.
+; The record is asked for in both views, because every Windows installer of
+; OrcaSlicer so far is a 32-bit program, and a 32-bit program writes under
+; WOW6432Node. The view is left at 64. Tag keeps the labels apart per insertion.
 !macro ReadRecordRoot Hive Out Tag
   StrCpy ${Out} ""
   SetRegView 64
@@ -217,15 +217,6 @@ Function GetMachineRoot
   !insertmacro ReadRecordRoot HKLM $MachineRoot machine
 FunctionEnd
 
-; The tree the 32-bit view records on its own. An installer built before this script wrote
-; its Apps & features entry there, so an install that replaces that tree has to clear it.
-Function GetMachineRoot32
-  StrCpy $MachineRoot32 ""
-  SetRegView 32
-  !insertmacro ReadRecordRootView HKLM $MachineRoot32 machine32
-  SetRegView 64
-FunctionEnd
-
 ; A CPack-era install recorded its tree only in LEGACY_KEY's default value,
 ; which every later install reads as a machine record and would retarget to.
 ; The value is this tree's when it names $INSTDIR exactly; one that names
@@ -240,6 +231,38 @@ FunctionEnd
   StrCmp $RegRoot $INSTDIR 0 delete_legacy_done_${Tag}
   DeleteRegValue ${Hive} "${LEGACY_KEY}" ""
 delete_legacy_done_${Tag}:
+!macroend
+
+; Deletes the Apps & features key of the current view when it belongs to a tree
+; this run replaced or to a tree that is no longer there: it names $INSTDIR, or
+; the executable it names is gone. A key naming another tree that still holds
+; the executable is left alone, because that install still runs and its entry is
+; true. The caller sets the view, and the key is read and deleted in that view.
+!macro DeleteStaleRecord Hive Tag
+  StrCpy $R0 ""
+  !insertmacro ReadRecordRootView ${Hive} $R0 ${Tag}
+  StrCmp $R0 "" delete_stale_done_${Tag}
+  StrCmp $R0 $INSTDIR delete_stale_now_${Tag}
+  IfFileExists "$R0\${APP_EXE}" delete_stale_done_${Tag}
+delete_stale_now_${Tag}:
+  DeleteRegKey ${Hive} "${UNINST_KEY}"
+delete_stale_done_${Tag}:
+!macroend
+
+; The same for the key a per-user build of this script wrote under the account
+; that started the installer. Only those builds write into a user hive, and they
+; record the tree as InstallLocation, so nothing else is read. Empty $UserSid
+; means the hive cannot be named, and then it is left alone.
+!macro DeleteStaleUserRecord Tag
+  StrCmp $UserSid "" delete_stale_user_done_${Tag}
+  StrCpy $R0 ""
+  ReadRegStr $R0 HKU "$UserSid\${UNINST_KEY}" "InstallLocation"
+  StrCmp $R0 "" delete_stale_user_done_${Tag}
+  StrCmp $R0 $INSTDIR delete_stale_user_now_${Tag}
+  IfFileExists "$R0\${APP_EXE}" delete_stale_user_done_${Tag}
+delete_stale_user_now_${Tag}:
+  DeleteRegKey HKU "$UserSid\${UNINST_KEY}"
+delete_stale_user_done_${Tag}:
 !macroend
 
 ; $0 is 1 when this process holds an administrator token. $WINDIR is writable
@@ -335,6 +358,21 @@ grant_sid_cut:
 grant_sid_cut_here:
   StrCpy $R1 $R1 $R2
 grant_sid_done:
+FunctionEnd
+
+; $UserSid is the account whose own hive can hold an Apps & features entry a
+; per-user build of this script wrote, "" when it cannot be named. This process
+; is not that account when the UAC prompt took another administrator's
+; credentials, so the SID the unelevated copy passes is used first; without one
+; this process runs as the account that started the installer.
+Function SetUserSid
+  StrCpy $UserSid ""
+  Call GetGrantSid
+  StrCpy $UserSid $R1
+  StrCmp $UserSid "" 0 set_user_sid_done
+  Call GetUserSid
+  StrCpy $UserSid $R3
+set_user_sid_done:
 FunctionEnd
 
 ; Runs the following lines only when this process holds an administrator token.
@@ -595,13 +633,32 @@ installed:
   ; attempted without the token: a failing CreateShortCut or WriteRegStr would
   ; leave the error flag set for the checks that follow.
   !insertmacro IfElevated writes
+  Call SetUserSid
   CreateDirectory "$SMPROGRAMS\${APP_NAME}"
   CreateShortCut "$SMPROGRAMS\${APP_NAME}\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}"
   CreateShortCut "$SMPROGRAMS\${APP_NAME}\Uninstall ${APP_NAME}.lnk" "$INSTDIR\${UNINST_EXE}"
   CreateShortCut "$DESKTOP\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}"
 
-  ; Apps & features entry, in the machine hive: one scope. The key name is what
-  ; makes an upgrade replace the entry instead of adding a second one.
+  ; An Apps & features entry that names a tree this run replaced, or a tree that
+  ; is gone, would be a second OrcaSlicer in the installed-apps list. Both views
+  ; are swept, and the starting account's own hive too: a build of this script
+  ; between the per-user and the one-scope policy wrote its entry there. The
+  ; CPack-era value that named this tree is this tree's record too, and goes for
+  ; the same reason: the next update and the next uninstall must read this
+  ; install's record, not that one.
+  SetRegView 64
+  !insertmacro DeleteStaleRecord HKLM install_hklm64
+  !insertmacro DeleteStaleUserRecord install_hku64
+  !insertmacro DeleteLegacyRoot HKLM install64
+  SetRegView 32
+  !insertmacro DeleteStaleRecord HKLM install_hklm32
+  !insertmacro DeleteStaleUserRecord install_hku32
+  !insertmacro DeleteLegacyRoot HKLM install32
+
+  ; The entry itself goes in the 32-bit view, where every installer so far has
+  ; written it: CPack's NSIS installer is a 32-bit program and never calls
+  ; SetRegView. The same key name is what makes an upgrade rewrite that entry
+  ; instead of adding a second one beside it, whichever of the two wrote first.
   WriteRegStr   HKLM "${UNINST_KEY}" "DisplayName"         "${APP_NAME}"
   WriteRegStr   HKLM "${UNINST_KEY}" "DisplayVersion"      "${APP_VERSION}"
   WriteRegStr   HKLM "${UNINST_KEY}" "DisplayIcon"         "$INSTDIR\${APP_EXE}"
@@ -613,26 +670,7 @@ installed:
   WriteRegStr   HKLM "${UNINST_KEY}" "QuietUninstallString" '"$INSTDIR\${UNINST_EXE}" /S'
   WriteRegDWORD HKLM "${UNINST_KEY}" "NoModify" 1
   WriteRegDWORD HKLM "${UNINST_KEY}" "NoRepair" 1
-
-  ; This install has just replaced the tree it owns, so the CPack-era value
-  ; that named it is this tree's record too. Removing it keeps the next
-  ; uninstall and the next double-click from reading it as a machine record.
   SetRegView 64
-  !insertmacro DeleteLegacyRoot HKLM install64
-  SetRegView 32
-  !insertmacro DeleteLegacyRoot HKLM install32
-  SetRegView 64
-
-  ; An installer built before this script wrote its Apps & features entry into
-  ; the 32-bit view, for the same tree. Left alone it is a second OrcaSlicer in
-  ; the list, so it goes. Only a record that names this tree is removed: another
-  ; tree's record says nothing about this install.
-  Call GetMachineRoot32
-  StrCmp $MachineRoot32 $INSTDIR 0 install_view_done
-  SetRegView 32
-  DeleteRegKey HKLM "${UNINST_KEY}"
-  SetRegView 64
-install_view_done:
 
   !insertmacro IfElevatedEnd writes
 
@@ -711,18 +749,9 @@ Function un.IsElevated
 un_is_elevated_done:
 FunctionEnd
 
-; The same roots for uninstaller code, which cannot call installer functions.
+; The same root for uninstaller code, which cannot call installer functions.
 Function un.GetMachineRoot
   !insertmacro ReadRecordRoot HKLM $MachineRoot un_machine
-FunctionEnd
-
-; The tree the 32-bit view records on its own, so the uninstaller deletes that view's
-; leftover key only when it belongs to the tree being removed.
-Function un.GetMachineRoot32
-  StrCpy $MachineRoot32 ""
-  SetRegView 32
-  !insertmacro ReadRecordRootView HKLM $MachineRoot32 un_machine32
-  SetRegView 64
 FunctionEnd
 
 Function un.onInit
@@ -733,7 +762,6 @@ Function un.onInit
   SetShellVarContext all
   !insertmacro TrimRoot $INSTDIR un
   Call un.GetMachineRoot
-  Call un.GetMachineRoot32
 
   ; Only a record that names this tree needs the token, and only it is deleted.
   ; A record naming another tree says nothing about this one: taking it for this
@@ -776,19 +804,19 @@ Section "Uninstall"
   ; copied or unrecorded tree would strip a live install.
   StrCmp $MachineRoot $INSTDIR 0 un_recorded
 
-  DeleteRegKey HKLM "${UNINST_KEY}"
+  ; The entry, in the view this script writes and every installer before it
+  ; wrote, plus anything the other view left for this tree or for a tree that is
+  ; gone. A key naming another live tree stays.
+  SetRegView 64
+  !insertmacro DeleteStaleRecord HKLM un_all_hklm64
+  SetRegView 32
+  !insertmacro DeleteStaleRecord HKLM un_all_hklm32
+
   ; The CPack-era installer wrote its tree only into the legacy value, in the
   ; 32-bit view; a value that names this tree is this tree's record.
-  SetRegView 64
-  !insertmacro DeleteLegacyRoot HKLM un_all64
-  ; Older installers also wrote this tree's record into the 32-bit view; remove
-  ; that key only when it names this tree.
-  SetRegView 32
-  StrCmp $MachineRoot32 $INSTDIR 0 un_all_view_done
-  DeleteRegKey HKLM "${UNINST_KEY}"
-un_all_view_done:
   !insertmacro DeleteLegacyRoot HKLM un_all32
   SetRegView 64
+  !insertmacro DeleteLegacyRoot HKLM un_all64
 
   Delete "$SMPROGRAMS\${APP_NAME}\${APP_NAME}.lnk"
   Delete "$SMPROGRAMS\${APP_NAME}\Uninstall ${APP_NAME}.lnk"

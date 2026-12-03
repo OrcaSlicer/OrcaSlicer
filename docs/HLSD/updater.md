@@ -190,7 +190,17 @@ new build's own startup settles those records, and must not find the lock held.
 over a tree staged with `cmake --install`; it is not a CPack generator, because CPack's
 template forces administrator rights and Program Files. It has one scope, the one the
 CPack installer had: an all-users tree under `%PROGRAMFILES64%\OrcaSlicer`, an entry in
-HKLM, and shortcuts in the all-users profile.
+HKLM's 32-bit view, which is where every installer so far has written it, and
+shortcuts in the all-users profile.
+
+The entry stays in that view because the key is the product, not the tree: an upgrade
+from any earlier installer rewrites the same key instead of adding a second OrcaSlicer
+to the installed-apps list, and Windows reads both views alike. Before writing it, the
+installer deletes the entry wherever an earlier install left one: both views of HKLM,
+and the starting account's own hive under `HKU`, which is where a per-user build of an
+earlier revision wrote it. It deletes such a key only when it names the tree being
+installed, or when the tree it names no longer holds the executable. A key naming
+another live tree stays, because that install still runs and its entry is true.
 
 A tree a record in the machine hive names is used when the installer is started
 without `/D=`, and a tree the caller marks with `--tree-named` — the marker the
@@ -205,8 +215,8 @@ at a different copy.
 
 The installer is the only one that resolves the record; the helper decides
 elevation from writability alone and reads no record. The installer takes the
-64-bit view first, then WOW6432Node because older installers were 32-bit, and
-within a view `InstallLocation`, else the CPack-era
+64-bit view first, then WOW6432Node, which is where the 32-bit installers write and
+where this one writes its own, and within a view `InstallLocation`, else the CPack-era
 `Software\SoftFever\OrcaSlicer` default value, else `UninstallString`. It
 expands a `REG_EXPAND_SZ` value and drops trailing separators before comparing,
 so one tree never reads as two strings.
