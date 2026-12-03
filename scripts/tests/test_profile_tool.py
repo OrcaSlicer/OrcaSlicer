@@ -221,9 +221,9 @@ class TestNormalize(TreeCase):
     def test_obsolete_keys_are_removed_from_every_profile_type(self):
         for sub in ("filament", "process", "machine"):
             with self.subTest(profile_type=sub):
-                expected = {"type": sub, "name": "A"}
+                expected = {"type": sub, "name": "A", "silent_mode": "1"}
                 self.t.write("V", f"{sub}/A.json", {
-                    **expected, "silent_mode": "", "adaptive_layer_height": "0",
+                    **expected, "adaptive_layer_height": "0",
                     "anisotropic_surfaces": "1", "filament_load_time": ["0"],
                     "filament_unload_time": "0"})
                 rc, out = self.run_command("normalize")
@@ -651,16 +651,16 @@ class TestCheck(TreeCase):
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
             warnings = apt.check_obsolete_keys(self.t.profiles, "V")
-        self.assertEqual(warnings, 2)
-        self.assertIn("Obsolete key", buf.getvalue())
+        self.assertEqual(warnings, 1)
+        self.assertIn("Obsolete key: 'anisotropic_surfaces'", buf.getvalue())
 
     def test_obsolete_key_warnings_run_without_a_flag(self):
         self.t.write("V", "filament/A.json", {
-            "type": "filament", "name": "A", "silent_mode": "0"})
+            "type": "filament", "name": "A", "adaptive_layer_height": "0"})
         self.run_command("update-index")
         rc, out = self.run_command("check")
         self.assertEqual(rc, 1, out)  # normalization also rejects the obsolete key
-        self.assertIn("Obsolete key: 'silent_mode' found in V/filament/A.json", out)
+        self.assertIn("Obsolete key: 'adaptive_layer_height' found in V/filament/A.json", out)
         self.assertIn("Files with warnings : 1", out)
 
     def test_a_default_material_must_exist_somewhere(self):
