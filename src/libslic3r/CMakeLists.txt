@@ -289,6 +289,8 @@ set(lisbslic3r_sources
     GCode/FirmwareDialect.hpp
     GCode/OutputEnvelope.cpp
     GCode/OutputEnvelope.hpp
+    GCode/PrintFlowHooks.cpp
+    GCode/PrintFlowHooks.hpp
     GCode/GCodeProcessor.cpp
     GCode/GCodeProcessor.hpp
     GCode/GCodeStatistics.cpp
