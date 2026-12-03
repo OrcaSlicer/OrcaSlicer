@@ -33,7 +33,7 @@ gh workflow run porca_release.yml --repo Strata-Print-Works/PorcaSlicer --ref ma
   -f run_id=123456789 -f tag=porca-preview-2026.10.26
 ```
 
-The workflow accepts only successful `Build all` push/manual runs from this repository's `main` branch. It checks out the exact built commit, requires every supported application package, and creates a draft prerelease at that commit. Existing tags/releases are rejected. `scripts/prepare_porca_release.py` gives downloads Porca names, packages portable applications, and generates `SHA256SUMS` plus `build-manifest.json`. No binary is rebuilt by the release job. Drafts remain available for inspection before publication.
+The workflow accepts only successful `Build all` push/manual runs from this repository's `main` branch. It checks out the exact built commit, requires every supported application package, and creates a draft prerelease at that commit. Existing tags/releases are rejected. `scripts/prepare_porca_release.py` gives downloads Porca names, packages portable applications, and generates `SHA256SUMS` plus `build-manifest.json`. Assembly runs with read access. A separate publishing job downloads the prepared artifact by ID and creates the draft without checking out or running project code. Drafts remain available for inspection before publication.
 
 Developer previews use ad-hoc macOS signing rather than Developer ID signing/notarization, and Windows packages are unsigned. Apple Developer ID/notarization and Windows certificate signing are not configured. A green build verifies compilation and its CI checks, not native interaction, physical printer behavior or resolution of reported application crashes.
 

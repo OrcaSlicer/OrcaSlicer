@@ -28,6 +28,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
         with:
+          persist-credentials: false
           # Tests reach outside tests/ at runtime: tests/data (TEST_DATA_DIR) and
           # resources/profiles (PROFILES_DIR) by baked-in absolute path, plus
           # resources/info (nozzle data) via resources_dir() during a real slice.
@@ -44,7 +45,7 @@ jobs:
         uses: actions/download-artifact@v8
         with:
           name: ${{ inputs.artifact }}
-      - uses: lukka/get-cmake@latest
+      - uses: lukka/get-cmake@a1a8216777d3cbbf5602c73b9ddd3e98257ecdc4
         with:
           cmakeVersion: "~4.3.0"  # use most recent 4.3.x version
           useLocalCache: true

@@ -24,15 +24,16 @@ jobs:
   prepare:
     if: github.repository == 'Strata-Print-Works/PorcaSlicer' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-      actions: read
+    outputs:
+      commit: ${{ steps.build.outputs.commit }}
+      artifact: ${{ steps.stage.outputs.artifact-id }}
     env:
-      GH_TOKEN: ${{ github.token }}
       RUN_ID: ${{ inputs.run_id }}
       TAG: ${{ inputs.tag }}
     steps:
       - name: Verify source build
+        env:
+          GH_TOKEN: ${{ github.token }}
         id: build
         shell: bash
         run: |
@@ -59,7 +60,7 @@ jobs:
             exit 1
           fi
 
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ steps.build.outputs.commit }}
           persist-credentials: false
@@ -68,6 +69,8 @@ jobs:
         run: python3 -m unittest discover -s scripts -p test_prepare_porca_release.py
 
       - name: Download application artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --dir release-artifacts \
@@ -79,11 +82,12 @@ jobs:
         env:
           BUILD_COMMIT: ${{ steps.build.outputs.commit }}
         run: |
-          python3 scripts/prepare_porca_release.py --artifacts release-artifacts --output upload \
+          mkdir -p preview
+          python3 scripts/prepare_porca_release.py --artifacts release-artifacts --output preview/assets \
             --tag "$TAG" --commit "$BUILD_COMMIT" \
             --run-url "https://github.com/$GITHUB_REPOSITORY/actions/runs/$RUN_ID"
-          cat resources/porca-release-notes.txt > "$RUNNER_TEMP/porca-release-notes.txt"
-          cat >> "$RUNNER_TEMP/porca-release-notes.txt" <<EOF
+          cat resources/porca-release-notes.txt > preview/notes.txt
+          cat >> preview/notes.txt <<EOF
 
           Porca development preview, built from $BUILD_COMMIT.
 
@@ -96,10 +100,35 @@ jobs:
           Source and inherited licenses are included in this repository's tagged source archives.
           EOF
 
+      - name: Stage the checked downloads
+        id: stage
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: porca-preview-${{ github.run_attempt }}
+          path: preview/
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  publish:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          artifact-ids: ${{ needs.prepare.outputs.artifact }}
+          path: preview
+          merge-multiple: true
+
       - name: Create draft preview
         env:
-          BUILD_COMMIT: ${{ steps.build.outputs.commit }}
+          GH_TOKEN: ${{ github.token }}
+          BUILD_COMMIT: ${{ needs.prepare.outputs.commit }}
+          TAG: ${{ inputs.tag }}
         run: |
-          gh release create "$TAG" upload/* --repo "$GITHUB_REPOSITORY" --target "$BUILD_COMMIT" \
+          gh release create "$TAG" preview/assets/* --repo "$GITHUB_REPOSITORY" --target "$BUILD_COMMIT" \
             --title "Porca $TAG" --draft --prerelease \
-            --notes-file "$RUNNER_TEMP/porca-release-notes.txt"
+            --notes-file preview/notes.txt

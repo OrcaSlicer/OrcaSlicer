@@ -1,8 +1,5 @@
 blank_issues_enabled: false
 contact_links:
-  - name: Community Support (Discord channel)
-    url: https://discord.gg/P4VE9UY9gJ
-    about: Please ask and answer support "how do I?"questions here.
-  - name: Discussion Forum
-    url: https://github.com/OrcaSlicer/OrcaSlicer/discussions
-    about: Please raise ideas and feature suggestions here.
+  - name: Report a security issue privately
+    url: https://github.com/Strata-Print-Works/PorcaSlicer/security/policy
+    about: Contact the Porca maintainers with details of a security concern.

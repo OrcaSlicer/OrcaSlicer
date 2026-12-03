@@ -1327,6 +1327,7 @@ std::string scanned_printer_control_device_id()
 
 bool saved_printer_connection_params(const std::string& id, PrinterConnectionParams& params)
 {
+    if (!wxTheApp || !wxGetApp().app_config || !wxGetApp().preset_bundle) return false;
     for (const auto& printer : saved_printer_list()) {
         if (device_id(printer) != id) continue;
         const auto* preset = wxGetApp().preset_bundle->printers.find_preset(printer.preset);
