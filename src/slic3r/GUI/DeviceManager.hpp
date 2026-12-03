@@ -495,6 +495,9 @@ public:
     ManualPaCaliMethod         manual_pa_cali_method = ManualPaCaliMethod::PA_LINE;
     bool                       has_get_pa_calib_tab{ false };
     bool                       request_tab_from_bbs { false };
+    // full-table extrusion_cali_get (multi-extruder / nozzle rack): rows are filtered client-side by these, -1 = no filter
+    float                      pa_calib_tab_filter_dia { -1.0f };
+    int                        pa_calib_tab_filter_ext { -1 };
     std::vector<PACalibResult> pa_calib_tab;
     bool                       get_pa_calib_result { false };
     std::vector<PACalibResult> pa_calib_results;
@@ -850,6 +853,7 @@ public:
     int command_set_pa_calibration(const std::vector<PACalibResult>& pa_calib_values, bool is_auto_cali);
     int command_delete_pa_calibration(const PACalibIndexInfo& pa_calib);
     int command_get_pa_calibration_tab(const PACalibExtruderInfo& calib_info);
+    bool supports_full_pa_calib_table() const;
     int command_get_pa_calibration_result(float nozzle_diameter);
     int commnad_select_pa_calibration(const PACalibIndexInfo& pa_calib_info);
 
@@ -955,8 +959,16 @@ public:
      * rather than fed through an AMS unit. This supports printers without AMS
      * or scenarios where users want to bypass the AMS.
      */
+    // Layout: [0] = main (255), [1] = deputy (254) when reported, then any further virtual slots the
+    // printer reports (e.g. H3C 247..253), ordered by descending id. Prefer get_vt_slot() over indexing.
     std::vector<DevAmsTray> vt_slot;
     DevAmsTray parse_vt_tray(nlohmann::json vtray);
+
+    // Virtual slot lookup by id (main, deputy and extra ids); nullptr when not reported.
+    DevAmsTray*       get_vt_slot(const std::string& vt_id);
+    const DevAmsTray* get_vt_slot(const std::string& vt_id) const;
+    // main/deputy ids, or any extra virtual slot id currently reported
+    bool              is_vt_slot_id(const std::string& id) const;
 
     /*get ams slot info*/
     bool    contains_tray(const std::string &ams_id, const std::string &tray_id) const;

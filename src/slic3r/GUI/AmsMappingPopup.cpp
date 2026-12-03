@@ -2049,8 +2049,8 @@ MappingContainer::MappingContainer(wxWindow *parent, const wxString &ams_type, i
     else
     {
         ams_mapping_item_container = create_scaled_bitmap("ams_mapping_container_4", this, 82);
-        // Each tray occupies 48 DIP plus a 6 DIP spacer.
-        const int width = slots_num > 4 ? slots_num * 54 + 20 : 230;
+        // Each tray occupies 48 DIP plus a 6 DIP spacer. Keep the four-slot artwork at its native width.
+        const int width = slots_num == 4 ? 230 : slots_num * 54 + 20;
         SetMinSize(wxSize(FromDIP(width), FromDIP(82)));
         SetMaxSize(wxSize(FromDIP(width), FromDIP(82)));
     }

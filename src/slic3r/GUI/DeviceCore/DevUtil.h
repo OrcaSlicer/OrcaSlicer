@@ -100,6 +100,9 @@ public:
         }
     }
 
+    // Parse a json number or a (base-N) string into a 64-bit value. Leaves val unchanged on failure.
+    static void ParseUInt64Val(const nlohmann::json& j, uint64_t& val, int base);
+
 public:
     static std::string get_longlong_val(const nlohmann::json& j);
 };
