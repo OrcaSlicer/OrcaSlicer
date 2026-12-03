@@ -480,8 +480,8 @@ public:
     /**
      * Get the web interface URL of the printer with the given device id, for opening its own page.
      *
-     * Returns the connected printer's host with its http/https scheme and without its API port, or an
-     * empty string when this agent has no web interface or dev_id is not the connected printer.
+     * Returns a URL for the given printer, or an empty string when no web interface is available.
+     * The default returns an empty string.
      */
     virtual std::string get_printer_web_url(const std::string& dev_id) const { (void) dev_id; return {}; }
 };

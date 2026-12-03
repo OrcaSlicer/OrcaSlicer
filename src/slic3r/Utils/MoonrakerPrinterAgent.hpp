@@ -49,7 +49,7 @@ public:
     // Machine Selection
     std::string get_user_selected_machine() override;
     int set_user_selected_machine(std::string dev_id) override;
-    // The printer's own page, opened on the scheme's standard port rather than the Moonraker API port
+    // Uses the connected printer's host, scheme and port, if configured.
     std::string get_printer_web_url(const std::string& dev_id) const override;
 
     // Print Job Operations
@@ -84,6 +84,7 @@ protected:
     {
         std::string dev_id;
         std::string dev_ip;
+        std::string port;
         std::string api_key;
         std::string base_url;
         std::string model_id;

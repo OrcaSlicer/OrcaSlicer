@@ -440,13 +440,13 @@ std::string MoonrakerPrinterAgent::get_printer_web_url(const std::string& dev_id
     if (device_info.dev_id.empty() || dev_id != device_info.dev_id || device_info.dev_ip.empty())
         return {};
 
-    // The web interface answers on the scheme's standard port, so neither the Moonraker API port nor a
-    // path is appended. IPv6 literals need their brackets; a host that already has them is left alone.
+    // IPv6 literals need brackets; a host that already has them is left alone.
     std::string host = device_info.dev_ip;
     if (host.front() != '[' && host.find(':') != std::string::npos)
         host = "[" + host + "]";
 
-    return (device_info.use_ssl ? "https://" : "http://") + host;
+    return (device_info.use_ssl ? "https://" : "http://") + host +
+           (device_info.port.empty() ? "" : ":" + device_info.port);
 }
 
 int MoonrakerPrinterAgent::start_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn)
@@ -1345,6 +1345,7 @@ bool MoonrakerPrinterAgent::init_device_info(const std::string& dev_id, const st
     const auto& printer_cfg = preset.config;
 
     device_info.dev_ip     = dev_ip;
+    device_info.port       = port;
     device_info.api_key    = password;
     device_info.model_name = printer_cfg.opt_string("printer_model");
     device_info.model_id   = preset.get_printer_type(preset_bundle);
