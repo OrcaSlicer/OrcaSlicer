@@ -1857,10 +1857,56 @@ static std::vector<int> get_imex_active_tools(const Print& print)
     return active_tools;
 }
 
+// The locals of the G-code export that more than one stage reads. The two iterators point into
+// print_object_instances_ordering, so the state is neither copied nor moved.
+struct GCode::ExportState
+{
+    ExportState()                               = default;
+    ExportState(const ExportState &)            = delete;
+    ExportState(ExportState &&)                 = delete;
+    ExportState &operator=(const ExportState &) = delete;
+    ExportState &operator=(ExportState &&)      = delete;
+    ~ExportState()                              = default;
+
+    bool                    is_bbl_printers        = false;
+    bool                    has_spaghetti_detector = false;
+    bool                    skip_config_block      = false;
+    const PurgeTower       *tower                  = nullptr;
+    ToolOrdering            tool_ordering;
+    unsigned int            initial_extruder_id = (unsigned int)-1;
+    //BBS: first non-support filament extruder
+    unsigned int            initial_non_support_extruder_id = (unsigned int) -1;
+    bool                    has_wipe_tower                  = false;
+    std::vector<const PrintInstance *>                 print_object_instances_ordering;
+    std::vector<const PrintInstance *>::const_iterator print_object_instance_sequential_active;
+    std::vector<const PrintInstance *>::const_iterator first_has_extrude_print_object;
+    const std::map<const PrintObject *, ToolOrdering> *seq_dynamic_orderings = nullptr;
+    bool                    use_seq_dynamic_cache          = false;
+    int                     compat_first_layer_bed_temp    = 0;
+    int                     compat_first_layer_nozzle_temp = 0;
+    std::string             printing_filament_types;
+    std::shared_ptr<MultiNozzleUtils::LayeredNozzleGroupResult> group_result;
+    bool                    activate_chamber_temp_control = false;
+    int                     max_chamber_temp              = 0;
+    std::string             imex_processed_gcode;
+    double                  initial_layer_print_height    = 0.;
+};
+
 void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGeneratorCallback thumbnail_cb)
 {
     PROFILE_FUNC();
 
+    ExportState state;
+    this->export_prepare(print, state);
+    this->export_header(print, file, state, thumbnail_cb);
+    this->export_start_sequence(print, file, state);
+    this->export_layers(print, file, state);
+    this->export_end_sequence(print, file, state);
+    this->export_footer(print, file, state);
+}
+
+void GCode::export_prepare(Print& print, ExportState &state)
+{
     m_print = &print;
     m_timelapse_pos_picker.init(&print,m_writer.get_xy_offset().cast<coord_t>());
     {
@@ -1875,11 +1921,11 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
 
     DoExport::init_gcode_processor(print.config(), m_processor, print.get_layered_nozzle_group_result());
     set_mass_locator(m_processor, print);
-    const bool is_bbl_printers = print.is_BBL_printer();
+    state.is_bbl_printers = print.is_BBL_printer();
     const bool selects_hotend_by_nozzle_group = print.machine().selects_hotend_by_nozzle_group();
-    const bool has_spaghetti_detector = print.machine().has_spaghetti_detector();
-    const bool skip_config_block = print.config().gcode_skip_config_block;
-    const PurgeTower &tower = print.purge_tower();
+    state.has_spaghetti_detector = print.machine().has_spaghetti_detector();
+    state.skip_config_block = print.config().gcode_skip_config_block;
+    state.tower = &print.purge_tower();
     m_calib_config.clear();
     // Orca: Calibration overrides are reapplied after object/region settings in _extrude().
     // Keep inward wiping from masking retraction and pressure advance artifacts.
@@ -1909,7 +1955,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
 
     // Belt printer: initialize belt-specific writer via virtual hook.
     this->init_belt_writer(print);
-    m_writer.set_is_bbl_machine(is_bbl_printers);
+    m_writer.set_is_bbl_machine(state.is_bbl_printers);
 
     // G-code axis remap. Only belt printers get one (see
     // BeltTransformPipeline::axis_remap_enabled): a remap left in a profile must
@@ -2035,18 +2081,9 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
 
     // Get optimal tool ordering to minimize tool switches of a multi-exruder print.
     // For a print by objects, find the 1st printing object.
-    ToolOrdering tool_ordering;
-    unsigned int initial_extruder_id = (unsigned int)-1;
-    //BBS: first non-support filament extruder
-    unsigned int initial_non_support_extruder_id = (unsigned int) -1;
-    unsigned int final_extruder_id   = (unsigned int)-1;
-    bool         has_wipe_tower      = false;
     print.m_statistics_by_extruder_count.clear();
     std::vector<int>                                    first_filaments;
     std::vector<int>                                    first_non_support_filaments;
-    std::vector<const PrintInstance*> 					print_object_instances_ordering;
-    std::vector<const PrintInstance*>::const_iterator 	print_object_instance_sequential_active;
-    std::vector<const PrintInstance *>::const_iterator  first_has_extrude_print_object;
     //resize
     first_non_support_filaments.resize(print.config().nozzle_diameter.size(), -1);
     first_filaments.resize(print.config().nozzle_diameter.size(), -1);
@@ -2055,79 +2092,79 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     // planned with cross-object nozzle-status threading and match the published stitched result; a
     // fresh construction here would re-plan from a different seed. Static sequential prints keep
     // the fresh per-object construction (byte-identical output).
-    const auto &seq_dynamic_orderings   = print.sequential_dynamic_orderings();
-    const bool  use_seq_dynamic_cache   = print.is_dynamic_group_reorder() && !seq_dynamic_orderings.empty();
+    state.seq_dynamic_orderings   = &print.sequential_dynamic_orderings();
+    state.use_seq_dynamic_cache   = print.is_dynamic_group_reorder() && !state.seq_dynamic_orderings->empty();
     if (print.config().print_sequence == PrintSequence::ByObject) {
         // Order object instances for sequential print.
-        print_object_instances_ordering = sort_object_instances_by_model_order(print);
+        state.print_object_instances_ordering = sort_object_instances_by_model_order(print);
 //        print_object_instances_ordering = sort_object_instances_by_max_z(print);
         // Find the 1st printing object, find its tool ordering and the initial extruder ID.
-        print_object_instance_sequential_active = print_object_instances_ordering.begin();
-        first_has_extrude_print_object          = print_object_instance_sequential_active;
+        state.print_object_instance_sequential_active = state.print_object_instances_ordering.begin();
+        state.first_has_extrude_print_object          = state.print_object_instance_sequential_active;
         bool find_fist_non_support_filament = false;
-        for (; print_object_instance_sequential_active != print_object_instances_ordering.end(); ++ print_object_instance_sequential_active) {
-            auto cached_ordering = use_seq_dynamic_cache ? seq_dynamic_orderings.find((*print_object_instance_sequential_active)->print_object) : seq_dynamic_orderings.end();
-            if (cached_ordering != seq_dynamic_orderings.end()) {
-                tool_ordering = cached_ordering->second;
+        for (; state.print_object_instance_sequential_active != state.print_object_instances_ordering.end(); ++ state.print_object_instance_sequential_active) {
+            auto cached_ordering = state.use_seq_dynamic_cache ? state.seq_dynamic_orderings->find((*state.print_object_instance_sequential_active)->print_object) : state.seq_dynamic_orderings->end();
+            if (cached_ordering != state.seq_dynamic_orderings->end()) {
+                state.tool_ordering = cached_ordering->second;
             } else {
-                tool_ordering = ToolOrdering(*(*print_object_instance_sequential_active)->print_object, initial_extruder_id);
-                tool_ordering.sort_and_build_data(*(*print_object_instance_sequential_active)->print_object,initial_extruder_id);
+                state.tool_ordering = ToolOrdering(*(*state.print_object_instance_sequential_active)->print_object, state.initial_extruder_id);
+                state.tool_ordering.sort_and_build_data(*(*state.print_object_instance_sequential_active)->print_object,state.initial_extruder_id);
             }
             // Each instance prints the object's layers separately.
-            m_layer_count += count_printed_layers(std::vector<const PrintObject *>{(*print_object_instance_sequential_active)->print_object}, tool_ordering);
-            float temp_max_additional_fan = tool_ordering.cal_max_additional_fan(print.config());
+            m_layer_count += count_printed_layers(std::vector<const PrintObject *>{(*state.print_object_instance_sequential_active)->print_object}, state.tool_ordering);
+            float temp_max_additional_fan = state.tool_ordering.cal_max_additional_fan(print.config());
             if(temp_max_additional_fan > max_additional_fan )
                         max_additional_fan = temp_max_additional_fan;
-            if (!find_fist_non_support_filament && tool_ordering.first_extruder() != (unsigned int) -1) {
+            if (!find_fist_non_support_filament && state.tool_ordering.first_extruder() != (unsigned int) -1) {
                 //BBS: try to find the non-support filament extruder if is multi color and initial_extruder is support filament
-                if (initial_extruder_id == (unsigned int) -1) {
-                    initial_extruder_id = tool_ordering.first_extruder();
-                    first_has_extrude_print_object = print_object_instance_sequential_active;
+                if (state.initial_extruder_id == (unsigned int) -1) {
+                    state.initial_extruder_id = state.tool_ordering.first_extruder();
+                    state.first_has_extrude_print_object = state.print_object_instance_sequential_active;
                 }
 
-                find_fist_non_support_filament = tool_ordering.cal_non_support_filaments(print.config(), initial_non_support_extruder_id, first_non_support_filaments, first_filaments);
+                find_fist_non_support_filament = state.tool_ordering.cal_non_support_filaments(print.config(), state.initial_non_support_extruder_id, first_non_support_filaments, first_filaments);
             }
         }
-        if (initial_extruder_id == static_cast<unsigned int>(-1))
+        if (state.initial_extruder_id == static_cast<unsigned int>(-1))
             // No object to print was found, cancel the G-code export.
             throw Slic3r::SlicingError(_(L("No object can be printed. It may be too small.")));
         // We don't allow switching of extruders per layer by Model::custom_gcode_per_print_z in sequential mode.
         // Use the extruder IDs collected from Regions.
         this->set_extruders(print.extruders());
 
-        has_wipe_tower = print.has_wipe_tower() && tool_ordering.has_wipe_tower();
+        state.has_wipe_tower = print.has_wipe_tower() && state.tool_ordering.has_wipe_tower();
     } else {
         // Find tool ordering for all the objects at once, and the initial extruder ID.
         // If the tool ordering has been pre-calculated by Print class for wipe tower already, reuse it.
-        tool_ordering = print.tool_ordering();
-        tool_ordering.assign_custom_gcodes(print);
+        state.tool_ordering = print.tool_ordering();
+        state.tool_ordering.assign_custom_gcodes(print);
         // All objects with the same print_z print together.
-        m_layer_count = count_printed_layers(print.objects(), tool_ordering);
-        float temp_max_additional_fan = tool_ordering.cal_max_additional_fan(print.config());
+        m_layer_count = count_printed_layers(print.objects(), state.tool_ordering);
+        float temp_max_additional_fan = state.tool_ordering.cal_max_additional_fan(print.config());
         if(temp_max_additional_fan > max_additional_fan )
                         max_additional_fan = temp_max_additional_fan;
-        if (tool_ordering.all_extruders().empty())
+        if (state.tool_ordering.all_extruders().empty())
             // No object to print was found, cancel the G-code export.
             throw Slic3r::SlicingError(_(L("No object can be printed. It may be too small.")));
-        has_wipe_tower = print.has_wipe_tower() && tool_ordering.has_wipe_tower();
+        state.has_wipe_tower = print.has_wipe_tower() && state.tool_ordering.has_wipe_tower();
         // Orca: support all extruder priming
-        initial_extruder_id = (tower.primes_every_extruder() && has_wipe_tower && !tower.primes_at_print_start(print.config())) ?
+        state.initial_extruder_id = (state.tower->primes_every_extruder() && state.has_wipe_tower && !state.tower->primes_at_print_start(print.config())) ?
             // The priming towers will be skipped.
-            tool_ordering.all_extruders().back() :
+            state.tool_ordering.all_extruders().back() :
             // Don't skip the priming towers.
-            tool_ordering.first_extruder();
+            state.tool_ordering.first_extruder();
 
         //BBS: try to find the non-support filament extruder if is multi color and initial_extruder is support filament
-        if (initial_extruder_id != static_cast<unsigned int>(-1)) {
+        if (state.initial_extruder_id != static_cast<unsigned int>(-1)) {
             // BBS: try to find the non-support filament extruder if is multi color and initial_extruder is support filament
             // check if has non support filaments
-            tool_ordering.cal_non_support_filaments(print.config(), initial_non_support_extruder_id, first_non_support_filaments, first_filaments);
+            state.tool_ordering.cal_non_support_filaments(print.config(), state.initial_non_support_extruder_id, first_non_support_filaments, first_filaments);
         }
 
         // In non-sequential print, the printing extruders may have been modified by the extruder switches stored in Model::custom_gcode_per_print_z.
         // Therefore initialize the printing extruders from there.
-        this->set_extruders(tool_ordering.all_extruders());
-        print_object_instances_ordering =
+        this->set_extruders(state.tool_ordering.all_extruders());
+        state.print_object_instances_ordering =
             // By default, order object instances using nearest-neighbor chaining plus
             // 2-opt and crossing-removal post-processing.
             (print.config().print_order == PrintOrder::Default ? chain_print_object_instances(print)
@@ -2142,29 +2179,29 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
 
 
     }
-    if (initial_extruder_id == (unsigned int)-1) {
+    if (state.initial_extruder_id == (unsigned int)-1) {
         // Nothing to print!
-        initial_extruder_id = 0;
-        initial_non_support_extruder_id = 0;
+        state.initial_extruder_id = 0;
+        state.initial_non_support_extruder_id = 0;
     }
 
     //could not find non support filmanet, use fisrt print filament
-    if (initial_non_support_extruder_id == (unsigned int) -1)
-        initial_non_support_extruder_id = initial_extruder_id;
+    if (state.initial_non_support_extruder_id == (unsigned int) -1)
+        state.initial_non_support_extruder_id = state.initial_extruder_id;
 
     print.throw_if_canceled();
 
     // Taken before the object loop, which reassigns initial_extruder_id when printing by object.
-    const int compat_first_layer_bed_temp = m_config.bed_temperature_formula == BedTempFormula::btfHighestTemp ?
+    state.compat_first_layer_bed_temp = m_config.bed_temperature_formula == BedTempFormula::btfHighestTemp ?
                                                 get_highest_bed_temperature(true, print) :
-                                                get_bed_temperature(initial_extruder_id, true, print.config().curr_bed_type);
-    const int compat_first_layer_nozzle_temp =
-        print.config().nozzle_temperature_initial_layer.get_at(get_filament_config_index((int) initial_extruder_id));
+                                                get_bed_temperature(state.initial_extruder_id, true, print.config().curr_bed_type);
+    state.compat_first_layer_nozzle_temp =
+        print.config().nozzle_temperature_initial_layer.get_at(get_filament_config_index((int) state.initial_extruder_id));
 
-    int extruder_id = get_extruder_id(initial_extruder_id);
+    int extruder_id = get_extruder_id(state.initial_extruder_id);
 
     m_cooling_buffer = make_unique<CoolingBuffer>(*this);
-    m_cooling_buffer->set_current_extruder(initial_extruder_id, extruder_id);
+    m_cooling_buffer->set_current_extruder(state.initial_extruder_id, extruder_id);
 
     // Orca: Initialise AdaptivePA processor filter
     m_pa_processor = std::make_unique<AdaptivePAProcessor>(*this);
@@ -2189,12 +2226,11 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     match_physical_extruder_for_each_filament(first_filaments, m_config);
     this->placeholder_parser().set("first_tools", new ConfigOptionInts(first_filaments));
     this->placeholder_parser().set("first_filaments", new ConfigOptionInts(first_filaments));
-    this->placeholder_parser().set("initial_tool", initial_extruder_id);
-    this->placeholder_parser().set("initial_extruder", initial_extruder_id);
+    this->placeholder_parser().set("initial_tool", state.initial_extruder_id);
+    this->placeholder_parser().set("initial_extruder", state.initial_extruder_id);
     // Orca: filament types really extruded on this plate, deduplicated, in filament id order.
     // Joined with '_': safe in URLs and on print hosts, and unlike '-' it does not clash with
     // types that already contain a hyphen (PLA-CF, TPU-95A).
-    std::string printing_filament_types;
     {
         std::vector<std::string> types;
         for (const Extruder &extruder : m_writer.extruders()) {
@@ -2202,44 +2238,44 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
             if (std::find(types.begin(), types.end(), type) == types.end())
                 types.emplace_back(std::move(type));
         }
-        printing_filament_types = boost::algorithm::join(types, "_");
+        state.printing_filament_types = boost::algorithm::join(types, "_");
     }
-    this->placeholder_parser().set("printing_filament_types", printing_filament_types);
+    this->placeholder_parser().set("printing_filament_types", state.printing_filament_types);
     //BBS
     match_physical_extruder_for_each_filament(first_non_support_filaments, m_config);
 
     // Logical nozzle grouping for this print (null on paths that don't populate it).
-    auto group_result = m_print->get_layered_nozzle_group_result();
+    state.group_result = m_print->get_layered_nozzle_group_result();
     std::vector<int> first_non_support_hotends;
     first_non_support_hotends.reserve(first_non_support_filaments.size());
     for (int filament_id : first_non_support_filaments)
         first_non_support_hotends.push_back(filament_id < 0 ? -1 :
-            first_hotend_id_for_gcode_placeholder(group_result, selects_hotend_by_nozzle_group, filament_id, (int) get_extruder_id(filament_id)));
+            first_hotend_id_for_gcode_placeholder(state.group_result, selects_hotend_by_nozzle_group, filament_id, (int) get_extruder_id(filament_id)));
 
     this->placeholder_parser().set("first_non_support_tools", new ConfigOptionInts(first_non_support_filaments));
     this->placeholder_parser().set("first_non_support_filaments", new ConfigOptionInts(first_non_support_filaments));
     this->placeholder_parser().set("first_non_support_hotend", new ConfigOptionInts(first_non_support_hotends));
-    this->placeholder_parser().set("initial_no_support_tool", initial_non_support_extruder_id);
-    this->placeholder_parser().set("initial_no_support_extruder", initial_non_support_extruder_id);
+    this->placeholder_parser().set("initial_no_support_tool", state.initial_non_support_extruder_id);
+    this->placeholder_parser().set("initial_no_support_extruder", state.initial_non_support_extruder_id);
     this->placeholder_parser().set("initial_no_support_hotend",
-        first_hotend_id_for_gcode_placeholder(group_result, selects_hotend_by_nozzle_group, (int) initial_non_support_extruder_id,
-                                              (int) get_extruder_id(initial_non_support_extruder_id)));
-    this->placeholder_parser().set("current_extruder", initial_extruder_id);
+        first_hotend_id_for_gcode_placeholder(state.group_result, selects_hotend_by_nozzle_group, (int) state.initial_non_support_extruder_id,
+                                              (int) get_extruder_id(state.initial_non_support_extruder_id)));
+    this->placeholder_parser().set("current_extruder", state.initial_extruder_id);
     this->placeholder_parser().set("current_hotend",
-        first_hotend_id_for_gcode_placeholder(group_result, selects_hotend_by_nozzle_group, (int) initial_extruder_id, extruder_id));
-    this->placeholder_parser().set("current_filament_id", (int) initial_extruder_id);
+        first_hotend_id_for_gcode_placeholder(state.group_result, selects_hotend_by_nozzle_group, (int) state.initial_extruder_id, extruder_id));
+    this->placeholder_parser().set("current_filament_id", (int) state.initial_extruder_id);
     this->placeholder_parser().set("current_extruder_id", extruder_id);
     this->placeholder_parser().set("current_nozzle_id",
-        first_nozzle_id_for_gcode_placeholder(group_result, (int) initial_extruder_id, extruder_id));
+        first_nozzle_id_for_gcode_placeholder(state.group_result, (int) state.initial_extruder_id, extruder_id));
     // Initial filament/nozzle vocabulary
-    this->placeholder_parser().set("initial_filament_id", (int) initial_extruder_id);
-    this->placeholder_parser().set("initial_no_support_filament_id", (int) initial_non_support_extruder_id);
-    this->placeholder_parser().set("initial_nozzle_id", first_nozzle_id_for_gcode_placeholder(group_result, (int) initial_extruder_id, extruder_id));
-    this->placeholder_parser().set("nozzle_diameter_at_nozzle_id", new ConfigOptionFloats(get_nozzle_diameters_by_nozzle_id(group_result.get())));
-    this->placeholder_parser().set("nozzle_volume_types", new ConfigOptionStrings(get_nozzle_volume_types_by_nozzle_id(group_result.get())));
+    this->placeholder_parser().set("initial_filament_id", (int) state.initial_extruder_id);
+    this->placeholder_parser().set("initial_no_support_filament_id", (int) state.initial_non_support_extruder_id);
+    this->placeholder_parser().set("initial_nozzle_id", first_nozzle_id_for_gcode_placeholder(state.group_result, (int) state.initial_extruder_id, extruder_id));
+    this->placeholder_parser().set("nozzle_diameter_at_nozzle_id", new ConfigOptionFloats(get_nozzle_diameters_by_nozzle_id(state.group_result.get())));
+    this->placeholder_parser().set("nozzle_volume_types", new ConfigOptionStrings(get_nozzle_volume_types_by_nozzle_id(state.group_result.get())));
     //Orca: set the key for compatibilty, scalar values for the initial extruder (variant-aware)
     {
-        size_t fi = get_filament_config_index(initial_extruder_id);
+        size_t fi = get_filament_config_index(state.initial_extruder_id);
         this->placeholder_parser().set("retraction_distance_when_cut", m_config.retraction_distances_when_cut.get_at(fi));
         this->placeholder_parser().set("long_retraction_when_cut", m_config.long_retractions_when_cut.get_at(fi));
         this->placeholder_parser().set("retraction_distance_when_ec", m_config.retraction_distances_when_ec.get_at(fi));
@@ -2264,14 +2300,14 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     // Useful for sequential prints.
     this->placeholder_parser().set("current_object_idx", 0);
     // For the start / end G-code to do the priming and final filament pull in case there is no wipe tower provided.
-    this->placeholder_parser().set("has_wipe_tower", has_wipe_tower);
+    this->placeholder_parser().set("has_wipe_tower", state.has_wipe_tower);
 
     // Position where the nozzle waits to heat, just outside the wipe tower. The tower side is chosen
     // from the full-bed midpoint, then X is clamped to the region every extruder can reach (shared printable
     // polygon) = the full printable_area for all current single/dual printers, so existing output is unchanged.
     Vec2f wipe_tower_wait_pos       = Vec2f::Zero();
     bool  wipe_tower_wait_pos_valid = false;
-    if (has_wipe_tower) {
+    if (state.has_wipe_tower) {
         BoundingBoxf bbx = print.wipe_tower_data().bbx;
         bbx.translate(print.get_fake_wipe_tower().pos.cast<double>());
         BoundingBoxf printer_bed_bbx(m_config.printable_area.values);
@@ -2291,14 +2327,14 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     this->placeholder_parser().set("wipe_tower_center_pos_x", new ConfigOptionFloat(wipe_tower_wait_pos.x()));
     this->placeholder_parser().set("wipe_tower_center_pos_y", new ConfigOptionFloat(wipe_tower_wait_pos.y()));
     this->placeholder_parser().set("wipe_tower_center_pos_valid", new ConfigOptionBool(wipe_tower_wait_pos_valid));
-    this->placeholder_parser().set("has_single_extruder_multi_material_priming", tower.primes_at_print_start(print.config()) && has_wipe_tower);
+    this->placeholder_parser().set("has_single_extruder_multi_material_priming", state.tower->primes_at_print_start(print.config()) && state.has_wipe_tower);
     this->placeholder_parser().set("total_toolchanges", DoExport::resolve_total_toolchanges(print.wipe_tower_data(), print.tool_ordering()));
     this->placeholder_parser().set("num_extruders", int(print.config().nozzle_diameter.values.size()));
     this->placeholder_parser().set("retract_length", new ConfigOptionFloats(print.config().retraction_length));
 
     //Orca: support max MAXIMUM_EXTRUDER_NUMBER extruders/filaments
     std::vector<unsigned char> is_extruder_used(std::max(size_t(MAXIMUM_EXTRUDER_NUMBER), print.config().filament_diameter.size()), 0);
-    for (unsigned int extruder : tool_ordering.all_extruders())
+    for (unsigned int extruder : state.tool_ordering.all_extruders())
         is_extruder_used[extruder] = true;
 
     // Orca IMEX: mark the LOGICAL filament slot each active SECONDARY carriage
@@ -2321,16 +2357,16 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     // imex_head_filament_map (set by the IMEX ghost picker), with
     // first_filament_for_physical_head as the fallback when no override is set.
     if (print.config().is_imex.value && !print.objects().empty()
-        && initial_extruder_id != (unsigned int)-1) {
+        && state.initial_extruder_id != (unsigned int)-1) {
         const auto plate_head_map = parse_imex_head_filament_map(
             print.objects().front()->config().imex_head_filament_map.value);
         const ConfigOptionInts& pem = print.config().physical_extruder_map;
         // Bounds-checked, not get_at(): a clamp would suppress whichever head sits at pem[0].
         // A miss stays -1 and matches no head, so nothing is skipped -- see IMEXHelpers.hpp.
         const int primary_physical =
-            ((int) initial_extruder_id >= 0 &&
-             (int) initial_extruder_id < (int) pem.values.size())
-                ? pem.values[(int) initial_extruder_id]
+            ((int) state.initial_extruder_id >= 0 &&
+             (int) state.initial_extruder_id < (int) pem.values.size())
+                ? pem.values[(int) state.initial_extruder_id]
                 : -1;
         // Bound by the array, not by the filament count. The array is padded to
         // MAXIMUM_EXTRUDER_NUMBER on purpose: start G-code addresses HEADS through it
@@ -2468,15 +2504,13 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
         auto center = bbox_wo_wt.center();
         this->placeholder_parser().set("first_layer_center_no_wipe_tower", new ConfigOptionFloats{ {center.x(),center.y()}});
     }
+    for (const auto &extruder : m_writer.extruders()) {
+        state.activate_chamber_temp_control |= m_config.activate_chamber_temp_control.get_at(extruder.id());
+        state.max_chamber_temp = std::max(state.max_chamber_temp, m_config.chamber_temperature.get_at(extruder.id()));
+    }
     // Orca: the filament's "activate_chamber_temp_control" only takes effect when the printer supports chamber
     // temperature control. The filament option is hidden when the printer option is off, but keeps its stored value.
-    bool activate_chamber_temp_control = false;
-    auto max_chamber_temp              = 0;
-    for (const auto &extruder : m_writer.extruders()) {
-        activate_chamber_temp_control |= m_config.activate_chamber_temp_control.get_at(extruder.id());
-        max_chamber_temp = std::max(max_chamber_temp, m_config.chamber_temperature.get_at(extruder.id()));
-    }
-    activate_chamber_temp_control &= m_config.support_chamber_temp_control.value;
+    state.activate_chamber_temp_control &= m_config.support_chamber_temp_control.value;
     {
         BedType curr_bed_type = m_config.curr_bed_type;
 
@@ -2492,7 +2526,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
         if (m_config.bed_temperature_formula == BedTempFormula::btfHighestTemp)
             target_bed_temp = get_highest_bed_temperature(true, print);
         else
-            target_bed_temp = get_bed_temperature(initial_extruder_id, true, curr_bed_type);
+            target_bed_temp = get_bed_temperature(state.initial_extruder_id, true, curr_bed_type);
 
         this->placeholder_parser().set("bbl_bed_temperature_gcode", new ConfigOptionBool(false));
         this->placeholder_parser().set("bed_temperature_initial_layer", new ConfigOptionInts(*first_bed_temp_opt));
@@ -2500,7 +2534,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
         this->placeholder_parser().set("bed_temperature_initial_layer_single", new ConfigOptionInt(target_bed_temp));
         this->placeholder_parser().set("bed_temperature_initial_layer_vector", new ConfigOptionString());
         this->placeholder_parser().set("chamber_temperature", new ConfigOptionInts(m_config.chamber_temperature));
-        this->placeholder_parser().set("overall_chamber_temperature", new ConfigOptionInt(max_chamber_temp));
+        this->placeholder_parser().set("overall_chamber_temperature", new ConfigOptionInt(state.max_chamber_temp));
         this->placeholder_parser().set("chamber_minimal_temperature", new ConfigOptionInts(m_config.chamber_minimal_temperature));
         this->placeholder_parser().set("enable_high_low_temp_mix", new ConfigOptionBool(!print.need_check_multi_filaments_compatibility()));
         this->placeholder_parser().set("min_vitrification_temperature", new ConfigOptionInt(min_temperature_vitrification));
@@ -2528,9 +2562,9 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
         this->placeholder_parser().set("during_print_exhaust_fan_speed_num", new ConfigOptionInts(during_print_exhaust_fan_speed_num));
 
         //BBS: calculate the volumetric speed of outer wall. Ignore pre-object setting and multi-filament, and just use the default setting
-        float outer_wall_volumetric_speed = get_outer_wall_volumetric_speed(m_config, print, initial_non_support_extruder_id,
-                                                                            (int) get_filament_config_index((int) initial_non_support_extruder_id),
-                                                                            get_extruder_id(initial_non_support_extruder_id));
+        float outer_wall_volumetric_speed = get_outer_wall_volumetric_speed(m_config, print, state.initial_non_support_extruder_id,
+                                                                            (int) get_filament_config_index((int) state.initial_non_support_extruder_id),
+                                                                            get_extruder_id(state.initial_non_support_extruder_id));
         this->placeholder_parser().set("outer_wall_volumetric_speed", new ConfigOptionFloat(outer_wall_volumetric_speed));
 
         auto first_layer_filaments = print.get_slice_used_filaments(true);
@@ -2572,7 +2606,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
             }
         }
         // wipe tower area
-        if (has_wipe_tower && print.wipe_tower_data().wipe_tower_mesh_data) {
+        if (state.has_wipe_tower && print.wipe_tower_data().wipe_tower_mesh_data) {
             Polygon temp_Expoly = print.wipe_tower_data().wipe_tower_mesh_data->bottom;
             area_sum_temp += temp_Expoly.area();
         }
@@ -2693,14 +2727,17 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     // IDEX/IQEX: process mode G-code BEFORE machine_start_gcode so that any
     // {global abc = 1} declarations in the mode script are visible to machine_start_gcode.
     // The processed result is buffered here and written to the file after temp setup below.
-    std::string imex_processed_gcode;
     if (!imex_active_mode_gcode.empty())
-        imex_processed_gcode = this->placeholder_parser_process(
-            "imex_mode_gcode", imex_active_mode_gcode, initial_extruder_id);
+        state.imex_processed_gcode = this->placeholder_parser_process(
+            "imex_mode_gcode", imex_active_mode_gcode, state.initial_extruder_id);
+}
+
+void GCode::export_header(Print& print, GCodeOutputStream &file, ExportState &state, ThumbnailsGeneratorCallback thumbnail_cb)
+{
     // Expand the file header only after the start-up placeholders and writer state are ready.
     // Use the regular custom G-code path so invalid placeholders report the template name.
     if (!print.config().file_start_gcode.value.empty())
-        file.writeln(this->placeholder_parser_process("file_start_gcode", print.config().file_start_gcode.value, initial_extruder_id));
+        file.writeln(this->placeholder_parser_process("file_start_gcode", print.config().file_start_gcode.value, state.initial_extruder_id));
 
     // Orca: Don't output Header block if BTT thumbnail is identified in the list
     // Get the thumbnails value as a string
@@ -2712,7 +2749,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
         file.write_format("; HEADER_BLOCK_START\n");
         // Write information on the generator.
         file.write_format("; generated by %s on %s\n", Slic3r::header_slic3r_generated().c_str(), Slic3r::Utils::local_timestamp().c_str());
-        if (is_bbl_printers)
+        if (state.is_bbl_printers)
             file.write_format(";%s\n", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Estimated_Printing_Time_Placeholder, m_writer.is_bbl_printers()).c_str());
         //BBS: total layer number
         file.write_format(";%s\n", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Total_Layer_Number_Placeholder, m_writer.is_bbl_printers()).c_str());
@@ -2778,7 +2815,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
       // as configuration key / value pairs to be parsable by older versions of
       // PrusaSlicer G-code viewer.
     {
-        if (is_bbl_printers && !skip_config_block) {
+        if (state.is_bbl_printers && !state.skip_config_block) {
             file.write("; CONFIG_BLOCK_START\n");
             std::string full_config;
             append_full_config(print, full_config);
@@ -2786,8 +2823,8 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
                 file.write(full_config);
 
             // SoftFever: write compatiple image
-            file.write_format("; first_layer_bed_temperature = %d\n", compat_first_layer_bed_temp);
-            file.write_format("; first_layer_temperature = %d\n", compat_first_layer_nozzle_temp);
+            file.write_format("; first_layer_bed_temperature = %d\n", state.compat_first_layer_bed_temp);
+            file.write_format("; first_layer_temperature = %d\n", state.compat_first_layer_nozzle_temp);
             file.write("; CONFIG_BLOCK_END\n\n");
         } else if (thumbnail_cb != nullptr) {
             // generate the thumbnails
@@ -2813,7 +2850,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     // Write some terse information on the slicing parameters.
     const PrintObject *first_object         = print.objects().front();
     const double       layer_height         = first_object->config().layer_height.value;
-    const double       initial_layer_print_height   = print.config().initial_layer_print_height.value;
+    state.initial_layer_print_height   = print.config().initial_layer_print_height.value;
     for (size_t region_id = 0; region_id < print.num_print_regions(); ++ region_id) {
         const PrintRegion &region = print.get_print_region(region_id);
         file.write_format("; external perimeters extrusion width = %.2fmm\n", region.flow(*first_object, frExternalPerimeter, layer_height).width());
@@ -2824,10 +2861,13 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
         if (print.has_support_material())
             file.write_format("; support material extrusion width = %.2fmm\n", support_material_flow(first_object).width());
         if (print.config().initial_layer_line_width.value > 0)
-            file.write_format("; first layer extrusion width = %.2fmm\n",   region.flow(*first_object, frPerimeter, initial_layer_print_height, true).width());
+            file.write_format("; first layer extrusion width = %.2fmm\n",   region.flow(*first_object, frPerimeter, state.initial_layer_print_height, true).width());
         file.write_format("\n");
     }
+}
 
+void GCode::export_start_sequence(Print& print, GCodeOutputStream &file, ExportState &state)
+{
     file.write_format("; EXECUTABLE_BLOCK_START\n");
 
     // Set for every printer, as the object label comments use these ids too.
@@ -2843,34 +2883,34 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     this->print_machine_envelope(file, print);
 
     // Disable fan.
-    if (m_config.auxiliary_fan.value && print.config().close_fan_the_first_x_layers.get_at(initial_extruder_id)) {
+    if (m_config.auxiliary_fan.value && print.config().close_fan_the_first_x_layers.get_at(state.initial_extruder_id)) {
         file.write(m_writer.set_fan(0));
         //BBS: disable additional fan
         file.write(m_writer.set_additional_fan(0));
     }
 
-    std::string machine_start_gcode = this->placeholder_parser_process("machine_start_gcode", print.config().machine_start_gcode.value, initial_extruder_id);
+    std::string machine_start_gcode = this->placeholder_parser_process("machine_start_gcode", print.config().machine_start_gcode.value, state.initial_extruder_id);
     if (print.config().gcode_flavor != gcfKlipper) {
         // Set bed temperature if the start G-code does not contain any bed temp control G-codes.
-        this->_print_first_layer_bed_temperature(file, print, machine_start_gcode, initial_extruder_id, true);
+        this->_print_first_layer_bed_temperature(file, print, machine_start_gcode, state.initial_extruder_id, true);
         // Set extruder(s) temperature before and after start G-code.
-        this->_print_first_layer_extruder_temperatures(file, print, machine_start_gcode, initial_extruder_id, false);
+        this->_print_first_layer_extruder_temperatures(file, print, machine_start_gcode, state.initial_extruder_id, false);
     }
 
     // adds tag for processor
     file.write_format(";%s%s\n", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role, m_writer.is_bbl_printers()).c_str(), ExtrusionEntity::role_to_string(erCustom).c_str());
 
     // Orca: set chamber temperature at the beginning of gcode file
-    if (activate_chamber_temp_control && max_chamber_temp > 0){
+    if (state.activate_chamber_temp_control && state.max_chamber_temp > 0){
         int temp_out =0;
         if(!custom_gcode_sets_temperature(machine_start_gcode,141,191,false,temp_out))
-            file.write(m_writer.set_chamber_temperature(max_chamber_temp, true)); // set chamber_temperature
+            file.write(m_writer.set_chamber_temperature(state.max_chamber_temp, true)); // set chamber_temperature
     }
 
     // Write IMEX mode G-code first (processed above), then machine_start_gcode.
-    if (!imex_processed_gcode.empty()) {
-        file.writeln(imex_processed_gcode);
-        m_cooling_buffer->remember_motion_settings(imex_processed_gcode);
+    if (!state.imex_processed_gcode.empty()) {
+        file.writeln(state.imex_processed_gcode);
+        m_cooling_buffer->remember_motion_settings(state.imex_processed_gcode);
     }
 
     // Write the custom start G-code
@@ -2888,21 +2928,21 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     m_writer.set_current_position_clear(false);
     m_start_gcode_filament = GCodeProcessor::get_gcode_last_filament(machine_start_gcode);
 
-    if (is_bbl_printers) {
-        m_writer.init_extruder(initial_non_support_extruder_id);
+    if (state.is_bbl_printers) {
+        m_writer.init_extruder(state.initial_non_support_extruder_id);
         // add the missing filament start gcode in machine start gcode
         {
             DynamicConfig config;
-            config.set_key_value("filament_extruder_id", new ConfigOptionInt((int)(initial_non_support_extruder_id)));
-            config.set_key_value("current_filament_id", new ConfigOptionInt((int)(initial_non_support_extruder_id)));
-            config.set_key_value("current_extruder_id", new ConfigOptionInt((int) get_extruder_id(initial_non_support_extruder_id)));
-            config.set_key_value("current_nozzle_id", new ConfigOptionInt(first_nozzle_id_for_gcode_placeholder(group_result, (int) initial_non_support_extruder_id, (int) get_extruder_id(initial_non_support_extruder_id))));
-            config.set_key_value("nozzle_diameter_at_nozzle_id", new ConfigOptionFloats(get_nozzle_diameters_by_nozzle_id(group_result.get())));
-            config.set_key_value("nozzle_volume_types", new ConfigOptionStrings(get_nozzle_volume_types_by_nozzle_id(group_result.get())));
+            config.set_key_value("filament_extruder_id", new ConfigOptionInt((int)(state.initial_non_support_extruder_id)));
+            config.set_key_value("current_filament_id", new ConfigOptionInt((int)(state.initial_non_support_extruder_id)));
+            config.set_key_value("current_extruder_id", new ConfigOptionInt((int) get_extruder_id(state.initial_non_support_extruder_id)));
+            config.set_key_value("current_nozzle_id", new ConfigOptionInt(first_nozzle_id_for_gcode_placeholder(state.group_result, (int) state.initial_non_support_extruder_id, (int) get_extruder_id(state.initial_non_support_extruder_id))));
+            config.set_key_value("nozzle_diameter_at_nozzle_id", new ConfigOptionFloats(get_nozzle_diameters_by_nozzle_id(state.group_result.get())));
+            config.set_key_value("nozzle_volume_types", new ConfigOptionStrings(get_nozzle_volume_types_by_nozzle_id(state.group_result.get())));
             config.set_key_value("layer_num", new ConfigOptionInt(m_layer_index));
             config.set_key_value("layer_z", new ConfigOptionFloat(m_writer.get_position().z() - m_config.z_offset.value));
             config.set_key_value("max_layer_z", new ConfigOptionFloat(m_max_layer_z));
-            std::string filament_start_gcode = this->placeholder_parser_process("filament_start_gcode", print.config().filament_start_gcode.get_at(initial_non_support_extruder_id), initial_non_support_extruder_id,&config);
+            std::string filament_start_gcode = this->placeholder_parser_process("filament_start_gcode", print.config().filament_start_gcode.get_at(state.initial_non_support_extruder_id), state.initial_non_support_extruder_id,&config);
             file.writeln(filament_start_gcode);
             m_cooling_buffer->remember_motion_settings(filament_start_gcode);
             // Mark the first filament used in print. Multi-nozzle printers (H2C) get ";VT%d H%d" where
@@ -2910,17 +2950,17 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
             // g-code stays byte-identical.
             if (is_multi_nozzle_printer(m_config)) {
                 int initial_nozzle_id = -1;
-                if (group_result && group_result->is_support_dynamic_nozzle_map()) {
-                    auto initial_nozzle = group_result->get_first_nozzle_for_filament(initial_extruder_id);
+                if (state.group_result && state.group_result->is_support_dynamic_nozzle_map()) {
+                    auto initial_nozzle = state.group_result->get_first_nozzle_for_filament(state.initial_extruder_id);
                     initial_nozzle_id = initial_nozzle ? initial_nozzle->group_id : -1;
                 }
-                file.write_format(";VT%d H%d\n", initial_extruder_id, initial_nozzle_id);
+                file.write_format(";VT%d H%d\n", state.initial_extruder_id, initial_nozzle_id);
             } else {
-                file.write_format(";VT%d\n", initial_extruder_id);
+                file.write_format(";VT%d\n", state.initial_extruder_id);
             }
         }
         // Orca: add missing PA settings for initial filament
-        file.write(set_filament_pressure_advance(initial_non_support_extruder_id));
+        file.write(set_filament_pressure_advance(state.initial_non_support_extruder_id));
     }
 
     //flush FanMover buffer to avoid modifying the start gcode if it's manual.
@@ -2936,8 +2976,8 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
             file.writeln(this->placeholder_parser_process("filament_start_gcode", print.config().filament_start_gcode.values[initial_extruder_id], initial_extruder_id, &config));
     }
 */
-    if (is_bbl_printers) {
-        this->_print_first_layer_extruder_temperatures(file, print, machine_start_gcode, initial_extruder_id, true);
+    if (state.is_bbl_printers) {
+        this->_print_first_layer_extruder_temperatures(file, print, machine_start_gcode, state.initial_extruder_id, true);
     }
 
     // Orca: when air filtration is supported, check if it needs to be activated during printing and set the exhaust fan speed accordingly
@@ -2988,11 +3028,11 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     }
 
     // Orca: support extruder priming
-    if (! (has_wipe_tower && tower.primes_at_print_start(print.config())))
+    if (! (state.has_wipe_tower && state.tower->primes_at_print_start(print.config())))
     {
         // Set initial extruder only after custom start G-code.
         // Ugly hack: Do not set the initial extruder if the extruder is primed using the MMU priming towers at the edge of the print bed.
-        file.write(this->set_extruder(initial_extruder_id, 0.));
+        file.write(this->set_extruder(state.initial_extruder_id, 0.));
 
         // IMEX parallel modes only: emit PA for all secondary active tools.
         // In primary mode, regular tool-change PA handles each tool as it becomes active.
@@ -3008,9 +3048,9 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
             // IMEXHelpers.hpp. A clamped initial_physical would skip whichever active head
             // equals pem[0], leaving it with no PA at all.
             const int initial_physical =
-                ((int) initial_extruder_id >= 0 &&
-                 (int) initial_extruder_id < (int) m_config.physical_extruder_map.values.size())
-                    ? m_config.physical_extruder_map.values[(int) initial_extruder_id]
+                ((int) state.initial_extruder_id >= 0 &&
+                 (int) state.initial_extruder_id < (int) m_config.physical_extruder_map.values.size())
+                    ? m_config.physical_extruder_map.values[(int) state.initial_extruder_id]
                     : -1;
             // enable_pressure_advance and pressure_advance are indexed by COLUMN, not by
             // filament slot. filament_diameter is one entry per slot and is never
@@ -3037,7 +3077,11 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
             }
         }
     }
+}
 
+void GCode::export_layers(Print& print, GCodeOutputStream &file, ExportState &state)
+{
+    unsigned int final_extruder_id = (unsigned int)-1;
     // Direct output writes are parsed synchronously. Preserve the startup
     // endpoint before the generator establishes its first model-space point,
     // so that first travel can be planned from the position the G-code actually
@@ -3108,40 +3152,40 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
         file.write(gcode);
     } else {
         //BBS: open spaghetti detector
-        if (has_spaghetti_detector) {
+        if (state.has_spaghetti_detector) {
             // if (print.config().spaghetti_detector.value)
             file.write("M981 S1 P20000 ;open spaghetti detector\n");
         }
 
         // Do all objects for each layer.
-        if (print.config().print_sequence == PrintSequence::ByObject && !has_wipe_tower) {
+        if (print.config().print_sequence == PrintSequence::ByObject && !state.has_wipe_tower) {
             size_t finished_objects = 0;
-            print_object_instance_sequential_active = first_has_extrude_print_object;
-            const PrintObject *prev_object = (*print_object_instance_sequential_active)->print_object;
-            for (; print_object_instance_sequential_active != print_object_instances_ordering.end(); ++ print_object_instance_sequential_active) {
-                const PrintObject &object = *(*print_object_instance_sequential_active)->print_object;
-                if (&object != prev_object || tool_ordering.first_extruder() != final_extruder_id) {
-                    auto cached_ordering = use_seq_dynamic_cache ? seq_dynamic_orderings.find(&object) : seq_dynamic_orderings.end();
-                    if (cached_ordering != seq_dynamic_orderings.end()) {
+            state.print_object_instance_sequential_active = state.first_has_extrude_print_object;
+            const PrintObject *prev_object = (*state.print_object_instance_sequential_active)->print_object;
+            for (; state.print_object_instance_sequential_active != state.print_object_instances_ordering.end(); ++ state.print_object_instance_sequential_active) {
+                const PrintObject &object = *(*state.print_object_instance_sequential_active)->print_object;
+                if (&object != prev_object || state.tool_ordering.first_extruder() != final_extruder_id) {
+                    auto cached_ordering = state.use_seq_dynamic_cache ? state.seq_dynamic_orderings->find(&object) : state.seq_dynamic_orderings->end();
+                    if (cached_ordering != state.seq_dynamic_orderings->end()) {
                         // Never re-plan a selector object mid-export: the cached plan is what the
                         // published stitched result was built from.
-                        tool_ordering = cached_ordering->second;
+                        state.tool_ordering = cached_ordering->second;
                     } else {
-                        tool_ordering = ToolOrdering(object, final_extruder_id);
-                        tool_ordering.sort_and_build_data(object, final_extruder_id);
+                        state.tool_ordering = ToolOrdering(object, final_extruder_id);
+                        state.tool_ordering.sort_and_build_data(object, final_extruder_id);
                     }
-                    unsigned int new_extruder_id = tool_ordering.first_extruder();
+                    unsigned int new_extruder_id = state.tool_ordering.first_extruder();
                     if (new_extruder_id == (unsigned int)-1)
                         // Skip this object.
                         continue;
-                    initial_extruder_id = new_extruder_id;
-                    final_extruder_id   = tool_ordering.last_extruder();
+                    state.initial_extruder_id = new_extruder_id;
+                    final_extruder_id   = state.tool_ordering.last_extruder();
                     assert(final_extruder_id != (unsigned int)-1);
                 }
                 print.throw_if_canceled();
-                this->set_origin(unscale((*print_object_instance_sequential_active)->shift));
-                this->on_set_origin((*print_object_instance_sequential_active)->print_object,
-                                    (*print_object_instance_sequential_active)->shift);
+                this->set_origin(unscale((*state.print_object_instance_sequential_active)->shift));
+                this->on_set_origin((*state.print_object_instance_sequential_active)->print_object,
+                                    (*state.print_object_instance_sequential_active)->shift);
 
                 // BBS: prime extruder if extruder change happens before this object instance
                 bool prime_extruder = false;
@@ -3151,20 +3195,20 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
                     m_enable_cooling_markers = false; // we're not filtering these moves through CoolingBuffer
                     m_avoid_crossing_perimeters.use_external_mp_once();
                     // BBS. change tool before moving to origin point.
-                    if (m_writer.need_toolchange(initial_extruder_id)) {
+                    if (m_writer.need_toolchange(state.initial_extruder_id)) {
                         const PrintObjectConfig& object_config = object.config();
                         coordf_t initial_layer_print_height = print.config().initial_layer_print_height.value;
 
                         if (m_enable_exclude_object && print.config().support_object_skip_flush.value) {
-                            m_filament_instances_code = _encode_label_ids_to_base64({(*print_object_instance_sequential_active)->model_instance->get_labeled_id()});
+                            m_filament_instances_code = _encode_label_ids_to_base64({(*state.print_object_instance_sequential_active)->model_instance->get_labeled_id()});
                         }
 
-                        file.write(this->set_extruder(initial_extruder_id, initial_layer_print_height, true));
+                        file.write(this->set_extruder(state.initial_extruder_id, initial_layer_print_height, true));
                         prime_extruder = true;
                     } else {
                         file.write(this->retract());
                     }
-                    double travel_z = m_max_layer_z + m_writer.config.z_hop.get_at(get_filament_config_index((int)initial_extruder_id));
+                    double travel_z = m_max_layer_z + m_writer.config.z_hop.get_at(get_filament_config_index((int)state.initial_extruder_id));
                     // Travel no lower than the change filament G-code left the nozzle, so purge on it doesn't hit the finished objects.
                     if (prime_extruder)
                         travel_z = std::max(travel_z, m_writer.get_position().z());
@@ -3178,14 +3222,14 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
                     // another one, set first layer temperatures. This happens before the Z move
                     // is triggered, so machine has more time to reach such temperatures.
                     this->placeholder_parser().set("current_object_idx", int(finished_objects));
-                    std::string printing_by_object_gcode = this->placeholder_parser_process("printing_by_object_gcode", print.config().printing_by_object_gcode.value, initial_extruder_id);
+                    std::string printing_by_object_gcode = this->placeholder_parser_process("printing_by_object_gcode", print.config().printing_by_object_gcode.value, state.initial_extruder_id);
                     // Set first layer bed and extruder temperatures, don't wait for it to reach the temperature.
-                    this->_print_first_layer_bed_temperature(file, print, printing_by_object_gcode, initial_extruder_id, false);
-                    this->_print_first_layer_extruder_temperatures(file, print, printing_by_object_gcode, initial_extruder_id, false);
+                    this->_print_first_layer_bed_temperature(file, print, printing_by_object_gcode, state.initial_extruder_id, false);
+                    this->_print_first_layer_extruder_temperatures(file, print, printing_by_object_gcode, state.initial_extruder_id, false);
                     file.writeln(printing_by_object_gcode);
                 }
                 // Reset the cooling buffer internal state (the current position, feed rate, accelerations).
-                m_cooling_buffer->set_current_extruder(initial_extruder_id, get_extruder_id(initial_extruder_id));
+                m_cooling_buffer->set_current_extruder(state.initial_extruder_id, get_extruder_id(state.initial_extruder_id));
                 m_cooling_buffer->reset(this->writer().get_position());
                 // The belt first-layer band is tracked per object as well: if the previous
                 // object ended inside the band, this one has to open its own.
@@ -3193,17 +3237,17 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
                 // Process all layers of a single object instance (sequential mode) with a parallel pipeline:
                 // Generate G-code, run the filters (vase mode, cooling buffer), run the G-code analyser
                 // and export G-code into file.
-                tool_ordering.cal_most_used_extruder(print.config());
+                state.tool_ordering.cal_most_used_extruder(print.config());
                 m_printed_objects.emplace_back(&object);
-                this->process_layers(print, tool_ordering, collect_layers_to_print(object, print.config().belt_printer.value), *print_object_instance_sequential_active - object.instances().data(), file,
+                this->process_layers(print, state.tool_ordering, collect_layers_to_print(object, print.config().belt_printer.value), *state.print_object_instance_sequential_active - object.instances().data(), file,
                                      prime_extruder);
                 {
                     // save the flush statitics stored in tool ordering by object
-                    print.m_statistics_by_extruder_count.stats_by_single_extruder += tool_ordering.get_filament_change_stats(ToolOrdering::FilamentChangeMode::SingleExt);
-                    print.m_statistics_by_extruder_count.stats_by_multi_extruder_best += tool_ordering.get_filament_change_stats(ToolOrdering::FilamentChangeMode::MultiExtBest);
-                    print.m_statistics_by_extruder_count.stats_by_multi_extruder_curr += tool_ordering.get_filament_change_stats(ToolOrdering::FilamentChangeMode::MultiExtCurr);
+                    print.m_statistics_by_extruder_count.stats_by_single_extruder += state.tool_ordering.get_filament_change_stats(ToolOrdering::FilamentChangeMode::SingleExt);
+                    print.m_statistics_by_extruder_count.stats_by_multi_extruder_best += state.tool_ordering.get_filament_change_stats(ToolOrdering::FilamentChangeMode::MultiExtBest);
+                    print.m_statistics_by_extruder_count.stats_by_multi_extruder_curr += state.tool_ordering.get_filament_change_stats(ToolOrdering::FilamentChangeMode::MultiExtCurr);
                     // save sorted filament sequences
-                    const auto& layer_tools = tool_ordering.layer_tools();
+                    const auto& layer_tools = state.tool_ordering.layer_tools();
                     for (const auto& lt : layer_tools)
                         m_sorted_layer_filaments.emplace_back(lt.extruders);
                 }
@@ -3226,16 +3270,16 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
             // All extrusion moves with the same top layer height are extruded uninterrupted.
             std::vector<std::pair<coordf_t, std::vector<LayerToPrint>>> layers_to_print = collect_layers_to_print(print);
             // Prusa Multi-Material wipe tower.
-            if (has_wipe_tower && ! layers_to_print.empty()) {
+            if (state.has_wipe_tower && ! layers_to_print.empty()) {
                 m_wipe_tower.reset(new WipeTowerIntegration(print.config(), print.get_plate_index(), print.get_plate_origin(), *print.wipe_tower_data().priming.get(),
                                                             print.wipe_tower_data().tool_changes, *print.wipe_tower_data().final_purge.get(), print.get_slice_used_filaments(false)));
                 m_wipe_tower->set_wipe_tower_depth(print.get_wipe_tower_depth());
                 m_wipe_tower->set_wipe_tower_bbx(print.get_wipe_tower_bbx());
                 m_wipe_tower->set_rib_offset(print.get_rib_offset());
                 //BBS
-                file.write(m_writer.travel_to_z(initial_layer_print_height + m_config.z_offset.value, "Move to the first layer height"));
+                file.write(m_writer.travel_to_z(state.initial_layer_print_height + m_config.z_offset.value, "Move to the first layer height"));
 
-                if (tower.primes_at_print_start(print.config())) {
+                if (state.tower->primes_at_print_start(print.config())) {
                     file.write(m_wipe_tower->prime(*this));
                     // Verify, whether the print overaps the priming extrusions.
                     BoundingBoxf bbox_print(get_print_extrusions_extents(print));
@@ -3273,19 +3317,19 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
                 print.throw_if_canceled();
             }
 
-            tool_ordering.cal_most_used_extruder(print.config());
+            state.tool_ordering.cal_most_used_extruder(print.config());
 
             // Process all layers of all objects (non-sequential mode) with a parallel pipeline:
             // Generate G-code, run the filters (vase mode, cooling buffer), run the G-code analyser
             // and export G-code into file.
-            this->process_layers(print, tool_ordering, print_object_instances_ordering, layers_to_print, file);
+            this->process_layers(print, state.tool_ordering, state.print_object_instances_ordering, layers_to_print, file);
             {
                 //save the flush statitics stored in tool ordering
-                print.m_statistics_by_extruder_count.stats_by_single_extruder = tool_ordering.get_filament_change_stats(ToolOrdering::FilamentChangeMode::SingleExt);
-                print.m_statistics_by_extruder_count.stats_by_multi_extruder_best = tool_ordering.get_filament_change_stats(ToolOrdering::FilamentChangeMode::MultiExtBest);
-                print.m_statistics_by_extruder_count.stats_by_multi_extruder_curr = tool_ordering.get_filament_change_stats(ToolOrdering::FilamentChangeMode::MultiExtCurr);
+                print.m_statistics_by_extruder_count.stats_by_single_extruder = state.tool_ordering.get_filament_change_stats(ToolOrdering::FilamentChangeMode::SingleExt);
+                print.m_statistics_by_extruder_count.stats_by_multi_extruder_best = state.tool_ordering.get_filament_change_stats(ToolOrdering::FilamentChangeMode::MultiExtBest);
+                print.m_statistics_by_extruder_count.stats_by_multi_extruder_curr = state.tool_ordering.get_filament_change_stats(ToolOrdering::FilamentChangeMode::MultiExtCurr);
                 // save sorted filament sequences
-                const auto& layer_tools = tool_ordering.layer_tools();
+                const auto& layer_tools = state.tool_ordering.layer_tools();
                 for (const auto& lt : layer_tools)
                     m_sorted_layer_filaments.emplace_back(lt.extruders);
             }
@@ -3299,6 +3343,10 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
                 file.write(m_wipe_tower->finalize(*this));
         }
     }
+}
+
+void GCode::export_end_sequence(Print& print, GCodeOutputStream &file, ExportState &state)
+{
     //BBS: the last retraction
     // Write end commands to file.
     file.write(this->retract(false, true));
@@ -3314,7 +3362,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     //BBS: make sure the additional fan is closed when end
     if(m_config.auxiliary_fan.value)
         file.write(m_writer.set_additional_fan(0));
-    if (has_spaghetti_detector) {
+    if (state.has_spaghetti_detector) {
         //BBS: close spaghetti detector
         //Note: M981 is also used to tell xcam the last layer is finished, so we need always send it even if spaghetti option is disabled.
         //if (print.config().spaghetti_detector.value)
@@ -3337,8 +3385,8 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
         //BBS
         config.set_key_value("layer_z",   new ConfigOptionFloat(m_writer.get_position()(2) - m_config.z_offset.value));
         config.set_key_value("max_layer_z", new ConfigOptionFloat(m_max_layer_z));
-        config.set_key_value("nozzle_diameter_at_nozzle_id", new ConfigOptionFloats(get_nozzle_diameters_by_nozzle_id(group_result.get())));
-        config.set_key_value("nozzle_volume_types", new ConfigOptionStrings(get_nozzle_volume_types_by_nozzle_id(group_result.get())));
+        config.set_key_value("nozzle_diameter_at_nozzle_id", new ConfigOptionFloats(get_nozzle_diameters_by_nozzle_id(state.group_result.get())));
+        config.set_key_value("nozzle_volume_types", new ConfigOptionStrings(get_nozzle_volume_types_by_nozzle_id(state.group_result.get())));
 
         if (print.config().single_extruder_multi_material) {
             // Process the filament_end_gcode for the active filament only.
@@ -3346,7 +3394,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
             config.set_key_value("filament_extruder_id", new ConfigOptionInt(extruder_id));
             config.set_key_value("current_filament_id", new ConfigOptionInt(extruder_id));
             config.set_key_value("current_extruder_id", new ConfigOptionInt((int) get_extruder_id(extruder_id)));
-            config.set_key_value("current_nozzle_id", new ConfigOptionInt(nozzle_id_for_gcode_placeholder(group_result, extruder_id, (int) get_extruder_id(extruder_id), m_layer_index)));
+            config.set_key_value("current_nozzle_id", new ConfigOptionInt(nozzle_id_for_gcode_placeholder(state.group_result, extruder_id, (int) get_extruder_id(extruder_id), m_layer_index)));
             file.writeln(this->placeholder_parser_process("filament_end_gcode", print.config().filament_end_gcode.get_at(extruder_id), extruder_id, &config));
         } else {
             for (const std::string &end_gcode : print.config().filament_end_gcode.values) {
@@ -3354,7 +3402,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
                 config.set_key_value("filament_extruder_id", new ConfigOptionInt(extruder_id));
                 config.set_key_value("current_filament_id", new ConfigOptionInt(extruder_id));
                 config.set_key_value("current_extruder_id", new ConfigOptionInt((int) get_extruder_id(extruder_id)));
-                config.set_key_value("current_nozzle_id", new ConfigOptionInt(nozzle_id_for_gcode_placeholder(group_result, extruder_id, (int) get_extruder_id(extruder_id), m_layer_index)));
+                config.set_key_value("current_nozzle_id", new ConfigOptionInt(nozzle_id_for_gcode_placeholder(state.group_result, extruder_id, (int) get_extruder_id(extruder_id), m_layer_index)));
                 file.writeln(this->placeholder_parser_process("filament_end_gcode", end_gcode, extruder_id, &config));
             }
         }
@@ -3363,7 +3411,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     file.write(m_writer.update_progress(m_layer_count, m_layer_count, true)); // 100%
     file.write(m_writer.postamble());
 
-    if (activate_chamber_temp_control && max_chamber_temp > 0)
+    if (state.activate_chamber_temp_control && state.max_chamber_temp > 0)
         file.write(m_writer.set_chamber_temperature(0, false));  //close chamber_temperature
 
     // Orca: when air filtration is supported, check if it needs to be activated after print completion and set the exhaust fan speed accordingly
@@ -3387,12 +3435,15 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     // adds tags for time estimators
     file.write_format(";%s\n", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Last_Line_M73_Placeholder, m_writer.is_bbl_printers()).c_str());
     file.write_format("; EXECUTABLE_BLOCK_END\n\n");
+}
 
+void GCode::export_footer(Print& print, GCodeOutputStream &file, ExportState &state)
+{
     print.throw_if_canceled();
 
     // Some firmwares only scan the last N lines for the time estimate, so the stats are written
     // after the config block.
-    if (!is_bbl_printers && !skip_config_block) {
+    if (!state.is_bbl_printers && !state.skip_config_block) {
         file.write("; CONFIG_BLOCK_START\n");
         std::string full_config;
         append_full_config(print, full_config);
@@ -3400,9 +3451,9 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
           file.write(full_config);
 
         // SoftFever: write compatiple info
-        file.write_format("; first_layer_bed_temperature = %d\n", compat_first_layer_bed_temp);
+        file.write_format("; first_layer_bed_temperature = %d\n", state.compat_first_layer_bed_temp);
         file.write_format("; bed_shape = %s\n", print.full_print_config().opt_serialize("printable_area").c_str());
-        file.write_format("; first_layer_temperature = %d\n", compat_first_layer_nozzle_temp);
+        file.write_format("; first_layer_temperature = %d\n", state.compat_first_layer_nozzle_temp);
         file.write_format("; first_layer_height = %.3f\n", print.config().initial_layer_print_height.value);
 
           //SF TODO
@@ -3414,17 +3465,17 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     // Get filament stats.
     file.write(DoExport::update_print_stats_and_format_filament_stats(
     	// Const inputs
-        has_wipe_tower, print.wipe_tower_data(),
+        state.has_wipe_tower, print.wipe_tower_data(),
         m_writer.extruders(),
         // Modifies
         print.m_print_statistics,
         // Const input (tool-change fallback for non-wipe-tower prints)
         print.tool_ordering()));
-    print.m_print_statistics.initial_tool = initial_extruder_id;
-    print.m_print_statistics.initial_no_support_tool = initial_non_support_extruder_id;
+    print.m_print_statistics.initial_tool = state.initial_extruder_id;
+    print.m_print_statistics.initial_no_support_tool = state.initial_non_support_extruder_id;
     // Set again here: update_print_stats_and_format_filament_stats() above cleared the statistics.
-    print.m_print_statistics.printing_filament_types = printing_filament_types;
-    if (!is_bbl_printers) {
+    print.m_print_statistics.printing_filament_types = state.printing_filament_types;
+    if (!state.is_bbl_printers) {
         file.write_format("; total filament used [g] = %.2lf\n",
             print.m_print_statistics.total_weight);
         file.write_format("; total filament cost = %.2lf\n",

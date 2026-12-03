@@ -330,6 +330,24 @@ protected:
 
     void            _do_export(Print &print, GCodeOutputStream &file, ThumbnailsGeneratorCallback thumbnail_cb);
 
+private:
+    // The export runs in six stages, in this order; ExportState carries what more than one of them reads.
+    struct ExportState;
+    // Writer, tool ordering and placeholders, and the IDEX/IQEX mode script.
+    void            export_prepare(Print &print, ExportState &state);
+    // file_start_gcode, the header block, the top config block or the thumbnails, the belt header and the
+    // extrusion widths.
+    void            export_header(Print &print, GCodeOutputStream &file, ExportState &state, ThumbnailsGeneratorCallback thumbnail_cb);
+    // From EXECUTABLE_BLOCK_START through the start G-code to the first tool and its priming.
+    void            export_start_sequence(Print &print, GCodeOutputStream &file, ExportState &state);
+    // The layers, or the pressure-advance line calibration in their place.
+    void            export_layers(Print &print, GCodeOutputStream &file, ExportState &state);
+    // The end G-code, through EXECUTABLE_BLOCK_END.
+    void            export_end_sequence(Print &print, GCodeOutputStream &file, ExportState &state);
+    // The bottom config block and the print statistics.
+    void            export_footer(Print &print, GCodeOutputStream &file, ExportState &state);
+
+protected:
     static std::vector<LayerToPrint>        		                   collect_layers_to_print(const PrintObject &object, bool skip_empty_first_layer = false);
     static std::vector<std::pair<coordf_t, std::vector<LayerToPrint>>> collect_layers_to_print(const Print &print);
 
