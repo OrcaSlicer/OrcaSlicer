@@ -12,6 +12,7 @@
 #include "slic3r/GUI/MainFrame.hpp"
 #include "slic3r/GUI/Mcp/McpEndpoint.hpp"
 #include "slic3r/GUI/Mcp/McpOptions.hpp"
+#include "slic3r/GUI/PartPlate.hpp"
 #include "slic3r/GUI/Plater.hpp"
 #include "slic3r/GUI/Preferences.hpp"
 #include "slic3r/GUI/WebViewDialog.hpp"
@@ -913,6 +914,14 @@ void apply_preference(const std::string& key)
         for (wxWindow* window : wxTopLevelWindows)
             if (auto* dialog = dynamic_cast<PreferencesDialog*>(window))
                 dialog->show_download_path();
+    } else if (key == "print_config_overrides") {
+        // The overrides are forced into every configuration right before slicing, so a result that
+        // was sliced before this edit no longer matches what the next slice produces. Mark the
+        // plates unsliced instead of leaving a preview the user could export as if it were current.
+        if (Plater* plater = app.plater()) {
+            plater->get_partplate_list().invalid_all_slice_result();
+            plater->update();
+        }
     } else if (key == "dark_color_mode") {
         app.Update_dark_mode_flag();
 #ifdef _MSW_DARK_MODE

@@ -2252,6 +2252,8 @@ wxBoxSizer* PreferencesDialog::create_own_row(wxFlexGridSizer* g_sizer, const Op
             const std::string text = into_u8(input->GetTextCtrl()->GetValue());
             // Stores the text and, through AppConfig, hands the parsed entries to the slicing core.
             app_config->set("print_config_overrides", text);
+            // A result sliced with the previous overrides is no longer what this file would produce.
+            Ops::apply_preference("print_config_overrides");
             wxString message;
             if (text.empty()) {
                 message = _L("Nothing is overridden: every slice uses the settings of its profile.");

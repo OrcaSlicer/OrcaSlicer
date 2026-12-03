@@ -1,9 +1,13 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include "libslic3r/AppConfig.hpp"
 #include "libslic3r/Config.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/PrintConfigOverrides.hpp"
+#include "libslic3r/Thread.hpp"
+#include "libslic3r/Utils.hpp"
+#include "test_utils.hpp"
 
 #include <cstddef>
 #include <string>
@@ -157,4 +161,53 @@ TEST_CASE("The published overrides reach every configuration exactly once", "[Co
     config.set_key_value("reduce_infill_retraction", new ConfigOptionBool(true));
     CHECK(apply_global_config_overrides(config).empty());
     CHECK(config.opt_bool("reduce_infill_retraction"));
+}
+
+namespace {
+
+// data_dir() is process-wide; the settings file is located through it.
+struct ScopedDataDir
+{
+    std::string previous = Slic3r::data_dir();
+    explicit ScopedDataDir(const std::string& dir) { Slic3r::set_data_dir(dir); }
+    ~ScopedDataDir() { Slic3r::set_data_dir(previous); }
+};
+
+} // namespace
+
+// What a headless run does before it slices: create an AppConfig on the data dir and load the file.
+// No GUI exists to publish the overrides, so this load is the only thing that hands them over, and
+// a `--slice` run must obey them because of it.
+TEST_CASE("Loading the settings file publishes the overrides a headless slice obeys", "[ConfigOverrides]")
+{
+    ScopedTemporaryDir tmp("orca-overrides-load");
+    const std::string  dir = tmp.path().string();
+    save_main_thread_id();
+
+    {
+        ScopedDataDir data_dir_guard(dir);
+        AppConfig     config;
+        config.set("print_config_overrides", "reduce_infill_retraction=false");
+        config.save();
+    }
+
+    // A fresh instance, as the CLI creates one: nothing is published until the file is read.
+    set_global_config_overrides({});
+    {
+        ScopedDataDir data_dir_guard(dir);
+        AppConfig     config;
+        CHECK(config.load_if_exists().empty());
+
+        const ConfigOverrides overrides = global_config_overrides();
+        REQUIRE(overrides.size() == 1);
+        CHECK(overrides.front().key == "reduce_infill_retraction");
+        CHECK(overrides.front().value == "false");
+
+        DynamicPrintConfig config_to_slice = full_config();
+        config_to_slice.set_key_value("reduce_infill_retraction", new ConfigOptionBool(true));
+        CHECK_FALSE(apply_global_config_overrides(config_to_slice).empty());
+        CHECK_FALSE(config_to_slice.opt_bool("reduce_infill_retraction"));
+    }
+
+    set_global_config_overrides({});
 }

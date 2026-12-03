@@ -1376,6 +1376,21 @@ int CLI::run(int argc, char **argv)
         return CLI_INVALID_PARAMS;
     }
     BOOST_LOG_TRIVIAL(info) << "finished setup params, argc="<< argc << std::endl;
+
+    // Install-level print overrides are read from OrcaSlicer.conf, and only AppConfig publishes
+    // them to the slicing core. A headless run only reaches AppConfig when it happens to resolve
+    // preset inheritance, so `--slice` could otherwise slice with the overrides silently ignored.
+    // Read the file once here, before any slice, from the same configuration the editor uses:
+    // --datadir when one was given, else the default data directory.
+    {
+        AppConfig app_config;
+        if (data_dir().empty())
+            app_config.set_loading_path(AppConfig::config_path(default_data_dir(), AppConfig::EAppMode::Editor));
+        const std::string app_config_error = app_config.load_if_exists();
+        if (!app_config_error.empty())
+            BOOST_LOG_TRIVIAL(warning) << "Ignoring invalid app config, print_config_overrides are not applied: " << app_config_error;
+    }
+
     std::string temp_path = per_user_temp_dir(wxFileName::GetTempDir().utf8_str().data(), per_user_temp_id());
     // Some consumers write into the temp root directly, so create it up front.
     try {
