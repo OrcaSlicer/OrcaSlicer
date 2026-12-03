@@ -286,3 +286,13 @@ TEST_CASE("Switch-bound AMS with an invalid track is excluded from mapping", "[D
     DevFilaSystemParser::ParseV1_0(print_push, &obj_no_switch, obj_no_switch.GetFilaSystem().get(), false);
     REQUIRE(obj_no_switch.GetFilaSystem()->GetAmsList().count("0") == 0);
 }
+
+TEST_CASE("Tray colours decode with or without a leading hash", "[DevFilaSystem]")
+{
+    // The printer reports "RRGGBBAA"; the send dialog stores a picked slot's colour as "#RRGGBBAA".
+    const wxColour red(0xE0, 0x30, 0x20, 0xFF);
+    CHECK(DevAmsTray::decode_color("E03020FF") == red);
+    CHECK(DevAmsTray::decode_color("#E03020FF") == red);
+    CHECK(DevAmsTray::decode_color("#E03020") == wxColour(255, 255, 255, 255));
+    CHECK(DevAmsTray::decode_color("") == wxColour(255, 255, 255, 255));
+}
