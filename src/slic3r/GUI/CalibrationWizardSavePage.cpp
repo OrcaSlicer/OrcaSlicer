@@ -127,23 +127,21 @@ static int get_result_tray_id(const PACalibResult &result, MachineObject *obj)
 {
     if (result.ams_id == VIRTUAL_TRAY_MAIN_ID || result.ams_id == VIRTUAL_TRAY_DEPUTY_ID)
         return result.ams_id;
-    return obj->GetFilaSystem()->GetTrayIdByAmsSlotId(result.ams_id, result.slot_id);
+    const int tray_id = obj->GetFilaSystem()->GetTrayIdByAmsSlotId(result.ams_id, result.slot_id);
+    return tray_id >= 0 ? tray_id : result.tray_id; // the AMS can be missing from the printer's report for a moment
 }
 
 // On a rack (H3C) one filament is often calibrated on several hotends, so name each result after its hotend:
 // "Polymaker PETG 0.4 N1", "Polymaker PETG 0.6 HF N4". Empty when the slot did not feed a rack hotend.
 static std::string get_rack_default_name(const CaliPresetInfo &info)
 {
-    if (info.nozzle_pos_id < 0x10)
+    if (!is_rack_nozzle_pos(info.nozzle_pos_id))
         return {};
-    const bool high_flow = info.nozzle_volume_type == NozzleVolumeType::nvtHighFlow ||
-                           info.nozzle_volume_type == NozzleVolumeType::nvtTPUHighFlow ||
-                           info.nozzle_volume_type == NozzleVolumeType::nvtE3DHighFlow;
     std::string name = get_default_name(from_u8(info.name), CalibMode::Calib_PA_Line).ToUTF8().data();
     name += " " + wxString::Format("%g", info.nozzle_diameter).ToStdString();
-    if (high_flow)
+    if (is_high_flow_volume(info.nozzle_volume_type))
         name += " HF";
-    name += " N" + std::to_string((info.nozzle_pos_id & 0x0f) + 1);
+    name += " N" + std::to_string(rack_hotend_number(info.nozzle_pos_id));
     return name;
 }
 
@@ -155,9 +153,9 @@ static wxString get_result_title(int tray_id, MachineObject* obj)
         return tray_name;
     const auto &presets = obj->selected_cali_preset;
     const auto  preset  = std::find_if(presets.begin(), presets.end(), [tray_id](const CaliPresetInfo &info) { return info.tray_id == tray_id; });
-    if (preset == presets.end() || preset->nozzle_pos_id < 0x10)
+    if (preset == presets.end() || !is_rack_nozzle_pos(preset->nozzle_pos_id))
         return tray_name;
-    const int hotend = (preset->nozzle_pos_id & 0x0f) + 1;
+    const int hotend = rack_hotend_number(preset->nozzle_pos_id);
     if (tray_name.empty())
         // TRN: %d is the number of a hotend in the printer's rack.
         return wxString::Format(_L("Hotend %d"), hotend);
@@ -667,8 +665,8 @@ void CaliPASaveAutoPanel::sync_cali_result_for_multi_extruder(const std::vector<
                     default_name += "_";
                     if (info.nozzle_pos_id == 0) {
                         default_name += "R";
-                    } else if (info.nozzle_pos_id >= 0x10) {
-                        default_name += std::to_string((info.nozzle_pos_id & 0x0f) + 1);
+                    } else if (is_rack_nozzle_pos(info.nozzle_pos_id)) {
+                        default_name += std::to_string(rack_hotend_number(info.nozzle_pos_id));
                     } else {
                         default_name += "N/A";
                     }
@@ -798,8 +796,8 @@ void CaliPASaveAutoPanel::sync_cali_result_for_multi_extruder(const std::vector<
                 wxString nozzle_id_str;
                 if (item.nozzle_pos_id == 0) {
                     nozzle_id_str += "R | ";
-                } else if (item.nozzle_pos_id >= 0x10) {
-                    nozzle_id_str += wxString::Format("%d | ", (item.nozzle_pos_id & 0x0f) + 1);
+                } else if (is_rack_nozzle_pos(item.nozzle_pos_id)) {
+                    nozzle_id_str += wxString::Format("%d | ", rack_hotend_number(item.nozzle_pos_id));
                 } else {
                     nozzle_id_str += "N/A | ";
                     BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << "Nozzle position id is -1 or invalid.";

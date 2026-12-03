@@ -1412,7 +1412,7 @@ void MainFrame::shutdown()
 #endif // _WIN32
 
     // The calibration send worker is a static bound to the plater; release it while the plater still exists,
-    // or its destructor unbinds from a freed window at exit.
+    // or its destructor unbinds from a freed window at exit. A language change destroys this plater too.
     CalibUtils::print_worker.reset();
 
     if (m_plater != nullptr) {

@@ -19,6 +19,17 @@ namespace GUI {
 extern const double MIN_PA_K_VALUE;
 extern const double MAX_PA_K_VALUE;
 
+// A calibration's nozzle_pos_id for a rack (H3C) hotend is RACK_NOZZLE_POS_BASE | its 0-based rack slot.
+constexpr int RACK_NOZZLE_POS_BASE  = 0x10;
+constexpr int RACK_NOZZLE_SLOT_MASK = 0x0f;
+inline bool is_rack_nozzle_pos(int nozzle_pos_id) { return nozzle_pos_id >= RACK_NOZZLE_POS_BASE; }
+// the 1-based hotend number the printer shows
+inline int rack_hotend_number(int nozzle_pos_id) { return (nozzle_pos_id & RACK_NOZZLE_SLOT_MASK) + 1; }
+inline bool is_high_flow_volume(NozzleVolumeType type)
+{
+    return type == NozzleVolumeType::nvtHighFlow || type == NozzleVolumeType::nvtTPUHighFlow || type == NozzleVolumeType::nvtE3DHighFlow;
+}
+
 class CalibInfo
 {
 public:

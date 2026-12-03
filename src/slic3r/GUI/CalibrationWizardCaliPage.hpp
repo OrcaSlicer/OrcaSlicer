@@ -54,6 +54,8 @@ protected:
 
     bool                m_print_finish {false};
     bool                m_is_between_start_and_running { false };
+    // the running job was sent by this wizard, so selected_cali_preset describes it
+    bool                m_job_sent_here { false };
     wxBoxSizer*         m_top_sizer;
     CaliPageStepGuide*  m_step_panel { nullptr };
     PrintingTaskPanel*  m_printing_panel { nullptr };

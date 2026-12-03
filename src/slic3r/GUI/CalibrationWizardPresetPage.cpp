@@ -1083,7 +1083,7 @@ int CalibrationPresetPage::get_nozzle_pos_id_by_tray_id(int tray_id) const
     if (curr_obj->is_vt_slot_id(std::to_string(tray_id))) {
         // external spool 255 - n belongs to the hotend at rack address n, whichever slot feeds it now
         const int addr = VIRTUAL_TRAY_MAIN_ID - tray_id;
-        return addr < nozzle_count && nozzle_system->GetNozzleByAddrId(addr) ? (0x10 | addr) : -1;
+        return addr < nozzle_count && nozzle_system->GetNozzleByAddrId(addr) ? (RACK_NOZZLE_POS_BASE | addr) : -1;
     }
     int unused_tray_id = -1;
     get_tray_ams_and_slot_id(curr_obj, tray_id, slot.first, slot.second, unused_tray_id);
@@ -1091,13 +1091,13 @@ int CalibrationPresetPage::get_nozzle_pos_id_by_tray_id(int tray_id) const
     for (int addr = 0; addr < nozzle_count; ++addr) {
         const auto nozzle = nozzle_system->GetNozzleByAddrId(addr);
         if (nozzle && nozzle_system->GetBindAmsSlot(*nozzle) == slot)
-            return 0x10 | addr;
+            return RACK_NOZZLE_POS_BASE | addr;
     }
     // an AMS plugged into one hotend's inlet
     for (int addr = 0; addr < nozzle_count; ++addr) {
         const auto nozzle = nozzle_system->GetNozzleByAddrId(addr);
         if (nozzle && nozzle->IsInBindAms(slot.first))
-            return 0x10 | addr;
+            return RACK_NOZZLE_POS_BASE | addr;
     }
     return -1;
 }
@@ -1126,7 +1126,7 @@ void CalibrationPresetPage::update_filament_nozzle_info()
         }
 
         // same form as the save page and the history dialog: rack position | size flow
-        fcb->set_nozzle_info(wxString::Format("%d | %s %s", (nozzle_pos_id & 0x0f) + 1, nozzle.GetNozzleDiameterStr(), nozzle.GetNozzleFlowTypeStr()));
+        fcb->set_nozzle_info(wxString::Format("%d | %s %s", rack_hotend_number(nozzle_pos_id), nozzle.GetNozzleDiameterStr(), nozzle.GetNozzleFlowTypeStr()));
         if (!nozzle.IsNormal()
             || !is_approx(nozzle.GetNozzleDiameter(), get_nozzle_diameter(MAIN_EXTRUDER_ID))
             || DevNozzle::ToNozzleVolumeType(nozzle.GetNozzleFlowType()) != get_nozzle_volume_type(MAIN_EXTRUDER_ID))

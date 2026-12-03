@@ -1694,7 +1694,7 @@ bool CalibUtils::check_printable_status_before_cali(const MachineObject *obj, co
         }
 
         // a rack hotend is checked itself, not the one on the toolhead
-        const bool      on_rack     = cali_info.nozzle_pos_id >= 0x10;
+        const bool      on_rack     = is_rack_nozzle_pos(cali_info.nozzle_pos_id);
         const DevNozzle rack_nozzle = on_rack ? obj->GetNozzleSystem()->GetNozzleByIdCode(cali_info.nozzle_pos_id) : DevNozzle();
         const bool diameter_matches = on_rack ? is_approx(rack_nozzle.GetNozzleDiameter(), cali_info.nozzle_diameter)
                                               : obj->GetExtderSystem()->NozzleDiameterMatchesOrUnknown(extruder_id, cali_info.nozzle_diameter);

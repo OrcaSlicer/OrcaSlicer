@@ -5,6 +5,7 @@
 #include "DeviceCore/DevManager.h"
 #include <wx/string.h>
 #include "libslic3r/calib.hpp"
+#include "libslic3r/PrintConfig.hpp"
 #include "slic3r/GUI/CalibrationWizardPage.hpp"
 #include <wx/event.h>
 #include <wx/gdicmn.h>
@@ -205,6 +206,7 @@ void CalibrationCaliPage::set_pa_cali_image(int stage)
 void CalibrationCaliPage::clear_last_job_status()
 {
     m_is_between_start_and_running = true;
+    m_job_sent_here                = true;
 }
 
 void CalibrationCaliPage::update(MachineObject* obj)
@@ -251,6 +253,9 @@ void CalibrationCaliPage::update(MachineObject* obj)
 
         if (obj->print_status == "RUNNING")
             m_is_between_start_and_running = false;
+        // the job this wizard sent is over once the printer stops printing; a later one may come from elsewhere
+        else if (!m_is_between_start_and_running && !obj->is_in_printing())
+            m_job_sent_here = false;
         if (obj->is_connecting() || !obj->is_connected() || m_is_between_start_and_running) {
             reset_printing_values();
             m_action_panel->enable_button(CaliPageActionType::CALI_ACTION_CALI_NEXT, false);
@@ -364,16 +369,15 @@ int CalibrationCaliPage::get_progress_percent(int task_progress) const
 void CalibrationCaliPage::update_hotend_list(MachineObject* obj)
 {
     wxString text;
-    for (const CaliPresetInfo &info : obj->selected_cali_preset) {
-        if (info.nozzle_pos_id < 0x10)
+    // selected_cali_preset holds what this wizard last sent; a calibration started elsewhere would list stale hotends
+    static const std::vector<CaliPresetInfo> no_presets;
+    for (const CaliPresetInfo &info : m_job_sent_here ? obj->selected_cali_preset : no_presets) {
+        if (!is_rack_nozzle_pos(info.nozzle_pos_id))
             continue;
-        const int  hotend    = (info.nozzle_pos_id & 0x0f) + 1;
-        const bool high_flow = info.nozzle_volume_type == NozzleVolumeType::nvtHighFlow ||
-                               info.nozzle_volume_type == NozzleVolumeType::nvtTPUHighFlow ||
-                               info.nozzle_volume_type == NozzleVolumeType::nvtE3DHighFlow;
+        const int hotend = rack_hotend_number(info.nozzle_pos_id);
         if (!text.empty())
             text += "\n";
-        text += high_flow
+        text += is_high_flow_volume(info.nozzle_volume_type)
                     // TRN: a rack hotend being calibrated: %1% its number, %2% its nozzle diameter.
                     ? format_wxstr(_L("Hotend %1%: %2% mm High Flow"), hotend, wxString::Format("%g", info.nozzle_diameter))
                     // TRN: a rack hotend being calibrated: %1% its number, %2% its nozzle diameter.
