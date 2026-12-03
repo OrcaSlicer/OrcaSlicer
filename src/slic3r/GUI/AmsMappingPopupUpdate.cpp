@@ -525,8 +525,10 @@ void AmsMapingPopup::update_rack_select(MachineObject* obj, bool use_dynamic_swi
     m_rack = obj ? obj->GetNozzleSystem()->GetNozzleRack() : nullptr;
 
     bool show_rack_select_area = false;
+    // A direct-connected AMS slot selects its hotend.
     if (!m_mapping_from_multi_machines && !m_use_in_sync_dialog &&
         obj && obj->GetNozzleSystem()->GetNozzleRack()->IsSupported() &&
+        !obj->GetNozzleSystem()->GetNozzleRack()->IsDirectConnectedRack() &&
         print_from_type.has_value() && print_from_type.value() == PrintFromType::FROM_NORMAL) {
         const auto& nozzle_pos_vec = obj->get_nozzle_mapping_result()->GetMappedNozzlePosVecByFilaId(m_current_filament_id);
         m_rack_nozzle_select->UpdatSelectedNozzles(obj->GetNozzleSystem()->GetNozzleRack(), nozzle_pos_vec, use_dynamic_switch, print_from_type);
