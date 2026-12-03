@@ -1,6 +1,6 @@
 {
 	"name": "OrcaFilamentLibrary",
-	"version": "02.04.00.26",
+	"version": "02.04.00.27",
 	"force_update": "0",
 	"description": "Orca Filament Library",
 	"filament_list": [
@@ -1267,6 +1267,10 @@
 		{
 			"name": "Generic PP-GF @base",
 			"sub_path": "filament/Generic PP-GF @base.json"
+		},
+		{
+			"name": "PrintaLot PP @base",
+			"sub_path": "filament/Printalot/PrintaLot PP @base.json"
 		},
 		{
 			"name": "Bambu PPA-CF @base",
@@ -4283,6 +4287,50 @@
 		{
 			"name": "Generic PP-GF @System",
 			"sub_path": "filament/Generic PP-GF @System.json"
+		},
+		{
+			"name": "PrintaLot PP @BBL A1 0.4 nozzle",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PP @BBL A1 0.4 nozzle.json"
+		},
+		{
+			"name": "PrintaLot PP @BBL A1M 0.4 nozzle",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PP @BBL A1M 0.4 nozzle.json"
+		},
+		{
+			"name": "PrintaLot PP @BBL A2L 0.4 nozzle",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PP @BBL A2L 0.4 nozzle.json"
+		},
+		{
+			"name": "PrintaLot PP @BBL H2C 0.4 nozzle",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PP @BBL H2C 0.4 nozzle.json"
+		},
+		{
+			"name": "PrintaLot PP @BBL H2D 0.4 nozzle",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PP @BBL H2D 0.4 nozzle.json"
+		},
+		{
+			"name": "PrintaLot PP @BBL H2DP 0.4 nozzle",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PP @BBL H2DP 0.4 nozzle.json"
+		},
+		{
+			"name": "PrintaLot PP @BBL H2S 0.4 nozzle",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PP @BBL H2S 0.4 nozzle.json"
+		},
+		{
+			"name": "PrintaLot PP @BBL P1P 0.4 nozzle",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PP @BBL P1P 0.4 nozzle.json"
+		},
+		{
+			"name": "PrintaLot PP @BBL P2S 0.4 nozzle",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PP @BBL P2S 0.4 nozzle.json"
+		},
+		{
+			"name": "PrintaLot PP @BBL X1C 0.4 nozzle",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PP @BBL X1C 0.4 nozzle.json"
+		},
+		{
+			"name": "PrintaLot PP @BBL X2D 0.4 nozzle",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PP @BBL X2D 0.4 nozzle.json"
 		},
 		{
 			"name": "Bambu PPA-CF @System",
