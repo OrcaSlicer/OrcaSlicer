@@ -135,7 +135,7 @@ bool GLGizmoMmuSegmentation::on_init()
     m_desc["paint"]            = _L("Paint");
     m_desc["erase"]            = _L("Erase");
     m_desc["shortcut_key"]     = _L("Choose filament");
-    m_desc["edge_detection"]   = _L("Edge detection");
+    m_desc["planar_fill_offset"] = _L("Plane offset");
     m_desc["gap_area"]         = _L("Gap area");
     m_desc["perform"]          = _L("Apply");
     m_desc["remove_all"]       = _L("Erase all");
@@ -169,6 +169,19 @@ bool GLGizmoMmuSegmentation::on_init()
         paint_shortcut,
         erase_shortcut,
         {ctrl + _L("Mouse wheel"), m_desc["smart_fill_angle"]},
+        toggle_wireframe_shortcut
+    };
+
+    m_shortcuts_planar_fill = {
+        paint_shortcut,
+        erase_shortcut,
+        {ctrl + _L("Mouse wheel"), m_desc["planar_fill_offset"]},
+        toggle_wireframe_shortcut
+    };
+
+    m_shortcuts_connected_fill = {
+        paint_shortcut,
+        erase_shortcut,
         toggle_wireframe_shortcut
     };
 
@@ -311,7 +324,8 @@ void GLGizmoMmuSegmentation::render_tooltip_button(float x, float y)
         case ToolType::BRUSH: return m_shortcuts_brush;
 
         case ToolType::BUCKET_FILL:
-        case ToolType::SMART_FILL: return m_shortcuts_bucket_fill;
+        case ToolType::SMART_FILL: return m_fill_mode == FillMode::Planar    ? m_shortcuts_planar_fill :
+                                          m_fill_mode == FillMode::Connected ? m_shortcuts_connected_fill : m_shortcuts_bucket_fill;
 
         case ToolType::GAP_FILL: return m_shortcuts_gap_fill;
 
@@ -405,8 +419,7 @@ void GLGizmoMmuSegmentation::on_render_input_window(float x, float y, float bott
     // First calculate width of all the texts that are could possibly be shown. We will decide set the dialog width based on that:
     const float space_size = m_imgui->get_style_scaling() * 8;
     const float cursor_slider_left = m_imgui->calc_text_size(m_desc.at("cursor_size")).x + m_imgui->scaled(1.5f);
-    const float smart_fill_slider_left = m_imgui->calc_text_size(m_desc.at("smart_fill_angle")).x + m_imgui->scaled(1.5f);
-    const float edge_detect_slider_left = m_imgui->calc_text_size(m_desc.at("edge_detection")).x + m_imgui->scaled(1.f);
+    const float smart_fill_slider_left = std::max(m_imgui->calc_text_size(m_desc.at("smart_fill_angle")).x, m_imgui->calc_text_size(m_desc.at("planar_fill_offset")).x) + m_imgui->scaled(1.5f);
     const float gap_area_slider_left = m_imgui->calc_text_size(m_desc.at("gap_area")).x + m_imgui->scaled(1.5f) + space_size;
     const float height_range_slider_left = m_imgui->calc_text_size(m_desc.at("height_range")).x + m_imgui->scaled(2.f);
 
@@ -426,7 +439,7 @@ void GLGizmoMmuSegmentation::on_render_input_window(float x, float y, float bott
     caption_max += m_imgui->scaled(1.f);
 
     const float sliders_left_width = std::max(smart_fill_slider_left,
-                                         std::max(cursor_slider_left, std::max(edge_detect_slider_left, std::max(gap_area_slider_left, height_range_slider_left)))) + space_size;
+                                         std::max(cursor_slider_left, std::max(gap_area_slider_left, height_range_slider_left))) + space_size;
     const float slider_icon_width = m_imgui->get_slider_icon_size().x;
     float window_width = minimal_slider_width + sliders_left_width + slider_icon_width;
     const int max_filament_items_per_line = 8;
@@ -581,7 +594,8 @@ void GLGizmoMmuSegmentation::on_render_input_window(float x, float y, float bott
         m_cursor_type = TriangleSelector::CursorType::POINTER;
         m_tool_type = ToolType::BUCKET_FILL;
 
-        if (m_detect_geometry_edge) {
+        render_fill_mode_switch(scale, true);
+        if (m_fill_mode == FillMode::Smart) {
             ImGui::AlignTextToFramePadding();
             m_imgui->text(m_desc["smart_fill_angle"]);
             std::string format_str = std::string("%.f") + I18N::translate_utf8("°", "Face angle threshold,"
@@ -596,12 +610,9 @@ void GLGizmoMmuSegmentation::on_render_input_window(float x, float y, float bott
             ImGui::SameLine(drag_left_width + sliders_left_width);
             ImGui::PushItemWidth(1.5 * slider_icon_width);
             ImGui::BBLDragFloat("##smart_fill_angle_input", &m_smart_fill_angle, 0.05f, 0.0f, 0.0f, "%.2f");
-        } else {
-            // set to negative value to disable edge detection
-            m_smart_fill_angle = -1.f;
+        } else if (m_fill_mode == FillMode::Planar) {
+            render_planar_fill_options(m_desc["planar_fill_offset"], sliders_left_width, drag_left_width, sliders_width, slider_icon_width);
         }
-                
-        m_imgui->bbl_checkbox(m_desc["edge_detection"], m_detect_geometry_edge);
     } 
     else if (m_current_tool == ImGui::HeightRangeIcon) {
         m_tool_type   = ToolType::BRUSH;
