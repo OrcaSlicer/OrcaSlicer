@@ -335,6 +335,10 @@ wxString Slic3r::get_stage_string(int stage)
         return _L("Pre-extrusion before printing");
     case 77:
         return _L("Preparing AMS");
+    case 82:
+        // Not named by Bambu. The H3C reports it before Flow Dynamics calibration lines: a timed
+        // countdown with the nozzle and bed held at a fixed temperature and the toolhead still.
+        return _L("Waiting for temperatures to settle");
     default:
         BOOST_LOG_TRIVIAL(info) << "stage = " << stage;
     }
