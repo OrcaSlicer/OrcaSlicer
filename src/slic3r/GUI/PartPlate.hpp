@@ -650,9 +650,9 @@ public:
     const BoundingBoxf3& get_bounding_box(bool extended = false) const { return extended ? m_extended_bounding_box : m_bounding_box; }
     const BoundingBox get_bounding_box_crd();
     BoundingBoxf3 get_plate_box() {return get_build_volume();}
+    // With use_share, place objects in the area every extruder reaches, or on the whole plate when there is none.
     BoundingBoxf3 get_build_volume(bool use_share = false);
-    // Polygon counterpart of get_build_volume(true), in scaled world coordinates. The bounding box
-    // that one returns hides the corners a non-rectangular bed does not have.
+    // The shared printable polygon is in scaled world coordinates. It is empty when the extruder areas do not overlap.
     Polygon get_shared_printable_polygon() const;
 
     const std::vector<BoundingBoxf3>& get_exclude_areas() { return m_exclude_bounding_box; }
