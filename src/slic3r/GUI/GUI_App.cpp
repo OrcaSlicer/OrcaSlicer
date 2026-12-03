@@ -2492,6 +2492,9 @@ void GUI_App::init_networking_callbacks()
 
                                 obj->set_online_state(false);
                             } else if (state == ConnectStatus::ConnectStatusLost) {
+                                // Orca: only update status if same device id
+                                if (m_device_manager->selected_machine != dev_id) return;
+
                                 // The Orca agent's worker keeps retrying a dropped LAN session, and the
                                 // session it reaches again is the one a command or a running send needs.
                                 // Only this agent: the Bambu plug-in has given up when it reports a loss.

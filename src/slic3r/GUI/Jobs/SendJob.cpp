@@ -414,7 +414,7 @@ void SendJob::process(Ctl &ctl)
             // Same as PrintJob: the panel reads only what update_print_error_info() stores, and an
             // agent that described the failure has stored more detail than is known here.
             if (!error_info_reported)
-                m_plater->update_print_error_info(result, msg_text, "");
+                ctl.call_on_main_thread([this, result, msg_text] { m_plater->update_print_error_info(result, msg_text, ""); }).wait();
             ctl.show_error_info(msg_text, result, msg_text, "");
         }
         BOOST_LOG_TRIVIAL(error) << "send_job: failed, result = " << result;

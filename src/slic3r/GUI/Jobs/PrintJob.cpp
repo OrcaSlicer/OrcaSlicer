@@ -725,8 +725,9 @@ void PrintJob::process(Ctl &ctl)
         if (result != BAMBU_NETWORK_ERR_CANCELED) {
             // The panel shows its own fields, which only update_print_error_info() fills. An agent
             // that described the failure has filled them with more detail than is known here.
+            // The panel walks its pages, so fill the fields on the main thread.
             if (!error_info_reported)
-                m_plater->update_print_error_info(result, msg_text, "");
+                ctl.call_on_main_thread([this, result, msg_text] { m_plater->update_print_error_info(result, msg_text, ""); }).wait();
             ctl.show_error_info(msg_text, result, msg_text, "");
         }
 
