@@ -6,6 +6,7 @@
 #include "AdaptiveLayerMerge.hpp"
 #include "ClipperUtils.hpp"
 #include "Layer.hpp"
+#include "Model.hpp"
 #include "Print.hpp"
 #include "PrintConfig.hpp"
 #include "Surface.hpp"
@@ -24,6 +25,25 @@
 #include <boost/log/trivial.hpp>
 
 namespace Slic3r {
+// Restart each nozzle's ladder where a height-range modifier starts or ends.
+static std::vector<uint8_t> range_band_tops(PrintObject &object)
+{
+    const auto &ranges = object.model_object()->layer_config_ranges;
+    if (ranges.empty())
+        return {};
+    const auto &layers = object.layers();
+    std::vector<uint8_t> tops(layers.size(), 0);
+    const double scale_z = object.print()->config().belt_printer.value ? 1. : object.print()->shrinkage_compensation().z();
+    for (const auto &entry : ranges)
+        for (double boundary : {entry.first.first, entry.first.second}) {
+            auto next = std::lower_bound(layers.begin(), layers.end(), boundary * scale_z,
+                [](const Layer *layer, double z) { return layer->slice_z < z; });
+            if (next != layers.begin() && next != layers.end())
+                tops[size_t(next - layers.begin() - 1)] = 1;
+        }
+    return tops;
+}
+
 // Regions share the used tools' fine slicing grid. Each keeps contours at the tops of
 // bands matching its requested layer height, with extrusion flow covering the full band.
 void PrintObject::compute_adaptive_merge_groups()
@@ -63,10 +83,10 @@ void PrintObject::compute_adaptive_merge_groups()
 
     // A colour transition changes ownership inside a band, not the nozzle's Z ladder. The normalization
     // pass has already aligned painted ownership to each band's anchor contour.
-    const std::vector<uint8_t> band_tops;
+    const auto band_tops = range_band_tops(*this);
 
     BOOST_LOG_TRIVIAL(debug) << "[adaptive_merge] layers=" << layer_count << " min_nozzle=" << min_nozzle
-                             << " band_tops=none (fixed nozzle ladders)";
+                             << " range boundaries=" << std::count(band_tops.begin(), band_tops.end(), uint8_t(1));
 
     // Plan every region on the fixed ladder shared by its nozzle diameter, then arbitrate the resulting
     // slabs from bottom to top. Colours never create a new ladder phase.
@@ -131,7 +151,7 @@ void PrintObject::compute_adaptive_merge_groups()
         if (nozzle <= EPSILON)
             continue;
         const AdaptiveLayerHeightRange range = extruder_layer_height_range(print_config, this->printing_region(region_id).extruder(frExternalPerimeter));
-        const size_t band_size = size_t(std::max(1LL, std::llround(extruder_layer_height_for_filament(print_config, this->printing_region(region_id).extruder(frExternalPerimeter), m_config.layer_height.value) / m_slicing_params.layer_height)));
+        const size_t band_size = size_t(std::max(1LL, std::llround(region_layer_height_for_filament(print_config, this->printing_region(region_id).config(), this->printing_region(region_id).extruder(frExternalPerimeter), m_config.layer_height.value) / m_slicing_params.layer_height)));
 
         std::vector<unsigned char> has_material(layer_count, 0);
         for (size_t layer_idx = 0; layer_idx < layer_count; ++ layer_idx)
@@ -764,7 +784,7 @@ void PrintObject::combine_adaptive_infill()
         return;
 
     // Fill follows the same fixed nozzle ladder as walls. Colour transitions do not split either grid.
-    const std::vector<uint8_t> band_tops;
+    const auto band_tops = range_band_tops(*this);
 
     // The merged extrusion of the group-top layer already fills this volume, so the fill of the layers below
     // must disappear. Surfaces are rebuilt one by one to keep the template (bridge angle, thickness) of the
@@ -1012,9 +1032,9 @@ void PrintObject::combine_adaptive_infill()
         const bool sparse_follows_adaptive_bands = ! config.infill_combination.value;
         const bool sparse_uses_wall_nozzle = sparse_follows_adaptive_bands &&
                                              std::abs(sparse_nozzle - wall_nozzle) <= EPSILON &&
-            std::abs(extruder_layer_height_for_filament(print_config, sparse_filament, m_config.layer_height.value) - extruder_layer_height_for_filament(print_config, wall_filament, m_config.layer_height.value)) <= EPSILON;
+            std::abs(region_layer_height_for_filament(print_config, config, sparse_filament, m_config.layer_height.value) - region_layer_height_for_filament(print_config, config, wall_filament, m_config.layer_height.value)) <= EPSILON;
         const bool solid_uses_wall_nozzle  = std::abs(solid_nozzle - wall_nozzle) <= EPSILON &&
-            std::abs(extruder_layer_height_for_filament(print_config, solid_filament, m_config.layer_height.value) - extruder_layer_height_for_filament(print_config, wall_filament, m_config.layer_height.value)) <= EPSILON;
+            std::abs(region_layer_height_for_filament(print_config, config, solid_filament, m_config.layer_height.value) - region_layer_height_for_filament(print_config, config, wall_filament, m_config.layer_height.value)) <= EPSILON;
 
         // Reuse each wall group-top patch as the XY/Z range for fill roles that share the wall nozzle.
         // inherit_wall_column: sparse and solid both use that nozzle, so lower layers inherit the whole
@@ -1172,7 +1192,7 @@ void PrintObject::combine_adaptive_infill()
             for (const FillGroup &group : fill_groups) {
                 const double nozzle = nozzle_diameter_for_filament(print_config, group.filament, this->print()->is_BBL_printer());
                 const AdaptiveLayerHeightRange       range     = extruder_layer_height_range(print_config, group.filament);
-                const size_t                         band_size = size_t(std::max(1LL, std::llround(extruder_layer_height_for_filament(print_config, group.filament, m_config.layer_height.value) / m_slicing_params.layer_height)));
+                const size_t                         band_size = size_t(std::max(1LL, std::llround(region_layer_height_for_filament(print_config, config, group.filament, m_config.layer_height.value) / m_slicing_params.layer_height)));
 
                 std::vector<ExPolygons> mergeable(layer_count);
                 for (size_t layer_idx = 0; layer_idx < layer_count; ++layer_idx) {

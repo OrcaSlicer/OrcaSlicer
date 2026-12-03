@@ -38,7 +38,9 @@ struct SlicingParameters
          coordf_t                         object_height,
          const std::vector<unsigned int> &object_extruders,
          const Vec3d                     &object_shrinkage_compensation,
-         const std::vector<unsigned int> *print_filaments = nullptr);
+         const std::vector<unsigned int> *print_filaments = nullptr,
+         const ModelObject               *model_object = nullptr,
+         double                           shared_range_grid = 0.);
 
     bool use_extruder_layer_heights = false;
 

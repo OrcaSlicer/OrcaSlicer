@@ -1489,6 +1489,9 @@ PRINT_CONFIG_CLASS_DEFINE(
 
     ((ConfigOptionInts,  print_extruder_id))
     ((ConfigOptionStrings,  print_extruder_variant))
+    ((ConfigOptionFloatsNullable,       range_extruder_layer_height))
+    ((ConfigOptionBool,                 range_height_all_extruders))
+    ((ConfigOptionFloat,                range_base_layer_height))
     ((ConfigOptionInt,                  bottom_shell_layers))
     ((ConfigOptionFloat,                bottom_shell_thickness))
     ((ConfigOptionInt,                  bottom_color_penetration_layers))
