@@ -35,6 +35,7 @@
 #include "GCode.hpp"
 #include "GCode/FirmwareDialect.hpp"
 #include "GCode/OutputEnvelope.hpp"
+#include "GCode/PrintFlowHooks.hpp"
 #include "GCode/PurgeTower.hpp"
 #include "Machine.hpp"
 #include <cstdio>
@@ -1869,7 +1870,6 @@ struct GCode::ExportState
     ExportState &operator=(ExportState &&)      = delete;
     ~ExportState()                              = default;
 
-    bool                    has_spaghetti_detector = false;
     bool                    skip_config_block      = false;
     const PurgeTower       *tower                  = nullptr;
     const OutputEnvelope   *envelope               = nullptr;
@@ -1909,6 +1909,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
 void GCode::export_prepare(Print& print, ExportState &state)
 {
     m_print = &print;
+    m_print_flow_hooks = PrintFlowHooks(print.machine());
     m_timelapse_pos_picker.init(&print,m_writer.get_xy_offset().cast<coord_t>());
     {
         // Runs the costly per-layer snapshot picker only for a template that names its results.
@@ -1924,7 +1925,6 @@ void GCode::export_prepare(Print& print, ExportState &state)
     set_mass_locator(m_processor, print);
     state.envelope = &output_envelope(print.machine());
     const bool selects_hotend_by_nozzle_group = print.machine().selects_hotend_by_nozzle_group();
-    state.has_spaghetti_detector = print.machine().has_spaghetti_detector();
     state.skip_config_block = print.config().gcode_skip_config_block;
     state.tower = &print.purge_tower();
     m_calib_config.clear();
@@ -3152,11 +3152,8 @@ void GCode::export_layers(Print& print, GCodeOutputStream &file, ExportState &st
 
         file.write(gcode);
     } else {
-        //BBS: open spaghetti detector
-        if (state.has_spaghetti_detector) {
-            // if (print.config().spaghetti_detector.value)
-            file.write("M981 S1 P20000 ;open spaghetti detector\n");
-        }
+        if (const std::string hook_gcode = m_print_flow_hooks.before_layers(print.config()); !hook_gcode.empty())
+            file.write(hook_gcode);
 
         // Do all objects for each layer.
         if (print.config().print_sequence == PrintSequence::ByObject && !state.has_wipe_tower) {
@@ -3363,12 +3360,8 @@ void GCode::export_end_sequence(Print& print, GCodeOutputStream &file, ExportSta
     //BBS: make sure the additional fan is closed when end
     if(m_config.auxiliary_fan.value)
         file.write(m_writer.set_additional_fan(0));
-    if (state.has_spaghetti_detector) {
-        //BBS: close spaghetti detector
-        //Note: M981 is also used to tell xcam the last layer is finished, so we need always send it even if spaghetti option is disabled.
-        //if (print.config().spaghetti_detector.value)
-        file.write("M981 S0 P20000 ; close spaghetti detector\n");
-    }
+    if (const std::string hook_gcode = m_print_flow_hooks.after_layers(print.config()); !hook_gcode.empty())
+        file.write(hook_gcode);
 
     // adds tag for processor
     file.write_format(";%s%s\n", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role, m_writer.is_bbl_printers()).c_str(), ExtrusionEntity::role_to_string(erCustom).c_str());
@@ -5452,15 +5445,11 @@ LayerResult GCode::process_layer(
         const auto plr_mode = print.config().enable_power_loss_recovery.value;
         gcode += m_writer.enable_power_loss_recovery(plr_mode);
 
-        if (print.machine().has_first_layer_scanner()) {
-            // BBS: open first layer inspection at second layer
-            if (print.config().scan_first_layer.value) {
-                // BBS: retract first to avoid droping when scan model
-                gcode += this->retract();
-                gcode += "M976 S1 P1 ; scan model before printing 2nd layer\n";
-                gcode += "M400 P100\n";
-                gcode += this->unretract();
-            }
+        if (const std::string hook_gcode = m_print_flow_hooks.before_second_layer(print.config()); !hook_gcode.empty()) {
+            // Retract first so the nozzle does not drip while the equipment works.
+            gcode += this->retract();
+            gcode += hook_gcode;
+            gcode += this->unretract();
         }
       // Reset acceleration at sencond layer
       // Orca: only set once, don't need to call set_accel_and_jerk

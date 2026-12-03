@@ -4,6 +4,7 @@
 #include "libslic3r/Config.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "libslic3r/GCode/OutputEnvelope.hpp"
+#include "libslic3r/GCode/PrintFlowHooks.hpp"
 #include "libslic3r/GCode/ThumbnailData.hpp"
 #include "libslic3r/Machine.hpp"
 #include "libslic3r/Model.hpp"
@@ -172,4 +173,23 @@ TEST_CASE("Each output layout answers where its blocks go", "[GCodeExport]")
     CHECK(envelope.writes_config_block_before_gcode() == bambu);
     CHECK(envelope.writes_summary_after_config_block() == !bambu);
     CHECK(std::string(envelope.layer_z_comment_format()) == (bambu ? "; Z_HEIGHT: %g\n" : ";Z:%g\n"));
+}
+
+TEST_CASE("Print-flow hooks emit only what the machine's traits register", "[GCodeExport]")
+{
+    const bool bambu = GENERATE(false, true);
+    const bool scan  = GENERATE(false, true);
+
+    DynamicPrintConfig dyn = DynamicPrintConfig::full_print_config();
+    dyn.set_deserialize_strict({{"scan_first_layer", scan ? "1" : "0"}});
+    PrintConfig config;
+    config.apply(dyn, true);
+
+    const PrintFlowHooks hooks(Machine::from_bambu_flag(bambu));
+
+    const auto has = [](const std::string &text, const char *token) { return text.find(token) != npos; };
+    const bool scan_expected = bambu && scan;
+    CHECK(has(hooks.before_layers(config), "M981 S1") == bambu);
+    CHECK(has(hooks.before_second_layer(config), "M976 S1 P1") == scan_expected);
+    CHECK(has(hooks.after_layers(config), "M981 S0") == bambu);
 }

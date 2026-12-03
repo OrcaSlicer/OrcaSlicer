@@ -176,6 +176,23 @@ the config block. The thumbnails are written when the config block is not writte
 the Bambu envelope overrides all four. Like the purge tower, an envelope has no state, so
 `output_envelope` returns one shared instance per layout.
 
+### Print-flow hooks
+
+Equipment a machine has asks for G-code at fixed points of the print flow, through a `PrintFlowHook`:
+`before_layers` after the start sequence, `before_second_layer` once the first layer is done, and
+`after_layers` after the fan-off lines. Each returns nothing by default. `PrintFlowHooks(machine)` registers
+the first-layer scanner hook when the machine has a first-layer scanner and the spaghetti detector hook when
+it has a spaghetti detector, and each point concatenates the registered hooks' output in that order. A
+default-constructed `PrintFlowHooks` has no hooks. `GCode` builds its hooks from the print's machine when
+the export is prepared, and writes a point only when its result is not empty, so a machine without the
+equipment gets no extra writes.
+
+The second-layer point runs between a retract and an unretract, which `GCode` adds around a non-empty
+result, so a hook returns only its commands. The scanner hook returns the scan commands when
+`scan_first_layer` is on; the detector hook opens and closes the detector, unconditionally, because the
+close line also tells the printer the last layer is done. Timelapse snapshots stay in `process_layer`: they
+depend on the layer being printed and on the nozzle position, which a hook does not see.
+
 ## Checking a change
 
 A change to either part must leave every other printer's output alone. `OrcaSlicer_profile_validator -s`
