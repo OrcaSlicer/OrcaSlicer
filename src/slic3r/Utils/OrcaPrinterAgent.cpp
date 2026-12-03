@@ -1342,7 +1342,10 @@ int OrcaPrinterAgent::connect_printer(const PrinterConnectionParams& params)
                                     << " current_generation=" << m_lan_generation.load();
             return; // superseded before we ran: never raise a socket nobody will tear down
         }
-        const bool ok = conn->start(cfg, make_lan_message_handler(gen), [this, gen, params, conn](bool connected, bool initial) {
+        // A drop is reported once. The worker's retries that fail after it belong to the same
+        // outage, which ends when a session is established again.
+        const auto lost_reported = std::make_shared<bool>(false);
+        const bool ok = conn->start(cfg, make_lan_message_handler(gen), [this, gen, params, conn, lost_reported](bool connected, bool initial) {
             BOOST_LOG_TRIVIAL(info) << "Orca diagnostic: LAN MQTT state callback connected=" << connected << " initial=" << initial
                                     << " generation=" << gen << " current_generation=" << m_lan_generation.load()
                                     << " connack_rc=" << conn->last_connack_rc();
@@ -1351,6 +1354,7 @@ int OrcaPrinterAgent::connect_printer(const PrinterConnectionParams& params)
                 return;
             }
             if (connected && !initial) {
+                *lost_reported = false;
                 on_connected(params.dev_id, conn, gen);
                 dispatch_local_connect(ConnectStatusOk, params.dev_id, "0");
             } else if (!connected && !initial) {
@@ -1360,7 +1364,7 @@ int OrcaPrinterAgent::connect_printer(const PrinterConnectionParams& params)
                 const int rc = conn->last_connack_rc();
                 if (!conn->is_running() && (rc == 4 || rc == 5))
                     dispatch_local_connect(ConnectStatusFailed, params.dev_id, std::to_string(rc));
-                else
+                else if (!std::exchange(*lost_reported, true))
                     dispatch_local_connect(ConnectStatusLost, params.dev_id, "connection_lost");
             }
         });

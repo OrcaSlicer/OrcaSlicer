@@ -2492,9 +2492,18 @@ void GUI_App::init_networking_callbacks()
 
                                 obj->set_online_state(false);
                             } else if (state == ConnectStatus::ConnectStatusLost) {
-                                m_device_manager->set_selected_machine("");
+                                // The Orca agent's worker keeps retrying a dropped LAN session, and the
+                                // session it reaches again is the one a command or a running send needs.
+                                // Only this agent: the Bambu plug-in has given up when it reports a loss.
+                                // Deselecting here calls disconnect_printer(), which stops that worker
+                                // for good, so a print job past its upload could never start afterwards.
+                                if (obj->printer_agent_id == ORCA_PRINTER_AGENT_ID) {
+                                    BOOST_LOG_TRIVIAL(info) << "set_on_local_connect_fn: state = lost, the agent retries the LAN session, so the printer stays selected";
+                                } else {
+                                    m_device_manager->set_selected_machine("");
+                                    BOOST_LOG_TRIVIAL(info) << "set_on_local_connect_fn: state = lost";
+                                }
                                 event.SetInt(-1);
-                                BOOST_LOG_TRIVIAL(info) << "set_on_local_connect_fn: state = lost";
 
                                 obj->set_online_state(false);
                             } else {
