@@ -85,6 +85,9 @@ void CalibrationCaliPage::create_page(wxWindow* parent)
     m_stage_panel = new wxPanel(parent);
     m_stage_panel->SetBackgroundColour(*wxWHITE);
     auto stage_sizer = new wxBoxSizer(wxVERTICAL);
+    m_hotend_list = new Label(m_stage_panel, Label::Body_14);
+    m_hotend_list->Hide();
+    stage_sizer->Add(m_hotend_list, 0, wxBOTTOM, FromDIP(16));
     m_stage_count = new Label(m_stage_panel, Label::Head_14);
     stage_sizer->Add(m_stage_count, 0, wxBOTTOM, FromDIP(10));
     m_stage_flow = new StepIndicator(m_stage_panel, wxID_ANY);
@@ -357,6 +360,30 @@ int CalibrationCaliPage::get_progress_percent(int task_progress) const
     return std::max(task_progress, std::min(99, m_stage_reached * 100 / count));
 }
 
+// On a rack (H3C) the run measures hotends, not slots; list them so the user knows which ones are on test.
+void CalibrationCaliPage::update_hotend_list(MachineObject* obj)
+{
+    wxString text;
+    for (const CaliPresetInfo &info : obj->selected_cali_preset) {
+        if (info.nozzle_pos_id < 0x10)
+            continue;
+        const int  hotend    = (info.nozzle_pos_id & 0x0f) + 1;
+        const bool high_flow = info.nozzle_volume_type == NozzleVolumeType::nvtHighFlow ||
+                               info.nozzle_volume_type == NozzleVolumeType::nvtTPUHighFlow ||
+                               info.nozzle_volume_type == NozzleVolumeType::nvtE3DHighFlow;
+        if (!text.empty())
+            text += "\n";
+        text += high_flow
+                    // TRN: a rack hotend being calibrated: %1% its number, %2% its nozzle diameter.
+                    ? format_wxstr(_L("Hotend %1%: %2% mm High Flow"), hotend, wxString::Format("%g", info.nozzle_diameter))
+                    // TRN: a rack hotend being calibrated: %1% its number, %2% its nozzle diameter.
+                    : format_wxstr(_L("Hotend %1%: %2% mm"), hotend, wxString::Format("%g", info.nozzle_diameter));
+    }
+    if (text != m_hotend_list->GetLabel())
+        m_hotend_list->SetLabel(text);
+    m_hotend_list->Show(!text.empty());
+}
+
 void CalibrationCaliPage::update_stage_list(MachineObject* obj)
 {
     const bool running = obj && obj->is_in_printing() && !obj->stage_list_info.empty();
@@ -370,6 +397,8 @@ void CalibrationCaliPage::update_stage_list(MachineObject* obj)
         m_stage_window_first = -2;
         return;
     }
+
+    update_hotend_list(obj);
 
     const std::vector<int> &stages = obj->stage_list_info;
     if (stages != m_last_stage_list) {
@@ -511,8 +540,9 @@ void CalibrationCaliPage::update_subtask(MachineObject* obj)
 
             m_printing_panel->update_left_time(obj->mc_left_time);
             if (obj->subtask_) {
-                m_printing_panel->update_stage_value(obj->get_curr_stage(), obj->subtask_->task_progress);
-                m_printing_panel->update_progress_percent(wxString::Format("%d", get_progress_percent(obj->subtask_->task_progress)), "%");
+                const int percent = get_progress_percent(obj->subtask_->task_progress);
+                m_printing_panel->update_stage_value(obj->get_curr_stage(), percent);
+                m_printing_panel->update_progress_percent(wxString::Format("%d", percent), "%");
                 m_printing_panel->update_layers_num(true, wxString::Format(_L("Layer: %d/%d"), obj->curr_layer, obj->total_layers));
 
             }

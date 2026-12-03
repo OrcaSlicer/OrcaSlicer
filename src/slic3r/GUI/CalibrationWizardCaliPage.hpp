@@ -37,6 +37,7 @@ public:
     void update_subtask(MachineObject* obj);
     int  get_progress_percent(int task_progress) const;
     void update_stage_list(MachineObject* obj);
+    void update_hotend_list(MachineObject* obj);
     void update_basic_print_data(bool def, float weight = 0.0, int prediction = 0);
     void reset_printing_values();
     void clear_last_job_status();
@@ -60,6 +61,7 @@ protected:
     // the printer's planned steps for the running calibration: a count and a short window around the
     // current step (the last one done, the current one and the next two)
     wxPanel*            m_stage_panel { nullptr };
+    Label*              m_hotend_list { nullptr };
     Label*              m_stage_count { nullptr };
     StepIndicator*      m_stage_flow { nullptr };
     std::vector<int>    m_last_stage_list;
