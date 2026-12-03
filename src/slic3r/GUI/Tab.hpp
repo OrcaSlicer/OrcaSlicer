@@ -211,6 +211,8 @@ protected:
     bool m_just_edit{false};
 
 	ScalableButton*			m_undo_btn;
+	// Opens and closes the Favorites view; a filled star while it is open. Null in tabs without favorites.
+	ScalableButton*			m_btn_favorites{nullptr};
 	ScalableButton*			m_undo_to_sys_btn;
 	//ScalableButton*			m_question_btn;
 	ScalableButton*			m_btn_search;
@@ -265,6 +267,12 @@ protected:
 	std::map<wxString, std::string>	m_category_icon;	// Map from a category name to an icon file name
 	std::vector<PageShp>			m_pages;
 	Page*				m_active_page {nullptr};
+	// The "Favorites" page: copies of the rows starred in this tab, see update_favorites_page().
+	// It is kept here too, because it is taken out of m_pages while other pages are rebuilt.
+	PageShp				m_favorites_page;
+	// The source group and option id of each row on m_favorites_page, to rebuild it only when they change.
+	// Weak, so that a group rebuilt at the address of a freed one is not taken for it.
+	std::vector<std::pair<std::weak_ptr<ConfigOptionsGroup>, std::string>> m_favorites_rows;
 	bool				m_disable_tree_sel_changed_event {false};
 	bool				m_show_incompatible_presets;
 	int					m_last_select_item = -1;
@@ -433,6 +441,27 @@ public:
 	void		on_roll_back_value(const bool to_sys = false);
 
 	PageShp		add_options_page(const wxString& title, const std::string& icon, bool is_extruder_pages = false);
+
+	// Favorite settings (see FavoriteSettings.hpp). Rows can be starred in the Process, Filament and
+	// Printer tabs. Each of them has a Favorites view of its starred rows, which the star button next
+	// to the preset list opens and closes. The view is a page in m_pages that the page list leaves out.
+	bool		supports_favorites() const;
+	// Whether `line` of `group` can be starred: see the definition.
+	bool		can_favorite(const ConfigOptionsGroup& group, const Line& line) const;
+	// Stars or unstars a setting and updates the Favorites page of every settings tab.
+	static void	toggle_favorite(const std::string& opt_key);
+	// Rebuilds the Favorites page if the starred rows changed, and puts it back after the other pages.
+	// Called by rebuild_page_tree(), so the page is current whenever the page list is shown.
+	void		update_favorites_page();
+	// Takes the Favorites page out of m_pages, for code that places pages counting from the end.
+	void		detach_favorites_page();
+	bool		favorites_view_shown() const { return m_favorites_page && m_active_page == m_favorites_page.get(); }
+	// Opens the Favorites view, or goes back to the page that was selected before it.
+	void		toggle_favorites_view();
+	// Shows the Favorites page in place of the selected page, building its controls.
+	void		activate_favorites_view();
+	// Fills the star of the button while the Favorites view is open.
+	void		update_favorites_button();
 	// The name a category is displayed under. A few printer pages are renamed for display (BBL
 	// "Extruder 1/2" -> "Left/Right Extruder", the shared "Extruder" page -> "Extruders" when there are
 	// several). With `translate` false the same name is returned untranslated, i.e. as an English UI

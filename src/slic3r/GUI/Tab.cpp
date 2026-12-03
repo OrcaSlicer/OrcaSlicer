@@ -13,6 +13,7 @@
 
 #include "Search.hpp"
 #include "OG_CustomCtrl.hpp"
+#include "FavoriteSettings.hpp"
 
 #include "libslic3r/Config.hpp"
 #include <boost/any.hpp>
@@ -464,6 +465,13 @@ void Tab::create_preset_tab()
     m_main_sizer = new wxBoxSizer( wxVERTICAL );
     m_top_sizer = new wxBoxSizer( wxHORIZONTAL );
 
+    // The Favorites button, left of the preset list.
+    if (supports_favorites()) {
+        add_scaled_button(m_top_panel, &m_btn_favorites, "score_star_outline");
+        m_btn_favorites->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { toggle_favorites_view(); });
+        update_favorites_button();
+        m_top_sizer->Add(m_btn_favorites, 0, wxLEFT | wxALIGN_CENTER_VERTICAL, FromDIP(SidebarProps::ContentMargin()));
+    }
     m_top_sizer->Add(m_undo_btn, 0, wxLEFT | wxALIGN_CENTER_VERTICAL, FromDIP(SidebarProps::ContentMargin()));
     // BBS: model config
     if (m_presets_choice) {
@@ -826,6 +834,197 @@ Slic3r::GUI::PageShp Tab::add_options_page(const wxString& title, const std::str
 
     page->set_config(m_config);
     return page;
+}
+
+bool Tab::supports_favorites() const
+{
+    // Not the object, part, layer and plate settings: they edit a few settings of one object or plate,
+    // which the user picks there, so a list of favorites would not help.
+    return m_type == Preset::TYPE_PRINT || m_type == Preset::TYPE_FILAMENT || m_type == Preset::TYPE_PRINTER;
+}
+
+bool Tab::can_favorite(const ConfigOptionsGroup& group, const Line& line) const
+{
+    if (!supports_favorites())
+        return false;
+    // The per-extruder groups of the printer's Extruder page are mapped to an extruder by their page
+    // title (switch_excluder()), so a copy of their rows on another page would edit the wrong values.
+    if (dynamic_cast<const ExtruderOptionsGroup*>(&group) != nullptr)
+        return false;
+    // Separators and rows drawn whole by a custom widget are not settings.
+    if (line.is_separator() || line.widget != nullptr || line.get_options().empty())
+        return false;
+    // Rows with an option that is not in the config, such as the printer's "extruders_count", are left
+    // out too: their group's change handler reads the value back from that group's own controls.
+    for (const Option& option : line.get_options())
+        if (!m_config->has(option.opt.opt_key))
+            return false;
+    return true;
+}
+
+void Tab::toggle_favorite(const std::string& opt_key)
+{
+    FavoriteSettings::toggle(opt_key);
+    // rebuild_page_tree() updates the Favorites page; a tab whose starred rows did not change keeps its page.
+    for (Tab* tab : wxGetApp().tabs_list)
+        if (tab->supports_favorites() && tab->completed())
+            tab->rebuild_page_tree();
+}
+
+void Tab::detach_favorites_page()
+{
+    if (m_favorites_page)
+        m_pages.erase(std::remove(m_pages.begin(), m_pages.end(), m_favorites_page), m_pages.end());
+}
+
+void Tab::toggle_favorites_view()
+{
+    if (!m_favorites_page)
+        return;
+    if (favorites_view_shown()) {
+        // Selecting the page that was shown before switches back to it (tree_sel_change_delayed()).
+        restore_last_select_item();
+        return;
+    }
+
+    // Unselect the page in the page list, so that clicking any page, the one shown before included,
+    // switches back from the Favorites view. The page is remembered for the star button.
+    const int sel_item = m_tabctrl->GetSelection();
+    if (sel_item >= 0) {
+        m_last_select_item = sel_item;
+        m_tabctrl->SetItemBold(sel_item, false);
+    }
+    m_disable_tree_sel_changed_event = true;
+    m_tabctrl->Unselect();
+    m_disable_tree_sel_changed_event = false;
+
+    clear_pages();
+    m_active_page = m_favorites_page.get();
+    activate_favorites_view();
+}
+
+void Tab::activate_favorites_view()
+{
+    // As tree_sel_change_delayed() does for a page picked in the page list.
+    m_is_nonsys_values   = m_favorites_page->m_is_nonsys_values;
+    m_is_modified_values = m_favorites_page->m_is_modified_values;
+    m_page_view->Freeze();
+    if (wxGetApp().mainframe != nullptr && wxGetApp().mainframe->is_active_and_shown_tab(m_parent))
+        activate_selected_page([]() {});
+    m_parent->Layout();
+    m_page_view->Thaw();
+    update_favorites_button();
+}
+
+void Tab::update_favorites_button()
+{
+    if (m_btn_favorites == nullptr)
+        return;
+    const bool shown = favorites_view_shown();
+    m_btn_favorites->SetBitmap_(shown ? "score_star_light" : "score_star_outline");
+    m_btn_favorites->SetToolTip(shown ? _L("Hide Favorites") : _L("Show Favorites"));
+    m_btn_favorites->Refresh();
+}
+
+void Tab::update_favorites_page()
+{
+    if (!supports_favorites())
+        return;
+    detach_favorites_page();
+
+    // The starred rows, in the order of the pages, grouped as on their own pages. A row is starred by the
+    // key of its first option, without the "#<index>" of a per-extruder option.
+    struct StarredGroup
+    {
+        const Page*              page;
+        ConfigOptionsGroupShp    group;
+        std::vector<const Line*> lines;
+    };
+    std::vector<StarredGroup>                                  starred;
+    std::vector<std::pair<ConfigOptionsGroupShp, std::string>> rows;
+    for (const PageShp& page : m_pages)
+        for (const ConfigOptionsGroupShp& group : page->m_optgroups)
+            for (const Line& line : group->get_lines()) {
+                if (!can_favorite(*group, line) || !FavoriteSettings::is_favorite(line.get_options().front().opt.opt_key))
+                    continue;
+                if (starred.empty() || starred.back().group != group)
+                    starred.push_back({page.get(), group, {}});
+                starred.back().lines.push_back(&line);
+                rows.emplace_back(group, line.get_options().front().opt_id);
+            }
+
+    // Same rows from the same groups: keep the page, and its controls if it is shown.
+    const bool same_rows = std::equal(rows.begin(), rows.end(), m_favorites_rows.begin(), m_favorites_rows.end(),
+                                      [](const auto& row, const auto& old) { return row.second == old.second && row.first == old.first.lock(); });
+    if (m_favorites_page && same_rows) {
+        m_pages.push_back(m_favorites_page);
+        return;
+    }
+
+    // Replace the old page. If it is shown, its controls are cleared first, as when switching pages, and
+    // the new page takes its place: rebuild_page_tree() builds its controls (activate_favorites_view()).
+    const bool shown = favorites_view_shown();
+    if (shown)
+        clear_pages();
+    m_favorites_rows.assign(rows.begin(), rows.end());
+
+    // add_options_page() appends the page after the others, so the indices of the other pages do not change.
+    m_favorites_page = add_options_page(L("Favorites"), "");
+    if (shown)
+        m_active_page = m_favorites_page.get();
+
+    if (starred.empty()) {
+        // Nothing starred yet: say how to star a setting.
+        ConfigOptionsGroupShp group = m_favorites_page->new_optgroup(L("Favorites"), L"score_star_light");
+        Line line{"", ""};
+        line.full_width = 1;
+        line.widget     = [this](wxWindow* parent) {
+            const wxString hint = _L("No favorites yet. Move the mouse over a setting on another page and click the "
+                                     "star before its name to list the setting here.");
+            ogStaticText* text  = nullptr;
+            wxSizer*      sizer = description_line_widget(parent, &text, hint);
+            // ogStaticText wraps at a fixed 60 em, wider than the sidebar. Let the sizer give the text the width of
+            // the page instead, and wrap it again whenever that width changes. The layout runs after the size event,
+            // because the new line count changes the text's height.
+            text->SetMinSize(wxSize(1, -1));
+            text->Bind(wxEVT_SIZE, [this, text, hint, width = 0](wxSizeEvent& evt) mutable {
+                evt.Skip();
+                if (evt.GetSize().GetWidth() == width)
+                    return;
+                width = evt.GetSize().GetWidth();
+                text->SetLabel(hint);
+                text->Wrap(width);
+                text->CallAfter([this] { m_page_view->Layout(); m_page_view->FitInside(); });
+            });
+            return sizer;
+        };
+        group->append_line(line);
+        return;
+    }
+
+    for (const StarredGroup& source : starred) {
+        // The page name is part of the title, because groups on different pages can share a name.
+        const wxString title = translate_category(source.page->title(), m_type) + " > " + _(source.group->title);
+        ConfigOptionsGroupShp group = m_favorites_page->new_optgroup(title, source.group->icon, int(source.group->label_width));
+        // The copied rows behave and are laid out as in their own group.
+        group->m_on_change            = source.group->m_on_change;
+        group->m_fill_empty_value     = source.group->m_fill_empty_value;
+        group->edit_custom_gcode      = source.group->edit_custom_gcode;
+        group->split_multi_line       = source.group->split_multi_line;
+        group->option_label_at_right  = source.group->option_label_at_right;
+        group->sidetext_width         = source.group->sidetext_width;
+        group->sublabel_width         = source.group->sublabel_width;
+        group->draw_multi_extruder    = source.group->draw_multi_extruder;
+        for (const Line* line : source.lines) {
+            group->append_line_copy(*source.group, *line);
+            // Per-extruder options are found through the page's map of option ids, which
+            // switch_excluder() keeps for every page in m_pages. Start from the source page's entries.
+            for (const Option& option : line->get_options())
+                for (const auto& [id, opt_id] : source.page->m_opt_id_map)
+                    if (opt_id == option.opt_id)
+                        m_favorites_page->m_opt_id_map.emplace(id, opt_id);
+        }
+    }
 }
 
 // Names of categories is save in English always. We translate them only for UI.
@@ -6075,6 +6274,10 @@ void TabPrinter::build_unregular_pages(bool from_initial_build/* = false*/)
      *  */
     Freeze();
 
+    // The pages below are placed by counting from the end of m_pages (n_after_single_extruder_MM), which
+    // must not count the Favorites page. rebuild_page_tree() at the end puts it back after them.
+    detach_favorites_page();
+
     // Add/delete Kinematics page according to is_marlin_flavor
     size_t existed_page = 0;
     for (size_t i = n_before_extruders; i < m_pages.size(); ++i) // first make sure it's not there already
@@ -7474,6 +7677,8 @@ void Tab::load_current_preset()
 //Regerenerate content of the page tree.
 void Tab::rebuild_page_tree()
 {
+    update_favorites_page();
+
     // get label of the currently selected item
     auto sel_item = m_tabctrl->GetSelection();
     // BBS: fix new layout, record last select
@@ -7491,7 +7696,8 @@ void Tab::rebuild_page_tree()
     int curr_item = 0;
     for (auto p : m_pages)
     {
-        if (!p->get_show())
+        // The Favorites page is opened by its own button, not from the page list.
+        if (!p->get_show() || p == m_favorites_page)
             continue;
         if (m_tabctrl->GetCount() <= curr_item) {
             m_tabctrl->AppendItem(translate_category(p->title(), m_type), p->iconID());
@@ -7507,6 +7713,16 @@ void Tab::rebuild_page_tree()
     }
     while (m_tabctrl->GetCount() > curr_item) {
         m_tabctrl->DeleteItem(m_tabctrl->GetCount() - 1);
+    }
+
+    // While the Favorites view is open no page is selected; m_last_select_item keeps the page to go
+    // back to. Build the view's controls if update_favorites_page() replaced the page.
+    if (favorites_view_shown()) {
+        m_tabctrl->Unselect();
+        m_disable_tree_sel_changed_event = false;
+        if (m_active_page->build_pending())
+            activate_favorites_view();
+        return;
     }
 
     // BBS: on mac, root is selected, this fix it
@@ -8036,6 +8252,7 @@ void Tab::unselect_tree_item()
     m_tabctrl->SetItemBold(sel_item, false);
     m_tabctrl->Unselect();
     m_active_page = nullptr;
+    update_favorites_button();
 }
 
 // BBS: open/close this tab
@@ -8218,6 +8435,7 @@ bool Tab::tree_sel_change_delayed(wxCommandEvent& event)
             current_tab->unselect_tree_item();
         }
         m_active_page = page;
+        update_favorites_button();
         // BBS: not changed
         // update_undo_buttons();
         this->OnActivate();
@@ -8233,6 +8451,7 @@ bool Tab::tree_sel_change_delayed(wxCommandEvent& event)
         return false;
 
     m_active_page = page;
+    update_favorites_button();
     update_variant_sizer_visibility();
 
     auto throw_if_canceled = std::function<void()>([this](){
