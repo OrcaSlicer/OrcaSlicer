@@ -12,6 +12,7 @@
 #include "libslic3r/Support/SupportLayer.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "SupportCommon.hpp"
+#include "SupportPerforation.hpp"
 #include "BeltFloorContext.hpp"
 #include "Geometry.hpp"
 #include "Point.hpp"
@@ -2017,6 +2018,13 @@ static inline void fill_contact_layer(
 #endif // SLIC3R_DEBUG
             );
     }
+
+    // The top interface only touches the object at the breakaway stubs; the gaps between them stay empty.
+    if (object_config.support_style.value == smsPerforated)
+        new_layer.polygons = perforate_contact(new_layer.polygons, { object_config.perforation_stub_length.value,
+                                                                     object_config.perforation_gap_length.value,
+                                                                     object_config.perforation_neck_width.value,
+                                                                     object_config.perforation_row_pitch.value });
 
     if (! enforcer_polygons.empty() && ! slices_margin.all_polygons.empty() && layer_id > 0) {
         // Support enforcers used together with support enforcers. The support enforcers need to be handled separately from the rest of the support.
