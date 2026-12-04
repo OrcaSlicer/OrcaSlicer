@@ -182,6 +182,11 @@ CrealityPrintAgent::CrealityPrintAgent(std::string log_dir)
 {
 }
 
+CrealityPrintAgent::~CrealityPrintAgent()
+{
+    shutdown_connection();
+}
+
 AgentInfo CrealityPrintAgent::get_agent_info_static()
 {
     return AgentInfo{

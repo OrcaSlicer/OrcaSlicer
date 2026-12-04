@@ -36,11 +36,17 @@ bool valid(const DiscoveredPrinter& p)
     return find_printer_family(p.vendor) && !p.name.empty() && p.name.size() <= 256 && p.model.size() <= 256 &&
            p.serial.size() <= 256 && p.preset.size() <= 512 && p.identity_key.size() <= 768 && p.port <= 65535 && valid_address(p.address);
 }
+
+unsigned discovery_identity_port(const DiscoveredPrinter& printer)
+{
+    // PrusaLink's advertised port 80 and a manually saved default are the same endpoint.
+    return printer.vendor == "prusa" ? printer_family(printer.vendor).port(printer.port) : printer.port;
+}
 } // namespace
 
 std::string DiscoveredPrinter::key() const
 {
-    return identity_key.empty() ? vendor + ":" + (serial.empty() ? address + ":" + std::to_string(port) : serial) : identity_key;
+    return identity_key.empty() ? vendor + ":" + (serial.empty() ? address + ":" + std::to_string(discovery_identity_port(*this)) : serial) : identity_key;
 }
 
 bool discovered_printer_requires_code(const DiscoveredPrinter& printer)
@@ -115,6 +121,7 @@ bool change_discovered_printer_connection(DiscoveredPrinter& printer, const std:
         if (profile_model != "Elegoo Centauri Carbon" && profile_model != "Elegoo Centauri Carbon 2") return false;
         updated.model = profile_model;
     }
+    if (vendor == "prusa") updated.model = profile_model;
     // Only replace the old protocol's default. An explicit custom endpoint
     // remains the user's setting and is editable alongside the connection type.
     const unsigned stored = printer_family(printer.vendor).stored_port;
@@ -256,7 +263,8 @@ bool merge_discovered_printer(std::vector<DiscoveredPrinter>& printers, Discover
     }
     // Discovery that reports only the brand keeps the model explicitly chosen
     // by the user when a later scan sees the printer again.
-    if (printer_model_unconfirmed(printer) && !found->model.empty() && !printer_model_unconfirmed(*found))
+    if ((printer_model_unconfirmed(printer) || (printer.model.empty() && printer_family(printer.vendor).model_from_profile)) &&
+        !found->model.empty() && !printer_model_unconfirmed(*found))
         printer.model = found->model;
     *found = std::move(printer);
     return false;
@@ -266,7 +274,7 @@ bool same_discovered_printer(const DiscoveredPrinter& a, const DiscoveredPrinter
 {
     if (a.vendor != b.vendor) return false;
     if (!a.serial.empty() && !b.serial.empty()) return a.serial == b.serial;
-    return a.address == b.address && a.port == b.port;
+    return a.address == b.address && discovery_identity_port(a) == discovery_identity_port(b);
 }
 
 std::vector<unsigned char> bambu_connect_packet(const std::string& client, const std::string& code)

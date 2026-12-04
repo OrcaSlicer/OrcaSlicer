@@ -47,11 +47,11 @@ const PrinterLinkResult refused{PrinterLinkStatus::refused, PrinterLinkFailure::
 const PrinterLinkResult timed_out{PrinterLinkStatus::unreachable, PrinterLinkFailure::timeout};
 const PrinterLinkResult cancelled{PrinterLinkStatus::unreachable, PrinterLinkFailure::cancelled};
 
-const SavedPrinterMachine live{true};
+const SavedPrinterMachine live{true, false, false, false, 0, "IDLE"};
 const SavedPrinterMachine silent{};
 const SavedPrinterMachine joining{true, true};
-const SavedPrinterMachine printing{true, false, true, false, 42};
-const SavedPrinterMachine paused{true, false, true, true, 42};
+const SavedPrinterMachine printing{true, false, true, false, 42, "RUNNING"};
+const SavedPrinterMachine paused{true, false, true, true, 42, "PAUSE"};
 
 struct FakeChecks final : SavedPrinterChecks
 {
@@ -438,7 +438,35 @@ TEST_CASE("Saved printer state follows one precedence", "[SavedPrinterMonitor]")
     const auto status = f.status(printer);
     CHECK(status.state == row.state);
     CHECK(status.reason == row.reason);
-    if (row.state == State::printing) CHECK(status.progress == 42);
+    if (row.state == State::printing) {
+        CHECK(status.progress == 42);
+        CHECK(status.reported_job == (row.reason == Reason::paused ? "PAUSE" : "RUNNING"));
+    } else if (row.state == State::connected) {
+        CHECK(status.reported_job == "IDLE");
+    } else {
+        CHECK(status.reported_job.empty());
+    }
+}
+
+TEST_CASE("Refreshing a rejected printer waits for the transfer and retries its control session once", "[SavedPrinterMonitor]")
+{
+    Fixture f;
+    const auto printer = bambu();
+    const auto id = saved_printer_device_id(printer);
+    f.store.add(printer, "12345678");
+    f.sessions.starts[id] = SavedPrinterSessionStart::started;
+    f.sessions.sessions[id] = {PrinterControlState::rejected, true};
+    f.monitor.check_now(printer.key());
+    f.tick();
+    CHECK(f.sessions.expired.empty());
+    f.sessions.sessions[id].deferred = false;
+    f.tick();
+    CHECK(f.sessions.expired == std::vector<std::string>{id});
+    f.tick();
+    CHECK(f.sessions.opened == std::vector<std::string>{id});
+    f.sessions.sessions[id].state = PrinterControlState::rejected;
+    f.tick();
+    CHECK(f.sessions.expired.size() == 1);
 }
 
 TEST_CASE("Stale control sessions are retired one per tick and retried after backoff", "[SavedPrinterMonitor]")

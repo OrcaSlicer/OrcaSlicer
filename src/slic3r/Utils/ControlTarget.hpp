@@ -2,6 +2,7 @@
 
 #include "libslic3r/PrintConfig.hpp"
 
+#include <functional>
 #include <optional>
 #include <string>
 
@@ -30,6 +31,7 @@ public:
     void inspect(DynamicPrintConfig config, std::string device_id);
     // Monitoring follows Prepare's destination again.
     void stop();
+    void restore_prepare(const std::function<void()>& select_prepare_printer);
     bool inspecting() const { return m_inspected.has_value(); }
 
     // What native monitoring and control read: the inspected copy, otherwise Prepare's preset.
@@ -39,7 +41,7 @@ public:
     std::string device_id(bool bambu) const;
     // Machine selection and status reach Prepare's sidebar, preset choices and
     // plate setup only while monitoring follows Prepare.
-    bool updates_prepare() const { return !inspecting(); }
+    bool updates_prepare() const { return !inspecting() && !m_restoring_prepare; }
 
 private:
     struct Inspected
@@ -49,6 +51,7 @@ private:
     };
     const Prepare& m_prepare;
     std::optional<Inspected> m_inspected;
+    bool m_restoring_prepare = false;
 };
 
 } // namespace Slic3r

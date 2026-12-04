@@ -21,6 +21,7 @@ namespace GUI {
 class GUI_App;
 };
 
+struct BambuAccountPrinter;
 class DeviceManagerRefresher;
 class DeviceManager
 {
@@ -96,6 +97,9 @@ public:
     void parse_user_print_info(std::string body);
     void reload_printer_settings();
 
+    // A Devices account picker can run while another vendor owns the native machine list.
+    // Import only the verified selection when its Bambu inspector takes ownership.
+    MachineObject* inspect_bambu_account_printer(const BambuAccountPrinter& entry, const std::string& account);
     MachineObject* get_user_machine(std::string dev_id, const std::string& provider);
 
     // subscribe

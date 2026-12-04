@@ -52,6 +52,8 @@ inline void apply_saved_printer_connection(const DiscoveredPrinter& p, const std
     config.set_key_value("print_host_webui", new ConfigOptionString(native ? "" : "http://" + id));
     config.set_key_value("printhost_port", new ConfigOptionString());
     config.set_key_value("printhost_apikey", new ConfigOptionString(code));
+    if (family.host_type == htPrusaLink)
+        config.set_key_value("printhost_authorization_type", new ConfigOptionEnum<AuthorizationType>(atKeyPassword));
     for (const auto* key : {"printhost_user", "printhost_password", "printhost_cafile"})
         config.set_key_value(key, new ConfigOptionString());
     config.set_key_value("flashforge_serial_number", new ConfigOptionString(family.host_type == htFlashforge ? p.serial : ""));

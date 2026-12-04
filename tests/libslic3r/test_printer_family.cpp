@@ -21,7 +21,8 @@ TEST_CASE("Connection choices list every family in their saved order and wording
 {
     const std::vector<std::pair<std::string, std::string>> expected{
         {"bambu", "Bambu Lab"}, {"snapmaker", "Snapmaker"}, {"flashforge", "Flashforge"}, {"creality", "Creality"},
-        {"moonraker", "Klipper / Moonraker"}, {"octoprint", "OctoPrint"}, {"elegoo", "Elegoo Centauri"}};
+        {"moonraker", "Klipper / Moonraker"}, {"octoprint", "OctoPrint"}, {"elegoo", "Elegoo Centauri"},
+        {"prusa", "PrusaLink"}};
     const auto& families = printer_families();
     REQUIRE(families.size() == expected.size());
     for (std::size_t i = 0; i < expected.size(); ++i) {
@@ -42,7 +43,8 @@ TEST_CASE("Each family keeps its native agent, print host and monitoring views",
                           Expected{"creality", "crealityprint", htCrealityPrint, 1, PrinterWebsite::address},
                           Expected{"moonraker", "moonraker", htMoonraker, 1, PrinterWebsite::address},
                           Expected{"octoprint", "orca", htOctoPrint, 1, PrinterWebsite::device_id},
-                          Expected{"elegoo", "orca", htElegooLink, 1, PrinterWebsite::print_host}}) {
+                          Expected{"elegoo", "orca", htElegooLink, 1, PrinterWebsite::print_host},
+                          Expected{"prusa", "orca", htPrusaLink, 1, PrinterWebsite::device_id}}) {
         CAPTURE(e.id);
         const auto& family = printer_family(e.id);
         CHECK(family.agent == std::string(e.agent));
@@ -120,6 +122,10 @@ TEST_CASE("Credentials follow each family's requirement, label and length", "[Pr
     CHECK(printer_family("flashforge").credential_label == std::string("Check code"));
     CHECK(printer_family("octoprint").credential_label == std::string("API key"));
     CHECK(printer_family("elegoo").credential_label == std::string("Access code"));
+    CHECK(printer_family("prusa").credential == PrinterCredential::optional);
+    CHECK(printer_family("prusa").credential_label == std::string("API key"));
+    CHECK(printer_family("prusa").model_from_profile);
+    CHECK(printer_family("prusa").explicit_nozzle);
 }
 
 TEST_CASE("Only brand-only discovery leaves a printer model unconfirmed", "[PrinterFamily]")

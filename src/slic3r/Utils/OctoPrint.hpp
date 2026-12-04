@@ -2,12 +2,14 @@
 #define slic3r_OctoPrint_hpp_
 
 #include <boost/optional/optional.hpp>
+#include <functional>
 #include <string>
 #include <wx/string.h>
 #include <boost/optional.hpp>
 #include <boost/asio/ip/address.hpp>
 
 #include "PrintHost.hpp"
+#include "PrusaLinkFilament.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/enum_bitmask.hpp"
 
@@ -72,6 +74,7 @@ public:
 
     // gets possible storage to be uploaded to. This allows different printer to have different storage. F.e. local vs sdcard vs usb.
     bool get_storage(wxArrayString& storage_path, wxArrayString& storage_name) const override;
+    PrusaLinkFilament read_loaded_filament(const std::function<bool()>& cancelled) const;
 protected:
     bool test(wxString& curl_msg) const override;
     bool validate_version_text(const boost::optional<std::string>& version_text) const override;

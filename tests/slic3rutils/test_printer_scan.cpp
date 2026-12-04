@@ -1,7 +1,9 @@
 #include <catch2/catch_test_macros.hpp>
+#include "slic3r/Utils/Bonjour.hpp"
 #include "slic3r/Utils/PrinterScan.hpp"
 #include "libslic3r/DiscoveredPrinter.hpp"
 #include "libslic3r/DiscoveryPolicy.hpp"
+#include <boost/asio/ip/address_v4.hpp>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -87,6 +89,42 @@ struct Outcome
     }
 };
 } // namespace
+
+TEST_CASE("Printer search lists a PrusaLink announcement without model or serial metadata", "[PrinterScan]")
+{
+    DiscoveryScanGate gate;
+    FakeProducers fakes{gate};
+    Outcome outcome;
+    const PrinterScanBrowse browse = [&](const std::string& service, Bonjour::ReplyFn reply, Bonjour::CompleteFn complete) {
+        if (service == "prusalink")
+            reply(BonjourReply(boost::asio::ip::make_address_v4("192.0.2.58"), 80, "prusa-mk4", "prusa-mk4.local.", {}));
+        complete();
+        return fakes.producer()(std::make_shared<std::atomic<bool>>(false), {}, {});
+    };
+    PrinterScan scan(gate, bonjour_printer_scan_producers(browse));
+    REQUIRE(scan.start(outcome.events()) == PrinterScan::Start::started);
+    REQUIRE(outcome.found.size() == 1);
+    const auto& printer = outcome.found.front();
+    CHECK(printer.vendor == "prusa");
+    CHECK(printer.name == "prusa-mk4");
+    CHECK(printer.address == "192.0.2.58");
+    CHECK(printer.port == 80);
+    CHECK(printer.model.empty());
+    CHECK(printer.serial.empty());
+    CHECK(printer.preset.empty());
+    CHECK(outcome.finished == 1);
+
+    auto saved = printer;
+    saved.model = "Prusa MK4S";
+    saved.preset = "Prusa MK4S 0.6 nozzle";
+    saved.port = 0; // A manually saved default endpoint.
+    std::vector<DiscoveredPrinter> listed{saved};
+    CHECK(saved.key() == printer.key());
+    CHECK_FALSE(merge_discovered_printer(listed, printer));
+    REQUIRE(listed.size() == 1);
+    CHECK(listed.front().model == saved.model);
+    CHECK(listed.front().preset == saved.preset);
+}
 
 TEST_CASE("A scan finishes once, after every producer has reported", "[PrinterScan]")
 {

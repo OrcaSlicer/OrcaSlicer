@@ -79,8 +79,7 @@ struct PrintDeliveryPreflight {
     PrintDeliveryIdentity destination_identity;
     PrintDeliveryIdentity plate_identity;
     PrintDeliveryIdentity sliced_identity;
-    // Filaments a ready slice uses; 0 when unknown. A CC2 print starts
-    // remotely only for exactly one (elegoo_print_job_problem).
+    // Filaments a ready slice uses; 0 when unknown.
     int used_filaments = 0;
     // A Snapmaker U1's task filaments, in logical ID order; empty for other hosts.
     std::vector<SnapmakerPrintFilament> u1_filaments;

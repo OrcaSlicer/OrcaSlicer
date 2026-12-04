@@ -39,6 +39,9 @@
 #include "libslic3r/Config.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "slic3r/Utils/CrealityPrint.hpp"
+#include "slic3r/Utils/CrealityPrintAgent.hpp"
+#include "slic3r/Utils/IPrinterAgent.hpp"
+#include "slic3r/Utils/bambu_networking.hpp"
 #include "slic3r/Utils/Http.hpp"
 #include "slic3r/Utils/PrintHost.hpp"
 #include "test_utils.hpp"
@@ -605,4 +608,92 @@ TEST_CASE("A printer without CFS support gets the plain start command", "[Creali
     const nlohmann::json& params = cmds[0]["params"];
     CHECK(params["opGcodeFile"] == "printprt:" + gcode_path);
     CHECK_FALSE(params.contains("enableSelfTest"));
+}
+
+namespace {
+// Script both transports. Only the connection worker and its real callbacks run.
+class ScriptedCrealityAgent final : public CrealityPrintAgent
+{
+public:
+    ScriptedCrealityAgent() : CrealityPrintAgent("") {}
+    ~ScriptedCrealityAgent() override { shutdown_connection(); }
+    std::string server_error = "HTTP error: 404";
+    std::string model = "F022";
+    std::vector<nlohmann::json> frames;
+    mutable std::vector<std::string> requests;
+    mutable unsigned streams = 0;
+protected:
+    bool fetch_json(const std::string&, const std::string& path, const std::string&, nlohmann::json& reply,
+                    std::string& error) const override
+    {
+        requests.push_back(path);
+        if (path == "/info") {
+            reply = {{"model", model}};
+            return true;
+        }
+        error = server_error;
+        return false;
+    }
+
+    void read_status_stream(const std::string&, const std::function<bool()>& cancelled, const StatusReport& report) const override
+    {
+        ++streams;
+        for (const auto& frame : frames)
+            if (!cancelled()) report(frame);
+    }
+};
+}
+
+TEST_CASE("A SPARKX i7 without Moonraker stays connected while Creality status arrives", "[CrealityPrint][CrealityMonitorOffline]")
+{
+    std::vector<int> states;
+    std::vector<nlohmann::json> messages;
+    std::promise<void> ended;
+    ScriptedCrealityAgent agent;
+    agent.frames = {{{"cfsConnect", 0}}, {{"state", 1}, {"nozzleTemp", "213.5"}, {"printProgress", 46}},
+                    {{"bedTemp0", 61}}, {{"state", 5}}};
+    bool secure = false;
+    SECTION("the vendor stream carries incremental reports") {}
+    SECTION("a secure connection cannot fall back to a plaintext stream") { secure = true; }
+    SECTION("identity and accessory reports alone cannot establish monitoring") { agent.frames.resize(1); }
+    SECTION("rejected credentials never select a second protocol") { agent.server_error = "HTTP error: 403"; }
+    SECTION("other Creality models keep their existing transport") { agent.model = "F008"; }
+
+    agent.set_on_local_connect_fn([&](int state, std::string, std::string) {
+        states.push_back(state);
+        if (state != ConnectStatusOk) ended.set_value();
+    });
+    agent.set_on_local_message_fn([&](std::string, std::string msg) { messages.push_back(nlohmann::json::parse(msg)); });
+    PrinterConnectionParams params;
+    params.use_ssl = secure;
+    params.dev_id = "fixture";
+    params.host = "192.0.2.1";
+    params.model_name = "Creality SPARKX i7";
+    REQUIRE(agent.connect_printer(params) == BAMBU_NETWORK_SUCCESS);
+    REQUIRE(ended.get_future().wait_for(5s) == std::future_status::ready);
+    if (secure || agent.server_error == "HTTP error: 403" || agent.model != "F022") {
+        if (secure || agent.server_error == "HTTP error: 403")
+            CHECK(agent.requests == std::vector<std::string>{"/server/info"});
+        CHECK(agent.streams == 0);
+        CHECK(states == std::vector<int>{ConnectStatusFailed});
+        return;
+    }
+    CHECK(agent.requests == std::vector<std::string>{"/server/info", "/info"});
+    CHECK(agent.streams == 1);
+    if (agent.frames.size() == 1) {
+        CHECK(states == std::vector<int>{ConnectStatusFailed});
+        CHECK(messages.empty());
+        return;
+    }
+    CHECK(states == std::vector<int>{ConnectStatusOk, ConnectStatusLost});
+    REQUIRE(messages.size() == 3);
+    CHECK(messages[0]["print"]["gcode_state"] == "RUNNING");
+    CHECK(messages[0]["print"]["nozzle_temper"] == 213.5);
+    CHECK(messages[0]["print"]["mc_percent"] == 46);
+    CHECK(messages[1]["print"]["bed_temper"] == 61);
+    CHECK(messages[1]["print"]["gcode_state"] == "RUNNING");
+    CHECK(messages[2]["print"]["gcode_state"] == "PAUSE");
+    // Empty print parameters and a missing upload file keep these checks socket-free even on failure.
+    CHECK(agent.start_local_print(PrintParams{}, {}, {}) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+    CHECK(agent.start_send_gcode_to_sdcard(PrintParams{}, {}, {}, {}) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
 }

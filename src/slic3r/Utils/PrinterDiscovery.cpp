@@ -414,7 +414,8 @@ PrinterLinkResult check_printer_connection(const DiscoveredPrinter& p, const std
         return result;
     }
     const unsigned port = family.port(p.port);
-    const std::string host = "http://" + p.address + (family.implies(port) ? "" : ":" + std::to_string(port));
+    const std::string host = "http://" + (family.device_id == PrinterDeviceId::url_host ? saved_printer_device_id(p) :
+        p.address + (family.implies(port) ? "" : ":" + std::to_string(port)));
     auto http = family.host_type == htFlashforge ? Http::post(host + "/detail") :
                 Http::get(host + (family.host_type == htMoonraker ? "/server/info" :
                                   family.host_type == htCrealityPrint ? "/info" : "/api/version"));

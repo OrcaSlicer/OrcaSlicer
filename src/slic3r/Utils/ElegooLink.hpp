@@ -9,6 +9,10 @@
 #include <boost/optional.hpp>
 #include <boost/asio/ip/address.hpp>
 
+#include <functional>
+#include <vector>
+#include <utility>
+#include "ElegooCanvas.hpp"
 #include "PrintHost.hpp"
 #include "OctoPrint.hpp"
 
@@ -16,9 +20,11 @@ class WebSocketClient;
 namespace boost { template <class T> class optional; }
 namespace Slic3r {
 
+struct PrintDeliveryPlate;
+std::vector<ElegooPlateFilament> elegoo_plate_filaments(const PrintDeliveryPlate& plate, int used);
+
 class DynamicPrintConfig;
 class Http;
-struct ElegooPrintJob;
 
 class ElegooLink : public OctoPrint
 {
@@ -32,6 +38,8 @@ public:
     wxString get_test_failed_msg(wxString& msg) const override;
     bool upload(PrintHostUpload upload_data, ProgressFn prorgess_fn, ErrorFn error_fn, InfoFn info_fn) const override;
     std::string get_sn() const override;
+    ElegooCanvasResult print_source(const std::function<bool()>& canceled);
+    void select_canvas_trays(std::vector<ElegooPrintMapping> mapping) { m_mapping = std::move(mapping); }
     bool has_auto_discovery() const override { return false; }
     bool can_test() const override { return true; }
     PrintHostPostUploadActions get_post_upload_actions() const override;
@@ -48,9 +56,9 @@ protected:
 #endif
 private:
     bool upload_file(PrintHostUpload upload_data, ProgressFn prorgess_fn, ErrorFn error_fn, InfoFn info_fn) const;
-    bool start_cc2_print(const ElegooPrintJob& job, ProgressFn progress_fn, ErrorFn error_fn) const;
+    bool start_cc2_print(const ElegooPrintJob& job, ProgressFn progress_fn, ErrorFn error_fn, InfoFn info_fn) const;
     bool elegoo_test(wxString& curl_msg) const;
-    bool elegoo_cc2_test(wxString& curl_msg) const;
+    bool elegoo_cc2_test(wxString& curl_msg, std::string* verified_serial = nullptr) const;
     bool print(WebSocketClient&  client,
                std::string       timeLapse,
                std::string       heatedBedLeveling,
@@ -100,6 +108,7 @@ private:
     bool elegoo_cc2_test_with_resolved_ip(wxString& curl_msg) const;
 #endif
 
+    std::vector<ElegooPrintMapping> m_mapping;
     std::string m_printerModel;
     std::string m_expected_serial;
 };

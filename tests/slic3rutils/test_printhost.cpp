@@ -46,14 +46,28 @@ public:
     bool upload(PrintHostUpload, ProgressFn, ErrorFn, InfoFn) const override { throw std::runtime_error("reply could not be read"); }
 };
 
+class ProgressPrintHost : public TestPrintHost
+{
+public:
+    bool upload(PrintHostUpload, ProgressFn progress, ErrorFn, InfoFn) const override
+    {
+        const std::string buffer;
+        bool cancel = false;
+        progress(Http::Progress(0, 0, 1, 1, buffer), cancel);
+        return true;
+    }
+};
+
 struct UploadEvents
 {
     std::vector<LifecycleEvent>   events;
     std::vector<LifecycleEvtCode> codes;
     std::vector<std::string>      errors;
     bool                          uploaded{false};
+    int                           recorded_starts{0};
 
-    explicit UploadEvents(std::unique_ptr<PrintHost> host)
+    explicit UploadEvents(std::unique_ptr<PrintHost> host, PrintHostPostUploadAction action = PrintHostPostUploadAction::None,
+                          bool cancel_upload = false)
     {
         set_lifecycle_hook_fn([this](LifecycleEvent event, const LifecycleEventContext& ctx) {
             events.push_back(event);
@@ -63,8 +77,12 @@ struct UploadEvents
         PrintHostJob job;
         job.printhost               = std::move(host);
         job.upload_data.source_path = "plate.gcode";
+        job.upload_data.post_action = action;
+        job.on_print_started        = [this] { ++recorded_starts; };
+        PrintHostJob prepared = std::move(job);
+        job = std::move(prepared);
         try {
-            uploaded = PrintHostJobQueue::upload_job(job, [](Http::Progress, bool&) {},
+            uploaded = PrintHostJobQueue::upload_job(job, [cancel_upload](Http::Progress, bool& cancel) { cancel = cancel_upload; },
                                                      [this](wxString error) { errors.push_back(error.ToStdString()); },
                                                      [](wxString, wxString) {});
         } catch (...) {
@@ -401,4 +419,24 @@ TEST_CASE("A successful upload finishes without an error", "[PrintHost][Lifecycl
     CHECK(run.errors.empty());
     CHECK(run.events == std::vector<LifecycleEvent>{LifecycleEvent::UploadStarted, LifecycleEvent::UploadFinished});
     CHECK(run.codes == std::vector<LifecycleEvtCode>{LifecycleEvtCode::Ok, LifecycleEvtCode::Ok});
+    CHECK(run.recorded_starts == 0);
+}
+
+TEST_CASE("Only a successful print start records a print handoff", "[PrintHost][ProductionPrintHandoff][Regression]")
+{
+    UploadEvents started(std::make_unique<TestPrintHost>(), PrintHostPostUploadAction::StartPrint);
+    REQUIRE(started.uploaded);
+    CHECK(started.recorded_starts == 1);
+
+    UploadEvents simulation(std::make_unique<TestPrintHost>(), PrintHostPostUploadAction::StartSimulation);
+    REQUIRE(simulation.uploaded);
+    CHECK(simulation.recorded_starts == 0);
+
+    UploadEvents failed(std::make_unique<ThrowingPrintHost>(), PrintHostPostUploadAction::StartPrint);
+    REQUIRE_FALSE(failed.uploaded);
+    CHECK(failed.recorded_starts == 0);
+
+    UploadEvents cancelled(std::make_unique<ProgressPrintHost>(), PrintHostPostUploadAction::StartPrint, true);
+    REQUIRE_FALSE(cancelled.uploaded);
+    CHECK(cancelled.recorded_starts == 0);
 }

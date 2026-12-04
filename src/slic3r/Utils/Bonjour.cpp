@@ -233,7 +233,7 @@ struct DnsResource
 			return boost::none;
 		}
 
-		if (offset + 10 >= bsize) {
+		if (offset + 10 > bsize) {
 			return boost::none;
 		}
 

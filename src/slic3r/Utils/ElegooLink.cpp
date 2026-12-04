@@ -1,4 +1,7 @@
 #include "ElegooLink.hpp"
+#include "libslic3r/Config.hpp"
+#include "libslic3r/PrintDeliveryValidation.hpp"
+#include "ElegooFeedMapping.hpp"
 #include "ElegooCanvas.hpp"
 #include "ElegooLinkProtocol.hpp"
 #include <wx/app.h>
@@ -323,6 +326,20 @@ namespace Slic3r {
     } //namespace
 
 
+std::vector<ElegooPlateFilament> elegoo_plate_filaments(const PrintDeliveryPlate& plate, int used)
+{
+    if (!used || plate.scope != PrintDeliveryScope::selected_plate || !plate.sliced_config) return {};
+    const auto* types = plate.sliced_config->option<ConfigOptionStrings>("filament_type");
+    const auto* colors = plate.sliced_config->option<ConfigOptionStrings>("filament_colour");
+    std::vector<ElegooPlateFilament> filaments;
+    for (const auto& entry : plate.volumes) {
+        const size_t tool = entry.first;
+        filaments.push_back({tool, types && tool < types->values.size() ? types->values[tool] : "",
+                                   colors && tool < colors->values.size() ? colors->values[tool] : ""});
+    }
+    return filaments;
+}
+
     ElegooLink::ElegooLink(DynamicPrintConfig *config):
     OctoPrint(config), m_printerModel(config->opt_string("printer_model")), m_expected_serial(lookup_cc2_serial(config)) {
 
@@ -447,7 +464,7 @@ namespace Slic3r {
         return false;
     }
 
-    bool ElegooLink::elegoo_cc2_test(wxString& msg) const
+    bool ElegooLink::elegoo_cc2_test(wxString& msg, std::string* verified_serial) const
     {
         const char*  name  = get_name();
         bool         res   = true;
@@ -480,6 +497,7 @@ namespace Slic3r {
                     msg = _L("Printer identity changed — check the saved address");
                     return;
                 }
+                if (verified_serial) *verified_serial = serial_number;
                 persist_sn(Http::get_host_header_value(m_host), token, serial_number);
                 res = true;
             })
@@ -1017,15 +1035,28 @@ namespace Slic3r {
         // CC2 starts with its own command once the whole upload succeeded, never
         // once per attempted address.
         const bool start = upload_data.post_action == PrintHostPostUploadAction::StartPrint;
-        const auto job   = cc2_print_job(upload_data);
+        auto job = cc2_print_job(upload_data);
+        job.mapping = m_mapping;
         return elegoo_upload_then_start(start, [&] { return upload_file(std::move(upload_data), prorgess_fn, error_fn, info_fn); },
-                                        [&] { return start_cc2_print(job, prorgess_fn, error_fn); });
+                                        [&] { return start_cc2_print(job, prorgess_fn, error_fn, info_fn); });
     }
 
-    bool ElegooLink::start_cc2_print(const ElegooPrintJob& job, ProgressFn progress_fn, ErrorFn error_fn) const
+    ElegooCanvasResult ElegooLink::print_source(const std::function<bool()>& canceled)
+    {
+        // A manually configured host may first report its serial during the
+        // ordinary upload identity check. Pin it before reviewing its trays.
+        if (m_expected_serial.empty()) {
+            wxString error;
+            if (!elegoo_cc2_test(error, &m_expected_serial))
+                return {{}, L("Could not confirm this printer's identity. Check its address and LAN access code.")};
+        }
+        return fetch_elegoo_canvas(Http::get_host_from_url(m_host), m_expected_serial, cc2_token(), canceled, true);
+    }
+
+    bool ElegooLink::start_cc2_print(const ElegooPrintJob& job, ProgressFn progress_fn, ErrorFn error_fn, InfoFn info_fn) const
     {
         // The queue's cancel applies until the command is sent. Polling keeps the
-        // job in progress; it completes only when the printer accepts the start.
+        // job in progress; it completes only after a fresh reading identifies the job.
         const std::string none;
         bool canceled = false;
         const auto result = send_elegoo_print_start(Http::get_host_from_url(m_host), m_expected_serial.empty() ? get_sn() : m_expected_serial,
@@ -1034,7 +1065,11 @@ namespace Slic3r {
                                                         return canceled;
                                                     });
         if (result.started) {
-            BOOST_LOG_TRIVIAL(info) << get_name() << ": CC2 print started";
+            const wxString receipt = result.acknowledged ?
+                _L("The printer accepted the start and reports “%1%” running (job %2%).") :
+                _L("The start reply was missing. The printer now reports “%1%” running (job %2%).");
+            info_fn("print_start_confirmed", GUI::format_wxstr(receipt, result.observed_file, result.observed_job));
+            BOOST_LOG_TRIVIAL(info) << get_name() << ": CC2 print confirmed by active job " << result.observed_job;
             return true;
         }
         if (canceled) {
@@ -1042,14 +1077,21 @@ namespace Slic3r {
             progress_fn(Http::Progress(0, 0, 100, 99, none), canceled);
             return false;
         }
-        BOOST_LOG_TRIVIAL(warning) << get_name() << ": CC2 print not started" << (result.sent ? " after the start command" : "")
+        BOOST_LOG_TRIVIAL(warning) << get_name() << ": CC2 start not confirmed" << (result.sent ? " after the start command" : "")
                                    << (result.printer_code != 0 ? ", printer code " + std::to_string(result.printer_code) : std::string());
         wxString message = GUI::format_wxstr("%1% %2%", result.sent && result.printer_code == 0 ? _L("The file was uploaded.") :
                                                                                                   _L("The file was uploaded, but the print didn't start."),
                                              _(result.error));
+        if (!result.observed_file.empty())
+            message += " " + GUI::format_wxstr(_L("The printer reported file “%1%”."), result.observed_file);
+        if (!result.observed_job.empty())
+            message += " " + GUI::format_wxstr(_L("Reported job ID: %1%."), result.observed_job);
         if (result.printer_code != 0)
             message += " " + wxString::Format(_L("Error code: %d"), result.printer_code);
-        error_fn(std::move(message));
+        if (result.sent && result.printer_code == 0)
+            info_fn("print_start_uncertain", std::move(message));
+        else
+            error_fn(std::move(message));
         return false;
     }
 

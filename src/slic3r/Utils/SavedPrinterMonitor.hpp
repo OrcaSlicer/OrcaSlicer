@@ -84,6 +84,7 @@ struct SavedPrinterMachine
 {
     bool connected = false, connecting = false, printing = false, paused = false;
     int progress = 0;
+    std::string reported_job;
 };
 
 // Machine status reported through control connections.
@@ -134,6 +135,7 @@ struct SavedPrinterSnapshot
     PrinterLinkResult check{PrinterLinkStatus::unreachable, PrinterLinkFailure::none}; // Latest availability result.
     std::string control_error; // Transport reason of an offline control session.
     int progress = 0;          // Printing percentage.
+    std::string reported_job;  // Present only with fresh machine telemetry.
 };
 
 // Supervises saved printers from one thread: schedules bounded availability checks
@@ -169,6 +171,7 @@ private:
         PrinterLinkResult result{PrinterLinkStatus::unreachable, PrinterLinkFailure::none};
         SavedPrinterReason problem = SavedPrinterReason::none; // From the last control attempt.
         bool checking = true;
+        bool retry_rejected = false;
         unsigned failures = 0;
         Clock::time_point next_check{};
         bool logged_check = false;

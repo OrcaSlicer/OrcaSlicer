@@ -1,0 +1,64 @@
+{
+  "id": 3,
+  "method": 2005,
+  "result": {
+    "canvas_info": {
+      "active_canvas_id": 0,
+      "active_tray_id": 0,
+      "auto_refill": false,
+      "canvas_list": [
+        {
+          "canvas_id": 0,
+          "connected": 1,
+          "tray_list": [
+            {
+              "brand": "Generic",
+              "filament_code": "0x0006",
+              "filament_color": "#000000",
+              "filament_name": "PLA Matte",
+              "filament_type": "PLA",
+              "max_nozzle_temp": 230,
+              "min_nozzle_temp": 190,
+              "status": 2,
+              "tray_id": 0
+            },
+            {
+              "brand": "Generic",
+              "filament_code": "0x0000",
+              "filament_color": "#FFF242",
+              "filament_name": "PLA",
+              "filament_type": "PLA",
+              "max_nozzle_temp": 230,
+              "min_nozzle_temp": 190,
+              "status": 1,
+              "tray_id": 1
+            },
+            {
+              "brand": "",
+              "filament_code": "",
+              "filament_color": "",
+              "filament_name": "",
+              "filament_type": "",
+              "max_nozzle_temp": 0,
+              "min_nozzle_temp": 0,
+              "status": 0,
+              "tray_id": 2
+            },
+            {
+              "brand": "",
+              "filament_code": "",
+              "filament_color": "",
+              "filament_name": "",
+              "filament_type": "",
+              "max_nozzle_temp": 0,
+              "min_nozzle_temp": 0,
+              "status": 0,
+              "tray_id": 3
+            }
+          ]
+        }
+      ]
+    },
+    "error_code": 0
+  }
+}

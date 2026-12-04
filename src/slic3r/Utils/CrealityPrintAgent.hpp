@@ -4,6 +4,9 @@
 #include "IPrinterAgent.hpp"
 #include "MoonrakerPrinterAgent.hpp"
 
+#include <cstdint>
+#include <functional>
+#include <nlohmann/json_fwd.hpp>
 #include <string>
 #include <vector>
 
@@ -13,7 +16,7 @@ class PresetCollection;
 
 // Filament sync for Creality K-series printers with CFS.
 //
-// Inherits MoonrakerPrinterAgent for all communication / certificates / discovery /
+// Uses Creality LAN status on a stock SPARKX i7 and inherits Moonraker communication / discovery /
 // binding / print-job operations. Overrides fetch_filament_info() to query the
 // K-series CFS over its port-9999 WebSocket, convert each loaded slot to an
 // AmsTrayData entry, and publish via the base-class build_ams_payload() — the
@@ -23,7 +26,7 @@ class PresetCollection;
 // For non-CFS K-series boards or when the WS query fails, falls back to the base
 // MoonrakerPrinterAgent behaviour.
 
-class CrealityPrintAgent final : public MoonrakerPrinterAgent
+class CrealityPrintAgent : public MoonrakerPrinterAgent
 {
 public:
     struct CFSSlot
@@ -37,7 +40,7 @@ public:
     };
 
     explicit CrealityPrintAgent(std::string log_dir);
-    ~CrealityPrintAgent() override = default;
+    ~CrealityPrintAgent() override;
 
     static AgentInfo get_agent_info_static();
     AgentInfo        get_agent_info() override { return get_agent_info_static(); }
@@ -61,6 +64,13 @@ public:
                                              const std::string&      vendor,
                                              const std::string&      brand_name,
                                              const std::string&      base_type);
+protected:
+    bool monitor_after_info_failure(const std::string& dev_id, const std::string& base_url, const std::string& api_key,
+                                    std::string& error, uint64_t generation, const std::function<bool()>& cancelled) override;
+    using StatusReport = std::function<bool(const nlohmann::json&)>;
+    virtual void read_status_stream(const std::string& base_url, const std::function<bool()>& cancelled,
+                                    const StatusReport& report) const;
+
 };
 
 } // namespace Slic3r

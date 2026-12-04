@@ -394,6 +394,28 @@ TEST_CASE("A sighting of a printer that is not saved proposes nothing", "[SavedP
     CHECK(section(config, "scanned_printers") == before);
 }
 
+TEST_CASE("A Bambu camera can use only the saved LAN connection for its cloud serial", "[SavedPrinters]")
+{
+    AppConfig config;
+    SavedPrinters printers(config);
+    auto other_vendor = elegoo();
+    const auto printer = bambu();
+    other_vendor.serial = printer.serial;
+    printers.add(other_vendor, "87654321");
+    CHECK_FALSE(printers.bambu_lan_connection(printer.serial));
+
+    printers.add(printer, "");
+    CHECK_FALSE(printers.bambu_lan_connection(printer.serial));
+    printers.add(printer, "12345678");
+    CHECK_FALSE(printers.bambu_lan_connection("another-bambu-serial"));
+    REQUIRE(printers.record_sighting(moved(printer, "192.0.2.40")));
+
+    const auto connection = printers.bambu_lan_connection(printer.serial);
+    REQUIRE(connection);
+    CHECK(connection->address == printer.address);
+    CHECK(connection->access_code == "12345678");
+}
+
 TEST_CASE("A confirmed new address replaces only the saved address", "[SavedPrinters]")
 {
     AppConfig config;

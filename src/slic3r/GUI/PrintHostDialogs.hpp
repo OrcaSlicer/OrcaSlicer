@@ -21,10 +21,13 @@
 #include "../Utils/PrintHost.hpp"
 #include "../Utils/SnapmakerPrintTask.hpp"
 #include <array>
+#include "../Utils/ElegooFeedMapping.hpp"
 #include "../Utils/Flashforge.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/ProjectTask.hpp"
 class wxButton;
+class wxChoice;
+class wxScrolledWindow;
 class wxTextCtrl;
 class wxComboBox;
 class ComboBox;
@@ -40,6 +43,7 @@ namespace Slic3r { namespace GUI { class BitmapComboBox; } }
 namespace Slic3r {
 
 struct CrealityPrinterInfo;
+class ElegooLink;
 
 namespace GUI {
 
@@ -103,6 +107,7 @@ public:
     public:
         size_t job_id;
         int progress = 0;    // in percent
+        bool switch_to_device_tab = false;
         wxString tag;
         wxString status;
 
@@ -148,6 +153,8 @@ private:
         ST_CANCELLING,
         ST_CANCELLED,
         ST_COMPLETED,
+        ST_START_UNCERTAIN,
+        ST_PRINT_CONFIRMED,
     };
 
     enum { HEIGHT = 60, WIDTH = 30, SPACING = 5 };
@@ -183,14 +190,15 @@ private:
 class ElegooPrintHostSendDialog : public PrintHostSendDialog
 {
 public:
-    // used_filaments: filaments in the sliced plate, 0 when unknown.
+    // The queued upload owns the host throughout review and delivery.
     ElegooPrintHostSendDialog(const boost::filesystem::path& path,
                               PrintHostPostUploadActions     post_actions,
                               const wxArrayString&           groups,
                               const wxArrayString&           storage_paths,
                               const wxArrayString&           storage_names,
                               bool                           switch_to_device_tab,
-                              int                            used_filaments = 0);
+                              ElegooLink*                    cc2,
+                              std::vector<ElegooPlateFilament> filaments);
 
     virtual void EndModal(int ret) override;
     int          timeLapse() const { return m_timeLapse; }
@@ -203,7 +211,7 @@ public:
         return {{"bedType", std::to_string(static_cast<int>(m_BedType))},
                 {"timeLapse", std::to_string(m_timeLapse)},
                 {"heatedBedLeveling", std::to_string(m_heatedBedLeveling)},
-                {"filamentCount", std::to_string(m_used_filaments)}};
+                {"filamentCount", std::to_string(m_filaments.size())}};
     }
 
 private:
@@ -223,7 +231,17 @@ private:
     int     m_timeLapse;
     int     m_heatedBedLeveling;
     BedType m_BedType;
-    int     m_used_filaments;
+    void read_trays();
+    bool feeds_ready() const;
+    struct FeedRow {
+        ElegooTrayChoices choices;
+        wxChoice* picker;
+    };
+    ElegooLink* m_cc2;
+    std::vector<ElegooPlateFilament> m_filaments;
+    std::vector<FeedRow> m_feeds;
+    wxScrolledWindow* m_feed_panel{nullptr};
+    bool m_print_head{false};
     bool    m_can_start{true};
 };
 

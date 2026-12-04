@@ -1,4 +1,8 @@
 #include "PrinterScanDialog.hpp"
+#include "slic3r/Utils/BambuFleet.hpp"
+#include "slic3r/Utils/ICloudServiceAgent.hpp"
+#include <wx/textdlg.h>
+#include <wx/weakref.h>
 #include "slic3r/Utils/SavedPrinterConnection.hpp"
 #include "slic3r/Utils/ControlTarget.hpp"
 #include "slic3r/Utils/ElegooLink.hpp"
@@ -55,7 +59,17 @@
 #include <wx/dialog.h>
 #include <wx/event.h>
 #include <wx/listctrl.h>
-#include <wx/dataview.h>
+#include "Notebook.hpp"
+#include "PhysicalPrinterDialog.hpp"
+#include "Widgets/DialogButtons.hpp"
+#include "Widgets/TextInput.hpp"
+#include <wx/control.h>
+#include <wx/dc.h>
+#include <wx/scrolwin.h>
+#include <wx/brush.h>
+#include <wx/pen.h>
+#include "Widgets/StateHandler.hpp"
+#include <array>
 #include <wx/listbase.h>
 #include <wx/toplevel.h>
 #include <wx/panel.h>
@@ -65,7 +79,7 @@
 #include <wx/textctrl.h>
 #include <wx/menu.h>
 #include <wx/msgdlg.h>
-#include <wx/splitter.h>
+
 #include <wx/string.h>
 #include <wx/variant.h>
 #include <wx/vector.h>
@@ -77,6 +91,7 @@
 #include <atomic>
 #include <chrono>
 #include <cctype>
+#include <cmath>
 #include <cstddef>
 #include <algorithm>
 #include <functional>
@@ -157,9 +172,60 @@ const std::vector<DiscoveredPrinter>& saved_printer_list() { return saved_store(
 
 std::vector<DiscoveredPrinter> saved_printers() { return saved_printer_list(); }
 
-std::string project_destination(const DiscoveredPrinter& printer) { return saved_store().destination(printer); }
+bool cloud_printer(const DiscoveredPrinter& p) { return p.vendor == "bambu" && p.address.empty() && !p.serial.empty(); }
 
-std::optional<DiscoveredPrinter> saved_printer(const std::string& destination) { return saved_store().find(destination); }
+std::string bambu_account()
+{
+    auto& app = wxGetApp();
+    if (!app.app_config->has_cloud_provider(BBL_CLOUD_PROVIDER) || app.app_config->get_stealth_mode()) return {};
+    auto* agent = app.getAgent();
+    return agent && agent->is_user_login(BBL_CLOUD_PROVIDER) ? agent->get_user_id(BBL_CLOUD_PROVIDER) : std::string();
+}
+
+std::string cloud_section(const std::string& account) { return "bambu_fleet_" + account; }
+
+std::vector<DiscoveredPrinter> fleet_printers()
+{
+    auto list = saved_printers();
+    const auto account = bambu_account();
+    auto& config = *wxGetApp().app_config;
+    const auto section = cloud_section(account);
+    if (account.empty() || !config.has_section(section)) return list;
+    for (const auto& entry : config.get_section(section)) {
+        const auto& serial = entry.first;
+        const auto j = nlohmann::json::parse(entry.second, nullptr, false);
+        if (!j.is_object() || !j.contains("name") || !j["name"].is_string() ||
+            !j.contains("model") || !j["model"].is_string() || !j.contains("preset") || !j["preset"].is_string()) continue;
+
+        DiscoveredPrinter p{"bambu", j["name"].get<std::string>(), j["model"].get<std::string>(), serial, {}};
+        p.preset = j["preset"].get<std::string>();
+        const auto lan = std::find_if(list.begin(), list.end(), [&](const auto& item) { return item.vendor == "bambu" && item.serial == serial; });
+        if (lan == list.end()) list.push_back(std::move(p));
+        else *lan = std::move(p);
+    }
+    return list;
+}
+
+std::string project_destination(const DiscoveredPrinter& printer)
+{
+    if (cloud_printer(printer)) {
+        // A LAN entry may have retained an older key after an explicit serial correction.
+        for (const auto& lan : saved_printer_list())
+            if (lan.vendor == "bambu" && lan.serial == printer.serial) return saved_store().destination(lan);
+    }
+    return saved_store().destination(printer);
+}
+
+std::optional<DiscoveredPrinter> saved_printer(const std::string& destination)
+{
+    auto lan = saved_store().find(destination);
+    if (lan && (lan->vendor != "bambu" || !printer_uses_bambu_cloud(lan->serial))) return lan;
+    if (destination.rfind("scanned:bambu:", 0) == 0 || lan) {
+        for (const auto& p : fleet_printers())
+            if (cloud_printer(p) && project_destination(p) == destination) return p;
+    }
+    return lan;
+}
 
 std::string saved_code(const DiscoveredPrinter& printer) { return saved_store().code(printer); }
 
@@ -176,7 +242,7 @@ wxString model_label(const DiscoveredPrinter& p)
 
 void apply_connection(const DiscoveredPrinter& p, DynamicPrintConfig& config)
 {
-    apply_saved_printer_connection(p, saved_code(p), config);
+    apply_saved_printer_connection(p, cloud_printer(p) ? std::string() : saved_code(p), config);
 }
 
 // The connection choice for a family; another ID shows the generic Klipper host.
@@ -268,7 +334,8 @@ class AppPrinterMachines final : public SavedPrinterMachines
     {
         if (!machine) return std::nullopt;
         return SavedPrinterMachine{machine->is_connected(), machine->is_connecting(), machine->is_in_printing(),
-                                   machine->is_in_printing_pause(), machine->mc_print_percent};
+                                   machine->is_in_printing_pause(), machine->mc_print_percent,
+                                   machine->print_status.empty() ? machine->iot_print_status : machine->print_status};
     }
 public:
     std::optional<SavedPrinterMachine> local(const std::string& id) override
@@ -479,13 +546,7 @@ SavedPrinterStatus::Connection status_connection(SavedPrinterState state)
     }
 }
 
-bool status_available(SavedPrinterState state)
-{
-    return state == SavedPrinterState::available || state == SavedPrinterState::connected ||
-        state == SavedPrinterState::printing;
-}
-
-wxString printer_status_label(const DiscoveredPrinter& p) { return status_label(printer_monitor().snapshot(p)); }
+wxString printer_status_label(const DiscoveredPrinter& p) { if (cloud_printer(p)) return _L("Saved · Bambu Cloud"); return status_label(printer_monitor().snapshot(p)); }
 
 // Adding a printer targets the visible project: the printer gets its own plate
 // there, or reuses its plate in that project. Its plates in another open project
@@ -615,12 +676,71 @@ struct ScanUpdate {
     bool available = true;
 };
 
+class BambuFleetSession
+{
+    std::future<BambuFleetResult> m_work;
+    std::chrono::steady_clock::time_point m_received{};
+public:
+    std::string account;
+    BambuAccountPrinters printers;
+    wxString message;
+    bool failed = false;
+    bool busy() const { return m_work.valid(); }
+    bool fresh() const { return m_received != std::chrono::steady_clock::time_point{} &&
+        std::chrono::steady_clock::now() - m_received < std::chrono::minutes(2); }
+
+    bool poll()
+    {
+        const auto current = bambu_account();
+        const bool changed = current != account;
+        if (changed) {
+            m_requested.clear();
+            account = current; printers.clear(); message.clear(); m_received = {}; failed = false;
+        }
+        if (!busy() || m_work.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return changed;
+        BambuFleetResult result;
+        try { result = m_work.get(); } catch (const std::exception&) {}
+        if (m_requested != current || current.empty()) return true;
+        printers.clear(); m_received = {};
+        failed = !result.printers.has_value();
+        if (result.printers) {
+            printers = std::move(*result.printers);
+            m_received = std::chrono::steady_clock::now();
+            message = result.paired ? _L("Paired. Select the printer to add it to your fleet. If it hasn't appeared yet, refresh the list.") :
+                printers.empty() ? _L("No printers on this account. Pair one with its PIN.") : _L("Select a printer to add to your fleet.");
+        } else if (result.paired) message = _L("Paired. Refresh the list to find your printer.");
+        else message = m_pairing ? _L("Pairing failed. Check the PIN on the printer and try again.") :
+                                   _L("Could not load your Bambu printers. Refresh to try again.");
+        return true;
+    }
+
+    void request(const std::string& pin = {})
+    {
+        poll();
+        if (busy() || account.empty()) return;
+        auto cloud = wxGetApp().getAgent()->get_cloud_agent(BBL_CLOUD_PROVIDER);
+        if (!cloud) return;
+        m_pairing = !pin.empty();
+        auto binder = m_pairing ? NetworkAgentFactory::create_printer_agent_by_id("bbl", cloud, data_dir()) : nullptr;
+        m_requested = account;
+        message = m_pairing ? _L("Pairing printer…") : _L("Loading your Bambu printers…");
+        m_work = std::async(std::launch::async, [cloud, binder, pin, user = account] {
+            return load_bambu_fleet(*cloud, user, pin, [&](const std::string& code) {
+                return binder ? binder->ping_bind(code) : -1;
+            });
+        });
+    }
+private:
+    std::string m_requested;
+    bool m_pairing = false;
+};
+
 class PrinterScanDialog final : public DPIDialog
 {
 public:
-    explicit PrinterScanDialog(wxWindow* parent)
+    explicit PrinterScanDialog(wxWindow* parent, BambuFleetSession* cloud = nullptr)
         : DPIDialog(parent, wxID_ANY, _L("Add a printer"), wxDefaultPosition, wxDefaultSize,
-                    wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER)
+                    wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER), m_cloud(cloud), m_cloud_timer(this)
     {
         SetFont(wxGetApp().normal_font());
         auto* sizer = new wxBoxSizer(wxVERTICAL);
@@ -630,13 +750,14 @@ public:
         m_list->SetName(_L("Printers"));
         m_list->AppendColumn(_L("Printer"), wxLIST_FORMAT_LEFT, FromDIP(210));
         m_list->AppendColumn(_L("Model"), wxLIST_FORMAT_LEFT, FromDIP(170));
-        m_list->AppendColumn(_L("Address"), wxLIST_FORMAT_LEFT, FromDIP(140));
+        m_list->AppendColumn(m_cloud ? _L("Serial number") : _L("Address"), wxLIST_FORMAT_LEFT, FromDIP(140));
         m_list->AppendColumn(_L("Status"), wxLIST_FORMAT_LEFT, FromDIP(100));
         sizer->Add(m_list, 1, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(16));
 
         auto* details = new wxFlexGridSizer(2, FromDIP(8), FromDIP(12));
         details->AddGrowableCol(1);
-        details->Add(new wxStaticText(this, wxID_ANY, _L("Slice with")), 0, wxALIGN_CENTER_VERTICAL);
+        m_preset_label = new wxStaticText(this, wxID_ANY, _L("Slice with"));
+        details->Add(m_preset_label, 0, wxALIGN_CENTER_VERTICAL);
         m_presets = new ::ComboBox(this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize, 0, nullptr, wxCB_READONLY);
         m_presets->SetName(_L("Printer and nozzle"));
         details->Add(m_presets, 1, wxEXPAND);
@@ -651,9 +772,10 @@ public:
         sizer->Add(m_hint, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(16));
 
         auto* actions = new wxBoxSizer(wxHORIZONTAL);
-        m_rescan = new wxButton(this, wxID_ANY, _L("Scan again"));
+        m_rescan = new wxButton(this, wxID_ANY, m_cloud ? _L("Refresh") : _L("Scan again"));
         actions->Add(m_rescan, 0, wxRIGHT, FromDIP(8));
-        auto* manual = new wxButton(this, wxID_ANY, _L("Add by address…"));
+        auto* manual = new wxButton(this, wxID_ANY, m_cloud ? _L("Pair with PIN…") : _L("Add by address…"));
+        m_pair = manual;
         actions->Add(manual, 0);
         actions->AddStretchSpacer();
         auto* close = new wxButton(this, wxID_ANY, _L("Close"));
@@ -668,11 +790,14 @@ public:
         wxGetApp().UpdateDlgDarkUI(this);
 
         m_list->Bind(wxEVT_LIST_ITEM_SELECTED, [this](wxListEvent&) { select(); });
-        m_presets->Bind(wxEVT_CHOICE, [this](wxCommandEvent&) { update_add(); });
+        m_presets->Bind(wxEVT_COMBOBOX, [this](wxCommandEvent&) { update_add(); });
         m_code->Bind(wxEVT_TEXT, [this](wxCommandEvent&) { update_add(); });
         close->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { EndModal(wxID_CANCEL); });
-        manual->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { add_by_address(); });
-        m_rescan->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { start_scan(); });
+        manual->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { if (m_cloud) pair(); else add_by_address(); });
+        m_rescan->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
+            if (m_cloud) { m_cloud->request(); update_cloud(); }
+            else start_scan();
+        });
         m_add->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { add(); });
         Bind(EVT_PRINTER_SCAN, [this](wxThreadEvent& event) {
             const auto update = event.GetPayload<ScanUpdate>();
@@ -683,6 +808,20 @@ public:
                                                                 _L("Could not search the network. Check your connection and try again.")) :
                                                wxString::Format(_L("Found %d printers. Select one to add it."), int(m_seen.size())));
         });
+        if (m_cloud) {
+            m_cloud->poll();
+            if (!m_cloud->account.empty()) m_cloud->request();
+            update_cloud();
+            Bind(wxEVT_TIMER, [this](wxTimerEvent&) {
+                if (m_cloud->poll()) {
+                    if (!m_cloud->account.empty() && m_cloud->account != m_list_account)
+                        m_cloud->request();
+                    update_cloud();
+                }
+            });
+            m_cloud_timer.Start(300);
+            return;
+        }
         m_printers = saved_printers();
         for (const auto& p : m_printers) append_row(p);
         select();
@@ -692,13 +831,59 @@ public:
 
 private:
     wxListView* m_list = nullptr;
-    wxStaticText *m_status = nullptr, *m_hint = nullptr, *m_code_label = nullptr;
+    wxStaticText *m_status = nullptr, *m_hint = nullptr, *m_code_label = nullptr, *m_preset_label = nullptr;
     ::ComboBox* m_presets = nullptr;
     wxTextCtrl* m_code = nullptr;
     wxButton *m_rescan = nullptr, *m_add = nullptr;
     std::vector<DiscoveredPrinter> m_printers;
     std::vector<std::string> m_preset_names;
     std::set<std::string> m_seen;
+    BambuFleetSession* m_cloud;
+    wxTimer m_cloud_timer;
+    wxButton* m_pair = nullptr;
+    std::string m_list_account;
+
+    void update_cloud()
+    {
+        m_list_account = m_cloud->account;
+        m_list->DeleteAllItems();
+        m_printers.clear();
+        m_hint->SetLabel("");
+        if (m_list_account.empty()) {
+            if (IsModal()) EndModal(wxID_CANCEL);
+            return;
+        }
+        m_code->Hide(); m_code_label->Hide();
+        m_rescan->Enable(!m_cloud->busy());
+        m_pair->Enable(!m_cloud->busy());
+        m_status->SetLabel(m_cloud->message);
+        const auto saved_list = fleet_printers();
+        for (const auto& [serial, row] : m_cloud->printers) {
+            auto p = row.printer;
+            for (const auto& saved : saved_list)
+                if (saved.vendor == "bambu" && saved.serial == serial) { p.preset = saved.preset; break; }
+            m_printers.push_back(p);
+            append_row(p);
+        }
+        if (m_printers.size() == 1) m_list->Select(0);
+        select();
+        Layout();
+    }
+
+    void pair()
+    {
+        wxPasswordEntryDialog dialog(this, _L("Enter the six-character pairing PIN shown on the printer."), _L("Pair with PIN"));
+        if (dialog.ShowModal() != wxID_OK) return;
+        const auto pin = into_u8(dialog.GetValue());
+        if (!bambu_pairing_pin_valid(pin)) {
+            m_status->SetLabel(_L("Enter all six letters or numbers shown on the printer."));
+            return;
+        }
+        if (m_list_account != bambu_account()) { m_cloud->poll(); update_cloud(); return; }
+        m_cloud->request(pin);
+        update_cloud();
+    }
+
     PrinterScan m_scan{discovery_scan_gate, lan_printer_scan_producers()};
 
     void on_dpi_changed(const wxRect&) override
@@ -718,6 +903,11 @@ private:
         m_list->SetItem(row, 0, from_u8(p.name));
         m_list->SetItem(row, 1, model_label(p));
         m_list->SetItem(row, 2, from_u8(p.address));
+        if (m_cloud) {
+            m_list->SetItem(row, 2, from_u8(p.serial));
+            m_list->SetItem(row, 3, p.preset.empty() ? _L("On account") : _L("Added"));
+            return;
+        }
         const bool lan_mode = printer_family(p.vendor).reports_lan_mode;
         m_list->SetItem(row, 3, lan_mode && !p.local_control ? _L("Check LAN mode") :
             lan_mode && discovered_printer_requires_code(p) && saved_code(p).empty() ?
@@ -781,7 +971,15 @@ private:
         m_presets->Clear();
         m_preset_names.clear();
         const long row = m_list->GetFirstSelected();
-        if (row < 0) { m_presets->Disable(); m_code->Disable(); m_add->Disable(); return; }
+        if (row < 0) {
+            m_preset_label->Hide();
+            m_presets->Hide();
+            m_code_label->Hide();
+            m_code->Hide();
+            m_add->Disable();
+            Layout();
+            return;
+        }
         const auto& p = m_printers[size_t(row)];
         const auto& family = printer_family(p.vendor);
         int selected = -1;
@@ -802,9 +1000,25 @@ private:
             if (preset.name == p.preset && !printer_model_unconfirmed(p)) selected = index;
             else if (selected < 0 && match && !family.explicit_nozzle && preset.config.opt_string("printer_variant") == "0.4") selected = index;
         }
+        const auto* starting_preset = selected >= 0 ? bundle.printers.find_preset(m_preset_names[size_t(selected)]) : nullptr;
+        const auto* nozzles = starting_preset ? starting_preset->config.option<ConfigOptionFloats>("nozzle_diameter") : nullptr;
+        const bool use_starting_nozzle = p.vendor == "bambu" && nozzles && nozzles->size() == 1 &&
+            std::isfinite(nozzles->values.front()) && nozzles->values.front() > 0. &&
+            preset_matches_discovered_model(p, *starting_preset, bundle);
+        m_preset_label->Show(!use_starting_nozzle);
+        m_presets->Show(!use_starting_nozzle);
         m_presets->Enable(!m_preset_names.empty());
         m_presets->SetSelection(selected);
         if (selected < 0) m_presets->SetLabel(_L("Choose printer and nozzle"));
+        const wxString setup_hint = use_starting_nozzle
+            ? format_wxstr(_L("Start with %1% mm for slicing. You can change Nozzle setup in Prepare."),
+                           wxString::Format("%g", nozzles->values.front()))
+            : _L("Choose the printer model and installed nozzle.");
+        if (m_cloud) {
+            m_hint->SetLabel(m_preset_names.empty() ? _L("Install Bambu printer profiles in Printer settings to add this printer.") : setup_hint);
+            m_hint->Wrap(FromDIP(640));
+            update_add(); Layout(); return;
+        }
         const bool needs_code = family.credential != PrinterCredential::none;
         const bool has_code = !saved_code(p).empty();
         const bool code_refused = printer_monitor().snapshot(p).check.status == PrinterLinkStatus::refused;
@@ -822,8 +1036,8 @@ private:
                         m_preset_names.empty() ? _L("Install this printer's profiles from Printer settings, then try again.") :
                         pending ? format_wxstr(_L("This printer is saved with the address %1%. To use %2% instead, choose Use printer and confirm the change."),
                                                from_u8(p.address), from_u8(*pending)) :
-                        discovered_printer_requires_code(p) && !has_code ? _L("Enter the code shown in the printer's Network settings. Choose the actual printer model and installed nozzle above.") :
-                                                 _L("Choose the actual printer model and installed nozzle before adding."));
+                        discovered_printer_requires_code(p) && !has_code ? _L("Enter the code shown in the printer's Network settings.") + " " + setup_hint :
+                        setup_hint);
         m_hint->Wrap(FromDIP(640));
         Layout();
         update_add();
@@ -833,6 +1047,10 @@ private:
         const long row = m_list->GetFirstSelected();
         if (row < 0) { m_add->Disable(); return; }
         const auto& p = m_printers[size_t(row)];
+        if (m_cloud) {
+            m_add->Enable(!m_cloud->busy() && !m_list_account.empty() && m_list_account == bambu_account() && m_presets->GetSelection() >= 0);
+            return;
+        }
         const bool requires_code = discovered_printer_requires_code(p);
         const auto code = boost::trim_copy(into_u8(m_code->GetValue()));
         m_add->Enable(p.local_control && m_presets->GetSelection() >= 0 &&
@@ -904,13 +1122,16 @@ void PrinterScanDialog::add()
     const auto chosen_preset = m_preset_names[size_t(choice)];
     const auto code = boost::trim_copy(into_u8(m_code->GetValue()));
     const auto& family = printer_family(p.vendor);
-    if (!p.local_control || (discovered_printer_requires_code(p) && saved_code(p).empty() && !family.accepts_credential(code))) {
+    if (m_cloud) {
+        if (m_cloud->busy() || m_list_account.empty() || m_list_account != bambu_account()) { m_cloud->poll(); update_cloud(); return; }
+    }
+    if (!m_cloud && (!p.local_control || (discovered_printer_requires_code(p) && saved_code(p).empty() && !family.accepts_credential(code)))) {
         update_add();
         return;
     }
     // Any device can answer with a saved printer's serial, and a typed address can
     // be mistaken. Saved details go to another address only when the user confirms it.
-    if (const auto pending = saved_store().pending_address(p)) {
+    if (const auto pending = m_cloud ? std::nullopt : saved_store().pending_address(p)) {
         MessageDialog confirm(this, format_wxstr(_L("%1% is saved with a different address.\n\nSaved address: %2%\nNew address: %3%\n\n"
                                                     "Use the new address only if you know it belongs to this printer."),
                                                  from_u8(p.name), from_u8(p.address), from_u8(*pending)),
@@ -934,6 +1155,16 @@ void PrinterScanDialog::add()
             update_row(row, m_printers[size_t(row)]);
         }
     }
+    auto save = [&] {
+        if (m_cloud) {
+            wxGetApp().app_config->set(cloud_section(m_list_account), p.serial,
+                nlohmann::json{{"name", p.name}, {"model", p.model}, {"preset", p.preset}}.dump());
+            return project_destination(p);
+        }
+        const auto added = saved_store().add(p, code);
+        if (added.reconnect) printer_monitor().forget(p.key());
+        return added.destination;
+    };
     // Importing a legacy project can reset the plate mode. Adding a device
     // explicitly opts that project into independently configured beds again.
     if (!plater->get_partplate_list().independent_setups()) plater->enable_independent_plates();
@@ -947,8 +1178,7 @@ void PrinterScanDialog::add()
             if (!chosen) return;
             p.model = chosen->config.opt_string("printer_model");
         }
-        const auto saved = saved_store().add(p, code);
-        if (saved.reconnect) printer_monitor().forget(p.key());
+        const auto destination = save();
         wxGetApp().app_config->save();
         auto& plates = plater->get_partplate_list();
         for (const int index : device_plates(p))
@@ -958,7 +1188,7 @@ void PrinterScanDialog::add()
         else
             plates.select_plate(own_plate);
         plater->set_plater_dirty(true);
-        update_hidden_projects(PrinterPlateUpdate{saved.destination, p});
+        update_hidden_projects(PrinterPlateUpdate{destination, p});
         m_printers[size_t(row)] = p;
         m_list->SetItem(row, 3, _L("Added"));
         m_hint->SetLabel(_L("Printer saved. Check this plate's printer and nozzle, then slice it again before sending."));
@@ -993,31 +1223,24 @@ void PrinterScanDialog::add()
         if (selected) bundle.update_compatible(PresetSelectCompatibleType::Always);
     });
     if (!selected) { m_hint->SetLabel(_L("Could not select the printer. Try again.")); return; }
-    const auto saved = saved_store().add(p, code);
-    if (saved.reconnect) printer_monitor().forget(p.key());
-    plater->editing().assign_destination(saved.destination, p.name);
+    const auto destination = save();
+    plater->editing().assign_destination(destination, p.name);
     plater->get_partplate_list().get_curr_plate()->set_plate_name(p.name);
     plater->set_plater_dirty(true);
-    update_hidden_projects(PrinterPlateUpdate{saved.destination, p});
+    update_hidden_projects(PrinterPlateUpdate{destination, p});
     wxGetApp().app_config->save();
     m_printers[size_t(row)] = p;
     m_list->SetItem(row, 3, _L("Added"));
     select();
-    m_hint->SetLabel(_L("Added. Its plate is ready. You can add another printer."));
+    m_hint->SetLabel(_L("Printer added. Check Nozzle setup in Prepare before slicing."));
     keep_open_after_add();
 }
 } // namespace
 
-void show_printer_scan(wxWindow* parent)
-{
-    PrinterScanDialog dialog(parent);
-    dialog.ShowModal();
-}
-
 std::vector<SavedPrinterChoice> saved_printer_choices()
 {
     std::vector<SavedPrinterChoice> result;
-    for (const auto& p : saved_printers())
+    for (const auto& p : fleet_printers())
         result.push_back({project_destination(p), p.name, p.model.empty() ? std::string() : into_u8(model_label(p)), p.preset,
                           into_u8(printer_status_label(p)), p.vendor, p.model});
     return result;
@@ -1033,6 +1256,8 @@ bool saved_printer_matches_connection(const std::string& destination, const Dyna
 
 PlateSendTarget saved_printer_send_target(const std::string& destination)
 {
+    if (const auto printer = saved_printer(destination); printer && cloud_printer(*printer))
+        return {true, printer->serial};
     return plate_send_target(destination, saved_store());
 }
 
@@ -1040,6 +1265,7 @@ SavedPrinterStatus saved_printer_status(const std::string& destination)
 {
     const auto printer = saved_printer(destination);
     if (!printer) return {into_u8(_L("Offline")), SavedPrinterStatus::Connection::disconnected};
+    if (cloud_printer(*printer)) return {into_u8(_L("Saved · Bambu Cloud")), SavedPrinterStatus::Connection::unknown};
     const auto status = printer_monitor().snapshot(*printer);
     return {into_u8(status_label(status)), status_connection(status.state)};
 }
@@ -1053,10 +1279,12 @@ bool apply_saved_printer(const DiscoveredPrinter& p, bool new_job = false)
     if (!plater || !preset || preset->printer_technology() != ptFFF) return false;
     const std::string preset_name = preset->name;
     const auto destination = project_destination(p);
-    // Reusing the same device retains edited settings when its model and nozzle still match.
-    // An explicit choice of that device also repairs a plate carrying another printer's preset.
+    // Bambu's native send dialog checks the mounted nozzle. Its starting
+    // preset must not overwrite a matching model's deliberate plate setup.
     const auto& active_config = bundle.printers.get_edited_preset().config;
-    const bool different_setup = !same_printer_setup(active_config, preset->config);
+    const bool different_setup = p.vendor == "bambu"
+        ? active_config.opt_string("printer_model") != preset->config.opt_string("printer_model")
+        : !same_printer_setup(active_config, preset->config);
     if (plater->get_partplate_list().get_curr_plate()->print_setup().destination != destination || different_setup) {
         preset->is_visible = true;
         if (preset->vendor)
@@ -1138,22 +1366,36 @@ int create_saved_printer_plate(const std::string& destination)
 
 std::string scanned_printer_destination(const std::string& id)
 {
+    if (printer_uses_bambu_cloud(id)) {
+        for (const auto& p : fleet_printers())
+            if (cloud_printer(p) && p.serial == id) return project_destination(p);
+    }
     return saved_store().destination_for_device(id);
 }
 
-bool select_saved_printer_in_devices(const std::string& id)
+std::string saved_production_destination(const std::string& id)
 {
-    for (const auto& p : saved_printers())
-        if (device_id(p) == id) {
-            saved_store().select(p.key());
-            return true;
-        }
-    return false;
+    const auto* bundle = wxGetApp().preset_bundle;
+    if (!bundle || id.empty()) return {};
+    for (const auto& printer : fleet_printers()) {
+        if (device_id(printer) != id || printer.preset.empty()) continue;
+        const auto* preset = bundle->printers.find_preset(printer.preset);
+        if (!preset || preset->is_default || preset->printer_technology() != ptFFF) continue;
+        const auto* area = preset->config.option<ConfigOptionPoints>("printable_area");
+        const auto* nozzles = preset->config.option<ConfigOptionFloats>("nozzle_diameter");
+        if (!area || area->values.size() < 3 || !nozzles || nozzles->values.empty() ||
+            std::any_of(nozzles->values.begin(), nozzles->values.end(), [](double size) { return !std::isfinite(size) || size <= 0; })) continue;
+        return project_destination(printer);
+    }
+    return {};
 }
 
 std::string restore_scanned_printer(const std::string& destination, DynamicPrintConfig& config)
 {
-    if (auto p = saved_printer(destination)) apply_connection(*p, config);
+    if (auto p = saved_printer(destination)) {
+        apply_connection(*p, config);
+        return device_id(*p);
+    }
     // The same device a send of this plate is pinned to.
     return saved_store().device_for_destination(destination);
 }
@@ -1178,7 +1420,7 @@ void ensure_scanned_printer(const std::string& destination)
     const auto p = saved_printer(destination);
     auto* devices = wxGetApp().getDeviceManager();
     const auto* family = p ? &printer_family(p->vendor) : nullptr;
-    if (!family || family->device_id != PrinterDeviceId::serial || !devices) return;
+    if (!family || cloud_printer(*p) || family->device_id != PrinterDeviceId::serial || !devices) return;
     BBLocalMachine machine;
     machine.dev_name = p->name;
     machine.dev_id = p->serial;
@@ -1243,11 +1485,148 @@ bool saved_printer_connection_params(const std::string& id, PrinterConnectionPar
     return false;
 }
 
-wxPanel* create_scanned_devices_page(wxWindow* parent, LazyPage<MonitorPanel>* monitor)
+namespace {
+using FleetColor = DesignSystem::ColorRole;
+
+wxColour fleet_color(FleetColor role)
 {
-    class DevicesPage final : public wxPanel {
-        wxDataViewListCtrl* m_list;
-        wxPanel* m_sidebar;
+    return wxColour(DesignSystem::color_hex(role, wxGetApp().dark_mode()));
+}
+
+struct FleetStatus {
+    wxString connection, job = _L("Print status unknown");
+    FleetColor color = FleetColor::InkMuted;
+    bool attention = false, printing = false;
+    int progress = -1;
+};
+
+FleetStatus fleet_status(const SavedPrinterSnapshot& snapshot)
+{
+    using State = SavedPrinterState;
+    FleetStatus status;
+    switch (snapshot.state) {
+    case State::saved: status.connection = _L("Saved"); break;
+    case State::checking: status.connection = _L("Checking…"); break;
+    case State::connecting: status.connection = _L("Connecting…"); break;
+    case State::stale: status.connection = _L("Status out of date"); status.attention = true; break;
+    case State::offline: status.connection = _L("Offline"); status.attention = true; break;
+    case State::rejected:
+        status.connection = snapshot.reason == SavedPrinterReason::controls_rejected ||
+            snapshot.check.failure == PrinterLinkFailure::credentials_rejected ? _L("Access denied") : _L("Connection refused");
+        status.attention = true;
+        break;
+    case State::not_ready:
+        status.connection = _L("Reachable");
+        status.job = connection_failure_label(snapshot.check);
+        if (status.job.empty()) status.job = _L("Not ready");
+        break;
+    case State::available: status.connection = _L("Reachable"); break;
+    case State::connected:
+    case State::printing:
+        status.connection = _L("Connected");
+        status.color = FleetColor::Success;
+        if (snapshot.state == State::printing) {
+            status.printing = true;
+            status.progress = std::clamp(snapshot.progress, 0, 100);
+            status.job = snapshot.reason == SavedPrinterReason::paused ? _L("Paused") :
+                snapshot.reported_job == "PREPARE" ? _L("Preparing") : _L("Printing");
+            status.job += wxString::Format("  %d%%", status.progress);
+        } else if (snapshot.reported_job == "IDLE") status.job = _L("Idle");
+        else if (snapshot.reported_job == "FINISH") status.job = _L("Finished");
+        else if (snapshot.reported_job == "FAILED") { status.job = _L("Print failed"); status.attention = true; }
+        break;
+    }
+    if (snapshot.state == State::stale || snapshot.state == State::rejected) status.color = FleetColor::Warning;
+    return status;
+}
+
+// A single focusable button per printer. The model picture is loaded outside paint.
+class FleetCard final : public Button {
+public:
+    explicit FleetCard(wxWindow* parent) : Button(parent, "") { SetStyle(ButtonStyle::Regular, ButtonType::Window); }
+    void update(const DiscoveredPrinter& printer, const FleetStatus& status, bool rescale)
+    {
+        const wxString name = from_u8(printer.name), model = model_label(printer), address = from_u8(printer.address);
+        if (rescale || !m_picture.IsOk() || m_preset != printer.preset) {
+            m_preset = printer.preset;
+            m_picture = fleet_printer_picture(*this, wxGetApp().preset_bundle->printers.find_preset(m_preset), 93);
+            SetMinSize(FromDIP(wxSize(144, 206)));
+        } else if (name == m_name && model == m_model && address == m_address && m_status.job == status.job &&
+                   m_status.connection == status.connection && m_status.color == status.color) return;
+        m_name = name; m_model = model; m_address = address; m_status = status;
+        wxString description = name + ", " + model;
+        if (!address.empty()) description += ", " + address;
+        description += ", " + status.connection + ", " + status.job;
+        SetName(description);
+        SetToolTip(description);
+        Refresh();
+    }
+private:
+    wxBitmap m_picture;
+    std::string m_preset;
+    wxString m_name, m_model, m_address;
+    FleetStatus m_status;
+    void doRender(wxDC& dc) override
+    {
+        const auto size = GetClientSize();
+        const int pad = FromDIP(12), art = FromDIP(102);
+        dc.SetBrush(wxBrush(fleet_color(FleetColor::SurfaceRaised)));
+        dc.SetPen(wxPen(fleet_color(HasFocus() ? FleetColor::Focus : (state_handler.states() & StateColor::Hovered) ? FleetColor::InkMuted : FleetColor::Line)));
+        dc.DrawRoundedRectangle(0, 0, size.x, size.y, FromDIP(8));
+        dc.SetClippingRegion(1, 1, size.x - 2, art - 1);
+        dc.SetBrush(wxBrush(fleet_color(FleetColor::SurfaceHover)));
+        dc.SetPen(*wxTRANSPARENT_PEN);
+        dc.DrawRoundedRectangle(1, 1, size.x - 2, art + FromDIP(8), FromDIP(8));
+        dc.DestroyClippingRegion();
+        if (m_picture.IsOk()) {
+            const auto image = m_picture.GetLogicalSize();
+            dc.DrawBitmap(m_picture, (size.x - image.x) / 2, std::max(0, (art - image.y) / 2), true);
+        }
+        using Font = DesignSystem::TypeStyle;
+        const auto label = [&](const wxString& text, int x, int y, Font font, FleetColor ink) {
+            dc.SetFont(DesignSystem::font(font));
+            dc.SetTextForeground(fleet_color(ink));
+            dc.DrawText(wxControl::Ellipsize(text, dc, wxELLIPSIZE_END, std::max(1, size.x - x - pad)), x, y);
+        };
+        dc.SetFont(DesignSystem::font(Font::Caption));
+        const auto badge = dc.GetTextExtent(m_status.connection);
+        dc.SetPen(*wxTRANSPARENT_PEN);
+        dc.SetBrush(wxBrush(fleet_color(FleetColor::Surface)));
+        dc.DrawRoundedRectangle(FromDIP(7), FromDIP(7), badge.x + FromDIP(14), badge.y + FromDIP(6), FromDIP(4));
+        label(m_status.connection, pad, FromDIP(10), Font::Caption, m_status.color);
+        dc.SetPen(wxPen(fleet_color(FleetColor::Line)));
+        dc.DrawLine(1, art, size.x - 1, art);
+        label(m_name, pad, art + FromDIP(6), Font::Heading, FleetColor::Ink);
+        label(m_model, pad, art + FromDIP(28), Font::Caption, FleetColor::InkMuted);
+        if (!m_address.empty()) label(m_address, pad, art + FromDIP(46), Font::Caption, FleetColor::InkMuted);
+        const int line = size.y - FromDIP(32);
+        dc.DrawLine(pad, line, size.x - pad, line);
+        label(m_status.job, pad, line + FromDIP(7), Font::Label, FleetColor::Ink);
+        const int arrow = size.x - pad, middle = line + FromDIP(15);
+        dc.SetPen(wxPen(fleet_color(FleetColor::InkMuted), FromDIP(1)));
+        dc.DrawLine(arrow - FromDIP(3), middle - FromDIP(3), arrow, middle);
+        dc.DrawLine(arrow, middle, arrow - FromDIP(3), middle + FromDIP(3));
+        if (m_status.progress >= 0) {
+            const int end = arrow - FromDIP(14), width = FromDIP(42), y = line + FromDIP(15);
+            dc.SetPen(wxPen(fleet_color(FleetColor::LineControl), FromDIP(3)));
+            dc.DrawLine(end - width, y, end, y);
+            dc.SetPen(wxPen(fleet_color(FleetColor::Accent), FromDIP(3)));
+            dc.DrawLine(end - width, y, end - width + width * m_status.progress / 100, y);
+        }
+    }
+};
+
+class DevicesPage final : public wxPanel {
+        wxScrolledWindow* m_scroll;
+        wxGridSizer* m_grid;
+        wxPanel* m_fleet;
+        ::TextInput* m_search;
+        std::array<Button*, 3> m_filters{};
+        size_t m_filter = 0;
+        std::map<std::string, FleetCard*> m_cards;
+        std::vector<FleetCard*> m_visible_cards;
+        Button *m_fleet_refresh, *m_back, *m_code;
+        bool m_scale_cards = true;
         wxStaticText *m_summary, *m_name, *m_info, *m_message, *m_connection_detail;
         wxStaticText* m_plate_hint;
         Button *m_open, *m_new_plate, *m_open_controls, *m_add, *m_reconnect, *m_manage, *m_setup;
@@ -1261,57 +1640,72 @@ wxPanel* create_scanned_devices_page(wxWindow* parent, LazyPage<MonitorPanel>* m
         wxPanel *m_detail, *m_empty;
         wxPanel* m_controls;
         LazyPage<MonitorPanel>* m_monitor;
+        const bool m_shared_monitor;
+        bool m_started_checks = false;
+        MonitorPanel* m_borrowed = nullptr;
         PrinterWebView* m_web = nullptr;
         wxTimer m_timer;
         std::vector<DiscoveredPrinter> m_printers;
         std::string m_selected, m_loaded, m_open_elegoo;
-        bool m_refreshing = false;
+        BambuFleetSession m_cloud;
         bool m_adding = false;
     public:
-        DevicesPage(wxWindow* parent, LazyPage<MonitorPanel>* monitor)
-            : wxPanel(parent), m_monitor(monitor), m_timer(this)
+        DevicesPage(wxWindow* parent, LazyPage<MonitorPanel>* monitor, bool shared_monitor)
+            : wxPanel(parent), m_monitor(monitor), m_shared_monitor(shared_monitor), m_timer(this)
         {
             SetFont(wxGetApp().normal_font());
-            auto* splitter = new wxSplitterWindow(this, wxID_ANY, wxDefaultPosition, wxDefaultSize,
-                                                  wxSP_LIVE_UPDATE | wxBORDER_NONE);
-            splitter->SetMinimumPaneSize(FromDIP(260));
-            splitter->SetSashGravity(0);
-            auto* sidebar = m_sidebar = new wxPanel(splitter);
-            auto* left = new wxBoxSizer(wxVERTICAL);
-            auto* title = new wxStaticText(sidebar, wxID_ANY, _L("Printers"));
-            title->SetFont(DesignSystem::font(DesignSystem::TypeStyle::Title));
-            left->Add(title, 0, wxALL, FromDIP(16));
-            auto* add = m_add = new Button(sidebar, _L("Add printer…"));
-            add->SetStyle(ButtonStyle::Regular, ButtonType::Window);
-            left->Add(add, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(16));
-            m_list = new wxDataViewListCtrl(sidebar, wxID_ANY, wxDefaultPosition, wxDefaultSize,
-                                            wxDV_SINGLE | wxBORDER_NONE);
-            m_list->SetName(_L("Saved printers"));
-            m_list->AppendTextColumn(_L("Printer"), wxDATAVIEW_CELL_INERT, FromDIP(180), wxALIGN_LEFT, 0);
-            m_list->AppendTextColumn(_L("Status"), wxDATAVIEW_CELL_INERT, FromDIP(120), wxALIGN_LEFT, 0);
-            m_list->SetRowHeight(FromDIP(40));
-            m_list->Bind(wxEVT_SIZE, [this](wxSizeEvent& event) {
-                const int width = std::max(FromDIP(120), m_list->GetClientSize().x - FromDIP(136));
-                if (m_list->GetColumn(0)->GetWidth() != width) m_list->GetColumn(0)->SetWidth(width);
-                event.Skip();
-            });
-            m_list->Bind(wxEVT_MOTION, [this](wxMouseEvent& event) {
-                wxDataViewItem item;
-                wxDataViewColumn* column = nullptr;
-                m_list->HitTest(event.GetPosition(), item, column);
-                const int row = m_list->ItemToRow(item);
-                if (row >= 0 && size_t(row) < m_printers.size())
-                    m_list->SetToolTip(from_u8(m_printers[size_t(row)].name) + "\n" + printer_status_label(m_printers[size_t(row)]));
-                else m_list->UnsetToolTip();
-                event.Skip();
-            });
-            left->Add(m_list, 1, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(8));
-            m_summary = new wxStaticText(sidebar, wxID_ANY, "");
-            m_summary->SetFont(DesignSystem::font(DesignSystem::TypeStyle::Caption));
-            left->Add(m_summary, 0, wxALL, FromDIP(16));
-            sidebar->SetSizer(left);
+            m_fleet = new wxPanel(this);
+            m_fleet->SetBackgroundColour(fleet_color(FleetColor::Bg));
+            auto* fleet = new wxBoxSizer(wxVERTICAL);
+            auto* top = new wxBoxSizer(wxHORIZONTAL);
+            auto* title = new wxStaticText(m_fleet, wxID_ANY, _L("Printer fleet"));
+            title->SetFont(DesignSystem::font(DesignSystem::TypeStyle::Display));
+            top->Add(title, 1, wxALIGN_CENTER_VERTICAL);
+            if (m_shared_monitor) {
+                auto* connection = new Button(m_fleet, _L("Current plate connection…"));
+                connection->SetStyle(ButtonStyle::Regular, ButtonType::Window);
+                connection->Bind(wxEVT_BUTTON, [this](wxCommandEvent& event) {
+                    event.Skip(); CallAfter([this] { edit_plate_connection(); });
+                });
+                top->Add(connection, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(8));
+            }
+            m_fleet_refresh = new Button(m_fleet, _L("Refresh"));
+            m_fleet_refresh->SetStyle(ButtonStyle::Regular, ButtonType::Window);
+            top->Add(m_fleet_refresh, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(8));
+            m_add = new Button(m_fleet, _L("Add printer…"));
+            m_add->SetStyle(ButtonStyle::Confirm, ButtonType::Window);
+            top->Add(m_add, 0, wxALIGN_CENTER_VERTICAL);
+            fleet->Add(top, 0, wxEXPAND | wxALL, FromDIP(16));
+            auto* tools = new wxBoxSizer(wxHORIZONTAL);
+            for (size_t i = 0; i < m_filters.size(); ++i) {
+                m_filters[i] = new Button(m_fleet, "");
+                m_filters[i]->Bind(wxEVT_BUTTON, [this, i](wxCommandEvent& e) {
+                    e.Skip(); m_filter = i; refresh();
+                });
+                tools->Add(m_filters[i], 0, wxRIGHT | wxALIGN_CENTER_VERTICAL, FromDIP(6));
+            }
+            tools->AddStretchSpacer();
+            m_search = new ::TextInput(m_fleet, "", "", "", wxDefaultPosition, FromDIP(wxSize(160, -1)));
+            m_search->GetTextCtrl()->SetHint(_L("Find a printer"));
+            m_search->GetTextCtrl()->SetName(_L("Find a printer"));
+            m_search->GetTextCtrl()->Bind(wxEVT_TEXT, [this](wxCommandEvent& e) { e.Skip(); refresh(); });
+            tools->Add(m_search, 0, wxALIGN_CENTER_VERTICAL);
+            fleet->Add(tools, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(16));
+            m_scroll = new wxScrolledWindow(m_fleet, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxVSCROLL | wxTAB_TRAVERSAL);
+            m_scroll->SetBackgroundColour(m_fleet->GetBackgroundColour());
+            m_scroll->SetScrollRate(0, FromDIP(12));
+            m_grid = new wxGridSizer(1, FromDIP(12), FromDIP(12));
+            auto* rows = new wxBoxSizer(wxVERTICAL);
+            rows->Add(m_grid, 0, wxEXPAND);
+            m_scroll->SetSizer(rows);
+            m_scroll->Bind(wxEVT_SIZE, [this](wxSizeEvent& e) { e.Skip(); layout_cards(); });
+            m_summary = new wxStaticText(m_fleet, wxID_ANY, "");
+            fleet->Add(m_summary, 0, wxLEFT | wxRIGHT, FromDIP(16));
+            fleet->Add(m_scroll, 1, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(16));
+            m_fleet->SetSizer(fleet);
 
-            auto* detail = m_detail = new wxPanel(splitter);
+            auto* detail = m_detail = new wxPanel(this);
+            detail->SetBackgroundColour(fleet_color(FleetColor::Bg));
             auto* right = new wxBoxSizer(wxVERTICAL);
             auto* heading = new wxBoxSizer(wxHORIZONTAL);
             auto* identity = new wxBoxSizer(wxVERTICAL);
@@ -1325,6 +1719,12 @@ wxPanel* create_scanned_devices_page(wxWindow* parent, LazyPage<MonitorPanel>* m
             m_info->SetMinSize(wxSize(0, -1));
             identity->Add(m_info, 0, wxEXPAND | wxTOP, FromDIP(4));
             heading->Add(identity, 1, wxEXPAND | wxRIGHT, FromDIP(16));
+            m_back = new Button(detail, _L("All printers"));
+            m_back->SetStyle(ButtonStyle::Regular, ButtonType::Window);
+            heading->Prepend(m_back, 0, wxRIGHT, FromDIP(16));
+            m_code = new Button(detail, _L("Update access code"));
+            m_code->SetStyle(ButtonStyle::Regular, ButtonType::Window);
+            heading->Add(m_code, 0, wxRIGHT, FromDIP(8));
             m_manage = new Button(detail, _L("Manage printer…"));
             m_manage->SetStyle(ButtonStyle::Regular, ButtonType::Window);
             heading->Add(m_manage, 0, wxALIGN_TOP);
@@ -1333,7 +1733,7 @@ wxPanel* create_scanned_devices_page(wxWindow* parent, LazyPage<MonitorPanel>* m
             m_connection_detail->SetName(_L("Connection status"));
             auto* actions = new wxBoxSizer(wxHORIZONTAL);
             actions->Add(m_connection_detail, 1, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(12));
-            m_reconnect = new Button(detail, _L("Reconnect"));
+            m_reconnect = new Button(detail, _L("Refresh connection"));
             m_reconnect->SetStyle(ButtonStyle::Regular, ButtonType::Window);
             m_view = new ::ComboBox(detail, wxID_ANY, wxEmptyString, wxDefaultPosition,
                                       FromDIP(wxSize(210, -1)), 0, nullptr, wxCB_READONLY);
@@ -1346,6 +1746,7 @@ wxPanel* create_scanned_devices_page(wxWindow* parent, LazyPage<MonitorPanel>* m
             actions->Add(m_reconnect, 0, wxALIGN_CENTER_VERTICAL);
             right->Add(actions, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(20));
             m_empty = new wxPanel(detail);
+            m_empty->SetBackgroundColour(detail->GetBackgroundColour());
             auto* empty = new wxBoxSizer(wxVERTICAL);
             empty->AddStretchSpacer();
             m_message = new wxStaticText(m_empty, wxID_ANY, _L("Select a printer to see its status and controls."));
@@ -1367,8 +1768,10 @@ wxPanel* create_scanned_devices_page(wxWindow* parent, LazyPage<MonitorPanel>* m
             // in another scroll window traps wheel input and enlarges the page.
             m_controls = new wxPanel(detail);
             auto* controls = new wxBoxSizer(wxVERTICAL);
-            m_monitor->Reparent(m_controls);
-            controls->Add(m_monitor, 1, wxEXPAND);
+            if (!m_shared_monitor) {
+                m_monitor->Reparent(m_controls);
+                controls->Add(m_monitor, 1, wxEXPAND);
+            }
             m_controls->SetSizer(controls);
             m_controls->Hide();
             right->Add(m_controls, 1, wxEXPAND);
@@ -1387,26 +1790,30 @@ wxPanel* create_scanned_devices_page(wxWindow* parent, LazyPage<MonitorPanel>* m
             jobs->Add(m_new_plate, 0, wxALIGN_CENTER_VERTICAL);
             right->Add(jobs, 0, wxEXPAND | wxALL, FromDIP(20));
             detail->SetSizer(right);
-            splitter->SplitVertically(sidebar, detail, FromDIP(320));
             auto* sizer = new wxBoxSizer(wxVERTICAL);
-            sizer->Add(splitter, 1, wxEXPAND);
+            sizer->Add(m_fleet, 1, wxEXPAND);
+            sizer->Add(detail, 1, wxEXPAND);
+            detail->Hide();
             SetSizer(sizer);
 
-            add->Bind(wxEVT_BUTTON, [this](wxCommandEvent& event) {
-                event.Skip();
-                m_adding = true;
-                stop_inspecting();
-                show_printer_scan(this);
-                m_adding = false;
-                m_selected = saved_store().last_selected();
+            m_add->Bind(wxEVT_BUTTON, [this](wxCommandEvent& e) { e.Skip(); CallAfter([this] { add_printer(); }); });
+            m_back->Bind(wxEVT_BUTTON, [this](wxCommandEvent& e) { e.Skip(); show_fleet(); });
+            m_code->Bind(wxEVT_BUTTON, [this](wxCommandEvent& e) { e.Skip(); CallAfter([this] { edit_code(); }); });
+            m_fleet_refresh->Bind(wxEVT_BUTTON, [this](wxCommandEvent& e) {
+                e.Skip();
+                bool cloud = false;
+                for (const auto& p : m_printers) {
+                    if (cloud_printer(p)) cloud = true;
+                    else printer_monitor().check_now(p.key());
+                }
+                if (cloud) m_cloud.request();
                 refresh();
-                inspect();
             });
             m_reconnect->Bind(wxEVT_BUTTON, [this](wxCommandEvent& event) {
                 event.Skip();
                 if (const auto p = selected()) {
-                    if (auto* agent = wxGetApp().getAgent()) agent->forget_printer_session(device_id(*p));
-                    printer_monitor().check_now(p->key());
+                    if (cloud_printer(*p)) m_cloud.request();
+                    else printer_monitor().check_now(p->key());
                     forget_web(p->key());
                     m_loaded.clear();
                     inspect();
@@ -1426,8 +1833,10 @@ wxPanel* create_scanned_devices_page(wxWindow* parent, LazyPage<MonitorPanel>* m
             m_manage->Bind(wxEVT_BUTTON, [this](wxCommandEvent& event) {
                 event.Skip();
                 wxMenu menu;
-                menu.Append(wxID_EDIT, _L("Edit printer…"));
-                menu.AppendSeparator();
+                if (const auto p = selected(); p && !cloud_printer(*p)) {
+                    menu.Append(wxID_EDIT, _L("Edit printer…"));
+                    menu.AppendSeparator();
+                }
                 menu.Append(wxID_REMOVE, _L("Remove printer…"));
                 menu.Bind(wxEVT_MENU, [this](wxCommandEvent& e) {
                     if (e.GetId() == wxID_EDIT) edit(); else remove();
@@ -1441,23 +1850,16 @@ wxPanel* create_scanned_devices_page(wxWindow* parent, LazyPage<MonitorPanel>* m
                 inspect();
             });
             m_view->Bind(wxEVT_COMBOBOX, [this](wxCommandEvent&) { show_view(); });
-            m_list->Bind(wxEVT_DATAVIEW_SELECTION_CHANGED, [this](wxDataViewEvent&) {
-                const int row = m_list->GetSelectedRow();
-                if (m_refreshing || row < 0 || size_t(row) >= m_printers.size()) return;
-                m_selected = m_printers[size_t(row)].key();
-                saved_store().select(m_selected);
-                inspect();
-                refresh();
-            });
             Bind(wxEVT_TIMER, [this](wxTimerEvent&) {
-                refresh();
-                if (IsShownOnScreen()) inspect();
+                if (IsShownOnScreen() && !m_adding) { refresh(); inspect(); }
             });
             Bind(wxEVT_DPI_CHANGED, [this](wxDPIChangedEvent& event) {
-                for (auto* button : {m_add, m_open, m_new_plate, m_open_controls, m_reconnect, m_manage, m_setup})
+                for (auto* button : {m_add, m_open, m_new_plate, m_open_controls, m_reconnect, m_manage, m_setup, m_code, m_back, m_fleet_refresh})
                     button->Rescale();
-                m_list->SetRowHeight(FromDIP(40));
-                m_list->GetColumn(1)->SetWidth(FromDIP(120));
+                m_scale_cards = true;
+                for (auto* filter : m_filters) filter->Rescale();
+                m_search->Rescale();
+                refresh();
                 m_plate_choices->Rescale();
                 m_view->Rescale();
                 m_view->SetMinSize(FromDIP(wxSize(210, -1)));
@@ -1473,7 +1875,6 @@ wxPanel* create_scanned_devices_page(wxWindow* parent, LazyPage<MonitorPanel>* m
                 wrap_status();
                 event.Skip();
             });
-            m_selected = saved_store().last_selected();
             apply_theme();
             m_timer.Start(1000);
             refresh();
@@ -1482,12 +1883,241 @@ wxPanel* create_scanned_devices_page(wxWindow* parent, LazyPage<MonitorPanel>* m
         bool Show(bool show = true) override
         {
             const bool changed = wxPanel::Show(show);
-            // Another view, such as a sent print, may have chosen the printer to show.
-            if (show) { m_selected = saved_store().last_selected(); refresh(); inspect(); }
-            else { m_open_elegoo.clear(); stop_inspecting(true, false); m_controls->Hide(); }
+            if (show && m_shared_monitor && !m_started_checks) {
+                start_scanned_printer_connections(this);
+                m_started_checks = true;
+            }
+            if (show && changed) {
+                m_selected.clear();
+                m_filter = 0;
+                m_search->GetTextCtrl()->ChangeValue("");
+                show_fleet();
+            }
+            else if (!show) { m_open_elegoo.clear(); stop_inspecting(true, false); m_controls->Hide(); }
             return changed;
         }
+        void add_printer()
+        {
+            if (m_adding) return;
+            show_fleet();
+            m_adding = true;
+            MessageDialog method(this, _L("How would you like to connect your printer?"),
+                                 _L("Add printer"), wxYES | wxNO | wxCANCEL);
+            method.SetButtonLabel(wxID_YES, _L("Bambu Cloud"), true);
+            method.SetButtonLabel(wxID_NO, _L("Local network"));
+            const int choice = method.ShowModal();
+            if (choice == wxID_YES && prepare_bambu_account()) {
+                // The web login queues the SDK account update on the app after closing.
+                // Continue on the same queue so both cancellation and success are settled.
+                wxGetApp().CallAfter([page = wxWeakRef<DevicesPage>(this)] {
+                    if (!page || page->IsBeingDeleted() || wxGetApp().is_closing()) return;
+                    if (!bambu_account().empty()) {
+                        PrinterScanDialog dialog(page.get(), &page->m_cloud);
+                        dialog.ShowModal();
+                    }
+                    if (page && !page->IsBeingDeleted()) {
+                        page->m_adding = false;
+                        page->refresh();
+                    }
+                });
+                return;
+            }
+            if (choice == wxID_NO) {
+                PrinterScanDialog dialog(this);
+                dialog.ShowModal();
+            }
+            m_adding = false;
+            refresh();
+        }
+        bool prepare_bambu_account()
+        {
+            auto& app = wxGetApp();
+            if (app.app_config->get_stealth_mode()) {
+                show_info(this, _L("Turn off Stealth Mode in Preferences to use Bambu Cloud."), _L("Bambu Cloud"));
+                return false;
+            }
+            if (!NetworkAgent::is_network_module_loaded()) {
+                app.show_network_plugin_download_dialog();
+                if (!NetworkAgent::is_network_module_loaded()) return false;
+            }
+            if (!app.app_config->has_cloud_provider(BBL_CLOUD_PROVIDER)) {
+                app.app_config->add_cloud_provider(BBL_CLOUD_PROVIDER);
+                app.app_config->save();
+            }
+            if (!bambu_account().empty()) return true;
+            app.request_login(false, BBL_CLOUD_PROVIDER);
+            if (app.getAgent() && app.getAgent()->get_cloud_agent(BBL_CLOUD_PROVIDER)) return true;
+            show_error(this, _L("Could not open the Bambu network plug-in."));
+            return false;
+        }
+        void edit_plate_connection()
+        {
+            show_fleet();
+            PhysicalPrinterDialog dialog(this);
+            dialog.ShowModal();
+        }
+        void open_device(const std::string& id)
+        {
+            for (const auto& p : fleet_printers())
+                if (device_id(p) == id) { open_detail(p.key()); return; }
+            show_fleet();
+        }
+        void show_fleet()
+        {
+            m_open_elegoo.clear();
+            const bool leaving_detail = m_detail->Hide();
+            m_fleet->Show();
+            if (leaving_detail) stop_inspecting();
+            Layout(); refresh();
+            if (!m_cloud.fresh() && std::any_of(m_printers.begin(), m_printers.end(), cloud_printer))
+                m_cloud.request();
+            const auto last = m_cards.find(m_selected);
+            if (last != m_cards.end() && last->second->IsShown()) last->second->SetFocus();
+        }
     private:
+        void open_detail(const std::string& key)
+        {
+            m_selected = key;
+            saved_store().select(key);
+            if (const auto p = selected(); p && cloud_printer(*p) && !m_cloud.fresh()) m_cloud.request();
+            m_fleet->Hide(); m_detail->Show();
+            Layout(); refresh(); inspect(); m_back->SetFocus();
+        }
+        void layout_cards()
+        {
+            const int columns = std::clamp(m_scroll->GetClientSize().x / FromDIP(235), 1, 4);
+            m_grid->SetCols(columns);
+            m_scroll->Layout();
+            m_scroll->FitInside();
+        }
+        FleetStatus connection_status(const DiscoveredPrinter& p) const
+        {
+            if (!cloud_printer(p)) return fleet_status(printer_monitor().snapshot(p));
+            FleetStatus status;
+            const auto it = m_cloud.printers.find(p.serial);
+            status.connection = m_cloud.busy() ? _L("Checking…") : _L("Saved · Bambu Cloud");
+            if (!m_cloud.busy() && m_cloud.failed) {
+                status.connection = _L("Cloud unavailable"); status.attention = true;
+            }
+            if (m_cloud.busy() || !m_cloud.fresh()) return status;
+            if (it == m_cloud.printers.end()) {
+                status.connection = _L("No longer on account"); status.attention = true; return status;
+            }
+            const auto& row = it->second;
+            if (row.online) {
+                status.connection = *row.online ? _L("Online · Bambu Cloud") : _L("Offline · Bambu Cloud");
+                status.attention = !*row.online;
+                if (!*row.online) return status;
+                status.color = FleetColor::Success;
+            }
+            if (row.job == "RUNNING" || row.job == "PRINTING" || row.job == "PAUSE") {
+                status.job = row.job == "PAUSE" ? _L("Paused") : _L("Printing");
+                status.printing = true;
+            } else if (row.job == "IDLE") status.job = _L("Idle");
+            else if (row.job == "FINISH") status.job = _L("Finished");
+            else if (row.job == "FAILED") { status.job = _L("Print failed"); status.attention = true; }
+            return status;
+        }
+        void refresh_cards()
+        {
+            bool layout_changed = m_scale_cards;
+            std::set<std::string> keys;
+            std::array<int, 3> counts{};
+            std::vector<FleetCard*> visible;
+            const wxString query = m_search->GetTextCtrl()->GetValue().Lower().Strip(wxString::both);
+            for (const auto& p : m_printers) {
+                const auto key = p.key();
+                keys.insert(key);
+                const auto status = connection_status(p);
+                ++counts[0];
+                counts[1] += status.printing;
+                counts[2] += status.attention;
+                auto& card = m_cards[key];
+                if (!card) {
+                    card = new FleetCard(m_scroll);
+                    card->Bind(wxEVT_BUTTON, [this, key](wxCommandEvent& e) { e.Skip(); open_detail(key); });
+                    layout_changed = true;
+                }
+                card->update(p, status, m_scale_cards);
+                const bool matches = query.empty() || from_u8(p.name).Lower().Contains(query) ||
+                    model_label(p).Lower().Contains(query) || from_u8(p.address).Lower().Contains(query);
+                const bool show = matches && (m_filter == 0 || (m_filter == 1 ? status.printing : status.attention));
+                if (show) visible.push_back(card);
+                card->Show(show);
+            }
+            if (visible != m_visible_cards) {
+                m_grid->Clear(false);
+                for (auto* card : visible) m_grid->Add(card, 1, wxEXPAND);
+                m_visible_cards = visible;
+                layout_changed = true;
+            }
+            for (auto it = m_cards.begin(); it != m_cards.end();) {
+                if (keys.count(it->first)) { ++it; continue; }
+                it->second->Destroy();
+                it = m_cards.erase(it);
+                layout_changed = true;
+            }
+            const std::array<wxString, 3> labels{_L("All printers"), _L("Printing"), _L("Needs attention")};
+            for (size_t i = 0; i < labels.size(); ++i) {
+                auto* button = m_filters[i];
+                const auto label = wxString::Format("%s  %d", labels[i], counts[i]);
+                const auto style = i == m_filter ? ButtonStyle::Confirm : ButtonStyle::Regular;
+                if (button->GetLabel() != label || button->GetStyle() != style || m_scale_cards) {
+                    button->SetLabel(label); button->SetStyle(style, ButtonType::Compact);
+                    layout_changed = true;
+                }
+            }
+            m_scale_cards = false;
+            if (visible.empty()) m_summary->SetLabel(m_printers.empty() ? _L("Add your first printer.") : _L("No matching printers."));
+            if (m_summary->Show(visible.empty())) layout_changed = true;
+            if (layout_changed) { m_fleet->Layout(); layout_cards(); }
+        }
+        static wxString credential_action(const PrinterFamily& family)
+        {
+            if (std::string_view(family.credential_label) == "API key") return _L("Update API key");
+            if (std::string_view(family.credential_label) == "Check code") return _L("Update check code");
+            return _L("Update access code");
+        }
+        void edit_code()
+        {
+            const auto p = selected();
+            if (!p) return;
+            const auto& family = printer_family(p->vendor);
+            wxDialog dialog(this, wxID_ANY, credential_action(family));
+            auto* form = new wxBoxSizer(wxVERTICAL);
+            form->Add(new wxStaticText(&dialog, wxID_ANY, from_u8(p->name)), 0, wxALL, FromDIP(16));
+            form->Add(new wxStaticText(&dialog, wxID_ANY, _(family.credential_label)), 0, wxLEFT | wxRIGHT, FromDIP(16));
+            auto* input = new ::TextInput(&dialog, "", "", "", wxDefaultPosition, FromDIP(wxSize(280, -1)), wxTE_PASSWORD);
+            auto* value = input->GetTextCtrl();
+            value->SetName(_(family.credential_label));
+            form->Add(input, 0, wxEXPAND | wxALL, FromDIP(16));
+            auto* buttons = new DialogButtons(&dialog, {"Cancel", "Save"}, _L("Save"));
+            auto* save = buttons->GetButtonFromID(wxID_SAVE);
+            save->Enable(false);
+            value->Bind(wxEVT_TEXT, [value, save, &family](wxCommandEvent& e) {
+                e.Skip(); save->Enable(family.accepts_credential(boost::trim_copy(into_u8(value->GetValue()))));
+            });
+            if (family.credential_length)
+                value->SetHint(wxString::Format(_L("%d characters"), int(family.credential_length)));
+            save->Bind(wxEVT_BUTTON, [&dialog](wxCommandEvent&) { dialog.EndModal(wxID_SAVE); });
+            buttons->GetCANCEL()->Bind(wxEVT_BUTTON, [&dialog](wxCommandEvent&) { dialog.EndModal(wxID_CANCEL); });
+            form->Add(buttons, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(16));
+            dialog.SetSizerAndFit(form);
+            dialog.CentreOnParent();
+            wxGetApp().UpdateDlgDarkUI(&dialog);
+            value->SetFocus();
+            if (dialog.ShowModal() != wxID_SAVE) return;
+            const auto change = saved_store().plan_edit(*p, *p, boost::trim_copy(into_u8(value->GetValue())));
+            if (change.error != SavedPrinterEdit::Error::none) {
+                show_error(this, _L("Could not save the new credential. Check the printer details."));
+                return;
+            }
+            stop_inspecting(false);
+            forget_web(p->key());
+            apply_printer_edit(change, {change.destination, *p});
+            printer_monitor().check_now(p->key());
+            refresh(); inspect();
+        }
         void apply_theme()
         {
             using Role = DesignSystem::ColorRole;
@@ -1496,11 +2126,15 @@ wxPanel* create_scanned_devices_page(wxWindow* parent, LazyPage<MonitorPanel>* m
             };
             wxGetApp().UpdateDarkUIWin(this);
             SetBackgroundColour(color(Role::Bg));
-            m_sidebar->SetBackgroundColour(color(Role::Surface));
-            for (auto* panel : {m_detail, m_empty, m_controls}) panel->SetBackgroundColour(color(Role::Bg));
-            wxGetApp().UpdateDVCDarkUI(m_list);
-            m_list->SetBackgroundColour(color(Role::Surface));
-            m_list->SetForegroundColour(color(Role::Ink));
+            // A Button paints its rounded face over a rectangular native background.
+            // Match that background to the containing panel, including after theme changes.
+            for (wxWindow* panel : std::array<wxWindow*, 5>{m_fleet, m_scroll, m_detail, m_empty, m_controls}) {
+                panel->SetBackgroundColour(GetBackgroundColour());
+                for (wxWindow* child : panel->GetChildren())
+                    if (auto* button = dynamic_cast<Button*>(child))
+                        button->SetBackgroundColour(panel->GetBackgroundColour());
+            }
+            m_scale_cards = true;
             m_name->SetForegroundColour(color(Role::Ink));
             for (auto* label : {m_summary, m_info, m_plate_hint}) label->SetForegroundColour(color(Role::InkMuted));
             for (auto* label : {m_connection_detail, m_message}) label->SetForegroundColour(color(Role::Ink));
@@ -1516,7 +2150,7 @@ wxPanel* create_scanned_devices_page(wxWindow* parent, LazyPage<MonitorPanel>* m
         void layout_detail()
         {
             Layout();
-            // Showing a child doesn't resize the splitter pane. Relayout its own
+            // Showing a child does not resize the detail page. Relayout its own
             // sizer so the view selector and previously hidden controls get space.
             wrap_status();
             m_detail->Layout();
@@ -1528,9 +2162,31 @@ wxPanel* create_scanned_devices_page(wxWindow* parent, LazyPage<MonitorPanel>* m
             for (const auto& p : m_printers) if (p.key() == m_selected) return p;
             return std::nullopt;
         }
+        // Shared-setup installations also have Orca's profile-specific Device tab.
+        // Borrow its panel only for an open native detail, returning it before leaving.
+        void show_monitor(bool show)
+        {
+            if (!m_shared_monitor) { m_monitor->Show(show); return; }
+            if (show && !m_borrowed) {
+                m_borrowed = m_monitor->ensure();
+                if (!m_borrowed) return;
+                m_monitor->GetSizer()->Detach(m_borrowed);
+                m_borrowed->Reparent(m_controls);
+                m_controls->GetSizer()->Add(m_borrowed, 1, wxEXPAND);
+            }
+            if (m_borrowed) m_borrowed->Show(show);
+        }
         void stop_inspecting(bool restore_plate = true, bool forget_view = true)
         {
-            m_monitor->Hide();
+            show_monitor(false);
+            if (m_borrowed) {
+                m_controls->GetSizer()->Detach(m_borrowed);
+                m_borrowed->Reparent(m_monitor);
+                m_monitor->GetSizer()->Add(m_borrowed, 1, wxEXPAND);
+                m_borrowed->Show(m_monitor->IsShownOnScreen());
+                m_monitor->Layout();
+                m_borrowed = nullptr;
+            }
             m_view->Hide();
             if (m_web) m_web->Hide();
             if (forget_view) m_loaded.clear();
@@ -1539,20 +2195,23 @@ wxPanel* create_scanned_devices_page(wxWindow* parent, LazyPage<MonitorPanel>* m
             // Change the view while sidebar synchronization is still suppressed.
             // Retained sessions keep their own transports and telemetry.
             if (auto* dev = wxGetApp().getDeviceManager()) dev->set_selected_machine("");
-            target.stop();
-            if (!restore_plate || wxGetApp().is_closing()) return;
-            wxGetApp().switch_printer_agent();
-            const auto id = wxGetApp().sidebar().printer_combox()->get_selected_dev_id();
-            const auto destination = scanned_printer_destination(id);
-            ensure_scanned_printer(destination);
-            if (auto* dev = wxGetApp().getDeviceManager()) {
-                if (id.empty() || (dev->get_selected_machine() && dev->get_selected_machine()->get_dev_id() == id)) return;
-                dev->set_selected_machine(id);
+            if (!restore_plate || wxGetApp().is_closing()) {
+                target.stop();
+                return;
             }
+            target.restore_prepare([] {
+                wxGetApp().switch_printer_agent();
+                const auto id = wxGetApp().sidebar().printer_combox()->get_selected_dev_id();
+                ensure_scanned_printer(scanned_printer_destination(id));
+                if (auto* dev = wxGetApp().getDeviceManager(); dev && !id.empty()) {
+                    const auto* machine = dev->get_selected_machine();
+                    if (!machine || machine->get_dev_id() != id) dev->set_selected_machine(id);
+                }
+            });
         }
         void inspect()
         {
-            if (!IsShownOnScreen() || m_adding) return;
+            if (!m_detail->IsShown() || !IsShownOnScreen() || m_adding) return;
             m_open_controls->Hide();
             if (m_open_elegoo != m_selected) m_open_elegoo.clear();
             const auto p = selected();
@@ -1575,7 +2234,7 @@ wxPanel* create_scanned_devices_page(wxWindow* parent, LazyPage<MonitorPanel>* m
             apply_connection(*p, config);
             const auto agent_id = config.opt_string("printer_agent");
             const auto& family = printer_family(p->vendor);
-            if (family.reports_lan_mode && (!p->local_control ||
+            if (!cloud_printer(*p) && family.reports_lan_mode && (!p->local_control ||
                 (discovered_printer_requires_code(*p) && saved_code(*p).empty()))) {
                 stop_inspecting();
                 m_empty->Show(); m_controls->Hide(); m_setup->Hide();
@@ -1608,10 +2267,20 @@ wxPanel* create_scanned_devices_page(wxWindow* parent, LazyPage<MonitorPanel>* m
                 layout_detail();
                 return;
             }
+            if (cloud_printer(*p) && (m_cloud.busy() || !m_cloud.printers.count(p->serial))) {
+                stop_inspecting();
+                m_controls->Hide(); m_empty->Show(); m_setup->Hide();
+                m_message->SetLabel(m_cloud.busy() ? _L("Loading your Bambu printer…") :
+                    m_cloud.fresh() ? _L("This printer is no longer on your Bambu account.") :
+                    _L("Refresh the connection to load this printer from Bambu Cloud."));
+                layout_detail();
+                return;
+            }
             // Display-name updates are not a transport or camera change.
             const std::string loaded = nlohmann::json{{"vendor", p->vendor}, {"address", p->address},
                 {"port", p->port}, {"serial", p->serial}, {"preset", p->preset}, {"native", native},
-                {"code", saved_code(*p)},
+                {"account", cloud_printer(*p) ? m_cloud.account : ""},
+                {"code", cloud_printer(*p) ? "" : saved_code(*p)},
                 {"panel_serial", family.host_type == htElegooLink ? saved_store().panel_serial(*p) : ""}}.dump();
             if (loaded == m_loaded && printer_control_target().inspecting()) return;
             const bool same_view = loaded == m_loaded;
@@ -1630,16 +2299,26 @@ wxPanel* create_scanned_devices_page(wxWindow* parent, LazyPage<MonitorPanel>* m
                     layout_detail();
                     return;
                 }
-                ensure_scanned_printer(saved_printer_prefix + p->key());
+                if (!cloud_printer(*p)) ensure_scanned_printer(saved_printer_prefix + p->key());
                 if (auto* dev = wxGetApp().getDeviceManager()) {
                     const auto id = device_id(*p);
-                    if (auto* obj = dev->get_local_machine(id)) {
+                    if (cloud_printer(*p)) {
+                        auto* machine = dev->inspect_bambu_account_printer(m_cloud.printers.at(id), m_cloud.account);
+                        if (!machine ||
+                            !dev->set_selected_machine(id) || dev->get_selected_machine() != machine) {
+                            stop_inspecting();
+                            m_empty->Show(); m_controls->Hide();
+                            m_message->SetLabel(_L("Could not open this Bambu printer. Refresh the connection to try again."));
+                            layout_detail(); return;
+                        }
+                    }
+                    if (auto* obj = cloud_printer(*p) ? nullptr : dev->get_local_machine(id)) {
                         obj->set_dev_name(p->name);
                         obj->set_dev_ip(family.device_id == PrinterDeviceId::serial ? p->address : id);
                     }
                     if (!dev->get_selected_machine() || dev->get_selected_machine()->get_dev_id() != id) dev->set_selected_machine(id);
                 }
-                m_monitor->Show();
+                show_monitor(true);
                 if (auto* panel = m_monitor->get()) {
                     if (!same_view) {
                         panel->set_default();
@@ -1682,7 +2361,7 @@ wxPanel* create_scanned_devices_page(wxWindow* parent, LazyPage<MonitorPanel>* m
         {
             const int choice = m_view->GetSelection();
             const bool website = !m_native || choice >= m_native_tabs;
-            m_monitor->Show(!website);
+            show_monitor(!website);
             if (m_web) m_web->Show(website);
             // Native monitoring must not open a hidden vendor website or camera.
             // Load it only when it is the view the user actually selected.
@@ -1834,62 +2513,54 @@ wxPanel* create_scanned_devices_page(wxWindow* parent, LazyPage<MonitorPanel>* m
         {
             const auto p = selected();
             if (!p) return;
+            const auto account = cloud_printer(*p) ? bambu_account() : std::string();
             RichMessageDialog confirm(this, format_wxstr(_L("Remove %1% from your printers? Its plates and models will stay in this project."), from_u8(p->name)),
                                     _L("Remove printer"), wxYES_NO | wxNO_DEFAULT | wxICON_QUESTION);
             confirm.SetYesNoLabels(_L("Remove"), _L("Keep printer"));
             if (confirm.ShowModal() != wxID_YES) return;
-            stop_inspecting(false);
-            if (auto* agent = wxGetApp().getAgent()) agent->forget_printer_session(device_id(*p));
-            forget_web(p->key());
-            if (auto* dev = wxGetApp().getDeviceManager()) {
-                if (dev->get_selected_machine() && dev->get_selected_machine()->get_dev_id() == device_id(*p))
-                    dev->set_selected_machine("");
-                dev->erase_local_machine(device_id(*p));
+            if (cloud_printer(*p) && (account.empty() || account != bambu_account())) { show_fleet(); return; }
+            const auto destination = project_destination(*p);
+            stop_inspecting();
+            if (cloud_printer(*p)) {
+                wxGetApp().app_config->erase(cloud_section(account), p->serial);
+                if (saved_store().find(destination)) {
+                    wxGetApp().app_config->save();
+                    show_fleet();
+                    return;
+                }
+            } else {
+                if (auto* agent = wxGetApp().getAgent()) agent->forget_printer_session(device_id(*p));
+                forget_web(p->key());
+                if (auto* dev = wxGetApp().getDeviceManager()) {
+                    if (dev->get_selected_machine() && dev->get_selected_machine()->get_dev_id() == device_id(*p))
+                        dev->set_selected_machine("");
+                    dev->erase_local_machine(device_id(*p));
+                }
+                saved_store().remove(*p);
+                printer_monitor().forget(p->key());
             }
-            const auto destination = saved_store().remove(*p);
-            printer_monitor().forget(p->key());
             clear_printer_plates(*wxGetApp().plater(), destination);
             wxGetApp().plater()->set_plater_dirty(true);
             update_hidden_projects([destination](Plater& project) { return clear_printer_plates(project, destination); });
             wxGetApp().app_config->save();
             m_selected.clear();
-            refresh(); inspect();
+            show_fleet();
         }
         void refresh()
         {
-            const auto printers = saved_printers();
-            bool changed = printers.size() != m_printers.size();
-            if (!changed) for (size_t i = 0; i < printers.size(); ++i) if (printers[i].key() != m_printers[i].key()) changed = true;
-            m_refreshing = true;
-            if (changed) m_list->DeleteAllItems();
-            m_printers = printers;
-            if (!selected() && !printers.empty()) m_selected = printers.front().key();
-            int available = 0;
-            for (size_t i = 0; i < printers.size(); ++i) {
-                const auto& p = printers[i];
-                const auto name = from_u8(p.name);
-                const auto snapshot = printer_monitor().snapshot(p);
-                const auto status = status_label(snapshot, true);
-                if (status_available(snapshot.state)) ++available;
-                if (changed) {
-                    wxVector<wxVariant> values;
-                    values.push_back(wxVariant(name));
-                    values.push_back(wxVariant(status));
-                    m_list->AppendItem(values);
-                } else {
-                    if (m_list->GetTextValue(unsigned(i), 0) != name) m_list->SetTextValue(name, unsigned(i), 0);
-                    if (m_list->GetTextValue(unsigned(i), 1) != status) m_list->SetTextValue(status, unsigned(i), 1);
-                }
-                if (p.key() == m_selected && m_list->GetSelectedRow() != int(i)) m_list->SelectRow(unsigned(i));
-            }
-            m_refreshing = false;
-            m_summary->SetLabel(printers.empty() ? _L("Your printers will appear here.") : wxString::Format(_L("%d of %d available"), available, int(printers.size())));
+            m_cloud.poll();
+            m_printers = fleet_printers();
+            if (m_fleet->IsShown()) { refresh_cards(); return; }
             const auto p = selected();
+            if (!p) { show_fleet(); return; }
+            const auto& family = printer_family(p->vendor);
+            m_code->Show(!cloud_printer(*p) && (family.credential != PrinterCredential::none || p->vendor == "octoprint" || !saved_code(*p).empty()));
+            m_code->SetLabel(credential_action(family));
             m_name->SetLabelText(p ? from_u8(p->name) : _L("Select a printer"));
             m_name->SetToolTip(p ? from_u8(p->name) : wxString());
-            m_info->SetLabelText(p ? model_label(*p) + "  ·  " + from_u8(p->address) : "");
+            m_info->SetLabelText(p ? model_label(*p) + "  ·  " + (cloud_printer(*p) ? _L("Bambu Cloud") : from_u8(p->address)) : "");
             m_info->SetToolTip(m_info->GetLabel());
-            m_connection_detail->SetLabel(p ? printer_status_label(*p) : "");
+            m_connection_detail->SetLabel(cloud_printer(*p) ? connection_status(*p).connection : printer_status_label(*p));
             m_connection_detail->SetToolTip(m_connection_detail->GetLabel());
             wrap_status();
             const auto indices = p ? device_plates(*p) : std::vector<int>();
@@ -1935,6 +2606,39 @@ wxPanel* create_scanned_devices_page(wxWindow* parent, LazyPage<MonitorPanel>* m
             m_detail->Layout();
         }
     };
-    return new DevicesPage(parent, monitor);
+} // namespace
+
+wxPanel* create_scanned_devices_page(wxWindow* parent, LazyPage<MonitorPanel>* monitor, bool shared_monitor)
+{
+    return new DevicesPage(parent, monitor, shared_monitor);
+}
+
+bool printer_uses_bambu_cloud(const std::string& id)
+{
+    if (id.empty()) return false;
+    const auto account = bambu_account();
+    return !account.empty() && wxGetApp().app_config->has(cloud_section(account), id);
+}
+
+bool printer_has_fleet_entry(const std::string& device_id)
+{
+    if (device_id.empty()) return false;
+    const auto printers = fleet_printers();
+    return std::any_of(printers.begin(), printers.end(), [&](const DiscoveredPrinter& p) { return saved_printer_device_id(p) == device_id; });
+}
+
+void open_printer_devices(PrinterDevicesAction action, const std::string& device_id)
+{
+    auto* frame = wxGetApp().mainframe;
+    if (!frame) return;
+    const auto* tab = frame->m_tabpanel->GetPageByName(saved_printer_fleet_tab) ? saved_printer_fleet_tab : TAB_ID_MONITOR;
+    frame->select_tab(tab);
+    auto* page = dynamic_cast<LazyPage<wxPanel>*>(frame->m_tabpanel->GetPageByName(tab));
+    if (auto* devices = page ? dynamic_cast<DevicesPage*>(page->ensure()) : nullptr) {
+        if (action == PrinterDevicesAction::add) devices->add_printer();
+        else if (action == PrinterDevicesAction::plate_connection) devices->edit_plate_connection();
+        else if (!device_id.empty()) devices->open_device(device_id);
+        else devices->show_fleet();
+    }
 }
 } // namespace Slic3r::GUI

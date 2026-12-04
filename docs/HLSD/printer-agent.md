@@ -267,7 +267,15 @@ before reporting Connected. It publishes that initial snapshot after the connect
 notifications, so monitoring does not depend on the WebSocket's first reply. Queued
 telemetry checks the connection generation again on delivery.
 
-HTTP hosts retain the existing WebSocket status stream. HTTPS hosts use the existing
+For a Creality HTTP host that answers `/server/info` with 404, the agent reads
+`/info`. Model F022 (SPARKX i7) uses Creality’s LAN WebSocket on port 9999.
+Only a recognized telemetry report opens the native monitor. Temperature, job
+state, progress and remaining time accumulate per connection. A heartbeat gets
+an acknowledgement and leaves telemetry freshness unchanged. Closing the stream
+or reaching the report deadline returns recovery to the saved-device owner.
+This stream is read-only. Creality’s print host still owns uploads and print starts.
+
+Moonraker HTTP hosts retain the existing WebSocket status stream. HTTPS hosts use the existing
 HTTP transport for fresh status snapshots, with a cancellable five-second wait between
 requests, five-second connection and ten-second total request timeouts. Each successful
 query replaces the polling snapshot. A failed read reports lost status; HTTP 401/403
@@ -324,7 +332,11 @@ resetting a job invalidates and cancels the previous request so late responses c
 current printer's thumbnail.
 
 Cloud URL and signaling requests are routed through `NetworkAgent` to the cloud provider selected for
-the device. Local URL requests use the selected device's printer agent. The native camera view
+the device. If Bambu Cloud denies camera access, playback can use the reported LAN live view
+protocol with an address and access code explicitly saved for the same serial. The local camera
+can also be selected while cloud printer information is incomplete if a supported LAN protocol
+was reported. The printer remains cloud-managed. Other local URL requests use the selected
+device's printer agent. The native camera view
 has its own target token, invalidated on selection changes; late URL responses
 cannot populate a replacement view, including an A → B → A switch. Retained LAN
 transports do not imply simultaneous camera playback.

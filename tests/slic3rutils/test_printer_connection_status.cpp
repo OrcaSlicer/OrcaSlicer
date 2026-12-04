@@ -44,6 +44,9 @@ TEST_CASE("Printer checks preserve useful failures without exposing server bodie
     CHECK(printer_http_response("moonraker", R"({"result":{"klippy_connected":"true"}})", 200).failure == PrinterLinkFailure::invalid_response);
     CHECK(printer_http_response("octoprint", R"({"server":"1.0","api":"0.1"})", 200).status == PrinterLinkStatus::connected);
     CHECK(printer_http_response("octoprint", "secret echoed by server", 401).failure == PrinterLinkFailure::credentials_rejected);
+    CHECK(printer_http_response("prusa", R"({"text":"PrusaLink","api":"0.1"})", 200).status == PrinterLinkStatus::connected);
+    CHECK(printer_http_response("prusa", R"({"text":"OctoPrint","api":"0.1"})", 200).failure == PrinterLinkFailure::invalid_response);
+    CHECK(printer_http_response("prusa", "", 401).failure == PrinterLinkFailure::credentials_rejected);
     CHECK(printer_http_response("flashforge", R"({"code":1})", 200).failure == PrinterLinkFailure::service_rejected);
     CHECK(printer_http_response("flashforge", R"({"code":0,"detail":{}})", 200).status == PrinterLinkStatus::connected);
     CHECK(printer_http_response("creality", R"({"model":"K1"})", 200).status == PrinterLinkStatus::connected);

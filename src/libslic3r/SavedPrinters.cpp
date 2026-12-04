@@ -127,6 +127,18 @@ std::string SavedPrinters::device_for_destination(const std::string& destination
 
 std::string SavedPrinters::code(const DiscoveredPrinter& printer) const { return m_config.get(code_section, printer.key()); }
 
+std::optional<SavedBambuLanConnection> SavedPrinters::bambu_lan_connection(const std::string& serial)
+{
+    if (serial.empty()) return std::nullopt;
+    for (const auto& printer : list()) {
+        if (printer.vendor != "bambu" || printer.serial != serial || printer.address.empty()) continue;
+        auto access_code = code(printer);
+        if (printer_family(printer.vendor).accepts_credential(access_code))
+            return SavedBambuLanConnection{printer.address, std::move(access_code)};
+    }
+    return std::nullopt;
+}
+
 std::string SavedPrinters::certificate(const DiscoveredPrinter& printer) const
 {
     return m_config.get(certificate_section, printer.key());

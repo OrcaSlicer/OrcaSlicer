@@ -197,6 +197,14 @@ void SavedPrinterMonitor::tick(SavedPrinterChecks& checks)
         if (session) {
             log_session(printer, record, *session, receiving);
             if (session->deferred) continue;
+            if (record.retry_rejected && session->state == PrinterControlState::rejected) {
+                if (!m_sessions.expire(id)) continue;
+                record.retry_rejected = false;
+                m_machines.mark_offline(id);
+                m_cursor = (index + 1) % printers.size();
+                return;
+            }
+            record.retry_rejected = false;
             if (session->stale) {
                 if (!m_sessions.expire(id)) continue;
                 record.problem = session->state == PrinterControlState::connected ? Reason::status_stopped
@@ -223,6 +231,7 @@ void SavedPrinterMonitor::tick(SavedPrinterChecks& checks)
             // A pending attempt settles itself; rejected credentials wait for an edit or Reconnect.
             if (session->state != PrinterControlState::offline) continue;
         } else {
+            record.retry_rejected = false;
             record.logged_session.reset();
             record.logged_receiving = false;
         }
@@ -305,6 +314,7 @@ void SavedPrinterMonitor::check_now(const std::string& key)
 {
     auto& record = this->record(key);
     BOOST_LOG_TRIVIAL(info) << "[PrinterLink] printer=" << record.id << " manual_retry";
+    record.retry_rejected = true;
     record.logged_session.reset();
     record.logged_receiving = false;
     record.problem = Reason::none;
@@ -325,6 +335,7 @@ SavedPrinterSnapshot SavedPrinterMonitor::snapshot(const DiscoveredPrinter& prin
     };
     const auto from_machine = [&](const SavedPrinterMachine& machine) {
         if (machine.connecting) return set(State::connecting, Reason::machine_connecting);
+        result.reported_job = machine.reported_job;
         if (!machine.printing && !machine.paused) return set(State::connected);
         result.progress = machine.progress;
         return set(State::printing, machine.paused ? Reason::paused : Reason::none);

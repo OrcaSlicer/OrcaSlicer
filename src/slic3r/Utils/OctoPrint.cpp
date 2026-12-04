@@ -31,6 +31,7 @@
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/format.hpp"
 #include "Http.hpp"
+#include "PrusaLinkFilament.hpp"
 #include "libslic3r/AppConfig.hpp"
 #include "Bonjour.hpp"
 #include "slic3r/GUI/BonjourDialog.hpp"
@@ -591,6 +592,21 @@ void PrusaLink::set_auth(Http& http) const
     if (!get_cafile().empty()) {
         http.ca_file(get_cafile());
     }
+}
+
+PrusaLinkFilament PrusaLink::read_loaded_filament(const std::function<bool()>& cancelled) const
+{
+    if (cancelled() || m_host.empty()) return {};
+    PrusaLinkFilament result;
+    auto http = Http::get(make_url("api/printer"));
+    set_auth(http);
+    http.direct_connection().tls_verify(true).timeout_connect(2).timeout_max(4).size_limit(65536)
+        .header("Accept", "application/json")
+        .on_progress([&cancelled](Http::Progress, bool& abort) { abort = cancelled(); })
+        .on_complete([&result](std::string body, unsigned status) { result = parse_prusalink_filament(body, status); })
+        .on_error([&result](std::string, std::string, unsigned status) { result = parse_prusalink_filament({}, status); })
+        .perform_sync();
+    return result;
 }
 
 #if 0

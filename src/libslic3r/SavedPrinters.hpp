@@ -35,6 +35,12 @@ struct SavedPrinterAdd
     bool reconnect = false; // A code was entered: check the printer again.
 };
 
+struct SavedBambuLanConnection
+{
+    std::string address;
+    std::string access_code;
+};
+
 // A validated edit and its effects, computed before anything is written.
 struct SavedPrinterEdit
 {
@@ -85,6 +91,8 @@ public:
     std::string device_for_destination(const std::string& destination);
 
     std::string code(const DiscoveredPrinter& printer) const;
+    // Matches the cloud printer's serial to an explicitly saved Bambu LAN entry.
+    std::optional<SavedBambuLanConnection> bambu_lan_connection(const std::string& serial);
     std::string certificate(const DiscoveredPrinter& printer) const;
     // The serial an Elegoo control panel needs, shared with ElegooLink by device ID.
     std::string panel_serial(const DiscoveredPrinter& printer) const;

@@ -111,6 +111,23 @@ TEST_CASE("Selection and status reach Prepare only while monitoring follows it",
     CHECK(target.updates_prepare());
 }
 
+TEST_CASE("Returning from device detail suppresses Prepare updates until its printer is restored", "[ControlTarget]")
+{
+    FakePrepare prepare;
+    prepare.preset = connection("192.0.2.20:7125");
+    ControlTarget target(prepare);
+
+    for (const auto* inspected : {"192.0.2.30:7125", "192.0.2.31:7125", "192.0.2.30:7125"}) {
+        target.inspect(connection(inspected), inspected);
+        target.restore_prepare([&] {
+            CHECK_FALSE(target.updates_prepare());
+            CHECK(target.config() == &prepare.preset);
+            CHECK(target.device_id(false) == "192.0.2.20:7125");
+        });
+        CHECK(target.updates_prepare());
+    }
+}
+
 TEST_CASE("A print host's device ID drops its scheme and path and takes a separate port", "[ControlTarget]")
 {
     CHECK(print_host_device_id("192.0.2.20") == "192.0.2.20");
