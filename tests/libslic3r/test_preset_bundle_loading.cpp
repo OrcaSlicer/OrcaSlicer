@@ -1309,6 +1309,71 @@ TEST_CASE("A project filament storing one value for a per-variant key applies it
     check_double_vector(loaded->config.option<ConfigOptionFloats>("pressure_advance")->values, {0.016, 0.016});
 }
 
+TEST_CASE("A project's edited process keeps the preset's compatible printers unless the project stores a list", "[Preset][Bundle][Regression]")
+{
+    enum class Project { NoList, CompatiblePrintersKey, StoredList };
+    const Project     project        = GENERATE(Project::NoList, Project::CompatiblePrintersKey, Project::StoredList);
+    const bool        inherits_system = GENERATE(false, true);
+    const std::string local_printer  = GENERATE(as<std::string>{}, "My Printer", "Other Printer");
+    CAPTURE(project, inherits_system, local_printer);
+    PresetBundle bundle;
+    add_inmemory_preset(bundle.printers, "My Printer");
+    if (inherits_system) {
+        Preset &parent   = add_inmemory_preset(bundle.prints, "System Process");
+        parent.is_system = true;
+        parent.config.option<ConfigOptionStrings>("compatible_printers", true)->values = {"System Printer"};
+    }
+    Preset &user = add_inmemory_preset(bundle.prints, "My Process", inherits_system ? "System Process" : "");
+    user.config.option<ConfigOptionStrings>("compatible_printers", true)->values = {local_printer};
+    user.config.option<ConfigOptionFloat>("layer_height", true)->value          = 0.2;
+
+    DynamicPrintConfig config = published_pla_file_config();
+    config.opt_string("print_settings_id", true)        = "My Process";
+    config.opt_string("printer_settings_id", true)      = "My Printer";
+    config.opt<ConfigOptionFloat>("layer_height")->value = 0.28;
+    if (project == Project::CompatiblePrintersKey)
+        config.option<ConfigOptionStrings>("compatible_printers", true)->values = {"Other Printer"};
+    if (project == Project::StoredList)
+        config.option<ConfigOptionStrings>("print_compatible_printers", true)->values = {"Project Printer"};
+    if (inherits_system) {
+        config.set_key_value("inherits_group", new ConfigOptionStrings({"System Process", "", ""}));
+        config.set_key_value("different_settings_to_system",
+                             new ConfigOptionStrings({project == Project::StoredList ? "compatible_printers;layer_height" : "layer_height", "", ""}));
+    }
+    Preset::normalize(config);
+    bundle.load_config_model("test.3mf", std::move(config));
+
+    const Preset &edited = bundle.prints.get_edited_preset();
+    REQUIRE(edited.name == "My Process");
+    CHECK_THAT(edited.config.opt_float("layer_height"), Catch::Matchers::WithinAbs(0.28, 1e-6));
+    const std::vector<std::string> expected = project == Project::StoredList     ? std::vector<std::string>{"Project Printer"} :
+                                              local_printer == "My Printer"      ? std::vector<std::string>{local_printer} :
+                                                                                   std::vector<std::string>{};
+    CHECK(edited.config.option<ConfigOptionStrings>("compatible_printers")->values == expected);
+}
+
+TEST_CASE("A project's edited process missing locally loads over its system parent with the project's empty compatible printers", "[Preset][Bundle][Regression]")
+{
+    PresetBundle bundle;
+    Preset      &parent = add_inmemory_preset(bundle.prints, "System Process");
+    parent.is_system    = true;
+    parent.config.option<ConfigOptionStrings>("compatible_printers", true)->values = {"System Printer"};
+    parent.config.option<ConfigOptionFloat>("layer_height", true)->value          = 0.2;
+
+    DynamicPrintConfig config = published_pla_file_config();
+    config.opt_string("print_settings_id", true)        = "Their Process";
+    config.opt<ConfigOptionFloat>("layer_height")->value = 0.28;
+    config.set_key_value("inherits_group", new ConfigOptionStrings({"System Process", "", ""}));
+    config.set_key_value("different_settings_to_system", new ConfigOptionStrings({"compatible_printers;layer_height", "", ""}));
+    Preset::normalize(config);
+    bundle.load_config_model("test.3mf", std::move(config));
+
+    const Preset &edited = bundle.prints.get_edited_preset();
+    REQUIRE(edited.name == "System Process");
+    CHECK_THAT(edited.config.opt_float("layer_height"), Catch::Matchers::WithinAbs(0.28, 1e-6));
+    CHECK(edited.config.option<ConfigOptionStrings>("compatible_printers")->values.empty());
+}
+
 TEST_CASE("A project's edited filament keeps the preset's compatible printers and processes", "[Preset][Bundle][Regression]")
 {
     enum class Load { FirstSlotSelected, FirstSlotParentSelected, LaterSlotEmbedded, LaterSlotCopied };
@@ -9389,6 +9454,214 @@ TEST_CASE("A disabled filament override is saved and reloaded column by column",
     REQUIRE(loaded != nullptr);
     CHECK(loaded->config.opt_serialize("filament_retract_before_wipe") == "nil,100%");
     CHECK(loaded->config.opt_serialize("filament_flow_ratio") == "1,1.1");
+}
+
+TEST_CASE("A printer preset saved against its parent keeps its plugin manifest under printer_plugins", "[Preset][Bundle][plugins]")
+{
+    ScopedPresetDataDir data_dir;
+    PresetBundle        bundle;
+    ConfigBase::set_resolve_capability_fn([](const std::string& name, const std::string& type) {
+        return name.empty() ? std::string() : name + ";;" + type;
+    });
+
+    Preset &parent = add_inmemory_preset(bundle.printers, "Parent Printer @System");
+
+    // The manifest in memory is stale (it matches the parent's), so only the plugin-backed option is in the diff.
+    const fs::path file = data_dir.tmp.path() / PRESET_PRINTER_NAME / "Child Printer.json";
+    Preset         child(Preset::TYPE_PRINTER, "Child Printer");
+    child.file    = file.string();
+    child.version = *Semver::parse("1.0.0");
+    child.config  = parent.config;
+    child.config.option<ConfigOptionString>(BBL_JSON_KEY_INHERITS, true)->value = parent.name;
+    child.config.option<ConfigOptionString>("printer_agent", true)->value       = "agent";
+    const bool saved_ok = child.save(&parent.config);
+    ConfigBase::set_resolve_capability_fn(nullptr);
+    REQUIRE(saved_ok);
+
+    // "plugins" would be dropped as a key printer presets do not have.
+    DynamicPrintConfig                 saved;
+    std::map<std::string, std::string> key_values;
+    std::string                        reason;
+    saved.load_from_json(file.string(), ForwardCompatibilitySubstitutionRule::EnableSilent, key_values, reason);
+    REQUIRE(reason.empty());
+    CHECK(saved.option("plugins") == nullptr);
+    REQUIRE(saved.option<ConfigOptionStrings>("printer_plugins") != nullptr);
+    CHECK(saved.option<ConfigOptionStrings>("printer_plugins")->values == std::vector<std::string>{"agent;;printer-connection"});
+}
+
+namespace {
+// Installs a capability resolver for the duration of a test, cleared on teardown so a failing
+// REQUIRE does not leak it into the cases that assert the no-resolver behavior.
+struct ScopedPluginResolver {
+    explicit ScopedPluginResolver(std::function<std::string(std::string, std::string)> fn)
+        { ConfigBase::set_resolve_capability_fn(std::move(fn)); }
+    ~ScopedPluginResolver() { ConfigBase::set_resolve_capability_fn(nullptr); }
+};
+} // namespace
+
+TEST_CASE("A printer preset saved against its parent keeps the plugin manifest it inherits", "[Preset][Bundle][plugins]")
+{
+    ScopedPresetDataDir data_dir;
+    PresetBundle        bundle;
+    // The parent's asset pack resolves to the reference its manifest already holds.
+    ScopedPluginResolver resolver([](const std::string& name, const std::string& type) {
+        if (name == "PEI Plate")
+            return std::string("PackA;8f3c0000-0000-4000-8000-0000000000aa;PEI Plate");
+        return name + ";;" + type;
+    });
+
+    Preset& parent = add_inmemory_preset(bundle.printers, "Parent Printer @System");
+    parent.config.option<ConfigOptionStrings>("printer_asset_plugins", true)->values = {"PEI Plate"};
+    parent.config.option<ConfigOptionStrings>("printer_plugins", true)->values = {"PackA;8f3c0000-0000-4000-8000-0000000000aa;PEI Plate"};
+    parent.config.option<ConfigOptionString>("bed_custom_model", true)->value =
+        "orcacloud-asset/8f3c0000-0000-4000-8000-0000000000aa/plate.stl";
+
+    // The child changes only printer_agent, so the asset pack is not in the diff against the parent.
+    const fs::path file = data_dir.tmp.path() / PRESET_PRINTER_NAME / "Child Printer.json";
+    Preset         child(Preset::TYPE_PRINTER, "Child Printer");
+    child.file    = file.string();
+    child.version = *Semver::parse("1.0.0");
+    child.config  = parent.config;
+    child.config.option<ConfigOptionString>(BBL_JSON_KEY_INHERITS, true)->value = parent.name;
+    child.config.option<ConfigOptionString>("printer_agent", true)->value       = "agent";
+    REQUIRE(child.save(&parent.config));
+
+    DynamicPrintConfig                 saved;
+    std::map<std::string, std::string> key_values;
+    std::string                        reason;
+    saved.load_from_json(file.string(), ForwardCompatibilitySubstitutionRule::EnableSilent, key_values, reason);
+    REQUIRE(reason.empty());
+    // Both the inherited asset pack and the agent this preset adds; the first alone would be dropped
+    // when the file is loaded against its parent.
+    REQUIRE(saved.option<ConfigOptionStrings>("printer_plugins") != nullptr);
+    CHECK(saved.option<ConfigOptionStrings>("printer_plugins")->values ==
+          std::vector<std::string>{"agent;;printer-connection", "PackA;8f3c0000-0000-4000-8000-0000000000aa;PEI Plate"});
+}
+
+TEST_CASE("save_current_preset runs the before-save hook on the config it stores", "[Preset][Bundle]")
+{
+    ScopedPresetDataDir data_dir;
+    PresetBundle        bundle;
+    // Gives the collection its folder, where the saved preset is written.
+    fs::create_directories(data_dir.tmp.path() / PRESET_PRINTER_NAME);
+    PresetsConfigSubstitutions substitutions;
+    bundle.printers.load_presets(data_dir.tmp.path().string(), PRESET_PRINTER_NAME, substitutions,
+                                 ForwardCompatibilitySubstitutionRule::EnableSilent);
+    add_inmemory_preset(bundle.printers, "Parent Printer");
+    REQUIRE(bundle.printers.select_preset_by_name("Parent Printer", true));
+
+    std::string selected_name;
+    PresetCollection::set_before_save_fn([&selected_name](Preset::Type type, DynamicPrintConfig& config, const DynamicPrintConfig& selected) {
+        if (type == Preset::TYPE_PRINTER)
+            config.option<ConfigOptionStrings>("printer_asset_plugins", true)->values = {"derived"};
+        selected_name = selected.opt_string("printer_settings_id");
+    });
+    bundle.printers.get_edited_preset().config.option<ConfigOptionString>("printer_settings_id", true)->value = "Parent Printer";
+    bundle.printers.get_selected_preset().config.option<ConfigOptionString>("printer_settings_id", true)->value = "Parent Printer";
+    bundle.printers.save_current_preset("Child Printer");
+    PresetCollection::set_before_save_fn(nullptr);
+
+    const Preset* saved = bundle.printers.find_preset("Child Printer");
+    REQUIRE(saved != nullptr);
+    CHECK(saved->config.option<ConfigOptionStrings>("printer_asset_plugins")->values == std::vector<std::string>{"derived"});
+    // The saved preset is selected again, so the edited copy carries the derived value and is not dirty.
+    CHECK(bundle.printers.get_edited_preset().config.option<ConfigOptionStrings>("printer_asset_plugins")->values ==
+          std::vector<std::string>{"derived"});
+    CHECK_FALSE(bundle.printers.current_is_dirty());
+    CHECK(selected_name == "Parent Printer");
+}
+
+TEST_CASE("A printer preset written before printer_plugins keeps its legacy plugins manifest", "[Preset][Bundle][plugins]")
+{
+    ScopedPresetDataDir data_dir;
+    PresetBundle        bundle;
+
+    // What a build before the printer manifest key wrote: the printer's plugin references under the
+    // process preset's "plugins", which is not a printer option.
+    DynamicPrintConfig legacy(bundle.printers.default_preset().config);
+    legacy.option<ConfigOptionString>("printer_settings_id", true)->value = "Legacy Printer";
+    legacy.option<ConfigOptionString>("printer_agent", true)->value        = "moonraker";
+    legacy.set_key_value("plugins", new ConfigOptionStrings{"Moonraker Agent;8f3c0000-0000-4000-8000-000000000000;moonraker"});
+    const fs::path file = data_dir.tmp.path() / PRESET_PRINTER_NAME / "Legacy Printer.json";
+    fs::create_directories(file.parent_path());
+    legacy.save_to_json(file.string(), "Legacy Printer", "User", "1.0.0");
+
+    PresetsConfigSubstitutions substitutions;
+    bundle.printers.load_presets(data_dir.tmp.path().string(), PRESET_PRINTER_NAME, substitutions,
+                                 ForwardCompatibilitySubstitutionRule::EnableSilent);
+
+    const Preset* loaded = bundle.printers.find_preset("Legacy Printer");
+    REQUIRE(loaded != nullptr);
+    // Renamed rather than reported as an incorrect key and dropped, so the notice for a plugin that is
+    // not installed here still has the reference it needs.
+    CHECK(bundle.printers.error_count() == 0);
+    CHECK(loaded->config.option("plugins") == nullptr);
+    REQUIRE(loaded->config.option<ConfigOptionStrings>("printer_plugins") != nullptr);
+    CHECK(loaded->config.option<ConfigOptionStrings>("printer_plugins")->values ==
+          std::vector<std::string>{"Moonraker Agent;8f3c0000-0000-4000-8000-000000000000;moonraker"});
+}
+
+TEST_CASE("A printer preset inheriting its parent keeps a legacy plugins manifest", "[Preset][Bundle][plugins]")
+{
+    ScopedPresetDataDir data_dir;
+    PresetBundle        bundle;
+
+    Preset& parent = add_inmemory_preset(bundle.printers, "Parent Printer");
+    parent.is_system = true;
+    parent.config.option<ConfigOptionStrings>("printer_plugins", true)->values = {"Parent Agent;1111;agent"};
+
+    // A child written before the printer manifest key existed: its own references sit under the process
+    // preset's "plugins", and there is no printer_plugins key to carry them past the parent merge.
+    DynamicPrintConfig legacy(bundle.printers.default_preset().config);
+    legacy.option<ConfigOptionString>("printer_settings_id", true)->value = "Legacy Child";
+    legacy.option<ConfigOptionString>(BBL_JSON_KEY_INHERITS, true)->value  = parent.name;
+    legacy.option<ConfigOptionString>("printer_agent", true)->value        = "agent";
+    legacy.erase("printer_plugins");
+    legacy.set_key_value("plugins", new ConfigOptionStrings{"Legacy Agent;9a7d0000-0000-4000-8000-000000000000;agent"});
+    const fs::path file = data_dir.tmp.path() / PRESET_PRINTER_NAME / "Legacy Child.json";
+    fs::create_directories(file.parent_path());
+    legacy.save_to_json(file.string(), "Legacy Child", "User", "1.0.0");
+
+    PresetsConfigSubstitutions substitutions;
+    bundle.printers.load_presets(data_dir.tmp.path().string(), PRESET_PRINTER_NAME, substitutions,
+                                 ForwardCompatibilitySubstitutionRule::EnableSilent);
+
+    const Preset* loaded = bundle.printers.find_preset("Legacy Child");
+    REQUIRE(loaded != nullptr);
+    CHECK(bundle.printers.error_count() == 0);
+    CHECK(loaded->config.option("plugins") == nullptr);
+    // Merged with the parent's manifest: the child file only holds the references it added.
+    REQUIRE(loaded->config.option<ConfigOptionStrings>("printer_plugins") != nullptr);
+    CHECK(loaded->config.option<ConfigOptionStrings>("printer_plugins")->values ==
+          std::vector<std::string>{"Parent Agent;1111;agent", "Legacy Agent;9a7d0000-0000-4000-8000-000000000000;agent"});
+}
+
+TEST_CASE("Preset::reload keeps a legacy plugins manifest of an inheriting printer preset", "[Preset][Bundle][plugins]")
+{
+    ScopedPresetDataDir data_dir;
+    PresetBundle        bundle;
+
+    Preset& parent = add_inmemory_preset(bundle.printers, "Parent Printer");
+    parent.is_system = true;
+    parent.config.option<ConfigOptionStrings>("printer_plugins", true)->values = {"Parent Agent;1111;agent"};
+
+    DynamicPrintConfig legacy(bundle.printers.default_preset().config);
+    legacy.option<ConfigOptionString>(BBL_JSON_KEY_INHERITS, true)->value = parent.name;
+    legacy.option<ConfigOptionString>("printer_agent", true)->value        = "agent";
+    legacy.erase("printer_plugins");
+    legacy.set_key_value("plugins", new ConfigOptionStrings{"Legacy Agent;9a7d0000-0000-4000-8000-000000000000;agent"});
+
+    Preset child(Preset::TYPE_PRINTER, "Legacy Child");
+    child.file = (data_dir.tmp.path() / PRESET_PRINTER_NAME / "Legacy Child.json").string();
+    fs::create_directories(fs::path(child.file).parent_path());
+    legacy.save_to_json(child.file, "Legacy Child", "User", "1.0.0");
+
+    child.reload(parent);
+
+    CHECK(child.config.option("plugins") == nullptr);
+    REQUIRE(child.config.option<ConfigOptionStrings>("printer_plugins") != nullptr);
+    CHECK(child.config.option<ConfigOptionStrings>("printer_plugins")->values ==
+          std::vector<std::string>{"Parent Agent;1111;agent", "Legacy Agent;9a7d0000-0000-4000-8000-000000000000;agent"});
 }
 
 TEST_CASE("The cloud diff force-emits a disabled override only where the cloud would fill a value in", "[Preset][Bundle]")

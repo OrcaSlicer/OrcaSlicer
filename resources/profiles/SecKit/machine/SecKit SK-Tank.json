@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "SecKit SK-Tank",
-	"model_id": "SK-Tank",
+	"model_id": "seckit-seckit-sk-tank",
 	"url": "https://seckit3dp.design",
 	"nozzle_diameter": "0.4",
 	"machine_tech": "FFF",
