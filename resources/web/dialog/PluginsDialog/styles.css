@@ -701,7 +701,7 @@ body {
   align-items: center;
   gap: 5px;
   margin: 4px 16px 4px 0;
-  color: var(--text);
+  color: var(--fg-color-label);
 }
 
 .permission-mode input { accent-color: var(--main-color); }
