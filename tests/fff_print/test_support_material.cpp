@@ -7,6 +7,13 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include "libslic3r/GCodeReader.hpp"
+#include "libslic3r/BoundingBox.hpp"
+#include "libslic3r/ClipperUtils.hpp"
+#include "libslic3r/ExPolygon.hpp"
+#include "libslic3r/ExtrusionEntity.hpp"
+#include "libslic3r/ExtrusionEntityCollection.hpp"
+#include "libslic3r/Point.hpp"
+#include "libslic3r/Polygon.hpp"
 #include "libslic3r/Layer.hpp"
 
 #include <cmath>
@@ -117,6 +124,206 @@ static TriangleMesh support_capital()
     model.merge(stem);
     model.merge(cap);
     return model;
+}
+
+TEST_CASE("Normal support expansion does not reach across a thin wall", "[SupportMaterial][Regression]")
+{
+    // An open-bottomed 20 mm box: its lid overhangs inside the box only. A 0.4 mm wall is thinner than a growth step.
+    const float wall = GENERATE(1.f, 0.4f);
+    CAPTURE(wall);
+    TriangleMesh box = make_cube(20, wall, 10);
+    TriangleMesh back = make_cube(20, wall, 10), left = make_cube(wall, 20, 10), right = make_cube(wall, 20, 10), lid = make_cube(20, 20, 1);
+    back.translate(0.f, 20.f - wall, 0.f);
+    right.translate(20.f - wall, 0.f, 0.f);
+    lid.translate(0.f, 0.f, 9.f);
+    for (const TriangleMesh *part : { &back, &left, &right, &lid })
+        box.merge(*part);
+
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "enable_support",              1 },
+        { "support_type",                "normal(auto)" },
+        { "support_threshold_angle",     30 },
+        { "support_on_build_plate_only", 0 },
+        { "support_expansion",           3 },
+    });
+    Print print;
+    Test::init_and_process_print({ box }, print, config);
+    const PrintObject &object = *print.objects().front();
+    BoundingBox footprint = get_extents(object.layers().front()->lslices);
+    footprint.offset(scaled<coord_t>(0.1));
+
+    // The first layer of support is widened on purpose.
+    Points points;
+    for (size_t idx = 1; idx < object.support_layers().size(); ++idx)
+        object.support_layers()[idx]->support_fills.collect_points(points);
+    REQUIRE_FALSE(points.empty());
+    CHECK(std::none_of(points.begin(), points.end(), [&footprint](const Point &pt) { return !footprint.contains(pt); }));
+}
+
+TEST_CASE("Top support interfaces cover an overhang with a synchronized variable layer gap", "[SupportMaterial][Regression]")
+{
+    const bool independent = GENERATE(false, true);
+    const bool variable = GENERATE(false, true);
+    const double top_gap = GENERATE(0.0, 0.2);
+    CAPTURE(independent, variable, top_gap);
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "enable_support",                  1 },
+        { "support_type",                    "normal(auto)" },
+        { "layer_height",                    0.2 },
+        { "initial_layer_print_height",      0.2 },
+        { "independent_support_layer_height", independent },
+        { "support_on_build_plate_only",     0 },
+        { "support_top_z_distance",          top_gap },
+        { "support_bottom_z_distance",       0.2 },
+        { "support_object_xy_distance",      0.35 },
+        { "support_interface_spacing",       0.0 },
+        { "support_interface_top_layers",    2 },
+        { "support_interface_bottom_layers", 0 },
+        { "gcode_comments",                  true },
+    });
+    Print print;
+    Model model;
+    init_print({ support_capital() }, print, model, config);
+    if (variable) {
+        // Below the overhang at Z=12, 0.16 mm layers round the nominal 0.2 mm
+        // synchronized gap down. No material painting is involved.
+        model.objects.front()->layer_height_profile.set(std::vector<coordf_t>{
+            0.0, 0.2, 1.6, 0.2, 1.6, 0.16, 14.0, 0.16,
+        });
+        print.apply(model, config);
+    }
+    print.process();
+    const PrintObject &object = *print.objects().front();
+    REQUIRE(!object.support_layers().empty());
+    const SupportLayer &contact = *object.support_layers().back();
+    REQUIRE(contact.print_z <= 12.0 + EPSILON);
+    REQUIRE(contact.print_z > 11.5);
+    Polygons coverage;
+    Polygons footprint;
+    const ExtrusionEntityCollection fills = contact.support_fills.flatten();
+    for (const ExtrusionEntity *entity : fills.entities)
+        if (entity->role() == erSupportMaterialInterface) {
+            entity->polygons_covered_by_spacing(coverage, 0.f);
+            entity->polygons_covered_by_width(footprint, 0.f);
+        }
+    const auto &layers = object.layers();
+    const auto wall_layer = std::find_if(layers.begin(), layers.end(), [&contact](const Layer *layer) {
+        return layer->bottom_z() < contact.print_z - EPSILON && layer->print_z >= contact.print_z - EPSILON;
+    });
+    REQUIRE(wall_layer != layers.end());
+    REQUIRE(intersection(footprint, to_polygons((*wall_layer)->lslices)).empty());
+    if (top_gap > 0.0) {
+        const auto next_layer = std::find_if(layers.begin(), layers.end(), [&contact](const Layer *layer) {
+            return layer->bottom_z() >= contact.print_z - EPSILON;
+        });
+        REQUIRE(next_layer != layers.end());
+        REQUIRE(intersection(footprint, to_polygons((*next_layer)->lslices)).empty());
+    }
+    // Check interior areas on both sides of the stem, away from the XY gap.
+    const BoundingBox bounds = get_extents(object.layers().back()->lslices);
+    const Point center = bounds.center();
+    for (double x : {-10.0, 10.0}) {
+        const Point lower = center + Point::new_scale(x - 2.0, -2.0);
+        const Point upper = center + Point::new_scale(x + 2.0, 2.0);
+        const Polygon target({lower, Point(upper.x(), lower.y()), upper, Point(lower.x(), upper.y())});
+        CAPTURE(x, contact.print_z);
+        REQUIRE(area(intersection(Polygons{target}, coverage)) > 0.9 * target.area());
+    }
+}
+
+TEST_CASE("Top support interfaces keep clearance below expanding overhang walls", "[SupportMaterial][Regression]")
+{
+    const bool independent = GENERATE(false, true);
+    const bool variable = GENERATE(false, true);
+    const double top_gap = 0.2;
+    const double object_height = variable ? 0.16 : 0.2;
+    const double effective_gap = independent ? top_gap : std::round(top_gap / object_height) * object_height;
+    TriangleMesh mesh = make_cube(40, 40, 2);
+    TriangleMesh overhang = make_pyramid(30, 6);
+    overhang.rotate_x(float(M_PI));
+    overhang.translate(20, 20, 7);
+    mesh.merge(overhang);
+
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "enable_support",                  1 },
+        { "support_type",                    "normal(auto)" },
+        { "layer_height",                    0.2 },
+        { "initial_layer_print_height",      0.2 },
+        { "independent_support_layer_height", independent },
+        { "support_on_build_plate_only",     0 },
+        { "support_top_z_distance",          top_gap },
+        { "support_bottom_z_distance",       0.2 },
+        { "support_object_xy_distance",      0.35 },
+        { "support_interface_top_layers",    2 },
+        { "support_interface_bottom_layers", 0 },
+        { "thick_bridges",                   false },
+    });
+    Print print;
+    Model model;
+    init_print({ mesh }, print, model, config);
+    if (variable) {
+        model.objects.front()->layer_height_profile.set(std::vector<coordf_t>{
+            0.0, 0.2, 1.6, 0.2, 1.6, object_height, 7.0, object_height,
+        });
+        print.apply(model, config);
+    }
+    print.process();
+    const PrintObject &object = *print.objects().front();
+    size_t checked_layers = 0;
+    for (const SupportLayer *support : object.support_layers()) {
+        if (support->print_z <= 3.0 || support->print_z >= 6.5)
+            continue;
+        Polygons footprint;
+        const ExtrusionEntityCollection fills = support->support_fills.flatten();
+        for (const ExtrusionEntity *entity : fills.entities)
+            if (entity->role() == erSupportMaterialInterface)
+                entity->polygons_covered_by_width(footprint, 0.f);
+        if (footprint.empty())
+            continue;
+        for (const Layer *layer : object.layers()) {
+            if (layer->bottom_z() >= support->print_z - EPSILON &&
+                layer->bottom_z() < support->print_z + effective_gap - EPSILON) {
+                ++checked_layers;
+                CAPTURE(independent, variable, support->print_z, layer->bottom_z(), effective_gap);
+                REQUIRE(intersection(footprint, to_polygons(layer->lslices)).empty());
+            }
+        }
+    }
+    REQUIRE(checked_layers > 0);
+}
+
+TEST_CASE("Top support interfaces keep clearance when clamped to the first layer", "[SupportMaterial][Regression]")
+{
+    TriangleMesh mesh = make_pyramid(30, 6);
+    mesh.rotate_x(float(M_PI));
+    mesh.translate(15, 15, 6);
+    Print print;
+    init_and_process_print({ mesh }, print, {
+        { "enable_support",                  1 },
+        { "support_type",                    "normal(auto)" },
+        { "layer_height",                    0.28 },
+        { "initial_layer_print_height",      0.2 },
+        { "independent_support_layer_height", false },
+        { "support_top_z_distance",          0.2 },
+        { "support_object_xy_distance",      0.35 },
+        { "support_interface_top_layers",    2 },
+        { "support_interface_bottom_layers", 0 },
+        { "thick_bridges",                   false },
+    });
+    const PrintObject &object = *print.objects().front();
+    REQUIRE(!object.support_layers().empty());
+    const SupportLayer &first = *object.support_layers().front();
+    REQUIRE_THAT(first.print_z, Catch::Matchers::WithinAbs(0.2, EPSILON));
+    REQUIRE(object.layers().size() > 1);
+    Polygons footprint;
+    const ExtrusionEntityCollection fills = first.support_fills.flatten();
+    for (const ExtrusionEntity *entity : fills.entities)
+        if (entity->role() == erSupportMaterialInterface)
+            entity->polygons_covered_by_width(footprint, 0.f);
+    REQUIRE(intersection(footprint, to_polygons(object.layers()[1]->lslices)).empty());
 }
 
 TEST_CASE("Three raft layers are created", "[SupportMaterial]")
@@ -259,6 +466,36 @@ TEST_CASE("Support G-code emission survives a second slice in the same process",
     REQUIRE(! layers_with_role(second, "support").empty());
 }
 
+TEST_CASE("Build-plate-only support excludes a support enforcer on the model", "[SupportMaterial][Regression]")
+{
+    const bool build_plate_only = GENERATE(false, true);
+    CAPTURE(build_plate_only);
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "enable_support",              1 },
+        { "support_type",                "normal(manual)" },
+        { "support_on_build_plate_only", build_plate_only },
+        { "layer_height",                0.2 },
+    });
+
+    Print print;
+    Model model;
+    init_print({ support_capital() }, print, model, config, nullptr, false);
+
+    // This enforcer is under the cap but above the broad printed base. Without
+    // the build-plate restriction it creates support that starts on the base.
+    TriangleMesh enforcer = make_cube(4, 4, 4);
+    enforcer.translate(4, 4, 10);
+    model.objects.front()->add_volume(std::move(enforcer), ModelVolumeType::SUPPORT_ENFORCER);
+    print.apply(model, config);
+    print.process();
+
+    bool has_support = false;
+    for (const SupportLayer *layer : print.objects().front()->support_layers())
+        has_support |= !layer->support_fills.entities.empty();
+    REQUIRE(has_support == !build_plate_only);
+}
+
 // The contact layer counts toward the configured interface layer count, so N configured top
 // interface layers produce exactly N interface layers, not N+1.
 TEST_CASE("Support top interface layer count matches the configured value", "[SupportMaterial]")
@@ -308,6 +545,108 @@ TEST_CASE("Bottom interface layer count matches its setting with top interface o
     const int bottom = GENERATE(1, 3, 6);
     CAPTURE(bottom);
     REQUIRE(tunnel_interface_layers(support_tunnel(), 0, bottom) == size_t(bottom));
+}
+
+TEST_CASE("Bottom support interfaces survive a zero contact gap", "[SupportMaterial][Regression]")
+{
+    const bool independent = GENERATE(false, true);
+    const double top_gap = GENERATE(0.0, 0.2);
+    CAPTURE(independent, top_gap);
+    const std::string g = slice({ support_tunnel() }, {
+        { "enable_support",                  1 },
+        { "support_type",                    "normal(auto)" },
+        { "layer_height",                    0.2 },
+        { "initial_layer_print_height",      0.2 },
+        { "independent_support_layer_height", independent },
+        { "support_on_build_plate_only",     0 },
+        { "support_top_z_distance",          top_gap },
+        { "support_bottom_z_distance",       0.0 },
+        { "support_interface_top_layers",    0 },
+        { "support_interface_bottom_layers", 2 },
+    });
+    REQUIRE(support_base_layer_count(g) > 0);
+    REQUIRE(support_interface_layer_count(g) == 2);
+}
+
+TEST_CASE("Synchronized bottom support interfaces survive a rounded variable layer gap", "[SupportMaterial][Regression]")
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "enable_support",                  1 },
+        { "support_type",                    "normal(auto)" },
+        { "layer_height",                    0.2 },
+        { "initial_layer_print_height",      0.2 },
+        { "independent_support_layer_height", false },
+        { "support_on_build_plate_only",     0 },
+        { "support_top_z_distance",          0.2 },
+        { "support_bottom_z_distance",       0.2 },
+        { "support_interface_top_layers",    0 },
+        { "support_interface_bottom_layers", 2 },
+        { "gcode_comments",                  true },
+    });
+    Print print;
+    Model model;
+    init_print({ support_capital() }, print, model, config);
+    // The first layer above the 2 mm base is 0.16 mm high, so a synchronized
+    // 0.2 mm gap rounds down and must still exclude the supporting surface.
+    model.objects.front()->layer_height_profile.set(std::vector<coordf_t>{
+        0.0, 0.2, 2.0, 0.2, 2.0, 0.16, 2.16, 0.16, 2.16, 0.2, 14.0, 0.2,
+    });
+    print.apply(model, config);
+    const std::string g = gcode(print);
+    const auto &layers = print.objects().front()->layers();
+    REQUIRE(std::any_of(layers.begin(), layers.end(), [](const Layer *layer) {
+        return std::abs(layer->print_z - 2.16) < EPSILON;
+    }));
+    REQUIRE(support_interface_layer_count(g) == 2);
+}
+
+TEST_CASE("Bottom support interfaces keep clearance from expanding overhang walls", "[SupportMaterial][Regression]")
+{
+    TriangleMesh mesh = make_cube(40, 40, 2);
+    TriangleMesh overhang = make_pyramid(30, 6);
+    overhang.rotate_x(float(M_PI));
+    overhang.translate(20, 20, 7);
+    mesh.merge(overhang);
+
+    Print print;
+    init_and_process_print({ mesh }, print, {
+        { "enable_support",                  1 },
+        { "support_type",                    "normal(auto)" },
+        { "layer_height",                    0.2 },
+        { "initial_layer_print_height",      0.2 },
+        { "independent_support_layer_height", true },
+        { "support_on_build_plate_only",     0 },
+        { "support_top_z_distance",          0.2 },
+        { "support_bottom_z_distance",       0.2 },
+        { "support_object_xy_distance",      0.35 },
+        { "support_interface_top_layers",    0 },
+        { "support_interface_bottom_layers", 2 },
+    });
+    const PrintObject &object = *print.objects().front();
+    size_t interface_layers = 0;
+    size_t checked_layers = 0;
+    for (const SupportLayer *support : object.support_layers()) {
+        if (support->print_z <= 2.0 || support->print_z > 3.0)
+            continue;
+        Polygons interface_polygons;
+        const ExtrusionEntityCollection fills = support->support_fills.flatten();
+        for (const ExtrusionEntity *entity : fills.entities)
+            if (entity->role() == erSupportMaterialInterface)
+                entity->polygons_covered_by_width(interface_polygons, 0.f);
+        if (interface_polygons.empty())
+            continue;
+        ++interface_layers;
+        for (const Layer *layer : object.layers()) {
+            if (layer->bottom_z() < support->print_z - EPSILON && layer->print_z >= support->print_z - EPSILON) {
+                ++checked_layers;
+                CAPTURE(support->print_z);
+                REQUIRE(intersection(interface_polygons, to_polygons(layer->lslices)).empty());
+            }
+        }
+    }
+    REQUIRE(interface_layers > 0);
+    REQUIRE(checked_layers == interface_layers);
 }
 
 // support_interface_bottom_layers = -1 means "same as top".
