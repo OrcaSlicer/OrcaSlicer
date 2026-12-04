@@ -13391,13 +13391,18 @@ void GLCanvas3D::_render_preview_cut_rows(ImGuiWrapper& imgui)
             ImGui::SetNextItemWidth(imgui.scaled(8.f));
             const std::string id = std::string("##preview_cut_Z") + (side == 0 ? "_min" : "_max");
             bool moved = imgui.bbl_slider_float_style(id, &bounds[side], lo, hi, "%.2f mm", 1.0f, true);
+            // the mouse wheel moves the bound by one layer, as the layers slider does
+            int wheel_step = 0;
             if (ImGui::IsItemHovered() && ImGui::GetIO().MouseWheel != 0.f) {
-                bounds[side] = std::clamp(bounds[side] + ImGui::GetIO().MouseWheel, lo, hi);
+                wheel_step = ImGui::GetIO().MouseWheel > 0.f ? 1 : -1;
                 moved = true;
             }
             if (moved) {
                 int lower  = side == 0 ? nearest_layer(bounds[0]) : layers_slider->GetLowerValue();
                 int higher = side == 1 ? nearest_layer(bounds[1]) : layers_slider->GetHigherValue();
+                if (wheel_step != 0) {
+                    (side == 0 ? lower : higher) = std::clamp((side == 0 ? layers_slider->GetLowerValue() : layers_slider->GetHigherValue()) + wheel_step, first, last);
+                }
                 if (lower > higher)
                     (side == 0 ? lower : higher) = (side == 0 ? higher : lower);
                 layers_slider->SetSelectionSpan(lower, higher);
