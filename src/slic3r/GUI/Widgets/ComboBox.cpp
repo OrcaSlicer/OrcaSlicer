@@ -377,6 +377,13 @@ void ComboBox::SetPrinterPopupItemLabel(unsigned int n, const wxString& label)
     drop.Invalidate();
 }
 
+void ComboBox::SetPrinterPopupItemDestination(unsigned int n, const std::string& destination)
+{
+    if (n >= items.size()) return;
+    items[n].printer_destination = destination;
+    drop.Invalidate();
+}
+
 wxBitmap ComboBox::GetItemBitmap(unsigned int n) { return items[n].icon; }
 
 void ComboBox::SetItemBitmap(unsigned int n, wxBitmap const &bitmap)

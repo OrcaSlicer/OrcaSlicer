@@ -3,12 +3,17 @@
 #include "Button.hpp"
 #include "TextInput.hpp"
 #include "slic3r/GUI/DesignTokens.hpp"
+#include "slic3r/GUI/GUI.hpp"
 #include "slic3r/GUI/Typography.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/GUI_Utils.hpp"
 #include "slic3r/GUI/I18N.hpp"
+#include "slic3r/GUI/ProductionFleet.hpp"
+#include "slic3r/GUI/format.hpp"
+#include "libslic3r/ProductionPlanning.hpp"
 #include "libslic3r/Utils.hpp"
 #include <wx/bitmap.h>
+#include <wx/colour.h>
 #include <wx/image.h>
 #include <wx/brush.h>
 #include <wx/control.h>
@@ -19,12 +24,18 @@
 #include <wx/scrolwin.h>
 #include <wx/sizer.h>
 #include <wx/textctrl.h>
+#include <wx/tokenzr.h>
+#include <wx/tooltip.h>
 #include <wx/timer.h>
 #include <wx/weakref.h>
 
 
 #include <cassert>
 #include <algorithm>
+#include <charconv>
+#include <map>
+#include <string>
+#include <system_error>
 #include <boost/date_time/posix_time/posix_time_types.hpp>
 #include <cstdio>
 #include "slic3r/GUI/Widgets/PopupWindow.hpp"
@@ -50,7 +61,51 @@
 #include <set>
 #include "slic3r/GUI/Widgets/StateColor.hpp"
 #include "slic3r/GUI/Widgets/StateHandler.hpp"
+#include "slic3r/GUI/PrinterScanDialog.hpp"
 #include "slic3r/GUI/wxExtensions.hpp"
+
+namespace {
+// Approximate names are for searching and tooltips. The swatch uses the reported RGB.
+wxString filament_color_name(const wxColour& color)
+{
+    const auto hsv = wxImage::RGBtoHSV(wxImage::RGBValue(color.Red(), color.Green(), color.Blue()));
+    if (hsv.value < 0.19) return _L("Black");
+    if (hsv.saturation < 0.16) return hsv.value > 0.87 ? _L("White") : _L("Gray");
+    const double hue = hsv.hue * 360;
+    if ((hue >= 330 || hue < 20) && hsv.value > 0.72 && hsv.saturation < 0.65) return _L("Pink");
+    if (hue < 14 || hue >= 345) return _L("Red");
+    if (hue < 52 && hsv.value < 0.66) return _L("Brown");
+    if (hue < 44) return _L("Orange");
+    if (hue < 68) return _L("Yellow");
+    if (hue < 160) return _L("Green");
+    if (hue < 195) return _L("Cyan");
+    if (hue < 255) return _L("Blue");
+    if (hue < 315) return _L("Purple");
+    return _L("Pink");
+}
+
+std::pair<wxString, wxString> filament_location(const std::string& slot)
+{
+    const auto colon = slot.find(':');
+    if (colon == std::string::npos) return {};
+    const auto* end = slot.data() + slot.size();
+    unsigned position = 0;
+    const auto parsed = std::from_chars(slot.data() + colon + 1, end, position);
+    if (parsed.ec != std::errc() || parsed.ptr != end) return {};
+    const auto source = slot.substr(0, colon);
+    using Slic3r::GUI::format_wxstr;
+    if (source == "external") return {_L("External spool"), position == 254 ? "2" : "1"};
+    if (source == "tool") return {{}, format_wxstr(_L("Tool %1%"), position + 1)};
+    if (source == "gate") return {_L("MMU"), format_wxstr(_L("Slot %1%"), position + 1)};
+    if (source == "slot") return {format_wxstr(_L("Box %1%"), position / 4 + 1), format_wxstr(_L("Slot %1%"), position % 4 + 1)};
+    if (source == "cfs") return {format_wxstr(_L("CFS %1%"), position / 4 + 1), format_wxstr(_L("Slot %1%"), position % 4 + 1)};
+    unsigned feeder = 0;
+    const auto id = std::from_chars(slot.data(), slot.data() + colon, feeder);
+    if (id.ec != std::errc() || id.ptr != slot.data() + colon) return {};
+    const wxString group = feeder >= 128 ? format_wxstr(_L("AMS HT %1%"), feeder - 127) : format_wxstr(_L("AMS %1%"), feeder + 1);
+    return {group, format_wxstr(_L("Slot %1%"), position + 1)};
+}
+} // namespace
 
 // A transient popup cannot reliably take typing focus: macOS shows a non-activating
 // panel and GTK maps an unmanaged window under pointer grabs. A frameless modeless
@@ -60,22 +115,52 @@
 // the dialog may not sit directly beside its anchor.
 class PrinterDropDownDialog final : public Slic3r::GUI::DPIDialog
 {
-    struct Row { int index; wxString heading; bool disclosure = false; };
+    struct Filament {
+        wxColour color;
+        wxString material;
+        wxString color_name;
+        wxString search;
+        wxString group;
+        wxString location;
+        bool operator==(const Filament& other) const
+        {
+            return color == other.color && material == other.material && group == other.group && location == other.location;
+        }
+    };
+    struct Row {
+        int index;
+        wxString heading;
+        bool disclosure = false;
+        int filament = -1;
+        std::vector<int> preview;
+    };
+    struct PreviewLayout {
+        std::vector<wxRect> swatches;
+        wxRect more;
+        wxString more_label;
+    };
     DropDown* m_owner;
     wxWeakRef<wxWindow> m_frame;
     TextInput* m_search;
     wxScrolledWindow* m_list;
     Button* m_clear;
+    Button* m_back;
     Button* m_edit;
     Button* m_manage;
+    Button* m_fleet;
     std::vector<Row> m_rows;
+    std::map<std::string, std::vector<Filament>> m_filaments;
+    std::string m_detail_destination;
+    wxString m_detail_title;
+    wxString m_printer_query;
+    int m_printer_scroll = 0;
+    int m_printer_active = -1;
     int m_active = -1;
     int m_hover = -1;
     bool m_opening = false;
     bool m_dismissing = false;
     bool m_profiles_expanded = false;
-    // Status providers read cached state and send no change notification, so an
-    // open list repaints once a second while any row reports a status.
+    // Cached status and filament reports can change while the picker is open.
     wxTimer m_status_timer;
     // Resolved once per theme or DPI change instead of for every painted row.
     wxFont m_body_font;
@@ -86,7 +171,111 @@ class PrinterDropDownDialog final : public Slic3r::GUI::DPIDialog
     {
         return wxColour(Slic3r::GUI::DesignSystem::color_hex(role, Slic3r::GUI::wxGetApp().dark_mode()));
     }
-    int height(const Row& row) const { return FromDIP(row.disclosure ? 38 : row.index < 0 ? 28 : 54); }
+    int height(const Row& row) const
+    {
+        if (row.filament >= 0) return FromDIP(30);
+        if (row.disclosure) return FromDIP(38);
+        if (row.index < 0) return FromDIP(28);
+        return FromDIP(row.preview.empty() ? 54 : 72);
+    }
+    const std::vector<Filament>& filaments(const std::string& destination) const
+    {
+        static const std::vector<Filament> empty;
+        const auto found = m_filaments.find(destination);
+        return found == m_filaments.end() ? empty : found->second;
+    }
+    bool read_filaments()
+    {
+        std::map<std::string, std::vector<Filament>> reports;
+        for (const auto& printer : Slic3r::GUI::production_printers()) {
+            if (!printer.connected || printer.destination.empty() || printer.filaments.empty()) continue;
+            auto& slots = reports[printer.destination];
+            for (const auto& slot : printer.filaments) {
+                const wxColour swatch(Slic3r::GUI::from_u8(slot.color));
+                const wxString material = Slic3r::GUI::from_u8(slot.material);
+                const wxString name = filament_color_name(swatch);
+                const auto [group, location] = filament_location(slot.slot);
+                wxString search = swatch.GetAsString(wxC2S_HTML_SYNTAX) + " " + name + " " + material;
+                if (name == _L("Gray")) search += " " + _L("Grey");
+                slots.push_back({swatch, material, name, search.Lower(), group, location});
+            }
+        }
+        if (reports == m_filaments) return false;
+        m_filaments = std::move(reports);
+        return true;
+    }
+    PreviewLayout preview_layout(const Row& row, int y, int width) const
+    {
+        const auto& item = m_owner->items[row.index];
+        const auto& slots = filaments(item.printer_destination);
+        const int left = FromDIP(item.icon.IsOk() ? 60 : 10);
+        const int right = width - FromDIP(item.action_icon.IsOk() ? 60 : 30);
+        const int gap = FromDIP(8);
+        constexpr int max_visible = 2;
+        const int wanted = std::min(max_visible, int(row.preview.size()));
+        const auto more_label = [&](int count) { return Slic3r::GUI::format_wxstr(_L("+%1% more"), slots.size() - count); };
+        PreviewLayout layout;
+        const auto measure = [&](const wxString& text) {
+            int width = 0;
+            m_list->GetTextExtent(text, &width, nullptr, nullptr, nullptr, &m_caption_font);
+            return width;
+        };
+        int more_width = wanted < int(slots.size()) ? measure(more_label(wanted)) + gap : 0;
+        int count = wanted;
+        if (count == 2 && right - left - more_width < FromDIP(106)) {
+            count = 1;
+            more_width = measure(more_label(count)) + gap;
+        }
+        const int cell = std::max(FromDIP(24), (right - left - more_width) / std::max(1, count));
+        int x = left;
+        for (int i = 0; i < count; ++i) {
+            const int desired = FromDIP(16) + measure(slots[row.preview[i]].material) + gap;
+            const int room = right - more_width - x - (count - i - 1) * cell;
+            const int swatch_width = std::min(desired, std::max(FromDIP(16), room));
+            layout.swatches.emplace_back(x, y + FromDIP(47), swatch_width, FromDIP(22));
+            x += swatch_width;
+        }
+        if (count < int(slots.size())) {
+            layout.more_label = more_label(count);
+            layout.more = {x, y + FromDIP(47), std::max(0, std::min(more_width, right - x)), FromDIP(22)};
+        }
+        return layout;
+    }
+    void paint_filament(wxDC& dc, const Filament& filament, const wxRect& bounds)
+    {
+        using namespace Slic3r::GUI::DesignSystem;
+        dc.SetBrush(wxBrush(filament.color));
+        dc.SetPen(wxPen(color(ColorRole::InkMuted), FromDIP(1)));
+        dc.DrawCircle(bounds.x + FromDIP(5), bounds.y + bounds.height / 2, FromDIP(5));
+        const int inset = FromDIP(15);
+        const wxString label = wxControl::Ellipsize(filament.material, dc, wxELLIPSIZE_END, std::max(1, bounds.width - inset));
+        dc.DrawText(label, bounds.x + inset, bounds.y + (bounds.height - dc.GetCharHeight()) / 2);
+    }
+    wxString filament_tip(const Filament& filament) const
+    {
+        return Slic3r::GUI::format_wxstr(_L_CONTEXT("%1% %2%", "Color and filament type"), filament.color_name, filament.material)
+            + " · " + filament.color.GetAsString(wxC2S_HTML_SYNTAX);
+    }
+    wxString tip_at(int row, const wxPoint& point)
+    {
+        if (row < 0) return {};
+        const auto& entry = m_rows[row];
+        if (entry.filament >= 0) return filament_tip(filaments(m_detail_destination)[entry.filament]);
+        if (entry.index < 0) return {};
+        const auto& item = m_owner->items[entry.index];
+        if (!entry.preview.empty()) {
+            const auto pos = m_list->CalcUnscrolledPosition(point);
+            const int top = row_y(row);
+            if (pos.y >= top + FromDIP(47) && pos.y < top + height(entry)) {
+                const auto layout = preview_layout(entry, top, m_list->GetClientSize().x);
+                if (layout.more.Contains(pos)) return _L("View loaded filament");
+                const auto& slots = filaments(item.printer_destination);
+                for (size_t i = 0; i < layout.swatches.size(); ++i)
+                    if (layout.swatches[i].Contains(pos)) return filament_tip(slots[entry.preview[i]]);
+            }
+        }
+        return item.status_provider ? item.text + "\n" + item.status_provider().subtitle : item.tip;
+    }
     int row_y(int row) const
     {
         int y = 0;
@@ -96,7 +285,7 @@ class PrinterDropDownDialog final : public Slic3r::GUI::DPIDialog
     bool selectable(int row) const
     {
         return m_owner && row >= 0 && row < int(m_rows.size()) &&
-               (m_rows[row].disclosure || (m_rows[row].index >= 0 &&
+               (m_rows[row].filament >= 0 || m_rows[row].disclosure || (m_rows[row].index >= 0 &&
                 !(m_owner->items[m_rows[row].index].style & (DD_ITEM_STYLE_DISABLED | DD_ITEM_STYLE_SPLIT_ITEM))));
     }
     int hit(const wxPoint& point) const
@@ -127,6 +316,8 @@ class PrinterDropDownDialog final : public Slic3r::GUI::DPIDialog
             candidate = (candidate + direction + int(m_rows.size())) % int(m_rows.size());
             if (selectable(candidate)) {
                 m_active = candidate;
+                const int filament = m_rows[candidate].filament;
+                if (filament >= 0) m_list->SetName(filament_tip(filaments(m_detail_destination)[filament]));
                 ensure_visible();
                 m_list->Refresh();
                 return;
@@ -136,6 +327,7 @@ class PrinterDropDownDialog final : public Slic3r::GUI::DPIDialog
     void choose(int row, bool action = false)
     {
         if (!selectable(row)) return;
+        if (m_rows[row].filament >= 0) return;
         if (m_rows[row].disclosure) {
             // Re-layout after the input handler returns, keeping this popup open.
             CallAfter([this] {
@@ -175,6 +367,40 @@ class PrinterDropDownDialog final : public Slic3r::GUI::DPIDialog
                 owner->printer_popup->rebuild();
         });
     }
+    void open_filaments(int row)
+    {
+        if (row < 0 || m_rows[row].preview.empty()) return;
+        const auto& item = m_owner->items[m_rows[row].index];
+        m_detail_destination = item.printer_destination;
+        m_detail_title = item.popup_label.empty() ? item.text : item.popup_label;
+        m_printer_query = m_search->GetTextCtrl()->GetValue();
+        m_printer_scroll = m_list->GetViewStart().y;
+        m_printer_active = m_rows[row].index;
+        m_search->GetTextCtrl()->ChangeValue("");
+        update_search_prompt();
+        m_active = -1;
+        rebuild();
+        m_list->Scroll(0, 0);
+        m_search->GetTextCtrl()->SetFocus();
+    }
+    void close_filaments()
+    {
+        m_detail_destination.clear();
+        m_search->GetTextCtrl()->ChangeValue(m_printer_query);
+        update_search_prompt();
+        rebuild(true, m_printer_active);
+        m_list->Scroll(0, m_printer_scroll);
+        ensure_visible();
+        m_search->GetTextCtrl()->SetFocus();
+    }
+    void update_search_prompt()
+    {
+        const bool detail = !m_detail_destination.empty();
+        auto* search = m_search->GetTextCtrl();
+        search->SetHint(detail ? _L("Find filament…") : _L("Find a printer or filament…"));
+        search->SetName(detail ? _L("Find filament") : _L("Find a printer or filament"));
+        m_list->SetName(detail ? _L("Loaded filament") : _L("Choose printer"));
+    }
     void footer(bool edit)
     {
         if (!m_owner) return;
@@ -190,13 +416,21 @@ class PrinterDropDownDialog final : public Slic3r::GUI::DPIDialog
         if (event.HasAnyModifiers()) { event.Skip(); return; }
         const bool list_focus = wxWindow::FindFocus() == m_search->GetTextCtrl() || wxWindow::FindFocus() == m_list;
         switch (event.GetKeyCode()) {
-        case WXK_ESCAPE: dismiss(true); return;
+        case WXK_ESCAPE:
+            if (!m_detail_destination.empty()) close_filaments();
+            else dismiss(true);
+            return;
         case WXK_DOWN: if (list_focus) { step(1); return; } break;
         case WXK_UP: if (list_focus) { step(-1); return; } break;
         case WXK_LEFT:
         case WXK_RIGHT:
             if (list_focus && m_active >= 0 && m_rows[m_active].disclosure) {
                 if (m_profiles_expanded != (event.GetKeyCode() == WXK_RIGHT)) choose(m_active);
+                return;
+            }
+            if (wxWindow::FindFocus() == m_list && m_active >= 0 && !m_rows[m_active].preview.empty() &&
+                event.GetKeyCode() == WXK_RIGHT) {
+                open_filaments(m_active);
                 return;
             }
             break;
@@ -239,6 +473,24 @@ class PrinterDropDownDialog final : public Slic3r::GUI::DPIDialog
             const Row& row = m_rows[r];
             if (y > visible_bottom) break;
             if (y + height(row) < visible_top) { y += height(row); continue; }
+            if (row.filament >= 0) {
+                const auto& slot = filaments(m_detail_destination)[row.filament];
+                if (r == m_active || r == m_hover) {
+                    dc.SetPen(r == m_active ? wxPen(color(ColorRole::Focus), FromDIP(1)) : *wxTRANSPARENT_PEN);
+                    dc.SetBrush(wxBrush(color(ColorRole::SurfaceHover)));
+                    dc.DrawRoundedRectangle(FromDIP(1), y + FromDIP(1), width - FromDIP(2), height(row) - FromDIP(2), FromDIP(6));
+                }
+                dc.SetFont(m_caption_font);
+                dc.SetTextForeground(color(ColorRole::InkMuted));
+                const int left = FromDIP(12);
+                const int location_width = FromDIP(78);
+                dc.DrawText(wxControl::Ellipsize(slot.location, dc, wxELLIPSIZE_END, location_width - FromDIP(8)),
+                            left, y + (height(row) - dc.GetCharHeight()) / 2);
+                dc.SetTextForeground(color(ColorRole::Ink));
+                paint_filament(dc, slot, {left + location_width, y, width - left - location_width - FromDIP(12), height(row)});
+                y += height(row);
+                continue;
+            }
             if (row.index < 0) {
                 if (row.disclosure) {
                     dc.SetPen(wxPen(color(r == m_active ? ColorRole::Focus : ColorRole::Line), FromDIP(1)));
@@ -309,6 +561,24 @@ class PrinterDropDownDialog final : public Slic3r::GUI::DPIDialog
                 dc.SetTextForeground(selected ? ink : color(disabled ? ColorRole::InkDisabled : ColorRole::InkMuted));
                 dc.DrawText(wxControl::Ellipsize(subtitle, dc, wxELLIPSIZE_END, std::max(1, width - subtitle_left - right)), subtitle_left, y + FromDIP(30));
             }
+            if (!row.preview.empty()) {
+                const auto layout = preview_layout(row, y, width);
+                const auto& slots = filaments(item.printer_destination);
+                dc.SetFont(m_caption_font);
+                dc.SetTextForeground(selected ? ink : color(ColorRole::Ink));
+                for (size_t i = 0; i < layout.swatches.size(); ++i)
+                    paint_filament(dc, slots[row.preview[i]], layout.swatches[i]);
+                if (!layout.more.IsEmpty()) {
+                    const wxColour link = color(ColorRole::AccentInk);
+                    const wxString label = wxControl::Ellipsize(layout.more_label, dc, wxELLIPSIZE_END, layout.more.width);
+                    const int top = layout.more.y + (layout.more.height - dc.GetCharHeight()) / 2;
+                    dc.SetTextForeground(link);
+                    dc.DrawText(label, layout.more.x, top);
+                    dc.SetPen(wxPen(link, FromDIP(1)));
+                    const int baseline = top + dc.GetCharHeight() - FromDIP(1);
+                    dc.DrawLine(layout.more.x, baseline, layout.more.x + dc.GetTextExtent(label).x, baseline);
+                }
+            }
             if (selected) {
                 const int x = width - FromDIP(item.action_icon.IsOk() ? 46 : 18), mid = y + height(row) / 2;
                 dc.SetPen(wxPen(ink, FromDIP(2)));
@@ -344,6 +614,7 @@ class PrinterDropDownDialog final : public Slic3r::GUI::DPIDialog
         m_search->SetIcon_1(icon("search"));
         m_edit->SetIcon(icon("settings-2"));
         m_manage->SetIcon(icon("sliders-horizontal"));
+        m_fleet->SetIcon(icon("printer"));
         SetBackgroundColour(raised);
         m_list->SetBackgroundColour(raised);
         StateColor bg(raised), ink(color(ColorRole::Ink));
@@ -356,7 +627,7 @@ class PrinterDropDownDialog final : public Slic3r::GUI::DPIDialog
         m_search->GetTextCtrl()->SetBackgroundColour(raised);
         m_search->GetTextCtrl()->SetForegroundColour(color(ColorRole::Ink));
         m_search->SetFont(m_body_font);
-        for (Button* button : {m_clear, m_edit, m_manage}) {
+        for (Button* button : {m_back, m_clear, m_fleet, m_edit, m_manage}) {
             StateColor background(std::make_pair(color(ColorRole::SurfaceHover), int(StateColor::Hovered)),
                                   std::make_pair(raised, int(StateColor::Normal)));
             background = StateColor::resolved(background);
@@ -387,25 +658,31 @@ public:
     {
         m_status_timer.SetOwner(this);
         Bind(wxEVT_TIMER, [this](wxTimerEvent&) {
-            if (m_owner && IsShown() && !Slic3r::GUI::wxGetApp().is_closing()) m_list->Refresh();
+            if (!m_owner || !IsShown() || Slic3r::GUI::wxGetApp().is_closing()) return;
+            if (read_filaments()) rebuild(false);
+            else m_list->Refresh();
         }, m_status_timer.GetId());
         SetBackgroundStyle(wxBG_STYLE_PAINT);
         SetBackgroundColour(color(Slic3r::GUI::DesignSystem::ColorRole::SurfaceRaised));
         auto* layout = new wxBoxSizer(wxVERTICAL);
+        m_back = new Button(this, _L("Back to printers"));
+        m_back->SetStyle(ButtonStyle::Regular, ButtonType::Expanded);
+        m_back->SetCenter(false);
+        layout->Add(m_back, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(8));
+        m_back->Hide();
         m_search = new TextInput(this, "", "", "", wxDefaultPosition, FromDIP(wxSize(280, 36)), wxTE_PROCESS_ENTER);
         m_search->SetSidebarStyle();
-        m_search->GetTextCtrl()->SetHint(_L("Find a printer…"));
-        m_search->GetTextCtrl()->SetName(_L("Find a printer"));
         layout->Add(m_search, 0, wxEXPAND | wxALL, FromDIP(8));
         m_list = new wxScrolledWindow(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxBORDER_NONE | wxVSCROLL);
         m_list->SetBackgroundStyle(wxBG_STYLE_PAINT);
         m_list->SetScrollRate(0, FromDIP(4));
-        m_list->SetName(_L("Choose printer"));
+        update_search_prompt();
         layout->Add(m_list, 1, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(8));
         m_clear = new Button(this, _L("Clear search"));
         m_edit = new Button(this, _L("Edit profile…"));
         m_manage = new Button(this, _L("Add/remove profiles…"));
-        for (Button* button : {m_clear, m_edit, m_manage}) {
+        m_fleet = new Button(this, _L("Manage printers…"));
+        for (Button* button : {m_clear, m_fleet, m_edit, m_manage}) {
             button->SetStyle(ButtonStyle::Regular, ButtonType::Expanded);
             button->SetCenter(false);
             layout->Add(button, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(8));
@@ -435,15 +712,15 @@ public:
         m_list->Bind(wxEVT_MOTION, [this](wxMouseEvent& event) {
             if (!m_owner || !IsShown()) { event.Skip(); return; }
             const int row = hit(event.GetPosition());
-            if (row != m_hover) {
-                m_hover = selectable(row) ? row : -1;
-                if (row >= 0 && m_rows[row].index >= 0) {
-                    const auto& item = m_owner->items[m_rows[row].index];
-                    const wxString tip = item.status_provider ? item.text + "\n" + item.status_provider().subtitle : item.tip;
-                    if (!tip.empty()) m_list->SetToolTip(tip);
-                    else m_list->UnsetToolTip();
-                } else m_list->UnsetToolTip();
+            const int hover = selectable(row) ? row : -1;
+            if (hover != m_hover) {
+                m_hover = hover;
                 m_list->Refresh();
+            }
+            const wxString tip = tip_at(row, event.GetPosition());
+            if (const auto* tooltip = m_list->GetToolTip(); !tooltip || tip != tooltip->GetTip()) {
+                if (!tip.empty()) m_list->SetToolTip(tip);
+                else if (tooltip) m_list->UnsetToolTip();
             }
             event.Skip();
         });
@@ -451,14 +728,28 @@ public:
         m_list->Bind(wxEVT_LEFT_UP, [this](wxMouseEvent& event) {
             if (!IsShown() || !m_owner) { event.Skip(); return; }
             const int row = hit(event.GetPosition());
-            if (selectable(row)) {
+            if (row >= 0 && !m_rows[row].preview.empty() &&
+                preview_layout(m_rows[row], row_y(row), m_list->GetClientSize().x).more.Contains(m_list->CalcUnscrolledPosition(event.GetPosition()))) {
+                open_filaments(row);
+            } else if (row >= 0 && m_rows[row].filament >= 0) {
+                m_active = row;
+                m_list->SetName(filament_tip(filaments(m_detail_destination)[m_rows[row].filament]));
+                m_list->SetFocus();
+                m_list->Refresh();
+            } else if (selectable(row)) {
                 const bool action = !m_rows[row].disclosure && m_owner->items[m_rows[row].index].action_icon.IsOk() &&
                     event.GetX() >= m_list->GetClientSize().x - FromDIP(40);
                 choose(row, action);
             }
             event.Skip();
         });
+        m_back->Bind(wxEVT_BUTTON, [this](wxCommandEvent& event) { close_filaments(); event.Skip(); });
         m_clear->Bind(wxEVT_BUTTON, [this](wxCommandEvent& event) { m_search->GetTextCtrl()->SetValue(""); m_search->GetTextCtrl()->SetFocus(); event.Skip(); });
+        m_fleet->Bind(wxEVT_BUTTON, [this](wxCommandEvent& event) {
+            event.Skip();
+            dismiss(false);
+            Slic3r::GUI::wxGetApp().CallAfter([] { Slic3r::GUI::open_printer_devices(); });
+        });
         m_edit->Bind(wxEVT_BUTTON, [this](wxCommandEvent& event) { footer(true); event.Skip(); });
         m_manage->Bind(wxEVT_BUTTON, [this](wxCommandEvent& event) { footer(false); event.Skip(); });
         m_frame = wxGetTopLevelParent(owner->GetParent());
@@ -499,48 +790,81 @@ public:
         if (m_owner) m_owner->OnDismiss();
         if (focus && opener && !opener->IsBeingDeleted() && opener->IsShownOnScreen()) opener->SetFocus();
     }
-    void rebuild()
+    void rebuild(bool size_popup = true, int restore_index = -1)
     {
         if (!m_owner) return;
         const wxString query = m_search->GetTextCtrl()->GetValue().Lower().Strip(wxString::both);
-        const int old_index = m_active >= 0 && m_active < int(m_rows.size()) ? m_rows[m_active].index : m_owner->selection;
+        std::vector<wxString> terms;
+        for (wxStringTokenizer tokenizer(query); tokenizer.HasMoreTokens();) terms.push_back(tokenizer.GetNextToken());
+        const auto matches = [&](const Filament& slot) {
+            return std::all_of(terms.begin(), terms.end(), [&](const auto& term) { return slot.search.Contains(term); });
+        };
+        const bool detail = !m_detail_destination.empty();
+        const int old_index = restore_index >= 0 ? restore_index :
+            (m_active >= 0 && m_active < int(m_rows.size()) ? m_rows[m_active].index : m_owner->selection);
+        const int old_filament = m_active >= 0 && m_active < int(m_rows.size()) ? m_rows[m_active].filament : -1;
         m_rows.clear(); m_active = m_hover = -1;
-        wxString pending_heading, last_group;
+        m_list->UnsetToolTip();
         bool profiles = false;
-        int visible_choices = 0;
-        for (int i = 0; i < int(m_owner->items.size()); ++i) {
-            const auto& item = m_owner->items[i];
-            if (i == m_owner->printer_footer_index) continue;
-            if (item.style & DD_ITEM_STYLE_COLLAPSIBLE) {
-                if (visible_choices == 0) {
-                    if (!pending_heading.empty()) m_rows.push_back({-1, pending_heading});
-                    m_rows.push_back({-1, query.empty() ? _L("No saved printers yet.") : _L("No printers match your search.")});
+        if (detail) {
+            m_rows.push_back({-1, m_detail_title});
+            const auto& slots = filaments(m_detail_destination);
+            wxString last_group;
+            for (int i = 0; i < int(slots.size()); ++i) {
+                const auto& slot = slots[i];
+                if (!matches(slot)) continue;
+                if (!slot.group.empty() && slot.group != last_group) m_rows.push_back({-1, slot.group});
+                last_group = slot.group;
+                m_rows.push_back({-1, {}, false, i});
+                if (i == old_filament) m_active = int(m_rows.size()) - 1;
+            }
+            if (m_rows.size() == 1)
+                m_rows.push_back({-1, slots.empty() ? _L("Loaded filament is unavailable.") : _L("No filament matches your search.")});
+        } else {
+            wxString pending_heading, last_group;
+            int visible_choices = 0;
+            for (int i = 0; i < int(m_owner->items.size()); ++i) {
+                const auto& item = m_owner->items[i];
+                if (i == m_owner->printer_footer_index) continue;
+                if (item.style & DD_ITEM_STYLE_COLLAPSIBLE) {
+                    if (visible_choices == 0) {
+                        if (!pending_heading.empty()) m_rows.push_back({-1, pending_heading});
+                        m_rows.push_back({-1, query.empty() ? _L("No saved printers yet.") : _L("No printers match your search.")});
+                    }
+                    pending_heading.clear(); last_group.clear();
+                    m_rows.push_back({-1, item.text, true});
+                    profiles = true;
+                    continue;
                 }
-                pending_heading.clear(); last_group.clear();
-                m_rows.push_back({-1, item.text, true});
-                profiles = true;
-                continue;
+                if (profiles && !m_profiles_expanded) continue;
+                if (item.style & DD_ITEM_STYLE_SPLIT_ITEM) { pending_heading = item.text; continue; }
+                const auto& slots = filaments(item.printer_destination);
+                const wxString match = (item.text + " " + item.popup_label + " " + item.alias + " " + item.group_label + " " + item.text_static_tips).Lower();
+                if (!query.empty() && !match.Contains(query) && !std::any_of(slots.begin(), slots.end(), matches)) continue;
+                if (!pending_heading.empty()) { m_rows.push_back({-1, pending_heading}); pending_heading.clear(); last_group.clear(); }
+                if (!profiles && !item.group_label.empty() && item.group_key != last_group) {
+                    m_rows.push_back({-1, item.group_label}); last_group = item.group_key;
+                }
+                Row row{i, {}};
+                for (int slot = 0; slot < int(slots.size()); ++slot)
+                    if (matches(slots[slot])) row.preview.push_back(slot);
+                for (int slot = 0; slot < int(slots.size()); ++slot)
+                    if (!matches(slots[slot])) row.preview.push_back(slot);
+                m_rows.push_back(std::move(row));
+                ++visible_choices;
+                if (i == old_index) m_active = int(m_rows.size()) - 1;
             }
-            if (profiles && !m_profiles_expanded) continue;
-            if (item.style & DD_ITEM_STYLE_SPLIT_ITEM) { pending_heading = item.text; continue; }
-            const wxString match = (item.text + " " + item.popup_label + " " + item.alias + " " + item.group_label + " " + item.text_static_tips).Lower();
-            if (!query.empty() && !match.Contains(query)) continue;
-            if (!pending_heading.empty()) { m_rows.push_back({-1, pending_heading}); pending_heading.clear(); last_group.clear(); }
-            if (!profiles && !item.group_label.empty() && item.group_key != last_group) {
-                m_rows.push_back({-1, item.group_label}); last_group = item.group_key;
-            }
-            m_rows.push_back({i, {}});
-            ++visible_choices;
-            if (i == old_index) m_active = int(m_rows.size()) - 1;
         }
         if (!selectable(m_active)) { m_active = -1; step(1); }
         const int total = m_rows.empty() ? FromDIP(64) : row_y(int(m_rows.size()));
         m_list->SetVirtualSize(wxSize(std::max(1, m_list->GetClientSize().x), total));
+        m_back->Show(detail);
         m_clear->Show(!query.empty());
-        m_edit->Show(m_profiles_expanded && bool(m_owner->printer_edit_action));
-        m_manage->Show(m_profiles_expanded && bool(m_owner->printer_manage_action));
+        m_fleet->Show(!detail);
+        m_edit->Show(!detail && m_profiles_expanded && bool(m_owner->printer_edit_action));
+        m_manage->Show(!detail && m_profiles_expanded && bool(m_owner->printer_manage_action));
         Layout(); m_list->Refresh();
-        if (IsShown()) position_popup();
+        if (size_popup && IsShown()) position_popup();
     }
     void refresh_style() { apply_theme(); }
     void position_popup()
@@ -548,7 +872,7 @@ public:
         wxWindow* anchor = m_owner->printer_popup_anchor ? m_owner->printer_popup_anchor.get() : m_owner->GetParent();
         const wxRect screen = wxDisplay(anchor).GetClientArea();
         const int width = std::min(screen.width - FromDIP(16), std::max(anchor->GetSize().x, FromDIP(280)));
-        const int footer = FromDIP(60 + (m_clear->IsShown() ? 34 : 0) + (m_edit->IsShown() ? 34 : 0) + (m_manage->IsShown() ? 34 : 0));
+        const int footer = FromDIP(60 + 34 + (m_clear->IsShown() ? 34 : 0) + (m_edit->IsShown() ? 34 : 0) + (m_manage->IsShown() ? 34 : 0));
         const int list_height = std::min(FromDIP(360), std::max(FromDIP(64), row_y(int(m_rows.size()))));
         const int height = std::min(screen.height - FromDIP(16), list_height + footer);
         SetMinSize(wxSize(width, height)); SetSize(wxSize(width, height));
@@ -573,7 +897,10 @@ public:
         if (!m_owner || IsShown() || !m_owner->GetParent()->IsShownOnScreen()) return;
         apply_theme();
         m_profiles_expanded = false;
+        m_detail_destination.clear();
         m_search->GetTextCtrl()->ChangeValue("");
+        update_search_prompt();
+        read_filaments();
         rebuild();
         position_popup();
         ensure_visible();
@@ -1309,22 +1636,34 @@ void DropDown::autoPosition()
 {
     if (printer_popup_style) return;
     messureSize();
-    wxPoint pos;
-    wxSize  off;
     if (mainDropDown) {
-        pos = mainDropDown->ClientToScreen(wxPoint(0, 0));
-        off = mainDropDown->GetSize();
-        pos.x += 6;
-        pos.y += mainDropDown->hover_item * rowSize.y + rowSize.y + mainDropDown->offset.y;
-        off.x -= 12;
-        off.y = -rowSize.y;
-    } else {
-        pos = GetParent()->ClientToScreen(wxPoint(0, 0));
-        off = GetParent()->GetSize();
-        pos.y -= 6;
-        off.x = 0;
-        off.y += 12;
+        const auto& parent = *mainDropDown;
+        const wxRect bounds = parent.GetScreenRect();
+        const wxRect screen = wxDisplay(&parent).GetClientArea();
+        wxSize size = GetSize();
+        size.x = std::min(size.x, screen.width);
+        size.y = std::min(size.y, screen.height);
+        if (size.y < rowSize.y * int(count) && count <= 15)
+            size.x = std::min(size.x + 6, screen.width);
+        if (size != GetSize()) wxWindow::SetSize(size);
+        offset = wxPoint();
+
+        // The hovered row belongs to the parent, whose icons may make its
+        // rows a different height from the submenu's.
+        const int row_top = parent.ClientToScreen(wxPoint(0, parent.offset.y + parent.hover_item * parent.rowSize.y)).y;
+        const int left = bounds.GetLeft() + 1 - size.x;
+        const int right = bounds.GetRight();
+        const bool prefer_left = GetLayoutDirection() == wxLayout_RightToLeft;
+        int x = prefer_left ? left : right;
+        if (prefer_left && left < screen.GetLeft()) x = right;
+        if (!prefer_left && right + size.x > screen.x + screen.width) x = left;
+        // A clamped submenu still meets the opener along the side of the row.
+        Move(std::clamp(x, screen.x, screen.x + screen.width - size.x),
+             std::clamp(row_top, screen.y, screen.y + screen.height - size.y), wxSIZE_NO_ADJUSTMENTS);
+        return;
     }
+    wxPoint pos = GetParent()->ClientToScreen(wxPoint(0, -6));
+    const wxSize off(0, GetParent()->GetSize().y + 12);
     wxPoint old = GetPosition();
     wxSize size = GetSize();
     Position(pos, off);
@@ -1393,7 +1732,7 @@ void DropDown::mouseReleased(wxMouseEvent& event)
             if (mainDropDown)
                 mainDropDown->hover_item = -1; // To Dismiss mainDropDown
             DismissAndNotify();
-        } else if (subDropDown)
+        } else if (subDropDown && !subDropDown->IsShown())
             subDropDown->Popup(subDropDown);
     }
 }
@@ -1484,6 +1823,13 @@ void DropDown::mouseWheelMoved(wxMouseEvent &event)
     }
     int hover = (event.GetPosition().y - offset.y) / rowSize.y;
     if (hover >= (int) count) hover = -1;
+    if (subDropDown && !pressedDown) {
+        if (subDropDown->IsShown()) subDropDown->Dismiss();
+        subDropDown->group.clear();
+        hover_item = -1;
+        mouseMove(event);
+        return;
+    }
     if (hover != hover_item) {
         hover_item = hover;
         if (auto index = hoverIndex(); index >= 0)

@@ -14,6 +14,7 @@
 #include <wx/clntdata.h>
 #include <wx/event.h>
 #include <functional>
+#include <string>
 #include <utility>
 
 #define CB_NO_DROP_ICON DD_NO_CHECK_ICON
@@ -104,6 +105,7 @@ public:
     void     SetItemAlias(unsigned int n, wxString const &value);
     void SetItemSubtitle(unsigned int n, const wxString& subtitle);
     void SetItemStatusProvider(unsigned int n, std::function<DropDown::ItemStatus()> provider);
+    void SetPrinterPopupItemDestination(unsigned int n, const std::string& destination);
     void SetPrinterPopupItemLabel(unsigned int n, const wxString& label);
 
     wxBitmap GetItemBitmap(unsigned int n);
