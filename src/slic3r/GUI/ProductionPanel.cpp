@@ -7,6 +7,8 @@
 #include "Camera.hpp"
 #include "GLCanvas3D.hpp"
 #include "I18N.hpp"
+#include "Jobs/Worker.hpp"
+#include "MainFrame.hpp"
 #include "MsgDialog.hpp"
 #include "PartPlate.hpp"
 #include "Plater.hpp"
@@ -31,7 +33,9 @@
 #include <boost/nowide/fstream.hpp>
 #include <boost/uuid/random_generator.hpp>
 #include <boost/uuid/uuid_io.hpp>
+#include <nlohmann/json.hpp>
 #include <wx/image.h>
+#include <wx/weakref.h>
 #include <wx/scrolwin.h>
 #include <wx/sizer.h>
 #include <wx/statbmp.h>
@@ -220,35 +224,63 @@ std::vector<std::pair<uint64_t, fs::path>> journal_snapshots(const fs::path& dir
     return result;
 }
 
+ProductionLedger read_journal_file(const fs::path& path)
+{
+    boost::nowide::ifstream stream(path.string(), std::ios::binary);
+    if (!stream) throw std::runtime_error("Could not read production progress.");
+    return ProductionLedger::deserialize(
+        std::string(std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>()));
+}
+
+// Upload workers publish individual runs separately from the numbered ledger.
+// A send can complete while the project is closed or progress is being edited.
+void merge_print_handoffs(ProductionLedger& ledger, const fs::path& directory)
+{
+    std::vector<ProductionLedger> handoffs;
+    const fs::path folder = directory / "handoffs";
+    if (!fs::is_directory(folder)) return;
+    std::set<std::string> known_run_ids;
+    for (const auto& run : ledger.runs) known_run_ids.insert(run.id);
+    for (fs::directory_iterator it(folder), end; it != end; ++it) {
+        if (it->path().extension() != ".json" || known_run_ids.count(it->path().stem().string())) continue;
+        try {
+            auto handoff = read_journal_file(it->path());
+            if (handoff.runs.size() == 1) handoffs.push_back(std::move(handoff));
+        } catch (const std::exception&) { /* Ignore unreadable or partial entries. */ }
+    }
+    std::sort(handoffs.begin(), handoffs.end(), [](const auto& a, const auto& b) {
+        return a.runs.front().recorded_at < b.runs.front().recorded_at;
+    });
+    for (auto& handoff : handoffs) ledger.merge_print_handoff(std::move(handoff));
+}
+
 ProductionLedger read_latest_journal(const Plater& plater, const ProductionLedger& saved)
 {
     if (saved.project_id.empty()) return saved;
+    ProductionLedger latest = saved;
     try {
         const fs::path directory = journal_directory(plater, saved.project_id);
         if (!fs::is_directory(directory)) return saved;
         for (const auto& [revision, path] : journal_snapshots(directory)) {
             if (revision <= saved.revision) break;
-            boost::nowide::ifstream stream(path.string(), std::ios::binary);
-            if (!stream) continue;
             try {
-                const ProductionLedger candidate = ProductionLedger::deserialize(
-                    std::string(std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>()));
-                if (candidate.project_id == saved.project_id && candidate.revision > saved.revision)
-                    return candidate;
+                auto candidate = read_journal_file(path);
+                if (candidate.project_id == saved.project_id && candidate.revision > saved.revision) {
+                    latest = std::move(candidate);
+                    break;
+                }
             } catch (const std::exception&) { /* A partial or unrelated file never overrides a saved record. */ }
         }
-        return saved;
-    } catch (const fs::filesystem_error&) {
-        return saved;
-    }
+        merge_print_handoffs(latest, directory);
+    } catch (const fs::filesystem_error&) { /* Keep progress from readable entries. */ }
+    return latest;
 }
 
-void journal(const Plater& plater, const ProductionLedger& ledger)
+void write_journal_file(const fs::path& target, const ProductionLedger& ledger)
 {
-    const fs::path directory = journal_directory(plater, ledger.project_id);
-    fs::create_directories(directory);
-    const fs::path target = directory / (std::to_string(ledger.revision) + ".json");
-    const fs::path pending = directory / (std::to_string(ledger.revision) + ".tmp");
+    fs::create_directories(target.parent_path());
+    fs::path pending = target;
+    pending.replace_extension(".tmp");
     {
         boost::nowide::ofstream stream(pending.string(), std::ios::binary | std::ios::trunc);
         if (!stream) throw std::runtime_error("Could not save production progress.");
@@ -257,6 +289,11 @@ void journal(const Plater& plater, const ProductionLedger& ledger)
         if (!stream) throw std::runtime_error("Could not save production progress.");
     }
     fs::rename(pending, target);
+}
+
+void journal(const fs::path& directory, const ProductionLedger& ledger)
+{
+    write_journal_file(directory / (std::to_string(ledger.revision) + ".json"), ledger);
     try {
         const auto snapshots = journal_snapshots(directory);
         for (size_t i = kept_journal_snapshots; i < snapshots.size(); ++i) fs::remove(snapshots[i].second);
@@ -267,8 +304,12 @@ void journal(const Plater& plater, const ProductionLedger& ledger)
 bool write_ledger(Plater& plater, ProductionLedger& ledger)
 {
     ProductionLedger next = ledger;
-    ++next.revision;
-    try { journal(plater, next); }
+    try {
+        const auto directory = journal_directory(plater, next.project_id);
+        merge_print_handoffs(next, directory);
+        ++next.revision;
+        journal(directory, next);
+    }
     catch (const std::exception&) {
         show_error(&plater, _L("Could not save production progress. Check available disk space and try again."));
         return false;
@@ -282,7 +323,7 @@ bool write_ledger(Plater& plater, ProductionLedger& ledger)
     return true;
 }
 
-std::vector<ProductionRunPart> plate_parts(Plater& plater, int plate_index)
+std::vector<ProductionRunPart> plate_parts(Plater& plater, int plate_index, bool use_instance_ids = false)
 {
     std::vector<ProductionRunPart> result;
     PartPlate* plate = plater.get_partplate_list().get_plate(plate_index);
@@ -292,14 +333,17 @@ std::vector<ProductionRunPart> plate_parts(Plater& plater, int plate_index)
         if (!objects[object]->printable) continue;
         for (size_t instance = 0; instance < objects[object]->instances.size(); ++instance) {
             const ModelInstance* item = objects[object]->instances[instance];
-            if (item->printable && !item->production_id.empty() && plate->contain_instance(int(object), int(instance))) {
+            if (item->printable && (use_instance_ids || !item->production_id.empty()) && plate->contain_instance(int(object), int(instance))) {
                 std::ostringstream transform;
                 transform << std::setprecision(17);
                 const auto matrix = item->get_matrix().matrix();
                 for (int row = 0; row < 4; ++row)
                     for (int column = 0; column < 4; ++column)
                         transform << (row || column ? "," : "") << matrix(row, column);
-                result.push_back({item->production_id, 1, 0, transform.str()});
+                // Before a confirmation, identify even newly added copies by their live
+                // instance IDs. The production record always uses portable IDs.
+                const auto key = use_instance_ids ? std::to_string(item->id().id) : item->production_id;
+                result.push_back({key, 1, 0, transform.str()});
             }
         }
     }
@@ -361,7 +405,7 @@ PartIdentity part_identity(const Plater& plater, const ProductionLedger& ledger)
 // Gives every printable instance its own identity and adds new parts to the
 // record. Only explicit production actions call this, and a change to the
 // instances is its own undo step.
-bool count_model_parts(Plater& plater, ProductionLedger& ledger)
+bool count_model_parts(Plater& plater, ProductionLedger& ledger, bool snapshot = true)
 {
     const auto& objects = plater.model().objects;
     std::set<std::string> seen;
@@ -371,7 +415,7 @@ bool count_model_parts(Plater& plater, ProductionLedger& ledger)
         for (const ModelInstance* item : object->instances)
             needs_ids |= item->printable && (item->production_id.empty() || !seen.insert(item->production_id).second);
     }
-    if (needs_ids) plater.take_snapshot(_u8L("Count parts for production"));
+    if (needs_ids && snapshot) plater.take_snapshot(_u8L("Count parts for production"));
     bool changed = false;
     seen.clear();
     for (ModelObject* object : objects) {
@@ -394,6 +438,31 @@ bool count_model_parts(Plater& plater, ProductionLedger& ledger)
         }
     }
     return changed;
+}
+
+bool save_initial_tracking(Plater& plater)
+{
+    auto& model = plater.model();
+    const auto old_info = model.model_info;
+    std::vector<std::pair<ModelInstance*, std::string>> old_ids;
+    for (ModelObject* object : model.objects)
+        for (ModelInstance* instance : object->instances)
+            old_ids.emplace_back(instance, instance->production_id);
+    ScopeGuard restore([&] {
+        for (auto& [instance, id] : old_ids) instance->production_id = std::move(id);
+        if (old_info) old_info->metadata_items.erase(ProductionLedger::metadata_key);
+        else if (model.model_info) model.model_info->metadata_items.erase(ProductionLedger::metadata_key);
+    });
+
+    ProductionLedger ledger;
+    ledger.project_id = new_id();
+    ledger.revision = 1;
+    count_model_parts(plater, ledger, false);
+    if (!model.model_info) model.model_info = std::make_shared<ModelInfo>();
+    model.model_info->metadata_items[ProductionLedger::metadata_key] = ledger.serialize();
+    if (plater.save_project() != wxID_YES) return false;
+    restore.reset();
+    return true;
 }
 
 // Everything the view shows. An unchanged signature means the controls on
@@ -728,9 +797,11 @@ void ProductionPanel::refresh()
         };
         auto& plate_list = plater->get_partplate_list();
         const auto& plates = plate_list.get_plate_list();
+        const auto record = ledger.serialize();
+        const auto completion = plate_list.production_completion(&record);
         const auto add_plate = [&](size_t index) {
             const auto& parts = parts_by_plate[index];
-            if (parts.empty()) return;
+            if (parts.empty() && plate_parts(*plater, int(index), true).empty()) return;
             auto* row = new wxBoxSizer(wxHORIZONTAL);
             const wxString name = plates[index]->get_plate_name().empty()
                 ? format_wxstr(_L("Plate %1%"), index + 1) : from_u8(plates[index]->get_plate_name());
@@ -744,17 +815,18 @@ void ProductionPanel::refresh()
                 CallAfter([this, index] { record_print(int(index)); });
             });
             row->Add(record, 0, wxRIGHT, FromDIP(8));
-            auto* done = new Button(m_content, _L("Mark plate done"));
+            const bool finished = completion.plates.count(int(index)) != 0;
+            auto* done = new Button(m_content, finished ? _L("Done") : _L("Mark plate done"));
             done->SetStyle(ButtonStyle::Regular, ButtonType::Window);
-            const bool still_needed = std::any_of(parts.begin(), parts.end(), [&](const ProductionRunPart& part) {
-                const ProductionPart* target = ledger.find(part.key);
-                return target && ledger.accepted(part.key) < target->required;
-            });
-            done->Enable(still_needed);
-            done->SetToolTip(still_needed ? _L("Record every part on this plate as ready.") :
-                             _L("All parts on this plate are already ready."));
-            done->Bind(wxEVT_BUTTON, [this, index](wxCommandEvent&) {
-                CallAfter([this, index] { mark_plate_done(int(index)); });
+            done->Enable(!finished);
+            done->SetToolTip(finished ? _L("All parts on this plate are already ready.") :
+                                        _L("Record every part on this plate as ready."));
+            done->Bind(wxEVT_BUTTON, [owner = wxWeakRef<Plater>(plater), id = plates[index]->id()](wxCommandEvent&) {
+                if (owner) owner->CallAfter([owner, id] {
+                    if (!owner || owner != wxGetApp().plater()) return;
+                    for (auto* plate : owner->get_partplate_list().get_plate_list())
+                        if (plate->id() == id) { mark_plate_done(*owner, plate->get_index()); break; }
+                });
             });
             row->Add(done, 0);
             const auto undoable = std::find_if(ledger.runs.rbegin(), ledger.runs.rend(), [&](const ProductionRun& run) {
@@ -780,7 +852,9 @@ void ProductionPanel::refresh()
                 return plate->stage_id() == stage.id && !plate->empty();
             });
             if (!has_parts) continue;
-            layout->Add(production_label(m_content, Label::Head_18, from_u8(stage.name)), 0,
+            const wxString title = completion.stages.count(stage.id) ?
+                format_wxstr(_L("Done · %1%"), from_u8(stage.name)) : from_u8(stage.name);
+            layout->Add(production_label(m_content, Label::Head_18, title), 0,
                         wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(20));
             for (size_t index = 0; index < plates.size(); ++index)
                 if (plates[index]->stage_id() == stage.id) add_plate(index);
@@ -908,44 +982,56 @@ void ProductionPanel::record_print(int plate_index)
     CallAfter([this] { refresh(); });
 }
 
-void ProductionPanel::mark_plate_done(int plate_index)
+void ProductionPanel::mark_plate_done(Plater& plater, int plate_index)
 {
-    Plater* plater = wxGetApp().plater();
-    if (!plater || plate_index < 0 ||
-        plate_index >= int(plater->get_partplate_list().get_plate_list().size())) return;
-    ProductionLedger ledger = read_latest_journal(*plater, read_ledger(*plater));
-    if (ledger.project_id.empty()) return;
-    if (count_model_parts(*plater, ledger) && !write_ledger(*plater, ledger)) return;
-    const auto parts = plate_parts(*plater, plate_index);
-    if (parts.empty()) return;
-    const bool still_needed = std::any_of(parts.begin(), parts.end(), [&](const ProductionRunPart& part) {
-        const ProductionPart* target = ledger.find(part.key);
-        return target && ledger.accepted(part.key) < target->required;
-    });
-    if (!still_needed) { refresh(); return; }
+    auto& plates = plater.get_partplate_list();
+    if (plate_index < 0 || plate_index >= plates.get_plate_count()) return;
+    const PartPlate* plate = plates.get_plate(plate_index);
+    const auto plate_id = plate->id();
+    const auto before = plate_parts(plater, plate_index, true);
+    if (before.empty()) return;
 
-    const PartPlate* plate = plater->get_partplate_list().get_plate(plate_index);
-    const std::string plate_name = plate->get_plate_name();
-    const std::string destination_name = plate->print_setup().destination_name;
-    const wxString name = plate->get_plate_name().empty()
-        ? format_wxstr(_L("Plate %1%"), plate_index + 1) : from_u8(plate->get_plate_name());
-    RichMessageDialog confirm(this, format_wxstr(_L("Did every part on %1% print successfully? Use Record a print if some parts need another try."), name),
-                              _L("Mark plate done"), wxYES_NO | wxNO_DEFAULT | wxICON_QUESTION);
-    if (confirm.ShowModal() != wxID_YES) { refresh(); return; }
-    const ProductionLedger latest = read_latest_journal(*plater, read_ledger(*plater));
-    const auto& current_plates = plater->get_partplate_list().get_plate_list();
-    if (latest.project_id != ledger.project_id || latest.revision != ledger.revision ||
-        plate_index >= int(current_plates.size()) ||
-        current_plates[plate_index]->get_plate_name() != plate_name ||
-        current_plates[plate_index]->print_setup().destination_name != destination_name ||
-        !ProductionLedger::same_plate_parts(parts, plate_parts(*plater, plate_index))) {
-        show_info(this, _L("This plate changed while you were confirming it. Check the plate and try again."));
-        refresh();
+    ProductionLedger ledger;
+    try { ledger = read_latest_journal(plater, read_ledger(plater)); }
+    catch (const std::exception&) {
+        show_error(&plater, _L("This project's production record can't be opened. Try a newer Porca version or restore a saved copy."));
         return;
     }
-    ledger.record_plate_done(parts, plate_name, destination_name,
-                             new_id(), time_now());
-    if (write_ledger(*plater, ledger)) CallAfter([this] { refresh(); });
+    const std::string plate_name = plate->get_plate_name();
+    const std::string destination_name = plate->print_setup().destination_name;
+    const wxString name = plate_name.empty() ? format_wxstr(_L("Plate %1%"), plate_index + 1) : from_u8(plate_name);
+    wxString message = format_wxstr(_L("Did every part on %1% print successfully? Use Record a print if some parts need another try."), name);
+    if (ledger.project_id.empty()) message += "\n\n" + _L("Porca will save this project to start tracking your prints.");
+    RichMessageDialog confirm(&plater, message,
+                              _L("Mark plate done"), wxYES_NO | wxNO_DEFAULT | wxICON_QUESTION);
+    if (confirm.ShowModal() != wxID_YES) return;
+
+    const auto same_plate = [&] {
+        return wxGetApp().plater() == &plater && plate_index < plates.get_plate_count() &&
+            plates.get_plate(plate_index)->id() == plate_id &&
+            plates.get_plate(plate_index)->get_plate_name() == plate_name &&
+            plates.get_plate(plate_index)->print_setup().destination_name == destination_name &&
+            ProductionLedger::same_plate_parts(before, plate_parts(plater, plate_index, true));
+    };
+    const auto latest = read_latest_journal(plater, read_ledger(plater));
+    if (!same_plate() || latest.project_id != ledger.project_id || latest.revision != ledger.revision) {
+        show_info(&plater, _L("This plate changed while you were confirming it. Check the plate and try again."));
+        return;
+    }
+    if (ledger.project_id.empty()) {
+        if (!save_initial_tracking(plater) || !same_plate()) return;
+        ledger = read_ledger(plater);
+    }
+    if (count_model_parts(plater, ledger) && !write_ledger(plater, ledger)) return;
+    const auto parts = plate_parts(plater, plate_index);
+    const bool still_needed = std::any_of(parts.begin(), parts.end(), [&](const ProductionRunPart& part) {
+        const auto* target = ledger.find(part.key);
+        return target && ledger.accepted(part.key) < target->required;
+    });
+    if (!still_needed) return;
+    ledger.record_plate_done(parts, plate_name, destination_name, new_id(), time_now());
+    if (!write_ledger(plater, ledger)) return;
+    if (auto* panel = if_built(); panel && panel->IsShown()) panel->CallAfter([panel] { panel->refresh(); });
 }
 
 void ProductionPanel::undo_mark_plate_done(const std::string& run_id)
@@ -1017,19 +1103,171 @@ void ProductionPanel::record_sent(int plate_index, const std::string& printer_na
     if (ProductionPanel* panel = ProductionPanel::if_built()) panel->refresh();
 }
 
-void ProductionPanel::restore_journal()
+std::function<void()> ProductionPanel::capture_print_host_start(Plater& plater, int plate_index, std::string printer_name)
 {
-    Plater* plater = wxGetApp().plater();
-    if (!plater) return;
+    if (plater.get_project_filename(".3mf").empty()) return {};
+    PartPlate* plate = plater.get_partplate_list().get_plate(plate_index);
+    if (!plate || !plate->is_printable()) return {};
+    ProductionLedger ledger;
+    try { ledger = read_latest_journal(plater, read_ledger(plater)); }
+    catch (const std::exception&) { return {}; }
+    if (ledger.project_id.empty()) return {};
+
+    // Keep the identities on the model, but add parts to the record only when
+    // the host confirms the start. Edits during the upload cannot change the run.
+    count_model_parts(plater, ledger);
+    auto parts = plate_parts(plater, plate_index);
+    if (parts.empty()) return {};
+    ProductionLedger handoff;
+    handoff.project_id = ledger.project_id;
+    for (const auto& part : parts)
+        handoff.parts.push_back(*ledger.find(part.key));
+    const auto plate_name = plate->get_plate_name().empty()
+        ? into_u8(format_wxstr(_L("Plate %1%"), plate_index + 1)) : plate->get_plate_name();
+    handoff.runs.push_back({new_id(), plate_name, std::move(printer_name), {},
+                            "porca_send", "sent", std::move(parts)});
+    const fs::path target = journal_directory(plater, ledger.project_id) / "handoffs" /
+        (handoff.runs.front().id + ".json");
+    return [target, handoff = std::move(handoff)]() mutable {
+        handoff.runs.front().recorded_at = time_now();
+        write_journal_file(target, handoff);
+    };
+}
+
+bool ProductionPanel::restore_journal(Plater& plater)
+{
     try {
-        const ProductionLedger saved = read_ledger(*plater);
-        if (saved.project_id.empty()) return;
-        const ProductionLedger latest = read_latest_journal(*plater, saved);
-        if (latest.revision == saved.revision) return;
-        plater->model().model_info->metadata_items[ProductionLedger::metadata_key] = latest.serialize();
-        plater->set_plater_dirty(true);
-        plater->update_title_dirty_status();
+        const ProductionLedger saved = read_ledger(plater);
+        if (saved.project_id.empty()) return false;
+        const ProductionLedger latest = read_latest_journal(plater, saved);
+        if (latest.revision == saved.revision) return false;
+        plater.model().model_info->metadata_items[ProductionLedger::metadata_key] = latest.serialize();
+        plater.set_plater_dirty(true);
+        plater.update_title_dirty_status();
+        if (auto* canvas = plater.get_view3D_canvas3D()) canvas->set_as_dirty();
+        return true;
     } catch (const std::exception&) { /* Keep the saved project's record visible. */ }
+    return false;
+}
+
+// Called after the plugin message returns, because saving can show a native dialog.
+void ProductionPanel::prepare_arrangement(Plater& plater)
+{
+    if (plater.printer_technology() != ptFFF || plater.get_project_filename(".3mf").empty())
+        throw std::runtime_error("Open a saved filament-printing project to arrange plates.");
+    if (plater.is_background_process_slicing() || !plater.get_ui_job_worker().is_idle())
+        throw std::runtime_error("Finish the current operation, then arrange the plates again.");
+    auto ledger = read_latest_journal(plater, read_ledger(plater));
+    if (ledger.project_id.empty()) {
+        if (!wxGetApp().mainframe || !wxGetApp().mainframe->can_save_as() || !save_initial_tracking(plater))
+            throw std::runtime_error("Save the project to start tracking these parts.");
+    } else if (count_model_parts(plater, ledger) && !write_ledger(plater, ledger)) {
+        throw std::runtime_error("Porca could not save the updated part count.");
+    }
+    auto& plates = plater.get_partplate_list();
+    if (!plates.independent_setups()) {
+        plates.enable_independent_setups();
+        plater.set_plater_dirty(true);
+        plater.update_title_dirty_status();
+    }
+    if (auto* panel = ProductionPanel::if_built()) panel->refresh();
+}
+
+std::string ProductionPanel::planner_snapshot()
+{
+    auto* plater = wxGetApp().plater();
+    if (!plater) throw std::runtime_error("Open a project first.");
+    const auto ledger = read_latest_journal(*plater, read_ledger(*plater));
+    auto result = nlohmann::json::parse(ledger.serialize());
+    result["saved"] = !plater->get_project_filename(".3mf").empty();
+    result["model_id"] = plater->model().id().id;
+    result["independent_setups"] = plater->get_partplate_list().independent_setups();
+    for (auto& part : result["parts"]) {
+        const auto key = part.at("key").get<std::string>();
+        part["usable"] = ledger.accepted(key);
+        part["outstanding"] = ledger.outstanding(key);
+        part["remaining"] = ledger.remaining(key);
+    }
+    return result.dump();
+}
+
+void ProductionPanel::planner_update(const std::string& request)
+{
+    auto* plater = wxGetApp().plater();
+    if (!plater) throw std::runtime_error("Open a project first.");
+    const auto input = nlohmann::json::parse(request);
+    auto ledger = read_latest_journal(*plater, read_ledger(*plater));
+    if (input.at("model_id").get<size_t>() != plater->model().id().id ||
+        input.at("project_id").get<std::string>() != ledger.project_id ||
+        input.at("revision").get<uint64_t>() != ledger.revision)
+        throw std::runtime_error("The project or its progress changed. Refresh the planner and try again.");
+    const auto command = input.at("command").get<std::string>();
+    if (command == "begin") {
+        if (!ledger.project_id.empty()) return;
+        const auto file = plater->get_project_filename(".3mf");
+        if (file.empty()) throw std::runtime_error("Save this project as a 3MF before tracking production.");
+        const auto model_id = plater->model().id();
+        const auto session_id = plater->project_session_id();
+        wxGetApp().CallAfter([file, model_id, session_id] {
+            auto& app = wxGetApp();
+            auto* current = app.plater();
+            if (app.is_closing() || !current || current->project_session_id() != session_id ||
+                current->model().id() != model_id || current->get_project_filename(".3mf") != file) return;
+            try {
+                if (!read_ledger(*current).project_id.empty()) return;
+                prepare_arrangement(*current);
+            } catch (const std::exception&) {
+                show_error(current, _L("Could not start tracking production. Check that the project can be saved and try again."));
+            }
+        });
+        return;
+    }
+    const bool enable_setups = command == "count" || command == "enable_setups";
+    if (enable_setups) {
+        if (plater->get_project_filename(".3mf").empty())
+            throw std::runtime_error("Save this project as a 3MF before tracking production.");
+        if (plater->is_background_process_slicing() || !plater->get_ui_job_worker().is_idle())
+            throw std::runtime_error("Wait for current work to finish and try again.");
+        if (ledger.project_id.empty()) throw std::runtime_error("Start tracking this project first.");
+        if (command == "enable_setups") {
+            if (plater->printer_technology() != ptFFF) throw std::runtime_error("Open a filament-printing project to plan prints.");
+            if (plater->get_partplate_list().independent_setups()) return;
+        } else {
+            count_model_parts(*plater, ledger);
+        }
+    } else {
+        if (ledger.project_id.empty()) throw std::runtime_error("Start tracking this project first.");
+        if (command == "review") {
+            ledger.review(input.at("run_id").get<std::string>(),
+                          input.at("quantities").get<std::map<std::string, int>>(), time_now());
+        } else if (command == "target") {
+            auto* part = ledger.find(input.at("part_key").get<std::string>());
+            const int quantity = input.at("quantity").get<int>();
+            if (!part || quantity < 0 || quantity > 10000)
+                throw std::invalid_argument("Choose a needed quantity between zero and 10000.");
+            part->required = quantity;
+        } else if (command == "record") {
+            const auto identity = part_identity(*plater, ledger);
+            if (identity.uncounted || identity.shared)
+                throw std::invalid_argument("Count newly added parts before recording a print.");
+            const int index = input.at("plate").get<int>() - 1;
+            if (index < 0 || index >= plater->get_partplate_list().get_plate_count())
+                throw std::invalid_argument("This plate is no longer available.");
+            const auto parts = plate_parts(*plater, index);
+            if (parts.empty()) throw std::invalid_argument("Count the parts on this plate before recording a print.");
+            for (const auto& part : parts)
+                if (ledger.outstanding(part.key) > 0)
+                    throw std::invalid_argument("Review this plate's outstanding print before recording another attempt.");
+            const auto* plate = plater->get_partplate_list().get_plate(index);
+            ledger.runs.push_back({new_id(), plate->get_plate_name(),
+                plate->print_setup().destination_name, time_now(), "manual", "printing", parts});
+        } else {
+            throw std::invalid_argument("Unknown production action.");
+        }
+    }
+    if (!write_ledger(*plater, ledger)) throw std::runtime_error("Production progress could not be saved.");
+    if (enable_setups) plater->get_partplate_list().enable_independent_setups();
+    if (auto* panel = ProductionPanel::if_built()) panel->refresh();
 }
 
 } // namespace Slic3r::GUI
