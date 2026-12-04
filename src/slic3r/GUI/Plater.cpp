@@ -10488,8 +10488,8 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
         wxGetApp().mainframe->select_tab(TAB_ID_PREPARE);
     }
 
-    // Skips sliced files, whose G-code is for the printer they were sliced with.
-    if (load_config && !q->m_exported_file) {
+    // Skips sliced files and G-code previews, whose G-code is already made for a printer.
+    if (load_config && !q->m_exported_file && !q->m_only_gcode) {
         DeviceManager *dev = Slic3r::GUI::wxGetApp().getDeviceManager();
         if (dev) {
             MachineObject *obj = dev->get_selected_machine();
