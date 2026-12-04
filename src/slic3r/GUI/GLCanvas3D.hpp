@@ -847,6 +847,7 @@ private:
     {
         std::array<double, 4> mm{ 0., 0., 0., 0. }; // x min, x max, y min, y max
         std::array<bool, 4>   active{ false, false, false, false };
+        int                   axis{ 0 }; // the axis whose bounds the panel shows: 0 = X, 1 = Y, 2 = Z (the layers)
         bool any() const { return active[0] || active[1] || active[2] || active[3]; }
     };
     std::map<int, PreviewCut> m_preview_cuts;

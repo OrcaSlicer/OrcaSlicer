@@ -529,6 +529,7 @@ public:
     const std::vector<GCodeProcessorResult::ObjectMass>& get_body_masses() const { return m_body_masses; }
     const std::vector<GCodeProcessorResult::ObjectMass>& get_support_masses() const { return m_support_masses; }
     size_t get_vertices_count() const { return m_viewer.get_vertices_count(); }
+    float  get_layer_z(size_t id) const { return m_viewer.get_layer_z(id); }
     size_t get_layers_count() const { return m_viewer.get_layers_count(); }
     // ORCA: realistic view. Changes whenever the toolpaths casting shadows do.
     size_t shadow_casters_signature() const;

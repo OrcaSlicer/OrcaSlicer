@@ -13312,25 +13312,36 @@ void GLCanvas3D::_render_preview_cut_rows(ImGuiWrapper& imgui)
 
     PreviewCut& cut = m_preview_cuts[plates.get_curr_plate_index()];
     constexpr double min_gap = 0.1;
-    const char* const axis_names[2] = { "X", "Y" };
     bool changed = false;
-    for (int axis = 0; axis < 2; ++axis) {
+    // A remembered bound that no longer lies within the extent is dropped.
+    for (int i = 0; i < 4; ++i) {
+        const int axis = i / 2;
+        if (cut.active[i] && !(cut.mm[i] > extent[2 * axis] && cut.mm[i] < extent[2 * axis + 1]))
+            cut.active[i] = false;
+    }
+
+    // the axis the cut is made along: X and Y cut vertically, Z (the layers) horizontally
+    ImGui::AlignTextToFramePadding();
+    imgui.text(_L("Cut axis"));
+    const char* const axis_labels[3] = { "X##preview_cut_axis", "Y##preview_cut_axis", "Z##preview_cut_axis" };
+    for (int a = 0; a < 3; ++a) {
+        ImGui::SameLine();
+        if (imgui.bbl_radio_button(axis_labels[a], cut.axis == a))
+            cut.axis = a;
+    }
+
+    IMSlider* layers_slider = m_gcode_viewer.get_layers_slider();
+    if (cut.axis < 2) {
+        const int axis = cut.axis;
         const float lo = float(extent[2 * axis]);
         const float hi = float(extent[2 * axis + 1]);
-        // A remembered bound that no longer lies within the extent is dropped.
-        for (int side = 0; side < 2; ++side) {
-            const int i = 2 * axis + side;
-            if (cut.active[i] && !(cut.mm[i] > lo && cut.mm[i] < hi))
-                cut.active[i] = false;
-        }
         float bounds[2] = { cut.active[2 * axis] ? float(cut.mm[2 * axis]) : lo, cut.active[2 * axis + 1] ? float(cut.mm[2 * axis + 1]) : hi };
-
         ImGui::AlignTextToFramePadding();
         imgui.text(axis == 0 ? _L("Cut X") : _L("Cut Y"));
         for (int side = 0; side < 2; ++side) {
             ImGui::SameLine();
             ImGui::SetNextItemWidth(imgui.scaled(8.f));
-            const std::string id = std::string("##preview_cut_") + axis_names[axis] + (side == 0 ? "_min" : "_max");
+            const std::string id = std::string("##preview_cut_") + (axis == 0 ? "X" : "Y") + (side == 0 ? "_min" : "_max");
             bool moved = imgui.bbl_slider_float_style(id, &bounds[side], lo, hi, "%.1f mm", 1.0f, true);
             // the mouse wheel over a slider moves its bound by 1 mm
             if (ImGui::IsItemHovered() && ImGui::GetIO().MouseWheel != 0.f) {
@@ -13351,10 +13362,50 @@ void GLCanvas3D::_render_preview_cut_rows(ImGuiWrapper& imgui)
         cut.mm[2 * axis]         = bounds[0];
         cut.mm[2 * axis + 1]     = bounds[1];
     }
+    else if (layers_slider != nullptr && m_gcode_viewer.has_data() && layers_slider->GetMaxValue() > layers_slider->GetMinValue()) {
+        // The horizontal cut is the layer range, which the layers slider holds: the bounds are heights
+        // in mm here, moved to the nearest layers there.
+        const int first = layers_slider->GetMinValue();
+        const int last  = layers_slider->GetMaxValue();
+        auto layer_z = [this](int id) { return m_gcode_viewer.get_layer_z(size_t(id)); };
+        auto nearest_layer = [&](float z) {
+            int best = first;
+            for (int id = first; id <= last; ++id)
+                if (std::abs(layer_z(id) - z) < std::abs(layer_z(best) - z))
+                    best = id;
+            return best;
+        };
+        const float lo = layer_z(first);
+        const float hi = layer_z(last);
+        float bounds[2] = { layer_z(layers_slider->GetLowerValue()), layer_z(layers_slider->GetHigherValue()) };
+        ImGui::AlignTextToFramePadding();
+        imgui.text(_L("Cut Z"));
+        for (int side = 0; side < 2; ++side) {
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(imgui.scaled(8.f));
+            const std::string id = std::string("##preview_cut_Z") + (side == 0 ? "_min" : "_max");
+            bool moved = imgui.bbl_slider_float_style(id, &bounds[side], lo, hi, "%.2f mm", 1.0f, true);
+            if (ImGui::IsItemHovered() && ImGui::GetIO().MouseWheel != 0.f) {
+                bounds[side] = std::clamp(bounds[side] + ImGui::GetIO().MouseWheel, lo, hi);
+                moved = true;
+            }
+            if (moved) {
+                int lower  = side == 0 ? nearest_layer(bounds[0]) : layers_slider->GetLowerValue();
+                int higher = side == 1 ? nearest_layer(bounds[1]) : layers_slider->GetHigherValue();
+                if (lower > higher)
+                    (side == 0 ? lower : higher) = (side == 0 ? higher : lower);
+                layers_slider->SetSelectionSpan(lower, higher);
+                layers_slider->set_as_dirty();
+                changed = true;
+            }
+        }
+    }
 
     imgui.disabled_begin(!cut.any());
     if (imgui.button(_L("Reset cuts") + "##preview_cut_reset")) {
+        const int axis = cut.axis;
         cut = PreviewCut();
+        cut.axis = axis;
         changed = true;
     }
     imgui.disabled_end();
