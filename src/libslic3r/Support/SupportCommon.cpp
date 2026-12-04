@@ -209,7 +209,7 @@ std::pair<SupportGeneratorLayersPtr, SupportGeneratorLayersPtr> generate_interfa
         // For all intermediate layers, collect top contact surfaces, which are not further than support_material_interface_layers.
         BOOST_LOG_TRIVIAL(debug) << "PrintObjectSupportMaterial::generate_interface_layers() in parallel - start";
         const bool                 snug_supports          = support_params.support_style == smsSnug;
-        const bool                 smooth_supports        = support_params.support_style != smsGrid;
+        const bool                 smooth_supports        = support_params.support_style != smsGrid && support_params.support_style != smsPerforated;
         SupportGeneratorLayersPtr &interface_layers       = base_and_interface_layers.first;
         SupportGeneratorLayersPtr &base_interface_layers  = base_and_interface_layers.second;
         // Contacts printed separately consume one requested interface layer. Organic
