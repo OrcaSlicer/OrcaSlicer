@@ -91,6 +91,7 @@
 #include "slic3r/Utils/PresetUpdater.hpp"
 #include "slic3r/plugin/PluginConfig.hpp"
 #include "slic3r/plugin/PluginManager.hpp"
+#include "slic3r/plugin/host/PluginPrinterAssets.hpp"
 #include "Plater.hpp"
 #include "PartPlate.hpp"
 #include "ParamsDialog.hpp"
@@ -2148,7 +2149,7 @@ void Tab::on_value_change(const std::string& opt_key, const boost::any& value)
         }
     }
 
-    // Keep this preset's "plugins" manifest in sync when a plugin picker changes, so full_config() and
+    // Keep this preset's plugin manifest in sync when a plugin picker changes, so full_config() and
     // save_to_json() always find resolved "name;uuid;capability" references and rebuild it nowhere else.
     // Also drop any plugin config override entries for a capability the change just stopped
     // referencing (e.g. a plugin removed from slicing_pipeline_plugin), so a saved preset never
@@ -2569,28 +2570,9 @@ void Tab::on_value_change(const std::string& opt_key, const boost::any& value)
     }
 
 
-    //Orca: sync filament num if it's a multi tool printer
-    if (opt_key == "extruders_count" && !m_config->opt_bool("single_extruder_multi_material")){
-        const size_t num_extruder = boost::any_cast<size_t>(value);
-        auto        *bundle       = wxGetApp().preset_bundle;
-        Sidebar     &sidebar      = wxGetApp().plater()->sidebar();
-        // A tool changer feeds filament N from nozzle N, so the extruder count sizes the physical
-        // run only; mixed slots are virtual and keep the tail. Go one slot at a time through the
-        // sidebar's own +/- calls: they insert ahead of the mixed tail and renumber filament ids,
-        // painted facets, custom g-code and mixed components, which a bulk resize clamps away.
-        // Both also refresh the print tab and export the selections, so nothing to do afterwards.
-        size_t physical = bundle->num_physical_filaments();
-        while (physical != num_extruder) {
-            if (physical < num_extruder)
-                sidebar.add_custom_filament(Plater::get_next_color_for_filament());
-            else
-                sidebar.delete_filament(physical - 1);   // physical > num_extruder >= 1
-            const size_t updated = bundle->num_physical_filaments();
-            if (updated == physical)
-                break;   // the call declined, e.g. the total slot limit - do not spin
-            physical = updated;
-        }
-    }
+    // Orca: the filament slot list is independent of the extruder count, so changing the number
+    // of tools must not add or delete filament slots. Add/delete live in the sidebar (with their
+    // own >= 1 and MAXIMUM_EXTRUDER_NUMBER bounds) and only the user changes the slot list.
 
     //Orca: disable purge_in_prime_tower if single_extruder_multi_material is disabled
     if (opt_key == "single_extruder_multi_material" && m_config->opt_bool("single_extruder_multi_material") == false){
@@ -2792,8 +2774,18 @@ void Tab::apply_searcher()
 
 void Tab::cache_config_diff(const std::vector<std::string>& selected_options, const DynamicPrintConfig* config/* = nullptr*/)
 {
+    const DynamicPrintConfig& source = config ? *config : m_presets->get_edited_preset().config;
     m_cache_options = selected_options;
-    m_cache_config.apply_only(config ? *config : m_presets->get_edited_preset().config, selected_options);
+    m_cache_config.apply_only(source, selected_options);
+    // Bed files from printer asset packs travel with their packs' manifest entries, so the target can
+    // name packs that are not installed here (apply_config_from_cache).
+    m_cache_printer_plugins.reset();
+    const bool moves_bed_files = std::any_of(selected_options.begin(), selected_options.end(), [](const std::string& key) {
+        return key == "bed_custom_texture" || key == "bed_custom_model";
+    });
+    if (m_type == Preset::TYPE_PRINTER && moves_bed_files)
+        if (const auto* manifest = source.option<ConfigOptionStrings>("printer_plugins"))
+            m_cache_printer_plugins = *manifest;
 }
 
 void Tab::apply_config_from_cache()
@@ -2805,9 +2797,14 @@ void Tab::apply_config_from_cache()
         was_applied = static_cast<TabPrinter*>(this)->apply_extruder_cnt_from_cache();
 
     if (!m_cache_config.empty()) {
-        m_presets->get_edited_preset().config.apply_only(m_cache_config, m_cache_options);
+        DynamicPrintConfig& edited = m_presets->get_edited_preset().config;
+        edited.apply_only(m_cache_config, m_cache_options);
+        // Name the packs the transferred bed files come from, so the notices and the saved manifest match.
+        if (m_cache_printer_plugins)
+            update_printer_asset_plugins(edited, &*m_cache_printer_plugins);
         m_cache_config.clear();
         m_cache_options.clear();
+        m_cache_printer_plugins.reset();
 
         was_applied = true;
     }
@@ -3290,7 +3287,7 @@ void TabPrint::build()
         optgroup->append_single_option_line("enable_overhang_speed", "speed_settings_overhang_speed#slow-down-for-overhang", 0);
 
         optgroup->append_single_option_line("slowdown_for_curled_perimeters", "speed_settings_overhang_speed#slow-down-for-curled-perimeters", 0);
-        Line line = { L("Overhang speed"), L("This is the speed for various overhang degrees. Overhang degrees are expressed as a percentage of line width. 0 speed means no slowing down for the overhang degree range and wall speed is used") };
+        Line line = { L("Overhang speed"), optgroup->get_option("overhang_1_4_speed", 0).opt.tooltip };
         line.label_path = "speed_settings_overhang_speed#speed";
         line.append_option(optgroup->get_option("overhang_1_4_speed", 0));
         line.append_option(optgroup->get_option("overhang_2_4_speed", 0));
@@ -8853,6 +8850,11 @@ wxSizer* TabPrinter::create_bed_shape_widget(wxWindow* parent)
                 const std::string& custom_model = dlg.get_custom_model();
                 if (!shape.empty())
                 {
+                    // Name the printer asset packs the bed files come from before the change
+                    // propagates, so the manifest and the missing-plugin notices see them.
+                    m_config->set_key_value("bed_custom_texture", new ConfigOptionString(custom_texture));
+                    m_config->set_key_value("bed_custom_model", new ConfigOptionString(custom_model));
+                    update_printer_asset_plugins(*m_config);
                     load_key_value("printable_area", shape);
                     load_key_value("bed_custom_texture", custom_texture);
                     load_key_value("bed_custom_model", custom_model);
