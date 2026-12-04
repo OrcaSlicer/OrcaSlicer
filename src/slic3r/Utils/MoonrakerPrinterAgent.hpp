@@ -20,7 +20,11 @@
 #include <nlohmann/json.hpp>
 #include <vector>
 
-namespace Slic3r { class ICloudServiceAgent; }
+namespace Slic3r {
+class AppConfig;
+class ICloudServiceAgent;
+class PresetBundle;
+}
 
 namespace Slic3r {
 
@@ -219,6 +223,7 @@ protected:
 
     // Methods that derived classes may need to override or access
     virtual bool init_device_info(const PrinterConnectionParams& params);
+    void init_device_model(const std::string& dev_id, const AppConfig* app_config, PresetBundle& preset_bundle);
     // An override must give up its request once `cancelled` returns true, or the destructor waits out its timeout
     virtual bool fetch_device_info(const ConnectionSettings&    connection,
                                    MoonrakerDeviceInfo&         info,

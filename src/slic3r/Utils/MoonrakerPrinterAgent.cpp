@@ -6,6 +6,7 @@
 #include "IPrinterAgent.hpp"
 #include "NetworkAgentFactory.hpp"
 #include "bambu_networking.hpp"
+#include "libslic3r/AppConfig.hpp"
 #include "libslic3r/Config.hpp"
 #include "libslic3r/Format/bbs_3mf.hpp"
 #include "libslic3r/Preset.hpp"
@@ -2526,21 +2527,43 @@ bool MoonrakerPrinterAgent::init_device_info(const PrinterConnectionParams& para
         return false;
     }
 
-    auto&       preset      = preset_bundle->printers.get_edited_preset();
-    const auto& printer_cfg = preset.config;
-
     device_info.dev_ip     = params.host;
     device_info.api_key    = params.password;
     device_info.use_ssl    = params.use_ssl;
-    device_info.model_name = printer_cfg.opt_string("printer_model");
-    device_info.model_id   = preset.get_printer_type(preset_bundle);
     device_info.base_url   = normalize_base_url(params.use_ssl, params.host, params.port);
     device_info.dev_id     = params.dev_id;
     device_info.version    = "";
     device_info.dev_name   = device_info.dev_id;
     device_info.ca_file    = params.ca_file;
 
+    init_device_model(params.dev_id, GUI::wxGetApp().app_config, *preset_bundle);
     return true;
+}
+
+void MoonrakerPrinterAgent::init_device_model(const std::string& dev_id, const AppConfig* app_config, PresetBundle& preset_bundle)
+{
+    auto& preset = preset_bundle.printers.get_edited_preset();
+    device_info.model_name = preset.config.opt_string("printer_model");
+    device_info.model_id = preset.get_printer_type(&preset_bundle);
+
+    // A saved connection must not inherit an unrelated edited preset's identity.
+    if (!app_config)
+        return;
+    const auto& machines = app_config->get_local_machines();
+    const auto saved = machines.find(dev_id);
+    if (saved == machines.end() || saved->second.printer_agent_id != get_agent_info().id)
+        return;
+
+    const auto& printer_type = saved->second.printer_type;
+    device_info.model_id = printer_type;
+    device_info.model_name = printer_type;
+    for (const auto& vendor : preset_bundle.vendors)
+        for (const auto& model : vendor.second.models)
+            if (!printer_type.empty() && (model.model_id == printer_type || model.name == printer_type)) {
+                device_info.model_name = model.name;
+                if (!model.model_id.empty()) device_info.model_id = model.model_id;
+                return;
+            }
 }
 
 MoonrakerPrinterAgent::ConnectionSettings MoonrakerPrinterAgent::get_connection_settings() const

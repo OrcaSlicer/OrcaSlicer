@@ -16,6 +16,7 @@ affected preset types. The table lists the gaps CI cannot see, so only a reviewe
 | A dangling `compatible_printers` inside a base whose children all override it (or that has no instantiated children) | The reference check walks resolved selectable presets, so it reports a base's list only through a child that inherits it unchanged (a bad `inherits` in a base *is* caught) |
 | A base nothing inherits | Dead weight, usually the leftover of an unfinished nozzle addition |
 | A `renamed_from` whose old name is still a live preset | The redirect is inert while a live preset carries that name |
+| A renamed printer model, or one moved to another bundle, which changes its derived `model_id` ([rules](machine-profiles.md#model_id)) | Printers already added with the old id show as incompatible with the preset when sending, and OPCP printers that report it stop matching |
 | A preset differentiated only by colour, or an all-printer library preset without `@System` | Per-colour presets split one product across several ids and the selector fills with near-duplicates; CI stays green |
 | Plate temperatures for plates the printer has | The user's plate reads an unset or inherited temperature |
 | Per-extruder vector length on a multi-extruder printer | Silently padded (with the **first** value) or truncated |
@@ -72,6 +73,10 @@ intended, and that a new id is not a rename in disguise.
 
 *Why:* a duplicate `filament_id` on one printer makes AMS spool matching a coin toss; a copied
 `setting_id` breaks preset identity. See [ids.md](ids.md).
+
+A `model_id` is derived from the bundle and model name, BBL excepted, and `check` holds every model
+to it. A renamed or moved model therefore gets a new id: confirm the rename is worth it, because
+printers added with the old id must be added again ([rules](machine-profiles.md#model_id)).
 
 ## 4. Does anything disappear for existing users?
 

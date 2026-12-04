@@ -36,6 +36,12 @@ public:
     static std::string build_tool_slot_script(const std::string& ams_mapping);
     // Builds the body of Moonraker's print start for an uploaded file, naming the plate to print when it is a 3MF
     static nlohmann::json print_start_request(const PrintParams& params, const std::string& filename);
+    // True when a preset name without its "@<printer>" suffix is the filament name a Box slot reports (e.g. "QIDI PETG Tough")
+    // and the preset's filament_type is the slot's raw type (e.g. "PETG-CF")
+    static bool preset_matches_slot(const std::string& preset_name,
+                                    const std::string& preset_type,
+                                    const std::string& slot_name,
+                                    const std::string& slot_type);
 
 protected:
     // Saves the Box config picked in the print dialog, then starts the print through Moonraker. Only the LAN print
@@ -53,6 +59,12 @@ private:
         std::map<int, std::string> colors;
         std::map<int, std::string> filaments;
     };
+    // The filament a Box slot reports by name on newer firmware, matched to a preset on the main thread
+    struct BoxSlotFilament
+    {
+        std::string name; // Vendor and product, e.g. "QIDI PETG Tough"
+        std::string type; // Raw type before normalize_filament_type, e.g. "PETG-CF"
+    };
 
     // Qidi-specific methods
     bool fetch_slot_info(const ConnectionSettings& connection,
@@ -60,6 +72,7 @@ private:
                          const std::string&        series_id,
                          std::vector<AmsTrayData>& trays,
                          int&                      box_count,
+                         std::map<int, BoxSlotFilament>& slot_filaments, // Keyed by slot index
                          std::string&              error);
     bool fetch_filament_dict(const ConnectionSettings& connection, QidiFilamentDict& dict, std::string& error) const;
     std::string normalize_filament_type(const std::string& filament_type);

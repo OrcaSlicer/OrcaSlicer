@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "LONGER LK10 Plus",
-	"model_id": "LONGER-LK10Plus",
+	"model_id": "longer-longer-lk10-plus",
 	"nozzle_diameter": "0.2;0.4;0.6;0.8",
 	"machine_tech": "FFF",
 	"family": "LONGER",

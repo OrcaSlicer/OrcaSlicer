@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "FLSun T1",
-	"model_id": "FLSun_T1",
+	"model_id": "flsun-flsun-t1",
 	"nozzle_diameter": "0.4",
 	"machine_tech": "FFF",
 	"family": "FLSun",
