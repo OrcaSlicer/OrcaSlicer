@@ -23,7 +23,7 @@ body
 	width: 100%;
 	margin: 0;
 	background-color: var(--bg-color);
-    font-family: "system-ui", "Segoe UI", Roboto, Oxygen, Ubuntu, "Fira Sans", "Droid Sans", "Helvetica Neue", sans-sans;
+    font-family: "system-ui", "Segoe UI", Roboto, Oxygen, Ubuntu, "Fira Sans", "Droid Sans", "Helvetica Neue", sans-serif;
 	user-select: none;
 	-webkit-user-select: none;
 	font-size: 14px;

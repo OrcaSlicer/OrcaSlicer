@@ -311,5 +311,5 @@ function CheckCssLinkExist( LinkPath )
 
 /*------Dark Mode------*/
 
-// SwitchDarkMode() and css/dark.css are gone. The homepage now follows the WebView color scheme
-// through global.css (prefers-color-scheme).
+// SwitchDarkMode() and css/dark.css are gone. The homepage follows the app theme through
+// data-orca-theme, which WebViewHostDialog stamps and global.css styles.

@@ -3,7 +3,7 @@
 	padding:0px;
 	border: 0px;
 	margin: 0px;
-    font-family: "system-ui", "Segoe UI", Roboto, Oxygen, Ubuntu, "Fira Sans", "Droid Sans", "Helvetica Neue", sans-sans;
+    font-family: "system-ui", "Segoe UI", Roboto, Oxygen, Ubuntu, "Fira Sans", "Droid Sans", "Helvetica Neue", sans-serif;
 	border-color: var(--border-color);
 	user-select: none;
 }
@@ -64,9 +64,9 @@ body
 
 /*------Account rows and account menu------*/
 
-/*----These shadow similar tokens in global.css on purpose: global.css themes on the OS
-      via prefers-color-scheme, while this page themes on the dark.css link that
-      SwitchDarkMode() injects from the app theme, so the two can disagree.----*/
+/*----These shadow similar tokens in global.css on purpose: both follow the app theme
+      through data-orca-theme, but this page tunes its account colours separately, so
+      the two can disagree.----*/
 :root
 {
 	--account-avatar-bg    : #E6EBEA;

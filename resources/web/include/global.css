@@ -77,7 +77,7 @@ TabCtrl tabs changes its positions because of font width change
   --border-color          : #DBDBDB;
   --border-dimmed         : #E8E8E8;
   --icon-color            : #7C8282;
-  --dimmed-color          : var(--icon-color);
+  --dimmed-color          : #666C6C; /* text tone: 5.35:1 on white */
 
   --button-fg-light       : var(--fg-light-fixed);
   --button-fg-text        : #262E30;
@@ -90,8 +90,8 @@ TabCtrl tabs changes its positions because of font width change
   /* Complement colors for main color */
   --tone-green            : #078d34;
   --tone-green-12         : #078d341F; /*12% opacity*/
-  --tone-orange           : #CC8B3B;
-  --tone-orange-12        : #CC8B3B1F; /*12% opacity*/
+  --tone-orange           : #9A5F1A; /* 5.22:1 on white */
+  --tone-orange-12        : #9A5F1A1F; /*12% opacity*/
   --tone-red              : #b42318;
   --tone-red-12           : #b423181F; /*12% opacity*/
   --tone-blue             : #377EC0;

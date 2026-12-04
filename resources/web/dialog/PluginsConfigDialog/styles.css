@@ -1,8 +1,8 @@
 /* Buttons (ButtonStyleRegular/ButtonStyleConfirm/ButtonTypeChoice), scrollbars (.thin-scroll) and
-   the host-injected theme contract (--bg, --text, --border, --panel, --muted, --plugin-status-*,
-   ...) all come from the shared sheets linked in index.html (global.css, common.css, theme.css —
-   the same three every resources/web/dialog/* page links). This file only carries what is unique
-   to this page: the fixed-size reset those shared sheets assume, the new page chrome, and the
+   the host-injected theme contract (--orca-*, and the tokens global.css derives from them) all
+   come from global.css, the only shared sheet index.html still links: common.css and theme.css
+   are commented out there. This file only carries what is unique to this page: the fixed-size
+   reset global.css assumes, the new page chrome, and the
    config-related rules ported from PluginsDialog/styles.css (its Config tab uses the same classes).
 */
 
