@@ -1,6 +1,6 @@
 {
 	"name": "OrcaFilamentLibrary",
-	"version": "02.04.00.27",
+	"version": "02.04.00.30",
 	"force_update": "0",
 	"description": "Orca Filament Library",
 	"filament_list": [
@@ -2571,6 +2571,10 @@
 		{
 			"name": "PrintaLot PETG-CF @BBL X2D 0.4 nozzle",
 			"sub_path": "filament/Printalot/BBL/PrintaLot PETG-CF @BBL X2D 0.4 nozzle.json"
+		},
+		{
+			"name": "PrintaLot PETG-CF @Qidi Q2",
+			"sub_path": "filament/Printalot/Qidi/PrintaLot PETG-CF @Qidi Q2.json"
 		},
 		{
 			"name": "Recycling Fabrik rPETG @System",
