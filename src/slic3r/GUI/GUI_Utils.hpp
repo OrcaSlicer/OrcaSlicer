@@ -525,8 +525,8 @@ int get_dpi_for_window(const wxWindow *window);
 #ifdef __WXOSX__
 void dataview_remove_insets(wxDataViewCtrl* dv);
 void staticbox_remove_margin(wxStaticBox* sb);
-// Sets macOS text rewriting on a multiline control: replacement and quote and dash substitution
-// are always off, and a code field also loses autocorrect, spell checking and smart insert/delete.
+// Sets macOS text rewriting on a multiline control: substitutions and spell checking off always,
+// and autocorrect (from the system setting) and smart insert/delete only when the field is prose.
 void textctrl_set_substitutions(wxTextCtrl* ctrl, bool is_code);
 // Clip a top-level window (and its webview) to a rounded rect with a native layer.
 void set_window_corner_radius(wxWindow* win, int radius);
