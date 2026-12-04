@@ -103,6 +103,7 @@ TEST_CASE("Every bundled profile value is within its option's declared range", "
     REQUIRE(files.size() > 10000);
 
     tbb::concurrent_vector<std::string> violations;
+    tbb::concurrent_vector<std::string> rejected;
     std::atomic<size_t>                 loaded{0};
     tbb::parallel_for(tbb::blocked_range<size_t>(0, files.size()), [&](const tbb::blocked_range<size_t> &range) {
         for (size_t i = range.begin(); i != range.end(); ++ i) {
@@ -111,7 +112,10 @@ TEST_CASE("Every bundled profile value is within its option's declared range", "
             std::map<std::string, std::string> key_values;
             std::string                        reason;
             // load_inherits_to_config = false keeps `inherits` and `include` out of the config.
-            config.load_from_json(files[i].string(), substitutions, false, key_values, reason);
+            if (config.load_from_json(files[i].string(), substitutions, false, key_values, reason) != 0) {
+                rejected.push_back(boost::filesystem::relative(files[i], profiles_dir).generic_string() + ": " + reason);
+                continue;
+            }
             // A preset folder may also hold plain data files, whose config the loader leaves empty.
             if (config.keys().empty())
                 continue;
@@ -120,8 +124,18 @@ TEST_CASE("Every bundled profile value is within its option's declared range", "
                 violations.push_back(boost::filesystem::relative(files[i], profiles_dir).generic_string() + ": " + kv.first + ": " + kv.second);
         }
     });
-    // The check below is vacuous for every file whose config came back empty.
+    // Most files must have produced a config, or the range check passes vacuously.
     REQUIRE(loaded > files.size() * 9 / 10);
+
+    // Without this, the empty-config skip above takes a file that never parsed for a data file.
+    if (!rejected.empty()) {
+        std::vector<std::string> unreadable(rejected.begin(), rejected.end());
+        std::sort(unreadable.begin(), unreadable.end());
+        std::string failures;
+        for (const std::string &file : unreadable)
+            failures += "\n  " + file;
+        FAIL("the loader rejected these profiles:" << failures);
+    }
 
     // A scoped INFO per violation would be destroyed before the assertion.
     std::vector<std::string> sorted(violations.begin(), violations.end());

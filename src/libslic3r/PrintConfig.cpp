@@ -12688,6 +12688,16 @@ std::map<std::string, std::string> validate_option_ranges(const ConfigBase &conf
                 }
             break;
         }
+        case coFloatsOrPercents: {
+            // A nullable FloatOrPercent vector's "not set" is a NaN value, which is_value_valid() accepts.
+            const auto *vec = static_cast<const ConfigOptionVector<FloatOrPercent>*>(opt);
+            for (size_t i = 0; i < vec->values.size(); ++ i)
+                if (!optdef->is_value_valid(vec->values[i].value)) {
+                    out_of_range = true;
+                    break;
+                }
+            break;
+        }
         case coInt:
             out_of_range = !optdef->is_value_valid(static_cast<const ConfigOptionInt*>(opt)->value);
             break;
