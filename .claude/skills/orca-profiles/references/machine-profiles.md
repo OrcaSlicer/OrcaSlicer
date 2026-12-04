@@ -37,7 +37,7 @@ the file's own `name`.
 | Field | Notes |
 | --- | --- |
 | identity | **the `name` of the `machine_model_list` entry**, which is what a variant's `printer_model` must equal. `check` forces it to equal the file's `name`, so they coincide. |
-| `model_id` | the model's identity outside the profiles: the printer type devices, printer agents and cloud services match on. Required, unique across the tree ignoring case, and never changed once shipped ([rules](#model_id)). |
+| `model_id` | the model's identity outside the profiles: the printer type devices, printer agents and cloud services match on. Derived from the bundle and model name by `generate-id`, BBL excepted ([rules](#model_id)). |
 | `machine_tech` | only a value starting with `SL` means SLA; everything else is FFF. Write `FFF`; `FGF` behaves as FFF. |
 | `nozzle_diameter` | `;`-separated string, one token per available size. Order is free (`0.4;0.2;0.6;0.8` puts the default first). This list is the authoritative set of legal `printer_variant` values. |
 | `default_materials` | `;`-separated filament **preset names**, not `,`; case-sensitive (`@System`); order is ignored. Used to preselect filaments in the setup wizard *and* to install a printer's filaments on first run, so a dangling entry costs a real user a filament. Every name must exist (`check` fails on a name matching no filament file, here or in `default_filament_profile`), and every variant of the model needs at least one entry compatible with it (`validate_system`). |
@@ -48,24 +48,24 @@ the file's own `name`.
 `Preset::get_printer_type` returns the model's `model_id`. The send dialog and filament sync compare it
 with the connected printer's type, printer agents save it with each printer the user adds, OPCP
 printers report it in discovery (`model_id=`, UPnP `modelNumber`), and OrcaSonar and OrcaCloud look
-printer models up by it. So:
+printer models up by it.
 
-1. **Every model has one, and no other model in any bundle shares it, ignoring case.** `V1` and `v1`
-   are one id: case-insensitive file systems fold them in per-id file names such as
-   `resources/printers/<model_id>.json`, and ids are typed by hand during printer setup. `check`
-   enforces both, tree-wide.
-2. **ASCII letters, digits, spaces and `. _ + -`, at most 64 characters, no leading or trailing
-   space.** The id travels in OPCP text lines, UPnP XML, 3MF metadata and file names. `check`
-   enforces it. Prefer no spaces in a new id.
-3. **A shipped id never changes**, and renaming the model keeps it. Bound printers carry the old id
-   and stop matching the preset: sending reports the printer as incompatible until the user adds it
-   again. When two models share an id, the one real printers report or are bound with keeps it, and
-   the other gets a new one.
-4. **Choose a new id in this order:** the code the printer reports about itself (Bambu's `N1`, an OPCP
-   printer's `model_id=`); the vendor's own code from its slicer or firmware (PrusaSlicer's
-   `printer_model`, such as `MINIIS`); the scheme the bundle already uses, such as a CRC32 of the
-   model name; otherwise `<Vendor>-<Model>` from the display name
-   (`Cubicon-xCeler-Plus`). Never a bare `V1`, and never one series id for several models.
+**Outside BBL, the id is derived, never written by hand:** the bundle's folder name and the model's
+`name`, each lower-cased with its words joined by `-`, joined by `-`. A `+` reads as `plus`, and a dot
+survives only between digits, so `2.4` stays distinct from `24`. Prusa's `Prusa MK4S` is
+`prusa-prusa-mk4s`, Voron's `Voron 2.4 350` is `voron-voron-2.4-350`, and FELIX Printers'
+`FELIX Pro L 3.0` is `felix-printers-felix-pro-l-3.0`. Omit the key on a new model and run
+`generate-id`, which writes it; `check` fails on any other value.
+
+- **BBL keeps the codes its printers report about themselves** (`N1`, `BL-P001`), which
+  `resources/printers/<model_id>.json` is named after. The tool never writes them, and `check` only
+  requires one.
+- **Ids are unique across the tree, ignoring case.** Two names in a bundle that differ only by
+  punctuation (`Foo X`, `Foo-X`) derive one id, so rename one of the models.
+- **Renaming a model, or moving it to another bundle, changes its id.** Nothing forwards the old one:
+  a printer added through a printer agent with the old id shows as incompatible with the preset until
+  the user adds it again, and an OPCP printer configured with it stops matching. Code that tests for a
+  specific non-BBL id (`ElegooPrintHostSendDialog` does) must change with it.
 
 ### Assets
 
