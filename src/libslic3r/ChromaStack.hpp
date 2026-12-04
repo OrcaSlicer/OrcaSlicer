@@ -648,7 +648,7 @@ float chroma_layer_density(float td_mm, float layer_height_mm);
 // So thickness means darkness in this mode, which inverts the mapping the whole rest of the model
 // assumes. Nothing here compensates for that, because the solve has no business guessing: it matches
 // colours, and entry k is still honestly the colour of a column k layers tall. What it means for a
-// caller is that a back-lit stack wants its filaments darkest at the bottom rather than lightest, that
+// caller is that a back-lit stack wants the filament that passes the most light at the bottom, since every column holds it, that
 // the base should be one or two layers rather than the dozens a front-lit print needs, and that a
 // photograph printed back lit comes out as a relief that looks like its own negative. A caller that
 // wants a back-lit print to read like the picture inverts the picture's tone, not the height map: the
@@ -689,12 +689,13 @@ enum class ChromaFinish : int
 // nothing.
 ChromaFinish chroma_finish_from_name(const std::string &name);
 
-// Turns a stack into a lithophane in one step: lit from behind, the darkest filament at the bottom,
+// Turns a stack into a lithophane in one step: lit from behind, the filament passing most light at the bottom,
 // and a backing of `base_layers` rather than an opaque slab.
 //
-// Back lit the light crosses the whole column, so the order that makes the long ramp front lit starves
-// everything above a dark band of light; the bands are therefore re-sorted darkest first, by
-// lightness, keeping each band's own layer count. The base is part of every colour now rather than a
+// Back lit the light crosses the whole column, and every column holds the bands from the bottom up to
+// its height, so a dark band low in the stack starves every column of light; the bands are therefore
+// re-sorted by the light one layer passes (its TD and its tint), most first, keeping each band's own
+// layer count. The base is part of every colour now rather than a
 // backing behind them, which is why it is cut to a layer or two and taken off automatic: there is no
 // opaque face left for the automatic base to measure to. A generated plate printed face up follows
 // with its own backing; face down the plate has to stay thick enough to hold the whole stack, so its

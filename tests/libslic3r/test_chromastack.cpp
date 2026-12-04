@@ -3344,26 +3344,45 @@ TEST_CASE("A filament's finish is read off the words in its name", "[ChromaStack
     CHECK(chroma_finish_from_name("Mattel Red") == ChromaFinish::Standard);
 }
 
-TEST_CASE("Making a stack a lithophane lights it from behind with the darkest band at the bottom", "[ChromaStack]")
+TEST_CASE("Making a stack a lithophane lights it from behind with the band passing most light at the bottom", "[ChromaStack]")
 {
     ChromaStack stack;
     stack.layer_height_mm = 0.1f;
     stack.base_layers     = 10;
     stack.base_auto       = true;
-    const ChromaFilament grey = filament(3, ColorRGB(0.5f, 0.5f, 0.5f), 3.f);
-    stack.bands           = { band(WHITE_OPAQUE, 4), band(grey, 5), band(BLACK_TRANSLUCENT, 6) };
+    // One transmission distance for all three, so what a layer passes is decided by its hue: from behind
+    // the model takes darkness from TD alone, and a hue only filters. Given darkest first, the way a
+    // front-lit stack has them.
+    const ChromaFilament white  = filament(0, ColorRGB(1.f, 1.f, 1.f), 3.f);
+    const ChromaFilament yellow = filament(3, ColorRGB(1.f, 0.9f, 0.f), 3.f);
+    const ChromaFilament blue   = filament(2, ColorRGB(0.f, 0.2f, 0.9f), 3.f);
+    stack.bands           = { band(blue, 6), band(yellow, 5), band(white, 4) };
     stack.plate.generated = true;
 
     chroma_make_lithophane(stack);
 
     CHECK(stack.lighting == ChromaLighting::BackLit);
     REQUIRE(stack.bands.size() == 3);
-    // Darkest first, each band keeping its own layer count.
-    CHECK(stack.bands[0].filament.filament == BLACK_TRANSLUCENT.filament);
-    CHECK(stack.bands[0].layers == 6);
-    CHECK(stack.bands[1].filament.filament == grey.filament);
-    CHECK(stack.bands[2].filament.filament == WHITE_OPAQUE.filament);
-    CHECK(stack.bands[2].layers == 4);
+    // Most light first, each band keeping its own layer count: every column holds the bottom band, so the
+    // one that blocks most goes where only the darkest columns reach.
+    CHECK(stack.bands[0].filament.filament == white.filament);
+    CHECK(stack.bands[0].layers == 4);
+    CHECK(stack.bands[1].filament.filament == yellow.filament);
+    CHECK(stack.bands[2].filament.filament == blue.filament);
+    CHECK(stack.bands[2].layers == 6);
+    // So the picture is brighter than the same bands darkest first: the bottom band is in every column,
+    // and only the tallest ones reach the dark one.
+    {
+        ChromaStack darkest_first = stack;
+        std::reverse(darkest_first.bands.begin(), darkest_first.bands.end());
+        const auto mean_luminance = [](const std::vector<ColorRGB> &palette) {
+            float sum = 0.f;
+            for (const ColorRGB &c : palette)
+                sum += luminance(c);
+            return sum / float(std::max<size_t>(1, palette.size()));
+        };
+        CHECK(mean_luminance(chroma_palette(stack)) > mean_luminance(chroma_palette(darkest_first)));
+    }
     // A thin base, set by hand, and the face-up plate's backing with it.
     CHECK_FALSE(stack.base_auto);
     CHECK(stack.base_layers == 2);

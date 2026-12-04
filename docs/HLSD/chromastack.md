@@ -117,7 +117,9 @@ part of the palette and so is part of the solve key.
 
 Because those three are what make a lithophane rather than the light alone, the panel has one action
 that does all of them, `chroma_make_lithophane()`: it lights the stack from behind, sorts the bands
-darkest first by lightness while keeping each band's layer count, cuts a generated plate's base to two
+by the light one layer passes, its transmission distance and its tint together, most first, while
+keeping each band's layer count (every column holds the bottom band, so one that blocks light there
+would darken the whole picture), cuts a generated plate's base to two
 layers and takes it off automatic, and gives a lamp still at the plain default a neutral 4000 K. A
 picture painted onto a model keeps its base, which there is the model under the face and says where
 the swaps go. It does not invert the

@@ -1832,6 +1832,7 @@ bool GLGizmoTextureDisplacement::chroma_solve_layer_blocking(TextureDisplacement
 // while the click is being handled. By the time the event loop comes back round, nothing is reading
 // it, which is why the slot is carried rather than the layer.
 static uint64_t chroma_ranges_signature(const t_layer_config_ranges &ranges);
+static void chroma_make_solid(ModelObject &mo);
 
 void GLGizmoTextureDisplacement::chroma_make_flat_tile(int slot)
 {
@@ -1999,6 +2000,7 @@ void GLGizmoTextureDisplacement::chroma_make_flat_tile(int slot)
         part->config.set_key_value("extruder", new ConfigOptionInt(parts[i].filament + 1));
     }
 
+    chroma_make_solid(*mo);
     mo->invalidate_bounding_box();
     mo->ensure_on_bed();
 
@@ -2082,6 +2084,17 @@ bool GLGizmoTextureDisplacement::chroma_swaps_blocked(const TextureDisplacementL
     return chroma_ranges_signature(mo->layer_config_ranges) != layer.chroma.applied_ranges;
 }
 
+// A picture is printed solid. Its colour is the light that crosses the layers, and sparse fill under
+// the relief makes that light depend on where the infill lines happen to fall: a grid shows through a
+// lithophane, and in front light a pale column over a gap reads darker than the same column over
+// plastic. Set on the object, and only when the object has no density of its own, so a value the
+// user chose for this object stays.
+static void chroma_make_solid(ModelObject &mo)
+{
+    if (!mo.config.has("sparse_infill_density"))
+        mo.config.set_key_value("sparse_infill_density", new ConfigOptionPercent(100));
+}
+
 void GLGizmoTextureDisplacement::chroma_apply_swaps(TextureDisplacementLayer &layer, bool silent)
 {
     ModelObject *mo = selected_object();
@@ -2122,6 +2135,7 @@ void GLGizmoTextureDisplacement::chroma_apply_swaps(TextureDisplacementLayer &la
         config.set_key_value("layer_height", new ConfigOptionFloat(double(layer.chroma.layer_height_mm)));
     }
     layer.chroma.applied_ranges = chroma_ranges_signature(mo->layer_config_ranges);
+    chroma_make_solid(*mo);
 
     if (ObjectList *list = wxGetApp().obj_list(); list != nullptr) {
         const int obj_idx = m_parent.get_selection().get_object_idx();
@@ -4693,18 +4707,22 @@ void GLGizmoTextureDisplacement::render_chroma_card(TextureDisplacementLayer &la
                     // reading below is turned into a TD with it; the first layer only thickens the base.
                     ImGui::Dummy(ImVec2(1.f, gap_s));
                     ImGui::AlignTextToFramePadding();
+                    const float height_x = ImGui::GetCursorPosX() +
+                                           std::max(ImGui::CalcTextSize(_u8L("Layer height").c_str()).x,
+                                                    ImGui::CalcTextSize(_u8L("First layer height").c_str()).x) +
+                                           gap_s;
                     ImGui::TextUnformatted(_u8L("Layer height").c_str());
-                    ImGui::SameLine(0.f, gap_s);
+                    ImGui::SameLine(height_x);
                     ImGui::SetNextItemWidth(m_imgui->scaled(4.f));
                     if (ImGui::InputFloat("##hf_wedge_h", &m_chroma_wedge_layer_mm, 0.f, 0.f, "%.2f mm"))
                         m_chroma_wedge_layer_mm = std::clamp(m_chroma_wedge_layer_mm, 0.02f, 0.6f);
                     if (ImGui::IsItemHovered())
                         panel_tooltip(_u8L("What each step adds. The step read off the print is turned into a "
                                            "transmission distance with it, so the plate is printed at exactly this."));
-                    ImGui::SameLine(0.f, 2.f * gap_s);
+                    // Its own row: beside the layer height it runs past the window's edge.
                     ImGui::AlignTextToFramePadding();
                     ImGui::TextUnformatted(_u8L("First layer height").c_str());
-                    ImGui::SameLine(0.f, gap_s);
+                    ImGui::SameLine(height_x);
                     ImGui::SetNextItemWidth(m_imgui->scaled(4.f));
                     if (ImGui::InputFloat("##hf_wedge_first", &m_chroma_wedge_first_mm, 0.f, 0.f, "%.2f mm"))
                         m_chroma_wedge_first_mm = std::clamp(m_chroma_wedge_first_mm, 0.02f, 1.f);
@@ -5655,8 +5673,8 @@ void GLGizmoTextureDisplacement::render_chroma_light(TextureDisplacementLayer &l
                 else
                     chroma_touch(layer.slot);
             }
-            hover_tip(_u8L("Sets the print up to be lit from behind: the light moves behind it, the darkest filament "
-                           "goes to the bottom of the stack, and the base becomes two thin layers instead of a solid "
+            hover_tip(_u8L("Sets the print up to be lit from behind: the light moves behind it, the filament that "
+                           "lets the most light through goes to the bottom of the stack, and the base becomes two thin layers instead of a solid "
                            "backing. A white lamp still at its default becomes a neutral 4000 K white.\n\n"
                            "The picture is not inverted: thicker is darker from behind, and the solve already puts the "
                            "thick columns where the picture is dark."));
@@ -5672,8 +5690,8 @@ void GLGizmoTextureDisplacement::render_chroma_light(TextureDisplacementLayer &l
             chroma_touch(layer.slot);
         }
         hover_tip(_u8L("Where the light is when the print is looked at. In front is a filament painting. Behind is "
-                 "a lithophane: the light comes through the whole stack, so thicker is darker, the darkest "
-                 "filaments belong at the bottom, and the backing has to be a layer or two rather than solid "
+                 "a lithophane: the light comes through the whole stack, so thicker is darker, the filaments that "
+                 "let the most light through belong at the bottom, and the backing has to be a layer or two rather than solid "
                  "- a picture on a thick base is black from behind.\n\n"
                  "Behind and in front is both at once, which is what a lit plate in a lit room really is. "
                  "A stack chosen for the lamp alone washes out as soon as the room light lands on it, so "

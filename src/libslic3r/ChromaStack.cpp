@@ -286,11 +286,20 @@ void chroma_make_lithophane(ChromaStack &stack, int base_layers)
 {
     stack.lighting = ChromaLighting::BackLit;
 
-    // Darkest at the bottom. Stable, so two bands of the same lightness keep the order they had.
-    std::stable_sort(stack.bands.begin(), stack.bands.end(), [](const ChromaBand &a, const ChromaBand &b) {
-        return srgb_to_lab(a.filament.color.r(), a.filament.color.g(), a.filament.color.b()).l <
-               srgb_to_lab(b.filament.color.r(), b.filament.color.g(), b.filament.color.b()).l;
-    });
+    // The band that passes the most light at the bottom. From behind a column is a filter, and every
+    // column holds the base and the bands from the bottom up to its own height: the bottom band is in all
+    // of them, the top one only in the tallest. A band that blocks light at the bottom would darken and
+    // tint the whole picture, highlights included; at the top it only reaches the columns meant to be
+    // dark. What a layer passes is its transmission and its tint together, the same two factors the
+    // back-lit palette multiplies by, so an opaque white goes above a translucent grey. Stable, so two
+    // bands that pass the same light keep the order they had.
+    const auto passes = [&stack](const ChromaBand &b) {
+        const float                t    = std::exp(-chroma_layer_density(b.filament.td_mm, stack.layer_height_mm));
+        const std::array<float, 3> tint = backlit_tint(b.filament.color);
+        return t * (0.2126f * tint[0] + 0.7152f * tint[1] + 0.0722f * tint[2]);
+    };
+    std::stable_sort(stack.bands.begin(), stack.bands.end(),
+                     [&passes](const ChromaBand &a, const ChromaBand &b) { return passes(a) > passes(b); });
 
     // Only a plate the picture made for itself has a backing to cut. On somebody's model the base is the
     // model under the painted face, a measurement that says where the swaps go; a number of layers
