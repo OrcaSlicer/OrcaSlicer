@@ -72,6 +72,7 @@ TEST_CASE("Revoked access prevents calls to the printer agent", "[DeviceAccess]"
     REQUIRE(agent->connections == 1);
 
     machine.revoke_access();
+    REQUIRE_FALSE(network.has_printer_session(machine.get_dev_id()));
     REQUIRE(machine.connect() == -1);
     REQUIRE(agent->connections == 1);
 

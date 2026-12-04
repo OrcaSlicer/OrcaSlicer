@@ -1,5 +1,4 @@
 name: Backfill Duplicate Comments
-description: Triggers duplicate detection for old issues that don't have duplicate comments
 
 on:
   workflow_dispatch:
@@ -20,6 +19,7 @@ on:
 
 jobs:
   backfill-duplicate-comments:
+    if: github.repository == 'OrcaSlicer/OrcaSlicer'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:

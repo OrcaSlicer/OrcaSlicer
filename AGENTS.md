@@ -42,7 +42,7 @@ Preserve the discovery hardening: eligible physical LAN interfaces, bounded prob
 
 - This Mac checkout is `/Users/peter/code/experiments/porca-slicer`. Work in this repository; the former MultiSlicer prototype paths have moved. Leave the sibling MultiSlicer and original Orca checkouts alone unless the user requests work there.
 - Preserve existing Git changes before editing or restructuring. Keep Porca's Git object storage independent of the original checkout.
-- `origin` points to `https://github.com/Strata-Print-Works/PorcaSlicer.git`; `upstream` is the original public Orca remote. `local-orca` preserves the former local OrcaSlicer remote. Inspect remotes before pushing. Publish Porca development on `porca`; pushing to upstream requires explicit user direction.
+- `origin` points to `https://github.com/Strata-Print-Works/PorcaSlicer.git`; `upstream` is the original public Orca remote. `local-orca` preserves the former local OrcaSlicer remote. Porca development targets `origin/main`. Bring `upstream/main` into Porca through a reviewed merge PR as described in [CONTRIBUTING.md](CONTRIBUTING.md). Check the destination before pushing. Pushing to upstream requires explicit user direction.
 - `artifacts/` holds app bundles, saved projects, device data, backups and verification records. `mockups/` holds local UI studies, and `base/` holds generated test presets. These directories and build outputs are ignored. Keep credentials, personal printer data and optional vendor binaries out of source commits.
 
 ## Build and verification
