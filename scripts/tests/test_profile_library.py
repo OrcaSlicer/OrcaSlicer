@@ -229,9 +229,13 @@ class ReportTest(unittest.TestCase):
             self.assertEqual(self.run_main("recorded", "--description", path, "--channel", "nightly"), (0, "version=\n"))
             self.assertIn("is not a nightly record", self.err.getvalue())
             with open(path, "w", encoding="utf-8") as f:
-                f.write("")
+                f.write(pl.render_description({"build": "a" * 40, "nightly": None, "release": None}))
             self.run_main("recorded", "--description", path, "--channel", "nightly", "--asset-present")
             self.assertIn("has no nightly line", self.err.getvalue())
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(pl.render_description(dict(record, build=None)))
+            self.assertEqual(self.run_main("recorded", "--description", path, "--channel", "release"), (0, "version=\n"))
+            self.assertIn("no build line but records or holds nightly", self.err.getvalue())
             self.assertEqual(self.run_main("recorded", "--description", os.path.join(d, "missing"), "--channel", "nightly"),
                              (0, "version=\n"))
 
@@ -491,7 +495,7 @@ class DecideTest(unittest.TestCase):
 
     def test_a_hand_edited_record_the_stamp_cannot_read_stops_publish_with_its_line_named(self):
         for bad in ("2.6.0-bad", "2.6.0_202613991200", "2.6.0_999912312359"):
-            record = {"build": None, "release": None,
+            record = {"build": "b" * 40, "release": None,
                       "nightly": {"version": bad, "data_hash": "sha256:old", "sha256": "0" * 64}}
             release = {"id": 1, "body": pl.render_description(record), "assets": []}
             with self.assertRaisesRegex(pl.LibraryError, "description's nightly line records '%s'" % bad):

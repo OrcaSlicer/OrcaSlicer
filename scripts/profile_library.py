@@ -471,11 +471,23 @@ def recorded_version(channel, entry):
     return entry["version"]
 
 
-def missing_line(channel, name):
-    """The refusal for a channel file on the release whose description line is gone: publish can't
-    tell which version the file is, so a new one could be stamped below it."""
-    return LibraryError("the release has %s but its description has no %s line, so publish can't tell its "
-                        "version; restore the line and rerun" % (name, channel))
+def check_record(record, held):
+    """The floor each channel's line records, once the record as a whole is one publish could have
+    written; `held` is the channels whose data file is on the release. Publish and the dry run's
+    report both read the record through this, so the report warns of every stop publish would make.
+
+    Publish writes the build line with every record, so without it the build comparison that keeps
+    an older build from replacing newer data would be skipped; and a file whose line is gone has
+    no known version, so a new one could be stamped below it."""
+    published = [c for c in CHANNELS if record[c] is not None or c in held]
+    if record["build"] is None and published:
+        raise LibraryError("the release description has no build line but records or holds %s; restore the "
+                           "line naming the last published build and rerun" % ", ".join(published))
+    for channel in CHANNELS:
+        if record[channel] is None and channel in held:
+            raise LibraryError("the release has %s but its description has no %s line, so publish can't tell "
+                               "its version; restore the line and rerun" % (ASSETS[channel], channel))
+    return {channel: recorded_version(channel, record[channel]) for channel in CHANNELS}
 
 
 def render_description(record):
@@ -518,14 +530,8 @@ def decide(release, docs, contract, candidate, latest_tag, compare, attempt, too
         raise Stop("the publish tooling changed on main; the next run uses it")
 
     record = parse_description(release["body"] if release else "")
-    floors = {channel: recorded_version(channel, record[channel]) for channel in CHANNELS}
     assets = {a["name"]: a for a in (release["assets"] if release else [])}
-    published = [c for c in CHANNELS if record[c] is not None or ASSETS[c] in assets]
-    if record["build"] is None and published:
-        # Publish writes the build line with every record, so without it the build comparison
-        # that keeps an older build from replacing newer data would be skipped.
-        raise LibraryError("the release description has no build line but records or holds %s; restore the "
-                           "line naming the last published build and rerun" % ", ".join(published))
+    floors = check_record(record, {channel for channel in CHANNELS if ASSETS[channel] in assets})
     head = candidate["head_sha"]
     if record["build"] and record["build"] != head:
         status = compare(record["build"], head)
@@ -546,8 +552,6 @@ def decide(release, docs, contract, candidate, latest_tag, compare, attempt, too
                          % (doc["source"]["tag"], latest_tag))
             continue
         asset = assets.get(name)
-        if rec is None and asset is not None:
-            raise missing_line(channel, name)
         if rec is None:
             why = "no record"
         elif rec["data_hash"] != doc["source"]["data_hash"]:
@@ -631,17 +635,15 @@ def cmd_stamp(args):
 def cmd_recorded(args):
     """The version the release description records for a channel: the floor publish stamps above,
     so a dry run's report names the version a publish would get. Empty when there is none, and
-    when the line can't be read, which the report warns that a publish would stop on."""
+    when the record is one publish would stop on, which the report warns of."""
     try:
         with open(args.description, encoding="utf-8") as f:
             text = f.read()
     except OSError:
         text = ""
     try:
-        entry = parse_description(text)[args.channel]
-        if entry is None and args.asset_present:
-            raise missing_line(args.channel, ASSETS[args.channel])
-        version = recorded_version(args.channel, entry)
+        held = {args.channel} if args.asset_present else set()
+        version = check_record(parse_description(text), held)[args.channel]
     except LibraryError as e:
         print("::warning::%s. A publish would stop on it." % e, file=sys.stderr)
         version = ""
