@@ -5947,13 +5947,12 @@ const std::string& GCode::instance_name(const PrintInstance &instance)
     return it->second;
 }
 
-static void fill_spiral_vase_layer_params(SpiralVaseLayerParams &params, const Print &print, const Layer &layer, bool enabled)
+static void fill_spiral_vase_layer_params(SpiralVaseLayerParams &params, const Print &print, const Layer &layer, bool enabled, float nozzle_diameter)
 {
     if (!enabled)
         return;
 
     const PrintConfig &print_config = print.config();
-    const float        nozzle_diameter = float(print_config.nozzle_diameter.get_at(0));
 
     if (print_config.spiral_mode) {
         params.smooth_spiral           = print_config.spiral_mode && print_config.spiral_mode_smooth;
@@ -6759,7 +6758,8 @@ LayerResult GCode::process_layer(
         }
         result.spiral_vase_enable = enable;
         m_spiral_vase_layer       = enable;
-        fill_spiral_vase_layer_params(result.spiral_params, print, layer, enable);
+        // The smoothing distance can be a percentage of the diameter of the nozzle that prints the vase.
+        fill_spiral_vase_layer_params(result.spiral_params, print, layer, enable, enable ? float(EXTRUDER_CONFIG(nozzle_diameter)) : 0.f);
         // If we're going to apply spiralvase to this layer, disable loop clipping.
         m_enable_loop_clipping = !enable;
     }
