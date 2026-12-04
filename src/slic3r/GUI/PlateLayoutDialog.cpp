@@ -33,12 +33,16 @@
 #include "libslic3r/Polygon.hpp"
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/PresetBundle.hpp"
+#include "libslic3r/Print.hpp"
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/Utils.hpp"
 #include "libslic3r/SelectionAlignment.hpp"
 #include "libslic3r/TriangleMesh.hpp"
 #include "libslic3r/TriangleMeshSlicer.hpp"
 #include "libslic3r/PlatePrintSetup.hpp"
+#include "libslic3r/ProductionPlanning.hpp"
 #include "libslic3r/ProjectProcessSettings.hpp"
+#include "libslic3r/WorkspaceLayout.hpp"
 #include "libslic3r/PlateCapacity.hpp"
 #include "libslic3r/PrintDeliveryValidation.hpp"
 #include <stdexcept>
@@ -209,17 +213,29 @@ bool model_unchanged(const Model& current, const Model& snapshot)
     for (size_t i = 0; i < current.objects.size(); ++i) {
         const auto& a = *current.objects[i];
         const auto& b = *snapshot.objects[i];
-        if (a.id() != b.id() || a.config.get() != b.config.get() ||
+        if (a.id() != b.id() || a.config.get() != b.config.get() || a.printable != b.printable ||
             a.instances.size() != b.instances.size() || a.volumes.size() != b.volumes.size()) return false;
+        if (!std::equal(a.layer_config_ranges.begin(), a.layer_config_ranges.end(),
+                        b.layer_config_ranges.begin(), b.layer_config_ranges.end(),
+                        [](const auto& left, const auto& right) {
+                            return left.first == right.first && left.second.get() == right.second.get();
+                        })) return false;
         for (size_t j = 0; j < a.instances.size(); ++j)
             if (a.instances[j]->id() != b.instances[j]->id() ||
                 a.instances[j]->get_transformation() != b.instances[j]->get_transformation() ||
+                a.instances[j]->production_id != b.instances[j]->production_id ||
                 a.instances[j]->printable != b.instances[j]->printable) return false;
-        for (size_t j = 0; j < a.volumes.size(); ++j)
+        for (size_t j = 0; j < a.volumes.size(); ++j) {
             if (a.volumes[j]->id() != b.volumes[j]->id() || &a.volumes[j]->mesh() != &b.volumes[j]->mesh() ||
                 a.volumes[j]->get_transformation() != b.volumes[j]->get_transformation() ||
+                a.volumes[j]->type() != b.volumes[j]->type() || a.volumes[j]->material_id() != b.volumes[j]->material_id() ||
                 a.volumes[j]->config.get() != b.volumes[j]->config.get() ||
                 a.volumes[j]->mmu_segmentation_facets.timestamp() != b.volumes[j]->mmu_segmentation_facets.timestamp()) return false;
+            const auto* material = a.volumes[j]->material();
+            const auto* snapshot_material = b.volumes[j]->material();
+            if (bool(material) != bool(snapshot_material) ||
+                (material && material->config.get() != snapshot_material->config.get())) return false;
+        }
     }
     return true;
 }
@@ -235,25 +251,22 @@ bool unchanged(Plater& plater, const LayoutTask& task)
 }
 
 PlateLayoutShape project_shape(const Model& snapshot, const DynamicPrintConfig& config,
-                               const Vec3d& origin, const InstanceKey& key, bool fixed, Job::Ctl& ctl)
+                               const Vec3d& origin, const InstanceKey& key, bool fixed, Job::Ctl& ctl,
+                               bool check_height = true, std::optional<size_t> nozzle = {})
 {
     auto* object = snapshot.objects[key.first];
     auto* instance = object->instances[key.second];
     TriangleMesh mesh = object->raw_mesh();
     mesh.transform(instance->get_matrix_no_offset());
+    double height = config.opt_float("printable_height");
+    if (const auto* heights = config.option<ConfigOptionFloatsNullable>("extruder_printable_height"))
+        if (nozzle && *nozzle < heights->size() && heights->values[*nozzle] > 0.)
+            height = std::min(height, heights->values[*nozzle]);
+    if (check_height && instance->get_offset().z() + mesh.bounding_box().max.z() > height + 0.001)
+        throw LayoutFailure(L("Some objects are too tall for this printer. Scale or rotate them, then try again."));
     PlateLayoutShape shape;
     shape.footprint = union_ex(project_mesh(mesh.its, Transform3d::Identity(), [&ctl] { if (ctl.was_canceled()) throw std::runtime_error("Canceled"); }));
-    // Reuse Orca's support allowance; brim and skirt must remain protected even
-    // when the user explicitly asks for a smaller spacing.
-    const auto ap = get_instance_arrange_poly(instance, config);
-    if (instance->get_offset().z() + mesh.bounding_box().max.z() > config.opt_float("printable_height") + 0.001)
-        throw LayoutFailure(L("Some objects are too tall for this printer. Scale or rotate them, then try again."));
-    const auto* brim = object->get_config_value<ConfigOptionFloat>(config, "brim_width");
-    const auto* brim_type = object->get_config_value<ConfigOptionEnum<BrimType>>(config, "brim_type");
-    shape.clearance = (brim && brim_type && brim_type->value != btNoBrim) ? brim->value : 0.;
-    if (ap.has_tree_support || ap.brim_width > 1.) shape.clearance = std::max(shape.clearance, ap.brim_width);
-    if (config.opt_enum<PrintSequence>("print_sequence") == PrintSequence::ByObject)
-        shape.clearance = std::max(shape.clearance, config.opt_float("extruder_clearance_radius") / 2. + 0.01);
+    shape.clearance = layout_clearance(config);
     if (fixed) {
         const Vec3d delta = instance->get_offset() - origin;
         for (auto& poly : shape.footprint) poly.translate(scaled(delta.x()), scaled(delta.y()));
@@ -334,6 +347,7 @@ struct WorkspacePlateTask {
     Vec2d planned_origin = Vec2d::Zero();
     size_t group = 0;
     std::vector<int> used_filaments;
+    std::optional<size_t> nozzle;
     std::vector<std::vector<int>> source_filaments;
     bool can_repack = false;
     bool can_split = false;
@@ -353,6 +367,12 @@ struct WorkspacePrinterTarget {
     size_t printer = 0;
     DynamicPrintConfig config;
     PlateLayoutInput input;
+    std::set<int> unavailable_filaments;
+};
+
+struct ResolvedPrinterConfig {
+    DynamicPrintConfig config;
+    std::set<int> unavailable_filaments;
 };
 
 struct WorkspacePrinterCandidate {
@@ -391,10 +411,17 @@ struct WorkspaceLayoutTask {
     // Every layout in the plan shares this deadline so the whole search stays bounded.
     std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::time_point::max();
     bool out_of_time = false;
+    std::shared_ptr<const ProductionPlanFilter> production;
+    size_t unplanned_parts = 0;
+    bool matching_filament_found = false;
+    size_t parts_with_layer_commands = 0;
+    std::set<int> empty_production_plates;
 };
 
 bool workspace_unchanged(Plater& plater, const WorkspaceLayoutTask& task)
 {
+    if (task.production && (!task.production->still_current() ||
+        plater.model().plates_custom_gcodes != task.snapshot.plates_custom_gcodes)) return false;
     if (plater.is_background_process_slicing() || !plater.get_ui_job_worker().is_idle() ||
         wxGetApp().preset_bundle->full_config() != task.editing_config ||
         !model_unchanged(plater.model(), task.snapshot)) return false;
@@ -424,9 +451,10 @@ bool workspace_unchanged(Plater& plater, const WorkspaceLayoutTask& task)
 // Resolves source settings on another saved printer. Each call works on its own
 // copy of presets so earlier resolutions cannot influence later ones; the
 // optimize job calls it off the main thread with presets it owns.
-std::optional<DynamicPrintConfig> printer_layout_config(const PresetBundle& presets,
+std::optional<ResolvedPrinterConfig> printer_layout_config(const PresetBundle& presets,
                                                         const DynamicPrintConfig& source,
-                                                        const SavedPrinterChoice& printer)
+                                                        const SavedPrinterChoice& printer,
+                                                        bool production)
 {
     PresetBundle bundle(presets);
     PlatePrintSetup source_setup;
@@ -438,9 +466,35 @@ std::optional<DynamicPrintConfig> printer_layout_config(const PresetBundle& pres
     bundle.printers.select_preset_by_name(printer.preset, true);
     if (bundle.printers.get_selected_preset_name() != printer.preset) return std::nullopt;
     bundle.update_compatible(PresetSelectCompatibleType::Always);
-    auto target = bundle.full_config_secure();
+    if (production) {
+        if (const auto* types = source.option<ConfigOptionStrings>("filament_type"))
+            for (size_t slot = 0; slot < bundle.filament_presets.size() && slot < types->size(); ++slot) {
+                const auto& material = types->values[slot];
+                const auto* selected = bundle.filaments.find_preset(bundle.filament_presets[slot], false);
+                if (selected && !selected->is_default && selected->is_compatible &&
+                    selected->config.opt_string("filament_type", 0) == material) continue;
+                const auto& replacement = bundle.filaments.first_compatible([&material](const Preset& candidate) {
+                    return !candidate.is_default && candidate.config.opt_string("filament_type", 0) == material ? 1 : -1;
+                });
+                // The candidate test below will reject an unresolvable slot if the job needs it.
+                bundle.set_filament_preset(slot, replacement.name);
+            }
+    }
+    ResolvedPrinterConfig result{bundle.full_config_secure(), {}};
+    auto& target = result.config;
+    if (production) {
+        // Color is an authored property of the job, even when the target needs a different filament preset.
+        if (const auto* colors = source.option<ConfigOptionStrings>("filament_colour"))
+            if (auto* target_colors = target.option<ConfigOptionStrings>("filament_colour"))
+                std::copy_n(colors->values.begin(), std::min(colors->size(), target_colors->size()), target_colors->values.begin());
+        // A default fallback can share the requested material name but cannot establish a compatible filament setup.
+        for (size_t slot = 0; slot < bundle.filament_presets.size(); ++slot) {
+            const auto* chosen = bundle.filaments.find_preset(bundle.filament_presets[slot], false);
+            if (!chosen || chosen->is_default || !chosen->is_compatible) result.unavailable_filaments.insert(int(slot + 1));
+        }
+    }
     if (target.opt_string("printer_settings_id") != printer.preset) return std::nullopt;
-    return target;
+    return result;
 }
 
 std::string config_string(const DynamicPrintConfig& config, const char* key)
@@ -449,9 +503,10 @@ std::string config_string(const DynamicPrintConfig& config, const char* key)
     return option ? option->value : std::string{};
 }
 
-std::vector<int> used_instance_filaments(ModelInstance* instance, const DynamicPrintConfig& config)
+std::vector<int> used_instance_filaments(ModelInstance* instance, const DynamicPrintConfig& config, bool production)
 {
-    const auto used = get_instance_arrange_poly(instance, config).extrude_ids;
+    const auto used = production ? Print::model_object_filaments(*instance->get_object(), config) :
+                                  get_instance_arrange_poly(instance, config).extrude_ids;
     std::set<int> slots(used.begin(), used.end());
     if (slots.empty()) return {};
     for (const char* option : {"filament_type", "filament_colour"}) {
@@ -464,7 +519,7 @@ std::vector<int> used_instance_filaments(ModelInstance* instance, const DynamicP
     return std::vector<int>(slots.begin(), slots.end());
 }
 
-bool prepare_printer_bed(const DynamicPrintConfig& config, PlateLayoutInput& input)
+bool prepare_printer_bed(const DynamicPrintConfig& config, PlateLayoutInput& input, std::optional<size_t> nozzle = {})
 {
     if (config.opt_bool("belt_printer") || config.opt_bool("is_imex") ||
         config.opt_bool("enable_wrapping_detection") || config.opt_bool("scan_first_layer")) return false;
@@ -475,7 +530,9 @@ bool prepare_printer_bed(const DynamicPrintConfig& config, PlateLayoutInput& inp
     bed.make_counter_clockwise();
     input.bed = {ExPolygon(bed)};
     if (const auto* zones = config.option<ConfigOptionPointsGroups>("extruder_printable_area"))
-        for (const auto& zone : zones->values) {
+        for (size_t i = 0; i < zones->size(); ++i) {
+            if (nozzle && *nozzle != i) continue;
+            const auto& zone = zones->values[i];
             if (zone.size() < 3) continue;
             Polygon polygon;
             for (const auto& point : zone) polygon.points.push_back(scaled(point));
@@ -654,35 +711,132 @@ void apply_layout(Plater& plater, const LayoutTask& task)
     plater.mark_plate_toolbar_image_dirty();
 }
 
-void review_layout(Plater& plater, const std::shared_ptr<LayoutTask>& task)
+constexpr int extended_fill_seconds = 40;
+void queue_layout_search(Plater& plater, const std::shared_ptr<LayoutTask>& task, bool extend);
+
+void review_layout(Plater& plater, const std::shared_ptr<LayoutTask>& task,
+                   std::optional<size_t> previous_count = {})
 {
     if (!unchanged(plater, *task)) { show_info(&plater, _L("The plate changed. Create a new layout preview.")); return; }
+    const size_t placed = task->result.placements.size();
     const size_t originals = task->input.fill && task->rearrange ? task->sources.size() : 0;
-    if (task->result.placements.size() <= originals ||
-        (!task->input.fill && task->result.placements.size() != task->sources.size())) {
-        show_info(&plater, task->input.fill ? _L("No additional copies fit at this spacing.") : _L("These objects do not all fit on this plate. Try a smaller gap or allow rotation."));
+    const bool can_apply = task->input.fill ? placed > originals : placed == task->sources.size();
+    const bool can_extend = task->input.fill && task->result.search_limited && !previous_count;
+    if (!can_apply && !can_extend) {
+        show_info(&plater, task->input.fill ? _L("No additional copies were found at this spacing.") : _L("These objects do not all fit on this plate. Try a smaller gap or allow rotation."));
         return;
     }
     LayoutDialog dialog(task->input.fill ? _L("Fill plate preview") : _L("Arrange plate preview"));
     auto* sizer = new wxBoxSizer(wxVERTICAL);
-    const wxString count = task->input.fill ? format_wxstr(_L("Add %1% copies"), task->result.placements.size() - originals) :
-                                            format_wxstr(_L("Arrange %1% objects"), task->result.placements.size());
+    wxString count;
+    if (!can_apply) count = _L("No additional copies found yet.");
+    else if (task->input.fill)
+        count = format_wxstr(_L_PLURAL("Add %1% copy", "Add %1% copies", placed - originals), placed - originals);
+    else count = format_wxstr(_L("Arrange %1% objects"), placed);
     sizer->Add(new wxStaticText(&dialog, wxID_ANY, count), 0, wxALL, dialog.FromDIP(12));
-    sizer->Add(new LayoutPreview(&dialog, task->input, task->result), 1, wxEXPAND | wxLEFT | wxRIGHT, dialog.FromDIP(12));
+    if (can_apply)
+        sizer->Add(new LayoutPreview(&dialog, task->input, task->result), 1, wxEXPAND | wxLEFT | wxRIGHT, dialog.FromDIP(12));
     double clearance = task->input.gap;
     for (const auto& shape : task->input.shapes) clearance = std::max(clearance, 2 * shape.clearance);
     sizer->Add(new wxStaticText(&dialog, wxID_ANY, format_wxstr(_L("Minimum gap: %1% mm"), wxString::Format("%.2f", clearance))), 0, wxALL, dialog.FromDIP(12));
-    if (task->result.search_limited)
-        sizer->Add(new wxStaticText(&dialog, wxID_ANY, _L("Search limit reached. This preview may leave room for more copies.")), 0, wxLEFT | wxRIGHT | wxBOTTOM, dialog.FromDIP(12));
-    auto* buttons = new DialogButtons(&dialog, {"Apply", "Cancel"});
-    buttons->GetAPPLY()->Bind(wxEVT_BUTTON, [&dialog](wxCommandEvent&) { dialog.EndModal(wxID_OK); });
+    wxString message;
+    if (can_extend) message = format_wxstr(_L("More copies may fit. You can search for up to %1% more seconds."), extended_fill_seconds);
+    else if (previous_count) {
+        const size_t gain = placed - *previous_count;
+        message = gain ? format_wxstr(_L_PLURAL("The longer search found %1% more copy.", "The longer search found %1% more copies.", gain), gain)
+                       : _L("The longer search found no more copies.");
+        if (task->result.search_limited) {
+            message += " ";
+            message += _L("More copies may still fit.");
+        }
+    }
+    if (!message.empty()) {
+        auto* status = new wxStaticText(&dialog, wxID_ANY, message);
+        status->Wrap(dialog.FromDIP(440));
+        sizer->Add(status, 0, wxLEFT | wxRIGHT | wxBOTTOM, dialog.FromDIP(12));
+    }
+    std::vector<wxString> labels;
+    if (can_extend) labels.emplace_back(L("Search longer"));
+    if (can_apply) labels.emplace_back("Apply");
+    labels.emplace_back("Cancel");
+    auto* buttons = new DialogButtons(&dialog, labels, can_apply ? _L("Apply") : _L("Search longer"), can_extend ? 1 : 0);
+    if (can_extend) buttons->GetFIRST()->Bind(wxEVT_BUTTON, [&dialog](wxCommandEvent&) { dialog.EndModal(wxID_MORE); });
+    if (can_apply) buttons->GetAPPLY()->Bind(wxEVT_BUTTON, [&dialog](wxCommandEvent&) { dialog.EndModal(wxID_OK); });
     buttons->GetCANCEL()->Bind(wxEVT_BUTTON, [&dialog](wxCommandEvent&) { dialog.EndModal(wxID_CANCEL); });
     sizer->Add(buttons, 0, wxEXPAND);
     dialog.finish(sizer);
-    if (dialog.ShowModal() == wxID_OK) {
-        if (unchanged(plater, *task)) apply_layout(plater, *task);
-        else show_info(&plater, _L("The plate changed. Create a new layout preview."));
-    }
+    const int action = dialog.ShowModal();
+    if (action != wxID_OK && action != wxID_MORE) return;
+    if (!unchanged(plater, *task)) { show_info(&plater, _L("The plate changed. Create a new layout preview.")); return; }
+    if (action == wxID_MORE) queue_layout_search(plater, task, true);
+    else if (can_apply) apply_layout(plater, *task);
+}
+
+void queue_layout_search(Plater& plater, const std::shared_ptr<LayoutTask>& task, bool extend)
+{
+    auto candidate = std::make_shared<PlateLayoutResult>();
+    const std::string status = extend ? _u8L("Looking for more copies") : _u8L("Finding a layout");
+    queue_job(plater.get_ui_job_worker(), [task, candidate, extend, status](Job::Ctl& ctl) {
+        ctl.update_status(0, status);
+        const ScopeGuard clear_progress([&ctl] { ctl.clear_percent(); });
+        if (extend) {
+            // The preview already projected every mesh. Reuse those footprints
+            // and spend the extra budget packing along the other bed axis.
+            task->input.fill_by_columns = true;
+            task->input.time_limit = extended_fill_seconds;
+            task->input.max_attempts = 2400000;
+            task->input.max_copies = 4000;
+        } else {
+            for (const auto& key : task->sources) {
+                if (ctl.was_canceled()) return;
+                task->input.shapes.push_back(project_shape(*task, key, false, ctl));
+            }
+            for (const auto& key : task->fixed) {
+                if (ctl.was_canceled()) return;
+                task->input.fixed.push_back(project_shape(*task, key, true, ctl));
+            }
+        }
+        int reported = 0;
+        const auto report = [&](int value) {
+            if (value > reported) {
+                reported = value;
+                ctl.update_status(value, status);
+            }
+        };
+        // Time spent checking a crowded bed is progress even when no copy fits.
+        const auto started = std::chrono::steady_clock::now();
+        size_t polls = 0;
+        const auto canceled = [&] {
+            if (extend && ++polls % 128 == 0) {
+                const std::chrono::duration<double> elapsed = std::chrono::steady_clock::now() - started;
+                report(std::min(99, int(elapsed.count() * 100 / extended_fill_seconds)));
+            }
+            return ctl.was_canceled();
+        };
+        *candidate = compute_plate_layout(task->input, canceled, report);
+    }, [task, candidate, extend](bool canceled, std::exception_ptr& error) {
+        if (wxGetApp().is_closing()) { error = nullptr; return; }
+        canceled = canceled || candidate->canceled;
+        const bool failed = bool(error);
+        if (failed) {
+            const wxString message = layout_failure_message(error, _L("Could not create a layout for these objects."));
+            error = nullptr;
+            if (!canceled) show_info(wxGetApp().plater(), message);
+        }
+        if ((canceled || failed) && !extend) return;
+        std::optional<size_t> previous_count;
+        if (!failed && !canceled) {
+            if (extend) previous_count = task->result.placements.size();
+            if (!extend || candidate->placements.size() > task->result.placements.size())
+                task->result = std::move(*candidate);
+            else
+                task->result.search_limited = candidate->search_limited;
+        }
+        wxWeakRef<Plater> owner(wxGetApp().plater());
+        wxGetApp().CallAfter([task, owner, previous_count] {
+            if (owner && !wxGetApp().is_closing()) review_layout(*owner, task, previous_count);
+        });
+    });
 }
 
 bool plan_printer_stages(Plater& plater, WorkspaceLayoutTask& task, std::vector<WorkspacePreviewBed>& preview)
@@ -700,31 +854,35 @@ bool plan_printer_stages(Plater& plater, WorkspaceLayoutTask& task, std::vector<
         right = std::max(right, plates.get_plate(i)->get_bounding_box().max.x());
     for (const auto& stage : plates.stages())
         right = std::max(right, plates.stage_bounds(stage.id).max.x());
-    right += 220.;
+    right += task.production ? workspace_controls_clearance + workspace_stage_gap : 220.;
     std::map<int, std::vector<size_t>> waves;
     for (size_t i : jobs) waves[task.plates[i].wave].push_back(i);
     double y = 0.;
     double stage_x = right;
     double row_height = 0.;
+    const double stage_gap = task.production ? workspace_stage_gap + 5. : 120.;
+    const auto bed_stride = [&](double width) {
+        return task.production ? std::max(width, workspace_title_min_width) + workspace_controls_clearance : width + 180.;
+    };
     for (const auto& [wave, members] : waves) {
-        double stage_width = 140.;
+        double stage_width = task.production ? workspace_stage_margin : 140.;
         double height = 0.;
         for (size_t i : members) {
             const auto& plate = task.plates[i];
             const auto* area = plate.config.option<ConfigOptionPoints>("printable_area");
             if (!area || area->values.size() < 3) return false;
             const BoundingBoxf box(area->values);
-            stage_width += box.size().x() + 180.;
-            height = std::max(height, box.size().y() + 100.);
+            stage_width += bed_stride(box.size().x());
+            height = std::max(height, box.size().y() + workspace_title_clearance);
         }
         stage_width = std::max(400., stage_width);
         if (stage_x > right && stage_x + stage_width > right + 1700.) {
             stage_x = right;
-            y -= row_height + 260.;
+            y -= row_height + (task.production ? stage_gap : 260.);
             row_height = 0.;
         }
-        task.stage_anchors[wave] = Vec2d(stage_x, y - 60.);
-        double x = stage_x + 60.;
+        task.stage_anchors[wave] = Vec2d(stage_x, y - workspace_stage_margin);
+        double x = stage_x + workspace_stage_margin;
         for (size_t i : members) {
             auto& plate = task.plates[i];
             const auto* area = plate.config.option<ConfigOptionPoints>("printable_area");
@@ -734,10 +892,11 @@ bool plan_printer_stages(Plater& plater, WorkspaceLayoutTask& task, std::vector<
             if (bounds.min.cwiseAbs().maxCoeff() > 99000. || bounds.max.cwiseAbs().maxCoeff() > 99000.)
                 return false;
             preview.push_back({plate.index + 1, bounds, true});
-            x += bounds.size().x() + 180.;
+            x += bed_stride(bounds.size().x());
         }
-        stage_x += stage_width + 120.;
-        row_height = std::max(row_height, height);
+        stage_x += stage_width + stage_gap;
+        row_height = std::max(row_height, task.production ?
+            std::max(300., height + workspace_stage_margin) + workspace_stage_title_height : height);
     }
     for (int i = 0; i < plates.get_plate_count(); ++i) {
         if (std::any_of(task.plates.begin(), task.plates.end(), [i](const WorkspacePlateTask& plate) {
@@ -749,7 +908,7 @@ bool plan_printer_stages(Plater& plater, WorkspaceLayoutTask& task, std::vector<
     return true;
 }
 
-void apply_workspace_layout(Plater& plater, const WorkspaceLayoutTask& task)
+bool apply_workspace_layout(Plater& plater, const WorkspaceLayoutTask& task)
 {
     Plater::TakeSnapshot undo(&plater, _u8L("Optimize plates"));
     auto& model = plater.model();
@@ -761,11 +920,12 @@ void apply_workspace_layout(Plater& plater, const WorkspaceLayoutTask& task)
         const auto& plate = task.plates[i];
         if (plate.removed || (plate.index < 0 && plate.references.empty())) continue;
         indices[i] = plate.index >= 0 ? plate.index : plates.create_plate(false);
-        if (indices[i] < 0) return; // The preview checked the temporary plate count.
+        if (indices[i] < 0) return false; // The preview checked the temporary plate count.
         auto* target = plates.get_plate(indices[i]);
-        if (!target) { assert(false); return; } // Indices come from the checked snapshot or a new plate.
+        if (!target) { assert(false); return false; } // Indices come from the checked snapshot or a new plate.
         origins[i] = target->get_origin();
         if (plate.index >= 0 && (!task.utilize_printers || plate.wave == 0)) continue;
+        if (task.production && !target->stage_id().empty() && !plates.set_plate_stage(indices[i], "")) return false;
         auto& setup = target->print_setup();
         const bool name_follows_printer = target->get_plate_name().empty() ||
             target->get_plate_name() == setup.destination_name;
@@ -776,10 +936,19 @@ void apply_workspace_layout(Plater& plater, const WorkspaceLayoutTask& task)
         setup = plates.process().derive(job);
         setup.destination = task.utilize_printers ? plate.assigned_destination : plate.destination;
         setup.destination_name = plate.assigned_name;
-        if (plate.index < 0 || plate.anchor_printer >= 0 || name_follows_printer)
+        if (plate.index < 0 || (!task.production && plate.anchor_printer >= 0) || name_follows_printer)
             target->set_plate_name(plate.assigned_name);
         restore_scanned_printer(setup.destination, setup.config);
         *target->config() = plate.plate_overrides;
+        if (plate.nozzle && plate.used_filaments.size() == 1) {
+            const auto* filaments = setup.config.option<ConfigOptionStrings>("filament_type");
+            if (!filaments || size_t(plate.used_filaments.front()) > filaments->size()) return false;
+            auto maps = target->get_filament_maps();
+            maps.resize(filaments->size(), 1);
+            maps[plate.used_filaments.front() - 1] = int(*plate.nozzle) + 1;
+            target->set_filament_maps(maps);
+            target->set_filament_map_mode(fmmManual);
+        }
         const auto* area = setup.config.option<ConfigOptionPoints>("printable_area");
         if (area && area->values.size() >= 3) {
             // A setup from an older project can lack newer bed keys. Read their
@@ -797,8 +966,12 @@ void apply_workspace_layout(Plater& plater, const WorkspaceLayoutTask& task)
                 position.head<2>(), bed.opt_float("extruder_clearance_height_to_lid"),
                 bed.opt_float("extruder_clearance_height_to_rod"));
         }
-        if (plate.index < 0) {
-            plates.move_plate(indices[i], plate.planned_origin);
+        // Move reused production beds into the staged area before transferring
+        // pieces. A larger replacement bed at its old location can overlap a
+        // neighbouring source and claim pieces that should stay there.
+        if (plate.index < 0 || (task.production && plate.wave > 0)) {
+            if (!target->get_origin().head<2>().isApprox(plate.planned_origin) &&
+                !plates.move_plate(indices[i], plate.planned_origin) && task.production) return false;
             origins[i] = target->get_origin();
             if (!task.utilize_printers && !plate.stage_id.empty())
                 plates.set_plate_stage(indices[i], plate.stage_id);
@@ -858,14 +1031,39 @@ void apply_workspace_layout(Plater& plater, const WorkspaceLayoutTask& task)
             if (task.plates[i].wave == 0 || indices[i] < 0) continue;
             plates.move_plate(indices[i], task.plates[i].planned_origin);
         }
+        std::set<std::string> stage_names;
+        if (task.production) {
+            std::set<std::string> occupied;
+            for (int i = 0; i < plates.get_plate_count(); ++i)
+                occupied.insert(plates.get_plate(i)->stage_id());
+            for (const auto& stage : task.stages_snapshot)
+                if (stage.id.find(production_stage_id_prefix) == 0 && !stage.frame.defined && !occupied.count(stage.id))
+                    plates.remove_stage(stage.id);
+            for (const auto& stage : plates.stages()) stage_names.insert(stage.name);
+        }
+        size_t next_stage = 1;
         for (const auto& [wave, anchor] : task.stage_anchors) {
-            const auto name = into_u8(format_wxstr(_L("Stage %1%"), task.stages_snapshot.size() + wave));
-            const auto stage = plates.create_stage(name, anchor);
-            if (stage.empty()) continue;
+            size_t number = task.production ? std::max(next_stage, size_t(wave)) : task.stages_snapshot.size() + wave;
+            std::string name = into_u8(format_wxstr(_L("Stage %1%"), number));
+            while (stage_names.count(name)) name = into_u8(format_wxstr(_L("Stage %1%"), ++number));
+            next_stage = number + 1;
+            const auto stage = plates.create_stage(name, anchor, -1, task.production ? production_stage_id_prefix : "");
+            if (stage.empty()) {
+                if (task.production) return false;
+                continue;
+            }
             std::vector<int> members;
             for (size_t i = 0; i < task.plates.size(); ++i)
                 if (task.plates[i].wave == wave && indices[i] >= 0) members.push_back(indices[i]);
-            plates.set_plates_stage(members, stage);
+            if (!plates.set_plates_stage(members, stage) && task.production) return false;
+        }
+        if (task.production && !task.stage_anchors.empty()) {
+            // Prepare opens on the first job with an assigned printer, even if
+            // the originally selected plate only contains unmatched parts.
+            auto first = std::find_if(task.plates.begin(), task.plates.end(), [&](const auto& plate) {
+                return plate.wave == task.stage_anchors.begin()->first;
+            });
+            if (first != task.plates.end()) plates.select_plate(indices[first - task.plates.begin()]);
         }
     }
     plater.editing().load();
@@ -882,12 +1080,25 @@ void apply_workspace_layout(Plater& plater, const WorkspaceLayoutTask& task)
         show_info(&plater, task.utilize_printers
             ? _L("Some plates still hold parts, so they were kept and the planned stages were not created. Use Undo to restore the previous layout.")
             : _L("Some plates still hold parts, so they were kept. Use Undo to restore the previous layout."));
+    else if (task.production && task.production->on_applied)
+        task.production->on_applied(task.unplanned_parts + task.parts_with_layer_commands);
+    return true;
+}
+
+void report_layout_failure(Plater& plater, const ProductionPlanFilter* production, const wxString& message)
+{
+    if (production && production->on_failed)
+        production->on_failed(into_u8(message));
+    else
+        show_info(&plater, message);
 }
 
 void review_workspace_layout(Plater& plater, const std::shared_ptr<WorkspaceLayoutTask>& task)
 {
+    const auto report = [&](const wxString& message) { report_layout_failure(plater, task->production.get(), message); };
     if (!workspace_unchanged(plater, *task)) {
-        show_info(&plater, _L("The workspace changed. Create a new preview."));
+        report(task->production ? _L("The project or loaded filament changed. Arrange the plates again.")
+                                : _L("The workspace changed. Create a new preview."));
         return;
     }
     if (task->unprepared_plate >= 0) {
@@ -970,7 +1181,7 @@ void review_workspace_layout(Plater& plater, const std::shared_ptr<WorkspaceLayo
     std::vector<WorkspacePreviewBed> workspace_beds;
     if (task->utilize_printers) {
         if (!plan_printer_stages(plater, *task, workspace_beds)) {
-            show_info(&plater, _L("The planned stages do not fit beside the existing plates. Move the plates closer together, then try again."));
+            report(_L("The planned stages do not fit beside the existing plates. Move the plates closer together, then try again."));
             return;
         }
     } else if (task->arrange_after_optimization) {
@@ -999,8 +1210,46 @@ void review_workspace_layout(Plater& plater, const std::shared_ptr<WorkspaceLayo
         }
     }
 
-    LayoutDialog dialog(task->stage_id.empty() ? _L("Optimize workspace preview") : _L("Optimize stage preview"));
+    const auto apply_if_current = [&] {
+        const auto saved = saved_printer_choices();
+        const bool printers_unchanged = !task->utilize_printers ||
+            std::all_of(task->available_printers.begin(), task->available_printers.end(), [&](const auto& printer) {
+                return std::any_of(saved.begin(), saved.end(), [&](const auto& current) {
+                    return current.destination == printer.destination && current.preset == printer.preset;
+                });
+            });
+        if (!workspace_unchanged(plater, *task) || !printers_unchanged) {
+            report(_L("The workspace changed. Arrange the plates again."));
+        } else if (!apply_workspace_layout(plater, *task) && task->production) {
+            plater.undo();
+            report(_L("The print stages could not be placed. Check the available workspace and arrange again."));
+        }
+    };
+    if (task->production && task->production->apply_directly) {
+        apply_if_current();
+        return;
+    }
+    LayoutDialog dialog(task->production ? _L("TMT print plan") :
+        task->stage_id.empty() ? _L("Optimize workspace preview") : _L("Optimize stage preview"));
     auto* sizer = new wxBoxSizer(wxVERTICAL);
+    if (task->production) {
+        auto* note = new wxStaticText(&dialog, wxID_ANY,
+            _L("Review these jobs, then apply the layout. Slice each job for its assigned printer before printing."));
+        note->Wrap(dialog.FromDIP(440));
+        sizer->Add(note, 0, wxALL, dialog.FromDIP(12));
+        if (task->unplanned_parts > 0)
+            sizer->Add(new wxStaticText(&dialog, wxID_ANY,
+                format_wxstr(_L("%1% parts still need a suitable printer or loaded filament and will stay where they are."),
+                             task->unplanned_parts)), 0, wxLEFT | wxRIGHT | wxBOTTOM, dialog.FromDIP(12));
+        if (task->parts_with_layer_commands > 0) {
+            auto* kept = new wxStaticText(&dialog, wxID_ANY, format_wxstr(_L_PLURAL(
+                "%1% part will stay on its plate to keep its custom layer commands.",
+                "%1% parts will stay on their plates to keep their custom layer commands.", task->parts_with_layer_commands),
+                task->parts_with_layer_commands));
+            kept->Wrap(dialog.FromDIP(440));
+            sizer->Add(kept, 0, wxLEFT | wxRIGHT | wxBOTTOM, dialog.FromDIP(12));
+        }
+    }
     if (task->utilize_printers) {
         const size_t jobs = std::count_if(task->plates.begin(), task->plates.end(),
             [](const WorkspacePlateTask& plate) { return plate.wave > 0; });
@@ -1123,18 +1372,7 @@ void review_workspace_layout(Plater& plater, const std::shared_ptr<WorkspaceLayo
     buttons->GetCANCEL()->Bind(wxEVT_BUTTON, [&dialog](wxCommandEvent&) { dialog.EndModal(wxID_CANCEL); });
     sizer->Add(buttons, 0, wxEXPAND);
     dialog.finish(sizer);
-    if (dialog.ShowModal() == wxID_OK) {
-        const auto saved = saved_printer_choices();
-        const bool printers_unchanged = !task->utilize_printers ||
-            std::all_of(task->available_printers.begin(), task->available_printers.end(), [&](const auto& printer) {
-                return std::any_of(saved.begin(), saved.end(), [&](const auto& current) {
-                    return current.destination == printer.destination && current.preset == printer.preset;
-                });
-            });
-        if (workspace_unchanged(plater, *task) && printers_unchanged)
-            apply_workspace_layout(plater, *task);
-        else show_info(&plater, _L("The workspace changed. Create a new preview."));
-    }
+    if (dialog.ShowModal() == wxID_OK) apply_if_current();
 }
 } // namespace
 
@@ -1258,7 +1496,7 @@ void show_plate_layout_dialog(Plater& plater, bool fill, bool linked_copies)
     if (fill) row(&dialog, sizer, _L("Rearrange selected objects to fit more"), rearrange);
     else row(&dialog, sizer, _L("Arrange"), scope);
     if (fill) scope->Hide(); else rearrange->Hide();
-    auto* help = new wxStaticText(&dialog, wxID_ANY, _L("Brims, supports and printer clearance may require more space. Rotation keeps the same face on the bed."));
+    auto* help = new wxStaticText(&dialog, wxID_ANY, _L("Brims and supports of nearby objects may join at small gaps. Printing one object at a time keeps more room around each object. Rotation keeps the same face on the bed."));
     help->Wrap(dialog.FromDIP(440));
     sizer->Add(help, 0, wxALL, dialog.FromDIP(12));
     density->Bind(wxEVT_COMBOBOX, [density, gap](wxCommandEvent& e) {
@@ -1322,32 +1560,7 @@ void show_plate_layout_dialog(Plater& plater, bool fill, bool linked_copies)
         show_info(&plater, _L("Use the existing Arrange command for belt printers.")); return;
     }
     prepare_bed(plater, *plate, task->config, task->input);
-    queue_job(plater.get_ui_job_worker(), [task](Job::Ctl& ctl) {
-        const std::string status = _u8L("Finding a layout");
-        ctl.update_status(0, status);
-        for (const auto& key : task->sources) {
-            if (ctl.was_canceled()) return;
-            task->input.shapes.push_back(project_shape(*task, key, false, ctl));
-        }
-        for (const auto& key : task->fixed) {
-            if (ctl.was_canceled()) return;
-            task->input.fixed.push_back(project_shape(*task, key, true, ctl));
-        }
-        task->result = compute_plate_layout(task->input, [&ctl] { return ctl.was_canceled(); },
-            [&ctl, &status](int value) { ctl.update_status(value, status); });
-    }, [task](bool canceled, std::exception_ptr& error) {
-        if (canceled || task->result.canceled || wxGetApp().is_closing()) return;
-        if (error) {
-            const wxString message = layout_failure_message(error, _L("Could not create a layout for these objects."));
-            error = nullptr;
-            show_info(wxGetApp().plater(), message);
-            return;
-        }
-        wxWeakRef<Plater> owner(wxGetApp().plater());
-        wxGetApp().CallAfter([task, owner] {
-            if (owner && !wxGetApp().is_closing()) review_layout(*owner, task);
-        });
-    });
+    queue_layout_search(plater, task, false);
 }
 
 bool can_optimize_plates(Plater& plater, const std::string& stage_id)
@@ -1369,6 +1582,7 @@ bool can_optimize_plates(Plater& plater, const std::string& stage_id)
 namespace {
 struct OptimizeOptions
 {
+    std::shared_ptr<const ProductionPlanFilter> production;
     std::string stage_id;
     double gap = 0.;
     bool rotate = true;
@@ -1507,7 +1721,7 @@ bool prepare_workspace_entry(Plater& plater, PartPlate& plate, const OptimizeOpt
     std::set<int> slots;
     entry.can_split = !entry.sources.empty();
     for (const auto& key : entry.sources) {
-        auto used = used_instance_filaments(snapshot.objects[key.first]->instances[key.second], entry.config);
+        auto used = used_instance_filaments(snapshot.objects[key.first]->instances[key.second], entry.config, bool(options.production));
         if (used.empty()) entry.can_split = false;
         slots.insert(used.begin(), used.end());
         entry.source_filaments.push_back(std::move(used));
@@ -1529,9 +1743,11 @@ std::shared_ptr<WorkspaceLayoutTask> collect_workspace_task(Plater& plater, cons
     task->arrange_after_optimization = options.arrange_after;
     task->utilize_printers = options.utilize_printers;
     task->favor_stages = options.favor_stages;
+    task->production = options.production;
     task->stages_snapshot = plater.get_partplate_list().stages();
     if (task->utilize_printers) {
         for (const auto& printer : saved_printer_choices()) {
+            if (task->production && !task->production->printers.count(printer.destination)) continue;
             const auto* preset = wxGetApp().preset_bundle->printers.find_preset(printer.preset);
             if (!preset) continue;
             if (printer.vendor == "flashforge" && !flashforge_destination_confirmed(printer.physical_model, preset->config))
@@ -1559,23 +1775,42 @@ std::shared_ptr<WorkspaceLayoutTask> collect_workspace_task(Plater& plater, cons
         task->states.push_back({plate->id(), plate->get_origin(), plate->stage_id(),
                                 plate->is_locked(), plate->print_setup().destination,
                                 plate->print_setup().config, *plate->config()});
-        if ((!options.stage_id.empty() && plate->stage_id() != options.stage_id) || plate->is_locked() || plate->empty()) continue;
-        if (plate->print_setup().config.empty()) {
-            show_info(&plater, format_wxstr(_L("Plate %1% has no printer setup."), i + 1));
-            return nullptr;
+        if (task->production && plate->empty() && !plate->is_locked()) {
+            const auto commands = task->snapshot.plates_custom_gcodes.find(i);
+            bool clear = commands == task->snapshot.plates_custom_gcodes.end() || commands->second.gcodes.empty();
+            for (size_t o = 0; clear && o < task->snapshot.objects.size(); ++o)
+                for (size_t j = 0; clear && j < task->snapshot.objects[o]->instances.size(); ++j)
+                    clear = !plate->intersect_instance(o, j);
+            if (clear) task->empty_production_plates.insert(i);
         }
+        if ((!options.stage_id.empty() && plate->stage_id() != options.stage_id) || plate->is_locked() || plate->empty()) continue;
         WorkspacePlateTask entry;
         entry.index = i;
         entry.stage_id = plate->stage_id();
         for (size_t o = 0; o < task->snapshot.objects.size(); ++o)
             for (size_t copy = 0; copy < task->snapshot.objects[o]->instances.size(); ++copy) {
                 const InstanceKey key(o, copy);
-                if (plate->contain_instance(o, copy) && task->snapshot.objects[o]->instances[copy]->printable)
+                if (plate->contain_instance(o, copy) && (!task->production || task->snapshot.objects[o]->printable) &&
+                    task->snapshot.objects[o]->instances[copy]->printable &&
+                    (!task->production || task->production->needed.count(task->snapshot.objects[o]->instances[copy]->production_id)))
                     entry.sources.push_back(key);
                 else if ((plate->contain_instance(o, copy) || plate->intersect_instance(o, copy)) &&
                          (!options.pack_outside || std::find(options.outside.begin(), options.outside.end(), key) == options.outside.end()))
                     entry.fixed.push_back(key);
             }
+        if (task->production) {
+            if (entry.sources.empty()) continue;
+            const auto commands = task->snapshot.plates_custom_gcodes.find(i);
+            // Moving a piece into a new job would leave these commands behind.
+            if (commands != task->snapshot.plates_custom_gcodes.end() && !commands->second.gcodes.empty()) {
+                task->parts_with_layer_commands += entry.sources.size();
+                continue;
+            }
+        }
+        if (plate->print_setup().config.empty()) {
+            show_info(&plater, format_wxstr(_L("Plate %1% has no printer setup."), i + 1));
+            return nullptr;
+        }
         if (!prepare_workspace_entry(plater, *plate, options, task->snapshot, entry)) return nullptr;
         if (!entry.sources.empty()) task->plates.push_back(std::move(entry));
     }
@@ -1592,7 +1827,9 @@ std::shared_ptr<WorkspaceLayoutTask> collect_workspace_task(Plater& plater, cons
         task->plates.push_back(std::move(entry));
     }
     if (task->plates.empty()) {
-        show_info(&plater, _L("There are no unlocked plates with printable objects to plan."));
+        show_info(&plater, task->parts_with_layer_commands > 0
+            ? _L("Slice the existing plates to keep the custom layer commands for these parts.")
+            : _L("There are no unlocked plates with printable objects to plan."));
         return nullptr;
     }
     for (size_t i = 0; i < task->plates.size(); ++i) {
@@ -1602,6 +1839,7 @@ std::shared_ptr<WorkspaceLayoutTask> collect_workspace_task(Plater& plater, cons
             const auto& b = task->plates[j];
             const bool compatible = task->utilize_printers
                 ? a.can_repack && b.can_repack && a.used_filaments == b.used_filaments &&
+                  (!task->production || a.plate_overrides == b.plate_overrides) &&
                   !a.config.opt_string("printer_settings_id").empty() && same_plate_layout_settings(a.config, b.config)
                 : a.can_split && b.can_split && a.stage_id == b.stage_id && a.destination == b.destination &&
                   same_plate_layout_settings(a.config, b.config);
@@ -1622,7 +1860,7 @@ bool resolve_printer_targets(WorkspaceLayoutTask& task, Job::Ctl& ctl)
     // Copying presets dominates each resolution. Groups that differ only in
     // their filament slots or bookkeeping resolve alike on a printer, so each
     // printer resolves one such set of settings once per job.
-    std::map<std::pair<size_t, size_t>, std::optional<DynamicPrintConfig>> resolved;
+    std::map<std::pair<size_t, size_t>, std::optional<ResolvedPrinterConfig>> resolved;
     for (size_t group = 0; group < task.plates.size(); ++group) {
         if (task.plates[group].group != group) continue;
         const auto& source = task.plates[group];
@@ -1633,19 +1871,22 @@ bool resolve_printer_targets(WorkspaceLayoutTask& task, Job::Ctl& ctl)
                 break;
             }
         for (size_t printer = 0; printer < task.available_printers.size(); ++printer) {
-            if (ctl.was_canceled()) return false;
+            if (ctl.was_canceled() || std::chrono::steady_clock::now() >= task.deadline) return false;
             try {
                 const auto& choice = task.available_printers[printer];
                 std::optional<DynamicPrintConfig> config;
+                std::set<int> unavailable;
                 if (source.config.opt_string("printer_settings_id") == choice.preset) {
                     config = source.config;
                 } else {
                     // A failed resolution is cached too; an exception leaves it empty.
                     const auto [entry, inserted] = resolved.try_emplace({settings, printer});
                     auto& cached = entry->second;
-                    if (inserted) cached = printer_layout_config(*task.presets, task.plates[settings].config, choice);
-                    if (cached && same_assigned_filaments(source.config, *cached, source.used_filaments)) {
-                        config = cached;
+                    if (inserted) cached = printer_layout_config(*task.presets, task.plates[settings].config, choice, bool(task.production));
+                    if (cached && (task.production || same_assigned_filaments(source.config, cached->config, source.used_filaments))) {
+                        config = cached->config;
+                        unavailable = cached->unavailable_filaments;
+                        if (task.production) config->apply(source.plate_overrides);
                         // The tower positions stay this job's own, as an uncached resolution keeps them.
                         for (const char* key : {"wipe_tower_x", "wipe_tower_y"})
                             if (const auto* option = source.config.option(key)) config->set_key_value(key, option->clone());
@@ -1658,11 +1899,12 @@ bool resolve_printer_targets(WorkspaceLayoutTask& task, Job::Ctl& ctl)
                 input.fixed.clear();
                 input.shapes.clear();
                 if (!prepare_printer_bed(*config, input)) continue;
-                task.printer_targets.push_back({group, printer, std::move(*config), std::move(input)});
+                task.printer_targets.push_back({group, printer, std::move(*config), std::move(input), std::move(unavailable)});
             } catch (const std::exception&) { /* An incompatible profile cannot receive this job. */ }
         }
         if (std::none_of(task.printer_targets.begin(), task.printer_targets.end(),
                          [group](const auto& target) { return target.group == group; })) {
+            if (task.production) continue;
             task.unprepared_plate = source.index >= 0 ? source.index : task.unassigned_setup_plate;
             return false;
         }
@@ -1680,10 +1922,12 @@ std::optional<std::vector<PlateConsolidationPlate>> project_workspace(WorkspaceL
     for (size_t index = 0; index < task.plates.size(); ++index) {
         auto& plate = task.plates[index];
         if (ctl.was_canceled()) return std::nullopt;
+        // A production source is only the current location. Check height on each receiving printer.
         for (const auto& key : plate.sources)
-            plate.input.shapes.push_back(project_shape(task.snapshot, plate.config, plate.origin, key, false, ctl));
-        for (const auto& key : plate.fixed)
-            plate.input.fixed.push_back(project_shape(task.snapshot, plate.config, plate.origin, key, true, ctl));
+            plate.input.shapes.push_back(project_shape(task.snapshot, plate.config, plate.origin, key, false, ctl, !task.production));
+        if (!task.production)
+            for (const auto& key : plate.fixed)
+                plate.input.fixed.push_back(project_shape(task.snapshot, plate.config, plate.origin, key, true, ctl));
         PlateConsolidationPlate candidate{plate.input, plate.group,
             plate.fixed.empty() && (task.utilize_printers ? plate.can_repack : plate.can_split)};
         for (const auto& filaments : plate.source_filaments)
@@ -1837,7 +2081,9 @@ std::optional<std::vector<WorkspacePlateTask>> pack_objects_by_printer(Workspace
 {
     struct ItemOption {
         size_t target;
-        PlateLayoutShape shape;
+        std::optional<size_t> nozzle;
+        PlateLayoutInput input;
+        PlateLayoutResult single_placement;
     };
     struct Item {
         size_t source;
@@ -1858,22 +2104,56 @@ std::optional<std::vector<WorkspacePlateTask>> pack_objects_by_printer(Workspace
             for (size_t target = 0; target < task.printer_targets.size(); ++target) {
                 const auto& printer = task.printer_targets[target];
                 if (printer.group != plate.group) continue;
+                if (ctl.was_canceled() || std::chrono::steady_clock::now() >= task.deadline) return std::nullopt;
+                std::optional<size_t> nozzle;
+                if (task.production) {
+                    const auto& destination = task.available_printers[printer.printer].destination;
+                    const auto& key = plate.sources[shape];
+                    const auto& object = *task.snapshot.objects[key.first];
+                    const auto& identity = object.instances[key.second]->production_id;
+                    const auto override = task.production->overrides.find(identity);
+                    if (override != task.production->overrides.end() && override->second != destination) continue;
+                    const auto loaded = task.production->printers.find(destination);
+                    if (loaded == task.production->printers.end() || item.filaments.empty()) continue;
+                    std::vector<ProductionMaterial> wanted;
+                    const auto* types = plate.config.option<ConfigOptionStrings>("filament_type");
+                    const auto* colors = plate.config.option<ConfigOptionStrings>("filament_colour");
+                    for (int slot : item.filaments)
+                        wanted.push_back({slot, types->values[slot - 1], colors->values[slot - 1]});
+                    const auto matched = match_production_filaments(wanted, loaded->second, task.production->approved_colors);
+                    if (!matched) continue;
+                    task.matching_filament_found = true;
+                    if (std::any_of(item.filaments.begin(), item.filaments.end(),
+                                    [&](int slot) { return printer.unavailable_filaments.count(slot) > 0; })) continue;
+                    if (plate.config.opt_string("printer_settings_id") != printer.config.opt_string("printer_settings_id") &&
+                        (!same_assigned_filaments(plate.config, printer.config, item.filaments, /*require_same_presets=*/false) ||
+                         item.filaments != Print::model_object_filaments(object, printer.config))) continue;
+                    if (matched->size() == 1)
+                        nozzle = production_extruder_index(printer.config, matched->front().physical_extruder);
+                }
                 try {
-                    auto projected = project_shape(task.snapshot, printer.config, plate.origin,
-                                                   plate.sources[shape], false, ctl);
                     PlateLayoutInput trial = printer.input;
-                    trial.shapes.push_back(projected);
+                    if (nozzle) {
+                        trial.excluded.clear();
+                        if (!prepare_printer_bed(printer.config, trial, nozzle)) continue;
+                    }
+                    trial.shapes.push_back(project_shape(task.snapshot, printer.config, plate.origin,
+                                                         plate.sources[shape], false, ctl, true, nozzle));
                     trial.stop_on_fit = true;
-                    const auto fit = compute_plate_layout(trial, [&ctl] { return ctl.was_canceled(); });
+                    auto fit = compute_plate_layout(trial, [&ctl] { return ctl.was_canceled(); });
                     if (fit.canceled) return std::nullopt;
                     task.search_limited |= fit.search_limited;
                     if (fit.placements.size() == 1)
-                        item.options.push_back({target, std::move(projected)});
+                        item.options.push_back({target, nozzle, std::move(trial), std::move(fit)});
                 } catch (const std::exception&) {
                     if (ctl.was_canceled()) return std::nullopt;
                 }
             }
-            if (item.options.empty()) return std::nullopt;
+            if (item.options.empty()) {
+                if (!task.production) return std::nullopt;
+                ++task.unplanned_parts;
+                continue;
+            }
             items.push_back(std::move(item));
         }
         ctl.update_status(70 + int(12 * (source + 1) / original_plates.size()), status);
@@ -1884,24 +2164,42 @@ std::optional<std::vector<WorkspacePlateTask>> pack_objects_by_printer(Workspace
     });
     struct Bin {
         size_t target;
+        std::optional<size_t> nozzle;
         std::vector<int> filaments;
         PlateLayoutInput input;
         PlateLayoutResult result;
         std::vector<PlateConsolidationRef> references;
     };
     std::vector<Bin> bins;
-    std::vector<size_t> printer_counts(task.available_printers.size(), 0);
+    std::vector<ProductionPrinterLoad> printer_load(task.available_printers.size());
+    if (task.production)
+        for (size_t i = 0; i < printer_load.size(); ++i)
+            printer_load[i].busy = task.production->busy_printers.count(task.available_printers[i].destination) > 0;
     for (size_t item_index = 0; item_index < items.size(); ++item_index) {
-        if (ctl.was_canceled()) return std::nullopt;
+        if (ctl.was_canceled() || std::chrono::steady_clock::now() >= task.deadline) return std::nullopt;
         const auto& item = items[item_index];
+        const auto opening = std::min_element(item.options.begin(), item.options.end(),
+            [&](const ItemOption& a, const ItemOption& b) {
+                const auto first = printer_load[task.printer_targets[a.target].printer].queued_stages();
+                const auto second = printer_load[task.printer_targets[b.target].printer].queued_stages();
+                if (first != second) return first < second;
+                const auto first_size = get_extents(a.input.bed).size();
+                const auto second_size = get_extents(b.input.bed).size();
+                return double(first_size.x()) * double(first_size.y()) >
+                       double(second_size.x()) * double(second_size.y());
+            });
+        const auto opening_printer = task.printer_targets[opening->target].printer;
+        // Starting another idle printer lets this piece print in parallel.
+        const bool start_in_parallel = task.production && printer_load[opening_printer].can_start_now();
         bool placed = false;
         for (auto& bin : bins) {
+            if (start_in_parallel) break;
             if (bin.filaments != item.filaments) continue;
             const auto option = std::find_if(item.options.begin(), item.options.end(),
-                [&](const ItemOption& entry) { return entry.target == bin.target; });
+                [&](const ItemOption& entry) { return entry.target == bin.target && entry.nozzle == bin.nozzle; });
             if (option == item.options.end()) continue;
             PlateLayoutInput trial = bin.input;
-            trial.shapes.push_back(option->shape);
+            trial.shapes.push_back(option->input.shapes.front());
             auto fit = compute_plate_layout(trial, [&ctl] { return ctl.was_canceled(); });
             if (fit.canceled) return std::nullopt;
             task.search_limited |= fit.search_limited;
@@ -1913,28 +2211,11 @@ std::optional<std::vector<WorkspacePlateTask>> pack_objects_by_printer(Workspace
             break;
         }
         if (!placed) {
-            const auto option = std::min_element(item.options.begin(), item.options.end(),
-                [&](const ItemOption& a, const ItemOption& b) {
-                    const auto& first = task.printer_targets[a.target];
-                    const auto& second = task.printer_targets[b.target];
-                    if (printer_counts[first.printer] != printer_counts[second.printer])
-                        return printer_counts[first.printer] < printer_counts[second.printer];
-                    const auto first_size = get_extents(first.input.bed).size();
-                    const auto second_size = get_extents(second.input.bed).size();
-                    return double(first_size.x()) * double(first_size.y()) >
-                           double(second_size.x()) * double(second_size.y());
-                });
-            const auto& target = task.printer_targets[option->target];
-            PlateLayoutInput input = target.input;
-            input.shapes.push_back(option->shape);
-            input.stop_on_fit = true;
-            auto fit = compute_plate_layout(input, [&ctl] { return ctl.was_canceled(); });
-            if (fit.canceled) return std::nullopt;
-            bins.push_back({option->target, item.filaments, std::move(input), std::move(fit), {{item.source, item.shape}}});
-            ++printer_counts[target.printer];
-            if (task.states.size() +
-                (bins.size() > original_plates.size() ? bins.size() - original_plates.size() : 0) >
-                max_project_plates)
+            bins.push_back({opening->target, opening->nozzle, item.filaments,
+                            opening->input, opening->single_placement, {{item.source, item.shape}}});
+            ++printer_load[opening_printer].jobs;
+            if (!task.production && bins.size() > original_plates.size() &&
+                task.states.size() + bins.size() - original_plates.size() > max_project_plates)
                 return std::nullopt;
         }
         ctl.update_status(82 + int(12 * (item_index + 1) / items.size()), status);
@@ -1945,14 +2226,17 @@ std::optional<std::vector<WorkspacePlateTask>> pack_objects_by_printer(Workspace
     std::stable_sort(donors.begin(), donors.end(), [&](size_t a, size_t b) {
         const auto first = task.printer_targets[bins[a].target].printer;
         const auto second = task.printer_targets[bins[b].target].printer;
-        if (printer_counts[first] != printer_counts[second])
-            return printer_counts[first] > printer_counts[second];
+        if (printer_load[first].queued_stages() != printer_load[second].queued_stages())
+            return printer_load[first].queued_stages() > printer_load[second].queued_stages();
         return bins[a].references.size() < bins[b].references.size();
     });
     for (size_t order = 0; order < donors.size(); ++order) {
-        if (ctl.was_canceled()) return std::nullopt;
+        if (ctl.was_canceled() || std::chrono::steady_clock::now() >= task.deadline) return std::nullopt;
         const size_t donor = donors[order];
         if (bins[donor].references.empty()) continue;
+        const auto donor_printer = task.printer_targets[bins[donor].target].printer;
+        // Keep at least one job on every printer we put to work.
+        if (task.production && !printer_load[donor_printer].can_give_up_job()) continue;
         std::map<size_t, Bin> proposals;
         bool complete = true;
         for (const auto& ref : bins[donor].references) {
@@ -1965,11 +2249,13 @@ std::optional<std::vector<WorkspacePlateTask>> pack_objects_by_printer(Workspace
                 if (target == donor || bins[target].references.empty()) continue;
                 if (bins[target].filaments != item->filaments) continue;
                 const auto option = std::find_if(item->options.begin(), item->options.end(),
-                    [&](const ItemOption& candidate) { return candidate.target == bins[target].target; });
+                    [&](const ItemOption& candidate) {
+                        return candidate.target == bins[target].target && candidate.nozzle == bins[target].nozzle;
+                    });
                 if (option == item->options.end()) continue;
                 auto& proposal = proposals.try_emplace(target, bins[target]).first->second;
                 PlateLayoutInput trial = proposal.input;
-                trial.shapes.push_back(option->shape);
+                trial.shapes.push_back(option->input.shapes.front());
                 auto fit = compute_plate_layout(trial, [&ctl] { return ctl.was_canceled(); });
                 if (fit.canceled) return std::nullopt;
                 task.search_limited |= fit.search_limited;
@@ -1985,22 +2271,38 @@ std::optional<std::vector<WorkspacePlateTask>> pack_objects_by_printer(Workspace
         if (complete) {
             for (auto& [target, proposal] : proposals) bins[target] = std::move(proposal);
             bins[donor].references.clear();
-            --printer_counts[task.printer_targets[bins[donor].target].printer];
+            --printer_load[donor_printer].jobs;
         }
         ctl.update_status(94 + int(3 * (order + 1) / donors.size()), status);
     }
     bins.erase(std::remove_if(bins.begin(), bins.end(),
         [](const Bin& bin) { return bin.references.empty(); }), bins.end());
+    std::vector<int> reuse;
+    if (task.production) {
+        std::map<int, size_t> occupants;
+        for (int plate : task.empty_production_plates) occupants.emplace(plate, 0);
+        for (const auto& plate : original_plates)
+            if (plate.fixed.empty()) occupants.emplace(plate.index, plate.sources.size());
+        std::vector<std::vector<int>> sources(bins.size());
+        for (size_t i = 0; i < bins.size(); ++i)
+            for (const auto& ref : bins[i].references)
+                sources[i].push_back(original_plates[ref.plate].index);
+        reuse = production_job_plates(sources, occupants);
+    }
     std::vector<WorkspacePlateTask> staged;
     staged.reserve(bins.size() + original_plates.size());
     for (size_t index = 0; index < bins.size(); ++index) {
         auto& bin = bins[index];
         const auto& target = task.printer_targets[bin.target];
         WorkspacePlateTask plate;
-        plate.index = index < original_plates.size() ? original_plates[index].index : -1;
+        plate.index = task.production ? reuse[index] : index < original_plates.size() ? original_plates[index].index : -1;
         plate.group = target.group;
         plate.anchor_printer = int(target.printer);
         plate.config = target.config;
+        if (task.production) {
+            plate.nozzle = bin.nozzle;
+            plate.used_filaments = bin.filaments;
+        }
         // Every object in a job shares its settings; keep the first one's setup and plate overrides.
         const auto& origin = original_plates[bin.references.front().plate];
         plate.process_setup = origin.process_setup;
@@ -2014,8 +2316,12 @@ std::optional<std::vector<WorkspacePlateTask>> pack_objects_by_printer(Workspace
     }
     for (size_t index = 0; index < original_plates.size(); ++index) {
         auto donor = original_plates[index];
-        if (index < bins.size()) donor.index = -1; // Its plate is reused by a planned job.
-        donor.removed = true;
+        if (!task.production && index < bins.size()) donor.index = -1; // Its plate is reused by a planned job.
+        if (task.production && std::find(reuse.begin(), reuse.end(), donor.index) != reuse.end())
+            donor.index = -1; // Only the job owning this plate may change it.
+        donor.removed = !task.production;
+        donor.references.clear();
+        donor.result.placements.clear();
         staged.push_back(std::move(donor));
     }
     return staged;
@@ -2091,6 +2397,15 @@ void plan_workspace(WorkspaceLayoutTask& task, Job::Ctl& ctl, const std::string&
     const auto candidates = project_workspace(task, ctl, status);
     if (!candidates) return;
     const auto original_plates = task.plates;
+    if (task.production) {
+        auto packed = pack_objects_by_printer(task, original_plates, ctl, status);
+        if (!packed) { task.pieces_do_not_fit = true; return; }
+        task.plates = std::move(*packed);
+        if (schedule_printer_jobs(task, ctl, status, 97, 100))
+            for (auto& plate : task.plates)
+                if (plate.wave > 0 && task.production->busy_printers.count(plate.assigned_destination)) ++plate.wave;
+        return;
+    }
     const bool separate_materials = mixes_materials(original_plates);
     if (!pack_workspace(task, *candidates, original_plates, ctl, status) || !task.utilize_printers) return;
     plan_stage_assignments(task, original_plates, separate_materials, ctl, status);
@@ -2102,6 +2417,7 @@ constexpr std::chrono::seconds workspace_planning_time{60};
 
 void optimize_workspace(WorkspaceLayoutTask& task, Job::Ctl& ctl)
 {
+    const ScopeGuard clear_progress([&] { if (task.production) ctl.clear_percent(); });
     const std::string status = _u8L("Finding room for all pieces");
     ctl.update_status(0, status);
     task.deadline = std::chrono::steady_clock::now() + workspace_planning_time;
@@ -2130,6 +2446,60 @@ void show_optimize_plates_dialog(Plater& plater, const std::string& stage_id)
             wxWeakRef<Plater> owner(wxGetApp().plater());
             wxGetApp().CallAfter([task, owner] {
                 if (owner && !wxGetApp().is_closing()) review_workspace_layout(*owner, task);
+            });
+        });
+}
+
+void show_production_plan(Plater& plater, std::shared_ptr<const ProductionPlanFilter> filter)
+{
+    if (!filter || !filter->still_current() || !can_optimize_plates(plater)) {
+        show_info(&plater, _L("Wait for current work to finish, then refresh the TMT planner."));
+        return;
+    }
+    OptimizeOptions options;
+    options.production = std::move(filter);
+    options.gap = 3.;
+    options.utilize_printers = true;
+    options.favor_stages = true;
+    const auto task = collect_workspace_task(plater, options);
+    if (!task) return;
+    if (task->plates.empty()) {
+        show_info(&plater, _L("No unreserved parts on unlocked plates need printing."));
+        return;
+    }
+    wxWeakRef<Plater> owner(&plater);
+    queue_job(plater.get_ui_job_worker(), [task](Job::Ctl& ctl) { optimize_workspace(*task, ctl); },
+        [task, owner](bool canceled, std::exception_ptr& error) {
+            if (canceled || wxGetApp().is_closing()) {
+                if (canceled && !wxGetApp().is_closing() && owner && task->production->on_failed)
+                    task->production->on_failed(_u8L("Arrangement canceled."));
+                error = nullptr;
+                return;
+            }
+            if (error) {
+                const auto message = layout_failure_message(error, _L("Could not prepare the remaining parts."));
+                error = nullptr;
+                if (owner) report_layout_failure(*owner, task->production.get(), message);
+                return;
+            }
+            wxGetApp().CallAfter([task, owner] {
+                if (!owner || wxGetApp().is_closing() || wxGetApp().plater() != owner.get()) return;
+                if (staged_job_count(task->plates) == 0) {
+                    wxString message;
+                    if (task->out_of_time)
+                        message = _L("Arranging reached its time limit. Try locking plates to leave them out of the next arrangement.");
+                    else if (task->printer_targets.empty())
+                        message = _L("Check the printer profiles in Devices. Porca couldn't prepare these plates for any connected printer.");
+                    else if (!task->matching_filament_found)
+                        message = _L("No loaded spool matches the remaining parts. Review loaded colors in TMT Planner or load the requested filament, then arrange again.");
+                    else
+                        message = _L("The matching printers couldn't fit these parts with their current settings. Check the printer profiles and available bed space.");
+                    if (task->parts_with_layer_commands > 0)
+                        message += "\n\n" + _L("Parts with custom layer commands stayed on their plates.");
+                    report_layout_failure(*owner, task->production.get(), message);
+                    return;
+                }
+                review_workspace_layout(*owner, task);
             });
         });
 }

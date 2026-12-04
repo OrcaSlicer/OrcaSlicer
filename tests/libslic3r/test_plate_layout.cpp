@@ -1,11 +1,14 @@
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include "libslic3r/PlateLayout.hpp"
+#include "libslic3r/BipartiteIndependentSet.hpp"
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/Polygon.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/libslic3r.h"
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
@@ -34,13 +37,30 @@ TEST_CASE("Printer planning preserves each assigned filament and color", "[Plate
     target = source;
     target.option<ConfigOptionStrings>("filament_settings_id")->values[0] = "Other PETG";
     CHECK_FALSE(same_assigned_filaments(source, target, {1}));
+    CHECK(same_assigned_filaments(source, target, {1}, /*require_same_presets=*/false));
+    target.option<ConfigOptionStrings>("filament_type")->values[0] = "ABS";
+    CHECK_FALSE(same_assigned_filaments(source, target, {1}, /*require_same_presets=*/false));
 
     target = source;
     target.option<ConfigOptionStrings>("filament_colour")->values[0] = "#222222";
     CHECK_FALSE(same_assigned_filaments(source, target, {1}));
+    CHECK_FALSE(same_assigned_filaments(source, target, {1}, /*require_same_presets=*/false));
 
     source.option<ConfigOptionStrings>("filament_settings_id")->values[0].clear();
     CHECK_FALSE(same_assigned_filaments(source, source, {1}));
+}
+
+TEST_CASE("Production resolves the reported spool nozzle through the printer profile", "[PlateLayout]")
+{
+    DynamicPrintConfig printer;
+    printer.set_key_value("nozzle_diameter", new ConfigOptionFloats({0.4, 0.4}));
+    printer.set_key_value("physical_extruder_map", new ConfigOptionInts({1, 0}));
+    CHECK(production_extruder_index(printer, 1) == 0);
+    CHECK(production_extruder_index(printer, 0) == 1);
+    CHECK_FALSE(production_extruder_index(printer, -1));
+    CHECK_FALSE(production_extruder_index(printer, 2));
+    printer.option<ConfigOptionInts>("physical_extruder_map")->values = {1, 1};
+    CHECK_FALSE(production_extruder_index(printer, 1));
 }
 
 TEST_CASE("Plate consolidation ignores connection and plate bookkeeping differences", "[PlateLayout]") {
@@ -323,6 +343,107 @@ TEST_CASE("Fill repeats complete selected sets and cancellation produces no resu
     in.max_attempts = 10;
     REQUIRE(compute_plate_layout(in).search_limited);
 }
+
+TEST_CASE("Searching down the bed finds complete sets beyond a blocked front edge", "[PlateLayout]") {
+    PlateLayoutInput in;
+    in.bed = rectangle(-30, 12, 80, 40);
+    in.excluded = rectangle(-30, 12, 80, 22);
+    in.fixed = {{rectangle(0, 38, 7, 10), 0.}};
+    in.shapes = {{rectangle(-2, -3, 4, 4), 0.}, {rectangle(1, 1, 3, 5), 0.}};
+    in.gap = 1.;
+    in.max_attempts = 350;
+    in.time_limit = 0.;
+    const auto rows = compute_plate_layout(in);
+    REQUIRE(rows.search_limited);
+    REQUIRE(rows.placements.empty());
+
+    in.fill_by_columns = true;
+    const auto columns = compute_plate_layout(in);
+    REQUIRE(columns.placements.size() >= in.shapes.size());
+    CHECK(columns.placements.size() % in.shapes.size() == 0);
+    for (size_t i = 0; i < columns.placements.size(); ++i)
+        CHECK(columns.placements[i].source == i % in.shapes.size());
+    verify(in, columns);
+}
+
+TEST_CASE("Fill finds a narrow strip at the exact edge of an exclusion", "[PlateLayout]") {
+    PlateLayoutInput in;
+    in.bed = rectangle(0, 0, 11, 11.9);
+    in.excluded = rectangle(0, 0, 11, 6.3);
+    in.shapes = {{rectangle(0, 0, 4, 4), 0.}};
+    in.gap = 1.;
+    // The first clear envelope starts at 6.805 mm. Starting on the next
+    // whole millimeter would put its far edge beyond the bed.
+    const auto result = compute_plate_layout(in);
+    REQUIRE(result.placements.size() == 2);
+    verify(in, result);
+}
+
+TEST_CASE("Mixing two layouts selects a largest conflict-free subset", "[PlateLayout]") {
+    // Check every conflict graph for two three-copy layouts against exhaustive
+    // selection. This includes isolated placements, duplicate positions and
+    // conflicts which require reassigning an earlier matching edge.
+    for (unsigned graph = 0; graph < 512; ++graph) {
+        std::vector<std::vector<size_t>> conflicts(3);
+        for (size_t l = 0; l < 3; ++l)
+            for (size_t r = 0; r < 3; ++r)
+                if (graph & (1u << (3 * l + r))) conflicts[l].push_back(r);
+        size_t optimum = 0;
+        for (unsigned left = 0; left < 8; ++left) {
+            std::array<bool, 3> compatible{true, true, true};
+            size_t count = 0;
+            for (size_t l = 0; l < 3; ++l) {
+                if (!(left & (1u << l))) continue;
+                ++count;
+                for (size_t r : conflicts[l]) compatible[r] = false;
+            }
+            optimum = std::max(optimum, count + size_t(std::count(compatible.begin(), compatible.end(), true)));
+        }
+        CAPTURE(graph);
+        const auto chosen = maximum_bipartite_independent_set(conflicts, 3, [] { return false; });
+        REQUIRE(chosen);
+        REQUIRE(chosen->left.size() + chosen->right.size() == optimum);
+        for (size_t l : chosen->left)
+            for (size_t r : chosen->right)
+                REQUIRE((graph & (1u << (3 * l + r))) == 0);
+    }
+    REQUIRE_FALSE(maximum_bipartite_independent_set({{0}}, 1, [] { return true; }));
+}
+
+TEST_CASE("Fill combines different orientations around two fixed bars", "[PlateLayout]") {
+    PlateLayoutInput in;
+    in.bed = rectangle(0, 0, 67.5, 67.5);
+    in.shapes = {{rectangle(-2.5, -9.75, 5., 19.5), 0.}};
+    in.fixed = {{rectangle(26.375, 23., 5., 19.5), 0.}, {rectangle(34.375, 24.25, 5., 17.), 0.}};
+    in.allow_rotation = true;
+    in.fill_by_columns = true;
+    in.gap = 0.25;
+    in.time_limit = 0.;
+    const auto result = compute_plate_layout(in);
+    REQUIRE(result.placements.size() >= 38);
+    verify(in, result);
+}
+TEST_CASE("Requested gap stays the minimum unless printing object by object", "[PlateLayout]") {
+    // An automatic 5 mm brim, as in Bambu process defaults, once turned every
+    // requested gap below 10 mm into 10 mm. Brims and supports of neighbouring
+    // pieces may merge, as in Orca's arrange.
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_key_value("brim_type", new ConfigOptionEnum<BrimType>(btAutoBrim));
+    config.set_key_value("brim_width", new ConfigOptionFloat(5.));
+    config.set_key_value("print_sequence", new ConfigOptionEnum<PrintSequence>(PrintSequence::ByLayer));
+    CHECK_THAT(layout_clearance(config), Catch::Matchers::WithinAbs(0., 1e-9));
+
+    config.set_key_value("brim_type", new ConfigOptionEnum<BrimType>(btOuterOnly));
+    config.set_key_value("enable_support", new ConfigOptionBool(true));
+    config.set_key_value("support_type", new ConfigOptionEnum<SupportType>(stTreeAuto));
+    CHECK_THAT(layout_clearance(config), Catch::Matchers::WithinAbs(0., 1e-9));
+
+    // Completed objects must stay clear of the toolhead whatever gap is requested.
+    config.set_key_value("print_sequence", new ConfigOptionEnum<PrintSequence>(PrintSequence::ByObject));
+    config.set_key_value("extruder_clearance_radius", new ConfigOptionFloat(40.));
+    CHECK_THAT(layout_clearance(config), Catch::Matchers::WithinAbs(20.01, 1e-9));
+}
+
 TEST_CASE("Arrange never adds copies and clearances override requested gaps", "[PlateLayout]") {
     auto in = fixture();
     in.fill = false;
@@ -361,6 +482,11 @@ TEST_CASE("Repeated narrow tails interlock across rows within a bounded search",
     in.allow_rotation = true;
     in.max_attempts = 5000;
     in.time_limit = 0.; // Deterministic work budget, independent of test host speed.
+    in.fill_by_columns = GENERATE(false, true);
+    if (in.fill_by_columns) {
+        in.bed = rectangle(-18, 12, 145, 105);
+        in.shapes[0].footprint.front().rotate(PI / 2.);
+    }
     const auto result = compute_plate_layout(in);
     REQUIRE(result.placements.size() >= 18);
     verify(in, result);
