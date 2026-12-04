@@ -15182,13 +15182,13 @@ msgstr "\"%3%\" nesnesinin %1% değiştiricisi \"%2%\" (toplam %4%), bir çevren
 
 # AI Translated
 #, boost-format
-msgid "modifier \"%1%\" of \"%2%\" had no effect on the seam (it might not reach the centerline of the printed perimeter)"
-msgstr "\"%2%\" nesnesinin \"%1%\" değiştiricisinin dikiş üzerinde etkisi olmadı (basılan çevrenin merkez çizgisine ulaşmıyor olabilir)"
+msgid "modifier \"%1%\" of \"%2%\" had no effect on the seam"
+msgstr "\"%2%\" nesnesinin \"%1%\" değiştiricisinin dikiş üzerinde etkisi olmadı"
 
 # AI Translated
 #, boost-format
-msgid "modifier \"%1%\" of \"%2%\" (%3% in total) had no effect on the seam (it might not reach the centerline of the printed perimeter)"
-msgstr "\"%2%\" nesnesinin \"%1%\" değiştiricisinin (toplam %3%) dikiş üzerinde etkisi olmadı (basılan çevrenin merkez çizgisine ulaşmıyor olabilir)"
+msgid "modifier \"%1%\" of \"%2%\" (%3% in total) had no effect on the seam"
+msgstr "\"%2%\" nesnesinin \"%1%\" değiştiricisinin (toplam %3%) dikiş üzerinde etkisi olmadı"
 
 # AI Translated
 msgid "Seam placement may differ from expected."
@@ -15463,8 +15463,8 @@ msgid "Invalid recommended nozzle temperature range. The lower bound must be low
 msgstr "Geçersiz önerilen nozul sıcaklığı aralığı. Alt sınır, üst sınırdan küçük olmalıdır."
 
 # AI Translated
-msgid "If you still want to print, you can enable the option in Preferences / Control / Slicing / Remove mixed temperature restriction."
-msgstr "Yine de yazdırmak istiyorsanız Tercihler / Denetim / Dilimleme / Karışık sıcaklık kısıtlamasını kaldır seçeneğini etkinleştirebilirsiniz."
+msgid "If you still want to print, you can enable the option in Preferences / Behaviour / Prepare / Remove mixed temperature restriction."
+msgstr "Yine de yazdırmak istiyorsanız Tercihler / Davranış / Hazırlık / Karışık sıcaklık sınırlamasını kaldırın seçeneğini etkinleştirebilirsiniz."
 
 msgid "No extrusions under current settings."
 msgstr "Mevcut ayarlarda ekstrüzyon yok."
