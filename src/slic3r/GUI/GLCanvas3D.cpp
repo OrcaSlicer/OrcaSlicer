@@ -13367,7 +13367,13 @@ void GLCanvas3D::_render_preview_cut_rows(ImGuiWrapper& imgui)
         // in mm here, moved to the nearest layers there.
         const int first = layers_slider->GetMinValue();
         const int last  = layers_slider->GetMaxValue();
-        auto layer_z = [this](int id) { return m_gcode_viewer.get_layer_z(size_t(id)); };
+        // a layer with no extrusion has no height of its own; the nearest one below stands in for it
+        auto layer_z = [this](int id) {
+            float z = m_gcode_viewer.get_layer_z(size_t(id));
+            while (z == 0.0f && id > 0)
+                z = m_gcode_viewer.get_layer_z(size_t(--id));
+            return z;
+        };
         auto nearest_layer = [&](float z) {
             int best = first;
             for (int id = first; id <= last; ++id)
