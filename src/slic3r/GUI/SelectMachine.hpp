@@ -201,19 +201,14 @@ public:
         }
     }
 
-    void msw_rescale() { m_selected_bk.msw_rescale(); Refresh(); };
+    void msw_rescale() { Refresh(); };
 
 private:
     void OnPaint(wxPaintEvent& event);
-    void render(wxDC& dc);
     void on_left_down(wxMouseEvent& evt);
     void doRender(wxDC& dc);
 
 private:
-    ScalableBitmap m_selected_bk;
-    ScalableBitmap m_selected_bk_dark;
-    ScalableBitmap m_selected_disabled_bk;
-    ScalableBitmap m_selected_disabled_bk_dark;
     std::vector<POItem> m_ops;
     std::string selected_key;
     std::string m_param;

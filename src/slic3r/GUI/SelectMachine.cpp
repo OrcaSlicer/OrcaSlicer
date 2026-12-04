@@ -101,6 +101,7 @@
 #include <wx/progdlg.h>
 #include <wx/clipbrd.h>
 #include <wx/dcgraph.h>
+#include <wx/dcbuffer.h>
 #include <wx/mstream.h>
 #include <miniz.h>
 #include <algorithm>
@@ -3185,8 +3186,17 @@ void SelectMachineDialog::load_option_vals(MachineObject *obj)
     if (!config) return;
     if (!obj) return;
 
+    /*STUDIO-9197*/
+    wxString error_messgae;
+    const bool can_timelapse = obj->canEnableTimelapse(error_messgae) && !has_timelapse_warning(error_messgae);
+
     for (auto item : m_checkbox_list) {
         PrintOption       *opt = item.second;
+        // ORCA set the forced value only. Setting the saved value first, then "off", repainted it on every timer tick
+        if (item.first == "timelapse" && !can_timelapse) {
+            opt->setValue("off");
+            continue;
+        }
         const std::string &val = config->get(obj->printer_type, item.first);
         if (opt->contain_opt(val)) {
             opt->setValue(val);
@@ -3197,14 +3207,11 @@ void SelectMachineDialog::load_option_vals(MachineObject *obj)
         }
     }
 
-    /*STUDIO-9197*/
-    wxString error_messgae;
-    if (obj->canEnableTimelapse(error_messgae) && !has_timelapse_warning(error_messgae)) {
+    if (can_timelapse) {
         m_checkbox_list["timelapse"]->enable(true);
         m_checkbox_list["timelapse"]->update_tooltip(_L("If timelapse is enabled, the camera will take a snapshot after each layer is printed, and once the print job is complete, all snapshots will be compiled into a timelapse video."));
     } else {
         m_checkbox_list["timelapse"]->enable(false);
-        m_checkbox_list["timelapse"]->setValue("off");
         m_checkbox_list["timelapse"]->update_tooltip(error_messgae);
     }
 }
@@ -6727,16 +6734,12 @@ PrintOptionItem::PrintOptionItem(wxWindow* parent, std::vector<POItem> ops, std:
 
     m_param = param;
     SetBackgroundColour(parent->GetBackgroundColour());
+    SetBackgroundStyle(wxBG_STYLE_PAINT); // ORCA doRender fills the background. No separate erase that shows between frames
 
     Bind(wxEVT_PAINT, &PrintOptionItem::OnPaint, this);
     Bind(wxEVT_ENTER_WINDOW, [this](auto& e) { SetCursor(wxCURSOR_HAND); });
     Bind(wxEVT_LEAVE_WINDOW, [this](auto& e) { SetCursor(wxCURSOR_ARROW); });
     Bind(wxEVT_LEFT_DOWN, &PrintOptionItem::on_left_down, this);
-
-    m_selected_bk = ScalableBitmap(this, "print_options_bg", 22);
-    m_selected_bk_dark = ScalableBitmap(this, "print_options_bg_dark", 22);
-    m_selected_disabled_bk = ScalableBitmap(this, "print_options_bg_disabled", 22);
-    m_selected_disabled_bk_dark = ScalableBitmap(this, "print_options_bg_disabled_dark", 22);
 
     // update the options
     update_options(ops);
@@ -6744,26 +6747,11 @@ PrintOptionItem::PrintOptionItem(wxWindow* parent, std::vector<POItem> ops, std:
 
 void PrintOptionItem::OnPaint(wxPaintEvent& event)
 {
-    wxPaintDC dc(this);
-    doRender(dc);
-}
-
-void PrintOptionItem::render(wxDC& dc)
-{
+    // ORCA a buffered DC on MSW: the frame reaches the screen in one blit. It knows its window, so text uses this window's DPI
+    wxAutoBufferedPaintDC dc(this);
 #ifdef __WXMSW__
-    wxSize     size = GetSize();
-    wxMemoryDC memdc;
-    wxBitmap   bmp(size.x, size.y);
-    memdc.SelectObject(bmp);
-    memdc.Blit({ 0, 0 }, size, &dc, { 0, 0 });
-
-    {
-        wxGCDC dc2(memdc);
-        doRender(dc2);
-    }
-
-    memdc.SelectObject(wxNullBitmap);
-    dc.DrawBitmap(bmp, 0, 0);
+    wxGCDC gcdc(dc); // anti-aliased rounded shapes
+    doRender(gcdc);
 #else
     doRender(dc);
 #endif
@@ -6804,6 +6792,8 @@ void PrintOptionItem::on_left_down(wxMouseEvent& evt)
 void PrintOptionItem::doRender(wxDC& dc)
 {
     auto size = GetSize();
+    dc.SetBackground(wxBrush(GetBackgroundColour())); // ORCA corners outside the rounded track
+    dc.Clear();
     dc.SetPen(wxPen(*wxTRANSPARENT_PEN));
     dc.SetBrush(StateColor::darkModeColorFor(PRINT_OPT_ITEM_BG_GRAY));
     dc.DrawRoundedRectangle(0, 0, size.x, size.y, size.y / 2);
@@ -6821,14 +6811,11 @@ void PrintOptionItem::doRender(wxDC& dc)
     }
 
     /*selected*/
-    auto selected_left = selected * PRINT_OPT_WIDTH + FromDIP(4);
-    if (m_enable) {
-        const ScalableBitmap& bmp = wxGetApp().dark_mode() ? m_selected_bk_dark : m_selected_bk;
-        dc.DrawBitmap(bmp.bmp(), selected_left, (size.y - bmp.GetBmpHeight()) / 2);
-    } else {
-        const ScalableBitmap& bmp = wxGetApp().dark_mode() ? m_selected_disabled_bk_dark : m_selected_disabled_bk;
-        dc.DrawBitmap(bmp.bmp(), selected_left, (size.y - bmp.GetBmpHeight()) / 2);
-    }
+    // ORCA draw the selected pill instead of using bitmaps
+    const int pill_h    = FromDIP(22);
+    const int pill_left = selected * PRINT_OPT_WIDTH + FromDIP(4);
+    dc.SetBrush(StateColor::darkModeColorFor(m_enable ? "#009688" : "#DFDFDF"));
+    dc.DrawRoundedRectangle(pill_left, (size.y - pill_h) / 2, PRINT_OPT_WIDTH, pill_h, pill_h / 2);
 
     for (auto it = m_ops.begin(); it != m_ops.end(); ++it)
     {
@@ -6841,7 +6828,7 @@ void PrintOptionItem::doRender(wxDC& dc)
             dc.SetPen(wxPen(clr));
             dc.SetTextForeground(clr);
 
-            dc.SetFont(::Label::Body_13);
+            dc.SetFont(GetFont()); // ORCA own font, wx rescales it on DPI change
             auto text_size = dc.GetTextExtent(text_value);
             auto text_left = left + (PRINT_OPT_WIDTH - text_size.x) / 2;
             auto text_top = (size.y - text_size.y) / 2;
@@ -6853,7 +6840,7 @@ void PrintOptionItem::doRender(wxDC& dc)
             dc.SetPen(wxPen(clr));
             dc.SetTextForeground(clr);
 
-            dc.SetFont(::Label::Body_13);
+            dc.SetFont(GetFont()); // ORCA own font, wx rescales it on DPI change
             auto text_size = dc.GetTextExtent(text_value);
             auto text_left = left + (PRINT_OPT_WIDTH - text_size.x) / 2;
             auto text_top = (size.y - text_size.y) / 2;
