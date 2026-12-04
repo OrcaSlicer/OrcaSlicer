@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <functional>
 #include <limits>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -14,8 +15,10 @@ namespace Slic3r {
 class DynamicPrintConfig;
 
 // Printer changes may not substitute the material or color used by any printed slot.
+// TMT may use a separately resolved compatible filament preset for the target printer.
 bool same_assigned_filaments(const DynamicPrintConfig& source, const DynamicPrintConfig& target,
-                             const std::vector<int>& used_filaments);
+                             const std::vector<int>& used_filaments, bool require_same_presets = true);
+std::optional<size_t> production_extruder_index(const DynamicPrintConfig& config, int physical_extruder);
 
 // Connection details and per-plate tower positions do not change a job's
 // resolved print settings. Tower footprints are checked separately by packing.
@@ -29,9 +32,12 @@ bool can_keep_fixed_job(const DynamicPrintConfig& job, const std::string& job_de
 enum class FillDensity { Spacious, Balanced, Tight, Max };
 double fill_density_gap(FillDensity density);
 
+// Per-side room a piece needs beyond the requested gap, in mm, for a resolved plate config.
+double layout_clearance(const DynamicPrintConfig& config);
+
 struct PlateLayoutShape {
     ExPolygons footprint; // Already scaled/tilted; XY relative to the instance origin.
-    double clearance = 0.; // Per-side brim/support/tool clearance, in mm.
+    double clearance = 0.; // Per-side clearance the requested gap cannot reduce, in mm.
 };
 struct PlateLayoutPlacement {
     size_t source = 0;
@@ -54,6 +60,7 @@ struct PlateLayoutInput {
     // reports search_limited. A plan that runs many layouts shares one deadline.
     double time_limit = 10.; // Seconds for this layout; zero or less disables it.
     std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::time_point::max();
+    bool fill_by_columns = false; // Try the same clearances along the other bed axis, without turning a piece.
 };
 struct PlateLayoutResult {
     std::vector<PlateLayoutPlacement> placements;
