@@ -47,11 +47,13 @@ GROUPS = {
         ("libslic3r", "SliceComparisonSnapshot", ["tests/libslic3r/test_slice_comparison_snapshot.cpp"]),
         ("fff_print", "SliceComparisonPrint", ["tests/fff_print/test_slice_comparison.cpp"]),
     ],
+    "nonplanar": [("fff_print", "Nonplanar", ["tests/fff_print/test_nonplanar.cpp"])],
     "library-formats": [("slic3rutils", "ModelLibraryFormats", ["tests/slic3rutils/test_model_library.cpp"])],
     "library": [
         ("porca_unit", "ModelLibrary", ["tests/slic3rutils/test_model_library.cpp"]),
     ],
     "devices": [
+        ("porca_unit", "BambuFleet", ["tests/slic3rutils/test_bambu_fleet.cpp"]),
         ("slic3rutils", "ElegooLink", ["tests/slic3rutils/test_elegoo_link.cpp"]),
         ("slic3rutils", "BambuProcessSessions", ["tests/slic3rutils/test_bambu_process_sessions.cpp"]),
         ("porca_unit", "PluginAgentOwner", ["tests/slic3rutils/test_plugin_agent_owner.cpp"]),
@@ -64,6 +66,7 @@ GROUPS = {
         ("slic3rutils", "DeviceOwnership", ["tests/slic3rutils/test_device_manager_integration.cpp"]),
         ("slic3rutils", "DeviceRequestFeedback", ["tests/slic3rutils/test_device_manager_integration.cpp"]),
         ("slic3rutils", "WebMediaController", ["tests/slic3rutils/test_web_media_controller.cpp"]),
+        ("slic3rutils", "CrealityMonitorOffline", ["tests/slic3rutils/test_creality_print.cpp"]),
         ("slic3rutils", "MoonrakerOffline", ["tests/slic3rutils/test_moonraker_printer_agent.cpp"]),
         ("slic3rutils", "Flashforge", ["tests/slic3rutils/test_printhost.cpp"]),
     ],
@@ -80,12 +83,15 @@ GROUPS = {
         ("porca_unit", "ProjectSliceQueue", ["tests/libslic3r/test_project_slice_queue.cpp"]),
         ("porca_unit", "ProjectBackupState", ["tests/libslic3r/test_project_backup_state.cpp"]),
         ("porca_unit", "PrinterConnectionStatus", ["tests/slic3rutils/test_printer_connection_status.cpp"]),
+        ("porca_unit", "PrusaLinkFilament", ["tests/slic3rutils/test_prusalink_filament.cpp"]),
         ("porca_unit", "PreviewAllocation", ["tests/slic3rutils/test_preview_layout.cpp"]),
         ("porca_unit", "PreviewEstimate", ["tests/slic3rutils/test_preview_estimate.cpp"]),
         ("porca_unit", "FilamentUsage", ["tests/libslic3r/test_filament_usage.cpp"]),
         ("porca_unit", "PlateSliceBatch", ["tests/libslic3r/test_plate_slice_batch.cpp"]),
         ("porca_unit", "PlateSliceRunner", ["tests/libslic3r/test_plate_slice_runner.cpp"]),
         ("porca_unit", "ProductionLedger", ["tests/libslic3r/test_production_ledger.cpp"]),
+        ("porca_unit", "ProductionPlanning", ["tests/libslic3r/test_production_planning.cpp"]),
+        ("porca_unit", "ProductionFilamentReport", ["tests/slic3rutils/test_production_filament_report.cpp"]),
         ("porca_unit", "DiscoveryPolicy", ["tests/libslic3r/test_discovery_policy.cpp"]),
     ],
     "recovery": [
@@ -107,6 +113,9 @@ GROUPS = {
     "production": [
         ("libslic3r", "ProductionLedger", ["tests/libslic3r/test_production_ledger.cpp",
                                            "tests/libslic3r/test_3mf.cpp"]),
+        ("slic3rutils", "ProductionCompletion", ["tests/slic3rutils/test_plate_editing_context.cpp"]),
+        ("slic3rutils", "ProductionPrintHandoff", ["tests/slic3rutils/test_printhost.cpp"]),
+        ("fff_print", "ProductionMaterialAssignments", ["tests/fff_print/test_print.cpp"]),
     ],
     "workspace": [
         ("libslic3r", "WorkspaceStages", ["tests/libslic3r/test_workspace_stages.cpp",

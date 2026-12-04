@@ -93,21 +93,23 @@ bool contains(const std::vector<std::string>& keys, const std::string& key)
     return std::find(keys.begin(), keys.end(), key) != keys.end();
 }
 
+DynamicPrintConfig effective_settings(const PlateProcessCascade& plate, const ProcessSettingsScopes& catalog)
+{
+    auto config = plate.setup.config;
+    config.apply(resolved_settings(plate.setup, catalog, plate.stage));
+    config.apply(plate.options);
+    return config;
+}
+
 // A batch starts from the selected plates' actual effective values.
 ProcessScopeView batch_view(const std::vector<PlateProcessCascade>& plates, const ProcessSettingsScopes& catalog,
                             const DynamicPrintConfig& draft)
 {
     ProcessScopeView result;
     if (plates.empty()) return result;
-    auto effective = [&](const PlateProcessCascade& plate) {
-        auto config = plate.setup.config;
-        config.apply(resolved_settings(plate.setup, catalog, plate.stage));
-        config.apply(plate.options);
-        return config;
-    };
-    result.inherited = effective(plates.front());
+    result.inherited = effective_settings(plates.front(), catalog);
     for (size_t i = 1; i < plates.size(); ++i) {
-        const auto other = effective(plates[i]);
+        const auto other = effective_settings(plates[i], catalog);
         for (const auto& key : plate_process_edit_keys()) {
             const auto* first = result.inherited.option(key);
             const auto* value = other.option(key);
@@ -517,6 +519,43 @@ ProcessSettingsEdit ProjectProcessSettings::prepare(const ProcessSettingsBatch& 
         edit.status = ProcessSettingsEdit::Status::Unresolvable;
         return edit;
     }
+}
+
+DynamicPrintConfig ProjectProcessSettings::copy_print_settings(int plate) const
+{
+    const auto effective = effective_settings(cascade(plate), m_catalog);
+    DynamicPrintConfig values;
+    for (const auto& key : plate_process_edit_keys()) {
+        if (const auto* value = effective.option(key))
+            values.set_key_value(key, value->clone());
+    }
+    return values;
+}
+
+ProcessSettingsEdit ProjectProcessSettings::prepare_paste(int plate, const DynamicPrintConfig& copied) const
+{
+    ProcessSettingsEdit edit;
+    auto current = cascade(plate);
+    DynamicPrintConfig changes;
+    for (const auto& key : copied.keys()) {
+        const auto* value = copied.option(key);
+        const auto* existing = current.options.option(key);
+        if (!existing) existing = current.setup.config.option(key);
+        if (!existing || *existing != *value) changes.set_key_value(key, value->clone());
+    }
+    if (!changes.empty()) {
+        auto result = prepare_plate_process_edit(current.setup.config, current.options, changes);
+        if (!result.errors.empty()) {
+            reject(edit, plate, result);
+            return edit;
+        }
+        current.setup.process.m_overrides.apply(changes);
+        current.setup.config = std::move(result.config);
+        edit.m_writes.push_back({plate, std::move(current.setup), std::move(result.overrides), true});
+    }
+    edit.m_catalog = m_catalog;
+    edit.status = ProcessSettingsEdit::Status::Ready;
+    return edit;
 }
 
 ProcessSettingsEdit ProjectProcessSettings::prepare_share(int plate, const std::string& name) const

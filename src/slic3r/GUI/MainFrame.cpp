@@ -94,6 +94,7 @@
 #include "3DScene.hpp"
 #include "ParamsDialog.hpp"
 #include "PrintHostDialogs.hpp"
+#include "ProductionPanel.hpp"
 #include "libslic3r_version.h"
 #include "wxExtensions.hpp"
 #include "GUI_ObjectList.hpp"
@@ -1672,6 +1673,11 @@ void MainFrame::init_tabpanel() {
         m_tabpanel->AddPage(TAB_ID_MONITOR, devices, _L("Devices"), "tab_monitor_active");
         start_scanned_printer_connections(this);
     } else {
+        auto* fleet = new LazyPage<wxPanel>(m_tabpanel, saved_printer_fleet_tab, -1, [this](wxWindow* parent) {
+            return create_scanned_devices_page(parent, m_monitor_page, true);
+        });
+        m_lazy_pages.push_back(fleet);
+        m_tabpanel->AddPage(saved_printer_fleet_tab, fleet, _L("Devices"), "tab_monitor_active");
         m_tabpanel->AddPage(TAB_ID_MONITOR, m_monitor_page, _L("Device"), "tab_monitor_active");
     }
 
@@ -2108,6 +2114,7 @@ bool MainFrame::save_project_as(const wxString& filename)
     if (!m_plater) return false;
     if (filename.empty()) return m_plater->save_project(true) == wxID_YES;
     if (m_project_tabs && !m_project_tabs->confirm_save(filename, m_plater)) return false;
+    ProductionPanel::restore_journal(*m_plater);
     const bool ret = m_plater->export_3mf(into_path(filename)) == 0;
     if (ret) {
 //        wxGetApp().update_saved_preset_from_current_preset();
@@ -3166,10 +3173,10 @@ void MainFrame::add_common_view_menu_items(wxMenu* view_menu, std::function<bool
         // Native menu navigation also exposes these custom-drawn tabs to assistive tools.
         append_menu_item(view_menu, wxID_ANY, _L("Prepare"), wxEmptyString,
             [this](wxCommandEvent&) { select_tab(TAB_ID_PREPARE); });
-        append_menu_item(view_menu, wxID_ANY, _L("Devices"), wxEmptyString,
-            [this](wxCommandEvent&) { select_tab(TAB_ID_MONITOR); });
-        view_menu->AppendSeparator();
     }
+    append_menu_item(view_menu, wxID_ANY, _L("Devices"), wxEmptyString,
+        [](wxCommandEvent&) { open_printer_devices(); });
+    view_menu->AppendSeparator();
     auto can_switch_plate = [this]() {
         return m_plater && !m_plater->is_loading_project() &&
                m_plater->get_partplate_list().independent_setups() &&
@@ -4516,6 +4523,10 @@ void MainFrame::prebuild_pages_when_idle()
 //BBS
 void MainFrame::jump_to_monitor(std::string dev_id)
 {
+    if (wxGetApp().app_config->get_bool("independent_plate_setups") || printer_has_fleet_entry(dev_id)) {
+        open_printer_devices(PrinterDevicesAction::browse, dev_id);
+        return;
+    }
     m_tabpanel->SelectPageByName(TAB_ID_MONITOR);
     if (!dev_id.empty()) {
         MonitorPanel::ensure()->select_machine(dev_id);

@@ -7,6 +7,7 @@
 #include "libslic3r/Technologies.hpp"
 #include "libslic3r/Platform.hpp"
 #include "GUI_App.hpp"
+#include "ProductionFleet.hpp"
 #include "Branding.hpp"
 #include "BBLTopbar.hpp"
 #include "Shortcuts.hpp"
@@ -21,6 +22,7 @@
 #include "slic3r/Utils/CloudDeleteQueue.hpp"
 #include "slic3r/Utils/ControlTarget.hpp"
 #include "slic3r/Utils/NetworkAgent.hpp"
+#include "slic3r/Utils/PrinterSessionRegistry.hpp"
 #include "GUI_Init.hpp"
 #include "GUI_ObjectList.hpp"
 #include "slic3r/GUI/UserManager.hpp"
@@ -1238,6 +1240,8 @@ void GUI_App::shutdown()
 {
     BOOST_LOG_TRIVIAL(info) << "GUI_App::shutdown enter";
 
+    if (m_printhost_job_queue) m_printhost_job_queue->stop();
+
 	if (m_removable_drive_manager) {
 		removable_drive_manager()->shutdown();
 	}
@@ -2448,11 +2452,14 @@ void GUI_App::init_networking_callbacks()
             }
         );
 
-        auto message_arrive_fn = [this](std::string dev_id, std::string msg) {
+        auto message_arrive_fn = [this](std::string dev_id, std::string msg, std::shared_ptr<PrinterSessionToken> token) {
             if (is_closing()) {
                 return;
             }
-            CallAfter([this, dev_id, msg] {
+            const auto received = std::chrono::steady_clock::now();
+            const auto generation = token ? token->connection_generation.load() : 0;
+            const bool received_connected = token && token->connected(generation);
+            CallAfter([this, dev_id, msg, token, received, generation, received_connected] {
                 if (is_closing())
                     return;
 
@@ -2460,17 +2467,19 @@ void GUI_App::init_networking_callbacks()
                     return;
                 }
 
-                const auto payload = nlohmann::json::parse(msg, nullptr, false);
+                auto payload = nlohmann::json::parse(msg, nullptr, false);
                 const auto origin = payload.is_object() ? payload.find("__porca_printer_agent_id") : payload.end();
                 const bool bambu_message = payload.is_object() && origin != payload.end() && *origin == BBL_PRINTER_AGENT_ID;
                 const std::string provider = bambu_message ? BBL_CLOUD_PROVIDER : this->get_printer_cloud_provider();
                 if (MachineObject* obj = this->m_device_manager->get_user_machine(dev_id, provider)) {
                     auto sel = this->m_device_manager->get_selected_machine();
                     if (sel && sel->get_dev_id() == dev_id) {
-                        obj->parse_json("cloud", msg);
+                        if (bambu_message && received_connected && sel == obj && !obj->is_lan_mode_printer())
+                            record_bambu_production_filaments(dev_id, payload, token, generation, received, true);
+                        obj->parse_json("cloud", msg, false, std::move(payload));
                         if (printer_control_target().updates_prepare()) GUI::wxGetApp().sidebar().load_ams_list(obj);
                     } else {
-                        obj->parse_json("cloud", msg, true);
+                        obj->parse_json("cloud", msg, true, std::move(payload));
                     }
                 }
 
@@ -2479,7 +2488,7 @@ void GUI_App::init_networking_callbacks()
             });
         };
 
-        m_agent->set_on_message_fn(message_arrive_fn);
+        m_agent->set_on_cloud_session_message_fn(message_arrive_fn);
 
         auto user_message_arrive_fn = [this](std::string user_id, std::string msg) {
             if (is_closing()) {
@@ -2500,12 +2509,14 @@ void GUI_App::init_networking_callbacks()
         m_agent->set_on_user_message_fn(user_message_arrive_fn);
 
 
-        auto lan_message_arrive_fn = [this](std::string dev_id, std::string msg) {
+        auto lan_message_arrive_fn = [this](std::string dev_id, std::string msg, std::shared_ptr<PrinterSessionToken> token) {
             if (is_closing()) {
                 return;
             }
-            const auto token = m_agent->printer_session_token(dev_id);
-            CallAfter([this, dev_id, msg, token] {
+            const auto received = std::chrono::steady_clock::now();
+            const auto generation = token ? token->connection_generation.load() : 0;
+            const bool received_connected = token && token->connected(generation);
+            CallAfter([this, dev_id, msg, token, received, generation, received_connected] {
                 if (is_closing() || (token && !token->valid)) return;
 
                 if (this->process_network_msg(dev_id, msg)) {
@@ -2515,7 +2526,13 @@ void GUI_App::init_networking_callbacks()
                 MachineObject* obj = m_device_manager->get_local_machine(dev_id);
                 if (!obj) obj = m_device_manager->get_my_machine(dev_id);
                 if (obj) {
-                    obj->parse_json("lan", msg);
+                    if (received_connected && obj->printer_agent_id == BBL_PRINTER_AGENT_ID) {
+                        auto payload = nlohmann::json::parse(msg, nullptr, false);
+                        record_bambu_production_filaments(dev_id, payload, token, generation, received);
+                        obj->parse_json("lan", msg, false, std::move(payload));
+                    } else {
+                        obj->parse_json("lan", msg);
+                    }
                     // Orca: skip it if it doesn't support subscription based filament sync
                     if (this->m_device_manager->get_selected_machine() == obj &&
                         m_agent->get_filament_sync_mode() == FilamentSyncMode::subscription) {
@@ -2527,7 +2544,7 @@ void GUI_App::init_networking_callbacks()
                     GUI::wxGetApp().plater()->update_machine_sync_status();
                 });
         };
-        m_agent->set_on_local_message_fn(lan_message_arrive_fn);
+        m_agent->set_on_local_session_message_fn(lan_message_arrive_fn);
         m_agent->set_queue_on_main_fn([this](std::function<void()> callback) {
             CallAfter(callback);
         });
@@ -2538,6 +2555,7 @@ void GUI_App::init_networking_callbacks()
 GUI_App::~GUI_App()
 {
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__<< boost::format(": enter");
+    shutdown_production_rescan();
 
     if (m_agent)
         m_agent->set_printer_agent(nullptr);
@@ -2890,6 +2908,7 @@ bool GUI_App::OnInit()
 
 int GUI_App::OnExit()
 {
+    shutdown_production_rescan();
     stop_http_server();
     stop_sync_user_preset();
     if (m_startup_cloud_plugin_fetch_thread.joinable())
@@ -3238,6 +3257,7 @@ bool GUI_App::on_init_inner()
     // Stop the Orca Cloud health check as OnExit() does, so no request is in flight while exit() tears down.
     wxGetApp().Bind(wxEVT_END_SESSION, [this](wxCloseEvent &e) {
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << "received wxEVT_END_SESSION";
+        shutdown_production_rescan();
         stop_sync_user_preset();
         stop_orca_health_check(m_agent);
         // Before the plugin manager and network module go away.
@@ -4298,8 +4318,10 @@ void GUI_App::switch_printer_agent()
     std::shared_ptr<ICloudServiceAgent> cloud_agent = m_agent->get_cloud_agent(cloud_agent_id);
 
     // Create new printer agent via registry
+    const auto device = target.device_id(effective_agent_id == BBL_PRINTER_AGENT_ID);
+    const bool cloud_printer = effective_agent_id == BBL_PRINTER_AGENT_ID && printer_uses_bambu_cloud(device);
     std::shared_ptr<IPrinterAgent> new_printer_agent = NetworkAgentFactory::create_printer_agent_by_id(
-        effective_agent_id, cloud_agent, log_dir, target.device_id(effective_agent_id == BBL_PRINTER_AGENT_ID));
+        effective_agent_id, cloud_agent, log_dir, cloud_printer ? std::string() : device);
 
     if (!new_printer_agent) {
         BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << ": failed to create agent '" << effective_agent_id
@@ -5072,7 +5094,12 @@ void GUI_App::ShowUserLogin(bool show, const std::string& provider)
     if (show) {
         try {
             auto cloud_agent = m_agent->get_cloud_agent(provider);
-            if (!cloud_agent) return;
+            if (!cloud_agent) {
+                cloud_agent = NetworkAgentFactory::create_cloud_agent(provider, data_dir());
+                if (!cloud_agent) return;
+                m_agent->add_cloud_agent(provider, cloud_agent);
+                init_networking_callbacks();
+            }
             delete login_dlg;
             login_dlg        = new ZUserLogin(cloud_agent);
             login_dlg->ShowModal();
@@ -5080,7 +5107,7 @@ void GUI_App::ShowUserLogin(bool show, const std::string& provider)
             ;
         }
     } else {
-        if (login_dlg)
+        if (login_dlg && login_dlg->IsModal())
             login_dlg->EndModal(wxID_OK);
     }
 }
@@ -8838,6 +8865,10 @@ bool GUI_App::show_modal_ip_address_enter_dialog(bool input_sn, wxString title)
     if (!dev->get_selected_machine()) return false;
     auto obj = dev->get_selected_machine();
 
+    if (printer_has_fleet_entry(obj->get_dev_id())) {
+        CallAfter([id = obj->get_dev_id()] { open_printer_devices(PrinterDevicesAction::browse, id); });
+        return false;
+    }
     InputIpAddressDialog dlg(nullptr);
     dlg.m_need_input_sn = input_sn;
     dlg.set_machine_obj(obj);

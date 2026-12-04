@@ -4170,6 +4170,18 @@ void GLCanvas3D::bind_event_handlers()
 void GLCanvas3D::unbind_event_handlers()
 {
     if (m_canvas != nullptr && m_event_handlers_bound) {
+        // A slice can switch to Preview mid-drag. Once the outgoing canvas
+        // stops handling button-up it can no longer release its mouse capture.
+        if (has_mouse_capture()) {
+            if (m_workspace_gesture.kind() != WorkspaceGesture::Kind::None)
+                _cancel_workspace_drag();
+            else
+                mouse_up_cleanup();
+            m_rectangle_selection.stop_dragging();
+            m_navigator_dragging = false;
+            if (GImGui != nullptr)
+                ImGuiWrapper::cancel_mouse_drag();
+        }
         m_canvas->Unbind(wxEVT_SIZE, &GLCanvas3D::on_size, this);
         m_canvas->Unbind(wxEVT_IDLE, &GLCanvas3D::on_idle, this);
         m_canvas->Unbind(wxEVT_CHAR, &GLCanvas3D::on_char, this);
@@ -9560,8 +9572,11 @@ SceneCache::Key GLCanvas3D::_scene_cache_key(const Camera& camera) const
                 boost::hash_combine(key.render_settings_signature, bounds.max[axis]);
             }
         }
-        for (int i = 0; i < plates.get_plate_count(); ++i)
+        const auto completion = plates.production_completion();
+        for (int i = 0; i < plates.get_plate_count(); ++i) {
             boost::hash_combine(key.render_settings_signature, plates.get_plate(i)->stage_id());
+            boost::hash_combine(key.render_settings_signature, completion.plates.count(i));
+        }
     }
     if (const AppConfig* cfg = wxGetApp().app_config) {
         for (const char* setting : {SETTING_OPENGL_ENHANCED_MATERIAL_SURFACE, SETTING_OPENGL_REALISTIC_MODE,
@@ -9776,6 +9791,7 @@ void GLCanvas3D::_render_workspace_stages(const Transform3d& view_matrix, const 
         geometry.add_triangle(base, base + 1, base + 2);
         geometry.add_triangle(base, base + 2, base + 3);
     };
+    const auto completion = plates.production_completion();
     for (const auto& stage : plates.stages()) {
         const auto frame = plates.stage_bounds(stage.id);
         if (!frame.defined) continue;
@@ -9784,9 +9800,10 @@ void GLCanvas3D::_render_workspace_stages(const Transform3d& view_matrix, const 
         auto& label = m_stage_labels[stage.id];
         if (!label) label = std::make_unique<StageLabel>();
         const double max_width = std::max(24., std::min(320., frame.size().x() - 140.));
-        if (label->name != stage.name || label->dark != dark || label->font_size != font_size ||
+        const std::string name = completion.stages.count(stage.id) ? format(_u8L("Done · %1%"), stage.name) : stage.name;
+        if (label->name != name || label->dark != dark || label->font_size != font_size ||
             label->available_width != max_width || label->texture.get_id() == 0) {
-            wxString title = from_u8(stage.name);
+            wxString title = from_u8(name);
             wxInfoDC dc(m_canvas);
             dc.SetFont(font);
             bool shortened = false;
@@ -9802,7 +9819,7 @@ void GLCanvas3D::_render_workspace_stages(const Transform3d& view_matrix, const 
                 label->model.reset();
             }
             label->text = text;
-            label->name = stage.name;
+            label->name = name;
             label->dark = dark;
             label->font_size = font_size;
             label->available_width = max_width;
@@ -11844,7 +11861,9 @@ void GLCanvas3D::_render_preview_navigation()
         const auto* result = plate->get_slice_result();
         const bool fresh = plate->is_slice_result_valid() && !plate->is_apply_result_invalid() && result && !result->moves.empty();
         static const std::string no_printer;
-        const std::string* printer_source = &plate->print_setup().destination_name;
+        const auto& setup = plate->print_setup();
+        const std::string unassigned = plates.independent_setups() && setup.destination.empty() ? _u8L("No printer assigned") : std::string{};
+        const std::string* printer_source = !unassigned.empty() ? &unassigned : &setup.destination_name;
         if (printer_source->empty()) {
             const auto& config = plates.independent_setups() ? plate->print_setup().config : wxGetApp().preset_bundle->printers.get_edited_preset().config;
             const auto* model = config.option<ConfigOptionString>("printer_model");

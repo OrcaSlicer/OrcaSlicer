@@ -19,6 +19,7 @@
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/ProjectProcessSettings.hpp"
+#include "libslic3r/ProductionLedger.hpp"
 #include "libslic3r/Semver.hpp"
 #include "libslic3r/TriangleMesh.hpp"
 #include "test_utils.hpp"
@@ -477,6 +478,56 @@ void add_objects(Workspace& workspace)
     place(workspace, 1, 1, Vec3d(350., 50., 5.));
     place(workspace, 2, 0, Vec3d(100., 100., 5.));
 }
+}
+
+TEST_CASE("A stage is done only while every member plate has met its production targets", "[ProductionCompletion]")
+{
+    Workspace workspace;
+    auto& plates = workspace.plates;
+    add_objects(workspace);
+    const auto stage = plates.create_stage("Assembly", Vec2d(0., 0.), 0);
+    REQUIRE_FALSE(stage.empty());
+    REQUIRE(plates.set_plate_stage(1, stage));
+    CHECK(plates.production_completion().stages.empty());
+
+    ProductionLedger ledger;
+    ledger.project_id = "assembly";
+    for (size_t i = 0; i < workspace.model.objects.size(); ++i) {
+        const auto key = std::to_string(i);
+        workspace.model.objects[i]->instances[0]->production_id = key;
+        ledger.parts.push_back({key, key, 1});
+    }
+    workspace.model.model_info = std::make_shared<ModelInfo>();
+    auto status = [&] {
+        workspace.model.model_info->metadata_items[ProductionLedger::metadata_key] = ledger.serialize();
+        return plates.production_completion();
+    };
+    const std::vector<ProductionRunPart> first{{"0", 1, 0, ""}, {"2", 1, 0, ""}};
+    const std::vector<ProductionRunPart> second{{"1", 1, 0, ""}};
+    REQUIRE(ledger.record_plate_done(first, "", "", "first", "now") == "first");
+    CHECK(status().plates == std::set<int>{0});
+    CHECK(status().stages.empty());
+    REQUIRE(ledger.record_plate_done(second, "", "", "second", "now") == "second");
+    CHECK(status().stages == std::set<std::string>{stage});
+
+    SECTION("Undo and stage membership change the result immediately") {
+        REQUIRE(ledger.undo_mark_done("second", second));
+        CHECK(status().stages.empty());
+        REQUIRE(plates.set_plate_stage(1, ""));
+        CHECK(status().stages.count(stage) == 1);
+        REQUIRE(plates.set_plate_stage(0, ""));
+        CHECK(status().stages.empty());
+    }
+    SECTION("An empty member keeps its stage open") {
+        plates.get_plate(1)->remove_instance(1, 0);
+        CHECK(status().plates == std::set<int>{0});
+        CHECK(status().stages.empty());
+    }
+    SECTION("A copied part on another plate still needs its own print") {
+        workspace.model.objects[1]->instances[0]->production_id = "0";
+        CHECK(status().plates == std::set<int>{0});
+        CHECK(status().stages.empty());
+    }
 }
 
 TEST_CASE("Undo or redo keeps a plate's slice only when it restores the settings and objects the slice was produced from", "[PlateEditingContext]")

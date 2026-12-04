@@ -14,6 +14,7 @@ add_executable(${_TEST_NAME}_tests
     test_bambu_device_sessions.cpp
     test_bambu_process_sessions.cpp
     test_plugin_agent_owner.cpp
+    test_bambu_fleet.cpp
     test_printer_sessions.cpp
     test_saved_printer_monitor.cpp
     test_printer_scan.cpp
@@ -76,6 +77,8 @@ add_executable(${_TEST_NAME}_tests
     test_plugin_printer_agent.cpp
     test_post_processor.cpp
     test_printhost.cpp
+    test_prusalink_filament.cpp
+    test_production_filament_report.cpp
     test_elegoo_link.cpp
     test_slicing_pipeline_bindings.cpp
     test_slicing_pipeline_config.cpp

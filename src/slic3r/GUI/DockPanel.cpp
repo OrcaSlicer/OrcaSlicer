@@ -99,7 +99,9 @@ void DockPanel::destroy_silently()
 
 void DockPanel::remove_pane()
 {
-    if (Plater* plater = wxGetApp().plater())
+    // A project switch can leave this panel on a hidden plater. Only its
+    // owning manager may detach it; the active project may be a different one.
+    if (auto* plater = dynamic_cast<Plater*>(GetParent()))
         plater->remove_dock_pane(this);
     else
         Destroy();
