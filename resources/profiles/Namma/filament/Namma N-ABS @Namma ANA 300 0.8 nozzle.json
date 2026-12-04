@@ -1,0 +1,10 @@
+{
+  "type": "filament",
+  "name": "Namma N-ABS @Namma ANA 300 0.8 nozzle",
+  "inherits": "Namma N-ABS @Namma ANA 300",
+  "from": "system",
+  "filament_id": "Namma N-ABS @Namma ANA 300 0.8 nozzle",
+  "instantiation": "true",
+  "compatible_printers": ["Namma ANA 300 0.8 nozzle", "Namma Lucy 300 0.8 nozzle", "Namma ANA 300G 0.8 nozzle"],
+  "pressure_advance": ["0.01"]
+}

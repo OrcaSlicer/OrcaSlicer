@@ -1,0 +1,23 @@
+{
+  "type": "filament",
+  "name": "fdm_filament_soluble",
+  "inherits": "fdm_filament_common",
+  "filament_id": "GFLA010",
+  "from": "system",
+  "instantiation": "false",
+  "default_filament_colour": ["#FFF176"],
+  "filament_type": ["PVA"],
+  "filament_soluble": ["1"],
+  "filament_is_support": ["1"],
+  "filament_max_volumetric_speed": ["15"],
+  "filament_density": ["1.10"],
+  "temperature_vitrification": ["203"],
+  "idle_temperature": ["210"],
+  "nozzle_temperature_range_low": ["220"],
+  "nozzle_temperature_initial_layer": ["230"],
+  "nozzle_temperature": ["230"],
+  "hot_plate_temp_initial_layer": ["90"],
+  "hot_plate_temp": ["90"],
+  "additional_cooling_fan_speed": ["70"],
+  "enable_pressure_advance": ["1"]
+}

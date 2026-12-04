@@ -1,0 +1,12 @@
+{
+  "type": "filament",
+  "name": "Namma N-PPS CF @Namma ANA 300HT",
+  "inherits": "fdm_filament_pps",
+  "from": "system",
+  "filament_id": "Namma N-PPS CF @Namma ANA 300HT",
+  "instantiation": "true",
+  "chamber_temperature": ["90"],
+  "chamber_minimal_temperature": ["90"],
+  "compatible_printers": ["Namma ANA 300 HT 0.8 nozzle"],
+  "pressure_advance": ["0.005"]
+}

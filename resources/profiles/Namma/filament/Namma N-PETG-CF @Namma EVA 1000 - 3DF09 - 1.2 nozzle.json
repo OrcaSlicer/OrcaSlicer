@@ -1,0 +1,12 @@
+{
+  "type": "filament",
+  "name": "Namma N-PETG-CF @Namma EVA 1000 - 3DF09 - 1.2 nozzle",
+  "inherits": "fdm_filament_petg_cf",
+  "from": "system",
+  "filament_id": "Namma N-PETG-CF @Namma EVA 1000 - 3DF09 - 1.2 nozzle",
+  "instantiation": "true",
+  "pressure_advance": ["0"],
+  "filament_max_volumetric_speed": ["75"],
+  "compatible_printers": ["Namma EVA 1000 - 3DF09 - 1.2 nozzle"],
+  "filament_diameter": ["2.85"]
+}

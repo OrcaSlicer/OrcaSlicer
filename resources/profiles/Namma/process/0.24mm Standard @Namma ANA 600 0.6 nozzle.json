@@ -1,0 +1,8 @@
+{
+  "type": "process",
+  "name": "0.24mm Standard @Namma ANA 600 0.6 nozzle",
+  "inherits": "fdm_process_single_0.24_nozzle_0.6",
+  "from": "system",
+  "instantiation": "true",
+  "compatible_printers": ["Namma ANA 600 0.6 nozzle", "Namma ANA 600 0.6 nozzle - Mode Copie", "Namma ANA 600 0.6 nozzle - Mode Miroir"]
+}

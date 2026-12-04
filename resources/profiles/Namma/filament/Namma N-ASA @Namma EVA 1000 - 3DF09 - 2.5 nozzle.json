@@ -1,0 +1,15 @@
+{
+  "type": "filament",
+  "name": "Namma N-ASA @Namma EVA 1000 - 3DF09 - 2.5 nozzle",
+  "inherits": "fdm_filament_asa",
+  "from": "system",
+  "filament_id": "Namma N-ASA @Namma EVA 1000 - 3DF09 - 2.5 nozzle",
+  "instantiation": "true",
+  "pressure_advance": ["0"],
+  "filament_max_volumetric_speed": ["75"],
+  "compatible_printers": ["Namma EVA 1000 - 3DF09 - 2.5 nozzle"],
+  "filament_diameter": ["2.85"],
+  "filament_retraction_length": ["0.5"],
+  "filament_z_hop": ["0.4"],
+  "filament_retract_lift_enforce": ["All Surfaces"]
+}

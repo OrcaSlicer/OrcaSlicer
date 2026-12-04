@@ -1,0 +1,15 @@
+{
+  "type": "machine",
+  "name": "Namma ANA 300 V2 0.8 nozzle",
+  "inherits": "fdm_ana_common",
+  "from": "system",
+  "setting_id": "NMANA30208",
+  "instantiation": "true",
+  "nozzle_diameter": ["0.8", "0.8"],
+  "max_layer_height": ["0.64"],
+  "printer_model": "Namma ANA 300 V2",
+  "printer_variant": "0.8",
+  "default_filament_profile": ["Namma N-ABS @Namma ANA 300V2", "Namma N-PLA @Namma ANA 300V2"],
+  "default_print_profile": "0.32mm Standard @Namma ANA 300 V2 0.8 nozzle",
+  "printable_area": ["0x0", "300x0", "300x300", "0x300"]
+}

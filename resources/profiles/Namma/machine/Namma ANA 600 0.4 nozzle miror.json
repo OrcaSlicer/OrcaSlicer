@@ -1,0 +1,15 @@
+{
+  "type": "machine",
+  "name": "Namma ANA 600 0.4 nozzle - Mode Miroir",
+  "inherits": "Namma ANA 600 0.4 nozzle",
+  "from": "system",
+  "setting_id": "NMANA60004M",
+  "instantiation": "true",
+  "nozzle_diameter": ["0.4"],
+  "printer_model": "Namma ANA 600",
+  "printer_variant": "0.4",
+  "default_filament_profile": ["Namma N-ABS @Namma ANA 600 0.4 nozzle"],
+  "default_print_profile": "0.20mm Standard @Namma ANA 600 0.4 nozzle",
+  "machine_start_gcode": "M220 S100\nG92 E0\nM140 S[first_layer_bed_temperature] ; set bed temp\n\nG10 P0 S{nozzle_temperature[0]}\nG10 P1 S{nozzle_temperature[1]}\n\nM98 P\"0:/sys/start_print_ANA.g\" T3 X{first_layer_print_min[0]} Y{first_layer_print_min[1]} C{max((is_extruder_used[0] ? chamber_minimal_temperature[0] : 0), (is_extruder_used[1] ? chamber_minimal_temperature[1] : 0))} D{nozzle_diameter[0]} F{nozzle_diameter[0]}{if filament_notes[0] != \"\"} K\"{filament_notes[0]}\" L\"{filament_notes[0]}\"{endif}",
+  "printable_area": ["0x0", "200x0", "200x600", "0x600"]
+}

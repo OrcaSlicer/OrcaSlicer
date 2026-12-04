@@ -1,0 +1,11 @@
+{
+  "type": "filament",
+  "name": "Namma N-EASY FOOD @Namma ANA 300 0.4 nozzle",
+  "inherits": "Namma N-EASY FOOD @Namma ANA 300",
+  "from": "system",
+  "filament_id": "Namma N-EASY FOOD @Namma ANA 300 0.4 nozzle",
+  "instantiation": "true",
+  "pressure_advance": ["0.03"],
+  "compatible_printers": ["Namma ANA 300 0.4 nozzle", "Namma ANA 300G 0.4 nozzle", "Namma Lucy 300 0.4 nozzle", "Namma ANA 300 0.4 nozzle - Mode Copie", "Namma ANA 300 0.4 nozzle - Mode Miroir"],
+  "filament_max_volumetric_speed": ["15"]
+}

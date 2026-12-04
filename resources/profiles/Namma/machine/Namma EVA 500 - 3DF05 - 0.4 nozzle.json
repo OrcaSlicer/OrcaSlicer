@@ -1,0 +1,15 @@
+{
+  "type": "machine",
+  "name": "Namma EVA 500 - 3DF05 - 0.4 nozzle",
+  "inherits": "fdm_eva_common",
+  "from": "system",
+  "setting_id": "NMEVA5003DF0504",
+  "instantiation": "true",
+  "nozzle_diameter": ["0.4", "0.4"],
+  "extruder_colour": ["#018001", "#FF6D00"],
+  "printer_model": "Namma EVA 500 - 3DF05",
+  "printer_variant": "0.4",
+  "default_filament_profile": ["Namma N-ABS @Namma EVA 500 - 3DF05 - 0.4 nozzle", "Namma N-PLA @Namma EVA 500 - 3DF05 - 0.4 nozzle"],
+  "default_print_profile": "0.20mm Standard @Namma EVA 500 0.4 nozzle",
+  "printable_area": ["0x0", "500x0", "500x500", "0x500"]
+}

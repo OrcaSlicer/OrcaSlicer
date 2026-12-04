@@ -1,0 +1,10 @@
+{
+  "type": "filament",
+  "name": "Namma N-PLA @Namma ANA 300V2",
+  "inherits": "fdm_filament_pla",
+  "from": "system",
+  "filament_id": "Namma N-PLA @Namma ANA 300V2",
+  "instantiation": "true",
+  "pressure_advance": ["0.02"],
+  "compatible_printers": ["Namma ANA 300 V2 0.8 nozzle"]
+}

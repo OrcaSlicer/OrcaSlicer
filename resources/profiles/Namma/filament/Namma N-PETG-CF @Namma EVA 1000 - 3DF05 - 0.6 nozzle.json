@@ -1,0 +1,10 @@
+{
+  "type": "filament",
+  "name": "Namma N-PETG-CF @Namma EVA 1000 - 3DF05 - 0.6 nozzle",
+  "inherits": "fdm_filament_petg_cf",
+  "from": "system",
+  "filament_id": "Namma N-PETG-CF @Namma EVA 1000 - 3DF05 - 0.6 nozzle",
+  "instantiation": "true",
+  "pressure_advance": ["0.021"],
+  "compatible_printers": ["Namma EVA 1000 - 3DF05 - 0.6 nozzle"]
+}

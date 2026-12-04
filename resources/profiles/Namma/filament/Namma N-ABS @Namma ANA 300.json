@@ -1,0 +1,9 @@
+{
+  "type": "filament",
+  "name": "Namma N-ABS @Namma ANA 300",
+  "inherits": "fdm_filament_abs",
+  "from": "system",
+  "filament_id": "Namma N-ABS @Namma ANA 300",
+  "instantiation": "false",
+  "compatible_printers": ["Namma ANA 300 0.8 nozzle", "Namma ANA 300G 0.8 nozzle"]
+}

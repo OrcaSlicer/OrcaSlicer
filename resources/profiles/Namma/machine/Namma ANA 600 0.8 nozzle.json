@@ -1,0 +1,16 @@
+{
+  "type": "machine",
+  "name": "Namma ANA 600 0.8 nozzle",
+  "inherits": "fdm_ana_common",
+  "from": "system",
+  "setting_id": "NMANA60008",
+  "instantiation": "true",
+  "nozzle_diameter": ["0.8", "0.8"],
+  "max_layer_height": ["0.64"],
+  "printer_model": "Namma ANA 600",
+  "printer_variant": "0.8",
+  "default_filament_profile": ["Namma N-ABS @Namma ANA 600", "Namma N-PLA @Namma ANA 600"],
+  "default_print_profile": "0.32mm Standard @Namma ANA 600 0.8 nozzle",
+  "printable_area": ["0x0", "600x0", "600x600", "0x600"],
+  "printable_height": "600"
+}

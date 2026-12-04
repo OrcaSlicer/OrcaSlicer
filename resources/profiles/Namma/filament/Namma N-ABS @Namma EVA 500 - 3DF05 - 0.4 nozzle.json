@@ -1,0 +1,14 @@
+{
+  "type": "filament",
+  "name": "Namma N-ABS @Namma EVA 500 - 3DF05 - 0.4 nozzle",
+  "inherits": "fdm_filament_abs",
+  "from": "system",
+  "filament_id": "Namma N-ABS @Namma EVA 500 - 3DF05 - 0.4 nozzle",
+  "instantiation": "true",
+  "compatible_printers": ["Namma EVA 500 - 3DF05 - 0.4 nozzle"],
+  "filament_retraction_length": ["0.5"],
+  "filament_z_hop": ["0.4"],
+  "filament_retract_lift_enforce": ["All Surfaces"],
+  "pressure_advance": ["0.02"],
+  "filament_max_volumetric_speed": ["15"]
+}

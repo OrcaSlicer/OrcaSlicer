@@ -1,0 +1,13 @@
+{
+  "type": "filament",
+  "name": "Namma N-PAHT CF @Namma EVA 1000 - 3DF05 - 0.8 nozzle",
+  "inherits": "fdm_filament_paht_cf",
+  "from": "system",
+  "filament_id": "Namma N-PAHT CF @Namma EVA 1000 - 3DF05 - 0.8 nozzle",
+  "instantiation": "true",
+  "pressure_advance": ["0.013"],
+  "compatible_printers": ["Namma EVA 1000 - 3DF05 - 0.8 nozzle"],
+  "filament_retraction_length": ["0.5"],
+  "filament_z_hop": ["0.4"],
+  "filament_retract_lift_enforce": ["All Surfaces"]
+}
