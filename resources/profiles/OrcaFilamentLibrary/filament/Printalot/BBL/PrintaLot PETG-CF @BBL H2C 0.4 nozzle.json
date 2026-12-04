@@ -1,0 +1,77 @@
+{
+	"type": "filament",
+	"name": "PrintaLot PETG-CF @BBL H2C 0.4 nozzle",
+	"inherits": "PrintaLot PETG-CF @base",
+	"from": "system",
+	"setting_id": "iefza96oxeaa1Z4N",
+	"instantiation": "true",
+	"fan_cooling_layer_time": [
+		"30"
+	],
+	"fan_max_speed": [
+		"40",
+		"40",
+		"40"
+	],
+	"fan_min_speed": [
+		"5",
+		"5",
+		"5"
+	],
+	"filament_change_length": [
+		"4"
+	],
+	"filament_change_length_nc": [
+		"4"
+	],
+	"filament_end_gcode": [
+		"; filament end gcode \n"
+	],
+	"filament_extruder_variant": [
+		"Direct Drive Standard",
+		"Direct Drive High Flow",
+		"Direct Drive E3D High Flow"
+	],
+	"filament_max_volumetric_speed": [
+		"11.5",
+		"11.5",
+		"11.5"
+	],
+	"filament_pre_cooling_temperature_nc": [
+		"215",
+		"215",
+		"215"
+	],
+	"filament_preheat_temperature_delta": [
+		"20",
+		"20",
+		"20"
+	],
+	"filament_prime_volume": [
+		"30"
+	],
+	"filament_prime_volume_nc": [
+		"30"
+	],
+	"filament_ramming_travel_time_nc": [
+		"1",
+		"1",
+		"1"
+	],
+	"filament_retract_length_nc": [
+		"14",
+		"14",
+		"14"
+	],
+	"long_retractions_when_ec": [
+		"1",
+		"1",
+		"1"
+	],
+	"temperature_vitrification": [
+		"60"
+	],
+	"compatible_printers": [
+		"Bambu Lab H2C 0.4 nozzle"
+	]
+}

@@ -1740,7 +1740,9 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "lateral_lattice_angle_1"
             || opt_key == "lateral_lattice_angle_2"
             || opt_key == "infill_overhang_angle"
-            || opt_key == "sparse_infill_strategy") {
+            || opt_key == "sparse_infill_strategy"
+            // Orca: regions differing in it no longer share a sparse infill fill.
+            || opt_key == "sparse_infill_flow_ratio") {
             steps.emplace_back(posInfill);
         } else if (opt_key == "sparse_infill_pattern"
                    || opt_key == "adaptive_infill_mode"
@@ -1879,7 +1881,6 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "outer_wall_flow_ratio"
             || opt_key == "inner_wall_flow_ratio"
             || opt_key == "overhang_flow_ratio"
-            || opt_key == "sparse_infill_flow_ratio"
             || opt_key == "internal_solid_infill_flow_ratio"
             || opt_key == "gap_fill_flow_ratio"
             || opt_key == "support_flow_ratio"

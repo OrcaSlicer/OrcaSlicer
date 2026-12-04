@@ -108,8 +108,8 @@ std::string AppConfig::get_hms_host()
 
 bool AppConfig::get_stealth_mode()
 {
-    // always return true when user did not finish setup wizard yet
-    if (!get_bool("firstguide","finish")) {
+    // Until the wizard is finished, default to stealth unless a cloud account is signed in.
+    if (!m_cloud_logged_in && !get_bool("firstguide","finish")) {
         return true;
     }
     return get_bool("stealth_mode");
