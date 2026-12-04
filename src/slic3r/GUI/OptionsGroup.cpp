@@ -887,7 +887,10 @@ void ConfigOptionsGroup::reload_config()
         const std::string& opt_key = kvp.second.first;
         // index in the vector option, zero for scalars
         int opt_index                 = kvp.second.second;
-        const ConfigOptionDef& option = m_options.at(opt_id).opt;
+        auto opt_it = m_options.find(opt_id);
+        if (opt_it == m_options.end())
+            continue;
+        const ConfigOptionDef& option = opt_it->second.opt;
         this->set_value(opt_id, config_value(opt_key, opt_index, option.gui_flags == "serialized"));
     }
 }
