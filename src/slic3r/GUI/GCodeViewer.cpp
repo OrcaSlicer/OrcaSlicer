@@ -25,6 +25,10 @@
 #include "FilamentGroupPopup.hpp"
 #include "GLToolbar.hpp"
 #include "libslic3r/BeltTransform.hpp"
+#include "libslic3r/ChromaRender.hpp"
+#include "libslic3r/ChromaStack.hpp"
+#include "libslic3r/Polygon.hpp"
+#include "libslic3r/TextureDisplacement.hpp"
 #include "MsgDialog.hpp"
 #include <boost/container_hash/hash.hpp>
 #include "slic3r/GUI/MeshUtils.hpp"
@@ -182,6 +186,9 @@ static const char* view_type_msgid(libvgcode::EViewType view_type)
 // ORCA: Add Pressure Advance visualization support
     else if (view_type == libvgcode::EViewType::PressureAdvance)
         return L("Pressure Advance");
+    // ORCA: the feature's own name, as the rest of the app writes it
+    else if (view_type == libvgcode::EViewType::ChromaStack)
+        return L("ChromaStack");
     return "";
 }
 
@@ -529,6 +536,7 @@ void GCodeViewer::SequentialView::Marker::render_position_window(const libvgcode
             case libvgcode::EViewType::Tool:
                 sprintf(detail_buf, "%s%d", _u8L("Tool: ").c_str(), vertex.extruder_id + 1);
                 break;
+            case libvgcode::EViewType::ChromaStack: // ORCA: the filament it prints in, as Filament says
             case libvgcode::EViewType::ColorPrint:
                 sprintf(detail_buf, "%s%d", _u8L("Color: ").c_str(), vertex.color_id + 1);
                 break;
@@ -1376,6 +1384,11 @@ void GCodeViewer::apply_default_view_type(std::optional<libvgcode::EViewType> ca
         const bool multi_material = m_viewer.get_used_extruders_count() > 1;
         type = multi_material ? libvgcode::EViewType::ColorPrint : libvgcode::EViewType::FeatureType;
         key = multi_material ? "auto_multi_material" : "auto_single_material";
+        // A ChromaStack picture's filaments are not its colours, which only the picture's own view shows.
+        if (m_has_chroma_regions) {
+            type = libvgcode::EViewType::ChromaStack;
+            key  = "auto_chroma_stack";
+        }
     }
 
     if (m_applied_default_view_type_key == key)
@@ -1409,6 +1422,9 @@ void GCodeViewer::update_by_mode(ConfigOptionMode mode)
     view_type_items.push_back(libvgcode::EViewType::Temperature);
 // ORCA: Add Pressure Advance visualization support
     view_type_items.push_back(libvgcode::EViewType::PressureAdvance);
+    // ORCA: only for a print it has something to show in
+    if (m_has_chroma_regions)
+        view_type_items.push_back(libvgcode::EViewType::ChromaStack);
     //if (mode == ConfigOptionMode::comDevelop) {
     //    view_type_items.push_back(EViewType::Tool);
     //}
@@ -1429,6 +1445,167 @@ void GCodeViewer::update_by_mode(ConfigOptionMode mode)
     //}
     //BBS: seam is not real move and extrusion, put at last line
     options_items.push_back(EMoveType::Seam);
+}
+
+// ORCA: a ChromaStack picture prints its colours as filament swaps at fixed heights (chroma_ranges()),
+// so what a point of it shows depends only on how tall the print is there, and entry k of
+// chroma_palette() is the colour of a column k layers tall. Each instance of an object that holds a
+// picture hands the viewer its footprint and that colour for every printed layer, picked the way the
+// Texture tool's shader picks it, so the toolpaths show what the tool's "What prints" predicts.
+void GCodeViewer::load_chroma_regions(const Print& print, bool is_belt)
+{
+    std::vector<libvgcode::ChromaRegion> regions;
+    m_chroma_sources.clear();
+    // A belt print's toolpaths are drawn through a transform these heights and footprints are not.
+    if (!is_belt) {
+        for (const PrintObject* object : print.objects()) {
+            const ModelObject* model_object = object->model_object();
+            // Only once its swaps are on the object, as in Prepare: without them it prints in one filament.
+            if (model_object->layer_config_ranges.empty())
+                continue;
+            const ChromaStack* stack        = nullptr;
+            for (const ModelVolume* volume : model_object->volumes) {
+                if (!volume->is_model_part())
+                    continue;
+                for (const TextureDisplacementLayer& layer : volume->texture_displacement_layers)
+                    if (layer.chroma_enabled && !layer.chroma.bands.empty() && layer.chroma.applied_ranges != 0) {
+                        stack = &layer.chroma;
+                        break;
+                    }
+                if (stack != nullptr)
+                    break;
+            }
+            if (stack == nullptr)
+                continue;
+            const int                   total   = stack->total_layers();
+            const std::vector<ColorRGB> palette = chroma_palette(*stack);
+            if (total <= 0 || stack->layer_height_mm <= 0.f || palette.size() <= size_t(total))
+                continue;
+
+            // A toolpath is at the top of the layer it prints, so layer k is read at k layers up.
+            // Printed picture down, the stack is read from the top, as the shader reads it.
+            const bool        flipped = stack->plate.generated && stack->plate.orientation == ChromaOrientation::FaceDown;
+            libvgcode::Palette layer_colors;
+            layer_colors.reserve(size_t(total));
+            const auto to_byte = [](float v) { return uint8_t(std::clamp(std::lround(v * 255.f), 0L, 255L)); };
+            for (int k = 1; k <= total; ++k) {
+                const int       level = chroma_level_at(*stack, double(flipped ? total - k : k) * double(stack->layer_height_mm));
+                const ColorRGB& color = palette[size_t(level)];
+                layer_colors.push_back({ to_byte(color.r()), to_byte(color.g()), to_byte(color.b()) });
+            }
+
+            // How the light spreads sideways in the print stopped at every height, worked out once here so
+            // that moving the layer slider only blurs.
+            ChromaFieldSource source;
+            source.layer_height = stack->layer_height_mm;
+            source.total        = total;
+            source.from_below   = flipped;
+            source.layer_colors = layer_colors;
+            source.radius_mm.resize(size_t(total) + 1);
+            source.strength.resize(size_t(total) + 1);
+            for (int k = 0; k <= total; ++k) {
+                // Seen from below, the face is printed first and the stack's own top is what lights it.
+                const int layers          = flipped ? total : k;
+                source.radius_mm[size_t(k)] = chroma_scatter_radius_mm(*stack, layers);
+                source.strength[size_t(k)]  = chroma_scatter_strength(*stack, layers);
+            }
+
+            // The swaps are counted from the object's own bottom, which a raft lifts.
+            const float z_bottom = float(object->slicing_parameters().object_print_z_min);
+            source.z_bottom      = z_bottom;
+            for (const PrintInstance& instance : object->instances()) {
+                // The toolpaths are in world coordinates, plate offset included, and so is this.
+                const Polygon hull = model_object->convex_hull_2d(instance.model_instance->get_matrix());
+                if (hull.size() < 3)
+                    continue;
+                libvgcode::ChromaRegion region;
+                region.outline.reserve(hull.size());
+                for (const Point& p : hull.points)
+                    region.outline.push_back({ float(unscale<double>(p.x())), float(unscale<double>(p.y())) });
+                region.z_bottom     = z_bottom;
+                region.layer_height = stack->layer_height_mm;
+                region.layer_colors = layer_colors;
+                // The grid the surface colours are worked out on: fine enough to hold an extrusion's
+                // width, coarse enough that the slider can blur it at every step.
+                BoundingBoxf box;
+                for (const std::array<float, 2>& p : region.outline)
+                    box.merge(Vec2d(p[0], p[1]));
+                box.offset(1.);
+                const Vec2d size  = box.size();
+                const double cell = std::max(0.15, std::sqrt(size.x() * size.y() / 400000.));
+                region.grid_origin = { float(box.min.x()), float(box.min.y()) };
+                region.grid_cell   = float(cell);
+                region.grid_cells  = { uint32_t(std::ceil(size.x() / cell)), uint32_t(std::ceil(size.y() / cell)) };
+                region.from_below  = flipped;
+                regions.push_back(std::move(region));
+                source.cell   = float(cell);
+                source.width  = int(regions.back().grid_cells[0]);
+                source.height = int(regions.back().grid_cells[1]);
+                m_chroma_sources.push_back(source);
+            }
+        }
+    }
+    m_viewer.set_chroma_regions(regions);
+    m_chroma_fields_layer = -1;
+
+    const bool had_regions = m_has_chroma_regions;
+    m_has_chroma_regions   = !regions.empty();
+    if (had_regions == m_has_chroma_regions) {
+        update_chroma_fields();
+        return;
+    }
+    // The view is offered or withdrawn, so the combo is rebuilt and the selection found in it again.
+    const libvgcode::EViewType current = m_viewer.get_view_type();
+    update_by_mode(m_user_mode);
+    if (current == libvgcode::EViewType::ChromaStack && !m_has_chroma_regions) {
+        // Not a view this print has: the default takes over again, whatever it was last time.
+        select_view_type(libvgcode::EViewType::FeatureType);
+        m_applied_default_view_type_key.clear();
+    } else
+        select_view_type(current);
+}
+
+// ORCA: the print stopped at the top layer the slider shows is what the ChromaStack view draws. A
+// picture is seen on its surface, the outermost layer the toolpaths reach in each cell, or the layer the
+// print has got to where it is not that far yet; that layer's colour is the column's, and the light
+// scattering sideways in the plastic softens it by the neighbouring columns', as the Texture tool's view
+// does. Everything under the surface keeps its own layer's colour, see ChromaRegion.
+void GCodeViewer::update_chroma_fields()
+{
+    if (m_chroma_sources.empty() || m_viewer.get_view_type() != libvgcode::EViewType::ChromaStack ||
+        m_viewer.get_layers_count() == 0)
+        return;
+    const size_t top_layer = m_viewer.get_layers_view_range()[1];
+    if (m_chroma_fields_layer == int(top_layer))
+        return;
+    m_chroma_fields_layer = int(top_layer);
+    const float top_z     = m_viewer.get_layer_z(top_layer);
+    for (size_t r = 0; r < m_chroma_sources.size(); ++r) {
+        const ChromaFieldSource&    source = m_chroma_sources[r];
+        const std::vector<uint16_t> extent = m_viewer.get_chroma_extent(r);
+        if (extent.empty() || source.layer_height <= 0.f)
+            continue;
+        // How far up the stack the print has got, with the tolerance the viewer reads a layer with.
+        const int printed = std::clamp(int(std::ceil((top_z - source.z_bottom) / source.layer_height - 1.0e-4f)), 0, source.total);
+        std::vector<uint16_t> visible(extent.size(), 0);
+        for (size_t i = 0; i < extent.size(); ++i) {
+            if (extent[i] == 0)
+                continue;
+            if (source.from_below)
+                visible[i] = int(extent[i]) <= printed ? extent[i] : uint16_t(0);
+            else
+                visible[i] = uint16_t(std::min<int>(extent[i], printed));
+        }
+        if (extent.size() != size_t(source.width) * size_t(source.height))
+            continue;
+        const size_t              k     = size_t(printed);
+        const std::vector<uint8_t> rgb  = chroma_scatter_field(visible.data(), source.width, source.height, source.cell,
+                                                                source.layer_colors, source.radius_mm[k], source.strength[k]);
+        libvgcode::Palette colors(visible.size());
+        for (size_t i = 0; i < colors.size(); ++i)
+            colors[i] = { rgb[i * 3], rgb[i * 3 + 1], rgb[i * 3 + 2] };
+        m_viewer.set_chroma_field(r, std::move(visible), std::move(colors));
+    }
 }
 
 std::vector<int> GCodeViewer::get_plater_extruder()
@@ -1838,6 +2015,9 @@ void GCodeViewer::load_as_gcode(const GCodeProcessorResult& gcode_result, const 
 
     // load_toolpaths(gcode_result, build_volume, exclude_bounding_box);
     
+    // ORCA: before the default view type, which picks ChromaStack for a print it can show
+    load_chroma_regions(print, m_belt_view_enabled && print.config().belt_printer.value);
+
     // ORCA: Apply the default view type now that we know how many tools the G-code actually uses.
     const bool flowrate_calib = print.calib_mode() == CalibMode::Calib_None && wxGetApp().plater()->is_flowrate_calib();
     apply_default_view_type(calibration_view_type(flowrate_calib ? CalibMode::Calib_Flow_Rate : print.calib_mode()));
@@ -3115,6 +3295,7 @@ libvgcode::EReducedDetailMode GCodeViewer::reduced_detail_mode_from_string(const
 void GCodeViewer::set_layers_z_range(const std::array<unsigned int, 2>& layers_z_range)
 {
     m_viewer.set_layers_view_range(static_cast<uint32_t>(layers_z_range[0]), static_cast<uint32_t>(layers_z_range[1]));
+    update_chroma_fields();
     update_moves_slider(true);
 }
 
@@ -4119,7 +4300,9 @@ void GCodeViewer::update_solid_model_colors(const libvgcode::Interval& whole_lay
         colors.bodies.resize(volumes.size());
     }
     colors.whole_layers = whole_layers;
-    if (view_type == libvgcode::EViewType::Summary || view_type == libvgcode::EViewType::ColorPrint || view_type == libvgcode::EViewType::Tool)
+    // ORCA: ChromaStack too, whose one sampled colour could not stand for a picture
+    if (view_type == libvgcode::EViewType::Summary || view_type == libvgcode::EViewType::ColorPrint || view_type == libvgcode::EViewType::Tool ||
+        view_type == libvgcode::EViewType::ChromaStack)
         return;
 
     using Role = libvgcode::EGCodeExtrusionRole;
@@ -5359,6 +5542,8 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
     case libvgcode::EViewType::LayerTimeLogarithmic:
         { imgui.title(_u8L("Layer Time (log)")); break; }
 
+    // ORCA: the filaments as the Tool view lists them, since everything outside a picture shows its own
+    case libvgcode::EViewType::ChromaStack:
     case libvgcode::EViewType::Tool:
     {
         // calculate used filaments data
@@ -5620,6 +5805,12 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
     case libvgcode::EViewType::LayerTimeLogarithmic:     { append_range(m_viewer.get_color_range(libvgcode::EViewType::LayerTimeLogarithmic), true); break; }
     case libvgcode::EViewType::VolumetricFlowRate:       { append_range(m_viewer.get_color_range(libvgcode::EViewType::VolumetricFlowRate), 2); break; }
     case libvgcode::EViewType::ActualVolumetricFlowRate: { append_range(m_viewer.get_color_range(libvgcode::EViewType::ActualVolumetricFlowRate), 2); break; }
+    case libvgcode::EViewType::ChromaStack:
+        // ORCA
+        imgui.text_wrapped(_L("A ChromaStack picture is drawn in the colors it shows once printed, everything else in "
+                              "its filament's color."),
+                           ImGui::GetContentRegionAvail().x);
+        [[fallthrough]];
     case libvgcode::EViewType::Tool:
     {
         // shows only extruders actually used

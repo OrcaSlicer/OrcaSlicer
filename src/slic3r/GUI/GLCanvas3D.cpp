@@ -92,6 +92,10 @@
 #include "BackgroundSlicingProcess.hpp"
 #include "CameraUtils.hpp"
 #include "GLModel.hpp"
+#include "ChromaStackStart.hpp"
+#include "ChromaStackView.hpp"
+#include "libslic3r/ChromaStack.hpp"
+#include "libslic3r/TextureDisplacement.hpp"
 #include "GLShader.hpp"
 #include "libslic3r/ConnectedBodies.hpp"
 #include "GUI.hpp"
@@ -3448,7 +3452,11 @@ void GLCanvas3D::_render_frame(bool scene_dirty, bool only_init)
             right_margin = SLIDER_RIGHT_MARGIN * scale_factor * GCODE_VIEWER_SLIDER_SCALE;
             bottom_margin = SLIDER_BOTTOM_MARGIN * scale_factor * GCODE_VIEWER_SLIDER_SCALE;
         }
-        wxGetApp().plater()->get_notification_manager()->render_notifications(*this, get_overlay_window_width(), bottom_margin, right_margin);
+        GLGizmoBase::NotificationObstacle obstacle;
+        if (const GLGizmoBase *gizmo = m_gizmos.get_current(); gizmo != nullptr)
+            obstacle = gizmo->notification_obstacle();
+        wxGetApp().plater()->get_notification_manager()->render_notifications(*this, get_overlay_window_width(), bottom_margin, right_margin,
+                                                                              obstacle.margin, obstacle.clear_below);
         wxGetApp().plater()->get_dailytips()->render();
     }
     m_frame_profiler.mark("notifications");
@@ -8383,6 +8391,9 @@ void GLCanvas3D::_switch_toolbars_icon_filename()
 
         item = m_main_toolbar.get_item("layersediting");
         item->set_icon_filename(m_is_dark ? "toolbar_variable_layer_height_dark.svg" : "toolbar_variable_layer_height.svg");
+
+        item = m_main_toolbar.get_item("chromastack");
+        item->set_icon_filename(m_is_dark ? "toolbar_chromastack_dark.svg" : "toolbar_chromastack.svg");
     }
 
     // assemble view toolbar
@@ -8632,6 +8643,21 @@ bool GLCanvas3D::_init_main_toolbar()
         return res;
     };
     item.enabling_callback = []()->bool { return wxGetApp().plater()->can_layers_editing(); };
+    if (!m_main_toolbar.add_item(item))
+        return false;
+
+    // A color picture printed in filament swaps. Its own button, because it starts from a picture rather
+    // than from a model: the Texture tool it ends up in needs an object selected first.
+    item.name = "chromastack";
+    item.icon_filename = m_is_dark ? "toolbar_chromastack_dark.svg" : "toolbar_chromastack.svg";
+    item.tooltip = _utf8(L("Image tool: print a picture in color"));
+    item.sprite_id++;
+    item.left.toggable = false;
+    item.left.render_callback = nullptr;
+    // Deferred: the dialog is modal, and this runs inside the canvas's mouse handling.
+    item.left.action_callback = []() { wxGetApp().CallAfter([]() { start_chroma_stack(); }); };
+    item.visibility_callback = [this]()->bool { return current_printer_technology() == ptFFF; };
+    item.enabling_callback = []()->bool { return wxGetApp().plater()->can_add_model(); };
     if (!m_main_toolbar.add_item(item))
         return false;
 
@@ -10594,6 +10620,38 @@ void GLCanvas3D::_render_plane() const
 }
 
 //BBS: add outline drawing logic
+void GLCanvas3D::_render_chroma_stacks()
+{
+    // Prepare only: the assembly view shows parts, not prints. The Texture tool draws its own, with
+    // more over it, and never reaches here, being a painter gizmo.
+    if (m_canvas_type != ECanvasType::CanvasView3D || m_model == nullptr)
+        return;
+    const std::array<double, 4> &clp = m_volumes.get_clipping_plane();
+    const std::array<float, 4>   clipping_plane{ float(clp[0]), float(clp[1]), float(clp[2]), float(clp[3]) };
+    for (GLVolume *volume : m_volumes.volumes) {
+        if (volume == nullptr || !volume->is_active || !volume->visible || volume->is_modifier || volume->is_wipe_tower)
+            continue;
+        const int obj_idx = volume->object_idx(), vol_idx = volume->volume_idx(), inst_idx = volume->instance_idx();
+        if (obj_idx < 0 || vol_idx < 0 || inst_idx < 0 || size_t(obj_idx) >= m_model->objects.size())
+            continue;
+        const ModelObject *mo = m_model->objects[size_t(obj_idx)];
+        if (size_t(vol_idx) >= mo->volumes.size() || size_t(inst_idx) >= mo->instances.size())
+            continue;
+        // Only once its swaps are on the object: without them the part prints in one filament, and
+        // these colours would be a promise the slicer does not keep.
+        if (mo->layer_config_ranges.empty())
+            continue;
+        for (const TextureDisplacementLayer &layer : mo->volumes[size_t(vol_idx)]->texture_displacement_layers)
+            if (layer.chroma_enabled && layer.chroma.applied_ranges != 0 && layer.chroma.relief_layers() > 0) {
+                // Counted from the bottom of the object, as the swaps are.
+                const float base_z = float(mo->instance_bounding_box(size_t(inst_idx), false).min.z());
+                render_chroma_stack(volume->model, layer.chroma, volume->world_matrix(), base_z, clipping_plane,
+                                    m_volumes.get_z_range());
+                break;
+            }
+    }
+}
+
 void GLCanvas3D::_render_objects(GLVolumeCollection::ERenderType type, bool with_outline)
 {
     if (m_volumes.empty())
@@ -10747,6 +10805,9 @@ void GLCanvas3D::_render_objects(GLVolumeCollection::ERenderType type, bool with
                         },
                         partly_inside_enable, printable_heights, outlined_volumes);
                 }
+                shader->stop_using();
+                _render_chroma_stacks();
+                shader->start_using();
             }
             else {
                 // In case a painting gizmo is open, it should render the painted triangles

@@ -37,6 +37,11 @@ void BoostThreadWorker::WorkerMessage::deliver(BoostThreadWorker &runner)
 
         break;
     }
+    case Dropped: {
+        auto &entry = boost::get<DroppedJob>(m_data);
+        entry.job->dropped();
+        break;
+    }
     case MainThreadCall: {
         auto &calldata = boost::get<MainThreadCallData >(m_data);
         calldata.fn();
@@ -179,6 +184,17 @@ bool BoostThreadWorker::wait_for_idle(unsigned timeout_ms)
     }
 
     return !timeout_reached;
+}
+
+void BoostThreadWorker::cancel_all()
+{
+    // The jobs still waiting are told through the message queue rather than here: dropped() runs the
+    // owner's code, which may queue another job, and cancel_all() is called from inside handlers too.
+    while (m_input_queue.consume_one([this](JobEntry &e) {
+        if (e.job)
+            m_output_queue.push(DroppedJob{std::move(e.job)});
+    }));
+    cancel();
 }
 
 bool BoostThreadWorker::push(std::shared_ptr<Job> job)

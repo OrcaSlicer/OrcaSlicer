@@ -233,6 +233,15 @@ public:
     void unregister_raycasters_for_picking() { unregister_grabbers_for_picking(); on_unregister_raycasters_for_picking(); }
 
     virtual bool is_in_editing_mode() const { return false; }
+    // A panel of the gizmo's own that the notifications in the bottom-right corner must not cover:
+    // how far left a notification moves to clear it, and how high from the canvas's bottom edge
+    // the panel leaves free. A notification lower than that stays where it is. Zero is no panel.
+    struct NotificationObstacle
+    {
+        float margin      = 0.f;
+        float clear_below = 0.f;
+    };
+    virtual NotificationObstacle notification_obstacle() const { return {}; }
     virtual bool is_selection_rectangle_dragging() const { return false; }
     // Whether work the gizmo started in the background has yet to show its latest result, for
     // automation waiting for the app to settle.

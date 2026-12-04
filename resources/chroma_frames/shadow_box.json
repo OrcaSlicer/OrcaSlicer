@@ -1,0 +1,19 @@
+{
+  "chroma_frame": 1,
+  "name": "Shadow box",
+  "category": "classic",
+  "width_mm": 14.0,
+  "rise_mm": 8.0,
+  "profile_scaling": "stretch",
+  "design": {
+    "outline": "rectangle",
+    "corner": 0.0,
+    "aspect": 1.0,
+    "section": "step",
+    "curve": 0.0,
+    "count": 1,
+    "flip": true,
+    "lip": 0.0,
+    "inner_step": 0.0
+  }
+}

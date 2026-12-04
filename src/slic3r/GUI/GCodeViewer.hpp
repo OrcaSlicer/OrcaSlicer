@@ -435,6 +435,30 @@ mutable bool m_no_render_path { false };
     // normal when off. The solid model is cut by it too, and what it cuts away casts no shadow.
     std::array<float, 4> m_clipping_plane{ 0.0f, 0.0f, 0.0f, 1.0f };
     bool m_loaded_as_preview{ false };
+    // ORCA: whether the loaded print has a ChromaStack picture, which is when its view is offered
+    bool m_has_chroma_regions{ false };
+    // ORCA: what update_chroma_fields() needs of each region handed to the viewer, in the same order:
+    // the region's own height and colours, and the scattering of the stack at every height it can be
+    // stopped at, indexed by printed layers (0 to the whole stack).
+    struct ChromaFieldSource
+    {
+        float z_bottom{ 0.0f };
+        float layer_height{ 0.0f };
+        int total{ 0 };
+        bool from_below{ false };
+        float cell{ 0.0f };
+        int width{ 0 };
+        int height{ 0 };
+        libvgcode::Palette layer_colors;
+        std::vector<float> radius_mm;
+        std::vector<float> strength;
+    };
+    std::vector<ChromaFieldSource> m_chroma_sources;
+    // the layer the fields were last worked out for, -1 when they have to be again
+    int m_chroma_fields_layer{ -1 };
+    // ORCA: the colours the ChromaStack view shows on a picture's surface, for the top layer the slider
+    // shows, see ChromaRegion::field_layers. Only while that view is on, and only when the layer moved.
+    void update_chroma_fields();
 
 public:
     GCodeViewer();
@@ -547,6 +571,7 @@ public:
 
     void set_view_type(libvgcode::EViewType type) {
         m_viewer.set_view_type(type);
+        update_chroma_fields();
     }
     // ORCA: select a view type in the preview combo box and apply it
     void select_view_type(libvgcode::EViewType type);
@@ -566,6 +591,9 @@ public:
     void fold_legend(bool fold) { m_fold = fold; }
     // ORCA: apply the "preview_default_view_type" preference, or the view of the calibration being previewed
     void apply_default_view_type(std::optional<libvgcode::EViewType> calibration_view = std::nullopt);
+    // ORCA: hands the viewer the ChromaStack pictures of `print`, for libvgcode::EViewType::ChromaStack,
+    // and offers that view while there are any. See ChromaRegion.
+    void load_chroma_regions(const Print& print, bool is_belt);
 
     // ORCA: stable, locale independent name of a view type, as stored in the application config
     static std::string view_type_to_config_name(libvgcode::EViewType type);
