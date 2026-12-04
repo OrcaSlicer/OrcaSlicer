@@ -1,6 +1,10 @@
-Porca preview
+Porca 1.0.0 beta 1
 
-Opening a recent project from Home has been reported to close Porca unexpectedly. This is under investigation.
+This is a beta. Keep copies of projects you care about, and report problems from Help → Troubleshoot Center or on GitHub.
+
+Porca now tells you when a new release is available. Help → Check for Updates checks at any time; turn on Check for stable updates only in Preferences to skip betas.
+
+Fixed two problems that could close Porca when a project failed to open or its opening was cancelled, including projects opened from Home.
 
 When plates open scattered across the workspace, right-click a plate and choose Arrange plates. Movable beds form tidy rows, and models keep their places on each bed. Locked plates and plates in a stage stay where you put them.
 
