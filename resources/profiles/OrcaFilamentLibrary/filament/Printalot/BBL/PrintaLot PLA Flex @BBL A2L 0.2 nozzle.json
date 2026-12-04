@@ -5,17 +5,8 @@
 	"from": "system",
 	"setting_id": "sSVVRPIaCM4M8WpH",
 	"instantiation": "true",
-	"eng_plate_temp": [
-		"55"
-	],
-	"eng_plate_temp_initial_layer": [
-		"55"
-	],
 	"filament_cooling_before_tower": [
 		"0"
-	],
-	"filament_end_gcode": [
-		"; filament end gcode \n\n"
 	],
 	"filament_flush_temp_fast": [
 		"220"

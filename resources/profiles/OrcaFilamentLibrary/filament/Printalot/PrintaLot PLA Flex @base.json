@@ -11,6 +11,12 @@
 	"enable_pressure_advance": [
 		"1"
 	],
+	"eng_plate_temp": [
+		"55"
+	],
+	"eng_plate_temp_initial_layer": [
+		"55"
+	],
 	"fan_cooling_layer_time": [
 		"60"
 	],
@@ -51,11 +57,17 @@
 	"filament_dev_drying_softening_temperature": [
 		"50"
 	],
+	"filament_end_gcode": [
+		"; filament end gcode \n\n"
+	],
 	"filament_flow_ratio": [
 		"0.96"
 	],
 	"filament_notes": [
 		"PrintaLot PLA Flex, 1.75 mm. Physically tested from OrcaSlicer on P1P and A1 with standard 0.4 mm nozzles; other models, diameters and hotend variants are extrapolated starting profiles. 235 C nozzle, textured PEI 45 C, flow 0.96, volumetric limit 14 mm3/s (1.6 mm3/s for 0.2 mm nozzles). Orca PA 0.010 is extrapolated outside the tested setup. A localized bow defect remains on Benchy; rotating the A1 model improved it partially. Keep enclosed printers ventilated according to manufacturer guidance to reduce heat-creep clogging. Generic inherited material-property fields are not measured PLA Flex specifications. Automatic-feeder compatibility is not established by these presets."
+	],
+	"filament_start_gcode": [
+		"; filament start gcode\n"
 	],
 	"filament_type": [
 		"PLA Flex"

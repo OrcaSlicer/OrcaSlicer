@@ -5,12 +5,6 @@
 	"from": "system",
 	"setting_id": "2MOUkakkUMVs6GLr",
 	"instantiation": "true",
-	"eng_plate_temp": [
-		"55"
-	],
-	"eng_plate_temp_initial_layer": [
-		"55"
-	],
 	"filament_end_gcode": [
 		"; filament end gcode \n"
 	],
@@ -25,9 +19,6 @@
 	"filament_preheat_temperature_delta": [
 		"10",
 		"10"
-	],
-	"filament_start_gcode": [
-		"; filament start gcode\n"
 	],
 	"long_retractions_when_ec": [
 		"1",

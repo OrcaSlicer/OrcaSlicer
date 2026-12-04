@@ -5,11 +5,14 @@
 	"from": "system",
 	"setting_id": "60ZWjkkC2RanAI4Q",
 	"instantiation": "true",
-	"filament_cooling_before_tower": [
+	"eng_plate_temp": [
 		"0"
 	],
-	"filament_end_gcode": [
-		"; filament end gcode \n\n"
+	"eng_plate_temp_initial_layer": [
+		"0"
+	],
+	"filament_cooling_before_tower": [
+		"0"
 	],
 	"filament_max_volumetric_speed": [
 		"14"

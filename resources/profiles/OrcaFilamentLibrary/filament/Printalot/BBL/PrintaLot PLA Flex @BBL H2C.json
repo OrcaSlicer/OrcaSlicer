@@ -5,12 +5,6 @@
 	"from": "system",
 	"setting_id": "FRPKdt4ttZvlc3u5",
 	"instantiation": "true",
-	"eng_plate_temp": [
-		"55"
-	],
-	"eng_plate_temp_initial_layer": [
-		"55"
-	],
 	"filament_change_length": [
 		"4"
 	],
@@ -60,9 +54,6 @@
 		"0.4",
 		"0.4",
 		"0.4"
-	],
-	"filament_start_gcode": [
-		"; filament start gcode\n"
 	],
 	"filament_wipe": [
 		"1",

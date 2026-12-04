@@ -5,12 +5,6 @@
 	"from": "system",
 	"setting_id": "wrroHZ7wuDohCinW",
 	"instantiation": "true",
-	"eng_plate_temp": [
-		"55"
-	],
-	"eng_plate_temp_initial_layer": [
-		"55"
-	],
 	"filament_end_gcode": [
 		"; filament end gcode \n"
 	],
@@ -28,9 +22,6 @@
 		"0.4",
 		"0.4",
 		"0.4"
-	],
-	"filament_start_gcode": [
-		"; filament start gcode\n"
 	],
 	"filament_wipe": [
 		"1",

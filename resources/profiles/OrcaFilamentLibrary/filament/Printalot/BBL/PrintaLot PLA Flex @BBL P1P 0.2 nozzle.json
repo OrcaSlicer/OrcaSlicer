@@ -5,12 +5,15 @@
 	"from": "system",
 	"setting_id": "cUsJbqWE6YJ05WvS",
 	"instantiation": "true",
+	"eng_plate_temp": [
+		"0"
+	],
+	"eng_plate_temp_initial_layer": [
+		"0"
+	],
 	"filament_cooling_before_tower": [
 		"0",
 		"0"
-	],
-	"filament_end_gcode": [
-		"; filament end gcode \n\n"
 	],
 	"filament_extruder_variant": [
 		"Direct Drive Standard",

@@ -5,15 +5,6 @@
 	"from": "system",
 	"setting_id": "9LUP8Vg5VOggkEGQ",
 	"instantiation": "true",
-	"eng_plate_temp": [
-		"55"
-	],
-	"eng_plate_temp_initial_layer": [
-		"55"
-	],
-	"filament_end_gcode": [
-		"; filament end gcode \n\n"
-	],
 	"filament_extruder_variant": [
 		"Direct Drive Standard",
 		"Direct Drive High Flow",
@@ -23,9 +14,6 @@
 		"14",
 		"14",
 		"14"
-	],
-	"filament_start_gcode": [
-		"; filament start gcode\n"
 	],
 	"first_x_layer_fan_speed": [
 		"40"
