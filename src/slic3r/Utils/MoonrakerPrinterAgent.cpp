@@ -739,7 +739,10 @@ void MoonrakerPrinterAgent::build_ams_payload(int ams_count, int max_lane_index,
     obj->last_push_time = std::chrono::system_clock::now();
 
     // SelectMachineDialog blocks printing with "No SD card" unless the storage state is normal.
-    obj->GetStorage()->set_sdcard_state(has_storage.load() ? DevStorage::HAS_SDCARD_NORMAL : DevStorage::NO_SDCARD);
+    // A printer that cannot answer the free-space query is assumed to have usable storage.
+    obj->GetStorage()->set_sdcard_state(has_storage.load() || !queries_free_space() ? DevStorage::HAS_SDCARD_NORMAL : DevStorage::NO_SDCARD);
+    if (supports_storage_upload())
+        obj->is_support_send_to_sdcard = true;
 
     // Populate module_vers so is_info_ready() passes the version check.
     // Moonraker printers don't have BBL-style version info, but we need a non-empty map.
@@ -2142,6 +2145,10 @@ void MoonrakerPrinterAgent::dispatch_status(const std::string& dev_id)
 
 bool MoonrakerPrinterAgent::refresh_storage(const std::string& base_url, const std::string& api_key)
 {
+    // Printers that upload without answering the files API would log a 404 on every check
+    if (!queries_free_space())
+        return false;
+
     bool        has_free = false;
     std::string error;
     // Storage that could not be checked counts as unavailable
@@ -2218,7 +2225,8 @@ nlohmann::json MoonrakerPrinterAgent::build_print_payload_locked() const
     // This is acceptable for Moonraker (no AMS, different feature set)
     // Every push sets the storage state twice, from "sdcard" and then from home_flag bits 8-9,
     // so both must report it or the send dialog blocks.
-    const bool storage = has_storage.load();
+    // A printer that cannot answer the free-space query is assumed to have usable storage.
+    const bool storage = has_storage.load() || !queries_free_space();
     payload["print"]["sdcard"] = storage;
     int home_flag = (storage ? DevStorage::HAS_SDCARD_NORMAL : DevStorage::NO_SDCARD) << 8;
     if (status_cache.contains("toolhead") && status_cache["toolhead"].contains("homed_axes")) {
