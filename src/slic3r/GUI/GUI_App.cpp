@@ -22,6 +22,7 @@
 #include "slic3r/Utils/CloudDeleteQueue.hpp"
 #include "slic3r/Utils/ControlTarget.hpp"
 #include "slic3r/Utils/NetworkAgent.hpp"
+#include "slic3r/Utils/PorcaRelease.hpp"
 #include "slic3r/Utils/PrinterSessionRegistry.hpp"
 #include "GUI_Init.hpp"
 #include "GUI_ObjectList.hpp"
@@ -2790,7 +2791,7 @@ void GUI_App::init_app_config()
     set_log_path_and_level(log_filename, 3);
 #endif
 
-    BOOST_LOG_TRIVIAL(info) << boost::format("gui mode, Current OrcaSlicer Version %1% build %2%") % SoftFever_VERSION % build_commit_label;
+    BOOST_LOG_TRIVIAL(info) << boost::format("gui mode, Porca %1% (OrcaSlicer %2%) build %3%") % PORCA_VERSION % SoftFever_VERSION % build_commit_label;
 
     //BBS: remove GCodeViewer as seperate APP logic
 	if (!app_config)
@@ -3486,7 +3487,10 @@ bool GUI_App::on_init_inner()
                 bool skip_this_version = false;
                 if (!skip_version_str.empty()) {
                     BOOST_LOG_TRIVIAL(info) << "new version = " << version_info.version_str << ", skip version = " << skip_version_str;
-                    if (version_info.version_str <= skip_version_str) {
+                    // Compare as versions: "1.0.0-beta.10" sorts before "1.0.0-beta.9" as text.
+                    const auto online  = Semver::parse(version_info.version_str);
+                    const auto skipped = Semver::parse(skip_version_str);
+                    if (online && skipped ? *online <= *skipped : version_info.version_str <= skip_version_str) {
                         skip_this_version = true;
                     } else {
                         app_config->set("skip_version", "");
@@ -6285,19 +6289,6 @@ void GUI_App::check_new_version(bool show_tips, int by_user)
     }).perform();
 }
 
-//parse the string, if it doesn't contain a valid version string, return invalid version.
-Semver get_version(const std::string& str, const std::regex& regexp) {
-    std::smatch match;
-    if (std::regex_match(str, match, regexp)) {
-        std::string version_cleaned = match[0];
-        const boost::optional<Semver> version = Semver::parse(version_cleaned);
-        if (version.has_value()) {
-            return *version;
-        }
-    }
-    return Semver::invalid();
-}
-
 namespace
 {
 
@@ -6543,15 +6534,18 @@ void GUI_App::check_new_version_sf(bool show_tips, int by_user)
         return;
     }
 
-    UpdaterQuery query{
-        detect_updater_iid(app_config),
-        detect_updater_version(),
-        platform_os_type(),
-        platform_architecture(),
-        detect_updater_os_info()
-    };
-
-    const std::string query_string = build_updater_query(query);
+    // The Porca feed is GitHub's public release list. Orca's updater query carries an
+    // install ID and OS details for Orca's own server; GitHub needs neither.
+    const bool github_feed = version_check_url.find("://api.github.com/") != std::string::npos;
+    std::string query_string;
+    if (!github_feed)
+        query_string = build_updater_query(UpdaterQuery{
+            detect_updater_iid(app_config),
+            detect_updater_version(),
+            platform_os_type(),
+            platform_architecture(),
+            detect_updater_os_info()
+        });
     if (!query_string.empty()) {
         const bool has_query = version_check_url.find('?') != std::string::npos;
         if (!has_query)
@@ -6587,8 +6581,7 @@ void GUI_App::check_new_version_sf(bool show_tips, int by_user)
             std::stringstream           json_stream(body);
             boost::property_tree::read_json(json_stream, root);
 
-            std::regex matcher("[0-9]+\\.[0-9]+(\\.[0-9]+)*(-[A-Za-z0-9]+)?(\\+[A-Za-z0-9]+)?");
-            Semver    current_version = get_version(SoftFever_VERSION, matcher);
+            const Semver current_version = Semver::parse(PORCA_VERSION).value_or(Semver());
             Semver    best_pre(0, 0, 0);
             Semver    best_release(0, 0, 0);
             bool      best_pre_valid = false;
@@ -6603,13 +6596,13 @@ void GUI_App::check_new_version_sf(bool show_tips, int by_user)
                 if (!tag_opt)
                     return;
 
-                std::string tag = *tag_opt;
-                if (!tag.empty() && tag.front() == 'v')
-                    tag.erase(0, 1);
-
-                Semver tag_version = get_version(tag, matcher);
-                if (!tag_version.valid())
+                const auto version_str = porca_release_version(*tag_opt);
+                if (!version_str)
                     return;
+                const auto parsed = Semver::parse(*version_str);
+                if (!parsed)
+                    return;
+                const Semver tag_version = *parsed;
 
                 const bool is_prerelease = node.get_optional<bool>("prerelease").get_value_or(false);
                 const std::string html_url = node.get_optional<std::string>("html_url").get_value_or(std::string());

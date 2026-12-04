@@ -15,6 +15,7 @@ add_executable(porca_unit_tests
     ../slic3rutils/test_printer_sessions.cpp
     ../slic3rutils/test_plugin_agent_owner.cpp
     ../slic3rutils/test_printer_connection_status.cpp
+    ../slic3rutils/test_porca_release.cpp
     ../../src/slic3r/Utils/PrinterConnectionStatus.cpp
     ../slic3rutils/test_prusalink_filament.cpp
     ../../src/slic3r/Utils/PrusaLinkFilament.cpp

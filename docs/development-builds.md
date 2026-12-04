@@ -26,14 +26,16 @@ Start a build with:
 gh workflow run build_all.yml --repo Strata-Print-Works/PorcaSlicer --ref main
 ```
 
-Once the entire build run succeeds, start **Porca preview release** with that run ID and a new `porca-` tag:
+Once the entire build run succeeds, start **Porca preview release** with that run ID and the tag `porca-v<PORCA_VERSION>`. `PORCA_VERSION` in `version.inc` is Porca's own version; `SoftFever_VERSION` stays the inherited Orca version because project, preset and G-code compatibility depend on it. Raise `PORCA_VERSION` before building each release:
 
 ```sh
 gh workflow run porca_release.yml --repo Strata-Print-Works/PorcaSlicer --ref main \
-  -f run_id=123456789 -f tag=porca-preview-2026.10.26
+  -f run_id=123456789 -f tag=porca-v1.0.0-beta.1
 ```
 
-The workflow accepts only successful `Build all` push/manual runs from this repository's `main` branch. It checks out the exact built commit, requires every supported application package, and creates a draft prerelease at that commit. Existing tags/releases are rejected. `scripts/prepare_porca_release.py` gives downloads Porca names, packages portable applications, and generates `SHA256SUMS` plus `build-manifest.json`. Assembly runs with read access. A separate publishing job downloads the prepared artifact by ID and creates the draft without checking out or running project code. Drafts remain available for inspection before publication.
+The workflow accepts only successful `Build all` push/manual runs from this repository's `main` branch. It checks out the exact built commit, rejects a tag that does not match that commit's `PORCA_VERSION`, requires every supported application package, and creates a draft release at that commit. Versions with a pre-release part, such as `1.0.0-beta.1`, publish as GitHub pre-releases. Existing tags/releases are rejected. `scripts/prepare_porca_release.py` gives downloads Porca names, packages portable applications, and generates `SHA256SUMS` plus `build-manifest.json`. Assembly runs with read access. A separate publishing job downloads the prepared artifact by ID and creates the draft without checking out or running project code. Drafts remain available for inspection before publication.
+
+Porca checks `https://api.github.com/repos/Strata-Print-Works/PorcaSlicer/releases` for updates. It considers only published `porca-v<version>` releases newer than its own `PORCA_VERSION`, and offers pre-releases unless **Check for stable updates only** is enabled. Drafts and other tags, including earlier date-stamped previews, are ignored. The request sends no install identifier.
 
 Developer previews use ad-hoc macOS signing rather than Developer ID signing/notarization, and Windows packages are unsigned. Apple Developer ID/notarization and Windows certificate signing are not configured. A green build verifies compilation and its CI checks, not native interaction, physical printer behavior or resolution of reported application crashes.
 

@@ -59,9 +59,9 @@ using namespace nlohmann;
 
 namespace Slic3r {
 
-// Porca releases must have their own update feed. An inherited Orca feed
-// advertises unrelated versions and displays upstream text as Porca notes.
-static const std::string VERSION_CHECK_URL;
+// Porca's own releases. An inherited Orca feed would advertise unrelated
+// versions and display upstream text as Porca notes.
+static const std::string VERSION_CHECK_URL = "https://api.github.com/repos/Strata-Print-Works/PorcaSlicer/releases";
 static const std::string PROFILE_UPDATE_URL = "https://check-version.orcaslicer.com/profile";
 
 constexpr const char* CONFIG_ORCA_UPDATER_URL = "orca_updater_url";

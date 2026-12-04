@@ -21,6 +21,7 @@ add_executable(${_TEST_NAME}_tests
     test_control_target.cpp
     test_network_device_sessions.cpp
     test_printer_connection_status.cpp
+    test_porca_release.cpp
     test_bed_exclusion_fields.cpp
     test_cloud_delete_queue.cpp
     test_config_value_formatter.cpp
