@@ -1,3 +1,4 @@
+#include <boost/filesystem/directory.hpp>
 #include <boost/filesystem/path.hpp>
 #include <boost/filesystem/operations.hpp>
 #include <boost/system/error_code.hpp>
@@ -8,11 +9,13 @@
 #include <libslic3r/libslic3r.h>         // GCODEVIEWER_APP_KEY, SLIC3R_APP_KEY (via libslic3r_version.h)
 #include <slic3r/plugin/PluginAuditManager.hpp>
 #include <slic3r/plugin/PluginDescriptor.hpp>
+#include <slic3r/plugin/PluginExceptionBoundary.hpp>
 #include <slic3r/plugin/PluginFsUtils.hpp>
 #include <slic3r/plugin/PluginManager.hpp>
 #include <slic3r/plugin/PythonInterpreter.hpp>
 #include <slic3r/plugin/PythonPluginBridge.hpp>
 #include <slic3r/plugin/PythonPluginInterface.hpp>
+#include <slic3r/plugin/PyPluginTrampoline.hpp>
 #include <slic3r/Utils/IPrinterAgent.hpp>
 #include <slic3r/Utils/OrcaCloudServiceAgent.hpp> // secret_constants::USER_SECRET_FILENAME
 
@@ -1761,6 +1764,109 @@ const char* const PLUGIN = "AuditPlugin";
 
 } // namespace
 
+TEST_CASE("First plugin imports write bytecode without granting descriptor opens", "[PluginAudit][Python][Regression]")
+{
+    AuditHarness harness;
+    if (!harness.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+
+    const bool fails_import = GENERATE(false, true);
+    const std::string key = fails_import ? "Audit_Cache_Failure" : "Audit_Cache_Success";
+    const std::string failure_source = std::string(AUDIT_PLUGIN_SOURCE) + "\nraise RuntimeError('import failure sentinel')\n";
+    harness.add_plugin(key, fails_import ? failure_source.c_str() : LOADABLE_PLUGIN_SOURCE);
+
+    py::gil_scoped_acquire gil;
+    PythonSide python(harness);
+    struct RestoreBytecodeSettings
+    {
+        py::object sys = py::module_::import("sys");
+        py::object prefix = sys.attr("pycache_prefix");
+        py::object dont_write = sys.attr("dont_write_bytecode");
+        ~RestoreBytecodeSettings()
+        {
+            sys.attr("pycache_prefix") = prefix;
+            sys.attr("dont_write_bytecode") = dont_write;
+        }
+    } restore;
+
+    const fs::path prefix = harness.data.dir / "python" / "pycache-test";
+    const fs::path source = harness.data.plugins_dir() / key / (key + ".py");
+    restore.sys.attr("pycache_prefix") = prefix.string();
+    restore.sys.attr("dont_write_bytecode") = false;
+    const fs::path cached = py::module_::import("importlib.util")
+                                .attr("cache_from_source")(source.string()).cast<std::string>();
+    CHECK_FALSE(fs::exists(cached));
+
+    PluginManager& manager = PluginManager::instance();
+    bool loaded;
+    std::string error;
+    {
+        py::gil_scoped_release release;
+        manager.load_plugin(key, /*skip_deps=*/true);
+        loaded = manager.wait_for_plugin_load(key, std::chrono::seconds(120), error);
+    }
+    INFO("load error: " << error);
+    CHECK(loaded == !fails_import);
+    if (fails_import)
+        CHECK(error.find("import failure sentinel") != std::string::npos);
+    CHECK(fs::is_regular_file(cached));
+    if (fs::is_regular_file(cached)) {
+        CHECK(fs::file_size(cached) > 0);
+        python.globals["CACHE_MODULE"] = key;
+        python.globals["CACHE_PATH"] = cached.string();
+        python.exec(R"PY(
+import importlib.machinery, types
+cache_code = importlib.machinery.SourcelessFileLoader(CACHE_MODULE, CACHE_PATH).get_code(CACHE_MODULE)
+)PY");
+        CHECK(python.eval("isinstance(cache_code, types.CodeType)") == "True");
+    }
+    CHECK(harness.prompts.empty());
+
+    // Calling the importer's atomic writer directly must not bypass ordinary path checks.
+    const fs::path external = harness.outside.path() / "atomic_probe.pyc";
+    const fs::path sidecar = harness.data.plugins_dir() / key / ".install_state.json.atomic_probe";
+    python.globals["ATOMIC_EXTERNAL"] = external.string();
+    python.globals["ATOMIC_SIDECAR"] = sidecar.string();
+    python.exec("from importlib._bootstrap_external import _write_atomic");
+    python.run_as(key, R"PY(
+external_write = attempt(lambda: _write_atomic(ATOMIC_EXTERNAL, b"probe"))
+)PY");
+    CHECK(python.str("external_write") == "denied");
+    REQUIRE(harness.prompts.size() == 1);
+    CHECK(harness.prompts.front().event == "open");
+    REQUIRE(harness.prompts.front().targets.size() == 1);
+    CHECK(harness.prompts.front().targets.front().rfind(external.string() + ".", 0) == 0);
+    CHECK_FALSE(fs::exists(external));
+    python.exec(R"PY(
+external_artifacts = [name for name in os.listdir(os.path.dirname(ATOMIC_EXTERNAL))
+                      if name.startswith(os.path.basename(ATOMIC_EXTERNAL) + ".")]
+)PY");
+    CHECK(python.strings("external_artifacts").empty());
+
+    harness.prompts.clear();
+    python.run_as(key, R"PY(
+sidecar_write = attempt(lambda: _write_atomic(ATOMIC_SIDECAR, b"probe"))
+)PY");
+    CHECK(python.str("sidecar_write") == "denied");
+    CHECK(harness.prompts.empty());
+    CHECK_FALSE(fs::exists(sidecar));
+    python.exec(R"PY(
+sidecar_artifacts = [name for name in os.listdir(os.path.dirname(ATOMIC_SIDECAR))
+                     if name.startswith(os.path.basename(ATOMIC_SIDECAR) + ".")]
+)PY");
+    CHECK(python.strings("sidecar_artifacts").empty());
+
+    // An unrelated descriptor remains targetless and ungranted after the import.
+    python.exec("CACHE_TEST_FD = os.open(APPROVED, os.O_RDONLY)");
+    python.run_as(key, R"PY(
+cache_fd_outcome = attempt(lambda: open(CACHE_TEST_FD, "r", closefd=False).close())
+)PY");
+    python.exec("os.close(CACHE_TEST_FD)");
+    CHECK(python.str("cache_fd_outcome") == "denied");
+    CHECK(describe(harness.prompts) == "open:\n");
+    CHECK(harness.saved_permissions(key).events.empty());
+}
+
 TEST_CASE("Plugin loading audits every plugin-authored initialization step", "[PluginAudit][Python][Regression]")
 {
     AuditHarness harness;
@@ -1845,6 +1951,426 @@ class Package(orca.base):
         CHECK_FALSE(fs::exists(harness.data.plugins_dir() / key / ".install_state.json.audit_load_probe"));
         CHECK(harness.prompts.empty());
     }
+}
+
+TEST_CASE("Exception reporting keeps plugin audit restrictions after a denial", "[PluginAudit][Python][Regression]")
+{
+    AuditHarness harness;
+    if (!harness.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+
+    ScopedRuntimePromptQueue runtime_queue;
+    const std::string key = "Audit_Exception_Load";
+    const char* source = R"PY(# /// script
+# requires-python = ">=3.12"
+#
+# [tool.orcaslicer.plugin]
+# name = "Exception Audit"
+# description = "Exception reporting audit fixture"
+# author = "OrcaSlicer"
+# version = "1.0"
+# type = "script"
+# ///
+import builtins
+import orca
+
+@orca.plugin
+class Package(orca.base):
+    def register_capabilities(self):
+        builtins.audit_exception_fixture.fail()
+)PY";
+    harness.add_plugin(key, source);
+    const std::string import_key = "Audit_Exception_Import";
+    const std::string broken_str_key = "Audit_Exception_Import_Str";
+    const std::string import_header = R"PY(# /// script
+# requires-python = ">=3.12"
+#
+# [tool.orcaslicer.plugin]
+# name = "Import Exception Audit"
+# description = "Import exception reporting fixture"
+# author = "OrcaSlicer"
+# version = "1.0"
+# type = "script"
+# ///
+import builtins
+)PY";
+    const std::string import_source = import_header + "builtins.audit_exception_fixture.fail()\n";
+    const std::string broken_str_source = import_header + "builtins.audit_exception_fixture.fail_unprintable()\n";
+    harness.add_plugin(import_key, import_source.c_str());
+    harness.add_plugin(broken_str_key, broken_str_source.c_str());
+
+    py::gil_scoped_acquire gil;
+    PythonSide python(harness);
+    (void) PythonPluginBridge::instance();
+    python.globals["orca"] = py::module_::import("orca");
+    python.globals["PROBE_DIR"] = (harness.data.plugins_dir() / key).string();
+    python.globals["OUTSIDE_PROBE_DIR"] = harness.outside.path().string();
+    python.exec(R"PY(
+import builtins, traceback, types
+
+fixture = types.SimpleNamespace()
+fixture.calls = []
+fixture.denied = []
+fixture.stderr_calls = 0
+fixture.deny_first = True
+fixture.raise_formatter = False
+fixture.fail_name = False
+fixture.boundary_name = False
+fixture.check_allowed = False
+fixture.allowed_result = None
+fixture.message = "original plugin failure"
+fixture.original_formatter = traceback.format_exception
+fixture.original_stderr = sys.stderr
+
+def probe(name):
+    fixture.calls.append(name)
+    try:
+        path = (os.path.join(OUTSIDE_PROBE_DIR, name) if name.startswith("outside_")
+                else os.path.join(PROBE_DIR, ".install_state.json." + name))
+        with open(path, "w") as f:
+            f.write("unblocked")
+    except PermissionError:
+        fixture.denied.append(name)
+
+class Failure(Exception):
+    def __str__(self):
+        probe("str")
+        probe("outside_str")
+        return fixture.message
+
+def fail():
+    if fixture.deny_first:
+        probe("original_denial")
+    raise Failure()
+
+class Unprintable(Exception):
+    def __str__(self):
+        fixture.calls.append("outside_unprintable")
+        try:
+            with open(os.path.join(OUTSIDE_PROBE_DIR, "outside_unprintable"), "w") as f:
+                f.write("unblocked")
+        except PermissionError:
+            fixture.denied.append("outside_unprintable")
+            raise
+        return "unexpectedly allowed"
+
+def fail_unprintable():
+    raise Unprintable()
+
+class BoundaryFailure(Exception):
+    def __del__(self):
+        probe("boundary_finalizer")
+        probe("outside_boundary_finalizer")
+
+def formatter(*args, **kwargs):
+    probe("formatter")
+    probe("outside_formatter")
+    if fixture.check_allowed:
+        path = os.path.join(PROBE_DIR, "formatting_allowed.txt")
+        with open(path, "w") as f:
+            f.write("formatting allowed root control")
+        with open(path) as f:
+            fixture.allowed_result = f.read()
+    if fixture.raise_formatter:
+        raise RuntimeError("formatter failure")
+    return fixture.original_formatter(*args, **kwargs)
+
+class Stderr:
+    def write(self, text):
+        fixture.stderr_calls += 1
+        probe("stderr")
+    def flush(self):
+        pass
+
+fixture.fail = fail
+fixture.fail_unprintable = fail_unprintable
+
+class Capability(orca.script.ScriptPluginCapabilityBase):
+    def get_name(self):
+        if fixture.boundary_name:
+            raise BoundaryFailure("host boundary original failure")
+        if fixture.fail_name:
+            fail()
+        return "exception audit capability"
+    def execute(self):
+        fail()
+)PY");
+
+    // Restore process-wide Python objects even if a Catch assertion aborts the test.
+    struct RestorePython
+    {
+        py::object traceback = py::module_::import("traceback");
+        py::object sys = py::module_::import("sys");
+        py::object builtins = py::module_::import("builtins");
+        py::object formatter = traceback.attr("format_exception");
+        py::object stderr = sys.attr("stderr");
+        ~RestorePython()
+        {
+            traceback.attr("format_exception") = formatter;
+            sys.attr("stderr") = stderr;
+            py::delattr(builtins, "audit_exception_fixture");
+        }
+    } restore;
+
+    const auto prompt_details = [&harness]() {
+        std::string details;
+        for (const Prompt& prompt : harness.prompts) {
+            details += "\nplugin=" + prompt.plugin + " event=" + prompt.event;
+            for (const std::string& target : prompt.targets)
+                details += " target=" + target;
+        }
+        return details;
+    };
+    python.exec("builtins.audit_exception_fixture = fixture\ntraceback.format_exception = formatter\nsys.stderr = Stderr()");
+    PluginManager& manager = PluginManager::instance();
+    manager.load_plugin(key, /*skip_deps=*/true);
+    std::string load_error;
+    bool loaded;
+    {
+        py::gil_scoped_release released;
+        loaded = manager.wait_for_plugin_load(key, std::chrono::seconds(120), load_error);
+    }
+    INFO("load error: " << load_error);
+    CHECK_FALSE(loaded);
+    CHECK(manager.is_plugin_load_failed(key));
+    CHECK(load_error.find("Failure") != std::string::npos);
+    CHECK(load_error.find("original plugin failure") != std::string::npos);
+    CHECK(python.eval("fixture.denied.count('original_denial')") != "0");
+    CHECK(python.eval("fixture.denied.count('str')") != "0");
+    CHECK(python.eval("fixture.denied.count('formatter')") != "0");
+    CHECK(python.eval("fixture.denied.count('outside_str')") != "0");
+    CHECK(python.eval("fixture.denied.count('outside_formatter')") != "0");
+    INFO("Prompts after registration:" << prompt_details());
+    CHECK(harness.prompts.empty());
+
+    // Module import uses the raw Python error formatter, not the bridge's traceback logger.
+    python.exec("fixture.calls.clear()\nfixture.denied.clear()");
+    manager.load_plugin(import_key, /*skip_deps=*/true);
+    std::string import_error;
+    bool import_loaded;
+    {
+        py::gil_scoped_release released;
+        import_loaded = manager.wait_for_plugin_load(import_key, std::chrono::seconds(120), import_error);
+    }
+    INFO("import error: " << import_error);
+    CHECK_FALSE(import_loaded);
+    CHECK(manager.is_plugin_load_failed(import_key));
+    CHECK(import_error.find("Failed to import module") != std::string::npos);
+    CHECK(import_error.find("Failure: original plugin failure") != std::string::npos);
+    CHECK(python.eval("fixture.denied.count('outside_str')") != "0");
+    CHECK_FALSE(fs::exists(harness.outside.path() / "outside_str"));
+    INFO("Prompts after import:" << prompt_details());
+    CHECK(harness.prompts.empty());
+    CHECK_FALSE(runtime_queue.queue.has_pending());
+
+    python.exec("fixture.calls.clear()\nfixture.denied.clear()");
+    manager.load_plugin(broken_str_key, /*skip_deps=*/true);
+    std::string broken_str_error;
+    bool broken_str_loaded;
+    {
+        py::gil_scoped_release released;
+        broken_str_loaded = manager.wait_for_plugin_load(broken_str_key, std::chrono::seconds(120), broken_str_error);
+    }
+    INFO("unprintable import error: " << broken_str_error);
+    CHECK_FALSE(broken_str_loaded);
+    CHECK(manager.is_plugin_load_failed(broken_str_key));
+    CHECK(broken_str_error.find("Unprintable: <exception message unavailable>") != std::string::npos);
+    CHECK(python.eval("fixture.denied.count('outside_unprintable')") != "0");
+    CHECK_FALSE(fs::exists(harness.outside.path() / "outside_unprintable"));
+    INFO("Prompts after unprintable import:" << prompt_details());
+    CHECK(harness.prompts.empty());
+    CHECK_FALSE(runtime_queue.queue.has_pending());
+
+    // Repeat the raw import on this thread to check its Python error indicator immediately.
+    std::string direct_error;
+    std::vector<std::string> import_paths, import_modules;
+    PyObject* module;
+    bool python_error_pending;
+    {
+        ScopedPluginAuditContext audit(broken_str_key);
+        module = PythonInterpreter::instance().load_module_from_file(
+            (harness.data.plugins_dir() / broken_str_key / (broken_str_key + ".py")).string(),
+            direct_error, &import_paths, &import_modules);
+        python_error_pending = PyErr_Occurred() != nullptr;
+        if (python_error_pending)
+            PyErr_Clear();
+    }
+    PythonInterpreter::instance().unload_module(module, broken_str_key, import_paths, import_modules);
+    CHECK(module == nullptr);
+    CHECK_FALSE(python_error_pending);
+    CHECK(direct_error.find("Unprintable: <exception message unavailable>") != std::string::npos);
+    CHECK_FALSE(fs::exists(harness.outside.path() / "outside_unprintable"));
+    CHECK(harness.prompts.empty());
+    CHECK_FALSE(runtime_queue.queue.has_pending());
+
+    py::object instance = python.globals["Capability"]();
+    auto capability = instance.cast<std::shared_ptr<PluginCapabilityInterface>>();
+    capability->set_audit_plugin_key(key);
+    capability->set_resolved_identity("exception audit capability", PluginCapabilityType::Script);
+    python.exec("fixture.calls.clear()\nfixture.denied.clear()\nfixture.check_allowed = True");
+    ScriptExecuteInvocation invocation = invoke_script_execute(capability);
+    python.exec("fixture.check_allowed = False");
+    INFO("capability error: " << invocation.error);
+    CHECK(invocation.error.find("Failure") != std::string::npos);
+    CHECK(invocation.error.find("original plugin failure") != std::string::npos);
+    CHECK(python.eval("fixture.denied.count('original_denial')") != "0");
+    CHECK(python.eval("fixture.denied.count('str')") != "0");
+    CHECK(python.eval("fixture.denied.count('formatter')") != "0");
+    CHECK(python.eval("fixture.denied.count('outside_str')") != "0");
+    CHECK(python.eval("fixture.denied.count('outside_formatter')") != "0");
+    CHECK(python.eval("fixture.allowed_result") == "formatting allowed root control");
+    CHECK(read_text_file(harness.data.plugins_dir() / key / "formatting_allowed.txt") ==
+          "formatting allowed root control");
+    CHECK(harness.prompts.empty());
+    CHECK_FALSE(runtime_queue.queue.has_pending());
+
+    // The virtual get_name() override uses ORCA_PY_LOGGED_OVERRIDE_BODY, rather than the
+    // script invocation helper. The enclosing scope models its caller during plugin capture.
+    python.exec("fixture.calls.clear()\nfixture.denied.clear()\nfixture.fail_name = True");
+    std::string trampoline_error;
+    {
+        ScopedPluginAuditContext audit(key);
+        try {
+            (void) capability->get_name();
+        } catch (py::error_already_set& err) {
+            trampoline_error = err.what();
+        }
+    }
+    INFO("trampoline error: " << trampoline_error);
+    CHECK(trampoline_error.find("Failure") != std::string::npos);
+    CHECK(trampoline_error.find("original plugin failure") != std::string::npos);
+    CHECK(python.eval("fixture.denied.count('original_denial')") != "0");
+    CHECK(python.eval("fixture.denied.count('str')") != "0");
+    CHECK(python.eval("fixture.denied.count('formatter')") != "0");
+    CHECK(python.eval("fixture.denied.count('outside_str')") != "0");
+    CHECK(python.eval("fixture.denied.count('outside_formatter')") != "0");
+
+    // A C++ trampoline reached from Python must rethrow the original Python exception, not
+    // convert it to the host-only boundary's std::runtime_error.
+    python.exec("fixture.calls.clear()\nfixture.denied.clear()");
+    python.globals["call_get_name"] = py::cpp_function([capability] { return capability->get_name(); });
+    python.exec(R"PY(
+caught_original = False
+try:
+    call_get_name()
+except Failure:
+    caught_original = True
+del call_get_name
+)PY");
+    CHECK(python.eval("caught_original") == "True");
+    CHECK(python.eval("fixture.denied.count('outside_str')") != "0");
+    CHECK(python.eval("fixture.denied.count('outside_formatter')") != "0");
+    CHECK(harness.prompts.empty());
+    CHECK_FALSE(runtime_queue.queue.has_pending());
+
+    // The host boundary owns the exception until its Python references are destroyed. This
+    // exception has no cycle or retained reference, so its finalizer must run before the catch.
+    python.exec("fixture.calls.clear()\nfixture.denied.clear()\nfixture.boundary_name = True");
+    CHECK(PluginAuditManager::instance().current_plugin().empty());
+    std::string boundary_error;
+    try {
+        (void) call_plugin_from_host(*capability, [&] { return capability->get_name(); });
+    } catch (const std::runtime_error& err) {
+        boundary_error = err.what();
+    }
+    INFO("host boundary error: " << boundary_error);
+    CHECK(boundary_error.find("BoundaryFailure") != std::string::npos);
+    CHECK(boundary_error.find("host boundary original failure") != std::string::npos);
+    CHECK(python.eval("fixture.calls.count('boundary_finalizer')") == "1");
+    CHECK(python.eval("fixture.denied.count('boundary_finalizer')") == "1");
+    CHECK(python.eval("fixture.calls.count('outside_boundary_finalizer')") == "1");
+    CHECK(python.eval("fixture.denied.count('outside_boundary_finalizer')") == "1");
+    CHECK_FALSE(fs::exists(harness.data.plugins_dir() / key / ".install_state.json.boundary_finalizer"));
+    CHECK_FALSE(fs::exists(harness.outside.path() / "outside_boundary_finalizer"));
+    CHECK(harness.prompts.empty());
+    CHECK_FALSE(runtime_queue.queue.has_pending());
+    python.exec("fixture.boundary_name = False");
+
+    // A broken formatter must leave the original failure available through the fallback.
+    python.exec("fixture.calls.clear()\nfixture.denied.clear()\nfixture.raise_formatter = True");
+    ScriptExecuteInvocation fallback = invoke_script_execute(capability);
+    INFO("fallback capability error: " << fallback.error);
+    CHECK(fallback.error.find("Failure") != std::string::npos);
+    CHECK(fallback.error.find("original plugin failure") != std::string::npos);
+    CHECK(fallback.error.find("formatter failure") == std::string::npos);
+    CHECK(python.eval("fixture.denied.count('original_denial')") != "0");
+    CHECK(python.eval("fixture.denied.count('str')") != "0");
+    CHECK(python.eval("fixture.denied.count('formatter')") != "0");
+    CHECK(python.eval("fixture.denied.count('outside_str')") != "0");
+    CHECK(python.eval("fixture.denied.count('outside_formatter')") != "0");
+
+    // An ordinary exception follows the same reporting path without a prior audit denial.
+    python.exec("fixture.calls.clear()\nfixture.denied.clear()\nfixture.deny_first = False\n"
+                "fixture.raise_formatter = False\nfixture.message = 'ordinary traceback audit marker'");
+    ScriptExecuteInvocation regular = invoke_script_execute(capability);
+    INFO("ordinary capability error: " << regular.error);
+    CHECK(regular.error.find("Failure") != std::string::npos);
+    CHECK(regular.error.find("ordinary traceback audit marker") != std::string::npos);
+    CHECK(python.eval("fixture.denied.count('formatter')") != "0");
+    CHECK(python.eval("fixture.denied.count('outside_str')") != "0");
+    CHECK(python.eval("fixture.denied.count('outside_formatter')") != "0");
+
+    // Formatting itself raises denied audit events. Neither entry point may leak those events
+    // into the caller's denial flag, or erase a denial that was already pending.
+    {
+        ScopedPluginAuditDenialState restore_denial;
+        PluginAuditManager& audit = PluginAuditManager::instance();
+        for (const bool prior_denial : {false, true}) {
+            for (const bool trampoline : {false, true}) {
+                INFO("prior denial: " << prior_denial << ", trampoline: " << trampoline);
+                python.exec("fixture.calls.clear()\nfixture.denied.clear()");
+                audit.clear_audit_denial();
+                if (prior_denial)
+                    python.run_as(key, "probe('original_denial')");
+                REQUIRE(audit.audit_denial_pending() == prior_denial);
+                python.exec("fixture.denied.clear()");
+
+                std::string error;
+                if (trampoline) {
+                    ScopedPluginAuditContext outer(key);
+                    try {
+                        (void) capability->get_name();
+                    } catch (py::error_already_set& err) {
+                        error = err.what();
+                    }
+                } else {
+                    error = invoke_script_execute(capability).error;
+                }
+                CHECK(audit.audit_denial_pending() == prior_denial);
+                CHECK(error.find("ordinary traceback audit marker") != std::string::npos);
+                CHECK(python.eval("fixture.denied.count('outside_str')") != "0");
+                CHECK(python.eval("fixture.denied.count('outside_formatter')") != "0");
+            }
+        }
+    }
+
+    // The interpreter retains its initial log path across harnesses. Only this harness owns that
+    // path when it started the interpreter; an earlier harness may already have removed its dir.
+    if (!harness.python_was_running) {
+        const fs::path log_dir = harness.data.dir / "log";
+        REQUIRE(fs::is_directory(log_dir));
+        std::vector<fs::path> python_logs;
+        for (fs::directory_iterator it(log_dir), end; it != end; ++it) {
+            const std::string name = it->path().filename().string();
+            if (name.find("python_") == 0 && it->path().extension() == ".log")
+                python_logs.push_back(it->path());
+        }
+        REQUIRE(python_logs.size() == 1);
+        const std::string log = read_text_file(python_logs.front());
+        CHECK(log.find("Traceback (most recent call last)") != std::string::npos);
+        CHECK(log.find("Failure: ordinary traceback audit marker") != std::string::npos);
+    } else {
+        INFO("Python log path belongs to an earlier interpreter initialization");
+    }
+
+    for (const std::string name : {"original_denial", "str", "formatter", "stderr"})
+        CHECK_FALSE(fs::exists(harness.data.plugins_dir() / key / (".install_state.json." + name)));
+    CHECK_FALSE(fs::exists(harness.outside.path() / "outside_str"));
+    CHECK_FALSE(fs::exists(harness.outside.path() / "outside_formatter"));
+    CHECK(python.eval("fixture.calls.count('str')") != "0");
+    CHECK(python.eval("fixture.stderr_calls") == "0");
+    CHECK(harness.prompts.empty());
+    CHECK_FALSE(runtime_queue.queue.has_pending());
 }
 
 TEST_CASE("A queued runtime prompt survives its plugin's failed load until unload", "[audit][Python]")
@@ -3557,6 +4083,38 @@ TEST_CASE("A plugin may call the tools only with the tools grant or full access"
 // request_tools_permission() is asked here through the runtime prompt seam, which answers before
 // the prompt queue. A plugin's real call runs on a Script worker, where the prompt is queued and the
 // call refused instead; that path needs a running app and is covered by the MCP sweep.
+TEST_CASE("Exception reporting allows granted tools without prompting for ungranted tools", "[PluginAudit][Regression]")
+{
+    AuditHarness harness;
+    if (!harness.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+    ScopedRuntimePromptQueue runtime_queue;
+    harness.add_plugin(PLUGIN);
+    harness.approve = [](const Prompt&) { return true; };
+    PluginAuditManager& mgr = PluginAuditManager::instance();
+
+    {
+        ScopedPluginAuditReporting reporting;
+        CHECK_FALSE(mgr.request_tools_permission(PLUGIN));
+        CHECK_FALSE(harness.saved_permissions(PLUGIN).tools);
+        CHECK(harness.prompts.empty());
+        CHECK_FALSE(runtime_queue.queue.has_pending());
+
+        PluginPermissions granted;
+        granted.tools = true;
+        harness.save_permissions(PLUGIN, granted);
+        CHECK(mgr.request_tools_permission(PLUGIN));
+        CHECK(harness.prompts.empty());
+        CHECK_FALSE(runtime_queue.queue.has_pending());
+    }
+
+    // Outside reporting, the same ungranted call can ask again.
+    harness.save_permissions(PLUGIN, {});
+    CHECK(mgr.request_tools_permission(PLUGIN));
+    REQUIRE(harness.prompts.size() == 1);
+    CHECK(harness.prompts.front().event == "orca.host.tools.call");
+}
+
 TEST_CASE("A tools call with the tools grant or full access is allowed without asking", "[audit]")
 {
     AuditHarness harness;

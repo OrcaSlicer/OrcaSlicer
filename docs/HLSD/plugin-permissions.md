@@ -144,6 +144,21 @@ Python capability call; the Script worker opens it for the whole invocation, inc
 suspension, and the `_thread.start_new_thread` shim re-establishes it inside a thread the
 plugin creates. Events raised while no plugin scope is active are allowed and not attributed.
 
+Exception formatting can call plugin code, including an exception's `__str__` method. The
+plugin's scope remains active while a caught exception and its traceback are formatted.
+Operations without an existing grant are denied without opening a permission prompt during
+formatting; the original audit denial is preserved.
+The resulting text is written by C++ to the Python session log, without calling a
+plugin-replaceable `sys.stderr` or suppressing the audit context.
+
+Python's bytecode cache writer uses path-based `open` and rename operations, which the hook checks
+normally. It writes the already-open descriptor directly instead of wrapping it in `FileIO`: the
+latter raises a second `open` event with only a descriptor and would otherwise request a broad,
+targetless permission on each uncached import. Other descriptor opens keep their normal checks.
+The cache mirrors absolute source paths under the cache prefix. If the mirrored path contains a
+denied component such as `config`, cache access is still denied and Python recompiles the source;
+the cache writer does not bypass denied paths.
+
 ### Decision order
 
 For a recognized event raised inside a plugin scope, `audit_plugin_event` decides in this
@@ -441,10 +456,15 @@ never treated as an opt-out.
 - **Only recognized events are judged.** An audit event outside the map is ignored.
   Native code that performs filesystem, network, or process work without raising a
   mapped CPython audit event is not checked.
-- **Exception logging temporarily suppresses attribution.** Traceback formatting and the
-  Python stderr write run without an audit context. Plugin-defined exception formatting or
-  a replaced stderr can therefore execute Python code outside the policy, including when a
-  load-time callback raises.
+- **Plugin UI callbacks can lack attribution.** Callbacks for plugin-owned host UI windows
+  are not bound to a script run and may execute without the plugin's audit context.
+- **Exception finalizers can outlive the call.** Some host callers can release a rethrown Python
+  exception after the capability's audit scope ends. Python can also retain an exception or
+  traceback beyond the host call, so later finalizers are not necessarily attributed to its
+  originating plugin.
+- **Load rollback can release plugin objects without attribution.** Failed imports and later load
+  failures can release captured objects or modules outside the loading plugin's audit scope;
+  finalizers run by those releases are not necessarily attributed.
 - **Subprocesses leave the policy.** A process created by a granted or full-access
   plugin runs with the user's rights and is not covered by the parent's audit scope.
 - **An `os.system` grant is a shell grant.** It authorizes every command string the plugin
