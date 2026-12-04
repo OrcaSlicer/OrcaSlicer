@@ -3,21 +3,30 @@
 #include "slic3r/plugin/PluginUiThread.hpp"
 #include "libslic3r/Config.hpp"
 #include "libslic3r/Model.hpp"
+#include "libslic3r/Print.hpp"
 #include "libslic3r/Geometry.hpp"
 #include "libslic3r/libslic3r.h"
 #include "libslic3r/ExtrusionEntity.hpp"
 #include "slic3r/GUI/BackgroundSlicingProcess.hpp"
 #include <cstdint>
+#include <wx/string.h>
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
+#include "slic3r/GUI/GUI.hpp"
+#include "slic3r/GUI/MainFrame.hpp"
+#include "slic3r/GUI/NotificationManager.hpp"
 #include "slic3r/GUI/Plater.hpp"
 #include "slic3r/GUI/PartPlate.hpp"
+#include "slic3r/GUI/ProductionPanel.hpp"
+#include "slic3r/GUI/ProductionFleet.hpp"
+#include "slic3r/GUI/PlateLayoutDialog.hpp"
 #include "slic3r/GUI/Selection.hpp"
 #include "slic3r/GUI/Camera.hpp"
 #include "slic3r/GUI/GLCanvas3D.hpp"
 #include "slic3r/GUI/GCodeViewer.hpp"
+#include "slic3r/GUI/Jobs/Worker.hpp"
 #include "slic3r/Utils/UndoRedo.hpp"
 #include <boost/functional/hash.hpp>
 #include <nlohmann/json.hpp>
@@ -28,6 +37,8 @@
 #include <system_error>
 #include <iterator>
 #include <map>
+#include <memory>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <vector>
@@ -133,6 +144,7 @@ Json scene(int requested)
             auto found = selected.find(unsigned(oi));
             const auto box = object->instance_bounding_box(*instance);
             instances.push_back({{"instance", ii}, {"plate", pi + 1}, {"printable", instance->printable},
+                {"production_id", instance->production_id},
                 {"selected", found != selected.end() && found->second.count(unsigned(ii)) != 0},
                 {"transform", matrix(instance->get_matrix())},
                 {"orientation", orientation(instance->get_transformation())},
@@ -188,6 +200,205 @@ Json context()
         {"view", p.is_preview_shown() ? "preview" : "prepare"}, {"slicing", p.is_background_process_slicing()},
         {"camera", {{"projection", camera.get_type_as_string()}, {"position_mm", vec(camera.get_position())},
                     {"target_mm", vec(camera.get_target())}, {"zoom", camera.get_zoom()}}}};
+}
+
+Json production_fleet()
+{
+    Json result = Json::array();
+    for (const auto& printer : GUI::production_printers()) {
+        Json slots = Json::array();
+        for (const auto& slot : printer.filaments)
+            slots.push_back({{"slot", slot.slot}, {"material", slot.material}, {"color", slot.color},
+                             {"physical_extruder", slot.physical_extruder}});
+        result.push_back({{"destination", printer.destination}, {"name", printer.name},
+            {"connected", printer.connected}, {"busy", printer.busy}, {"state", printer.state}, {"filaments", slots}});
+    }
+    return result;
+}
+
+// A successful Apply is the only event that advances the planner to printing.
+// UI-thread state, invalidated by changed settings, filament or production progress.
+Json applied_production_plan;
+std::weak_ptr<const size_t> active_arrangement;
+std::uint64_t arrangement_notice_session = 0;
+std::string arrangement_notice;
+
+void report_arrangement_notice(std::uint64_t session, std::string message)
+{
+    arrangement_notice_session = session;
+    arrangement_notice = std::move(message);
+    if (auto* owner = GUI::wxGetApp().plater(); owner && owner->project_session_id() == session)
+        owner->get_notification_manager()->push_notification(arrangement_notice);
+}
+
+Json production_context()
+{
+    auto& p = plater();
+    auto& plates = p.get_partplate_list();
+    const auto token = plugin_workspace_token();
+    Json result = {{"context_token", token}, {"production", Json::parse(GUI::ProductionPanel::planner_snapshot())},
+                   {"plates", Json::array()}, {"objects", Json::array()}};
+    std::set<std::string> needed;
+    for (const auto& part : result["production"]["parts"])
+        if (part.at("remaining").get<int>() > 0 && part.at("outstanding").get<int>() == 0)
+            needed.insert(part.at("key").get<std::string>());
+
+    std::map<int, std::set<size_t>> plate_objects;
+    for (size_t oi = 0; oi < p.model().objects.size(); ++oi) {
+        const auto* object = p.model().objects[oi];
+        Json instances = Json::array();
+        for (size_t ii = 0; ii < object->instances.size(); ++ii) {
+            const auto* instance = object->instances[ii];
+            const int plate = plates.find_instance(int(oi), int(ii));
+            instances.push_back({{"plate", plate + 1}, {"printable", instance->printable},
+                                 {"production_id", instance->production_id}});
+            if (plate >= 0 && object->printable && instance->printable && needed.count(instance->production_id) &&
+                !plates.get_plate(plate)->is_locked())
+                plate_objects[plate].insert(oi);
+        }
+        result["objects"].push_back({{"printable", object->printable}, {"instances", std::move(instances)}});
+    }
+    // Reuse the last material calculation while polling printer status. The workspace
+    // token covers edits and project switches. Reviews can change which objects qualify.
+    static std::string last_token;
+    static std::map<int, std::set<size_t>> last_objects;
+    static std::map<int, Json> palettes;
+    if (token != last_token || plate_objects != last_objects) {
+        std::map<int, Json> updated;
+        std::optional<DynamicPrintConfig> shared;
+        if (!plates.independent_setups() && !plate_objects.empty())
+            shared = GUI::wxGetApp().preset_bundle->full_config_secure();
+        for (const auto& [index, objects] : plate_objects) {
+            auto* plate = plates.get_plate(index);
+            if (!shared && index != plates.get_curr_plate_index() && plate->print_setup().empty()) continue;
+            auto config = shared ? *shared : plate_config(index);
+            if (shared) config.apply(*plate->config());
+            std::set<int> used;
+            for (auto oi : objects) {
+                const auto slots = Print::model_object_filaments(*p.model().objects[oi], config);
+                used.insert(slots.begin(), slots.end());
+            }
+            updated.emplace(index, plugin_plate_filaments(config, {used.begin(), used.end()}));
+        }
+        palettes = std::move(updated);
+        last_objects = std::move(plate_objects);
+        last_token = token;
+    }
+    for (int i = 0; i < plates.get_plate_count(); ++i) {
+        const auto* bed = plates.get_plate(i);
+        auto& plate = result["plates"].emplace_back(Json{{"plate", i + 1}, {"name", bed->get_plate_name()},
+                                                         {"locked", bed->is_locked()}});
+        if (const auto found = palettes.find(i); found != palettes.end()) plate["filaments"] = found->second;
+    }
+    result["printers"] = production_fleet();
+    result["fleet_token"] = result["printers"].dump();
+    result["scanning"] = GUI::production_rescan_running();
+    const auto arranging = active_arrangement.lock();
+    result["arranging"] = arranging && *arranging == p.project_session_id();
+    if (p.project_session_id() == arrangement_notice_session && !arrangement_notice.empty())
+        result["arrangement_notice"] = arrangement_notice;
+    result["plan_applied"] = !applied_production_plan.is_null() &&
+        applied_production_plan["model_id"] == result["production"]["model_id"] &&
+        applied_production_plan["project_id"] == result["production"]["project_id"] &&
+        applied_production_plan["revision"] == result["production"]["revision"] &&
+        applied_production_plan["context_token"] == result["context_token"] &&
+        applied_production_plan["fleet_token"] == result["fleet_token"];
+    if (result["plan_applied"].get<bool>()) result["unarranged"] = applied_production_plan.at("unarranged");
+    return result;
+}
+
+void production_plan(const Json& input, const std::shared_ptr<const size_t>& arranging = {})
+{
+    const auto token = input.at("context_token").get<std::string>();
+    const auto fleet_token = input.at("fleet_token").get<std::string>();
+    const auto model_id = input.at("model_id");
+    const auto project_id = input.at("project_id");
+    const auto revision = input.at("revision");
+    auto filter = std::make_shared<GUI::ProductionPlanFilter>();
+    filter->apply_directly = bool(arranging);
+    if (arranging)
+        filter->on_failed = [session = *arranging](std::string message) { report_arrangement_notice(session, std::move(message)); };
+    filter->on_applied = [model_id, project_id, revision, fleet_token, arranging](size_t unarranged) {
+        // Retain the requesting session until the deferred layout is finished or canceled.
+        if (arranging && *arranging != plater().project_session_id()) return;
+        applied_production_plan = {{"model_id", model_id}, {"project_id", project_id},
+            {"revision", revision}, {"fleet_token", fleet_token}, {"context_token", plugin_workspace_token()},
+            {"unarranged", unarranged}};
+    };
+    filter->still_current = [token, fleet_token, model_id, project_id, revision] {
+      try {
+        if (!GUI::wxGetApp().plater() || plugin_workspace_token() != token || production_fleet().dump() != fleet_token)
+            return false;
+        const auto current = Json::parse(GUI::ProductionPanel::planner_snapshot());
+        return current.at("model_id") == model_id && current.at("project_id") == project_id && current.at("revision") == revision;
+      } catch (const std::exception&) { return false; }
+    };
+    if (!filter->still_current()) throw std::runtime_error("The project or loaded filament changed. Rescan and try again.");
+    applied_production_plan = nullptr;
+    const auto production = Json::parse(GUI::ProductionPanel::planner_snapshot());
+    if (production.at("project_id").get<std::string>().empty())
+        throw std::runtime_error("Start tracking this project before planning prints.");
+    if (!plater().get_partplate_list().independent_setups())
+        throw std::runtime_error("Enable separate plate setups in the TMT Planner before planning prints.");
+    for (const auto& part : production.at("parts"))
+        if (part.at("remaining").get<int>() > 0 && part.at("outstanding").get<int>() == 0)
+            filter->needed.insert(part.at("key").get<std::string>());
+    std::set<std::string> identities;
+    std::set<std::string> counted;
+    for (const auto& part : production.at("parts")) counted.insert(part.at("key").get<std::string>());
+    for (const auto* object : plater().model().objects) if (object->printable)
+        for (const auto* instance : object->instances) if (instance->printable)
+            if (!counted.count(instance->production_id) || !identities.insert(instance->production_id).second)
+                throw std::runtime_error("Count newly added parts before preparing another plan.");
+    for (const auto& printer : GUI::production_printers())
+        if (printer.connected && printer.state == "reported" && !printer.destination.empty() && !printer.filaments.empty()) {
+            filter->printers.emplace(printer.destination, printer.filaments);
+            if (printer.busy) filter->busy_printers.insert(printer.destination);
+        }
+    if (input.contains("approvals"))
+        for (const auto& approval : input.at("approvals")) {
+            const auto wanted = production_color(approval.at("wanted").get<std::string>());
+            const auto loaded = production_color(approval.at("loaded").get<std::string>());
+            if (!wanted || !loaded) throw std::invalid_argument("Invalid color approval.");
+            filter->approved_colors.emplace(production_material_name(approval.at("material").get<std::string>()), *wanted, *loaded);
+        }
+    if (input.contains("overrides")) filter->overrides = input.at("overrides").get<std::map<std::string, std::string>>();
+    for (const auto& [part, destination] : filter->overrides)
+        if (filter->needed.count(part) && !filter->printers.count(destination))
+            throw std::runtime_error("A chosen printer is unavailable. Refresh the planner and choose a printer again.");
+    // This can open native windows. Defer past the WebView script-message stack.
+    GUI::wxGetApp().CallAfter([filter] {
+        if (GUI::wxGetApp().is_closing()) return;
+        if (filter->still_current()) GUI::show_production_plan(plater(), filter);
+        else if (filter->on_failed) filter->on_failed("The project or loaded filament changed. Arrange the plates again.");
+    });
+}
+void arrange_production(Json input)
+{
+    if (!active_arrangement.expired()) throw std::runtime_error("A plate arrangement is already in progress.");
+    const auto session = std::make_shared<const size_t>(plater().project_session_id());
+    active_arrangement = session;
+    arrangement_notice.clear();
+    GUI::wxGetApp().CallAfter([session, input = std::move(input)]() mutable {
+        auto& app = GUI::wxGetApp();
+        if (app.is_closing() || !app.plater() || app.plater()->project_session_id() != *session) return;
+        try {
+            const auto before = Json::parse(GUI::ProductionPanel::planner_snapshot());
+            if (input.at("context_token") != plugin_workspace_token() || input.at("fleet_token") != production_fleet().dump() ||
+                before.at("project_id") != input.at("project_id") || before.at("revision") != input.at("revision") ||
+                before.at("model_id") != input.at("model_id"))
+                throw std::runtime_error("The project or loaded filament changed. Arrange the plates again.");
+            GUI::ProductionPanel::prepare_arrangement(plater());
+            if (app.is_closing() || !app.plater() || app.plater()->project_session_id() != *session) return;
+            const auto tracked = Json::parse(GUI::ProductionPanel::planner_snapshot());
+            input["project_id"] = tracked.at("project_id");
+            input["revision"] = tracked.at("revision");
+            input["context_token"] = plugin_workspace_token();
+            production_plan(input, session);
+        } catch (const std::exception& error) {
+            report_arrangement_notice(*session, error.what());
+        }
+    });
 }
 Json settings(const std::vector<std::string>& requested, int offset, int limit, int plate_number)
 {
@@ -366,6 +577,8 @@ std::string plugin_workspace_token()
     boost::hash_combine(state, p.project_session_id());
     boost::hash_combine(state, p.undo_redo_stack_main().active_snapshot_time());
     boost::hash_combine(state, bundle.filament_presets);
+    for (int i = 0; i < plates.get_plate_count(); ++i)
+        boost::hash_combine(state, plates.is_locked(i));
     auto hash_matrix = [&state](const Transform3d& transform) {
         const double* values = transform.matrix().data();
         for (int i = 0; i < 16; ++i) boost::hash_combine(state, values[i]);
@@ -464,6 +677,72 @@ nlohmann::json plugin_sliced_gcode_descriptor(const std::string& state, int plat
 
 void host_bindings::register_workspace(pybind11::module_& host)
 {
+    host.def("production_open_step", [](const std::string& action, std::uint64_t model_id) {
+        if (action != "open" && action != "save" && action != "prepare" && action != "devices")
+            throw std::invalid_argument("Unknown planner step.");
+        run_on_ui_blocking([&] {
+            if (plater().model().id().id != model_id)
+                throw std::runtime_error("The open project changed. Try this step again.");
+            if (action == "open" && plater().is_background_process_slicing())
+                throw std::runtime_error("Wait for slicing to finish before opening another project.");
+            if (action == "save" && (!GUI::wxGetApp().mainframe || !GUI::wxGetApp().mainframe->can_save_as()))
+                throw std::runtime_error("Finish the current edit before saving the project.");
+            // File dialogs and page switches must leave the WebView message stack first.
+            GUI::wxGetApp().CallAfter([action, model_id] {
+                auto& app = GUI::wxGetApp();
+                if (app.is_closing() || !app.mainframe || !app.plater() ||
+                    app.plater()->model().id().id != model_id) return;
+                if (action == "open") {
+                    if (!app.plater()->is_background_process_slicing()) app.plater()->load_project();
+                } else if (action == "save") {
+                    if (app.mainframe->can_save_as()) app.mainframe->save_project();
+                } else {
+                    app.mainframe->select_tab(wxString(action == "prepare" ? TAB_ID_PREPARE : TAB_ID_MONITOR));
+                }
+            });
+        });
+    }, pybind11::arg("action"), pybind11::arg("model_id"),
+        "Open the project's native Open/Save dialog, Prepare or Devices page. Never slices or starts a print.");
+    host.def("production_snapshot", [] { return python_json(run_on_ui_blocking(production_context)); },
+        "Read project production, connected printers and their reported loaded filament. Does not start network I/O.");
+    host.def("production_unlock_plates", [](const std::string& expected, std::uint64_t model_id) {
+        run_on_ui_blocking([&] {
+            auto& p = plater();
+            if (p.model().id().id != model_id || plugin_workspace_token() != expected)
+                throw std::runtime_error("The plates changed. Check the locked plates and try again.");
+            if (!active_arrangement.expired() || p.is_background_process_slicing() || !p.get_ui_job_worker().is_idle())
+                throw std::runtime_error("Wait for the current plate operation to finish, then try again.");
+            auto& plates = p.get_partplate_list();
+            std::vector<int> locked;
+            for (int i = 0; i < plates.get_plate_count(); ++i)
+                if (plates.is_locked(i)) locked.push_back(i);
+            if (locked.empty()) return;
+            p.take_snapshot("Unlock plates");
+            for (int index : locked) plates.lock_plate(index, false);
+            p.mark_plate_toolbar_image_dirty();
+            if (auto* canvas = p.get_view3D_canvas3D()) canvas->set_as_dirty();
+        });
+    }, pybind11::arg("context_token"), pybind11::arg("model_id"),
+        "Unlock the current workspace's plates as one undoable edit.");
+    host.def("production_update", [](const std::string& request) {
+        const auto expected = Json::parse(request).at("context_token").get<std::string>();
+        run_on_ui_blocking([&] {
+            if (plugin_workspace_token() != expected)
+                throw std::runtime_error("The workspace changed. Refresh the planner and try again.");
+            GUI::ProductionPanel::planner_update(request);
+        });
+    }, pybind11::arg("request"), "Update production through its project/revision guard and recovery journal.");
+    host.def("production_rescan", [] { run_on_ui_blocking([] { GUI::rescan_production_printers(); }); },
+        "Refresh connected printers with bounded read-only requests; poll production_snapshot for completion.");
+    host.def("production_cancel_rescan", [] { run_on_ui_blocking([] { GUI::cancel_production_rescan(); }); });
+    host.def("production_arrange", [](const std::string& request) { run_on_ui_blocking([&] { arrange_production(Json::parse(request)); }); },
+        pybind11::arg("request"), "Arrange eligible TMT pieces in Prepare as an undoable edit.");
+    host.def("production_plan", [](const std::string& request) { run_on_ui_blocking([&] { production_plan(Json::parse(request)); }); },
+        pybind11::arg("request"), "Preview packing remaining unreserved parts across connected printers. Never sends a print.");
+    host.def("production_color_options", [](const std::string& material, const std::string& wanted, const std::string& loaded) {
+        const auto match = match_production_filaments({{1, material, wanted}}, {{"slot", material, loaded}}, {}, true);
+        return match && !match->front().approved;
+    }, pybind11::arg("material"), pybind11::arg("wanted"), pybind11::arg("loaded"));
     host.def("workspace_context", [] { return python_json(run_on_ui_blocking(context)); });
     host.def("sliced_gcode_snapshot", [] { return python_json(run_on_ui_blocking(sliced_gcode)); },
         "Read the active plate's slice state and completed G-code path. No export or post-processing. "

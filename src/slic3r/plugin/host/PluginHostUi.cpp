@@ -513,7 +513,7 @@ void handle_show(int id, bool show)
         return;
     GUI::wxGetApp().CallAfter([id, show]() {
         auto*        panel  = UiRegistry::instance().get_as<GUI::DockPanel>(id);
-        GUI::Plater* plater = GUI::wxGetApp().plater();
+        auto* plater = panel ? dynamic_cast<GUI::Plater*>(panel->GetParent()) : nullptr;
         if (panel != nullptr && plater != nullptr)
             plater->show_dock_pane(panel, show);
     });
