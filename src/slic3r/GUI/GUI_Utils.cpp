@@ -18,7 +18,7 @@
 #if defined(__linux__)
 #include <linux/limits.h>
 #endif
-#include <stdlib.h>
+#include <cstdlib>
 #include <libslic3r/UpdateChannel.hpp>
 #include <string>
 #include <functional>
@@ -274,15 +274,6 @@ bool is_running_in_appimage()
         return false;
     const std::string prefix = std::string(resolved) + "/";
     return app_exe_path().compare(0, prefix.size(), prefix) == 0;
-#else
-    return false;
-#endif
-}
-
-bool is_running_in_flatpak()
-{
-#ifdef __linux__
-    return ::access("/.flatpak-info", F_OK) == 0;
 #else
     return false;
 #endif

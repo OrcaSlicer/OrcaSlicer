@@ -125,6 +125,29 @@ std::string cache_root()
     return os_cache_root();
 }
 
+// A cache entry keyed by install root: two copies of the application share one cache, and
+// one must not read, overwrite or delete another's records. Unkeyed when no install was named.
+std::string install_keyed_file(const std::string& stem, const std::string& extension,
+                              const std::string& suffix = std::string())
+{
+    const std::string& root = install_root_override();
+    std::string        name = stem;
+    if (!root.empty())
+        name += "-" + install_identity_hex(root);
+    if (!suffix.empty())
+        name += "-" + suffix;
+    return (fs::path(cache_root()) / (name + extension)).string();
+}
+
+std::string install_keyed_subdir(const std::string& name)
+{
+    const fs::path     base = fs::path(cache_root()) / name;
+    const std::string& root = install_root_override();
+    if (root.empty())
+        return base.string();
+    return (base / install_identity_hex(root)).string();
+}
+
 void ensure_parent_dir(const std::string& path)
 {
     const fs::path parent = fs::path(path).parent_path();
@@ -278,54 +301,28 @@ std::string updater_install_root()
 
 std::string updater_download_dir()
 {
-    const fs::path base = fs::path(cache_root()) / "downloads";
-    const std::string& root = install_root_override();
-    if (root.empty())
-        return base.string();
-    return (base / install_identity_hex(root)).string();
+    return install_keyed_subdir("downloads");
 }
 
 std::string updater_helper_dir()
 {
-    const fs::path base = fs::path(cache_root()) / "helper";
-    const std::string& root = install_root_override();
-    if (root.empty())
-        return base.string();
-    return (base / install_identity_hex(root)).string();
+    return install_keyed_subdir("helper");
 }
 
 std::string updater_handoff_path(const std::string& job)
 {
-    const std::string& root = install_root_override();
-    std::string        name = "handoff";
-    // Keyed like the downloads: two copies share one cache, and one must not overwrite the
-    // job another one has handed to its helper.
-    if (!root.empty())
-        name += "-" + install_identity_hex(root);
-    if (!job.empty())
-        name += "-" + job;
-    return (fs::path(cache_root()) / (name + ".json")).string();
+    // One file per job, so a prefetch and an install never consume each other's.
+    return install_keyed_file("handoff", ".json", job);
 }
 
 std::string updater_install_record_path()
 {
-    const std::string& root = install_root_override();
-    // Keyed like the downloads: a record belongs to the install the helper wrote it for, and
-    // another copy sharing the cache must not consume or overwrite it before that install
-    // starts and records its build.
-    if (root.empty())
-        return (fs::path(cache_root()) / "installed.json").string();
-    return (fs::path(cache_root()) / ("installed-" + install_identity_hex(root) + ".json")).string();
+    return install_keyed_file("installed", ".json");
 }
 
 std::string updater_pending_path()
 {
-    const std::string& root = install_root_override();
-    // Keyed like the downloads: a swap in flight belongs to one install, and another copy
-    // sharing the cache must not read, settle or delete its recovery record.
-    if (root.empty())
-        return (fs::path(cache_root()) / "pending.json").string();
-    return (fs::path(cache_root()) / ("pending-" + install_identity_hex(root) + ".json")).string();
+    return install_keyed_file("pending", ".json");
 }
 
 std::string updater_lock_path()
@@ -345,12 +342,7 @@ std::string updater_log_path()
 
 std::string updater_failure_path()
 {
-    const std::string& root = install_root_override();
-    // Keyed like the other records: a failed download belongs to the install whose helper
-    // started it, and the next start of another copy must not report or clear it.
-    if (root.empty())
-        return (fs::path(cache_root()) / "update_failed.txt").string();
-    return (fs::path(cache_root()) / ("update_failed-" + install_identity_hex(root) + ".txt")).string();
+    return install_keyed_file("update_failed", ".txt");
 }
 
 bool write_update_failure(const std::string& message)
@@ -449,11 +441,8 @@ bool mark_download_verified(const std::string& dir, const std::string& asset_nam
 
 void remove_download(const std::string& dir, const std::string& asset_name)
 {
-    const DownloadPaths paths = download_paths(dir, asset_name);
-    remove_file(paths.artifact);
-    remove_file(paths.verified);
-    remove_file(paths.marker);
-    remove_file(paths.part);
+    discard_download(dir, asset_name);
+    remove_file(download_paths(dir, asset_name).part);
 }
 
 DownloadPrep prepare_download_dir(const std::string& dir,

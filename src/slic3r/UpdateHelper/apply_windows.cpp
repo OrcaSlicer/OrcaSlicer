@@ -392,7 +392,7 @@ bool other_instance_running(const std::string& install_root)
 
 } // namespace
 
-bool apply_windows_install(const UpdateHandoff& handoff, const std::string& artifact_path, ProgressSink& sink, std::string& error, bool launch)
+bool apply_windows_install(const UpdateHandoff& handoff, const std::string& artifact_path, ProgressSink& sink, std::string& error)
 {
     if (sink.cancelled && sink.cancelled()) {
         error = "cancelled";
@@ -482,8 +482,7 @@ bool apply_windows_install(const UpdateHandoff& handoff, const std::string& arti
         return false;
     }
 
-    if (launch)
-        sink.say(Stage::Launching, 90, "Starting " + label);
+    sink.say(Stage::Launching, 90, "Starting " + label);
 
     // Recorded before the launch: a crash while the new build starts still
     // leaves the application knowing what it is running.
@@ -496,23 +495,21 @@ bool apply_windows_install(const UpdateHandoff& handoff, const std::string& arti
         BOOST_LOG_TRIVIAL(warning) << "Could not record the installed build " << handoff.version;
 
     const std::string exe_path = handoff.exe_path.empty() ? install_root + "\\orca-slicer.exe" : handoff.exe_path;
-    if (launch) {
-        if (sink.release_lock)
-            sink.release_lock();
-        if (!launch_detached(exe_path, error)) {
-            // The tree is in place and recorded; only starting it failed. Keep both records
-            // so the build the user starts knows what it is, and report the start, not the
-            // update, as what went wrong.
-            sink.say(Stage::Failed, 100, "OrcaSlicer was updated but could not be started. Start it again.");
-            return false;
-        }
+    if (sink.release_lock)
+        sink.release_lock();
+    if (!launch_detached(exe_path, error)) {
+        // The tree is in place and recorded; only starting it failed. Keep both records
+        // so the build the user starts knows what it is, and report the start, not the
+        // update, as what went wrong.
+        sink.say(Stage::Failed, 100, "OrcaSlicer was updated but could not be started. Start it again.");
+        return false;
     }
     return true;
 }
 
 #else
 
-bool apply_windows_install(const UpdateHandoff&, const std::string&, ProgressSink&, std::string& error, bool)
+bool apply_windows_install(const UpdateHandoff&, const std::string&, ProgressSink&, std::string& error)
 {
     error = "Windows installs are not supported on this platform.";
     return false;

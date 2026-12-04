@@ -1,12 +1,9 @@
 #include "slic3r/UpdateHelper/InstallApply.hpp"
 
-#include <boost/filesystem/operations.hpp>
-#include <boost/filesystem/path.hpp>
 #include <cstring>
 #include <libslic3r/UpdateHandoff.hpp>
 #include <string>
 
-#include <boost/filesystem.hpp>
 #include <boost/nowide/convert.hpp>
 
 #include "slic3r/UpdateHelper/InstallPlatform.hpp"
@@ -46,26 +43,12 @@ const char* stage_key(Stage stage)
 bool apply_update(const UpdateHandoff& handoff,
                   const std::string&   artifact_path,
                   ProgressSink&        sink,
-                  std::string&         error,
-                  bool                 launch_new_build)
+                  std::string&         error)
 {
     if (handoff.flavour == "windows_installer")
-        return apply_windows_install(handoff, artifact_path, sink, error, launch_new_build);
+        return apply_windows_install(handoff, artifact_path, sink, error);
     error = "This installation cannot update itself.";
     return false;
-}
-
-void remove_path_quietly(const std::string& path)
-{
-    if (path.empty())
-        return;
-    try {
-        boost::system::error_code ec;
-        boost::filesystem::remove_all(boost::filesystem::path(path), ec);
-    } catch (...) {
-        // Best effort: the caller is finishing an install, a leftover file must
-        // not turn that into a failure.
-    }
 }
 
 bool launch_detached(const std::string& exe_path, std::string& error)

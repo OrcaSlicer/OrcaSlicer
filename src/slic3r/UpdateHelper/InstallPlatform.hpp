@@ -13,13 +13,10 @@ namespace Slic3r {
 namespace Updater {
 
 // Returns false with `error` filled when the install did not happen, or
-// when a change already made was rolled back. `launch` starts the new build once
-// it is in place.
-bool apply_windows_install(const UpdateHandoff& handoff, const std::string& artifact_path, ProgressSink& sink, std::string& error, bool launch = true);
+// when a change already made was rolled back. Starts the new build once it is in place.
+bool apply_windows_install(const UpdateHandoff& handoff, const std::string& artifact_path, ProgressSink& sink, std::string& error);
 
-// Shared: delete a path (file or folder) without failing the caller, and launch
-// the new build detached.
-void remove_path_quietly(const std::string& path);
+// Shared: launch the new build detached.
 bool launch_detached(const std::string& exe_path, std::string& error);
 
 } // namespace Updater

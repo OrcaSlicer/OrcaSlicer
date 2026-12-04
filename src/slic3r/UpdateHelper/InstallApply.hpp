@@ -46,13 +46,11 @@ struct ProgressSink
 
 // Verified artifact in hand: swap it into the install described by `handoff`,
 // record it, and launch the new build. Returns false with `error` filled when
-// nothing was changed, or when a change was rolled back. `launch_new_build` starts
-// the new build once it is in place; the frame always passes true.
+// nothing was changed, or when a change was rolled back.
 bool apply_update(const UpdateHandoff& handoff,
                   const std::string&   artifact_path,
                   ProgressSink&        sink,
-                  std::string&         error,
-                  bool                 launch_new_build = true);
+                  std::string&         error);
 
 } // namespace Updater
 } // namespace Slic3r

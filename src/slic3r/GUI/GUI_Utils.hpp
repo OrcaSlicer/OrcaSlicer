@@ -94,8 +94,6 @@ void open_ms_store_product_page();
 // True when the executable runs from an AppImage's mounted $APPDIR ($APPIMAGE and $APPDIR are set);
 // always false elsewhere.
 bool is_running_in_appimage();
-// True when running inside a Flatpak sandbox (/.flatpak-info exists); always false elsewhere.
-bool is_running_in_flatpak();
 // How this copy of the application was installed. Decides whether an in-app update is possible.
 Slic3r::InstallFlavour current_install_flavour();
 // Absolute path of the running executable, resolved where the platform allows it.

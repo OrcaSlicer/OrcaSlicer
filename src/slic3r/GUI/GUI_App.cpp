@@ -322,8 +322,6 @@ typedef BOOL (WINAPI *LPFN_ISWOW64PROCESS2)(
 #ifdef _WIN32
 #include <boost/dll/runtime_symbol_info.hpp>
 #include <direct.h>
-#else
-#include <unistd.h>
 #endif
 
 #ifdef WIN32
@@ -511,19 +509,11 @@ static void splash_scale_font(wxFont& font, float scale, const wxWindow* window)
 static void write_updater_splash_logo()
 {
     const wxSize logo_size = wxWindow::FromDIP(wxSize(480, 480), nullptr);
-    const struct
-    {
-        const char* key;
-        const char* file;
-    } variants[] = {
-        { "splash_logo",      "splash_logo.png"      },
-        { "splash_logo_dark", "splash_logo_dark.png" },
-    };
-    for (const auto& variant : variants) {
-        const wxBitmap logo = splash_logo(variant.key, logo_size);
+    for (const char* key : { "splash_logo", "splash_logo_dark" }) {
+        const wxBitmap logo = splash_logo(key, logo_size);
         if (!logo.IsOk())
             continue;
-        const std::string path = (fs::path(updater_helper_dir()) / variant.file).string();
+        const std::string path = (fs::path(updater_helper_dir()) / (std::string(key) + ".png")).string();
         if (!logo.ConvertToImage().SaveFile(wxString::FromUTF8(path), wxBITMAP_TYPE_PNG))
             BOOST_LOG_TRIVIAL(warning) << "Could not write the updater's splash art to " << path;
     }
@@ -6924,15 +6914,6 @@ constexpr const char* updater_helper_name = "OrcaSlicerUpdater";
 constexpr const char* updater_install_job  = "install";
 constexpr const char* updater_prefetch_job = "prefetch";
 
-int64_t current_process_id()
-{
-#ifdef _WIN32
-    return static_cast<int64_t>(::GetCurrentProcessId());
-#else
-    return static_cast<int64_t>(::getpid());
-#endif
-}
-
 // Where the helper ships, in lookup order relative to `exe_dir`: the bare executable a
 // macOS bundle carries, then the updater folder of a packaged install, then beside the
 // executable (a development build).
@@ -7075,7 +7056,7 @@ UpdateHandoff make_update_handoff(const UpdateCandidate& candidate)
     handoff.install_root  = app_install_root();
     handoff.exe_path      = app_exe_path();
     handoff.cache_dir     = update_cache_dir();
-    handoff.parent_pid    = current_process_id();
+    handoff.parent_pid    = get_current_pid();
     handoff.log_path      = updater_log_path();
     handoff.lock_path     = updater_lock_path();
     // The helper's window shows the startup splash, so it follows the theme this window uses.
@@ -7359,8 +7340,7 @@ void GUI_App::show_update_dialog()
         answer = dialog.ShowModal();
     }
 
-    switch (answer) {
-    case wxID_YES:
+    if (answer == wxID_YES) {
         // Store builds get updates from the Microsoft Store and Flatpak builds from
         // Flathub. Download-only installs open the asset itself.
         if (can_install_in_app(m_update_candidate, current_install_flavour())) {
@@ -7371,14 +7351,10 @@ void GUI_App::show_update_dialog()
         } else {
             open_update_page(m_update_candidate);
         }
-        // The page or the helper answers for this candidate: nothing may remain armed for it.
-        m_update_candidate = UpdateCandidate();
-        break;
-    case wxID_NO:
-    default:
-        m_update_candidate = UpdateCandidate();
-        break;
     }
+    // The page, the helper or a dismissal answers for this candidate: nothing may remain
+    // armed for it.
+    m_update_candidate = UpdateCandidate();
 
     // The dialog answered for this candidate: the notification and the poll have nothing
     // left to watch. The notified identity is kept, so dismissing the dialog stays quiet

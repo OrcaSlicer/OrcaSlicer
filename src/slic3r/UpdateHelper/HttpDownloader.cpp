@@ -63,7 +63,6 @@ struct TransferCtx
     curl_off_t                max_bytes = 0;
     const HttpDownloader::ProgressFn* progress = nullptr;
     curl_off_t                last_reported = -1;
-    curl_off_t                total = 0;
 };
 
 void report_progress(TransferCtx& ctx, curl_off_t dltotal, curl_off_t dlnow)
@@ -72,7 +71,6 @@ void report_progress(TransferCtx& ctx, curl_off_t dltotal, curl_off_t dlnow)
         return;
     const curl_off_t total = dltotal > 0 ? ctx.resume + dltotal : 0;
     const curl_off_t done = ctx.resume + std::max<curl_off_t>(dlnow, 0);
-    ctx.total = total;
     if (ctx.last_reported >= 0 && done - ctx.last_reported < kReportEveryBytes && (total <= 0 || done < total))
         return;
     ctx.last_reported = done;
@@ -205,7 +203,6 @@ DownloadResult HttpDownloader::download(const std::string&       url,
         if (!ec)
             resume = static_cast<curl_off_t>(size);
     }
-    out.resumed_from = static_cast<int64_t>(resume);
 
     std::FILE* file = boost::nowide::fopen(part_path.c_str(), resume > 0 ? "ab" : "wb");
     if (!file) {
@@ -272,7 +269,6 @@ DownloadResult HttpDownloader::download(const std::string&       url,
 
     long http_code = 0;
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &http_code);
-    out.http_code = http_code;
 
     curl_easy_cleanup(curl);
     if (std::fflush(file) != 0)
@@ -284,7 +280,6 @@ DownloadResult HttpDownloader::download(const std::string&       url,
         const auto size = fs::file_size(part_path, ec);
         if (!ec)
             out.done = static_cast<int64_t>(size);
-        out.total = std::max<int64_t>(out.done, static_cast<int64_t>(ctx.total));
     }
 
     if (ctx.saw_cancel) {

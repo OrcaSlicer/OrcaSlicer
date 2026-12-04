@@ -277,10 +277,8 @@ if (SLIC3R_GUI AND WIN32)
         "ORCA_UPDATER_PUBLISHER=\"${ORCA_UPDATER_PUBLISHER}\"")
 
     target_link_libraries(OrcaSlicerUpdater libslic3r boost_headeronly cereal::cereal ${wxWidgets_LIBRARIES} libcurl OpenSSL::SSL OpenSSL::Crypto)
-    if (WIN32)
-        # libcurl's peer.c calls if_nametoindex, which lives in iphlpapi.
-        target_link_libraries(OrcaSlicerUpdater iphlpapi)
-    endif ()
+    # libcurl's peer.c calls if_nametoindex, which lives in iphlpapi.
+    target_link_libraries(OrcaSlicerUpdater iphlpapi)
     if (TARGET Threads::Threads)
         target_link_libraries(OrcaSlicerUpdater Threads::Threads)
     endif ()

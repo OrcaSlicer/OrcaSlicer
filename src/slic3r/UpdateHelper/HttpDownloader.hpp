@@ -19,9 +19,6 @@ struct DownloadResult
     bool        cancelled = false;
     std::string error;
     int64_t     done = 0;      // bytes on disk when the call returned
-    int64_t     total = 0;     // 0 when the server did not announce a length
-    long        http_code = 0;
-    int64_t     resumed_from = 0; // bytes that were already in the .part file
 };
 
 class HttpDownloader

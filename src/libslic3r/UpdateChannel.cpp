@@ -66,6 +66,15 @@ bool asset_is_excluded(const std::string& name)
            boost::algorithm::contains(name, "preset_tests");
 }
 
+bool asset_matches_arch(const std::string& name, const std::string& arch)
+{
+    if (arch == "x86_64")
+        return boost::algorithm::contains(name, "_x64");
+    if (arch == "arm64")
+        return boost::algorithm::contains(name, "_arm64");
+    return false;
+}
+
 bool asset_matches_flavour(const std::string& name, InstallFlavour flavour, const std::string& arch)
 {
     const bool is_x64 = arch == "x86_64";
@@ -75,17 +84,15 @@ bool asset_matches_flavour(const std::string& name, InstallFlavour flavour, cons
     case InstallFlavour::WindowsInstaller:
         if (!boost::algorithm::contains(name, "Windows_Installer") || !boost::algorithm::ends_with(name, ".exe"))
             return false;
-        return is_x64 ? boost::algorithm::contains(name, "_x64")
-                      : (is_arm ? boost::algorithm::contains(name, "_arm64") : false);
+        return asset_matches_arch(name, arch);
     case InstallFlavour::WindowsPortable:
         if (!boost::algorithm::contains(name, "portable") || !boost::algorithm::ends_with(name, ".zip"))
             return false;
-        return is_x64 ? boost::algorithm::contains(name, "_x64")
-                      : (is_arm ? boost::algorithm::contains(name, "_arm64") : false);
+        return asset_matches_arch(name, arch);
     case InstallFlavour::MacOSBundle:
         return boost::algorithm::contains(name, "Mac_universal") && boost::algorithm::ends_with(name, ".dmg");
     case InstallFlavour::LinuxAppImage:
-        if (!boost::algorithm::contains(name, "AppImage") || !boost::algorithm::ends_with(name, ".AppImage"))
+        if (!boost::algorithm::ends_with(name, ".AppImage"))
             return false;
         // _belt builds are discontinued; their assets are never refreshed.
         if (boost::algorithm::contains(name, "_belt"))
@@ -111,8 +118,8 @@ bool asset_matches_channel(const std::string& name, const std::string& version)
                                       "v" + boost::algorithm::to_lower_copy(version, std::locale::classic()));
 }
 
-UpdateAsset pick_asset(const json& release, UpdateChannel channel, const std::string& version,
-                       InstallFlavour flavour, const std::string& arch)
+UpdateAsset pick_asset(const json& release, const std::string& version, InstallFlavour flavour,
+                       const std::string& arch)
 {
     auto assets = release.find("assets");
     if (assets == release.end() || !assets->is_array())
@@ -275,7 +282,6 @@ UpdateCandidate resolve_update(const std::string& releases_json,
     // Stable never offers a prerelease. Pre-Release offers the newest release of
     // either kind. The nightly release is not semver, so neither channel picks it up.
     Semver best;
-    bool   have_best = false;
     for (const auto& entry : releases) {
         if (!entry.is_object())
             continue;
@@ -287,13 +293,12 @@ UpdateCandidate resolve_update(const std::string& releases_json,
         // channel_of_version() reads everywhere else.
         if (channel == UpdateChannel::Stable && (bool_field(entry, "prerelease") || parsed.prerelease() != nullptr))
             continue;
-        if (!have_best || parsed > best) {
-            best      = parsed;
-            have_best = true;
-            release   = &entry;
+        if (release == nullptr || parsed > best) {
+            best    = parsed;
+            release = &entry;
         }
     }
-    if (!have_best || release == nullptr) {
+    if (release == nullptr) {
         candidate.reason = "no_release";
         return candidate;
     }
@@ -302,7 +307,7 @@ UpdateCandidate resolve_update(const std::string& releases_json,
 
     candidate.release_url   = string_field(*release, "html_url");
     candidate.release_notes = string_field(*release, "body");
-    candidate.asset         = pick_asset(*release, channel, candidate.version, flavour, arch);
+    candidate.asset         = pick_asset(*release, candidate.version, flavour, arch);
 
     // Switching channel normally offers that channel's current artifact even when it sorts
     // lower. Pre-Release is the exception: its candidate is the newest release of any kind,
@@ -317,7 +322,7 @@ UpdateCandidate resolve_update(const std::string& releases_json,
     // A version that cannot be compared takes no switch either: offering a channel's current
     // build without an ordering test is the same downgrade.
     if (channel_switch && inferred_channel)
-        channel_switch = Semver::parse(running_version) && is_newer_version(candidate.version, running_version);
+        channel_switch = is_newer_version(candidate.version, running_version);
 
     bool release_is_newer = is_newer_version(candidate.version, running_version);
 
@@ -347,7 +352,6 @@ UpdateCandidate resolve_update(const std::string& releases_json,
     }
 
     candidate.available = true;
-    candidate.reason.clear();
     return candidate;
 }
 
