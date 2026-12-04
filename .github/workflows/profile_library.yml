@@ -119,8 +119,8 @@ jobs:
             "$RUN_ID" "$HEAD_SHA" "$tag" > "$summary"
           # The release's description and current files feed only this report; publish decides from
           # the release itself, in its slot. A release that can't be read reports as having none.
-          gh release view profile-library --repo OrcaSlicer/orcaslicer-profiles --json body --jq .body \
-            > "$work/description.txt" 2>/dev/null || : > "$work/description.txt"
+          gh release view profile-library --repo OrcaSlicer/orcaslicer-profiles --json body,assets \
+            > "$work/release.json" 2>/dev/null || echo '{}' > "$work/release.json"
 
           for channel in nightly release; do
             if [ "$channel" = nightly ]; then ref="$HEAD_SHA"; tag_args=(); else ref="$tag"; tag_args=(--tag "$tag"); fi
@@ -130,16 +130,17 @@ jobs:
             "$validator" -p "$tree/resources/profiles" --export-library "$work/raw-$channel.json" -l 1
             version="$(python3 scripts/profile_library.py orca-version --version-inc "$tree/version.inc" | sed -n 's/^version=//p')"
 
-            current_args=(); recorded_args=()
+            current_args=()
             asset="profile-library_$channel.json.gz"
             if gh release download profile-library --repo OrcaSlicer/orcaslicer-profiles --pattern "$asset" --dir "$work/current" --clobber; then
-              current_args=(--current "$work/current/$asset"); recorded_args=(--asset-present)
+              current_args=(--current "$work/current/$asset")
             else
               echo "::notice::No current $asset could be read; the report counts it as changed."
             fi
-            # Publish stamps above the version the description records, so the preview does too.
-            recorded="$(python3 scripts/profile_library.py recorded --description "$work/description.txt" \
-              --channel "$channel" "${recorded_args[@]}" | sed -n 's/^version=//p')"
+            # Publish stamps above the version the description records, and checks the record against
+            # the release's asset list; the preview reads the same two.
+            recorded="$(python3 scripts/profile_library.py recorded --release "$work/release.json" \
+              --channel "$channel" | sed -n 's/^version=//p')"
 
             python3 scripts/profile_library.py fold --raw "$work/raw-$channel.json" --channel "$channel" \
               --orca-version "$version" --commit "$(git rev-parse "$ref^{commit}")" "${tag_args[@]}" \

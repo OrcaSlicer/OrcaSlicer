@@ -634,16 +634,20 @@ def cmd_stamp(args):
 
 def cmd_recorded(args):
     """The version the release description records for a channel: the floor publish stamps above,
-    so a dry run's report names the version a publish would get. Empty when there is none, and
-    when the record is one publish would stop on, which the report warns of."""
+    so a dry run's report names the version a publish would get. It reads what publish reads, the
+    release's description and its asset list, from `gh release view --json body,assets`. Empty when
+    there is none, and when the record is one publish would stop on, which the report warns of."""
     try:
-        with open(args.description, encoding="utf-8") as f:
-            text = f.read()
-    except OSError:
-        text = ""
+        with open(args.release, encoding="utf-8") as f:
+            release = json.load(f)
+    except (OSError, ValueError):
+        release = {}
+    if not isinstance(release, dict):
+        release = {}
+    names = {a.get("name") for a in release.get("assets") or [] if isinstance(a, dict)}
     try:
-        held = {args.channel} if args.asset_present else set()
-        version = check_record(parse_description(text), held)[args.channel]
+        held = {channel for channel in CHANNELS if ASSETS[channel] in names}
+        version = check_record(parse_description(release.get("body") or ""), held)[args.channel]
     except LibraryError as e:
         print("::warning::%s. A publish would stop on it." % e, file=sys.stderr)
         version = ""
@@ -808,9 +812,8 @@ def build_parser():
     p.set_defaults(func=cmd_fold)
 
     p = sub.add_parser("recorded", help="the version a release description records for a channel")
-    p.add_argument("--description", required=True, help="the release description, saved to a file")
+    p.add_argument("--release", required=True, help="the release as `gh release view --json body,assets` prints it")
     p.add_argument("--channel", required=True, choices=CHANNELS)
-    p.add_argument("--asset-present", action="store_true", help="the release has the channel's file")
     p.set_defaults(func=cmd_recorded)
 
     p = sub.add_parser("stamp", help="set the version and write the file a publish uploads")

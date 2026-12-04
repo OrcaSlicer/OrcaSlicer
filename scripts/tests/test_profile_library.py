@@ -211,33 +211,47 @@ class ReportTest(unittest.TestCase):
                 self.assertEqual(code, 0, name)
                 self.assertIn("changed=true", out, name)
 
+    def recorded(self, d, channel, body, assets=()):
+        """`recorded` on a release as `gh release view --json body,assets` prints it."""
+        path = os.path.join(d, "release.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"body": body, "assets": [{"name": name, "state": state} for name, state in assets]}, f)
+        return self.run_main("recorded", "--release", path, "--channel", channel)
+
     def test_the_recorded_version_comes_from_the_description(self):
         record = {"build": "a" * 40, "release": None,
                   "nightly": {"version": "2.6.0_202612050300", "data_hash": "sha256:old", "sha256": "0" * 64}}
         with tempfile.TemporaryDirectory() as d:
-            path = os.path.join(d, "description.txt")
             for text, want, warned in ((pl.render_description(record), "2.6.0_202612050300", False), ("", "", False),
                                        ("nightly 2.6.0-bad sha256:x " + "0" * 64, "", True),
                                        ("nightly 2.6.0_202613991200 sha256:x " + "0" * 64, "", True)):
-                with open(path, "w", encoding="utf-8") as f:
-                    f.write(text)
-                self.assertEqual(self.run_main("recorded", "--description", path, "--channel", "nightly"),
-                                 (0, "version=%s\n" % want))
+                self.assertEqual(self.recorded(d, "nightly", text), (0, "version=%s\n" % want))
                 self.assertEqual("A publish would stop on it" in self.err.getvalue(), warned, text)
-            with open(path, "w", encoding="utf-8") as f:
-                f.write("nightly 2.6.0_202612050300 sha256:x\n")
-            self.assertEqual(self.run_main("recorded", "--description", path, "--channel", "nightly"), (0, "version=\n"))
+            self.assertEqual(self.recorded(d, "nightly", "nightly 2.6.0_202612050300 sha256:x\n"), (0, "version=\n"))
             self.assertIn("is not a nightly record", self.err.getvalue())
-            with open(path, "w", encoding="utf-8") as f:
-                f.write(pl.render_description({"build": "a" * 40, "nightly": None, "release": None}))
-            self.run_main("recorded", "--description", path, "--channel", "nightly", "--asset-present")
-            self.assertIn("has no nightly line", self.err.getvalue())
-            with open(path, "w", encoding="utf-8") as f:
-                f.write(pl.render_description(dict(record, build=None)))
-            self.assertEqual(self.run_main("recorded", "--description", path, "--channel", "release"), (0, "version=\n"))
+            self.assertEqual(self.recorded(d, "release", pl.render_description(dict(record, build=None))), (0, "version=\n"))
             self.assertIn("no build line but records or holds nightly", self.err.getvalue())
-            self.assertEqual(self.run_main("recorded", "--description", os.path.join(d, "missing"), "--channel", "nightly"),
-                             (0, "version=\n"))
+
+    def test_the_report_checks_the_record_against_the_asset_list_as_publish_does(self):
+        # A listed file counts whether or not it downloads, such as an upload that never finished.
+        only_build = pl.render_description({"build": "a" * 40, "nightly": None, "release": None})
+        with tempfile.TemporaryDirectory() as d:
+            for state in ("uploaded", "starter"):
+                self.recorded(d, "nightly", only_build, [(pl.ASSETS["nightly"], state)])
+                self.assertIn("has profile-library_nightly.json.gz but its description has no nightly line",
+                              self.err.getvalue(), state)
+            self.assertEqual(self.recorded(d, "nightly", only_build, [(pl.SCHEMA_ASSET, "uploaded")]), (0, "version=\n"))
+            self.assertEqual(self.err.getvalue(), "")
+
+    def test_a_release_that_cant_be_read_reports_no_floor(self):
+        with tempfile.TemporaryDirectory() as d:
+            for content in (None, "{not json", "[]"):
+                path = os.path.join(d, "release.json")
+                if content is not None:
+                    with open(path, "w", encoding="utf-8") as f:
+                        f.write(content)
+                self.assertEqual(self.run_main("recorded", "--release", path if content is not None else os.path.join(d, "none"),
+                                               "--channel", "nightly"), (0, "version=\n"))
 
 
 class FixtureTest(unittest.TestCase):
@@ -483,12 +497,12 @@ class DecideTest(unittest.TestCase):
         release = {"id": 1, "body": pl.render_description(record), "assets": []}
         published = pl.parse_description(self.decide(release)["description"])["nightly"]["version"]
         with tempfile.TemporaryDirectory() as d:
-            path = os.path.join(d, "description.txt")
+            path = os.path.join(d, "release.json")
             with open(path, "w", encoding="utf-8") as f:
-                f.write(release["body"])
+                json.dump({"body": release["body"], "assets": release["assets"]}, f)
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
-                pl.main(["recorded", "--description", path, "--channel", "nightly"])
+                pl.main(["recorded", "--release", path, "--channel", "nightly"])
         preview = pl.stamp(self.docs["nightly"], out.getvalue().strip().split("=", 1)[1], self.NOW)["version"]
         self.assertEqual(preview, published)
         self.assertEqual(published, "2.6.0_202612050301")
