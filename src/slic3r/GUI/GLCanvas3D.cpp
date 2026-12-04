@@ -7243,9 +7243,9 @@ std::optional<Vec2f> GLCanvas3D::get_nearest_empty_cell(const Vec2f start_point,
         const Vec2f coarse_stride_2d(object_size(0) + safe_spacing, object_size(1) + safe_spacing);
         const float fine_stride = std::max(5.0f, static_cast<float>(get_size_proportional_to_max_bed_size(0.02)));
         if (coarse_stride_2d(0) > fine_stride || coarse_stride_2d(1) > fine_stride) {
-            const Vec2f fine_stride(std::max(1.0f, std::min(coarse_stride_2d(0), fine_stride)),
-                                    std::max(1.0f, std::min(coarse_stride_2d(1), fine_stride)));
-            empty_cells = get_empty_cells(start_point, object_size, spacing, fine_stride, excluded_instances, footprints, target_plate);
+            const Vec2f fine_stride_2d(std::max(1.0f, std::min(coarse_stride_2d(0), fine_stride)),
+                                       std::max(1.0f, std::min(coarse_stride_2d(1), fine_stride)));
+            empty_cells = get_empty_cells(start_point, object_size, spacing, fine_stride_2d, excluded_instances, footprints, target_plate);
         }
     }
     if (!empty_cells.empty())
