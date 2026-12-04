@@ -207,7 +207,6 @@
 #include "AuiPaneLayout.hpp"
 #include "GUI_Utils.hpp"
 #include "GUI_Factories.hpp"
-#include "PresetSwitchLogic.hpp"
 #include "wxExtensions.hpp"
 #include "../Utils/PrintHost.hpp"
 #include "MainFrame.hpp"
@@ -13539,15 +13538,16 @@ void Plater::priv::filament_preset_picked(int idx, const std::string& preset_nam
         combo->set_sync_badge(combo->GetFlag(item) == (int)PresetComboBox::FilamentAMSType::FROM_AMS);
     q->on_filament_change(idx);
 
-    const auto followup = preset_selection_followup(Preset::TYPE_FILAMENT, switch_tab, sidebar->is_multifilament());
-    if (followup == PresetSelectionFollowup::UpdateComboOnly) {
+    if (sidebar->is_multifilament()) {
         // Only update the plater UI for the 2nd and other filaments.
         if (combo != nullptr)
             combo->update();
     }
-    else if (followup == PresetSelectionFollowup::RunGenericTabSelection) {
+    else if (switch_tab) {
         wxWindowUpdateLocker noUpdates2(sidebar->filament_panel());
         wxGetApp().get_tab(Preset::TYPE_FILAMENT)->select_preset(preset_name);
+        // update plater with new config
+        q->on_config_change(wxGetApp().preset_bundle->full_config());
     }
 
     // ORCA: Always refresh the selected filament combo so its color swatch (clr_picker)
@@ -13623,64 +13623,69 @@ void Plater::priv::on_select_preset(wxCommandEvent &evt)
 
     std::string preset_name = preset_name_of_item(*combo, selection);
 
-    const bool select_preset = !combo->selection_is_changed_according_to_physical_printers();
-    const auto followup = preset_selection_followup(preset_type, select_preset, false);
-    if (followup == PresetSelectionFollowup::RunPrinterSelectionFlow) {
-        PhysicalPrinterCollection& physical_printers = wxGetApp().preset_bundle->physical_printers;
-        if(combo->is_selected_physical_printer())
-            preset_name = physical_printers.get_selected_printer_preset_name();
-        else
-            physical_printers.unselect_printer();
+    bool select_preset = !combo->selection_is_changed_according_to_physical_printers();
+    if (select_preset) {
+        if (preset_type == Preset::TYPE_PRINTER) {
+            PhysicalPrinterCollection& physical_printers = wxGetApp().preset_bundle->physical_printers;
+            if(combo->is_selected_physical_printer())
+                preset_name = physical_printers.get_selected_printer_preset_name();
+            else
+                physical_printers.unselect_printer();
 
-        if (combo->is_selected_printer_model()) {
-            auto preset = wxGetApp().preset_bundle->get_similar_printer_preset(preset_name, {});
-            if (preset == nullptr) {
-                MessageDialog dlg(this->sidebar, "", "");
-                dlg.ShowModal();
+            if (combo->is_selected_printer_model()) {
+                auto preset = wxGetApp().preset_bundle->get_similar_printer_preset(preset_name, {});
+                if (preset == nullptr) {
+                    MessageDialog dlg(this->sidebar, "", "");
+                    dlg.ShowModal();
+                }
+                preset->is_visible = true; // force visible
+                preset_name = preset->name;
             }
-            preset->is_visible = true; // force visible
-            preset_name = preset->name;
-        }
-        std::string old_preset_name = wxGetApp().preset_bundle->printers.get_edited_preset().name;
+            std::string old_preset_name = wxGetApp().preset_bundle->printers.get_edited_preset().name;
 
-        update_objects_position_when_select_preset([this, &preset_type, &preset_name]() {
+            update_objects_position_when_select_preset([this, &preset_type, &preset_name]() {
+                wxWindowUpdateLocker noUpdates2(sidebar->filament_panel());
+                wxGetApp().get_tab(preset_type)->select_preset(preset_name);
+                // update plater with new config
+                q->on_config_change(wxGetApp().preset_bundle->full_config());
+            });
+
+
+            if (old_preset_name != preset_name && wxGetApp().app_config->get("auto_calculate_flush") == "all") {
+                wxGetApp().plater()->sidebar().auto_calc_flushing_volumes(-1);
+            }
+
+            // sync extruder info when select multi_extruder preset
+            if (Slic3r::DeviceManager *dev = Slic3r::GUI::wxGetApp().getDeviceManager()) {
+                MachineObject *obj = dev->get_selected_machine();
+                if (obj && obj->is_multi_extruders()) {
+                    PresetBundle *preset_bundle = wxGetApp().preset_bundle;
+                    Preset& cur_preset = preset_bundle->printers.get_edited_preset();
+                    if (cur_preset.get_printer_type(preset_bundle) == obj->get_show_printer_type()) {
+                        double preset_nozzle_diameter = cur_preset.config.option<ConfigOptionFloats>("nozzle_diameter")->values[0];
+                        bool   same_nozzle_diameter   = true;
+
+                        const auto& extruders = obj->GetExtderSystem()->GetExtruders();
+                        for (const DevExtder &extruder : extruders) {
+                            if (!obj->GetExtderSystem()->NozzleDiameterMatchesOrUnknown(extruder.GetExtId(), float(preset_nozzle_diameter))) {
+                                same_nozzle_diameter = false;
+                            }
+                        }
+
+                        if (cur_preset.is_system || (!cur_preset.is_system && same_nozzle_diameter)) {
+                            GUI::wxGetApp().sidebar().sync_extruder_list();
+                        }
+                    }
+                }
+            }
+        } else {
+            // BBS
+            // wxWindowUpdateLocker noUpdates1(sidebar->print_panel());
             wxWindowUpdateLocker noUpdates2(sidebar->filament_panel());
             wxGetApp().get_tab(preset_type)->select_preset(preset_name);
             // update plater with new config
             q->on_config_change(wxGetApp().preset_bundle->full_config());
-        });
-
-
-        if (old_preset_name != preset_name && wxGetApp().app_config->get("auto_calculate_flush") == "all") {
-            wxGetApp().plater()->sidebar().auto_calc_flushing_volumes(-1);
         }
-
-        // sync extruder info when select multi_extruder preset
-        if (Slic3r::DeviceManager *dev = Slic3r::GUI::wxGetApp().getDeviceManager()) {
-            MachineObject *obj = dev->get_selected_machine();
-            if (obj && obj->is_multi_extruders()) {
-                PresetBundle *preset_bundle = wxGetApp().preset_bundle;
-                Preset& cur_preset = preset_bundle->printers.get_edited_preset();
-                if (cur_preset.get_printer_type(preset_bundle) == obj->get_show_printer_type()) {
-                    double preset_nozzle_diameter = cur_preset.config.option<ConfigOptionFloats>("nozzle_diameter")->values[0];
-                    bool   same_nozzle_diameter   = true;
-
-                    const auto& extruders = obj->GetExtderSystem()->GetExtruders();
-                    for (const DevExtder &extruder : extruders) {
-                        if (!obj->GetExtderSystem()->NozzleDiameterMatchesOrUnknown(extruder.GetExtId(), float(preset_nozzle_diameter))) {
-                            same_nozzle_diameter = false;
-                        }
-                    }
-
-                    if (cur_preset.is_system || (!cur_preset.is_system && same_nozzle_diameter)) {
-                        GUI::wxGetApp().sidebar().sync_extruder_list();
-                    }
-                }
-            }
-        }
-    } else if (followup == PresetSelectionFollowup::RunGenericTabSelection) {
-        wxWindowUpdateLocker noUpdates2(sidebar->filament_panel());
-        wxGetApp().get_tab(preset_type)->select_preset(preset_name);
     }
 
     // update plater with new config

@@ -492,6 +492,9 @@ bool is_compatible_with_printer(const DynamicPrintConfig &preset_config, Preset:
 
 // True for a list option the settings tab edits as one value, so a change to it is reported for the whole list.
 bool is_edited_as_whole_list(const ConfigDef *def, const std::string &opt_key);
+bool is_profile_metadata(const std::string &key);
+// Report individual vector entries with the same #index keys used by ConfigBase::apply_only().
+t_config_option_keys deep_diff(const ConfigBase &config_this, const ConfigBase &config_other, bool strict = true);
 
 // Where a preset is being loaded from. `Auto` lets load_presets() infer from the directory path.
 struct PresetOrigin {
@@ -812,9 +815,9 @@ public:
     // If a preset is not found by its name, null is returned.
     // return real pointer if set real = true
     Preset* find_preset(const std::string& name, bool first_visible_if_not_found = false, bool real = false, bool only_from_library = false);
-    const Preset* find_preset(const std::string& name, bool first_visible_if_not_found = false) const
+    const Preset* find_preset(const std::string& name, bool first_visible_if_not_found = false, bool real = false) const
     {
-        return const_cast<PresetCollection*>(this)->find_preset(name, first_visible_if_not_found);
+        return const_cast<PresetCollection*>(this)->find_preset(name, first_visible_if_not_found, real);
     }
     // Orca: find preset, if not found, keep searching in the renamed history. This is function should only be used when find
     // system(parent) presets for custom preset.

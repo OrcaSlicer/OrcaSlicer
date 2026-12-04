@@ -482,6 +482,8 @@ class DiffPresetDialog : public DPIDialog, public LazyInstance<DiffPresetDialog>
     std::unique_ptr<PresetBundle>   m_preset_bundle_left;
     std::unique_ptr<PresetBundle>   m_preset_bundle_right;
     bool                    m_process_transfer_mode { false };
+    bool                    m_no_transfer_variant { false };
+    Button*                 m_save_process_btn { nullptr };
     DynamicPrintConfig      m_transfer_saved_config;
     DynamicPrintConfig      m_transfer_edited_config;
     DynamicPrintConfig      m_transfer_parent_config;
@@ -542,7 +544,7 @@ public:
                                const DynamicPrintConfig& saved_config,
                                const DynamicPrintConfig& edited_config,
                                const DynamicPrintConfig* parent_config,
-                               const wxString& project_file_name);
+                               const wxString& project_file_name, bool no_transfer_variant);
     void update_presets(Preset::Type type = Preset::TYPE_INVALID);
 
     Preset::Type        view_type() const           { return m_view_type; }

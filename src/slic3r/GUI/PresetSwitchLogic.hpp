@@ -8,13 +8,6 @@
 namespace Slic3r {
 namespace GUI {
 
-enum class PresetSelectionFollowup {
-    None,
-    UpdateComboOnly,
-    RunGenericTabSelection,
-    RunPrinterSelectionFlow
-};
-
 enum class TransferPresetOrigin {
     Unknown,
     Default,
@@ -23,19 +16,6 @@ enum class TransferPresetOrigin {
     Bundle,
     ProjectFile
 };
-
-inline PresetSelectionFollowup preset_selection_followup(Preset::Type preset_type, bool select_preset, bool sidebar_is_multifilament)
-{
-    if (preset_type == Preset::TYPE_FILAMENT && sidebar_is_multifilament)
-        return PresetSelectionFollowup::UpdateComboOnly;
-
-    if (!select_preset)
-        return PresetSelectionFollowup::None;
-
-    return preset_type == Preset::TYPE_PRINTER ?
-        PresetSelectionFollowup::RunPrinterSelectionFlow :
-        PresetSelectionFollowup::RunGenericTabSelection;
-}
 
 inline bool has_process_transfer_changes(const Preset &base, const Preset &saved, const Preset &edited)
 {

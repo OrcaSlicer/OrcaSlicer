@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <string>
+#include <vector>
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -39,9 +40,9 @@ TEST_CASE("Process settings transfer defaults select unsaved changes only", "[Pr
     const auto selection    = ProcessSettingsMerger::default_selection(transferable);
 
     REQUIRE(contains_key(transferable.unsaved_options, "layer_height"));
-    REQUIRE(contains_key(transferable.system_default_options, "retraction_length"));
+    REQUIRE(contains_key(transferable.system_default_options, "retraction_length#0"));
     REQUIRE(contains_key(selection.unsaved_options, "layer_height"));
-    REQUIRE_FALSE(contains_key(selection.system_default_options, "retraction_length"));
+    REQUIRE_FALSE(contains_key(selection.system_default_options, "retraction_length#0"));
 }
 
 TEST_CASE("Process settings transfer keeps overlapping keys in unsaved changes", "[ProcessSettingsMerger]")
@@ -80,7 +81,7 @@ TEST_CASE("Process settings transfer can be filtered against a target profile", 
     const auto transferable = ProcessSettingsMerger::transferable_settings(saved_settings, edited_settings, &parent_settings, &target_settings);
 
     REQUIRE_FALSE(contains_key(transferable.unsaved_options, "layer_height"));
-    REQUIRE(contains_key(transferable.system_default_options, "retraction_length"));
+    REQUIRE(contains_key(transferable.system_default_options, "retraction_length#0"));
 }
 
 TEST_CASE("Process settings transfer compares saved source settings against target profile", "[ProcessSettingsMerger]")
@@ -149,10 +150,10 @@ TEST_CASE("Process settings transfer source can represent an imported model prof
     const auto selection = ProcessSettingsMerger::default_selection(transferable);
 
     REQUIRE(contains_key(transferable.unsaved_options, "layer_height"));
-    REQUIRE(contains_key(transferable.system_default_options, "retraction_length"));
+    REQUIRE(contains_key(transferable.system_default_options, "retraction_length#0"));
     REQUIRE_FALSE(contains_key(transferable.system_default_options, "layer_height"));
     REQUIRE(contains_key(selection.unsaved_options, "layer_height"));
-    REQUIRE_FALSE(contains_key(selection.system_default_options, "retraction_length"));
+    REQUIRE_FALSE(contains_key(selection.system_default_options, "retraction_length#0"));
 
     const DynamicPrintConfig merged = ProcessSettingsMerger::merge_settings(
         source.saved_settings,
@@ -182,7 +183,7 @@ TEST_CASE("Process settings transfer merges selected keys from their source conf
     target_settings.option<ConfigOptionFloat>("print_flow_ratio")->value = 1.0;
 
     ProcessSettingsMerger::TransferSelection selection;
-    selection.system_default_options = { "retraction_length", "print_flow_ratio" };
+    selection.system_default_options = { "retraction_length#0", "print_flow_ratio" };
     selection.unsaved_options        = { "layer_height", "print_flow_ratio" };
 
     const DynamicPrintConfig merged = ProcessSettingsMerger::merge_settings(saved_settings, edited_settings, target_settings, selection);
@@ -192,8 +193,74 @@ TEST_CASE("Process settings transfer merges selected keys from their source conf
     REQUIRE(merged.option<ConfigOptionFloats>("retraction_length")->values[0] == Catch::Approx(1.3));
     REQUIRE(merged.option<ConfigOptionFloat>("print_flow_ratio")->value == Catch::Approx(0.97));
     REQUIRE(contains_key(selected_keys, "layer_height"));
-    REQUIRE(contains_key(selected_keys, "retraction_length"));
+    REQUIRE(contains_key(selected_keys, "retraction_length#0"));
     REQUIRE(contains_key(selected_keys, "print_flow_ratio"));
+}
+
+TEST_CASE("Process transfer keeps the target profile identity and printer compatibility", "[ProcessSettingsMerger]")
+{
+    DynamicPrintConfig target;
+    target.set_key_value("compatible_printers", new ConfigOptionStrings({"H2D"}));
+    target.set_key_value("compatible_printers_condition", new ConfigOptionString("target condition"));
+    target.set_key_value("inherits", new ConfigOptionString("H2D base"));
+    target.set_key_value("print_settings_id", new ConfigOptionString("H2D process"));
+    target.set_key_value("print_extruder_variant", new ConfigOptionStrings({"standard", "high flow"}));
+    target.set_key_value("print_extruder_id", new ConfigOptionInts({1, 2}));
+    target.set_key_value("layer_height", new ConfigOptionFloat(0.20));
+
+    DynamicPrintConfig source = target;
+    source.opt<ConfigOptionStrings>("compatible_printers")->values = {"X1C"};
+    source.opt_string("compatible_printers_condition") = "source condition";
+    source.opt_string("inherits") = "X1C base";
+    source.opt_string("print_settings_id") = "X1C process";
+    source.opt<ConfigOptionStrings>("print_extruder_variant")->values = {"standard"};
+    source.opt<ConfigOptionInts>("print_extruder_id")->values = {1};
+    source.opt_float("layer_height") = 0.26;
+
+    const ProcessSettingsMerger::OptionKeys printable = {"layer_height"};
+    const auto saved = ProcessSettingsMerger::transferable_settings(source, source, nullptr, &target);
+    REQUIRE(saved.system_default_options == printable);
+    const auto edited = ProcessSettingsMerger::transferable_settings(target, source, nullptr, &target);
+    REQUIRE(edited.unsaved_options == printable);
+
+    ProcessSettingsMerger::TransferSelection all;
+    all.system_default_options = source.keys();
+    const auto merged = ProcessSettingsMerger::merge_settings(source, source, target, all);
+    REQUIRE(merged.diff(target) == printable);
+}
+
+TEST_CASE("Process transfer keeps per-nozzle speeds on the corresponding extruders", "[ProcessSettingsMerger]")
+{
+    DynamicPrintConfig target;
+    target.set_key_value("outer_wall_speed", new ConfigOptionFloats({100., 110.}));
+    target.set_key_value("print_extruder_variant", new ConfigOptionStrings({"standard", "high flow"}));
+    target.set_key_value("print_extruder_id", new ConfigOptionInts({1, 1}));
+    DynamicPrintConfig saved = target;
+    saved.opt<ConfigOptionFloats>("outer_wall_speed")->values = {120., 130.};
+    DynamicPrintConfig edited = saved;
+    edited.opt<ConfigOptionFloats>("outer_wall_speed")->values[1] = 140.;
+
+    const auto available = ProcessSettingsMerger::transferable_settings(saved, edited, nullptr, &target);
+    const ProcessSettingsMerger::OptionKeys first = {"outer_wall_speed#0"};
+    const ProcessSettingsMerger::OptionKeys second = {"outer_wall_speed#1"};
+    REQUIRE(available.system_default_options == first);
+    REQUIRE(available.unsaved_options == second);
+    const auto selected = ProcessSettingsMerger::default_selection(available);
+    const auto merged = ProcessSettingsMerger::merge_settings(saved, edited, target, selected);
+    const std::vector<double> expected = {100., 140.};
+    REQUIRE(merged.opt<ConfigOptionFloats>("outer_wall_speed")->values == expected);
+
+    SECTION("the printer switch disallows nozzle-specific changes") {
+        REQUIRE(ProcessSettingsMerger::transferable_settings(saved, edited, nullptr, &target, true).empty());
+        REQUIRE(ProcessSettingsMerger::merge_settings(saved, edited, target, selected, true).diff(target).empty());
+    }
+    SECTION("a four-entry target keeps its speeds and nozzle mapping") {
+        target.opt<ConfigOptionFloats>("outer_wall_speed")->values = {50., 60., 70., 80.};
+        target.opt<ConfigOptionStrings>("print_extruder_variant")->values = {"standard", "high flow", "standard", "high flow"};
+        target.opt<ConfigOptionInts>("print_extruder_id")->values = {1, 1, 2, 2};
+        REQUIRE(ProcessSettingsMerger::transferable_settings(saved, edited, nullptr, &target).empty());
+        REQUIRE(ProcessSettingsMerger::merge_settings(saved, edited, target, selected).diff(target).empty());
+    }
 }
 
 TEST_CASE("Process settings transfer ignores empty source selections", "[ProcessSettingsMerger]")

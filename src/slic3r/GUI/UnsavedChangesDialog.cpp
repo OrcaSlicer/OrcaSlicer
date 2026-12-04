@@ -863,7 +863,7 @@ std::vector<std::string> DiffViewCtrl::options(Preset::Type type, const std::str
 
     for (auto item : m_items_map) {
         if (item.second.type == type && item.second.group_id == group_id && model->IsEnabledItem(item.first) == selected)
-            ret.emplace_back(get_pure_opt_key(item.second.opt_key));
+            ret.emplace_back(item.second.opt_key);
     }
 
     return ret;
@@ -1924,6 +1924,69 @@ void UnsavedChangesDialog::update_all_checks()
     }
 }
 
+// The dirty-options and process-transfer trees use the same names for the same nozzle.
+class ExtruderRowLabels
+{
+public:
+    ExtruderRowLabels(Preset::Type type, const DynamicPrintConfig &config, const std::vector<std::string> &keys)
+        : m_type(type), m_multiple_extruders(wxGetApp().preset_bundle->get_printer_extruder_count() > 1)
+    {
+        const std::string prefix = Preset::get_iot_type_string(type);
+        m_variants = config.option<ConfigOptionStrings>(prefix + "_extruder_variant");
+        m_ids = config.option<ConfigOptionInts>(prefix + "_extruder_id");
+        for (const std::string &key : keys) {
+            const std::string name = get_pure_opt_key(key);
+            ++m_per_option[name];
+            const auto hash = key.find('#');
+            if (hash == std::string::npos)
+                continue;
+            const int index = variant_index(name, std::atoi(key.c_str() + hash + 1));
+            if (m_ids && index < int(m_ids->size()))
+                ++m_per_extruder[{name, m_ids->values[index]}];
+        }
+    }
+
+    struct Row {
+        wxString nozzle;
+        int extruder_id = 0;
+        bool ambiguous = false;
+    };
+
+    Row row(const std::string &key, int index) const
+    {
+        const std::string name = get_pure_opt_key(key);
+        if (index < 0 || !m_variants)
+            return {};
+        index = variant_index(name, index);
+        if (index >= int(m_variants->size()))
+            return {};
+
+        Row result;
+        result.nozzle = from_u8(m_variants->values[index]);
+        result.ambiguous = m_per_option.at(name) > 1;
+        if (m_multiple_extruders && m_ids && index < int(m_ids->size()) && m_ids->values[index] > 0) {
+            result.extruder_id = m_ids->values[index];
+            const wxString extruder = Tab::translate_category(wxString::Format("Extruder %d", result.extruder_id), Preset::TYPE_PRINTER);
+            result.nozzle = m_per_extruder.at({name, result.extruder_id}) > 1 ?
+                format_wxstr(_L("%1% (%2%)"), extruder, result.nozzle) : extruder;
+        }
+        return result;
+    }
+
+private:
+    int variant_index(const std::string &name, int index) const
+    {
+        return m_type == Preset::TYPE_PRINTER && printer_options_with_variant_2.count(name) != 0 ? index / 2 : index;
+    }
+
+    Preset::Type m_type;
+    bool m_multiple_extruders;
+    const ConfigOptionStrings *m_variants;
+    const ConfigOptionInts *m_ids;
+    std::map<std::string, int> m_per_option;
+    std::map<std::pair<std::string, int>, int> m_per_extruder;
+};
+
 void UnsavedChangesDialog::update_tree(Preset::Type type, PresetCollection* presets_)
 {
     Search::SettingsIndex& index = wxGetApp().sidebar().settings_index();
@@ -1941,8 +2004,6 @@ void UnsavedChangesDialog::update_tree(Preset::Type type, PresetCollection* pres
     }
     else
         presets_list.emplace_back(presets_);
-
-    const bool multiple_extruders = wxGetApp().preset_bundle->get_printer_extruder_count() > 1;
 
     // Display a dialog showing the dirty options in a human readable form.
     for (PresetCollection* presets : presets_list)
@@ -1977,27 +2038,7 @@ void UnsavedChangesDialog::update_tree(Preset::Type type, PresetCollection* pres
             }
         }
 
-        auto variant_key      = Preset::get_iot_type_string(type) + "_extruder_variant";
-        auto id_key           = Preset::get_iot_type_string(type) + "_extruder_id";
-        // Orca: Dirty indices belong to the edited config, which may contain newly added variants.
-        auto extruder_variant = dynamic_cast<ConfigOptionStrings const *>(new_config.option(variant_key));
-        auto extruder_id      = dynamic_cast<ConfigOptionInts const *>(new_config.option(id_key));
-
-        auto extruder_variant_of = [type](const std::string& pure_key, int index) {
-            return type == Preset::TYPE_PRINTER && printer_options_with_variant_2.count(pure_key) > 0 ? index / 2 : index;
-        };
-
-        std::map<std::string, int> dirty_variants_per_option;
-        std::map<std::pair<std::string, int>, int> dirty_variants_per_extruder;
-        for (const std::string& opt_key : dirty_options) {
-            const std::string pure_key = get_pure_opt_key(opt_key);
-            ++dirty_variants_per_option[pure_key];
-            const size_t hash_pos = opt_key.find('#');
-            const int variant = hash_pos == std::string::npos ? -1 : extruder_variant_of(pure_key, std::atoi(opt_key.c_str() + hash_pos + 1));
-            if (extruder_id && variant >= 0 && variant < extruder_id->size())
-                ++dirty_variants_per_extruder[{pure_key, extruder_id->values[variant]}];
-        }
-
+        const ExtruderRowLabels nozzle_labels(type, new_config, dirty_options);
         for (const std::string& opt_key : dirty_options) {
             int variant_index = -2;
             const Search::Option &option = index.get_option(opt_key, type, variant_index);
@@ -2012,28 +2053,17 @@ void UnsavedChangesDialog::update_tree(Preset::Type type, PresetCollection* pres
             // A multi-extruder printer registers its per-extruder options under "Extruder N".
             const bool on_extruder_page = option.category.compare(0, 9, L"Extruder ") == 0;
             int row_extruder_id = on_extruder_page ? int(std::wcstol(option.category.c_str() + 9, nullptr, 10)) : 0;
-            if (variant_index >= 0)
-                variant_index = extruder_variant_of(get_pure_opt_key(opt_key), variant_index);
-            if (variant_index >= 0 && extruder_variant && variant_index < extruder_variant->size()) {
-                // Orca: Match the untranslated category and use the same extruder names as the printer tabs.
-                if (on_extruder_page)
-                    category = _L("Extruder");
-                const bool ambiguous = dirty_variants_per_option[get_pure_opt_key(opt_key)] > 1;
-                wxString variant_label = from_u8(extruder_variant->values[variant_index]);
-                // Orca: An extruder name only disambiguates variants on printers with multiple extruders.
-                const bool named_extruder = multiple_extruders && extruder_id && variant_index < extruder_id->size() && extruder_id->values[variant_index] > 0;
-                if (named_extruder) {
-                    const int id = extruder_id->values[variant_index];
-                    const wxString extruder_name = Tab::translate_category(wxString::Format("Extruder %d", id), Preset::TYPE_PRINTER);
-                    const bool several_dirty_on_extruder = dirty_variants_per_extruder[{get_pure_opt_key(opt_key), id}] > 1;
-                    variant_label = several_dirty_on_extruder ? extruder_name + " (" + variant_label + ")" : extruder_name;
+            const auto row = nozzle_labels.row(opt_key, variant_index);
+            if (!row.nozzle.empty()) {
+                if (on_extruder_page && row.extruder_id > 0) {
+                    category = row.nozzle;
+                    row_extruder_id = row.extruder_id;
+                } else {
                     if (on_extruder_page)
-                        row_extruder_id = id;
+                        category = _L("Extruder");
+                    if (row.ambiguous)
+                        category = format_wxstr(_L("%1%: %2%"), row.nozzle, category);
                 }
-                if (on_extruder_page && named_extruder)
-                    category = variant_label;
-                else if (ambiguous)
-                    category = variant_label + ": " + category;
             }
 
             /*m_tree->Append(opt_key, type, option.category_local, option.group_local, option.label_local,
@@ -2212,15 +2242,6 @@ static void select_or_append_readonly_preset_label(PresetComboBox *preset_combo,
     preset_combo->SetToolTip(label);
 }
 
-static const Preset* find_preset_by_name(const PresetCollection &presets, const std::string &name)
-{
-    for (const Preset &preset : presets.get_presets()) {
-        if (preset.name == name)
-            return &preset;
-    }
-    return nullptr;
-}
-
 static const std::string transfer_group_unsaved{"unsaved"};
 static const std::string transfer_group_system_defaults{"system_defaults"};
 static constexpr int compare_preset_combo_width_em = 35;
@@ -2253,28 +2274,25 @@ static std::string preset_identity_from_config(Preset::Type type, const DynamicP
 static wxString transfer_preset_origin_label(TransferPresetOrigin origin)
 {
     switch (origin) {
-    case TransferPresetOrigin::Default:     return _L("Default");
-    case TransferPresetOrigin::System:      return _L("System");
-    case TransferPresetOrigin::User:        return _L("User");
-    case TransferPresetOrigin::Bundle:      return _L("Bundle");
-    case TransferPresetOrigin::ProjectFile: return _L("Project File");
-    case TransferPresetOrigin::Unknown:     return _L("Unknown");
+    case TransferPresetOrigin::Default:     return _L_CONTEXT("Default", "Preset origin");
+    case TransferPresetOrigin::System:      return _L_CONTEXT("System", "Preset origin");
+    case TransferPresetOrigin::User:        return _L_CONTEXT("User", "Preset origin");
+    case TransferPresetOrigin::Bundle:      return _L_CONTEXT("Bundle", "Preset origin");
+    case TransferPresetOrigin::ProjectFile: return _L_CONTEXT("Project File", "Preset origin");
+    case TransferPresetOrigin::Unknown:     return _L_CONTEXT("Unknown", "Preset origin");
     }
 
-    return _L("Unknown");
+    return _L_CONTEXT("Unknown", "Preset origin");
 }
 
 static wxString transfer_preset_identity_label(const TransferPresetIdentity &identity)
 {
-    wxString label = identity.name.empty() ? _L("Unknown") : from_u8(identity.name);
-    label += " (";
-    label += transfer_preset_origin_label(identity.origin);
-    label += ")";
-    if (identity.unsaved) {
-        label += "  * ";
-        label += _L("Unsaved");
-    }
-    return label;
+    const wxString name = identity.name.empty() ? _L("Unknown") : from_u8(identity.name);
+    const wxString origin = transfer_preset_origin_label(identity.origin);
+    // TRN: %1% is the preset name and %2% is its origin, such as System or User.
+    if (identity.unsaved)
+        return format_wxstr(_L("%1% (%2%)  * Unsaved"), name, origin);
+    return format_wxstr(_L("%1% (%2%)"), name, origin);
 }
 
 static bool configs_differ(const DynamicPrintConfig &left, const DynamicPrintConfig &right)
@@ -2465,7 +2483,11 @@ void DiffPresetDialog::create_buttons()
         if (e) e->Skip();
     };
 
-    auto dlg_btns = new DialogButtons(this, {"OK", "Cancel"});
+    auto dlg_btns = new DialogButtons(this, {L("Save"), "OK", "Cancel"});
+    m_save_process_btn = dlg_btns->GetButtonFromID(wxID_SAVE);
+    m_save_process_btn->Hide();
+    m_save_process_btn->SetToolTip(_L("Save the current process as a preset before switching printers."));
+    m_save_process_btn->Bind(wxEVT_BUTTON, [this](wxEvent&) { EndModal(wxID_SAVE); });
 
     // Transfer 
     auto transfer_btn = dlg_btns->GetOK();
@@ -2638,6 +2660,7 @@ void DiffPresetDialog::update_bundles_from_app()
 void DiffPresetDialog::show(Preset::Type type /* = Preset::TYPE_INVALID*/)
 {
     m_process_transfer_mode = false;
+    m_save_process_btn->Hide();
     m_transfer_details_sizer->ShowItems(false);
     this->SetTitle(_L("Compare presets"));
     m_top_info_line->SetLabel(_L("Select presets to compare"));
@@ -2674,9 +2697,11 @@ int DiffPresetDialog::show_process_transfer(const PresetBundle& target_bundle,
                                             const DynamicPrintConfig& saved_config,
                                             const DynamicPrintConfig& edited_config,
                                             const DynamicPrintConfig* parent_config,
-                                            const wxString& project_file_name)
+                                            const wxString& project_file_name, bool no_transfer_variant)
 {
     m_process_transfer_mode = true;
+    m_no_transfer_variant = no_transfer_variant;
+    m_save_process_btn->Show(wxGetApp().preset_bundle->prints.current_is_dirty());
     m_view_type = Preset::TYPE_PRINT;
     m_transfer_source_profile_name = source_profile_name;
     m_transfer_initial_target_profile_name = initial_target_profile;
@@ -2773,6 +2798,7 @@ void DiffPresetDialog::update_transfer_details()
     const std::string selected_source_name = selected_transfer_source_profile_name();
     const std::string selected_target_name = selected_transfer_target_profile_name();
     const bool using_initial_source = selected_source_name == m_transfer_source_profile_name;
+    m_save_process_btn->Enable(using_initial_source);
     const bool initial_source_unsaved = using_initial_source &&
                                         configs_differ(m_transfer_saved_config, m_transfer_edited_config);
     const bool has_project_file = !m_transfer_project_file_name.empty();
@@ -2800,13 +2826,13 @@ void DiffPresetDialog::update_transfer_details()
                 project_snapshot = has_project_file;
                 identity.unsaved = initial_source_unsaved;
             } else {
-                preset = find_preset_by_name(*collection, selected_source_name);
+                preset = collection->find_preset(selected_source_name, false, true);
                 if (preset != nullptr)
                     snapshot = &preset->config;
             }
         } else if (!source && type == Preset::TYPE_PRINT) {
             identity.name = selected_target_name;
-            preset = find_preset_by_name(*collection, selected_target_name);
+            preset = collection->find_preset(selected_target_name, false, true);
             if (preset != nullptr)
                 snapshot = &preset->config;
         } else if (source) {
@@ -2824,13 +2850,13 @@ void DiffPresetDialog::update_transfer_details()
             identity.name = preset_identity_from_config(type, *snapshot);
             if (identity.name.empty())
                 identity.name = selected_preset.name;
-            preset = find_preset_by_name(*collection, identity.name);
+            preset = collection->find_preset(identity.name, false, true);
             if (preset == nullptr)
                 preset = &selected_preset;
         }
 
         if (preset == nullptr && !identity.name.empty())
-            preset = find_preset_by_name(*collection, identity.name);
+            preset = collection->find_preset(identity.name, false, true);
 
         const bool snapshot_differs = snapshot != nullptr && preset != nullptr && configs_differ(*snapshot, preset->config);
         identity.canonical_name = preset != nullptr ? preset->name : identity.name;
@@ -2879,7 +2905,7 @@ void DiffPresetDialog::update_transfer_tree()
         bottom_info = _L("One of the presets does not exist");
     } else {
         const std::string source_name = selected_transfer_source_profile_name();
-        const Preset *source_preset = source_name.empty() ? nullptr : find_preset_by_name(m_preset_bundle_left->prints, source_name);
+        const Preset *source_preset = source_name.empty() ? nullptr : m_preset_bundle_left->prints.find_preset(source_name, false, true);
         const DynamicPrintConfig *saved_config = &m_transfer_saved_config;
         const DynamicPrintConfig *edited_config = &m_transfer_edited_config;
         const DynamicPrintConfig *parent_config = m_has_transfer_parent_config ? &m_transfer_parent_config : nullptr;
@@ -2898,7 +2924,7 @@ void DiffPresetDialog::update_transfer_tree()
             *saved_config,
             *edited_config,
             parent_config,
-            &target_preset->config);
+            &target_preset->config, m_no_transfer_variant);
 
         const std::map<wxString, std::string>& category_icon_map = wxGetApp().get_tab(Preset::TYPE_PRINT)->get_category_icon_map();
         auto get_category_icon = [&category_icon_map](const wxString& key) {
@@ -2906,7 +2932,9 @@ void DiffPresetDialog::update_transfer_tree()
             return it != category_icon_map.end() ? it->second : std::string();
         };
 
-        auto append_group = [this, &index, &target_preset, &get_category_icon](
+        auto all_keys = transferable.unsaved_options;
+        all_keys.insert(all_keys.end(), transferable.system_default_options.begin(), transferable.system_default_options.end());
+        auto append_group = [this, &index, &target_preset, &get_category_icon, &all_keys](
                                 const std::string& group_id,
                                 const wxString& root_label,
                                 bool checked,
@@ -2929,18 +2957,25 @@ void DiffPresetDialog::update_transfer_tree()
 
             std::vector<TransferTreeRow> rows;
             rows.reserve(option_keys.size());
+            const ExtruderRowLabels nozzle_labels(Preset::TYPE_PRINT, source_config, all_keys);
 
             for (const std::string& opt_key : option_keys) {
                 const std::string lookup_key = get_pure_opt_key(opt_key);
                 int            variant_index = 0;
-                Search::Option option        = index.get_option(lookup_key, Preset::TYPE_PRINT, variant_index);
+                Search::Option option        = index.get_option(opt_key, Preset::TYPE_PRINT, variant_index);
                 if (get_pure_opt_key(option.opt_key()) != lookup_key)
                     option = index.get_option(opt_key, get_full_label(opt_key, source_config), Preset::TYPE_PRINT);
                 const bool found_option = get_pure_opt_key(option.opt_key()) == lookup_key;
                 const TransferTreeCategory tree_category = transfer_tree_category_for(option, found_option);
 
                 const wxString group = found_option && !wxString(option.group_local).IsEmpty() ? wxString(option.group_local) : _L("Settings");
-                const wxString label = found_option ? wxString(option.label_local) : from_u8(opt_key);
+                wxString label = found_option ? wxString(option.label_local) : from_u8(opt_key);
+                const auto hash = opt_key.find('#');
+                if (hash != std::string::npos && print_options_with_variant.count(lookup_key) != 0) {
+                    const auto row = nozzle_labels.row(opt_key, std::atoi(opt_key.c_str() + hash + 1));
+                    if (!row.nozzle.empty())
+                        label = format_wxstr(_L("%1% (%2%)"), label, row.nozzle);
+                }
                 std::string icon = get_category_icon(tree_category.icon_key);
                 if (icon.empty() && found_option)
                     icon = get_category_icon(option.category);

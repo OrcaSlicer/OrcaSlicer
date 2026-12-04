@@ -1,8 +1,11 @@
 #include "ProcessSettingsMerger.hpp"
 
+#include "Config.hpp"
+#include "Preset.hpp"
 #include "PrintConfig.hpp"
 
 #include <algorithm>
+#include <iterator>
 #include <set>
 #include <string>
 #include <utility>
@@ -11,25 +14,43 @@ namespace Slic3r {
 
 namespace {
 
-ProcessSettingsMerger::OptionKeys filter_keys_different_from_target(
-    ProcessSettingsMerger::OptionKeys keys,
-    const DynamicPrintConfig &source_settings,
-    const DynamicPrintConfig &target_settings)
+using OptionKeys = ProcessSettingsMerger::OptionKeys;
+
+bool same_option(const DynamicPrintConfig &source, const DynamicPrintConfig &target, const std::string &key)
 {
-    ProcessSettingsMerger::OptionKeys filtered;
-    for (const std::string &key : ProcessSettingsMerger::normalize_keys(std::move(keys))) {
-        if (!ProcessSettingsMerger::diff_keys(source_settings, target_settings, { key }).empty())
-            filtered.emplace_back(key);
-    }
-    return filtered;
+    const ConfigOption *left = source.option(key);
+    const ConfigOption *right = target.option(key);
+    return left == right || (left && right && *left == *right);
 }
 
-void remove_keys(ProcessSettingsMerger::OptionKeys &keys, const ProcessSettingsMerger::OptionKeys &keys_to_remove)
+OptionKeys transferable_differences(const DynamicPrintConfig &source, const DynamicPrintConfig &reference, bool no_transfer_variant)
 {
-    const std::set<std::string> remove_set(keys_to_remove.begin(), keys_to_remove.end());
-    keys.erase(std::remove_if(keys.begin(), keys.end(), [&remove_set](const std::string &key) {
-        return remove_set.find(key) != remove_set.end();
+    const bool skip_variants = no_transfer_variant ||
+        !same_option(source, reference, "print_extruder_variant") || !same_option(source, reference, "print_extruder_id");
+    OptionKeys keys = deep_diff(source, reference);
+    keys.erase(std::remove_if(keys.begin(), keys.end(), [&](const std::string &key) {
+        const auto hash = key.find('#');
+        const std::string name = key.substr(0, hash);
+        if (is_profile_metadata(name) || name == "print_extruder_variant" || name == "print_extruder_id")
+            return true;
+        if (!source.has(name) || !reference.has(name))
+            return true;
+        if (hash == std::string::npos)
+            return false;
+        if (skip_variants && print_options_with_variant.count(name) != 0)
+            return true;
+        // A transfer can replace an existing entry, but must never add a nozzle to the target.
+        const auto *target_vector = dynamic_cast<const ConfigOptionVectorBase *>(reference.option(name));
+        return target_vector == nullptr || std::stoul(key.substr(hash + 1)) >= target_vector->size();
     }), keys.end());
+    return ProcessSettingsMerger::normalize_keys(std::move(keys));
+}
+
+OptionKeys intersection(const OptionKeys &left, const OptionKeys &right)
+{
+    OptionKeys result;
+    std::set_intersection(left.begin(), left.end(), right.begin(), right.end(), std::back_inserter(result));
+    return result;
 }
 
 } // namespace
@@ -48,48 +69,20 @@ ProcessSettingsMerger::OptionKeys ProcessSettingsMerger::normalize_keys(OptionKe
     return keys;
 }
 
-ProcessSettingsMerger::OptionKeys ProcessSettingsMerger::diff_keys(const DynamicPrintConfig &source_settings, const DynamicPrintConfig &target_settings)
-{
-    return normalize_keys(target_settings.diff(source_settings));
-}
-
-ProcessSettingsMerger::OptionKeys ProcessSettingsMerger::diff_keys(
-    const DynamicPrintConfig &source_settings,
-    const DynamicPrintConfig &target_settings,
-    const OptionKeys &option_keys)
-{
-    DynamicPrintConfig merged = merge_settings(source_settings, target_settings, option_keys);
-    return normalize_keys(merged.diff(target_settings));
-}
-
-DynamicPrintConfig ProcessSettingsMerger::merge_settings(
-    const DynamicPrintConfig &source_settings,
-    const DynamicPrintConfig &target_settings,
-    const OptionKeys &option_keys)
-{
-    DynamicPrintConfig merged = target_settings;
-    const OptionKeys keys = normalize_keys(option_keys);
-    if (!keys.empty())
-        merged.apply_only(source_settings, keys, true);
-    return merged;
-}
-
 DynamicPrintConfig ProcessSettingsMerger::merge_settings(
     const DynamicPrintConfig &saved_settings,
     const DynamicPrintConfig &edited_settings,
     const DynamicPrintConfig &target_settings,
-    const TransferSelection &selection)
+    const TransferSelection &selection,
+    bool no_transfer_variant)
 {
     DynamicPrintConfig merged = target_settings;
-
-    const OptionKeys system_default_keys = normalize_keys(selection.system_default_options);
-    if (!system_default_keys.empty())
-        merged.apply_only(saved_settings, system_default_keys, true);
-
-    const OptionKeys unsaved_keys = normalize_keys(selection.unsaved_options);
-    if (!unsaved_keys.empty())
-        merged.apply_only(edited_settings, unsaved_keys, true);
-
+    auto apply = [&](const DynamicPrintConfig &source, const OptionKeys &selected) {
+        if (!selected.empty())
+            merged.apply_only(source, intersection(normalize_keys(selected), transferable_differences(source, merged, no_transfer_variant)));
+    };
+    apply(saved_settings, selection.system_default_options);
+    apply(edited_settings, selection.unsaved_options);
     return merged;
 }
 
@@ -97,31 +90,20 @@ ProcessSettingsMerger::TransferableSettings ProcessSettingsMerger::transferable_
     const DynamicPrintConfig &saved_settings,
     const DynamicPrintConfig &edited_settings,
     const DynamicPrintConfig *parent_settings,
-    const DynamicPrintConfig *target_settings)
+    const DynamicPrintConfig *target_settings,
+    bool no_transfer_variant)
 {
     TransferableSettings settings;
-    settings.unsaved_options = diff_keys(edited_settings, saved_settings);
+    settings.unsaved_options = transferable_differences(edited_settings, saved_settings, no_transfer_variant);
 
-    if (target_settings != nullptr)
-        settings.system_default_options = diff_keys(saved_settings, *target_settings);
-    else if (parent_settings != nullptr)
-        settings.system_default_options = diff_keys(saved_settings, *parent_settings);
-
-    remove_keys(settings.system_default_options, settings.unsaved_options);
-
-    if (target_settings != nullptr) {
-        settings.unsaved_options = filter_keys_different_from_target(
-            std::move(settings.unsaved_options),
-            edited_settings,
-            *target_settings);
-        settings.system_default_options = filter_keys_different_from_target(
-            std::move(settings.system_default_options),
-            saved_settings,
-            *target_settings);
+    const DynamicPrintConfig *reference = target_settings ? target_settings : parent_settings;
+    if (reference) {
+        const OptionKeys saved = transferable_differences(saved_settings, *reference, no_transfer_variant);
+        std::set_difference(saved.begin(), saved.end(), settings.unsaved_options.begin(), settings.unsaved_options.end(),
+                            std::back_inserter(settings.system_default_options));
     }
-
-    settings.unsaved_options = normalize_keys(std::move(settings.unsaved_options));
-    settings.system_default_options = normalize_keys(std::move(settings.system_default_options));
+    if (target_settings)
+        settings.unsaved_options = intersection(settings.unsaved_options, transferable_differences(edited_settings, *target_settings, no_transfer_variant));
     return settings;
 }
 
