@@ -8238,6 +8238,8 @@ bool Tab::tree_sel_change_delayed(wxCommandEvent& event)
     // to avoid repeatedly destroying and recreating native HWND controls.
     Page *outgoing = m_active_page;
     const bool reuse = this == wxGetApp().get_tab(Preset::TYPE_PRINT) && outgoing != nullptr && page != nullptr;
+    const bool had_built_groups = reuse && std::any_of(page->m_optgroups.begin(), page->m_optgroups.end(),
+        [](const auto &group) { return group->is_activated(); });
 #endif
     m_active_page = page;
     update_variant_sizer_visibility();
@@ -8268,12 +8270,9 @@ bool Tab::tree_sel_change_delayed(wxCommandEvent& event)
             for (auto &group : outgoing->m_optgroups)
                 if (group->sizer)
                     outgoing->vsizer()->Show(group->sizer, false);
-            if (!page->build_pending()) {
-                for (auto &group : page->m_optgroups)
-                    if (group->sizer)
-                        page->vsizer()->Show(group->sizer, true);
-                page->reload_config();
-            }
+            for (auto &group : page->m_optgroups)
+                if (group->sizer)
+                    page->vsizer()->Show(group->sizer, true);
             m_page_view->Scroll(0, 0);
         } else
 #endif
@@ -8282,8 +8281,15 @@ bool Tab::tree_sel_change_delayed(wxCommandEvent& event)
         throw_if_canceled();
 
         //BBS: GUI refactor
-        if (wxGetApp().mainframe!=nullptr && wxGetApp().mainframe->is_active_and_shown_tab(m_parent))
+        if (wxGetApp().mainframe!=nullptr && wxGetApp().mainframe->is_active_and_shown_tab(m_parent)) {
             activate_selected_page(throw_if_canceled);
+#ifdef __WXMSW__
+            // Reload cached controls after activate_selected_page() so toggle_options() updates
+            // dynamic choice lists (e.g. support_style, brim_type, wipe_tower_wall_type) first.
+            if (had_built_groups)
+                page->reload_config();
+#endif
+        }
 
         #ifdef __linux__
             no_updates.reset(nullptr);
