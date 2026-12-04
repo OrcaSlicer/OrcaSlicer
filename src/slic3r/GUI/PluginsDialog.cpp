@@ -664,7 +664,6 @@ nlohmann::json PluginsDialog::localized_strings() const
         {"sort_by_name", _u8L("Sort by name")},
         {"name", _u8L("Name")},
         {"sort_by_version", _u8L("Sort by version")},
-        {"plugin_version", _u8L("Plugin Version")},
         {"sort_by_source", _u8L("Sort by source")},
         {"source", _u8L("Source")},
         {"sort_by_status", _u8L("Sort by status")},
