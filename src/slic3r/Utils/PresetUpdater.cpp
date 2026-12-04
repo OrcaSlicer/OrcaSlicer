@@ -209,6 +209,23 @@ struct Updates
 
 static bool reload_configs_update_gui();
 
+// Orca: whether the bundle for `vendor_name` is meant for this user.
+// A vendor only appears in AppConfig::vendors() once one of its printer models
+// has been selected, so an unlisted vendor is not in use and its cache must not
+// prompt. The two Orca bundles are never selected that way but are always
+// needed. `explicitly_allowed` carries vendors the user has just confirmed in
+// check_new_vendors(); they are installed before any of their printers is
+// selected, so they cannot be enabled yet.
+static bool is_vendor_wanted(const AppConfig::VendorMap &enabled_vendors,
+                             const std::set<std::string> &explicitly_allowed,
+                             const std::string &vendor_name)
+{
+    return vendor_name == PresetBundle::ORCA_DEFAULT_BUNDLE
+        || vendor_name == PresetBundle::ORCA_FILAMENT_LIBRARY
+        || enabled_vendors.find(vendor_name) != enabled_vendors.end()
+        || explicitly_allowed.find(vendor_name) != explicitly_allowed.end();
+}
+
 
 wxDEFINE_EVENT(EVT_SLIC3R_VERSION_ONLINE, wxCommandEvent);
 wxDEFINE_EVENT(EVT_SLIC3R_EXPERIMENTAL_VERSION_ONLINE, wxCommandEvent);
@@ -226,7 +243,7 @@ struct PresetUpdater::priv
 	fs::path rsrc_path;
 	fs::path vendor_path;
 
-	bool cancel;
+	std::atomic<bool> cancel;
 	std::thread thread;
 
 	bool has_waiting_updates { false };
@@ -267,7 +284,7 @@ struct PresetUpdater::priv
     void check_new_vendors(const std::set<std::string>& system_vendors,
                             std::function<void(std::vector<std::string>, bool)> callback);
     void sync_tooltip(std::string http_url, std::string language);
-    void sync_plugins(std::string http_url, std::string plugin_version);
+    void sync_plugins(std::string http_url, std::string plugin_version, bool is_arm64, bool use_legacy_plugin);
     void sync_printer_config(std::string http_url);
     bool get_cached_plugins_version(std::string &cached_version, bool& force);
 
@@ -275,7 +292,8 @@ struct PresetUpdater::priv
 	bool install_bundles_rsrc(const std::vector<std::string>& bundles, bool snapshot) const;
 	void check_installed_vendor_profiles() const;
     Updates get_printer_config_updates(bool update = false) const;
-	Updates get_config_updates(const Semver& old_slic3r_version) const;
+	Updates get_config_updates(const Semver& old_slic3r_version,
+	                           const std::set<std::string>& explicitly_allowed_vendors = {}) const;
 	bool perform_updates(Updates &&updates, bool snapshot = true) const;
 	void set_waiting_updates(Updates u);
 };
@@ -303,7 +321,9 @@ void PresetUpdater::priv::set_download_prefs(AppConfig *app_config)
 	version_check_url = app_config->version_check_url();
 
 	auto profile_update_url = app_config->profile_update_url();
-	if (!profile_update_url.empty() && app_config->get_bool("enable_ota"))
+	// Dev builds keep the profiles from their own source tree; an over-the-air bundle would replace them.
+	const bool dev_build = boost::algorithm::icontains(std::string(SoftFever_VERSION), "dev");
+	if (!profile_update_url.empty() && !dev_build)
 		enabled_config_update = true;
 	else
 		enabled_config_update = false;
@@ -844,13 +864,15 @@ bool PresetUpdater::priv::get_cached_plugins_version(std::string& cached_version
     return has_plugins;
 }
 
-void PresetUpdater::priv::sync_plugins(std::string http_url, std::string plugin_version)
+void PresetUpdater::priv::sync_plugins(std::string http_url, std::string plugin_version, bool is_arm64, bool use_legacy_plugin)
 {
+    if (cancel) return;
+
     if (plugin_version == "00.00.00.00") {
         BOOST_LOG_TRIVIAL(info) << "non need to sync plugins for there is no plugins currently.";
         return;
     }
-    std::string curr_version = GUI::wxGetApp().use_legacy_network_plugin() ? BAMBU_NETWORK_AGENT_VERSION_LEGACY : get_latest_network_version();
+    std::string curr_version = use_legacy_plugin ? BAMBU_NETWORK_AGENT_VERSION_LEGACY : get_latest_network_version();
     std::string using_version = curr_version.substr(0, 9) + "00";
     auto cache_plugin_folder = cache_path / "plugins";
 
@@ -911,7 +933,7 @@ void PresetUpdater::priv::sync_plugins(std::string http_url, std::string plugin_
     }
 
 #if defined(__WINDOWS__)
-    if (GUI::wxGetApp().is_running_on_arm64() && !GUI::wxGetApp().use_legacy_network_plugin()) {
+    if (is_arm64 && !use_legacy_plugin) {
         //set to arm64 for plugins
         std::map<std::string, std::string> current_headers = Slic3r::Http::get_extra_headers();
         current_headers["X-BBL-OS-Type"] = "windows_arm";
@@ -931,7 +953,7 @@ void PresetUpdater::priv::sync_plugins(std::string http_url, std::string plugin_
         BOOST_LOG_TRIVIAL(warning) << format("[Orca Updater] sync_plugins: %1%", e.what());
     }
 #if defined(__WINDOWS__)
-    if (GUI::wxGetApp().is_running_on_arm64() && !GUI::wxGetApp().use_legacy_network_plugin()) {
+    if (is_arm64 && !use_legacy_plugin) {
         //set back
         std::map<std::string, std::string> current_headers = Slic3r::Http::get_extra_headers();
         current_headers["X-BBL-OS-Type"] = "windows";
@@ -940,6 +962,9 @@ void PresetUpdater::priv::sync_plugins(std::string http_url, std::string plugin_
         BOOST_LOG_TRIVIAL(info) << boost::format("set X-BBL-OS-Type back to windows");
     }
 #endif
+
+    // the app may be shutting down, so don't touch the GUI
+    if (cancel) return;
 
     bool result = get_cached_plugins_version(cached_version, force_upgrade);
     if (result) {
@@ -1019,6 +1044,7 @@ void PresetUpdater::priv::sync_printer_config(std::string http_url)
             result = true;
         }
     } catch (...) {}
+    if (cancel) return;
     if (result) {
         BOOST_LOG_TRIVIAL(info) << format("[Orca Updater] found new printer config: %1%, prompt to update", cached_version);
         waiting_printer_updates = get_printer_config_updates(true);
@@ -1058,11 +1084,7 @@ void PresetUpdater::priv::check_installed_vendor_profiles() const
     // A vendor is named by its profile or, where the build ships preset caches
     // instead of the raw profile JSONs, by its cache alone.
     for (const std::string &vendor_name : vendor_names_in(rsrc_path)) {
-        // enabled_vendors lists the vendors whose printer models the user picked, and
-        // neither of these two is ever in it.
-        const auto is_vendor_enabled = (vendor_name == PresetBundle::ORCA_DEFAULT_BUNDLE)
-                                       || (vendor_name == PresetBundle::ORCA_FILAMENT_LIBRARY)
-                                       || (enabled_vendors.find(vendor_name) != enabled_vendors.end());
+        const auto is_vendor_enabled = is_vendor_wanted(enabled_vendors, {}, vendor_name);
         if (is_vendor_installed(vendor_name)) {
             if (is_vendor_enabled) {
                 // Orca: whichever form of the vendor resources ships at the newer
@@ -1143,7 +1165,8 @@ Updates PresetUpdater::priv::get_printer_config_updates(bool update) const
 // Version of slic3r that was running the last time and which was read out from PrusaSlicer.ini is provided
 // as a parameter.
 // Orca: OTA profile updates should be loacated in ota/profiles folder
-Updates PresetUpdater::priv::get_config_updates(const Semver &old_slic3r_version) const
+Updates PresetUpdater::priv::get_config_updates(const Semver &old_slic3r_version,
+                                               const std::set<std::string> &explicitly_allowed_vendors) const
 {
 	Updates updates;
 
@@ -1151,6 +1174,8 @@ Updates PresetUpdater::priv::get_config_updates(const Semver &old_slic3r_version
     auto cache_profile_path =  cache_path / "profiles";
     if (!fs::exists(cache_profile_path))
         return updates;
+
+	const auto &enabled_vendors = GUI::wxGetApp().app_config->vendors();
 
 	// Orca (PR #130): vendor changelogs are captured in memory during
 	// sync_vendor_config()/check_new_vendors(), not written beside the cache.
@@ -1168,6 +1193,11 @@ Updates PresetUpdater::priv::get_config_updates(const Semver &old_slic3r_version
 			continue;
 
 		const std::string vendor_name = path.stem().string();
+		if (!is_vendor_wanted(enabled_vendors, explicitly_allowed_vendors, vendor_name)) {
+			BOOST_LOG_TRIVIAL(info) << "[Orca Updater]:ignoring cached update for " << vendor_name
+			                        << ": the vendor is not enabled";
+			continue;
+		}
 		auto print_in_cache = (cache_profile_path / vendor_name / PRESET_PRINT_NAME);
 		auto filament_in_cache = (cache_profile_path / vendor_name / PRESET_FILAMENT_NAME);
 		auto machine_in_cache = (cache_profile_path / vendor_name / PRESET_PRINTER_NAME);
@@ -1334,6 +1364,11 @@ PresetUpdater::PresetUpdater() :
 
 PresetUpdater::~PresetUpdater()
 {
+	this->stop();
+}
+
+void PresetUpdater::stop()
+{
 	if (p && p->thread.joinable()) {
 		// This will stop transfers being done by the thread, if any.
 		// Cancelling takes some time, but should complete soon enough.
@@ -1355,15 +1390,23 @@ void PresetUpdater::sync(std::string http_url, std::string language, std::string
 	//p->set_download_prefs(GUI::wxGetApp().app_config);
 	if (!p->enabled_version_check && !p->enabled_config_update) { return; }
 
-	p->thread = std::thread([this, http_url, language, plugin_version]() {
+	// read on the main thread, wxGetApp() is null during shutdown
+	bool is_arm64 = false;
+#if defined(__WINDOWS__)
+	is_arm64 = GUI::wxGetApp().is_running_on_arm64();
+#endif
+	const bool use_legacy_plugin = GUI::wxGetApp().use_legacy_network_plugin();
+	p->thread = std::thread([this, http_url, language, plugin_version, is_arm64, use_legacy_plugin]() {
 		try {
 			this->p->sync_version();
 			if (p->cancel)
 				return;
 			// Vendor profile updates are triggered by check_vendor_update()
 			// after the startup printer preset has been restored.
-            this->p->sync_plugins(http_url, plugin_version);
+            this->p->sync_plugins(http_url, plugin_version, is_arm64, use_legacy_plugin);
             this->p->sync_printer_config(http_url);
+            if (p->cancel)
+                return;
             // Orca (PR #130): the filament library is always installed, so refresh it
             // from the updater on every startup sync rather than deferring to check_vendor_update().
             this->p->sync_vendor_config(PresetBundle::ORCA_FILAMENT_LIBRARY);
@@ -1383,6 +1426,9 @@ void PresetUpdater::check_vendor_update(const std::string& vendor_id)
 {
     if (!p->enabled_config_update) return;
     if (vendor_id.empty()) return;
+    // Stealth mode can be switched off mid-session, so it is checked before the vendor is marked
+    // as checked: the next printer change after that still queries the server.
+    if (GUI::wxGetApp().app_config->get_stealth_mode()) return;
 
     if (!p->checked_vendors.insert(vendor_id).second)
         return;
@@ -1640,12 +1686,14 @@ void PresetUpdater::priv::check_new_vendors(const std::set<std::string>& system_
                     // into data_dir()/system.
                     GUI::wxGetApp().CallAfter([this, new_vendor_ids] {
                         AppConfig* app_config = GUI::wxGetApp().app_config;
-                        Updates    updates    = get_config_updates(app_config->orig_version());
 
                         // Only install the vendors just confirmed; leave any other unrelated
                         // pending cached update (from a background sync_vendor_config()) alone,
-                        // still gated behind its own notification/confirmation.
+                        // still gated behind its own notification/confirmation. The confirmed
+                        // ids are passed in because a new vendor is not enabled yet and would
+                        // otherwise be filtered out of the ordinary update scan.
                         std::set<std::string> confirmed(new_vendor_ids.begin(), new_vendor_ids.end());
+                        Updates    updates    = get_config_updates(app_config->orig_version(), confirmed);
                         Updates                filtered;
                         for (auto& update : updates.updates)
                             if (confirmed.count(update.vendor))

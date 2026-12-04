@@ -392,6 +392,194 @@ TEST_CASE("Printer extruder count tolerates missing nozzle diameter", "[Preset][
     CHECK(bundle.get_printer_extruder_count() == 2);
 }
 
+// A filament slot is not a tool: a printer may run fewer materials than it has extruders (an
+// unused tool) or more (several materials feeding one path). Only an empty list is seeded, so a
+// saved or imported list of any positive length survives a printer change unchanged.
+TEST_CASE("Filament slots are independent of the printer's extruder count", "[Preset][Bundle]")
+{
+    PresetBundle        bundle;
+    DynamicPrintConfig &printer_config = bundle.printers.get_edited_preset().config;
+    printer_config.option<ConfigOptionFloats>("nozzle_diameter", true)->values = {0.4, 0.4, 0.4};
+    printer_config.option<ConfigOptionBool>("single_extruder_multi_material", true)->value = false;
+    add_inmemory_preset(bundle.filaments, "My PLA");
+
+    SECTION("fewer slots than extruders are kept") {
+        bundle.filament_presets.assign(2, "My PLA");
+        bundle.update_filament_count();
+        bundle.update_multi_material_filament_presets();
+        CHECK(bundle.filament_presets.size() == 2);
+    }
+    SECTION("more slots than extruders are kept") {
+        bundle.filament_presets.assign(5, "My PLA");
+        bundle.update_filament_count();
+        bundle.update_multi_material_filament_presets();
+        CHECK(bundle.filament_presets.size() == 5);
+    }
+    SECTION("an empty list is seeded with one usable slot") {
+        bundle.filament_presets.clear();
+        bundle.update_filament_count();
+        REQUIRE(bundle.filament_presets.size() == 1);
+        CHECK(bundle.filaments.find_preset(bundle.filament_presets.front(), false) != nullptr);
+    }
+}
+
+TEST_CASE("A preset bundle builds its full config before its presets load", "[Preset][Bundle][Regression]")
+{
+    PresetBundle bundle;
+    REQUIRE(bundle.filament_presets.empty());
+    bundle.filaments.get_edited_preset().config.set_key_value("filament_type", new ConfigOptionStrings({ "PETG" }));
+
+    const DynamicPrintConfig config = bundle.full_config();
+
+    REQUIRE(config.has("filament_type"));
+    CHECK(config.option<ConfigOptionStrings>("filament_type")->values == std::vector<std::string>{ "PETG" });
+}
+
+// A per-variant key that no profile in the chain sets keeps the length of the one-nozzle root. The
+// inherited printer must still have a value for every variant in its own variant list.
+TEST_CASE("An inherited printer's per-variant values cover every variant it lists", "[Preset][Bundle][Regression]")
+{
+    ScopedTemporaryDir dir;
+    const fs::path     root    = dir.path() / "profiles";
+    const fs::path     machine = root / "Acme" / "machine";
+    fs::create_directories(machine);
+    std::ofstream((root / "Acme.json").string())
+        << R"({"version":"1.0.0","name":"Acme",)"
+        << R"("machine_model_list":[{"name":"Acme One","sub_path":"machine/model.json"}],"machine_list":[)"
+        << R"({"name":"fdm_acme_root","sub_path":"machine/root.json"},)"
+        << R"({"name":"fdm_acme_common","sub_path":"machine/common.json"},)"
+        << R"({"name":"Acme Printer","sub_path":"machine/printer.json"}]})";
+    std::ofstream((machine / "model.json").string())
+        << R"({"type":"machine_model","name":"Acme One","nozzle_diameter":"0.4"})";
+    std::ofstream((machine / "root.json").string())
+        << R"({"type":"machine","name":"fdm_acme_root","from":"system","instantiation":"false","nozzle_diameter":["0.4"]})";
+    std::ofstream((machine / "common.json").string())
+        << R"({"type":"machine","name":"fdm_acme_common","from":"system","instantiation":"false","inherits":"fdm_acme_root",)"
+        << R"("nozzle_diameter":["0.4","0.4"],"extruder_type":["Direct Drive","Direct Drive"],)"
+        << R"("extruder_variant_list":["Direct Drive Standard,Direct Drive High Flow","Direct Drive Standard,Direct Drive High Flow"],)"
+        << R"("printer_extruder_id":["1","1","2","2"],)"
+        << R"("printer_extruder_variant":["Direct Drive Standard","Direct Drive High Flow","Direct Drive Standard","Direct Drive High Flow"]})";
+    std::ofstream((machine / "printer.json").string())
+        << R"({"type":"machine","name":"Acme Printer","from":"system","instantiation":"true","inherits":"fdm_acme_common",)"
+        << R"("printer_model":"Acme One","printer_variant":"0.4"})";
+
+    PresetBundle bundle;
+    REQUIRE_NOTHROW(bundle.load_vendor_configs_from_json(root.string(), "Acme", PresetBundle::LoadSystem,
+                                                         ForwardCompatibilitySubstitutionRule::EnableSilent));
+
+    const Preset *printer = bundle.printers.find_preset("Acme Printer");
+    REQUIRE(printer != nullptr);
+    const size_t variant_count = printer->config.option<ConfigOptionStrings>("printer_extruder_variant")->values.size();
+    REQUIRE(variant_count > 1);
+    CHECK(printer->config.option<ConfigOptionFloats>("travel_slope")->values.size() == variant_count);
+}
+
+namespace {
+// A receiver with the given extruder numbers and variant list. nozzles holds the NozzleVolumeType in use on each extruder.
+void set_receiver_layout(DynamicPrintConfig &printer, DynamicPrintConfig &project, const std::vector<int> &ids,
+                         const std::vector<std::string> &variants, const std::vector<int> &nozzles)
+{
+    printer.set_key_value("nozzle_diameter", new ConfigOptionFloats(std::vector<double>(nozzles.size(), 0.4)));
+    printer.set_key_value("extruder_type", new ConfigOptionEnumsGeneric(std::vector<int>(nozzles.size(), etDirectDrive)));
+    printer.set_key_value("printer_extruder_id", new ConfigOptionInts(ids));
+    printer.set_key_value("printer_extruder_variant", new ConfigOptionStrings(variants));
+    project.set_key_value("nozzle_volume_type", new ConfigOptionEnumsGeneric(nozzles));
+}
+
+const std::vector<std::string> h2c_variants = {"Direct Drive Standard", "Direct Drive High Flow", "Direct Drive E3D High Flow",
+                                               "Direct Drive Standard", "Direct Drive High Flow"};
+const std::vector<int> h2c_ids = {1, 1, 1, 2, 2};
+} // namespace
+
+// The author's right Standard nozzle (index 3) lands on the receiver's extruder 2, whichever index that
+// extruder has in the receiver's own layout.
+TEST_CASE("A published printer key lands on the receiver's extruder with the same number", "[Preset][Bundle]")
+{
+    DynamicPrintConfig printer, project;
+    set_receiver_layout(printer, project, {1, 1, 2, 2, 3, 3, 4, 4},
+                        {"Direct Drive Standard", "Direct Drive High Flow", "Direct Drive Standard", "Direct Drive High Flow",
+                         "Direct Drive Standard", "Direct Drive High Flow", "Direct Drive Standard", "Direct Drive High Flow"},
+                        {nvtStandard, nvtStandard, nvtStandard, nvtStandard});
+    const PublishedExtruderLayout author{h2c_ids, h2c_variants};
+
+    CHECK(resolve_published_extruder_slot(author, 0, printer, project) == 0);
+    CHECK(resolve_published_extruder_slot(author, 3, printer, project) == 2);
+}
+
+TEST_CASE("A published printer key skips when the receiver's extruder runs the other nozzle type", "[Preset][Bundle]")
+{
+    DynamicPrintConfig printer, project;
+    set_receiver_layout(printer, project, {1, 1, 2, 2, 3, 3, 4, 4},
+                        {"Direct Drive Standard", "Direct Drive High Flow", "Direct Drive Standard", "Direct Drive High Flow",
+                         "Direct Drive Standard", "Direct Drive High Flow", "Direct Drive Standard", "Direct Drive High Flow"},
+                        {nvtStandard, nvtHighFlow, nvtStandard, nvtStandard});
+    const PublishedExtruderLayout author{h2c_ids, h2c_variants};
+
+    CHECK(resolve_published_extruder_slot(author, 3, printer, project) == -1);
+    CHECK(resolve_published_extruder_slot(author, 4, printer, project) == 3);
+}
+
+TEST_CASE("A published printer key lands on the extruder with its own number on a one-variant-per-extruder receiver", "[Preset][Bundle]")
+{
+    DynamicPrintConfig printer, project;
+    set_receiver_layout(printer, project, {1, 2, 3, 4},
+                        {"Direct Drive Standard", "Direct Drive Standard", "Direct Drive Standard", "Direct Drive Standard"},
+                        {nvtStandard, nvtStandard, nvtStandard, nvtStandard});
+    const PublishedExtruderLayout author{h2c_ids, h2c_variants};
+
+    CHECK(resolve_published_extruder_slot(author, 0, printer, project) == 0);
+    CHECK(resolve_published_extruder_slot(author, 3, printer, project) == 1);
+}
+
+TEST_CASE("A published printer key is skipped when the receiver has no extruder with its number", "[Preset][Bundle]")
+{
+    DynamicPrintConfig printer, project;
+    set_receiver_layout(printer, project, {1}, {"Direct Drive Standard"}, {nvtStandard});
+    const PublishedExtruderLayout author{h2c_ids, h2c_variants};
+
+    CHECK(resolve_published_extruder_slot(author, 0, printer, project) == 0);
+    CHECK(resolve_published_extruder_slot(author, 3, printer, project) == -1);
+}
+
+TEST_CASE("A published printer key is skipped when the receiver's extruder does not offer its nozzle type", "[Preset][Bundle]")
+{
+    DynamicPrintConfig printer, project;
+    set_receiver_layout(printer, project, {1, 1, 2, 2},
+                        {"Direct Drive Standard", "Direct Drive High Flow", "Direct Drive Standard", "Direct Drive High Flow"},
+                        {nvtStandard, nvtStandard});
+    const PublishedExtruderLayout author{h2c_ids, h2c_variants};
+
+    CHECK(resolve_published_extruder_slot(author, 2, printer, project) == -1);
+}
+
+// The process layout is resolved against the receiver's print_extruder_id / print_extruder_variant.
+TEST_CASE("A published process key lands on the receiver's extruder with the same number", "[Preset][Bundle]")
+{
+    DynamicPrintConfig printer, project, process;
+    set_receiver_layout(printer, project, {1, 2}, {"Direct Drive Standard", "Direct Drive Standard"}, {nvtStandard, nvtStandard});
+    process.set_key_value("print_extruder_id", new ConfigOptionInts({1, 1, 2, 2}));
+    process.set_key_value("print_extruder_variant",
+                          new ConfigOptionStrings({"Direct Drive Standard", "Direct Drive High Flow", "Direct Drive Standard", "Direct Drive High Flow"}));
+    const PublishedExtruderLayout author{{1, 1, 2, 2},
+                                         {"Direct Drive Standard", "Direct Drive High Flow", "Direct Drive Standard", "Direct Drive High Flow"}};
+
+    CHECK(resolve_published_extruder_slot(author, 2, printer, project, process, "print_extruder_id", "print_extruder_variant") == 2);
+    CHECK(resolve_published_extruder_slot(author, 1, printer, project, process, "print_extruder_id", "print_extruder_variant") == -1);
+}
+
+TEST_CASE("A published process key is skipped when the receiver has no extruder with its number", "[Preset][Bundle]")
+{
+    DynamicPrintConfig printer, project, process;
+    set_receiver_layout(printer, project, {1}, {"Direct Drive Standard"}, {nvtStandard});
+    process.set_key_value("print_extruder_id", new ConfigOptionInts({1, 1, 2, 2}));
+    process.set_key_value("print_extruder_variant",
+                          new ConfigOptionStrings({"Direct Drive Standard", "Direct Drive High Flow", "Direct Drive Standard", "Direct Drive High Flow"}));
+    const PublishedExtruderLayout author{{1, 1, 2, 2},
+                                         {"Direct Drive Standard", "Direct Drive High Flow", "Direct Drive Standard", "Direct Drive High Flow"}};
+
+    CHECK(resolve_published_extruder_slot(author, 2, printer, project, process, "print_extruder_id", "print_extruder_variant") == -1);
+}
+
 TEST_CASE("Reloading one local bundle preserves unrelated and modified presets", "[Preset][Bundle]")
 {
     using Catch::Matchers::WithinAbs;
@@ -740,7 +928,8 @@ TEST_CASE("Local reload reconciles filament slots and purge volumes while retain
 {
     LocalReloadFixture f;
     DynamicPrintConfig printer_config(f.bundle.printers.get_selected_preset().config);
-    // A tool changer, whose filament slots follow its nozzle count.
+    // A two-nozzle tool changer that carries a single material slot: the slot count is
+    // independent of the nozzle count, so reloading must not pad the list to two.
     printer_config.option<ConfigOptionFloats>("nozzle_diameter")->values = {0.4, 0.4};
     printer_config.option<ConfigOptionBool>("single_extruder_multi_material", true)->value = false;
     write_preset_with_inherits(printer_config, f.directory / PRESET_PRINTER_NAME / "Printer.json", "Printer", "");
@@ -751,11 +940,11 @@ TEST_CASE("Local reload reconciles filament slots and purge volumes while retain
     const ConfigOption* colour                                                         = f.bundle.project_config.option("filament_colour");
 
     REQUIRE(f.bundle.reload_local_bundle("", f.id, &f.error));
-    CHECK(f.bundle.filament_presets == std::vector<std::string>{f.prefix + "Filament", f.prefix + "Filament"});
+    CHECK(f.bundle.filament_presets == std::vector<std::string>{f.prefix + "Filament"});
     check_double_vector(f.bundle.project_config.option<ConfigOptionFloats>("flush_multiplier")->values, {0.75, 1.});
-    check_double_vector(f.bundle.project_config.option<ConfigOptionFloats>("flush_volumes_vector")->values, {111., 222., 111., 222.});
-    check_double_vector(f.bundle.project_config.option<ConfigOptionFloats>("flush_volumes_matrix")->values,
-                        {0., 333., 333., 0., 0., 333., 333., 0.});
+    check_double_vector(f.bundle.project_config.option<ConfigOptionFloats>("flush_volumes_vector")->values, {111., 222.});
+    // One material across two nozzles: a 1x1 purge matrix per nozzle.
+    check_double_vector(f.bundle.project_config.option<ConfigOptionFloats>("flush_volumes_matrix")->values, {0., 0.});
     CHECK(f.bundle.project_config.option("filament_colour") == colour);
     CHECK(f.bundle.project_config.option<ConfigOptionStrings>("filament_colour")->values == std::vector<std::string>{"#123456"});
 }
@@ -832,29 +1021,74 @@ TEST_CASE("Selected printer uses its default or saved bed type", "[Preset][Bundl
     app_config.set("curr_bed_type", std::to_string(static_cast<int>(btPTE)));
     PresetBundle::PresetPreferences preferred_selection;
     BedType expected_bed_type;
+    const auto check_bed_type = [&]() {
+        bundle.load_selections(app_config, preferred_selection);
+        bundle.export_selections(app_config);
+
+        CHECK(bundle.project_config.opt_enum<BedType>("curr_bed_type") == expected_bed_type);
+        CHECK(app_config.get_printer_setting("Test Printer", "curr_bed_type") == std::to_string(static_cast<int>(expected_bed_type)));
+    };
 
     SECTION("New printer uses its symbolic default") {
         expected_bed_type = btEP;
         preferred_selection = {"TEST-MODEL", "0.4"};
+        check_bed_type();
     }
     SECTION("Re-enabled printer uses its saved selection") {
         expected_bed_type = btPC;
         preferred_selection = {"TEST-MODEL", "0.4"};
         app_config.set_printer_setting("Test Printer", "curr_bed_type",
                                        std::to_string(static_cast<int>(expected_bed_type)));
+        check_bed_type();
     }
     SECTION("Existing printer keeps its saved selection after presets reload") {
         expected_bed_type = btPCT;
         app_config.set("presets", PRESET_PRINTER_NAME, "Test Printer");
         app_config.set_printer_setting("Test Printer", "curr_bed_type",
                                        std::to_string(static_cast<int>(expected_bed_type)));
+        check_bed_type();
     }
+}
 
-    bundle.load_selections(app_config, preferred_selection);
-    bundle.export_selections(app_config);
+TEST_CASE("Installed slot filaments keep their slots when selections reload", "[Preset][Bundle]")
+{
+    VendorProfile vendor("TestVendor");
+    // A printer and two system filaments, as the vendor profiles load them.
+    auto add_presets = [&vendor](PresetBundle& bundle) {
+        add_inmemory_preset(bundle.printers, "Test Printer");
+        for (const char* name : {"Filament A", "Filament B"}) {
+            Preset& filament   = add_inmemory_preset(bundle.filaments, name);
+            filament.is_system = true;
+            filament.vendor    = &vendor;
+        }
+    };
 
-    CHECK(bundle.project_config.opt_enum<BedType>("curr_bed_type") == expected_bed_type);
-    CHECK(app_config.get_printer_setting("Test Printer", "curr_bed_type") == std::to_string(static_cast<int>(expected_bed_type)));
+    // Only A is installed, and the printer's slots hold A and B, as an AMS sync leaves them.
+    AppConfig app_config;
+    app_config.set(AppConfig::SECTION_FILAMENTS, "Filament A", "true");
+    app_config.set("presets", PRESET_PRINTER_NAME, "Test Printer");
+    app_config.set_printer_setting("Test Printer", PRESET_FILAMENT_NAME, "Filament A");
+    app_config.set_printer_setting("Test Printer", "filament_01", "Filament B");
+    const std::vector<std::string> slots{"Filament A", "Filament B"};
+
+    PresetBundle uninstalled;
+    add_presets(uninstalled);
+    uninstalled.load_selections(app_config);
+    CHECK(uninstalled.filament_presets == std::vector<std::string>{"Filament A", "Filament A"});
+
+    PresetBundle synced;
+    add_presets(synced);
+    synced.load_selections(app_config);
+    synced.filament_presets = slots;
+    synced.install_slot_filaments(app_config);
+    CHECK(app_config.get(AppConfig::SECTION_FILAMENTS, "Filament B") == "true");
+    synced.export_selections(app_config);
+
+    // A restart knows only what the config holds.
+    PresetBundle restarted;
+    add_presets(restarted);
+    restarted.load_selections(app_config);
+    CHECK(restarted.filament_presets == slots);
 }
 
 TEST_CASE("A directory of user presets loads with each one resolved against its parent", "[Preset][Bundle]")
@@ -885,6 +1119,63 @@ TEST_CASE("A directory of user presets loads with each one resolved against its 
         CHECK(child->loaded);
         REQUIRE(child->config.option<ConfigOptionFloat>("layer_height") != nullptr);
         CHECK_THAT(child->config.opt_float("layer_height"), Catch::Matchers::WithinAbs(0.24, 1e-9));
+    }
+}
+
+TEST_CASE("A user printer with more extruders than its parent keeps every extruder's values on load", "[Preset][Bundle]")
+{
+    ScopedTemporaryDir temp_dir;
+    PresetCollection   printers(Preset::TYPE_PRINTER, Preset::printer_options(),
+                                static_cast<const PrintRegionConfig &>(FullPrintConfig::defaults()));
+
+    // A system printer with four extruders.
+    Preset &parent = add_inmemory_preset(printers, "Parent Printer");
+    parent.config.set_key_value("single_extruder_multi_material", new ConfigOptionBool(false));
+    parent.config.set_deserialize_strict("nozzle_diameter", "0.4,0.4,0.4,0.4");
+    parent.config.set_num_extruders(4);
+    parent.config.set_deserialize_strict("retract_length_toolchange", "10,10,10,10");
+    parent.config.set_deserialize_strict("nozzle_volume", "107,107,107,107");
+    parent.is_system = true;
+
+    const auto check_child = [&printers]() {
+        const Preset *child = printers.find_preset("User Printer");
+        REQUIRE(child != nullptr);
+        CHECK(child->config.opt_serialize("retract_length_toolchange") == "1,2,3,4,5");
+        CHECK(child->config.opt_serialize("nozzle_volume") == "107,107,107,107,143");
+    };
+
+    // A user printer adding a fifth extruder. The four it shares with the parent leave
+    // nozzle_volume unset, as a saved user preset does for values equal to its parent's.
+    PresetsConfigSubstitutions substitutions;
+    SECTION("from its file") {
+        const fs::path file = temp_dir.path() / PRESET_PRINTER_NAME / "User Printer.json";
+        fs::create_directories(file.parent_path());
+        std::ofstream(file.string()) << R"({
+            "type": "machine", "name": "User Printer", "from": "User", "version": "1.0.0",
+            "inherits": "Parent Printer", "printer_settings_id": "User Printer",
+            "nozzle_diameter": ["0.4", "0.4", "0.4", "0.4", "0.4"],
+            "extruder_variant_list": ["Direct Drive Standard", "Direct Drive Standard", "Direct Drive Standard", "Direct Drive Standard", "Direct Drive Standard"],
+            "printer_extruder_id": ["1", "2", "3", "4", "5"],
+            "printer_extruder_variant": ["Direct Drive Standard", "Direct Drive Standard", "Direct Drive Standard", "Direct Drive Standard", "Direct Drive Standard"],
+            "retract_length_toolchange": ["1", "2", "3", "4", "5"],
+            "nozzle_volume": ["nil", "nil", "nil", "nil", "143"]
+        })";
+        printers.load_presets(temp_dir.path().string(), PRESET_PRINTER_NAME, substitutions,
+                              ForwardCompatibilitySubstitutionRule::Disable);
+        check_child();
+    }
+    SECTION("from the cloud") {
+        const std::map<std::string, std::string> values = {
+            {BBL_JSON_KEY_VERSION, "1.0.0"}, {BBL_JSON_KEY_SETTING_ID, "child-id"}, {BBL_JSON_KEY_USER_ID, "user"},
+            {BBL_JSON_KEY_INHERITS, "Parent Printer"}, {"printer_settings_id", "User Printer"},
+            {"nozzle_diameter", "0.4,0.4,0.4,0.4,0.4"},
+            {"extruder_variant_list", "Direct Drive Standard;Direct Drive Standard;Direct Drive Standard;Direct Drive Standard;Direct Drive Standard"},
+            {"printer_extruder_id", "1,2,3,4,5"},
+            {"printer_extruder_variant", "Direct Drive Standard;Direct Drive Standard;Direct Drive Standard;Direct Drive Standard;Direct Drive Standard"},
+            {"retract_length_toolchange", "1,2,3,4,5"},
+            {"nozzle_volume", "nil,nil,nil,nil,143"}};
+        REQUIRE(printers.load_user_preset("User Printer", values, substitutions, ForwardCompatibilitySubstitutionRule::Disable));
+        check_child();
     }
 }
 
@@ -1016,6 +1307,106 @@ TEST_CASE("A project filament storing one value for a per-variant key applies it
     REQUIRE(loaded != nullptr);
     CHECK(loaded->config.option<ConfigOptionStrings>("adaptive_pressure_advance_model")->values == std::vector<std::string>{model, model});
     check_double_vector(loaded->config.option<ConfigOptionFloats>("pressure_advance")->values, {0.016, 0.016});
+}
+
+TEST_CASE("A project's edited process keeps the preset's compatible printers unless the project stores a list", "[Preset][Bundle][Regression]")
+{
+    enum class Project { NoList, CompatiblePrintersKey, StoredList };
+    const Project     project        = GENERATE(Project::NoList, Project::CompatiblePrintersKey, Project::StoredList);
+    const bool        inherits_system = GENERATE(false, true);
+    const std::string local_printer  = GENERATE(as<std::string>{}, "My Printer", "Other Printer");
+    CAPTURE(project, inherits_system, local_printer);
+    PresetBundle bundle;
+    add_inmemory_preset(bundle.printers, "My Printer");
+    if (inherits_system) {
+        Preset &parent   = add_inmemory_preset(bundle.prints, "System Process");
+        parent.is_system = true;
+        parent.config.option<ConfigOptionStrings>("compatible_printers", true)->values = {"System Printer"};
+    }
+    Preset &user = add_inmemory_preset(bundle.prints, "My Process", inherits_system ? "System Process" : "");
+    user.config.option<ConfigOptionStrings>("compatible_printers", true)->values = {local_printer};
+    user.config.option<ConfigOptionFloat>("layer_height", true)->value          = 0.2;
+
+    DynamicPrintConfig config = published_pla_file_config();
+    config.opt_string("print_settings_id", true)        = "My Process";
+    config.opt_string("printer_settings_id", true)      = "My Printer";
+    config.opt<ConfigOptionFloat>("layer_height")->value = 0.28;
+    if (project == Project::CompatiblePrintersKey)
+        config.option<ConfigOptionStrings>("compatible_printers", true)->values = {"Other Printer"};
+    if (project == Project::StoredList)
+        config.option<ConfigOptionStrings>("print_compatible_printers", true)->values = {"Project Printer"};
+    if (inherits_system) {
+        config.set_key_value("inherits_group", new ConfigOptionStrings({"System Process", "", ""}));
+        config.set_key_value("different_settings_to_system",
+                             new ConfigOptionStrings({project == Project::StoredList ? "compatible_printers;layer_height" : "layer_height", "", ""}));
+    }
+    Preset::normalize(config);
+    bundle.load_config_model("test.3mf", std::move(config));
+
+    const Preset &edited = bundle.prints.get_edited_preset();
+    REQUIRE(edited.name == "My Process");
+    CHECK_THAT(edited.config.opt_float("layer_height"), Catch::Matchers::WithinAbs(0.28, 1e-6));
+    const std::vector<std::string> expected = project == Project::StoredList     ? std::vector<std::string>{"Project Printer"} :
+                                              local_printer == "My Printer"      ? std::vector<std::string>{local_printer} :
+                                                                                   std::vector<std::string>{};
+    CHECK(edited.config.option<ConfigOptionStrings>("compatible_printers")->values == expected);
+}
+
+TEST_CASE("A project's edited process missing locally loads over its system parent with the project's empty compatible printers", "[Preset][Bundle][Regression]")
+{
+    PresetBundle bundle;
+    Preset      &parent = add_inmemory_preset(bundle.prints, "System Process");
+    parent.is_system    = true;
+    parent.config.option<ConfigOptionStrings>("compatible_printers", true)->values = {"System Printer"};
+    parent.config.option<ConfigOptionFloat>("layer_height", true)->value          = 0.2;
+
+    DynamicPrintConfig config = published_pla_file_config();
+    config.opt_string("print_settings_id", true)        = "Their Process";
+    config.opt<ConfigOptionFloat>("layer_height")->value = 0.28;
+    config.set_key_value("inherits_group", new ConfigOptionStrings({"System Process", "", ""}));
+    config.set_key_value("different_settings_to_system", new ConfigOptionStrings({"compatible_printers;layer_height", "", ""}));
+    Preset::normalize(config);
+    bundle.load_config_model("test.3mf", std::move(config));
+
+    const Preset &edited = bundle.prints.get_edited_preset();
+    REQUIRE(edited.name == "System Process");
+    CHECK_THAT(edited.config.opt_float("layer_height"), Catch::Matchers::WithinAbs(0.28, 1e-6));
+    CHECK(edited.config.option<ConfigOptionStrings>("compatible_printers")->values.empty());
+}
+
+TEST_CASE("A project's edited filament keeps the preset's compatible printers and processes", "[Preset][Bundle][Regression]")
+{
+    enum class Load { FirstSlotSelected, FirstSlotParentSelected, LaterSlotEmbedded, LaterSlotCopied };
+    const Load load = GENERATE(Load::FirstSlotSelected, Load::FirstSlotParentSelected, Load::LaterSlotEmbedded, Load::LaterSlotCopied);
+    CAPTURE(load);
+    const bool first_slot = load == Load::FirstSlotSelected || load == Load::FirstSlotParentSelected;
+    // For FirstSlotParentSelected only the parent the project inherits from is loaded, so it is the one selected.
+    const std::string preset_name = load == Load::FirstSlotParentSelected ? "Parent PLA" : "My PLA";
+    PresetCollection filaments(Preset::TYPE_FILAMENT, Preset::filament_options(),
+                               static_cast<const PrintRegionConfig &>(FullPrintConfig::defaults()));
+    Preset &user = add_inmemory_preset(filaments, preset_name);
+    user.is_project_embedded = load == Load::LaterSlotEmbedded;
+    user.config.option<ConfigOptionStrings>("compatible_printers", true)->values = {"My Printer"};
+    user.config.option<ConfigOptionStrings>("compatible_prints", true)->values   = {"My Process"};
+    user.config.option<ConfigOptionInts>("nozzle_temperature", true)->values     = {210};
+
+    DynamicPrintConfig project(user.config);
+    project.option<ConfigOptionStrings>("compatible_printers")->values.clear();
+    project.option<ConfigOptionStrings>("compatible_prints")->values.clear();
+    project.option<ConfigOptionInts>("nozzle_temperature")->values = {225};
+    if (load == Load::FirstSlotParentSelected)
+        project.option<ConfigOptionString>(BBL_JSON_KEY_INHERITS)->value = preset_name;
+
+    const Preset *loaded = filaments.load_external_preset("test.3mf", "test.3mf", "My PLA", project, {},
+                                                          first_slot ? PresetCollection::LoadAndSelect::Always :
+                                                                       PresetCollection::LoadAndSelect::OnlyIfModified).first;
+    REQUIRE(loaded != nullptr);
+
+    const Preset &result = first_slot ? filaments.get_edited_preset() : *loaded;
+    REQUIRE(result.name == (load == Load::LaterSlotCopied ? "My PLA(test.3mf)" : preset_name));
+    CHECK(result.config.option<ConfigOptionInts>("nozzle_temperature")->values == std::vector<int>{225});
+    CHECK(result.config.option<ConfigOptionStrings>("compatible_printers")->values == std::vector<std::string>{"My Printer"});
+    CHECK(result.config.option<ConfigOptionStrings>("compatible_prints")->values == std::vector<std::string>{"My Process"});
 }
 
 TEST_CASE("Repeated loads of a user preset directory produce the same presets", "[Preset][Bundle]")
@@ -1650,37 +2041,50 @@ TEST_CASE("Every printer variant has a compatible default material", "[Preset][V
 
     CHECK_FALSE(bundle.has_errors());
     bool expected_errors = true;
+    const auto check_errors = [&]() {
+        CHECK(bundle.check_printer_default_materials() == expected_errors);
+        CHECK(bundle.has_errors() == expected_errors);
+    };
 
     SECTION("A model default for one nozzle does not cover another nozzle") {
         model.default_materials = {"Acme PLA @0.4"};
+        check_errors();
     }
     SECTION("An empty default list leaves every variant uncovered") {
         model.default_materials.clear();
+        check_errors();
     }
     SECTION("An unknown filament cannot be a default") {
         model.default_materials = {"Missing PLA"};
+        check_errors();
     }
     SECTION("An unknown name is an error even when a compatible default covers the variant") {
         model.default_materials.insert(model.default_materials.begin(), "Missing PLA");
+        check_errors();
     }
     SECTION("An unknown default_filament_profile name is an error") {
         bundle.printers.find_preset("Acme Printer 0.6", false, true)
             ->config.option<ConfigOptionStrings>("default_filament_profile", true)->values = {"Missing PLA"};
+        check_errors();
     }
     SECTION("A known default_filament_profile name is not an error") {
         bundle.printers.find_preset("Acme Printer 0.6", false, true)
             ->config.option<ConfigOptionStrings>("default_filament_profile", true)->values = {"Acme PLA @0.6"};
         expected_errors = false;
+        check_errors();
     }
     SECTION("A short alias does not resolve as an installed default") {
         model.default_materials = {"Acme PLA"};
+        check_errors();
     }
     SECTION("A user filament cannot satisfy a shipped default") {
         bundle.filaments.find_preset("Acme PLA @0.6", false, true)->is_system = false;
+        check_errors();
     }
     SECTION("One compatible default per variant is sufficient") {
         model.default_materials.insert(model.default_materials.begin(), "Acme PLA @0.2");
         expected_errors = false;
+        check_errors();
     }
     SECTION("Compatibility conditions apply to each nozzle") {
         model.default_materials = {"Acme PLA @0.4"};
@@ -1690,6 +2094,7 @@ TEST_CASE("Every printer variant has a compatible default material", "[Preset][V
         filament->vendor = &library;
         filament->config.option<ConfigOptionStrings>("compatible_printers")->values.clear();
         filament->config.option<ConfigOptionString>("compatible_printers_condition")->value = "nozzle_diameter[0] == 0.4";
+        check_errors();
     }
     SECTION("Library defaults respect printer exclusions") {
         model.default_materials = {"Acme PLA @0.4"};
@@ -1700,15 +2105,14 @@ TEST_CASE("Every printer variant has a compatible default material", "[Preset][V
         filament->config.option<ConfigOptionStrings>("compatible_printers")->values.clear();
         CHECK_FALSE(bundle.check_printer_default_materials());
         filament->m_excluded_from.insert("Acme Printer 0.6");
+        check_errors();
     }
     SECTION("User printers do not need model defaults") {
         model.default_materials = {"Acme PLA @0.4"};
         bundle.printers.find_preset("Acme Printer 0.6", false, true)->is_system = false;
         expected_errors = false;
+        check_errors();
     }
-
-    CHECK(bundle.check_printer_default_materials() == expected_errors);
-    CHECK(bundle.has_errors() == expected_errors);
 }
 
 // Under a shared override key, the last preset merged into the full config overwrote the others', so an
@@ -2577,11 +2981,12 @@ TEST_CASE("A multi-point gradient curve survives the app-config snapshot", "[Pre
     CHECK(decoded == curves);
 }
 
-// A multi-tool printer sizes the filament list from its nozzle count. Mixed-color slots are extra
-// virtual filaments at the tail of that list with no nozzle of their own, so the count has to
-// allow for them: sizing to the nozzle count alone drops the project's mixes and strips every
-// painted facet above the new count.
-TEST_CASE("Sizing the filament list to a multi-tool nozzle count keeps mixed slots", "[Preset][Bundle][FilamentMixer]")
+// set_num_filaments() is a raw resize, not a floor. Mixed-color slots are virtual filaments at
+// the tail with no nozzle of their own, so a target that still covers them keeps the mixes, while
+// a target at the physical slot count truncates them (and strips every painted facet above the
+// new count). Filament slots are independent of the nozzle count, so callers must not derive that
+// target from it.
+TEST_CASE("Resizing the filament list below a mixed tail drops it", "[Preset][Bundle][FilamentMixer]")
 {
     // The 5-slot layout of a 4-tool project carrying one mix of filaments 2 and 3.
     const size_t nozzle_count = 4;
@@ -2640,9 +3045,9 @@ TEST_CASE("Deleting a filament on a shared-nozzle printer keeps it deleted", "[P
     CHECK(bundle.project_config.option<ConfigOptionStrings>("filament_colour")->values.size() == 1);
 }
 
-// Each tool of a tool changer carries its own filament, so the filament list never drops below the
-// tool count.
-TEST_CASE("A tool changer keeps a filament for every tool", "[Preset][Bundle]")
+// A tool changer does not need one filament per tool: an unused tool can carry no material, so a
+// shorter list is left alone.
+TEST_CASE("A tool changer keeps a shorter filament list", "[Preset][Bundle]")
 {
     PresetBundle bundle;
     select_multi_nozzle_printer(bundle, 4, false);
@@ -2650,19 +3055,72 @@ TEST_CASE("A tool changer keeps a filament for every tool", "[Preset][Bundle]")
 
     bundle.update_multi_material_filament_presets();
 
-    CHECK(bundle.filament_presets.size() == 4);
+    CHECK(bundle.filament_presets.size() == 1);
+}
+
+// Slot count is managed independently of the tools on a non-SEMM multi-tool printer: the same
+// add/delete APIs the sidebar uses must keep every per-slot array aligned whether the list sits
+// below or above the extruder count.
+TEST_CASE("A non-SEMM multi-tool printer adds and deletes filament slots independently of its extruders",
+          "[Preset][Bundle]")
+{
+    constexpr size_t extruder_count = 4;
+    PresetBundle     bundle;
+    select_multi_nozzle_printer(bundle, extruder_count, false);
+    add_inmemory_preset(bundle.filaments, "My PLA");
+
+    auto check_slot_arrays = [&bundle](size_t slots) {
+        CAPTURE(slots);
+        REQUIRE(bundle.filament_presets.size() == slots);
+        CHECK(bundle.project_config.option<ConfigOptionStrings>("filament_colour")->values.size() == slots);
+        CHECK(bundle.project_config.option<ConfigOptionStrings>("filament_multi_colour")->values.size() == slots);
+        CHECK(bundle.project_config.option<ConfigOptionStrings>("filament_colour_type")->values.size() == slots);
+        CHECK(bundle.project_config.option<ConfigOptionInts>("filament_map")->values.size() == slots);
+        CHECK(bundle.project_config.option<ConfigOptionInts>("filament_nozzle_map")->values.size() == slots);
+        CHECK(bundle.project_config.option<ConfigOptionInts>("filament_volume_map")->values.size() == slots);
+        CHECK(bundle.project_config.option<ConfigOptionBools>("filament_is_mixed")->values.size() == slots);
+        CHECK(bundle.project_config.option<ConfigOptionStrings>("filament_mixed_components")->values.size() == slots);
+        // Purge data keeps one block per nozzle for the slots that exist.
+        CHECK(bundle.project_config.option<ConfigOptionFloats>("flush_multiplier")->values.size() == extruder_count);
+        CHECK(bundle.project_config.option<ConfigOptionFloats>("flush_volumes_vector")->values.size() == 2 * slots);
+        CHECK(bundle.project_config.option<ConfigOptionFloats>("flush_volumes_matrix")->values.size() ==
+              slots * slots * extruder_count);
+    };
+
+    // One material on a four-tool printer (below the extruder count), then a second one.
+    bundle.set_num_filaments(1, "#FF0000");
+    check_slot_arrays(1);
+    bundle.set_num_filaments(2, "#00FF00");
+    check_slot_arrays(2);
+
+    // More materials than tools.
+    bundle.set_num_filaments(extruder_count + 2, "#0000FF");
+    check_slot_arrays(extruder_count + 2);
+    // A regular update neither pads nor trims the list.
+    bundle.update_multi_material_filament_presets();
+    check_slot_arrays(extruder_count + 2);
+
+    // Deleting a middle slot removes exactly that slot from every array.
+    bundle.update_num_filaments(1);
+    check_slot_arrays(extruder_count + 1);
+    CHECK(bundle.project_config.option<ConfigOptionStrings>("filament_colour")->values[1] == "#0000FF");
+
+    // Deleting back down to and below the extruder count keeps the arrays aligned.
+    while (bundle.filament_presets.size() > 2)
+        bundle.update_num_filaments(static_cast<unsigned>(bundle.filament_presets.size() - 1));
+    check_slot_arrays(2);
+    bundle.update_num_filaments(0);
+    check_slot_arrays(1);
 }
 
 // The app config keeps each printer's filament list. The next start (load_selections) and a switch
-// back to the printer with remember_printer_config on (update_selections) restore it from there: a
-// shared-nozzle printer gets back the one filament it was left with, a tool changer still gets one
-// per tool.
-TEST_CASE("A remembered one-filament list comes back at the printer's minimum length", "[Preset][Bundle]")
+// back to the printer with remember_printer_config on (update_selections) restore it unchanged; the
+// list is not padded to the nozzle count on either printer shape.
+TEST_CASE("A remembered one-filament list comes back with one filament", "[Preset][Bundle]")
 {
     const bool   shared_nozzles = GENERATE(true, false);
     const bool   on_startup     = GENERATE(true, false);
     const size_t nozzle_count   = shared_nozzles ? 2 : 4;
-    const size_t expected       = shared_nozzles ? 1 : nozzle_count;
     CAPTURE(shared_nozzles, on_startup);
 
     AppConfig app_config;
@@ -2671,7 +3129,7 @@ TEST_CASE("A remembered one-filament list comes back at the printer's minimum le
         select_multi_nozzle_printer(bundle, nozzle_count, shared_nozzles);
         add_inmemory_preset(bundle.filaments, "Test Filament");
         bundle.filaments.select_preset_by_name("Test Filament", true);
-        // Set the one-filament list directly: set_num_filaments() runs the padding under test.
+        // Seed one slot and its colour, then snapshot them as the app does on exit.
         bundle.filament_presets = { "Test Filament" };
         bundle.project_config.option<ConfigOptionStrings>("filament_colour")->values = { "#123456" };
         bundle.export_selections(app_config);
@@ -2685,17 +3143,43 @@ TEST_CASE("A remembered one-filament list comes back at the printer's minimum le
     else
         bundle.update_selections(app_config);
 
-    CHECK(bundle.filament_presets.size() == expected);
-    CHECK(bundle.project_config.option<ConfigOptionStrings>("filament_colour")->values.size() == expected);
+    CHECK(bundle.filament_presets.size() == 1);
+    CHECK(bundle.project_config.option<ConfigOptionStrings>("filament_colour")->values.size() == 1);
 }
 
-// A one-colour print for a shared-nozzle printer, as Bambu Studio saves it for an H2D or X2D, opens
-// with that one filament rather than one per nozzle.
-TEST_CASE("A one-filament project for a shared-nozzle printer opens with one filament", "[Preset][Bundle]")
+// A saved list with more slots than the printer has extruders must come back at its saved size:
+// the extra slots are materials sharing a path, not surplus tools to discard.
+TEST_CASE("A saved filament list longer than the extruder count is restored unchanged", "[Preset][Bundle]")
 {
+    AppConfig app_config;
+    {
+        PresetBundle bundle;
+        select_multi_nozzle_printer(bundle, 2, false);
+        add_inmemory_preset(bundle.filaments, "Test Filament");
+        bundle.filaments.select_preset_by_name("Test Filament", true);
+        bundle.filament_presets = { "Test Filament" };
+        bundle.set_num_filaments(4u, "#123456");
+        bundle.export_selections(app_config);
+    }
+
+    PresetBundle bundle;
+    select_multi_nozzle_printer(bundle, 2, false);
+    add_inmemory_preset(bundle.filaments, "Test Filament");
+    bundle.load_selections(app_config);
+
+    CHECK(bundle.filament_presets.size() == 4);
+    CHECK(bundle.project_config.option<ConfigOptionStrings>("filament_colour")->values.size() == 4);
+}
+
+// A one-colour project opens with that one filament rather than one per nozzle, on shared-nozzle
+// printers (as Bambu Studio saves for an H2D or X2D) and on tool changers alike.
+TEST_CASE("A one-filament project opens with one filament", "[Preset][Bundle]")
+{
+    const bool shared_nozzles = GENERATE(true, false);
+    CAPTURE(shared_nozzles);
     DynamicPrintConfig config = published_pla_file_config();
     config.opt<ConfigOptionFloats>("nozzle_diameter")->values = { 0.4, 0.4 };
-    config.option<ConfigOptionBool>("single_extruder_multi_material", true)->value = true;
+    config.option<ConfigOptionBool>("single_extruder_multi_material", true)->value = shared_nozzles;
     // The GUI normalizes the config before load; mirror that so only the production path runs.
     Preset::normalize(config);
 
@@ -4914,11 +5398,8 @@ TEST_CASE("Published 3MF relocates a mixed filament instead of overwriting a phy
 // interleaved with them (the R,M,R bug).
 TEST_CASE("Published 3MF relocates the receiver's mixed filament past the incoming physical slots", "[Preset][Bundle][Published]")
 {
-    // Build the receiver's tool-changer with three slots, the third being the receiver's own
-    // mixed filament. A SEMM (single_extruder_multi_material) receiver sizes its slot list by
-    // hand, so a lower slot count than the printer's nozzle count is preserved on load - a
-    // non-SEMM tool-changer would top the preset list up to the nozzle count and shift the
-    // expected sizes (the rebalance logic under test is the same either way).
+    // Build a receiver with three slots, the third being the receiver's own mixed filament. The
+    // slot list is independent of the nozzle count, so this layout is preserved on load.
     auto make_receiver = [](PresetBundle &bundle, const std::string &components, const std::string &ratios) {
         Preset &pla = add_inmemory_preset(bundle.filaments, "My PLA");
         pla.config.opt_string("filament_type", 0u) = "PLA";
@@ -4985,7 +5466,7 @@ TEST_CASE("Published 3MF relocates the receiver's mixed filament past the incomi
         REQUIRE(colour.size() == 5);
         CHECK(colour[4] == "#800080");
         CHECK(colour[2] == "#FFFFFF");
-        CHECK(pub.mixed_slot_relocations.at(2) == 4);
+        CHECK(pub.mixed_slot_relocations.empty());
         bool relocated_reported = false;
         for (const std::string &message : pub.material_replacements)
             if (message.find("slot 2 -> slot 4") != std::string::npos &&
@@ -5033,6 +5514,11 @@ TEST_CASE("Published 3MF relocates the receiver's mixed filament past the incomi
         pub.published     = true;
         pub.material_keys = { make_real_entry(0, "#FF0000"), make_real_entry(1, "#000000"),
                               make_real_entry(2, "#0000FF"), mix };
+        auto &process = bundle.prints.get_edited_preset().config;
+        process.set("inner_wall_filament_id", 3);
+        config.set("outer_wall_filament_id", 4);
+        config.set("bottom_surface_filament_id", 3);
+        pub.published_keys = {"outer_wall_filament_id", "bottom_surface_filament_id"};
         Preset::normalize(config);
         bundle.load_config_model("test.3mf", std::move(config), Semver(), &pub);
 
@@ -5048,8 +5534,10 @@ TEST_CASE("Published 3MF relocates the receiver's mixed filament past the incomi
         REQUIRE(components.size() == 5);
         CHECK(components[3] == "1,2");
         CHECK(components[4] == "1,3");
-        REQUIRE(pub.mixed_slot_relocations.size() == 2);
-        CHECK(pub.mixed_slot_relocations.at(2) == 3);
+        CHECK(process.opt_int("inner_wall_filament_id") == 4);      // Receiver's mix
+        CHECK(process.opt_int("outer_wall_filament_id") == 5);      // Author's mix
+        CHECK(process.opt_int("bottom_surface_filament_id") == 3);  // Author's physical filament
+        REQUIRE(pub.mixed_slot_relocations.size() == 1);
         CHECK(pub.mixed_slot_relocations.at(3) == 4);
         CHECK(pub.skipped_keys.empty());
     }
@@ -5111,9 +5599,7 @@ TEST_CASE("Published 3MF rebalances several receiver mixed slots past the physic
     REQUIRE(components.size() == 5);
     CHECK(components[3] == "1,2");
     CHECK(components[4] == "1,3");
-    REQUIRE(pub.mixed_slot_relocations.size() == 2);
-    CHECK(pub.mixed_slot_relocations.at(1) == 3);
-    CHECK(pub.mixed_slot_relocations.at(2) == 4);
+    CHECK(pub.mixed_slot_relocations.empty());
     CHECK(pub.skipped_keys.empty());
 }
 
@@ -5507,6 +5993,136 @@ TEST_CASE("Published 3MF overrides each extruder slot on a similar multi-extrude
     }
 }
 
+// Trays from printers that report a single colour per slot (Creality CFS via Moonraker) carry an
+// empty filament_multi_colour. An empty slot between loaded ones used to cut the multi-colour list
+// short, which crashed the filament combo; each loaded slot must instead fall back to its own colour.
+TEST_CASE("An empty AMS slot between loaded single-colour slots keeps every slot's colour", "[Preset][Bundle][AMS]")
+{
+    PresetBundle bundle;
+    bundle.set_num_filaments(4u, std::string("#111111"));
+    auto add_ams_slot = [&](int slot, const std::string& id, const std::string& colour, bool placeholder) {
+        DynamicPrintConfig config;
+        config.set_key_value("filament_id", new ConfigOptionStrings{id});
+        config.set_key_value("filament_colour", new ConfigOptionStrings{colour});
+        config.set_key_value("filament_colour_type", new ConfigOptionStrings{"1"});
+        config.set_key_value("filament_multi_colour", new ConfigOptionStrings{});
+        config.set_key_value("ams_id", new ConfigOptionStrings{"0"});
+        config.set_key_value("slot_id", new ConfigOptionStrings{std::to_string(slot)});
+        config.set_key_value("filament_type", new ConfigOptionStrings{placeholder ? "" : "PETG"});
+        config.set_key_value("filament_slot_placeholder", new ConfigOptionBools{placeholder});
+        bundle.filament_ams_list.emplace(slot, std::move(config));
+    };
+    add_ams_slot(0, "CFS-PETG", "#000000", false);
+    add_ams_slot(1, "CFS-PETG", "#FF1E1E", false);
+    add_ams_slot(2, "", "", true);
+    add_ams_slot(3, "CFS-PETG", "#FFFFFF", false);
+    std::vector<std::pair<DynamicPrintConfig *,std::string>> unknowns;
+    std::map<int, AMSMapInfo> maps;
+    MergeFilamentInfo merge_info;
+    REQUIRE(bundle.sync_ams_list(unknowns, false, maps, true, merge_info, false) == 4);
+
+    const auto& colours = bundle.project_config.option<ConfigOptionStrings>("filament_colour")->values;
+    const auto& multi   = bundle.project_config.option<ConfigOptionStrings>("filament_multi_colour")->values;
+    REQUIRE(colours.size() == 4);
+    REQUIRE(multi.size() == colours.size());
+    CHECK(colours[0] == "#000000");
+    CHECK(colours[1] == "#FF1E1E");
+    CHECK(colours[3] == "#FFFFFF");
+    for (size_t i = 0; i < colours.size(); ++i)
+        CHECK(multi[i] == colours[i]);
+}
+
+// A user preset carries its system parent's filament_id, so a slot holding one for the filament a
+// tray reports keeps it through a sync; a slot whose tray holds another filament takes that filament.
+TEST_CASE("Syncing the AMS keeps a slot's user preset for the tray's filament", "[Preset][Bundle][AMS]")
+{
+    PresetBundle bundle;
+    auto add_filament = [&](const std::string &name, const std::string &inherits, const std::string &filament_id, bool is_system) {
+        Preset &preset     = add_inmemory_preset(bundle.filaments, name, inherits);
+        preset.is_system   = is_system;
+        preset.filament_id = filament_id;
+    };
+    add_filament("System PLA", "", "GFA00", true);
+    add_filament("System PETG", "", "GFG00", true);
+    add_filament("My PLA", "System PLA", "GFA00", false);
+    bundle.set_num_filaments(2u, std::string("#111111"));
+
+    auto add_tray = [&](int slot, const std::string &filament_id, const std::string &type, const std::string &colour) {
+        DynamicPrintConfig config;
+        config.set_key_value("filament_id", new ConfigOptionStrings{filament_id});
+        config.set_key_value("filament_colour", new ConfigOptionStrings{colour});
+        config.set_key_value("filament_colour_type", new ConfigOptionStrings{"1"});
+        config.set_key_value("filament_multi_colour", new ConfigOptionStrings{});
+        config.set_key_value("ams_id", new ConfigOptionStrings{"0"});
+        config.set_key_value("slot_id", new ConfigOptionStrings{std::to_string(slot)});
+        config.set_key_value("filament_type", new ConfigOptionStrings{type});
+        bundle.filament_ams_list.emplace(slot, std::move(config));
+    };
+    std::vector<std::pair<DynamicPrintConfig *, std::string>> unknowns;
+    MergeFilamentInfo merge_info;
+
+    SECTION("overriding the project, with an empty tray among the loaded ones") {
+        bundle.filament_presets = {"My PLA", "My PLA"};
+        add_tray(0, "GFA00", "PLA", "#FF0000");
+        add_tray(1, "GFG00", "PETG", "#00FF00");
+        add_tray(2, "", "", "");
+        std::map<int, AMSMapInfo> maps;
+        REQUIRE(bundle.sync_ams_list(unknowns, false, maps, true, merge_info) == 2);
+        CHECK(bundle.filament_presets == std::vector<std::string>{"My PLA", "System PETG"});
+    }
+
+    // Slots pair with trays through the map, not by position: slot 1 holds the PLA in tray 0.
+    // Tray 2 is an unmapped backup spool of the same PLA and colour, so it is not appended.
+    SECTION("mapping project slots to trays") {
+        bundle.filament_presets = {"System PETG", "My PLA"};
+        add_tray(0, "GFA00", "PLA", "#FF0000");
+        add_tray(1, "GFG00", "PETG", "#00FF00");
+        add_tray(2, "GFA00", "PLA", "#FF0000");
+        std::map<int, AMSMapInfo> maps{{0, {"0", "1"}}, {1, {"0", "0"}}};
+        REQUIRE(bundle.sync_ams_list(unknowns, true, maps, true, merge_info) == 2);
+        CHECK(bundle.filament_presets == std::vector<std::string>{"System PETG", "My PLA"});
+    }
+}
+
+// A spool the printer cannot name is published as a tray that exists, shows its colour, and is
+// flagged a placeholder because it resolved to no preset. An overwrite sync must treat it like an
+// empty slot: keep the project filament there and leave every other slot's colour in place.
+TEST_CASE("An unnamed spool between loaded AMS slots keeps the project filament in an overwrite sync", "[Preset][Bundle][AMS]")
+{
+    PresetBundle bundle;
+    bundle.set_num_filaments(4u, std::string("#111111"));
+    auto add_ams_slot = [&](int slot, const std::string& id, const std::string& type, const std::string& colour, bool placeholder) {
+        DynamicPrintConfig config;
+        config.set_key_value("filament_id", new ConfigOptionStrings{id});
+        config.set_key_value("filament_colour", new ConfigOptionStrings{colour});
+        config.set_key_value("filament_colour_type", new ConfigOptionStrings{"1"});
+        config.set_key_value("filament_multi_colour", new ConfigOptionStrings{});
+        config.set_key_value("ams_id", new ConfigOptionStrings{"0"});
+        config.set_key_value("slot_id", new ConfigOptionStrings{std::to_string(slot)});
+        config.set_key_value("filament_type", new ConfigOptionStrings{type});
+        config.set_key_value("filament_exist", new ConfigOptionBools{!colour.empty()});
+        config.set_key_value("filament_slot_placeholder", new ConfigOptionBools{placeholder});
+        bundle.filament_ams_list.emplace(slot, std::move(config));
+    };
+    add_ams_slot(0, "", "", "#592D31", true);            // unknown RFID tag: colour only
+    add_ams_slot(1, "CFS-PETG", "PETG", "#FF1E1E", false);
+    add_ams_slot(2, "", "", "", true);                   // empty slot
+    add_ams_slot(3, "CFS-PETG", "PETG", "#FFFFFF", false);
+    const std::vector<std::string> before = bundle.project_config.option<ConfigOptionStrings>("filament_colour")->values;
+    REQUIRE(before.size() == 4);
+    std::vector<std::pair<DynamicPrintConfig *,std::string>> unknowns;
+    std::map<int, AMSMapInfo> maps;
+    MergeFilamentInfo merge_info;
+    REQUIRE(bundle.sync_ams_list(unknowns, false, maps, true, merge_info, false) == 4);
+
+    const auto& colours = bundle.project_config.option<ConfigOptionStrings>("filament_colour")->values;
+    REQUIRE(colours.size() == 4);
+    CHECK(colours[0] == before[0]);
+    CHECK(colours[1] == "#FF1E1E");
+    CHECK(colours[2] == before[2]);
+    CHECK(colours[3] == "#FFFFFF");
+}
+
 TEST_CASE("Loading incomplete mixed metadata normalizes slots before adding a filament", "[Preset][Bundle][FilamentMixer]")
 {
     DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
@@ -5654,23 +6270,18 @@ TEST_CASE("Adding a filament preserves slots with incomplete mixed metadata", "[
     }
 }
 
-// On a tool changer the nozzle-count top-up in update_multi_material_filament_presets() grows
-// filament_presets on its own, so a physical count derived from that list reports a slot no
-// per-filament array has yet. That is what made the extruder-count handler conclude there was
-// nothing to add and leave the new sidebar combo with no colour to draw.
-TEST_CASE("The physical filament count is not fooled by a lone filament_presets top-up", "[Preset][Bundle][FilamentMixer]")
+// The physical filament count follows the per-filament arrays, not filament_presets: a list that
+// is longer than the arrays must not report a slot no array has yet.
+TEST_CASE("The physical filament count follows the per-filament arrays", "[Preset][Bundle][FilamentMixer]")
 {
     PresetBundle bundle;
-    // The extruder-count handler that adds filaments runs on tool changers only.
-    bundle.printers.get_edited_preset().config.option<ConfigOptionBool>("single_extruder_multi_material", true)->value = false;
 
     SECTION("no mixed slots") {
         bundle.set_num_filaments(4u, std::string("#FF0000"));
-        bundle.printers.get_edited_preset().config.option<ConfigOptionFloats>("nozzle_diameter", true)->values =
-            { 0.4, 0.4, 0.4, 0.4, 0.4 };
-        bundle.update_multi_material_filament_presets();
+        // A preset-list top-up on its own (as an extruder-count change used to leave behind).
+        bundle.filament_presets.emplace_back(bundle.filament_presets.back());
 
-        REQUIRE(bundle.filament_presets.size() == 5);   // the top-up moved this list on its own
+        REQUIRE(bundle.filament_presets.size() == 5);
         REQUIRE(bundle.project_config.option<ConfigOptionStrings>("filament_colour")->values.size() == 4);
         CHECK(bundle.num_physical_filaments() == 4);
     }
@@ -5679,9 +6290,7 @@ TEST_CASE("The physical filament count is not fooled by a lone filament_presets 
         bundle.set_num_filaments(5u, std::string("#FF0000"));
         bundle.project_config.option<ConfigOptionBools>("filament_is_mixed")->values =
             { false, false, false, false, true };
-        bundle.printers.get_edited_preset().config.option<ConfigOptionFloats>("nozzle_diameter", true)->values =
-            { 0.4, 0.4, 0.4, 0.4, 0.4, 0.4 };
-        bundle.update_multi_material_filament_presets();
+        bundle.filament_presets.emplace_back(bundle.filament_presets.back());
 
         REQUIRE(bundle.filament_presets.size() == 6);
         REQUIRE(bundle.project_config.option<ConfigOptionStrings>("filament_colour")->values.size() == 5);
@@ -5700,10 +6309,11 @@ TEST_CASE("New filament colours are placed by array position", "[Preset][Bundle]
     bundle.printers.get_edited_preset().config.option<ConfigOptionFloats>("nozzle_diameter", true)->values =
         { 0.4, 0.4, 0.4, 0.4, 0.4 };
     bundle.update_multi_material_filament_presets();
-    REQUIRE(bundle.filament_presets.size() == 5);
+    // The list is not padded to the nozzle count: four slots, four colours.
+    REQUIRE(bundle.filament_presets.size() == 4);
     REQUIRE(bundle.project_config.option<ConfigOptionStrings>("filament_colour")->values.size() == 4);
 
-    // The call Sidebar::add_custom_filament makes once the extruder count opens a slot.
+    // The call Sidebar::add_custom_filament makes when the user adds a slot.
     bundle.set_num_filaments(5u, std::string("#00FF00"));
 
     const auto &colours = bundle.project_config.option<ConfigOptionStrings>("filament_colour")->values;
@@ -5786,10 +6396,10 @@ TEST_CASE("A saved mix survives a restart on a multi-tool printer", "[Preset][Bu
     CHECK(bundle.is_mixed_filament(4));
 
     SECTION("and through the GUI startup calls that follow it") {
-        // GUI_App::load_current_presets sizes the list for a non-SEMM printer, growing only.
-        const size_t target = 4u + bundle.num_mixed_filaments();
-        if (target > bundle.filament_presets.size())
-            bundle.set_num_filaments(target);
+        // GUI_App::load_current_presets only ensures a slot exists; it never resizes the list
+        // to the nozzle count.
+        bundle.update_filament_count();
+        CHECK(bundle.filament_presets.size() == 5);
         CHECK(bundle.num_mixed_filaments() == 1);
 
         // TabPrinter::extruders_count_changed.
@@ -5804,12 +6414,10 @@ TEST_CASE("A saved mix survives a restart on a multi-tool printer", "[Preset][Bu
     }
 }
 
-// The startup sizing in GUI_App::load_current_presets targets the nozzle count plus the mixes.
-// That is a floor, never a ceiling: set_num_filaments() trims at the raw tail, which is exactly
-// where the mixes live, so applying the target to a longer list deletes them. A list longer than
-// the target is reachable - raising the extruder count without saving the printer preset leaves
-// the extra physical slot behind on the next start - so the startup sizing must only ever grow.
-TEST_CASE("Sizing down to the nozzle count plus mixes is what eats the mixed tail", "[Preset][Bundle][FilamentMixer]")
+// set_num_filaments() trims at the raw tail, which is exactly where the mixes live, so applying a
+// shorter target to a longer list deletes them. A target derived from the nozzle count is
+// therefore a floor at best, never an exact size.
+TEST_CASE("Sizing down to a physical slot count is what eats the mixed tail", "[Preset][Bundle][FilamentMixer]")
 {
     // 5 physical + 1 mix, on a printer preset still reporting 4 nozzles.
     const size_t nozzle_count = 4;
@@ -5901,8 +6509,24 @@ TEST_CASE("remap_model_filament_slots repoints extruder configs and color painti
     // 1-based slot 4 lands on 5 and does NOT continue to 7.
     Model chained = make_model();
     chained.objects[0]->volumes.front()->config.set_key_value("extruder", new ConfigOptionInt(4));
+    auto &ranges = chained.objects[0]->layer_config_ranges;
+    auto &first_mix = ranges[{0., 2.}];
+    auto &second_mix = ranges[{2., 4.}];
+    auto &physical = ranges[{4., 6.}];
+    auto &use_default = ranges[{6., 8.}];
+    auto &height_only = ranges[{8., 10.}];
+    first_mix.set("extruder", 4);
+    second_mix.set("extruder", 5);
+    physical.set("extruder", 2);
+    use_default.set("extruder", 0);
+    height_only.set("layer_height", 0.2);
     Slic3r::remap_model_filament_slots(chained, std::map<int, int>{{3, 4}, {4, 6}});
     CHECK(chained.objects[0]->volumes.front()->config.extruder() == 5);
+    CHECK(first_mix.extruder() == 5);
+    CHECK(second_mix.extruder() == 7);
+    CHECK(physical.extruder() == 2);
+    CHECK(use_default.extruder() == 0);
+    CHECK_FALSE(height_only.has("extruder"));
     // The chained model's paint follows its own single-step mapping: painted state 5 -> 7,
     // and nothing lands back on 5.
     CHECK(TriangleSelector::has_facets(chained.objects[0]->volumes.front()->mmu_segmentation_facets.get_data(),
@@ -6723,8 +7347,9 @@ struct ScopedResourcesDir
     ~ScopedResourcesDir() { set_resources_dir(previous); }
 };
 
-// An "Acme" vendor under root whose "Acme Printer" inherits extruder_clearance_dist_to_rod from an
-// abstract base, with the printer in a nested sub_path so the name cannot be derived from the file.
+// An "Acme" vendor under root whose "Acme Printer", formerly "Acme Classic", inherits
+// extruder_clearance_dist_to_rod from an abstract base, with the printer in a nested sub_path so the
+// name cannot be derived from the file.
 void write_acme_printer_vendor(const fs::path &root, double dist_to_rod)
 {
     const fs::path machine_dir = root / "Acme" / "machine";
@@ -6740,8 +7365,8 @@ void write_acme_printer_vendor(const fs::path &root, double dist_to_rod)
         << R"({"type":"machine","name":"fdm_acme_common","from":"system","instantiation":"false",)"
         << R"("extruder_clearance_dist_to_rod":")" << dist_to_rod << R"("})";
     std::ofstream((machine_dir / "nested" / "printer.json").string())
-        << R"({"type":"machine","name":"Acme Printer","from":"system","instantiation":"true","inherits":"fdm_acme_common",)"
-        << R"("printer_model":"Acme One","printer_variant":"0.4"})";
+        << R"({"type":"machine","name":"Acme Printer","renamed_from":"Acme Classic","from":"system","instantiation":"true",)"
+        << R"("inherits":"fdm_acme_common","printer_model":"Acme One","printer_variant":"0.4"})";
 }
 
 std::string read_file(const fs::path &file)
@@ -7667,6 +8292,77 @@ TEST_CASE("A multi-toolhead project saved without filament self indices loads ev
     CHECK(bundle.project_config.opt<ConfigOptionStrings>("filament_colour")->values == colors);
 }
 
+TEST_CASE("A project with fewer filaments than tools keeps its filament slots", "[Preset][Bundle][Regression]")
+{
+    const size_t tool_count = 4;
+    const size_t material_count = 2;
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.opt<ConfigOptionStrings>("filament_colour")->values = { "#FF0000", "#00FF00" };
+    config.option<ConfigOptionStrings>("filament_colour_type", true)->values = { "1", "1" };
+    config.option<ConfigOptionStrings>("filament_multi_colour", true)->values = { "#FF0000", "#00FF00" };
+    config.option<ConfigOptionInts>("filament_map", true)->values = { 1, 1 };
+    config.opt<ConfigOptionFloats>("nozzle_diameter")->values = std::vector<double>(tool_count, 0.4);
+    config.option<ConfigOptionBool>("single_extruder_multi_material")->value = false;
+    Preset::normalize(config);
+
+    PresetBundle bundle;
+    bundle.load_config_model("test.3mf", std::move(config));
+
+    const auto &colors = bundle.project_config.opt<ConfigOptionStrings>("filament_colour")->values;
+    // The unused tools do not invent material slots.
+    REQUIRE(bundle.filament_presets.size() == material_count);
+    REQUIRE(colors.size() == material_count);
+    CHECK(colors[0] == "#FF0000");
+    CHECK(colors[1] == "#00FF00");
+    CHECK(bundle.project_config.opt<ConfigOptionStrings>("filament_colour_type")->values.size() == material_count);
+    CHECK(bundle.project_config.opt<ConfigOptionStrings>("filament_multi_colour")->values.size() == material_count);
+    CHECK(bundle.project_config.opt<ConfigOptionInts>("filament_map")->values.size() == material_count);
+
+    // The purge matrix still has one block per nozzle, but only for the materials that exist.
+    const size_t head_count = bundle.project_config.opt<ConfigOptionFloats>("flush_multiplier")->values.size();
+    CHECK(head_count == tool_count);
+    CHECK(bundle.project_config.opt<ConfigOptionFloats>("flush_volumes_matrix")->values.size() == colors.size() * colors.size() * head_count);
+
+    SECTION("an overwriting sync with two empty trays keeps explicitly added slots") {
+        // Slots the user added must survive a sync that reports empty trays at those positions.
+        bundle.set_num_filaments(static_cast<unsigned>(tool_count), "#00FF00");
+        REQUIRE(colors.size() == tool_count);
+        const std::string kept_color = colors[2];
+
+        Preset &filament = add_inmemory_preset(bundle.filaments, "Test PLA");
+        filament.filament_id = "GFSL00";
+        filament.config.option<ConfigOptionStrings>("filament_type", true)->values = { "PLA" };
+
+        auto tray = [](const std::string &filament_id, const std::string &color, const std::string &slot_id, bool placeholder) {
+            DynamicPrintConfig tray_config;
+            tray_config.set_key_value("filament_id", new ConfigOptionStrings{ filament_id });
+            tray_config.set_key_value("filament_colour", new ConfigOptionStrings{ color });
+            tray_config.set_key_value("filament_colour_type", new ConfigOptionStrings{ "1" });
+            tray_config.set_key_value("filament_multi_colour", new ConfigOptionStrings{ color });
+            tray_config.set_key_value("filament_type", new ConfigOptionStrings{ "PLA" });
+            tray_config.set_key_value("ams_id", new ConfigOptionStrings{ "0" });
+            tray_config.set_key_value("slot_id", new ConfigOptionStrings{ slot_id });
+            tray_config.set_key_value("filament_slot_placeholder", new ConfigOptionBools{ placeholder });
+            return tray_config;
+        };
+        bundle.filament_ams_list.emplace(0, tray(filament.filament_id, "#123456", "0", false));
+        bundle.filament_ams_list.emplace(1, tray(filament.filament_id, "#654321", "1", false));
+        bundle.filament_ams_list.emplace(2, tray("", "", "2", true));
+        bundle.filament_ams_list.emplace(3, tray("", "", "3", true));
+
+        std::vector<std::pair<DynamicPrintConfig *, std::string>> unknowns;
+        std::map<int, AMSMapInfo> maps;
+        MergeFilamentInfo merge_info;
+        CHECK(bundle.sync_ams_list(unknowns, false, maps, false, merge_info) == tool_count);
+
+        REQUIRE(colors.size() == tool_count);
+        CHECK(colors[0] == "#123456");
+        CHECK(colors[1] == "#654321");
+        CHECK(colors[2] == kept_color);
+        CHECK(colors[3] == kept_color);
+    }
+}
+
 TEST_CASE("A system preset resolves by name from the bundled profiles", "[Preset][Bundle]")
 {
     ScopedTemporaryDir temp_dir;
@@ -7721,6 +8417,37 @@ TEST_CASE("A system preset resolves from a vendor shipped as its preset cache al
     std::string        error;
     REQUIRE(bundle.resolve_system_preset(config, Preset::TYPE_PRINTER, "Acme Printer",
                                          ForwardCompatibilitySubstitutionRule::EnableSilent, error));
+    CHECK_THAT(config.opt_float("extruder_clearance_dist_to_rod"), Catch::Matchers::WithinAbs(33., 1e-6));
+}
+
+TEST_CASE("A system preset resolves by a name it was renamed from", "[Preset][Bundle]")
+{
+    ScopedTemporaryDir temp_dir;
+    ScopedDataDir      data(temp_dir.path() / "data");
+    ScopedResourcesDir resources(temp_dir.path() / "resources");
+    const fs::path     profiles = temp_dir.path() / "resources" / "profiles";
+    write_acme_printer_vendor(profiles, 33.);
+
+    // From the profile JSONs, or from a vendor shipped as its preset cache alone.
+    const bool cache_only = GENERATE(false, true);
+    CAPTURE(cache_only);
+    if (cache_only) {
+        PresetBundle writer;
+        writer.set_generate_vendor_caches(true);
+        writer.load_vendor_configs_from_json(profiles.string(), "Acme", PresetBundle::LoadSystem,
+                                             ForwardCompatibilitySubstitutionRule::EnableSilent);
+        REQUIRE(fs::exists(profiles / "Acme.opc"));
+        fs::remove(profiles / "Acme.json");
+        fs::remove_all(profiles / "Acme");
+    }
+
+    CHECK(PresetBundle::find_preset_vendor("Acme Classic", Preset::TYPE_PRINTER) == "Acme");
+    PresetBundle       bundle;
+    DynamicPrintConfig config;
+    std::string        error;
+    REQUIRE(bundle.resolve_system_preset(config, Preset::TYPE_PRINTER, "Acme Classic",
+                                         ForwardCompatibilitySubstitutionRule::EnableSilent, error));
+    CHECK(config.opt_string("printer_model") == "Acme One");
     CHECK_THAT(config.opt_float("extruder_clearance_dist_to_rod"), Catch::Matchers::WithinAbs(33., 1e-6));
 }
 
@@ -8433,16 +9160,20 @@ TEST_CASE("Migrating a user filament leaves a file another instance changed afte
         filaments.legacy_user_filament_presets({ { k1_parent, { "Creality K1C 0.4 nozzle" } } });
     REQUIRE(legacy_presets.size() == 1);
     CHECK(legacy_presets[0].inherits == k1_parent);
+    const auto check_file_left_alone = [&]() {
+        const std::string edited = read_file(file);
+        CHECK_FALSE(PresetCollection::write_legacy_user_filament_preset(legacy_presets[0]));
+        CHECK(read_file(file) == edited);
+    };
 
     SECTION("to set its own printers") {
         write_user_filament(temp_dir.path(), "My PETG", k1_parent, R"(,"compatible_printers":["Creality K1C 0.8 nozzle"])");
+        check_file_left_alone();
     }
     SECTION("to inherit another parent") {
         write_user_filament(temp_dir.path(), "My PETG", "Generic PETG @System");
+        check_file_left_alone();
     }
-    const std::string edited = read_file(file);
-    CHECK_FALSE(PresetCollection::write_legacy_user_filament_preset(legacy_presets[0]));
-    CHECK(read_file(file) == edited);
 }
 
 TEST_CASE("Migrating user filaments backs up and writes nothing while it can not take the user presets lock", "[Preset][Bundle]")
@@ -8513,8 +9244,10 @@ TEST_CASE("Migrating the selected user filament keeps a printer list edit pendin
 
     std::vector<std::string> expected_edited = migrated;
     bool                     expected_dirty  = false;
-    SECTION("an unedited list follows the saved one") {}
-    SECTION("an edited list stays as edited") {
+    // An unedited list follows the saved one, an edited list stays as edited.
+    const bool edited = GENERATE(false, true);
+    CAPTURE(edited);
+    if (edited) {
         edited_printers() = { "Creality K1C 0.8 nozzle" };
         expected_edited   = edited_printers();
         expected_dirty    = true;
@@ -8721,6 +9454,214 @@ TEST_CASE("A disabled filament override is saved and reloaded column by column",
     REQUIRE(loaded != nullptr);
     CHECK(loaded->config.opt_serialize("filament_retract_before_wipe") == "nil,100%");
     CHECK(loaded->config.opt_serialize("filament_flow_ratio") == "1,1.1");
+}
+
+TEST_CASE("A printer preset saved against its parent keeps its plugin manifest under printer_plugins", "[Preset][Bundle][plugins]")
+{
+    ScopedPresetDataDir data_dir;
+    PresetBundle        bundle;
+    ConfigBase::set_resolve_capability_fn([](const std::string& name, const std::string& type) {
+        return name.empty() ? std::string() : name + ";;" + type;
+    });
+
+    Preset &parent = add_inmemory_preset(bundle.printers, "Parent Printer @System");
+
+    // The manifest in memory is stale (it matches the parent's), so only the plugin-backed option is in the diff.
+    const fs::path file = data_dir.tmp.path() / PRESET_PRINTER_NAME / "Child Printer.json";
+    Preset         child(Preset::TYPE_PRINTER, "Child Printer");
+    child.file    = file.string();
+    child.version = *Semver::parse("1.0.0");
+    child.config  = parent.config;
+    child.config.option<ConfigOptionString>(BBL_JSON_KEY_INHERITS, true)->value = parent.name;
+    child.config.option<ConfigOptionString>("printer_agent", true)->value       = "agent";
+    const bool saved_ok = child.save(&parent.config);
+    ConfigBase::set_resolve_capability_fn(nullptr);
+    REQUIRE(saved_ok);
+
+    // "plugins" would be dropped as a key printer presets do not have.
+    DynamicPrintConfig                 saved;
+    std::map<std::string, std::string> key_values;
+    std::string                        reason;
+    saved.load_from_json(file.string(), ForwardCompatibilitySubstitutionRule::EnableSilent, key_values, reason);
+    REQUIRE(reason.empty());
+    CHECK(saved.option("plugins") == nullptr);
+    REQUIRE(saved.option<ConfigOptionStrings>("printer_plugins") != nullptr);
+    CHECK(saved.option<ConfigOptionStrings>("printer_plugins")->values == std::vector<std::string>{"agent;;printer-connection"});
+}
+
+namespace {
+// Installs a capability resolver for the duration of a test, cleared on teardown so a failing
+// REQUIRE does not leak it into the cases that assert the no-resolver behavior.
+struct ScopedPluginResolver {
+    explicit ScopedPluginResolver(std::function<std::string(std::string, std::string)> fn)
+        { ConfigBase::set_resolve_capability_fn(std::move(fn)); }
+    ~ScopedPluginResolver() { ConfigBase::set_resolve_capability_fn(nullptr); }
+};
+} // namespace
+
+TEST_CASE("A printer preset saved against its parent keeps the plugin manifest it inherits", "[Preset][Bundle][plugins]")
+{
+    ScopedPresetDataDir data_dir;
+    PresetBundle        bundle;
+    // The parent's asset pack resolves to the reference its manifest already holds.
+    ScopedPluginResolver resolver([](const std::string& name, const std::string& type) {
+        if (name == "PEI Plate")
+            return std::string("PackA;8f3c0000-0000-4000-8000-0000000000aa;PEI Plate");
+        return name + ";;" + type;
+    });
+
+    Preset& parent = add_inmemory_preset(bundle.printers, "Parent Printer @System");
+    parent.config.option<ConfigOptionStrings>("printer_asset_plugins", true)->values = {"PEI Plate"};
+    parent.config.option<ConfigOptionStrings>("printer_plugins", true)->values = {"PackA;8f3c0000-0000-4000-8000-0000000000aa;PEI Plate"};
+    parent.config.option<ConfigOptionString>("bed_custom_model", true)->value =
+        "orcacloud-asset/8f3c0000-0000-4000-8000-0000000000aa/plate.stl";
+
+    // The child changes only printer_agent, so the asset pack is not in the diff against the parent.
+    const fs::path file = data_dir.tmp.path() / PRESET_PRINTER_NAME / "Child Printer.json";
+    Preset         child(Preset::TYPE_PRINTER, "Child Printer");
+    child.file    = file.string();
+    child.version = *Semver::parse("1.0.0");
+    child.config  = parent.config;
+    child.config.option<ConfigOptionString>(BBL_JSON_KEY_INHERITS, true)->value = parent.name;
+    child.config.option<ConfigOptionString>("printer_agent", true)->value       = "agent";
+    REQUIRE(child.save(&parent.config));
+
+    DynamicPrintConfig                 saved;
+    std::map<std::string, std::string> key_values;
+    std::string                        reason;
+    saved.load_from_json(file.string(), ForwardCompatibilitySubstitutionRule::EnableSilent, key_values, reason);
+    REQUIRE(reason.empty());
+    // Both the inherited asset pack and the agent this preset adds; the first alone would be dropped
+    // when the file is loaded against its parent.
+    REQUIRE(saved.option<ConfigOptionStrings>("printer_plugins") != nullptr);
+    CHECK(saved.option<ConfigOptionStrings>("printer_plugins")->values ==
+          std::vector<std::string>{"agent;;printer-connection", "PackA;8f3c0000-0000-4000-8000-0000000000aa;PEI Plate"});
+}
+
+TEST_CASE("save_current_preset runs the before-save hook on the config it stores", "[Preset][Bundle]")
+{
+    ScopedPresetDataDir data_dir;
+    PresetBundle        bundle;
+    // Gives the collection its folder, where the saved preset is written.
+    fs::create_directories(data_dir.tmp.path() / PRESET_PRINTER_NAME);
+    PresetsConfigSubstitutions substitutions;
+    bundle.printers.load_presets(data_dir.tmp.path().string(), PRESET_PRINTER_NAME, substitutions,
+                                 ForwardCompatibilitySubstitutionRule::EnableSilent);
+    add_inmemory_preset(bundle.printers, "Parent Printer");
+    REQUIRE(bundle.printers.select_preset_by_name("Parent Printer", true));
+
+    std::string selected_name;
+    PresetCollection::set_before_save_fn([&selected_name](Preset::Type type, DynamicPrintConfig& config, const DynamicPrintConfig& selected) {
+        if (type == Preset::TYPE_PRINTER)
+            config.option<ConfigOptionStrings>("printer_asset_plugins", true)->values = {"derived"};
+        selected_name = selected.opt_string("printer_settings_id");
+    });
+    bundle.printers.get_edited_preset().config.option<ConfigOptionString>("printer_settings_id", true)->value = "Parent Printer";
+    bundle.printers.get_selected_preset().config.option<ConfigOptionString>("printer_settings_id", true)->value = "Parent Printer";
+    bundle.printers.save_current_preset("Child Printer");
+    PresetCollection::set_before_save_fn(nullptr);
+
+    const Preset* saved = bundle.printers.find_preset("Child Printer");
+    REQUIRE(saved != nullptr);
+    CHECK(saved->config.option<ConfigOptionStrings>("printer_asset_plugins")->values == std::vector<std::string>{"derived"});
+    // The saved preset is selected again, so the edited copy carries the derived value and is not dirty.
+    CHECK(bundle.printers.get_edited_preset().config.option<ConfigOptionStrings>("printer_asset_plugins")->values ==
+          std::vector<std::string>{"derived"});
+    CHECK_FALSE(bundle.printers.current_is_dirty());
+    CHECK(selected_name == "Parent Printer");
+}
+
+TEST_CASE("A printer preset written before printer_plugins keeps its legacy plugins manifest", "[Preset][Bundle][plugins]")
+{
+    ScopedPresetDataDir data_dir;
+    PresetBundle        bundle;
+
+    // What a build before the printer manifest key wrote: the printer's plugin references under the
+    // process preset's "plugins", which is not a printer option.
+    DynamicPrintConfig legacy(bundle.printers.default_preset().config);
+    legacy.option<ConfigOptionString>("printer_settings_id", true)->value = "Legacy Printer";
+    legacy.option<ConfigOptionString>("printer_agent", true)->value        = "moonraker";
+    legacy.set_key_value("plugins", new ConfigOptionStrings{"Moonraker Agent;8f3c0000-0000-4000-8000-000000000000;moonraker"});
+    const fs::path file = data_dir.tmp.path() / PRESET_PRINTER_NAME / "Legacy Printer.json";
+    fs::create_directories(file.parent_path());
+    legacy.save_to_json(file.string(), "Legacy Printer", "User", "1.0.0");
+
+    PresetsConfigSubstitutions substitutions;
+    bundle.printers.load_presets(data_dir.tmp.path().string(), PRESET_PRINTER_NAME, substitutions,
+                                 ForwardCompatibilitySubstitutionRule::EnableSilent);
+
+    const Preset* loaded = bundle.printers.find_preset("Legacy Printer");
+    REQUIRE(loaded != nullptr);
+    // Renamed rather than reported as an incorrect key and dropped, so the notice for a plugin that is
+    // not installed here still has the reference it needs.
+    CHECK(bundle.printers.error_count() == 0);
+    CHECK(loaded->config.option("plugins") == nullptr);
+    REQUIRE(loaded->config.option<ConfigOptionStrings>("printer_plugins") != nullptr);
+    CHECK(loaded->config.option<ConfigOptionStrings>("printer_plugins")->values ==
+          std::vector<std::string>{"Moonraker Agent;8f3c0000-0000-4000-8000-000000000000;moonraker"});
+}
+
+TEST_CASE("A printer preset inheriting its parent keeps a legacy plugins manifest", "[Preset][Bundle][plugins]")
+{
+    ScopedPresetDataDir data_dir;
+    PresetBundle        bundle;
+
+    Preset& parent = add_inmemory_preset(bundle.printers, "Parent Printer");
+    parent.is_system = true;
+    parent.config.option<ConfigOptionStrings>("printer_plugins", true)->values = {"Parent Agent;1111;agent"};
+
+    // A child written before the printer manifest key existed: its own references sit under the process
+    // preset's "plugins", and there is no printer_plugins key to carry them past the parent merge.
+    DynamicPrintConfig legacy(bundle.printers.default_preset().config);
+    legacy.option<ConfigOptionString>("printer_settings_id", true)->value = "Legacy Child";
+    legacy.option<ConfigOptionString>(BBL_JSON_KEY_INHERITS, true)->value  = parent.name;
+    legacy.option<ConfigOptionString>("printer_agent", true)->value        = "agent";
+    legacy.erase("printer_plugins");
+    legacy.set_key_value("plugins", new ConfigOptionStrings{"Legacy Agent;9a7d0000-0000-4000-8000-000000000000;agent"});
+    const fs::path file = data_dir.tmp.path() / PRESET_PRINTER_NAME / "Legacy Child.json";
+    fs::create_directories(file.parent_path());
+    legacy.save_to_json(file.string(), "Legacy Child", "User", "1.0.0");
+
+    PresetsConfigSubstitutions substitutions;
+    bundle.printers.load_presets(data_dir.tmp.path().string(), PRESET_PRINTER_NAME, substitutions,
+                                 ForwardCompatibilitySubstitutionRule::EnableSilent);
+
+    const Preset* loaded = bundle.printers.find_preset("Legacy Child");
+    REQUIRE(loaded != nullptr);
+    CHECK(bundle.printers.error_count() == 0);
+    CHECK(loaded->config.option("plugins") == nullptr);
+    // Merged with the parent's manifest: the child file only holds the references it added.
+    REQUIRE(loaded->config.option<ConfigOptionStrings>("printer_plugins") != nullptr);
+    CHECK(loaded->config.option<ConfigOptionStrings>("printer_plugins")->values ==
+          std::vector<std::string>{"Parent Agent;1111;agent", "Legacy Agent;9a7d0000-0000-4000-8000-000000000000;agent"});
+}
+
+TEST_CASE("Preset::reload keeps a legacy plugins manifest of an inheriting printer preset", "[Preset][Bundle][plugins]")
+{
+    ScopedPresetDataDir data_dir;
+    PresetBundle        bundle;
+
+    Preset& parent = add_inmemory_preset(bundle.printers, "Parent Printer");
+    parent.is_system = true;
+    parent.config.option<ConfigOptionStrings>("printer_plugins", true)->values = {"Parent Agent;1111;agent"};
+
+    DynamicPrintConfig legacy(bundle.printers.default_preset().config);
+    legacy.option<ConfigOptionString>(BBL_JSON_KEY_INHERITS, true)->value = parent.name;
+    legacy.option<ConfigOptionString>("printer_agent", true)->value        = "agent";
+    legacy.erase("printer_plugins");
+    legacy.set_key_value("plugins", new ConfigOptionStrings{"Legacy Agent;9a7d0000-0000-4000-8000-000000000000;agent"});
+
+    Preset child(Preset::TYPE_PRINTER, "Legacy Child");
+    child.file = (data_dir.tmp.path() / PRESET_PRINTER_NAME / "Legacy Child.json").string();
+    fs::create_directories(fs::path(child.file).parent_path());
+    legacy.save_to_json(child.file, "Legacy Child", "User", "1.0.0");
+
+    child.reload(parent);
+
+    CHECK(child.config.option("plugins") == nullptr);
+    REQUIRE(child.config.option<ConfigOptionStrings>("printer_plugins") != nullptr);
+    CHECK(child.config.option<ConfigOptionStrings>("printer_plugins")->values ==
+          std::vector<std::string>{"Parent Agent;1111;agent", "Legacy Agent;9a7d0000-0000-4000-8000-000000000000;agent"});
 }
 
 TEST_CASE("The cloud diff force-emits a disabled override only where the cloud would fill a value in", "[Preset][Bundle]")

@@ -1,10 +1,10 @@
 {
 	"type": "machine_model",
 	"name": "VS30MK2",
-	"model_id": "V30",
+	"model_id": "volumic-vs30mk2",
 	"nozzle_diameter": "0.4",
 	"machine_tech": "FFF",
 	"family": "VOLUMIC",
-	"bed_model": "VS30PRO_bed.STL",
+	"bed_model": "VS30PRO_bed.stl",
 	"default_materials": "Volumic UNIVERSAL Ultra"
 }
