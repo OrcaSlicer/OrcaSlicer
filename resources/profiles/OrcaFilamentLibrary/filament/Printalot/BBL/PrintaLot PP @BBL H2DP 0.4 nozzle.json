@@ -1,0 +1,35 @@
+{
+	"type": "filament",
+	"name": "PrintaLot PP @BBL H2DP 0.4 nozzle",
+	"inherits": "PrintaLot PP @base",
+	"from": "system",
+	"setting_id": "T6x8QlIs0oblC7AW",
+	"instantiation": "true",
+	"eng_plate_temp": [
+		"55"
+	],
+	"eng_plate_temp_initial_layer": [
+		"55"
+	],
+	"filament_end_gcode": [
+		"; filament end gcode \n"
+	],
+	"filament_extruder_variant": [
+		"Direct Drive Standard",
+		"Direct Drive High Flow"
+	],
+	"filament_preheat_temperature_delta": [
+		"10",
+		"10"
+	],
+	"filament_start_gcode": [
+		"; filament start gcode\n"
+	],
+	"long_retractions_when_ec": [
+		"1",
+		"1"
+	],
+	"compatible_printers": [
+		"Bambu Lab H2D Pro 0.4 nozzle"
+	]
+}

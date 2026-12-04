@@ -61,6 +61,7 @@ bool GLGizmoPaintedModifier::on_init()
     m_desc["tool_type"]        = _L("Tool type");
     m_desc["cursor_size"]      = _L("Brush size");
     m_desc["smart_fill_angle"] = _L("Smart fill angle");
+    m_desc["planar_fill_offset"] = _L("Plane offset");
     m_desc["add_area"]         = _L("Paint the modifier area");
     m_desc["remove_area"]      = _L("Erase the modifier area");
 
@@ -69,6 +70,7 @@ bool GLGizmoPaintedModifier::on_init()
     m_shortcuts_brush      = {add_shortcut, remove_shortcut, {ctrl + _L("Mouse wheel"), m_desc["cursor_size"]}};
     m_shortcuts_triangle   = {add_shortcut, remove_shortcut};
     m_shortcuts_smart_fill = {add_shortcut, remove_shortcut, {ctrl + _L("Mouse wheel"), m_desc["smart_fill_angle"]}};
+    m_shortcuts_planar_fill = {add_shortcut, remove_shortcut, {ctrl + _L("Mouse wheel"), m_desc["planar_fill_offset"]}};
     return true;
 }
 
@@ -121,7 +123,7 @@ void GLGizmoPaintedModifier::render_tooltip_button(float x, float y)
     auto get_shortcuts = [this]() -> std::vector<std::pair<wxString, wxString>> {
         switch (m_tool_type) {
         case ToolType::BRUSH: return m_cursor_type == TriangleSelector::POINTER ? m_shortcuts_triangle : m_shortcuts_brush;
-        case ToolType::SMART_FILL: return m_shortcuts_smart_fill;
+        case ToolType::SMART_FILL: return m_fill_mode == FillMode::Planar ? m_shortcuts_planar_fill : m_shortcuts_smart_fill;
         default: return {};
         }
     };
@@ -155,7 +157,7 @@ void GLGizmoPaintedModifier::on_render_input_window(float x, float y, float bott
     GizmoImguiBegin(get_name(), ImGuiWindowFlags_NoMove | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoTitleBar);
 
     const float space_size         = m_imgui->get_style_scaling() * 8;
-    const float sliders_left_width = std::max({m_imgui->calc_text_size(m_desc["cursor_size"]).x, m_imgui->calc_text_size(m_desc["smart_fill_angle"]).x,
+    const float sliders_left_width = std::max({m_imgui->calc_text_size(m_desc["cursor_size"]).x, m_imgui->calc_text_size(m_desc["smart_fill_angle"]).x, m_imgui->calc_text_size(m_desc["planar_fill_offset"]).x,
                                                m_imgui->calc_text_size(m_desc["depth"]).x, m_imgui->calc_text_size(m_desc["target"]).x}) +
                                      m_imgui->scaled(1.5f);
     const float sliders_width      = m_imgui->scaled(7.0f);
@@ -267,20 +269,25 @@ void GLGizmoPaintedModifier::on_render_input_window(float x, float y, float bott
         m_cursor_type = TriangleSelector::CursorType::POINTER;
         m_tool_type   = ToolType::SMART_FILL;
 
-        ImGui::AlignTextToFramePadding();
-        m_imgui->text(m_desc["smart_fill_angle"]);
-        const std::string format_str = std::string("%.f") + I18N::translate_utf8("°", "Face angle threshold,"
-                                                                                      "placed after the number with no whitespace in between.");
-        ImGui::SameLine(sliders_left_width);
-        ImGui::PushItemWidth(sliders_width);
-        if (m_imgui->bbl_slider_float_style("##smart_fill_angle", &m_smart_fill_angle, SmartFillAngleMin, SmartFillAngleMax, format_str.data(), 1.0f, true))
-            for (auto &triangle_selector : m_triangle_selectors) {
-                triangle_selector->seed_fill_unselect_all_triangles();
-                triangle_selector->request_update_render_data();
-            }
-        ImGui::SameLine(drag_left_width + sliders_left_width);
-        ImGui::PushItemWidth(1.5 * slider_icon_width);
-        ImGui::BBLDragFloat("##smart_fill_angle_input", &m_smart_fill_angle, 0.05f, 0.0f, 0.0f, "%.2f");
+        render_fill_mode_switch(scale);
+        if (m_fill_mode == FillMode::Smart) {
+            ImGui::AlignTextToFramePadding();
+            m_imgui->text(m_desc["smart_fill_angle"]);
+            const std::string format_str = std::string("%.f") + I18N::translate_utf8("°", "Face angle threshold,"
+                                                                                          "placed after the number with no whitespace in between.");
+            ImGui::SameLine(sliders_left_width);
+            ImGui::PushItemWidth(sliders_width);
+            if (m_imgui->bbl_slider_float_style("##smart_fill_angle", &m_smart_fill_angle, SmartFillAngleMin, SmartFillAngleMax, format_str.data(), 1.0f, true))
+                for (auto &triangle_selector : m_triangle_selectors) {
+                    triangle_selector->seed_fill_unselect_all_triangles();
+                    triangle_selector->request_update_render_data();
+                }
+            ImGui::SameLine(drag_left_width + sliders_left_width);
+            ImGui::PushItemWidth(1.5 * slider_icon_width);
+            ImGui::BBLDragFloat("##smart_fill_angle_input", &m_smart_fill_angle, 0.05f, 0.0f, 0.0f, "%.2f");
+        } else if (m_fill_mode == FillMode::Planar) {
+            render_planar_fill_options(m_desc["planar_fill_offset"], sliders_left_width, drag_left_width, sliders_width, slider_icon_width);
+        }
     }
 
     ImGui::Separator();

@@ -297,6 +297,9 @@ ObjectList::ObjectList(wxWindow* parent) :
             wxGetApp().plater()->deselect_all();
         }
         else {
+            // A click in the list opens the paint tool again, also on the painted modifier already selected.
+            // Refreshes of the same selection call selection_changed() directly, so they keep the gizmo in use.
+            m_painted_modifier_id = ObjectID();
             selection_changed();
         }
 #ifndef __WXMSW__
@@ -3952,6 +3955,8 @@ void ObjectList::part_selection_changed()
     bool disable_ss_manipulation{false};
     bool disable_ununiform_scale{false};
 
+    const ObjectID last_painted_modifier_id = std::exchange(m_painted_modifier_id, ObjectID());
+
     const auto item = GetSelection();
     if (item && m_objects_model->GetItemType(item) == itInfo && m_objects_model->GetInfoItemType(item) == InfoItemType::CutConnectors) {
         og_name = _L("Cut Connectors information");
@@ -4092,8 +4097,12 @@ void ObjectList::part_selection_changed()
 
                     const ModelVolume *volume = (*m_objects)[obj_idx]->volumes[volume_id];
                     enable_manipulation       = !((*m_objects)[obj_idx]->is_cut() && (volume->is_cut_connector() || volume->is_model_part()));
-                    if (volume->is_painted_modifier() && GetSelectedItemsCount() == 1)
-                        open_painted_modifier_tool(*volume);
+                    // Open the paint tool once per selection: a refresh of the same selection must neither switch away
+                    // from the gizmo in use nor reopen a closed tool, while a click in the list forgets the selection to
+                    // open it again. Remember the selection only once the tool has opened, so that a later refresh retries
+                    // when the scene selection could not host the tool yet.
+                    if (volume->is_painted_modifier() && GetSelectedItemsCount() == 1 && (volume->id() == last_painted_modifier_id || open_painted_modifier_tool(*volume)))
+                        m_painted_modifier_id = volume->id();
                 }
                 else if (type & itInstance) {
                     og_name = _L("Instance manipulation");
@@ -5898,13 +5907,14 @@ ModelVolume *ObjectList::add_painted_modifier(int obj_idx, const ModelVolume &ho
     return painted_modifier;
 }
 
-void ObjectList::open_painted_modifier_tool(const ModelVolume &painted_modifier)
+bool ObjectList::open_painted_modifier_tool(const ModelVolume &painted_modifier)
 {
     GLGizmosManager &gizmos_mgr = wxGetApp().plater()->get_view3D_canvas3D()->get_gizmos_manager();
     if (auto *gizmo = dynamic_cast<GLGizmoPaintedModifier *>(gizmos_mgr.get_gizmo(GLGizmosManager::EType::PaintedModifier)))
         gizmo->set_target(&painted_modifier);
-    if (gizmos_mgr.get_current_type() != GLGizmosManager::EType::PaintedModifier)
-        gizmos_mgr.open_gizmo(GLGizmosManager::EType::PaintedModifier);
+    // It opens only on a single full instance in the scene.
+    return gizmos_mgr.get_current_type() == GLGizmosManager::EType::PaintedModifier ||
+           gizmos_mgr.open_gizmo(GLGizmosManager::EType::PaintedModifier);
 }
 
 void ObjectList::add_painted_modifier()

@@ -14,6 +14,7 @@
 #include <chrono>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <thread>
 #include <unordered_map>
 #include <utility>
@@ -335,6 +336,43 @@ public:
     bool unsubscribe_bundle(const std::string& bundle_id);
     std::string get_bundle_url(const std::string& bundle_id) const;
     int get_subscribed_bundles(std::vector<std::pair<std::string, std::string>>* bundles,std::vector<std::string>& notfound, std::vector<std::string>& unauthorized);
+    // When the preset sync loop polls for the subscribed bundles. It polls on its first pass (no attempt yet), which
+    // covers startup, sign-in and Sync Presets. After that it polls when asked (window focus, leaving the cloud pane,
+    // an unsubscribe), at most once a minute, and every 30 minutes for every signed-in user, bundles or not, so a
+    // subscription made elsewhere still arrives. Plain value state, so the timing is testable without a thread.
+    struct SubscriptionFetchSchedule
+    {
+        // Shortest gap between two requested polls, so a burst of triggers costs one.
+        static constexpr std::chrono::seconds MIN_REQUEST_INTERVAL{60};
+        // Gap at which the loop polls without a request. It bounds the wait before the next attempt, so a failing
+        // server is not retried on every tick; it says nothing about when a poll last succeeded.
+        static constexpr std::chrono::seconds FALLBACK_INTERVAL{30 * 60};
+
+        // A request not served yet. Requests collapse into this flag, and one made during a poll is kept for the next.
+        bool requested{false};
+        // When a poll was last attempted; empty until the first. A pass that cannot poll (signed out, no preset
+        // bundle) leaves it untouched, so the request stays due for the first pass that can serve it.
+        std::optional<std::chrono::steady_clock::time_point> last_attempt;
+
+        // Merges a request; the sync loop calls this when its request flag was set.
+        void request() { requested = true; }
+
+        bool due(std::chrono::steady_clock::time_point now) const
+        {
+            if (!last_attempt)
+                return true;
+            const auto since_last_attempt = now - *last_attempt;
+            return requested ? since_last_attempt >= MIN_REQUEST_INTERVAL : since_last_attempt >= FALLBACK_INTERVAL;
+        }
+
+        // Records an attempt as it starts, after the signed-in and preset-bundle checks. It clears the request it
+        // serves and starts the throttle, so a failed poll waits for the next slot rather than every tick.
+        void note_attempt(std::chrono::steady_clock::time_point now)
+        {
+            last_attempt = now;
+            requested     = false;
+        }
+    };
     int get_shared_bundle(const std::string& bundle_id, std::map<std::string, std::map<std::string, std::string>>* presets, BundleMetadata* bundle_metadata);
 
     // ========================================================================
