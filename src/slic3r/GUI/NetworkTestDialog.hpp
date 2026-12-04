@@ -24,7 +24,10 @@
 #include <wx/srchctrl.h>
 #include <wx/stattext.h>
 #include <iomanip>
+// FreeBSD's base <sys/timeb.h> carries a #warning (deprecated ftime) which is fatal under -Werror
+#ifndef __FreeBSD__
 #include <sys/timeb.h>
+#endif
 #include <time.h>
 #include <vector>
 #include <algorithm>

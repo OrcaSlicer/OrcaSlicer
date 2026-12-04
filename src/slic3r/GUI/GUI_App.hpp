@@ -285,7 +285,7 @@ private:
     EAppMode        m_app_mode{ EAppMode::Editor };
     bool            m_is_recreating_gui{ false };
     std::chrono::steady_clock::time_point m_last_input{ std::chrono::steady_clock::now() };
-#ifdef __linux__
+#if defined(__linux__) || defined(__FreeBSD__)
     bool            m_opengl_initialized{ false };
 #endif
 #if defined(__WINDOWS__)

@@ -982,6 +982,16 @@ set(SLIC3R_GUI_SOURCES
     Utils/wxInspectorPlugins/Registration.hpp
 )
 
+# wxInspector has no FreeBSD package, so its plugin sources are excluded there.
+if (CMAKE_SYSTEM_NAME STREQUAL "FreeBSD")
+    list(REMOVE_ITEM SLIC3R_GUI_SOURCES
+        Utils/wxInspectorPlugins/DPIAwarePlugin.hpp
+        Utils/wxInspectorPlugins/DPIAwarePlugin.cpp
+        Utils/wxInspectorPlugins/CustomWidgetsPlugin.hpp
+        Utils/wxInspectorPlugins/CustomWidgetsPlugin.cpp
+        Utils/wxInspectorPlugins/Registration.hpp)
+endif ()
+
 # Design/CAD tab: parametric sketch UI, its gizmos, and the MCP server's Design commands.
 # All of it sits behind SLIC3R_CAD and links the CAD kernel in libslic3r.
 if (SLIC3R_CAD)
@@ -1146,6 +1156,16 @@ elseif (APPLE)
     endif()
     # MCP window captures (ScreenCapture_mac.mm); weak, since macOS before 12.3 has no ScreenCaptureKit.
     target_link_libraries(libslic3r_gui "-weak_framework ScreenCaptureKit")
+elseif (CMAKE_SYSTEM_NAME STREQUAL "FreeBSD")
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(DBUS REQUIRED dbus-1)
+    find_package(CURL REQUIRED)
+    target_include_directories(libslic3r_gui SYSTEM PRIVATE ${DBUS_INCLUDE_DIRS})
+    target_link_libraries(libslic3r_gui
+        OpenGL::EGL
+        ${DBUS_LIBRARIES}
+        ${CURL_LIBRARIES}
+    )
 endif()
 
 if (SLIC3R_STATIC)

@@ -36,7 +36,7 @@
 #include <wx/utils.h>
 #include <wx/webview.h>
 
-#ifdef __linux__
+#ifdef __WXGTK__
 #include <gtk/gtk.h>
 #endif
 #include <nlohmann/json.hpp>

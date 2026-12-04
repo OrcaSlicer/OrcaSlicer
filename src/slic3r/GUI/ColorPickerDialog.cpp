@@ -32,7 +32,7 @@
 #include <wx/string.h>
 #include <wx/window.h>
 
-#ifdef __linux__
+#ifdef __WXGTK__
 #include <gtk/gtk.h>
 #endif
 

@@ -243,7 +243,16 @@ void MsgDialog::apply_style(long style)
 
 void MsgDialog::finalize()
 {
+    // A tall message can demand more height than MSG_DLG_MAX_SIZE. Derive
+    // the size hints without the cap in place and re-apply it only when the
+    // content actually fits within it.
+    const wxSize max_size = GetMaxSize();
+    SetMaxSize(wxDefaultSize);
+
     GetSizer()->SetSizeHints(this);
+
+    if (max_size.y != wxDefaultCoord && GetMinSize().y <= max_size.y)
+        SetMaxSize(max_size);
     Layout();
     Fit();
     CenterOnParent();

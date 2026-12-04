@@ -45,7 +45,7 @@
 #include "../Utils/ColorSpaceConvert.hpp"
 #include "libslic3r_version.h"
 #include <map>
-#ifndef __linux__
+#if !defined(__linux__) && !defined(__FreeBSD__)
 // msw_menuitem_bitmaps is used for MSW and OSX
 static std::map<int, std::string> msw_menuitem_bitmaps;
 #ifdef __WXMSW__
