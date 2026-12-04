@@ -39007,10 +39007,11 @@ msgstr ""
 "Wussten Sie, dass beim Drucken von Materialien, die zu Verwerfungen neigen, wie z.B. ABS, durch eine entsprechende Erhöhung der Heizbetttemperatur die Wahrscheinlichkeit von Verwerfungen verringert werden kann?"
 
 # AI Translated
-#. TRN %1% is the object name; %2% lists the heights of the first unsupported islands in millimetres.
+#. TRN %1% is the object name; %2% lists the heights of the lowest unsupported islands in millimetres, ending in
+#. ", ..." when there are more: it ends the message, with no full stop after it.
 #, boost-format
-msgid "It seems the organic supports of object %1% have parts printed with nothing under them, starting on the layers at Z (mm): %2%. Consider a filled base pattern, such as Rectilinear, instead of a hollow one."
-msgstr "Es scheint, dass die organischen Stützen des Objekts %1% Bereiche enthalten, die ohne Material darunter gedruckt werden, beginnend in den Schichten bei Z (mm): %2%. Erwägen Sie ein gefülltes Basismuster wie Geradlinig anstelle eines hohlen Musters."
+msgid "It seems the organic supports of object %1% have parts printed with nothing under them. Consider a filled base pattern, such as Rectilinear, instead of a hollow one. The lowest of them start at Z (mm): %2%"
+msgstr "Es scheint, dass die organischen Stützen des Objekts %1% Bereiche enthalten, die ohne Material darunter gedruckt werden. Erwägen Sie ein gefülltes Basismuster wie Geradlinig anstelle eines hohlen Musters. Die untersten davon beginnen bei Z (mm): %2%"
 
 # AI Translated
 msgid "Initial Layer Diameter"

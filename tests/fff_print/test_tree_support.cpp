@@ -4355,6 +4355,52 @@ TEST_CASE("Organic roofs carry none of their pattern down to the roof below", "[
     CHECK(lower.support_fills.entities.size() == 1);
 }
 
+TEST_CASE("Organic anchors on a roof print as the support they hold", "[TreeSupport][Organic][Material][Regression]")
+{
+    // A wall 10 mm long over a strip of roof whose pattern prints nothing under it, on a line of the support below. The
+    // anchor holding the wall stands on that line and is printed as the support it holds, a piece of the wall's support
+    // under it rather than a piece of interface in it. Over a strip of bottom interface it stands on the model instead,
+    // and is printed as the interface. Where the interface is printed by an extruder of its own, the anchor laid out
+    // for it is printed as the interface as well.
+    const bool bottom = GENERATE(false, true);
+    const bool merge  = GENERATE(true, false);
+    CAPTURE(bottom, merge);
+    DynamicPrintConfig settings = DynamicPrintConfig::full_print_config();
+    settings.set_deserialize_strict({{"enable_support", 1}, {"support_type", "tree(auto)"}, {"support_style", "organic"},
+        {"support_on_build_plate_only", 0}, {"layer_height", .1}, {"initial_layer_print_height", .1}});
+    Model model;
+    Print print;
+    init_print(std::vector<TriangleMesh>{make_cube(1., 1., .1)}, print, model, settings, nullptr, false);
+    PrintObject &object = *print.get_object(0);
+    object.slice();
+    SupportParameters params(object);
+    params.support_material_interface_flow = Flow(.4f, .1f, .4f);
+    params.can_merge_support_regions = merge;
+    params.top_interface_spacing = 2.5;
+    params.bottom_interface_spacing = 2.5;
+    SupportLayer &lowest = *object.add_support_layer(0, 0, .1, .4);
+    SupportLayer &lower  = *object.add_support_layer(1, 1, .1, .5);
+    SupportLayer &upper  = *object.add_support_layer(2, 2, .1, .6);
+    const Flow base(.4f, .1f, .4f);
+    const Polyline line(Point::new_scale(0., 0.), Point::new_scale(10., 0.));
+    const Polygon  strip({ Point::new_scale(-.3, -.25), Point::new_scale(10.3, -.25), Point::new_scale(10.3, .25),
+        Point::new_scale(-.3, .25) });
+    extrusion_entities_append_paths(upper.support_fills.entities, Polylines{line}, erSupportMaterial, base.mm3_per_mm(), base.width(),
+        base.height());
+    extrusion_entities_append_paths(lowest.support_fills.entities, Polylines{line}, erSupportMaterial, base.mm3_per_mm(), base.width(),
+        base.height());
+    SupportGeneratorLayer interface;
+    interface.layer_type = bottom ? SupporLayerType::BottomInterface : SupporLayerType::TopInterface;
+    interface.print_z    = .5;
+    interface.height     = .1;
+    interface.polygons   = { strip };
+    organic_anchor_interfaces({&lowest, &lower, &upper}, organic_interface_layers({ &interface }, {}), params);
+    REQUIRE_FALSE(lower.support_fills.entities.empty());
+    for_each_extrusion_path(lower.support_fills, [bottom, merge](const ExtrusionPath &path) {
+        CHECK(path.role() == (bottom || ! merge ? erSupportMaterialInterface : erSupportMaterial));
+    });
+}
+
 TEST_CASE("Organic support loaded with its object warns of what stands on nothing as when generated", "[TreeSupport][Organic][Material][Regression]")
 {
     // A plate 1 mm thick at 2 mm over a post. The first layer prints nothing, so its Organic support stands on nothing from

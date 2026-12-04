@@ -40635,10 +40635,11 @@ msgstr ""
 "ABSのような反りやすい素材を印刷する場合、ヒートベッドの温度を適切に上げることで、反りが発生する確率を下げることができることをご存知ですか？"
 
 # AI Translated
-#. TRN %1% is the object name; %2% lists the heights of the first unsupported islands in millimetres.
+#. TRN %1% is the object name; %2% lists the heights of the lowest unsupported islands in millimetres, ending in
+#. ", ..." when there are more: it ends the message, with no full stop after it.
 #, boost-format
-msgid "It seems the organic supports of object %1% have parts printed with nothing under them, starting on the layers at Z (mm): %2%. Consider a filled base pattern, such as Rectilinear, instead of a hollow one."
-msgstr "オブジェクト%1%のオーガニックサポートには、Z高さ（mm）が%2%の積層を起点に、下に何もない状態で印刷される部分があるようです。内部が空洞のパターンではなく、「直線」などの内部を充填する基本パターンの使用を検討してください。"
+msgid "It seems the organic supports of object %1% have parts printed with nothing under them. Consider a filled base pattern, such as Rectilinear, instead of a hollow one. The lowest of them start at Z (mm): %2%"
+msgstr "オブジェクト%1%のオーガニックサポートには、下に何もない状態で印刷される部分があるようです。内部が空洞のパターンではなく、「直線」などの内部を充填する基本パターンの使用を検討してください。最も低い部分の開始Z高さ（mm）：%2%"
 
 # AI Translated
 msgid "Initial Layer Diameter"

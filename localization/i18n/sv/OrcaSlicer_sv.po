@@ -41662,10 +41662,11 @@ msgstr ""
 "Visste du att när du skriver ut material som är benägna att vrida, såsom ABS, kan en lämplig ökning av värmebäddens temperatur minska sannolikheten för vridning?"
 
 # AI Translated
-#. TRN %1% is the object name; %2% lists the heights of the first unsupported islands in millimetres.
+#. TRN %1% is the object name; %2% lists the heights of the lowest unsupported islands in millimetres, ending in
+#. ", ..." when there are more: it ends the message, with no full stop after it.
 #, boost-format
-msgid "It seems the organic supports of object %1% have parts printed with nothing under them, starting on the layers at Z (mm): %2%. Consider a filled base pattern, such as Rectilinear, instead of a hollow one."
-msgstr "Det verkar som om supporten av typen ”Organisk” för objektet %1% har delar som skrivs ut utan något under sig, med början i lagren vid Z (mm): %2%. Överväg att använda ett bottenmönster med fyllning, till exempel ”Räta linjer”, i stället för ett ihåligt."
+msgid "It seems the organic supports of object %1% have parts printed with nothing under them. Consider a filled base pattern, such as Rectilinear, instead of a hollow one. The lowest of them start at Z (mm): %2%"
+msgstr "Det verkar som om supporten av typen ”Organisk” för objektet %1% har delar som skrivs ut utan något under sig. Överväg att använda ett bottenmönster med fyllning, till exempel ”Räta linjer”, i stället för ett ihåligt. De lägsta av dem börjar vid Z (mm): %2%"
 
 # AI Translated
 msgid "Initial Layer Diameter"

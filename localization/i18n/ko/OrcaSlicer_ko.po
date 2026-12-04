@@ -39746,10 +39746,11 @@ msgstr ""
 "ABS와 같이 뒤틀림이 발생하기 쉬운 소재를 출력할 때, 히트베드 온도를 적절하게 높이면 뒤틀림 가능성을 줄일 수 있다는 사실을 알고 계셨나요?"
 
 # AI Translated
-#. TRN %1% is the object name; %2% lists the heights of the first unsupported islands in millimetres.
+#. TRN %1% is the object name; %2% lists the heights of the lowest unsupported islands in millimetres, ending in
+#. ", ..." when there are more: it ends the message, with no full stop after it.
 #, boost-format
-msgid "It seems the organic supports of object %1% have parts printed with nothing under them, starting on the layers at Z (mm): %2%. Consider a filled base pattern, such as Rectilinear, instead of a hollow one."
-msgstr "객체 %1%의 유기체 서포트에 아래에 아무것도 없는 상태로 출력되는 부분이 있는 것 같습니다. 이 부분들은 Z 높이(mm)가 %2%인 레이어에서 시작합니다. 속이 빈 패턴 대신 ‘직선’과 같이 내부를 채우는 기본 패턴을 사용해 보세요."
+msgid "It seems the organic supports of object %1% have parts printed with nothing under them. Consider a filled base pattern, such as Rectilinear, instead of a hollow one. The lowest of them start at Z (mm): %2%"
+msgstr "객체 %1%의 유기체 서포트에 아래에 아무것도 없는 상태로 출력되는 부분이 있는 것 같습니다. 속이 빈 패턴 대신 ‘직선’과 같이 내부를 채우는 기본 패턴을 사용해 보세요. 가장 낮은 부분이 시작되는 Z 높이(mm): %2%"
 
 # AI Translated
 msgid "Initial Layer Diameter"

@@ -38789,11 +38789,12 @@ msgstr ""
 "Ba al zenekien ABS bezalako okertzeko joera duten materialak inprimatzean ohe beroaren tenperatura egoki igotzeak okertzeko probabilitatea murriztu dezakeela?"
 
 # AI Translated
-# Needs human review: Check the Basque phrasing for support portions that begin at the listed Z heights without material below them.
-#. TRN %1% is the object name; %2% lists the heights of the first unsupported islands in millimetres.
+# Needs human review: Check the Basque phrasing for the lowest unsupported parts and the Z heights listed at the end.
+#. TRN %1% is the object name; %2% lists the heights of the lowest unsupported islands in millimetres, ending in
+#. ", ..." when there are more: it ends the message, with no full stop after it.
 #, boost-format
-msgid "It seems the organic supports of object %1% have parts printed with nothing under them, starting on the layers at Z (mm): %2%. Consider a filled base pattern, such as Rectilinear, instead of a hollow one."
-msgstr "Badirudi %1% objektuaren euskarri organikoek azpian ezer gabe inprimatzen diren zatiak dituztela, Z (mm) balio hauetako geruzetatik hasita: %2%. Kontuan hartu oinarri-patroi bete bat erabiltzea, hala nola Lerrozuzena, patroi huts baten ordez."
+msgid "It seems the organic supports of object %1% have parts printed with nothing under them. Consider a filled base pattern, such as Rectilinear, instead of a hollow one. The lowest of them start at Z (mm): %2%"
+msgstr "Badirudi %1% objektuaren euskarri organikoek azpian ezer gabe inprimatzen diren zatiak dituztela. Kontuan hartu oinarri-patroi bete bat erabiltzea, hala nola Lerrozuzena, patroi huts baten ordez. Beheneko zatiak Z (mm) balio hauetan hasten dira: %2%"
 
 # AI Translated
 msgid "Initial Layer Diameter"

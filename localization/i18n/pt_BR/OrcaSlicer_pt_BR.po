@@ -37297,10 +37297,11 @@ msgstr ""
 "Você sabia que ao imprimir materiais propensos ao empenamento como ABS, aumentar adequadamente a temperatura da mesa aquecida pode reduzir a probabilidade de empenamento?"
 
 # AI Translated
-#. TRN %1% is the object name; %2% lists the heights of the first unsupported islands in millimetres.
+#. TRN %1% is the object name; %2% lists the heights of the lowest unsupported islands in millimetres, ending in
+#. ", ..." when there are more: it ends the message, with no full stop after it.
 #, boost-format
-msgid "It seems the organic supports of object %1% have parts printed with nothing under them, starting on the layers at Z (mm): %2%. Consider a filled base pattern, such as Rectilinear, instead of a hollow one."
-msgstr "Parece que os suportes orgânicos do objeto %1% têm partes impressas sem nada por baixo, a partir das camadas nas alturas Z (mm): %2%. Considere um padrão da base com preenchimento, como Retilíneo, em vez de um padrão oco."
+msgid "It seems the organic supports of object %1% have parts printed with nothing under them. Consider a filled base pattern, such as Rectilinear, instead of a hollow one. The lowest of them start at Z (mm): %2%"
+msgstr "Parece que os suportes orgânicos do objeto %1% têm partes impressas sem nada por baixo. Considere um padrão da base com preenchimento, como Retilíneo, em vez de um padrão oco. As mais baixas começam em Z (mm): %2%"
 
 # AI Translated
 msgid "Initial Layer Diameter"
