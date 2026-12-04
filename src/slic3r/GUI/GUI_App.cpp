@@ -4645,11 +4645,7 @@ void GUI_App::select_machine(const std::string& agent_id)
                (!existing->has_access_right() || existing->get_access_code() != access_code)) {
         existing->set_access_code(access_code);
     }
-    // Entries saved before held the model name; this printer's preset gives the id to repair them.
-    if (!model_id.empty() && existing->printer_agent_id == agent_id && existing->printer_type != model_id) {
-        existing->printer_type = model_id;
-        DeviceManager::update_local_machine(*existing, app_config);
-    }
+    m_device_manager->migrate_local_machine_model(*existing, agent_id, preset.config.opt_string("printer_model"), model_id);
     existing->local_use_ssl = boost::istarts_with(print_host, "https://");
     select_dev(dev_id);
 }
