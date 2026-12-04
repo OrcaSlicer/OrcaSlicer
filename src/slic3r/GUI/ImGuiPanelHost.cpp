@@ -2,16 +2,27 @@
 
 #include <algorithm>
 #include <cfloat>
+#include <chrono>
 #include <cmath>
 
+#include <functional>
 #include <glad/gl.h>
 #include <imgui/imgui.h>
 
+#include <wx/panel.h>
+#include <wx/event.h>
+#include <utility>
+#include <iterator>
+#include <wx/timer.h>
+#include <slic3r/GUI/GUI_Utils.hpp>
+#include <wx/gdicmn.h>
+#include <wx/frame.h>
 #include <wx/toplevel.h>
 #include <wx/dcclient.h>
 #include <wx/glcanvas.h>
 #include <wx/sizer.h>
 #include <wx/utils.h>
+#include <wx/window.h>
 
 #include "3DScene.hpp"
 #include "GUI_App.hpp"

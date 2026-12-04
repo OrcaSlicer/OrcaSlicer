@@ -20,6 +20,7 @@
 #include <numeric>
 #include <optional>
 #include "ChromaStack.hpp"
+#include "TextureBake/TextureBakeSubdivide.hpp"
 #include "libslic3r.h"
 #include "Color.hpp"
 #include "nlohmann/json.hpp"

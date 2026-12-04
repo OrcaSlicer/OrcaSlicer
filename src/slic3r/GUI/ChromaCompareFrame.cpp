@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstddef>
 #include <memory>
+#include <slic3r/GUI/GUI_Utils.hpp>
 #include <utility>
 #include <vector>
 
@@ -13,10 +14,14 @@
 #include <wx/dc.h>
 #include <wx/dcbuffer.h>
 #include <wx/defs.h>
+#include <wx/event.h>
 #include <wx/font.h>
 #include <wx/frame.h>
+#include <wx/gdicmn.h>
 #include <wx/graphics.h>
+#include <wx/image.h>
 #include <wx/pen.h>
+#include <wx/string.h>
 #include <wx/toplevel.h>
 #include <wx/window.h>
 

@@ -11,11 +11,14 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <libslic3r/Config.hpp>
+#include <libslic3r/Format/ProjectStrategy.hpp>
 #include <libslic3r/Point.hpp>
 #include <limits>
 #include <map>
 #include <math.h>
 #include <memory>
+#include <ratio>
 #include <set>
 #include <sstream>
 #include <tuple>

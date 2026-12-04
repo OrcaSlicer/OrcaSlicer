@@ -12,6 +12,7 @@
 // Plain 2D painting for the photo, for the reason ChromaCompareFrame gives: a second GL canvas would
 // have to share the application's one context.
 
+#include <libslic3r/Color.hpp>
 #include <optional>
 #include <vector>
 

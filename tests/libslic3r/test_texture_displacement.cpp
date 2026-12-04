@@ -1,5 +1,9 @@
 #ifndef NOMINMAX
 #define NOMINMAX
+#include <cstdlib>
+#include <chrono>
+#include <ratio>
+#include <cstdio>
 #endif
 
 #include <catch2/matchers/catch_matchers_floating_point.hpp>

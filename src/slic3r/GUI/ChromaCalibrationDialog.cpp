@@ -7,6 +7,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <slic3r/GUI/GUI_Utils.hpp>
 #include <utility>
 #include <vector>
 
@@ -16,15 +17,19 @@
 #include <wx/cursor.h>
 #include <wx/dcbuffer.h>
 #include <wx/dialog.h>
+#include <wx/event.h>
 #include <wx/filedlg.h>
 #include <wx/font.h>
+#include <wx/gdicmn.h>
 #include <wx/geometry.h>
 #include <wx/graphics.h>
+#include <wx/image.h>
 #include <wx/log.h>
 #include <wx/panel.h>
 #include <wx/pen.h>
 #include <wx/sizer.h>
 #include <wx/string.h>
+#include <wx/toplevel.h>
 #include <wx/window.h>
 
 #include "libslic3r/ChromaCalibration.hpp"

@@ -8,6 +8,7 @@
 #include <functional>
 #include "libslic3r/Point.hpp"
 #include <memory>
+#include <utility>
 #include <vector>
 
 #include "libslic3r/Color.hpp"

@@ -10,6 +10,7 @@
 #include <random>
 #include <vector>
 
+#include "catch2/matchers/catch_matchers.hpp"
 #include "libslic3r/ChromaCalibration.hpp"
 #include "libslic3r/ChromaStack.hpp"
 #include "libslic3r/Color.hpp"

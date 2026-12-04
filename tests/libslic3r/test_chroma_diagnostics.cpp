@@ -10,6 +10,7 @@
 #include <vector>
 
 #include <catch2/matchers/catch_matchers.hpp>
+#include "catch2/catch_message.hpp"
 #include "libslic3r/ChromaDiagnostics.hpp"
 #include "libslic3r/ChromaStack.hpp"
 #include "libslic3r/Color.hpp"

@@ -1,6 +1,9 @@
 #include "ChromaStackView.hpp"
 
 #include <algorithm>
+#include <libslic3r/Point.hpp>
+#include <cstddef>
+#include <array>
 #include <string>
 
 #include <glad/gl.h>
