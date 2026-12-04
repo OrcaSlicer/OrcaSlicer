@@ -7,10 +7,8 @@
 # instead of being repeated here.
 #
 # generate_appcast merges an existing feed only when it is already at the
-# output path; with -o the output is what it reads from. The stable feed is
-# therefore written there first and gains the new entries. The nightly feed is
-# generated from a fresh directory with no file at that path, so it carries
-# only the build in it.
+# output path; with -o the output is what it reads from. The live feed is
+# therefore written there first and gains the new entries.
 #
 # Runs on macOS: it mounts each DMG with hdiutil to check its bundle.
 #

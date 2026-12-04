@@ -9,9 +9,9 @@ name: Publish to draft release
 # Microsoft Store and leaves the GitHub release alone (see the msstore job).
 #
 # Publishing that draft triggers this same workflow's appcast job, which adds
-# the release's macOS DMG to Sparkle's feed and commits appcast.xml to
-# gh-pages. It has to run after publication: the DMG's URL 404s while the
-# release is a draft.
+# the release's macOS DMG to Sparkle's feed and uploads appcast.xml to the
+# updater worker's Cloudflare KV. It has to run after publication: the DMG's
+# URL 404s while the release is a draft.
 #
 # Trigger: Actions tab -> "Publish to draft release" -> Run workflow, or the
 # release event when a maintainer publishes the draft.
@@ -236,7 +236,7 @@ jobs:
     name: Publish stable appcast
     if: ${{ github.event_name == 'release' && github.event.release.tag_name != 'nightly-builds' }}
     permissions:
-      contents: write   # push the feed to gh-pages
+      contents: read   # the feed goes to the updater's Cloudflare KV
     uses: ./.github/workflows/publish_appcast.yml
     with:
       tag: ${{ github.event.release.tag_name }}

@@ -297,7 +297,6 @@ wxString version_line(const UpdateHandoff& handoff)
         label += " " + wxString::FromUTF8(handoff.version_label);
     if (!handoff.channel.empty()) {
         const wxString channel = handoff.channel == "prerelease" ? "Pre-Release channel"
-                               : handoff.channel == "nightly"    ? "Nightly channel"
                                                                  : "Stable channel";
         label += " (" + channel + ")";
     }

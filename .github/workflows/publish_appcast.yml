@@ -1,32 +1,26 @@
 name: Generate appcast
 
 # Sparkle reads an EdDSA-signed appcast, not the GitHub release list. This is
-# the shared generator for the two feeds served from the gh-pages branch:
+# the generator for the feed served by the updater worker (orcaslicer_updater,
+# https://check-version.orcaslicer.com) from its Cloudflare KV namespace
+# APPCAST_KV:
 #
-#   appcast.xml          stable and pre-release entries. publish_release.yml
-#                        calls this when a release is published, which is the
-#                        first moment its enclosure URLs resolve.
-#   appcast-nightly.xml  rebuilt from the nightly-builds release. build_all.yml
-#                        calls this after the macOS universal build, so it
-#                        carries that build alone.
+#   appcast.xml  stable and pre-release entries. publish_release.yml calls this
+#                when a release is published, which is the first moment its
+#                enclosure URLs resolve.
 #
-# The stable feed downloads the live appcast first and lets generate_appcast
-# add to it, so older entries survive. The nightly feed starts from an empty
-# directory by design.
+# The feed downloads the live appcast first and lets generate_appcast add to
+# it, so older entries survive.
 #
-# gh-pages does not exist yet: the first run creates it with a single appcast
-# file. Later runs clone it and add a commit.
+# The worker serves the feed with a 1-hour cache, so a new entry can take an
+# hour to reach clients. The worker reads the KV value; it does not generate
+# the feed.
 
 on:
   workflow_call:
     inputs:
-      nightly:
-        description: 'Rebuild appcast-nightly.xml from the nightly-builds release instead of the stable feed'
-        required: false
-        type: boolean
-        default: false
       tag:
-        description: 'Published release tag to take the macOS DMG from (used when nightly is false)'
+        description: 'Published release tag to take the macOS DMG from'
         required: false
         type: string
         default: ''
@@ -41,7 +35,7 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
-  contents: write   # push the feed to gh-pages
+  contents: read   # checkout only; the feed goes to the updater's Cloudflare KV
 
 jobs:
   appcast:
@@ -52,7 +46,6 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       TAG: ${{ inputs.tag }}
       CHANNEL: ${{ inputs.channel }}
-      NIGHTLY: ${{ inputs.nightly || false }}
     steps:
       # Always generate from the default branch: a release tag can predate the
       # appcast tooling, and the DMG comes from the release anyway.
@@ -70,34 +63,22 @@ jobs:
             exit 1
           fi
 
-          if [ "$NIGHTLY" = "true" ]; then
-            release_tag=nightly-builds
-            feed_file=appcast-nightly.xml
-            asset=OrcaSlicer_Mac_universal_nightly.dmg
-            keep_existing=false
-          else
-            if [ -z "$TAG" ]; then
-              echo "::error::tag is required."
-              exit 1
-            fi
-            is_draft=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft')
-            if [ "$is_draft" != "false" ]; then
-              echo "::error::Release $TAG is a draft or missing. Publish it first; enclosure URLs 404 until then."
-              exit 1
-            fi
-            release_tag=$TAG
-            feed_file=$(basename "$feed_url")
-            asset='OrcaSlicer_Mac_universal_*.dmg'
-            keep_existing=true
+          if [ -z "$TAG" ]; then
+            echo "::error::tag is required."
+            exit 1
+          fi
+          is_draft=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft')
+          if [ "$is_draft" != "false" ]; then
+            echo "::error::Release $TAG is a draft or missing. Publish it first; enclosure URLs 404 until then."
+            exit 1
           fi
 
           {
             echo "FEED_URL=$feed_url"
-            echo "RELEASE_TAG=$release_tag"
-            echo "FEED_FILE=$feed_file"
-            echo "ASSET=$asset"
-            echo "KEEP_EXISTING=$keep_existing"
-            echo "DOWNLOAD_PREFIX=https://github.com/$GITHUB_REPOSITORY/releases/download/$release_tag/"
+            echo "RELEASE_TAG=$TAG"
+            echo "FEED_FILE=$(basename "$feed_url")"
+            echo "ASSET=OrcaSlicer_Mac_universal_*.dmg"
+            echo "DOWNLOAD_PREFIX=https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/"
           } >> "$GITHUB_ENV"
 
       - name: Download the macOS DMG
@@ -109,17 +90,19 @@ jobs:
           find dmgs -maxdepth 1 -name '*.dmg' -print
 
       # generate_appcast reads the existing feed from the output path, so the
-      # live feed is downloaded there. That is what makes the stable feed gain
+      # live feed is downloaded there. That is what makes the feed gain
       # entries instead of replacing them. A missing feed is expected before the
       # first release; any other error aborts rather than silently dropping the
       # old entries.
-      - name: Keep the entries already in the stable feed
-        if: env.KEEP_EXISTING == 'true'
+      - name: Keep the entries already in the feed
         run: |
           set -euo pipefail
           feed="$RUNNER_TEMP/$FEED_FILE"
           rm -f "$feed"
-          status=$(curl -sSL -o "$feed" -w '%{http_code}' "$FEED_URL" || true)
+          # A unique query string bypasses the worker's 1-hour cache: Cloudflare's
+          # cache key is the full URL, query included. The merge then starts from the
+          # feed as stored, not from a copy an earlier request cached.
+          status=$(curl -sSL -o "$feed" -w '%{http_code}' "$FEED_URL?t=$(date +%s)" || true)
           case "$status" in
             200) echo "Reusing $FEED_URL" ;;
             404) echo "No feed yet at $FEED_URL; starting a new one"; rm -f "$feed" ;;
@@ -154,40 +137,31 @@ jobs:
               "$RUNNER_TEMP/$FEED_FILE" "$KEY_FILE"
           fi
 
-      - name: Commit the feed to gh-pages
+      - name: Upload the feed to the updater's KV store
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          # Production APPCAST_KV namespace of the orcaslicer-updater worker
+          # (wrangler.toml in OrcaSlicer/orcaslicer_updater).
+          KV_NAMESPACE_ID: fdb3e91b336642a095f6c24c78a41675
         run: |
           set -euo pipefail
-          pages="$RUNNER_TEMP/gh-pages"
-          repo_url="https://github.com/$GITHUB_REPOSITORY.git"
-          set +e
-          git ls-remote --exit-code --heads "$repo_url" gh-pages >/dev/null 2>&1
-          code=$?
-          set -e
-          case "$code" in
-            0)
-              git clone --depth=1 --branch gh-pages "$repo_url" "$pages"
-              ;;
-            2)
-              # The branch exists only after the first feed is published.
-              git init -q "$pages"
-              git -C "$pages" checkout -q -b gh-pages
-              ;;
-            *)
-              echo "::error::Could not check for gh-pages (git ls-remote exit $code)."
-              exit 1
-              ;;
-          esac
-          cp "$RUNNER_TEMP/$FEED_FILE" "$pages/$FEED_FILE"
-          git -C "$pages" add "$FEED_FILE"
-          if git -C "$pages" diff --cached --quiet; then
-            echo "The feed is unchanged; nothing to publish."
-            exit 0
+          if [ -z "${CLOUDFLARE_API_TOKEN:-}" ] || [ -z "${CLOUDFLARE_ACCOUNT_ID:-}" ]; then
+            echo "::error::CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID must be set."
+            exit 1
           fi
-          git -C "$pages" -c user.name="$GITHUB_ACTOR" \
-            -c user.email="${GITHUB_ACTOR}@users.noreply.github.com" \
-            commit -m "Update $FEED_FILE for $RELEASE_TAG"
-          git -C "$pages" push \
-            "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" gh-pages
+          url="https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/storage/kv/namespaces/${KV_NAMESPACE_ID}/values/${FEED_FILE}"
+          status=$(curl -sS -X PUT "$url" \
+            -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" \
+            -H "Content-Type: application/xml" \
+            --data-binary @"$RUNNER_TEMP/$FEED_FILE" \
+            -o "$RUNNER_TEMP/kv-response.json" -w '%{http_code}')
+          cat "$RUNNER_TEMP/kv-response.json" || true
+          if [ "$status" != "200" ] || ! jq -e '.success == true' "$RUNNER_TEMP/kv-response.json" >/dev/null 2>&1; then
+            echo "::error::Cloudflare rejected the upload of $FEED_FILE (HTTP $status)."
+            exit 1
+          fi
+          echo "Uploaded $FEED_FILE to APPCAST_KV."
 
       - name: Remove the signing key
         if: always()

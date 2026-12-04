@@ -27,7 +27,6 @@
 #include "slic3r/GUI/TaskManager.hpp"
 #include "format.hpp"
 #include "libslic3r_version.h"
-#include "libslic3r_build_timestamp.h"
 #include "BuildCommit.hpp"
 #include "Downloader.hpp"
 #include <boost/algorithm/string/split.hpp>
@@ -3584,8 +3583,8 @@ bool GUI_App::on_init_inner()
             if (this->plater_ == nullptr || !m_update_candidate.available)
                 return;
 
-            // Readiness needs the helper's verified marker, not just the artifact's name: a
-            // nightly reuses one name, and fetch_artifact() renames before it verifies.
+            // Readiness needs the helper's verified marker, not just the artifact's name:
+            // fetch_artifact() renames before it verifies.
             const bool in_app = can_install_in_app(m_update_candidate, current_install_flavour());
             const bool ready  = in_app && download_is_verified(updater_download_dir(), m_update_candidate.asset.name,
                                                                m_update_candidate.asset.digest,
@@ -3593,8 +3592,7 @@ bool GUI_App::on_init_inner()
 
             UpdateRequest request;
             request.available      = m_update_candidate.available;
-            request.skipped        = update_is_skipped(m_update_candidate, app_config->get("skip_version"),
-                                                       app_config->skip_artifact());
+            request.skipped        = update_is_skipped(m_update_candidate, app_config->get("skip_version"));
             request.user_initiated = evt.GetInt() != 0;
             request.download_ready = ready;
 
@@ -6737,10 +6735,8 @@ void GUI_App::check_new_version_sf(bool show_tips, int by_user)
           try {
             boost::trim(body);
 
-            const std::string build_timestamp = SLIC3R_BUILD_TIMESTAMP;
             const UpdateCandidate candidate = resolve_update(body, channel, installed_artifact, installed_channel,
-                                                             SoftFever_VERSION, build_timestamp, flavour,
-                                                             platform_architecture());
+                                                             SoftFever_VERSION, flavour, platform_architecture());
 
             if (candidate.reason == "unreadable") {
                 // The body was not a release list at all, such as a proxy's page or a truncated
@@ -7178,21 +7174,13 @@ void GUI_App::set_skip_version(bool skip)
         m_prefetching_artifact.clear();
     }
 
-    std::string skip_version  = app_config->get("skip_version");
-    std::string skip_artifact = app_config->skip_artifact();
-    if (skip) {
-        update_skip_values(m_update_candidate, skip_version, skip_artifact);
-    } else {
-        // Clearing only touches the field the current channel writes.
-        if (m_update_candidate.channel == UpdateChannel::Nightly)
-            skip_artifact.clear();
-        else
-            skip_version.clear();
-    }
+    std::string skip_version = app_config->get("skip_version");
+    if (skip)
+        update_skip_values(m_update_candidate, skip_version);
+    else
+        skip_version.clear();
     app_config->set("skip_version", skip_version);
-    app_config->set_skip_artifact(skip_artifact);
 
-    // Read the skip values before this: for a nightly the skip names the candidate's digest.
     if (skip) {
         m_update_candidate = UpdateCandidate();
         // Skip means "do not tell me about this build", so the cached artifact goes too.
@@ -7361,7 +7349,6 @@ void GUI_App::show_update_dialog()
         wxString channel_label;
         switch (m_update_candidate.channel) {
         case UpdateChannel::PreRelease: channel_label = _L("Pre-Release channel"); break;
-        case UpdateChannel::Nightly:    channel_label = _L("Nightly channel"); break;
         case UpdateChannel::Stable:     channel_label = _L("Stable channel"); break;
         }
         dialog.set_channel_label(channel_label);

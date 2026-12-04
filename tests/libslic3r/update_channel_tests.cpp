@@ -62,48 +62,27 @@ const char* stable_releases_json()
     ])JSON";
 }
 
-const char* nightly_releases_json()
+// The release lists the discontinued _belt AppImage before the main one.
+const char* belt_first_releases_json()
 {
     return R"JSON([
         {
-            "tag_name": "nightly-builds",
-            "prerelease": true,
-            "html_url": "https://example.invalid/releases/nightly-builds",
-            "body": "nightly release",
-            "updated_at": "2026-11-10T08:31:54Z",
+            "tag_name": "v2.5.0",
+            "prerelease": false,
+            "html_url": "https://example.invalid/releases/v2.5.0",
+            "body": "2.5.0",
+            "updated_at": "2026-10-01T10:00:00Z",
             "assets": [
                 {
-                    "name": "OrcaSlicer_Windows_Installer_x64_nightly.exe",
-                    "browser_download_url": "https://example.invalid/OrcaSlicer_Windows_Installer_x64_nightly.exe",
-                    "digest": "sha256:nightly2",
-                    "size": 300
-                }
-            ]
-        }
-    ])JSON";
-}
-
-// The nightly release lists the discontinued _belt AppImage before the main one.
-const char* nightly_belt_first_releases_json()
-{
-    return R"JSON([
-        {
-            "tag_name": "nightly-builds",
-            "prerelease": true,
-            "html_url": "https://example.invalid/releases/nightly-builds",
-            "body": "nightly release",
-            "updated_at": "2026-11-10T08:31:54Z",
-            "assets": [
-                {
-                    "name": "OrcaSlicer_Linux_AppImage_Ubuntu2404_nightly_belt.AppImage",
-                    "browser_download_url": "https://example.invalid/OrcaSlicer_Linux_AppImage_Ubuntu2404_nightly_belt.AppImage",
+                    "name": "OrcaSlicer_Linux_AppImage_Ubuntu2404_V2.5.0_belt.AppImage",
+                    "browser_download_url": "https://example.invalid/OrcaSlicer_Linux_AppImage_Ubuntu2404_V2.5.0_belt.AppImage",
                     "digest": "sha256:belt",
                     "size": 310
                 },
                 {
-                    "name": "OrcaSlicer_Linux_AppImage_Ubuntu2404_nightly.AppImage",
-                    "browser_download_url": "https://example.invalid/OrcaSlicer_Linux_AppImage_Ubuntu2404_nightly.AppImage",
-                    "digest": "sha256:nightly2",
+                    "name": "OrcaSlicer_Linux_AppImage_Ubuntu2404_V2.5.0.AppImage",
+                    "browser_download_url": "https://example.invalid/OrcaSlicer_Linux_AppImage_Ubuntu2404_V2.5.0.AppImage",
+                    "digest": "sha256:2500",
                     "size": 300
                 }
             ]
@@ -111,42 +90,21 @@ const char* nightly_belt_first_releases_json()
     ])JSON";
 }
 
-const char* nightly_belt_only_releases_json()
+const char* belt_only_releases_json()
 {
     return R"JSON([
         {
-            "tag_name": "nightly-builds",
-            "prerelease": true,
-            "html_url": "https://example.invalid/releases/nightly-builds",
-            "body": "nightly release",
-            "updated_at": "2026-11-10T08:31:54Z",
+            "tag_name": "v2.5.0",
+            "prerelease": false,
+            "html_url": "https://example.invalid/releases/v2.5.0",
+            "body": "2.5.0",
+            "updated_at": "2026-10-01T10:00:00Z",
             "assets": [
                 {
-                    "name": "OrcaSlicer_Linux_AppImage_Ubuntu2404_nightly_belt.AppImage",
-                    "browser_download_url": "https://example.invalid/OrcaSlicer_Linux_AppImage_Ubuntu2404_nightly_belt.AppImage",
+                    "name": "OrcaSlicer_Linux_AppImage_Ubuntu2404_V2.5.0_belt.AppImage",
+                    "browser_download_url": "https://example.invalid/OrcaSlicer_Linux_AppImage_Ubuntu2404_V2.5.0_belt.AppImage",
                     "digest": "sha256:belt",
                     "size": 310
-                }
-            ]
-        }
-    ])JSON";
-}
-
-// The nightly release with its only asset carrying no digest.
-const char* nightly_release_without_digest_json()
-{
-    return R"JSON([
-        {
-            "tag_name": "nightly-builds",
-            "prerelease": true,
-            "html_url": "https://example.invalid/releases/nightly-builds",
-            "body": "nightly release",
-            "updated_at": "2026-11-10T08:31:54Z",
-            "assets": [
-                {
-                    "name": "OrcaSlicer_Windows_Installer_x64_nightly.exe",
-                    "browser_download_url": "https://example.invalid/OrcaSlicer_Windows_Installer_x64_nightly.exe",
-                    "size": 300
                 }
             ]
         }
@@ -411,7 +369,7 @@ const char* stable_after_dev_release_json()
 TEST_CASE("A stable release newer than the running version is offered", "[UpdateChannel]")
 {
     const UpdateCandidate candidate = resolve_update(stable_releases_json(), UpdateChannel::Stable, "", "",
-                                                     "2.4.9", "", InstallFlavour::WindowsInstaller, "x86_64");
+                                                     "2.4.9", InstallFlavour::WindowsInstaller, "x86_64");
 
     CHECK(candidate.available);
     CHECK(candidate.reason.empty());
@@ -428,7 +386,7 @@ TEST_CASE("A stable release newer than the running version is offered", "[Update
 TEST_CASE("A stable release equal to the running version is not offered", "[UpdateChannel]")
 {
     const UpdateCandidate candidate = resolve_update(stable_releases_json(), UpdateChannel::Stable, "", "",
-                                                     "2.5.0", "", InstallFlavour::WindowsInstaller, "x86_64");
+                                                     "2.5.0", InstallFlavour::WindowsInstaller, "x86_64");
 
     CHECK_FALSE(candidate.available);
     CHECK(candidate.reason == "up_to_date");
@@ -438,7 +396,7 @@ TEST_CASE("A stable release equal to the running version is not offered", "[Upda
 TEST_CASE("A body that is not a release list is reported as unreadable, not as no release", "[UpdateChannel]")
 {
     for (const char* body : { "<html>a proxy's page</html>", "{\"message\":\"rate limited\"}", "" }) {
-        const UpdateCandidate candidate = resolve_update(body, UpdateChannel::Stable, "", "", "2.4.9", "",
+        const UpdateCandidate candidate = resolve_update(body, UpdateChannel::Stable, "", "", "2.4.9",
                                                          InstallFlavour::WindowsInstaller, "x86_64");
 
         CHECK_FALSE(candidate.available);
@@ -446,61 +404,12 @@ TEST_CASE("A body that is not a release list is reported as unreadable, not as n
     }
 }
 
-TEST_CASE("A nightly with a different digest than the installed build is offered", "[UpdateChannel]")
+TEST_CASE("A hand-installed dev build is not downgraded by the channel it infers", "[UpdateChannel]")
 {
-    const UpdateCandidate candidate = resolve_update(nightly_releases_json(), UpdateChannel::Nightly,
-                                                     "sha256:nightly1", "nightly", "2.6.0-dev",
-                                                     "2026-11-01T00:00:00Z", InstallFlavour::WindowsInstaller,
-                                                     "x86_64");
-
-    CHECK(candidate.available);
-    CHECK(candidate.reason.empty());
-    CHECK(candidate.channel == UpdateChannel::Nightly);
-    CHECK(candidate.version == "2026-11-10T08:31:54Z");
-    CHECK(candidate.version_label == "Nightly, 10 Nov 2026 08:31 UTC");
-    CHECK(candidate.asset.digest == "sha256:nightly2");
-}
-
-TEST_CASE("A nightly with the same digest as the installed build is up to date", "[UpdateChannel]")
-{
-    const UpdateCandidate candidate = resolve_update(nightly_releases_json(), UpdateChannel::Nightly,
-                                                     "sha256:nightly2", "nightly", "2.6.0-dev",
-                                                     "2026-11-01T00:00:00Z", InstallFlavour::WindowsInstaller,
-                                                     "x86_64");
-
-    CHECK_FALSE(candidate.available);
-    CHECK(candidate.reason == "up_to_date");
-}
-
-TEST_CASE("Switching from nightly to stable offers the stable release", "[UpdateChannel]")
-{
-    const UpdateCandidate candidate = resolve_update(stable_releases_json(), UpdateChannel::Stable,
-                                                     "sha256:nightly2", "nightly", "2.5.0", "",
-                                                     InstallFlavour::WindowsInstaller, "x86_64");
-
-    CHECK(candidate.available);
-    CHECK(candidate.reason == "channel_switch");
-    CHECK(candidate.version == "2.5.0");
-}
-
-TEST_CASE("Switching from stable to nightly offers the nightly release", "[UpdateChannel]")
-{
-    const UpdateCandidate candidate = resolve_update(nightly_releases_json(), UpdateChannel::Nightly,
-                                                     "sha256:2222", "stable", "2.5.0",
-                                                     "2026-11-01T00:00:00Z", InstallFlavour::WindowsInstaller,
-                                                     "x86_64");
-
-    CHECK(candidate.available);
-    CHECK(candidate.reason == "channel_switch");
-}
-
-TEST_CASE("A hand-installed nightly is not downgraded by the channel it infers", "[UpdateChannel]")
-{
-    // Nothing recorded its channel, so Stable reads the running dev build as nightly and treats
-    // the check as a channel switch. 2.5.0 sorts below the running build, so it is not offered.
+    // Nothing recorded its channel, so Stable reads the running dev build as a pre-release and
+    // treats the check as a channel switch. 2.5.0 sorts below the running build, so it is not offered.
     const UpdateCandidate candidate = resolve_update(stable_releases_json(), UpdateChannel::Stable, "", "",
-                                                     "2.6.0-dev", "2026-11-01T00:00:00Z",
-                                                     InstallFlavour::WindowsInstaller, "x86_64");
+                                                     "2.6.0-dev", InstallFlavour::WindowsInstaller, "x86_64");
 
     CHECK_FALSE(candidate.available);
     CHECK(candidate.reason == "up_to_date");
@@ -512,7 +421,7 @@ TEST_CASE("A hand-installed prerelease is not downgraded by the channel it infer
     // No recorded channel, so Stable reads the running 2.6.0-rc1 as a prerelease and treats the
     // check as a channel switch: 2.5.0 sorts below the running build, so it is not offered.
     const UpdateCandidate candidate = resolve_update(stable_releases_json(), UpdateChannel::Stable, "", "",
-                                                     "2.6.0-rc1", "", InstallFlavour::WindowsInstaller, "x86_64");
+                                                     "2.6.0-rc1", InstallFlavour::WindowsInstaller, "x86_64");
 
     CHECK_FALSE(candidate.available);
     CHECK(candidate.reason == "up_to_date");
@@ -522,7 +431,7 @@ TEST_CASE("A hand-installed prerelease is not downgraded by the channel it infer
 TEST_CASE("A hand-installed prerelease is offered the stable release of its own version", "[UpdateChannel]")
 {
     const UpdateCandidate candidate = resolve_update(newer_prerelease_release_json(), UpdateChannel::Stable, "", "",
-                                                     "2.6.0-rc1", "", InstallFlavour::WindowsInstaller, "x86_64");
+                                                     "2.6.0-rc1", InstallFlavour::WindowsInstaller, "x86_64");
 
     CHECK(candidate.available);
     CHECK(candidate.reason == "channel_switch");
@@ -532,7 +441,7 @@ TEST_CASE("A hand-installed prerelease is offered the stable release of its own 
 TEST_CASE("A hand-installed dev build is offered a newer stable release", "[UpdateChannel]")
 {
     const UpdateCandidate candidate = resolve_update(stable_after_dev_release_json(), UpdateChannel::Stable, "", "",
-                                                     "2.6.0-dev", "", InstallFlavour::WindowsInstaller, "x86_64");
+                                                     "2.6.0-dev", InstallFlavour::WindowsInstaller, "x86_64");
 
     CHECK(candidate.available);
     CHECK(candidate.reason == "channel_switch");
@@ -545,7 +454,7 @@ TEST_CASE("A hand-installed build whose version cannot be compared is not switch
     // an ordering could be checked against: the stable release is not offered, even though
     // Stable is what the user selected.
     const UpdateCandidate candidate = resolve_update(stable_releases_json(), UpdateChannel::Stable, "", "",
-                                                     "dev build", "", InstallFlavour::WindowsInstaller, "x86_64");
+                                                     "dev build", InstallFlavour::WindowsInstaller, "x86_64");
 
     CHECK_FALSE(candidate.available);
     CHECK(candidate.reason == "up_to_date");
@@ -556,7 +465,7 @@ TEST_CASE("A recorded prerelease channel still switches to the stable channel", 
     // The switch comes from the setting, not from the version: the stable artifact is offered
     // even though it sorts below the running prerelease.
     const UpdateCandidate candidate = resolve_update(stable_releases_json(), UpdateChannel::Stable,
-                                                     "sha256:2600rc", "prerelease", "2.6.0-rc1", "",
+                                                     "sha256:2600rc", "prerelease", "2.6.0-rc1",
                                                      InstallFlavour::WindowsInstaller, "x86_64");
 
     CHECK(candidate.available);
@@ -566,20 +475,20 @@ TEST_CASE("A recorded prerelease channel still switches to the stable channel", 
 
 TEST_CASE("The channel of a version follows its suffix", "[UpdateChannel]")
 {
-    // 2.6.0-dev parses as a semver prerelease but is the nightly version, so it is checked first.
-    CHECK(channel_of_version("2.6.0-dev") == UpdateChannel::Nightly);
+    // A dev build is a pre-release: it follows the newest release of any kind.
+    CHECK(channel_of_version("2.6.0-dev") == UpdateChannel::PreRelease);
     CHECK(channel_of_version("2.6.0-rc1") == UpdateChannel::PreRelease);
     CHECK(channel_of_version("2.6.0-beta") == UpdateChannel::PreRelease);
     CHECK(channel_of_version("2.6.0-alpha") == UpdateChannel::PreRelease);
     CHECK(channel_of_version("2.6.0") == UpdateChannel::Stable);
-    CHECK(channel_of_version("") == UpdateChannel::Nightly);
-    CHECK(channel_of_version("garbage") == UpdateChannel::Nightly);
+    CHECK(channel_of_version("") == UpdateChannel::Stable);
+    CHECK(channel_of_version("garbage") == UpdateChannel::Stable);
 }
 
 TEST_CASE("The pre-release channel offers the final release when it is newer than every prerelease", "[UpdateChannel]")
 {
     const UpdateCandidate candidate = resolve_update(prerelease_releases_json(), UpdateChannel::PreRelease, "",
-                                                     "", "2.5.0", "", InstallFlavour::WindowsInstaller, "x86_64");
+                                                     "", "2.5.0", InstallFlavour::WindowsInstaller, "x86_64");
 
     CHECK(candidate.available);
     CHECK(candidate.channel == UpdateChannel::PreRelease);
@@ -591,7 +500,7 @@ TEST_CASE("The pre-release channel offers the final release when it is newer tha
 TEST_CASE("The pre-release channel offers a prerelease newer than the newest final release", "[UpdateChannel]")
 {
     const UpdateCandidate candidate = resolve_update(newer_prerelease_release_json(), UpdateChannel::PreRelease, "",
-                                                     "", "2.5.0", "", InstallFlavour::WindowsInstaller, "x86_64");
+                                                     "", "2.5.0", InstallFlavour::WindowsInstaller, "x86_64");
 
     CHECK(candidate.available);
     CHECK(candidate.version == "2.7.0-alpha");
@@ -600,7 +509,7 @@ TEST_CASE("The pre-release channel offers a prerelease newer than the newest fin
 TEST_CASE("The pre-release channel offers the newest final release when no prerelease exists", "[UpdateChannel]")
 {
     const UpdateCandidate candidate = resolve_update(stable_releases_json(), UpdateChannel::PreRelease, "", "",
-                                                     "2.4.9", "", InstallFlavour::WindowsInstaller, "x86_64");
+                                                     "2.4.9", InstallFlavour::WindowsInstaller, "x86_64");
 
     CHECK(candidate.available);
     CHECK(candidate.version == "2.5.0");
@@ -610,7 +519,7 @@ TEST_CASE("Stable never offers a prerelease that outranks every final release", 
 {
     // 2.7.0-alpha sorts above the newest final, so a Stable check that saw it would offer it.
     const UpdateCandidate candidate = resolve_update(newer_prerelease_release_json(), UpdateChannel::Stable, "",
-                                                     "", "2.5.0", "", InstallFlavour::WindowsInstaller, "x86_64");
+                                                     "", "2.5.0", InstallFlavour::WindowsInstaller, "x86_64");
 
     CHECK(candidate.available);
     CHECK(candidate.version == "2.6.0");
@@ -621,7 +530,7 @@ TEST_CASE("Stable never offers a prerelease whose release flag was not set", "[U
     // The tag alone says what it is: a checkbox ticked by hand must not be what keeps an alpha
     // away from Stable.
     const UpdateCandidate candidate = resolve_update(unflagged_prerelease_release_json(), UpdateChannel::Stable, "",
-                                                     "", "2.5.0", "", InstallFlavour::WindowsInstaller, "x86_64");
+                                                     "", "2.5.0", InstallFlavour::WindowsInstaller, "x86_64");
 
     CHECK(candidate.available);
     CHECK(candidate.version == "2.6.0");
@@ -632,7 +541,7 @@ TEST_CASE("The pre-release channel offers nothing when the running build is the 
 {
     // The newest release is the 2.6.0 final itself, so nothing is newer than the running build.
     const UpdateCandidate candidate = resolve_update(prerelease_releases_json(), UpdateChannel::PreRelease, "",
-                                                     "", "2.6.0", "", InstallFlavour::WindowsInstaller, "x86_64");
+                                                     "", "2.6.0", InstallFlavour::WindowsInstaller, "x86_64");
 
     CHECK_FALSE(candidate.available);
     CHECK(candidate.reason == "up_to_date");
@@ -642,7 +551,7 @@ TEST_CASE("The pre-release channel offers nothing when the running build is the 
 TEST_CASE("A beta is offered the final release of its version", "[UpdateChannel]")
 {
     const UpdateCandidate candidate = resolve_update(prerelease_releases_json(), UpdateChannel::PreRelease, "",
-                                                     "", "2.6.0-beta", "", InstallFlavour::WindowsInstaller, "x86_64");
+                                                     "", "2.6.0-beta", InstallFlavour::WindowsInstaller, "x86_64");
 
     CHECK(candidate.available);
     CHECK(candidate.version == "2.6.0");
@@ -652,7 +561,7 @@ TEST_CASE("A dev build is offered the final release of its own version", "[Updat
 {
     // Semver ranks the final release above the -dev build of the same version.
     const UpdateCandidate candidate = resolve_update(prerelease_releases_json(), UpdateChannel::PreRelease, "",
-                                                     "", "2.6.0-dev", "", InstallFlavour::WindowsInstaller, "x86_64");
+                                                     "", "2.6.0-dev", InstallFlavour::WindowsInstaller, "x86_64");
 
     CHECK(candidate.available);
     CHECK(candidate.version == "2.6.0");
@@ -661,7 +570,7 @@ TEST_CASE("A dev build is offered the final release of its own version", "[Updat
 TEST_CASE("Switching to pre-release does not offer a prerelease older than the running build", "[UpdateChannel]")
 {
     const UpdateCandidate candidate = resolve_update(prerelease_releases_json(), UpdateChannel::PreRelease,
-                                                     "sha256:2600", "stable", "2.6.0", "",
+                                                     "sha256:2600", "stable", "2.6.0",
                                                      InstallFlavour::WindowsInstaller, "x86_64");
 
     CHECK_FALSE(candidate.available);
@@ -671,7 +580,7 @@ TEST_CASE("Switching to pre-release does not offer a prerelease older than the r
 TEST_CASE("Switching to pre-release offers a prerelease newer than the running build", "[UpdateChannel]")
 {
     const UpdateCandidate candidate = resolve_update(newer_prerelease_release_json(), UpdateChannel::PreRelease,
-                                                     "sha256:2600", "stable", "2.6.0", "",
+                                                     "sha256:2600", "stable", "2.6.0",
                                                      InstallFlavour::WindowsInstaller, "x86_64");
 
     CHECK(candidate.available);
@@ -681,24 +590,22 @@ TEST_CASE("Switching to pre-release offers a prerelease newer than the running b
 TEST_CASE("A skipped pre-release stays skipped until a newer one appears", "[UpdateChannel]")
 {
     const UpdateCandidate candidate = resolve_update(newer_prerelease_release_json(), UpdateChannel::PreRelease, "",
-                                                     "", "2.6.0", "", InstallFlavour::WindowsInstaller, "x86_64");
+                                                     "", "2.6.0", InstallFlavour::WindowsInstaller, "x86_64");
     REQUIRE(candidate.available);
 
-    CHECK(update_is_skipped(candidate, "2.7.0-alpha", ""));
-    CHECK(update_is_skipped(candidate, "2.7.0", ""));
-    CHECK_FALSE(update_is_skipped(candidate, "2.6.0", ""));
+    CHECK(update_is_skipped(candidate, "2.7.0-alpha"));
+    CHECK(update_is_skipped(candidate, "2.7.0"));
+    CHECK_FALSE(update_is_skipped(candidate, "2.6.0"));
 
-    std::string skip_version  = "2.6.0";
-    std::string skip_artifact = "sha256:nightly2";
-    update_skip_values(candidate, skip_version, skip_artifact);
+    std::string skip_version = "2.6.0";
+    update_skip_values(candidate, skip_version);
     CHECK(skip_version == "2.7.0-alpha");
-    CHECK(skip_artifact == "sha256:nightly2");
 }
 
 TEST_CASE("An asset version matches regardless of case", "[UpdateChannel]")
 {
     const UpdateCandidate candidate = resolve_update(mixed_case_asset_release_json(), UpdateChannel::PreRelease, "",
-                                                     "", "2.3.1", "", InstallFlavour::WindowsInstaller, "x86_64");
+                                                     "", "2.3.1", InstallFlavour::WindowsInstaller, "x86_64");
 
     CHECK(candidate.available);
     CHECK(candidate.version == "2.3.2-rc");
@@ -708,7 +615,7 @@ TEST_CASE("An asset version matches regardless of case", "[UpdateChannel]")
 TEST_CASE("A release asset without a digest is offered but cannot be installed in-app", "[UpdateChannel]")
 {
     const UpdateCandidate candidate = resolve_update(stable_release_without_digest_json(), UpdateChannel::Stable,
-                                                     "", "", "2.4.9", "", InstallFlavour::WindowsInstaller,
+                                                     "", "", "2.4.9", InstallFlavour::WindowsInstaller,
                                                      "x86_64");
 
     CHECK(candidate.available);
@@ -722,7 +629,7 @@ TEST_CASE("A supported flavour with no matching asset is offered so the release 
     // A macOS bundle has nothing to download from a release that only ships a Windows
     // installer, so the caller falls back to the release page.
     const UpdateCandidate candidate = resolve_update(stable_releases_json(), UpdateChannel::Stable, "", "",
-                                                     "2.4.9", "", InstallFlavour::MacOSBundle, "x86_64");
+                                                     "2.4.9", InstallFlavour::MacOSBundle, "x86_64");
 
     CHECK(candidate.available);
     CHECK(candidate.reason == "no_asset_for_platform");
@@ -735,7 +642,7 @@ TEST_CASE("A supported flavour with no matching asset is offered so the release 
 TEST_CASE("Only a candidate with an asset, URL, digest and size is installed in-app", "[UpdateChannel]")
 {
     const UpdateCandidate candidate = resolve_update(stable_releases_json(), UpdateChannel::Stable, "", "",
-                                                     "2.4.9", "", InstallFlavour::WindowsInstaller, "x86_64");
+                                                     "2.4.9", InstallFlavour::WindowsInstaller, "x86_64");
 
     CHECK(can_install_in_app(candidate, InstallFlavour::WindowsInstaller));
     CHECK_FALSE(can_install_in_app(candidate, InstallFlavour::Msix));
@@ -760,7 +667,7 @@ TEST_CASE("An asset without a size is not installed in-app", "[UpdateChannel]")
 TEST_CASE("A portable Windows build is offered the portable zip directly", "[UpdateChannel]")
 {
     const UpdateCandidate candidate = resolve_update(stable_portable_release_json(), UpdateChannel::Stable, "", "",
-                                                     "2.4.9", "", InstallFlavour::WindowsPortable, "x86_64");
+                                                     "2.4.9", InstallFlavour::WindowsPortable, "x86_64");
 
     CHECK(candidate.available);
     CHECK(candidate.reason.empty());
@@ -773,37 +680,30 @@ TEST_CASE("A portable Windows build is offered the portable zip directly", "[Upd
 
 TEST_CASE("The Store offers only the stable channel", "[UpdateChannel]")
 {
-    const UpdateCandidate nightly = resolve_update(nightly_releases_json(), UpdateChannel::Nightly,
-                                                   "sha256:nightly1", "nightly", "2.6.0-dev",
-                                                   "2026-11-01T00:00:00Z", InstallFlavour::Msix, "x86_64");
     const UpdateCandidate prerelease = resolve_update(prerelease_releases_json(), UpdateChannel::PreRelease, "",
-                                                      "", "2.5.0", "", InstallFlavour::Msix, "x86_64");
+                                                      "", "2.5.0", InstallFlavour::Msix, "x86_64");
 
-    CHECK_FALSE(nightly.available);
-    CHECK(nightly.reason == "store_channel");
     CHECK_FALSE(prerelease.available);
     CHECK(prerelease.reason == "store_channel");
 }
 
 TEST_CASE("An AppImage update takes the main build over a discontinued _belt build", "[UpdateChannel]")
 {
-    // The _belt asset is listed first, as it is on the nightly release.
-    const UpdateCandidate candidate = resolve_update(nightly_belt_first_releases_json(), UpdateChannel::Nightly,
-                                                     "sha256:nightly1", "nightly", "2.6.0-dev",
-                                                     "2026-11-01T00:00:00Z", InstallFlavour::LinuxAppImage, "x86_64");
+    // The _belt asset is listed first in the release.
+    const UpdateCandidate candidate = resolve_update(belt_first_releases_json(), UpdateChannel::Stable, "", "",
+                                                     "2.4.9", InstallFlavour::LinuxAppImage, "x86_64");
 
     CHECK(candidate.available);
-    CHECK(candidate.asset.name == "OrcaSlicer_Linux_AppImage_Ubuntu2404_nightly.AppImage");
-    CHECK(candidate.asset.digest == "sha256:nightly2");
+    CHECK(candidate.asset.name == "OrcaSlicer_Linux_AppImage_Ubuntu2404_V2.5.0.AppImage");
+    CHECK(candidate.asset.digest == "sha256:2500");
     CHECK_FALSE(can_install_in_app(candidate, InstallFlavour::LinuxAppImage));
     CHECK(is_download_only(InstallFlavour::LinuxAppImage));
 }
 
 TEST_CASE("A _belt AppImage alone leaves the release offered without an asset", "[UpdateChannel]")
 {
-    const UpdateCandidate candidate = resolve_update(nightly_belt_only_releases_json(), UpdateChannel::Nightly,
-                                                     "sha256:nightly1", "nightly", "2.6.0-dev",
-                                                     "2026-11-01T00:00:00Z", InstallFlavour::LinuxAppImage, "x86_64");
+    const UpdateCandidate candidate = resolve_update(belt_only_releases_json(), UpdateChannel::Stable, "", "",
+                                                     "2.4.9", InstallFlavour::LinuxAppImage, "x86_64");
 
     CHECK(candidate.available);
     CHECK(candidate.reason == "no_asset_for_platform");
@@ -813,7 +713,7 @@ TEST_CASE("A _belt AppImage alone leaves the release offered without an asset", 
 TEST_CASE("A Store flavour with no matching asset is offered so the Store or release page can open", "[UpdateChannel]")
 {
     const UpdateCandidate candidate = resolve_update(stable_releases_json(), UpdateChannel::Stable, "", "",
-                                                     "2.4.9", "", InstallFlavour::Msix, "x86_64");
+                                                     "2.4.9", InstallFlavour::Msix, "x86_64");
 
     CHECK(candidate.available);
     CHECK(candidate.reason == "no_asset_for_platform");
@@ -826,7 +726,7 @@ TEST_CASE("A Store flavour with no matching asset is offered so the Store or rel
 TEST_CASE("A stable release that is not newer is not offered even with a stale installed digest", "[UpdateChannel]")
 {
     const UpdateCandidate candidate = resolve_update(stable_releases_json(), UpdateChannel::Stable,
-                                                     "sha256:9999", "stable", "2.5.0", "",
+                                                     "sha256:9999", "stable", "2.5.0",
                                                      InstallFlavour::WindowsInstaller, "x86_64");
 
     CHECK_FALSE(candidate.available);
@@ -839,7 +739,7 @@ TEST_CASE("A recorded digest of a newer build does not hide it after a downgrade
     // An in-app install of 2.5.0 recorded its digest, then a 2.4.0 build was run from the same
     // path. The digest names the installed artifact, not proof that the running build is it.
     const UpdateCandidate candidate = resolve_update(stable_releases_json(), UpdateChannel::Stable,
-                                                     "sha256:2222", "stable", "2.4.0", "",
+                                                     "sha256:2222", "stable", "2.4.0",
                                                      InstallFlavour::WindowsInstaller, "x86_64");
 
     CHECK(candidate.available);
@@ -849,127 +749,34 @@ TEST_CASE("A recorded digest of a newer build does not hide it after a downgrade
 TEST_CASE("A release that is not newer is not offered when its flavour has no asset either", "[UpdateChannel]")
 {
     const UpdateCandidate candidate = resolve_update(stable_releases_json(), UpdateChannel::Stable, "", "",
-                                                     "2.5.0", "", InstallFlavour::Msix, "x86_64");
+                                                     "2.5.0", InstallFlavour::Msix, "x86_64");
 
     CHECK_FALSE(candidate.available);
-}
-
-TEST_CASE("A source build has no nightly identity to compare against", "[UpdateChannel]")
-{
-    const UpdateCandidate candidate = resolve_update(nightly_releases_json(), UpdateChannel::Nightly, "", "",
-                                                     "2.6.0-dev", "", InstallFlavour::WindowsInstaller, "x86_64");
-
-    CHECK_FALSE(candidate.available);
-    CHECK(candidate.reason == "source_build");
-}
-
-TEST_CASE("A nightly built shortly before its release's last asset upload is not offered to itself", "[UpdateChannel]")
-{
-    // The release is updated_at 2026-11-10T08:31:54Z; the build started an hour earlier.
-    const UpdateCandidate candidate = resolve_update(nightly_releases_json(), UpdateChannel::Nightly, "", "",
-                                                     "2.6.0-dev", "2026-11-10T07:31:54Z",
-                                                     InstallFlavour::WindowsInstaller, "x86_64");
-
-    CHECK_FALSE(candidate.available);
-    CHECK(candidate.reason == "up_to_date");
-}
-
-TEST_CASE("A nightly released well after the build is offered to a manually installed build", "[UpdateChannel]")
-{
-    // Twelve hours before the release, which is past the upload margin.
-    const UpdateCandidate candidate = resolve_update(nightly_releases_json(), UpdateChannel::Nightly, "", "",
-                                                     "2.6.0-dev", "2026-11-09T20:31:54Z",
-                                                     InstallFlavour::WindowsInstaller, "x86_64");
-
-    CHECK(candidate.available);
-    CHECK(candidate.reason.empty());
-    CHECK(candidate.asset.digest == "sha256:nightly2");
-}
-
-TEST_CASE("A nightly built after its release is not offered to a manually installed build", "[UpdateChannel]")
-{
-    const UpdateCandidate candidate = resolve_update(nightly_releases_json(), UpdateChannel::Nightly, "", "",
-                                                     "2.6.0-dev", "2026-11-10T09:00:00Z",
-                                                     InstallFlavour::WindowsInstaller, "x86_64");
-
-    CHECK_FALSE(candidate.available);
-    CHECK(candidate.reason == "up_to_date");
-}
-
-TEST_CASE("A nightly with an unparsable build timestamp is not offered to a manually installed build", "[UpdateChannel]")
-{
-    const UpdateCandidate candidate = resolve_update(nightly_releases_json(), UpdateChannel::Nightly, "", "",
-                                                     "2.6.0-dev", "not-a-timestamp",
-                                                     InstallFlavour::WindowsInstaller, "x86_64");
-
-    CHECK_FALSE(candidate.available);
-    CHECK(candidate.reason == "up_to_date");
 }
 
 TEST_CASE("A skipped stable version stays skipped until a newer one appears", "[UpdateChannel]")
 {
     const UpdateCandidate candidate = resolve_update(stable_releases_json(), UpdateChannel::Stable, "", "",
-                                                     "2.4.9", "", InstallFlavour::WindowsInstaller, "x86_64");
+                                                     "2.4.9", InstallFlavour::WindowsInstaller, "x86_64");
 
-    CHECK(update_is_skipped(candidate, "2.5.0", ""));
-    CHECK_FALSE(update_is_skipped(candidate, "2.4.0", ""));
-    CHECK_FALSE(update_is_skipped(candidate, "", ""));
+    CHECK(update_is_skipped(candidate, "2.5.0"));
+    CHECK_FALSE(update_is_skipped(candidate, "2.4.0"));
+    CHECK_FALSE(update_is_skipped(candidate, ""));
 }
 
-TEST_CASE("A skipped nightly digest stays skipped until the build changes", "[UpdateChannel]")
-{
-    const UpdateCandidate candidate = resolve_update(nightly_releases_json(), UpdateChannel::Nightly,
-                                                     "sha256:nightly1", "nightly", "2.6.0-dev",
-                                                     "2026-11-01T00:00:00Z", InstallFlavour::WindowsInstaller,
-                                                     "x86_64");
-
-    CHECK(update_is_skipped(candidate, "", "sha256:nightly2"));
-    CHECK_FALSE(update_is_skipped(candidate, "", "sha256:nightly1"));
-    CHECK_FALSE(update_is_skipped(candidate, "", ""));
-}
-
-TEST_CASE("A nightly without a digest is skipped by its build time", "[UpdateChannel]")
-{
-    const UpdateCandidate candidate = resolve_update(nightly_release_without_digest_json(), UpdateChannel::Nightly,
-                                                     "sha256:nightly1", "nightly", "2.6.0-dev",
-                                                     "2026-11-01T00:00:00Z", InstallFlavour::WindowsInstaller,
-                                                     "x86_64");
-    REQUIRE(candidate.available);
-
-    std::string skip_version;
-    std::string skip_artifact;
-    update_skip_values(candidate, skip_version, skip_artifact);
-    CHECK(skip_artifact == "2026-11-10T08:31:54Z");
-    CHECK(update_is_skipped(candidate, "", skip_artifact));
-}
-
-TEST_CASE("Skipping records the version for stable and the digest for nightly", "[UpdateChannel]")
+TEST_CASE("Skipping records the version", "[UpdateChannel]")
 {
     const UpdateCandidate stable = resolve_update(stable_releases_json(), UpdateChannel::Stable, "", "",
-                                                  "2.4.9", "", InstallFlavour::WindowsInstaller, "x86_64");
+                                                  "2.4.9", InstallFlavour::WindowsInstaller, "x86_64");
     std::string skip_version;
-    std::string skip_artifact = "keep";
-    update_skip_values(stable, skip_version, skip_artifact);
+    update_skip_values(stable, skip_version);
     CHECK(skip_version == "2.5.0");
-    CHECK(skip_artifact == "keep");
-
-    const UpdateCandidate nightly = resolve_update(nightly_releases_json(), UpdateChannel::Nightly,
-                                                   "sha256:nightly1", "nightly", "2.6.0-dev",
-                                                   "2026-11-01T00:00:00Z", InstallFlavour::WindowsInstaller,
-                                                   "x86_64");
-    skip_version  = "keep";
-    skip_artifact = "";
-    update_skip_values(nightly, skip_version, skip_artifact);
-    CHECK(skip_version == "keep");
-    CHECK(skip_artifact == "sha256:nightly2");
 }
 
 TEST_CASE("Channel and flavour keys round-trip through their strings", "[UpdateChannel]")
 {
     CHECK(update_channel_key(UpdateChannel::Stable) == "stable");
-    CHECK(update_channel_key(UpdateChannel::Nightly) == "nightly");
     CHECK(update_channel_key(UpdateChannel::PreRelease) == "prerelease");
-    CHECK(update_channel_from_key("nightly") == UpdateChannel::Nightly);
     CHECK(update_channel_from_key("prerelease") == UpdateChannel::PreRelease);
     CHECK(update_channel_from_key("stable") == UpdateChannel::Stable);
     CHECK(update_channel_from_key("") == UpdateChannel::Stable);
@@ -1057,31 +864,9 @@ TEST_CASE("An available update without a verified download is prefetched", "[Upd
     CHECK(update_action(request) == UpdateAction::Prefetch);
 }
 
-TEST_CASE("Nightly reads the feed beside the stable one", "[UpdateChannel]")
-{
-    const std::string base = "https://orcaslicer.github.io/OrcaSlicer/appcast.xml";
-
-    SECTION("stable and pre-release read the feed the bundle advertises") {
-        CHECK(update_feed_url(base, UpdateChannel::Stable) == base);
-        CHECK(update_feed_url(base, UpdateChannel::PreRelease) == base);
-    }
-
-    SECTION("nightly replaces the file name and keeps the directory") {
-        CHECK(update_feed_url(base, UpdateChannel::Nightly)
-              == "https://orcaslicer.github.io/OrcaSlicer/appcast-nightly.xml");
-    }
-
-    // A base with no separator names a file on its own, and that is what gets replaced.
-    SECTION("a base without a separator is replaced whole") {
-        CHECK(update_feed_url("appcast.xml", UpdateChannel::Nightly) == "appcast-nightly.xml");
-    }
-}
-
 TEST_CASE("Only pre-release entries ask Sparkle for a channel", "[UpdateChannel]")
 {
-    // Stable is the default channel of its feed, and a nightly is a feed of its own
-    // rather than a channel inside one.
+    // Stable is the default channel of its feed.
     CHECK(sparkle_channel_key(UpdateChannel::Stable).empty());
-    CHECK(sparkle_channel_key(UpdateChannel::Nightly).empty());
     CHECK(sparkle_channel_key(UpdateChannel::PreRelease) == "prerelease");
 }

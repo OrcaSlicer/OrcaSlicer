@@ -384,7 +384,7 @@ public:
 	// Get the Orca profile update url.
 	std::string 		profile_update_url() const;
 
-	// Update channel the user picked: "stable", "prerelease" or "nightly". Empty means stable.
+	// Update channel the user picked: "stable" or "prerelease". Empty means stable.
 	std::string 		update_channel() const { return this->get("update_channel"); }
 	void 				set_update_channel(const std::string& channel) { this->set("update_channel", channel); }
 
@@ -399,10 +399,6 @@ public:
 	void 				set_installed_build(const std::string& install_root, const std::string& channel, const std::string& artifact);
 	// Moves a build recorded before the identity was keyed by install root into this root's slot.
 	void 				migrate_installed_artifact(const std::string& install_root);
-
-	// Artifact digest the user asked not to be offered again (nightly channel).
-	std::string 		skip_artifact() const { return this->get("skip_artifact"); }
-	void 				set_skip_artifact(const std::string& artifact) { this->set("skip_artifact", artifact); }
 
 	// Returns the original Slic3r version found in the ini file before it was overwritten
 	// by the current version

@@ -39,14 +39,14 @@ orca_signing_pin(ORCA_SPARKLE_PUBLIC_KEY "EdDSA public key the macOS update feed
 
 # The feed the macOS bundle advertises. The default is set first so the pin macro can
 # apply the same environment override as the other values.
-set(ORCA_SPARKLE_FEED_URL "https://orcaslicer.github.io/OrcaSlicer/appcast.xml"
+set(ORCA_SPARKLE_FEED_URL "https://check-version.orcaslicer.com/appcast.xml"
     CACHE STRING "Sparkle feed URL")
 orca_signing_pin(ORCA_SPARKLE_FEED_URL "Sparkle feed URL")
 
 # A build that ships installers must carry the pins its platform needs: an empty pin
 # leaves the macOS feed unverifiable, or makes the helper accept an update signed by
 # anyone the OS trusts, and neither can be detected after the fact, because the empty
-# pin is what the binary carries. Release and nightly builds configure with this on; a
+# pin is what the binary carries. Release builds configure with this on; a
 # local or PR build leaves it off.
 option(ORCA_RELEASE_BUILD "Refuse to configure a release without the updater signature pins it needs" OFF)
 if (ORCA_RELEASE_BUILD)
@@ -60,6 +60,6 @@ if (ORCA_RELEASE_BUILD)
     endif ()
     if ((WIN32 OR APPLE) AND NOT ORCA_BUILD_TIMESTAMP)
         message(FATAL_ERROR "ORCA_RELEASE_BUILD needs ORCA_BUILD_TIMESTAMP on Windows and macOS. "
-                            "Without it the build has no id, so a nightly cannot be told from an older one.")
+                            "Without it the build has no id to identify it by.")
     endif ()
 endif ()

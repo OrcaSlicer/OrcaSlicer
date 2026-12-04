@@ -24,7 +24,7 @@ void refresh_feed()
     const std::string           key     = Slic3r::GUI::wxGetApp().app_config->update_channel();
     const Slic3r::UpdateChannel channel = Slic3r::update_channel_from_key(key);
     s_prerelease = !Slic3r::sparkle_channel_key(channel).empty();
-    s_feed_url   = Slic3r::update_feed_url(ORCA_SPARKLE_FEED_URL, channel);
+    s_feed_url   = ORCA_SPARKLE_FEED_URL;
 }
 
 } // namespace
@@ -44,8 +44,8 @@ void refresh_feed()
 - (NSSet<NSString*>*)allowedChannelsForUpdater:(SPUUpdater*)updater
 {
     (void)updater;
-    // nil leaves the updater on the default channel alone, which is what Stable and
-    // Nightly want: nightlies are their own feed, not a channel in this one.
+    // nil leaves the updater on the default channel alone, which is what Stable wants:
+    // Pre-Release entries are tagged and only read when that channel is allowed.
     return s_prerelease ? [NSSet setWithObject:@"prerelease"] : nil;
 }
 

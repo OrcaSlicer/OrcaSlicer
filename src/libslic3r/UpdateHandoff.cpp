@@ -504,7 +504,7 @@ DownloadPrep prepare_download_dir(const std::string& dir,
     }
 
     // Whatever else sits here is another candidate's, and stays: with a per-install directory a
-    // second helper (a channel switch, a new nightly) may be writing it beside this download.
+    // second helper (a channel switch, a new download) may be writing it beside this download.
     // The verified marker belongs to the artifact, so the two are swept together.
     std::vector<std::string> own_names;
     if (!prep.complete) {

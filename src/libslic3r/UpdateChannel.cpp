@@ -3,8 +3,6 @@
 #include "Semver.hpp"
 
 #include <cstdint>
-#include <cstdio>
-#include <ctime>
 #include <exception>
 #include <locale>
 #include <string>
@@ -62,30 +60,6 @@ bool parse_tag_version(const std::string& tag, Semver& out)
     return true;
 }
 
-std::string nightly_label(const std::string& updated_at)
-{
-    int year = 0, month = 0, day = 0, hour = 0, minute = 0;
-    if (std::sscanf(updated_at.c_str(), "%d-%d-%dT%d:%d", &year, &month, &day, &hour, &minute) != 5)
-        return updated_at;
-    if (month < 1 || month > 12)
-        return updated_at;
-
-    static const char* const month_names[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
-                                              "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
-    std::tm release_time = {};
-    release_time.tm_year = year - 1900;
-    release_time.tm_mon  = month - 1;
-    release_time.tm_mday = day;
-    release_time.tm_hour = hour;
-    release_time.tm_min  = minute;
-
-    char buffer[64];
-    std::snprintf(buffer, sizeof(buffer), "Nightly, %d %s %d %02d:%02d UTC",
-                  release_time.tm_mday, month_names[release_time.tm_mon], release_time.tm_year + 1900,
-                  release_time.tm_hour, release_time.tm_min);
-    return std::string(buffer);
-}
-
 bool asset_is_excluded(const std::string& name)
 {
     return boost::algorithm::contains(name, "profile_validator") || boost::algorithm::contains(name, "Debug_PDB") ||
@@ -126,11 +100,9 @@ bool asset_matches_flavour(const std::string& name, InstallFlavour flavour, cons
     return false;
 }
 
-// Stable and Pre-Release assets name the release, nightly assets are the rolling build.
-bool asset_matches_channel(const std::string& name, UpdateChannel channel, const std::string& version)
+// The release asset that belongs to a channel.
+bool asset_matches_channel(const std::string& name, const std::string& version)
 {
-    if (channel == UpdateChannel::Nightly)
-        return boost::algorithm::contains(name, "_nightly");
     if (version.empty())
         return false;
     // Case-insensitive: the v2.3.2-rc release shipped its assets spelled V2.3.2-RC.
@@ -154,7 +126,7 @@ UpdateAsset pick_asset(const json& release, UpdateChannel channel, const std::st
             continue;
         if (!asset_matches_flavour(name, flavour, arch))
             continue;
-        if (!asset_matches_channel(name, channel, version))
+        if (!asset_matches_channel(name, version))
             continue;
 
         UpdateAsset asset;
@@ -176,49 +148,11 @@ bool is_newer_version(const std::string& candidate_version, const std::string& r
     return *candidate > *running;
 }
 
-// CI uploads nightly assets up to about an hour after the build starts, and the release's
-// updated_at follows the last upload, so a release only counts as newer past this margin.
-constexpr int64_t kNightlyBuildMargin = 6 * 60 * 60;
-
-// Seconds since the Unix epoch for a UTC "YYYY-MM-DDTHH:MM:SSZ" stamp.
-bool parse_utc_timestamp(const std::string& text, int64_t& seconds)
-{
-    int year = 0, month = 0, day = 0, hour = 0, minute = 0, second = 0;
-    char zone = 0;
-    if (std::sscanf(text.c_str(), "%d-%d-%dT%d:%d:%d%c", &year, &month, &day, &hour, &minute, &second, &zone) != 7 ||
-        zone != 'Z')
-        return false;
-    if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 60)
-        return false;
-
-    // Days since the epoch from the civil date (proleptic Gregorian calendar).
-    const int64_t y   = year - (month <= 2 ? 1 : 0);
-    const int64_t era = (y >= 0 ? y : y - 399) / 400;
-    const int64_t yoe = y - era * 400;
-    const int64_t doy = (153 * (month > 2 ? month - 3 : month + 9) + 2) / 5 + day - 1;
-    const int64_t doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    const int64_t days = era * 146097 + doe - 719468;
-
-    seconds = ((days * 24 + hour) * 60 + minute) * 60 + second;
-    return true;
-}
-
-// False when either stamp does not parse, so an unknown build is never offered a nightly.
-bool nightly_is_newer_than_build(const std::string& release_time, const std::string& build_timestamp)
-{
-    int64_t release_seconds = 0;
-    int64_t build_seconds   = 0;
-    if (!parse_utc_timestamp(release_time, release_seconds) || !parse_utc_timestamp(build_timestamp, build_seconds))
-        return false;
-    return release_seconds > build_seconds + kNightlyBuildMargin;
-}
-
 } // namespace
 
 std::string update_channel_key(UpdateChannel channel)
 {
     switch (channel) {
-    case UpdateChannel::Nightly:    return "nightly";
     case UpdateChannel::PreRelease: return "prerelease";
     case UpdateChannel::Stable:     return "stable";
     }
@@ -227,29 +161,15 @@ std::string update_channel_key(UpdateChannel channel)
 
 UpdateChannel update_channel_from_key(const std::string& key)
 {
-    if (key == "nightly")
-        return UpdateChannel::Nightly;
     if (key == "prerelease")
         return UpdateChannel::PreRelease;
     return UpdateChannel::Stable;
 }
 
-std::string update_feed_url(const std::string& base_url, UpdateChannel channel)
-{
-    if (channel != UpdateChannel::Nightly)
-        return base_url;
-
-    // The nightly file sits beside the stable one. A base with no separator names a
-    // file on its own, so the whole of it is what gets replaced.
-    std::string nightly = base_url;
-    nightly.erase(nightly.rfind('/') + 1);
-    return nightly + "appcast-nightly.xml";
-}
-
 std::string sparkle_channel_key(UpdateChannel channel)
 {
-    // A nightly is its own feed rather than a channel in one, so only Pre-Release has
-    // to be asked for on top of the default channel Sparkle always reads.
+    // Pre-Release is a channel inside the one feed, on top of the default channel
+    // Sparkle always reads.
     if (channel == UpdateChannel::PreRelease)
         return "prerelease";
     return std::string();
@@ -311,12 +231,11 @@ bool can_install_in_app(const UpdateCandidate& candidate, InstallFlavour flavour
 
 UpdateChannel channel_of_version(const std::string& version)
 {
-    // "-dev" first: 2.6.0-dev parses as a semver prerelease, but it is the nightly version.
+    // "-dev" first: 2.6.0-dev parses as a semver prerelease, but it is a nightly build,
+    // which follows the newest release of any kind rather than only the stable ones.
     const std::string lower = boost::algorithm::to_lower_copy(version, std::locale::classic());
-    if (version.empty() || boost::algorithm::contains(lower, "-dev") || !Semver::parse(version))
-        return UpdateChannel::Nightly;
-    if (boost::algorithm::contains(lower, "-rc") || boost::algorithm::contains(lower, "-beta") ||
-        boost::algorithm::contains(lower, "-alpha"))
+    if (boost::algorithm::contains(lower, "-dev") || boost::algorithm::contains(lower, "-rc") ||
+        boost::algorithm::contains(lower, "-beta") || boost::algorithm::contains(lower, "-alpha"))
         return UpdateChannel::PreRelease;
     return UpdateChannel::Stable;
 }
@@ -326,7 +245,6 @@ UpdateCandidate resolve_update(const std::string& releases_json,
                                const std::string&  installed_artifact,
                                const std::string&  installed_channel,
                                const std::string&  running_version,
-                               const std::string&  build_timestamp,
                                InstallFlavour      flavour,
                                const std::string&  arch)
 {
@@ -354,48 +272,33 @@ UpdateCandidate resolve_update(const std::string& releases_json,
     }
 
     const json* release = nullptr;
-    if (channel == UpdateChannel::Nightly) {
-        for (const auto& entry : releases) {
-            if (entry.is_object() && string_field(entry, "tag_name") == "nightly-builds") {
-                release = &entry;
-                break;
-            }
+    // Stable never offers a prerelease. Pre-Release offers the newest release of
+    // either kind. The nightly release is not semver, so neither channel picks it up.
+    Semver best;
+    bool   have_best = false;
+    for (const auto& entry : releases) {
+        if (!entry.is_object())
+            continue;
+        Semver parsed;
+        if (!parse_tag_version(string_field(entry, "tag_name"), parsed))
+            continue;
+        // Stable never offers a prerelease, whichever way the entry says so. The flag is one
+        // checkbox on the release page and is often missed, while the version suffix is what
+        // channel_of_version() reads everywhere else.
+        if (channel == UpdateChannel::Stable && (bool_field(entry, "prerelease") || parsed.prerelease() != nullptr))
+            continue;
+        if (!have_best || parsed > best) {
+            best      = parsed;
+            have_best = true;
+            release   = &entry;
         }
-        if (release == nullptr) {
-            candidate.reason = "no_release";
-            return candidate;
-        }
-        candidate.version       = string_field(*release, "updated_at");
-        candidate.version_label = nightly_label(candidate.version);
-    } else {
-        // Stable never offers a prerelease. Pre-Release offers the newest release of
-        // either kind. The nightly release is not semver, so neither channel picks it up.
-        Semver best;
-        bool   have_best = false;
-        for (const auto& entry : releases) {
-            if (!entry.is_object())
-                continue;
-            Semver parsed;
-            if (!parse_tag_version(string_field(entry, "tag_name"), parsed))
-                continue;
-            // Stable never offers a prerelease, whichever way the entry says so. The flag is one
-            // checkbox on the release page and is often missed, while the version suffix is what
-            // channel_of_version() reads everywhere else.
-            if (channel == UpdateChannel::Stable && (bool_field(entry, "prerelease") || parsed.prerelease() != nullptr))
-                continue;
-            if (!have_best || parsed > best) {
-                best      = parsed;
-                have_best = true;
-                release   = &entry;
-            }
-        }
-        if (!have_best || release == nullptr) {
-            candidate.reason = "no_release";
-            return candidate;
-        }
-        candidate.version       = strip_version_prefix(string_field(*release, "tag_name"));
-        candidate.version_label = candidate.version;
     }
+    if (!have_best || release == nullptr) {
+        candidate.reason = "no_release";
+        return candidate;
+    }
+    candidate.version       = strip_version_prefix(string_field(*release, "tag_name"));
+    candidate.version_label = candidate.version;
 
     candidate.release_url   = string_field(*release, "html_url");
     candidate.release_notes = string_field(*release, "body");
@@ -416,20 +319,7 @@ UpdateCandidate resolve_update(const std::string& releases_json,
     if (channel_switch && inferred_channel)
         channel_switch = Semver::parse(running_version) && is_newer_version(candidate.version, running_version);
 
-    // A nightly keeps its version, so only its artifact identity tells whether it is newer;
-    // before the first in-app install, the release time has to stand in for the identity.
-    const bool nightly_without_identity = channel == UpdateChannel::Nightly && installed_artifact.empty();
-    bool       release_is_newer         = false;
-    if (channel != UpdateChannel::Nightly)
-        release_is_newer = is_newer_version(candidate.version, running_version);
-    else if (!installed_artifact.empty())
-        release_is_newer = true;
-    else
-        release_is_newer = nightly_is_newer_than_build(candidate.version, build_timestamp);
-
-    // Why an older release is not offered. A nightly from a build with no timestamp cannot
-    // be compared at all, which is worth its own line in the log.
-    const std::string not_newer_reason = nightly_without_identity && build_timestamp.empty() ? "source_build" : "up_to_date";
+    bool release_is_newer = is_newer_version(candidate.version, running_version);
 
     // Whether the release itself is worth offering, whether or not an asset fits this flavour.
     if (candidate.asset.name.empty() || candidate.asset.digest.empty()) {
@@ -439,13 +329,10 @@ UpdateCandidate resolve_update(const std::string& releases_json,
         candidate.available = release_is_newer || channel_switch;
         return candidate;
     }
-    // The digest identifies which artifact installed this build. On a channel with
-    // comparable versions it is trusted only while the release is not newer than the
-    // running build: a downgrade or a repair leaves the old digest behind, and trusting
-    // it would hide every newer release. A nightly's version is its release timestamp,
-    // so its digest is the only identity it has.
-    if (!installed_artifact.empty() && installed_artifact == candidate.asset.digest &&
-        (channel == UpdateChannel::Nightly || !release_is_newer)) {
+    // The digest identifies which artifact installed this build. It is trusted only while
+    // the release is not newer than the running build: a downgrade or a repair leaves the
+    // old digest behind, and trusting it would hide every newer release.
+    if (!installed_artifact.empty() && installed_artifact == candidate.asset.digest && !release_is_newer) {
         candidate.reason = "up_to_date";
         return candidate;
     }
@@ -455,7 +342,7 @@ UpdateCandidate resolve_update(const std::string& releases_json,
         return candidate;
     }
     if (!release_is_newer) {
-        candidate.reason = not_newer_reason;
+        candidate.reason = "up_to_date";
         return candidate;
     }
 
@@ -465,14 +352,8 @@ UpdateCandidate resolve_update(const std::string& releases_json,
 }
 
 bool update_is_skipped(const UpdateCandidate& candidate,
-                       const std::string&     skip_version,
-                       const std::string&     skip_artifact)
+                       const std::string&     skip_version)
 {
-    if (candidate.channel == UpdateChannel::Nightly) {
-        const std::string identity = candidate.identity();
-        return !identity.empty() && identity == skip_artifact;
-    }
-
     if (skip_version.empty() || candidate.version.empty())
         return false;
     auto candidate_semver = Semver::parse(candidate.version);
@@ -483,13 +364,9 @@ bool update_is_skipped(const UpdateCandidate& candidate,
 }
 
 void update_skip_values(const UpdateCandidate& candidate,
-                        std::string&           skip_version,
-                        std::string&           skip_artifact)
+                        std::string&           skip_version)
 {
-    if (candidate.channel == UpdateChannel::Nightly)
-        skip_artifact = candidate.identity();
-    else
-        skip_version = candidate.version;
+    skip_version = candidate.version;
 }
 
 UpdateAction update_action(const UpdateRequest& request)

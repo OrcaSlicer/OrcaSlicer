@@ -528,9 +528,9 @@ std::vector<Preference> build_table()
 
     //// ONLINE > Update & sync
     t.section(kOnline, L("Update & sync"));
-    // Ordered by risk: Stable, Pre-Release, Nightly. The stored value is the key, never the index.
+    // Ordered by risk: Stable, Pre-Release. The stored value is the key, never the index.
     Preference& update_channel = t.choice("update_channel", L("Update channel"),
-                                          {{"stable", L("Stable")}, {"prerelease", L("Pre-Release")}, {"nightly", L("Nightly")}},
+                                          {{"stable", L("Stable")}, {"prerelease", L("Pre-Release")}},
                                           {L("Choose which releases Orca Slicer offers as updates.")});
     // TRN %1% is the key of a setting of the Preferences dialog; the sentence says why a script may not change it.
     update_channel.refused     = L("%1%: changing the update channel checks for updates and discards the downloaded one.");
@@ -828,7 +828,6 @@ void apply_preference(const std::string& key)
         // A skip names a version, not a channel: what was skipped on one channel must not
         // silence another.
         config.set("skip_version", "");
-        config.set_skip_artifact("");
     } else if (key == "preview_translucent_filaments") {
         // ORCA: apply the filament translucency change immediately to the currently loaded preview
         if (GLCanvas3D* canvas = preview_canvas()) {

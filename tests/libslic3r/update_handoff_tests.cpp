@@ -398,7 +398,7 @@ TEST_CASE("A download at the right size is verified only by a marker naming its 
     CHECK(read_text(verified_path(dir.path())) == kDigest);
     CHECK(download_is_verified(dir.string(), kAsset, kDigest, kSize));
 
-    // A nightly reuses one asset name, so another build's digest leaves this download unverified.
+    // A build can reuse one asset name, so another build's digest leaves this download unverified.
     write_text(verified_path(dir.path()), "sha256:2222");
     CHECK_FALSE(download_is_verified(dir.string(), kAsset, kDigest, kSize));
 }
@@ -724,10 +724,10 @@ TEST_CASE("Two install roots record their own channel and artifact", "[UpdateHan
 {
     AppConfig config;
     config.set_installed_build("/opt/OrcaSlicer", "stable", "sha256:1111");
-    config.set_installed_build("/opt/OrcaSlicer/client", "nightly", "sha256:2222");
+    config.set_installed_build("/opt/OrcaSlicer/client", "prerelease", "sha256:2222");
 
     CHECK(config.installed_channel("/opt/OrcaSlicer") == "stable");
-    CHECK(config.installed_channel("/opt/OrcaSlicer/client") == "nightly");
+    CHECK(config.installed_channel("/opt/OrcaSlicer/client") == "prerelease");
     CHECK(config.installed_artifact("/opt/OrcaSlicer") == "sha256:1111");
     CHECK(config.installed_artifact("/opt/OrcaSlicer/client") == "sha256:2222");
     CHECK(config.installed_channel("/opt/other").empty());
@@ -737,11 +737,11 @@ TEST_CASE("A build recorded before the keying is moved to the first root that cl
 {
     AppConfig config;
     config.set("app", "installed_artifact", "sha256:1111");
-    config.set("app", "installed_channel", "nightly");
+    config.set("app", "installed_channel", "prerelease");
 
     config.migrate_installed_artifact("/opt/OrcaSlicer");
     CHECK(config.installed_artifact("/opt/OrcaSlicer") == "sha256:1111");
-    CHECK(config.installed_channel("/opt/OrcaSlicer") == "nightly");
+    CHECK(config.installed_channel("/opt/OrcaSlicer") == "prerelease");
 
     // Claimed once: a second copy of the application must not read it as its own build.
     config.migrate_installed_artifact("/opt/OrcaSlicer/client");

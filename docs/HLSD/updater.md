@@ -28,16 +28,12 @@ A channel says which releases may be offered:
 |---|---|---|
 | Stable | the newest tag that is not a prerelease | version |
 | Pre-Release | the newest tag of any kind, alpha, beta, rc or final | version |
-| Nightly | the rolling release tagged `nightly-builds` | artifact digest |
 
 `update_channel_from_key()` maps the stored string; anything unrecognised resolves to
 Stable, so a damaged configuration can only ever be more conservative.
 
 The identity of a build is the **digest of the artifact it came from**, not its
-version string, because a nightly keeps its version while its contents change. The
-digest is recorded by the install itself and read on the next start; until then a
-nightly is compared with the release's `updated_at` plus a six-hour margin, which
-covers assets that are uploaded up to an hour after a build starts.
+version string. The digest is recorded by the install itself and read on the next start.
 
 A release is offered even when it has no digest or no asset for this platform: the
 caller then opens the Store, Flathub or the release page instead of installing. A
@@ -45,10 +41,10 @@ release that cannot be installed is still news, and hiding it would leave the us
 on a stale build forever.
 
 Switching channel offers that channel's current artifact even when it sorts lower, so
-a nightly user who chooses Stable graduates to the final release. A build installed
+a pre-release user who chooses Stable graduates to the final release. A build installed
 outside the application carries no channel, so the channel is read from its version
-instead: `-dev` or an unparseable version is nightly, `-rc`, `-beta` and `-alpha` are
-pre-release, the rest stable. That inferred channel may only switch to a candidate that
+instead: `-dev`, `-rc`, `-beta` and `-alpha` are pre-release, the rest stable, and an
+unparseable version counts as stable. That inferred channel may only switch to a candidate that
 does not sort lower, and a version that cannot be compared takes no switch at all:
 otherwise a hand-installed `2.6.0-rc1` would be offered an older stable on a switch,
 and a click would replace a newer build with an older one.
@@ -100,8 +96,7 @@ leaves the verified artifact in the cache, and the next start notifies again.
 takes readiness as an input on top of the skip and manual-check rules. It is pure, so the
 policy is tested rather than observed. Readiness is a filesystem fact:
 `download_is_verified()` requires the artifact at its expected size *and* a marker naming
-the candidate's digest, because the helper renames the file before verifying it, and a
-nightly reuses one asset name across builds.
+the candidate's digest, because the helper renames the file before verifying it.
 
 The notification carries one action, which opens the same dialog as Help → Check for
 Updates: release notes, channel, "Install and restart", "Skip this Version", "Cancel". A
@@ -166,8 +161,8 @@ download can never be appended to a file for a different build. A `.part` that i
 already the size of the release is verified instead of fetched again, and a verified
 artifact is kept until it is installed rather than downloaded once per start. The
 artifact is reported ready only when a `.verified` marker beside it names the candidate's
-digest: the helper renames the file before verifying it, and a nightly keeps one asset
-name across builds, so the name and its size are not identity.
+digest: the helper renames the file before verifying it, so the name and its size are not
+identity.
 
 A download whose size or digest does not match the listing is dropped with its digest
 marker, so the next check fetches it again rather than trusting its size. A file that
@@ -306,21 +301,21 @@ The uninstaller still needs a token for the HKLM entry and the all-users shortcu
 user-writable tree that the grant leaves open; see Limits.
 
 **macOS.** Sparkle owns the update. `MacUpdater.mm` holds one
-`SPUStandardUpdaterController`, and the only thing OrcaSlicer decides is which feed it
-reads: the stable appcast for Stable and Pre-Release, a separate nightly appcast for
-Nightly. Sparkle reads the feed, verifies the archive's EdDSA signature and the new
+`SPUStandardUpdaterController`, and the only thing OrcaSlicer decides is which channel it
+reads: one appcast for Stable and Pre-Release, where pre-release entries are tagged as a
+Sparkle channel. Sparkle reads the feed, verifies the archive's EdDSA signature and the new
 bundle's designated requirement against the one that is running, mounts the DMG, swaps
 the bundle, keeps its own rollback, and asks for an administrator's authorization only
 when the bundle or its parent is not writable — one prompt, never a permanent helper.
 It also draws the update window, keeps Skip, and schedules its own checks.
 
 Nothing on macOS goes through the handoff, the cache, the locks, the records or the
-helper. A nightly keeps its rolling version string and is ordered by `CFBundleVersion`,
-which is the build timestamp's digits; the digest identity the resolver uses on Windows
-is not needed there.
+helper.
 
 What OrcaSlicer still owes Sparkle is the appcast: it is generated in CI from the
-release's DMG, signed with the EdDSA key, and published to `gh-pages`. A release that
+release's DMG, signed with the EdDSA key, and uploaded to the updater worker's
+Cloudflare KV (`APPCAST_KV`), which serves it at
+`https://check-version.orcaslicer.com/appcast.xml`. A release that
 skipped that step ships a build that never sees an update, which is the one failure
 mode this design adds and the one the publish workflow must not miss.
 
@@ -355,7 +350,7 @@ Team ID. The archive is not hashed again; the signature covers it.
 A release build carries the pin of its platform and cannot be configured without it:
 `ORCA_RELEASE_BUILD=ON` makes the configure fail when Windows has no publisher, macOS
 has no Sparkle public key, or either has no build timestamp to identify the build by,
-and every release and nightly build sets it. Each pin is read from the
+and every release build sets it. Each pin is read from the
 environment, which overrides the cached value whenever it is set — including set empty, which
 clears it — so a tree reconfigured after a publisher, key or timestamp was rotated or
 cleared cannot keep the old one. A developer tree that sets none of them keeps whatever its
@@ -387,15 +382,14 @@ cache holds, which is what makes a local rebuild cheap.
   the framework's own floor to macOS 12.0, and a framework dyld refuses to load raises the
   application's floor with it. Configure reads the framework's floor and fails when the
   deployment target is below it, so a Sparkle bump cannot silently drop macOS versions.
-- Sparkle cannot downgrade, so a Nightly user who switches to Stable stays on the nightly
-  until a newer stable ships.
+- Sparkle cannot downgrade, so a Pre-Release user who switches to Stable stays on the
+  pre-release until a newer stable ships.
 - A build that starts and then crashes is not rolled back on Windows: `.old` is gone and
   the previous build with it. Sparkle keeps its own rollback on macOS.
 - The Windows check for another running instance cannot see processes it has no
   permission to open.
 - Nothing installs while the application closes on Windows. Every update ends in a restart
-  the user started, so a nightly notifies at every launch until it is installed or skipped.
-  On macOS Sparkle schedules its own checks and installs in its own window.
+  the user started. On macOS Sparkle schedules its own checks and installs in its own window.
 - A launch without a network cannot install a cached artifact: the asset URL and digest
   arrive with the check.
 - Skip deletes the cached artifact only when no helper holds the install or download lock,

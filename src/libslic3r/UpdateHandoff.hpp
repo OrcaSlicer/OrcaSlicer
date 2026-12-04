@@ -27,8 +27,8 @@ namespace Slic3r {
 
 struct UpdateHandoff
 {
-    std::string channel;        // "stable" | "prerelease" | "nightly"
-    std::string version;        // "2.5.0", or the build label for nightlies
+    std::string channel;        // "stable" | "prerelease"
+    std::string version;        // "2.5.0"
     std::string version_label;  // what the helper window shows
     std::string asset_name;
     std::string url;
@@ -146,8 +146,8 @@ void remove_download(const std::string& dir, const std::string& asset_name);
 // The state of a partial download in `dir` for `asset_name`, after the directory has been
 // reduced to this download's own files. Another candidate's files are left alone, because a
 // second helper may be writing them. The artifact's digest is recorded beside the .part, so a
-// later run only resumes a download started for that same build: a nightly reuses one asset
-// name and an appended-to .part could never verify.
+// later run only resumes a download started for that same build: an appended-to .part could
+// never verify.
 struct DownloadPrep
 {
     // The .part belongs to this build and can be resumed.
