@@ -13405,7 +13405,11 @@ void GLCanvas3D::_render_preview_cut_rows(ImGuiWrapper& imgui)
                 }
                 if (lower > higher)
                     (side == 0 ? lower : higher) = (side == 0 ? higher : lower);
-                layers_slider->SetSelectionSpan(lower, higher);
+                // only the bound that moved: the span's setter also leaves the single layer mode and resets its position
+                if (side == 0)
+                    layers_slider->SetLowerValue(lower);
+                else
+                    layers_slider->SetHigherValue(higher);
                 layers_slider->set_as_dirty();
                 changed = true;
             }
