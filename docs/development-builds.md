@@ -8,7 +8,7 @@ Hosted Intel macOS compilation and universal package assembly use macOS 15 Intel
 
 For a macOS-only run, `macos-arch` can select `arm64` or `x86_64` independently. Such a run builds that architecture's intermediate app bundle; arm64 also runs its unit tests. Only the default `all` architecture selection assembles a universal DMG. A complete `platform=all` run always builds both macOS architectures.
 
-Manual runs can select a supported Apple Silicon host with `macos-arm-runner` (`macos-26`, `macos-15`, or `macos-14`) when investigating runner availability or SDK compatibility. The selected host runs both compilation and unit tests, and its dependency cache is separate. Push and pull-request builds use macOS 14.
+Manual runs can select a supported Apple Silicon host with `macos-arm-runner` (`macos-26`, `macos-15`, or `macos-14`) when investigating runner availability or SDK compatibility. The selected host runs both compilation and unit tests, and its dependency cache is separate. Push and pull-request builds use macOS 26; GitHub no longer accepts the macOS 14 Apple Silicon configuration for them.
 
 The macOS build script selects an explicit SDK for dependencies and the application, preserving a supplied `SDKROOT`. This prevents CMake 4 and the Intel compiler from picking up Homebrew headers ahead of bundled libraries. Configuration also links a small curl/camera-transport probe without running it, so incompatible cached OpenSSL dependencies fail before the application compiles.
 
