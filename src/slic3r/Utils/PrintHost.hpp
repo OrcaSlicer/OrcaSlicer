@@ -108,31 +108,20 @@ struct PrintHostJob
 {
     PrintHostUpload upload_data;
     std::unique_ptr<PrintHost> printhost;
+    // Optional worker-thread callback for a confirmed print start. It must own
+    // its data and may outlive the project that supplied it.
+    std::function<void()> on_print_started;
     bool switch_to_device_tab{false};
     bool cancelled = false;
 
-    PrintHostJob() {}
-    PrintHostJob(const PrintHostJob&) = delete;
-    PrintHostJob(PrintHostJob &&other)
-        : upload_data(std::move(other.upload_data))
-        , printhost(std::move(other.printhost))
-        , switch_to_device_tab(other.switch_to_device_tab)
-        , cancelled(other.cancelled)
-    {}
+    PrintHostJob() = default;
+    PrintHostJob(PrintHostJob&&) = default;
 
     PrintHostJob(DynamicPrintConfig *config)
         : printhost(PrintHost::get_print_host(config))
     {}
 
-    PrintHostJob& operator=(const PrintHostJob&) = delete;
-    PrintHostJob& operator=(PrintHostJob &&other)
-    {
-        upload_data = std::move(other.upload_data);
-        printhost   = std::move(other.printhost);
-        switch_to_device_tab = other.switch_to_device_tab;
-        cancelled = other.cancelled;
-        return *this;
-    }
+    PrintHostJob& operator=(PrintHostJob&&) = default;
 
     bool empty() const { return !printhost; }
     operator bool() const { return !!printhost; }
@@ -154,6 +143,7 @@ public:
 
     void enqueue(PrintHostJob job);
     void cancel(size_t id);
+    void stop();
 
     // Uploads the job, firing UploadStarted and a matching UploadFinished. An exception thrown by
     // the upload is reported through error_fn and makes the upload fail.

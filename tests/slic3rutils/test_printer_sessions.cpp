@@ -92,6 +92,46 @@ TEST_CASE("Repeated selections reuse the same connection attempt and cached stat
     CHECK(again.session.token->state == Slic3r::PrinterControlState::connected);
 }
 
+TEST_CASE("A reconnect through the same transport invalidates prior reports", "[PrinterSessions]")
+{
+    Slic3r::PrinterSessionToken token;
+    token.set_connection_state(Slic3r::PrinterControlState::connected);
+    const auto generation = token.connection_generation.load();
+    REQUIRE(token.connected(generation));
+    token.set_connection_state(Slic3r::PrinterControlState::offline);
+    CHECK_FALSE(token.connected(generation));
+    token.set_connection_state(Slic3r::PrinterControlState::connected);
+    CHECK_FALSE(token.connected(generation));
+    CHECK(token.connected(token.connection_generation.load()));
+}
+
+TEST_CASE("Changing the selected cloud printer invalidates its queued reports", "[PrinterSessions]")
+{
+    Slic3r::SelectedPrinterSubscription subscription;
+    subscription.select("one");
+    const auto original = subscription.current();
+    REQUIRE(original);
+    CHECK_FALSE(original->token->connected(0));
+    original->token->set_connection_state(Slic3r::PrinterControlState::connected);
+    CHECK(original->token->connected(0));
+
+    subscription.select("two");
+    const auto other = subscription.current();
+    REQUIRE(other);
+    CHECK(other->device == "two");
+    CHECK_FALSE(original->token->connected(0));
+
+    subscription.select("one");
+    const auto reselected = subscription.current();
+    REQUIRE(reselected);
+    CHECK(reselected->token != original->token);
+    CHECK_FALSE(reselected->token->connected(0));
+    CHECK_FALSE(other->token->valid);
+    subscription.select({});
+    CHECK_FALSE(reselected->token->valid);
+    CHECK_FALSE(subscription.current());
+}
+
 TEST_CASE("An explicit connection retries a lost attempt with unchanged settings", "[PrinterSessions]")
 {
     Sessions sessions;

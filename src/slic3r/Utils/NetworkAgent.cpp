@@ -1,6 +1,7 @@
 #include "NetworkAgent.hpp"
 #include "PrinterSessionRegistry.hpp"
 
+#include <algorithm>
 #include <map>
 #include <atomic>
 #include <memory>
@@ -213,6 +214,7 @@ NetworkAgent::NetworkAgent(std::shared_ptr<ICloudServiceAgent> cloud_agent, std:
 NetworkAgent::~NetworkAgent()
 {
     m_discovery_handler.reset();
+    m_bambu_cloud_subscription->select({});
     // Collect IDs first: a session snapshot would keep each transport alive here.
     std::vector<std::string> ids;
     for (const auto& session : m_printer_sessions.sessions()) ids.push_back(session.params.dev_id);
@@ -232,6 +234,7 @@ void NetworkAgent::set_printer_agent(std::shared_ptr<IPrinterAgent> printer_agen
 {
     auto old_printer_agent = get_printer_agent();
     if (printer_agent == old_printer_agent) return;
+    m_bambu_cloud_subscription->select({});
     m_user_machine_list_generation.fetch_add(1);
     m_discovery_session = std::make_shared<int>(0);
 
@@ -265,14 +268,26 @@ void NetworkAgent::apply_printer_callbacks(const std::shared_ptr<IPrinterAgent>&
     auto connected = callbacks.on_printer_connected_fn;
     auto subscribe_failure = callbacks.on_subscribe_failure_fn;
     auto local_connect = callbacks.on_local_connect_fn;
-    auto local_message = callbacks.on_local_message_fn;
-    auto cloud_message = callbacks.on_message_fn;
+    OnMessageFn local_message;
+    OnMessageFn cloud_message;
     const auto origin = nlohmann::json(printer_agent->get_agent_info().id).dump();
+    const auto cloud = printer_agent == m_account_printer ? m_bambu_cloud_subscription->current() : nullptr;
+    if (cloud && connected) connected = [cloud, fn = connected](std::string id) {
+        if (id == cloud->device && cloud->token->valid)
+            cloud->token->set_connection_state(PrinterControlState::connected);
+        fn(std::move(id));
+    };
+    if (cloud && subscribe_failure) subscribe_failure = [cloud, fn = subscribe_failure](std::string id) {
+        if (id == cloud->device && cloud->token->valid)
+            cloud->token->set_connection_state(PrinterControlState::offline);
+        fn(std::move(id));
+    };
     // Plain-string SDK notices (wait_info, update_studio, cert_expired) are not
     // objects and carry no device state; forward them unchanged to the GUI.
-    if (cloud_message) cloud_message = [fn = cloud_message, origin](std::string id, std::string payload) {
+    if (callbacks.on_message_fn) cloud_message = [fn = callbacks.on_message_fn, origin, cloud](std::string id, std::string payload) {
         stamp_printer_agent_origin(payload, origin);
-        fn(id, std::move(payload));
+        const auto token = cloud && cloud->device == id ? cloud->token : nullptr;
+        fn(std::move(id), std::move(payload), token);
     };
     if (session.token) {
         session.agent.reset(); // Callbacks must not own their own transport.
@@ -286,15 +301,19 @@ void NetworkAgent::apply_printer_callbacks(const std::shared_ptr<IPrinterAgent>&
         if (local_connect || session.token->valid) local_connect = [session, fn = local_connect](int state, std::string id, std::string msg) {
             if (!PrinterSessions::accepts(session, id)) return;
             session.token->set_error(state == ConnectStatus::ConnectStatusOk ? std::string() : msg);
-            session.token->state = state == ConnectStatus::ConnectStatusOk ? PrinterControlState::connected :
-                msg == "5" ? PrinterControlState::rejected : PrinterControlState::offline;
+            session.token->set_connection_state(state == ConnectStatus::ConnectStatusOk ? PrinterControlState::connected :
+                msg == "5" ? PrinterControlState::rejected : PrinterControlState::offline);
             if (fn) fn(state, id, msg);
         };
         if (subscribe_failure) subscribe_failure = [session, fn = subscribe_failure](std::string id) {
             if (PrinterSessions::accepts(session, id)) fn(id);
         };
-        if (local_message) local_message = [session, fn = local_message](std::string id, std::string message) {
-            if (PrinterSessions::accepts(session, id)) fn(id, message);
+        if (callbacks.on_local_message_fn) local_message = [session, fn = callbacks.on_local_message_fn](std::string id, std::string message) {
+            if (PrinterSessions::accepts(session, id)) fn(std::move(id), std::move(message), session.token);
+        };
+    } else if (callbacks.on_local_message_fn) {
+        local_message = [fn = callbacks.on_local_message_fn](std::string id, std::string message) {
+            fn(std::move(id), std::move(message), nullptr);
         };
     }
     apply_discovery_callback(printer_agent, callbacks);
@@ -314,6 +333,11 @@ void NetworkAgent::refresh_printer_callbacks()
     apply_printer_callbacks(active_printer, m_printer_callbacks);
     for (const auto& session : m_printer_sessions.sessions())
         if (session.agent != active_printer) apply_printer_callbacks(session.agent, m_printer_callbacks);
+    refresh_bambu_account_callbacks();
+}
+
+void NetworkAgent::refresh_bambu_account_callbacks()
+{
     // Account messages and discovery keep one callback owner, independent of
     // which LAN detail panel is visible. No LAN callbacks are installed here.
     if (BBLNetworkPlugin::instance().is_loaded()) {
@@ -325,6 +349,12 @@ void NetworkAgent::refresh_printer_callbacks()
     }
 }
 
+void NetworkAgent::select_bambu_cloud_subscription(const std::string& device)
+{
+    m_bambu_cloud_subscription->select(device);
+    refresh_bambu_account_callbacks();
+}
+
 bool NetworkAgent::has_printer_session(const std::string& id) const
 {
     return bool(m_printer_sessions.find(id).token);
@@ -333,6 +363,12 @@ bool NetworkAgent::has_printer_session(const std::string& id) const
 std::shared_ptr<PrinterSessionToken> NetworkAgent::printer_session_token(const std::string& id) const
 {
     return m_printer_sessions.find(id).token;
+}
+
+std::shared_ptr<PrinterSessionToken> NetworkAgent::bambu_cloud_subscription_token(const std::string& id) const
+{
+    const auto cloud = m_bambu_cloud_subscription->current();
+    return cloud && cloud->device == id ? cloud->token : nullptr;
 }
 
 std::shared_ptr<IPrinterAgent> NetworkAgent::printer_session_agent(const std::string& id) const
@@ -364,7 +400,7 @@ bool NetworkAgent::expire_printer_session(const std::string& id)
 {
     const auto session = m_printer_sessions.find(id);
     if (!session.token || !session.token->expire_if_idle()) return false;
-    session.token->state = PrinterControlState::offline;
+    session.token->set_connection_state(PrinterControlState::offline);
     apply_printer_callbacks(session.agent, {});
     session.agent->disconnect_printer();
     NetworkAgentFactory::release_printer_agent(session.agent);
@@ -467,6 +503,12 @@ int NetworkAgent::start()
 
 int NetworkAgent::set_on_server_connected_fn(AppOnServerConnectedFn fn)
 {
+    if (fn) fn = [fn, subscription = std::weak_ptr<SelectedPrinterSubscription>(m_bambu_cloud_subscription)](
+                     CloudEvent event, int return_code, int reason_code) {
+        if (event.provider == BBL_CLOUD_PROVIDER)
+            if (const auto selected = subscription.lock()) selected->select({});
+        fn(std::move(event), return_code, reason_code);
+    };
     return invoke_on_all_cloud_agents(m_cloud_agents,
                                       [fn](ICloudServiceAgent& cloud_agent) { return cloud_agent.set_on_server_connected_fn(fn); });
 }
@@ -501,6 +543,7 @@ bool NetworkAgent::is_user_login(const std::string& provider)
 
 int NetworkAgent::user_logout(bool request, const std::string& provider)
 {
+    if (provider == BBL_CLOUD_PROVIDER) m_bambu_cloud_subscription->select({});
     const auto cloud_agent = get_cloud_agent(provider);
     if (cloud_agent)
         return cloud_agent->user_logout(request);
@@ -1005,6 +1048,15 @@ int NetworkAgent::set_on_subscribe_failure_fn(GetSubscribeFailureFn fn)
 
 int NetworkAgent::set_on_message_fn(OnMessageFn fn)
 {
+    SessionMessageFn callback;
+    if (fn) callback = [fn = std::move(fn)](std::string id, std::string payload, std::shared_ptr<PrinterSessionToken>) {
+        fn(std::move(id), std::move(payload));
+    };
+    return set_on_cloud_session_message_fn(std::move(callback));
+}
+
+int NetworkAgent::set_on_cloud_session_message_fn(SessionMessageFn fn)
+{
     const auto active_printer = get_printer_agent();
     m_printer_callbacks.on_message_fn = fn;
     refresh_printer_callbacks();
@@ -1028,6 +1080,15 @@ int NetworkAgent::set_on_local_connect_fn(OnLocalConnectedFn fn)
 }
 
 int NetworkAgent::set_on_local_message_fn(OnMessageFn fn)
+{
+    SessionMessageFn callback;
+    if (fn) callback = [fn = std::move(fn)](std::string id, std::string payload, std::shared_ptr<PrinterSessionToken>) {
+        fn(std::move(id), std::move(payload));
+    };
+    return set_on_local_session_message_fn(std::move(callback));
+}
+
+int NetworkAgent::set_on_local_session_message_fn(SessionMessageFn fn)
 {
     const auto active_printer = get_printer_agent();
     m_printer_callbacks.on_local_message_fn = fn;
@@ -1174,7 +1235,7 @@ int NetworkAgent::connect_printer(const PrinterConnectionParams& params, std::sh
     }
     refresh_printer_callbacks();
     const int result = change.session.agent->connect_printer(params);
-    if (result != 0) change.session.token->state = PrinterControlState::offline;
+    if (result != 0) change.session.token->set_connection_state(PrinterControlState::offline);
     return result;
 }
 
@@ -1290,7 +1351,11 @@ int NetworkAgent::set_user_selected_machine(std::string dev_id)
     BOOST_LOG_TRIVIAL(trace) << "NetworkAgent::set_user_selected_machine: dev_id=" << dev_id
                             << " printer_agent=" << (active_printer ? active_printer->get_agent_info().id : "<null>");
     if (active_printer) {
+        const bool bambu = active_printer->get_agent_info().id == BBL_PRINTER_AGENT_ID;
+        if (bambu && (dev_id.empty() || !bambu_cloud_subscription_token(dev_id)))
+            select_bambu_cloud_subscription(dev_id);
         const int result = active_printer->set_user_selected_machine(dev_id);
+        if (bambu && result != 0) m_bambu_cloud_subscription->select({});
         BOOST_LOG_TRIVIAL(trace) << "NetworkAgent::set_user_selected_machine: result=" << result;
         return result;
     }
@@ -1301,14 +1366,21 @@ int NetworkAgent::set_user_selected_machine(std::string dev_id)
 int NetworkAgent::start_subscribe(std::string module)
 {
     const auto active_printer = get_printer_agent();
-    if (active_printer)
-        return active_printer->start_subscribe(std::move(module));
+    if (active_printer) {
+        const bool bambu_app = module == "app" && active_printer->get_agent_info().id == BBL_PRINTER_AGENT_ID;
+        if (bambu_app && !m_bambu_cloud_subscription->current())
+            select_bambu_cloud_subscription(active_printer->get_user_selected_machine());
+        const int result = active_printer->start_subscribe(std::move(module));
+        if (bambu_app && result != 0) m_bambu_cloud_subscription->select({});
+        return result;
+    }
     return -1;
 }
 
 int NetworkAgent::stop_subscribe(std::string module)
 {
     const auto active_printer = get_printer_agent();
+    if (module == "app") m_bambu_cloud_subscription->select({});
     if (active_printer)
         return active_printer->stop_subscribe(std::move(module));
     return -1;
@@ -1331,6 +1403,9 @@ int NetworkAgent::add_subscribe(std::vector<std::string> dev_list)
 int NetworkAgent::del_subscribe(std::vector<std::string> dev_list)
 {
     const auto active_printer = get_printer_agent();
+    if (const auto selected = m_bambu_cloud_subscription->current(); selected &&
+        std::find(dev_list.begin(), dev_list.end(), selected->device) != dev_list.end())
+        m_bambu_cloud_subscription->select({});
     BOOST_LOG_TRIVIAL(trace) << "NetworkAgent::del_subscribe: count=" << dev_list.size()
                             << " printer_agent=" << (active_printer ? active_printer->get_agent_info().id : "<null>");
     if (active_printer) {

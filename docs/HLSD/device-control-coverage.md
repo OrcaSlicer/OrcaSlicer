@@ -54,6 +54,15 @@ originating backend before GUI dispatch, so background discovery cannot reassign
 a device to the visible backend. Camera URL requests also carry a view token, so
 an A → B → A selection cannot accept a URL from the first view of A.
 
+Devices → Add printer offers Bambu Cloud and local network discovery. The Bambu
+picker signs in through the network plug-in, lists the signed-in account's
+printers and accepts a six-character printer PIN. After pairing, the refreshed
+account list lets the user select the printer and confirm its model and nozzle.
+Only chosen printers appear in the fleet. Selections are saved per account on
+this computer, and a matching LAN serial shares the same card and plate.
+Cloud availability is a snapshot of the account list. Opening a cloud printer
+uses its account subscription, while a local printer uses its saved LAN connection.
+
 Bambu account services retain their SDK handle in the application. Each saved
 Bambu LAN printer owns a `porca_bambu_worker` process, loading the exact active
 plugin library as its first SDK agent. Reopening a module in the application is
@@ -140,9 +149,9 @@ translate the operation. No row establishes live or physical validation.
 | Bambu A1 (`N2S`) | `bbl` | Same native panel, with A1 capability definitions | Independent device process |
 | Bambu X2D (`N6`) | `bbl` | Same panel, including supported chamber, air-duct, multi-extruder, calibration and safety actions | Independent device process; no assumption that reported accessories are installed |
 | Bambu A2L (`N9`) | `bbl` | Same panel, including supported AMS organization and calibration actions | Independent device process; no assumption about nozzle or accessories |
-| Creality SPARKX i7 | `crealityprint` | Native monitoring and translated basic commands; Printer website for vendor controls | Separate instance; Moonraker compatibility is required by this adapter and is not established by discovery or the model's name |
+| Creality SPARKX i7 | `crealityprint` | Native monitoring; Printer website for vendor controls | Separate instance. On a Moonraker 404, `/info` must identify F022 and the Creality LAN stream must deliver telemetry. Moonraker commands require a Moonraker connection. |
 | Snapmaker U1 | `snapmaker` | Native monitoring and translated basic commands; Prepare's send dialog assigns used filaments to toolheads and selects automatic flow calibration; Printer website for loaded material edits and other vendor controls | Separate instance; [U1 print setup](u1-print-delivery.md) uses the reported toolhead state and the firmware's parameterized start command. Offline protocol checks do not qualify physical delivery. |
-| Elegoo Centauri Carbon / Carbon 2 | `ElegooLink` upload; CC local website / CC2 bundled vendor panel | Explicit Elegoo connection choice; complete existing vendor page and its IPC upload/file actions; CC2 registration gates commands; Prepare offers read-only CANVAS filament review; Upload and Print starts single-filament prints on a CC2 without CANVAS | HTTP availability and background identification only outside the view. Panel MQTT/status/control exists while explicitly opened; no retained native CC2 agent. Firmware handshake remains unqualified. |
+| Elegoo Centauri Carbon / Carbon 2 | `ElegooLink` upload; CC local website / CC2 bundled vendor panel | Explicit Elegoo connection choice; complete existing vendor page and its IPC upload/file actions; CC2 registration gates commands; Prepare offers read-only CANVAS filament review; Upload and Print reviews a CANVAS bay for each used filament, or the print head for one filament | HTTP availability and background identification only outside the view. Panel MQTT/status/control exists while explicitly opened; no retained native CC2 agent. Firmware handshake remains unqualified. |
 | Flashforge Adventurer 5M | No registered control agent | Saved availability and plate actions; existing guarded upload remains in Prepare | Missing native monitor/control adapter; upload support establishes no control capability |
 
 The four Bambu capability definitions live in `resources/printers/N1.json`,
@@ -369,8 +378,9 @@ above.
 
 The native session uses the manufacturer's short `1_PC_####` client identity;
 concurrent sessions in one process reserve different suffixes. Subscription and
-publication request MQTT QoS 1, and each publication waits for its matching
-PUBACK as well as the application response. Either may arrive first. Neither
+publication request MQTT QoS 1. Registration and reads wait for both the
+matching PUBACK and the application response, in either order. A correlated
+1020 reply establishes acceptance or refusal even if its PUBACK is lost. Neither
 delivery acknowledgement nor background availability establishes that a print
 started. Correlation accepts integer IDs and their decimal strings while
 retaining topic, identity and freshness checks. Registration accepts `ok` and
@@ -378,33 +388,54 @@ the bundled panel's `already registered` success reply. Timeout messages name
 the unfinished connection, approval, identity, status or filament check without
 extending the absolute session deadline.
 
-ElegooLink uploads CC2 files over HTTP. When the user chooses Upload and Print,
-a separate start command follows once, after the whole upload succeeds. Upload
-only, a failed or canceled upload and each attempted Windows address never reach
-it. The start uses the same bounded session as filament sync with a fresh client
-ID: registration, the serial/model check with method 1001, then method 1002
-status. It sends method 1020 only when that status explicitly reports no attached
-CANVAS (`external_device.type` 0, `"0"` or empty) and the sliced plate uses
-exactly one filament. The delivery preflight in `PrintDeliveryValidation` counts
-that filament with the same rule as the U1 task: only a slice ready for print
-counts, every filament it lists with positive volume is used, and a listed
-non-positive or non-finite volume leaves the count unknown. The request names
-the uploaded file on local storage, the chosen bed leveling and plate side
-(A textured, B smooth), and keeps time-lapse off. Like the vendor's
-single-material request it carries no slot map, so the printer uses the
-filament loaded at the print head. The printer itself refuses a start while busy.
+ElegooLink uploads CC2 files over HTTP. Upload alone skips filament review and
+sends zero start commands. Choosing Upload and Print in Send reads the selected
+plate’s completed slice. Only tools with positive, finite extrusion totals
+participate. A missing slice, inconsistent totals or an all-plates selection
+leaves upload available.
 
-Porca has no confirmed mapping from plate filaments to CANVAS slots. Filament
-sync adds presets and colors without recording slots, and a reading goes stale
-when spools change. Prints with several or unknown filaments, or with an attached
-or unreported CANVAS, are therefore uploaded only, and the send dialog or upload
-queue asks the user to start them from the printer's screen. Time-lapse needs a
-camera this exchange does not confirm, so the CC2 dialog does not offer it.
+A bounded MQTT session verifies the printer’s serial and model (1001) and
+reads its status (1002). An explicit report of no CANVAS allows a single
+filament to use the print head. With CANVAS attached, method 2005 supplies the
+connected units and loaded bays. Each row shows the original G-code tool,
+sliced material and color. Only one exact material and color match gets a
+suggestion. A tie or a color substitution requires the operator to select a
+compatible bay. The dialog shows the reported unit ID and one-based bay number.
 
-The matching reply decides the outcome. Error code 0 is a started print; any
-other code is a refusal shown with its reason and code. A missing, mismatched,
-retained or late reply after sending is reported as unconfirmed and asks the
-user to check the printer. No start is retried. The queue's cancel applies until
-the command is sent; the reply then gets its own ten-second window. Logs carry
-no access code. Firmware acceptance of this request, CANVAS reporting and the
-print head's behavior are unqualified until a permitted live print.
+The queued host owns the reviewed mapping. After a successful upload it checks
+the printer’s identity, idle state, and each chosen bay’s occupancy, material,
+color and reported spool details. Method 1020 carries the uploaded filename,
+local storage, chosen plate side and leveling choice. Its CANVAS map preserves
+each tool and both physical IDs, including sparse tool numbers. A print from
+the head omits the map. Time-lapse stays off. Windows address fallback applies
+only to the upload.
+
+A correlated refusal reports its reason and code. After a zero reply or a
+missing reply, a new identity-checked connection polls status up to five times
+within its ten-second deadline. Confirmation requires an active print with the
+exact uploaded filename and a non-nil job UUID different from the pre-start
+reading. An unrelated active file, even in a directory with the same basename,
+leaves the queue at **Start unconfirmed**. The retained details show the
+acknowledgement status and any observed file or job. A confirmed print also
+retains its filename, UUID and whether its start reply arrived. Only confirmed starts
+reach print history. The worker sends at most one start per submission.
+
+### Stock verification for Prints Ali
+
+On stock firmware `02.01.01.13`, Strata recorded a 60-byte comments-only file
+with identical uploaded and downloaded bytes and idle readings on either side.
+Peter also reports printing a Porca-uploaded slice from the touchscreen. The
+cause of the earlier direct-start failure is unknown.
+
+The socket-free replay uses the retained [ElegooSlicer 1.5.3.5 plate receipt](../../tests/data/elegoo/cc2-elegoo-slicer-plate.json)
+and [CANVAS report from 02.01.01.07](../../tests/data/elegoo/cc2-02.01.01.07-canvas.json).
+The slice requests orange PLA on T0 and blue PLA on T1. The captured report
+offers yellow PLA in bay 2 and black PLA in bay 1 on unit 0. Explicitly choosing
+those substitutions produces wire trays 1 and 0 respectively.
+
+Physical feeding and remote start on `02.01.01.13` require a separate
+supervised trial with Peter. At Ali, verify the installed spools and clear bed,
+review the disposable plate in Send, and record the exact filename, both bay
+choices, plate side and leveling choice. Compare the single start request,
+reply, fresh active filename and new UUID with the touchscreen. Observe which
+bay actually feeds each tool and whether the selected leveling runs.

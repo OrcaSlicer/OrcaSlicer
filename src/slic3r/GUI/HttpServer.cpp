@@ -246,7 +246,7 @@ std::shared_ptr<HttpServer::Response> HttpServer::auth_handle_request(const std:
         const bool login_ok = agent->is_user_login(provider);
         if (login_ok) {
             wxGetApp().request_user_login(1, provider);
-            GUI::wxGetApp().CallAfter([] { wxGetApp().ShowUserLogin(false); });
+            GUI::wxGetApp().CallAfter([provider] { wxGetApp().ShowUserLogin(false, provider); });
         }
 
         const std::string title = login_ok ? _u8L("Authentication complete") : _u8L("Authentication failed");
@@ -307,7 +307,7 @@ std::shared_ptr<HttpServer::Response> HttpServer::auth_handle_request(const std:
             if (agent->is_user_login(provider)) {
                 wxGetApp().request_user_login(1, provider);
             }
-            GUI::wxGetApp().CallAfter([] { wxGetApp().ShowUserLogin(false); });
+            GUI::wxGetApp().CallAfter([provider] { wxGetApp().ShowUserLogin(false, provider); });
             std::string location_str = (boost::format("%1%?result=success") % redirect_url).str();
             return std::make_shared<ResponseRedirect>(location_str);
         } else {
@@ -409,7 +409,7 @@ std::shared_ptr<HttpServer::Response> HttpServer::auth_handle_request(const std:
         if (agent->is_user_login(provider)) {
             wxGetApp().request_user_login(1, provider);
         }
-        GUI::wxGetApp().CallAfter([] { wxGetApp().ShowUserLogin(false); });
+        GUI::wxGetApp().CallAfter([provider] { wxGetApp().ShowUserLogin(false, provider); });
         std::string location_str = (boost::format("%1%?result=success") % ticket_redirect_url).str();
         return std::make_shared<ResponseRedirect>(location_str);
     }

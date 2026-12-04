@@ -1,3 +1,4 @@
+#include "slic3r/Utils/BambuFleet.hpp"
 #include "DevManager.h"
 #include "libslic3r/Utils.hpp"
 #include <boost/log/trivial.hpp>
@@ -570,6 +571,28 @@ namespace Slic3r
             }
         }
         return result;
+    }
+
+    MachineObject* DeviceManager::inspect_bambu_account_printer(const BambuAccountPrinter& entry, const std::string& account)
+    {
+        if (!m_agent || account.empty() || get_current_printer_agent_id() != "bbl" ||
+            !m_agent->is_user_login(BBL_CLOUD_PROVIDER) || m_agent->get_user_id(BBL_CLOUD_PROVIDER) != account) return nullptr;
+        const auto& printer = entry.printer;
+        std::lock_guard<std::mutex> lock(listMutex);
+        auto& machine = userMachineList[printer.serial];
+        if (!machine) {
+            machine = new MachineObject(this, m_agent, printer.name, printer.serial, "");
+            machine->set_bind_status(m_agent->get_user_name(BBL_CLOUD_PROVIDER));
+        }
+        if (machine->is_lan_mode_printer()) return nullptr;
+        machine->printer_agent_id = "bbl";
+        machine->dev_connection_type = "cloud";
+        machine->set_dev_id(printer.serial);
+        machine->set_dev_name(printer.name);
+        if (machine->printer_type.empty()) machine->printer_type = _parse_printer_type(printer.model);
+        if (entry.online) machine->m_is_online = *entry.online;
+        machine->iot_print_status = entry.job;
+        return machine;
     }
 
     MachineObject* DeviceManager::get_user_machine(std::string dev_id, const std::string& provider)

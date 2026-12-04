@@ -94,6 +94,7 @@ protected:
         std::string version;
         std::string klippy_state;
         bool        use_ssl = false;
+        bool        monitor_only = false;
     } device_info;
 
     // Copied when the stream starts, so changes apply to the next start_status_stream(). A connection's retries read
@@ -149,6 +150,13 @@ protected:
                                    MoonrakerDeviceInfo&         info,
                                    std::string&                 error,
                                    const std::function<bool()>& cancelled) const;
+    // A vendor monitor may own the connection worker until its stream ends or the request is cancelled.
+    virtual bool monitor_after_info_failure(const std::string&, const std::string&, const std::string&, std::string&,
+                                            uint64_t, const std::function<bool()>&) { return false; }
+    void dispatch_local_connect(int state, const std::string& dev_id, const std::string& msg, uint64_t generation);
+    void dispatch_printer_connected(const std::string& dev_id, uint64_t generation);
+    void dispatch_message(const std::string& dev_id, const std::string& payload,
+                          std::optional<uint64_t> generation = std::nullopt);
     // Starts the print of a file already uploaded to the gcodes root
     virtual bool print_uploaded_file(const PrintParams& params, const std::string& filename);
 
@@ -196,10 +204,6 @@ private:
                           std::function<void(bool)> on_result = {}) const;
 
     void announce_printhost_device();
-    void dispatch_local_connect(int state, const std::string& dev_id, const std::string& msg, uint64_t generation);
-    void dispatch_printer_connected(const std::string& dev_id, uint64_t generation);
-    void dispatch_message(const std::string& dev_id, const std::string& payload,
-                          std::optional<uint64_t> generation = std::nullopt);
     void run_status_polling(const std::string& dev_id, const std::string& base_url, const std::string& api_key, uint64_t generation);
     void handle_ws_message(const std::string& dev_id, const std::string& payload, uint64_t generation);
     void dispatch_status(const std::string& dev_id, uint64_t generation);

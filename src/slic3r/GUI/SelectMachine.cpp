@@ -1,3 +1,4 @@
+#include "PrinterScanDialog.hpp"
 #include <initializer_list>
 #include "Branding.hpp"
 #include "SelectMachine.hpp"
@@ -3508,13 +3509,14 @@ void SelectMachineDialog::navigate_to_timelapse_page()
 {
     if (m_timelapse_check_timer) m_timelapse_check_timer->Stop();
 
-    // EndModal closes the dialog; schedule navigation after the dialog is fully destroyed
-    wxGetApp().CallAfter([]() {
+    // Open Storage on the same printer after the send dialog closes.
+    const auto device_id = m_printer_last_select;
+    wxGetApp().CallAfter([device_id]() {
         auto* main_frame = wxGetApp().mainframe;
         if (!main_frame) return;
 
         // use existing jump_to_monitor to switch to Monitor tab
-        main_frame->jump_to_monitor();
+        main_frame->jump_to_monitor(device_id);
 
         // then switch to Storage (Media) tab inside Monitor
         MonitorPanel* monitor = MonitorPanel::if_built();
@@ -4238,6 +4240,13 @@ void SelectMachineDialog::on_selection_changed(wxCommandEvent &event)
 
             //check lan mode machine
             if (m_list[i]->is_lan_mode_printer() && !m_list[i]->has_access_right()) {
+                const auto id = m_list[i]->get_dev_id();
+                if (printer_has_fleet_entry(id) && IsShownOnScreen()) {
+                    if (IsModal()) EndModal(wxID_CANCEL);
+                    else Hide();
+                    wxGetApp().CallAfter([id] { open_printer_devices(PrinterDevicesAction::browse, id); });
+                    return;
+                }
                 ConnectPrinterDialog dlg(wxGetApp().mainframe, wxID_ANY, _L("Input access code"));
                 dlg.set_machine_object(m_list[i]);
                 auto res = dlg.ShowModal();

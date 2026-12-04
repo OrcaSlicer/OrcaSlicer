@@ -1,0 +1,43 @@
+{
+  "slicer": "1.5.3.5",
+  "machine": "Elegoo Centauri Carbon 2 0.4 nozzle",
+  "process": "0.20mm Standard @Elegoo CC2 0.4 nozzle",
+  "declared_model": "Elegoo Centauri Carbon 2",
+  "plate_model_id": "",
+  "filaments": [
+    {
+      "id": "1",
+      "tray_info_idx": "EPLAB00",
+      "type": "PLA",
+      "color": "#F2754E",
+      "used_m": "6.48",
+      "used_g": "19.47",
+      "group_id": "0",
+      "nozzle_diameter": "0.40",
+      "volume_type": "Standard",
+      "used_for_object": "true",
+      "used_for_support": "false"
+    },
+    {
+      "id": "2",
+      "tray_info_idx": "EPLAB00",
+      "type": "PLA",
+      "color": "#1133CC",
+      "used_m": "4.37",
+      "used_g": "13.15",
+      "group_id": "0",
+      "nozzle_diameter": "0.40",
+      "volume_type": "Standard",
+      "used_for_object": "true",
+      "used_for_support": "false"
+    }
+  ],
+  "executed_tools": [
+    0,
+    1
+  ],
+  "archive_sha256": "b1417e6e1278becf404804efe09e8ec25045d0708572b6e82b4114e72eb99af9",
+  "archive_bytes": 59922,
+  "gcode_sha256": "be5f1e937c75bc30714ebc94f0e6979395ded40fe28df8e6f71dd0dda19aec7f",
+  "gcode_bytes": 578591
+}

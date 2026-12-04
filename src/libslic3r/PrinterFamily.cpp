@@ -29,6 +29,8 @@ const std::vector<PrinterFamily>& printer_families()
          L("API key"), 0, nullptr, false, true, false, false, Website::device_id, 1},
         {"elegoo", L("Elegoo Centauri"), http_port, true, 0, "orca", htElegooLink, Id::url_host, Credential::optional,
          L("Access code"), 0, nullptr, true, false, true, true, Website::print_host, 1},
+        {"prusa", L("PrusaLink"), http_port, true, http_port, "orca", htPrusaLink, Id::url_host, Credential::optional,
+         L("API key"), 0, nullptr, true, false, true, false, Website::device_id, 1},
     };
     return families;
 }

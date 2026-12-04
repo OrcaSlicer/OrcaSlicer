@@ -7,6 +7,7 @@
 #include <atomic>
 #include <functional>
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace Slic3r {
@@ -28,10 +29,14 @@ using PrinterScanStart = std::function<std::unique_ptr<PrinterScanProducer>(
     const std::shared_ptr<std::atomic<bool>>& cancelled, PrinterFoundFn found, std::function<void(bool available)> done)>;
 using PrinterScanSearch = std::function<bool(const std::shared_ptr<std::atomic<bool>>& cancelled, const PrinterFoundFn& found)>;
 
+struct BonjourReply;
+using PrinterScanBrowse = std::function<std::unique_ptr<PrinterScanProducer>(
+    const std::string& service, std::function<void(BonjourReply&&)> reply, std::function<void()> complete)>;
+
 // Runs a blocking search on its own worker; a search that throws could not search.
 PrinterScanStart printer_scan_worker(PrinterScanSearch search);
-// Every LAN discovery producer: Elegoo CC2, Bambu, Snapmaker, Flashforge and
-// Creality searches, then Moonraker and OctoPrint Bonjour lookups.
+std::vector<PrinterScanStart> bonjour_printer_scan_producers(const PrinterScanBrowse& browse);
+// Every LAN discovery producer, including the shared Bonjour lookups.
 std::vector<PrinterScanStart> lan_printer_scan_producers();
 
 // One printer search across several producers. While it runs it holds the

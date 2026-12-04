@@ -19,13 +19,14 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include "slic3r/Utils/BambuFleet.hpp"
 
 using namespace Slic3r;
 using json = nlohmann::json;
 
 namespace {
 
-class StubCloudAgent final : public OrcaCloudServiceAgent
+class StubCloudAgent : public OrcaCloudServiceAgent
 {
 public:
     StubCloudAgent() : OrcaCloudServiceAgent("") {}
@@ -208,6 +209,34 @@ TEST_CASE("Device manager ignores stale cloud machine responses", "[DeviceManage
     machines = manager.get_user_machinelist();
     REQUIRE(machines.size() == 1);
     CHECK(machines.at("integration-device")->get_dev_name() == "Fresh name");
+}
+
+TEST_CASE("Inspect only a printer from the signed-in Bambu account", "[DeviceOwnership]")
+{
+    struct SignedInBambu final : StubCloudAgent {
+        bool is_user_login() override { return true; }
+        std::string get_user_id() override { return "owner"; }
+    };
+    AppConfig config;
+    NetworkAgent network(nullptr, std::make_shared<TestPrinterAgent>("bbl"));
+    network.add_cloud_agent(BBL_CLOUD_PROVIDER, std::make_shared<SignedInBambu>());
+    DeviceManager manager(&network, false, &config);
+    BambuAccountPrinter entry;
+    entry.printer.vendor = "bambu";
+    entry.printer.name = "Studio";
+    entry.printer.serial = "SERIAL1";
+    entry.online = false;
+    CHECK_FALSE(manager.inspect_bambu_account_printer(entry, "other"));
+    auto* machine = manager.inspect_bambu_account_printer(entry, "owner");
+    REQUIRE(machine);
+    CHECK(machine->get_dev_id() == "SERIAL1");
+    CHECK(machine->connection_type() == "cloud");
+    CHECK(machine->get_dev_ip().empty());
+    CHECK_FALSE(manager.get_local_machine("SERIAL1"));
+    CHECK(manager.inspect_bambu_account_printer(entry, "owner") == machine);
+    CHECK(manager.get_user_machinelist().size() == 1);
+    network.set_printer_agent(std::make_shared<TestPrinterAgent>("other"));
+    CHECK_FALSE(manager.inspect_bambu_account_printer(entry, "owner"));
 }
 
 TEST_CASE("Device manager filters and rehomes devices by printer-agent ownership", "[DeviceManager][DeviceOwnership][integration]")

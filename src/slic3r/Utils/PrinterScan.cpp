@@ -33,23 +33,26 @@ public:
     void wait() override { m_lookup->wait(); }
 };
 
-// Bonjour completes unless cancelled; a lookup that runs has searched the network.
-PrinterScanStart bonjour_printer_lookup(std::string service)
+std::unique_ptr<PrinterScanProducer> browse_bonjour(const std::string& service, Bonjour::ReplyFn reply, Bonjour::CompleteFn complete)
 {
-    return [service = std::move(service)](const std::shared_ptr<std::atomic<bool>>& cancelled, PrinterFoundFn found,
-                                          std::function<void(bool)> done) -> std::unique_ptr<PrinterScanProducer> {
-        return std::make_unique<Lookup>(Bonjour(service).set_timeout(6).set_retries(1)
-            .set_txt_keys({"sn", "model", "hostname"})
-            .on_reply([cancelled, found, service](BonjourReply&& reply) {
-                const auto field = [&reply](const std::string& key) {
-                    const auto it = reply.txt_data.find(key);
-                    return it == reply.txt_data.end() ? std::string() : it->second;
-                };
-                DiscoveredPrinter printer{service, reply.service_name, field("model"), field("sn"),
-                                          reply.ip.to_string(), reply.port, true, ""};
-                if (printer.name.empty()) printer.name = printer.model.empty() ? reply.hostname : printer.model;
-                if (!cancelled->load()) found(std::move(printer));
-            }).on_complete([done] { done(true); }).lookup());
+    return std::make_unique<Lookup>(Bonjour(service).set_timeout(6).set_retries(1)
+        .set_txt_keys({"sn", "model", "hostname"}).on_reply(std::move(reply)).on_complete(std::move(complete)).lookup());
+}
+
+PrinterScanStart bonjour_printer_lookup(std::string service, std::string vendor, const PrinterScanBrowse& browse)
+{
+    return [service = std::move(service), vendor = std::move(vendor), browse](
+        const std::shared_ptr<std::atomic<bool>>& cancelled, PrinterFoundFn found, std::function<void(bool)> done) {
+        return browse(service, [cancelled, found, vendor](BonjourReply&& reply) {
+            const auto field = [&reply](const std::string& key) {
+                const auto it = reply.txt_data.find(key);
+                return it == reply.txt_data.end() ? std::string() : it->second;
+            };
+            DiscoveredPrinter printer{vendor, reply.service_name, field("model"), field("sn"),
+                                      reply.ip.to_string(), reply.port, true, ""};
+            if (printer.name.empty()) printer.name = printer.model.empty() ? reply.hostname : printer.model;
+            if (!cancelled->load()) found(std::move(printer));
+        }, [done] { done(true); });
     };
 }
 } // namespace
@@ -67,12 +70,19 @@ PrinterScanStart printer_scan_worker(PrinterScanSearch search)
     };
 }
 
+std::vector<PrinterScanStart> bonjour_printer_scan_producers(const PrinterScanBrowse& browse)
+{
+    return {bonjour_printer_lookup("moonraker", "moonraker", browse), bonjour_printer_lookup("octoprint", "octoprint", browse),
+            bonjour_printer_lookup("prusalink", "prusa", browse)};
+}
+
 std::vector<PrinterScanStart> lan_printer_scan_producers()
 {
-    return {printer_scan_worker(scan_elegoo_printers), printer_scan_worker(scan_bambu_printers),
+    std::vector<PrinterScanStart> producers{printer_scan_worker(scan_elegoo_printers), printer_scan_worker(scan_bambu_printers),
             printer_scan_worker(scan_snapmaker_printers), printer_scan_worker(scan_flashforge_printers),
-            printer_scan_worker(scan_creality_printers), bonjour_printer_lookup("moonraker"),
-            bonjour_printer_lookup("octoprint")};
+            printer_scan_worker(scan_creality_printers)};
+    for (auto& producer : bonjour_printer_scan_producers(browse_bonjour)) producers.push_back(std::move(producer));
+    return producers;
 }
 
 // Shared with producer callbacks, which may outlive a stopped scan's bookkeeping.

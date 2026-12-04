@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -19,6 +20,16 @@ struct PrinterSessionToken {
     const std::chrono::steady_clock::time_point started_at{std::chrono::steady_clock::now()};
     std::atomic<bool> valid{true};
     std::atomic<PrinterControlState> state{PrinterControlState::connecting};
+    std::atomic<std::uint64_t> connection_generation{0};
+    bool connected(std::uint64_t generation) const
+    {
+        return valid && state == PrinterControlState::connected && connection_generation == generation;
+    }
+    void set_connection_state(PrinterControlState next)
+    {
+        state = next;
+        if (next != PrinterControlState::connected) ++connection_generation;
+    }
     bool recovery_deferred(std::chrono::steady_clock::time_point now) const
     {
         std::lock_guard<std::mutex> lock(transfer_mutex);
@@ -75,6 +86,27 @@ public:
     PrinterSessionTransfer& operator=(const PrinterSessionTransfer&) = delete;
 private:
     std::shared_ptr<PrinterSessionToken> m_token;
+};
+
+// The account SDK confirms one selected cloud printer. Replacing that selection
+// prevents queued messages from the old subscription from confirming a new one.
+class SelectedPrinterSubscription {
+public:
+    struct Selection {
+        std::string device;
+        std::shared_ptr<PrinterSessionToken> token;
+    };
+
+    std::shared_ptr<const Selection> current() const { return std::atomic_load(&m_selection); }
+    void select(const std::string& device)
+    {
+        std::shared_ptr<const Selection> next;
+        if (!device.empty()) next = std::make_shared<Selection>(Selection{device, std::make_shared<PrinterSessionToken>()});
+        if (const auto previous = std::atomic_exchange(&m_selection, std::move(next))) previous->token->valid = false;
+    }
+
+private:
+    std::shared_ptr<const Selection> m_selection;
 };
 
 // Transport-independent ownership, also used by socket-free fake tests. A

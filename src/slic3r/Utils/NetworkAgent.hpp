@@ -67,6 +67,7 @@ public:
     void set_printer_agent(std::shared_ptr<IPrinterAgent> printer_agent);
     bool has_printer_session(const std::string& dev_id) const;
     std::shared_ptr<PrinterSessionToken> printer_session_token(const std::string& dev_id) const;
+    std::shared_ptr<PrinterSessionToken> bambu_cloud_subscription_token(const std::string& dev_id) const;
     std::shared_ptr<IPrinterAgent> printer_session_agent(const std::string& dev_id) const;
     // Forgotten and replaced transports are destroyed on an owned thread, since
     // their destructors join transport workers. Owners wait for that on destruction.
@@ -160,9 +161,12 @@ public:
     int set_on_printer_connected_fn(OnPrinterConnectedFn fn);
     int set_on_subscribe_failure_fn(GetSubscribeFailureFn fn);
     int set_on_message_fn(OnMessageFn fn);
+    using SessionMessageFn = std::function<void(std::string, std::string, std::shared_ptr<PrinterSessionToken>)>;
+    int set_on_cloud_session_message_fn(SessionMessageFn fn);
     int set_on_user_message_fn(OnMessageFn fn);
     int set_on_local_connect_fn(OnLocalConnectedFn fn);
     int set_on_local_message_fn(OnMessageFn fn);
+    int set_on_local_session_message_fn(SessionMessageFn fn);
     int set_server_callback(OnServerErrFn fn);
     int send_message(std::string dev_id, std::string json_str, int qos, int flag);
     int command_ams_refresh_rfid(std::string dev_id, int ams_id, int slot_id, int sequence_id, bool lan_mode);
@@ -217,14 +221,16 @@ private:
     // with `error` set for an unknown routed device or a background session.
     std::shared_ptr<IPrinterAgent> command_printer(const std::string& dev_id, bool routed, int& error) const;
     void refresh_printer_callbacks();
+    void refresh_bambu_account_callbacks();
+    void select_bambu_cloud_subscription(const std::string& device);
     struct PrinterCallbacks {
         OnMsgArrivedFn on_ssdp_msg_fn = nullptr;
         OnPrinterConnectedFn on_printer_connected_fn = nullptr;
         GetSubscribeFailureFn on_subscribe_failure_fn = nullptr;
-        OnMessageFn on_message_fn = nullptr;
+        SessionMessageFn on_message_fn = nullptr;
         OnMessageFn on_user_message_fn = nullptr;
         OnLocalConnectedFn on_local_connect_fn = nullptr;
-        OnMessageFn on_local_message_fn = nullptr;
+        SessionMessageFn on_local_message_fn = nullptr;
         QueueOnMainFn queue_on_main_fn = nullptr;
         OnServerErrFn on_server_err_fn = nullptr;
     };
@@ -245,6 +251,7 @@ private:
     std::map<std::string, std::shared_ptr<ICloudServiceAgent>> m_cloud_agents;
     std::shared_ptr<IPrinterAgent> m_printer_agent;
     std::shared_ptr<IPrinterAgent> m_account_printer;
+    std::shared_ptr<SelectedPrinterSubscription> m_bambu_cloud_subscription = std::make_shared<SelectedPrinterSubscription>();
     std::atomic<std::uint64_t> m_user_machine_list_generation{0};
 };
 

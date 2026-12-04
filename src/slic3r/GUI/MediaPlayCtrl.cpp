@@ -18,6 +18,8 @@
 #include "MsgDialog.hpp"
 #include "DownloadProgressDialog.hpp"
 #include "slic3r/Utils/BBLNetworkPlugin.hpp"
+#include "slic3r/GUI/DeviceCore/DevManager.h"
+#include "libslic3r/SavedPrinters.hpp"
 
 
 #include <algorithm>
@@ -239,7 +241,8 @@ void MediaPlayCtrl::SetMachineObject(MachineObject* obj)
 {
     const CameraStreamMode mode = current_mode();
     const std::string machine = obj ? obj->get_dev_id() : "";
-    if (machine != m_machine || mode != m_last_mode) {
+    const bool bambu_cloud = obj && obj->printer_agent_id == BBL_PRINTER_AGENT_ID && !obj->is_lan_mode_printer();
+    if (machine != m_machine || mode != m_last_mode || bambu_cloud != m_bambu_cloud) {
         m_token = std::make_shared<int>(0);
         // A target change clears the old picture immediately, even when the
         // backend is idle or the next printer is still connecting.
@@ -262,6 +265,7 @@ void MediaPlayCtrl::SetMachineObject(MachineObject* obj)
         SetStatus(wxEmptyString, false);
         m_last_mode = mode;
     }
+    m_bambu_cloud = bambu_cloud;
     set_active_media_controller(mode);
 
     const bool uses_local_camera_url = mode == CameraStreamMode::http || mode == CameraStreamMode::https ||
@@ -312,7 +316,10 @@ void MediaPlayCtrl::SetMachineObject(MachineObject* obj)
             m_remote_proto = 0;
             m_device_busy = false;
         }
-        Enable(obj && obj->is_info_ready() && obj->m_push_count > 0);
+        m_bambu_info_ready = obj && obj->is_info_ready() && obj->m_push_count > 0;
+        // A local camera can play with its own reported protocol even while
+        // the cloud subscription is waiting for a complete printer snapshot.
+        Enable(m_bambu_info_ready || (m_bambu_cloud && !saved_bambu_camera_url(machine).empty()));
         if (machine == m_machine)
             return;
 
@@ -397,6 +404,49 @@ void refresh_agora_url(char const* device, char const* dev_ver, char const* chan
     wxGetApp().getAgent()->get_camera_url(device2, [context, callback](std::string url) {
         callback(context, url.c_str());
     }, wxGetApp().get_printer_cloud_provider());
+}
+
+static std::string bambu_local_camera_url(int protocol, const std::string& ip,
+                                         const std::string& username, const std::string& code)
+{
+    if (ip.empty()) return {};
+    if (protocol == LVL_Local)
+        return "bambu:///local/" + ip + ".?port=6000&user=" + username + "&passwd=" + code;
+    if (protocol == LVL_Rtsps)
+        return "bambu:///rtsps___" + username + ":" + code + "@" + ip + "/streaming/live/1?proto=rtsps";
+    if (protocol == LVL_Rtsp)
+        return "bambu:///rtsp___" + username + ":" + code + "@" + ip + "/streaming/live/1?proto=rtsp";
+    return {};
+}
+
+std::string MediaPlayCtrl::saved_bambu_camera_url(const std::string& machine) const
+{
+    // Look up the saved connection instead of using the cloud record's IP or
+    // an address that discovery reported but the user has yet to confirm.
+    static SavedPrinters printers(*wxGetApp().app_config);
+    const auto connection = printers.bambu_lan_connection(machine);
+    if (!connection) return {};
+    int protocol = m_lan_proto;
+    if (protocol == LVL_None) {
+        auto* devices = wxGetApp().getDeviceManager();
+        auto* local = devices ? devices->get_local_machine(machine) : nullptr;
+        if (local && local->printer_agent_id == BBL_PRINTER_AGENT_ID && local->is_lan_mode_printer() &&
+            local->get_dev_ip() == connection->address && local->is_connected() && local->HasRecentLanMessage())
+            protocol = local->liveview_local;
+    }
+    return bambu_local_camera_url(protocol, saved_printer_host(connection->address), m_lan_user, connection->access_code);
+}
+
+void MediaPlayCtrl::play_bambu_local_camera(std::string url, const std::string& agent_version)
+{
+    url += "&device=" + m_machine;
+    url += "&net_ver=" + agent_version;
+    url += "&dev_ver=" + m_dev_ver;
+    url += "&cli_id=" + wxGetApp().app_config->get("slicer_uuid");
+    url += "&cli_ver=" + std::string(SLIC3R_VERSION);
+    m_url = from_u8(url);
+    load();
+    m_button_play->SetIcon("media_stop");
 }
 
 void MediaPlayCtrl::Play()
@@ -486,25 +536,17 @@ void MediaPlayCtrl::Play()
     }
 
     BOOST_LOG_TRIVIAL(info) << "MediaPlayCtrl::Play: " << m_lan_proto << m_remote_proto << m_disable_lan;
-    std::string  agent_version = agent ? agent->get_version() : "";
+    const std::string agent_version = agent ? agent->get_version() : "";
+    if (m_bambu_cloud && (!m_bambu_info_ready || !m_remote_proto)) {
+        auto url = saved_bambu_camera_url(m_machine);
+        if (!url.empty()) {
+            play_bambu_local_camera(std::move(url), agent_version);
+            return;
+        }
+    }
     if (m_lan_proto > LiveviewLocal::LVL_Disable && (m_lan_mode || !m_remote_proto) && !m_disable_lan && !m_lan_ip.empty()) {
         m_disable_lan = m_remote_proto && !m_lan_mode; // try remote next time
-        std::string url;
-        if (m_lan_proto == LiveviewLocal::LVL_Local)
-            url = "bambu:///local/" + m_lan_ip + ".?port=6000&user=" + m_lan_user + "&passwd=" + m_lan_passwd;
-        else if (m_lan_proto == LiveviewLocal::LVL_Rtsps)
-            url = "bambu:///rtsps___" + m_lan_user + ":" + m_lan_passwd + "@" + m_lan_ip + "/streaming/live/1?proto=rtsps";
-        else if (m_lan_proto == LiveviewLocal::LVL_Rtsp)
-            url = "bambu:///rtsp___" + m_lan_user + ":" + m_lan_passwd + "@" + m_lan_ip + "/streaming/live/1?proto=rtsp";
-        url += "&device=" + m_machine;
-        url += "&net_ver=" + agent_version;
-        url += "&dev_ver=" + m_dev_ver;
-        url += "&cli_id=" + wxGetApp().app_config->get("slicer_uuid");
-        url += "&cli_ver=" + std::string(SLIC3R_VERSION);
-        BOOST_LOG_TRIVIAL(info) << "MediaPlayCtrl: " << hide_passwd(hide_id_middle_string(url, url.find(m_lan_ip), m_lan_ip.length()), {m_lan_passwd});
-        m_url = url;
-        load();
-        m_button_play->SetIcon("media_stop");
+        play_bambu_local_camera(bambu_local_camera_url(m_lan_proto, m_lan_ip, m_lan_user, m_lan_passwd), agent_version);
         return;
     }
 
@@ -540,10 +582,11 @@ void MediaPlayCtrl::Play()
 
     if (agent) {
         std::string protocols[] = {"", "\"tutk\"", "\"agora\"", "\"tutk\",\"agora\""};
+        m_token = std::make_shared<int>(0);
         agent->get_camera_url(m_machine + "|" + m_dev_ver + "|" + protocols[m_remote_proto],
                 [this, m = m_machine, v = agent_version, dv = m_dev_ver, token = std::weak_ptr(m_token)](std::string url) {
             wxGetApp().CallAfter([this, m, v, dv, url = std::move(url), token]() mutable {
-                if (token.expired() || m != m_machine) return;
+                if (token.expired() || m != m_machine || !IsShownOnScreen() || m_last_state != MEDIASTATE_INITIALIZING) return;
                 if (boost::algorithm::starts_with(url, "bambu:///")) {
                     url += "&device=" + m;
                     url += "&net_ver=" + v;
@@ -551,25 +594,28 @@ void MediaPlayCtrl::Play()
                     url += "&refresh_url=" + boost::lexical_cast<std::string>(&refresh_agora_url);
                     url += "&cli_id=" + wxGetApp().app_config->get("slicer_uuid");
                     url += "&cli_ver=" + std::string(SLIC3R_VERSION);
+                    m_url = from_u8(url);
+                    load();
+                    return;
                 }
-                BOOST_LOG_TRIVIAL(info) << "MediaPlayCtrl: " << hide_passwd(url,
-                    {"?uid=", "authkey=", "passwd=", "license=", "token="});
-                if (m_last_state == MEDIASTATE_INITIALIZING) {
-                    if (url.empty() || !boost::algorithm::starts_with(url, "bambu:///")) {
-                        m_failed_code = 3;
-                        if (boost::ends_with(url, "]")) {
-                            size_t n = url.find_last_of('[');
-                            if (n != std::string::npos)
-                                m_failed_code = std::atoi(url.substr(n + 1, url.length() - n - 2).c_str());
-                        }
-                        Stop(_L("Connection Failed. Please check the network and try again"), from_u8(url));
-                    } else {
-                        m_url = url;
-                        load();
+                if (boost::ends_with(url, "[403]")) {
+                    auto local_url = m_bambu_cloud ? saved_bambu_camera_url(m) : std::string();
+                    if (!local_url.empty()) {
+                        BOOST_LOG_TRIVIAL(info) << "Bambu Cloud denied camera access. Trying the saved LAN connection.";
+                        play_bambu_local_camera(std::move(local_url), v);
+                        return;
                     }
-                } else {
-                    BOOST_LOG_TRIVIAL(info) << "MediaPlayCtrl drop late ttcode for state: " << m_last_state;
+                    m_failed_code = 403;
+                    Stop(_L("Bambu Cloud denied access to the camera. To view it here, set up LAN live view for this printer."));
+                    return;
                 }
+                m_failed_code = 3;
+                if (boost::ends_with(url, "]")) {
+                    size_t n = url.find_last_of('[');
+                    if (n != std::string::npos)
+                        m_failed_code = std::atoi(url.substr(n + 1, url.length() - n - 2).c_str());
+                }
+                Stop(_L("Connection Failed. Please check the network and try again"));
             });
         }, wxGetApp().get_printer_cloud_provider());
     }
@@ -703,7 +749,8 @@ void MediaPlayCtrl::Stop(wxString const &msg, wxString const &msg2)
     ++m_failed_retry;
     bool local = tunnel == "local" || tunnel == "rtsp" ||
                  tunnel == "rtsps";
-    if (m_failed_code < 0 && last_state != wxMEDIASTATE_PLAYING && local && (m_failed_retry > 1 || m_user_triggered)) {
+    if (m_failed_code < 0 && last_state != wxMEDIASTATE_PLAYING && local && !m_bambu_cloud &&
+        (m_failed_retry > 1 || m_user_triggered)) {
         m_next_retry = wxDateTime(); // stop retry
         if (wxGetApp().show_modal_ip_address_enter_dialog(false, _L("LAN Connection Failed (Failed to start liveview)"))) {
             m_failed_retry = 0;
@@ -993,7 +1040,7 @@ void MediaPlayCtrl::media_proc()
         MediaTask task = m_tasks.front();
         if (m_tasks.size() >= 2 && !task.command.IsEmpty() && task.command[0] != '<' &&
             m_tasks[1].command == "<stop>" && task.controller == m_tasks[1].controller) {
-            BOOST_LOG_TRIVIAL(trace) << "MediaPlayCtrl: busy skip url: " << task.command;
+            BOOST_LOG_TRIVIAL(trace) << "MediaPlayCtrl: skipping a canceled camera load";
             m_tasks.pop_front();
             m_tasks.pop_front();
             continue;

@@ -2895,7 +2895,7 @@ static ENUM enum_index_of(char const *key, char const **enum_names, int enum_cou
     return defl;
 }
 
-int MachineObject::parse_json(std::string tunnel, std::string payload, bool key_field_only)
+int MachineObject::parse_json(std::string tunnel, std::string payload, bool key_field_only, json parsed)
 {
 #ifdef ORCA_NETWORK_DEBUG
     BOOST_LOG_TRIVIAL(info) << "parse_json: payload = " << payload;
@@ -2908,10 +2908,10 @@ int MachineObject::parse_json(std::string tunnel, std::string payload, bool key_
     parse_msg_count++;
     std::chrono::system_clock::time_point clock_start = std::chrono::system_clock::now();
 
-    json j_pre;
+    json j_pre = std::move(parsed);
     bool parse_ok = false;
     try {
-        j_pre = json::parse(payload);
+        if (j_pre.is_null() || j_pre.is_discarded()) j_pre = json::parse(payload);
         parse_ok = true;
     }
     catch(...) {

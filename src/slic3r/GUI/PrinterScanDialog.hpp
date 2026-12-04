@@ -13,7 +13,11 @@ struct PrinterConnectionParams;
 namespace GUI {
 class MonitorPanel;
 template<class Panel> class LazyPage;
-void show_printer_scan(wxWindow* parent);
+bool printer_uses_bambu_cloud(const std::string& device_id);
+bool printer_has_fleet_entry(const std::string& device_id);
+inline constexpr char saved_printer_fleet_tab[] = "printer_fleet";
+enum class PrinterDevicesAction { browse, add, plate_connection };
+void open_printer_devices(PrinterDevicesAction action = PrinterDevicesAction::browse, const std::string& device_id = {});
 struct SavedPrinterChoice {
     std::string destination, name, model, preset, status;
     std::string vendor, physical_model;
@@ -39,8 +43,8 @@ void clear_saved_printer_assignment();
 // Creates an empty independent plate for the destination; -1 if unavailable/busy.
 int create_saved_printer_plate(const std::string& destination);
 std::string scanned_printer_destination(const std::string& device_id);
-// Makes the saved printer with this device ID the one Devices shows next; false if none is saved.
-bool select_saved_printer_in_devices(const std::string& device_id);
+// Resolves only a locally saved device and an installed FFF profile suitable for planning.
+std::string saved_production_destination(const std::string& device_id);
 std::string scanned_printer_name(const std::string& destination);
 bool missing_scanned_printer(const std::string& destination);
 std::string restore_scanned_printer(const std::string& destination, DynamicPrintConfig& config);
@@ -51,6 +55,6 @@ void start_scanned_printer_connections(wxWindow* owner);
 ControlTarget& printer_control_target();
 // Fills a saved device's connection; the caller's transport supplies params.username.
 bool saved_printer_connection_params(const std::string& device_id, PrinterConnectionParams& params);
-wxPanel* create_scanned_devices_page(wxWindow* parent, LazyPage<MonitorPanel>* monitor);
+wxPanel* create_scanned_devices_page(wxWindow* parent, LazyPage<MonitorPanel>* monitor, bool shared_monitor = false);
 } // namespace GUI
 } // namespace Slic3r

@@ -542,6 +542,10 @@ int MoonrakerPrinterAgent::start_send_gcode_to_sdcard(PrintParams params, OnUpda
 int MoonrakerPrinterAgent::start_send_gcode_to_sdcard(PrintParams params, OnUpdateStatusFn update_fn,
                                                      WasCancelledFn cancel_fn, OnWaitFn wait_fn, bool use_3mf)
 {
+    {
+        std::lock_guard<std::recursive_mutex> lock(state_mutex);
+        if (device_info.monitor_only) return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+    }
     (void) wait_fn;
 
     if (update_fn)
@@ -569,6 +573,10 @@ int MoonrakerPrinterAgent::start_local_print(PrintParams params, OnUpdateStatusF
 
 int MoonrakerPrinterAgent::start_local_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, bool use_3mf)
 {
+    {
+        std::lock_guard<std::recursive_mutex> lock(state_mutex);
+        if (device_info.monitor_only) return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+    }
     if (update_fn)
         update_fn(PrintingStageCreate, 0, _u8L("Preparing..."));
 
@@ -825,6 +833,10 @@ void MoonrakerPrinterAgent::build_ams_payload(int ams_count, int max_lane_index,
 
 bool MoonrakerPrinterAgent::fetch_filament_info(std::string dev_id, FilamentSyncMode /*sync_mode*/)
 {
+    {
+        std::lock_guard<std::recursive_mutex> lock(state_mutex);
+        if (device_info.monitor_only) return false;
+    }
     std::vector<AmsTrayData> trays;
     int max_lane_index = 0;
 
@@ -1300,6 +1312,8 @@ int MoonrakerPrinterAgent::handle_request(const std::string& dev_id, const std::
         }
     }
 
+    if (device_info.monitor_only) return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+
     // Handle print commands
     if (json.contains("print") && json["print"].contains("command")) {
         const auto& command = json["print"]["command"];
@@ -1656,7 +1670,7 @@ int MoonrakerPrinterAgent::send_version_info(const std::string& dev_id)
     nlohmann::json module;
     module["name"]         = "ota";
     module["sw_ver"]       = device_info.version;
-    module["product_name"] = "Moonraker";
+    module["product_name"] = device_info.monitor_only ? device_info.dev_name : "Moonraker";
     payload["info"]["module"].push_back(module);
 
     dispatch_message(dev_id, payload.dump());
@@ -2585,6 +2599,7 @@ void MoonrakerPrinterAgent::perform_connection_async(const std::string& dev_id, 
         MoonrakerDeviceInfo fetched_info;
         if (!fetch_device_info(base_url, api_key, fetched_info, error_msg, is_stale)) {
             if (is_stale()) return;
+            if (monitor_after_info_failure(dev_id, base_url, api_key, error_msg, generation, is_stale) || is_stale()) return;
             BOOST_LOG_TRIVIAL(error) << "MoonrakerPrinterAgent: Failed to fetch server info: " << error_msg;
             dispatch_local_connect(ConnectStatusFailed, dev_id, credentials_rejected(error_msg) ? "5" : "connection_failed", generation);
             return;

@@ -1,4 +1,12 @@
 #include "PrintHostDialogs.hpp"
+#include "ProductionPanel.hpp"
+#include "../Utils/ElegooLink.hpp"
+#include "../Utils/ElegooFeedMapping.hpp"
+#include "Widgets/ProgressDialog.hpp"
+#include <chrono>
+#include <future>
+#include <wx/choice.h>
+#include <wx/scrolwin.h>
 
 #include <algorithm>
 #include <atomic>
@@ -1508,7 +1516,9 @@ PrintHostQueueDialog::PrintHostQueueDialog(wxWindow *parent)
     btn_error->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
         int selected = job_list->GetSelectedRow();
         if (selected == wxNOT_FOUND) { return; }
-        GUI::show_error(nullptr, job_list->GetTextValue(selected, COL_ERRORMSG));
+        const auto details = job_list->GetTextValue(selected, COL_ERRORMSG);
+        if (get_state(selected) == ST_PRINT_CONFIRMED) GUI::show_info(this, details);
+        else GUI::show_error(nullptr, details);
     });
 }
 
@@ -1579,6 +1589,8 @@ void PrintHostQueueDialog::set_state(int idx, JobState state)
         case ST_ERROR:      job_list->SetValue(_L("Error"), idx, COL_STATUS); break;
         case ST_CANCELLING: job_list->SetValue(_L("Canceling"), idx, COL_STATUS); break;
         case ST_CANCELLED:  job_list->SetValue(_L("Canceled"), idx, COL_STATUS); break;
+        case ST_PRINT_CONFIRMED: job_list->SetValue(_L("Print confirmed"), idx, COL_STATUS); break;
+        case ST_START_UNCERTAIN: job_list->SetValue(_L("Start unconfirmed"), idx, COL_STATUS); break;
         case ST_COMPLETED:  job_list->SetValue(_L("Completed"), idx, COL_STATUS); break;
     }
     // This might be ambigous call, but user data needs to be saved time to time
@@ -1591,7 +1603,8 @@ void PrintHostQueueDialog::on_list_select()
     if (selected != wxNOT_FOUND) {
         const JobState state = get_state(selected);
         btn_cancel->Enable(state < ST_ERROR);
-        btn_error->Enable(state == ST_ERROR);
+        btn_error->SetLabel(state == ST_PRINT_CONFIRMED || state == ST_START_UNCERTAIN ? _L("Show print details") : _L("Show error message"));
+        btn_error->Enable(state == ST_ERROR || state == ST_START_UNCERTAIN || state == ST_PRINT_CONFIRMED);
         Layout();
     } else {
         btn_cancel->Disable();
@@ -1600,14 +1613,21 @@ void PrintHostQueueDialog::on_list_select()
 
 void PrintHostQueueDialog::on_progress(Event &evt)
 {
+    if (wxGetApp().is_closing()) return;
     wxCHECK_RET(evt.job_id < (size_t)job_list->GetItemCount(), "Out of bounds access to job list");
 
     if (evt.progress < 100) {
+        if (get_state(evt.job_id) == ST_CANCELLING) return;
         set_state(evt.job_id, ST_PROGRESS);
         job_list->SetValue(wxVariant(evt.progress), evt.job_id, COL_PROGRESS);
     } else {
-        set_state(evt.job_id, ST_COMPLETED);
+        if (get_state(evt.job_id) != ST_PRINT_CONFIRMED)
+            set_state(evt.job_id, ST_COMPLETED);
         job_list->SetValue(wxVariant(100), evt.job_id, COL_PROGRESS);
+        if (auto* plater = wxGetApp().plater(); plater && ProductionPanel::restore_journal(*plater))
+            if (auto* panel = ProductionPanel::if_built()) panel->refresh();
+        if (evt.switch_to_device_tab)
+            if (auto* frame = wxGetApp().mainframe) frame->request_select_tab(TAB_ID_MONITOR);
     }
 
     on_list_select();
@@ -1625,10 +1645,11 @@ void PrintHostQueueDialog::on_error(Event &evt)
 {
     wxCHECK_RET(evt.job_id < (size_t)job_list->GetItemCount(), "Out of bounds access to job list");
 
-    set_state(evt.job_id, ST_ERROR);
+    const bool uncertain = evt.tag == "print_start_uncertain";
+    set_state(evt.job_id, uncertain ? ST_START_UNCERTAIN : ST_ERROR);
 
-    auto errormsg = format_wxstr("%1%\n%2%", _L("Error uploading to print host") + ":", evt.status);
-    job_list->SetValue(wxVariant(0), evt.job_id, COL_PROGRESS);
+    auto errormsg = uncertain ? evt.status : format_wxstr("%1%\n%2%", _L("Error uploading to print host") + ":", evt.status);
+    job_list->SetValue(wxVariant(uncertain ? 100 : 0), evt.job_id, COL_PROGRESS);
     job_list->SetValue(wxVariant(errormsg), evt.job_id, COL_ERRORMSG);    // Stashes the error message into a hidden column for later
 
     on_list_select();
@@ -1658,6 +1679,19 @@ void PrintHostQueueDialog::on_cancel(Event &evt)
 
 void PrintHostQueueDialog::on_info(Event& evt)
 {
+    if (evt.tag == "print_start_confirmed") {
+        wxCHECK_RET(evt.job_id < size_t(job_list->GetItemCount()), "Out of bounds access to job list");
+        set_state(evt.job_id, ST_PRINT_CONFIRMED);
+        job_list->SetValue(wxVariant(evt.status), evt.job_id, COL_ERRORMSG);
+        on_list_select();
+        return;
+    }
+    if (evt.tag == "print_start_uncertain") {
+        on_error(evt);
+        return;
+    }
+    if (!wxGetApp().is_closing() && evt.tag == "production_journal_error")
+        show_error(this, _L("The printer accepted the job, but Porca could not save it to print history."));
     /*
     wxCHECK_RET(evt.job_id < (size_t)job_list->GetItemCount(), "Out of bounds access to job list");
     
@@ -1758,19 +1792,21 @@ ElegooPrintHostSendDialog::ElegooPrintHostSendDialog(const fs::path&            
                                                      const wxArrayString&       storage_paths,
                                                      const wxArrayString&       storage_names,
                                                      bool                       switch_to_device_tab,
-                                                     int                        used_filaments)
+                                                     ElegooLink*                cc2,
+                                                     std::vector<ElegooPlateFilament> filaments)
     : PrintHostSendDialog(path, post_actions, groups, storage_paths, storage_names, switch_to_device_tab)
     , m_timeLapse(0)
     , m_heatedBedLeveling(0)
     , m_BedType(BedType::btPTE)
-    , m_used_filaments(used_filaments)
+    , m_cc2(cc2)
+    , m_filaments(std::move(filaments))
 {}
 
 void ElegooPrintHostSendDialog::init() {
 
     auto preset_bundle = wxGetApp().preset_bundle;
     auto model_id = preset_bundle->printers.get_edited_preset().get_printer_type(preset_bundle);
-    const bool cc2 = model_id == "Elegoo-CC2";
+    const bool cc2 = m_cc2 != nullptr;
 
     if (model_id != "Elegoo-CC" && model_id != "Elegoo-C" && !cc2) {
         PrintHostSendDialog::init();
@@ -1786,12 +1822,11 @@ void ElegooPrintHostSendDialog::init() {
     const AppConfig* app_config = wxGetApp().app_config;
 
     std::string uploadAndPrint = app_config->get("recent", CONFIG_KEY_UPLOADANDPRINT);
-    if (!uploadAndPrint.empty())
+    if (!cc2 && !uploadAndPrint.empty())
         post_upload_action = static_cast<PrintHostPostUploadAction>(std::stoi(uploadAndPrint));
-    // CC2 can start only a print with one known filament; an unavailable start
-    // is never preselected from an earlier choice.
-    m_can_start = post_actions.has(PrintHostPostUploadAction::StartPrint) && (!cc2 || m_used_filaments == 1);
-    if (!m_can_start)
+    // Read CANVAS only when the operator chooses to start this plate.
+    m_can_start = post_actions.has(PrintHostPostUploadAction::StartPrint) && (!cc2 || !m_filaments.empty());
+    if (cc2 || !m_can_start)
         post_upload_action = PrintHostPostUploadAction::None;
 
     std::string timeLapse = app_config->get("recent", CONFIG_KEY_TIMELAPSE);
@@ -1879,6 +1914,7 @@ void ElegooPrintHostSendDialog::init() {
         checkbox->Bind(wxEVT_TOGGLEBUTTON, [this](wxCommandEvent& e) {
             if (e.IsChecked()) {
                 post_upload_action = PrintHostPostUploadAction::StartPrint;
+                if (m_cc2) read_trays();
             } else {
                 post_upload_action = PrintHostPostUploadAction::None;
             }
@@ -1896,9 +1932,7 @@ void ElegooPrintHostSendDialog::init() {
             checkbox->Disable();
             checkbox_text->Disable();
             if (cc2) {
-                auto* note = new wxStaticText(this, wxID_ANY, m_used_filaments > 1 ?
-                    _L("Start prints that use more than one filament from the printer's screen.") :
-                    _L("Couldn't confirm which filaments this print uses. Start it from the printer's screen."));
+                auto* note = new wxStaticText(this, wxID_ANY, _L("Couldn't confirm which filaments this print uses. Start it from the printer's screen."));
                 note->SetFont(::Label::Body_13);
                 note->SetForegroundColour(wxColour(DesignSystem::color_hex(DesignSystem::ColorRole::InkMuted, wxGetApp().dark_mode())));
                 note->Wrap(350);
@@ -1910,17 +1944,10 @@ void ElegooPrintHostSendDialog::init() {
     }
 
     if (cc2) {
-        // CC2 has no remote CANVAS slot mapping or confirmed camera here, so only
-        // a print from the print head's filament starts, without time-lapse.
-        auto* note = new wxStaticText(this, wxID_ANY, _L("With CANVAS attached, start the print from the printer's screen."));
-        note->SetFont(::Label::Body_13);
-        note->SetForegroundColour(wxColour(DesignSystem::color_hex(DesignSystem::ColorRole::InkMuted, wxGetApp().dark_mode())));
-        note->Wrap(350);
-        auto* h_sizer = new wxBoxSizer(wxHORIZONTAL);
-        h_sizer->AddSpacer(16);
-        h_sizer->Add(note);
-        uploadandprint_sizer->Add(h_sizer);
-        uploadandprint_sizer->AddSpacer(VERT_SPACING);
+        m_feed_panel = new wxScrolledWindow(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxVSCROLL);
+        m_feed_panel->SetSizer(new wxBoxSizer(wxVERTICAL));
+        m_feed_panel->SetScrollRate(0, FromDIP(12));
+        uploadandprint_sizer->Add(m_feed_panel, 0, wxEXPAND | wxBOTTOM, FromDIP(6));
     } else {
         auto checkbox_sizer = new wxBoxSizer(wxHORIZONTAL);
         auto checkbox       = new ::CheckBox(this);
@@ -2077,13 +2104,77 @@ void ElegooPrintHostSendDialog::init() {
     });
 }
 
+void ElegooPrintHostSendDialog::read_trays()
+{
+    m_print_head = false;
+    m_feeds.clear();
+    auto* rows = m_feed_panel->GetSizer();
+    rows->Clear(true);
+    std::atomic<bool> canceled{false};
+    auto read = std::async(std::launch::async, [&] { return m_cc2->print_source([&] { return canceled.load(); }); });
+    if (read.wait_for(std::chrono::milliseconds(150)) != std::future_status::ready) {
+        ProgressDialog progress(_L("Upload and Print"), _L("Checking loaded filament…"), 100, this, wxPD_APP_MODAL | wxPD_CAN_ABORT);
+        while (read.wait_for(std::chrono::milliseconds(50)) != std::future_status::ready && !canceled)
+            if (!progress.Pulse()) canceled = true;
+    }
+    const auto source = read.get();
+    if (canceled || !source.error.empty()) {
+        const auto msg = canceled ? _L("Filament check canceled.") : _(source.error);
+        auto* note = new wxStaticText(m_feed_panel, wxID_ANY, msg);
+        note->Wrap(FromDIP(400));
+        rows->Add(note);
+    } else {
+        m_print_head = source.slots.empty() && m_filaments.size() == 1;
+        for (const auto& filament : m_filaments) {
+            auto* label = new wxStaticText(m_feed_panel, wxID_ANY, wxEmptyString);
+            label->SetLabelText(format_wxstr(_L("T%1%   %2%   %3%"), filament.tool,
+                filament.material.empty() ? _L("Unknown material") : from_u8(filament.material),
+                filament.color.empty() ? _L("Unknown color") : from_u8(filament.color)));
+            rows->Add(label, 0, wxTOP, FromDIP(4));
+            if (source.slots.empty()) continue;
+            auto choices = elegoo_tray_choices(filament, source.slots);
+            auto* picker = new wxChoice(m_feed_panel, wxID_ANY);
+            picker->SetName(label->GetLabelText());
+            picker->Append(choices.slots.empty() ? _L("No compatible bay is loaded") : _L("Choose a bay"));
+            for (const auto& slot : choices.slots)
+                picker->Append(format_wxstr(_L("CANVAS unit %1%, bay %2% (%3%, %4%)"), slot.canvas, slot.tray + 1, slot.material, slot.color));
+            picker->SetSelection(choices.suggested ? int(*choices.suggested) + 1 : 0);
+            picker->Enable(!choices.slots.empty());
+            picker->Bind(wxEVT_CHOICE, [this](wxCommandEvent&) { refresh(); });
+            rows->Add(picker, 0, wxEXPAND);
+            m_feeds.push_back({std::move(choices), picker});
+        }
+        if (source.slots.empty())
+            rows->Add(new wxStaticText(m_feed_panel, wxID_ANY, m_print_head ? _L("Using the spool at the print head.") :
+                _L("Connect CANVAS to start this multi-filament print.")));
+    }
+    const auto size = rows->GetMinSize();
+    m_feed_panel->SetMinSize({size.x + FromDIP(24), std::min(size.y, FromDIP(180))});
+    m_feed_panel->FitInside();
+}
+
+bool ElegooPrintHostSendDialog::feeds_ready() const
+{
+    return m_print_head || (!m_feeds.empty() && m_feeds.size() == m_filaments.size() &&
+        std::all_of(m_feeds.begin(), m_feeds.end(), [](const FeedRow& row) { return row.picker->GetSelection() > 0; }));
+}
+
 void ElegooPrintHostSendDialog::EndModal(int ret)
 {
     if (ret == wxID_OK) {
 
+        if (m_cc2 && post_upload_action == PrintHostPostUploadAction::StartPrint) {
+            if (!feeds_ready()) return;
+            std::vector<ElegooPrintMapping> mapping;
+            for (size_t i = 0; i < m_feeds.size(); ++i) {
+                const auto& row = m_feeds[i];
+                mapping.push_back({m_filaments[i].tool, row.choices.slots.at(row.picker->GetSelection() - 1)});
+            }
+            m_cc2->select_canvas_trays(std::move(mapping));
+        }
         AppConfig* app_config = wxGetApp().app_config;
         // A plate that cannot start keeps the remembered choice for the next one.
-        if (m_can_start)
+        if (!m_cc2 && m_can_start)
             app_config->set("recent", CONFIG_KEY_UPLOADANDPRINT, std::to_string(static_cast<int>(post_upload_action)));
         app_config->set("recent", CONFIG_KEY_TIMELAPSE, std::to_string(m_timeLapse));
         app_config->set("recent", CONFIG_KEY_HEATEDBEDLEVELING, std::to_string(m_heatedBedLeveling));
@@ -2112,8 +2203,10 @@ void ElegooPrintHostSendDialog::refresh()
     if (warning_text) {
         warning_text->Show(post_upload_action == PrintHostPostUploadAction::StartPrint && appBedType() != m_BedType);
     }
-    if (m_upload_button)
+    if (m_upload_button) {
+        m_upload_button->Enable(!m_cc2 || post_upload_action != PrintHostPostUploadAction::StartPrint || feeds_ready());
         m_upload_button->SetLabel(post_upload_action == PrintHostPostUploadAction::StartPrint ? _L("Upload and Print") : _L("Upload"));
+    }
     this->Layout();
     this->Fit();
 }
