@@ -71,6 +71,7 @@
 #include "libslic3r/Config.hpp"
 #include <nlohmann/json.hpp>
 #include <exception>
+#include <functional>
 #include <cstdlib>
 #include <map>
 #include <ctime>
@@ -918,6 +919,16 @@ SelectMachineDialog::SelectMachineDialog(Plater *plater)
     m_scroll_sizer->Add(sizer_split_filament, 1, wxEXPAND|wxLEFT|wxRIGHT, FromDIP(15));
     m_scroll_sizer->Add(m_filament_panel, 0, wxALIGN_CENTER|wxLEFT|wxRIGHT, FromDIP(15));
     m_scroll_sizer->Add(m_sizer_filament_2extruder, 0, wxEXPAND|wxLEFT|wxRIGHT, FromDIP(15));
+    m_tool_cards_panel = new wxScrolledWindow(m_scroll_area, wxID_ANY, wxDefaultPosition,
+                                             wxSize(FromDIP(637), FromDIP(115)), wxHSCROLL);
+    m_tool_cards_panel->SetBackgroundColour(StateColor::darkModeColorFor(wxColour("#F8F8F8")));
+    m_tool_cards_panel->SetMinSize(wxSize(FromDIP(637), FromDIP(115)));
+    m_tool_cards_panel->SetMaxSize(wxSize(FromDIP(637), FromDIP(115)));
+    m_tool_cards_panel->SetScrollRate(FromDIP(10), 0);
+    m_tool_cards_sizer = new wxBoxSizer(wxHORIZONTAL);
+    m_tool_cards_panel->SetSizer(m_tool_cards_sizer);
+    m_tool_cards_panel->Hide();
+    m_scroll_sizer->Add(m_tool_cards_panel, 0, wxALIGN_CENTER | wxLEFT | wxRIGHT, FromDIP(15));
     m_scroll_sizer->Add(0, 0, 0, wxTOP, FromDIP(6));
     m_scroll_sizer->Add(m_statictext_ams_msg, 0, wxLEFT|wxRIGHT, FromDIP(15));
     m_scroll_sizer->Add(0, 0, 0, wxTOP, FromDIP(10));
@@ -1172,7 +1183,7 @@ void SelectMachineDialog::sync_ams_mapping_result(std::vector<FilamentInfo> &res
             wxString ams_id = _L("Ext");//
             wxColour ams_col = wxColour(0xCE, 0xCE, 0xCE);
             it->second->item->set_ams_info(ams_col, ams_id);
-            it->second->item->set_nozzle_info(get_mapped_nozzle_str(it->first));
+            it->second->item->set_nozzle_info(get_mapped_nozzle_str(it->second->id));
         }
         relayout_nozzle_cards();
         return;
@@ -1623,7 +1634,15 @@ bool SelectMachineDialog::get_ams_mapping_result(std::string &mapping_array_str,
             json mapping_v0_json   = json::array();
             json mapping_v1_json   = json::array();
 
-            for (int  i = 0; i < m_filaments_map.size(); i++) {
+            size_t filament_count = m_filaments_map.size();
+            auto* manager = wxGetApp().getDeviceManager();
+            const auto* printer = manager ? manager->get_selected_machine() : nullptr;
+            if (printer && printer->printer_uses_filament_mapping()) {
+                for (const auto& filament : m_filaments)
+                    if (filament.id >= 0 && filament.id < 256)
+                        filament_count = std::max(filament_count, static_cast<size_t>(filament.id) + 1);
+            }
+            for (size_t i = 0; i < filament_count; i++) {
                 int mapping_result = -1;
                 json mapping_item_v1;
                 mapping_item_v1["ams_id"]  = 0xff;
@@ -1853,6 +1872,18 @@ wxString SelectMachineDialog::get_mapped_nozzle_str(int fila_id) const
     if (!dev) { return wxEmptyString; }
     MachineObject* obj_ = dev->get_selected_machine();
     if (!obj_) { return wxEmptyString; }
+    if (obj_->printer_supports_feature("toolchanger_topology")) {
+        if (!obj_->printer_supports_feature("tool_mapping"))
+            return wxEmptyString;
+        std::vector<int> imported_filaments;
+        PartPlate* plate = m_plater->get_partplate_list().get_curr_plate();
+        if (!plate || plate->check_objects_empty_and_gcode3mf(imported_filaments) || fila_id < 0 || fila_id > 255)
+            return wxEmptyString;
+        const auto it = m_tool_mapping.find(fila_id);
+        // TRN: T%1% identifies a sliced tool; * marks a changed printer tool.
+        return it == m_tool_mapping.end() ? format_wxstr(_L("T%1%"), fila_id)
+                                          : format_wxstr(_L("T%1%*"), it->second);
+    }
 
     DevNozzleSystem* nozzle_system = obj_->GetNozzleSystem();
     const bool rack_supported        = nozzle_system && nozzle_system->GetNozzleRack()->IsSupported();
@@ -3832,12 +3863,70 @@ void SelectMachineDialog::on_send_print()
     if (!dev) return;
 
     MachineObject* obj_ = dev->get_selected_machine();
-    assert(obj_->get_dev_id() == m_printer_last_select);
     if (obj_ == nullptr) { return; }
+    assert(obj_->get_dev_id() == m_printer_last_select);
+    const auto refuse_mapping = [this](const wxString& message) {
+        WarningDialog warning(this, message);
+        warning.ShowModal();
+        Enable_Send_Button(true);
+    };
+
+    if (obj_->printer_supports_feature("toolchanger_topology") && has_any_mapped_target(m_ams_mapping_result)) {
+        for (const auto& filament : m_filaments) {
+            if (filament.id < 0 || filament.id >= 256) {
+                refuse_mapping(_L("The selected filament mapping could not be prepared for printing."));
+                return;
+            }
+        }
+    }
+
+    std::vector<std::pair<int, int>> tool_mapping_for_send;
+    if (!m_tool_mapping.empty()) {
+        const auto targets = obj_->printer_tool_ids();
+        std::vector<int> imported_filaments;
+        PartPlate* plate = m_print_type == FROM_NORMAL ? m_plater->get_partplate_list().get_curr_plate() : nullptr;
+        bool valid = plate && !plate->check_objects_empty_and_gcode3mf(imported_filaments) &&
+                     obj_->printer_supports_feature("toolchanger_topology") &&
+                     obj_->printer_supports_feature("tool_mapping");
+        if (!valid) {
+            refuse_mapping(_L("The tool mapping could not be prepared for this print. Tool mapping is not available for imported G-code."));
+            return;
+        }
+        const auto used = plate ? plate->get_used_filaments() : std::vector<int>();
+        std::set<int> used_ids;
+        for (const int one_based_id : used) {
+            if (one_based_id < 1 || one_based_id > 256) {
+                valid = false;
+                continue;
+            }
+            const int source = one_based_id - 1;
+            if (!used_ids.insert(source).second)
+                valid = false;
+            const auto it = m_tool_mapping.find(source);
+            const int target = it == m_tool_mapping.end() ? source : it->second;
+            if (std::find(targets.begin(), targets.end(), target) == targets.end()) {
+                // TRN: T%1% is a tool number needed by the mapping.
+                refuse_mapping(format_wxstr(_L("T%1% is not a reported printer tool. Select a printer tool for this filament."), target));
+                return;
+            }
+            tool_mapping_for_send.emplace_back(source, target);
+        }
+        if (used_ids.empty() || used_ids.size() != m_filaments.size())
+            valid = false;
+        std::set<int> filament_ids;
+        for (const auto& filament : m_filaments)
+            if (used_ids.count(filament.id) == 0 || !filament_ids.insert(filament.id).second)
+                valid = false;
+        for (const auto& entry : m_tool_mapping)
+            if (used_ids.count(entry.first) == 0)
+                valid = false;
+        if (!valid) {
+            refuse_mapping(_L("The tool mapping could not be prepared for this print. Tool mapping is not available for imported G-code."));
+            return;
+        }
+    }
 
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ", print_job: for send task, current printer id =  " << m_printer_last_select << std::endl;
-    show_status(PrintDialogStatus::PrintStatusSending);
-
     m_status_bar->reset();
     m_status_bar->set_prog_block();
     m_status_bar->set_cancel_callback_fina([this]() {
@@ -3854,10 +3943,6 @@ void SelectMachineDialog::on_send_print()
         return;
     }
 
-    // enter sending mode
-    sending_mode();
-    m_status_bar->enable_cancel_button();
-
     // get ams_mapping_result
     std::string ams_mapping_array;
     std::string ams_mapping_array2;
@@ -3867,16 +3952,52 @@ void SelectMachineDialog::on_send_print()
 
     // The policy lives in FilamentMappingUtils.hpp; this dialog only differs
     // from the multi-device page in how it reports a refusal.
-    switch (prepare_filament_mapping_for_send(obj_, ams_mapping_array2, m_ams_mapping_result)) {
+    const bool toolchanger_without_filament_mapping = obj_->printer_supports_feature("toolchanger_topology") &&
+                                                       !obj_->printer_supports_feature("filament_mapping");
+    if (toolchanger_without_filament_mapping) {
+        ams_mapping_array.clear();
+        ams_mapping_array2.clear();
+        ams_mapping_info.clear();
+    }
+    if (!m_tool_mapping.empty() && !toolchanger_without_filament_mapping &&
+        has_any_mapped_target(m_ams_mapping_result)) {
+        refuse_mapping(_L("Using tool mapping and filament mapping together is not supported for this printer."));
+        return;
+    }
+    if (!toolchanger_without_filament_mapping && obj_->printer_supports_feature("toolchanger_topology") &&
+        has_any_mapped_target(m_ams_mapping_result) && !has_engaged_filament_mapping(ams_mapping_array2)) {
+        refuse_mapping(_L("The selected filament mapping could not be prepared for printing."));
+        return;
+    }
+    if (!toolchanger_without_filament_mapping && obj_->printer_supports_feature("toolchanger_topology") &&
+        has_any_mapped_target(m_ams_mapping_result)) {
+        const auto serialized = json::parse(ams_mapping_array2, nullptr, false);
+        for (const auto& filament : m_filaments) {
+            const auto mapped = std::find_if(m_ams_mapping_result.begin(), m_ams_mapping_result.end(),
+                                             [&](const FilamentInfo& item) { return item.id == filament.id; });
+            if (mapped == m_ams_mapping_result.end() || mapped->get_ams_id() < 0 || mapped->get_slot_id() < 0) {
+                refuse_mapping(_L("A filament used by this print has no AMS mapping. Assign it before printing."));
+                return;
+            }
+            if (!serialized.is_array() || filament.id < 0 || static_cast<size_t>(filament.id) >= serialized.size() ||
+                !serialized[filament.id].is_object() ||
+                serialized[filament.id].value("ams_id", -1) != mapped->get_ams_id() ||
+                serialized[filament.id].value("slot_id", -1) != mapped->get_slot_id() ||
+                (mapped->get_ams_id() == 255 && mapped->get_slot_id() == 255)) {
+                refuse_mapping(_L("The selected filament mapping could not be prepared for printing."));
+                return;
+            }
+        }
+    }
+    switch (toolchanger_without_filament_mapping ? MappingSendError::none :
+            prepare_filament_mapping_for_send(obj_, ams_mapping_array2, m_ams_mapping_result)) {
     case MappingSendError::unsupported:
         BOOST_LOG_TRIVIAL(warning) << "print_job: connector does not advertise filament_mapping; refusing mapped print";
-        m_status_bar->set_status_text(_L("AMS filament mapping is not available for this printer. Clear the AMS mapping before printing."));
-        Enable_Send_Button(true);
+        refuse_mapping(_L("AMS filament mapping is not available for this printer. Clear the AMS mapping before printing."));
         return;
     case MappingSendError::incomplete:
         BOOST_LOG_TRIVIAL(warning) << "print_job: a used filament has no AMS target; refusing print";
-        m_status_bar->set_status_text(_L("A filament used by this print has no AMS mapping. Assign it before printing."));
-        Enable_Send_Button(true);
+        refuse_mapping(_L("A filament used by this print has no AMS mapping. Assign it before printing."));
         return;
     case MappingSendError::none:
         break;
@@ -3886,6 +4007,82 @@ void SelectMachineDialog::on_send_print()
         Enable_Send_Button(true);
         return;
     }
+
+    if (obj_->printer_uses_filament_mapping() && has_any_mapped_target(m_ams_mapping_result)) {
+        std::vector<int> used_ids;
+        bool imported = false;
+        if (m_print_type == FROM_NORMAL) {
+            PartPlate* plate = m_plater->get_partplate_list().get_curr_plate();
+            std::vector<int> one_based_ids;
+            imported = !plate || plate->check_objects_empty_and_gcode3mf(one_based_ids);
+            if (imported) {
+                for (int id : one_based_ids)
+                    used_ids.push_back(id - 1);
+            }
+        } else if (m_print_type == FROM_SDCARD_VIEW) {
+            imported = true;
+            if (m_print_plate_idx >= 0 && static_cast<size_t>(m_print_plate_idx) < m_required_data_plate_data_list.size() &&
+                m_required_data_plate_data_list[m_print_plate_idx]) {
+                for (const auto& filament : m_required_data_plate_data_list[m_print_plate_idx]->slice_filaments_info)
+                    used_ids.push_back(filament.id);
+            }
+        }
+        if (imported) {
+            const bool forced_external = obj_->printer_supports_feature("single_tool_topology") &&
+                                         !obj_->HasAms() && ams_mapping_array2.empty();
+            const auto serialized = json::parse(ams_mapping_array2, nullptr, false);
+            bool valid = !used_ids.empty() && (forced_external || serialized.is_array());
+            for (int id : used_ids) {
+                const auto mapped = std::find_if(m_ams_mapping_result.begin(), m_ams_mapping_result.end(),
+                                                 [id](const FilamentInfo& item) { return item.id == id; });
+                if (id < 0 || id >= 256 || mapped == m_ams_mapping_result.end() ||
+                    mapped->get_ams_id() < 0 || mapped->get_slot_id() < 0 ||
+                    (mapped->get_ams_id() == 255 && mapped->get_slot_id() == 255)) {
+                    valid = false;
+                    break;
+                }
+                if (forced_external) {
+                    // One-tool, no-AMS auto mapping is intentionally omitted from the request.
+                    if (mapped->get_ams_id() != 255 || mapped->get_slot_id() != 0) {
+                        valid = false;
+                        break;
+                    }
+                } else if (!serialized.is_array() || static_cast<size_t>(id) >= serialized.size() ||
+                           !serialized[id].is_object() ||
+                           serialized[id].value("ams_id", -1) != mapped->get_ams_id() ||
+                           serialized[id].value("slot_id", -1) != mapped->get_slot_id()) {
+                    valid = false;
+                    break;
+                }
+            }
+            if (!valid) {
+                refuse_mapping(_L("The selected filament mapping could not be prepared for printing."));
+                return;
+            }
+        }
+    }
+
+    if (!m_tool_mapping.empty()) {
+        WarningDialog confirmation(this,
+            _L("Tool mapping changes only plain T commands. Temperature commands, macros, and other tool-dependent commands are not changed. Confirm that the selected tools, their nozzles, the print, and the printer are compatible before continuing."),
+            _L("Confirm tool mapping"), wxYES_NO | wxICON_WARNING);
+        if (confirmation.ShowModal() != wxID_YES) {
+            Enable_Send_Button(true);
+            return;
+        }
+    } else if (obj_->printer_supports_feature("toolchanger_topology") &&
+               has_any_mapped_target(m_ams_mapping_result)) {
+        WarningDialog confirmation(this,
+            _L("The printer selects the tool for each filament slot. Confirm that the selected slots, their nozzles, the print, and the printer are compatible before continuing."),
+            _L("Confirm filament mapping"), wxYES_NO | wxICON_WARNING);
+        if (confirmation.ShowModal() != wxID_YES) {
+            Enable_Send_Button(true);
+            return;
+        }
+    }
+
+    show_status(PrintDialogStatus::PrintStatusSending);
+    m_status_bar->enable_cancel_button();
 
     if (m_print_type == PrintFromType::FROM_NORMAL) {
         result = m_plater->send_gcode(m_print_plate_idx, [this](int export_stage, int current, int total, bool& cancel) {
@@ -3924,6 +4121,7 @@ void SelectMachineDialog::on_send_print()
     }
 
     m_print_job = std::make_shared<PrintJob>(m_printer_last_select);
+    m_print_job->task_tool_mapping = std::move(tool_mapping_for_send);
     m_print_job->m_dev_ip = obj_->get_dev_ip();
     m_print_job->m_ftp_folder = obj_->get_ftp_folder();
     m_print_job->m_access_code = obj_->get_access_code();
@@ -4131,7 +4329,8 @@ void SelectMachineDialog::on_refresh(wxCommandEvent &event)
 void SelectMachineDialog::on_set_finish_mapping(wxCommandEvent &evt)
 {
     if ((evt.GetExtraLong() != 0 && evt.GetExtraLong() != m_manual_mapping_generation) ||
-        (m_mapping_popup.m_tool_filter && evt.GetExtraLong() != m_manual_mapping_generation))
+        ((m_mapping_popup.m_tool_filter || m_mapping_popup.unfiltered_toolchanger_slots()) &&
+         evt.GetExtraLong() != m_manual_mapping_generation))
         return;
     auto selection_data = evt.GetString();
     auto selection_data_arr = wxSplit(selection_data, '|');
@@ -4145,7 +4344,7 @@ void SelectMachineDialog::on_set_finish_mapping(wxCommandEvent &evt)
         MachineObject* obj = dev ? dev->get_selected_machine() : nullptr;
         if (!validate_manual_mapping(obj, old_filament_id, evt.GetInt(), wxAtoi(selection_data_arr[6]), wxAtoi(selection_data_arr[7])))
             return;
-        if (m_mapping_popup.m_tool_filter) {
+        if (m_mapping_popup.m_tool_filter || m_mapping_popup.unfiltered_toolchanger_slots()) {
             // Keep missing automatic results explicitly unmapped, so validation still covers every filament.
             for (const auto& filament : m_filaments) {
                 const auto found = std::find_if(m_ams_mapping_result.begin(), m_ams_mapping_result.end(),
@@ -4520,6 +4719,12 @@ void SelectMachineDialog::on_timer(wxTimerEvent &event)
 
 void SelectMachineDialog::on_selection_changed(wxCommandEvent &event)
 {
+    if (m_mapping_popup.IsShown())
+        m_mapping_popup.Dismiss();
+    advance_manual_mapping_generation();
+    m_tool_mapping.clear();
+    for (const auto& entry : m_materialList)
+        entry.second->item->set_nozzle_info(wxEmptyString);
     /* reset timeout and reading printer info */
     m_status_bar->reset();
     m_timeout_count      = 0;
@@ -5156,10 +5361,47 @@ void SelectMachineDialog::update_show_status(MachineObject* obj_)
         update_ams_check(obj_);
         m_check_flag = true;
     }
+    update_toolchanger_cards(obj_);
 
     /*do ams mapping if no ams result*/
-    if (m_ams_mapping_result.empty()) {
-        do_ams_mapping(obj_, true);
+    const bool tool_only = obj_->printer_supports_feature("toolchanger_topology") &&
+                           !obj_->printer_supports_feature("filament_mapping");
+    if (m_ams_mapping_result.empty() && !tool_only) {
+        if (obj_->printer_supports_feature("toolchanger_topology") && obj_->printer_supports_feature("filament_mapping")) {
+            std::vector<FilamentInfo> suggestions;
+            if (!obj_->printer_supports_feature("tool_mapping") && obj_->HasAms()) {
+                // Match across AMS units only. The printer resolves each slot's tool;
+                // the client must not split candidates by its synthetic extruder model.
+                DevMappingUtil::ams_filament_mapping(obj_, m_filaments, suggestions, {true, true, false, false});
+            }
+            const auto tray_map = obj_->GetFilaSystem()->GetTrayIndexMap();
+            const auto& units = obj_->GetFilaSystem()->GetAmsList();
+            for (const auto& filament : m_filaments) {
+                auto unmapped = filament;
+                unmapped.tray_id = -1;
+                unmapped.ams_id.clear();
+                unmapped.slot_id.clear();
+                const auto suggestion = std::find_if(suggestions.begin(), suggestions.end(), [&](const FilamentInfo& item) {
+                    if (item.id != filament.id || item.tray_id < 0)
+                        return false;
+                    const auto unit = units.find(item.ams_id);
+                    if (unit == units.end() || !unit->second)
+                        return false;
+                    const auto& trays = unit->second->GetTrays();
+                    const auto tray = trays.find(item.slot_id);
+                    if (tray == trays.end() || !tray->second || !tray->second->is_exists ||
+                        !tray->second->is_tray_info_ready() || tray->second->get_filament_type() != filament.type)
+                        return false;
+                    const auto mapped = tray_map.find(item.tray_id);
+                    return mapped != tray_map.end() && std::to_string(mapped->second.first) == item.ams_id &&
+                           std::to_string(mapped->second.second) == item.slot_id;
+                });
+                m_ams_mapping_result.push_back(suggestion == suggestions.end() ? std::move(unmapped) : *suggestion);
+            }
+            sync_ams_mapping_result(m_ams_mapping_result);
+        } else {
+            do_ams_mapping(obj_, true);
+        }
         update_filament_change_count();
     }
 
@@ -5283,7 +5525,9 @@ void SelectMachineDialog::update_show_status(MachineObject* obj_)
     }
 
     /*disable print when there is no mapping*/
-    if (obj_->GetExtderSystem()->GetTotalExtderCount() > 1) {
+    const bool tool_map_without_filament_selection = obj_->printer_supports_feature("toolchanger_topology") &&
+                                                       !m_tool_mapping.empty() && !has_any_mapped_target(m_ams_mapping_result);
+    if (!tool_only && !tool_map_without_filament_selection && obj_->GetExtderSystem()->GetTotalExtderCount() > 1) {
         for (auto mres : m_ams_mapping_result) {
             if (mres.ams_id.empty() && mres.slot_id.empty()) {
                 show_status(PrintDialogStatus::PrintStatusAmsMappingInvalid);
@@ -5303,9 +5547,11 @@ void SelectMachineDialog::update_show_status(MachineObject* obj_)
     if (!CheckErrorRackStatus(obj_)) return;
 
     // Compare the slicing file's nozzle requirements (validity, flow, diameter) against the printer.
-    if (!CheckErrorExtruderNozzleWithSlicing(obj_)) return;
+    const bool mapped_toolchanger = obj_->printer_supports_feature("toolchanger_topology") &&
+                                     (!m_tool_mapping.empty() || has_any_mapped_target(m_ams_mapping_result));
+    if (!mapped_toolchanger && !CheckErrorExtruderNozzleWithSlicing(obj_)) return;
 
-    if (m_print_type == PrintFromType::FROM_NORMAL)
+    if (m_print_type == PrintFromType::FROM_NORMAL && !mapped_toolchanger)
     {
         // Orca: blocking hardness gate on the mounted nozzles; the rack extruder is instead judged
         // per dispatch-mapped nozzle in the blacklist loop below, as a non-blocking caution.
@@ -5329,7 +5575,8 @@ void SelectMachineDialog::update_show_status(MachineObject* obj_)
     // Send while it computes. No-op for non-rack printers.
     if (!CheckErrorSyncNozzleMappingResultV1(obj_)) return;
 
-    if (!DevPrinterConfigUtil::support_ams_ext_mix_print(obj_->printer_type)) {
+    if (!obj_->printer_supports_feature("toolchanger_topology") &&
+        !DevPrinterConfigUtil::support_ams_ext_mix_print(obj_->printer_type)) {
         bool useAms = _HasAms(m_ams_mapping_result);
         bool useExt = _HasExt(m_ams_mapping_result);
         if (useAms && useExt) {
@@ -5343,7 +5590,8 @@ void SelectMachineDialog::update_show_status(MachineObject* obj_)
         return;
     }
 
-    if (!m_ams_mapping_res && !DevMappingUtil::is_valid_mapping_result(obj_, m_ams_mapping_result)) {
+    if (!tool_only && !tool_map_without_filament_selection &&
+        !m_ams_mapping_res && !DevMappingUtil::is_valid_mapping_result(obj_, m_ams_mapping_result)) {
         show_status(PrintDialogStatus::PrintStatusAmsMappingInvalid);
         return;
     }
@@ -5480,6 +5728,8 @@ void SelectMachineDialog::update_show_status(MachineObject* obj_)
     const int status_count      = device_tool_count > 0 ? device_tool_count : (int) nozzle_nums;
     std::vector<ExtruderStatus> extruder_status((size_t) std::max(status_count, 0));
     for (const FilamentInfo &item : m_ams_mapping_result) {
+        if (obj_->printer_supports_feature("toolchanger_topology"))
+            break;
         if (item.ams_id.empty()) continue;
 
         const int extruder_id = obj_->get_extruder_id_by_ams_id(item.ams_id);
@@ -5713,7 +5963,7 @@ void SelectMachineDialog::reset_ams_material()
 {
     MaterialHash::iterator iter = m_materialList.begin();
     while (iter != m_materialList.end()) {
-        int           id = iter->first;
+        int           id = iter->second->id;
         Material* item = iter->second;
         MaterialItem* m = item->item;
         wxString ams_id = "-";
@@ -5771,6 +6021,10 @@ void SelectMachineDialog::on_dpi_changed(const wxRect &suggested_rect)
     m_mapping_popup.msw_rescale();
     m_nozzle_selector->Rescale();
     m_nozzle_selector->SetMinSize(wxSize(FromDIP(200), -1));
+    m_tool_cards_panel->SetMinSize(wxSize(FromDIP(637), FromDIP(115)));
+    m_tool_cards_panel->SetMaxSize(wxSize(FromDIP(637), FromDIP(115)));
+    m_tool_cards_panel->SetScrollRate(FromDIP(10), 0);
+    m_tool_cards_panel->FitInside();
 
     Fit();
     Refresh();
@@ -5828,6 +6082,7 @@ void SelectMachineDialog::set_default()
     //clear combobox
     m_list.clear();
     m_printer_last_select = "";
+    m_tool_mapping.clear();
     m_print_info = "";
     m_mapping_sugs_sizer->Show(false);
     m_change_filament_times_sizer->Show(false);
@@ -5930,6 +6185,7 @@ void SelectMachineDialog::reset_and_sync_ams_list()
     m_sizer_ams_mapping->Clear();
     m_sizer_ams_mapping_left->Clear();
     m_sizer_ams_mapping_right->Clear();
+    m_tool_cards_sizer->Clear(false);
     m_materialList.clear();
     m_filaments.clear();
     m_ams_tooltip =_L("Upper half area:  Original\nLower half area:  Filament in AMS\nAnd you can click it to modify");
@@ -6023,6 +6279,16 @@ void SelectMachineDialog::reset_and_sync_ams_list()
             MachineObject *obj_ = dev_manager->get_selected_machine();
             m_mapping_popup.set_show_type(get_filament_mapping_show_type(obj_, extruder));
             if (obj_) {
+                std::vector<int> imported_filaments;
+                PartPlate* plate = m_plater->get_partplate_list().get_curr_plate();
+                if (obj_->printer_supports_feature("toolchanger_topology") &&
+                    !obj_->printer_supports_feature("filament_mapping") && plate &&
+                    plate->check_objects_empty_and_gcode3mf(imported_filaments))
+                    return;
+                if (obj_->printer_supports_feature("toolchanger_topology") &&
+                    !obj_->printer_supports_feature("tool_mapping") &&
+                    !obj_->printer_supports_feature("filament_mapping"))
+                    return;
                 if (m_mapping_popup.IsShown()) return;
                 wxPoint pos = item->ClientToScreen(wxPoint(0, 0));
                 pos.y += item->GetRect().height;
@@ -6033,12 +6299,14 @@ void SelectMachineDialog::reset_and_sync_ams_list()
                     m_mapping_popup.set_tool_filter(tool);
                     advance_manual_mapping_generation();
                     m_mapping_popup.m_send_generation = m_manual_mapping_generation;
-                    if (tool) m_mapping_popup.set_show_type(ShowType::RIGHT);
+                    if (tool || obj_->printer_supports_feature("toolchanger_topology"))
+                        m_mapping_popup.set_show_type(ShowType::RIGHT);
                     m_mapping_popup.set_parent_item(item);
                     m_mapping_popup.set_only_show_ext_spool(false);
                     m_mapping_popup.set_current_filament_id(extruder);
                     m_mapping_popup.set_tag_texture(materials[extruder]);
                     m_mapping_popup.set_send_win(this);//fix bug:fisrt click is not valid
+                    configure_toolchanger_popup(obj_, extruder);
                     m_mapping_popup.update(obj_, m_ams_mapping_result, use_dynamic_nozzle_map(), m_print_type);
                     m_mapping_popup.Popup();
                 }
@@ -6108,6 +6376,8 @@ void SelectMachineDialog::reset_and_sync_ams_list()
 // Early-returns unless an item is actually in the wrong panel.
 void SelectMachineDialog::update_material_item_pos(MachineObject* obj_)
 {
+    if (m_tool_cards_panel->IsShown())
+        return;
     if (m_display_nozzle_count > 2) {
         update_nozzle_filter();
         return;
@@ -6277,6 +6547,12 @@ void SelectMachineDialog::advance_manual_mapping_generation()
 
 std::optional<int> SelectMachineDialog::manual_mapping_tool(MachineObject* obj, int filament_id) const
 {
+    // The printer resolves slot-addressed selections without a client-side tool binding.
+    if (obj && obj->printer_supports_feature("toolchanger_topology")) {
+        if (obj->printer_supports_feature("filament_mapping"))
+            return std::nullopt;
+        return -1;
+    }
     const int count = obj && obj->GetExtderSystem() ? obj->GetExtderSystem()->GetTotalExtderCount() : 0;
     if (m_display_nozzle_count <= 2 && count <= 2)
         return std::nullopt;
@@ -6296,6 +6572,37 @@ std::optional<int> SelectMachineDialog::manual_mapping_tool(MachineObject* obj, 
 
 bool SelectMachineDialog::validate_manual_mapping(MachineObject* obj, int filament_id, int tray_id, int ams_id, int slot_id) const
 {
+    if (m_mapping_popup.unfiltered_toolchanger_slots()) {
+        if (!obj || obj->get_dev_id() != m_printer_last_select ||
+            !obj->printer_supports_feature("toolchanger_topology") ||
+            !obj->printer_supports_feature("filament_mapping") || filament_id != m_current_filament_id)
+            return false;
+        bool offered = false;
+        for (const auto* item : m_mapping_popup.m_mapping_item_list)
+            if (item->m_tray_data.id == tray_id && item->m_ams_id == ams_id && item->m_slot_id == slot_id && !item->m_unmatch)
+                offered = true;
+        if (!offered)
+            return false;
+        if (ams_id >= 240 && ams_id <= 255) {
+            if (tray_id != ams_id || slot_id != 0)
+                return false;
+            for (const auto& slot : obj->vt_slot)
+                if (!slot.is_slot_placeholder && slot.id == std::to_string(ams_id))
+                    return true;
+            return false;
+        }
+        const auto& ams_list = obj->GetFilaSystem()->GetAmsList();
+        const auto unit = ams_list.find(std::to_string(ams_id));
+        if (unit == ams_list.end() || !unit->second)
+            return false;
+        const auto& trays = unit->second->GetTrays();
+        const auto tray = trays.find(std::to_string(slot_id));
+        if (tray == trays.end() || !tray->second || !tray->second->is_exists)
+            return false;
+        const auto tray_map = obj->GetFilaSystem()->GetTrayIndexMap();
+        const auto found = tray_map.find(tray_id);
+        return found != tray_map.end() && found->second == std::make_pair(ams_id, slot_id);
+    }
     const auto tool = manual_mapping_tool(obj, filament_id);
     if (!tool)
         return !m_mapping_popup.m_tool_filter;
@@ -6334,6 +6641,8 @@ bool SelectMachineDialog::validate_manual_mapping(MachineObject* obj, int filame
 
 void SelectMachineDialog::update_nozzle_filter()
 {
+    if (m_tool_cards_panel->IsShown())
+        return;
     if (m_display_nozzle_count <= 2)
         return;
     const int nozzle = m_nozzle_selector->GetSelection() + 1;
@@ -6381,6 +6690,184 @@ void SelectMachineDialog::update_nozzle_filter()
         m_scroll_area->Layout();
         m_scroll_area->FitInside();
     }
+}
+
+void SelectMachineDialog::update_toolchanger_cards(MachineObject* obj)
+{
+    const bool toolchanger = obj && obj->printer_supports_feature("toolchanger_topology");
+    const bool show_filaments = toolchanger && obj->printer_supports_feature("filament_mapping");
+    const bool show_tools = toolchanger && obj->printer_supports_feature("tool_mapping");
+    if (toolchanger && m_tool_cards_panel->IsShown() && m_tool_cards_show_filaments == show_filaments &&
+        m_tool_cards_show_tools == show_tools && m_tool_cards_sizer->GetItemCount() == m_materialList.size()) {
+        for (const auto& entry : m_materialList)
+            entry.second->item->set_nozzle_info(get_mapped_nozzle_str(entry.second->id));
+        return;
+    }
+    if (!toolchanger) {
+        if (!m_tool_cards_panel->IsShown())
+            return;
+        m_tool_cards_sizer->Clear(false);
+        m_tool_cards_panel->Hide();
+        for (const auto& entry : m_materialList)
+            entry.second->item->set_tool_only(false);
+        if (m_display_nozzle_count > 2) {
+            for (const auto& entry : m_materialList) {
+                entry.second->item->Reparent(m_filament_panel);
+                m_sizer_ams_mapping->Add(entry.second->item, 0, wxALL, FromDIP(5));
+            }
+            m_filament_panel->Show();
+            m_nozzle_selector->Show();
+            update_nozzle_filter();
+        } else {
+            update_material_item_pos(obj);
+        }
+    } else {
+        if (!m_tool_cards_panel->IsShown() || m_tool_cards_show_filaments != show_filaments) {
+            if (m_mapping_popup.IsShown())
+                m_mapping_popup.Dismiss();
+            advance_manual_mapping_generation();
+            m_ams_mapping_result.clear();
+            m_ams_mapping_res = false;
+        }
+        m_tool_cards_show_filaments = show_filaments;
+        m_tool_cards_show_tools = show_tools;
+        m_sizer_ams_mapping->Clear(false);
+        m_sizer_ams_mapping_left->Clear(false);
+        m_sizer_ams_mapping_right->Clear(false);
+        m_tool_cards_sizer->Clear(false);
+        std::vector<int> imported_filaments;
+        PartPlate* plate = m_print_type == FROM_NORMAL ? m_plater->get_partplate_list().get_curr_plate() : nullptr;
+        const bool imported = !plate || plate->check_objects_empty_and_gcode3mf(imported_filaments);
+        for (const auto& entry : m_materialList) {
+            auto* item = entry.second->item;
+            item->Reparent(m_tool_cards_panel);
+            item->set_tool_only(!obj->printer_supports_feature("filament_mapping"));
+            item->set_nozzle_info(get_mapped_nozzle_str(entry.second->id));
+            if (imported && show_filaments)
+                item->SetToolTip(_L("Click to select a filament slot. Printer tool mapping is not available for imported G-code."));
+            else if (imported)
+                item->SetToolTip(_L("Mapping is not available for imported G-code."));
+            else if (show_tools && show_filaments)
+                item->SetToolTip(_L("T numbers without * are sliced tool IDs. * marks a changed printer tool. Click to select a tool or filament slot."));
+            else if (show_tools)
+                item->SetToolTip(_L("T numbers without * are sliced tool IDs. * marks a changed printer tool. Click to select a tool."));
+            else if (show_filaments)
+                item->SetToolTip(_L("Click to select a filament slot."));
+            else
+                item->SetToolTip(_L("Mapping is not available for this printer."));
+            item->Show();
+            m_tool_cards_sizer->Add(item, 0, wxALL, FromDIP(5));
+        }
+        m_nozzle_selector->Hide();
+        m_empty_nozzle_notice->Hide();
+        m_filament_panel->Hide();
+        m_filament_left_panel->Hide();
+        m_filament_right_panel->Hide();
+        m_tool_cards_panel->Show();
+        m_tool_cards_panel->FitInside();
+    }
+    m_scroll_area->Layout();
+    m_scroll_area->FitInside();
+}
+
+void SelectMachineDialog::configure_toolchanger_popup(MachineObject* obj, int filament_id)
+{
+    const bool toolchanger = obj && obj->printer_supports_feature("toolchanger_topology");
+    m_mapping_popup.set_toolchanger_mode(toolchanger);
+    if (!toolchanger) {
+        m_mapping_popup.set_reset_callback({});
+        m_mapping_popup.configure_tool_selection({}, -1, {}, true);
+        m_mapping_popup.m_reset_btn->Hide();
+        return;
+    }
+    const bool supports_filaments = obj->printer_supports_feature("filament_mapping");
+    if (supports_filaments) {
+        m_mapping_popup.set_reset_callback([this, filament_id](const std::string&) {
+            for (auto& result : m_ams_mapping_result) {
+                if (result.id == filament_id) {
+                    result.tray_id = -1;
+                    result.ams_id.clear();
+                    result.slot_id.clear();
+                    result.color.clear();
+                    result.colors.clear();
+                }
+            }
+            advance_manual_mapping_generation();
+            Enable_Send_Button(false);
+            sync_ams_mapping_result(m_ams_mapping_result);
+            m_mapping_popup.CallAfter([this] {
+                if (m_mapping_popup.IsShown())
+                    m_mapping_popup.Dismiss();
+                auto* manager = wxGetApp().getDeviceManager();
+                update_show_status(manager ? manager->get_selected_machine() : nullptr);
+            });
+        });
+    } else {
+        m_mapping_popup.set_reset_callback({});
+        m_mapping_popup.m_reset_btn->Hide();
+    }
+    const bool tool_capable = obj->printer_supports_feature("tool_mapping") &&
+                              m_print_type == FROM_NORMAL && filament_id >= 0 && filament_id <= 255;
+    std::vector<std::pair<int, wxString>> tools;
+    std::vector<int> imported_filaments;
+    PartPlate* plate = tool_capable ? m_plater->get_partplate_list().get_curr_plate() : nullptr;
+    const bool supports_tools = plate && !plate->check_objects_empty_and_gcode3mf(imported_filaments);
+    if (supports_tools) {
+        bool reported_tool = false;
+        for (int id : obj->printer_tool_ids()) {
+            if (id >= 0 && id <= 255) {
+                reported_tool = true;
+                if (id == filament_id)
+                    continue;
+                // TRN: T%1% is the number of a printer G-code tool.
+                tools.emplace_back(id, format_wxstr(_L("T%1%"), id));
+            }
+        }
+        if (reported_tool) {
+            // TRN: T%1% is the sliced tool ID, not a selected printer tool.
+            tools.insert(tools.begin(), {-1, format_wxstr(_L("Original T%1% (unchanged)"), filament_id)});
+        }
+    }
+    const auto current = m_tool_mapping.find(filament_id);
+    const int selected = current == m_tool_mapping.end() ? -1 : current->second;
+    const std::string printer_id = obj->get_dev_id();
+    std::function<void(int)> on_select = [this, filament_id, printer_id](int target) {
+        auto* manager = wxGetApp().getDeviceManager();
+        auto* printer = manager ? manager->get_selected_machine() : nullptr;
+        if (!printer || printer->get_dev_id() != printer_id ||
+            !printer->printer_supports_feature("toolchanger_topology") ||
+            !printer->printer_supports_feature("tool_mapping"))
+            return;
+        const auto targets = printer->printer_tool_ids();
+        if (target != -1 && std::find(targets.begin(), targets.end(), target) == targets.end())
+            return;
+        const auto previous = m_tool_mapping.find(filament_id);
+        const bool original = target == -1 || target == filament_id;
+        if (original && previous == m_tool_mapping.end())
+            return;
+        if (!original && previous != m_tool_mapping.end() && previous->second == target)
+            return;
+        Enable_Send_Button(false);
+        if (original)
+            m_tool_mapping.erase(filament_id);
+        else
+            m_tool_mapping[filament_id] = target;
+        advance_manual_mapping_generation();
+        for (const auto& entry : m_materialList)
+            if (entry.second->id == filament_id)
+                entry.second->item->set_nozzle_info(get_mapped_nozzle_str(filament_id));
+        // Close after the dropdown event has finished.
+        m_mapping_popup.CallAfter([this] {
+            if (m_mapping_popup.IsShown())
+                m_mapping_popup.Dismiss();
+            auto* manager = wxGetApp().getDeviceManager();
+            update_show_status(manager ? manager->get_selected_machine() : nullptr);
+        });
+    };
+    m_mapping_popup.configure_tool_selection(tools, selected, supports_tools ? std::move(on_select) : std::function<void(int)>(),
+                                              supports_filaments);
+    if (supports_filaments)
+        m_mapping_popup.show_reset_button();
 }
 
 void SelectMachineDialog::clone_thumbnail_data() {
@@ -6702,6 +7189,7 @@ void SelectMachineDialog::set_default_normal(const ThumbnailData &data)
 
 void SelectMachineDialog::set_default_from_sdcard()
 {
+    m_tool_mapping.clear();
     DeviceManager *dev_manager = Slic3r::GUI::wxGetApp().getDeviceManager();
     if (!dev_manager) return;
     MachineObject *obj_ = dev_manager->get_selected_machine();
@@ -6789,6 +7277,7 @@ void SelectMachineDialog::set_default_from_sdcard()
     m_sizer_ams_mapping->Clear();
     m_sizer_ams_mapping_left->Clear();
     m_sizer_ams_mapping_right->Clear();
+    m_tool_cards_sizer->Clear(false);
     m_materialList.clear();
     m_filaments.clear();
 
@@ -6812,7 +7301,7 @@ void SelectMachineDialog::set_default_from_sdcard()
             if (map_says_left) {
                 item = new MaterialItem(m_filament_left_panel, wxColour(fo.color), fo.get_display_filament_type());
                 m_sizer_ams_mapping_left->Add(item, 0, wxALL, FromDIP(5));
-            } else if (map_says_right) {
+            } else if (map_says_right || (obj_ && obj_->printer_supports_feature("toolchanger_topology"))) {
                 item = new MaterialItem(m_filament_right_panel, wxColour(fo.color), fo.get_display_filament_type());
                 m_sizer_ams_mapping_right->Add(item, 0, wxALL, FromDIP(5));
             }
@@ -6857,6 +7346,9 @@ void SelectMachineDialog::set_default_from_sdcard()
             wxPoint rect = item->ClientToScreen(wxPoint(0, 0));
 
             if (obj_) {
+                if (obj_->printer_supports_feature("toolchanger_topology") &&
+                    !obj_->printer_supports_feature("filament_mapping"))
+                    return;
                 if (m_mapping_popup.IsShown()) return;
                 wxPoint pos = item->ClientToScreen(wxPoint(0, 0));
                 pos.y += item->GetRect().height;
@@ -6870,11 +7362,13 @@ void SelectMachineDialog::set_default_from_sdcard()
                     m_mapping_popup.set_tool_filter(tool);
                     advance_manual_mapping_generation();
                     m_mapping_popup.m_send_generation = m_manual_mapping_generation;
-                    if (tool) m_mapping_popup.set_show_type(ShowType::RIGHT);
+                    if (tool || obj_->printer_supports_feature("toolchanger_topology"))
+                        m_mapping_popup.set_show_type(ShowType::RIGHT);
                     m_mapping_popup.set_parent_item(item);
                     m_mapping_popup.set_current_filament_id(fo.id);
                     m_mapping_popup.set_tag_texture(fo.type);
                     m_mapping_popup.set_send_win(this);
+                    configure_toolchanger_popup(obj_, fo.id);
                     m_mapping_popup.update(obj_, m_ams_mapping_result, use_dynamic_nozzle_map(), m_print_type);
                     m_mapping_popup.Popup();
                 }

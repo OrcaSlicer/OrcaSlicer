@@ -829,6 +829,9 @@ public:
     int check_resume_condition();
     bool printer_supports_command(const char* command) const;
     bool printer_supports_feature(const char* feature) const;
+    // Exact tool numbers reported by the connector topology, sorted. Empty is
+    // unknown; do not substitute an extruder count or a default.
+    std::vector<int> printer_tool_ids() const;
     bool printer_uses_filament_mapping() const;
     // The per-tray flow-dynamics K/N records are a Bambu firmware feature. Other
     // agents have no printer-side calibration to read or write, so the AMS UI must

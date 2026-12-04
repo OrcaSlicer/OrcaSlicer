@@ -11,6 +11,7 @@
 #include <map>
 #include <functional>
 #include <memory>
+#include <utility>
 #include <wx/wx.h>
 #include <wx/intl.h>
 #include <wx/collpane.h>
@@ -104,6 +105,7 @@ protected:
     int m_text_pos_y = -1;
     bool m_dropdown_allow_painted = true;
     wxString m_mapping_text;
+    bool m_tool_only{false};
 
 public:
     // Orca: filament_id defaults to empty so the existing 3-arg callers keep compiling;
@@ -112,6 +114,7 @@ public:
     ~MaterialItem();
 
     void allow_paint_dropdown(bool flag);
+    void set_tool_only(bool tool_only);
 
     void set_ams_text(const wxString& txt);
     void set_ams_info(wxColour col, wxString txt,
@@ -288,6 +291,13 @@ class AmsMapingPopup : public PopupWindow
 
     wgtDeviceNozzleRackSelect *m_rack_nozzle_select{nullptr};
     DevIconLabel* m_flush_warning_panel;
+    wxPanel* m_tool_select_panel{nullptr};
+    ::ComboBox* m_tool_select{nullptr};
+    wxBoxSizer* m_scrolled_sizer{nullptr};
+    std::vector<int> m_tool_select_ids;
+    std::function<void(int)> m_tool_select_callback;
+    bool m_show_filament_mapping{true};
+    bool m_toolchanger_mode{false};
 
 public:
     AmsMapingPopup(wxWindow *parent,bool use_in_sync_dialog = false);
@@ -355,7 +365,8 @@ public:
     void         update_rack_select(MachineObject* obj, bool use_dynamic_switch, std::optional<PrintFromType> print_type);
     void         update_items_check_state(const std::vector<FilamentInfo>& ams_mapping_result);
     void         update_ams_data_multi_machines();
-    void         add_ams_mapping(std::vector<TrayData> tray_data, bool remain_detect_flag, wxWindow *container, wxBoxSizer *sizer);
+    void         add_ams_mapping(std::vector<TrayData> tray_data, bool remain_detect_flag, wxWindow *container, wxBoxSizer *sizer,
+                                 bool external = false);
     void         add_ext_ams_mapping(TrayData tray_data, MappingItem *item);
     void         set_current_filament_id(int id) { m_current_filament_id = id; };
     int          get_current_filament_id(){return m_current_filament_id;};
@@ -367,6 +378,12 @@ public:
     void         set_parent_item(MaterialItem* item) {m_parent_item = item;};
     void         set_show_type(ShowType type) { m_show_type = type; };
     void         set_tool_filter(std::optional<int> tool) { m_tool_filter = tool; }
+    void         set_toolchanger_mode(bool enabled) { m_toolchanger_mode = enabled; }
+    bool         unfiltered_toolchanger_slots() const { return m_toolchanger_mode && m_show_filament_mapping; }
+    void         configure_tool_selection(const std::vector<std::pair<int, wxString>>& tools, int selected,
+                                          std::function<void(int)> callback, bool show_filament_mapping);
+    void         Dismiss() override;
+    bool         ShouldDismissOnTopWindowDeactivate() override;
     // Orca: kept as a no-op for SelectMachine — its only caller passes false, which
     // equals the update path's default (all slots shown).
     void         set_only_show_ext_spool(bool /*flag*/) {}

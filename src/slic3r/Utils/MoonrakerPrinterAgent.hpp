@@ -108,6 +108,12 @@ public:
     int set_user_selected_machine(std::string dev_id) override;
 
     // Print Job Operations
+    // Keep the base per-job tool-map overloads visible; the legacy declarations
+    // below would otherwise hide them and trip -Woverloaded-virtual.
+    using IPrinterAgent::start_print;
+    using IPrinterAgent::start_local_print_with_record;
+    using IPrinterAgent::start_local_print;
+    using IPrinterAgent::start_sdcard_print;
     int start_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
     int start_local_print_with_record(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
     int start_send_gcode_to_sdcard(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
