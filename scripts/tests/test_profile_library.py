@@ -67,7 +67,7 @@ class FoldTest(unittest.TestCase):
 
     def test_the_folded_file_decodes_to_every_answer(self):
         doc = fold()
-        lib = pl.Library(doc)
+        lib = pl.Library(doc, stamped=False)
         self.assertEqual(lib.fits_model("M1", "0.4"), {"OFgenAAA", "OFgenBBB", "OFvnd111"})
         self.assertEqual(lib.fits_model("M1", "0.6"), {"OFgenAAA", "OFgenBBB", "OFvnd111", "OFvndCCC"})
         self.assertEqual(lib.fits_model("M2", "0.4"), {"OFgenAAA", "OFvnd111", "OFvnd222"})

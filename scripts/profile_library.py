@@ -105,7 +105,7 @@ def data_hash(doc):
 
 def check_round_trip(doc, answers):
     """Raise unless decoding `doc` with the reading rules gives exactly `answers` for every model and nozzle."""
-    lib = Library(doc)
+    lib = Library(doc, stamped=False)
     for name, model in doc["printer_models"].items():
         for nozzle in model["nozzles"]:
             want = answers.get(name, {}).get(nozzle, set())
@@ -214,11 +214,16 @@ def changed(doc, current):
 
 
 class Library:
-    """One library file, read by the rules every reader follows."""
+    """One library file, read by the rules every reader follows. `stamped=False` reads a folded
+    document before publish has given it a version, as the round trip does."""
 
-    def __init__(self, doc):
+    def __init__(self, doc, stamped=True):
         if not isinstance(doc, dict) or doc.get("schema") != SCHEMA:
             raise LibraryError("not an %s file" % SCHEMA)
+        if doc.get("channel") not in CHANNELS:
+            raise LibraryError("not a library channel: %r" % doc.get("channel"))
+        if stamped and not (isinstance(doc.get("version"), str) and VERSION_RE.match(doc["version"])):
+            raise LibraryError("not a library version: %r" % doc.get("version"))
         self.doc = doc
         self.by_id = {}
         for name, model in doc.get("printer_models", {}).items():

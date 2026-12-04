@@ -82,8 +82,9 @@ create, and models no printer preset uses, are not in the library.
 
 ## Reading rules
 
-- **Refuse** a file whose `schema` is not `orca.profile_library.v1`, and fall back to what the
-  reader shows without a library.
+- **Refuse** a file whose `schema` is not `orca.profile_library.v1`, whose `version` is not
+  `<major>.<minor>.<patch>_<yyyymmddHHMM>`, or whose `channel` is neither `nightly` nor `release`,
+  and fall back to what the reader shows without a library.
 - **Ignore** fields you don't know. Future v1 files may add some.
 - **Products that fit a model** are `everywhere` − `hidden` + `filaments`.
 - **For one nozzle,** drop the products whose `nozzle_limits` exclude it. A nozzle is matched by its
