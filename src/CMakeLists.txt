@@ -409,17 +409,6 @@ else ()
         set(MACOSX_BUNDLE_ICON_FILE Icon.icns)
         set(MACOSX_BUNDLE_BUNDLE_NAME "OrcaSlicer")
         set(MACOSX_BUNDLE_SHORT_VERSION_STRING ${SoftFever_VERSION})
-        # Sparkle orders updates by CFBundleVersion, so it has to differ between builds
-        # and grow over time. The build timestamp is already required of a release; its
-        # digits alone keep it an integer, e.g. 2026-11-30T12:34:56Z -> 20261130123456.
-        if (ORCA_BUILD_TIMESTAMP)
-            string(REGEX REPLACE "[^0-9]" "" _orca_bundle_version "${ORCA_BUILD_TIMESTAMP}")
-            set(MACOSX_BUNDLE_BUNDLE_VERSION "${_orca_bundle_version}")
-        else ()
-            # A developer build has nothing to order by, and an empty CFBundleVersion is
-            # not a value LaunchServices or Sparkle will read.
-            set(MACOSX_BUNDLE_BUNDLE_VERSION "0")
-        endif ()
         set(MACOSX_BUNDLE_COPYRIGHT "Copyright(C) 2022-2024 Li Jiang All Rights Reserved")
         if (XCODE)
             # Xcode's CodeSign phase fails on the bundled Python runtime's dotted
