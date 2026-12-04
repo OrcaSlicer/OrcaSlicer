@@ -1072,12 +1072,20 @@ def check_machine_model_ids(profiles_dir):
                 print_error(f"{where} has a name that gives no model_id; name it "
                             f"with ASCII letters or digits")
                 continue
+            if model_id is None or (isinstance(model_id, str) and not model_id.strip()):
+                errors += 1
+                print_error(f'{where} needs the model_id "{expected}", which its bundle '
+                            f"and name give; run {MODEL_ID_CMD} or paste it")
+                continue
             if model_id != expected:
                 errors += 1
-                got = ("no model_id" if model_id is None
-                       else f"the model_id {json.dumps(model_id)}")
-                print_error(f'{where} has {got}, not "{expected}" that its bundle '
-                            f"and name give; run {MODEL_ID_CMD}")
+                # A rename is the one legitimate way to get here, and its cost is
+                # invisible in the diff, so the message names it.
+                print_error(f"{where} has the model_id {json.dumps(model_id)} but its "
+                            f'bundle and name give "{expected}"; run {MODEL_ID_CMD} or '
+                            f"paste it. If you renamed the model, the new id is "
+                            f"expected: printers users added with the old id must be "
+                            f"added again")
                 continue
         else:
             continue  # a model with no name is reported by the name checks

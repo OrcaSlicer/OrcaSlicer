@@ -154,28 +154,43 @@ class TestCheck(ModelTreeCase):
         self.t.model("WEMAKE3D", "WEMAKE3D TinyBotV1", "v1")
         errors, out = self.check()
         self.assertEqual(errors, 1, out)
-        self.assertIn('has the model_id "v1", not "wemake3d-wemake3d-tinybotv1"', out)
-        self.assertIn("generate-id --model-id", out)
+        self.assertIn('has the model_id "v1" but its bundle and name give '
+                      '"wemake3d-wemake3d-tinybotv1"', out)
+        self.assertIn('"python scripts/orca_profile_tool.py generate-id --model-id" or '
+                      'paste it', out)
 
-    def test_a_missing_id_is_rejected(self):
+    def test_a_missing_or_blank_id_is_rejected(self):
         self.t.model("Cubicon", "Cubicon xCeler-I")
+        self.t.model("Cubicon", "Cubicon xCeler-Mini", " ")
+        errors, out = self.check()
+        self.assertEqual(errors, 2, out)
+        for name in ("xceler-i", "xceler-mini"):
+            self.assertIn(f'needs the model_id "cubicon-cubicon-{name}", which its bundle '
+                          f"and name give", out)
+
+    def test_a_mismatch_explains_what_a_rename_costs(self):
+        # A rename is the legitimate way to reach this error; the contributor and the
+        # reviewer reading the PR comment both need to know it orphans added printers.
+        self.t.model("V", "V One Pro", "v-v-one")
         errors, out = self.check()
         self.assertEqual(errors, 1, out)
-        self.assertIn('has no model_id, not "cubicon-cubicon-xceler-i"', out)
+        self.assertIn("If you renamed the model, the new id is expected: printers users "
+                      "added with the old id must be added again", out)
 
     def test_a_non_string_id_is_rejected(self):
         self.t.model("V", "V One", 797581801)
         errors, out = self.check()
         self.assertEqual(errors, 1, out)
-        self.assertIn('has the model_id 797581801, not "v-v-one"', out)
+        self.assertIn('has the model_id 797581801 but its bundle and name give "v-v-one"',
+                      out)
 
     def test_a_copied_id_is_rejected(self):
         self.t.model("V", "V Artisan", "v-v-artisan")
         self.t.model("V", "V U1", "v-v-artisan")
         errors, out = self.check()
         self.assertEqual(errors, 1, out)
-        self.assertIn('machine_model "V U1" has the model_id "v-v-artisan", not '
-                      '"v-v-u1"', out)
+        self.assertIn('machine_model "V U1" has the model_id "v-v-artisan" but its bundle '
+                      'and name give "v-v-u1"', out)
 
     def test_bambu_keeps_its_codes_but_needs_one(self):
         self.t.model("BBL", "Bambu Lab A1", "N2S")
@@ -217,7 +232,8 @@ class TestCheck(ModelTreeCase):
         self.t.model("V", "V U1", "v-v-artisan")
         rc, out = self.run_command("check")
         self.assertEqual(rc, 1, out)
-        self.assertIn('has the model_id "v-v-artisan", not "v-v-u1"', out)
+        self.assertIn('has the model_id "v-v-artisan" but its bundle and name give '
+                      '"v-v-u1"', out)
 
 
 class TestGenerate(ModelTreeCase):
