@@ -38583,10 +38583,11 @@ msgstr ""
 "Знаете ли вы, что при печати материалами, склонными к короблению, таких как ABS, повышение температуры подогреваемого стола может снизить эту вероятность?"
 
 # AI Translated
-#. TRN %1% is the object name; %2% lists the heights of the first unsupported islands in millimetres.
+#. TRN %1% is the object name; %2% lists the heights of the lowest unsupported islands in millimetres, ending in
+#. ", ..." when there are more: it ends the message, with no full stop after it.
 #, boost-format
-msgid "It seems the organic supports of object %1% have parts printed with nothing under them, starting on the layers at Z (mm): %2%. Consider a filled base pattern, such as Rectilinear, instead of a hollow one."
-msgstr "Похоже, поддержки типа «Органические» для модели %1% содержат участки, которые печатаются без опоры снизу, начиная со слоёв на высоте Z (мм): %2%. Попробуйте использовать шаблон поддержки с заполнением, например «Зигзаг», вместо полого."
+msgid "It seems the organic supports of object %1% have parts printed with nothing under them. Consider a filled base pattern, such as Rectilinear, instead of a hollow one. The lowest of them start at Z (mm): %2%"
+msgstr "Похоже, поддержки типа «Органические» для модели %1% содержат участки, которые печатаются без опоры снизу. Попробуйте использовать шаблон поддержки с заполнением, например «Зигзаг», вместо полого. Самые нижние из них начинаются на высоте Z (мм): %2%"
 
 # AI Translated
 msgid "Initial Layer Diameter"

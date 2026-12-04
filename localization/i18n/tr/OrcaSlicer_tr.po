@@ -39098,10 +39098,11 @@ msgstr ""
 "ABS gibi bükülmeye yatkın malzemelere baskı yaparken, ısıtma yatağı sıcaklığının uygun şekilde arttırılmasının bükülme olasılığını azaltabileceğini biliyor muydunuz?"
 
 # AI Translated
-#. TRN %1% is the object name; %2% lists the heights of the first unsupported islands in millimetres.
+#. TRN %1% is the object name; %2% lists the heights of the lowest unsupported islands in millimetres, ending in
+#. ", ..." when there are more: it ends the message, with no full stop after it.
 #, boost-format
-msgid "It seems the organic supports of object %1% have parts printed with nothing under them, starting on the layers at Z (mm): %2%. Consider a filled base pattern, such as Rectilinear, instead of a hollow one."
-msgstr "Görünüşe göre %1% nesnesinin Organik desteklerinde, Z yükseklikleri (mm) %2% olan katmanlardan başlayan ve altında hiçbir şey olmadan yazdırılan kısımlar var. İçi boş bir desen yerine Doğrusal gibi içi dolu bir destek deseni kullanmayı düşünün."
+msgid "It seems the organic supports of object %1% have parts printed with nothing under them. Consider a filled base pattern, such as Rectilinear, instead of a hollow one. The lowest of them start at Z (mm): %2%"
+msgstr "Görünüşe göre %1% nesnesinin Organik desteklerinde altında hiçbir şey olmadan yazdırılan kısımlar var. İçi boş bir desen yerine Doğrusal gibi içi dolu bir destek deseni kullanmayı düşünün. En alttakiler şu Z yüksekliklerinde (mm) başlıyor: %2%"
 
 # AI Translated
 msgid "Initial Layer Diameter"

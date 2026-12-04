@@ -41223,10 +41223,11 @@ msgstr ""
 
 # AI Translated
 # Needs human review: The existing Rectilinear control and glossary use “Rechtlijning”; confirm this spelling of the pattern label.
-#. TRN %1% is the object name; %2% lists the heights of the first unsupported islands in millimetres.
+#. TRN %1% is the object name; %2% lists the heights of the lowest unsupported islands in millimetres, ending in
+#. ", ..." when there are more: it ends the message, with no full stop after it.
 #, boost-format
-msgid "It seems the organic supports of object %1% have parts printed with nothing under them, starting on the layers at Z (mm): %2%. Consider a filled base pattern, such as Rectilinear, instead of a hollow one."
-msgstr "Het lijkt erop dat de ondersteuning van het type ‘Organisch’ voor object %1% delen bevat die zonder onderliggend materiaal worden geprint, beginnend op de lagen op Z-hoogte (mm): %2%. Overweeg een gevuld basispatroon, zoals ‘Rechtlijning’, in plaats van een hol patroon."
+msgid "It seems the organic supports of object %1% have parts printed with nothing under them. Consider a filled base pattern, such as Rectilinear, instead of a hollow one. The lowest of them start at Z (mm): %2%"
+msgstr "Het lijkt erop dat de ondersteuning van het type ‘Organisch’ voor object %1% delen bevat die zonder onderliggend materiaal worden geprint. Overweeg een gevuld basispatroon, zoals ‘Rechtlijning’, in plaats van een hol patroon. De laagste ervan beginnen op Z-hoogte (mm): %2%"
 
 # AI Translated
 msgid "Initial Layer Diameter"

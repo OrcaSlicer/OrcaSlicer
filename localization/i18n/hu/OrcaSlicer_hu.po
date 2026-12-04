@@ -39204,10 +39204,11 @@ msgstr ""
 "Tudtad, hogy a kunkorodásra hajlamos anyagok (például ABS) nyomtatásakor az asztal hőmérsékletének növelése csökkentheti a kunkorodás valószínűségét?"
 
 # AI Translated
-#. TRN %1% is the object name; %2% lists the heights of the first unsupported islands in millimetres.
+#. TRN %1% is the object name; %2% lists the heights of the lowest unsupported islands in millimetres, ending in
+#. ", ..." when there are more: it ends the message, with no full stop after it.
 #, boost-format
-msgid "It seems the organic supports of object %1% have parts printed with nothing under them, starting on the layers at Z (mm): %2%. Consider a filled base pattern, such as Rectilinear, instead of a hollow one."
-msgstr "Úgy tűnik, a(z) %1% objektum „Organikus” típusú támaszainak egyes részei alátámasztás nélkül nyomtatódnak, az alábbi Z-magasságú (mm) rétegektől kezdve: %2%. Fontold meg, hogy üreges alapmintázat helyett kitöltöttet, például „Vonalak” mintázatot használj."
+msgid "It seems the organic supports of object %1% have parts printed with nothing under them. Consider a filled base pattern, such as Rectilinear, instead of a hollow one. The lowest of them start at Z (mm): %2%"
+msgstr "Úgy tűnik, a(z) %1% objektum „Organikus” típusú támaszainak egyes részei alátámasztás nélkül nyomtatódnak. Fontold meg, hogy üreges alapmintázat helyett kitöltöttet, például „Vonalak” mintázatot használj. A legalsók ezeken a Z-magasságokon (mm) kezdődnek: %2%"
 
 # AI Translated
 msgid "Initial Layer Diameter"

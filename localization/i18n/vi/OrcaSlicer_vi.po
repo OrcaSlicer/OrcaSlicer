@@ -39970,10 +39970,11 @@ msgstr ""
 "Bạn có biết rằng khi in vật liệu dễ cong vênh như ABS, tăng nhiệt độ bàn nóng một cách thích hợp có thể giảm xác suất cong vênh không?"
 
 # AI Translated
-#. TRN %1% is the object name; %2% lists the heights of the first unsupported islands in millimetres.
+#. TRN %1% is the object name; %2% lists the heights of the lowest unsupported islands in millimetres, ending in
+#. ", ..." when there are more: it ends the message, with no full stop after it.
 #, boost-format
-msgid "It seems the organic supports of object %1% have parts printed with nothing under them, starting on the layers at Z (mm): %2%. Consider a filled base pattern, such as Rectilinear, instead of a hollow one."
-msgstr "Có vẻ support Hữu cơ của vật thể %1% có những phần được in mà không có gì bên dưới, bắt đầu từ các lớp ở độ cao Z (mm): %2%. Hãy cân nhắc dùng mẫu đế có vật liệu bên trong, chẳng hạn như Thẳng hàng, thay cho mẫu đế rỗng."
+msgid "It seems the organic supports of object %1% have parts printed with nothing under them. Consider a filled base pattern, such as Rectilinear, instead of a hollow one. The lowest of them start at Z (mm): %2%"
+msgstr "Có vẻ support Hữu cơ của vật thể %1% có những phần được in mà không có gì bên dưới. Hãy cân nhắc dùng mẫu đế có vật liệu bên trong, chẳng hạn như Thẳng hàng, thay cho mẫu đế rỗng. Những phần thấp nhất bắt đầu ở độ cao Z (mm): %2%"
 
 # AI Translated
 msgid "Initial Layer Diameter"

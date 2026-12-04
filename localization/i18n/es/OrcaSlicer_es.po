@@ -38289,10 +38289,11 @@ msgstr ""
 "¿Sabías que al imprimir materiales propensos a la deformación como el ABS, aumentar adecuadamente la temperatura de la cama térmica puede reducir la probabilidad de deformaciones?"
 
 # AI Translated
-#. TRN %1% is the object name; %2% lists the heights of the first unsupported islands in millimetres.
+#. TRN %1% is the object name; %2% lists the heights of the lowest unsupported islands in millimetres, ending in
+#. ", ..." when there are more: it ends the message, with no full stop after it.
 #, boost-format
-msgid "It seems the organic supports of object %1% have parts printed with nothing under them, starting on the layers at Z (mm): %2%. Consider a filled base pattern, such as Rectilinear, instead of a hollow one."
-msgstr "Parece que los soportes orgánicos del objeto %1% tienen partes que se imprimen sin nada debajo, a partir de las capas con Z (mm): %2%. Considere un patrón de base con relleno, como Rectilíneo, en lugar de uno hueco."
+msgid "It seems the organic supports of object %1% have parts printed with nothing under them. Consider a filled base pattern, such as Rectilinear, instead of a hollow one. The lowest of them start at Z (mm): %2%"
+msgstr "Parece que los soportes orgánicos del objeto %1% tienen partes que se imprimen sin nada debajo. Considere un patrón de base con relleno, como Rectilíneo, en lugar de uno hueco. Las más bajas comienzan en Z (mm): %2%"
 
 # AI Translated
 msgid "Initial Layer Diameter"

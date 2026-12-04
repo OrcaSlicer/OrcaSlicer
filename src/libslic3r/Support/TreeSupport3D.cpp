@@ -4356,9 +4356,14 @@ void organic_limit_body_growth(SupportGeneratorLayersPtr &bodies, const std::vec
 // going up, the walls between them would start over the inside of the trunk, and where a body narrows, over the inside of
 // the body below. So going up, a hollow body that goes on over a body below keeps all of it but a band of step along its
 // outline: a gap between branches opens from its mouth, a step a layer, and a body narrows a step a layer, but where the
-// model or a roof of its own layer comes in, which the body keeps away from or which stands for it.
+// model or a roof of its own layer comes in, which the body keeps away from or which stands for it. A body ending with
+// nothing over its inside would leave it open from above, a tree cut short: it goes on up as well, narrowing by the step
+// a layer, as a dome of its walls, which meet and end where what is left prints no bead. So does a hole in it clear of
+// the model, the roofs and the other bodies, a gap where branches merged round it, which would show from above as a
+// tube: the dome closes over it as over the inside. A hole round any of them stays: a dome over it would start its
+// walls over nothing, round the model or cut off from the body.
 void organic_limit_body_shrink(SupportGeneratorLayersPtr &bodies, const std::vector<Polygons> &roofs,
-    const std::vector<Polygons> &model, const coord_t step)
+    const std::vector<Polygons> &model, const coord_t step, const coord_t line_width)
 {
     assert(bodies.size() == roofs.size() && bodies.size() == model.size());
     for (size_t i = 1; i < bodies.size(); ++ i) {
@@ -4366,24 +4371,76 @@ void organic_limit_body_shrink(SupportGeneratorLayersPtr &bodies, const std::vec
         const SupportGeneratorLayer *below = bodies[i - 1];
         if (layer == nullptr || below == nullptr || std::abs(layer->bottom_z - below->print_z) > EPSILON)
             continue;
-        const BoundingBox box = get_extents(layer->polygons);
+        const BoundingBox box     = get_extents(layer->polygons);
+        const Polygons    blocked = union_(model[i], roofs[i]);
         Polygons          kept;
         for (ExPolygon &part : union_ex(offset(below->polygons, - float(step)))) {
             Polygons          shape  = to_polygons(std::move(part));
             const BoundingBox extent = get_extents(shape);
-            if (! extent.overlap(box))
-                continue;
             // Each part is checked only against what of the layer lies within its box, see
             // ClipperUtils::clip_clipper_polygons_with_subject_bbox(): checked against the whole layer, the many parts
             // of a layer of many bodies took almost all of the time of the pass.
-            const Polygons here = ClipperUtils::clip_clipper_polygons_with_subject_bbox(layer->polygons,
-                extent.inflated(SCALED_EPSILON));
-            if (! intersection(shape, here).empty())
+            if (extent.overlap(box) && ! intersection(shape, ClipperUtils::clip_clipper_polygons_with_subject_bbox(
+                    layer->polygons, extent.inflated(SCALED_EPSILON))).empty()) {
                 append(kept, std::move(shape));
+                continue;
+            }
+            // A body ending: its walls go on where an inside is left between them, as the trees inside it see it, but
+            // not up to the model of a layer it rises to where it is still left by then, narrowed by the step a layer:
+            // there it would touch the model with no interface, under a face that asked for no support or a blocker.
+            // Where it has closed before the model comes in, as at fine layers along a slope of the model, it goes on.
+            // The model is known on a layer of bodies only, so a dome goes on only under one: over the top of the
+            // bodies it would not see the model over it. Within a line of another body of its layer, which would take
+            // it in going up, it ends: kept a line off it, its walls would start over its inside. A cut its wall still
+            // reaches the wall below over, no deeper than half a line less the step, or a tenth of a line where that is
+            // more, as a corner grazed, is lost in the bead.
+            const SupportGeneratorLayer *over = i + 1 < bodies.size() ? bodies[i + 1] : nullptr;
+            if (over == nullptr || std::abs(over->bottom_z - layer->print_z) > EPSILON)
+                continue;
+            const BoundingBox around = extent.inflated(SCALED_EPSILON + line_width);
+            Polygons          clear  = offset(ClipperUtils::clip_clipper_polygons_with_subject_bbox(layer->polygons,
+                around), float(line_width));
+            const float deep = std::max(0.5f * float(line_width) - float(step), 0.1f * float(line_width));
+            if (! intersection(offset(shape, - deep), clear).empty())
+                continue;
+            append(clear, ClipperUtils::clip_clipper_polygons_with_subject_bbox(blocked, around));
+            const size_t rise = size_t(std::min(extent.size().x(), extent.size().y()) /
+                std::max(coord_t(1), 2 * step)) + 1;
+            Polygons outline;
+            for (const Polygon &contour : shape)
+                if (contour.is_counter_clockwise())
+                    outline.push_back(contour);
+            // The model of a layer stands over the dome of the layer below it, a step a layer narrower from there.
+            // A part of it coming in over that keeps the dome off all of it: off only what it covers of it, the dome
+            // would ring it with walls over the inside of the body.
+            for (size_t j = i + 1; j < std::min(model.size(), i + 1 + rise) && bodies[j] != nullptr; ++ j) {
+                // Cut to the box itself: clipped to its edges only, two parts of the model would join along them.
+                const Polygons over_model = intersection(ClipperUtils::clip_clipper_polygons_with_subject_bbox(model[j],
+                    around), Polygons{ around.polygon() });
+                if (over_model.empty())
+                    continue;
+                const Polygons left = offset(outline, - float(step) * float(j - i - 1));
+                if (left.empty())
+                    break;
+                for (ExPolygon &part_of_model : union_ex(over_model))
+                    if (! intersection(to_polygons(part_of_model), left).empty())
+                        append(clear, to_polygons(std::move(part_of_model)));
+            }
+            clear = union_(clear);
+            // Over its holes clear of all that as well, the dome leaning in over them as over its inside.
+            Polygons domed;
+            for (const Polygon &contour : shape) {
+                Polygon hole = contour;
+                hole.reverse();
+                if (contour.is_counter_clockwise() || ! intersection(Polygons{ std::move(hole) }, clear).empty())
+                    domed.push_back(contour);
+            }
+            Polygons dome = diff(domed, clear);
+            // What of it is narrower than half a line prints no bead; opened, a corner keeps clear as well.
+            if (! offset(dome, - 0.75f * float(line_width)).empty())
+                append(kept, diff(opening(dome, 0.25f * float(line_width)), clear));
         }
-        if (kept.empty())
-            continue;
-        if (kept = diff(kept, union_(model[i], roofs[i])); ! kept.empty())
+        if (! kept.empty() && ! (kept = diff(kept, blocked)).empty())
             layer->polygons = union_(layer->polygons, kept);
     }
 }
@@ -5358,9 +5415,11 @@ static bool organic_lies_within(const ExPolygon &part, const AABBTreeLines::Line
 void organic_grow_trees_inside_hollow_bodies(SupportGeneratorLayersPtr &bodies, const std::vector<Polygons> &roofs,
     const std::vector<Polygons> &model, const TreeSupportSettings &config, const coord_t reach, const coord_t first_layer_width,
     const std::vector<double> &roof_angles, const std::function<void()> &throw_on_cancel,
-    const std::vector<Polygons> &base_roofs, const std::vector<double> &base_angles)
+    const std::vector<Polygons> &base_roofs, const std::vector<double> &base_angles,
+    const std::vector<Polygons> &model_rest)
 {
     assert(bodies.size() == roofs.size() && bodies.size() == model.size());
+    assert(model_rest.empty() || model_rest.size() == model.size());
     assert(base_roofs.empty() || base_roofs.size() == roofs.size());
     const coord_t width      = config.support_line_width;
     const float   half       = 0.5f * float(width);
@@ -5503,6 +5562,26 @@ void organic_grow_trees_inside_hollow_bodies(SupportGeneratorLayersPtr &bodies, 
             open = std::move(open_here);
         }
     }
+    // The room over the top of the model, where the layer below holds nothing up, but for where a tree may rest on the
+    // model, within the least XY distance of it: a tree widens over it by half a line for each layer above the model at
+    // most, as a bead stands on what lies within half a line of it, and keeps out of the rest, else it would print a
+    // part of it over nothing where the model cut the tree below short. Not by the move of a layer: a tree going up along
+    // a face of the model steeper than the branch angle would be kept ever farther from it.
+    std::vector<Polygons> over_model(bodies.size());
+    for (size_t l = 1; l < bodies.size() && (! config.support_rests_on_model || ! model_rest.empty()); ++ l)
+        if (bodies[l] != nullptr && floor[l] != l) {
+            const BoundingBox box = get_extents(bodies[l]->polygons).inflated(coord_t(half) + SCALED_EPSILON);
+            Polygons          room = over_model[l - 1];
+            Polygons          top  = ClipperUtils::clip_clipper_polygons_with_subject_bbox(model[l - 1], box);
+            if (config.support_rests_on_model && ! top.empty())
+                top = diff(top, ClipperUtils::clip_clipper_polygons_with_subject_bbox(model_rest[l - 1], box));
+            append(room, std::move(top));
+            // United first, or the seam between the room and the top of the model beside it would open;
+            // kept a line round the inside of the bodies, where the trees grow, not to carry it over the model.
+            if (! room.empty() && ! (room = diff(offset(union_(room), - half),
+                    ClipperUtils::clip_clipper_polygons_with_subject_bbox(model[l], box))).empty())
+                over_model[l] = intersection(room, offset(printed[l].inside, float(width)));
+        }
     std::vector<Tree> trees;
     for (size_t l = bodies.size(); l -- > 0;) {
         if (throw_on_cancel)
@@ -5540,8 +5619,11 @@ void organic_grow_trees_inside_hollow_bodies(SupportGeneratorLayersPtr &bodies, 
             if (get_extents(island.contour).overlap(where))
                 islands.push_back(island);
         const Polygons material = ClipperUtils::clip_clipper_polygons_with_subject_bbox(here.material, where);
-        const Polygons blocked  = union_(ClipperUtils::clip_clipper_polygons_with_subject_bbox(model[l], where),
-                                         ClipperUtils::clip_clipper_polygons_with_subject_bbox(roofs[l], where));
+        // The model and the room over its top that the trees keep out of.
+        Polygons obstacle = ClipperUtils::clip_clipper_polygons_with_subject_bbox(model[l], where);
+        append(obstacle, ClipperUtils::clip_clipper_polygons_with_subject_bbox(over_model[l], where));
+        obstacle = union_(obstacle);
+        const Polygons blocked  = union_(obstacle, ClipperUtils::clip_clipper_polygons_with_subject_bbox(roofs[l], where));
         const Polygons inside   = ClipperUtils::clip_clipper_polygons_with_subject_bbox(here.inside, where);
         const Polygons free_in  = diff(inside, blocked);
         // The outline of the model inside the bodies, made when needed.
@@ -5550,7 +5632,7 @@ void organic_grow_trees_inside_hollow_bodies(SupportGeneratorLayersPtr &bodies, 
         bool                                model_made = false;
         const auto                          model_in   = [&]() -> const BoundingBox & {
             if (! model_made) {
-                const Polygons in_bodies = intersection(ClipperUtils::clip_clipper_polygons_with_subject_bbox(model[l], where), inside);
+                const Polygons in_bodies = intersection(obstacle, inside);
                 model_box   = get_extents(in_bodies);
                 model_lines = AABBTreeLines::LinesDistancer<Line>{ to_lines(in_bodies) };
                 model_made  = true;
@@ -5691,8 +5773,39 @@ void organic_grow_trees_inside_hollow_bodies(SupportGeneratorLayersPtr &bodies, 
                     trees.push_back(std::move(tree));
                 }
             }
-        // A tip placed at center, its shape empty where it prints nothing.
-        const auto new_tip = [&](const Vec2d &center) {
+        // A tip placed at center, its shape empty where it prints nothing. Over a spike or a blade of the model below,
+        // which the tree going down would go into, it would be cut round it there and go on as parts of a tube on its
+        // sides, each under a part of the tree, a stack of tubes: it starts beside it instead, moved off it by as much
+        // as the tree would go into it farther than its moves of the layers down to it get it out of, up to its radius
+        // and reach, within which it still holds what it was placed under.
+        const double widest = std::max(double(config.max_radius), tip_radius);
+        const auto   beside = [&](const Vec2d &center) -> Vec2d {
+            const Point at(center.cast<coord_t>());
+            for (size_t k = l; k -- > floor[l];) {
+                const double radius = std::max(std::min(tip_radius + config.branch_radius_increase_per_layer *
+                    double(l - k), widest), double(line));
+                const coord_t     r = coord_t(radius) + SCALED_EPSILON;
+                const BoundingBox box(at - Point(r, r), at + Point(r, r));
+                if (! model_extents[k].overlap(box))
+                    continue;
+                Polygon disc = make_circle(radius, tolerance);
+                disc.translate(at);
+                const Polygons near = ClipperUtils::clip_clipper_polygons_with_subject_bbox(model[k],
+                    get_extents(disc).inflated(SCALED_EPSILON));
+                if (intersection(Polygons{ std::move(disc) }, near).empty())
+                    continue;
+                const AABBTreeLines::LinesDistancer<Line> outline{ to_lines(near) };
+                const auto [distance, index, nearest] = outline.distance_from_lines_extra<true>(at);
+                const Vec2d  away = distance < 0. ? Vec2d(nearest - center) : Vec2d(center - nearest);
+                const double norm = away.norm();
+                const double need = radius - distance - move * double(l - k);
+                if (norm <= EPSILON || need <= 0. || need > tip_radius + double(reach))
+                    return center;
+                return center + away * (need / norm);
+            }
+            return center;
+        };
+        const auto tip_at = [&](const Vec2d &center) {
             const auto [distance, line, nearest] = walls.distance_from_lines_extra<false>(Point(center.cast<coord_t>()));
             Tree tip{ center, tip_radius, true, distance > 0. ? Vec2d((nearest - center) / distance) : Vec2d(1., 0.), {}, 0. };
             tip.cut = model_depth(tip).first;
@@ -5709,6 +5822,13 @@ void organic_grow_trees_inside_hollow_bodies(SupportGeneratorLayersPtr &bodies, 
             }
             place(tip);
             return tip;
+        };
+        // Moved off the model where it would print nothing, as against a wall, it is placed where it was.
+        const auto new_tip = [&](const Vec2d &placed) {
+            const Vec2d center = beside(placed);
+            if (Tree tip = tip_at(center); center == placed || ! tip.shape.empty())
+                return tip;
+            return tip_at(placed);
         };
         // Tips under the parts of a load farther than cover from what holds it: on every point of a hexagonal lattice
         // fixed in the object's coordinates inside a part, and one more where a point of it is still farther from them.
@@ -6139,9 +6259,12 @@ static void generate_support_areas(Print &print, TreeSupport* tree_support, cons
                 SupportGeneratorLayersPtr bodies(num_support_layers + 1, nullptr);
                 std::vector<Polygons>     roofs(bodies.size());
                 std::vector<Polygons>     model_of(bodies.size());
-                // Where the support may not rest on the model, the model with the least gap the branches keep from it. Its
-                // gap narrowed would not open what the wider gap closes, a slot between walls.
-                std::vector<Polygons>     model_near_of(config.support_rests_on_model ? 0 : bodies.size());
+                // The model with the least gap the branches keep from it. Where the support may not rest on the model, its
+                // gap narrowed would not open what the wider gap closes, a slot between walls, see
+                // organic_limit_body_growth(); where it may, an inner tree may stand on the model within it, see
+                // organic_grow_trees_inside_hollow_bodies().
+                std::vector<Polygons>     model_near_of(bodies.size());
+                const std::vector<Polygons> no_model_near;
                 const auto layer_of = [&slicing_params, &config](coordf_t z) {
                     return size_t(std::max(0, int(layer_idx_floor(slicing_params, config, z + EPSILON))));
                 };
@@ -6150,8 +6273,7 @@ static void generate_support_areas(Print &print, TreeSupport* tree_support, cons
                         if (const size_t idx = layer_of(body->print_z); idx < bodies.size()) {
                             bodies[idx]   = body;
                             model_of[idx] = std::move(model[i]);
-                            if (! model_near_of.empty())
-                                model_near_of[idx] = volumes.getCollision(0, LayerIndex(idx), true);
+                            model_near_of[idx] = volumes.getCollision(0, LayerIndex(idx), true);
                         }
                 for (const SupportGeneratorLayersPtr *layers : { &top_contacts, &interface_layers, &base_interface_layers })
                     for (const SupportGeneratorLayer *roof : *layers)
@@ -6177,11 +6299,12 @@ static void generate_support_areas(Print &print, TreeSupport* tree_support, cons
                 // clamped just short of 90 degrees, so the move is finite but may be very large.
                 if (volumes.m_belt_floor.empty()) {
                     organic_limit_body_growth(bodies, roofs, model_of, config.support_rests_on_model, config.support_line_width,
-                        config.maximum_move_distance, hollow, model_near_of);
+                        config.maximum_move_distance, hollow,
+                        config.support_rests_on_model ? no_model_near : model_near_of);
                     // A hollow body narrows by a step a layer at most as well, a layer height at fine layers.
                     if (hollow)
                         organic_limit_body_shrink(bodies, roofs, model_of, organic_wall_step(config.layer_height,
-                            config.support_line_width, config.maximum_move_distance));
+                            config.support_line_width, config.maximum_move_distance), config.support_line_width);
                 }
                 throw_on_cancel();
                 const std::vector<double> roof_angles = organic_roof_angles(print_object, support_params);
@@ -6230,7 +6353,7 @@ static void generate_support_areas(Print &print, TreeSupport* tree_support, cons
                 if (hollow) {
                     organic_grow_trees_inside_hollow_bodies(bodies, roofs, model_of, config, reach,
                         support_params.first_layer_flow.scaled_width(), roof_angles, throw_on_cancel, base_roofs,
-                        base_angles);
+                        base_angles, model_near_of);
                     // On a belt the first layer is no flange on the bed, see generate_support_toolpaths(): a lone foot is
                     // printed as the feet of the trees are.
                     if (! volumes.m_belt_floor.empty())

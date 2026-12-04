@@ -40417,10 +40417,11 @@ msgstr ""
 "您知道嗎？當列印容易翹曲的材料（如 ABS）時，適當提高熱床溫度可以降低翹曲的機率。"
 
 # AI Translated
-#. TRN %1% is the object name; %2% lists the heights of the first unsupported islands in millimetres.
+#. TRN %1% is the object name; %2% lists the heights of the lowest unsupported islands in millimetres, ending in
+#. ", ..." when there are more: it ends the message, with no full stop after it.
 #, boost-format
-msgid "It seems the organic supports of object %1% have parts printed with nothing under them, starting on the layers at Z (mm): %2%. Consider a filled base pattern, such as Rectilinear, instead of a hollow one."
-msgstr "物件 %1% 的有機樹支撐似乎有部分區域下方完全懸空，這些區域從以下 Z 高度（mm）的層開始列印：%2%。請考慮使用內部有填充的支撐主體圖案，例如「直線」，取代空心圖案。"
+msgid "It seems the organic supports of object %1% have parts printed with nothing under them. Consider a filled base pattern, such as Rectilinear, instead of a hollow one. The lowest of them start at Z (mm): %2%"
+msgstr "物件 %1% 的有機樹支撐似乎有部分區域下方完全懸空。請考慮使用內部有填充的支撐主體圖案，例如「直線」，取代空心圖案。其中最低部分起始的 Z 高度（mm）：%2%"
 
 # AI Translated
 msgid "Initial Layer Diameter"

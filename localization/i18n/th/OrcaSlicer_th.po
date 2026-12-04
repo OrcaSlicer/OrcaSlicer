@@ -38999,10 +38999,11 @@ msgstr ""
 "คุณรู้หรือไม่ว่าเมื่อพิมพ์วัสดุที่มีแนวโน้มที่จะเกิดการบิดเบี้ยว เช่น ABS การเพิ่มอุณหภูมิฐานพิมพ์อย่างเหมาะสมสามารถลดความน่าจะเป็นของการบิดเบี้ยวได้"
 
 # AI Translated
-#. TRN %1% is the object name; %2% lists the heights of the first unsupported islands in millimetres.
+#. TRN %1% is the object name; %2% lists the heights of the lowest unsupported islands in millimetres, ending in
+#. ", ..." when there are more: it ends the message, with no full stop after it.
 #, boost-format
-msgid "It seems the organic supports of object %1% have parts printed with nothing under them, starting on the layers at Z (mm): %2%. Consider a filled base pattern, such as Rectilinear, instead of a hollow one."
-msgstr "ดูเหมือนว่าส่วนรองรับแบบออร์แกนิกของวัตถุ %1% มีส่วนที่พิมพ์โดยไม่มีสิ่งใดอยู่ด้านล่าง โดยเริ่มจากเลเยอร์ที่ Z (mm): %2%. พิจารณาใช้รูปแบบฐานที่เติมเนื้อด้านใน เช่น “เป็นเส้นตรง” แทนแบบกลวง."
+msgid "It seems the organic supports of object %1% have parts printed with nothing under them. Consider a filled base pattern, such as Rectilinear, instead of a hollow one. The lowest of them start at Z (mm): %2%"
+msgstr "ดูเหมือนว่าส่วนรองรับแบบออร์แกนิกของวัตถุ %1% มีส่วนที่พิมพ์โดยไม่มีสิ่งใดอยู่ด้านล่าง พิจารณาใช้รูปแบบฐานที่เติมเนื้อด้านใน เช่น “เป็นเส้นตรง” แทนแบบกลวง ส่วนที่ต่ำที่สุดเริ่มที่ Z (mm): %2%"
 
 # AI Translated
 msgid "Initial Layer Diameter"

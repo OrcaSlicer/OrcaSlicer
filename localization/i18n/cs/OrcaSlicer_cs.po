@@ -39475,10 +39475,11 @@ msgstr ""
 "Víte, že při tisku materiálů náchylných ke kroucení, jako je ABS, může vhodné zvýšení teploty vyhřívané desky snížit pravděpodobnost kroucení?"
 
 # AI Translated
-#. TRN %1% is the object name; %2% lists the heights of the first unsupported islands in millimetres.
+#. TRN %1% is the object name; %2% lists the heights of the lowest unsupported islands in millimetres, ending in
+#. ", ..." when there are more: it ends the message, with no full stop after it.
 #, boost-format
-msgid "It seems the organic supports of object %1% have parts printed with nothing under them, starting on the layers at Z (mm): %2%. Consider a filled base pattern, such as Rectilinear, instead of a hollow one."
-msgstr "Zdá se, že podpory typu „Organické“ objektu %1% obsahují části, které se tisknou bez opory zespodu, počínaje vrstvami ve výšce Z (mm): %2%. Zvažte základní vzor s výplní, například „Obdélníkový vzor“, místo dutého."
+msgid "It seems the organic supports of object %1% have parts printed with nothing under them. Consider a filled base pattern, such as Rectilinear, instead of a hollow one. The lowest of them start at Z (mm): %2%"
+msgstr "Zdá se, že podpory typu „Organické“ objektu %1% obsahují části, které se tisknou bez opory zespodu. Zvažte základní vzor s výplní, například „Obdélníkový vzor“, místo dutého. Nejnižší z nich začínají ve výšce Z (mm): %2%"
 
 # AI Translated
 msgid "Initial Layer Diameter"
