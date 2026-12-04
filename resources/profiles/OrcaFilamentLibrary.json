@@ -4257,10 +4257,6 @@
 			"sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL A1 0.2 nozzle.json"
 		},
 		{
-			"name": "PrintaLot PLA Flex @BBL A1 0.4 nozzle",
-			"sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL A1 0.4 nozzle.json"
-		},
-		{
 			"name": "PrintaLot PLA Flex @BBL A1M",
 			"sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL A1M.json"
 		},
@@ -4283,10 +4279,6 @@
 		{
 			"name": "PrintaLot PLA Flex @BBL H2C 0.2 nozzle",
 			"sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL H2C 0.2 nozzle.json"
-		},
-		{
-			"name": "PrintaLot PLA Flex @BBL H2C 0.4 nozzle",
-			"sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL H2C 0.4 nozzle.json"
 		},
 		{
 			"name": "PrintaLot PLA Flex @BBL H2D",
@@ -4321,10 +4313,6 @@
 			"sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL P1P 0.2 nozzle.json"
 		},
 		{
-			"name": "PrintaLot PLA Flex @BBL P1P 0.4 nozzle",
-			"sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL P1P 0.4 nozzle.json"
-		},
-		{
 			"name": "PrintaLot PLA Flex @BBL P2S",
 			"sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL P2S.json"
 		},
@@ -4347,10 +4335,6 @@
 		{
 			"name": "PrintaLot PLA Flex @BBL X2D 0.2 nozzle",
 			"sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL X2D 0.2 nozzle.json"
-		},
-		{
-			"name": "PrintaLot PLA Flex @BBL X2D 0.4 nozzle",
-			"sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL X2D 0.4 nozzle.json"
 		},
 		{
 			"name": "Recycling Fabrik rPLA @System",

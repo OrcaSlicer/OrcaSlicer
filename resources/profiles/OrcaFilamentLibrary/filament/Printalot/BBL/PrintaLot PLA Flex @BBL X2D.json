@@ -116,6 +116,7 @@
 		"4"
 	],
 	"compatible_printers": [
+		"Bambu Lab X2D 0.4 nozzle",
 		"Bambu Lab X2D 0.6 nozzle",
 		"Bambu Lab X2D 0.8 nozzle"
 	]

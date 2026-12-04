@@ -111,6 +111,7 @@
 		"10"
 	],
 	"compatible_printers": [
+		"Bambu Lab H2C 0.4 nozzle",
 		"Bambu Lab H2C 0.6 nozzle",
 		"Bambu Lab H2C 0.8 nozzle"
 	]
