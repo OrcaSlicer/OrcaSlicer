@@ -14,6 +14,7 @@
 #include <string>
 #include <memory>
 #include <chrono>
+#include <set>
 #include <unordered_set>
 #include <optional>
 #include <boost/thread.hpp>
@@ -25,6 +26,7 @@
 #include "libslic3r/calib.hpp"
 #include "libslic3r/Utils.hpp"
 #include "slic3r/Utils/PrinterNetworkTypes.hpp"
+#include "slic3r/Utils/PrinterSequenceIds.hpp"
 
 #include "DeviceCore/DevDefs.h"
 #include "DeviceCore/DevConfigUtil.h"
@@ -59,8 +61,6 @@
 #define GET_VERSION_RETRYS      10
 #define RETRY_INTERNAL          2000
 
-#define START_SEQ_ID            20000
-#define END_SEQ_ID              30000
 #define SUBSCRIBE_RETRY_COUNT   5
 
 namespace Slic3r {
@@ -72,6 +72,7 @@ class DeviceErrorDialog; // Previous definitions
 
 class NetworkAgent;
 // Orca: ManualPaCaliMethod now provided by DeviceCore/DevCalib.h (enum class)
+class PresetBundle;
 
 #define UpgradeNoError          0
 #define UpgradeDownloadFailed   -1
@@ -106,6 +107,11 @@ struct DevPrintTaskRatingInfo;
 // Returns true when filament_id (e.g. "GFA11", "GFU00") is on the stringing-prone list for the
 // given nozzle diameter (mm), bucketed per nozzle size to mirror the printer firmware.
 bool is_stringing_prone_filament(const std::string& filament_id, float nozzle_diameter);
+
+// The printer model filament presets are matched against for a connected machine. OrcaSonar's
+// model id is optional, so a device with no installed vendor model falls back to the selected
+// printer profile rather than resolving to no filament list at all.
+std::string resolve_filament_printer_model(const std::string& printer_type, PresetBundle* preset_bundle);
 
 class MachineObject
 {
@@ -167,7 +173,7 @@ public:
     ~MachineObject();
 
     void set_agent(NetworkAgent* agent) { m_agent = agent; }
-    NetworkAgent* get_agent() const { return m_agent; } // Orca: needed by DeviceCore modules (DevAxisCtrl)
+    NetworkAgent* get_agent() const { return m_agent; } // Orca: needed by DeviceCore modules
 
     // Orca: these DeviceCore module accessors are unwired on the read side — axis/chamber/status
     // are fed every MQTT push but no GUI consumer reads them yet, and for calib/upgrade the inline
@@ -195,7 +201,8 @@ public:
 public:
 
     /* static members and functions */
-    static inline int m_sequence_id = START_SEQ_ID;
+    // The process-wide counter, kept under its old name so `m_sequence_id++` still numbers a command.
+    static inline PrinterSequenceIds& m_sequence_id = PrinterSequenceIds::shared();
 
     /* properties */
     std::string get_dev_name() const { return dev_name; }
@@ -241,6 +248,10 @@ public:
 
     //PRINTER_TYPE printer_type = PRINTER_3DPrinter_UKNOWN;
     std::string printer_type;       /* model_id */
+    // Runtime provenance: true only when printer_type came from a model the printer itself
+    // advertised, not from a preset or a manual entry. Saved types load unverified.
+    bool printer_model_advertised = false;
+    bool has_advertised_printer_model() const { return printer_model_advertised && !printer_type.empty(); }
 
     // id of the IPrinterAgent that was used to discover or bind this device (IPrinterAgent::get_agent_info().id,
     // e.g. "bbl"), stamped at creation time — not derived from get_agent(), since m_agent is a single
@@ -336,6 +347,9 @@ public:
     DevAms*     get_curr_Ams();
     DevAmsTray* get_curr_tray();
     DevAmsTray* get_ams_tray(std::string ams_id, std::string tray_id);;
+    /* External (virtual tray) slot carrying the given virtual tray id, or nullptr if none does.
+       Look up by id instead of a fixed pair index so any extruder count is supported. */
+    DevAmsTray* get_external_virtual_tray(const std::string& ams_id);
 
     std::string  get_filament_id(std::string ams_id, std::string tray_id) const;
     std::string  get_filament_type(const std::string& ams_id, const std::string& tray_id) const;
@@ -351,15 +365,23 @@ public:
 
     /*extruder*/
     bool is_main_extruder_on_left() const { return false;  } // only means the extruder is on the left hand when extruder id is 0
+    // Physical display order is distinct from the preset's logical-to-physical map.
+    int display_index_for_device_tool(int tool_id) const;
+    int device_tool_for_display_index(int display_index) const;
     bool is_multi_extruders() const;
     int  get_extruder_id_by_ams_id(const std::string& ams_id);
     // Orca: the printer preset's extruder index of device extruder extder_id
-    int  get_preset_extruder_index(int extder_id) const { return is_multi_extruders() ? (is_main_extruder_on_left() ? extder_id : 1 - extder_id) : 0; }
+    int  get_preset_extruder_index(int extder_id) const;
 
     /* E3D has extra nozzle flow type info */
     bool has_extra_flow_type{false};
 
-    [[nodiscard]] bool is_nozzle_flow_type_supported() const { return is_enable_np | has_extra_flow_type; };
+    // The device reported a nozzle type that names a flow variant (the "S"/"H" in
+    // HS00/HH00). The NP markers alone are not a capability: some agents fill
+    // cfg/fun/aux/stat as compatibility stubs.
+    bool has_nozzle_flow_type_info{false};
+
+    [[nodiscard]] bool is_nozzle_flow_type_supported() const;
     [[nodiscard]] wxString get_nozzle_replace_url() const;
 
     /*online*/
@@ -805,6 +827,13 @@ public:
     // check_resume_condition()'s rule, which it tells the person in a dialog.
     bool resume_only_at_printer() const;
     int check_resume_condition();
+    bool printer_supports_command(const char* command) const;
+    bool printer_supports_feature(const char* feature) const;
+    bool printer_uses_filament_mapping() const;
+    // The per-tray flow-dynamics K/N records are a Bambu firmware feature. Other
+    // agents have no printer-side calibration to read or write, so the AMS UI must
+    // not offer K/N for them.
+    bool supports_extrusion_cali() const;
     // ams controls
     //int command_ams_switch(int tray_index, int old_temp = 210, int new_temp = 210);
     int command_ams_change_filament(bool load, std::string ams_id, std::string slot_id, int old_temp = 210, int new_temp = 210, std::optional<int> extruder_id = std::nullopt);
@@ -957,6 +986,16 @@ public:
      */
     std::vector<DevAmsTray> vt_slot;
     DevAmsTray parse_vt_tray(nlohmann::json vtray);
+
+    /**
+     * Give every live device extruder an external virtual tray slot (non-Bambu printers only).
+     *
+     * Slots are addressed by VIRTUAL_TRAY_MAIN_ID - extruder_id, so a slot already reported for an
+     * extruder keeps its tray metadata and sparse/out-of-order reports never shift the slot ->
+     * extruder association. Only missing topology slots are added, so the call is idempotent across
+     * refreshes. Bambu keeps its existing fixed pair reported through vir_slot/vt_tray.
+     */
+    void ensure_external_virtual_tray_slots();
 
     /*get ams slot info*/
     bool    contains_tray(const std::string &ams_id, const std::string &tray_id) const;

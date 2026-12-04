@@ -264,6 +264,11 @@ void PrinterAgentPluginCapability::RegisterBindings(pybind11::module_& module)
              "set_on_ssdp_msg_fn() callable with a JSON string holding dev_id, dev_name, dev_ip, dev_type,\n"
              "dev_signal, connect_type and bind_state, plus optional sec_link, ssdp_version and connection_name.\n"
              "Return True on success.")
+        .def("discovers_on_lan", &PrinterAgentPluginCapability::discovers_on_lan,
+             "Optional. Return True when start_discovery() scans the network for printers, so the host\n"
+             "runs it in the background once the plugin is loaded, also while this agent is not the\n"
+             "selected one, unless the user turned it off in Preferences. The default is False: discovery\n"
+             "then runs only while this agent is selected.")
         .def("bind_detect", &PrinterAgentPluginCapability::bind_detect, py::arg("dev_ip"), py::arg("sec_link"),
              py::arg("detect"),
              "Required. Called when the user adds a printer by IP address dev_ip; the host passes\n"
@@ -285,6 +290,9 @@ void PrinterAgentPluginCapability::RegisterBindings(pybind11::module_& module)
              py::arg("update_fn"), py::arg("cancel_fn"),
              "Required. Upload the job to a printer in LAN-only mode and start it. params is a PrintParams; see\n"
              "start_print() for the callables and the return value.")
+        .def("tool_display_order", &PrinterAgentPluginCapability::tool_display_order,
+             py::arg("dev_id"), py::arg("tool_count"),
+             "Device tool IDs in display order, or an empty list when unknown.")
         .def("get_filament_sync_mode", &PrinterAgentPluginCapability::get_filament_sync_mode,
              "Return the FilamentSyncMode saying how the host gets the printer's filament data. The default is\n"
              "FilamentSyncMode.None_.")
