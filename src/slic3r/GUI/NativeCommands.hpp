@@ -15,22 +15,6 @@
 
 namespace Slic3r { namespace GUI {
 
-class Plater;
-
-// A built-in speed-dial command: identity + how to run it. make_action() wraps a value as a thin
-// AppAction for the registry, so this catalog is the single source of truth for the behaviour
-// (runner => an owner method), the presentation (title/group/input), and the tile pictogram
-// (icon = an SVG base name under resources/images, "" for no icon).
-struct NativeCommand
-{
-    std::string key;
-    std::string title; // untranslated English msgid; make_action() translates it for display
-    std::string group; // likewise
-    std::string input; // "percent"/"tab" or "" for immediate run
-    std::string icon;  // SVG base name, or "" to render a blank tile
-    std::function<AppActionRunResult(const std::string& param)> runner;
-};
-
 namespace Ops {
 struct Refusal;
 }
@@ -201,6 +185,8 @@ std::unique_ptr<AppAction> make_action(const NativeCommand& command);
 // command with action_call_args() (CommandCatalog.hpp), for a person's pick and action_run alike. UI thread only.
 std::unique_ptr<AppAction> make_action(const NativeCommand& command, const nlohmann::json& command_action);
 } // namespace NativeCommands
+
+class Plater;
 
 // Switch to the Prepare (3D) panel so object/calibration ops have a live canvas + selection, and
 // the notebook page label matches. A no-op when the 3D panel is already shown. UI thread only.

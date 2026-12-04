@@ -562,6 +562,10 @@ Temp_Calibration_Dlg::Temp_Calibration_Dlg(wxWindow* parent, wxWindowID id, Plat
     m_filament = std::make_unique<CalibFilamentSelector>(this);
     v_sizer->Add(m_filament->sizer(), 0, wxTOP | wxRIGHT | wxLEFT | wxEXPAND, FromDIP(10));
 
+    add_test_description(this, v_sizer,
+                         _L("Finds the best nozzle temperature for this filament. Compare the print against the good and bad examples in "
+                            "the calibration guide."));
+
     // Belt temperature-tower model: Standard (sectioned tower) vs Overhang (engraved
     // inverted-L provini that stress overhang quality per temperature). Only affects
     // belt printers; the upright tower ignores it, so the picker is only shown on
@@ -1360,8 +1364,6 @@ void Input_Shaping_Freq_Test_Dlg::on_start(wxCommandEvent& event) {
             type_selection = 0;
         m_params.shaper_type = shaper_values[static_cast<size_t>(type_selection)];
     }
-
-    m_params.mode = CalibMode::Calib_Input_shaping_freq;
 
     // Set model type based on selection
     m_params.test_model = m_rbModel->GetSelection() == 0 ? 0 : 1; // 0 = Ringing Tower, 1 = Fast Tower

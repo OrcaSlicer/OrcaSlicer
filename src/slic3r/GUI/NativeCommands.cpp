@@ -98,7 +98,17 @@
 namespace Slic3r { namespace GUI {
 
 using nlohmann::json;
-using NativeCommands::refused;
+
+// Switch to the Prepare (3D) panel so object/calibration ops have a live canvas + selection, and
+// the notebook page label matches. A no-op when the 3D panel is already shown.
+void ensure_3d_view(Plater* plater)
+{
+    if (plater && !plater->is_view3D_shown()) {
+        plater->select_view_3D("3D");
+        if (MainFrame* mf = wxGetApp().mainframe; mf)
+            mf->select_tab(TAB_ID_PREPARE);
+    }
+}
 
 namespace {
 
@@ -111,6 +121,17 @@ AppActionRunResult plate_unavailable() { return {AppActionRunResult::Level::Info
 // Object op guard + run: object ops read the Prepare canvas selection, so ensure that view first so
 // a launch from another tab doesn't report a spuriously empty selection.
 AppActionRunResult object_op(Plater* plater, bool (*ok)(Plater*), void (*op)(Plater*))
+{
+    if (!plater)
+        return {AppActionRunResult::Level::Info, _L("Open the 3D view first.")};
+    ensure_3d_view(plater);
+    if (!ok(plater))
+        return {AppActionRunResult::Level::Info, _L("Select an object first.")};
+    op(plater);
+    return {AppActionRunResult::Level::Succeeded};
+}
+
+using NativeCommands::refused;
 
 // The action of `command` that collects a value whose call `args` is: the action's args and the value, under its
 // input_arg (or its input where it has none), and nothing else; nullptr when none is.
