@@ -40228,10 +40228,11 @@ msgid "Spreads the colors over small values, so slight overhangs stand out, whil
 msgstr "将颜色分布在较小的数值区间，使轻微悬垂更加明显，而陡峭的悬垂共用末端的颜色。"
 
 # AI Translated
-#. TRN %1% is the object name; %2% lists the heights of the first unsupported islands in millimetres.
+#. TRN %1% is the object name; %2% lists the heights of the lowest unsupported islands in millimetres, ending in
+#. ", ..." when there are more: it ends the message, with no full stop after it.
 #, boost-format
-msgid "It seems the organic supports of object %1% have parts printed with nothing under them, starting on the layers at Z (mm): %2%. Consider a filled base pattern, such as Rectilinear, instead of a hollow one."
-msgstr "对象 %1% 的有机树支撑似乎有部分区域在下方没有任何结构的情况下打印，起始层的 Z 高度（mm）为：%2%。建议使用带填充的支撑主体图案，例如“直线”，而不是空心图案。"
+msgid "It seems the organic supports of object %1% have parts printed with nothing under them. Consider a filled base pattern, such as Rectilinear, instead of a hollow one. The lowest of them start at Z (mm): %2%"
+msgstr "对象 %1% 的有机树支撑似乎有部分区域在下方没有任何结构的情况下打印。建议使用带填充的支撑主体图案，例如“直线”，而不是空心图案。其中最低部分起始的 Z 高度（mm）：%2%"
 
 # AI Translated
 msgid "Initial Layer Diameter"
