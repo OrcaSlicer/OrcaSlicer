@@ -8,6 +8,41 @@
 
 using namespace Slic3r;
 
+TEST_CASE("An asynchronous handoff merges only into its own project and only once", "[ProductionLedger]")
+{
+    ProductionLedger handoff;
+    handoff.project_id = "origin";
+    handoff.parts = {{"first", "First", 1}, {"second", "Second", 1}};
+    handoff.runs.push_back({"send", "Original plate", "Original printer", "today", "porca_send", "sent",
+                           {{"first", 1, 0, "old placement"}, {"second", 1, 0, "other placement"}}});
+    handoff = ProductionLedger::deserialize(handoff.serialize());
+
+    ProductionLedger other;
+    other.project_id = "other";
+    CHECK_FALSE(other.merge_print_handoff(handoff));
+    CHECK(other.runs.empty());
+
+    ProductionLedger origin;
+    origin.project_id = "origin";
+    origin.revision = 5;
+    origin.parts = {{"first", "First", 4}};
+    REQUIRE(origin.merge_print_handoff(handoff));
+    CHECK(origin.revision == 6);
+    REQUIRE(origin.runs.size() == 1);
+    CHECK(origin.runs.front().plate_name == "Original plate");
+    CHECK(origin.runs.front().printer_name == "Original printer");
+    CHECK(origin.runs.front().parts.front().transform == "old placement");
+    CHECK(origin.required_total() == 5);
+    CHECK(origin.outstanding("second") == 1);
+    CHECK(origin.ready_total() == 0);
+
+    origin.review("send", {{"first", 1}, {"second", 0}}, "later");
+    CHECK_FALSE(origin.merge_print_handoff(handoff));
+    CHECK(origin.revision == 6);
+    CHECK(origin.ready_total() == 1);
+    CHECK(origin.outstanding("second") == 0);
+}
+
 TEST_CASE("Production counts only accepted usable parts", "[ProductionLedger]")
 {
     ProductionLedger ledger;

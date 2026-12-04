@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <map>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -49,6 +51,22 @@ struct ProductionLedger {
     std::vector<ProductionRun> runs;
 
     enum class MarkDoneUndoStatus { Available, PlateChanged, Unavailable };
+
+    // Merge an independently saved handoff without changing targets or reviews
+    // written while the printer was receiving the job.
+    bool merge_print_handoff(ProductionLedger handoff)
+    {
+        if (project_id.empty() || handoff.project_id != project_id || handoff.runs.size() != 1) return false;
+        auto& run = handoff.runs.front();
+        if (run.source != "porca_send" || run.state != "sent" || run.parts.empty() || !run.reviews.empty() ||
+            std::any_of(runs.begin(), runs.end(), [&](const ProductionRun& existing) { return existing.id == run.id; }))
+            return false;
+        for (auto& part : handoff.parts)
+            if (!find(part.key)) parts.push_back(std::move(part));
+        runs.push_back(std::move(run));
+        ++revision;
+        return true;
+    }
 
     static bool same_plate_parts(const std::vector<ProductionRunPart>& a,
                                  const std::vector<ProductionRunPart>& b)
@@ -119,6 +137,47 @@ struct ProductionLedger {
             for (const ProductionRunPart& part : run.reviews.empty() ? run.parts : run.reviews.back().parts)
                 if (part.key == key) count += part.accepted;
         return count;
+    }
+
+    // A missing terminal device event is not evidence of failure. Keep these
+    // quantities reserved until a person reviews the attempt.
+    int outstanding(const std::string& key) const
+    {
+        int count = 0;
+        for (const ProductionRun& run : runs)
+            if ((run.state == "sent" || run.state == "printing") && run.reviews.empty())
+                for (const ProductionRunPart& part : run.parts)
+                    if (part.key == key) count += part.printed;
+        return count;
+    }
+
+    int remaining(const std::string& key) const
+    {
+        const auto it = std::find_if(parts.begin(), parts.end(),
+            [&](const ProductionPart& part) { return part.key == key; });
+        return it == parts.end() ? 0 : std::max(0, it->required - accepted(key) - outstanding(key));
+    }
+
+    // A complete review prevents an omitted part from silently losing an
+    // earlier acceptance. Validation precedes the single history append.
+    void review(const std::string& run_id, const std::map<std::string, int>& quantities,
+                const std::string& now)
+    {
+        auto run = std::find_if(runs.begin(), runs.end(),
+            [&](const ProductionRun& item) { return item.id == run_id; });
+        if (run == runs.end() || quantities.size() != run->parts.size())
+            throw std::invalid_argument("Review every part in this print.");
+        ProductionReview result{now, run->parts};
+        bool any_accepted = false;
+        for (ProductionRunPart& part : result.parts) {
+            const auto quantity = quantities.find(part.key);
+            if (quantity == quantities.end() || quantity->second < 0 || quantity->second > part.printed)
+                throw std::invalid_argument("Usable quantities must be between zero and the quantity printed.");
+            part.accepted = quantity->second;
+            any_accepted |= part.accepted > 0;
+        }
+        run->reviews.push_back(std::move(result));
+        run->state = any_accepted ? "accepted" : "failed";
     }
 
     int required_total() const

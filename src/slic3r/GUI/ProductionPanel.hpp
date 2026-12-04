@@ -2,6 +2,7 @@
 
 #include <wx/panel.h>
 #include <wx/bitmap.h>
+#include <functional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -23,8 +24,15 @@ public:
     // Rebuilds the view when the record, the plates or the model changed since
     // it was last shown. Never changes the project.
     void refresh();
+    static void mark_plate_done(Plater& plater, int plate_index);
     static void record_sent(int plate_index, const std::string& printer_name);
-    static void restore_journal();
+    static std::function<void()> capture_print_host_start(Plater& plater, int plate_index, std::string printer_name);
+    static bool restore_journal(Plater& plater);
+    // UI-thread plugin bridge. Updates compare the project and revision from
+    // the snapshot before writing through the ordinary recovery journal.
+    static void prepare_arrangement(Plater& plater);
+    static std::string planner_snapshot();
+    static void planner_update(const std::string& request);
 
 private:
     // A card waiting for its preview; rendered one per idle pass after the view is shown.
@@ -47,7 +55,6 @@ private:
     void start_production();
     void count_parts();
     void record_print(int plate_index);
-    void mark_plate_done(int plate_index);
     void undo_mark_plate_done(const std::string& run_id);
     void review_run(const std::string& run_id);
 };
