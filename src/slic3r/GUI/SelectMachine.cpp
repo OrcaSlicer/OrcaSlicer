@@ -7065,13 +7065,13 @@ static void _set_printer_icons(DropDown::Item& item, const std::string& printer_
 {
     try
     {
-        item.icon = create_scaled_bitmap("printer_preview_" + printer_type, win, 32);
+        item.icon          = create_scaled_bitmap("printer_preview_" + printer_type, win, 32);
         item.icon_textctrl = create_scaled_bitmap("printer_preview_" + printer_type, win, 52);
     }
     catch (const std::exception&)
-    {
-        item.icon = create_scaled_bitmap("printer_preview_BL-P001", win, 32);
-        item.icon_textctrl = create_scaled_bitmap("printer_preview_BL-P001", win, 52);
+    {   // use placeholder image for all brands when printer cover not found
+        item.icon          = create_scaled_bitmap("printer_placeholder", win, 32); 
+        item.icon_textctrl = create_scaled_bitmap("printer_placeholder", win, 52);
     }
 }
 
