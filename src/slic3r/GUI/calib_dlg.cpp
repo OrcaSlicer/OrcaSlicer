@@ -812,7 +812,9 @@ TransmissionDistance_Test_Dlg::TransmissionDistance_Test_Dlg(wxWindow *parent, w
     const wxString test_str      = _L("Filament to measure") + ": ";
     const wxString substrate_str = _L("Printed over") + ": ";
     const wxString steps_str     = _L("Steps") + ": ";
-    const int      text_max      = GetTextMax(this, std::vector<wxString>{ test_str, substrate_str, steps_str });
+    const wxString layer_str     = _L("Layer height") + ": ";
+    const wxString first_str     = _L("First layer height") + ": ";
+    const int      text_max      = GetTextMax(this, std::vector<wxString>{ test_str, substrate_str, steps_str, layer_str, first_str });
 
     auto st_size = wxSize(text_max, -1);
     auto ti_size = FromDIP(wxSize(200, -1));
@@ -871,16 +873,20 @@ TransmissionDistance_Test_Dlg::TransmissionDistance_Test_Dlg(wxWindow *parent, w
     m_siSteps = new SpinInput(this, "16", "", wxDefaultPosition, FromDIP(wxSize(120, -1)), 0, 4, 60, 16);
     labelled_row(steps_str, m_siSteps);
 
-    // The steps are layers, so the test is only readable at the layer height it was built for. Shown
-    // rather than offered: it comes from the print profile, and changing it here would print a
-    // staircase whose steps are not the ones the reading is turned into a number with.
+    // The steps are layers, so the reading is turned into a TD with the layer height the wedge was
+    // printed at - which is why it is set here and then forced on the plate, rather than left to the
+    // profile. The profile's are offered. The first layer has its own: it only goes into the base under
+    // the steps, so it can be as thick as the bed needs without changing a step.
     const DynamicPrintConfig &print_config = wxGetApp().preset_bundle->prints.get_edited_preset().config;
-    if (print_config.has("layer_height"))
-        m_layer_height_mm = float(print_config.opt_float("layer_height"));
-    auto *height_text = new wxStaticText(this, wxID_ANY,
-                                         wxString::Format(_L("Printed at %.3f mm layers, from the print profile."),
-                                                          m_layer_height_mm));
-    settings_sizer->Add(height_text, 0, wxALL, FromDIP(5));
+    const double layer_height = print_config.has("layer_height") ? print_config.opt_float("layer_height") : 0.08;
+    const double first_layer  = print_config.has("initial_layer_print_height") ? print_config.opt_float("initial_layer_print_height") :
+                                                                                 layer_height;
+    m_tiLayerHeight = new TextInput(this, wxString::Format("%.3g", layer_height), "mm", "", wxDefaultPosition, ti_size);
+    m_tiLayerHeight->GetTextCtrl()->SetValidator(wxTextValidator(wxFILTER_NUMERIC));
+    labelled_row(layer_str, m_tiLayerHeight);
+    m_tiFirstLayer = new TextInput(this, wxString::Format("%.3g", first_layer), "mm", "", wxDefaultPosition, ti_size);
+    m_tiFirstLayer->GetTextCtrl()->SetValidator(wxTextValidator(wxFILTER_NUMERIC));
+    labelled_row(first_str, m_tiFirstLayer);
 
     v_sizer->Add(settings_sizer, 0, wxTOP | wxRIGHT | wxLEFT | wxEXPAND, FromDIP(10));
     v_sizer->AddSpacer(FromDIP(5));
@@ -917,9 +923,17 @@ void TransmissionDistance_Test_Dlg::on_start(wxCommandEvent &event)
         return;
     }
 
+    double layer_height = 0., first_layer = 0.;
+    if (!m_tiLayerHeight->GetTextCtrl()->GetValue().ToDouble(&layer_height) || layer_height < 0.01 || layer_height > 1. ||
+        !m_tiFirstLayer->GetTextCtrl()->GetValue().ToDouble(&first_layer) || first_layer < 0.01 || first_layer > 1.) {
+        MessageDialog(nullptr, _L("Please enter layer heights between 0.01 and 1 mm."), wxEmptyString, wxICON_WARNING | wxOK).ShowModal();
+        return;
+    }
+
     ChromaWedge wedge;
     wedge.steps           = m_siSteps->GetValue();
-    wedge.layer_height_mm = m_layer_height_mm;
+    wedge.layer_height_mm = float(layer_height);
+    wedge.first_layer_mm  = float(first_layer);
     m_plater->calib_transmission_distance(wedge, substrate, test);
     EndModal(wxID_OK);
 }

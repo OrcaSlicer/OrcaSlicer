@@ -18415,6 +18415,24 @@ void Plater::_calib_temp_belt_sectioned(const Calib_Params& params, double belt_
     p->background_process.fff_print()->set_calib_params(params);
 }
 
+// What every ChromaStack test plate is printed with, on the object so the user's profile is left alone.
+// The layers its heights are counted in, and solid fill whose lines run the same way on every layer:
+// the tiles are read by their colour, and a pattern that turns each layer makes neighbouring tiles
+// (whose tops are on different layers) shine differently and look like different colours.
+static void set_chroma_test_print(ModelObject &obj, double layer_height, double first_layer_height)
+{
+    obj.config.set_key_value("layer_height", new ConfigOptionFloat(layer_height));
+    obj.config.set_key_value("initial_layer_print_height", new ConfigOptionFloat(first_layer_height));
+    obj.config.set_key_value("sparse_infill_density", new ConfigOptionPercent(100));
+    for (const char *key : { "sparse_infill_pattern", "internal_solid_infill_pattern", "top_surface_pattern", "bottom_surface_pattern" })
+        obj.config.set_key_value(key, new ConfigOptionEnum<InfillPattern>(ipAlignedRectilinear));
+    // One direction for the sparse fill and the solid one, so the 100% fill and the surfaces agree.
+    obj.config.set_key_value("infill_direction", new ConfigOptionFloat(45.));
+    obj.config.set_key_value("solid_infill_direction", new ConfigOptionFloat(45.));
+    obj.config.set_key_value("sparse_infill_rotate_template", new ConfigOptionString(""));
+    obj.config.set_key_value("solid_infill_rotate_template", new ConfigOptionString(""));
+}
+
 void Plater::calib_transmission_distance(const ChromaWedge &wedge, int substrate, int test)
 {
     const auto name = _L("Transmission distance test");
@@ -18445,10 +18463,10 @@ void Plater::calib_transmission_distance(const ChromaWedge &wedge, int substrate
     ModelObject *obj = model().objects.front();
     obj->name        = into_u8(name);
 
-    // The print has to be made of the layers the steps are counted in, first layer included: a thicker
-    // first layer would make every step a different thickness from the one it is read as.
-    obj->config.set_key_value("layer_height", new ConfigOptionFloat(double(wedge.layer_height_mm)));
-    obj->config.set_key_value("initial_layer_print_height", new ConfigOptionFloat(double(wedge.layer_height_mm)));
+    // The print has to be made of the layers the steps are counted in. The first layer may be its own
+    // height: it is inside the base, so it moves every step up by the same amount and thickens none.
+    set_chroma_test_print(*obj, double(wedge.layer_height_mm),
+                          double(wedge.first_layer_mm > 0.f ? wedge.first_layer_mm : wedge.layer_height_mm));
 
     // The base in one filament and the staircase in the other, which is the whole of the test: what is
     // being looked for is the step where the base below stops showing through.
@@ -18497,8 +18515,7 @@ void Plater::calib_chroma_palette(const ChromaStack &stack)
     // Every tile is a whole number of the stack's layers above the slab, first layer included, as on
     // the transmission distance wedge.
     const double h = double(chart_stack.layer_height_mm);
-    obj->config.set_key_value("layer_height", new ConfigOptionFloat(h));
-    obj->config.set_key_value("initial_layer_print_height", new ConfigOptionFloat(h));
+    set_chroma_test_print(*obj, h, h);
 
     // The stack's own swaps, so each tile prints in the filaments a picture would at that height.
     obj->layer_config_ranges.clear();
@@ -18551,8 +18568,7 @@ void Plater::calib_chroma_combinations(const std::vector<ChromaFilament> &filame
     obj->name        = into_u8(name);
 
     const double h = double(chart.layer_height_mm);
-    obj->config.set_key_value("layer_height", new ConfigOptionFloat(h));
-    obj->config.set_key_value("initial_layer_print_height", new ConfigOptionFloat(h));
+    set_chroma_test_print(*obj, h, h);
     for (ModelVolume *volume : obj->volumes)
         if (const auto it = filament_of.find(volume->name); it != filament_of.end())
             volume->config.set_key_value("extruder", new ConfigOptionInt(it->second + 1));

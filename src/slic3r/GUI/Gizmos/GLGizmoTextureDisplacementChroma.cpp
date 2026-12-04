@@ -1962,18 +1962,22 @@ void GLGizmoTextureDisplacement::chroma_make_flat_tile(int slot)
     // holding a volume that is gone; replacing its mesh is the same operation a bake already does to
     // it, and the paint and the layers go with the picture they described.
     // The filament swaps the terraced plate wrote are height ranges on the object, and a range's
-    // extruder overrides a part's. Left in place they would print every part of the tile in the
-    // band of its height, which is the terraced plate's colouring and not the tile's. Only ranges
-    // this stack wrote are touched; the layer height they carry stays, since the parts are cut at it.
-    if (!mo->layer_config_ranges.empty() &&
-        chroma_ranges_signature(mo->layer_config_ranges) == layer.chroma.applied_ranges) {
+    // extruder overrides a part's. Left in place they would print every part of the tile in the band of
+    // its height, which is the terraced plate's colouring and not the tile's - a flat slab in stripes.
+    // So every range's extruder goes, not only ranges this stack can recognise as its own: a stale
+    // signature or a hand-edited range would otherwise quietly undo the tile. The layer height the
+    // ranges carry stays, since the parts are cut at it, and the note below says when other ranges went.
+    const int obj_idx       = m_parent.get_selection().get_object_idx();
+    bool      foreign_swaps = false;
+    if (!mo->layer_config_ranges.empty()) {
+        const bool ours = chroma_ranges_signature(mo->layer_config_ranges) == layer.chroma.applied_ranges;
         for (auto &range : mo->layer_config_ranges)
-            range.second.erase("extruder");
-        if (ObjectList *list = wxGetApp().obj_list(); list != nullptr) {
-            const int obj_idx = m_parent.get_selection().get_object_idx();
-            if (obj_idx >= 0)
-                list->rebuild_layer_ranges(obj_idx);
-        }
+            if (range.second.has("extruder")) {
+                foreign_swaps = foreign_swaps || !ours;
+                range.second.erase("extruder");
+            }
+        if (ObjectList *list = wxGetApp().obj_list(); list != nullptr && obj_idx >= 0)
+            list->rebuild_layer_ranges(obj_idx);
     }
 
     for (int i = 0; i < TEXTURE_DISPLACEMENT_MAX_LAYERS; ++i)
@@ -2001,7 +2005,13 @@ void GLGizmoTextureDisplacement::chroma_make_flat_tile(int slot)
     // The gizmo's own state is built from a volume that has just become a different mesh with no
     // texture layers on it, so it is rebuilt before anything draws from it again.
     update_from_model_object(false);
-    plater->update();
+    // The new parts into the object list, where their filaments can be seen and changed.
+    if (ObjectList *list = wxGetApp().obj_list(); list != nullptr && obj_idx >= 0)
+        list->add_volumes_to_object_in_list(size_t(obj_idx));
+    if (obj_idx >= 0)
+        plater->changed_object(obj_idx);
+    else
+        plater->update();
     m_parent.reload_scene(true);
     m_parent.set_as_dirty();
 
@@ -2018,6 +2028,9 @@ void GLGizmoTextureDisplacement::chroma_make_flat_tile(int slot)
                                 "is, and prints in the backing's own filament %2% - so the tile needs no filament "
                                 "the stack was not already using."),
                            fill_name, fill_filament + 1));
+    if (foreign_swaps)
+        note += "\n\n" + _u8L("The object's height ranges had filament changes that this picture did not make. "
+                              "They were removed, since they would print every part in the filament of its height.");
     if (pieces.frame_omitted)
         note += "\n\n" + _u8L("The plate's frame was left out: a swept moulding is not a height map and cannot be "
                               "split this way. Set the frame's width to zero to print the tile without one.");
@@ -4095,74 +4108,148 @@ void GLGizmoTextureDisplacement::render_chroma_card(TextureDisplacementLayer &la
         dl->AddRect(top, ImVec2(top.x + row_w, ImGui::GetCursorScreenPos().y - style.ItemSpacing.y),
                     ImGui::GetColorU32(ImGuiCol_Separator), style.FrameRounding);
 
-        // ---- Test prints of the palette ----
+        // ---- Test prints ----
         //
-        // What the filaments really print, as tiles to hold against the card: every height of this stack,
-        // and every pair of the project's filaments. Both open as a new project, as the wedge does.
+        // What the filaments really print, to hold against the card: a framed list of the three test
+        // plates, each a name, what it will make, and its own button, so the three read as one choice of
+        // which question to ask the printer. Each replaces the project, as every calibration does.
         ImGui::Dummy(ImVec2(1.f, gap_s));
         heading(_L("Test prints"), std::string(), card_pad);
         {
-            const int tiles = layer.chroma.relief_layers() + 1;
-            m_imgui->disabled_begin(layer.chroma.bands.empty() || layer.chroma.relief_layers() <= 0);
-            if (m_imgui->button(_L("Print every color of this stack"))) {
-                // After this frame: the new project frees the volume `layer` lives in.
-                const ChromaStack stack = layer.chroma;
-                wxGetApp().CallAfter([stack]() {
-                    if (Plater *plater = wxGetApp().plater(); plater != nullptr)
-                        plater->calib_chroma_palette(stack);
-                });
-            }
-            m_imgui->disabled_end();
-            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-                panel_tooltip(Slic3r::format(into_u8(_L_PLURAL("Replaces what is on the plate with %1% tile, one per "
-                                                               "height of this stack, printed with its filament swaps. "
-                                                               "Each tile is a square of the color ramp above, so the "
-                                                               "print can be held against the prediction.",
-                                                               "Replaces what is on the plate with %1% tiles, one per "
-                                                               "height of this stack, printed with its filament swaps. "
-                                                               "Each tile is a square of the color ramp above, so the "
-                                                               "print can be held against the prediction.",
-                                                               tiles)),
-                                             tiles));
-
+            const float  tpad   = std::round(m_imgui->scaled(0.35f));
+            const ImVec2 ttop   = ImGui::GetCursorScreenPos();
+            const float  tin_w  = row_w - 2.f * tpad;
+            const float  btn_w  = m_imgui->scaled(5.f);
             const std::vector<ChromaFilament> loaded = chroma_filaments();
             const int                         n      = int(loaded.size());
-            ImGui::AlignTextToFramePadding();
-            ImGui::TextUnformatted(_u8L("Layers per pair").c_str());
-            ImGui::SameLine(0.f, gap_s);
-            ImGui::SetNextItemWidth(m_imgui->scaled(3.4f));
-            if (ImGui::InputInt("##hf_combo_steps", &m_chroma_combo_steps, 0, 0))
-                m_chroma_combo_steps = std::clamp(m_chroma_combo_steps, 1, 30);
-            if (ImGui::IsItemHovered())
-                panel_tooltip(_u8L("How many thicknesses of each filament over each other one, one layer apart."));
-            const int combos = n * (n - 1) * m_chroma_combo_steps;
-            m_imgui->disabled_begin(n < 2);
-            if (m_imgui->button(_L("Print every pair of my filaments"))) {
-                ChromaComboChart chart;
-                chart.steps           = m_chroma_combo_steps;
-                chart.layer_height_mm = layer.chroma.layer_height_mm;
-                wxGetApp().CallAfter([loaded, chart]() {
-                    if (Plater *plater = wxGetApp().plater(); plater != nullptr)
-                        plater->calib_chroma_combinations(loaded, chart);
-                });
+            ImGui::Dummy(ImVec2(1.f, tpad));
+            ImGui::Indent(tpad);
+            const float tx0 = ImGui::GetCursorPosX();
+            // One entry: its name, and under it in grey what it will make; the button at the right of the
+            // name. Returns whether the button was pressed.
+            const auto entry = [&](const char *id, const std::string &name, const std::string &summary, bool enabled,
+                                   const std::string &tip) {
+                ImGui::PushID(id);
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextUnformatted(name.c_str());
+                ImGui::SameLine();
+                ImGui::SetCursorPosX(tx0 + tin_w - btn_w);
+                m_imgui->disabled_begin(!enabled);
+                const bool pressed = ImGui::Button(_u8L_CONTEXT("Create", "ChromaStack test print").c_str(), ImVec2(btn_w, 0.f));
+                m_imgui->disabled_end();
+                if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                    panel_tooltip(tip);
+                ImGui::PushTextWrapPos(tx0 + tin_w);
+                ImGui::TextDisabled("%s", summary.c_str());
+                ImGui::PopTextWrapPos();
+                ImGui::PopID();
+                return pressed && enabled;
+            };
+            const auto divider = [&]() {
+                ImGui::Dummy(ImVec2(1.f, gap_s));
+                const ImVec2 p = ImGui::GetCursorScreenPos();
+                dl->AddLine(ImVec2(p.x, p.y), ImVec2(p.x + tin_w, p.y), ImGui::GetColorU32(ImGuiCol_Separator, 0.6f));
+                ImGui::Dummy(ImVec2(1.f, gap_s));
+            };
+
+            // Every colour of this stack.
+            {
+                const int  tiles = layer.chroma.relief_layers() + 1;
+                const bool ok    = !layer.chroma.bands.empty() && layer.chroma.relief_layers() > 0;
+                if (entry("palette", _u8L("Every color of this stack"),
+                          Slic3r::format(into_u8(_L_PLURAL("%1% tile at %2$.2f mm layers, one per height, printed with "
+                                                           "this stack's filament swaps.",
+                                                           "%1% tiles at %2$.2f mm layers, one per height, printed with "
+                                                           "this stack's filament swaps.",
+                                                           tiles)),
+                                         tiles, layer.chroma.layer_height_mm),
+                          ok,
+                          _u8L("Each tile is one square of the color ramp above, so the print can be held against "
+                               "the prediction."))) {
+                    // After this frame: the new project frees the volume `layer` lives in.
+                    const ChromaStack stack = layer.chroma;
+                    wxGetApp().CallAfter([stack]() {
+                        if (Plater *plater = wxGetApp().plater(); plater != nullptr)
+                            plater->calib_chroma_palette(stack);
+                    });
+                }
             }
-            m_imgui->disabled_end();
-            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-                panel_tooltip(n < 2 ? _u8L("Needs at least two filaments in the project.") :
-                                      Slic3r::format(into_u8(_L_PLURAL("Replaces what is on the plate with %1% tile: each "
-                                                                       "filament as the base, every other one over it at "
-                                                                       "one layer and up. It shows which order of the "
-                                                                       "filaments gives which colors. Tiles on one layer "
-                                                                       "are in different filaments, so it needs a printer "
-                                                                       "that changes filament within a layer.",
-                                                                       "Replaces what is on the plate with %1% tiles: each "
-                                                                       "filament as the base, every other one over it at "
-                                                                       "one layer and up. It shows which order of the "
-                                                                       "filaments gives which colors. Tiles on one layer "
-                                                                       "are in different filaments, so it needs a printer "
-                                                                       "that changes filament within a layer.",
-                                                                       combos)),
-                                                     combos));
+            divider();
+
+            // Every pair of the loaded filaments.
+            {
+                const int combos = n * (n - 1) * m_chroma_combo_steps;
+                const std::string summary =
+                    n < 2 ? _u8L("Needs at least two filaments in the project.") :
+                            Slic3r::format(into_u8(_L_PLURAL("%1% tile: each filament as the base, every other one over "
+                                                             "it, one layer and up.",
+                                                             "%1% tiles: each filament as the base, every other one over "
+                                                             "it, one layer and up.",
+                                                             combos)),
+                                           combos);
+                const bool pressed = entry("pairs", _u8L("Every pair of filaments"), summary, n >= 2,
+                                           _u8L("Shows which order of the filaments gives which colors. Tiles on one "
+                                                "layer are in different filaments, so it needs a printer that changes "
+                                                "filament within a layer."));
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextUnformatted(_u8L("Layers per pair").c_str());
+                ImGui::SameLine(0.f, gap_s);
+                ImGui::SetNextItemWidth(m_imgui->scaled(3.4f));
+                if (ImGui::InputInt("##hf_combo_steps", &m_chroma_combo_steps, 0, 0))
+                    m_chroma_combo_steps = std::clamp(m_chroma_combo_steps, 1, 30);
+                if (ImGui::IsItemHovered())
+                    panel_tooltip(_u8L("How many thicknesses of each filament over each other one, one layer apart."));
+                if (pressed) {
+                    ChromaComboChart chart;
+                    chart.steps           = m_chroma_combo_steps;
+                    chart.layer_height_mm = layer.chroma.layer_height_mm;
+                    wxGetApp().CallAfter([loaded, chart]() {
+                        if (Plater *plater = wxGetApp().plater(); plater != nullptr)
+                            plater->calib_chroma_combinations(loaded, chart);
+                    });
+                }
+            }
+            divider();
+
+            // The transmission distance of one filament. Its window lives with the bands, on Colors, so
+            // the button goes there and opens it for the chosen band.
+            {
+                int &pick = m_chroma_test_band;
+                if (pick < 0 || size_t(pick) >= layer.chroma.bands.size())
+                    pick = 0;
+                const bool ok = !layer.chroma.bands.empty() && n >= 2;
+                if (entry("td", _u8L("Transmission distance"),
+                          _u8L("A staircase of one filament over another. Read the step where the one underneath stops "
+                               "showing through, by eye or from a photo."),
+                          ok,
+                          _u8L("Opens the measurement for the chosen filament, beside its row in Colors."))) {
+                    chroma_begin_measure(layer, pick, loaded);
+                    chroma_set_step(layer, ChromaStepColors);
+                }
+                if (!layer.chroma.bands.empty()) {
+                    ImGui::AlignTextToFramePadding();
+                    ImGui::TextUnformatted(_u8L("Filament").c_str());
+                    ImGui::SameLine(0.f, gap_s);
+                    ImGui::SetNextItemWidth(std::max(m_imgui->scaled(6.f), tx0 + tin_w - ImGui::GetCursorPosX()));
+                    push_panel_combo_style(m_parent.get_scale());
+                    if (ImGui::BeginCombo("##hf_test_band",
+                                          chroma_filament_label(layer.chroma.bands[size_t(pick)].filament).c_str())) {
+                        for (size_t bi = 0; bi < layer.chroma.bands.size(); ++bi) {
+                            ImGui::PushID(int(bi));
+                            if (ImGui::Selectable(chroma_filament_label(layer.chroma.bands[bi].filament).c_str(), int(bi) == pick))
+                                pick = int(bi);
+                            ImGui::PopID();
+                        }
+                        ImGui::EndCombo();
+                    }
+                    pop_panel_combo_style();
+                }
+            }
+
+            ImGui::Unindent(tpad);
+            ImGui::Dummy(ImVec2(1.f, tpad - style.ItemSpacing.y));
+            dl->AddRect(ttop, ImVec2(ttop.x + row_w, ImGui::GetCursorScreenPos().y - style.ItemSpacing.y),
+                        ImGui::GetColorU32(ImGuiCol_Separator), style.FrameRounding);
         }
     }
 
@@ -4503,22 +4590,7 @@ void GLGizmoTextureDisplacement::render_chroma_card(TextureDisplacementLayer &la
                     ImGui::SameLine(0.f, gap_s);
                     // TRN A button: measure this filament's transmission distance. A verb, unlike the Measure tool.
                     if (ImGui::Button(_u8L_CONTEXT("Measure", "ChromaStack transmission distance").c_str())) {
-                        m_chroma_wedge_step = 0;
-                        if (m_chroma_wedge_substrate < 0 || m_chroma_wedge_substrate == band.filament.filament) {
-                            // The darkest other filament shows through a pale staircase best.
-                            float darkest = 2.f;
-                            for (const ChromaFilament &f : loaded)
-                                if (f.filament != band.filament.filament) {
-                                    const float lum = chroma_luma(f.color);
-                                    if (lum < darkest) {
-                                        darkest                  = lum;
-                                        m_chroma_wedge_substrate = f.filament;
-                                    }
-                                }
-                        }
-                        m_chroma_measure_slot      = layer.slot;
-                        m_chroma_measure_band      = int(bi);
-                        m_chroma_measure_appearing = true;
+                        chroma_begin_measure(layer, int(bi), loaded);
                     }
                     if (ImGui::IsItemHovered())
                         panel_tooltip(_u8L("Measure this filament's transmission distance by printing a step wedge: a "
@@ -4617,11 +4689,40 @@ void GLGizmoTextureDisplacement::render_chroma_card(TextureDisplacementLayer &la
                         panel_tooltip(_u8L("How many thicknesses the staircase offers, one layer apart. Sixteen covers "
                                            "every filament that is any use for this at a fine layer height."));
 
-                    m_imgui->disabled_begin(m_chroma_wedge_substrate < 0);
-                    if (m_imgui->button(_L("Create test plate"))) {
+                    // The heights it is printed at. The steps are counted in the layer height, so the
+                    // reading below is turned into a TD with it; the first layer only thickens the base.
+                    ImGui::Dummy(ImVec2(1.f, gap_s));
+                    ImGui::AlignTextToFramePadding();
+                    ImGui::TextUnformatted(_u8L("Layer height").c_str());
+                    ImGui::SameLine(0.f, gap_s);
+                    ImGui::SetNextItemWidth(m_imgui->scaled(4.f));
+                    if (ImGui::InputFloat("##hf_wedge_h", &m_chroma_wedge_layer_mm, 0.f, 0.f, "%.2f mm"))
+                        m_chroma_wedge_layer_mm = std::clamp(m_chroma_wedge_layer_mm, 0.02f, 0.6f);
+                    if (ImGui::IsItemHovered())
+                        panel_tooltip(_u8L("What each step adds. The step read off the print is turned into a "
+                                           "transmission distance with it, so the plate is printed at exactly this."));
+                    ImGui::SameLine(0.f, 2.f * gap_s);
+                    ImGui::AlignTextToFramePadding();
+                    ImGui::TextUnformatted(_u8L("First layer height").c_str());
+                    ImGui::SameLine(0.f, gap_s);
+                    ImGui::SetNextItemWidth(m_imgui->scaled(4.f));
+                    if (ImGui::InputFloat("##hf_wedge_first", &m_chroma_wedge_first_mm, 0.f, 0.f, "%.2f mm"))
+                        m_chroma_wedge_first_mm = std::clamp(m_chroma_wedge_first_mm, 0.02f, 1.f);
+                    if (ImGui::IsItemHovered())
+                        panel_tooltip(_u8L("The first layer goes into the base under the staircase, so it can be as "
+                                           "thick as the bed needs without changing any step."));
+                    const auto make_wedge = [this]() {
                         ChromaWedge wedge;
                         wedge.steps           = m_chroma_wedge_steps;
-                        wedge.layer_height_mm = layer.chroma.layer_height_mm;
+                        wedge.layer_height_mm = m_chroma_wedge_layer_mm;
+                        wedge.first_layer_mm  = m_chroma_wedge_first_mm;
+                        return wedge;
+                    };
+
+                    ImGui::Dummy(ImVec2(1.f, gap_s));
+                    m_imgui->disabled_begin(m_chroma_wedge_substrate < 0);
+                    if (m_imgui->button(_L("Create test plate"))) {
+                        const ChromaWedge wedge = make_wedge();
                         // After this frame, not during it. The test plate replaces the project, which frees
                         // the volume that `layer` and `band` point into, and the rest of the panel then
                         // draws from freed memory.
@@ -4648,7 +4749,7 @@ void GLGizmoTextureDisplacement::render_chroma_card(TextureDisplacementLayer &la
                     if (ImGui::IsItemHovered())
                         panel_tooltip(_u8L("The first step at which the filament underneath stopped showing through. "
                                            "Every fifth step is widened so it can be counted in fives."));
-                    const float measured_td = chroma_td_from_step(m_chroma_wedge_step, layer.chroma.layer_height_mm);
+                    const float measured_td = chroma_td_from_step(m_chroma_wedge_step, m_chroma_wedge_layer_mm);
                     ImGui::SameLine(0.f, 2.f * gap_s);
                     ImGui::AlignTextToFramePadding();
                     if (measured_td > 0.f)
@@ -4671,9 +4772,7 @@ void GLGizmoTextureDisplacement::render_chroma_card(TextureDisplacementLayer &la
                     // numbers rather than by eye, and the filament's real color comes with it.
                     m_imgui->disabled_begin(m_chroma_wedge_substrate < 0);
                     if (m_imgui->button(_L("Measure from a photo"))) {
-                        ChromaWedge wedge;
-                        wedge.steps           = m_chroma_wedge_steps;
-                        wedge.layer_height_mm = layer.chroma.layer_height_mm;
+                        const ChromaWedge wedge = make_wedge();
                         ChromaFilament base;
                         for (const ChromaFilament &f : loaded)
                             if (f.filament == m_chroma_wedge_substrate)
@@ -5115,6 +5214,38 @@ void GLGizmoTextureDisplacement::render_chroma_layer_slider(TextureDisplacementL
                                               name.empty() ? Slic3r::format(_u8L("filament %1%"), layer.chroma.bands[band].filament.filament + 1) :
                                                              name))
                                   .c_str());
+}
+
+// Opens the transmission distance window for one band: the darkest other loaded filament as the base,
+// which a pale staircase shows through best, and the stack's layer height with the profile's first layer.
+void GLGizmoTextureDisplacement::chroma_begin_measure(const TextureDisplacementLayer &layer, int band,
+                                                      const std::vector<ChromaFilament> &loaded)
+{
+    if (band < 0 || size_t(band) >= layer.chroma.bands.size())
+        return;
+    const int measured  = layer.chroma.bands[size_t(band)].filament.filament;
+    m_chroma_wedge_step = 0;
+    if (m_chroma_wedge_substrate < 0 || m_chroma_wedge_substrate == measured) {
+        float darkest = 2.f;
+        for (const ChromaFilament &f : loaded)
+            if (f.filament != measured) {
+                const float lum = chroma_luma(f.color);
+                if (lum < darkest) {
+                    darkest                  = lum;
+                    m_chroma_wedge_substrate = f.filament;
+                }
+            }
+    }
+    m_chroma_wedge_layer_mm = layer.chroma.layer_height_mm;
+    m_chroma_wedge_first_mm = layer.chroma.layer_height_mm;
+    if (const PresetBundle *bundle = wxGetApp().preset_bundle; bundle != nullptr) {
+        const DynamicPrintConfig &print = bundle->prints.get_edited_preset().config;
+        if (print.has("initial_layer_print_height"))
+            m_chroma_wedge_first_mm = float(print.opt_float("initial_layer_print_height"));
+    }
+    m_chroma_measure_slot      = layer.slot;
+    m_chroma_measure_band      = band;
+    m_chroma_measure_appearing = true;
 }
 
 void GLGizmoTextureDisplacement::chroma_set_step(TextureDisplacementLayer &layer, int step)

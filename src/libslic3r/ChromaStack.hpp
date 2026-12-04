@@ -1,6 +1,7 @@
 #ifndef slic3r_ChromaStack_hpp_
 #define slic3r_ChromaStack_hpp_
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -1266,8 +1267,16 @@ struct ChromaWedge
     // Every fifth step is widened by this much, so the step a user is looking at can be counted
     // without counting every step up to it.
     float tick_mm         = 5.f;
+    // The first layer's own height, which the printer may need thicker than the rest to stick. It only
+    // goes into the base, so every step is still a whole number of layer_height_mm over it. 0 prints the
+    // first layer at layer_height_mm like the others.
+    float first_layer_mm  = 0.f;
 
-    float base_height_mm() const { return float(base_layers) * layer_height_mm; }
+    float base_height_mm() const
+    {
+        const int layers = std::max(1, base_layers);
+        return first_layer_mm > 0.f ? first_layer_mm + float(layers - 1) * layer_height_mm : float(layers) * layer_height_mm;
+    }
 };
 
 // The frame's cross-section, swept around the outline to make the band between the plate's edge and

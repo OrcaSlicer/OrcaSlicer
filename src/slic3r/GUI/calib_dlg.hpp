@@ -238,7 +238,8 @@ protected:
     ComboBox  *m_cbTest      = nullptr; // the filament being measured
     ComboBox  *m_cbSubstrate = nullptr; // the one it is printed over
     SpinInput *m_siSteps     = nullptr;
-    float      m_layer_height_mm = 0.08f;
+    TextInput *m_tiLayerHeight = nullptr;
+    TextInput *m_tiFirstLayer  = nullptr;
     Plater    *m_plater      = nullptr;
 };
 

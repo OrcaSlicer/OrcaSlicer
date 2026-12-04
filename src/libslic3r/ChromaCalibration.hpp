@@ -226,4 +226,16 @@ ChromaCalibration chroma_fit_wedge(const std::vector<ColorRGB> &measured, const 
 ChromaCalibration chroma_calibrate_from_photo(const uint8_t *rgb, int width, int height, const ChromaWedgeMarks &marks,
                                               const ChromaCalibrationSetup &setup);
 
+// The wedge read by eye rather than fitted: the user walks along the photographed steps, two neighbours
+// at a time, from the thick end towards the thin one, and stops at the first pair that differs. The
+// thicker of that pair is the first step at which the filament hid the base, which is the reading
+// chroma_td_from_step() turns into a TD. Nothing about the colour is measured, so it is the preset's
+// (reference Preset), and nothing is fitted, so the fit fields are empty. An error result for a step
+// outside the wedge.
+ChromaCalibration chroma_calibration_by_eye(const ChromaCalibrationSetup &setup, int covered_step);
+
+// CIE76 between two sRGB colours, the difference the fit reports in: under about 2 two patches look
+// alike side by side.
+float chroma_delta_e76(const ColorRGB &a, const ColorRGB &b);
+
 } // namespace Slic3r

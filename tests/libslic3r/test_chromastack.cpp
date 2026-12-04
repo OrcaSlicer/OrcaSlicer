@@ -629,6 +629,35 @@ TEST_CASE("The calibration wedge is a staircase of one layer per step", "[Chroma
     REQUIRE(box.max.x() > double(wedge.width_mm));
 }
 
+TEST_CASE("A thicker first layer raises the wedge's steps without thickening any", "[ChromaStack]")
+{
+    ChromaWedge wedge;
+    wedge.steps           = 6;
+    wedge.layer_height_mm = 0.08f;
+    wedge.base_layers     = 5;
+    wedge.first_layer_mm  = 0.25f;
+
+    // The base is the first layer and four more at the layer height.
+    REQUIRE_THAT(wedge.base_height_mm(), WithinAbs(0.25 + 4 * 0.08, 1e-5));
+
+    const std::vector<double> heights = [&]() {
+        std::vector<double> out;
+        for (const Vec3f &v : chroma_wedge_mesh(wedge).vertices)
+            if (std::find_if(out.begin(), out.end(), [&v](double z) { return std::abs(z - double(v.z())) < 1e-6; }) == out.end())
+                out.push_back(double(v.z()));
+        std::sort(out.begin(), out.end());
+        return out;
+    }();
+    // The bed, the top of the base, and one height per step, each one layer above the last.
+    REQUIRE(heights.size() == size_t(wedge.steps + 2));
+    for (int i = 1; i <= wedge.steps; ++i)
+        REQUIRE_THAT(heights[size_t(i + 1)] - heights[size_t(i)], WithinAbs(0.08, 1e-5));
+
+    // Without its own first layer the base is whole layers, as before.
+    wedge.first_layer_mm = 0.f;
+    REQUIRE_THAT(wedge.base_height_mm(), WithinAbs(5 * 0.08, 1e-5));
+}
+
 TEST_CASE("A read-off step is a transmission distance", "[ChromaStack]")
 {
     // The measurement and the model are the same relationship from opposite ends: a filament that

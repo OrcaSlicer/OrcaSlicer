@@ -596,4 +596,21 @@ ChromaCalibration chroma_calibrate_from_photo(const uint8_t *rgb, int width, int
     return out;
 }
 
+ChromaCalibration chroma_calibration_by_eye(const ChromaCalibrationSetup &setup, int covered_step)
+{
+    ChromaCalibration out;
+    const int         steps = std::clamp(setup.wedge.steps, 1, 100); // as chroma_wedge_mesh() clamps it
+    if (covered_step < 1 || covered_step > steps) {
+        out.error = ChromaCalibrationError::TooFewSteps;
+        return out;
+    }
+    out.td_mm        = chroma_td_from_step(covered_step, setup.wedge.layer_height_mm);
+    out.color        = setup.filament.color;
+    out.reference    = ChromaCalibrationReference::Preset;
+    out.covered_step = covered_step;
+    return out;
+}
+
+float chroma_delta_e76(const ColorRGB &a, const ColorRGB &b) { return delta_e(a, b); }
+
 } // namespace Slic3r

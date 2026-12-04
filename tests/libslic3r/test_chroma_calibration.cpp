@@ -306,3 +306,29 @@ TEST_CASE("Degenerate inputs give an error rather than a fit", "[ChromaCalibrati
     REQUIRE(chroma_calibrate_from_photo(flat.data(), PHOTO_W, PHOTO_H, marks_for(CORNERS, camera), same).error ==
             ChromaCalibrationError::NoContrast);
 }
+
+TEST_CASE("A wedge read by eye gives the TD of the step it covers from and keeps the preset colour", "[ChromaCalibration]")
+{
+    ChromaCalibrationSetup setup;
+    setup.wedge.steps           = 16;
+    setup.wedge.layer_height_mm = 0.08f;
+    setup.filament.color        = ColorRGB(0.9f, 0.2f, 0.1f);
+
+    const ChromaCalibration reading = chroma_calibration_by_eye(setup, 5);
+    REQUIRE(reading.ok());
+    REQUIRE(reading.covered_step == 5);
+    REQUIRE_THAT(reading.td_mm, WithinRel(chroma_td_from_step(5, 0.08f), 1e-5f));
+    // Nothing about the colour was read, so it is the preset's and says so.
+    REQUIRE(reading.reference == ChromaCalibrationReference::Preset);
+    REQUIRE(reading.color == setup.filament.color);
+
+    // A step that is not on the wedge is no reading.
+    REQUIRE_FALSE(chroma_calibration_by_eye(setup, 0).ok());
+    REQUIRE_FALSE(chroma_calibration_by_eye(setup, 17).ok());
+}
+
+TEST_CASE("Two equal colours are no dE apart and black and white are far apart", "[ChromaCalibration]")
+{
+    REQUIRE_THAT(chroma_delta_e76(ColorRGB(0.3f, 0.5f, 0.7f), ColorRGB(0.3f, 0.5f, 0.7f)), WithinAbs(0.f, 1e-4f));
+    REQUIRE(chroma_delta_e76(ColorRGB(0.f, 0.f, 0.f), ColorRGB(1.f, 1.f, 1.f)) > 90.f);
+}

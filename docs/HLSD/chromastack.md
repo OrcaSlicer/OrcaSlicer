@@ -772,6 +772,17 @@ and absorption multiplies, so the hue a column shows is very nearly the same. Wh
 part that depends on order: each layer's own scattered contribution, and which filament's surface the
 eye is actually looking at.
 
+The third, FlatStack, moves each column's own sequence of bands up against the flat face, so the light
+crosses the same filaments in the same order as on the terraced plate, and the fill takes the rest
+behind. It is the one that keeps the solve's colours exactly, and the one whose layers hold the most
+filaments at once.
+
+The parts carry their filament on themselves, and a height range's filament overrides a part's, so
+making a flat tile takes the filament out of every range on the object, not only the ranges the
+stack recognises as its own: one swap left behind would print every part in the filament of its
+height and turn the tile back into stripes. The note shown afterwards says when it removed ranges the
+picture had not made.
+
 Face up and face down are the same split with the plate turned over, which is what `PieceSpec::mirror`
 is for: the turn is taken on the levels rather than on the finished vertices, so a height is rounded
 to a float once instead of twice and two pieces still meet exactly. A frame is left out, because a
@@ -933,10 +944,17 @@ stops showing through is the depth at which it covers, and `chroma_td_from_step(
 into a TD - the same relationship `chroma_layers_to_opaque()` runs the other way.
 
 `Plater::calib_transmission_distance()` builds the plate: the wedge, the print forced to the layer
-height its steps are counted in (first layer included, or every step would be a different thickness
-from the one it is read as), and two height ranges putting the base in one filament and the staircase
+height its steps are counted in, and two height ranges putting the base in one filament and the staircase
 in the other. It is the only calibration that generates its model rather than loading a shipped one,
-because the steps are layers and the layer height is the user's.
+because the steps are layers and the layer height is the user's. Both the layer height and the first
+layer's are set when the wedge is made (`ChromaWedge::first_layer_mm`): the first layer only goes into
+the base, so it can be as thick as the bed needs while every step stays one layer, and the reading is
+turned into a TD with the layer height the wedge was printed at rather than the stack's.
+
+Every test plate (the wedge and the two palette charts below) is printed solid, with aligned
+rectilinear fill on every surface at one angle. The tiles are read by colour, and a fill that turns
+each layer makes neighbouring tiles, whose tops are on different layers, catch the light differently
+and look like different colours.
 
 It is reached from the Calibration menu, which picks the darkest other loaded filament as the base
 and confirms before replacing the plate, and from a ruler beside each band's TD in the card, which
@@ -952,6 +970,13 @@ the thinnest steps, or a white disc the user marks on paper beside the print, wh
 and the only one that works over a black base. Where neither settles a channel, the preset's colour
 does, and the result says so, so a colour that was not measured is never written back as if it were.
 
+The same dialog reads the wedge by eye (`chroma_calibration_by_eye()`). Two neighbouring steps of the
+photo are shown as two large blocks that touch, since a difference between two colours is seen at
+their shared edge; the user walks the pair from the thick end, where every pair looks alike, towards
+the thin one and stops at the first pair that differs. The thicker of that pair is the step the
+filament covers from, which `chroma_td_from_step()` turns into a TD. It needs no model and no
+reference, which is what makes it the check on a fit that looks wrong; it measures no colour.
+
 The other way to get the number is that somebody else measured it. A shipped table
 (`resources/filament_td`) is matched on vendor **and** colour, because a transmission distance is a
 property of a colour rather than of a product line - one maker's matte PLA runs from 0.1 to 4.1 across
@@ -965,8 +990,9 @@ file rather than shipping one: the data is somebody else's.
 ### Test prints of the palette
 
 The palette strip shows the prediction; two test prints show what the filaments actually do, as tiles
-to hold against it. Both open as a new project, the way the wedge does, and both force the layer
-height their tiles are counted in.
+to hold against it. The Check step lists them with the wedge as one list of test prints, since the
+three are three questions put to the printer. Each opens as a new project and forces the layer height
+its tiles are counted in.
 
 - **Every colour of one stack** (`chroma_palette_chart_mesh()`, `Plater::calib_chroma_palette()`).
   A stack's colour depends only on a column's height, so its whole palette is one tile per height,

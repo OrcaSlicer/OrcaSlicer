@@ -2233,8 +2233,10 @@ indexed_triangle_set chroma_wedge_mesh(const ChromaWedge &wedge)
     const float h     = std::max(0.01f, wedge.layer_height_mm);
     const float depth = std::max(1.f, wedge.step_depth_mm);
     const float width = std::max(5.f, wedge.width_mm);
-    const float base  = float(std::max(1, wedge.base_layers)) * h;
-    const float len   = depth * float(steps);
+    ChromaWedge clamped     = wedge;
+    clamped.layer_height_mm = h;
+    const float base        = clamped.base_height_mm();
+    const float len         = depth * float(steps);
 
     // The base: one slab under the whole staircase, in the contrasting filament.
     append_box(its, Vec3f(0.f, 0.f, 0.f), Vec3f(width, len, base));

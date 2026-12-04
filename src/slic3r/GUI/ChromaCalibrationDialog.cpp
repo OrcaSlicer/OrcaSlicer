@@ -39,6 +39,7 @@
 #include "slic3r/GUI/Widgets/DialogButtons.hpp"
 #include "slic3r/GUI/Widgets/Label.hpp"
 #include "slic3r/GUI/Widgets/LabeledCheckBox.hpp"
+#include "slic3r/GUI/Widgets/RadioGroup.hpp"
 #include "slic3r/GUI/format.hpp"
 
 namespace Slic3r { namespace GUI {
@@ -142,6 +143,16 @@ public:
         Refresh();
     }
 
+    // Two neighbouring patches outlined in the accent, by their index from the end marked first; -1
+    // for none. This is the pair the by-eye reading is looking at.
+    void set_highlight(int first_patch)
+    {
+        if (first_patch == m_highlight)
+            return;
+        m_highlight = first_patch;
+        Refresh();
+    }
+
     void rescale()
     {
         m_scaled_for = wxSize(); // the bitmap is rasterised for the scale it was drawn at
@@ -186,6 +197,7 @@ private:
     std::optional<Vec2d> m_white;
     bool               m_white_enabled = false;
     int                m_steps         = 16;
+    int                m_highlight     = -1;
     // Which mark is being dragged: a corner 0..3, WHITE_MARK for the white disc, -1 for none.
     int                m_drag = -1;
     Vec2d              m_drag_from = Vec2d::Zero();
@@ -384,9 +396,10 @@ private:
         // two steps rather than as a strange number.
         ChromaHomography h;
         if (complete() && chroma_homography_unit_square({ m_corners[0], m_corners[1], m_corners[2], m_corners[3] }, h)) {
-            gc->SetPen(wxPen(wxColour(255, 255, 255, 150), 1));
             gc->SetBrush(*wxTRANSPARENT_BRUSH);
             for (int i = 0; i < m_steps; ++i) {
+                const bool lit = m_highlight >= 0 && (i == m_highlight || i == m_highlight + 1);
+                gc->SetPen(lit ? wxPen(ACCENT, std::max(2, FromDIP(2))) : wxPen(wxColour(255, 255, 255, 150), 1));
                 // The same margins chroma_sample_wedge() samples inside.
                 const double   v0 = (double(i) + 0.25) / double(m_steps), v1 = (double(i) + 0.75) / double(m_steps);
                 const Vec2d    q[4] = { chroma_homography_apply(h, Vec2d(0.2, v0)), chroma_homography_apply(h, Vec2d(0.8, v0)),
@@ -454,6 +467,12 @@ public:
     {
         SetBackgroundStyle(wxBG_STYLE_PAINT);
         Bind(wxEVT_PAINT, &StepsPanel::on_paint, this);
+        Bind(wxEVT_LEFT_DOWN, [this](wxMouseEvent &evt) {
+            evt.Skip();
+            if (on_pick && !m_steps.empty())
+                on_pick(std::clamp(int(double(evt.GetX()) / std::max(1, GetClientSize().x) * double(m_steps.size())), 0,
+                                   int(m_steps.size()) - 1));
+        });
         Bind(wxEVT_SIZE, [this](wxSizeEvent &evt) {
             Refresh();
             evt.Skip();
@@ -466,8 +485,19 @@ public:
         Refresh();
     }
 
+    // Two neighbouring steps framed in the accent (0-based, the thinner one), or -1.
+    void set_highlight(int first)
+    {
+        m_highlight = first;
+        Refresh();
+    }
+
+    // A click on a step, with its 0-based index.
+    std::function<void(int)> on_pick;
+
 private:
     std::vector<ChromaCalibrationStep> m_steps;
+    int                                m_highlight = -1;
 
     void on_paint(wxPaintEvent &)
     {
@@ -490,6 +520,12 @@ private:
             gc->DrawRectangle(x, 0., w, half);
             gc->SetBrush(wxBrush(to_wx(m_steps[i].predicted)));
             gc->DrawRectangle(x, half, w, area.y - half);
+        }
+        if (m_highlight >= 0 && m_highlight + 1 < int(m_steps.size())) {
+            const double line = std::max(2, FromDIP(2));
+            gc->SetBrush(*wxTRANSPARENT_BRUSH);
+            gc->SetPen(wxPen(ACCENT, line));
+            gc->DrawRectangle(double(m_highlight) * (w + gap) + 0.5 * line, 0.5 * line, 2. * w + gap - line, area.y - line);
         }
     }
 };
@@ -529,6 +565,73 @@ private:
     }
 };
 
+// Two photographed steps as two large blocks that touch, the thinner on the left, each named under it.
+// Touching, because a difference between two colours is seen at their shared edge and lost across a gap.
+class ChromaCalibrationDialog::PairPanel : public wxPanel
+{
+public:
+    explicit PairPanel(wxWindow *parent) : wxPanel(parent, wxID_ANY)
+    {
+        SetBackgroundStyle(wxBG_STYLE_PAINT);
+        Bind(wxEVT_PAINT, &PairPanel::on_paint, this);
+        Bind(wxEVT_SIZE, [this](wxSizeEvent &evt) {
+            Refresh();
+            evt.Skip();
+        });
+    }
+
+    // The two steps (1-based numbers) and their colours; an empty pair draws an outline.
+    void set_pair(int first, std::optional<ColorRGB> thinner, std::optional<ColorRGB> thicker)
+    {
+        m_first   = first;
+        m_thinner = thinner;
+        m_thicker = thicker;
+        Refresh();
+    }
+
+private:
+    int                     m_first = 0;
+    std::optional<ColorRGB> m_thinner, m_thicker;
+
+    void on_paint(wxPaintEvent &)
+    {
+        wxAutoBufferedPaintDC dc(this);
+        dc.SetBackground(wxBrush(GetParent()->GetBackgroundColour()));
+        dc.Clear();
+        std::unique_ptr<wxGraphicsContext> gc(wxGraphicsContext::Create(dc));
+        if (!gc)
+            return;
+        const wxSize area  = GetClientSize();
+        const bool   dark  = wxGetApp().dark_mode();
+        const double label = FromDIP(20);
+        const double h     = std::max(1., area.y - label);
+        const double w     = 0.5 * area.x;
+        const wxPen  edge(dark ? wxColour(90, 90, 96) : wxColour(200, 200, 200), 1);
+        if (!m_thinner || !m_thicker) {
+            gc->SetPen(edge);
+            gc->SetBrush(*wxTRANSPARENT_BRUSH);
+            gc->DrawRoundedRectangle(0.5, 0.5, area.x - 1., h - 1., FromDIP(4));
+            return;
+        }
+        gc->SetPen(*wxTRANSPARENT_PEN);
+        gc->SetBrush(wxBrush(to_wx(*m_thinner)));
+        gc->DrawRectangle(0., 0., w, h);
+        gc->SetBrush(wxBrush(to_wx(*m_thicker)));
+        gc->DrawRectangle(w, 0., area.x - w, h);
+        gc->SetPen(edge);
+        gc->SetBrush(*wxTRANSPARENT_BRUSH);
+        gc->DrawRectangle(0.5, 0.5, area.x - 1., h - 1.);
+        gc->SetFont(Label::Body_12, dark ? wxColour(200, 200, 204) : wxColour(80, 80, 80));
+        for (int k = 0; k < 2; ++k) {
+            // TRN One step of the printed wedge, by its number counted from the thin end.
+            const wxString text = format_wxstr(_L("Step %1%"), m_first + k);
+            double         tw = 0., th = 0.;
+            gc->GetTextExtent(text, &tw, &th);
+            gc->DrawText(text, double(k) * w + 0.5 * (w - tw), h + 0.5 * (label - th));
+        }
+    }
+};
+
 ChromaCalibrationDialog::ChromaCalibrationDialog(wxWindow *parent, const ChromaWedge &wedge, const ChromaFilament &filament,
                                                  const ChromaFilament &base)
     : DPIDialog(parent ? parent : static_cast<wxWindow *>(wxGetApp().mainframe), wxID_ANY, _L("Measure a filament from a photo"),
@@ -552,7 +655,13 @@ ChromaCalibrationDialog::ChromaCalibrationDialog(wxWindow *parent, const ChromaW
     m_photo_panel->set_steps(wedge.steps);
     body->Add(m_photo_panel, 1, wxEXPAND);
 
-    auto *side     = new wxBoxSizer(wxVERTICAL);
+    auto *side = new wxBoxSizer(wxVERTICAL);
+    // TRN Two ways of reading the photographed wedge: a fit of the model to every step, or the user
+    // comparing two neighbouring steps by eye.
+    m_mode = new RadioGroup(this, { _L("Fit automatically"), _L("Compare by eye") }, wxVERTICAL);
+    side->Add(m_mode, 0, wxBOTTOM, FromDIP(12));
+
+    m_fit_pane     = new wxBoxSizer(wxVERTICAL);
     auto *swatches = new wxBoxSizer(wxHORIZONTAL);
     const auto swatch_column = [&](Swatch *&swatch, const wxString &caption) {
         auto *col = new wxBoxSizer(wxVERTICAL);
@@ -567,15 +676,39 @@ ChromaCalibrationDialog::ChromaCalibrationDialog(wxWindow *parent, const ChromaW
     // TRN The filament's color as measured from the photo.
     swatch_column(m_measured, _L("Measured"));
     m_was->set_color(filament.color);
-    side->Add(swatches, 0, wxBOTTOM, FromDIP(12));
+    m_fit_pane->Add(swatches, 0, wxBOTTOM, FromDIP(12));
 
     m_td      = new Label(this, Label::Head_14, wxEmptyString);
     m_quality = new Label(this, wxEmptyString);
     m_notes   = new Label(this, Label::Body_12, wxEmptyString);
     for (Label *label : { m_td, m_quality, m_notes }) {
         label->SetMinSize(wxSize(side_width(), -1));
-        side->Add(label, 0, wxBOTTOM, FromDIP(8));
+        m_fit_pane->Add(label, 0, wxBOTTOM, FromDIP(8));
     }
+    side->Add(m_fit_pane, 0, wxEXPAND);
+
+    // By eye: the pair, the two ways to walk it, and what stopping here would mean.
+    m_eye_pane = new wxBoxSizer(wxVERTICAL);
+    m_pair     = new PairPanel(this);
+    m_pair->SetMinSize(wxSize(side_width(), FromDIP(150)));
+    m_eye_pane->Add(m_pair, 0, wxEXPAND | wxBOTTOM, FromDIP(8));
+    auto *walk = new wxBoxSizer(wxHORIZONTAL);
+    // TRN Moves the pair of steps being compared one step towards the thin end of the wedge.
+    m_thinner = new Button(this, _L("Thinner"));
+    // TRN Moves the pair of steps being compared one step towards the thick end of the wedge.
+    m_thicker = new Button(this, _L("Thicker"));
+    for (Button *b : { m_thinner, m_thicker }) {
+        b->SetStyle(ButtonStyle::Regular, ButtonType::Choice);
+        walk->Add(b, 1, wxRIGHT, FromDIP(6));
+    }
+    m_eye_pane->Add(walk, 0, wxEXPAND | wxBOTTOM, FromDIP(10));
+    m_pair_diff = new Label(this, wxEmptyString);
+    m_pair_td   = new Label(this, Label::Head_14, wxEmptyString);
+    for (Label *label : { m_pair_diff, m_pair_td }) {
+        label->SetMinSize(wxSize(side_width(), -1));
+        m_eye_pane->Add(label, 0, wxBOTTOM, FromDIP(8));
+    }
+    side->Add(m_eye_pane, 0, wxEXPAND);
     body->Add(side, 0, wxEXPAND | wxLEFT, FromDIP(12));
     top->Add(body, 1, wxEXPAND | wxALL, FromDIP(12));
 
@@ -601,8 +734,26 @@ ChromaCalibrationDialog::ChromaCalibrationDialog(wxWindow *parent, const ChromaW
     });
     m_buttons->GetButtonFromIndex(1)->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { m_photo_panel->clear_marks(); });
     m_buttons->GetButtonFromIndex(2)->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) {
-        if (m_result.ok())
-            EndModal(wxID_OK);
+        if (!can_use())
+            return;
+        if (m_by_eye)
+            m_result = chroma_calibration_by_eye(m_setup, m_pair_first + 1);
+        EndModal(wxID_OK);
+    });
+    m_mode->Bind(wxEVT_COMMAND_RADIOBOX_SELECTED, [this](wxCommandEvent &) { set_by_eye(m_mode->GetSelection() == 1); });
+    m_thinner->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { move_pair(-1); });
+    m_thicker->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { move_pair(+1); });
+    m_steps->on_pick = [this](int index) {
+        if (m_by_eye)
+            move_pair(std::clamp(index, 1, std::max(1, int(m_samples.size()) - 1)) - m_pair_first);
+    };
+    // The arrow keys walk the pair, as the buttons do, while the photo is being looked at.
+    Bind(wxEVT_CHAR_HOOK, [this](wxKeyEvent &evt) {
+        if (m_by_eye && (evt.GetKeyCode() == WXK_LEFT || evt.GetKeyCode() == WXK_RIGHT)) {
+            move_pair(evt.GetKeyCode() == WXK_LEFT ? -1 : +1);
+            return;
+        }
+        evt.Skip();
     });
     m_white->Bind(wxEVT_CHECKBOX, [this](wxCommandEvent &) { m_photo_panel->set_white_enabled(m_white->GetValue()); });
     m_photo_panel->on_change = [this]() { analyse(); };
@@ -616,6 +767,8 @@ ChromaCalibrationDialog::ChromaCalibrationDialog(wxWindow *parent, const ChromaW
     analyse();
 
     SetSizerAndFit(top);
+    // After the sizer is the dialog's: the mode shows one pane and hides the other through it.
+    set_by_eye(false);
     CenterOnParent();
     wxGetApp().UpdateDlgDarkUI(this);
 }
@@ -670,6 +823,8 @@ void ChromaCalibrationDialog::update_hint()
         hint = _L("Click the last corner of the thick end.");
     else if (m_photo_panel->white_pending())
         hint = _L("Click on something white in the photo, such as a sheet of paper, to balance the colors.");
+    else if (m_by_eye)
+        hint = _L("Walk the pair from the thick end towards the thin one, and stop at the first two steps that do not look alike.");
     else
         hint = _L("Drag a corner to adjust it. The outlined patches are what is measured.");
     m_hint->SetLabel(hint);
@@ -738,12 +893,86 @@ void ChromaCalibrationDialog::analyse()
     set_text(m_quality, quality);
     set_text(m_notes, notes);
     m_measured->set_color(m_result.ok() ? std::optional<ColorRGB>(m_result.color) : std::nullopt);
-    m_steps->set_steps(m_result.ok() ? m_result.steps : std::vector<ChromaCalibrationStep>{});
-    if (Button *use = m_buttons->GetButtonFromIndex(2); use != nullptr)
-        use->Enable(m_result.ok());
+
+    // The steps as photographed, for reading by eye: thin end first, which is the way the fit read
+    // them when it could tell, and the way they were marked when it could not.
+    const size_t had = m_samples.size();
+    m_samples.clear();
+    if (m_photo.IsOk() && m_photo_panel->complete()) {
+        const std::vector<ChromaPatchSample> patches = chroma_sample_wedge(m_photo.GetData(), m_photo.GetWidth(), m_photo.GetHeight(),
+                                                                           m_photo_panel->marks().corners, m_setup.wedge.steps);
+        for (const ChromaPatchSample &patch : patches)
+            m_samples.push_back(patch.color);
+        if (m_result.ok() && m_result.reversed)
+            std::reverse(m_samples.begin(), m_samples.end());
+    }
+    // A new reading starts at the thick end, where every pair looks alike; a corner nudged keeps the pair.
+    if (m_samples.size() != had)
+        m_pair_first = std::max(1, int(m_samples.size()) - 1);
+    update_pair();
     // The width the dialog is built at: the photo's minimum, the gap and the side column.
     m_hint->Wrap(FromDIP(560 + 12) + side_width());
     Layout();
+}
+
+bool ChromaCalibrationDialog::can_use() const { return m_by_eye ? m_samples.size() >= 2 : m_result.ok(); }
+
+void ChromaCalibrationDialog::set_by_eye(bool by_eye)
+{
+    m_by_eye = by_eye;
+    if (m_mode->GetSelection() != (by_eye ? 1 : 0))
+        m_mode->SetSelection(by_eye ? 1 : 0);
+    GetSizer()->Show(m_fit_pane, !by_eye, true);
+    GetSizer()->Show(m_eye_pane, by_eye, true);
+    set_text(m_steps_caption, by_eye ? _L("Each step as photographed. Click one to compare it with the step before it.") :
+                                       _L("Each step as photographed (top) and as the model predicts it (bottom)."));
+    update_hint();
+    update_pair();
+    Layout();
+}
+
+void ChromaCalibrationDialog::move_pair(int delta)
+{
+    if (m_samples.size() < 2)
+        return;
+    m_pair_first = std::clamp(m_pair_first + delta, 1, int(m_samples.size()) - 1);
+    update_pair();
+}
+
+void ChromaCalibrationDialog::update_pair()
+{
+    const int  n    = int(m_samples.size());
+    const bool have = m_by_eye && n >= 2;
+    const int  a    = std::clamp(m_pair_first, 1, std::max(1, n - 1));
+    if (have) {
+        const ColorRGB &thin = m_samples[size_t(a - 1)], &thick = m_samples[size_t(a)];
+        m_pair->set_pair(a, thin, thick);
+        const float de = chroma_delta_e76(thin, thick);
+        // TRN dE is the colour difference unit; under 2 two colours side by side look alike.
+        set_text(m_pair_diff, de < 2.f ? format_wxstr(_L("%1$.1f dE apart: these look alike. Move towards the thin end."), de) :
+                                         format_wxstr(_L("%1$.1f dE apart. If the pair one step thicker looks alike, stop here."), de));
+        const ChromaCalibration reading = chroma_calibration_by_eye(m_setup, a + 1);
+        // TRN %1% is the step the filament covers the base from, %2% the transmission distance that gives, in mm.
+        set_text(m_pair_td, format_wxstr(_L("Covers from step %1%: transmission distance %2$.1f mm"), a + 1, reading.td_mm));
+        // The patches in the photo are counted from the end marked first.
+        m_photo_panel->set_highlight(m_result.ok() && m_result.reversed ? n - 1 - a : a - 1);
+        std::vector<ChromaCalibrationStep> strip(m_samples.size());
+        for (size_t i = 0; i < m_samples.size(); ++i)
+            strip[i].measured = strip[i].predicted = m_samples[i];
+        m_steps->set_steps(std::move(strip));
+        m_steps->set_highlight(a - 1);
+    } else {
+        m_pair->set_pair(0, std::nullopt, std::nullopt);
+        set_text(m_pair_diff, m_by_eye ? _L("Mark the wedge's four corners to compare its steps.") : wxString());
+        set_text(m_pair_td, wxString());
+        m_photo_panel->set_highlight(-1);
+        m_steps->set_steps(m_result.ok() && !m_by_eye ? m_result.steps : std::vector<ChromaCalibrationStep>{});
+        m_steps->set_highlight(-1);
+    }
+    m_thinner->Enable(have && a > 1);
+    m_thicker->Enable(have && a < n - 1);
+    if (Button *use = m_buttons->GetButtonFromIndex(2); use != nullptr)
+        use->Enable(can_use());
 }
 
 void ChromaCalibrationDialog::on_dpi_changed(const wxRect &)
@@ -753,8 +982,11 @@ void ChromaCalibrationDialog::on_dpi_changed(const wxRect &)
     m_steps->SetMinSize(wxSize(-1, FromDIP(44)));
     m_was->SetMinSize(FromDIP(wxSize(56, 40)));
     m_measured->SetMinSize(FromDIP(wxSize(56, 40)));
-    for (Label *label : { m_td, m_quality, m_notes })
+    for (Label *label : { m_td, m_quality, m_notes, m_pair_diff, m_pair_td })
         label->SetMinSize(wxSize(side_width(), -1));
+    m_pair->SetMinSize(wxSize(side_width(), FromDIP(150)));
+    m_thinner->Rescale();
+    m_thicker->Rescale();
     m_white->Rescale();
     analyse();
     GetSizer()->SetSizeHints(this);

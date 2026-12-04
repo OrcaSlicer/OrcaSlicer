@@ -13,6 +13,7 @@
 // have to share the application's one context.
 
 #include <optional>
+#include <vector>
 
 #include <wx/event.h>
 #include <wx/gdicmn.h>
@@ -23,8 +24,11 @@
 #include "libslic3r/ChromaCalibration.hpp"
 #include "libslic3r/ChromaStack.hpp"
 
+class Button;
 class Label;
 class LabeledCheckBox;
+class RadioGroup;
+class wxBoxSizer;
 class wxWindow;
 
 namespace Slic3r { namespace GUI {
@@ -47,6 +51,7 @@ public:
     class PhotoPanel;
     class StepsPanel;
     class Swatch;
+    class PairPanel;
 
 protected:
     void on_dpi_changed(const wxRect &suggested_rect) override;
@@ -68,8 +73,28 @@ private:
     LabeledCheckBox *m_white       = nullptr;
     DialogButtons   *m_buttons     = nullptr;
 
+    // Fitted, or read by eye: two neighbouring steps side by side, walked along the wedge until they
+    // stop looking alike. Both read the same four corners.
+    RadioGroup *m_mode       = nullptr;
+    wxBoxSizer *m_fit_pane   = nullptr;
+    wxBoxSizer *m_eye_pane   = nullptr;
+    PairPanel  *m_pair       = nullptr;
+    Button     *m_thinner    = nullptr;
+    Button     *m_thicker    = nullptr;
+    Label      *m_pair_diff  = nullptr;
+    Label      *m_pair_td    = nullptr;
+    bool        m_by_eye     = false;
+    // The photographed steps, step 1 first whichever end was marked first, and the thinner step of the
+    // pair on show (1-based; the pair is it and the next).
+    std::vector<ColorRGB> m_samples;
+    int                   m_pair_first = 0;
+
     void load_photo();
     void analyse();
+    void set_by_eye(bool by_eye);
+    void move_pair(int delta);
+    void update_pair();
+    bool can_use() const;
     void update_hint();
     void set_text(Label *label, const wxString &text);
     int  side_width() const;

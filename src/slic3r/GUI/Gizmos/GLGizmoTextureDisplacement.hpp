@@ -805,8 +805,14 @@ private:
     // Panel state rather than per layer - one of these is open at a time, and none of it outlives it.
     int m_chroma_wedge_substrate = -1;
     int m_chroma_wedge_steps     = 16;
+    // The layer height the wedge is printed at, which its steps are counted in, and the first layer's
+    // own, which only thickens the base. Set from the stack and the print profile when the window opens.
+    float m_chroma_wedge_layer_mm = 0.08f;
+    float m_chroma_wedge_first_mm = 0.2f;
     // Layers per pair on the filament combinations test print (chroma_combo_chart_mesh()).
     int m_chroma_combo_steps     = 8;
+    // The band the Test prints list measures the transmission distance of.
+    int m_chroma_test_band       = 0;
     int m_chroma_wedge_step      = 0;
     std::array<std::vector<ChromaSuggestion>, TEXTURE_DISPLACEMENT_MAX_LAYERS> m_chroma_suggestion;
 
@@ -902,6 +908,7 @@ private:
     // Moves a card to another step, putting down whatever the step being left was holding: the brush
     // belongs to Check and the placement handle to Plate.
     void chroma_set_step(TextureDisplacementLayer &layer, int step);
+    void chroma_begin_measure(const TextureDisplacementLayer &layer, int band, const std::vector<ChromaFilament> &loaded);
     // A generated plate's dimensions changed: its frame is resolved again, the plate rebuilt and the
     // stack solved, on the next settle.
     void chroma_plate_changed(TextureDisplacementLayer &layer);
