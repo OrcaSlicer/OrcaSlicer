@@ -157,6 +157,8 @@ public:
         std::string access_code);
     static void update_local_machine(const MachineObject& m);
     static void update_local_machine(const MachineObject& m, AppConfig* config);
+    void migrate_local_machine_model(MachineObject& machine, const std::string& agent_id,
+                                     const std::string& model_name, const std::string& model_id);
 };
 
 class DeviceManagerRefresher : public wxObject
