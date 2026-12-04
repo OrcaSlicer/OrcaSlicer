@@ -118,6 +118,8 @@ public:
         std::unique_ptr<Model> m_model;
 
         Selection::EMode m_mode;
+        int m_fallback_count{ 0 };
+        int m_fallback_plate_idx{ -1 };
 
     public:
         Clipboard();
@@ -133,6 +135,8 @@ public:
 
         Selection::EMode get_mode() const { return m_mode; }
         void set_mode(Selection::EMode mode) { m_mode = mode; }
+
+        int next_fallback_step(int plate_idx);
     };
 
 private:
@@ -472,8 +476,10 @@ private:
     void ensure_not_below_bed();
     bool is_from_fully_selected_instance(unsigned int volume_idx) const;
 
+    enum class PasteObjectMode { Normal, InPlace, Clone };
+
     void paste_volumes_from_clipboard();
-    void paste_objects_from_clipboard(bool paste_in_place = false);
+    void paste_objects_from_clipboard(PasteObjectMode mode = PasteObjectMode::Normal);
 
     void transform_instance_relative(GLVolume& volume, const VolumeCache& volume_data, TransformationType transformation_type,
         const Transform3d& transform, const Vec3d& world_pivot);

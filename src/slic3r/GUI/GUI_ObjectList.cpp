@@ -2884,13 +2884,11 @@ void ObjectList::load_mesh_object(const std::vector<std::pair<const TriangleMesh
 
         Vec2d target_xy = plate_center;
         if (GLCanvas3D *canvas = plater->canvas3D(); canvas != nullptr && bbox.defined) {
-            const double arrange_spacing = canvas->get_arrange_settings().distance;
-            const double spacing = arrange_spacing > 0.0 ? arrange_spacing : 1.0;
-            const Vec2f step(static_cast<float>(bbox.size()(0) + spacing),
-                             static_cast<float>(bbox.size()(1) + spacing));
-            const Vec2f empty_cell = canvas->get_nearest_empty_cell(
-                {static_cast<float>(plate_center.x()), static_cast<float>(plate_center.y())},
-                step, false, {instance});
+            const float spacing = canvas->get_placement_spacing();
+            const Vec2f object_size(static_cast<float>(bbox.size()(0)),
+                                    static_cast<float>(bbox.size()(1)));
+            const Vec2f start_2d(static_cast<float>(plate_center.x()), static_cast<float>(plate_center.y()));
+            const Vec2f empty_cell = canvas->get_nearest_empty_cell(start_2d, object_size, spacing, {instance}).value_or(start_2d);
             target_xy = Vec2d(empty_cell.x(), empty_cell.y());
         }
 
