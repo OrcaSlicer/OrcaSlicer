@@ -9,8 +9,11 @@
 checks that the result decodes back to exactly the per-model, per-nozzle answers it came from, and
 prints `changed=true|false` against the channel's current file. The folded file has no `version`:
 `stamp` sets it, just before a publish, to a value above the one recorded for the channel, and writes
-the gzip the readers download. Everything here is the standard library only, so the unit tests in
-scripts/tests run with a bare python3.
+the gzip the readers download.
+
+The other subcommands are the decisions of .github/workflows/profile_library.yml: `resolve`,
+`latest-tag`, `orca-version`, `check-validator`, `tooling` and `publish`. Everything here is the
+standard library only, so the unit tests in scripts/tests run with a bare python3.
 """
 
 import argparse
@@ -283,6 +286,253 @@ def model_list(nightly, release):
     return [row for row in rows.values() if row[2]]
 
 
+# --- Publishing (.github/workflows/profile_library.yml) -----------------------------------------
+#
+# The workflow's decisions live here so the tests can drive them with recorded GitHub API
+# responses. `resolve` picks the Build all run whose validator and commit a run uses; `decide`
+# makes every write decision of the publish step from the state it reads inside its one-at-a-time
+# slot, so no check made earlier can go stale while the step waits for the slot.
+
+SOURCE_REPO = "OrcaSlicer/OrcaSlicer"
+PROFILES_REPO = "OrcaSlicer/orcaslicer-profiles"
+RELEASE_NAME = "profile-library"
+ASSETS = {"nightly": "profile-library_nightly.json.gz", "release": "profile-library_release.json.gz"}
+SCHEMA_ASSET = "profile-library.schema.json"
+FIXTURE_ASSET = "profile-library-fixture.json"
+TOOLING = ("scripts/profile_library.py", "scripts/profile_library.schema.json",
+           "scripts/tests/profile_library_fixture.json", ".github/workflows/profile_library.yml")
+TRUSTED_EVENTS = ("push", "schedule", "workflow_dispatch")
+RERUN = "rerun Build all on main"
+
+
+class Stop(Exception):
+    """Nothing to do on this run, and that is fine."""
+
+
+def woken_by_trusted_build(event_name, workflow_run):
+    """Whether this workflow run should go on: a direct dispatch, or a Build all of this repository's
+    own main pushed, scheduled or started by hand. A pull request's Build all also reports
+    head_branch main, so the event decides."""
+    if event_name == "workflow_dispatch":
+        return True
+    run = workflow_run or {}
+    return (run.get("event") in TRUSTED_EVENTS and run.get("head_branch") == "main"
+            and (run.get("head_repository") or {}).get("full_name") == SOURCE_REPO)
+
+
+def validator_job_prefix(self_hosted):
+    """The Build all job that builds and uploads the Linux validator."""
+    return "build_linux (orca-lnx-server" if self_hosted else "build_linux (aarch64, "
+
+
+def arch(self_hosted):
+    return "x86_64" if self_hosted else "aarch64"
+
+
+def eligible(run, jobs, self_hosted):
+    """(True, "") when the Build all `run` has a validator this workflow may use, else (False, why).
+    The job's result outlives the artifact, so a run stays eligible after the artifact expires."""
+    if (run.get("repository") or {}).get("full_name") != SOURCE_REPO:
+        return False, "not a run of %s" % SOURCE_REPO
+    if (run.get("head_repository") or {}).get("full_name") != SOURCE_REPO:
+        return False, "built from a fork"
+    if run.get("head_branch") != "main":
+        return False, "not built from main"
+    if run.get("event") not in TRUSTED_EVENTS:
+        return False, "started by %s" % run.get("event")
+    if run.get("conclusion") != "success":
+        return False, "did not succeed"
+    prefix = validator_job_prefix(self_hosted)
+    job = next((j for j in jobs if j.get("name", "").startswith(prefix) and j["name"].endswith("/ Build OrcaSlicer")), None)
+    if job is None or job.get("conclusion") != "success":
+        return False, "built no Linux validator (a build-deps-only run builds none)"
+    return True, ""
+
+
+def validator_artifact(run, artifacts, self_hosted):
+    """The run's unexpired validator artifact, or a LibraryError saying to rerun Build all."""
+    name = "%s-profile-validator-linux-%s" % (run["head_sha"], arch(self_hosted))
+    for artifact in artifacts:
+        if artifact.get("name") == name and not artifact.get("expired"):
+            return name
+    raise LibraryError("Build all run %s's validator has expired or is missing; %s" % (run["id"], RERUN))
+
+
+def resolve(api, event_name, workflow_run, self_hosted):
+    """{run_id, head_sha, arch, artifact} for the Build all run to use. After Build all it is the
+    run that woke the workflow; started by hand it is the newest eligible run on main. Raises Stop
+    when the waking run is not eligible, and LibraryError when no run can be used."""
+    def jobs_of(run_id):
+        jobs, page = [], 1
+        while True:
+            batch = api.get("repos/%s/actions/runs/%s/jobs" % (SOURCE_REPO, run_id), per_page=100, page=page)["jobs"]
+            jobs += batch
+            if len(batch) < 100:
+                return jobs
+            page += 1
+
+    if event_name == "workflow_run":
+        run = api.get("repos/%s/actions/runs/%s" % (SOURCE_REPO, workflow_run["id"]))
+        ok, why = eligible(run, jobs_of(run["id"]), self_hosted)
+        if not ok:
+            raise Stop("Build all run %s is not used: %s" % (run["id"], why))
+    else:
+        runs = api.get("repos/%s/actions/workflows/build_all.yml/runs" % SOURCE_REPO,
+                       branch="main", status="success", exclude_pull_requests="true", per_page=30)["workflow_runs"]
+        run = next((r for r in runs if eligible(r, jobs_of(r["id"]), self_hosted)[0]), None)
+        if run is None:
+            raise LibraryError("no recent Build all run on main built a validator; %s" % RERUN)
+    artifacts = api.get("repos/%s/actions/runs/%s/artifacts" % (SOURCE_REPO, run["id"]), per_page=100)["artifacts"]
+    return {"run_id": run["id"], "head_sha": run["head_sha"], "arch": arch(self_hosted),
+            "artifact": validator_artifact(run, artifacts, self_hosted)}
+
+
+def stable_tag(release):
+    """The tag of GitHub's latest release, which is never a draft or a prerelease."""
+    if release.get("draft") or release.get("prerelease") or not release.get("tag_name"):
+        raise LibraryError("the latest release is not a stable release: %r" % release.get("tag_name"))
+    return release["tag_name"]
+
+
+def orca_version(version_inc):
+    """SoftFever_VERSION from a tree's version.inc, as post_merge_profiles.yml reads it."""
+    match = re.search(r'^set\(SoftFever_VERSION "([^"]+)"', version_inc, re.M)
+    if not match:
+        raise LibraryError("could not read SoftFever_VERSION from version.inc")
+    base_version(match.group(1))
+    return match.group(1)
+
+
+def validator_supports_export(help_text):
+    return "--export-library" in help_text
+
+
+def tooling_same(git_dir, other_ref):
+    """Whether the publish tooling at `other_ref` equals this checkout's."""
+    import subprocess
+    result = subprocess.run(["git", "-C", git_dir, "diff", "--quiet", "HEAD", other_ref, "--", *TOOLING])
+    if result.returncode not in (0, 1):
+        raise LibraryError("git diff failed comparing the publish tooling with %s" % other_ref)
+    return result.returncode == 0
+
+
+DESCRIPTION_HEADER = ("Written by OrcaSlicer's .github/workflows/profile_library.yml "
+                      "(docs/HLSD/profile-library.md). The lines below record what it last published.")
+
+
+def parse_description(text):
+    """The record a release description holds: the last build that published, and each data file's
+    version, data_hash, gzip SHA-256 and, for release, tag."""
+    record = {"build": None, "nightly": None, "release": None}
+    for line in (text or "").splitlines():
+        parts = line.split()
+        if len(parts) == 2 and parts[0] == "build":
+            record["build"] = parts[1]
+        elif len(parts) == 4 and parts[0] == "nightly":
+            record["nightly"] = {"version": parts[1], "data_hash": parts[2], "sha256": parts[3]}
+        elif len(parts) == 5 and parts[0] == "release":
+            record["release"] = {"version": parts[1], "data_hash": parts[2], "sha256": parts[3], "tag": parts[4]}
+    return record
+
+
+def render_description(record):
+    lines = [DESCRIPTION_HEADER, ""]
+    if record["build"]:
+        lines.append("build %s" % record["build"])
+    for channel in CHANNELS:
+        entry = record[channel]
+        if entry:
+            fields = [entry["version"], entry["data_hash"], entry["sha256"]] + ([entry["tag"]] if channel == "release" else [])
+            lines.append(" ".join([channel] + fields))
+    return "\n".join(lines) + "\n"
+
+
+def asset_state(asset, want_sha256):
+    """Why `asset` must be uploaded again, or "" when it is the file `want_sha256` names. A missing
+    digest on a finished upload is not a reason (some older assets have none), only a note."""
+    if asset is None:
+        return "missing"
+    if asset.get("state") != "uploaded":
+        return "an upload that did not finish"
+    digest = asset.get("digest")
+    if digest is None:
+        return ""
+    return "" if digest == "sha256:" + want_sha256 else "not the recorded file"
+
+
+def decide(release, docs, contract, candidate, latest_tag, compare, attempt, tooling_is_same, now):
+    """Every write decision of the publish step, from the state read inside its slot.
+
+    release:   the profile-library release ({"body", "assets"}), or None before the first publish;
+    docs:      {"nightly": folded doc, "release": folded doc} from the build;
+    contract:  {asset name: bytes} for the schema and the fixture;
+    candidate: the build's meta ({"run_attempt", "head_sha", "release_tag"});
+    compare:   compare(base, head) -> GitHub's compare status;
+    Returns {"description", "uploads": [{"name", "data", "delete_id"}], "notes"}; raises Stop or LibraryError."""
+    if str(candidate["run_attempt"]) != str(attempt):
+        raise LibraryError("this publish would use attempt %s's build; rerun all jobs" % candidate["run_attempt"])
+    if not tooling_is_same:
+        raise Stop("the publish tooling changed on main; the next run uses it")
+
+    record = parse_description(release["body"] if release else "")
+    head = candidate["head_sha"]
+    if record["build"] and record["build"] != head:
+        status = compare(record["build"], head)
+        if status == "behind":
+            raise Stop("build %s is older than the last one published (%s)" % (head, record["build"]))
+        if status not in ("ahead", "identical"):
+            raise LibraryError("build %s and the last one published (%s) have %s" % (head, record["build"], status))
+
+    assets = {a["name"]: a for a in (release["assets"] if release else [])}
+    notes, uploads = [], []
+    new_record = {"build": head, "nightly": record["nightly"], "release": record["release"]}
+    for channel in CHANNELS:
+        doc, rec, name = docs[channel], record[channel], ASSETS[channel]
+        if channel == "release" and doc["source"]["tag"] != latest_tag:
+            notes.append("release: built from %s, but the latest stable release is now %s; the next run publishes it"
+                         % (doc["source"]["tag"], latest_tag))
+            continue
+        asset = assets.get(name)
+        if rec is None:
+            why = "no record"
+        elif rec["data_hash"] != doc["source"]["data_hash"]:
+            why = "new data"
+        elif channel == "release" and rec["tag"] != doc["source"]["tag"]:
+            why = "new stable release %s" % doc["source"]["tag"]
+        else:
+            why = asset_state(asset, rec["sha256"])
+        if asset is not None and asset.get("state") == "uploaded" and asset.get("digest") is None:
+            notes.append("%s: GitHub gives no digest for it" % name)
+        if not why:
+            continue
+        stamped = stamp(doc, rec["version"] if rec else "", now)
+        data = gzip_bytes(dumps(stamped))
+        entry = {"version": stamped["version"], "data_hash": doc["source"]["data_hash"],
+                 "sha256": hashlib.sha256(data).hexdigest()}
+        if channel == "release":
+            entry["tag"] = doc["source"]["tag"]
+        new_record[channel] = entry
+        uploads.append(upload(name, data, asset))
+        notes.append("%s: %s, publishing %s" % (name, why, stamped["version"]))
+
+    for name, data in contract.items():
+        asset = assets.get(name)
+        why = asset_state(asset, hashlib.sha256(data).hexdigest())
+        if asset is not None and asset.get("state") == "uploaded" and asset.get("digest") is None:
+            notes.append("%s: GitHub gives no digest for it" % name)
+        if why:
+            uploads.append(upload(name, data, asset))
+            notes.append("%s: %s" % (name, why))
+
+    return {"description": render_description(new_record), "uploads": uploads, "notes": notes}
+
+
+def upload(name, data, asset):
+    """An upload, deleting first an asset whose upload never finished: --clobber may not replace it."""
+    starter = asset is not None and asset.get("state") != "uploaded"
+    return {"name": name, "data": data, "delete_id": asset["id"] if starter else None}
+
+
 # --- Command line --------------------------------------------------------------------------------
 
 
@@ -315,9 +565,145 @@ def cmd_stamp(args):
     return 0
 
 
+def github(token_env):
+    import os
+    from ci_check_gcode import Api
+    token = os.environ.get(token_env)
+    if not token:
+        raise LibraryError("%s is not set" % token_env)
+    return Api(token)
+
+
+def cmd_resolve(args):
+    import os
+    workflow_run = None
+    if args.event == "workflow_run":
+        with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as f:
+            workflow_run = json.load(f)["workflow_run"]
+    if not woken_by_trusted_build(args.event, workflow_run):
+        print("skip=not woken by a trusted Build all on main")
+        return 0
+    try:
+        chosen = resolve(github("GH_TOKEN"), args.event, workflow_run, bool(args.self_hosted))
+    except Stop as e:
+        print("skip=%s" % e)
+        return 0
+    for key, value in chosen.items():
+        print("%s=%s" % (key, value))
+    return 0
+
+
+def cmd_latest_tag(_args):
+    print("tag=%s" % stable_tag(github("GH_TOKEN").get("repos/%s/releases/latest" % SOURCE_REPO)))
+    return 0
+
+
+def cmd_orca_version(args):
+    with open(args.version_inc, encoding="utf-8") as f:
+        print("version=%s" % orca_version(f.read()))
+    return 0
+
+
+def cmd_check_validator(args):
+    import subprocess
+    result = subprocess.run([args.validator, "--help"], capture_output=True, text=True)
+    if not validator_supports_export(result.stdout + result.stderr):
+        raise LibraryError("Build all has not yet built a commit with the library export; wait for it")
+    return 0
+
+
+def cmd_tooling(args):
+    print("same=%s" % ("true" if tooling_same(".", args.against) else "false"))
+    return 0
+
+
+def cmd_publish(args):
+    import os
+    import subprocess
+    import tempfile
+    import urllib.error
+
+    folder = args.artifact_dir
+    with open(os.path.join(folder, "meta.json"), encoding="utf-8") as f:
+        candidate = json.load(f)
+    docs = {}
+    for channel in CHANNELS:
+        with open(os.path.join(folder, "%s.json" % channel), encoding="utf-8") as f:
+            docs[channel] = json.load(f)
+    contract = {}
+    for name in (SCHEMA_ASSET, FIXTURE_ASSET):
+        with open(os.path.join(folder, name), "rb") as f:
+            contract[name] = f.read()
+
+    profiles, source = github("GH_TOKEN"), github("SOURCE_TOKEN")
+    try:
+        release = profiles.get("repos/%s/releases/tags/%s" % (PROFILES_REPO, RELEASE_NAME))
+    except urllib.error.HTTPError as e:
+        if e.code != 404:
+            raise
+        release = None
+
+    def compare(base, head):
+        return source.get("repos/%s/compare/%s...%s" % (SOURCE_REPO, base, head))["status"]
+
+    try:
+        plan = decide(release, docs, contract, candidate,
+                      stable_tag(source.get("repos/%s/releases/latest" % SOURCE_REPO)), compare,
+                      args.attempt, tooling_same(".", args.against), args.now or utc_minute())
+    except Stop as e:
+        print("Nothing to publish: %s" % e)
+        return 0
+    for note in plan["notes"]:
+        print(note)
+
+    if release is None:
+        profiles.send("POST", "repos/%s/releases" % PROFILES_REPO, {
+            "tag_name": RELEASE_NAME, "name": "Profile library", "body": plan["description"], "make_latest": "false"})
+    elif release.get("body") != plan["description"]:
+        profiles.send("PATCH", "repos/%s/releases/%s" % (PROFILES_REPO, release["id"]), {"body": plan["description"]})
+
+    with tempfile.TemporaryDirectory() as tmp:
+        for item in plan["uploads"]:
+            if item["delete_id"] is not None:
+                profiles.send("DELETE", "repos/%s/releases/assets/%s" % (PROFILES_REPO, item["delete_id"]))
+            path = os.path.join(tmp, item["name"])
+            with open(path, "wb") as f:
+                f.write(item["data"])
+            subprocess.run(["gh", "release", "upload", RELEASE_NAME, path, "--repo", PROFILES_REPO, "--clobber"], check=True)
+            print("uploaded %s" % item["name"])
+    return 0
+
+
 def build_parser():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = parser.add_subparsers(dest="command", required=True)
+
+    p = sub.add_parser("resolve", help="pick the Build all run to use (GH_TOKEN; reads GITHUB_EVENT_PATH)")
+    p.add_argument("--event", required=True)
+    p.add_argument("--self-hosted", default="", help="the SELF_HOSTED repository variable")
+    p.set_defaults(func=cmd_resolve)
+
+    p = sub.add_parser("latest-tag", help="the latest stable OrcaSlicer release's tag (GH_TOKEN)")
+    p.set_defaults(func=cmd_latest_tag)
+
+    p = sub.add_parser("orca-version", help="SoftFever_VERSION from a version.inc")
+    p.add_argument("--version-inc", required=True)
+    p.set_defaults(func=cmd_orca_version)
+
+    p = sub.add_parser("check-validator", help="fail unless the validator can export the library")
+    p.add_argument("--validator", required=True)
+    p.set_defaults(func=cmd_check_validator)
+
+    p = sub.add_parser("tooling", help="whether the publish tooling equals another ref's")
+    p.add_argument("--against", required=True)
+    p.set_defaults(func=cmd_tooling)
+
+    p = sub.add_parser("publish", help="publish a build's files (GH_TOKEN for the profiles repo, SOURCE_TOKEN)")
+    p.add_argument("--artifact-dir", required=True)
+    p.add_argument("--attempt", required=True, help="this run's github.run_attempt")
+    p.add_argument("--against", default="FETCH_HEAD", help="main's tip, fetched, for the tooling check")
+    p.add_argument("--now", default="", help="the UTC minute, yyyymmddHHMM (default: now)")
+    p.set_defaults(func=cmd_publish)
 
     p = sub.add_parser("fold", help="fold the validator's export into the published format")
     p.add_argument("--raw", required=True)
