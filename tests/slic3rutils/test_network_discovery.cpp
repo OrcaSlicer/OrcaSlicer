@@ -1,4 +1,6 @@
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <functional>
@@ -111,15 +113,12 @@ TEST_CASE("A disabled agent does not start discovery", "[NetworkDiscovery]")
     auto a = std::make_shared<DiscoverySource>("agent-a");
     auto b = std::make_shared<DiscoverySource>("agent-b");
 
-    SECTION("Not live")
-    {
-        rig.network.sync_discovery(Agents{a, b}, {"agent-b"});
-    }
-    SECTION("Live")
-    {
+    // The disabled agent may also be the one the app is connected through
+    const bool live = GENERATE(false, true);
+    CAPTURE(live);
+    if (live)
         rig.network.set_printer_agent(b);
-        rig.network.sync_discovery(Agents{a, b}, {"agent-b"});
-    }
+    rig.network.sync_discovery(Agents{a, b}, {"agent-b"});
 
     CHECK(a->discovering);
     CHECK_FALSE(b->discovering);
@@ -193,25 +192,23 @@ TEST_CASE("Events from a torn-down agent are dropped", "[NetworkDiscovery]")
     outgoing("queued-before");
     REQUIRE(rig.pending.size() == 1);
 
-    SECTION("It leaves the discovering set")
-    {
+    const std::string teardown = GENERATE(as<std::string>{},
+                                          "It leaves the discovering set",
+                                          "It is disabled",
+                                          "It stops scanning, as when the plug-in unloads",
+                                          "It is deregistered",
+                                          "Discovery stops everywhere");
+    CAPTURE(teardown);
+    if (teardown == "It leaves the discovering set") {
         rig.network.sync_discovery(Agents{b}, {});
-    }
-    SECTION("It is disabled")
-    {
+    } else if (teardown == "It is disabled") {
         rig.network.sync_discovery(Agents{a, b}, {"agent-a"});
-    }
-    SECTION("It stops scanning, as when the plug-in unloads")
-    {
+    } else if (teardown == "It stops scanning, as when the plug-in unloads") {
         a->scans = false;
         rig.network.sync_discovery(Agents{a, b}, {});
-    }
-    SECTION("It is deregistered")
-    {
+    } else if (teardown == "It is deregistered") {
         rig.network.stop_discovery("agent-a");
-    }
-    SECTION("Discovery stops everywhere")
-    {
+    } else {
         rig.network.stop_all_discovery();
         CHECK_FALSE(b->discovering);
     }
