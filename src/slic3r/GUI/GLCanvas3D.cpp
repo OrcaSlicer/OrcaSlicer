@@ -13286,6 +13286,15 @@ static bool preview_cut_extent(const BoundingBoxf3& paths, const Vec3d& origin, 
     return extent[1] > extent[0] && extent[3] > extent[2];
 }
 
+// The bounds were set on the toolpaths of a G-code; once the extent they were set on differs, the G-code is another one.
+static bool preview_cut_same_extent(const std::array<double, 4>& a, const std::array<double, 4>& b)
+{
+    for (int i = 0; i < 4; ++i)
+        if (std::abs(a[i] - b[i]) > 1.0e-3)
+            return false;
+    return true;
+}
+
 std::array<float, 4> GLCanvas3D::_get_preview_cut_box() const
 {
     constexpr float far_away = 1.0e9f;
@@ -13295,6 +13304,9 @@ std::array<float, 4> GLCanvas3D::_get_preview_cut_box() const
     if (it == m_preview_cuts.end())
         return box;
     const Vec3d origin = plates.get_curr_plate()->get_origin();
+    std::array<double, 4> extent;
+    if (!preview_cut_extent(m_gcode_viewer.get_paths_bounding_box(), origin, extent) || !preview_cut_same_extent(extent, it->second.extent))
+        return box;
     for (int i = 0; i < 4; ++i)
         if (it->second.active[i])
             box[i] = float(it->second.mm[i] + origin[i / 2]);
@@ -13313,6 +13325,14 @@ void GLCanvas3D::_render_preview_cut_rows(ImGuiWrapper& imgui)
     PreviewCut& cut = m_preview_cuts[plates.get_curr_plate_index()];
     constexpr double min_gap = 0.1;
     bool changed = false;
+    // another G-code, another extent: the bounds set on the former mean nothing on it
+    if (!preview_cut_same_extent(cut.extent, extent)) {
+        const int axis = cut.axis;
+        cut = PreviewCut();
+        cut.axis = axis;
+        cut.extent = extent;
+        changed = true;
+    }
     // A remembered bound that no longer lies within the extent is dropped.
     for (int i = 0; i < 4; ++i) {
         const int axis = i / 2;
@@ -13421,6 +13441,7 @@ void GLCanvas3D::_render_preview_cut_rows(ImGuiWrapper& imgui)
         const int axis = cut.axis;
         cut = PreviewCut();
         cut.axis = axis;
+        cut.extent = extent;
         changed = true;
     }
     imgui.disabled_end();
