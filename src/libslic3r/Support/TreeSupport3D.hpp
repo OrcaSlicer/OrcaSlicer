@@ -362,10 +362,11 @@ void organic_limit_body_growth(SupportGeneratorLayersPtr &bodies, const std::vec
     const std::vector<Polygons> &model_near = {});
 
 // Keep each hollow body that goes on over a body of the layer below whole there but for a band of step along its outline,
-// away from the model and the roofs of its own layer. A body ending stays ended. bodies, roofs and model hold their layers
+// away from the model and the roofs of its own layer. A body ending with an inside, wider than one and a half lines of
+// line_width, goes on as well, narrowing by step a layer until its walls meet. bodies, roofs and model hold their layers
 // as for organic_widen_bodies_under_roofs().
 void organic_limit_body_shrink(SupportGeneratorLayersPtr &bodies, const std::vector<Polygons> &roofs,
-    const std::vector<Polygons> &model, coord_t step);
+    const std::vector<Polygons> &model, coord_t step, coord_t line_width);
 
 // How far a hollow body narrows a layer at most, see organic_limit_body_shrink(): half a line_width, or at layers lower
 // than a sixth of a line a layer_height, 45 degrees, where half a line leans out over the inside far more, 80 degrees
@@ -493,11 +494,13 @@ std::vector<double> organic_base_roof_angles(const PrintObject &object, const Su
 // roof_angles are the directions of the lines of the lowest roof layers, see organic_roof_angles():
 // the trees hold every one of those lines; with none, every loop of a roof printed in loops along its outline. Every
 // point of a roof lies within reach of them as well. base_roofs and base_angles are as for
-// organic_widen_bodies_under_roofs().
+// organic_widen_bodies_under_roofs(). model_rest is, by layer, the model with the least XY distance, where a tree may
+// rest on it if the support may rest on the model: without it, the trees widen over the top of the model as they like.
 void organic_grow_trees_inside_hollow_bodies(SupportGeneratorLayersPtr &bodies, const std::vector<Polygons> &roofs,
     const std::vector<Polygons> &model, const TreeSupportSettings &config, coord_t reach, coord_t first_layer_width,
     const std::vector<double> &roof_angles = {}, const std::function<void()> &throw_on_cancel = {},
-    const std::vector<Polygons> &base_roofs = {}, const std::vector<double> &base_angles = {});
+    const std::vector<Polygons> &base_roofs = {}, const std::vector<double> &base_angles = {},
+    const std::vector<Polygons> &model_rest = {});
 
 // Points on each of the input lines, the tips of trees along an overhang, distance apart at most and at least that far
 // from each other, both ends of a line among them; at least min_points of them, closer if need be. A short line gets

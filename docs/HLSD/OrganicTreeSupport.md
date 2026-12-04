@@ -543,9 +543,18 @@ nothing, and get a tree under it, which the model would cut in turn, and so on
 down, a stack of short tubes along the model. A tree keeps out of its disc what
 the model took where it started, which lies under what it holds up, and what a
 step of the model takes, more than half a line farther in than on the layer
-above, which no move of a layer gets it out of. Where a roof bars its way, a
-tree ends short of the wall, its last bead within a line of it but touching
-nothing: a part of a tree touching nothing below gets a tree under it, however
+above, which no move of a layer gets it out of. Over the top of the model, a
+tree keeps out of the room the model leaves farther in than half a line for
+each layer above the model, as a bead stands on what lies within half a line of
+it: the model cuts the tree below short, and a tree wider over it would print
+that part over nothing. Not the move of a layer: a tree going up along a face
+of the model steeper than the branch angle would be kept ever farther from it.
+Where the
+support may rest on the model, a tree stands on it within its least XY
+distance, and keeps out of the rest of the room only. Where a
+roof bars its way, a tree ends short of the wall, its last bead within a line
+of it but touching nothing: a part of a tree touching nothing below gets a tree
+under it, however
 near the wall it lies. Within a quarter of a line of the wall below it touches
 it, as the wall is printed that far beyond the material of the body and the tree
 that far into the wall beside it: the end of a tree going into a wall that lies
@@ -712,9 +721,18 @@ narrows, over the inside of the body below. So going up, a hollow body that goes
 on over a body below keeps all of it but a band of a step along its outline: half
 a line, or a layer height at such fine layers, or the move of the branch angle
 where that is more. A gap between branches opens from its mouth a step a layer,
-and a body narrows a step a layer. The model and the roofs of the layer cut it as they
-come in, which leaves the wall over the inside, for the checks below. A body
-that ends is not carried on.
+and a body narrows a step a layer. The model and the roofs of the layer cut it
+as they come in, which leaves the wall over the inside, for the checks below. A
+body that ends with nothing over its inside, which would show open from above
+like a branch cut short, is carried on as a dome of its walls: it narrows by the
+step a layer until its walls meet and what is left prints no bead. The dome
+keeps off the model and the roofs of each layer, and off the model of a layer it
+rises to where it is still left by then, where it would touch the model with no
+interface. A body too narrow for an inside, one and a half lines across, ends as
+it is, unless it rings a hole clear of the model, the roofs and the other
+bodies, a gap where branches merged round it, which would show from above as a
+tube: the dome closes over the hole as over an inside. A hole round any of them
+stays, as a dome over it would start its walls over nothing.
 
 After the paths are generated, an island of the support smaller than a bead a
 millimetre long that stands on nothing, on neither the support below nor the

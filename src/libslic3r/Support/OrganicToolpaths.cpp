@@ -815,6 +815,13 @@ void organic_anchor_interfaces(const std::vector<SupportLayer*> &layers,
         };
         Polygons unheld = hanging ? unsupported() : Polygons();
         const size_t first_anchor = plane.layer->support_fills.entities.size();
+        // An anchor holds a load of the support over it. On a roof it stands on the support or an interface below and
+        // is printed as the support it holds, else it would show as a piece of interface in a wall of a body where the
+        // wall runs on over the roof; on a bottom interface it stands on the model, and is printed as the interface.
+        // It is laid out for the nozzle of the interface and kept from what that nozzle may not touch, so it is printed
+        // as the support only where one extruder prints both.
+        const ExtrusionRole anchor_role = plane.bottom || ! support_params.can_merge_support_regions ?
+            ExtrusionRole::erSupportMaterialInterface : ExtrusionRole::erSupportMaterial;
         if (! unheld.empty())
             for (const SupportGeneratorLayer *interface : plane.interfaces) {
                 const Flow flow = interface->bridging ?
@@ -859,7 +866,7 @@ void organic_anchor_interfaces(const std::vector<SupportLayer*> &layers,
                             continue;
                         }
                         extrusion_entities_append_paths(plane.layer->support_fills.entities, std::move(anchors),
-                            ExtrusionRole::erSupportMaterialInterface, flow.mm3_per_mm(), flow.width(), flow.height());
+                            anchor_role, flow.mm3_per_mm(), flow.width(), flow.height());
                         unheld.clear();
                         break;
                     }
@@ -917,7 +924,7 @@ void organic_anchor_interfaces(const std::vector<SupportLayer*> &layers,
                                 polygons_append(printed, bead);
                                 printed = union_(printed);
                                 extrusion_entities_append_paths(plane.layer->support_fills.entities, Polylines{std::move(part)},
-                                    ExtrusionRole::erSupportMaterialInterface, flow.mm3_per_mm(), flow.width(), flow.height());
+                                    anchor_role, flow.mm3_per_mm(), flow.width(), flow.height());
                                 unheld = unsupported();
                             }
                     }
@@ -980,8 +987,8 @@ void organic_anchor_interfaces(const std::vector<SupportLayer*> &layers,
         // on it carry their loads down.
         const BoundingBox           loaded_box = get_extents(loaded);
         std::map<coord_t, Polygons> loaded_reach;
-        const auto carry = [&](const ExtrusionPath &path, const Polyline &axis) {
-            if (path.role() == ExtrusionRole::erSupportMaterialInterface)
+        const auto carry = [&](const ExtrusionPath &path, const Polyline &axis, const bool anchor) {
+            if (anchor || path.role() == ExtrusionRole::erSupportMaterialInterface)
                 if (auto lower = below(plane.layer->print_z - path.height); lower != planes.end() && lower->first < it->first) {
                     const coord_t  width = scale_(path.width);
                     if (! get_extents(axis).inflated(width).overlap(loaded_box))
@@ -1000,13 +1007,13 @@ void organic_anchor_interfaces(const std::vector<SupportLayer*> &layers,
         for (size_t k = plane.bottom ? 0 : first_anchor; k < entities.size(); ++ k)
             for_each_extrusion_path(*entities[k], [&](const ExtrusionPath &path) {
                 if (k >= first_anchor || ! plane.roof)
-                    carry(path, path.as_polyline());
+                    carry(path, path.as_polyline(), k >= first_anchor);
                 else {
                     auto [area, inserted] = pattern.try_emplace(coord_t(scale_(path.width)));
                     if (inserted)
                         area->second = offset(plane.bottom_area, float(0.5 * scale_(path.width)));
                     for (const Polyline &part : intersection_pl(Polylines{ path.as_polyline() }, area->second))
-                        carry(path, part);
+                        carry(path, part, false);
                 }
             });
     }
@@ -2525,10 +2532,11 @@ std::string organic_support_warning_message(const PrintObject &object)
     if (heights.size() > max_heights)
         list += ", ...";
     return Slic3r::format(
-        // TRN %1% is the object name; %2% lists the heights of the first unsupported islands in millimetres.
-        _u8L("It seems the organic supports of object %1% have parts printed with nothing under them, "
-             "starting on the layers at Z (mm): %2%. "
-             "Consider a filled base pattern, such as Rectilinear, instead of a hollow one."),
+        // TRN %1% is the object name; %2% lists the heights of the lowest unsupported islands in millimetres, ending in
+        // ", ..." when there are more: it ends the message, with no full stop after it.
+        _u8L("It seems the organic supports of object %1% have parts printed with nothing under them. "
+             "Consider a filled base pattern, such as Rectilinear, instead of a hollow one. "
+             "The lowest of them start at Z (mm): %2%"),
         object.model_object()->name, list);
 }
 
