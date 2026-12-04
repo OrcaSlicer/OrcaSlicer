@@ -10,7 +10,6 @@
 #include <wx/event.h>
 #include <wx/dc.h>
 #include "slic3r/GUI/Widgets/StateColor.hpp"
-#include "slic3r/GUI/Widgets/LabeledCheckBox.hpp"
 #include <list>
 #include <memory>
 #include "libslic3r/Format/bbs_3mf.hpp"
@@ -74,6 +73,7 @@
 
 
 // Previous definitions
+class LabeledCheckBox;
 namespace Slic3r{
     class DevExtder;
 }
@@ -168,7 +168,7 @@ struct POItem
     bool operator==(const POItem &other) const { return key == other.key && value == other.value; }
 };
 
-#define PRINT_OPT_WIDTH  FromDIP(72) // ORCA wider buttons for translation support
+#define PRINT_OPT_WIDTH  FromDIP(72) // ORCA minimum segment width. Wider for longer labels
 class PrintOptionItem : public wxPanel
 {
 public:
@@ -183,11 +183,7 @@ public:
         {
             m_ops = ops;
             selected_key = "";
-
-            auto width = ops.size() * PRINT_OPT_WIDTH + FromDIP(8);
-            auto height = FromDIP(22) + FromDIP(8);
-            SetMinSize(wxSize(width, height));
-            SetMaxSize(wxSize(width, height));
+            update_size();
             Refresh();
         }
     };
@@ -201,9 +197,12 @@ public:
         }
     }
 
-    void msw_rescale() { Refresh(); };
+    void msw_rescale() { update_size(); Refresh(); };
+
+    bool SetFont(const wxFont& font) override; // ORCA segment width follows the font
 
 private:
+    void update_size(); // ORCA segment width from the longest label
     void OnPaint(wxPaintEvent& event);
     void on_left_down(wxMouseEvent& evt);
     void doRender(wxDC& dc);
@@ -212,6 +211,7 @@ private:
     std::vector<POItem> m_ops;
     std::string selected_key;
     std::string m_param;
+    int         m_opt_width{0}; // ORCA width of one segment
 
     bool m_enable = true;
 };

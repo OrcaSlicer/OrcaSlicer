@@ -37,7 +37,7 @@
 #include <memory>
 #include "slic3r/GUI/BBLStatusBarSend.hpp"
 #include "slic3r/GUI/Widgets/HyperLink.hpp"
-#include <slic3r/GUI/Widgets/StaticLine.hpp>
+#include "slic3r/GUI/Widgets/StaticLine.hpp"
 #include <wx/chartype.h>
 #include <wx/busycursor.h>
 #include <boost/log/trivial.hpp>

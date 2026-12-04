@@ -132,7 +132,7 @@
 #include "slic3r/GUI/Tabbook.hpp"
 #include "slic3r/GUI/Widgets/ComboBox.hpp"
 #include "slic3r/GUI/Widgets/PopupWindow.hpp"
-#include <slic3r/GUI/Widgets/StaticLine.hpp>
+#include "slic3r/GUI/Widgets/StaticLine.hpp"
 #include "slic3r/Utils/IPrinterAgent.hpp"
 #include "slic3r/Utils/NetworkAgent.hpp"
 #include "slic3r/Utils/NetworkAgentFactory.hpp"
@@ -6699,7 +6699,8 @@ void PrintOption::update_title_display()
         return;
     }
 
-    wxGCDC dc;
+    wxClientDC dc(m_printoption_title); // ORCA measure with the label's font at its DPI
+    dc.SetFont(m_printoption_title->GetFont());
     wxSize titleSize = dc.GetTextExtent(m_full_title);
     int maxTitleWidth = FromDIP(250);
 
@@ -6723,8 +6724,7 @@ void PrintOption::msw_rescale()
 
 void PrintOption::insert_extra_widget(wxWindow* widget)
 {
-    // ORCA Show widgets after label. only used for timelapse > folder icon
-    // insert before tip icon (index 0), before title (index 1), after title (index 1)
+    // ORCA show the widget after the title. Only used for the timelapse folder icon
     // sizer layout: [tips][title][stretch][item]
     // after insert: [tips][title][widget][stretch][item]
     wxSizer* sizer = GetSizer();
@@ -6737,10 +6737,6 @@ void PrintOption::insert_extra_widget(wxWindow* widget)
 PrintOptionItem::PrintOptionItem(wxWindow* parent, std::vector<POItem> ops, std::string param)
     : wxPanel(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize)
 {
-#ifdef __WINDOWS__
-    SetDoubleBuffered(true);
-#endif //__WINDOWS__
-
     m_param = param;
     SetBackgroundColour(parent->GetBackgroundColour());
     SetBackgroundStyle(wxBG_STYLE_PAINT); // ORCA doRender fills the background. No separate erase that shows between frames
@@ -6752,6 +6748,27 @@ PrintOptionItem::PrintOptionItem(wxWindow* parent, std::vector<POItem> ops, std:
 
     // update the options
     update_options(ops);
+}
+
+bool PrintOptionItem::SetFont(const wxFont& font)
+{
+    const bool changed = wxPanel::SetFont(font);
+    update_size();
+    return changed;
+}
+
+// ORCA segments as wide as the longest label, at least PRINT_OPT_WIDTH. Height matches the PrintOption row
+void PrintOptionItem::update_size()
+{
+    wxClientDC dc(this);
+    dc.SetFont(GetFont());
+    m_opt_width = PRINT_OPT_WIDTH;
+    for (const POItem& op : m_ops)
+        m_opt_width = std::max(m_opt_width, dc.GetTextExtent(op.value).x + FromDIP(16));
+
+    const wxSize size(int(m_ops.size()) * m_opt_width + FromDIP(8), FromDIP(22) + FromDIP(6));
+    SetMinSize(size);
+    SetMaxSize(size);
 }
 
 void PrintOptionItem::OnPaint(wxPaintEvent& event)
@@ -6822,9 +6839,9 @@ void PrintOptionItem::doRender(wxDC& dc)
     /*selected*/
     // ORCA draw the selected pill instead of using bitmaps
     const int pill_h    = FromDIP(22);
-    const int pill_left = selected * PRINT_OPT_WIDTH + FromDIP(4);
+    const int pill_left = selected * m_opt_width + FromDIP(4);
     dc.SetBrush(StateColor::darkModeColorFor(m_enable ? "#009688" : "#DFDFDF"));
-    dc.DrawRoundedRectangle(pill_left, (size.y - pill_h) / 2, PRINT_OPT_WIDTH, pill_h, pill_h / 2);
+    dc.DrawRoundedRectangle(pill_left, (size.y - pill_h) / 2, m_opt_width, pill_h, pill_h / 2);
 
     for (auto it = m_ops.begin(); it != m_ops.end(); ++it)
     {
@@ -6839,7 +6856,7 @@ void PrintOptionItem::doRender(wxDC& dc)
 
             dc.SetFont(GetFont()); // ORCA own font, wx rescales it on DPI change
             auto text_size = dc.GetTextExtent(text_value);
-            auto text_left = left + (PRINT_OPT_WIDTH - text_size.x) / 2;
+            auto text_left = left + (m_opt_width - text_size.x) / 2;
             auto text_top = (size.y - text_size.y) / 2;
             dc.DrawText(text_value, wxPoint(text_left, text_top));
         }
@@ -6851,12 +6868,12 @@ void PrintOptionItem::doRender(wxDC& dc)
 
             dc.SetFont(GetFont()); // ORCA own font, wx rescales it on DPI change
             auto text_size = dc.GetTextExtent(text_value);
-            auto text_left = left + (PRINT_OPT_WIDTH - text_size.x) / 2;
+            auto text_left = left + (m_opt_width - text_size.x) / 2;
             auto text_top = (size.y - text_size.y) / 2;
             dc.DrawText(text_value, wxPoint(text_left, text_top));
         }
 
-        left += PRINT_OPT_WIDTH;
+        left += m_opt_width;
     }
 }
 
@@ -7170,14 +7187,14 @@ void PrinterInfoBox::Create()
 
     /*printer area*/
     auto printer_staticbox = new StaticBox(this);
-    printer_staticbox->SetMinSize(wxSize(FromDIP(388), FromDIP(68)));
-    printer_staticbox->SetMaxSize(wxSize(FromDIP(388), FromDIP(68)));
+    printer_staticbox->SetMinSize(wxSize(FromDIP(385), FromDIP(68))); // ORCA row fits 670: thumbnail 198 + 15 + 385 + 4 + plate 68
+    printer_staticbox->SetMaxSize(wxSize(FromDIP(385), FromDIP(68)));
     printer_staticbox->SetBorderColor(wxColour("#CECECE"));
 
     m_comboBox_printer = new ComboBox(printer_staticbox, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, 0, nullptr, wxCB_READONLY);
     m_comboBox_printer->SetBorderWidth(0);
-    m_comboBox_printer->SetMinSize(wxSize(FromDIP(350), FromDIP(60)));
-    m_comboBox_printer->SetMaxSize(wxSize(FromDIP(350), FromDIP(60)));
+    m_comboBox_printer->SetMinSize(wxSize(FromDIP(347), FromDIP(60)));
+    m_comboBox_printer->SetMaxSize(wxSize(FromDIP(347), FromDIP(60)));
     m_comboBox_printer->SetBackgroundColor(*wxWHITE);
     m_comboBox_printer->Bind(wxEVT_COMBOBOX, &SelectMachineDialog::on_selection_changed, m_select_dialog);
 
