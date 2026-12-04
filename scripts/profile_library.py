@@ -441,6 +441,21 @@ def parse_description(text):
     return record
 
 
+def recorded_version(channel, entry):
+    """The version a description line records for `channel`, read the way `next_version` reads a
+    floor, or "" when there is no line. A line it can't read only comes from a hand edit, and
+    stamping without it could move the channel backwards, so it is refused with a message naming it."""
+    if not entry:
+        return ""
+    try:
+        next_version("0.0.0", entry["version"], "200001010000")
+    except (LibraryError, ValueError, OverflowError):
+        raise LibraryError("the release description's %s line records %r, which is not a library version "
+                           "publish can stamp above; correct it to the published file's version and rerun"
+                           % (channel, entry["version"])) from None
+    return entry["version"]
+
+
 def render_description(record):
     lines = [DESCRIPTION_HEADER, ""]
     if record["build"]:
@@ -481,6 +496,7 @@ def decide(release, docs, contract, candidate, latest_tag, compare, attempt, too
         raise Stop("the publish tooling changed on main; the next run uses it")
 
     record = parse_description(release["body"] if release else "")
+    floors = {channel: recorded_version(channel, record[channel]) for channel in CHANNELS}
     head = candidate["head_sha"]
     if record["build"] and record["build"] != head:
         status = compare(record["build"], head)
@@ -511,7 +527,7 @@ def decide(release, docs, contract, candidate, latest_tag, compare, attempt, too
             notes.append("%s: GitHub gives no digest for it" % name)
         if not why:
             continue
-        stamped = stamp(doc, rec["version"] if rec else "", now)
+        stamped = stamp(doc, floors[channel], now)
         data = gzip_bytes(dumps(stamped))
         entry = {"version": stamped["version"], "data_hash": doc["source"]["data_hash"],
                  "sha256": hashlib.sha256(data).hexdigest()}
@@ -581,17 +597,17 @@ def cmd_stamp(args):
 
 def cmd_recorded(args):
     """The version the release description records for a channel: the floor publish stamps above,
-    so a dry run's report names the version a publish would get. Empty when there is none."""
+    so a dry run's report names the version a publish would get. Empty when there is none, and
+    when the line can't be read, which the report warns that a publish would stop on."""
     try:
         with open(args.description, encoding="utf-8") as f:
             text = f.read()
     except OSError:
         text = ""
-    entry = parse_description(text)[args.channel]
-    version = entry["version"] if entry else ""
     try:
-        next_version("0.0.0", version, "200001010000")
-    except (LibraryError, ValueError):
+        version = recorded_version(args.channel, parse_description(text)[args.channel])
+    except LibraryError as e:
+        print("::warning::%s. A publish would stop on it." % e, file=sys.stderr)
         version = ""
     print("version=%s" % version)
     return 0

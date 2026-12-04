@@ -187,8 +187,8 @@ class ReportTest(unittest.TestCase):
     """The build's report: what it reads from the release only informs it and never stops it."""
 
     def run_main(self, *argv):
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
+        out, self.err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(self.err):
             code = pl.main(list(argv))
         return code, out.getvalue()
 
@@ -216,13 +216,14 @@ class ReportTest(unittest.TestCase):
                   "nightly": {"version": "2.6.0_202612050300", "data_hash": "sha256:old", "sha256": "0" * 64}}
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "description.txt")
-            for text, want in ((pl.render_description(record), "2.6.0_202612050300"), ("", ""),
-                               ("nightly 2.6.0-bad sha256:x " + "0" * 64, ""),
-                               ("nightly 2.6.0_202613991200 sha256:x " + "0" * 64, "")):
+            for text, want, warned in ((pl.render_description(record), "2.6.0_202612050300", False), ("", "", False),
+                                       ("nightly 2.6.0-bad sha256:x " + "0" * 64, "", True),
+                                       ("nightly 2.6.0_202613991200 sha256:x " + "0" * 64, "", True)):
                 with open(path, "w", encoding="utf-8") as f:
                     f.write(text)
                 self.assertEqual(self.run_main("recorded", "--description", path, "--channel", "nightly"),
                                  (0, "version=%s\n" % want))
+                self.assertEqual("A publish would stop on it" in self.err.getvalue(), warned, text)
             self.assertEqual(self.run_main("recorded", "--description", os.path.join(d, "missing"), "--channel", "nightly"),
                              (0, "version=\n"))
 
@@ -479,6 +480,14 @@ class DecideTest(unittest.TestCase):
         preview = pl.stamp(self.docs["nightly"], out.getvalue().strip().split("=", 1)[1], self.NOW)["version"]
         self.assertEqual(preview, published)
         self.assertEqual(published, "2.6.0_202612050301")
+
+    def test_a_hand_edited_record_the_stamp_cannot_read_stops_publish_with_its_line_named(self):
+        for bad in ("2.6.0-bad", "2.6.0_202613991200", "2.6.0_999912312359"):
+            record = {"build": None, "release": None,
+                      "nightly": {"version": bad, "data_hash": "sha256:old", "sha256": "0" * 64}}
+            release = {"id": 1, "body": pl.render_description(record), "assets": []}
+            with self.assertRaisesRegex(pl.LibraryError, "description's nightly line records '%s'" % bad):
+                self.decide(release)
 
     def test_a_publish_rerun_alone_on_an_earlier_build_is_refused(self):
         with self.assertRaisesRegex(pl.LibraryError, "rerun all jobs"):
