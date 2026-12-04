@@ -143,6 +143,10 @@ std::vector<CapturedCapability> PythonPluginBridge::finalize_plugin_capture(cons
         error = "Python interpreter is shutting down";
         return {};
     }
+    // Package registration and capability construction execute plugin Python before the
+    // capabilities can open their own audit scopes.
+    ScopedPluginLoadDenialCleanup denial_cleanup;
+    ScopedPluginAuditContext audit(plugin_key);
     BOOST_LOG_TRIVIAL(info) << "Finalizing Python plugin capture for key " << capture_key;
 
     // Phase 1: run the package class's register_capabilities() while the active key is
@@ -292,6 +296,9 @@ std::vector<CapturedCapability> PythonPluginBridge::finalize_plugin_capture(cons
                                          << " error=" << error;
                 return {};
             }
+
+            // The first virtual call is get_name(), before the loader resolves the identity.
+            capability_iface->set_audit_plugin_key(plugin_key);
 
             // This is a registered capability, not the transient orca.base package.
             // get_name() is required on capabilities and is cached for preset lookup.

@@ -482,6 +482,24 @@ private:
     std::vector<PluginAuditManager::RootFrame> m_previous_root_frames;
 };
 
+// Direct Python load calls do not pass through the trampoline's denial cleanup.
+// Declare before the audit context so finalizers run before a new denial is cleared.
+class ScopedPluginLoadDenialCleanup
+{
+public:
+    ScopedPluginLoadDenialCleanup() : m_previous(PluginAuditManager::instance().audit_denial_pending()) {}
+    ~ScopedPluginLoadDenialCleanup()
+    {
+        if (!m_previous)
+            PluginAuditManager::instance().clear_audit_denial();
+    }
+    ScopedPluginLoadDenialCleanup(const ScopedPluginLoadDenialCleanup&) = delete;
+    ScopedPluginLoadDenialCleanup& operator=(const ScopedPluginLoadDenialCleanup&) = delete;
+
+private:
+    bool m_previous;
+};
+
 // What a queued prompt asks the user. A runtime event, a create/delete target and a recursive
 // delete consent can all grant what they show; a load-time declaration grants every bucket it
 // lists.

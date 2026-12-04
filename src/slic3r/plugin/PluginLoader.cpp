@@ -5,6 +5,7 @@
 // service header stays free of the manager.
 #include "PluginManager.hpp"
 
+#include "PluginAuditManager.hpp"
 #include "PluginConfig.hpp"
 #include "PluginFsUtils.hpp"
 #include "PythonInterpreter.hpp"
@@ -226,6 +227,14 @@ PyObject* import_plugin_module(const PluginDescriptor& descriptor,
                                std::string&              error)
 {
     PythonInterpreter& interpreter = PythonInterpreter::instance();
+    PythonGILState gil;
+    if (!gil) {
+        error = "Python interpreter is shutting down";
+        return nullptr;
+    }
+    // Import executes plugin module bodies, not just host-owned module discovery.
+    ScopedPluginLoadDenialCleanup denial_cleanup;
+    ScopedPluginAuditContext audit(descriptor.plugin_key);
 
     if (descriptor.entry_package.empty())
         return interpreter.load_module_from_file(descriptor.entry_path, error, &plugin_paths, &plugin_modules);
@@ -443,7 +452,6 @@ bool load(const PluginDescriptor&                          descriptor,
                         break;
                     }
 
-                    instance->set_audit_plugin_key(descriptor.plugin_key);
                     instance->set_resolved_identity(found.name, type);
                     instance->set_enabled(enabled);
 

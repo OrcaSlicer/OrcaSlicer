@@ -1761,6 +1761,92 @@ const char* const PLUGIN = "AuditPlugin";
 
 } // namespace
 
+TEST_CASE("Plugin loading audits every plugin-authored initialization step", "[PluginAudit][Python][Regression]")
+{
+    AuditHarness harness;
+    if (!harness.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+
+    for (const std::string step : {"module", "package_init", "register", "capability_init", "name", "type", "none"}) {
+        INFO("initialization step: " << step);
+        // A companion of the denied sidecar cannot prompt, even within the plugin's allowed root.
+        const std::string key = "Audit_Load_" + step;
+        const std::string source = std::string(R"PY(# /// script
+# requires-python = ">=3.12"
+#
+# [tool.orcaslicer.plugin]
+# name = "Initialization Audit"
+# description = "Plugin load audit fixture"
+# author = "OrcaSlicer"
+# version = "1.0"
+# type = "script"
+# ///
+import os
+import orca
+
+STEP = ")PY") + step + R"PY("
+TARGET = os.path.join(os.path.dirname(__file__), ".install_state.json.audit_load_probe")
+
+def probe(step):
+    if STEP == step:
+        with open(TARGET, "w") as f:
+            f.write("unblocked")
+
+probe("module")
+
+# Typed script trampolines return their C++ type directly. Use the generic base only to exercise
+# the Python get_type override; the successful control uses a real script capability.
+CapabilityBase = orca.PythonPluginBase if STEP == "type" else orca.script.ScriptPluginCapabilityBase
+
+class Capability(CapabilityBase):
+    def __init__(self):
+        super().__init__()
+        probe("capability_init")
+
+    def get_name(self):
+        probe("name")
+        return "Initialization audit capability"
+
+    def get_type(self):
+        probe("type")
+        return orca.PluginType.Unknown
+
+    def execute(self, ctx):
+        return orca.ExecutionResult.success()
+
+@orca.plugin
+class Package(orca.base):
+    def __init__(self):
+        super().__init__()
+        probe("package_init")
+
+    def register_capabilities(self):
+        probe("register")
+        orca.register_capability(Capability)
+)PY";
+        harness.add_plugin(key, source.c_str());
+
+        PluginManager& manager = PluginManager::instance();
+        manager.load_plugin(key, /*skip_deps=*/true);
+        std::string error;
+        const bool loaded = manager.wait_for_plugin_load(key, std::chrono::seconds(120), error);
+        INFO("load error: " << error);
+
+        if (step == "none") {
+            CHECK(loaded);
+            CHECK(manager.is_plugin_loaded(key));
+        } else {
+            CHECK_FALSE(loaded);
+            CHECK(manager.is_plugin_load_failed(key));
+            CHECK(error.find("PermissionError") != std::string::npos);
+            CHECK(error.find("denied path") != std::string::npos);
+            CHECK(error.find(".install_state.json.audit_load_probe") != std::string::npos);
+        }
+        CHECK_FALSE(fs::exists(harness.data.plugins_dir() / key / ".install_state.json.audit_load_probe"));
+        CHECK(harness.prompts.empty());
+    }
+}
+
 TEST_CASE("A queued runtime prompt survives its plugin's failed load until unload", "[audit][Python]")
 {
     AuditHarness harness;

@@ -138,11 +138,11 @@ write-shaped, and a read-only mode is read-shaped.
 
 Attribution is thread-local. `ScopedPluginAuditContext` stores the previous plugin key,
 capability name, scoped filesystem roots and operation-root frames, then installs the
-current call's values. The trampoline machinery opens this scope for every C++ to Python
-capability call; the Script worker opens it for the whole invocation, including an async
+current call's values. Plugin module import, package registration and capability construction
+run under the loading plugin's scope. The trampoline machinery opens a scope for every C++ to
+Python capability call; the Script worker opens it for the whole invocation, including an async
 suspension, and the `_thread.start_new_thread` shim re-establishes it inside a thread the
-plugin creates. Events raised while no plugin scope is active are allowed and not
-attributed. Module import and `register_capabilities` run without such a scope.
+plugin creates. Events raised while no plugin scope is active are allowed and not attributed.
 
 ### Decision order
 
@@ -201,6 +201,9 @@ one combined prompt for the targets not already stored. The request joins the sa
 GUI-thread caller is rejected when another prompt is active instead of blocking the GUI.
 Denying the request aborts the load. A readable sidecar with `full_access` accepts the
 declaration without a prompt and without adding a grant.
+Code executed during import and registration is audited before those declarations are
+presented. An operation without an existing grant can therefore be denied and require a
+retry, even if the plugin declares that permission later in registration.
 
 `request_permissions(tools=True)` is one more bucket of that combined prompt, as `threading=True` is.
 
@@ -438,10 +441,10 @@ never treated as an opt-out.
 - **Only recognized events are judged.** An audit event outside the map is ignored.
   Native code that performs filesystem, network, or process work without raising a
   mapped CPython audit event is not checked.
-- **Module import and registration are not attributed.** The audit scope opens for
-  capability calls, not for importing a plugin module or running
-  `register_capabilities`. Code executed during those phases has no plugin audit
-  context, so its events are not attributed or restricted.
+- **Exception logging temporarily suppresses attribution.** Traceback formatting and the
+  Python stderr write run without an audit context. Plugin-defined exception formatting or
+  a replaced stderr can therefore execute Python code outside the policy, including when a
+  load-time callback raises.
 - **Subprocesses leave the policy.** A process created by a granted or full-access
   plugin runs with the user's rights and is not covered by the parent's audit scope.
 - **An `os.system` grant is a shell grant.** It authorizes every command string the plugin
