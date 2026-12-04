@@ -117,9 +117,9 @@ static FilamentColorPickerValue filament_color_picker_value(const DynamicPrintCo
 
 #define BORDER_W 10
 
-static wxBitmap printer_popup_fallback(wxWindow* owner)
+static wxBitmap printer_popup_fallback(wxWindow* owner, int size = 27)
 {
-    const wxBitmap source = create_scaled_bitmap(resources_dir() + "/design-system/icons/printer", owner, 27);
+    const wxBitmap source = create_scaled_bitmap(resources_dir() + "/design-system/icons/printer", owner, size);
     wxImage image = source.ConvertToImage();
     const wxColour tint(DesignSystem::color_hex(DesignSystem::ColorRole::InkMuted, wxGetApp().dark_mode()));
     image.SetRGB(wxRect(0, 0, image.GetWidth(), image.GetHeight()), tint.Red(), tint.Green(), tint.Blue());
@@ -160,19 +160,13 @@ static boost::filesystem::path printer_cover_path(const Preset& preset, const Pr
     return cover;
 }
 
-// Pictures are loaded only while rebuilding the list, never while painting, and
-// each cover is read once for the current scale and theme.
-const wxBitmap& PlaterPresetComboBox::printer_picture(const Preset* preset)
+static wxBitmap load_printer_cover(wxWindow& owner, const boost::filesystem::path& cover, int size)
 {
-    const auto cover = preset ? printer_cover_path(*preset, *m_preset_bundle) : boost::filesystem::path();
-    const auto key = cover.string();
-    if (auto found = m_printer_pictures.find(key); found != m_printer_pictures.end())
-        return found->second;
     wxBitmap picture;
     if (!cover.empty() && boost::filesystem::is_regular_file(cover)) {
         BitmapCache cache;
-        const double scale = GetDPIScaleFactor();
-        const unsigned pixels = std::max(1, int(std::lround(40 * scale)));
+        const double scale = owner.GetDPIScaleFactor();
+        const unsigned pixels = std::max(1, int(std::lround(size * scale)));
         // BitmapCache takes an extensionless asset name and appends .png itself.
         const std::string bitmap_name = (cover.parent_path() / cover.stem()).string();
         wxBitmap* source = cache.load_png(bitmap_name, 0, pixels);
@@ -183,6 +177,27 @@ const wxBitmap& PlaterPresetComboBox::printer_picture(const Preset* preset)
             picture.SetScaleFactor(scale);
         }
     }
+    return picture;
+}
+
+wxBitmap fleet_printer_picture(wxWindow& owner, const Preset* preset, int size)
+{
+    if (preset) {
+        auto picture = load_printer_cover(owner, printer_cover_path(*preset, *wxGetApp().preset_bundle), size);
+        if (picture.IsOk()) return picture;
+    }
+    return printer_popup_fallback(&owner, size / 2);
+}
+
+// Pictures are loaded only while rebuilding the list, never while painting, and
+// each cover is read once for the current scale and theme.
+const wxBitmap& PlaterPresetComboBox::printer_picture(const Preset* preset)
+{
+    const auto cover = preset ? printer_cover_path(*preset, *m_preset_bundle) : boost::filesystem::path();
+    const auto key = cover.string();
+    if (auto found = m_printer_pictures.find(key); found != m_printer_pictures.end())
+        return found->second;
+    wxBitmap picture = load_printer_cover(*this, cover, 40);
     if (!picture.IsOk()) {
         // A missing cover shares the fallback, which is also built only once.
         if (!key.empty()) return m_printer_pictures.emplace(key, printer_picture(nullptr)).first->second;
@@ -1394,6 +1409,7 @@ void PlaterPresetComboBox::update()
             set_label_marker(row, LABEL_ITEM_SAVED_PRINTER);
             SetItemAlias(row, from_u8(choice.preset));
             SetPrinterPopupItemLabel(row, from_u8(choice.name));
+            SetPrinterPopupItemDestination(row, choice.destination);
             SetItemSubtitle(row, different_setup ? from_u8(choice.model) + " · " + update_hint :
                 from_u8(choice.model + (choice.status.empty() ? "" : " · " + choice.status)));
             SetItemStatusProvider(row, [destination = choice.destination, model = choice.model, different_setup, update_hint] {
