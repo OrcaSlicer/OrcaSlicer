@@ -251,6 +251,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/WebPanel.hpp
     GUI/Widgets/WebHosting.cpp
     GUI/Widgets/WebHosting.hpp
+    GUI/Widgets/SplashScreen.cpp
+    GUI/Widgets/SplashScreen.hpp
     GUI/AuiMgr.cpp
     GUI/AuiMgr.hpp
     GUI/AuiPaneLayout.cpp
@@ -1029,6 +1031,8 @@ endif ()
 
 if (APPLE)
     list(APPEND SLIC3R_GUI_SOURCES
+            GUI/MacUpdater.mm
+            GUI/MacUpdater.hpp
             Utils/RetinaHelperImpl.mm
             Utils/MacDarkMode.mm
             GUI/RemovableDriveManagerMM.mm

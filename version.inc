@@ -34,6 +34,7 @@ endmacro()
 
 orca_signing_pin(ORCA_UPDATER_SIG_KEY "Base64url encoded updater signature key")
 orca_signing_pin(ORCA_BUILD_TIMESTAMP "Build timestamp (UTC ISO-8601) baked into the binary as a build id")
+orca_signing_pin(ORCA_UPDATER_PUBLISHER "Expected Authenticode signer display name of update artifacts")
 orca_signing_pin(ORCA_SPARKLE_PUBLIC_KEY "EdDSA public key the macOS update feed is signed with")
 
 # The feed the macOS bundle advertises. The default is set first so the pin macro can
@@ -49,12 +50,16 @@ orca_signing_pin(ORCA_SPARKLE_FEED_URL "Sparkle feed URL")
 # local or PR build leaves it off.
 option(ORCA_RELEASE_BUILD "Refuse to configure a release without the updater signature pins it needs" OFF)
 if (ORCA_RELEASE_BUILD)
+    if (WIN32 AND NOT ORCA_UPDATER_PUBLISHER)
+        message(FATAL_ERROR "ORCA_RELEASE_BUILD needs ORCA_UPDATER_PUBLISHER on Windows. "
+                            "Without it the updater helper accepts a download signed by any trusted signer.")
+    endif ()
     if (APPLE AND NOT ORCA_SPARKLE_PUBLIC_KEY)
         message(FATAL_ERROR "ORCA_RELEASE_BUILD needs ORCA_SPARKLE_PUBLIC_KEY on macOS. "
                             "Without it the update feed cannot be verified.")
     endif ()
-    if (APPLE AND NOT ORCA_BUILD_TIMESTAMP)
-        message(FATAL_ERROR "ORCA_RELEASE_BUILD needs ORCA_BUILD_TIMESTAMP on macOS. "
-                            "Without it the bundle has no version for Sparkle to order by.")
+    if ((WIN32 OR APPLE) AND NOT ORCA_BUILD_TIMESTAMP)
+        message(FATAL_ERROR "ORCA_RELEASE_BUILD needs ORCA_BUILD_TIMESTAMP on Windows and macOS. "
+                            "Without it the build has no id, so a nightly cannot be told from an older one.")
     endif ()
 endif ()

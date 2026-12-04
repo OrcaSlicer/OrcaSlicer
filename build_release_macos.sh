@@ -186,13 +186,16 @@ else
 fi
 
 # What this macOS build is signed and identified by: the EdDSA public key its update
-# feed is verified against and the build id. version.inc lets each environment variable
-# override the cache, so a reconfigured tree follows a rotated pin instead of keeping
-# the old one. A release build refuses to configure without the Sparkle key and the
-# timestamp.
+# feed is verified against, the update signing key and the build id. version.inc lets
+# each environment variable override the cache, so a reconfigured tree follows a
+# rotated pin instead of keeping the old one. A release build refuses to configure
+# without the pins its platform needs.
 UPDATER_SIGNING_ARGS=()
 if [ -n "${ORCA_SPARKLE_PUBLIC_KEY:-}" ] ; then
     UPDATER_SIGNING_ARGS+=("-DORCA_SPARKLE_PUBLIC_KEY=${ORCA_SPARKLE_PUBLIC_KEY}")
+fi
+if [ -n "${ORCA_UPDATER_SIG_KEY:-}" ] ; then
+    UPDATER_SIGNING_ARGS+=("-DORCA_UPDATER_SIG_KEY=${ORCA_UPDATER_SIG_KEY}")
 fi
 if [ -n "${ORCA_BUILD_TIMESTAMP:-}" ] ; then
     UPDATER_SIGNING_ARGS+=("-DORCA_BUILD_TIMESTAMP=${ORCA_BUILD_TIMESTAMP}")
