@@ -6,6 +6,7 @@
 #include "IPrinterAgent.hpp"
 #include "NetworkAgentFactory.hpp"
 #include "bambu_networking.hpp"
+#include "libslic3r/AppConfig.hpp"
 #include "libslic3r/Config.hpp"
 #include "libslic3r/Format/bbs_3mf.hpp"
 #include "libslic3r/Preset.hpp"
@@ -396,12 +397,18 @@ int MoonrakerPrinterAgent::bind_detect(std::string dev_ip, std::string sec_link,
 {
     (void) sec_link;
 
-    detect.dev_id   = device_info.dev_id.empty() ? dev_ip : device_info.dev_id;
-    detect.model_id = device_info.model_id.empty() ? device_info.model_name : device_info.model_id;
-    // Prefer fetched hostname, then preset model name, then generic fallback
-    detect.dev_name     = device_info.dev_name.empty() ? dev_ip : device_info.dev_name;
-    detect.model_id     = device_info.model_id;
-    detect.version      = device_info.version;
+    // The binding target is the address the user entered. device_info may still describe the
+    // printer the agent was connected to before, so its identity must not be used for another
+    // address. Split it the way the input dialog stores the print host and port, then derive
+    // the dev_id the same way GUI_App::select_machine does.
+    std::string port;
+    std::string host = Http::get_host_from_url(dev_ip, &port);
+    const std::string dev_id = MachineObject::dev_id_from_address(host, port);
+
+    detect.dev_id       = dev_id;
+    detect.dev_name     = dev_id;
+    detect.model_id.clear();
+    detect.version.clear();
     detect.connect_type = "lan";
     detect.bind_state   = "free";
 
@@ -1320,19 +1327,41 @@ bool MoonrakerPrinterAgent::init_device_info(const std::string& dev_id, const st
         return false;
     }
 
-    auto&       preset      = preset_bundle->printers.get_edited_preset();
-    const auto& printer_cfg = preset.config;
-
     device_info.dev_ip     = dev_ip;
     device_info.api_key    = password;
-    device_info.model_name = printer_cfg.opt_string("printer_model");
-    device_info.model_id   = preset.get_printer_type(preset_bundle);
     device_info.base_url   = normalize_base_url(use_ssl, dev_ip, port);
     device_info.dev_id     = dev_id;
     device_info.version    = "";
     device_info.dev_name   = device_info.dev_id;
 
+    init_device_model(dev_id, GUI::wxGetApp().app_config, *preset_bundle);
     return true;
+}
+
+void MoonrakerPrinterAgent::init_device_model(const std::string& dev_id, const AppConfig* app_config, PresetBundle& preset_bundle)
+{
+    auto& preset = preset_bundle.printers.get_edited_preset();
+    device_info.model_name = preset.config.opt_string("printer_model");
+    device_info.model_id = preset.get_printer_type(&preset_bundle);
+
+    // A saved connection must not inherit an unrelated edited preset's identity.
+    if (!app_config)
+        return;
+    const auto& machines = app_config->get_local_machines();
+    const auto saved = machines.find(dev_id);
+    if (saved == machines.end() || saved->second.printer_agent_id != get_agent_info().id)
+        return;
+
+    const auto& printer_type = saved->second.printer_type;
+    device_info.model_id = printer_type;
+    device_info.model_name = printer_type;
+    for (const auto& vendor : preset_bundle.vendors)
+        for (const auto& model : vendor.second.models)
+            if (!printer_type.empty() && (model.model_id == printer_type || model.name == printer_type)) {
+                device_info.model_name = model.name;
+                if (!model.model_id.empty()) device_info.model_id = model.model_id;
+                return;
+            }
 }
 
 bool MoonrakerPrinterAgent::get_json(const std::string&           url,
