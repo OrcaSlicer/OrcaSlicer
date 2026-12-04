@@ -5412,6 +5412,8 @@ void SelectMachineDialog::on_dpi_changed(const wxRect &suggested_rect)
     }
     m_button_ensure->Rescale(); // ORCA
     m_status_bar->msw_rescale();
+    m_thumbnailPanel->msw_rescale(); // ORCA
+    m_printer_box->Rescale(); // ORCA
 
     for (auto material1 : m_materialList) {
         material1.second->item->msw_rescale();
@@ -6116,7 +6118,6 @@ void SelectMachineDialog::set_default_normal(const ThumbnailData &data)
                 image.SetAlpha((int) c, (int) r, px[3]);
             }
         }
-        image = image.Rescale(FromDIP(198), FromDIP(198));
         m_thumbnailPanel->set_thumbnail(image);
     }
 
@@ -6169,7 +6170,6 @@ void SelectMachineDialog::set_default_from_sdcard()
     if (data.pixels.size() > 0) {
         wxMemoryInputStream mis((unsigned char*)data.pixels.data(), data.pixels.size());
         wxImage image = wxImage(mis);
-        image = image.Rescale(FromDIP(198), FromDIP(198));
         m_thumbnailPanel->set_thumbnail(image);
     }
 
@@ -6507,7 +6507,8 @@ void SelectMachineDialog::UpdateStatusCheckWarning_ExtensionTool(MachineObject* 
  void ThumbnailPanel::set_thumbnail(wxImage &img)
  {
      m_brightness_value = get_brightness_value(img);
-     m_bitmap = img;
+     m_image = img;
+     m_bitmap = img.Scale(GetMinSize().x, GetMinSize().y); // ORCA min size follows DPI changes
      //Paint the background bitmap to the thumbnail bitmap with wxMemoryDC
      wxMemoryDC dc;
      bitmap_with_background.Create(wxSize(m_bitmap.GetWidth(), m_bitmap.GetHeight()));
@@ -6516,6 +6517,13 @@ void SelectMachineDialog::UpdateStatusCheckWarning_ExtensionTool(MachineObject* 
      dc.DrawBitmap(m_bitmap, 0, 0);
      dc.SelectObject(wxNullBitmap);
      Refresh();
+ }
+
+ void ThumbnailPanel::msw_rescale()
+ {
+     m_background_bitmap.msw_rescale();
+     if (m_image.IsOk())
+         set_thumbnail(m_image);
  }
 
  void ThumbnailPanel::OnPaint(wxPaintEvent& event) {
@@ -6995,6 +7003,8 @@ void PrinterInfoBox::UpdatePlate(const std::string& plate_name)
             m_bed_image->SetBitmap(create_scaled_bitmap("bed_cool_supertack", this, 40));
         }
 
+        if (!name.empty())
+            m_plate_name = plate_name; // ORCA plate of the shown icon, for Rescale()
         m_bed_image->SetToolTip(name);
 
         //if (name.length() > 8) {
@@ -7037,6 +7047,7 @@ static wxString _get_tips(MachineObject* obj_)
 void PrinterInfoBox::SetPrinters(const std::vector<MachineObject*>& sorted_printers)
 {
     m_comboBox_printer->Clear();
+    m_printer_types.clear();
 
     std::vector<DropDown::Item> drop_items;
     for (MachineObject* obj : sorted_printers)
@@ -7059,9 +7070,43 @@ void PrinterInfoBox::SetPrinters(const std::vector<MachineObject*>& sorted_print
 
         drop_item.tip = obj->get_printer_type_display_str();
         drop_items.emplace_back(drop_item);
+        m_printer_types.push_back(obj->printer_type);
     }
 
     m_comboBox_printer->SetItems(drop_items);
+}
+
+// ORCA images here are plain bitmaps, recreate them for the new DPI
+void PrinterInfoBox::Rescale()
+{
+    m_button_question->msw_rescale();
+    m_button_refresh->msw_rescale();
+
+    if (m_plate_name.empty())
+        m_bed_image->SetBitmap(create_scaled_bitmap("bed_cool", this, 40));
+    else
+        UpdatePlate(m_plate_name);
+
+    std::vector<DropDown::Item> items = m_comboBox_printer->GetDropDown().GetItems();
+    for (size_t i = 0; i < items.size() && i < m_printer_types.size(); ++i) {
+        std::string name = "printer_preview_" + m_printer_types[i];
+        try {
+            items[i].icon          = create_scaled_bitmap(name, this, 32);
+            items[i].icon_textctrl = create_scaled_bitmap(name, this, 52);
+        } catch (const std::exception&) {
+            items[i].icon          = create_scaled_bitmap("printer_preview_BL-P001", this, 32);
+            items[i].icon_textctrl = create_scaled_bitmap("printer_preview_BL-P001", this, 52);
+        }
+    }
+    m_comboBox_printer->SetItems(items); // keeps the selection
+    m_comboBox_printer->Rescale();
+
+    // select again by index (names may repeat) to show the selected printer's new icon in the box
+    const int sel = m_comboBox_printer->GetSelection();
+    if (sel >= 0) {
+        m_comboBox_printer->SetSelection(-1);
+        m_comboBox_printer->SetSelection(sel);
+    }
 }
 
 void PrinterInfoBox::EnableEditing(bool enable)

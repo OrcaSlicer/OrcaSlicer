@@ -1537,6 +1537,7 @@ void SendToPrinterDialog::on_dpi_changed(const wxRect &suggested_rect)
     m_button_refresh->Rescale(); // ORCA
     m_button_ensure->Rescale(); // ORCA
     m_status_bar->msw_rescale();
+    m_thumbnailPanel->msw_rescale(); // ORCA
     Fit();
     Refresh();
 }
@@ -1600,7 +1601,6 @@ void SendToPrinterDialog::set_default()
                 image.SetAlpha((int) c, (int) r, px[3]);
             }
         }
-        image  = image.Rescale(FromDIP(256), FromDIP(256));
         m_thumbnailPanel->set_thumbnail(image);
     } else {
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << " : thumbnail_data invalid." << "current plater: " << m_plater->get_partplate_list().get_curr_plate_index();

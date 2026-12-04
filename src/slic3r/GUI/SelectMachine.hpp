@@ -269,10 +269,12 @@ public:
     void PaintBackground(wxDC &dc);
     void OnEraseBackground(wxEraseEvent &event);
     void set_thumbnail(wxImage &img);
+    void msw_rescale();
     void render(wxDC &dc);
 
 private:
     ScalableBitmap m_background_bitmap;
+    wxImage        m_image; // ORCA unscaled, to scale again on DPI change
     wxBitmap       bitmap_with_background;
     int            m_brightness_value{-1};
 };
@@ -659,6 +661,8 @@ public:
 
     void  SetDefault(bool from_sd);
 
+    void  Rescale();
+
 private:
     void  Create();
 
@@ -674,6 +678,9 @@ private:
     ScalableButton* m_button_question { nullptr };
 
     wxStaticBitmap* m_bed_image{ nullptr };
+
+    std::string              m_plate_name;    // ORCA to recreate the images on DPI change
+    std::vector<std::string> m_printer_types;
 };
 
 
