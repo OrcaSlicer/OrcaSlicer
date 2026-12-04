@@ -1056,3 +1056,32 @@ TEST_CASE("An available update without a verified download is prefetched", "[Upd
 
     CHECK(update_action(request) == UpdateAction::Prefetch);
 }
+
+TEST_CASE("Nightly reads the feed beside the stable one", "[UpdateChannel]")
+{
+    const std::string base = "https://orcaslicer.github.io/OrcaSlicer/appcast.xml";
+
+    SECTION("stable and pre-release read the feed the bundle advertises") {
+        CHECK(update_feed_url(base, UpdateChannel::Stable) == base);
+        CHECK(update_feed_url(base, UpdateChannel::PreRelease) == base);
+    }
+
+    SECTION("nightly replaces the file name and keeps the directory") {
+        CHECK(update_feed_url(base, UpdateChannel::Nightly)
+              == "https://orcaslicer.github.io/OrcaSlicer/appcast-nightly.xml");
+    }
+
+    // A base with no separator names a file on its own, and that is what gets replaced.
+    SECTION("a base without a separator is replaced whole") {
+        CHECK(update_feed_url("appcast.xml", UpdateChannel::Nightly) == "appcast-nightly.xml");
+    }
+}
+
+TEST_CASE("Only pre-release entries ask Sparkle for a channel", "[UpdateChannel]")
+{
+    // Stable is the default channel of its feed, and a nightly is a feed of its own
+    // rather than a channel inside one.
+    CHECK(sparkle_channel_key(UpdateChannel::Stable).empty());
+    CHECK(sparkle_channel_key(UpdateChannel::Nightly).empty());
+    CHECK(sparkle_channel_key(UpdateChannel::PreRelease) == "prerelease");
+}

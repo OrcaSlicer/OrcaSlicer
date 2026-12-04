@@ -218,6 +218,23 @@ jobs:
         run: |
           ./build_release_macos.sh -s -n -x ${{ !vars.SELF_HOSTED && '-j 3' || '' }} -a ${{ inputs.arch }} -t 10.15 ${{ inputs.arch == 'arm64' && '-T' || '' }}
 
+      # Sparkle orders updates by CFBundleVersion and reads the feed and the key out
+      # of the plist, so a value that is missing or wrong there is an update path no
+      # user can use. The bundle exists only here: the unit-test runner receives
+      # build/tests alone, so this cannot be a ctest. The deployment target is the
+      # one the build step above passes; keep the two in step.
+      - name: Check the macOS bundle metadata
+        if: runner.os == 'macOS' && !inputs.macos-combine-only
+        working-directory: ${{ github.workspace }}
+        timeout-minutes: 5
+        run: |
+          # ORCA_RELEASE_BUILD comes from the pins step above; a pull request leaves it unset.
+          args=(--deployment-target 10.15)
+          if [ "${ORCA_RELEASE_BUILD:-}" = "ON" ]; then
+            args+=(--require-public-key)
+          fi
+          scripts/check_macos_bundle.sh "${args[@]}" "build/${{ inputs.arch }}/OrcaSlicer/OrcaSlicer.app"
+
       - name: Pack unit tests mac
         if: runner.os == 'macOS' && !inputs.macos-combine-only && inputs.arch == 'arm64'
         working-directory: ${{ github.workspace }}
@@ -700,6 +717,21 @@ jobs:
             Get-Content $log -Tail 80 -ErrorAction SilentlyContinue
             exit 1
           }
+
+      # The installer registers its Apps & features entry in one registry view, and a
+      # second entry is invisible until a user opens Control Panel. Install it the way
+      # a user would, read the key back, and uninstall it. No signature is checked, so
+      # this runs on an unsigned pull-request build too. The timeout has to cover the
+      # install and the script's 10-minute wait for the uninstall, or a slow removal
+      # is cut off with the install still on the machine.
+      - name: Smoke-test the Windows installer
+        if: runner.os == 'Windows' && !vars.SELF_HOSTED && inputs.arch != 'arm64' && inputs.compiler == 'clang'
+        working-directory: ${{ github.workspace }}
+        shell: pwsh
+        timeout-minutes: 25
+        run: |
+          $installer = Join-Path $env:BUILD_DIR "OrcaSlicer_Windows_Installer_${{ env.ver }}${{ env.ARCH_SUFFIX }}.exe"
+          ./scripts/smoke_windows_installer.ps1 -Installer $installer
 
       - name: Pack app
         if: runner.os == 'Windows'

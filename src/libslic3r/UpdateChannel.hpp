@@ -22,6 +22,14 @@ enum class UpdateChannel {
 std::string   update_channel_key(UpdateChannel channel);
 UpdateChannel update_channel_from_key(const std::string& key);
 
+// The feed Sparkle reads for a channel. Stable and Pre-Release share one feed, where
+// Pre-Release is a channel inside it; Nightly reads the file beside that one.
+std::string update_feed_url(const std::string& base_url, UpdateChannel channel);
+
+// The Sparkle channel the feed entries of this channel carry, "" when the feed's
+// default channel is the right one.
+std::string sparkle_channel_key(UpdateChannel channel);
+
 // How this copy of the application was installed. Decides which artifact to
 // pick and whether an in-app install is possible at all.
 enum class InstallFlavour {

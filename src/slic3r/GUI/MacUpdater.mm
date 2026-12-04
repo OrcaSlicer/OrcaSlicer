@@ -14,18 +14,6 @@
 
 namespace {
 
-// The bundle advertises the stable feed; the nightly document sits beside it. Deriving
-// the nightly URL here keeps the repository named only in version.inc.
-std::string feed_for_channel(const std::string& key)
-{
-    if (Slic3r::update_channel_from_key(key) != Slic3r::UpdateChannel::Nightly)
-        return ORCA_SPARKLE_FEED_URL;
-
-    std::string feed = ORCA_SPARKLE_FEED_URL;
-    feed.erase(feed.rfind('/') + 1);
-    return feed + "appcast-nightly.xml";
-}
-
 std::string s_feed_url;
 // The feed carries pre-release entries under this channel. Stable is the default channel,
 // which Sparkle always reads, so only Pre-Release has to be asked for.
@@ -33,9 +21,10 @@ bool s_prerelease = false;
 
 void refresh_feed()
 {
-    const std::string key = Slic3r::GUI::wxGetApp().app_config->update_channel();
-    s_prerelease = Slic3r::update_channel_from_key(key) == Slic3r::UpdateChannel::PreRelease;
-    s_feed_url   = feed_for_channel(key);
+    const std::string           key     = Slic3r::GUI::wxGetApp().app_config->update_channel();
+    const Slic3r::UpdateChannel channel = Slic3r::update_channel_from_key(key);
+    s_prerelease = !Slic3r::sparkle_channel_key(channel).empty();
+    s_feed_url   = Slic3r::update_feed_url(ORCA_SPARKLE_FEED_URL, channel);
 }
 
 } // namespace

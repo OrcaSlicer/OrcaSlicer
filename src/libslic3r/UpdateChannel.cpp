@@ -234,6 +234,27 @@ UpdateChannel update_channel_from_key(const std::string& key)
     return UpdateChannel::Stable;
 }
 
+std::string update_feed_url(const std::string& base_url, UpdateChannel channel)
+{
+    if (channel != UpdateChannel::Nightly)
+        return base_url;
+
+    // The nightly file sits beside the stable one. A base with no separator names a
+    // file on its own, so the whole of it is what gets replaced.
+    std::string nightly = base_url;
+    nightly.erase(nightly.rfind('/') + 1);
+    return nightly + "appcast-nightly.xml";
+}
+
+std::string sparkle_channel_key(UpdateChannel channel)
+{
+    // A nightly is its own feed rather than a channel in one, so only Pre-Release has
+    // to be asked for on top of the default channel Sparkle always reads.
+    if (channel == UpdateChannel::PreRelease)
+        return "prerelease";
+    return std::string();
+}
+
 std::string install_flavour_key(InstallFlavour flavour)
 {
     switch (flavour) {

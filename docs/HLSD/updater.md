@@ -413,3 +413,27 @@ cache holds, which is what makes a local rebuild cheap.
 | macOS updater | `src/slic3r/GUI/MacUpdater.{hpp,mm}` |
 | Windows installer | `packaging/windows/orca-slicer.nsi` |
 | macOS appcast | `scripts/sparkle_appcast.sh`, `.github/workflows/publish_release.yml` |
+
+## What CI checks
+
+Three checks run on the artifacts themselves, because the parts that install cannot be
+unit-tested without the release credentials:
+
+- `scripts/check_macos_bundle.sh` reads the built bundle's plist in the macOS build job:
+  `CFBundleVersion` is the build timestamp's digits, `SUFeedURL` is the one `version.inc`
+  names, the schedule keys are the ones the design sets, `LSMinimumSystemVersion` is the
+  deployment target the build was configured with, and a release build carries
+  `SUPublicEDKey`. A wrong value there is an update path nobody notices until a user does.
+- `scripts/smoke_windows_installer.ps1` installs the built installer silently on the
+  Windows job, asserts one Apps & features entry in the 32-bit view with the right
+  `InstallLocation`, then uninstalls it and asserts nothing is left. An entry added in the
+  wrong registry view shows up as a second OrcaSlicer in the installed-apps list, and
+  nothing else on that machine would say so.
+- `tests/appcast/` runs `scripts/sparkle_appcast.sh` over throwaway images with a
+  throwaway signing key and reads the feed back: one item per image, the enclosure URL,
+  `sparkle:version`, the `prerelease` channel tag, and a refusal when an image carries no
+  feed keys.
+
+What none of them covers is the install itself: Sparkle's verification and bundle swap,
+and Authenticode on Windows, need the release certificate and the appcast key on a
+job that a pull request can change.
