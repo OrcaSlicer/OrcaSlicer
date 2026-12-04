@@ -322,7 +322,6 @@ private:
     bool                                m_is_rename_mode{ false };
     bool                                m_check_flag {false};
     bool                                m_pull_filament_pending{false};
-    bool                                m_ext_change_assist{ false };
     PrintPageMode                       m_print_page_mode{PrintPageMode::PrintPageModePrepare};
     std::string                         m_print_error_msg;
     std::string                         m_print_error_extra;
@@ -642,6 +641,7 @@ private:
 
     // enbale or disable external change assist
     bool is_enable_external_change_assist(std::vector<FilamentInfo>& ams_mapping_result);
+    bool is_ext_change_assist() const; // ORCA checkbox shown and checked
 };
 
 class PrinterInfoBox : public StaticBox

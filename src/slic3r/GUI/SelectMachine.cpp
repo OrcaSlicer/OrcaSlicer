@@ -950,11 +950,6 @@ void SelectMachineDialog::init_bind()
             Layout();
         }
     });
-
-    m_check_ext_change_assist->Bind(wxEVT_TOGGLEBUTTON, [this](auto &e) {
-        m_ext_change_assist = e.IsChecked();
-        e.Skip();
-    });
 }
 
 void SelectMachineDialog::show_print_failed_info(bool show, int code, wxString description, wxString extra)
@@ -2744,7 +2739,7 @@ void SelectMachineDialog::on_ok_btn(wxCommandEvent &event)
     }
 
     if (main_external_spool_filas.size() > 1 || deputy_external_spool_filas.size() > 1) {
-        if(!m_ext_change_assist ){
+        if (!is_ext_change_assist()) { // ORCA
             confirm_text.push_back(ConfirmBeforeSendInfo(_L("More than one filament types have been mapped to the same external spool, which may cause printing issues. The printer won't pause during printing.")));
             has_slice_warnings = true;
         }
@@ -3160,6 +3155,12 @@ static bool _HasAms(const std::vector<FilamentInfo> &ams_mapping_result) {
     }
 
     return false;
+}
+
+// ORCA read the checkbox itself. A cached flag missed it being cleared by code or hidden for another printer
+bool SelectMachineDialog::is_ext_change_assist() const
+{
+    return m_check_ext_change_assist->IsShown() && m_check_ext_change_assist->GetValue();
 }
 
 bool SelectMachineDialog::is_enable_external_change_assist(std::vector<FilamentInfo>& ams_mapping_result) {
@@ -3743,7 +3744,7 @@ void SelectMachineDialog::on_send_print()
         false,
         timelapse_option,
         true,
-        m_ext_change_assist,
+        is_ext_change_assist(), // ORCA
         m_checkbox_list["bed_leveling"]->getValueInt(),
         m_checkbox_list["flow_cali"]->getValueInt(),
         m_checkbox_list["nozzle_offset_cali"]->getValueInt(),
@@ -6765,6 +6766,9 @@ void PrintOptionItem::update_size()
     m_opt_width = PRINT_OPT_WIDTH;
     for (const POItem& op : m_ops)
         m_opt_width = std::max(m_opt_width, dc.GetTextExtent(op.value).x + FromDIP(16));
+    // Auto / On / Off too, so the On and Off columns line up on rows with and without Auto
+    for (const wxString& label : {_L("Auto"), _L("On"), _L("Off")})
+        m_opt_width = std::max(m_opt_width, dc.GetTextExtent(label).x + FromDIP(16));
 
     const wxSize size(int(m_ops.size()) * m_opt_width + FromDIP(8), FromDIP(22) + FromDIP(6));
     SetMinSize(size);
@@ -6790,21 +6794,10 @@ void PrintOptionItem::on_left_down(wxMouseEvent& evt)
         return;
     }
 
-    auto pos = ClientToScreen(evt.GetPosition());
-    auto rect = ClientToScreen(wxPoint(0, 0));
-    auto select_size = GetSize().x / m_ops.size();
-
-    int i = 0;
-    for (const auto& entry : m_ops)
-    {
-        auto left_edge = rect.x + i * select_size;
-        auto right_edge = rect.x + (i + 1) * select_size;
-
-        if (pos.x > left_edge && pos.x < right_edge)
-        {
-            selected_key = entry.key;
-        }
-        i++;
+    // ORCA hit test the drawn segments: FromDIP(4) padding, then m_opt_width each
+    if (!m_ops.empty() && m_opt_width > 0) {
+        const int i = std::clamp((evt.GetPosition().x - FromDIP(4)) / m_opt_width, 0, int(m_ops.size()) - 1);
+        selected_key = m_ops[i].key;
     }
 
     wxCommandEvent event(EVT_SWITCH_PRINT_OPTION);
@@ -7015,6 +7008,10 @@ void PrinterInfoBox::UpdatePlate(const std::string& plate_name)
         else if (plate_name == "Textured PEI Plate") {
             name = _L("Textured PEI Plate");
             m_bed_image->SetBitmap(create_scaled_bitmap("bed_pei", this, 40));
+        }
+        else if (plate_name == "Textured Cool Plate") { // ORCA
+            name = _L("Textured Cool Plate");
+            m_bed_image->SetBitmap(create_scaled_bitmap("bed_pei_cool", this, 40));
         }
         else if (plate_name == "Supertack Plate" || plate_name == "SuperTack Plate") {
             name = _L("Cool Plate (SuperTack)");
