@@ -40,7 +40,7 @@ namespace Slic3r {
 
 namespace {
 
-constexpr char cc2_model_id[]      = "Elegoo-CC2";
+constexpr char cc2_model_id[]      = "elegoo-elegoo-centauri-carbon-2";
 constexpr char cc2_mqtt_port[]     = "9001";
 constexpr char cc2_default_token[] = "123456"; // What ElegooLink sends when the access code is empty
 constexpr int canvas_request_id    = 1;

@@ -38,6 +38,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <fstream>
 #include <functional>
 #include <initializer_list>
 #include <map>
@@ -60,6 +61,8 @@ using filament_test::populate;
 using filament_test::ScopedLatinCtype;
 
 namespace {
+
+constexpr const char* cc2_model_id = "elegoo-elegoo-centauri-carbon-2";
 
 constexpr const char* cc2_system_info_body = R"json({
   "error_code": 0,
@@ -626,17 +629,27 @@ struct LocalMachine
 TEST_CASE("A CC2 preset with a host yields a target bound to its device id", "[ElegooCC2PrinterAgent]")
 {
     const auto config = make_printer_config(printer_ip, "", "abc");
-    const auto target = ElegooCC2PrinterAgent::resolve_target(config, "Elegoo-CC2",
+    const auto target = ElegooCC2PrinterAgent::resolve_target(config, cc2_model_id,
                                                               Slic3r::MachineObject::dev_id_from_address(printer_ip, ""));
     REQUIRE(target.has_value());
     CHECK(target->host == printer_ip);
     CHECK(target->token == "abc");
 }
 
+TEST_CASE("The agent accepts the model id of the Centauri Carbon 2 system profile", "[ElegooCC2PrinterAgent]")
+{
+    std::ifstream profile(std::string(PROFILES_DIR) + "/Elegoo/machine/ECC2/Elegoo Centauri Carbon 2.json");
+    REQUIRE(profile.is_open());
+    const std::string model_id = nlohmann::json::parse(profile).at("model_id").get<std::string>();
+
+    const auto config = make_printer_config(printer_ip, "", "abc");
+    CHECK(ElegooCC2PrinterAgent::resolve_target(config, model_id, Slic3r::MachineObject::dev_id_from_address(printer_ip, "")).has_value());
+}
+
 TEST_CASE("An empty access code falls back to the ElegooLink default", "[ElegooCC2PrinterAgent]")
 {
     const auto config = make_printer_config(printer_ip, "", "");
-    const auto target = ElegooCC2PrinterAgent::resolve_target(config, "Elegoo-CC2",
+    const auto target = ElegooCC2PrinterAgent::resolve_target(config, cc2_model_id,
                                                               Slic3r::MachineObject::dev_id_from_address(printer_ip, ""));
     REQUIRE(target.has_value());
     CHECK(target->token == "123456");
@@ -652,14 +665,14 @@ TEST_CASE("A device id that does not belong to the preset yields no target", "[E
 {
     const auto config = make_printer_config(printer_ip, "", "abc");
     CHECK_FALSE(
-        ElegooCC2PrinterAgent::resolve_target(config, "Elegoo-CC2", Slic3r::MachineObject::dev_id_from_address("192.168.100.11", "")));
+        ElegooCC2PrinterAgent::resolve_target(config, cc2_model_id, Slic3r::MachineObject::dev_id_from_address("192.168.100.11", "")));
 }
 
 TEST_CASE("A host with a scheme, a path and a port yields the bare host and that port", "[ElegooCC2PrinterAgent]")
 {
     const std::string print_host = "http://192.168.100.10:8080/index.html";
     const auto config            = make_printer_config(print_host, "", "abc");
-    const auto target            = ElegooCC2PrinterAgent::resolve_target(config, "Elegoo-CC2",
+    const auto target            = ElegooCC2PrinterAgent::resolve_target(config, cc2_model_id,
                                                                          Slic3r::MachineObject::dev_id_from_address(print_host, ""));
     REQUIRE(target.has_value());
     CHECK(target->host == printer_ip);
@@ -670,7 +683,7 @@ TEST_CASE("The preset port overrides a port written into the host", "[ElegooCC2P
 {
     const std::string print_host = "192.168.100.10:8080";
     const auto config            = make_printer_config(print_host, "3030", "abc");
-    const auto target            = ElegooCC2PrinterAgent::resolve_target(config, "Elegoo-CC2",
+    const auto target            = ElegooCC2PrinterAgent::resolve_target(config, cc2_model_id,
                                                                          Slic3r::MachineObject::dev_id_from_address(print_host, "3030"));
     REQUIRE(target.has_value());
     CHECK(target->host == printer_ip);
@@ -684,7 +697,7 @@ TEST_CASE("A host that is not a plain name or IPv4 address yields no target", "[
                                             "http://192.168.100.10/path#X-Token=x", "http://192.168.100.10/path@x");
     CAPTURE(print_host);
     const auto config = make_printer_config(print_host, "", "abc");
-    CHECK_FALSE(ElegooCC2PrinterAgent::resolve_target(config, "Elegoo-CC2", Slic3r::MachineObject::dev_id_from_address(print_host, "")));
+    CHECK_FALSE(ElegooCC2PrinterAgent::resolve_target(config, cc2_model_id, Slic3r::MachineObject::dev_id_from_address(print_host, "")));
 }
 
 TEST_CASE("A host with an explicit https scheme yields no target", "[ElegooCC2PrinterAgent]")
@@ -694,7 +707,7 @@ TEST_CASE("A host with an explicit https scheme yields no target", "[ElegooCC2Pr
                                             "HTTPS://192.168.100.10");
     CAPTURE(print_host);
     const auto config = make_printer_config(print_host, "", "abc");
-    CHECK_FALSE(ElegooCC2PrinterAgent::resolve_target(config, "Elegoo-CC2", Slic3r::MachineObject::dev_id_from_address(print_host, "")));
+    CHECK_FALSE(ElegooCC2PrinterAgent::resolve_target(config, cc2_model_id, Slic3r::MachineObject::dev_id_from_address(print_host, "")));
 }
 
 TEST_CASE("A host with a byte outside ASCII yields no target", "[ElegooCC2PrinterAgent]")
@@ -703,20 +716,20 @@ TEST_CASE("A host with a byte outside ASCII yields no target", "[ElegooCC2Printe
     const ScopedLatinCtype latin;
     const std::string print_host = "printer\xE9.local";
     const auto config            = make_printer_config(print_host, "", "abc");
-    CHECK_FALSE(ElegooCC2PrinterAgent::resolve_target(config, "Elegoo-CC2", Slic3r::MachineObject::dev_id_from_address(print_host, "")));
+    CHECK_FALSE(ElegooCC2PrinterAgent::resolve_target(config, cc2_model_id, Slic3r::MachineObject::dev_id_from_address(print_host, "")));
 }
 
 TEST_CASE("A preset port that is not a number yields no target", "[ElegooCC2PrinterAgent]")
 {
     const auto config = make_printer_config(printer_ip, "80/x", "abc");
-    CHECK_FALSE(ElegooCC2PrinterAgent::resolve_target(config, "Elegoo-CC2", Slic3r::MachineObject::dev_id_from_address(printer_ip, "80/x")));
+    CHECK_FALSE(ElegooCC2PrinterAgent::resolve_target(config, cc2_model_id, Slic3r::MachineObject::dev_id_from_address(printer_ip, "80/x")));
 }
 
 TEST_CASE("A config without the host keys yields no target", "[ElegooCC2PrinterAgent]")
 {
     const Slic3r::DynamicPrintConfig config;
-    CHECK_FALSE(ElegooCC2PrinterAgent::resolve_target(config, "Elegoo-CC2", ""));
-    CHECK_FALSE(ElegooCC2PrinterAgent::resolve_target(config, "Elegoo-CC2", printer_ip));
+    CHECK_FALSE(ElegooCC2PrinterAgent::resolve_target(config, cc2_model_id, ""));
+    CHECK_FALSE(ElegooCC2PrinterAgent::resolve_target(config, cc2_model_id, printer_ip));
 }
 
 TEST_CASE("A printer preset without a printer model has no model id", "[ElegooCC2PrinterAgent]")
@@ -837,7 +850,7 @@ TEST_CASE("A snapshot makes the machine ready for filament sync without status d
 
     CHECK(machine.obj->is_filament_info_ready());
     CHECK_FALSE(machine.obj->is_info_ready());
-    CHECK(machine.obj->printer_type == "Elegoo-CC2");
+    CHECK(machine.obj->printer_type == cc2_model_id);
     CHECK(machine.obj->m_push_count == 0);
     CHECK(machine.obj->module_vers.empty());
 }
@@ -877,11 +890,11 @@ TEST_CASE("A snapshot satisfies the checks Sidebar::sync_ams_list runs after the
 
     ElegooCC2PrinterAgent::mark_snapshot_ready(*machine.obj);
 
-    CHECK(machine.obj->get_show_printer_type() == "Elegoo-CC2");
+    CHECK(machine.obj->get_show_printer_type() == cc2_model_id);
     REQUIRE(machine.obj->GetExtderSystem() != nullptr);
     // The agent does not report a nozzle diameter, so any preset diameter matches.
     CHECK(machine.obj->GetExtderSystem()->NozzleDiameterMatchesOrUnknown(0, 0.4f));
-    CHECK(Slic3r::DevPrinterConfigUtil::is_printer_model_compatible("Elegoo-CC2", *machine.obj));
+    CHECK(Slic3r::DevPrinterConfigUtil::is_printer_model_compatible(cc2_model_id, *machine.obj));
     CHECK(machine.obj->is_lan_mode_printer());
 }
 
