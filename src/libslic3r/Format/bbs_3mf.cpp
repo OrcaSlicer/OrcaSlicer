@@ -383,6 +383,7 @@ static constexpr const char* OTHER_LAYERS_PRINT_SEQUENCE_ATTR = "other_layers_pr
 static constexpr const char* OTHER_LAYERS_PRINT_SEQUENCE_NUMS_ATTR = "other_layers_print_sequence_nums";
 static constexpr const char* SPIRAL_VASE_MODE = "spiral_mode";
 static constexpr const char* IMEX_PARALLEL_MODE_ATTR = "imex_parallel_mode";
+static constexpr const char* NONPLANAR_TOP_SURFACES_ATTR = "use_nonplanar_layers";
 // The same attribute before the feature was renamed IMEX. Plate metadata is matched by exact
 // string and written with set_key_value, so it never passes through handle_legacy: without this
 // a project saved in that window loads every plate back on the Primary mode, silently.
@@ -4851,6 +4852,9 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 std::istringstream(value) >> std::boolalpha >> spiral_mode;
                 m_curr_plater->config.set_key_value("spiral_mode", new ConfigOptionBool(spiral_mode));
             }
+            else if (key == NONPLANAR_TOP_SURFACES_ATTR) {
+                m_curr_plater->config.set_deserialize_strict(NONPLANAR_TOP_SURFACES_ATTR, value);
+            }
             else if (key == IMEX_PARALLEL_MODE_ATTR || key == IXEX_PARALLEL_MODE_ATTR_LEGACY) {
                 m_curr_plater->config.set_key_value("imex_parallel_mode", new ConfigOptionString(value));
             }
@@ -8742,6 +8746,10 @@ bool _BBS_3MF_Exporter::_add_model_config_file_to_archive(mz_zip_archive& archiv
                 ConfigOption* spiral_mode_opt = plate_data->config.option("spiral_mode");
                 if (spiral_mode_opt)
                     stream << "    <" << METADATA_TAG << " " << KEY_ATTR << "=\"" << SPIRAL_VASE_MODE << "\" " << VALUE_ATTR << "=\"" << spiral_mode_opt->getBool() << "\"/>\n";
+
+                if (const auto *nonplanar = plate_data->config.option<ConfigOptionBool>(NONPLANAR_TOP_SURFACES_ATTR))
+                    stream << "    <" << METADATA_TAG << " " << KEY_ATTR << "=\"" << NONPLANAR_TOP_SURFACES_ATTR
+                           << "\" " << VALUE_ATTR << "=\"" << (nonplanar->value ? "1" : "0") << "\"/>\n";
 
                 {
                     // Mode names are user supplied free text, so the value has to be escaped for an

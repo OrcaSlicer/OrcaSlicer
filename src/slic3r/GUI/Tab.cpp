@@ -279,7 +279,7 @@ SidebarProcessSummary* process_summary(Tab* tab)
 // Forward declaration for early use; definitions live later in this translation unit.
 static void validate_custom_gcode_cb(Tab* tab, const wxString& title, const t_config_option_key& opt_key, const boost::any& value);
 
-static const std::vector<std::string> plate_keys = { "curr_bed_type", "skirt_start_angle", "first_layer_print_sequence", "first_layer_sequence_choice", "other_layers_print_sequence", "other_layers_sequence_choice", "print_sequence", "spiral_mode"};
+static const std::vector<std::string> plate_keys = { "curr_bed_type", "skirt_start_angle", "first_layer_print_sequence", "first_layer_sequence_choice", "other_layers_print_sequence", "other_layers_sequence_choice", "print_sequence", "spiral_mode", "use_nonplanar_layers" };
 
 static std::pair<std::string, std::string> extruder_variant_keys[]{
     {},                                                  // invalid
@@ -3549,6 +3549,15 @@ void TabPrint::build()
         // Orca: it's not used yet, so hide it in UI for now
         // optgroup->append_single_option_line("ironing_expansion");
 
+        optgroup = page->new_optgroup(L("Non-planar printing"), L"param_advanced");
+        optgroup->append_single_option_line("use_nonplanar_layers");
+        optgroup->append_single_option_line("nonplanar_layers_angle");
+        optgroup->append_single_option_line("nonplanar_layers_height");
+        optgroup->append_single_option_line("set_nonplanar_top_surface_direction");
+        optgroup->append_single_option_line("nonplanar_top_surface_direction");
+        optgroup->append_single_option_line("set_nonplanar_top_surface_flow_ratio");
+        optgroup->append_single_option_line("nonplanar_top_surface_flow_ratio");
+
         optgroup = page->new_optgroup(L("Wall generator"), L"param_wall_generator");
         optgroup->append_single_option_line("wall_generator", "quality_settings_wall_generator");
         optgroup->append_single_option_line("wall_transition_angle", "quality_settings_wall_generator#wall-transitioning-threshold-angle");
@@ -4688,6 +4697,7 @@ void TabPrintPlate::build()
     optgroup->append_single_option_line("skirt_start_angle");
     optgroup->append_single_option_line("print_sequence");
     optgroup->append_single_option_line("spiral_mode");
+    optgroup->append_single_option_line("use_nonplanar_layers");
     optgroup->append_single_option_line("first_layer_sequence_choice");
     optgroup->append_single_option_line("other_layers_sequence_choice");
 
@@ -4700,13 +4710,20 @@ void TabPrintPlate::build()
 void TabPrintPlate::reset_model_config()
 {
     if (m_object_configs.empty()) return;
-    wxGetApp().plater()->take_snapshot(std::string("Reset Options"));
+    auto *plater = wxGetApp().plater();
+    plater->take_snapshot(std::string("Reset Options"));
     for (auto plate_item : m_object_configs) {
         auto rmkeys = intersect(m_keys, plate_item.second->keys());
         for (auto& k : rmkeys) {
             plate_item.second->erase(k);
         }
         auto plate = dynamic_cast<PartPlate*>(plate_item.first);
+        if (std::find(rmkeys.begin(), rmkeys.end(), "use_nonplanar_layers") != rmkeys.end()) {
+            plater->get_partplate_list().process().record_option(plate->get_index(), "use_nonplanar_layers", nullptr);
+            plate->update_slice_result_valid_state(false);
+            plater->set_plater_dirty(true);
+            plater->schedule_background_process();
+        }
         plate->reset_bed_type();
         plate->reset_skirt_start_angle();
         plate->set_print_seq(PrintSequence::ByDefault);
@@ -4820,14 +4837,19 @@ void TabPrintPlate::on_value_change(const std::string& opt_key, const boost::any
         m_all_keys = concat(m_all_keys, { k });
     }
     if (m_back_to_sys || set) update_changed_ui();
-    // The skirt start angle is both a native plate option and a cascaded process
-    // setting. Keep the plate's explicit value in step, or the next cascade refresh
+    // Some native plate options also cascade from process settings.
+    // Keep the plate's explicit value in step, or the next cascade refresh
     // would replace the native value. The snapshot above covers this change.
     for (auto plate_item : m_object_configs) {
         auto* plate = dynamic_cast<PartPlate*>(plate_item.first);
         const auto* option = m_back_to_sys ? nullptr : plate_item.second->option(k);
         if (plate && (m_back_to_sys || option))
             wxGetApp().plater()->get_partplate_list().process().record_option(plate->get_index(), k, option);
+        if (plate && k == "use_nonplanar_layers") {
+            plate->update_slice_result_valid_state(false);
+            wxGetApp().plater()->set_plater_dirty(true);
+            wxGetApp().plater()->schedule_background_process();
+        }
     }
     m_back_to_sys = false;
     for (auto plate_item : m_object_configs) {

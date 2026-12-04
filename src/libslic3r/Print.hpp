@@ -32,6 +32,8 @@
 #include "BeltTransform.hpp"
 #include "ObjectID.hpp"
 #include "TriangleSelector.hpp"
+
+#include "NonplanarSurface.hpp"
 #include "libslic3r.h"
 
 #include <Eigen/Geometry>
@@ -123,6 +125,8 @@ enum PrintStep {
 enum PrintObjectStep {
     posSlice, posPerimeters,posEstimateCurledExtrusions, posPrepareInfill,
     posInfill, posIroning, posContouring, posSupportMaterial, posSimplifyPath, posSimplifySupportPath,
+    // Nonplanar projection of conformal shells (runs at the end of the infill step).
+    posNonplanarProjection,
     // BBS
     posDetectOverhangsForLift,
     posSimplifyWall, posSimplifyInfill,
@@ -375,6 +379,7 @@ public:
     ConstSupportLayerPtrsAdaptor support_layers() const { return ConstSupportLayerPtrsAdaptor(&m_support_layers); }
     const Transform3d&           trafo() const          { return m_trafo; }
     // Trafo with the center_offset() applied after the transformation, to center the object in XY before slicing.
+    NonplanarSurfaces            nonplanar_surfaces()   { return m_nonplanar_surfaces; }
     Transform3d                  trafo_centered() const
         { Transform3d t = this->trafo(); t.pretranslate(Vec3d(- unscale<double>(m_center_offset.x()), - unscale<double>(m_center_offset.y()), 0)); return t; }
     // trafo_centered() with the belt pre-slice transforms applied: the frame the layers were sliced in (Layer::slice_z).
@@ -636,6 +641,12 @@ private:
     // regenerate per-layer content over m_layers only, so a stale stash would
     // otherwise be restored on top of fresh content); the plan calls it too.
     void   belt_undo_purge_plan() { belt_restore_dropped_fills(); belt_restore_truncated_layers(); }
+
+    // Nonplanar target surfaces (ported from PrusaSlicer Nonplanar).
+    bool check_nonplanar_collisions(NonplanarSurface &surface);
+    void find_nonplanar_surfaces();
+    void detect_nonplanar_surfaces();
+    void project_nonplanar_surfaces();
     //BBS
     ExPolygons _shrink_contour_holes(double contour_delta, double hole_delta, const ExPolygons& polys) const;
     // BBS
@@ -703,6 +714,7 @@ private:
     // this is set to true when LayerRegion->slices is split in top/internal/bottom
     // so that next call to make_perimeters() performs a union() before computing loops
     bool                    				m_typed_slices = false;
+    NonplanarSurfaces                       m_nonplanar_surfaces;
 
     FillAdaptive::RegionOctrees             m_adaptive_fill_octrees;
     std::vector<BoundingBox>                m_separated_body_bboxes;
@@ -1121,6 +1133,8 @@ public:
     Flow                skirt_flow() const;
 
     std::vector<unsigned int> object_extruders() const;
+    // Conservative 1-based physical filament slots needed for one object before slicing.
+    static std::vector<int> model_object_filaments(const ModelObject &object, const DynamicPrintConfig &config);
     std::vector<unsigned int> support_material_extruders() const;
     std::vector<unsigned int> extruders(bool conside_custom_gcode = false) const;
     double              max_allowed_layer_height() const;
@@ -1498,6 +1512,9 @@ private:
     }
 
     static void append_model_object_extruders(const ModelObject &mo, std::vector<unsigned int> &extruders);
+    static void append_model_filament_assignments(const ModelObject &object, const PrintRegionConfig &region_config,
+        const PrintObjectConfig &object_config, size_t num_extruders, std::vector<int> &variant_index,
+        std::vector<unsigned int> &extruders);
     static bool append_support_extruders(const PrintObjectConfig &config, unsigned int num_extruders, std::vector<unsigned int> &extruders);
     void        append_tool_change_extruders(std::vector<unsigned int> &extruders) const;
     void        append_wipe_tower_extruder(std::vector<unsigned int> &extruders) const;

@@ -49,6 +49,7 @@ add_executable(${_TEST_NAME}_tests
     test_plate_slice_batch.cpp
     test_plate_slice_runner.cpp
     test_production_ledger.cpp
+    test_production_planning.cpp
     test_slice_comparison.cpp
     test_slice_comparison_snapshot.cpp
     test_filament_usage.cpp

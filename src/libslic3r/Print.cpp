@@ -7069,6 +7069,12 @@ int Print::export_cached_data(const std::string& directory, bool with_space)
 
 int Print::load_cached_data(const std::string& directory)
 {
+    // The cache format does not carry non-planar path provenance.
+    if (std::any_of(m_objects.begin(), m_objects.end(), [](const PrintObject *object) {
+            return object->config().use_nonplanar_layers.value;
+        }))
+        return CLI_IMPORT_CACHE_DATA_CAN_NOT_USE;
+
     int ret = 0;
     boost::filesystem::path directory_path(directory);
 
