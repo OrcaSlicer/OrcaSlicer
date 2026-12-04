@@ -1390,13 +1390,18 @@ void PrintObject::clear_support_layers()
 // guaranteed current.
 bool PrintObject::has_belt_brim() const
 {
-    if (! m_print->has_tilted_belt())
+    return has_belt_brim(m_config, m_print->has_tilted_belt());
+}
+
+bool PrintObject::has_belt_brim(const PrintObjectConfig &config, bool tilted_belt)
+{
+    if (! tilted_belt)
         return false;
     // The purge prism is sacrificial and sits at the plate's edge; its generator sets no_brim, and
     // this keeps it brimless whatever its config says, so a brim on the parts never blocks purging.
-    if (m_config.belt_purge_tower_object.value)
+    if (config.belt_purge_tower_object.value)
         return false;
-    if (m_config.brim_type == btNoBrim)
+    if (config.brim_type == btNoBrim)
         return false;
     // An inner-only brim has no leading/extra geometry: leading_brim_length and
     // extra_brim_width both widen the OUTER ring, which btInnerOnly never emits, so it
@@ -1404,14 +1409,14 @@ bool PrintObject::has_belt_brim() const
     // satisfied by any one of the three widths.  Requiring the width here (instead of
     // "any width") stops has_belt_brim() - and therefore Print::validate() - from
     // rejecting the prime tower / spiral vase for a brim that would never be drawn.
-    if (m_config.brim_type == btInnerOnly) {
-        if (m_config.brim_width.value <= 0.)
+    if (config.brim_type == btInnerOnly) {
+        if (config.brim_width.value <= 0.)
             return false;
-    } else if (m_config.brim_width.value <= 0. && m_config.leading_brim_length.value <= 0.
-               && m_config.extra_brim_width.value <= 0.) {
+    } else if (config.brim_width.value <= 0. && config.leading_brim_length.value <= 0.
+               && config.extra_brim_width.value <= 0.) {
         return false;
     }
-    return ! this->has_raft();
+    return ! has_raft(config);
 }
 
 unsigned int PrintObject::belt_brim_filament() const

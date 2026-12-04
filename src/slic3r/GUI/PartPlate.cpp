@@ -3000,12 +3000,20 @@ static int filament_slot_count(const DynamicPrintConfig& config)
     return colours != nullptr ? int(colours->values.size()) : std::numeric_limits<int>::max();
 }
 
-// The print-wide object and region settings, with ids past the last slot reset as PresetBundle::full_config() does
-// when reset_print_wide_ids is set.
-static std::pair<PrintObjectConfig, PrintRegionConfig> print_wide_object_and_region_configs(const DynamicPrintConfig& glb_config, int filament_count, bool reset_print_wide_ids)
+struct PrintWideConfigs
 {
-    std::pair<PrintObjectConfig, PrintRegionConfig> configs;
-    auto& [object_config, region_config] = configs;
+    PrintConfig       print;
+    PrintObjectConfig object;
+    PrintRegionConfig region;
+};
+
+// The print-wide settings, with ids past the last slot reset as PresetBundle::full_config() does
+// when reset_print_wide_ids is set. Only the belt settings are read into the print config.
+static PrintWideConfigs print_wide_configs(const DynamicPrintConfig& glb_config, const DynamicPrintConfig& printer_config, int filament_count, bool reset_print_wide_ids)
+{
+    PrintWideConfigs configs;
+    auto& [print_config, object_config, region_config] = configs;
+    print_config.apply_only(printer_config, {"belt_printer", "belt_slice_rotation", "belt_slice_rotation_angle"}, true);
     object_config.apply(glb_config, true);
     region_config.apply(glb_config, true);
     if (reset_print_wide_ids) {
@@ -3020,10 +3028,10 @@ static std::pair<PrintObjectConfig, PrintRegionConfig> print_wide_object_and_reg
     return configs;
 }
 
-static void append_object_filaments(const ModelObject& object, const std::pair<PrintObjectConfig, PrintRegionConfig>& configs, int filament_count, bool include_support_and_brim, std::vector<int>& filaments)
+static void append_object_filaments(const ModelObject& object, const PrintWideConfigs& configs, int filament_count, bool include_support_and_brim, std::vector<int>& filaments)
 {
     std::vector<unsigned int> extruders;
-    Print::append_model_object_printing_extruders(object, configs.first, configs.second, size_t(filament_count), include_support_and_brim, extruders);
+    Print::append_model_object_printing_extruders(object, configs.print, configs.object, configs.region, size_t(filament_count), include_support_and_brim, extruders);
     for (unsigned int extruder : extruders)
         filaments.push_back(int(extruder) + 1);
 }
@@ -3034,13 +3042,16 @@ std::vector<int> PartPlate::get_extruders(bool conside_custom_gcode, bool expand
     if (check_objects_empty_and_gcode3mf(plate_extruders)) {
         return plate_extruders;
     }
-	return get_extruders(conside_custom_gcode, wxGetApp().preset_bundle->prints.get_edited_preset().config, wxGetApp().preset_bundle->project_config, expand_mixed_slots, true);
+	const PresetBundle& bundle = *wxGetApp().preset_bundle;
+	return get_extruders(conside_custom_gcode, bundle.prints.get_edited_preset().config, bundle.project_config, expand_mixed_slots, true,
+	                     &bundle.printers.get_edited_preset().config);
 }
 
 // The plate's filaments, with the global keys read from the given configs rather than the
 // application's presets: the wipe tower estimate is also called under the CLI, which has no
-// application object. get_extruders(bool) passes the edited presets; a full config serves both.
-std::vector<int> PartPlate::get_extruders(bool conside_custom_gcode, const DynamicPrintConfig& glb_config, const DynamicPrintConfig& project_config, bool expand_mixed_slots, bool reset_print_wide_ids) const
+// application object. get_extruders(bool) passes the edited presets; a full config serves all of them.
+std::vector<int> PartPlate::get_extruders(bool conside_custom_gcode, const DynamicPrintConfig& glb_config, const DynamicPrintConfig& project_config, bool expand_mixed_slots, bool reset_print_wide_ids,
+                                          const DynamicPrintConfig* printer_config) const
 {
 	std::vector<int> plate_extruders;
 	// A plate from a sliced .gcode.3mf holds no objects, so report the filaments the G-code
@@ -3052,7 +3063,7 @@ std::vector<int> PartPlate::get_extruders(bool conside_custom_gcode, const Dynam
 		return plate_extruders;
 	}
 	const int  filament_count = filament_slot_count(project_config);
-	const auto configs        = print_wide_object_and_region_configs(glb_config, filament_count, reset_print_wide_ids);
+	const auto configs        = print_wide_configs(glb_config, printer_config ? *printer_config : glb_config, filament_count, reset_print_wide_ids);
 	for (int obj_idx = 0; obj_idx < m_model->objects.size(); obj_idx++) {
 		// Any instance on the plate counts, as PrintApply does: after an arrange, instance 0
 		// can sit on a different plate.
@@ -3102,7 +3113,7 @@ std::vector<int> PartPlate::get_extruders_under_cli(bool conside_custom_gcode, D
 {
     std::vector<int> plate_extruders;
     const int  filament_count = filament_slot_count(full_config);
-    const auto configs        = print_wide_object_and_region_configs(full_config, filament_count, false);
+    const auto configs        = print_wide_configs(full_config, full_config, filament_count, false);
     int last_obj_id = -1;
     for (const auto& [obj_id, instance_id] : obj_to_instance_set)
         if (obj_id != last_obj_id && valid_instance(obj_id, instance_id) && m_model->objects[obj_id]->instances[instance_id]->printable) {
@@ -3174,7 +3185,7 @@ std::vector<int> PartPlate::get_extruders_without_support(bool conside_custom_gc
 {
 	std::vector<int> plate_extruders;
 	const int  filament_count = filament_slot_count(project_config);
-	const auto configs        = print_wide_object_and_region_configs(glb_config, filament_count, true);
+	const auto configs        = print_wide_configs(glb_config, glb_config, filament_count, true);
 	for (int obj_idx = 0; obj_idx < m_model->objects.size(); obj_idx++)
 		if (contain_any_instance_totally(obj_idx))
 			append_object_filaments(*m_model->objects[obj_idx], configs, filament_count, false, plate_extruders);

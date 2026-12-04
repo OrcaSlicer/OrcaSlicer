@@ -774,7 +774,7 @@ bool Print::append_support_extruders(const PrintObjectConfig &config, unsigned i
     return uses_current_extruder;
 }
 
-void Print::append_model_object_printing_extruders(const ModelObject &mo, const PrintObjectConfig &default_object_config,
+void Print::append_model_object_printing_extruders(const ModelObject &mo, const PrintConfig &print_config, const PrintObjectConfig &default_object_config,
                                                    const PrintRegionConfig &default_region_config, size_t num_extruders,
                                                    bool include_support_and_brim, std::vector<unsigned int> &extruders)
 {
@@ -791,7 +791,8 @@ void Print::append_model_object_printing_extruders(const ModelObject &mo, const 
     std::vector<BoundingBoxf3> boxes;
     double                     object_height = 0.;
     for (const ModelVolume *mv : mo.volumes) {
-        const TriangleMesh &hull = mv->get_convex_hull_shared_ptr() ? mv->get_convex_hull() : mv->mesh();
+        // Qhull can fail and leave the hull empty.
+        const TriangleMesh &hull = mv->get_convex_hull_shared_ptr() && ! mv->get_convex_hull().empty() ? mv->get_convex_hull() : mv->mesh();
         boxes.emplace_back(hull.transformed_bounding_box(instance_trafo * mv->get_matrix()));
         if (mv->is_model_part())
             object_height = std::max(object_height, boxes.back().max.z());
@@ -845,7 +846,8 @@ void Print::append_model_object_printing_extruders(const ModelObject &mo, const 
                 extruders.push_back((unsigned int)extruder);
     if (! include_support_and_brim)
         return;
-    if (has_brim && object_config.brim_filament_id.value > 0)
+    if (object_config.brim_filament_id.value > 0 &&
+        ((has_brim && ! print_config.belt_printer.value) || PrintObject::has_belt_brim(object_config, Print::has_tilted_belt(print_config))))
         extruders.push_back((unsigned int)object_config.brim_filament_id.value - 1);
     if (PrintObject::has_support_material(object_config))
         append_support_extruders(object_config, (unsigned int)num_extruders, extruders);
@@ -940,16 +942,16 @@ bool Print::has_brim() const
     return std::any_of(m_objects.begin(), m_objects.end(), [](PrintObject *object) { return object->has_brim(); });
 }
 
-bool Print::has_tilted_belt() const
+bool Print::has_tilted_belt(const PrintConfig &config)
 {
-    if (! m_config.belt_printer.value)
+    if (! config.belt_printer.value)
         return false;
     // A Z rotation leaves the belt floor flat (BeltTransform forces shear = 0) and no
     // rotation at all means the machine is geometrically a flat bed.
-    const BeltRotationAxis axis = m_config.belt_slice_rotation.value;
+    const BeltRotationAxis axis = config.belt_slice_rotation.value;
     if (axis != BeltRotationAxis::X && axis != BeltRotationAxis::Y)
         return false;
-    const double tilt = std::abs(m_config.belt_slice_rotation_angle.value);
+    const double tilt = std::abs(config.belt_slice_rotation_angle.value);
     return tilt >= BELT_BRIM_MIN_TILT_DEG && tilt <= BELT_BRIM_MAX_TILT_DEG;
 }
 

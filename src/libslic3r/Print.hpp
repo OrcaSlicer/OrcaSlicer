@@ -438,6 +438,7 @@ public:
     // trimming and the spiral vase probe, and widening it would perturb belt
     // support output.
     bool                         has_belt_brim() const;
+    static bool                  has_belt_brim(const PrintObjectConfig &config, bool tilted_belt);
     // Brim filament for this object's belt brim, returned in the 1-based domain of
     // PrintRegion::outer_wall_filament_id and the raw values pushed into
     // LayerTools::extruders in ToolOrdering::collect_extruders (ToolOrdering reindexes
@@ -1116,7 +1117,8 @@ public:
     // the adhesion surface.  The flat plate brim is geometrically meaningless then
     // and must not run, whatever the per-object brim settings say - in particular
     // brim_type "Auto", which has_brim() reports as enabled even at width 0.
-    bool                has_tilted_belt() const;
+    bool                has_tilted_belt() const { return has_tilted_belt(m_config); }
+    static bool         has_tilted_belt(const PrintConfig &config);
     // True when at least one object actually gets a tilted-belt brim generated.
     // Implies has_tilted_belt(), but additionally requires the object's own brim
     // settings to ask for one.
@@ -1138,8 +1140,10 @@ public:
     std::vector<unsigned int> support_material_extruders() const;
     std::vector<unsigned int> extruders(bool conside_custom_gcode = false) const;
     // Appends the 0-based filaments mo prints with, resolving its regions from the given print-wide defaults as apply() does.
-    static void append_model_object_printing_extruders(const ModelObject &mo, const PrintObjectConfig &default_object_config, const PrintRegionConfig &default_region_config,
-                                                       size_t num_extruders, bool include_support_and_brim, std::vector<unsigned int> &extruders);
+    // print_config gives the belt settings that decide whether the brim prints.
+    static void append_model_object_printing_extruders(const ModelObject &mo, const PrintConfig &print_config, const PrintObjectConfig &default_object_config,
+                                                       const PrintRegionConfig &default_region_config, size_t num_extruders, bool include_support_and_brim,
+                                                       std::vector<unsigned int> &extruders);
     double              max_allowed_layer_height() const;
     bool                has_support_material() const;
     // Make sure the background processing has no access to this model_object during this call!

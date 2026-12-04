@@ -360,6 +360,27 @@ TEST_CASE("A brim filament is a filament the plate uses only when the brim print
     CHECK(on_plate.plate.get_extruders_under_cli(false, config) == expected);
 }
 
+TEST_CASE("On a belt printer a brim filament is a filament the plate uses only when the belt brim prints", "[PartPlate]")
+{
+    // A belt tilted about X lays a brim from the leading length alone; an untilted belt prints no brim at any width.
+    const auto [rotation_axis, brim_width, leading_brim_length, expected] = GENERATE(table<BeltRotationAxis, double, double, std::vector<int>>({
+        {BeltRotationAxis::X, 0., 5., {1, 2}},
+        {BeltRotationAxis::None, 5., 0., {1}},
+    }));
+    ObjectOnPlate      on_plate;
+    DynamicPrintConfig config = config_with_object_filaments_only();
+    config.set("belt_printer", true);
+    config.set_key_value("belt_slice_rotation", new ConfigOptionEnum<BeltRotationAxis>(rotation_axis));
+    config.set("belt_slice_rotation_angle", 45.);
+    config.set_key_value("brim_type", new ConfigOptionEnum<BrimType>(btOuterOnly));
+    config.set("brim_width", brim_width);
+    config.set("leading_brim_length", leading_brim_length);
+    config.set("brim_filament_id", 2);
+
+    CHECK(on_plate.plate.get_extruders(false, config, config) == expected);
+    CHECK(on_plate.plate.get_extruders_under_cli(false, config) == expected);
+}
+
 TEST_CASE("The support filament is a filament the plate uses when support is enforced for the first layers", "[PartPlate]")
 {
     ObjectOnPlate      on_plate;
