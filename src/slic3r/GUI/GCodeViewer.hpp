@@ -361,10 +361,19 @@ private:
         std::array<float, 4> quad_plane{ 0.0f, 0.0f, 0.0f, 1.0f };
         // which of the sampled cap colours it takes
         std::optional<size_t> color_index;
+        // ORCA: the X / Y range of the preview cuts, as the count sees it (the one bound the cap is at)
+        // and as the quad is cut (the other bounds); see set_clipping_box()
+        std::array<float, 4> count_box{ -1.0e9f, 1.0e9f, -1.0e9f, 1.0e9f };
+        bool use_count_box{ false };
+        std::array<float, 4> quad_box{ -1.0e9f, 1.0e9f, -1.0e9f, 1.0e9f };
+        bool use_quad_box{ false };
     };
-    // the bottom cap, then the top one, then the section view's, as the colours are indexed; a cap
+    // the caps the solid is cut at: the bottom, the top, the section view's, then one for each bound
+    // of the X / Y range (x min, x max, y min, y max)
+    static constexpr size_t SolidModelCapsCount = 7;
+    // the bottom cap, then the top one, then the section view's, as the colours are indexed, then the X / Y range's; a cap
     // the solid is not cut at is left without a quad
-    void init_solid_model_caps(const std::array<float, 2>& z_range, std::array<SolidModelCap, 3>& caps) const;
+    void init_solid_model_caps(const std::array<float, 2>& z_range, std::array<SolidModelCap, SolidModelCapsCount>& caps) const;
     void release_caster_depth();
     // ORCA: realistic view. The shadow map and light the canvas last passed on, which the solid
     // model samples through its own shader as the toolpaths do through theirs.

@@ -2633,7 +2633,7 @@ void GCodeViewer::render_solid_model_casters(const Transform3d& light_view_matri
     // without a target of its own the body casts open
     if (copy_shader == nullptr || !init_caster_depth(viewport[2], viewport[3]))
         return;
-    std::array<SolidModelCap, 3> caps;
+    std::array<SolidModelCap, SolidModelCapsCount> caps;
     init_solid_model_caps(*z_range, caps);
 
     GLint map_fbo = 0;
@@ -2652,17 +2652,22 @@ void GCodeViewer::render_solid_model_casters(const Transform3d& light_view_matri
             begin_cap_count();
             shader->set_uniform("z_range", cap.count_z_range);
             shader->set_uniform("clipping_plane", cap.count_plane);
+            shader->set_uniform("clipping_box", cap.count_box);
+            shader->set_uniform("use_clipping_box", cap.use_count_box);
             shader->set_uniform("volume_world_matrix", world_matrix);
             shader->set_uniform("view_model_matrix", light_view_matrix * world_matrix);
             volume->render();
             end_cap_count();
             shader->set_uniform("z_range", cap.quad_z_range);
             shader->set_uniform("clipping_plane", cap.quad_plane);
+            shader->set_uniform("clipping_box", cap.quad_box);
+            shader->set_uniform("use_clipping_box", cap.use_quad_box);
             shader->set_uniform("volume_world_matrix", Transform3d::Identity());
             shader->set_uniform("view_model_matrix", light_view_matrix);
             cap.quad.render();
         }
     }
+    shader->set_uniform("use_clipping_box", false);
     shader->stop_using();
     glsafe(::glStencilMask(0xFF));
     glsafe(::glDisable(GL_STENCIL_TEST));
@@ -3862,6 +3867,8 @@ void GCodeViewer::render_shells()
     const Camera& camera = wxGetApp().plater()->get_camera();
     shader->set_uniform("z_far", camera.get_far_z());
     shader->set_uniform("z_near", camera.get_near_z());
+    // ORCA: the X / Y range of the preview cuts cuts the shells too
+    m_shells.volumes.set_clipping_box({ m_clipping_box[0], m_clipping_box[1], m_clipping_box[2], m_clipping_box[3] }, m_use_clipping_box);
     m_shells.volumes.render(GLVolumeCollection::ERenderType::Transparent, false, camera.get_view_matrix(), camera.get_projection_matrix());
     shader->set_uniform("emission_factor", 0.0f);
     shader->stop_using();
@@ -3895,7 +3902,7 @@ std::optional<std::array<float, 2>> GCodeViewer::solid_model_z_range() const
     return std::array<float, 2>{ z_bottom, z_top };
 }
 
-void GCodeViewer::init_solid_model_caps(const std::array<float, 2>& z_range, std::array<SolidModelCap, 3>& caps) const
+void GCodeViewer::init_solid_model_caps(const std::array<float, 2>& z_range, std::array<SolidModelCap, SolidModelCapsCount>& caps) const
 {
     const auto [z_bottom, z_top] = z_range;
     auto init_quad = [](SolidModelCap& cap, const Vec3f& center, const Vec3f& u, const Vec3f& v) {
@@ -3923,6 +3930,8 @@ void GCodeViewer::init_solid_model_caps(const std::array<float, 2>& z_range, std
         cap.count_z_range = { z_bottom, FLT_MAX };
         cap.quad_plane = m_clipping_plane;
         cap.color_index = 0;
+        cap.quad_box = m_clipping_box;
+        cap.use_quad_box = m_use_clipping_box;
     }
     if (z_top > -FLT_MAX) {
         SolidModelCap& cap = caps[1];
@@ -3930,6 +3939,8 @@ void GCodeViewer::init_solid_model_caps(const std::array<float, 2>& z_range, std
         cap.count_z_range = { -FLT_MAX, z_top };
         cap.quad_plane = m_clipping_plane;
         cap.color_index = 1;
+        cap.quad_box = m_clipping_box;
+        cap.use_quad_box = m_use_clipping_box;
     }
     // the section view cuts the solid as it cuts the toolpaths; nothing else sets a plane on the shells
     if (m_clipping_plane[0] != 0.0f || m_clipping_plane[1] != 0.0f || m_clipping_plane[2] != 0.0f) {
@@ -3946,6 +3957,30 @@ void GCodeViewer::init_solid_model_caps(const std::array<float, 2>& z_range, std
         init_quad(cap, on_plane, reach * u, reach * v);
         cap.count_plane = m_clipping_plane;
         cap.quad_z_range = { z_bottom, z_top };
+        cap.color_index = 2;
+        cap.quad_box = m_clipping_box;
+        cap.use_quad_box = m_use_clipping_box;
+    }
+    // ORCA: the X / Y range of the preview cuts opens the solid at its bounds as well, and each is
+    // closed by a vertical quad cut by everything but its own plane
+    const float half_z = 0.5f * (box_max.z() - box_min.z()) + margin;
+    for (size_t i = 0; i < 4; ++i) {
+        const float bound = m_clipping_box[i];
+        if (std::abs(bound) >= 1.0e8f)
+            continue;
+        SolidModelCap& cap = caps[3 + i];
+        if (i < 2)
+            init_quad(cap, Vec3f(bound, box_center.y(), box_center.z()), half_y, Vec3f(0.0f, 0.0f, half_z));
+        else
+            init_quad(cap, Vec3f(box_center.x(), bound, box_center.z()), half_x, Vec3f(0.0f, 0.0f, half_z));
+        cap.count_box = { -1.0e9f, 1.0e9f, -1.0e9f, 1.0e9f };
+        cap.count_box[i] = bound;
+        cap.use_count_box = true;
+        cap.quad_box = m_clipping_box;
+        cap.quad_box[i] = (i % 2 == 0) ? -1.0e9f : 1.0e9f;
+        cap.use_quad_box = true;
+        cap.quad_z_range = { z_bottom, z_top };
+        cap.quad_plane = m_clipping_plane;
         cap.color_index = 2;
     }
 }
@@ -4044,7 +4079,7 @@ void GCodeViewer::render_solid_model(int canvas_width, int canvas_height)
     // other two, and theirs are drawn on its kept side.
     GLShaderProgram* cap_shader = wxGetApp().get_shader("flat_clip");
     if (cap_shader != nullptr) {
-        std::array<SolidModelCap, 3> caps;
+        std::array<SolidModelCap, SolidModelCapsCount> caps;
         init_solid_model_caps(*z_range, caps);
         glsafe(::glEnable(GL_STENCIL_TEST));
         for (size_t n = 0; n < m_shells.volumes.volumes.size(); ++n) {
@@ -4061,6 +4096,8 @@ void GCodeViewer::render_solid_model(int canvas_width, int canvas_height)
                 shader->start_using();
                 shader->set_uniform("z_range", cap.count_z_range);
                 shader->set_uniform("clipping_plane", cap.count_plane);
+                shader->set_uniform("clipping_box", cap.count_box);
+                shader->set_uniform("use_clipping_box", cap.use_count_box);
                 shader->set_uniform("volume_world_matrix", world_matrix);
                 shader->set_uniform("view_model_matrix", camera.get_view_matrix() * world_matrix);
                 volume->render();
@@ -4082,11 +4119,19 @@ void GCodeViewer::render_solid_model(int canvas_width, int canvas_height)
                 cap_shader->set_uniform("volume_world_matrix", Transform3d::Identity());
                 cap_shader->set_uniform("z_range", cap.quad_z_range);
                 cap_shader->set_uniform("clipping_plane", cap.quad_plane);
+                cap_shader->set_uniform("clipping_box", cap.quad_box);
+                cap_shader->set_uniform("use_clipping_box", cap.use_quad_box);
                 cap.quad.set_color(inside);
                 cap.quad.render();
                 cap_shader->stop_using();
             }
         }
+        shader->start_using();
+        shader->set_uniform("use_clipping_box", false);
+        shader->stop_using();
+        cap_shader->start_using();
+        cap_shader->set_uniform("use_clipping_box", false);
+        cap_shader->stop_using();
         glsafe(::glEnable(GL_CULL_FACE));
         glsafe(::glStencilMask(0xFF));
         glsafe(::glDisable(GL_STENCIL_TEST));
