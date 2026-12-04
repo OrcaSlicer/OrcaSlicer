@@ -61,7 +61,7 @@ Production keeps a history of accepted parts. **Undo mark done** reopens the sta
 
 ## Builds and previews
 
-Porca development builds target macOS, Windows and Linux. Preview packages use ad hoc signing on macOS and are unsigned on Windows. [Build artifacts](https://github.com/Strata-Print-Works/PorcaSlicer/actions/workflows/build_all.yml?query=branch%3Aporca) · [Porca releases](https://github.com/Strata-Print-Works/PorcaSlicer/releases) · [Release notes](resources/porca-release-notes.txt)
+Porca development builds target macOS, Windows and Linux. Preview packages use ad hoc signing on macOS and are unsigned on Windows. [Build artifacts](https://github.com/Strata-Print-Works/PorcaSlicer/actions/workflows/build_all.yml?query=branch%3Amain) · [Porca releases](https://github.com/Strata-Print-Works/PorcaSlicer/releases) · [Release notes](resources/porca-release-notes.txt)
 
 With dependencies installed and a Release build tree configured at `build/prototype` with `BUILD_TESTS=ON`, build the application and run the quick offline checks from the repository root:
 

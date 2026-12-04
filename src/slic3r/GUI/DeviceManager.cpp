@@ -525,6 +525,7 @@ void MachineObject::revoke_access()
     // UI panels retain this object; revoke its binding without invalidating their pointers.
     access_code.clear();
     m_access_revoked = true;
+    if (m_agent) m_agent->forget_printer_session(get_dev_id());
 }
 
 std::string MachineObject::get_access_code() const

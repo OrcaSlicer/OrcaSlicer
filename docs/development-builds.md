@@ -2,7 +2,7 @@
 
 ## GitHub builds and preview releases
 
-`Build all` runs on pushes to `porca`, pull requests targeting `porca`, and manual dispatch. It reuses the existing dependency caches and platform build scripts. GitHub-hosted runners build macOS arm64 and Intel bundles into a universal DMG, Windows x64 and arm64 installers/portable applications, and Linux x86_64 and aarch64 AppImages. The platform tests and Linux slicing checks run on those hosted machines; this does not lift the local Mac's network-testing restriction.
+`Build all` runs on pushes to `main`, pull requests targeting `main`, and manual dispatch. It reuses the existing dependency caches and platform build scripts. GitHub-hosted runners build macOS arm64 and Intel bundles into a universal DMG, Windows x64 and arm64 installers/portable applications, and Linux x86_64 and aarch64 AppImages. The platform tests and Linux slicing checks run on those hosted machines; this does not lift the local Mac's network-testing restriction.
 
 Hosted Intel macOS compilation and universal package assembly use macOS 15 Intel runners; arm64 compilation and tests use macOS 14 Apple Silicon runners. Manual runs accept a `platform` selection (`all`, `linux`, `windows`, or `macos`) to investigate one platform without repeating the others. Releases require an `all` run with every package present.
 
@@ -23,17 +23,17 @@ paths and executable names retain their inherited names.
 Start a build with:
 
 ```sh
-gh workflow run build_all.yml --repo Strata-Print-Works/PorcaSlicer --ref porca
+gh workflow run build_all.yml --repo Strata-Print-Works/PorcaSlicer --ref main
 ```
 
 Once the entire build run succeeds, start **Porca preview release** with that run ID and a new `porca-` tag:
 
 ```sh
-gh workflow run porca_release.yml --repo Strata-Print-Works/PorcaSlicer --ref porca \
+gh workflow run porca_release.yml --repo Strata-Print-Works/PorcaSlicer --ref main \
   -f run_id=123456789 -f tag=porca-preview-2026.10.26
 ```
 
-The workflow accepts only successful `Build all` push/manual runs from this repository's `porca` branch. It checks out the exact built commit, requires every supported application package, and creates a draft prerelease at that commit. Existing tags/releases are rejected. `scripts/prepare_porca_release.py` gives downloads Porca names, packages portable applications, and generates `SHA256SUMS` plus `build-manifest.json`. No binary is rebuilt by the release job. Drafts remain available for inspection before publication.
+The workflow accepts only successful `Build all` push/manual runs from this repository's `main` branch. It checks out the exact built commit, requires every supported application package, and creates a draft prerelease at that commit. Existing tags/releases are rejected. `scripts/prepare_porca_release.py` gives downloads Porca names, packages portable applications, and generates `SHA256SUMS` plus `build-manifest.json`. Assembly runs with read access. A separate publishing job downloads the prepared artifact by ID and creates the draft without checking out or running project code. Drafts remain available for inspection before publication.
 
 Developer previews use ad-hoc macOS signing rather than Developer ID signing/notarization, and Windows packages are unsigned. Apple Developer ID/notarization and Windows certificate signing are not configured. A green build verifies compilation and its CI checks, not native interaction, physical printer behavior or resolution of reported application crashes.
 
