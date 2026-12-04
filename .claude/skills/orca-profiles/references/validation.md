@@ -124,7 +124,7 @@ each check's PASS or FAIL counts.
 | a declared `filament_id` longer than 8 characters | per vendor | `check_filament_id_length` |
 | a `default_materials` name, or a `default_filament_profile` name, matching no filament file ([below](#default-material-references)) | per vendor | `check_machine_default_materials` |
 | per-key warnings for ignored options, **filament files only** | per vendor | `check_obsolete_keys` |
-| `setting_id` uniqueness, every `filament_id` rule, and `machine_model` names duplicated across bundles | **tree-wide, ignoring `--vendor` entirely** | `check_setting_id_uniqueness`, `check_filament_ids`, `check_machine_model_name_uniqueness` |
+| `setting_id` uniqueness, every `filament_id` rule, `machine_model` names duplicated across bundles, and a `model_id` that is missing, malformed or shared ignoring case ([rules](machine-profiles.md#model_id)) | **tree-wide, ignoring `--vendor` entirely** | `check_setting_id_uniqueness`, `check_filament_ids`, `check_machine_model_name_uniqueness`, `check_machine_model_ids` |
 
 Because the id and model-name checks stay tree-wide, a vendor-scoped run can and does fail on another
 vendor's files, and it saves seconds, not minutes.
@@ -423,6 +423,10 @@ clean-install check; preserve the normal configuration and user presets.
 | `… names the unknown system filament "<n>" in its "default_materials"` / `… "default_filament_profile"` | name an existing system (not user, not base) filament exactly; `;` separators, exact case |
 | `Missing filament profile: '<n>' referenced in <file>` | the same, caught by `check`; usual causes are `,` instead of `;`, wrong case (`@system`), or a `;`-joined list packed into one array element |
 | `machine_model name "<n>" is declared by N bundles` | model names are unique across the tree; rename the new model |
+| `machine_model "<n>" has no model_id` | give the model an id by the [choice order](machine-profiles.md#model_id) |
+| `machine_model "<n>" has a model_id that is not a string` | quote the id |
+| `machine_model "<n>" has the model_id "<id>"; a model_id is at most …` | drop the characters outside the set; for a shipped id, raise it in review rather than rename silently |
+| `model_id "<id>" is shared by N machine models` | the model real printers report or are bound with keeps the id; give the others new ones ([rules](machine-profiles.md#model_id)). `V1 / v1` in the message means the ids differ only by case |
 | `vendor <V>'s config version: <s> invalid` | the `version` string does not parse; write `MM.mm.pp.bb` |
 | `[json.exception.type_error.302] type must be string` | locate the non-string value in the index or a model; see [failure scopes](vendor-bundle.md#failure-scopes) |
 | `Printer "<p>" fell back to a default preset` | the final process or filament selection is a generic Default preset: check the named defaults, their visibility and that compatible presets exist. An incompatible default may instead be replaced without this error |

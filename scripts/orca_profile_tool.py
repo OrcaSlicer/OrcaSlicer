@@ -935,6 +935,26 @@ def check_setting_id_uniqueness(profiles_dir):
     return errors
 
 
+def iter_machine_models(profiles_dir):
+    """Yield (relative path, data) for every machine_model file in the tree.
+
+    Walks the files on disk, indexed or not, so a cross-vendor check also sees a
+    model whose index entry has not landed yet.
+    """
+    for vendor in list_profile_dirs(profiles_dir):
+        for path, _sub in iter_profile_files(os.path.join(profiles_dir, vendor)):
+            if os.path.basename(path) in NON_PROFILE_FILES:
+                continue
+            try:
+                data = load_json(path)
+            except (ValueError, OSError):
+                # Parse failures are reported by the checks that walk the same
+                # files; reporting them here too would double-count.
+                continue
+            if isinstance(data, dict) and data.get("type") == "machine_model":
+                yield os.path.relpath(path, profiles_dir).replace(os.sep, "/"), data
+
+
 def check_machine_model_name_uniqueness(profiles_dir):
     """No two bundles may declare a machine_model with the same name.
 
@@ -955,22 +975,10 @@ def check_machine_model_name_uniqueness(profiles_dir):
     """
     errors = 0
     owners = defaultdict(list)  # model name -> [relative path]
-    for vendor in list_profile_dirs(profiles_dir):
-        for path, _sub in iter_profile_files(os.path.join(profiles_dir, vendor)):
-            if os.path.basename(path) in NON_PROFILE_FILES:
-                continue
-            try:
-                data = load_json(path)
-            except (ValueError, OSError):
-                # Parse failures are reported by the checks that walk the same
-                # files; reporting them here too would double-count.
-                continue
-            if not isinstance(data, dict) or data.get("type") != "machine_model":
-                continue
-            name = data.get("name")
-            if name:
-                owners[name].append(
-                    os.path.relpath(path, profiles_dir).replace(os.sep, "/"))
+    for rel, data in iter_machine_models(profiles_dir):
+        name = data.get("name")
+        if name:
+            owners[name].append(rel)
 
     for name, paths in sorted(owners.items()):
         if len(paths) < 2:
@@ -981,6 +989,67 @@ def check_machine_model_name_uniqueness(profiles_dir):
             f'({", ".join(sorted(paths))}); a machine model name is global, so the '
             f"printer type resolves to whichever bundle is seen first and the Add "
             f"Printer list shows it twice - rename or delete the duplicate")
+    return errors
+
+
+# A model_id travels in OPCP discovery text lines and UPnP XML, 3MF metadata and
+# file names such as resources/printers/<model_id>.json, so it keeps to characters
+# none of those has to escape. The space is allowed because shipped ids contain
+# it and a shipped id never changes.
+MODEL_ID_CHARS = re.compile(r"[A-Za-z0-9._+\- ]+")
+MODEL_ID_MAX_LENGTH = 64
+
+
+def check_machine_model_ids(profiles_dir):
+    """Every machine_model carries a well-formed model_id no other model shares.
+
+    model_id is a printer model's identity outside the profiles:
+    Preset::get_printer_type returns it, the send dialog and filament sync compare
+    it with a connected printer's type, printer agents save it with each printer
+    the user adds, OPCP printers report it in discovery, and OrcaSonar and
+    OrcaCloud look printer models up by it. A missing id leaves a model with no
+    identity there, and a shared one makes those lookups pick whichever model they
+    meet first.
+
+    Uniqueness ignores case: macOS and Windows file systems fold case in per-id
+    file names, and an id is typed by hand when a printer is set up, so ids that
+    differ only by case would reach the wrong model.
+
+    Cross-vendor by nature, so it always runs over the whole tree, never narrowed
+    by --vendor. Returns the error count.
+    """
+    errors = 0
+    owners = defaultdict(list)  # lower-cased model_id -> [(model_id, relative path)]
+    for rel, data in iter_machine_models(profiles_dir):
+        model_id = data.get("model_id")
+        where = f'{rel}: machine_model "{data.get("name", "")}"'
+        if model_id is None or (isinstance(model_id, str) and not model_id.strip()):
+            errors += 1
+            print_error(f"{where} has no model_id; give it one that no other "
+                        f"model in any bundle uses")
+            continue
+        if not isinstance(model_id, str):
+            errors += 1
+            print_error(f"{where} has a model_id that is not a string "
+                        f"({json.dumps(model_id)}); quote it")
+            continue
+        if (not MODEL_ID_CHARS.fullmatch(model_id) or model_id != model_id.strip()
+                or len(model_id) > MODEL_ID_MAX_LENGTH):
+            errors += 1
+            print_error(f'{where} has the model_id "{model_id}"; a model_id is at '
+                        f"most {MODEL_ID_MAX_LENGTH} ASCII letters, digits, spaces "
+                        f"and . _ + -, with no leading or trailing space")
+        owners[model_id.lower()].append((model_id, rel))
+
+    for _key, entries in sorted(owners.items()):
+        if len(entries) < 2:
+            continue
+        errors += 1
+        spellings = " / ".join(sorted({model_id for model_id, _rel in entries}))
+        files = ", ".join(sorted(rel for _model_id, rel in entries))
+        print_error(f'model_id "{spellings}" is shared by {len(entries)} machine '
+                    f"models ({files}); a model_id identifies one printer model "
+                    f"across all bundles, ignoring case - give each model its own")
     return errors
 
 
@@ -2002,11 +2071,12 @@ def check_profiles(profiles_dir=PROFILES_DIR, vendors=None, strict=False):
         if remedies[category]:
             print_warning(f"{remedies[category]} {hint}")
 
-    # Cross-vendor checks: setting_id and machine_model name uniqueness and the
-    # whole filament_id state, all validated over the entire tree regardless of
-    # --vendor.
+    # Cross-vendor checks: setting_id uniqueness, machine_model names and
+    # model_ids, and the whole filament_id state, all validated over the entire
+    # tree regardless of --vendor.
     errors_found += check_setting_id_uniqueness(profiles_dir)
     errors_found += check_machine_model_name_uniqueness(profiles_dir)
+    errors_found += check_machine_model_ids(profiles_dir)
     errors_found += check_filament_ids(profiles_dir)
 
     print("\n==================== SUMMARY ====================")

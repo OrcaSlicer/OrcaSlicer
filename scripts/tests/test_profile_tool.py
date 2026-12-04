@@ -768,6 +768,78 @@ class TestCheck(TreeCase):
         errors, out = self.machine_models()
         self.assertEqual(errors, 0, out)
 
+    def model(self, vendor, name, **fields):
+        """A machine_model file named after the model, with any extra fields."""
+        return self.t.write(vendor, f"machine/{name}.json",
+                            {"type": "machine_model", "name": name, **fields})
+
+    def model_ids(self):
+        """The cross-vendor model_id check, whole tree by design."""
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            errors = apt.check_machine_model_ids(self.t.profiles)
+        return errors, buf.getvalue()
+
+    def test_distinct_model_ids_are_left_alone(self):
+        self.model("V", "V One", model_id="V-One")
+        self.model("V", "V Two", model_id="V Two")  # shipped ids may hold a space
+        self.model("W", "W One", model_id="w_one.2+")
+        errors, out = self.model_ids()
+        self.assertEqual(errors, 0, out)
+
+    def test_one_model_id_on_two_models_is_an_error(self):
+        # Printer agents, OPCP discovery and the cloud resolve a printer by its
+        # model_id alone, so a copied id makes them pick whichever model comes first.
+        self.model("V", "V Artisan", model_id="797581801")
+        self.model("W", "W U1", model_id="797581801")
+        errors, out = self.model_ids()
+        self.assertEqual(errors, 1, out)
+        self.assertIn('model_id "797581801" is shared by 2 machine models', out)
+        self.assertIn("V/machine/V Artisan.json", out)
+        self.assertIn("W/machine/W U1.json", out)
+
+    def test_model_ids_that_differ_only_by_case_clash(self):
+        self.model("V", "V KINARB", model_id="V1")
+        self.model("W", "W TinyBot", model_id="v1")
+        errors, out = self.model_ids()
+        self.assertEqual(errors, 1, out)
+        self.assertIn('model_id "V1 / v1" is shared by 2 machine models', out)
+
+    def test_a_machine_model_needs_a_model_id(self):
+        self.model("V", "No Id")
+        self.model("V", "Blank Id", model_id="  ")
+        errors, out = self.model_ids()
+        self.assertEqual(errors, 2, out)
+        self.assertIn('V/machine/No Id.json: machine_model "No Id" has no model_id', out)
+        self.assertIn('V/machine/Blank Id.json: machine_model "Blank Id" has no '
+                      'model_id', out)
+
+    def test_a_model_id_must_be_a_string(self):
+        self.model("V", "Numeric", model_id=797581801)
+        errors, out = self.model_ids()
+        self.assertEqual(errors, 1, out)
+        self.assertIn("model_id that is not a string (797581801)", out)
+
+    def test_a_model_id_keeps_to_the_allowed_characters(self):
+        for name, model_id in (("Slash", "A/B"), ("Semicolon", "A;B"),
+                               ("Accent", "Modèle"), ("Padded", " A"),
+                               ("Long", "A" * (apt.MODEL_ID_MAX_LENGTH + 1))):
+            self.model("V", name, model_id=model_id)
+        errors, out = self.model_ids()
+        self.assertEqual(errors, 5, out)
+        for name in ("Slash", "Semicolon", "Accent", "Padded", "Long"):
+            self.assertIn(f'machine_model "{name}" has the model_id', out)
+
+    def test_check_fails_on_a_shared_model_id(self):
+        # The same failure through the CI entry point, so the check is wired into
+        # `check` and not only callable.
+        for vendor, name in (("V", "V Model"), ("W", "W Model")):
+            self.model(vendor, name, model_id="SAME", nozzle_diameter="0.4")
+            self.t.index(vendor, "machine_model", name, f"machine/{name}.json")
+        rc, out = self.run_command("check")
+        self.assertEqual(rc, 1, out)
+        self.assertIn('model_id "SAME" is shared by 2 machine models', out)
+
     def coverage(self, vendor="V"):
         """The index-coverage check for one bundle: (errors, gaps, output)."""
         buf = io.StringIO()
