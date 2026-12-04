@@ -7059,6 +7059,21 @@ static wxString _get_tips(MachineObject* obj_)
     return tips;
 }
 
+// ORCA printer preview icons of a combo box item, BL-P001 when the printer type has none
+static void _set_printer_icons(DropDown::Item& item, const std::string& printer_type, wxWindow* win)
+{
+    try
+    {
+        item.icon = create_scaled_bitmap("printer_preview_" + printer_type, win, 32);
+        item.icon_textctrl = create_scaled_bitmap("printer_preview_" + printer_type, win, 52);
+    }
+    catch (const std::exception&)
+    {
+        item.icon = create_scaled_bitmap("printer_preview_BL-P001", win, 32);
+        item.icon_textctrl = create_scaled_bitmap("printer_preview_BL-P001", win, 52);
+    }
+}
+
 void PrinterInfoBox::SetPrinters(const std::vector<MachineObject*>& sorted_printers)
 {
     m_comboBox_printer->Clear();
@@ -7072,16 +7087,7 @@ void PrinterInfoBox::SetPrinters(const std::vector<MachineObject*>& sorted_print
         drop_item.text_static_tips = _get_tips(obj);
 
         // update image
-        try
-        {
-            drop_item.icon = create_scaled_bitmap("printer_preview_" + obj->printer_type, this, 32);
-            drop_item.icon_textctrl = create_scaled_bitmap("printer_preview_" + obj->printer_type, this, 52);
-        }
-        catch (const std::exception&)
-        {
-            drop_item.icon = create_scaled_bitmap("printer_preview_BL-P001", this, 32);
-            drop_item.icon_textctrl = create_scaled_bitmap("printer_preview_BL-P001", this, 52);
-        }
+        _set_printer_icons(drop_item, obj->printer_type, this);
 
         drop_item.tip = obj->get_printer_type_display_str();
         drop_items.emplace_back(drop_item);
@@ -7103,16 +7109,8 @@ void PrinterInfoBox::Rescale()
         UpdatePlate(m_plate_name);
 
     std::vector<DropDown::Item> items = m_comboBox_printer->GetDropDown().GetItems();
-    for (size_t i = 0; i < items.size() && i < m_printer_types.size(); ++i) {
-        std::string name = "printer_preview_" + m_printer_types[i];
-        try {
-            items[i].icon          = create_scaled_bitmap(name, this, 32);
-            items[i].icon_textctrl = create_scaled_bitmap(name, this, 52);
-        } catch (const std::exception&) {
-            items[i].icon          = create_scaled_bitmap("printer_preview_BL-P001", this, 32);
-            items[i].icon_textctrl = create_scaled_bitmap("printer_preview_BL-P001", this, 52);
-        }
-    }
+    for (size_t i = 0; i < items.size() && i < m_printer_types.size(); ++i)
+        _set_printer_icons(items[i], m_printer_types[i], this);
     m_comboBox_printer->SetItems(items); // keeps the selection
     m_comboBox_printer->Rescale();
 
