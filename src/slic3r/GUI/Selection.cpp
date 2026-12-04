@@ -8,6 +8,7 @@
 #include "Gizmos/GLGizmoBase.hpp"
 #include "Camera.hpp"
 #include "Plater.hpp"
+#include "Operations/ObjectOps.hpp"
 #include "slic3r/Utils/UndoRedo.hpp"
 
 #include "libslic3r/LocalesUtils.hpp"
@@ -36,6 +37,7 @@
 #include "libslic3r/GCode/WipeTower.hpp"
 #include "libslic3r/Geometry/Circle.hpp"
 #include "slic3r/GUI/ObjectDataViewModel.hpp"
+#include <functional>
 #include <map>
 #include "slic3r/GUI/OpenGLManager.hpp"
 #include <array>
@@ -535,16 +537,19 @@ void Selection::remove_curr_plate()
     erase();
 }
 
-void Selection::clone(int numbers)
+bool Selection::clone(int numbers, const std::function<bool(int done)>& pasted)
 {
     if (numbers <= 0)
-        return;
+        return true;
 
     wxGetApp().plater()->take_snapshot(std::string("Selection-clone"));
     copy_to_clipboard();
     for (int i = 0; i < numbers; i++) {
         paste_from_clipboard();
+        if (pasted && !pasted(i + 1))
+            return false;
     }
+    return true;
 }
 
 void Selection::center()
@@ -685,22 +690,12 @@ void Selection::set_auto_drop(bool enabled)
     if (!m_valid)
         return;
 
-    std::set<int> object_idxs;
-    for (const auto& [obj_idx, inst_list] : m_cache.content) {
-        object_idxs.insert(obj_idx);
-    }
-
-    std::string snapshot_text = (boost::format("%1%") % (enabled ? "Set Selection Auto-Drop Enabled" : "Set Selection Auto-Drop Disabled")).str();
-    wxGetApp().plater()->take_snapshot(snapshot_text);
-
     // auto_drop is shared by all instances of an object.
-    for (int obj_idx : object_idxs) {
-        ModelObject* object = m_model->objects[obj_idx];
-        object->auto_drop = enabled;
-    }
-
-    // update scene
-    wxGetApp().plater()->update();
+    Ops::SetAutoDropArgs args;
+    for (const auto& [obj_idx, inst_list] : m_cache.content)
+        args.targets.objects.push_back(obj_idx);
+    args.auto_drop = enabled;
+    Ops::set_objects_auto_drop(args);
 }
 
 void Selection::add_all()
@@ -3279,6 +3274,7 @@ void Selection::paste_volumes_from_clipboard()
         Transform3d src_matrix = src_object->instances[0]->get_transformation().get_matrix_no_offset();
         Transform3d dst_matrix = dst_instance->get_transformation().get_matrix_no_offset();
         bool from_same_object = (src_object->input_file == dst_object->input_file) && src_matrix.isApprox(dst_matrix);
+        const Transform3d vol_linear_correction = dst_matrix.inverse() * src_matrix;
 
         // used to keep relative position of multivolume selections when pasting from another object
         BoundingBoxf3 total_bb;
@@ -3296,9 +3292,11 @@ void Selection::paste_volumes_from_clipboard()
             }
             else
             {
+                // keep the part's real size and orientation in the new object
+                dst_volume->set_transformation(vol_linear_correction * src_volume->get_matrix());
                 // if the volume comes from another object, apply the offset as done when adding modifiers
                 // see ObjectList::load_generic_subobject()
-                total_bb.merge(dst_volume->mesh().bounding_box().transformed(src_volume->get_matrix()));
+                total_bb.merge(dst_volume->mesh().bounding_box().transformed(dst_volume->get_matrix()));
             }
 
             volumes.push_back(dst_volume);
