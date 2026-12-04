@@ -123,7 +123,7 @@ namespace {
 constexpr int PALETTE_MAX_ENTRIES = 64;
 } // namespace
 
-void GLGizmoTextureDisplacement::render_preview_mesh()
+void GLGizmoTextureDisplacement::render_preview_mesh(float alpha)
 {
     const ModelObject *mo = selected_object();
     if (mo == nullptr)
@@ -138,6 +138,11 @@ void GLGizmoTextureDisplacement::render_preview_mesh()
     const Camera      &camera          = wxGetApp().plater()->get_camera();
     const Transform3d &view_matrix     = camera.get_view_matrix();
 
+    const auto faded = [alpha](ColorRGBA color) {
+        color.a(color.a() * alpha);
+        return color;
+    };
+
     shader->start_using();
     // Each part is drawn through its own matrix: a multibody object's parts sit in different places
     // inside the object, so one matrix for all of them would pile every preview onto the first part.
@@ -151,22 +156,43 @@ void GLGizmoTextureDisplacement::render_preview_mesh()
                                             trafo_matrix.matrix().block(0, 0, 3, 3).inverse().transpose();
         shader->set_uniform("view_normal_matrix", view_normal_matrix);
         if (runs.empty()) {
+            const ColorRGBA own = model.get_color();
+            model.set_color(faded(own));
             model.render();
+            model.set_color(own);
         } else {
             // set_color() writes the uniform the shader reads, so one call per group is all the
             // per-triangle colour this needs.
             for (const PreviewColorRun &run : runs) {
-                model.set_color(run.color);
+                model.set_color(faded(run.color));
                 model.render(run.range, shader);
             }
         }
     };
+    const auto draw_all = [&]() {
+        if (const ModelVolume *owner = texture_volume(); owner != nullptr)
+            draw(*owner, m_preview_glmodel, m_preview_color_runs);
+        for (const std::unique_ptr<PartPreview> &preview : m_part_previews)
+            if (const ModelVolume *part = preview_part(*preview); part != nullptr)
+                draw(*part, preview->glmodel, preview->color_runs);
+    };
 
-    if (const ModelVolume *owner = texture_volume(); owner != nullptr)
-        draw(*owner, m_preview_glmodel, m_preview_color_runs);
-    for (const std::unique_ptr<PartPreview> &preview : m_part_previews)
-        if (const ModelVolume *part = preview_part(*preview); part != nullptr)
-            draw(*part, preview->glmodel, preview->color_runs);
+    GLint depth_func = GL_LESS;
+    if (alpha < 1.f) {
+        // Depth only first, so overlapping relief blends as one layer whatever the triangle order.
+        glsafe(::glGetIntegerv(GL_DEPTH_FUNC, &depth_func));
+        glsafe(::glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE));
+        draw_all();
+        glsafe(::glDepthFunc(GL_LEQUAL));
+        // No alpha writes: destination alpha stays 1, so a compositor (Wayland) does not see the
+        // canvas as transparent here.
+        glsafe(::glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_FALSE));
+    }
+    draw_all();
+    if (alpha < 1.f) {
+        glsafe(::glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE));
+        glsafe(::glDepthFunc(GLenum(depth_func)));
+    }
     shader->stop_using();
 }
 

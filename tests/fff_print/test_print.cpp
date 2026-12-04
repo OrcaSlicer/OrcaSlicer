@@ -853,6 +853,35 @@ TEST_CASE("Print::validate ignores a flow ratio of 0 on an unused filament", "[P
     CHECK(err.string.empty());
 }
 
+TEST_CASE("Print::validate refuses a plate temperature of 0 only on Bambu Lab printers", "[Print][validate][Regression]")
+{
+    // Filament presets use 0 to mark an unsupported plate type; other printers also use it to print on an unheated bed.
+    const bool bbl = GENERATE(false, true);
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_key_value("support_multi_bed_types", new ConfigOptionBool(true));
+    config.set_key_value("curr_bed_type", new ConfigOptionEnum<BedType>(btPTE));
+    config.set_key_value("textured_plate_temp", new ConfigOptionInts{ 0 });
+    config.set_key_value("textured_plate_temp_initial_layer", new ConfigOptionInts{ 0 });
+
+    Slic3r::Model model;
+    Slic3r::Print print;
+    print.is_BBL_printer() = bbl;
+    build_cubes(model, print, config, /*n=*/1, /*overlap=*/false);
+    std::vector<StringObjectException> warnings;
+    const StringObjectException err = print.validate(&warnings);
+
+    const auto is_bed_type = [](const StringObjectException& e) { return e.type == STRING_EXCEPT_FILAMENT_NOT_MATCH_BED_TYPE; };
+    const auto bed_type_warnings = std::count_if(warnings.begin(), warnings.end(), is_bed_type);
+    INFO("BBL " << bbl << ", error: " << err.string);
+    if (bbl) {
+        CHECK(is_bed_type(err));
+        CHECK(bed_type_warnings == 0);
+    } else {
+        CHECK(err.string.empty());
+        CHECK(bed_type_warnings == 1);
+    }
+}
+
 TEST_CASE("Print::validate checks skin and skeleton line widths only for Locked Zag infill", "[Print][validate][Regression]")
 {
     const auto [pattern, rejected] = GENERATE(table<std::string, bool>({ { "crosshatch", false }, { "lockedzag", true } }));
