@@ -120,10 +120,11 @@ the SHA-256 of its gzip and, for release, its tag. The step publishes nothing fr
 than the last one, no release file whose tag is no longer the latest, and no data already
 published. It stamps each file it uploads with a version above the recorded one, and writes the
 description before uploading, so a run that stops part-way leaves a state the next run repairs.
-Only the step writes the description. A line it cannot read, which only a hand edit makes, stops
-the step before it writes anything, with a message naming the line, because stamping without it
-could move the channel backwards. A new stable release therefore reaches the release file with the next successful Build all, or at
-once by a manual run.
+Only the step writes the description. A line it cannot read, a `build` commit GitHub cannot
+compare, or a file on the release whose line is gone comes only from a hand edit. Each stops the
+step before it writes anything, with a message naming the line, because stamping without the
+record could move the channel backwards. A new stable release therefore reaches the release file
+with the next successful Build all, or at once by a manual run.
 
 ## The shared test fixture
 

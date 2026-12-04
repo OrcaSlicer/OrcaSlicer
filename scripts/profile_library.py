@@ -426,12 +426,23 @@ DESCRIPTION_HEADER = ("Written by OrcaSlicer's .github/workflows/profile_library
                       "(docs/HLSD/profile-library.md). The lines below record what it last published.")
 
 
+# A record line's word count, its first word included.
+RECORD_FIELDS = {"build": 2, "nightly": 4, "release": 5}
+COMMIT_RE = re.compile(r"^[0-9a-f]{40}\Z")
+
+
 def parse_description(text):
     """The record a release description holds: the last build that published, and each data file's
-    version, data_hash, gzip SHA-256 and, for release, tag."""
+    version, data_hash, gzip SHA-256 and, for release, tag. Only publish writes it, so a line that
+    starts like a record without a record's fields comes from a hand edit; it is refused with a
+    message naming it, never read as no record, which could move a channel backwards."""
     record = {"build": None, "nightly": None, "release": None}
     for line in (text or "").splitlines():
         parts = line.split()
+        if parts and parts[0] in RECORD_FIELDS and (
+                len(parts) != RECORD_FIELDS[parts[0]] or (parts[0] == "build" and not COMMIT_RE.match(parts[1]))):
+            raise LibraryError("the release description's line %r is not a %s record; correct it and rerun"
+                               % (line, parts[0]))
         if len(parts) == 2 and parts[0] == "build":
             record["build"] = parts[1]
         elif len(parts) == 4 and parts[0] == "nightly":
@@ -454,6 +465,13 @@ def recorded_version(channel, entry):
                            "publish can stamp above; correct it to the published file's version and rerun"
                            % (channel, entry["version"])) from None
     return entry["version"]
+
+
+def missing_line(channel, name):
+    """The refusal for a channel file on the release whose description line is gone: publish can't
+    tell which version the file is, so a new one could be stamped below it."""
+    return LibraryError("the release has %s but its description has no %s line, so publish can't tell its "
+                        "version; restore the line and rerun" % (name, channel))
 
 
 def render_description(record):
@@ -488,7 +506,7 @@ def decide(release, docs, contract, candidate, latest_tag, compare, attempt, too
     docs:      {"nightly": folded doc, "release": folded doc} from the build;
     contract:  {asset name: bytes} for the schema and the fixture;
     candidate: the build's meta ({"run_attempt", "head_sha", "release_tag"});
-    compare:   compare(base, head) -> GitHub's compare status;
+    compare:   compare(base, head) -> GitHub's compare status, or None when GitHub can't compare them;
     Returns {"description", "uploads": [{"name", "data", "delete_id"}], "notes"}; raises Stop or LibraryError."""
     if str(candidate["run_attempt"]) != str(attempt):
         raise LibraryError("this publish would use attempt %s's build; rerun all jobs" % candidate["run_attempt"])
@@ -500,6 +518,9 @@ def decide(release, docs, contract, candidate, latest_tag, compare, attempt, too
     head = candidate["head_sha"]
     if record["build"] and record["build"] != head:
         status = compare(record["build"], head)
+        if status is None:
+            raise LibraryError("the release description's build line names %s, which GitHub can't compare with %s; "
+                               "correct it to the last published build and rerun" % (record["build"], head))
         if status == "behind":
             raise Stop("build %s is older than the last one published (%s)" % (head, record["build"]))
         if status not in ("ahead", "identical"):
@@ -515,6 +536,8 @@ def decide(release, docs, contract, candidate, latest_tag, compare, attempt, too
                          % (doc["source"]["tag"], latest_tag))
             continue
         asset = assets.get(name)
+        if rec is None and asset is not None:
+            raise missing_line(channel, name)
         if rec is None:
             why = "no record"
         elif rec["data_hash"] != doc["source"]["data_hash"]:
@@ -605,7 +628,10 @@ def cmd_recorded(args):
     except OSError:
         text = ""
     try:
-        version = recorded_version(args.channel, parse_description(text)[args.channel])
+        entry = parse_description(text)[args.channel]
+        if entry is None and args.asset_present:
+            raise missing_line(args.channel, ASSETS[args.channel])
+        version = recorded_version(args.channel, entry)
     except LibraryError as e:
         print("::warning::%s. A publish would stop on it." % e, file=sys.stderr)
         version = ""
@@ -692,7 +718,13 @@ def cmd_publish(args):
         release = None
 
     def compare(base, head):
-        return source.get("repos/%s/compare/%s...%s" % (SOURCE_REPO, base, head))["status"]
+        try:
+            return source.get("repos/%s/compare/%s...%s" % (SOURCE_REPO, base, head))["status"]
+        except urllib.error.HTTPError as e:
+            # Not a commit of this repository. Anything else, such as an outage, fails the run as is.
+            if e.code in (404, 422):
+                return None
+            raise
 
     try:
         plan = decide(release, docs, contract, candidate,
@@ -766,6 +798,7 @@ def build_parser():
     p = sub.add_parser("recorded", help="the version a release description records for a channel")
     p.add_argument("--description", required=True, help="the release description, saved to a file")
     p.add_argument("--channel", required=True, choices=CHANNELS)
+    p.add_argument("--asset-present", action="store_true", help="the release has the channel's file")
     p.set_defaults(func=cmd_recorded)
 
     p = sub.add_parser("stamp", help="set the version and write the file a publish uploads")

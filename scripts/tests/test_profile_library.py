@@ -224,6 +224,14 @@ class ReportTest(unittest.TestCase):
                 self.assertEqual(self.run_main("recorded", "--description", path, "--channel", "nightly"),
                                  (0, "version=%s\n" % want))
                 self.assertEqual("A publish would stop on it" in self.err.getvalue(), warned, text)
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("nightly 2.6.0_202612050300 sha256:x\n")
+            self.assertEqual(self.run_main("recorded", "--description", path, "--channel", "nightly"), (0, "version=\n"))
+            self.assertIn("is not a nightly record", self.err.getvalue())
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("")
+            self.run_main("recorded", "--description", path, "--channel", "nightly", "--asset-present")
+            self.assertIn("has no nightly line", self.err.getvalue())
             self.assertEqual(self.run_main("recorded", "--description", os.path.join(d, "missing"), "--channel", "nightly"),
                              (0, "version=\n"))
 
@@ -488,6 +496,26 @@ class DecideTest(unittest.TestCase):
             release = {"id": 1, "body": pl.render_description(record), "assets": []}
             with self.assertRaisesRegex(pl.LibraryError, "description's nightly line records '%s'" % bad):
                 self.decide(release)
+
+    def test_a_record_line_without_a_records_fields_stops_publish_with_its_line_named(self):
+        good = pl.render_description({"build": "a" * 40, "nightly": None, "release": None})
+        for line in ("nightly 2.6.0_202612050301 sha256:x", "release 2.5.3_202612050301 sha256:x " + "0" * 64,
+                     "build not-a-commit", "build " + "A" * 40):
+            with self.assertRaisesRegex(pl.LibraryError, "line %r is not a" % line):
+                self.decide({"id": 1, "body": good + line + "\n", "assets": []})
+
+    def test_a_file_whose_line_is_gone_is_not_replaced(self):
+        first = self.published(self.decide(None, head="a" * 40))
+        record = pl.parse_description(first["body"])
+        record["nightly"] = None
+        edited = dict(first, body=pl.render_description(record))
+        with self.assertRaisesRegex(pl.LibraryError, "has profile-library_nightly.json.gz but its description has no nightly line"):
+            self.decide(edited, head="b" * 40, statuses={("a" * 40, "b" * 40): "ahead"})
+
+    def test_a_build_line_github_cannot_compare_stops_publish_with_it_named(self):
+        first = self.published(self.decide(None, head="a" * 40))
+        with self.assertRaisesRegex(pl.LibraryError, "build line names a{40}, which GitHub can't compare"):
+            self.decide(first, head="b" * 40, statuses={("a" * 40, "b" * 40): None})
 
     def test_a_publish_rerun_alone_on_an_earlier_build_is_refused(self):
         with self.assertRaisesRegex(pl.LibraryError, "rerun all jobs"):

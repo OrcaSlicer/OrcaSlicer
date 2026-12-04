@@ -130,16 +130,16 @@ jobs:
             "$validator" -p "$tree/resources/profiles" --export-library "$work/raw-$channel.json" -l 1
             version="$(python3 scripts/profile_library.py orca-version --version-inc "$tree/version.inc" | sed -n 's/^version=//p')"
 
-            current_args=()
+            current_args=(); recorded_args=()
             asset="profile-library_$channel.json.gz"
             if gh release download profile-library --repo OrcaSlicer/orcaslicer-profiles --pattern "$asset" --dir "$work/current" --clobber; then
-              current_args=(--current "$work/current/$asset")
+              current_args=(--current "$work/current/$asset"); recorded_args=(--asset-present)
             else
               echo "::notice::No current $asset could be read; the report counts it as changed."
             fi
             # Publish stamps above the version the description records, so the preview does too.
             recorded="$(python3 scripts/profile_library.py recorded --description "$work/description.txt" \
-              --channel "$channel" | sed -n 's/^version=//p')"
+              --channel "$channel" "${recorded_args[@]}" | sed -n 's/^version=//p')"
 
             python3 scripts/profile_library.py fold --raw "$work/raw-$channel.json" --channel "$channel" \
               --orca-version "$version" --commit "$(git rev-parse "$ref^{commit}")" "${tag_args[@]}" \
