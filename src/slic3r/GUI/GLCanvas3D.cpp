@@ -12509,7 +12509,6 @@ void GLCanvas3D::_render_preview_toolbar()
 
     if (ImGui::ImageButton3(l_normal_id, l_hover_id, btn_size)) {
         layers_slider->switch_one_layer_mode();
-        m_dirty = true;
     } else if (ImGui::IsItemHovered()) {
         imgui.tooltip(_L("One layer mode"), ImGui::GetFontSize() * 20.0f);
     }
