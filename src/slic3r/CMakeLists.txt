@@ -551,6 +551,8 @@ set(SLIC3R_GUI_SOURCES
     Utils/ModelLibrary/Extract.cpp
     Utils/ModelLibrary/Extract.hpp
     GUI/ProductionPanel.cpp
+    GUI/ProductionFleet.cpp
+    GUI/ProductionFleet.hpp
     GUI/ProductionPanel.hpp
     GUI/PublishSettingsDialog.cpp
     GUI/PublishSettingsDialog.hpp
@@ -823,6 +825,7 @@ set(SLIC3R_GUI_SOURCES
     Utils/CrealityPrint.cpp
     Utils/CrealityPrint.hpp
     Utils/CrealityPrintAgent.cpp
+    Utils/CrealityStatusMonitor.cpp
     Utils/CrealityPrintAgent.hpp
     Utils/CrealityHostDiscovery.cpp
     Utils/CrealityHostDiscovery.hpp
@@ -895,6 +898,8 @@ set(SLIC3R_GUI_SOURCES
     Utils/Obico.hpp
     Utils/OctoPrint.cpp
     Utils/OctoPrint.hpp
+    Utils/PrusaLinkFilament.cpp
+    Utils/PrusaLinkFilament.hpp
     Utils/PresetUpdater.cpp
     Utils/PresetUpdater.hpp
     Utils/PrintHost.cpp

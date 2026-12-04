@@ -1259,11 +1259,70 @@ static PrintObjectRegions* generate_print_object_regions(
     return out.release();
 }
 
-// Orca: The shrinkage compensation is baked into the PrintObject transformations, so it has to be known before apply()
-// creates them. Derive it from the filaments the new model prints with instead of from the existing PrintObjects and
-// their regions, which do not exist yet on the first apply(). Every feature filament of every part, height range and
-// modifier counts, whether the feature ends up printing or not, so filaments that disagree switch the compensation
-// off rather than letting a wrong compensation through.
+// Include every feature assignment that a model region could use before any regions are sliced.
+void Print::append_model_filament_assignments(const ModelObject &object, const PrintRegionConfig &default_region_config,
+    const PrintObjectConfig &default_object_config, size_t num_extruders, std::vector<int> &variant_index,
+    std::vector<unsigned int> &extruders)
+{
+    const auto append_feature_extruders = [num_extruders, &extruders](const PrintRegionConfig &config) {
+        for (int id : { config.outer_wall_filament_id.value, config.inner_wall_filament_id.value, config.sparse_infill_filament_id.value,
+                        config.internal_solid_filament_id.value, config.top_surface_filament_id.value, config.bottom_surface_filament_id.value }) {
+            const unsigned int i = (unsigned int)std::max(0, id - 1);
+            extruders.emplace_back(i >= num_extruders ? 0 : i);
+        }
+    };
+    std::vector<const ModelVolume*> modifiers;
+    std::copy_if(object.volumes.begin(), object.volumes.end(), std::back_inserter(modifiers), [](const ModelVolume *mv) { return mv->is_modifier(); });
+    for (const ModelVolume *part : object.volumes) {
+        if (!part->is_model_part())
+            continue;
+        std::vector<PrintRegionConfig> parents { region_config_from_model_volume(default_region_config, nullptr, *part, num_extruders, variant_index) };
+        for (const auto &[range, range_config] : object.layer_config_ranges)
+            parents.emplace_back(region_config_from_model_volume(default_region_config, &range_config.get(), *part, num_extruders, variant_index));
+        for (const PrintRegionConfig &parent : parents) {
+            append_feature_extruders(parent);
+            for (const ModelVolume *modifier : modifiers)
+                append_feature_extruders(region_config_from_model_volume(parent, nullptr, *modifier, num_extruders, variant_index));
+        }
+    }
+    append_model_object_extruders(object, extruders);
+    const PrintObjectConfig object_config = PrintObject::object_config_from_model_object(default_object_config, object, num_extruders, variant_index);
+    if (PrintObject::has_support_material(object_config))
+        append_support_extruders(object_config, (unsigned int)num_extruders, extruders);
+}
+
+std::vector<int> Print::model_object_filaments(const ModelObject &object, const DynamicPrintConfig &config)
+{
+    const auto *diameters = config.option<ConfigOptionFloats>("filament_diameter");
+    if (!diameters || diameters->values.empty()) return {};
+
+    DynamicPrintConfig normalized(config);
+    normalized.normalize_fdm_1();
+    PrintRegionConfig region_config;
+    region_config.apply(normalized, true);
+    PrintObjectConfig object_config;
+    object_config.apply(normalized, true);
+    // Variant remapping affects vectors. Feature and support filament assignments are scalar.
+    std::vector<int> variant_index;
+    std::vector<unsigned int> extruders;
+    append_model_filament_assignments(object, region_config, object_config, diameters->values.size(), variant_index, extruders);
+
+    std::vector<int> slots;
+    for (unsigned int extruder : extruders) slots.push_back(int(extruder) + 1);
+    auto physical = expand_mixed_filament_ids(slots, config);
+    // A planned multicolor job can also print the tower with a dedicated filament.
+    const auto *enable_tower = config.option<ConfigOptionBool>("enable_prime_tower");
+    const auto *spiral = config.option<ConfigOptionBool>("spiral_mode");
+    const auto *tower = config.option<ConfigOptionInt>("wipe_tower_filament");
+    if (physical.size() > 1 && enable_tower && enable_tower->value && !(spiral && spiral->value) && tower && tower->value > 0) {
+        slots.push_back(tower->value);
+        physical = expand_mixed_filament_ids(slots, config);
+    }
+    return physical;
+}
+
+// Shrinkage is baked into the PrintObject transformations before their regions exist.
+// Include all possible assignments so conflicting filaments switch compensation off.
 void Print::update_shrinkage_compensation(size_t num_extruders, std::vector<int> &variant_index)
 {
     const auto set_compensation = [this](unsigned int extruder) {
@@ -1287,34 +1346,11 @@ void Print::update_shrinkage_compensation(size_t num_extruders, std::vector<int>
     }
 
     std::vector<unsigned int> extruders;
-    const auto append_feature_extruders = [num_extruders, &extruders](const PrintRegionConfig &config) {
-        for (int id : { config.outer_wall_filament_id.value, config.inner_wall_filament_id.value, config.sparse_infill_filament_id.value,
-                        config.internal_solid_filament_id.value, config.top_surface_filament_id.value, config.bottom_surface_filament_id.value }) {
-            const unsigned int i = (unsigned int)std::max(0, id - 1);
-            extruders.emplace_back(i >= num_extruders ? 0 : i);
-        }
-    };
     for (const ModelObject *model_object : m_model.objects) {
         if (std::none_of(model_object->instances.begin(), model_object->instances.end(), [](const ModelInstance *mi) { return mi->is_printable(); }))
             continue;
-        std::vector<const ModelVolume*> modifiers;
-        std::copy_if(model_object->volumes.begin(), model_object->volumes.end(), std::back_inserter(modifiers), [](const ModelVolume *mv) { return mv->is_modifier(); });
-        for (const ModelVolume *part : model_object->volumes) {
-            if (! part->is_model_part())
-                continue;
-            std::vector<PrintRegionConfig> parents { region_config_from_model_volume(m_default_region_config, nullptr, *part, num_extruders, variant_index) };
-            for (const auto &[range, range_config] : model_object->layer_config_ranges)
-                parents.emplace_back(region_config_from_model_volume(m_default_region_config, &range_config.get(), *part, num_extruders, variant_index));
-            for (const PrintRegionConfig &parent : parents) {
-                append_feature_extruders(parent);
-                for (const ModelVolume *modifier : modifiers)
-                    append_feature_extruders(region_config_from_model_volume(parent, nullptr, *modifier, num_extruders, variant_index));
-            }
-        }
-        append_model_object_extruders(*model_object, extruders);
-        const PrintObjectConfig object_config = PrintObject::object_config_from_model_object(m_default_object_config, *model_object, num_extruders, variant_index);
-        if (PrintObject::has_support_material(object_config))
-            append_support_extruders(object_config, (unsigned int)num_extruders, extruders);
+        append_model_filament_assignments(*model_object, m_default_region_config, m_default_object_config, num_extruders,
+                                          variant_index, extruders);
     }
     this->append_tool_change_extruders(extruders);
     // A mixed slot prints with its physical components.

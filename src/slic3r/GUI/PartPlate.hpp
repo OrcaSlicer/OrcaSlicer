@@ -139,6 +139,7 @@ private:
     float m_height_to_rod;
     bool m_printable;
     bool m_locked;
+    bool m_production_done {false}; // Refreshed before drawing plate titles.
     bool m_ready_for_slice;
     bool m_slice_result_valid;
     bool m_apply_invalid {false};
@@ -1091,7 +1092,8 @@ public:
     // Every plate's process settings and the project's catalog of shared settings.
     ProjectProcessSettings& process() { return m_process; }
     const ProjectProcessSettings& process() const { return m_process; }
-    std::string create_stage(const std::string& name, const Vec2d& position, int member_index = -1);
+    std::string create_stage(const std::string& name, const Vec2d& position, int member_index = -1,
+                             const std::string& id_prefix = {});
     bool rename_stage(const std::string& id, const std::string& name);
     bool remove_stage(const std::string& id);
     bool can_set_plate_stage(int index, const std::string& id) const;
@@ -1106,8 +1108,12 @@ public:
     bool can_resize_stage(const std::string& id, const BoundingBoxf& bounds) const;
     bool resize_stage(const std::string& id, const BoundingBoxf& bounds);
     bool independent_setups() const { return m_independent_setups; }
-    // Production parts whose required count is accepted, or null without a valid record.
-    const std::unordered_set<std::string>* production_ready_keys(const Model& model);
+    struct ProductionCompletion {
+        std::set<int> plates;
+        std::set<std::string> stages;
+    };
+    // Uses the project's record unless Production has a newer journal revision.
+    ProductionCompletion production_completion(const std::string* record = nullptr);
     void enable_independent_setups();
     void set_editing_context(PlateEditingContext* editing) { m_editing = editing; }
     PartPlate* get_curr_plate() { return m_plate_list[m_current_plate]; }

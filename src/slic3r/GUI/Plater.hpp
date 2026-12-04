@@ -228,6 +228,7 @@ public:
     DynamicPrintConfig settings_scope_changes() const;
     // Explains why `edit` cannot apply; true when it can.
     bool check_process_edit(const ProcessSettingsEdit& edit) const;
+    bool commit_process_changes(ProcessSettingsEdit edit);
     //BBS
     const std::vector<BedType>& get_cur_combox_bed_types() { return m_cur_combox_bed_types; }
     void update_presets_from_to(Slic3r::Preset::Type preset_type, std::string from, std::string to);
@@ -258,6 +259,7 @@ public:
     void load_ams_list(MachineObject* obj);
     std::map<int, DynamicPrintConfig> build_filament_ams_list(MachineObject* obj);
     void sync_elegoo_filaments();
+    void sync_prusalink_filament();
     void sync_ams_list(bool is_from_big_sync_btn = false);
     bool sync_extruder_list();
     bool is_fila_switch_ready();
@@ -365,7 +367,6 @@ private:
     void show_process_actions(bool sharing);
     void begin_process_batch(const std::vector<int>& indices);
     void finish_process_batch(bool apply);
-    bool commit_process_changes(ProcessSettingsEdit edit);
     void  auto_calc_flushing_volumes_internal(const int filament_id, const int extruder_id);
 
 private:

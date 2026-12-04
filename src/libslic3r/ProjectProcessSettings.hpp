@@ -79,6 +79,7 @@ public:
     std::string key;
     std::string error;
     bool ready() const { return status == Status::Ready; }
+    bool has_writes() const { return !m_writes.empty(); }
 
 private:
     friend class ProjectProcessSettings;
@@ -171,6 +172,8 @@ public:
     ProcessSettingsEdit prepare(ProcessSettingsTarget target, int plate, const std::string& key,
                                 const ConfigOption* value) const;
     ProcessSettingsEdit prepare(const ProcessSettingsBatch& batch) const;
+    DynamicPrintConfig copy_print_settings(int plate) const;
+    ProcessSettingsEdit prepare_paste(int plate, const DynamicPrintConfig& copied) const;
     // Captures the plate's resolved settings as new named shared settings it follows.
     ProcessSettingsEdit prepare_share(int plate, const std::string& name) const;
     // Follows existing shared settings, keeping the plate's explicit values.

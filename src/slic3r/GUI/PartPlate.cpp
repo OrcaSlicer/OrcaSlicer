@@ -4476,27 +4476,60 @@ void PartPlateList::reset_production_ready_keys()
     m_production_record_valid = false;
 }
 
-const std::unordered_set<std::string>* PartPlateList::production_ready_keys(const Model& model)
+PartPlateList::ProductionCompletion PartPlateList::production_completion(const std::string* record)
 {
-    if (!model.model_info) return nullptr;
-    const auto it = model.model_info->metadata_items.find(ProductionLedger::metadata_key);
-    if (it == model.model_info->metadata_items.end()) return nullptr;
-
-    // The plate labels are checked every frame; parse the portable record only
-    // when production progress changes.
-    if (m_production_record != it->second) {
-        m_production_record = it->second;
+    ProductionCompletion result;
+    if (!m_model) return result;
+    if (!record) {
+        if (!m_model->model_info) return result;
+        const auto& metadata = m_model->model_info->metadata_items;
+        const auto it = metadata.find(ProductionLedger::metadata_key);
+        if (it == metadata.end()) return result;
+        record = &it->second;
+    }
+    if (m_production_record != *record) {
+        m_production_record = *record;
         m_production_ready_keys.clear();
         m_production_record_valid = false;
         try {
-            const ProductionLedger ledger = ProductionLedger::deserialize(m_production_record);
+            const ProductionLedger ledger = ProductionLedger::deserialize(*record);
             for (const ProductionPart& part : ledger.parts)
-                if (part.required > 0 && ledger.accepted(part.key) >= part.required)
+                if (ledger.accepted(part.key) >= part.required)
                     m_production_ready_keys.insert(part.key);
             m_production_record_valid = true;
-        } catch (const std::exception&) { /* Invalid metadata cannot mark a plate done. */ }
+        } catch (const std::exception&) { /* Unknown progress cannot complete a plate. */ }
     }
-    return m_production_record_valid ? &m_production_ready_keys : nullptr;
+    if (!m_production_record_valid || m_production_ready_keys.empty()) return result;
+
+    // count_model_parts keeps the first printable instance of each ID in model
+    // order. A new copy on any plate must earn its own accepted print.
+    std::unordered_map<std::string, const ModelInstance*> owners;
+    for (const ModelObject* object : m_model->objects)
+        if (object->printable)
+            for (const ModelInstance* item : object->instances)
+                if (item->printable && m_production_ready_keys.count(item->production_id))
+                    owners.emplace(item->production_id, item);
+
+    std::set<std::string> unfinished_stages;
+    for (const PartPlate* plate : m_plate_list) {
+        bool done = false;
+        if (plate->is_printable()) {
+            for (const auto& [object, instance] : plate->obj_to_instance_set) {
+                if (!plate->valid_instance(object, instance)) continue;
+                const auto* obj = m_model->objects[object];
+                const auto* item = obj->instances[instance];
+                if (!obj->printable || !item->printable) continue;
+                const auto owner = owners.find(item->production_id);
+                done = owner != owners.end() && owner->second == item;
+                if (!done) break;
+            }
+        }
+        if (done) result.plates.insert(plate->m_plate_index);
+        if (!plate->stage_id().empty())
+            (done ? result.stages : unfinished_stages).insert(plate->stage_id());
+    }
+    for (const auto& id : unfinished_stages) result.stages.erase(id);
+    return result;
 }
 
 void PartPlate::generate_floating_plate_name_texture(GLCanvas3D& canvas)
@@ -4506,33 +4539,18 @@ void PartPlate::generate_floating_plate_name_texture(GLCanvas3D& canvas)
     const int width = int(std::clamp(bed.size().x(), workspace_title_min_width, workspace_title_max_width));
     const bool independent = m_partplate_list->independent_setups();
     const auto& config = independent ? m_print_setup.config : wxGetApp().preset_bundle->printers.get_edited_preset().config;
-    static const std::string no_printer;
-    const std::string* printer = independent ? &m_print_setup.destination_name : &no_printer;
-    if (printer->empty()) {
+    static const std::string no_profile;
+    const std::string unassigned = independent && m_print_setup.destination.empty() ? _u8L("No printer assigned") : std::string{};
+    const std::string* printer = &no_profile;
+    if (!unassigned.empty()) {
+        printer = &unassigned;
+    } else if (independent && !m_print_setup.destination_name.empty()) {
+        printer = &m_print_setup.destination_name;
+    } else {
         if (const auto* model = config.option<ConfigOptionString>("printer_model"))
             printer = &model->value;
     }
-    const auto* ready_keys = m_plater ? m_partplate_list->production_ready_keys(m_plater->model()) : nullptr;
-    bool done = ready_keys && is_printable();
-    size_t part_count = 0;
-    if (done) {
-        // Only this plate's instances can complete it; the set keeps model order.
-        std::unordered_set<std::string> seen;
-        const auto& objects = m_plater->model().objects;
-        for (const auto& [object, instance] : obj_to_instance_set) {
-            if (object < 0 || object >= int(objects.size()) || !objects[object]->printable ||
-                instance < 0 || instance >= int(objects[object]->instances.size())) continue;
-            const ModelInstance* item = objects[object]->instances[instance];
-            if (!item->printable) continue;
-            ++part_count;
-            if (item->production_id.empty() || !seen.insert(item->production_id).second ||
-                !ready_keys->count(item->production_id)) {
-                done = false;
-                break;
-            }
-        }
-    }
-    done = done && part_count > 0;
+    const bool done = m_production_done;
     const double resolution = std::clamp(canvas.get_wxglcanvas()->GetDPIScaleFactor() * 2.0, 3.0, 6.0);
     const bool group_selected = independent && m_partplate_list->is_workspace_selected(m_plate_index);
     // The active plate owns the sidebar, so it keeps its cue while no plate is explicitly selected.
@@ -6585,10 +6603,11 @@ const DynamicPrintConfig* PartPlateList::ProcessPlates::process_preset(const std
     return preset ? &preset->config : nullptr;
 }
 
-std::string PartPlateList::create_stage(const std::string& name, const Vec2d& position, int member_index)
+std::string PartPlateList::create_stage(const std::string& name, const Vec2d& position, int member_index,
+                                        const std::string& id_prefix)
 {
     if (printer_technology != ptFFF || workspace_busy()) return {};
-    WorkspaceStage stage{boost::uuids::to_string(boost::uuids::random_generator()()), name, position};
+    WorkspaceStage stage{id_prefix + boost::uuids::to_string(boost::uuids::random_generator()()), name, position};
     if (!workspace_layout().can_add_stage(stage, member_index)) return {};
     enable_independent_setups();
     m_stages.push_back(stage);
@@ -8835,11 +8854,13 @@ void PartPlateList::render(const Transform3d& view_matrix, const Transform3d& pr
 		plate_hover_action = hover_id % PartPlate::GRABBER_COUNT;
 	}
 
+    const auto completion = production_completion();
 	load_icon_textures();
 	for (it = m_plate_list.begin(); it != m_plate_list.end(); it++) {
 		int current_index = (*it)->get_index();
 		if ((only_current || hide_inactive) && (current_index != m_current_plate))
 			continue;
+        (*it)->m_production_done = completion.plates.count(current_index) != 0;
 		if (current_index == m_current_plate) {
 			PartPlate::HeightLimitMode height_mode = (only_current)?PartPlate::HEIGHT_LIMIT_NONE:m_height_limit_mode;
 			if (plate_hover_index == current_index)

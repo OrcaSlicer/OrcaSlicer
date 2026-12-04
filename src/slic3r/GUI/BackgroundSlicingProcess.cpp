@@ -1075,7 +1075,13 @@ void BackgroundSlicingProcess::prepare_upload()
 
     m_upload_job.upload_data.source_path = std::move(source_path);
 
-    GUI::wxGetApp().printhost_job_queue().enqueue(std::move(m_upload_job));
+    const auto queued_source = m_upload_job.upload_data.source_path;
+    if (!execute_ui_task([this] {
+        GUI::wxGetApp().printhost_job_queue().enqueue(std::move(m_upload_job));
+    })) {
+        boost::system::error_code ec;
+        boost::filesystem::remove(queued_source, ec);
+    }
 }
 // Executed by the background thread, to start a task on the UI thread.
 ThumbnailsList BackgroundSlicingProcess::render_thumbnails(const ThumbnailsParams& params)

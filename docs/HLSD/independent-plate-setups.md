@@ -31,6 +31,11 @@ settings** removes those exceptions. Keeping current settings detaches the plate
 without changing its values. Explicit equal-value plate choices remain pinned
 until reset. Object, part and height-range overrides remain the final layer.
 
+In the plate’s three-dot menu, **Copy print settings** captures the current
+shareable process values, including plate overrides. **Apply copied print settings**
+checks them against the receiving plate and applies differences as explicit
+plate edits in one undo step. The same copy can be applied to several plates.
+
 **Edit multiple…** opens a pending one-time edit for the selected plates, all plates
 in the active stage, or all project plates. The target list is captured when opening
 the editor. It shows actual effective plate values, leaving differing values mixed.
@@ -272,13 +277,16 @@ Printer discovery and saved devices
 The Prepare printer picker opens with saved devices under Your printers. A single
 Profiles section starts collapsed on each opening and contains the preset choices,
 including custom and embedded profiles and installed printer models. Expanding it
-also reveals profile editing and installation actions. Search filters the visible
-choices. The disclosure supports mouse and keyboard interaction without changing
-the selected printer or plate setup.
+also reveals profile editing and installation actions. Saved printers with fresh
+loaded-filament reports show color swatches and material names. The overflow
+count opens a searchable list with feeder and slot labels. Printer search includes
+every reported slot and shows matching filaments first. Color names used in
+search and tooltips are approximate. The picker reads existing reports without
+polling printers, and inspecting filaments leaves the plate setup alone.
 
-The Prepare sidebar's Add printer action and the Devices page share a scan-and-add dialog. Discovery selects at most four up, running, multicast-capable IPv4 LAN addresses, excluding loopback, point-to-point, VPN, bridge, virtual and Apple peer-to-peer interfaces and link-local addresses. It fails closed when no eligible interface exists. On macOS, Snapmaker, Creality, Moonraker and OctoPrint use mDNSResponder through DNS-SD requests scoped to the selected interface indices; Creality's long service types are queried through PTR/SRV records. Bambu SSDP and Flashforge use owned sockets and a shared budget of ten raw probes per second. Flashforge broadcasts come from actual netmasks. Probe sockets bind their egress interface explicitly to avoid VPN policy routing (`IP_BOUND_IF` on macOS, `SO_BINDTODEVICE` on Linux, `IP_UNICAST_IF`/`IP_MULTICAST_IF` on Windows); an interface that cannot be bound, or whose index cannot be resolved, is skipped. On Linux kernels before 5.7 binding requires `CAP_NET_RAW`, so unprivileged discovery finds nothing there and direct-address entry remains the route. A process-wide scan lease is held until cancelled workers have finished and sockets or DNS-SD references are released. The portable raw mDNS fallback also owns its sockets and has an absolute deadline. Results arrive without blocking the GUI and remain available through retries. Direct-address entry handles machines that do not announce themselves. Discovery never guesses a nozzle: the exact printer/nozzle profile is shown before adding, and an unknown model requires an explicit profile choice.
+The Prepare sidebar’s Add printer action opens the scan-and-add dialog in Devices. Discovery selects at most four up, running, multicast-capable IPv4 LAN addresses, excluding loopback, point-to-point, VPN, bridge, virtual and Apple peer-to-peer interfaces and link-local addresses. It fails closed when no eligible interface exists. On macOS, Snapmaker, Creality, Moonraker, OctoPrint and PrusaLink use mDNSResponder through DNS-SD requests scoped to the selected interface indices; Creality's long service types are queried through PTR/SRV records. PrusaLink resolves the service address without relying on TXT metadata, which Buddy firmware leaves empty. Bambu SSDP and Flashforge use owned sockets and a shared budget of ten raw probes per second. Flashforge broadcasts come from actual netmasks. Probe sockets bind their egress interface explicitly to avoid VPN policy routing (`IP_BOUND_IF` on macOS, `SO_BINDTODEVICE` on Linux, `IP_UNICAST_IF`/`IP_MULTICAST_IF` on Windows); an interface that cannot be bound, or whose index cannot be resolved, is skipped. On Linux kernels before 5.7 binding requires `CAP_NET_RAW`, so unprivileged discovery finds nothing there and direct-address entry remains the route. A process-wide scan lease is held until cancelled workers have finished and sockets or DNS-SD references are released. The portable raw mDNS fallback also owns its sockets and has an absolute deadline. Results arrive without blocking the GUI and remain available through retries. Direct-address entry handles machines that do not announce themselves. When Porca recognizes a single-nozzle Bambu model and has a starting preset for it, Add printer uses that preset to create the plate. Its nozzle size is a starting point for slicing. Prepare’s Nozzle setup changes the current plate’s variant and keeps its saved destination. The Bambu send dialog checks the nozzle the printer reports when available. An unknown model requires an explicit profile choice.
 
-[PrinterScan](../../src/slic3r/Utils/PrinterScan.hpp) runs one scan. It holds the scan lease, starts every discovery producer (the Elegoo CC2, Bambu, Snapmaker, Flashforge and Creality searches on owned workers, then the Moonraker and OctoPrint Bonjour lookups), forwards valid sightings and reports one end once every producer has finished. Stopping reports nothing more, cancels every producer, waits for each, and only then releases the lease. The dialog presents the results and merges repeated sightings into its list.
+[PrinterScan](../../src/slic3r/Utils/PrinterScan.hpp) runs one scan. It holds the scan lease, starts every discovery producer (the Elegoo CC2, Bambu, Snapmaker, Flashforge and Creality searches on owned workers, then the Moonraker, OctoPrint and PrusaLink Bonjour lookups), forwards valid sightings and reports one end once every producer has finished. Stopping reports nothing more, cancels every producer, waits for each, and only then releases the lease. The dialog presents the results and merges repeated sightings into its list. A PrusaLink announcement without model information lists the advertised name and address. Adding it uses the model and nozzle the user chooses, and the optional local API key serves the PrusaLink connection.
 
 Each supported connection family is one record in [PrinterFamily](../../src/libslic3r/PrinterFamily.hpp): its connection label, service ports, native agent and print host, the form of its device ID, how its credential is entered, whether discovery confirms its model, its website and its native monitoring views. The add and edit dialogs list the families in that order. Discovery, saved-printer storage, connection checks, the applied connection and the Devices page read these records instead of comparing family names; protocol details such as reply decoding and the Creality model-name rules stay with their code.
 
@@ -299,7 +307,7 @@ use their first-party default purge multiplier of 1. Ordinary plate duplication
 retains the source job's edits; loading or selecting an existing job preserves
 its saved settings and deliberate calibration values.
 
-The Devices page keeps a saved-printer list beside the selected printer's control panel. Printer names and status occupy separate columns; telemetry updates change cells without replacing the selected row. The detail header identifies the printer and its connection, while plate actions sit below monitoring. Each native page or website owns its scrolling. Add printer opens the scanner. Edit printer changes the local name, address and access code, updating the destination display name on every assigned plate in every open project; a plate named after the old printer name follows the rename. Remove printer forgets the saved connection and clears every assigned plate's destination while retaining its setup and models. The visible project changes immediately. A hidden project's current plate setup is held by that project's own preset bundle and settings controls, so it applies these changes, and becomes unsaved, as it is next activated; a nozzle correction there records its own undo step. Closing a hidden project without activating it leaves its file unchanged. Selection survives list updates by device identity. Open plate uses the selected entry in the assigned-plate chooser and is disabled when no assigned plate exists or slicing is busy.
+Devices opens on the fleet in both shared and independent setup modes. In shared mode, the current plate’s connection editor opens from Devices, and the profile-specific Device tab lends its monitor panel to a saved printer while its detail is open. A card for each saved printer shows its model picture, saved IP address when available, connection state and last reported job state. Periodic availability alone leaves the job state unknown. Search matches a name, model or address, and filters show printing devices or devices needing attention. Opening a card enters its detail page. All printers returns to the fleet and restores Prepare’s control target. Refresh on the fleet schedules checks through the bounded monitor. Refresh connection in detail retries that printer, and its credential action replaces the locally saved code or API key. The detail header identifies the printer and its connection, while plate actions sit below monitoring. Each native page or website owns its scrolling. Add printer opens the scanner. Edit printer changes the local name, address and access code, updating the destination display name on every assigned plate in every open project; a plate named after the old printer name follows the rename. Remove printer forgets the saved connection and clears every assigned plate's destination while retaining its setup and models. The visible project changes immediately. A hidden project's current plate setup is held by that project's own preset bundle and settings controls, so it applies these changes, and becomes unsaved, as it is next activated; a nozzle correction there records its own undo step. Closing a hidden project without activating it leaves its file unchanged. Selection survives list updates by device identity. Open plate uses the selected entry in the assigned-plate chooser and is disabled when no assigned plate exists or slicing is busy.
 
 After initialization, saved native printers establish independent control/status
 sessions at a bounded rate without selecting a machine, opening a detail view,
@@ -336,9 +344,9 @@ are never migrated merely because their slicing profile is Centauri. HTTP
 identification is bounded background work; a loaded Elegoo page is view-scoped
 and does not establish persistent background control.
 
-[ControlTarget](../../src/slic3r/Utils/ControlTarget.hpp) owns what native monitoring addresses. While Devices inspects a saved device, it holds a copy of that device's printer configuration and its device ID; the printer agent, DeviceManager and MonitorPanel read them for the selected view, and printer selection and telemetry skip Prepare's filament/preset synchronization. Hiding Devices stops inspection and restores the active plate's connection, retaining independently owned native sessions. Equal parameters reuse a pending or connected session and retry an offline one; a rejected-credential attempt is reused until its parameters change, while explicit Reconnect intentionally resets it. Each saved Bambu LAN device owns a non-GUI worker process with isolated SDK state, callbacks and private command routing; account services remain in the application. Selecting a view does not transfer a LAN connection. Inspection never loads a printer preset, changes the Prepare destination, changes plate geometry or captures a different device into a plate. Project loading also skips the inherited connected-printer preset reconciliation while inspecting or restoring independent setups, so a retained monitor cannot replace the imported model, nozzle or filament configuration. One native panel is selected at a time; Bambu, Moonraker, Creality, Snapmaker and Qidi sessions retain independent transports and status when not selected. [Device control coverage](device-control-coverage.md) documents SDK qualification limits, routing and missing controls.
+[ControlTarget](../../src/slic3r/Utils/ControlTarget.hpp) owns what native monitoring addresses. While Devices inspects a saved device, it holds a copy of that device's printer configuration and its device ID; the printer agent, DeviceManager and MonitorPanel read them for the selected view, and printer selection and telemetry skip Prepare's filament/preset synchronization. Hiding Devices stops inspection and restores the active plate's connection, retaining independently owned native sessions. Equal parameters reuse a pending or connected session and retry an offline one; a rejected-credential attempt is reused until its parameters change, while Refresh connection in printer detail resets it. Each saved Bambu LAN device owns a non-GUI worker process with isolated SDK state, callbacks and private command routing; account services remain in the application. Selecting a view does not transfer a LAN connection. Inspection never loads a printer preset, changes the Prepare destination, changes plate geometry or captures a different device into a plate. Project loading also skips the inherited connected-printer preset reconciliation while inspecting or restoring independent setups, so a retained monitor cannot replace the imported model, nozzle or filament configuration. One native panel is selected at a time; Bambu, Moonraker, Creality, Snapmaker and Qidi sessions retain independent transports and status when not selected. [Device control coverage](device-control-coverage.md) documents SDK qualification limits, routing and missing controls.
 
-Bambu and registered native printer agents reuse MonitorPanel. A native view selector replaces its redundant printer picker and navigation sidebar; the camera and printing progress lead the detail view, with the existing temperature inputs and a compact live filament overview beside them. The native movement, fan, speed, light and full AMS controls expand below monitoring through Show controls; collapsing their parent keeps background telemetry from revealing hidden controls. Printer parts, options and calibration remain in the native control header. The legacy standalone monitor retains its original layout. The saved list uses a native single-selection data view for keyboard and accessibility support. Missing Bambu connection support shows an explicit setup action within the selected printer's detail area without blocking the saved list or scanner. Other supported browser-based printers use their local web control page. Registered non-Bambu native adapters also expose Printer website, keeping vendor actions reachable without replacing native monitoring. Their Bambu-only Storage, Firmware and Troubleshooting tabs are omitted because those adapters do not implement those protocols. A printer website loads only when its view is selected, so native monitoring does not start a hidden vendor page or camera. Cached websites are device-owned; editing/removing a device closes its old page, and hidden pages cannot dispatch native script messages. Unsupported controls are stated explicitly. Control actions remain in the existing native/vendor panel; discovery and the connection checker send no physical commands.
+Bambu and registered native printer agents reuse MonitorPanel. A native view selector replaces its redundant printer picker and navigation sidebar; the camera and printing progress lead the detail view, with the existing temperature inputs and a compact live filament overview beside them. The native movement, fan, speed, light and full AMS controls expand below monitoring through Show controls; collapsing their parent keeps background telemetry from revealing hidden controls. Printer parts, options and calibration remain in the native control header. The legacy standalone monitor retains its original layout. Each printer card is a keyboard-focusable action identified by printer name, model and status. Missing Bambu connection support shows an explicit setup action within the selected printer's detail area without blocking the saved list or scanner. Other supported browser-based printers use their local web control page. Registered non-Bambu native adapters also expose Printer website, keeping vendor actions reachable without replacing native monitoring. Their Bambu-only Storage, Firmware and Troubleshooting tabs are omitted because those adapters do not implement those protocols. A printer website loads only when its view is selected, so native monitoring does not start a hidden vendor page or camera. Cached websites are device-owned; editing/removing a device closes its old page, and hidden pages cannot dispatch native script messages. Unsupported controls are stated explicitly. Control actions remain in the existing native/vendor panel; discovery and the connection checker send no physical commands.
 
 Perspective zoom
 ----------------
@@ -411,12 +419,26 @@ Filling one selected instance also compares repeating rows, with sideways
 staggering and optional opposing orientations. Polygon contact searches choose
 separate distances for each side of a row pair, allowing narrow tails to nest
 while wider heads retain their clearance. A bounded share of the search is
-reserved for these patterns. The remaining fill passes share their time budget,
+reserved for these patterns. Patterns whose rows have too few slots to improve
+the current count can be skipped even before checking individual slots.
+The remaining fill passes share their time budget,
 try additional copies in the best pattern's gaps and compare independent raster
-layouts. Every placement retains the ordinary bed, exclusion, fixed-object and
-clearance checks; a pattern is never accepted solely from its row spacing.
+layouts. Single-instance fill also combines layouts. It aligns grids of copies
+to bed edges and fixed obstacles, checks their positions against the printable
+area, and uses the actual clearance envelopes to find conflicts with a second
+layout. Each layout is already collision-free. Their conflicts form a bipartite
+graph, so a maximum matching gives the largest compatible subset of the two.
+This can exchange several copies together to open up space. The first search
+refines the best row or raster result. The longer search also builds an
+independent combination. The exact count applies to each pair of candidate
+layouts. [Optimized crossover for the independent set problem](https://doi.org/10.1287/opre.45.2.226)
+
 Multiple selected instances still repeat complete sets through the general
-packer. These searches are heuristics, not proofs of maximum capacity.
+packer. When the fill preview reaches its limit, **Search longer** searches down
+the other bed axis using the same footprints, spacing and rotation permissions.
+It has a 40-second search budget and can consider up to 4,000 placements. A tie,
+a smaller result or canceling the longer search keeps the original preview.
+Only Apply changes the plate. These searches are heuristics, not proofs of maximum capacity.
 
 Optimize plates is available from the empty workspace and from a stage menu. It
 repacks every eligible printable piece in scope onto compatible beds, adds plates
@@ -430,8 +452,8 @@ Pieces already on plates retain their resolved printer, process, material and
 stage setup. The settings comparison excludes local connection details,
 preset-difference bookkeeping and the workspace-wide wipe-tower position arrays;
 actual print settings must match before pieces share a bed. Each destination's
-tower footprint, exclusions, skirt, brim, support allowance and tool clearance
-remain protected during packing. Objects with different assigned filament sets
+tower footprint, exclusions, skirt and sequential-print tool clearance remain
+protected during packing. Objects with different assigned filament sets
 are packed separately; an object using several filaments stays whole. Locked
 plates and jobs with fixed or unprintable obstacles remain intact.
 
@@ -492,9 +514,11 @@ Placement uses projected printable geometry and actual per-plate origins rather
 than workspace grid strides. Polygon containment and separation checks apply to
 every candidate, including fills exceeding 100 copies. Bed exclusions, the prime
 tower, wrapping/calibration reservations and IMEX zones remain unavailable.
-Brim/support allowances and sequential clearance can increase the requested gap;
-skirt clearance reduces the usable boundary. These conservative envelopes do not
-replace slicing validation of generated supports or toolpaths.
+The requested gap is the minimum distance between pieces, as in Orca's arrange:
+brims and supports of neighbouring pieces may merge, and an automatic brim's
+width is not known before slicing. Only sequential-print toolhead clearance can
+increase the gap; skirt clearance reduces the usable boundary. These envelopes
+do not replace slicing validation of generated supports or toolpaths.
 
 A worker consumes copied model/configuration state and returns placements for a
 native top-down preview. The bounded search compares candidates without modifying
@@ -519,3 +543,10 @@ syncs do not duplicate the same preset and color. Unrelated plates retain their 
 same-model nozzle correction changes only the affected destination's nozzle and
 preset identity, preserving process edits and placement while invalidating its
 incompatible slice.
+
+PrusaLink filament sync reads the material name the printer reports for the active
+nozzle. Prepare offers compatible presets for that material. The user chooses the
+preset and, on a plate with several filaments, which one to replace. Changing the
+preset keeps that filament's color and object assignments. The request is bounded
+and cancellable, and a changed plate, setup or connection invalidates the result.
+An empty or missing material report leaves the plate as it was.

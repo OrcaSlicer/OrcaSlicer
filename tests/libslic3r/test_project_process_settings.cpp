@@ -139,6 +139,43 @@ TEST_CASE("An older plate setup derives its cascade on demand without storing it
     CHECK(plates.setups[0].process.source() == ProcessSource::Independent);
 }
 
+TEST_CASE("Copied print settings capture plate overrides and apply once to a compatible plate", "[ProjectProcessSettings]")
+{
+    Test::ProcessPlates plates;
+    auto coarse = Test::install_preset(plates, "Coarse", on_printer(nozzle(0.6, 0.45), "Large"));
+    auto fine = Test::install_preset(plates, "Fine", on_printer(nozzle(0.2, 0.15), "Small"));
+    coarse.set_key_value("layer_height", new ConfigOptionFloat(0.3));
+    plates.add(coarse, {}, values("wall_loops", new ConfigOptionInt(7)));
+    const auto destination = Test::install_preset(plates, "Normal", on_printer(nozzle(0.4, 0.32), "Medium"));
+    plates.add(destination, {}, values("wall_loops", new ConfigOptionInt(3)));
+    plates.add(fine);
+    plates.setups[1].destination = "second-printer";
+    ProjectProcessSettings process{plates};
+    const auto copied = process.copy_print_settings(0);
+    CHECK_FALSE(copied.has("printer_settings_id"));
+    CHECK_FALSE(copied.has("filament_colour"));
+    CHECK_FALSE(copied.has("machine_start_gcode"));
+    plates.options[0].set_key_value("wall_loops", new ConfigOptionInt(9));
+
+    const auto rejected = process.prepare_paste(2, copied);
+    CHECK(rejected.status == ProcessSettingsEdit::Status::Rejected);
+    CHECK(rejected.key == "layer_height");
+    CHECK(plates.invalidated.empty());
+    REQUIRE(process.apply(process.prepare_paste(1, copied)));
+    CHECK(wall_loops(plates, 1) == 7);
+    CHECK(plates.options[1].opt_int("wall_loops") == 7);
+    CHECK(plates.setups[1].config.opt_string("printer_settings_id") == "Medium");
+    CHECK(plates.setups[1].config.opt_string("print_settings_id") == "Normal");
+    CHECK_THAT(plates.setups[1].config.opt_float("layer_height"), WithinAbs(0.3, 1e-9));
+    CHECK(plates.setups[1].destination == "second-printer");
+    CHECK(plates.invalidated == std::set<int>{1});
+    CHECK_FALSE(plates.setups[0].process.initialized());
+    CHECK_FALSE(plates.setups[2].process.initialized());
+    const auto repeat = process.prepare_paste(1, copied);
+    CHECK(repeat.ready());
+    CHECK_FALSE(repeat.has_writes());
+}
+
 TEST_CASE("A process edit applies to every plate or none and names the first plate that cannot take it", "[ProjectProcessSettings]")
 {
     Test::ProcessPlates plates;
