@@ -89,6 +89,9 @@ private:
     Plater*                             m_plater{ nullptr };
     ThumbnailPanel*                     m_thumbnailPanel{ nullptr };
     ComboBox*                           m_comboBox_printer{ nullptr };
+    wxStaticBitmap*                     m_img_time{ nullptr };      // ORCA for DPI change
+    wxStaticBitmap*                     m_img_weight{ nullptr };    // ORCA
+    wxStaticBitmap*                     m_img_completed{ nullptr }; // ORCA
     Button*                             m_rename_button{ nullptr };
     Button*                             m_button_refresh{ nullptr };
     Button*                             m_button_ensure{ nullptr };

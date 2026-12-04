@@ -316,6 +316,7 @@ SendToPrinterDialog::SendToPrinterDialog(Plater *plater)
     wxBoxSizer *m_sizer_basic_time   = new wxBoxSizer(wxHORIZONTAL);
 
     auto timeimg = new wxStaticBitmap(m_scrollable_region, wxID_ANY, create_scaled_bitmap("print-time", this, 18), wxDefaultPosition, wxSize(FromDIP(18), FromDIP(18)), 0);
+    m_img_time = timeimg; // ORCA
     m_sizer_basic_weight->Add(timeimg, 1, wxEXPAND | wxALL, FromDIP(5));
     m_stext_time = new wxStaticText(m_scrollable_region, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize, wxALIGN_RIGHT);
     m_sizer_basic_weight->Add(m_stext_time, 0, wxALL, FromDIP(5));
@@ -323,6 +324,7 @@ SendToPrinterDialog::SendToPrinterDialog(Plater *plater)
     m_sizer_basic->Add(0, 0, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(15));
 
     auto weightimg = new wxStaticBitmap(m_scrollable_region, wxID_ANY, create_scaled_bitmap("print-weight", this, 18), wxDefaultPosition, wxSize(FromDIP(18), FromDIP(18)), 0);
+    m_img_weight = weightimg; // ORCA
     m_sizer_basic_time->Add(weightimg, 1, wxEXPAND | wxALL, FromDIP(5));
     m_stext_weight = new wxStaticText(m_scrollable_region, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize, wxALIGN_LEFT);
     m_sizer_basic_time->Add(m_stext_weight, 0, wxALL, FromDIP(5));
@@ -415,6 +417,7 @@ SendToPrinterDialog::SendToPrinterDialog(Plater *plater)
 
     auto imgsize      = FromDIP(25);
     auto completedimg = new wxStaticBitmap(m_panel_finish, wxID_ANY, create_scaled_bitmap("completed", m_panel_finish, 25), wxDefaultPosition, wxSize(imgsize, imgsize), 0);
+    m_img_completed = completedimg; // ORCA
     m_sizer_finish_h->Add(completedimg, 0, wxALIGN_CENTER | wxALL, FromDIP(5));
 
     m_statictext_finish = new wxStaticText(m_panel_finish, wxID_ANY, _L("Send complete"), wxDefaultPosition, wxDefaultSize, 0);
@@ -541,7 +544,7 @@ SendToPrinterDialog::SendToPrinterDialog(Plater *plater)
     m_rename_text->SetForegroundColour(*wxBLACK);
     m_rename_text->SetFont(::Label::Body_13);
     m_rename_text->SetMaxSize(wxSize(FromDIP(390), -1));
-    m_rename_button = new Button(m_rename_normal_panel, "", "rename_edit", wxBORDER_NONE, FromDIP(13)); // ORCA Match edit icon and its size
+    m_rename_button = new Button(m_rename_normal_panel, "", "rename_edit", wxBORDER_NONE, 13); // ORCA Match edit icon and its size
     m_rename_button->SetBackgroundColor(*wxWHITE);
     m_rename_button->SetBackgroundColour(*wxWHITE);
 
@@ -1538,6 +1541,12 @@ void SendToPrinterDialog::on_dpi_changed(const wxRect &suggested_rect)
     m_button_ensure->Rescale(); // ORCA
     m_status_bar->msw_rescale();
     m_thumbnailPanel->msw_rescale(); // ORCA
+    m_rename_button->Rescale(); // ORCA
+    m_comboBox_printer->Rescale(); // ORCA
+    m_img_time->SetBitmap(create_scaled_bitmap("print-time", this, 18)); // ORCA
+    m_img_weight->SetBitmap(create_scaled_bitmap("print-weight", this, 18)); // ORCA
+    m_img_completed->SetBitmap(create_scaled_bitmap("completed", m_panel_finish, 25)); // ORCA
+    for (RadioBox* radio : m_storage_radioBox) radio->Rescale(); // ORCA
     Fit();
     Refresh();
 }
