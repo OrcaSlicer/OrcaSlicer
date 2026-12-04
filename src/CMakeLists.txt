@@ -139,6 +139,7 @@ endif()
 # Create a slic3r executable
 # Process manifests for various platforms.
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/dev-utils/platform/msw/OrcaSlicer.rc.in ${CMAKE_CURRENT_BINARY_DIR}/OrcaSlicer.rc @ONLY)
+configure_file(${CMAKE_CURRENT_SOURCE_DIR}/dev-utils/platform/msw/OrcaSlicerUpdater.rc.in ${CMAKE_CURRENT_BINARY_DIR}/OrcaSlicerUpdater.rc @ONLY)
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/dev-utils/platform/msw/OrcaSlicer.manifest.in ${CMAKE_CURRENT_BINARY_DIR}/OrcaSlicer.manifest @ONLY)
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/dev-utils/platform/osx/Info.plist.in ${CMAKE_CURRENT_BINARY_DIR}/Info.plist @ONLY)
 if (WIN32)
@@ -254,7 +255,7 @@ if (SLIC3R_GUI AND WIN32)
         slic3r/GUI/Widgets/SplashScreen.hpp
     )
 
-    add_executable(OrcaSlicerUpdater WIN32 ${UPDATER_HELPER_SOURCES})
+    add_executable(OrcaSlicerUpdater WIN32 ${UPDATER_HELPER_SOURCES} ${CMAKE_CURRENT_BINARY_DIR}/OrcaSlicerUpdater.rc)
 
     target_include_directories(OrcaSlicerUpdater PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     if (wxWidgets_INCLUDE_DIRS)
