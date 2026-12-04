@@ -198,7 +198,11 @@ class ReportTest(unittest.TestCase):
             with open(raw, "w", encoding="utf-8") as f:
                 json.dump(raw_export(), f)
             whole = pl.gzip_bytes(pl.dumps(pl.stamp(fold(), "", "202612041506")))
-            for name, data in (("truncated.json.gz", whole[: len(whole) // 2]), ("bad.json", b"{not json")):
+            corrupt = whole[:20] + bytes(b ^ 0xFF for b in whole[20:40]) + whole[40:]
+            cases = (("truncated.json.gz", whole[: len(whole) // 2]), ("corrupt.json.gz", corrupt), ("bad.json", b"{not json"),
+                     ("source-null.json", b'{"schema": "orca.profile_library.v1", "source": null}'),
+                     ("source-list.json", b'{"schema": "orca.profile_library.v1", "source": []}'))
+            for name, data in cases:
                 current = os.path.join(d, name)
                 with open(current, "wb") as f:
                     f.write(data)
@@ -213,7 +217,8 @@ class ReportTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "description.txt")
             for text, want in ((pl.render_description(record), "2.6.0_202612050300"), ("", ""),
-                               ("nightly 2.6.0-bad sha256:x " + "0" * 64, "")):
+                               ("nightly 2.6.0-bad sha256:x " + "0" * 64, ""),
+                               ("nightly 2.6.0_202613991200 sha256:x " + "0" * 64, "")):
                 with open(path, "w", encoding="utf-8") as f:
                     f.write(text)
                 self.assertEqual(self.run_main("recorded", "--description", path, "--channel", "nightly"),

@@ -922,6 +922,274 @@
           },
           "version": "2.6.0_202612041506"
         }
+      },
+      {
+        "why": "a version with a trailing newline",
+        "library": {
+          "channel": "nightly",
+          "everywhere": [
+            "OFgenPET",
+            "OFgenPLA"
+          ],
+          "filaments": {
+            "OFgenPET": {
+              "name": "Generic PETG",
+              "type": "PETG",
+              "vendor": "Generic"
+            },
+            "OFgenPLA": {
+              "name": "Generic PLA",
+              "type": "PLA",
+              "vendor": "Generic"
+            },
+            "OFnewNTL": {
+              "name": "Acme PLA HS",
+              "type": "PLA",
+              "vendor": "Acme"
+            },
+            "OFvndCF1": {
+              "name": "Acme PLA-CF",
+              "type": "PLA-CF",
+              "vendor": "Acme"
+            },
+            "OFvndPET": {
+              "name": "Acme PETG",
+              "type": "PETG",
+              "vendor": "Acme"
+            },
+            "OFvndPLA": {
+              "density": 1.24,
+              "name": "Acme PLA",
+              "type": "PLA",
+              "vendor": "Acme"
+            }
+          },
+          "future_field": {
+            "readers": "ignore fields they don't know"
+          },
+          "printer_models": {
+            "Alpha One": {
+              "filaments": [
+                "OFvndCF1",
+                "OFvndPLA"
+              ],
+              "hidden": [],
+              "model_id": "alpha-alpha-one",
+              "nozzle_limits": {
+                "OFvndCF1": [
+                  "0.6"
+                ]
+              },
+              "nozzles": [
+                "0.4",
+                "0.6"
+              ],
+              "vendor": "Alpha"
+            },
+            "Alpha Two": {
+              "filaments": [
+                "OFvndPET"
+              ],
+              "hidden": [
+                "OFgenPET"
+              ],
+              "model_id": "alpha-alpha-two",
+              "nozzle_limits": {},
+              "nozzles": [
+                "0.4"
+              ],
+              "vendor": "Alpha"
+            },
+            "Beta Pro": {
+              "filaments": [
+                "OFnewNTL",
+                "OFvndPLA"
+              ],
+              "hidden": [],
+              "model_id": "beta-beta-pro",
+              "notes": "a field readers don't know",
+              "nozzle_limits": {
+                "OFnewNTL": [
+                  "0.4HF"
+                ]
+              },
+              "nozzles": [
+                "0.4",
+                "0.4HF"
+              ],
+              "vendor": "Beta"
+            },
+            "Gamma Mini": {
+              "filaments": [
+                "OFvndPLA"
+              ],
+              "hidden": [],
+              "model_id": "gamma-gamma-mini",
+              "nozzle_limits": {},
+              "nozzles": [
+                "0.4"
+              ],
+              "vendor": "Gamma"
+            },
+            "Gamma Mini S": {
+              "filaments": [
+                "OFvndPLA"
+              ],
+              "hidden": [],
+              "model_id": "gamma-gamma-mini-s",
+              "nozzle_limits": {},
+              "nozzles": [
+                "0.4"
+              ],
+              "vendor": "Gamma"
+            }
+          },
+          "schema": "orca.profile_library.v1",
+          "source": {
+            "bundles": {
+              "Acme": "02.00.00.01",
+              "OrcaFilamentLibrary": "02.04.00.26"
+            },
+            "commit": "e827b74ab7000000000000000000000000000000",
+            "data_hash": "sha256:454b3226ca5226432272fd1a2e47f0b0677da1c4e1fe6d6265ad53106c696f57",
+            "orca_version": "2.6.0-dev"
+          },
+          "version": "2.6.0_202612041506\n"
+        }
+      },
+      {
+        "why": "a version with a digit that is not ASCII",
+        "library": {
+          "channel": "nightly",
+          "everywhere": [
+            "OFgenPET",
+            "OFgenPLA"
+          ],
+          "filaments": {
+            "OFgenPET": {
+              "name": "Generic PETG",
+              "type": "PETG",
+              "vendor": "Generic"
+            },
+            "OFgenPLA": {
+              "name": "Generic PLA",
+              "type": "PLA",
+              "vendor": "Generic"
+            },
+            "OFnewNTL": {
+              "name": "Acme PLA HS",
+              "type": "PLA",
+              "vendor": "Acme"
+            },
+            "OFvndCF1": {
+              "name": "Acme PLA-CF",
+              "type": "PLA-CF",
+              "vendor": "Acme"
+            },
+            "OFvndPET": {
+              "name": "Acme PETG",
+              "type": "PETG",
+              "vendor": "Acme"
+            },
+            "OFvndPLA": {
+              "density": 1.24,
+              "name": "Acme PLA",
+              "type": "PLA",
+              "vendor": "Acme"
+            }
+          },
+          "future_field": {
+            "readers": "ignore fields they don't know"
+          },
+          "printer_models": {
+            "Alpha One": {
+              "filaments": [
+                "OFvndCF1",
+                "OFvndPLA"
+              ],
+              "hidden": [],
+              "model_id": "alpha-alpha-one",
+              "nozzle_limits": {
+                "OFvndCF1": [
+                  "0.6"
+                ]
+              },
+              "nozzles": [
+                "0.4",
+                "0.6"
+              ],
+              "vendor": "Alpha"
+            },
+            "Alpha Two": {
+              "filaments": [
+                "OFvndPET"
+              ],
+              "hidden": [
+                "OFgenPET"
+              ],
+              "model_id": "alpha-alpha-two",
+              "nozzle_limits": {},
+              "nozzles": [
+                "0.4"
+              ],
+              "vendor": "Alpha"
+            },
+            "Beta Pro": {
+              "filaments": [
+                "OFnewNTL",
+                "OFvndPLA"
+              ],
+              "hidden": [],
+              "model_id": "beta-beta-pro",
+              "notes": "a field readers don't know",
+              "nozzle_limits": {
+                "OFnewNTL": [
+                  "0.4HF"
+                ]
+              },
+              "nozzles": [
+                "0.4",
+                "0.4HF"
+              ],
+              "vendor": "Beta"
+            },
+            "Gamma Mini": {
+              "filaments": [
+                "OFvndPLA"
+              ],
+              "hidden": [],
+              "model_id": "gamma-gamma-mini",
+              "nozzle_limits": {},
+              "nozzles": [
+                "0.4"
+              ],
+              "vendor": "Gamma"
+            },
+            "Gamma Mini S": {
+              "filaments": [
+                "OFvndPLA"
+              ],
+              "hidden": [],
+              "model_id": "gamma-gamma-mini-s",
+              "nozzle_limits": {},
+              "nozzles": [
+                "0.4"
+              ],
+              "vendor": "Gamma"
+            }
+          },
+          "schema": "orca.profile_library.v1",
+          "source": {
+            "bundles": {
+              "Acme": "02.00.00.01",
+              "OrcaFilamentLibrary": "02.04.00.26"
+            },
+            "commit": "e827b74ab7000000000000000000000000000000",
+            "data_hash": "sha256:454b3226ca5226432272fd1a2e47f0b0677da1c4e1fe6d6265ad53106c696f57",
+            "orca_version": "2.6.0-dev"
+          },
+          "version": "2.6.0_２02612041506"
+        }
       }
     ]
   },

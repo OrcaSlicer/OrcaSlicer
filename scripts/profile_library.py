@@ -27,7 +27,8 @@ import sys
 
 SCHEMA = "orca.profile_library.v1"
 CHANNELS = ("nightly", "release")
-VERSION_RE = re.compile(r"^(\d+\.\d+\.\d+)_(\d{12})$")
+# ASCII digits and the end of the string, as the Go and TypeScript readers match it.
+VERSION_RE = re.compile(r"^([0-9]+\.[0-9]+\.[0-9]+)_([0-9]{12})\Z")
 STAMP_FORMAT = "%Y%m%d%H%M"
 
 
@@ -551,16 +552,17 @@ def cmd_fold(args):
     doc = fold(raw, args.channel, args.orca_version, args.commit, args.tag)
     with open(args.out, "w", encoding="utf-8") as f:
         f.write(dumps(doc))
-    # The current file feeds only the report, so one that can't be read counts as changed rather
-    # than stopping the build that would replace it.
-    current = None
+    # The current file feeds only the report, so whatever goes wrong reading or comparing it counts
+    # as changed rather than stopping the build that would replace it.
+    is_changed = True
     if args.current:
         try:
-            current = read_document(args.current)
-        except (OSError, ValueError, EOFError) as e:
-            print("::notice::The current file could not be read (%s); the report counts it as changed." % e)
+            is_changed = changed(doc, read_document(args.current))
+        except Exception as e:
+            print("::notice::The current file could not be read (%s: %s); the report counts it as changed."
+                  % (type(e).__name__, e))
     print("data_hash=%s" % doc["source"]["data_hash"])
-    print("changed=%s" % ("true" if changed(doc, current) else "false"))
+    print("changed=%s" % ("true" if is_changed else "false"))
     return 0
 
 
@@ -586,7 +588,12 @@ def cmd_recorded(args):
     except OSError:
         text = ""
     entry = parse_description(text)[args.channel]
-    print("version=%s" % (entry["version"] if entry and VERSION_RE.match(entry["version"]) else ""))
+    version = entry["version"] if entry else ""
+    try:
+        next_version("0.0.0", version, "200001010000")
+    except (LibraryError, ValueError):
+        version = ""
+    print("version=%s" % version)
     return 0
 
 
