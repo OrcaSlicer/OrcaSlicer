@@ -57,7 +57,6 @@
 	"internal_solid_infill_line_width": "120%",
 	"support_line_width": "96%",
 	"wall_generator": "classic",
-	"thic_birdges": "1",
 	"thick_internal_bridges": "1",
 	"wall_loops": "3",
 	"print_settings_id": "",

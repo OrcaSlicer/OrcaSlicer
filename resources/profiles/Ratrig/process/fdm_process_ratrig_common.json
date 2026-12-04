@@ -32,7 +32,6 @@
 	"sparse_infill_pattern": "crosshatch",
 	"initial_layer_acceleration": "500",
 	"initial_layer_line_width": "0.45",
-	"inital_layer_height": "0.2",
 	"infill_combination": "0",
 	"sparse_infill_line_width": "0.4",
 	"infill_wall_overlap": "25%",

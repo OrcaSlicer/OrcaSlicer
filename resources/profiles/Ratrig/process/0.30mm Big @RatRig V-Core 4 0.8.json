@@ -6,7 +6,7 @@
 	"setting_id": "2tM04aSQ8NcTsmQo",
 	"instantiation": "true",
 	"layer_height": "0.3",
-	"inital_layer_height": "0.35",
+	"initial_layer_print_height": "0.35",
 	"wall_count": "3",
 	"top_shell_layers": "4",
 	"bottom_shell_layers": "3",

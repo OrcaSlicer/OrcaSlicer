@@ -9,7 +9,7 @@
 	"initial_layer_print_height": "0.3",
 	"inner_wall_line_width": "0.6",
 	"internal_solid_infill_line_width": "0.6",
-	"layer_heigth": "0.24",
+	"layer_height": "0.24",
 	"line_width": "0.6",
 	"outer_wall_line_width": "0.6",
 	"sparse_infill_line_width": "0.6",
