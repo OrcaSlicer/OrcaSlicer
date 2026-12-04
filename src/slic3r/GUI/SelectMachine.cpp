@@ -6764,9 +6764,7 @@ void PrintOptionItem::update_size()
     wxClientDC dc(this);
     dc.SetFont(GetFont());
     m_opt_width = PRINT_OPT_WIDTH;
-    for (const POItem& op : m_ops)
-        m_opt_width = std::max(m_opt_width, dc.GetTextExtent(op.value).x + FromDIP(16));
-    // Auto / On / Off too, so the On and Off columns line up on rows with and without Auto
+    // every row uses these labels. Measuring all of them lines up the On and Off columns on rows with and without Auto
     for (const wxString& label : {_L("Auto"), _L("On"), _L("Off")})
         m_opt_width = std::max(m_opt_width, dc.GetTextExtent(label).x + FromDIP(16));
 
