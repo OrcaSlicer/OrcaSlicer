@@ -144,6 +144,9 @@ class ChangedTest(unittest.TestCase):
         raw["filaments"]["OFvnd111"]["name"] = "V PLA+"
         self.assertTrue(pl.changed(fold(raw), fold()))
 
+    def test_a_current_file_that_is_not_a_document_is_a_change(self):
+        self.assertTrue(pl.changed(fold(), ["not", "a", "document"]))
+
     def test_a_new_stable_tag_is_a_change_with_the_same_data(self):
         old, new = fold(channel="release", tag="v2.5.3"), fold(channel="release", tag="v2.5.4")
         self.assertEqual(old["source"]["data_hash"], new["source"]["data_hash"])
@@ -178,6 +181,45 @@ class StampTest(unittest.TestCase):
     def test_a_bad_recorded_version_is_refused(self):
         with self.assertRaises(pl.LibraryError):
             pl.next_version("2.6.0", "2.6.0-202612041506", "202612041506")
+
+
+class ReportTest(unittest.TestCase):
+    """The build's report: what it reads from the release only informs it and never stops it."""
+
+    def run_main(self, *argv):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = pl.main(list(argv))
+        return code, out.getvalue()
+
+    def test_an_unreadable_current_file_counts_as_changed(self):
+        with tempfile.TemporaryDirectory() as d:
+            raw = os.path.join(d, "raw.json")
+            with open(raw, "w", encoding="utf-8") as f:
+                json.dump(raw_export(), f)
+            whole = pl.gzip_bytes(pl.dumps(pl.stamp(fold(), "", "202612041506")))
+            for name, data in (("truncated.json.gz", whole[: len(whole) // 2]), ("bad.json", b"{not json")):
+                current = os.path.join(d, name)
+                with open(current, "wb") as f:
+                    f.write(data)
+                code, out = self.run_main("fold", "--raw", raw, "--channel", "nightly", "--orca-version", "2.6.0-dev",
+                                          "--commit", COMMIT, "--current", current, "--out", os.path.join(d, "out.json"))
+                self.assertEqual(code, 0, name)
+                self.assertIn("changed=true", out, name)
+
+    def test_the_recorded_version_comes_from_the_description(self):
+        record = {"build": "a" * 40, "release": None,
+                  "nightly": {"version": "2.6.0_202612050300", "data_hash": "sha256:old", "sha256": "0" * 64}}
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "description.txt")
+            for text, want in ((pl.render_description(record), "2.6.0_202612050300"), ("", ""),
+                               ("nightly 2.6.0-bad sha256:x " + "0" * 64, "")):
+                with open(path, "w", encoding="utf-8") as f:
+                    f.write(text)
+                self.assertEqual(self.run_main("recorded", "--description", path, "--channel", "nightly"),
+                                 (0, "version=%s\n" % want))
+            self.assertEqual(self.run_main("recorded", "--description", os.path.join(d, "missing"), "--channel", "nightly"),
+                             (0, "version=\n"))
 
 
 class FixtureTest(unittest.TestCase):
@@ -413,6 +455,25 @@ class DecideTest(unittest.TestCase):
         plan = self.decide(first, head="b" * 40, statuses={("a" * 40, "b" * 40): "ahead"})
         self.assertEqual(plan["uploads"], [])
         self.assertEqual(pl.parse_description(plan["description"])["build"], "b" * 40)
+
+    def test_a_dry_run_reports_the_version_a_publish_gives_after_a_stamp_was_reserved(self):
+        # A run that recorded a stamp but failed before uploading leaves the description ahead of the
+        # asset; the dry run's preview reads the same floor publish does.
+        reserved = "2.6.0_202612050300"
+        record = {"build": None, "release": None,
+                  "nightly": {"version": reserved, "data_hash": "sha256:old", "sha256": "0" * 64}}
+        release = {"id": 1, "body": pl.render_description(record), "assets": []}
+        published = pl.parse_description(self.decide(release)["description"])["nightly"]["version"]
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "description.txt")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(release["body"])
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                pl.main(["recorded", "--description", path, "--channel", "nightly"])
+        preview = pl.stamp(self.docs["nightly"], out.getvalue().strip().split("=", 1)[1], self.NOW)["version"]
+        self.assertEqual(preview, published)
+        self.assertEqual(published, "2.6.0_202612050301")
 
     def test_a_publish_rerun_alone_on_an_earlier_build_is_refused(self):
         with self.assertRaisesRegex(pl.LibraryError, "rerun all jobs"):

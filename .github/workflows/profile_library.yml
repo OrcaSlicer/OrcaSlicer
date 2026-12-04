@@ -29,6 +29,11 @@ on:
 permissions:
   contents: read
 
+# bash -eo pipefail, so a script piped through tee fails its step when the script fails.
+defaults:
+  run:
+    shell: bash
+
 jobs:
   resolve:
     name: Pick the Build all run
@@ -112,6 +117,10 @@ jobs:
           summary="$RUNNER_TEMP/summary.md"
           printf '### Profile library\nBuild all run %s (%s), stable release %s\n\n' \
             "$RUN_ID" "$HEAD_SHA" "$tag" > "$summary"
+          # The release's description and current files feed only this report; publish decides from
+          # the release itself, in its slot. A release that can't be read reports as having none.
+          gh release view profile-library --repo OrcaSlicer/orcaslicer-profiles --json body --jq .body \
+            > "$work/description.txt" 2>/dev/null || : > "$work/description.txt"
 
           for channel in nightly release; do
             if [ "$channel" = nightly ]; then ref="$HEAD_SHA"; tag_args=(); else ref="$tag"; tag_args=(--tag "$tag"); fi
@@ -121,15 +130,16 @@ jobs:
             "$validator" -p "$tree/resources/profiles" --export-library "$work/raw-$channel.json" -l 1
             version="$(python3 scripts/profile_library.py orca-version --version-inc "$tree/version.inc" | sed -n 's/^version=//p')"
 
-            # The current files feed only this report: publish decides from the release itself.
-            current_args=(); recorded=""
+            current_args=()
             asset="profile-library_$channel.json.gz"
             if gh release download profile-library --repo OrcaSlicer/orcaslicer-profiles --pattern "$asset" --dir "$work/current" --clobber; then
               current_args=(--current "$work/current/$asset")
-              recorded="$(python3 -c 'import sys, profile_library as p; print(p.read_document(sys.argv[1]).get("version", ""))' "$work/current/$asset")"
             else
               echo "::notice::No current $asset could be read; the report counts it as changed."
             fi
+            # Publish stamps above the version the description records, so the preview does too.
+            recorded="$(python3 scripts/profile_library.py recorded --description "$work/description.txt" \
+              --channel "$channel" | sed -n 's/^version=//p')"
 
             python3 scripts/profile_library.py fold --raw "$work/raw-$channel.json" --channel "$channel" \
               --orca-version "$version" --commit "$(git rev-parse "$ref^{commit}")" "${tag_args[@]}" \
@@ -149,8 +159,6 @@ jobs:
           printf '{"run_attempt": "%s", "head_sha": "%s", "release_tag": "%s"}\n' \
             "$GITHUB_RUN_ATTEMPT" "$HEAD_SHA" "$tag" > "$out/meta.json"
           cat "$summary" >> "$GITHUB_STEP_SUMMARY"
-        env:
-          PYTHONPATH: ${{ github.workspace }}/scripts
       - name: Upload the build
         if: steps.tooling.outputs.same == 'true'
         uses: actions/upload-artifact@v7
@@ -158,6 +166,8 @@ jobs:
           name: profile-library-build
           path: ${{ runner.temp }}/library
           retention-days: 1
+          # A rerun of all jobs replaces the earlier attempt's build; publish checks the attempt.
+          overwrite: true
       - name: Done
         id: done
         if: steps.tooling.outputs.same == 'true'

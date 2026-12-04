@@ -203,7 +203,7 @@ def stamp(doc, recorded, now):
 def changed(doc, current):
     """Whether `doc` should replace `current`: there is none, its data differs, or for the release
     channel it names another stable tag (D30)."""
-    if current is None:
+    if not isinstance(current, dict):
         return True
     if current.get("source", {}).get("data_hash") != doc["source"]["data_hash"]:
         return True
@@ -551,7 +551,14 @@ def cmd_fold(args):
     doc = fold(raw, args.channel, args.orca_version, args.commit, args.tag)
     with open(args.out, "w", encoding="utf-8") as f:
         f.write(dumps(doc))
-    current = read_document(args.current) if args.current else None
+    # The current file feeds only the report, so one that can't be read counts as changed rather
+    # than stopping the build that would replace it.
+    current = None
+    if args.current:
+        try:
+            current = read_document(args.current)
+        except (OSError, ValueError, EOFError) as e:
+            print("::notice::The current file could not be read (%s); the report counts it as changed." % e)
     print("data_hash=%s" % doc["source"]["data_hash"])
     print("changed=%s" % ("true" if changed(doc, current) else "false"))
     return 0
@@ -567,6 +574,19 @@ def cmd_stamp(args):
         f.write(data)
     print("version=%s" % stamped["version"])
     print("sha256=%s" % hashlib.sha256(data).hexdigest())
+    return 0
+
+
+def cmd_recorded(args):
+    """The version the release description records for a channel: the floor publish stamps above,
+    so a dry run's report names the version a publish would get. Empty when there is none."""
+    try:
+        with open(args.description, encoding="utf-8") as f:
+            text = f.read()
+    except OSError:
+        text = ""
+    entry = parse_description(text)[args.channel]
+    print("version=%s" % (entry["version"] if entry and VERSION_RE.match(entry["version"]) else ""))
     return 0
 
 
@@ -719,6 +739,11 @@ def build_parser():
     p.add_argument("--current", default=None, help="the channel's current file, if there is one")
     p.add_argument("--out", required=True)
     p.set_defaults(func=cmd_fold)
+
+    p = sub.add_parser("recorded", help="the version a release description records for a channel")
+    p.add_argument("--description", required=True, help="the release description, saved to a file")
+    p.add_argument("--channel", required=True, choices=CHANNELS)
+    p.set_defaults(func=cmd_recorded)
 
     p = sub.add_parser("stamp", help="set the version and write the file a publish uploads")
     p.add_argument("--in", dest="input", required=True)
