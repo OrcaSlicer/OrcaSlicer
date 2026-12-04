@@ -409,6 +409,7 @@ src/slic3r/GUI/TextureProjectorFrame.cpp
 src/slic3r/GUI/ToolbarCustomizeDialog.cpp
 src/slic3r/GUI/ChromaCompareFrame.cpp
 src/slic3r/GUI/ChromaCalibrationDialog.cpp
+src/slic3r/GUI/ChromaColorPickDialog.cpp
 src/slic3r/GUI/ChromaStackStart.cpp
 src/slic3r/GUI/UVEditorCanvas.cpp
 src/slic3r/GUI/UserManager.cpp

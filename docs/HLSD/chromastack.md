@@ -999,6 +999,17 @@ library a user points at, in JSON or CSV, normalizes it into the same shape and 
 card says so, and anything the user set on a preset themselves still outranks both. We import such a
 file rather than shipping one: the data is somebody else's.
 
+### A filament's colour from a photo
+
+Every colour on the card is computed from the filament's colour, and that colour is the project's for
+the slot: whatever somebody picked from a swatch, rarely what the plastic looks like printed. The
+wedge's fit measures a colour as a side effect, but needs the wedge. `ChromaColorPickDialog` reads it
+off any photo of something printed in the filament: one mark on the plastic and, by default, one on a
+sheet of white paper in the same light. `chroma_color_from_photo()` scales each channel in linear light
+so the paper comes out white, which takes out the lamp's tint and the camera's white balance in one
+step. The result is written to the project's colour for the slot, where the card reads every colour
+from, and to the bands printed in it, so the band and the project agree and no drift is reported.
+
 ### Test prints of the palette
 
 The palette strip shows the prediction; two test prints show what the filaments actually do, as tiles

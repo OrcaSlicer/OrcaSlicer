@@ -613,4 +613,16 @@ ChromaCalibration chroma_calibration_by_eye(const ChromaCalibrationSetup &setup,
 
 float chroma_delta_e76(const ColorRGB &a, const ColorRGB &b) { return delta_e(a, b); }
 
+ColorRGB chroma_color_from_photo(const ColorRGB &patch, const ColorRGB *white_measured, const ColorRGB &white_true)
+{
+    if (white_measured == nullptr)
+        return patch;
+    const Lin p = to_linear(patch), w = to_linear(*white_measured), t = to_linear(white_true);
+    Lin       out{};
+    for (size_t c = 0; c < 3; ++c)
+        // A white that photographed black says nothing about this channel, and dividing by it would.
+        out[c] = std::clamp(w[c] > 1e-3 ? p[c] * t[c] / w[c] : p[c], 0., 1.);
+    return to_srgb(out);
+}
+
 } // namespace Slic3r

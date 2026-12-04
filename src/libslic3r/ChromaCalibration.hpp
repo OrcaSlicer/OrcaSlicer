@@ -234,6 +234,14 @@ ChromaCalibration chroma_calibrate_from_photo(const uint8_t *rgb, int width, int
 // outside the wedge.
 ChromaCalibration chroma_calibration_by_eye(const ChromaCalibrationSetup &setup, int covered_step);
 
+// A filament's colour read off a photo of a print of it: the colour of a patch of the print, and when
+// something white was marked in the same light, balanced on it. Each channel is scaled in linear light
+// so the white comes out `white_true`, which takes out the tint of the lamp and the camera's own white
+// balance alike; without a white, the patch as the camera saw it. Clamped to the sRGB range: a patch
+// lit more brightly than the white is still as white as a colour can be.
+ColorRGB chroma_color_from_photo(const ColorRGB &patch, const ColorRGB *white_measured,
+                                 const ColorRGB &white_true = ColorRGB(0.95f, 0.95f, 0.95f));
+
 // CIE76 between two sRGB colours, the difference the fit reports in: under about 2 two patches look
 // alike side by side.
 float chroma_delta_e76(const ColorRGB &a, const ColorRGB &b);

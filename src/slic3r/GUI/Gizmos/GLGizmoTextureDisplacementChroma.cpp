@@ -54,6 +54,7 @@
 #include "slic3r/GUI/MsgDialog.hpp"
 #include "slic3r/GUI/OpenGLManager.hpp"
 #include "slic3r/GUI/Plater.hpp"
+#include "slic3r/GUI/PresetComboBoxes.hpp"
 #include "slic3r/GUI/PartPlate.hpp"
 #include "slic3r/GUI/Shortcuts.hpp"
 #include "slic3r/GUI/ChromaLibraries.hpp"
@@ -63,6 +64,7 @@
 #include "libslic3r/ChromaCalibration.hpp"
 #include "slic3r/GUI/AssetGallery.hpp"
 #include "slic3r/GUI/ChromaCalibrationDialog.hpp"
+#include "slic3r/GUI/ChromaColorPickDialog.hpp"
 #include "slic3r/GUI/ChromaCompareFrame.hpp"
 #include "slic3r/GUI/ChromaStackView.hpp"
 #include "slic3r/GUI/UVEditorCanvas.hpp"
@@ -4134,53 +4136,95 @@ void GLGizmoTextureDisplacement::render_chroma_card(TextureDisplacementLayer &la
             const float  tpad   = std::round(m_imgui->scaled(0.35f));
             const ImVec2 ttop   = ImGui::GetCursorScreenPos();
             const float  tin_w  = row_w - 2.f * tpad;
-            const float  btn_w  = m_imgui->scaled(5.f);
             const std::vector<ChromaFilament> loaded = chroma_filaments();
             const int                         n      = int(loaded.size());
             ImGui::Dummy(ImVec2(1.f, tpad));
             ImGui::Indent(tpad);
             const float tx0 = ImGui::GetCursorPosX();
-            // One entry: its name, and under it in grey what it will make; the button at the right of the
-            // name. Returns whether the button was pressed.
-            const auto entry = [&](const char *id, const std::string &name, const std::string &summary, bool enabled,
-                                   const std::string &tip) {
+            const float icon = std::round(frame_h * 0.9f);
+            const ImU32 edge = ImGui::GetColorU32(ImGuiCol_Separator);
+            const auto  im   = [](const ColorRGB &c, float a = 1.f) {
+                return IM_COL32(int(c.r() * 255.f), int(c.g() * 255.f), int(c.b() * 255.f), int(a * 255.f));
+            };
+            // The widest name, so the three parameters start in one column.
+            const std::string names[3] = { _u8L_CONTEXT("Palette", "ChromaStack test print"),
+                                           _u8L_CONTEXT("Pairs", "ChromaStack test print"),
+                                           _u8L_CONTEXT("TD wedge", "ChromaStack test print") };
+            float name_w = 0.f;
+            for (const std::string &nm : names)
+                name_w = std::max(name_w, ImGui::CalcTextSize(nm.c_str()).x);
+            const std::string create = _u8L_CONTEXT("Create", "ChromaStack test print");
+            const float       btn_w  = ImGui::CalcTextSize(create.c_str()).x + 2.f * style.FramePadding.x;
+            const float       chip_w = ImGui::CalcTextSize("000").x + 2.f * style.FramePadding.x;
+            const float       param_x = tx0 + icon + gap_s + name_w + gap_s;
+            const float       param_w = std::max(m_imgui->scaled(2.f), tx0 + tin_w - btn_w - chip_w - 2.f * gap_s - param_x);
+
+            // One test on one line: a drawing of what it prints, its name, its one parameter, how many tiles
+            // it makes and its button. What it is for is in the tooltip over the line, so the block is three
+            // lines to scan rather than three paragraphs to read. Returns whether the button was pressed.
+            const auto row = [&](const char *id, const std::function<void(ImDrawList *, ImVec2, float)> &draw_icon,
+                                 const std::string &name, const std::function<void(float)> &param, int count,
+                                 const std::string &count_tip, bool enabled, const std::string &tip) {
                 ImGui::PushID(id);
+                const ImVec2 p0 = ImGui::GetCursorScreenPos();
+                const ImVec2 ip(p0.x, std::round(p0.y + 0.5f * (frame_h - icon)));
+                draw_icon(dl, ip, icon);
+                dl->AddRect(ip, ImVec2(ip.x + icon, ip.y + icon), edge, 2.f);
+                ImGui::Dummy(ImVec2(icon, frame_h));
+                ImGui::SameLine(0.f, gap_s);
                 ImGui::AlignTextToFramePadding();
                 ImGui::TextUnformatted(name.c_str());
+                const bool hover_name = ImGui::IsItemHovered();
+                if (param) {
+                    ImGui::SameLine();
+                    ImGui::SetCursorPosX(param_x);
+                    param(param_w);
+                }
                 ImGui::SameLine();
-                ImGui::SetCursorPosX(tx0 + tin_w - btn_w);
+                ImGui::SetCursorPosX(tx0 + tin_w - btn_w - gap_s - chip_w);
+                if (count > 0) {
+                    const ImVec2      c0 = ImGui::GetCursorScreenPos();
+                    const std::string txt = std::to_string(count);
+                    const ImVec2      ts  = ImGui::CalcTextSize(txt.c_str());
+                    ImGui::Dummy(ImVec2(chip_w, frame_h));
+                    const float cy = c0.y + 0.5f * frame_h;
+                    dl->AddRectFilled(ImVec2(c0.x, cy - 0.5f * ts.y - 2.f), ImVec2(c0.x + chip_w, cy + 0.5f * ts.y + 2.f),
+                                      ImGui::GetColorU32(ImGuiCol_FrameBg), 0.5f * ts.y + 2.f);
+                    dl->AddText(ImVec2(c0.x + 0.5f * (chip_w - ts.x), cy - 0.5f * ts.y), ImGui::GetColorU32(ImGuiCol_TextDisabled),
+                                txt.c_str());
+                    if (ImGui::IsItemHovered())
+                        panel_tooltip(count_tip);
+                } else
+                    ImGui::Dummy(ImVec2(chip_w, frame_h));
+                ImGui::SameLine(0.f, gap_s);
                 m_imgui->disabled_begin(!enabled);
-                const bool pressed = ImGui::Button(_u8L_CONTEXT("Create", "ChromaStack test print").c_str(), ImVec2(btn_w, 0.f));
+                const bool pressed = ImGui::Button(create.c_str(), ImVec2(btn_w, 0.f));
                 m_imgui->disabled_end();
-                if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                if (hover_name || ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
                     panel_tooltip(tip);
-                ImGui::PushTextWrapPos(tx0 + tin_w);
-                ImGui::TextDisabled("%s", summary.c_str());
-                ImGui::PopTextWrapPos();
                 ImGui::PopID();
                 return pressed && enabled;
             };
-            const auto divider = [&]() {
-                ImGui::Dummy(ImVec2(1.f, gap_s));
-                const ImVec2 p = ImGui::GetCursorScreenPos();
-                dl->AddLine(ImVec2(p.x, p.y), ImVec2(p.x + tin_w, p.y), ImGui::GetColorU32(ImGuiCol_Separator, 0.6f));
-                ImGui::Dummy(ImVec2(1.f, gap_s));
-            };
 
-            // Every colour of this stack.
+            // Every colour of this stack: its ramp, three by three.
             {
-                const int  tiles = layer.chroma.relief_layers() + 1;
-                const bool ok    = !layer.chroma.bands.empty() && layer.chroma.relief_layers() > 0;
-                if (entry("palette", _u8L("Every color of this stack"),
-                          Slic3r::format(into_u8(_L_PLURAL("%1% tile at %2$.2f mm layers, one per height, printed with "
-                                                           "this stack's filament swaps.",
-                                                           "%1% tiles at %2$.2f mm layers, one per height, printed with "
-                                                           "this stack's filament swaps.",
-                                                           tiles)),
-                                         tiles, layer.chroma.layer_height_mm),
-                          ok,
-                          _u8L("Each tile is one square of the color ramp above, so the print can be held against "
-                               "the prediction."))) {
+                const std::vector<ColorRGB> ramp  = chroma_palette(layer.chroma);
+                const int                   tiles = layer.chroma.relief_layers() + 1;
+                const bool                  ok    = !layer.chroma.bands.empty() && layer.chroma.relief_layers() > 0;
+                const auto draw = [&ramp, &im](ImDrawList *d, ImVec2 p, float sz) {
+                    const float c = sz / 3.f;
+                    for (int i = 0; i < 9; ++i) {
+                        const ColorRGB col = ramp.empty() ? ColorRGB(0.5f, 0.5f, 0.5f) : ramp[size_t(i) * (ramp.size() - 1) / 8];
+                        const ImVec2   a(std::round(p.x + (i % 3) * c), std::round(p.y + (i / 3) * c));
+                        d->AddRectFilled(a, ImVec2(std::round(a.x + c), std::round(a.y + c)), im(col));
+                    }
+                };
+                if (row("palette", draw, names[0], nullptr, ok ? tiles : 0,
+                        Slic3r::format(into_u8(_L_PLURAL("%1% tile at %2$.2f mm layers", "%1% tiles at %2$.2f mm layers", tiles)),
+                                       tiles, layer.chroma.layer_height_mm),
+                        ok,
+                        _u8L("Every color of this stack: one tile per height, printed with the stack's filament swaps, "
+                             "to hold against the color ramp."))) {
                     // After this frame: the new project frees the volume `layer` lives in.
                     const ChromaStack stack = layer.chroma;
                     wxGetApp().CallAfter([stack]() {
@@ -4189,32 +4233,34 @@ void GLGizmoTextureDisplacement::render_chroma_card(TextureDisplacementLayer &la
                     });
                 }
             }
-            divider();
 
             // Every pair of the loaded filaments.
             {
-                const int combos = n * (n - 1) * m_chroma_combo_steps;
-                const std::string summary =
-                    n < 2 ? _u8L("Needs at least two filaments in the project.") :
-                            Slic3r::format(into_u8(_L_PLURAL("%1% tile: each filament as the base, every other one over "
-                                                             "it, one layer and up.",
-                                                             "%1% tiles: each filament as the base, every other one over "
-                                                             "it, one layer and up.",
-                                                             combos)),
-                                           combos);
-                const bool pressed = entry("pairs", _u8L("Every pair of filaments"), summary, n >= 2,
-                                           _u8L("Shows which order of the filaments gives which colors. Tiles on one "
-                                                "layer are in different filaments, so it needs a printer that changes "
-                                                "filament within a layer."));
-                ImGui::AlignTextToFramePadding();
-                ImGui::TextUnformatted(_u8L("Layers per pair").c_str());
-                ImGui::SameLine(0.f, gap_s);
-                ImGui::SetNextItemWidth(m_imgui->scaled(3.4f));
-                if (ImGui::InputInt("##hf_combo_steps", &m_chroma_combo_steps, 0, 0))
-                    m_chroma_combo_steps = std::clamp(m_chroma_combo_steps, 1, 30);
-                if (ImGui::IsItemHovered())
-                    panel_tooltip(_u8L("How many thicknesses of each filament over each other one, one layer apart."));
-                if (pressed) {
+                const int  combos = n * (n - 1) * m_chroma_combo_steps;
+                const auto draw   = [&loaded, &im](ImDrawList *d, ImVec2 p, float sz) {
+                    const ColorRGB base = loaded.empty() ? ColorRGB(1.f, 1.f, 1.f) : loaded.front().color;
+                    const ColorRGB over = loaded.size() < 2 ? ColorRGB(0.3f, 0.3f, 0.3f) : loaded[1].color;
+                    d->AddRectFilled(p, ImVec2(p.x + sz, p.y + sz), im(base));
+                    const float c = sz / 3.f;
+                    for (int k = 0; k < 3; ++k)
+                        d->AddRectFilled(ImVec2(std::round(p.x + k * c), std::round(p.y + sz * 0.5f)),
+                                         ImVec2(std::round(p.x + (k + 1) * c), p.y + sz), im(over, 0.35f + 0.3f * float(k)));
+                };
+                const auto param = [this](float w) {
+                    ImGui::SetNextItemWidth(std::min(w, m_imgui->scaled(2.4f)));
+                    if (ImGui::InputInt("##hf_combo_steps", &m_chroma_combo_steps, 0, 0))
+                        m_chroma_combo_steps = std::clamp(m_chroma_combo_steps, 1, 30);
+                    if (ImGui::IsItemHovered())
+                        panel_tooltip(_u8L("Layers per pair: how many thicknesses of each filament over each other one, "
+                                           "one layer apart."));
+                };
+                if (row("pairs", draw, names[1], param, n >= 2 ? combos : 0,
+                        Slic3r::format(into_u8(_L_PLURAL("%1% tile", "%1% tiles", combos)), combos),
+                        n >= 2,
+                        n < 2 ? _u8L("Needs at least two filaments in the project.") :
+                                _u8L("Every pair of filaments: each one as the base, every other one over it, one layer and "
+                                     "up. Shows which order gives which colors. Tiles on one layer are in different "
+                                     "filaments, so it needs a printer that changes filament within a layer."))) {
                     ChromaComboChart chart;
                     chart.steps           = m_chroma_combo_steps;
                     chart.layer_height_mm = layer.chroma.layer_height_mm;
@@ -4224,7 +4270,6 @@ void GLGizmoTextureDisplacement::render_chroma_card(TextureDisplacementLayer &la
                     });
                 }
             }
-            divider();
 
             // The transmission distance of one filament. Its window lives with the bands, on Colors, so
             // the button goes there and opens it for the chosen band.
@@ -4232,20 +4277,21 @@ void GLGizmoTextureDisplacement::render_chroma_card(TextureDisplacementLayer &la
                 int &pick = m_chroma_test_band;
                 if (pick < 0 || size_t(pick) >= layer.chroma.bands.size())
                     pick = 0;
-                const bool ok = !layer.chroma.bands.empty() && n >= 2;
-                if (entry("td", _u8L("Transmission distance"),
-                          _u8L("A staircase of one filament over another. Read the step where the one underneath stops "
-                               "showing through, by eye or from a photo."),
-                          ok,
-                          _u8L("Opens the measurement for the chosen filament, beside its row in Colors."))) {
-                    chroma_begin_measure(layer, pick, loaded);
-                    chroma_set_step(layer, ChromaStepColors);
-                }
-                if (!layer.chroma.bands.empty()) {
-                    ImGui::AlignTextToFramePadding();
-                    ImGui::TextUnformatted(_u8L("Filament").c_str());
-                    ImGui::SameLine(0.f, gap_s);
-                    ImGui::SetNextItemWidth(std::max(m_imgui->scaled(6.f), tx0 + tin_w - ImGui::GetCursorPosX()));
+                const bool ok   = !layer.chroma.bands.empty() && n >= 2;
+                const auto draw = [&layer, &pick, &im](ImDrawList *d, ImVec2 p, float sz) {
+                    const ColorRGB top = layer.chroma.bands.empty() ? ColorRGB(1.f, 1.f, 1.f) :
+                                                                      layer.chroma.bands[size_t(pick)].filament.color;
+                    const float    c   = sz / 4.f;
+                    for (int k = 0; k < 4; ++k) {
+                        const float h = sz * float(k + 1) / 4.f;
+                        d->AddRectFilled(ImVec2(std::round(p.x + k * c), std::round(p.y + sz - h)),
+                                         ImVec2(std::round(p.x + (k + 1) * c), p.y + sz), im(top, 0.3f + 0.23f * float(k)));
+                    }
+                };
+                const auto param = [&](float w) {
+                    if (layer.chroma.bands.empty())
+                        return;
+                    ImGui::SetNextItemWidth(w);
                     push_panel_combo_style(m_parent.get_scale());
                     if (ImGui::BeginCombo("##hf_test_band",
                                           chroma_filament_label(layer.chroma.bands[size_t(pick)].filament).c_str())) {
@@ -4258,6 +4304,14 @@ void GLGizmoTextureDisplacement::render_chroma_card(TextureDisplacementLayer &la
                         ImGui::EndCombo();
                     }
                     pop_panel_combo_style();
+                    if (ImGui::IsItemHovered())
+                        panel_tooltip(_u8L("The filament to measure."));
+                };
+                if (row("td", draw, names[2], param, 0, std::string(), ok,
+                        _u8L("Transmission distance: a staircase of one filament over another. Read the step where the "
+                             "one underneath stops showing through, by eye or from a photo."))) {
+                    chroma_begin_measure(layer, pick, loaded);
+                    chroma_set_step(layer, ChromaStepColors);
                 }
             }
 
@@ -4612,6 +4666,38 @@ void GLGizmoTextureDisplacement::render_chroma_card(TextureDisplacementLayer &la
                                            "staircase of it over a filament it has to hide. Nothing but a print can tell "
                                            "you this number, and every color on this card is computed from it."),
                                       { { "chroma_td.gif" } });
+
+                    // Its colour off a photo of something printed in it. Written to the project's colour
+                    // for the slot, where every colour on the card comes from, and to the bands printed in
+                    // it, so the band does not then disagree with the project it was just measured for.
+                    ImGui::SameLine(0.f, gap_s);
+                    // TRN A button: take this filament's color from a photo of a print.
+                    if (ImGui::Button(_u8L_CONTEXT("Color", "ChromaStack color from a photo").c_str())) {
+                        const ChromaFilament filament = band.filament;
+                        const int            slot_id  = layer.slot;
+                        wxGetApp().CallAfter([this, filament, slot_id]() {
+                            const std::optional<ColorRGB> picked = pick_filament_color_from_photo(nullptr, filament);
+                            if (!picked || m_state != On)
+                                return;
+                            const std::string hex = encode_color(*picked);
+                            Plater::TakeSnapshot snapshot(wxGetApp().plater(), _u8L("Filament color from a photo"),
+                                                          UndoRedo::SnapshotType::GizmoAction);
+                            for (PlaterPresetComboBox *combo : wxGetApp().plater()->sidebar().combos_filament())
+                                if (combo != nullptr && combo->get_filament_idx() == filament.filament)
+                                    combo->sync_colour_config({ hex }, false);
+                            if (TextureDisplacementLayer *found = chroma_layer_in_slot(slot_id); found != nullptr) {
+                                for (ChromaBand &b : found->chroma.bands)
+                                    if (b.filament.filament == filament.filament)
+                                        b.filament.color = *picked;
+                                chroma_touch(slot_id);
+                            }
+                            m_parent.set_as_dirty();
+                        });
+                    }
+                    if (ImGui::IsItemHovered())
+                        panel_tooltip(_u8L("Take this filament's color from a photo of something printed in it. The "
+                                           "colors on this card are computed from it, and the color the spool's label "
+                                           "suggests is rarely the color the plastic prints."));
 
                     // Its place in the print, and taking it out, at the right of the drawer.
                     const auto icon_button = [&](const char *id, int kind, bool enabled, const std::string &tip) {

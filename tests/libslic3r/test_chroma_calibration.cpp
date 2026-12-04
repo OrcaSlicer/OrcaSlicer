@@ -332,3 +332,34 @@ TEST_CASE("Two equal colours are no dE apart and black and white are far apart",
     REQUIRE_THAT(chroma_delta_e76(ColorRGB(0.3f, 0.5f, 0.7f), ColorRGB(0.3f, 0.5f, 0.7f)), WithinAbs(0.f, 1e-4f));
     REQUIRE(chroma_delta_e76(ColorRGB(0.f, 0.f, 0.f), ColorRGB(1.f, 1.f, 1.f)) > 90.f);
 }
+
+TEST_CASE("A colour picked from a photo is balanced on the white marked beside it", "[ChromaCalibration]")
+{
+    const ColorRGB patch(0.6f, 0.4f, 0.3f);
+
+    SECTION("without a white the patch is the colour")
+    {
+        const ColorRGB got = chroma_color_from_photo(patch, nullptr);
+        CHECK_THAT(got.r(), WithinAbs(0.6f, 1e-5f));
+        CHECK_THAT(got.b(), WithinAbs(0.3f, 1e-5f));
+    }
+
+    SECTION("a white that is already white changes nothing")
+    {
+        const ColorRGB white(0.95f, 0.95f, 0.95f);
+        const ColorRGB got = chroma_color_from_photo(patch, &white);
+        CHECK_THAT(got.r(), WithinAbs(0.6f, 1e-3f));
+        CHECK_THAT(got.g(), WithinAbs(0.4f, 1e-3f));
+    }
+
+    SECTION("a warm lamp's tint is taken out")
+    {
+        // The paper came out warm: red high, blue low. A grey patch in the same light came out warm
+        // the same way, and the balance gives it back grey.
+        const ColorRGB warm_white(1.f, 0.9f, 0.7f);
+        const ColorRGB warm_grey(0.7f, 0.62f, 0.47f);
+        const ColorRGB got = chroma_color_from_photo(warm_grey, &warm_white);
+        CHECK_THAT(got.r() - got.b(), WithinAbs(0.f, 0.03f));
+        CHECK_THAT(got.g() - got.b(), WithinAbs(0.f, 0.03f));
+    }
+}

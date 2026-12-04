@@ -692,6 +692,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/ChromaCompareFrame.hpp
     GUI/ChromaCalibrationDialog.cpp
     GUI/ChromaCalibrationDialog.hpp
+    GUI/ChromaColorPickDialog.cpp
+    GUI/ChromaColorPickDialog.hpp
     GUI/ChromaStackStart.hpp
     GUI/ChromaStackView.cpp
     GUI/ChromaStackView.hpp
