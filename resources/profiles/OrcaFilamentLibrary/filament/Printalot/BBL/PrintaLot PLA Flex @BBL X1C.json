@@ -1,9 +1,9 @@
 {
 	"type": "filament",
-	"name": "PrintaLot PLA Flex",
+	"name": "PrintaLot PLA Flex @BBL X1C",
 	"inherits": "PrintaLot PLA Flex @base",
 	"from": "system",
-	"setting_id": "vZdkUVfixbfkhrqK",
+	"setting_id": "BRA2vjQtBgb9LaZb",
 	"instantiation": "true",
 	"filament_change_length": [
 		"10"
