@@ -220,6 +220,15 @@ jobs:
       os: ${{ vars.SELF_HOSTED && 'orca-macos-arm64' || 'macos-15-intel' }}
       arch: universal
       macos-combine-only: true
+    # Only the Apple signing secrets, only for main outside pull requests.
+    secrets:
+      BUILD_CERTIFICATE_BASE64: ${{ github.repository == 'Strata-Print-Works/PorcaSlicer' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && secrets.BUILD_CERTIFICATE_BASE64 || '' }}
+      P12_PASSWORD: ${{ github.repository == 'Strata-Print-Works/PorcaSlicer' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && secrets.P12_PASSWORD || '' }}
+      KEYCHAIN_PASSWORD: ${{ github.repository == 'Strata-Print-Works/PorcaSlicer' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && secrets.KEYCHAIN_PASSWORD || '' }}
+      MACOS_CERTIFICATE_ID: ${{ github.repository == 'Strata-Print-Works/PorcaSlicer' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && secrets.MACOS_CERTIFICATE_ID || '' }}
+      APPLE_DEV_ACCOUNT: ${{ github.repository == 'Strata-Print-Works/PorcaSlicer' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && secrets.APPLE_DEV_ACCOUNT || '' }}
+      TEAM_ID: ${{ github.repository == 'Strata-Print-Works/PorcaSlicer' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && secrets.TEAM_ID || '' }}
+      APP_PWD: ${{ github.repository == 'Strata-Print-Works/PorcaSlicer' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && secrets.APP_PWD || '' }}
   # One test job per built arch, on the runner that built it.
   unit_tests_linux_x86_64:
     name: Linux x86_64

@@ -21,12 +21,32 @@ on:
           required: false
           type: boolean
           default: false
+      # Porca's Developer ID signing and notarization. build_all passes these only
+      # to the macOS packaging job on pushes to main; none are inherited.
+      secrets:
+        BUILD_CERTIFICATE_BASE64:
+          required: false
+        P12_PASSWORD:
+          required: false
+        KEYCHAIN_PASSWORD:
+          required: false
+        MACOS_CERTIFICATE_ID:
+          required: false
+        APPLE_DEV_ACCOUNT:
+          required: false
+        TEAM_ID:
+          required: false
+        APP_PWD:
+          required: false
 
 jobs:
   build_orca:
     name: Build Porca
     runs-on: ${{ inputs.os }}
     env:
+      # Sign and notarize Porca's macOS DMG once the repository variable
+      # PORCA_MACOS_SIGNING is "true" and the Apple secrets above are set.
+      PORCA_NOTARIZE: ${{ github.repository == 'Strata-Print-Works/PorcaSlicer' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.PORCA_MACOS_SIGNING == 'true' }}
       date:
       ver:
       ver_pure:
@@ -261,14 +281,14 @@ jobs:
       # TCP. Skipped on self-hosted runners, where the pf rules would outlive
       # the job.
       - name: Force stapler onto TCP
-        if: github.repository == 'OrcaSlicer/OrcaSlicer' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/')) && runner.os == 'macOS' && inputs.macos-combine-only && !vars.SELF_HOSTED
+        if: (github.repository == 'OrcaSlicer/OrcaSlicer' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/')) || env.PORCA_NOTARIZE == 'true') && runner.os == 'macOS' && inputs.macos-combine-only && !vars.SELF_HOSTED
         run: |
           echo "block return out quick proto udp from any to any port 443" | sudo pfctl -f -
           sudo pfctl -E
 
  # Thanks to RaySajuuk, it's working now
       - name: Sign app and notary
-        if: github.repository == 'OrcaSlicer/OrcaSlicer' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/')) && runner.os == 'macOS' && inputs.macos-combine-only
+        if: (github.repository == 'OrcaSlicer/OrcaSlicer' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/')) || env.PORCA_NOTARIZE == 'true') && runner.os == 'macOS' && inputs.macos-combine-only
         timeout-minutes: 30
         working-directory: ${{ github.workspace }}
         env:
@@ -357,7 +377,7 @@ jobs:
           fi
 
       - name: Create DMG without notary
-        if: ${{ runner.os == 'macOS' && inputs.macos-combine-only && !(github.repository == 'OrcaSlicer/OrcaSlicer' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/'))) }}
+        if: ${{ runner.os == 'macOS' && inputs.macos-combine-only && !((github.repository == 'OrcaSlicer/OrcaSlicer' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/')) || env.PORCA_NOTARIZE == 'true')) }}
         working-directory: ${{ github.workspace }}
         run: |
           # Load the `retry` and `create_dmg` helpers.

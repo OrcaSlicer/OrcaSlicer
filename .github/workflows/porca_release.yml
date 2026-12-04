@@ -98,7 +98,13 @@ jobs:
       - name: Assemble Porca downloads
         env:
           BUILD_COMMIT: ${{ steps.build.outputs.commit }}
+          MACOS_SIGNED: ${{ vars.PORCA_MACOS_SIGNING == 'true' }}
         run: |
+          if [[ "$MACOS_SIGNED" == "true" ]]; then
+            signing="macOS downloads are Developer ID signed and notarized; Windows downloads are unsigned."
+          else
+            signing="macOS downloads are not Developer ID signed or notarized; Windows downloads are unsigned."
+          fi
           mkdir -p preview
           python3 scripts/prepare_porca_release.py --artifacts release-artifacts --output preview/assets \
             --tag "$TAG" --commit "$BUILD_COMMIT" \
@@ -111,7 +117,7 @@ jobs:
           Build and test results: https://github.com/$GITHUB_REPOSITORY/actions/runs/$RUN_ID
 
           These are preview builds.
-          macOS downloads are not Developer ID signed or notarized; Windows downloads are unsigned.
+          $signing
           Check SHA256SUMS against your download. build-manifest.json records the source commit and build run.
 
           Source and inherited licenses are included in this repository's tagged source archives.
