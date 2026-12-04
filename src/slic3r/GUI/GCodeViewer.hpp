@@ -434,6 +434,8 @@ mutable bool m_no_render_path { false };
     // ORCA: section view, as the viewer has it: kept where the dot with it is positive, a zero
     // normal when off. The solid model is cut by it too, and what it cuts away casts no shadow.
     std::array<float, 4> m_clipping_plane{ 0.0f, 0.0f, 0.0f, 1.0f };
+    std::array<float, 4> m_clipping_box{ -1.0e9f, 1.0e9f, -1.0e9f, 1.0e9f };
+    bool                 m_use_clipping_box{ false };
     bool m_loaded_as_preview{ false };
 
 public:

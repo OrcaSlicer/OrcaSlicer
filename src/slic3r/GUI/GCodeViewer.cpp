@@ -2772,6 +2772,8 @@ void GCodeViewer::set_clipping_plane(const ClippingPlane& plane)
 
 void GCodeViewer::set_clipping_box(const std::array<float, 4>& box)
 {
+    m_clipping_box = box;
+    m_use_clipping_box = box[0] > -1.0e8f || box[1] < 1.0e8f || box[2] > -1.0e8f || box[3] < 1.0e8f;
     m_viewer.set_clipping_box(box);
 }
 
@@ -4005,6 +4007,7 @@ void GCodeViewer::render_solid_model(int canvas_width, int canvas_height)
     m_shells.volumes.set_z_range(z_bottom, z_top);
     // the section view cuts the solid as it cuts the toolpaths
     m_shells.volumes.set_clipping_plane({ m_clipping_plane[0], m_clipping_plane[1], m_clipping_plane[2], m_clipping_plane[3] });
+    m_shells.volumes.set_clipping_box({ m_clipping_box[0], m_clipping_box[1], m_clipping_box[2], m_clipping_box[3] }, m_use_clipping_box);
 
     shader->start_using();
     // The realistic view's shadow map, bound by the canvas for the toolpaths, shades the solid

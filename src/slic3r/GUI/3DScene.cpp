@@ -1126,6 +1126,8 @@ void GLVolumeCollection::render(GLVolumeCollection::ERenderType       type,
             shader->set_uniform("uniform_color", volume.first->render_color);
         shader->set_uniform("z_range", m_z_range);
         shader->set_uniform("clipping_plane", m_clipping_plane);
+        shader->set_uniform("clipping_box", m_clipping_box);
+        shader->set_uniform("use_clipping_box", m_use_clipping_box);
         shader->set_uniform("use_color_clip_plane", m_use_color_clip_plane);
         shader->set_uniform("color_clip_plane", m_color_clip_plane);
         shader->set_uniform("uniform_color_clip_plane_1", m_color_clip_plane_colors[0]);

@@ -3619,6 +3619,7 @@ void GLCanvas3D::_render_scene(const Camera& camera, const Size& cnv_size)
         m_frame_profiler.mark("shadows");
         // BBS: GUI refactor: add canvas size as parameters
         _render_gcode(cnv_size.get_width(), cnv_size.get_height());
+        _render_preview_cut_markers();
         m_frame_profiler.mark("gcode");
     }
     /* assemble render*/
@@ -13330,7 +13331,13 @@ void GLCanvas3D::_render_preview_cut_rows(ImGuiWrapper& imgui)
             ImGui::SameLine();
             ImGui::SetNextItemWidth(imgui.scaled(8.f));
             const std::string id = std::string("##preview_cut_") + axis_names[axis] + (side == 0 ? "_min" : "_max");
-            if (imgui.bbl_slider_float_style(id, &bounds[side], lo, hi, "%.1f mm", 1.0f, true)) {
+            bool moved = imgui.bbl_slider_float_style(id, &bounds[side], lo, hi, "%.1f mm", 1.0f, true);
+            // the mouse wheel over a slider moves its bound by 1 mm
+            if (ImGui::IsItemHovered() && ImGui::GetIO().MouseWheel != 0.f) {
+                bounds[side] = std::clamp(bounds[side] + ImGui::GetIO().MouseWheel, lo, hi);
+                moved = true;
+            }
+            if (moved) {
                 if (side == 0)
                     bounds[0] = std::min(bounds[0], bounds[1] - float(min_gap));
                 else
@@ -13354,6 +13361,64 @@ void GLCanvas3D::_render_preview_cut_rows(ImGuiWrapper& imgui)
 
     if (changed)
         set_as_dirty();
+}
+
+// A translucent rectangle in each plane a cut bound has set, X ones red and Y ones green as the axes are.
+void GLCanvas3D::_render_preview_cut_markers()
+{
+    const std::array<float, 4> box = _get_preview_cut_box();
+    const BoundingBoxf3& paths = m_gcode_viewer.get_paths_bounding_box();
+    if (!paths.defined)
+        return;
+    GLShaderProgram* shader = wxGetApp().get_shader("flat");
+    if (shader == nullptr)
+        return;
+
+    const float margin = 1.0f;
+    const float z_min = float(paths.min.z());
+    const float z_max = float(paths.max.z());
+    std::vector<GLModel> quads;
+    for (int i = 0; i < 4; ++i) {
+        if (std::abs(box[i]) > 1.0e8f)
+            continue;
+        const bool  x_plane = i < 2;
+        const float a_min   = float(x_plane ? paths.min.y() : paths.min.x()) - margin;
+        const float a_max   = float(x_plane ? paths.max.y() : paths.max.x()) + margin;
+        const auto  at      = [&](float along, float z) { return x_plane ? Vec3f(box[i], along, z) : Vec3f(along, box[i], z); };
+        GLModel::Geometry data;
+        data.format = { GLModel::Geometry::EPrimitiveType::Triangles, GLModel::Geometry::EVertexLayout::P3 };
+        data.color  = x_plane ? ColorRGBA(0.9f, 0.2f, 0.2f, 0.25f) : ColorRGBA(0.2f, 0.8f, 0.2f, 0.25f);
+        data.reserve_vertices(4);
+        data.reserve_indices(6);
+        data.add_vertex(at(a_min, z_min));
+        data.add_vertex(at(a_max, z_min));
+        data.add_vertex(at(a_max, z_max));
+        data.add_vertex(at(a_min, z_max));
+        data.add_triangle(0, 1, 2);
+        data.add_triangle(0, 2, 3);
+        quads.emplace_back();
+        quads.back().init_from(std::move(data));
+    }
+    if (quads.empty())
+        return;
+
+    const Camera& camera = wxGetApp().plater()->get_camera();
+    GLboolean cull_face = GL_FALSE;
+    glsafe(::glGetBooleanv(GL_CULL_FACE, &cull_face));
+    glsafe(::glDisable(GL_CULL_FACE));
+    glsafe(::glDepthMask(GL_FALSE));
+    glsafe(::glEnable(GL_BLEND));
+    glsafe(::glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA));
+    shader->start_using();
+    shader->set_uniform("view_model_matrix", camera.get_view_matrix());
+    shader->set_uniform("projection_matrix", camera.get_projection_matrix());
+    for (GLModel& quad : quads)
+        quad.render();
+    shader->stop_using();
+    glsafe(::glDisable(GL_BLEND));
+    glsafe(::glDepthMask(GL_TRUE));
+    if (cull_face == GL_TRUE)
+        glsafe(::glEnable(GL_CULL_FACE));
 }
 
 ClippingPlane GLCanvas3D::_get_section_view_plane() const

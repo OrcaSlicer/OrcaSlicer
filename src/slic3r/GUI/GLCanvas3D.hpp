@@ -1792,6 +1792,7 @@ private:
     void _render_canvas_toolbar();
     void _render_section_view_panel(const ImVec2& bottom_left);
     void _render_preview_cut_rows(ImGuiWrapper& imgui);
+    void _render_preview_cut_markers();
     std::array<float, 4> _get_preview_cut_box() const;
     void _render_separator_toolbar_right() const;
     void _render_separator_toolbar_left() const;
