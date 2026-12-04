@@ -3552,6 +3552,12 @@ bool GUI_App::on_init_inner()
 #endif // __WXMSW__
 
         preset_updater = new PresetUpdater();
+        // The updater's paths depend on where the app is installed: the helper writes into
+        // <cache>/downloads/<install id>. Set them before anything reads them, or the
+        // readiness check below looks in the shared directory and never finds the artifact
+        // a previous session downloaded.
+        set_updater_cache_dir(update_cache_dir());
+        set_updater_install_root(app_install_root());
         Bind(EVT_SLIC3R_VERSION_ONLINE, [this](const wxCommandEvent& evt) {
             if (this->plater_ == nullptr || !m_update_candidate.available)
                 return;
@@ -4306,6 +4312,10 @@ bool GUI_App::on_init_network(bool try_backup)
         std::string country_code = app_config->get_country_code();
         m_agent->set_country_code(country_code);
         m_agent->start();
+        // A session restored from a saved token fires no login event, so seed the flag here too —
+        // otherwise the pre-wizard stealth default would come back on the next launch for a user
+        // who is already signed in.
+        app_config->set_cloud_logged_in(m_agent->is_user_login(ORCA_CLOUD_PROVIDER));
         // Orca: disable Bambu telemetry up-front (before any login) so it never starts.
         check_track_enable();
     }
@@ -5573,6 +5583,7 @@ void GUI_App::request_user_logout(const std::string& provider/* = ORCA_CLOUD_PRO
 {
     if (m_agent && m_agent->is_user_login(provider)) {
         m_agent->user_logout(true, provider);
+        app_config->set_cloud_logged_in(m_agent->is_user_login(ORCA_CLOUD_PROVIDER));
 
         if (provider == get_printer_cloud_provider()) {
             m_agent->set_user_selected_machine("");
@@ -5667,7 +5678,12 @@ std::string GUI_App::handle_web_request(std::string cmd)
                 });
                 return "";
             }
-            if (app_config->get_stealth_mode() && stealth_blocked_login_commands.count(command_str)) {
+            // The user's own setting only. Blocking sign-in because the setup wizard is unfinished
+            // is backwards — signing in is how you leave that state — and it told a user who had
+            // never touched the toggle "You are currently in Stealth Mode", then offered a Quit
+            // button that writes stealth_mode=false when it was already false and leaves the
+            // pre-wizard default exactly where it was.
+            if (app_config->get_stealth_mode_setting() && stealth_blocked_login_commands.count(command_str)) {
                 CallAfter([this, command_str] {
                     MessageDialog dlg(mainframe,
                         _L("You are currently in Stealth Mode. To log into the Cloud, you need to disable Stealth Mode first."),
@@ -6292,6 +6308,12 @@ void GUI_App::on_cloud_web_session_minted(const std::string& state, uint64_t gen
 void GUI_App::on_user_login_handle(wxCommandEvent &evt)
 {
     if (!m_agent) { return; }
+    // Tell AppConfig a cloud account is signed in BEFORE asking about stealth: an unfinished setup
+    // wizard makes get_stealth_mode() report stealth by default, and without this the early return
+    // below would swallow the whole post-login flow — presets, plugins and the sync prompt — for
+    // anyone who closed the wizard and signed in afterwards. An explicit Stealth mode setting is
+    // unaffected and still returns here.
+    app_config->set_cloud_logged_in(m_agent->is_user_login(ORCA_CLOUD_PROVIDER));
     if (app_config->get_stealth_mode()) {
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": stealth mode enabled, skipping cloud connection";
         return;
@@ -7112,11 +7134,20 @@ bool is_moved_aside_tree(const std::string& backup, const std::string& target)
 // is nothing left to resume. The helper's log stays, as the trail of the run that succeeded.
 void clear_install_leftovers()
 {
+    // A prefetch helper from an earlier session can still be writing here: it holds the
+    // download lock, not the install lock the caller keeps. Leave the directory alone while
+    // it does; the next install settles it.
+    const std::string download_lock = updater_download_lock_path();
+    if (!acquire_install_lock(download_lock))
+        return;
+
     boost::system::error_code ec;
-    fs::remove_all(fs::path(updater_download_dir()), ec);
+    const std::string dir = updater_download_dir();
+    fs::remove_all(fs::path(dir), ec);
     if (ec)
-        BOOST_LOG_TRIVIAL(warning) << "Could not delete the downloaded update at " << updater_download_dir() << ": "
+        BOOST_LOG_TRIVIAL(warning) << "Could not delete the downloaded update at " << dir << ": "
                                    << ec.message();
+    release_install_lock(download_lock);
 }
 
 } // namespace
