@@ -6,6 +6,7 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <string>
 #include <tuple>
@@ -515,4 +516,58 @@ TEST_CASE("A filament change inside a spiral height band prints its layer flat a
     CHECK(rising_moves(change_z - layer_height) > 0);
     CHECK(rising_moves(change_z) == 0);
     CHECK(rising_moves(change_z + layer_height) > 0);
+}
+
+TEST_CASE("A spiral height band that shares layers with the prime tower raises a slicing warning", "[SpiralVase][Slice]")
+{
+    const double band_bottom = 5.;
+    const double band_top    = 10.;
+    // The prime tower is printed up to the last filament change. Without sparse layers it is printed
+    // on the layers with a filament change only.
+    const auto [prime_tower, sparse_layers, change_z, expect_warning] = GENERATE(table<bool, bool, double, bool>({
+        { true,  true,  12., true  }, // the tower passes through the band
+        { true,  true,  7.4, true  }, // the tower ends inside the band
+        { true,  true,  2.,  false }, // the tower ends below the band
+        { true,  false, 12., false }, // no tower layer in the band
+        { false, true,  12., false }, // no tower
+    }));
+    CAPTURE(prime_tower, sparse_layers, change_z);
+    DynamicPrintConfig config = multifilament_config(2, {
+        { "layer_height", 0.2 }, { "initial_layer_print_height", 0.2 }, { "layer_change_gcode", "G92 E0\n" },
+        { "enable_prime_tower", prime_tower }, { "wipe_tower_no_sparse_layers", !sparse_layers }, { "spiral_mode", false },
+        { "printable_area", "0x0,250x0,250x250,0x250" }, { "wipe_tower_x", "170" }, { "wipe_tower_y", "170" },
+        { "wall_loops", 2 }, { "sparse_infill_density", 15 },
+        { "top_shell_layers", 3 }, { "bottom_shell_layers", 3 },
+    });
+    Print print;
+    Model model;
+    init_print({cube(20)}, print, model, config);
+    add_height_range(*model.objects.front(), band_bottom, band_top, make_spiral_range_config());
+    CustomGCode::Info &custom = model.plates_custom_gcodes[model.curr_plate_index];
+    custom.mode = CustomGCode::MultiAsSingle;
+    custom.gcodes.push_back({ change_z, CustomGCode::ToolChange, 2, "", "" });
+    print.apply(model, config);
+    REQUIRE(print.validate().string.empty());
+    const std::string output = gcode(print);
+
+    std::string warnings;
+    for (const auto &warning : print.step_state_with_warnings(psWipeTower).warnings)
+        warnings += warning.message;
+    CHECK((warnings.find("spiral vase height range") != std::string::npos) == expect_warning);
+
+    // The warning is true: the band layers that share their height with the tower are flat. Without
+    // the warning the band spirals.
+    const double shared_top = change_z > band_bottom ? std::min(change_z, band_top) : band_top;
+    GCodeReader reader;
+    reader.apply_config(print.config());
+    size_t rising = 0;
+    reader.parse_buffer(output, [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        if (!line.cmd_is("G1") || !line.extruding(self) || line.dist_XY(self) <= EPSILON)
+            return;
+        const double z      = line.new_Z(self);
+        const double within = z / 0.2 - std::floor(z / 0.2 + 1e-6);
+        if (z > band_bottom + 0.2 && z < shared_top && within > 0.05 && within < 0.95)
+            ++rising;
+    });
+    CHECK((rising == 0) == expect_warning);
 }
