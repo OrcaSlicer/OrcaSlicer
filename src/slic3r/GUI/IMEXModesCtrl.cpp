@@ -706,7 +706,7 @@ void IMEXModesCtrl::add_row(const std::string& name,
     r.gcode->SetBackgroundColour(*wxWHITE);
     r.gcode->SetForegroundColour(wxColour("#262E30")); // the palette's input text color
 #ifdef __WXOSX__
-    textctrl_disable_code_substitutions(r.gcode);
+    textctrl_set_substitutions(r.gcode, /*is_code=*/true);
 #endif
     wxGetApp().UpdateDarkUI(r.gcode);
     // Tooltip only, no SetHint(): wxTextEntry has no native placeholder for a

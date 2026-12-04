@@ -109,7 +109,7 @@ EditGCodeDialog::EditGCodeDialog(wxWindow* parent, const std::string& key, const
     m_gcode_editor->SetBackgroundColour(*wxWHITE);
     m_gcode_editor->SetInsertionPointEnd();
 #ifdef __WXOSX__
-    textctrl_disable_code_substitutions(m_gcode_editor);
+    textctrl_set_substitutions(m_gcode_editor, /*is_code=*/true);
 #endif
     wxGetApp().UpdateDarkUI(m_gcode_editor);
 

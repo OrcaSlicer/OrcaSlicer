@@ -525,10 +525,9 @@ int get_dpi_for_window(const wxWindow *window);
 #ifdef __WXOSX__
 void dataview_remove_insets(wxDataViewCtrl* dv);
 void staticbox_remove_margin(wxStaticBox* sb);
-// Turns off macOS text replacement, which rewrites a multiline control's text with no user edit.
-void textctrl_disable_text_replacement(wxTextCtrl* ctrl);
-// Turns off every macOS text rewrite on a multiline control that holds code, not prose.
-void textctrl_disable_code_substitutions(wxTextCtrl* ctrl);
+// Sets macOS text rewriting on a multiline control: replacement and quote and dash substitution
+// are always off, and a code field also loses autocorrect, spell checking and smart insert/delete.
+void textctrl_set_substitutions(wxTextCtrl* ctrl, bool is_code);
 // Clip a top-level window (and its webview) to a rounded rect with a native layer.
 void set_window_corner_radius(wxWindow* win, int radius);
 // Returns an opaque sRGB color, or std::nullopt on cancel, on the GUI thread.

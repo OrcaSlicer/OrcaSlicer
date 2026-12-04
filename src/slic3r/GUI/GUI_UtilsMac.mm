@@ -38,18 +38,18 @@ static NSTextView* textctrl_text_view(wxTextCtrl* ctrl) {
     return [document isKindOfClass:[NSTextView class]] ? (NSTextView*) document : nil;
 }
 
-void textctrl_disable_text_replacement(wxTextCtrl* ctrl) {
-    [textctrl_text_view(ctrl) setAutomaticTextReplacementEnabled:NO];
-}
-
-void textctrl_disable_code_substitutions(wxTextCtrl* ctrl) {
+// Every property is set on every call, because TextCtrl::BUILD hands out controls from a pool
+// shared by all multiline fields, so one last used for G-code reaches a prose field with a code
+// field's settings still on it.
+void textctrl_set_substitutions(wxTextCtrl* ctrl, bool is_code) {
     NSTextView* textview = textctrl_text_view(ctrl);
+    const BOOL prose = is_code ? NO : YES;
     [textview setAutomaticTextReplacementEnabled:NO];
     [textview setAutomaticQuoteSubstitutionEnabled:NO];
     [textview setAutomaticDashSubstitutionEnabled:NO];
-    [textview setAutomaticSpellingCorrectionEnabled:NO];
-    [textview setContinuousSpellCheckingEnabled:NO];
-    [textview setSmartInsertDeleteEnabled:NO];
+    [textview setAutomaticSpellingCorrectionEnabled:prose];
+    [textview setContinuousSpellCheckingEnabled:prose];
+    [textview setSmartInsertDeleteEnabled:prose];
 }
 
 // wxOSX SetShape only clears the window background; it cannot clip to a region. Clipping the
