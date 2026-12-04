@@ -92,6 +92,7 @@
 #include "slic3r/GUI/Monitor.hpp"
 #include <slic3r/plugin/PluginDescriptor.hpp>
 #include <slic3r/plugin/PluginManager.hpp>
+#include <slic3r/plugin/host/PluginPrinterAssets.hpp>
 #include <slic3r/plugin/PluginResolver.hpp>
 #include <utility>
 #include <sstream>
@@ -7414,8 +7415,9 @@ struct Plater::priv
     void note_process_completed(bool cancelled, bool success, const std::string& error);
     // Missing-plugin set signatures (sorted full refs joined by '\n'), one per notification. They
     // gate plugin-load re-validation and avoid needlessly recreating the notification when the set
-    // is unchanged. Whether missing plugins block slicing is derived directly from PluginResolver
-    // (has_missing_plugins()), not cached here.
+    // is unchanged. Whether missing plugins block slicing is a different question, derived directly
+    // from PluginResolver (has_blocking_plugins()): only the process and filament presets block, a
+    // printer preset's plugins notify. Neither is cached here.
     std::string m_local_missing_shown_sig;
     std::string m_cloud_missing_shown_sig;
     std::string m_inactive_shown_sig;
@@ -11765,7 +11767,9 @@ void Plater::priv::process_validation_warning(StringObjectException const &warni
     if (warning.string.empty())
         notification_manager->close_notification_of_type(NotificationType::ValidateWarning);
     else {
-        std::string text = warning.string;
+        StringObjectException processed = warning;
+        q->post_process_string_object_exception(processed);
+        std::string text = processed.string;
         auto po = dynamic_cast<PrintObjectBase const *>(warning.object);
         auto mo = po ? po->model_object() : dynamic_cast<ModelObject const *>(warning.object);
         //ORCA: Update process_validation_warning to handle ModelInstance selection and include fallback
@@ -22756,6 +22760,12 @@ void Plater::set_bed_shape() const
             }
         }
     }
+    // A printer asset reference resolves to the installed pack's file; a missing pack leaves the value
+    // empty, so the vendor texture and model are drawn instead. PluginResolver offers to install the
+    // pack through the printer preset's manifest.
+    const std::string custom_texture = resolve_printer_asset_value(p->config->option<ConfigOptionString>("bed_custom_texture")->value);
+    const std::string custom_model   = resolve_printer_asset_value(p->config->option<ConfigOptionString>("bed_custom_model")->value);
+
     const ConfigOptionPoints *bed_exclude_area = p->config->option<ConfigOptionPoints>("bed_exclude_area");
     set_bed_shape(p->config->option<ConfigOptionPoints>("printable_area")->values,
         //BBS: add bed exclude areas
@@ -22764,14 +22774,17 @@ void Plater::set_bed_shape() const
         p->config->option<ConfigOptionFloat>("printable_height")->value,
         p->config->option<ConfigOptionPointsGroups>("extruder_printable_area")->values,
         p->config->option<ConfigOptionFloatsNullable>("extruder_printable_height")->values,
-        p->config->option<ConfigOptionString>("bed_custom_texture")->value.empty() ? texture_filename : p->config->option<ConfigOptionString>("bed_custom_texture")->value,
-        p->config->option<ConfigOptionString>("bed_custom_model")->value);
+        custom_texture.empty() ? texture_filename : custom_texture,
+        custom_model);
 }
 
 //BBS: add bed exclude area
 void Plater::set_bed_shape(const Pointfs& shape, const Pointfs& exclude_area, const Pointfs& wrapping_exclude_area, const double printable_height, std::vector<Pointfs> extruder_areas, std::vector<double> extruder_heights, const std::string& custom_texture, const std::string& custom_model, bool force_as_custom) const
 {
-    p->set_bed_shape(make_counter_clockwise(shape), exclude_area, wrapping_exclude_area, printable_height, extruder_areas, extruder_heights, custom_texture, custom_model, force_as_custom);
+    // Callers such as the G-code viewer pass raw preset values, which may be printer asset references.
+    p->set_bed_shape(make_counter_clockwise(shape), exclude_area, wrapping_exclude_area, printable_height, extruder_areas,
+                     extruder_heights, resolve_printer_asset_value(custom_texture), resolve_printer_asset_value(custom_model),
+                     force_as_custom);
 }
 
 void Plater::force_filament_colors_update()
@@ -23977,11 +23990,11 @@ void Plater::validate_current_plate(bool& model_fits, bool& validate_error)
 bool Plater::refresh_missing_plugin_block(bool* block_toggled)
 {
     // PluginResolver owns the per-preset-type missing sets; rebuild them from each preset's own
-    // "plugins" manifest so the state is always fresh. A plugin is resolved when it is
+    // plugin manifest so the state is always fresh. A plugin is resolved when it is
     // installed/loaded, or when no active setting references it any more (refresh drops it then).
     // The block is derived solely from PluginResolver; snapshot it before the refresh to detect a
     // toggle (so the caller can refresh the Slice button).
-    const bool was_blocked = has_missing_plugins() || has_inactive_plugins() || has_broken_plugins();
+    const bool was_blocked = has_blocking_plugins();
     refresh_missing_plugins(*wxGetApp().preset_bundle);
 
     const auto missing_refs = [](const std::vector<MissingPlugin>& missing) {
@@ -24019,8 +24032,11 @@ bool Plater::refresh_missing_plugin_block(bool* block_toggled)
         const std::string sig = signature(missing);
         if (*shown_sig != sig || !p->notification_manager->has_notification_of_type(type)) {
             std::vector<JumpTo> body;
-            for (const auto& m : missing)
-                body.emplace_back(JumpTo{m.ref.capability_name, m.opt, m.opt_type});
+            for (const auto& m : missing) {
+                // printer_asset_plugins is not on a settings page: the Bed Shape dialog edits it.
+                const std::string jump_opt = m.opt == "printer_asset_plugins" ? "printable_area" : m.opt;
+                body.emplace_back(JumpTo{m.ref.capability_name, jump_opt, m.opt_type});
+            }
 
             p->notification_manager->push_plugin_missing_notification(
                 type, header, resolve_label, std::move(body), std::move(resolve_action));
@@ -24063,7 +24079,7 @@ bool Plater::refresh_missing_plugin_block(bool* block_toggled)
            _u8L("Find on OrcaCloud"),
            [broken_refs](wxEvtHandler*) { open_missing_plugins_on_cloud(broken_refs); return false; });
 
-    const bool blocked = has_missing_plugins() || has_inactive_plugins() || has_broken_plugins();
+    const bool blocked = has_blocking_plugins();
     if (block_toggled)
         *block_toggled = (was_blocked != blocked);
     return blocked;
@@ -24162,8 +24178,10 @@ void Plater::enable_inactive_plugins(const std::vector<std::string>& refs)
 bool Plater::plugins_block_slicing() const
 {
     // Single source of truth: slicing is blocked while PluginResolver still has unresolved plugin
-    // references — missing (download), inactive (activate), or broken (capability unavailable).
-    return has_missing_plugins() || has_inactive_plugins() || has_broken_plugins();
+    // references — missing (download), inactive (activate), or broken (capability unavailable) —
+    // from the process or filament presets. Printer preset plugins (printer agents, printer assets)
+    // only prompt: they do not change the sliced result.
+    return has_blocking_plugins();
 }
 
 void Plater::open_platesettings_dialog(wxCommandEvent& evt) {
@@ -24937,8 +24955,17 @@ void Plater::post_process_string_object_exception(StringObjectException &err)
                         break;
                     }
                 }
-                err.string = format(_L("Plate %d: %s is not suggested for use printing filament %s (%s). If you still want to do this print job, please set this filament\'s bed temperature to a number that is not zero."),
-                             err.params[0], err.params[1], err.params[2], filament_name);
+                if (err.is_warning) {
+                    const ConfigOptionDef* bed_type_def = print_config_def.get("curr_bed_type");
+                    const auto& values = bed_type_def->enum_values;
+                    const auto it = std::find(values.begin(), values.end(), err.params[1]);
+                    const std::string plate_name = it == values.end() ? err.params[1] : _u8L(bed_type_def->enum_labels[it - values.begin()]);
+                    // TRN %1%: plate number, %2%: filament number, %3%: filament preset name, %4%: build plate type, such as "Textured PEI Plate"
+                    err.string = format(_L("Plate %1%: filament %2% (%3%) has a bed temperature of 0 on the %4%. Filament presets use 0 for plates that do not suit the filament; if you did not set it on purpose, choose another plate."),
+                                 err.params[0], err.params[2], filament_name, plate_name);
+                } else
+                    err.string = format(_L("Plate %d: %s is not suggested for use printing filament %s (%s). If you still want to do this print job, please set this filament\'s bed temperature to a number that is not zero."),
+                                 err.params[0], err.params[1], err.params[2], filament_name);
                 err.string += "\n";
             }
         } catch (...) {
