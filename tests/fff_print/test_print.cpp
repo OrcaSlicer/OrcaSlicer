@@ -2422,6 +2422,28 @@ TEST_CASE("Height ranges and modifiers count for the filament shrinkage compensa
     CHECK(mismatch_warning == ! object_on_filament_2);
 }
 
+TEST_CASE("Pre-slice filament requirements include feature assignments at every scope", "[Print][ProductionMaterialAssignments][Regression]")
+{
+    const DynamicPrintConfig config = multifilament_config(8, {
+        { "top_surface_filament_id", 2 },
+        { "raft_layers", 1 },
+        { "support_filament", 7 },
+        { "enable_prime_tower", true },
+        { "wipe_tower_filament", 8 },
+    });
+    Model model;
+    ModelObject *object = model.add_object();
+    ModelVolume *part = object->add_volume(cube(20.));
+    ModelVolume *modifier = object->add_volume(cube(10.), ModelVolumeType::PARAMETER_MODIFIER, false);
+    object->config.set_key_value("sparse_infill_filament_id", new ConfigOptionInt(3));
+    part->config.set_key_value("bottom_surface_filament_id", new ConfigOptionInt(4));
+    object->layer_config_ranges[{5., 10.}].set_key_value("internal_solid_filament_id", new ConfigOptionInt(5));
+    modifier->config.set_key_value("inner_wall_filament_id", new ConfigOptionInt(6));
+
+    const std::vector<int> expected{1, 2, 3, 4, 5, 6, 7, 8};
+    CHECK(Print::model_object_filaments(*object, config) == expected);
+}
+
 TEST_CASE("Changing G-code precision invalidates only G-code export", "[Print][Regression]")
 {
     const std::string key = "high_precision_gcode";
