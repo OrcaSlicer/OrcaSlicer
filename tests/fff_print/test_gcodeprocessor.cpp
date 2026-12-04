@@ -31,6 +31,7 @@
 #include <initializer_list>
 #include <ios>
 #include <iterator>
+#include <map>
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Point.hpp"
 #include <set>
@@ -662,6 +663,47 @@ TEST_CASE("Each extrusion weighs its filament's density", "[GCodeProcessor]")
     const Vec3d light = center_of(masses[0]->total());
     const Vec3d dense = center_of(masses[1]->total());
     CHECK_THAT((plate - light).dot(dense - light) / (dense - light).squaredNorm(), Catch::Matchers::WithinAbs(0.75, 0.01));
+}
+
+TEST_CASE("Prime tower volume is credited to the filament that extruded it", "[GCodeProcessor][Regression]")
+{
+    // T0 prints a sparse tower stretch of 2 mm of filament with no tool change block around it, then a
+    // tool change block switches to T1, which purges 1 mm. Both filaments share one nozzle, or each
+    // has its own.
+    const bool own_nozzles = GENERATE(false, true);
+    FullPrintConfig config;
+    config.gcode_flavor.value       = gcfMarlinFirmware;
+    config.filament_diameter.values = { 1.75, 1.75 };
+    config.filament_map.values      = own_nozzles ? std::vector<int>{ 1, 2 } : std::vector<int>{ 1, 1 };
+    if (own_nozzles) {
+        config.nozzle_diameter.values = { 0.4, 0.4 };
+        config.nozzle_volume.values   = { 0., 0. };
+    }
+    const std::string tower       = "; FEATURE: " + ExtrusionEntity::role_to_string(erWipeTower) + "\n";
+    const std::string tower_start = ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_Start) + "\n";
+    const std::string tower_end   = ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_End) + "\n";
+    const std::string gcode = "M83\nG90\nT0\n; CHANGE_LAYER\nG1 X10 Y10 Z0.2 F12000\n" + tower +
+                              "G1 X20 Y10 E1\nG1 X20 Y20 E1\n" + tower_start + "T1\n" + tower + "G1 X30 Y20 E1\n" + tower_end;
+
+    // s_IsBBLPrinter selects the "; FEATURE: " tags this G-code uses.
+    const bool       was_bbl_printer = GCodeProcessor::s_IsBBLPrinter;
+    const ScopeGuard restore_bbl_printer([was_bbl_printer] { GCodeProcessor::s_IsBBLPrinter = was_bbl_printer; });
+    GCodeProcessor::s_IsBBLPrinter = true;
+    GCodeProcessor processor;
+    processor.reset();
+    processor.initialize("tower.gcode");
+    processor.initialize_result_moves();
+    processor.apply_config(config);
+    processor.process_buffer(gcode);
+    processor.finalize(false);
+
+    INFO("own nozzles " << own_nozzles);
+    const std::map<size_t, double> &volumes    = processor.result().print_statistics.wipe_tower_volumes_per_extruder;
+    const double                    mm3_per_mm = PI / 4. * 1.75 * 1.75;
+    REQUIRE(volumes.count(0) == 1);
+    REQUIRE(volumes.count(1) == 1);
+    CHECK_THAT(volumes.at(0), Catch::Matchers::WithinRel(2. * mm3_per_mm, 0.01));
+    CHECK_THAT(volumes.at(1), Catch::Matchers::WithinRel(1. * mm3_per_mm, 0.01));
 }
 
 namespace {
