@@ -1775,6 +1775,11 @@ TEST_CASE("First plugin imports write bytecode without granting descriptor opens
     const std::string failure_source = std::string(AUDIT_PLUGIN_SOURCE) + "\nraise RuntimeError('import failure sentinel')\n";
     harness.add_plugin(key, fails_import ? failure_source.c_str() : LOADABLE_PLUGIN_SOURCE);
 
+    // Python mirrors the full source path under this prefix. Keep it short enough for Windows,
+    // including the temporary suffix used when writing bytecode atomically.
+    ScopedTemporaryDir cache_dir("pc");
+    PluginAuditManager::instance().add_global_allowed_root(cache_dir.path());
+
     py::gil_scoped_acquire gil;
     PythonSide python(harness);
     struct RestoreBytecodeSettings
@@ -1789,9 +1794,8 @@ TEST_CASE("First plugin imports write bytecode without granting descriptor opens
         }
     } restore;
 
-    const fs::path prefix = harness.data.dir / "python" / "pycache-test";
     const fs::path source = harness.data.plugins_dir() / key / (key + ".py");
-    restore.sys.attr("pycache_prefix") = prefix.string();
+    restore.sys.attr("pycache_prefix") = cache_dir.string();
     restore.sys.attr("dont_write_bytecode") = false;
     const fs::path cached = py::module_::import("importlib.util")
                                 .attr("cache_from_source")(source.string()).cast<std::string>();
