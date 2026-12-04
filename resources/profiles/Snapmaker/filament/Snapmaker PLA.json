@@ -39,5 +39,20 @@
 		"Snapmaker A350 QSKit (0.4 nozzle)",
 		"Snapmaker A350 QSKit (0.6 nozzle)",
 		"Snapmaker A350 QSKit (0.8 nozzle)"
+	],
+	"temperature_vitrification": [
+		"65"
+	],
+	"hot_plate_temp_initial_layer": [
+		"70"
+	],
+	"nozzle_temperature": [
+		"215"
+	],
+	"filament_cost": [
+		"100"
+	],
+	"hot_plate_temp": [
+		"65"
 	]
 }

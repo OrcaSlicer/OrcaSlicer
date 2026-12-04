@@ -311,6 +311,9 @@
 	"machine_load_filament_time": "0",
 	"machine_unload_filament_time": "0",
 	"before_layer_change_gcode": ";BEFORE_LAYER_CHANGE\n;[layer_z]\nG92 E0\nTIMELAPSE_TAKE_FRAME\nDEFECT_DETECTION_DETECT",
+	"default_filament_profile": [
+		"Snapmaker PLA SnapSpeed @U1"
+	],
 	"default_print_profile": "0.20 Standard @Snapmaker U1 (0.4 nozzle)",
 	"machine_pause_gcode": "M600",
 	"layer_change_gcode": ";AFTER_LAYER_CHANGE\n;[layer_z]\nSET_PRINT_STATS_INFO TOTAL_LAYER={total_layer_count} CURRENT_LAYER={layer_num+1}",

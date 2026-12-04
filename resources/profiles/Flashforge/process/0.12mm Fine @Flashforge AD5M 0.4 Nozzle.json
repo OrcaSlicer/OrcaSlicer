@@ -8,7 +8,7 @@
 	"compatible_printers": [
 		"Flashforge Adventurer 5M 0.4 Nozzle"
 	],
-	"filename_format": "{input_filename_base}_{filament_type[initial_tool]}_{print_time}.gcode",
+	"filename_format": "{input_filename_base}.gcode",
 	"post_process": "",
 	"layer_height": "0.12",
 	"initial_layer_print_height": "0.3",
@@ -21,5 +21,7 @@
 	"support_interface_top_layers": "3",
 	"support_speed": "100",
 	"support_top_z_distance": "0.15",
-	"skirt_loops": "0"
+	"skirt_loops": "0",
+	"enable_prime_tower": "0",
+	"sparse_infill_pattern": "grid"
 }

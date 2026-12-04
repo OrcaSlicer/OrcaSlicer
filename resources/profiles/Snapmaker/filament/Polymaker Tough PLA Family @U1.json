@@ -46,5 +46,25 @@
 	"additional_cooling_fan_speed": [
 		"70",
 		"70"
+	],
+	"filament_loading_speed": [
+		"28"
+	],
+	"filament_multitool_ramming_volume": [
+		"10",
+		"10"
+	],
+	"filament_unloading_speed_start": [
+		"100"
+	],
+	"filament_cooling_moves": [
+		"4"
+	],
+	"enable_pressure_advance": [
+		"0",
+		"0"
+	],
+	"filament_unloading_speed": [
+		"90"
 	]
 }

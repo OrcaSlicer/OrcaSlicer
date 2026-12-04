@@ -121,5 +121,8 @@
 	"fan_max_speed": [
 		"100",
 		"100"
+	],
+	"hot_plate_temp": [
+		"65"
 	]
 }
