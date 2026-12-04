@@ -648,11 +648,7 @@ bool ProjectTabs::open_project(const wxString& filename, const wxString& origin)
     if (loaded) saved(candidate->plater);
     if (!loaded) {
         candidate->plater->set_plater_dirty(false);
-        const auto failed = m_active;
-        activate(previous);
-        auto discarded = std::move(m_workspaces[failed]);
-        m_workspaces.erase(m_workspaces.begin() + failed);
-        dispose(*discarded);
+        discard_failed_open(previous);
     }
     refresh();
     return loaded;
@@ -673,11 +669,7 @@ bool ProjectTabs::open_gcode(const wxString& filename)
     } catch (const std::exception& error) { show_error(&m_frame, from_u8(error.what())); }
     m_creating = false;
     if (!loaded) {
-        const auto failed = m_active;
-        activate(previous);
-        auto discarded = std::move(m_workspaces[failed]);
-        m_workspaces.erase(m_workspaces.begin() + failed);
-        dispose(*discarded);
+        discard_failed_open(previous);
         refresh();
         return false;
     }
@@ -686,6 +678,18 @@ bool ProjectTabs::open_gcode(const wxString& filename)
     m_frame.select_tab(TAB_ID_PREVIEW);
     refresh();
     return true;
+}
+
+void ProjectTabs::discard_failed_open(std::size_t previous)
+{
+    // The failed open's new tab is still on screen. Remove it only after switching back;
+    // if the switch is refused, keep the empty tab rather than free the visible one.
+    const auto failed = m_active;
+    if (failed == previous || !activate(previous)) return;
+    auto discarded = std::move(m_workspaces[failed]);
+    m_workspaces.erase(m_workspaces.begin() + failed);
+    if (m_active > failed) --m_active;
+    dispose(*discarded);
 }
 
 bool ProjectTabs::confirm_close(Workspace& w)

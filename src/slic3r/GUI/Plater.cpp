@@ -3562,7 +3562,8 @@ Sidebar::Sidebar(Plater *parent)
             if (p->combo_printer->switch_to_tab())
                 p->editing_filament = 0;
             // Defer appearance cleanup until opening the preset has settled focus and hover.
-            wxGetApp().CallAfter([this, panel_color, printer_preset_hovered]() {
+            // Queue on the sidebar so closing its project tab discards the call.
+            this->CallAfter([this, panel_color, printer_preset_hovered]() {
                 // ORCA clicking edit button not triggers wxEVT_KILL_FOCUS wxEVT_LEAVE_WINDOW make changes manually to prevent stucked colors when opening printer settings
                 if (!p || !p->panel_printer_preset || !p->btn_edit_printer)
                     return;
@@ -7957,7 +7958,9 @@ void Sidebar::enable_purge_mode_btn(bool enable)
     if (!p || !p->m_purge_mode_btn)
         return;
     p->m_purge_mode_btn->Show(enable);
-    wxGetApp().CallAfter([this]() {
+    // Queued on the sidebar, not the app: a project tab whose load fails is destroyed
+    // while its preset loading may still have this call pending.
+    this->CallAfter([this]() {
         p->m_panel_filament_title->Layout();
         this->Layout();
     });
@@ -12694,7 +12697,8 @@ void Plater::priv::schedule_auto_reslice_if_needed()
 
     auto_reslice_pending = true;
     auto_reslice_timer.Stop();
-    wxGetApp().CallAfter([this]() { this->trigger_auto_reslice_now(); });
+    // Queued on this project's plater so a closed project tab discards it.
+    q->CallAfter([this]() { this->trigger_auto_reslice_now(); });
 }
 
 void Plater::priv::trigger_auto_reslice_now()

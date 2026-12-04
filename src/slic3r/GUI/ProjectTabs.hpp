@@ -75,6 +75,7 @@ private:
     void layout_tabs();
     void move(Plater* owner, int direction);
     void dispose(Workspace& workspace);
+    void discard_failed_open(std::size_t previous);
     void capture(Workspace& workspace);
     void bind(Workspace& workspace);
     void attach_pages();
