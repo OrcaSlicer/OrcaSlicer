@@ -23,14 +23,8 @@
 	"filament_max_volumetric_speed": [
 		"1.6"
 	],
-	"filament_retract_length_nc": [
-		"14"
-	],
 	"filament_start_gcode": [
 		""
-	],
-	"retraction_distances_when_ec": [
-		"0"
 	],
 	"compatible_printers": [
 		"Bambu Lab A2L 0.2 nozzle"

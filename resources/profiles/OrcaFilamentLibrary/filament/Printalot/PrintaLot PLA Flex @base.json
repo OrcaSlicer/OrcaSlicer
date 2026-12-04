@@ -86,8 +86,5 @@
 	],
 	"textured_plate_temp_initial_layer": [
 		"45"
-	],
-	"volumetric_speed_coefficients": [
-		"0 0 0 0 0 0"
 	]
 }

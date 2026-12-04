@@ -24,16 +24,6 @@
 		"14",
 		"14"
 	],
-	"filament_preheat_temperature_delta": [
-		"10",
-		"10",
-		"10"
-	],
-	"filament_retract_length_nc": [
-		"14",
-		"14",
-		"14"
-	],
 	"filament_retraction_length": [
 		"0.4",
 		"0.4",
@@ -56,11 +46,6 @@
 		"Spiral Lift",
 		"Spiral Lift",
 		"Spiral Lift"
-	],
-	"retraction_distances_when_ec": [
-		"0",
-		"0",
-		"0"
 	],
 	"compatible_printers": [
 		"Bambu Lab H2S 0.4 nozzle",

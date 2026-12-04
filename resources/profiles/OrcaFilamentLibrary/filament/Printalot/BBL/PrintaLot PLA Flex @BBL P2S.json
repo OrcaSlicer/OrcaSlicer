@@ -24,26 +24,11 @@
 		"14",
 		"14"
 	],
-	"filament_preheat_temperature_delta": [
-		"10",
-		"10",
-		"10"
-	],
-	"filament_retract_length_nc": [
-		"14",
-		"14",
-		"14"
-	],
 	"filament_start_gcode": [
 		"; filament start gcode\n"
 	],
 	"first_x_layer_fan_speed": [
 		"40"
-	],
-	"retraction_distances_when_ec": [
-		"0",
-		"0",
-		"0"
 	],
 	"compatible_printers": [
 		"Bambu Lab P2S 0.4 nozzle",

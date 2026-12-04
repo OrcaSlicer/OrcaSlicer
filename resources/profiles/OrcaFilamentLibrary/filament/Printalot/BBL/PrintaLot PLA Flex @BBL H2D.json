@@ -29,11 +29,6 @@
 		"10",
 		"10"
 	],
-	"filament_retract_length_nc": [
-		"14",
-		"14",
-		"14"
-	],
 	"filament_start_gcode": [
 		"; filament start gcode\n"
 	],
