@@ -45,7 +45,7 @@
 #include "slic3r/plugin/PythonPluginInterface.hpp"
 #include "slic3r/plugin/host/PluginPrinterAssets.hpp"
 
-#include "plugin_test_utils.hpp"
+#include "plugin_python_test_utils.hpp"
 
 using namespace Slic3r;
 namespace fs = boost::filesystem;
@@ -55,7 +55,7 @@ namespace {
 // Declare FIRST in a test so it is destroyed last (see test_plugin_resource_texture.cpp).
 struct ScopedPluginManager
 {
-    ScopedDataDir python_data_dir{"asset-python"};
+    ScopedPluginDataDir python_data_dir{"asset-python"};
     bool          initialized = false;
 
     ScopedPluginManager() { initialized = PluginManager::instance().initialize(); }
@@ -393,7 +393,7 @@ TEST_CASE("Registering a pack again reports no change unless its files or name d
     if (!plugin_system.initialized)
         SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
 
-    ScopedDataDir     data_dir_guard("asset-change-flag");
+    ScopedPluginDataDir data_dir_guard("asset-change-flag");
     const std::string plugin_key = load_voron_pack(data_dir_guard);
     PluginManager&    manager    = PluginManager::instance();
 
@@ -421,7 +421,7 @@ TEST_CASE("A pack's files resolve from references and stop resolving on disable 
     if (!plugin_system.initialized)
         SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
 
-    ScopedDataDir     data_dir_guard("asset-lifecycle");
+    ScopedPluginDataDir data_dir_guard("asset-lifecycle");
     const std::string plugin_key = load_voron_pack(data_dir_guard);
     PluginManager&    manager    = PluginManager::instance();
 
@@ -457,7 +457,7 @@ TEST_CASE("A printer preset names its pack in its own manifest, and an inactive 
     if (!plugin_system.initialized)
         SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
 
-    ScopedDataDir     data_dir_guard("asset-manifest");
+    ScopedPluginDataDir data_dir_guard("asset-manifest");
     const std::string plugin_key = load_voron_pack(data_dir_guard);
     PluginManager&    manager    = PluginManager::instance();
 
@@ -522,7 +522,7 @@ TEST_CASE("A pack whose get_asset_dir raises or leaves the plugin folder provide
     if (!plugin_system.initialized)
         SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
 
-    ScopedDataDir      data_dir_guard("asset-hostile");
+    ScopedPluginDataDir data_dir_guard("asset-hostile");
     ScopedTemporaryDir elsewhere("asset-elsewhere");
     write_text_file(elsewhere.path() / "bed.stl");
 
@@ -547,7 +547,7 @@ TEST_CASE("The capability name of a pack follows the file a reference names", "[
     if (!plugin_system.initialized)
         SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
 
-    ScopedDataDir     data_dir_guard("asset-two-capabilities");
+    ScopedPluginDataDir data_dir_guard("asset-two-capabilities");
     const std::string plugin_key = "Voron_Packs";
     const fs::path    plugin_dir = write_plugin(data_dir_guard, plugin_key, make_two_capability_source());
     write_text_file(plugin_dir / "a" / "bed.stl");

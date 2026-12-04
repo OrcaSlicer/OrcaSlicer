@@ -2103,11 +2103,11 @@ class Capability(orca.script.ScriptPluginCapabilityBase):
         py::object sys = py::module_::import("sys");
         py::object builtins = py::module_::import("builtins");
         py::object formatter = traceback.attr("format_exception");
-        py::object stderr = sys.attr("stderr");
+        py::object saved_stderr = sys.attr("stderr");
         ~RestorePython()
         {
             traceback.attr("format_exception") = formatter;
-            sys.attr("stderr") = stderr;
+            sys.attr("stderr") = saved_stderr;
             py::delattr(builtins, "audit_exception_fixture");
         }
     } restore;
@@ -6715,6 +6715,8 @@ TEST_CASE("No plugin file name gives a script identity as its key", "[audit]")
 TEST_CASE("A plugin whose file is named script or mcp loads as any other plugin", "[audit][Python]")
 {
     ScopedDataDir data{"plugin-script-word-key"};
+    // The interpreter may already have installed its hook for another test's data directory.
+    PluginAuditManager::instance().add_global_allowed_root(data.dir);
     if (!PluginManager::instance().initialize())
         SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
     const std::vector<std::string> names{"script", "mcp"};
