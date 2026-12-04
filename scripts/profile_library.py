@@ -433,9 +433,10 @@ COMMIT_RE = re.compile(r"^[0-9a-f]{40}\Z")
 
 def parse_description(text):
     """The record a release description holds: the last build that published, and each data file's
-    version, data_hash, gzip SHA-256 and, for release, tag. Only publish writes it, so a line that
-    starts like a record without a record's fields comes from a hand edit; it is refused with a
-    message naming it, never read as no record, which could move a channel backwards."""
+    version, data_hash, gzip SHA-256 and, for release, tag. Only publish writes it, one line of each
+    kind, so a line that starts like a record without a record's fields, or a second line of a kind,
+    comes from a hand edit; it is refused with a message naming it, never read in a way that could
+    move a channel backwards."""
     record = {"build": None, "nightly": None, "release": None}
     for line in (text or "").splitlines():
         parts = line.split()
@@ -443,6 +444,9 @@ def parse_description(text):
                 len(parts) != RECORD_FIELDS[parts[0]] or (parts[0] == "build" and not COMMIT_RE.match(parts[1]))):
             raise LibraryError("the release description's line %r is not a %s record; correct it and rerun"
                                % (line, parts[0]))
+        if parts and parts[0] in RECORD_FIELDS and record[parts[0]] is not None:
+            raise LibraryError("the release description has a second %s line, %r; remove the one publish did not "
+                               "write and rerun" % (parts[0], line))
         if len(parts) == 2 and parts[0] == "build":
             record["build"] = parts[1]
         elif len(parts) == 4 and parts[0] == "nightly":
@@ -515,6 +519,13 @@ def decide(release, docs, contract, candidate, latest_tag, compare, attempt, too
 
     record = parse_description(release["body"] if release else "")
     floors = {channel: recorded_version(channel, record[channel]) for channel in CHANNELS}
+    assets = {a["name"]: a for a in (release["assets"] if release else [])}
+    published = [c for c in CHANNELS if record[c] is not None or ASSETS[c] in assets]
+    if record["build"] is None and published:
+        # Publish writes the build line with every record, so without it the build comparison
+        # that keeps an older build from replacing newer data would be skipped.
+        raise LibraryError("the release description has no build line but records or holds %s; restore the "
+                           "line naming the last published build and rerun" % ", ".join(published))
     head = candidate["head_sha"]
     if record["build"] and record["build"] != head:
         status = compare(record["build"], head)
@@ -526,7 +537,6 @@ def decide(release, docs, contract, candidate, latest_tag, compare, attempt, too
         if status not in ("ahead", "identical"):
             raise LibraryError("build %s and the last one published (%s) have %s" % (head, record["build"], status))
 
-    assets = {a["name"]: a for a in (release["assets"] if release else [])}
     notes, uploads = [], []
     new_record = {"build": head, "nightly": record["nightly"], "release": record["release"]}
     for channel in CHANNELS:

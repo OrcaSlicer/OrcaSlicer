@@ -474,7 +474,7 @@ class DecideTest(unittest.TestCase):
         # A run that recorded a stamp but failed before uploading leaves the description ahead of the
         # asset; the dry run's preview reads the same floor publish does.
         reserved = "2.6.0_202612050300"
-        record = {"build": None, "release": None,
+        record = {"build": "b" * 40, "release": None,
                   "nightly": {"version": reserved, "data_hash": "sha256:old", "sha256": "0" * 64}}
         release = {"id": 1, "body": pl.render_description(record), "assets": []}
         published = pl.parse_description(self.decide(release)["description"])["nightly"]["version"]
@@ -503,6 +503,22 @@ class DecideTest(unittest.TestCase):
                      "build not-a-commit", "build " + "A" * 40):
             with self.assertRaisesRegex(pl.LibraryError, "line %r is not a" % line):
                 self.decide({"id": 1, "body": good + line + "\n", "assets": []})
+
+    def test_a_second_record_line_stops_publish_with_it_named(self):
+        first = self.published(self.decide(None, head="a" * 40))
+        older = "nightly 2.6.0_202601010000 sha256:old " + "0" * 64
+        with self.assertRaisesRegex(pl.LibraryError, "second nightly line, %r" % older):
+            self.decide(dict(first, body=first["body"] + older + "\n"), head="b" * 40,
+                        statuses={("a" * 40, "b" * 40): "ahead"})
+
+    def test_a_release_without_its_build_line_is_not_published_to(self):
+        first = self.published(self.decide(None, head="a" * 40))
+        record = pl.parse_description(first["body"])
+        record["build"] = None
+        with self.assertRaisesRegex(pl.LibraryError, "no build line but records or holds nightly, release"):
+            self.decide(dict(first, body=pl.render_description(record)), head="b" * 40)
+        # Neither records nor files: a first publish, which needs no build line.
+        self.assertTrue(self.decide({"id": 1, "body": "", "assets": []})["uploads"])
 
     def test_a_file_whose_line_is_gone_is_not_replaced(self):
         first = self.published(self.decide(None, head="a" * 40))
