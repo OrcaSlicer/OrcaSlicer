@@ -274,6 +274,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/GCodeViewer.hpp
     GUI/PathPreviewPlayback.cpp
     GUI/PathPreviewPlayback.hpp
+    GUI/PathPreviewPlayer.cpp
+    GUI/PathPreviewPlayer.hpp
     GUI/Gizmos/GizmoObjectManipulation.cpp
     GUI/Gizmos/GizmoObjectManipulation.hpp
     GUI/Gizmos/GLGizmoAssembly.cpp
