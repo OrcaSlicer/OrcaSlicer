@@ -185,6 +185,25 @@ else
     CMAKE_CCACHE_ARGS=(-DCMAKE_C_COMPILER_LAUNCHER:STRING= -DCMAKE_CXX_COMPILER_LAUNCHER:STRING=)
 fi
 
+# What this macOS build is signed and identified by: the EdDSA public key its update
+# feed is verified against and the build id. version.inc lets each environment variable
+# override the cache, so a reconfigured tree follows a rotated pin instead of keeping
+# the old one. A release build refuses to configure without the Sparkle key and the
+# timestamp.
+UPDATER_SIGNING_ARGS=()
+if [ -n "${ORCA_SPARKLE_PUBLIC_KEY:-}" ] ; then
+    UPDATER_SIGNING_ARGS+=("-DORCA_SPARKLE_PUBLIC_KEY=${ORCA_SPARKLE_PUBLIC_KEY}")
+fi
+if [ -n "${ORCA_BUILD_TIMESTAMP:-}" ] ; then
+    UPDATER_SIGNING_ARGS+=("-DORCA_BUILD_TIMESTAMP=${ORCA_BUILD_TIMESTAMP}")
+fi
+# A release build refuses to configure without the pin this platform needs; the
+# release workflow sets this, a developer build leaves it unset. Only ON or 1
+# means release: ORCA_RELEASE_BUILD=OFF must stay a developer build.
+case "${ORCA_RELEASE_BUILD:-}" in
+    ON|on|On|1) UPDATER_SIGNING_ARGS+=("-DORCA_RELEASE_BUILD=ON") ;;
+esac
+
 echo "Build params:"
 echo " - ARCH: $ARCH"
 echo " - BUILD_CONFIG: $BUILD_CONFIG"
@@ -331,10 +350,13 @@ function build_slicer() {
             mkdir -p "$PROJECT_BUILD_DIR"
             cd "$PROJECT_BUILD_DIR"
             if [ "1." != "$BUILD_ONLY". ]; then
+                # The signing pins are in UPDATER_SIGNING_ARGS, and this subshell runs with
+                # xtrace on: a local run would print every pin on the command line.
+                set +x
                 cmake "${PROJECT_DIR}" \
                     -G "${SLICER_CMAKE_GENERATOR}" \
                     -DORCA_TOOLS=ON \
-                    ${ORCA_UPDATER_SIG_KEY:+-DORCA_UPDATER_SIG_KEY="$ORCA_UPDATER_SIG_KEY"} \
+                    "${UPDATER_SIGNING_ARGS[@]}" \
                     ${BUILD_TESTS:+-DBUILD_TESTS=ON} \
                     -DCMAKE_BUILD_TYPE="$BUILD_CONFIG" \
                     -DCMAKE_OSX_ARCHITECTURES="${_ARCH}" \
@@ -343,6 +365,7 @@ function build_slicer() {
                     "${CMAKE_CCACHE_ARGS[@]}" \
                     ${CMAKE_POLICY_COMPAT} \
                     "${EXTRA_CMAKE_ARGS[@]}"
+                set -x
             fi
             cmake --build . --config "$BUILD_CONFIG" --target "$SLICER_BUILD_TARGET"
         )
@@ -377,6 +400,22 @@ function build_slicer() {
             find ./OrcaSlicer.app/ -name '.DS_Store' -delete
 
             verify_python_runtime ./OrcaSlicer.app
+
+            # Sparkle is loaded by the executable at launch, so the framework has to be
+            # in Contents/Frameworks, where the rpath in src/slic3r/CMakeLists.txt points.
+            # ditto, not cp or cmake -E copy_directory: the framework is a versioned
+            # bundle whose Versions/Current entries are symlinks, and resolving them
+            # invalidates its signature.
+            SPARKLE_FRAMEWORK="$DEPS/usr/local/Library/Frameworks/Sparkle.framework"
+            if [ ! -d "$SPARKLE_FRAMEWORK" ]; then
+                echo "Error: Sparkle.framework not found at $SPARKLE_FRAMEWORK." >&2
+                echo "The bundle would ship without a macOS update checker; build the deps first." >&2
+                exit 1
+            fi
+            echo "Copying Sparkle.framework..."
+            rm -rf ./OrcaSlicer.app/Contents/Frameworks/Sparkle.framework
+            mkdir -p ./OrcaSlicer.app/Contents/Frameworks
+            ditto "$SPARKLE_FRAMEWORK" ./OrcaSlicer.app/Contents/Frameworks/Sparkle.framework
             
             # Copy OrcaSlicer_profile_validator.app if it exists
             if [ -f "../src$BUILD_DIR_CONFIG_SUBDIR/OrcaSlicer_profile_validator.app/Contents/MacOS/OrcaSlicer_profile_validator" ]; then
@@ -408,7 +447,9 @@ function lipo_dir() {
     local universal_dir="$1"
     local x86_64_dir="$2"
 
-    # Find all Mach-O files in the universal (arm64-based) copy and lipo them
+    # Find all Mach-O files in the universal (arm64-based) copy and lipo them.
+    # Sparkle's framework is already universal and identical in both copies, so
+    # lipo would refuse it ("same architectures") and abort the build.
     while IFS= read -r -d '' f; do
         local rel="${f#"$universal_dir"/}"
         local x86="$x86_64_dir/$rel"
@@ -419,7 +460,7 @@ function lipo_dir() {
         else
             echo "  warning: no x86_64 counterpart for $rel, keeping arm64 only"
         fi
-    done < <(find "$universal_dir" -type f -print0 | while IFS= read -r -d '' candidate; do
+    done < <(find "$universal_dir" -type f -not -path "*/Contents/Frameworks/Sparkle.framework/*" -print0 | while IFS= read -r -d '' candidate; do
         if file "$candidate" | grep -q "Mach-O"; then
             printf '%s\0' "$candidate"
         fi

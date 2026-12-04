@@ -30,9 +30,16 @@ jobs:
       date:
       ver:
       ver_pure:
+      ORCA_BUILD_TIMESTAMP:
       ubuntu-ver: '2404'
       ubuntu-ver-str: '_Ubuntu2404'
       ORCA_UPDATER_SIG_KEY: ${{ secrets.ORCA_UPDATER_SIG_KEY }}
+      # The macOS deployment target, passed to the build and to the bundle check so the
+      # two cannot drift apart.
+      MACOS_DEPLOYMENT_TARGET: '10.15'
+      # The EdDSA public key the macOS feed is signed with. The private half stays out
+      # of the build: only the appcast step reads it.
+      ORCA_SPARKLE_PUBLIC_KEY: ${{ secrets.ORCA_SPARKLE_PUBLIC_KEY }}
       NSIS_VERSION: '3.13'
       NSIS_SHA256: BA63DFFC4410EE89193E1CB5A41989991BD77C61068DA17E3156D136B7B0B3D8
       JSIGN_VERSION: '7.6'
@@ -128,6 +135,8 @@ jobs:
           echo "ver=$ver" >> $GITHUB_ENV
           echo "ver_pure=$ver_pure" >> $GITHUB_ENV
           echo "date=$(date +'%Y%m%d')" >> $GITHUB_ENV
+          # Build id baked into the binary; it tells the updater how old this build is.
+          echo "ORCA_BUILD_TIMESTAMP=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> $GITHUB_ENV
           echo "git_commit_hash=$git_commit_hash" >> $GITHUB_ENV
           # Per-arch Linux AppImage naming: amd64 keeps the historical unsuffixed
           # name (arch_suffix empty). Unused on macOS/Windows.
@@ -158,9 +167,23 @@ jobs:
 
           echo "ver=$ver" | Out-File -Append -FilePath $env:GITHUB_ENV -Encoding utf8
           echo "date=$date" | Out-File -Append -FilePath $env:GITHUB_ENV -Encoding utf8
+          # Build id baked into the binary; it tells the updater how old this build is.
+          $build_timestamp = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+          echo "ORCA_BUILD_TIMESTAMP=$build_timestamp" | Out-File -Append -FilePath $env:GITHUB_ENV -Encoding utf8
           echo "git_commit_hash=$git_commit_hash" | Out-File -Append -FilePath $env:GITHUB_ENV -Encoding utf8
           echo "date: ${{ env.date }} version: ${{ env.ver }}"
         shell: pwsh
+
+      # A build that ships installers must carry the updater's signature pins, and
+      # version.inc refuses to configure without the one its platform needs. The pins
+      # come from the signing material below; this step only says the run is a
+      # release, so a pin that is gone (a deleted secret, an unset KMS variable)
+      # fails the build instead of publishing an installer whose helper accepts any
+      # signer the OS trusts. Pull requests keep building without pins.
+      - name: Require the updater signature pins
+        if: github.repository == 'OrcaSlicer/OrcaSlicer' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/')) && github.event_name != 'pull_request'
+        shell: bash
+        run: echo "ORCA_RELEASE_BUILD=ON" >> "$GITHUB_ENV"
 
 #   Mac
       - name: Install tools mac
@@ -196,7 +219,24 @@ jobs:
         env:
           ORCA_TESTS_BUILD_ONLY: ${{ inputs.arch == 'arm64' && '1' || '' }}
         run: |
-          ./build_release_macos.sh -s -n -x ${{ !vars.SELF_HOSTED && '-j 3' || '' }} -a ${{ inputs.arch }} -t 10.15 ${{ inputs.arch == 'arm64' && '-T' || '' }}
+          ./build_release_macos.sh -s -n -x ${{ !vars.SELF_HOSTED && '-j 3' || '' }} -a ${{ inputs.arch }} -t "$MACOS_DEPLOYMENT_TARGET" ${{ inputs.arch == 'arm64' && '-T' || '' }}
+
+      # Sparkle orders updates by CFBundleVersion and reads the feed and the key out
+      # of the plist, so a value that is missing or wrong there is an update path no
+      # user can use. The bundle exists only here: the unit-test runner receives
+      # build/tests alone, so this cannot be a ctest. The deployment target is the job's
+      # MACOS_DEPLOYMENT_TARGET, the same one the build step passes.
+      - name: Check the macOS bundle metadata
+        if: runner.os == 'macOS' && !inputs.macos-combine-only
+        working-directory: ${{ github.workspace }}
+        timeout-minutes: 5
+        run: |
+          # ORCA_RELEASE_BUILD comes from the pins step above; a pull request leaves it unset.
+          args=(--deployment-target "$MACOS_DEPLOYMENT_TARGET")
+          if [ "${ORCA_RELEASE_BUILD:-}" = "ON" ]; then
+            args+=(--require-public-key)
+          fi
+          scripts/check_macos_bundle.sh "${args[@]}" "build/${{ inputs.arch }}/OrcaSlicer/OrcaSlicer.app"
 
       - name: Pack unit tests mac
         if: runner.os == 'macOS' && !inputs.macos-combine-only && inputs.arch == 'arm64'
@@ -328,13 +368,31 @@ jobs:
           sign() {
             codesign --force --options runtime --timestamp --entitlements "$ENTITLEMENTS" --sign "$CERTIFICATE_ID" "$@"
           }
+          # Sparkle's helpers must carry our Team ID but not the application's
+          # entitlements: the installer XPC is deliberately unsandboxed, and Updater.app
+          # only shows progress. Sign them inside-out before the bundle is sealed, and
+          # keep them out of sign_app's sweep below, which would re-sign the framework's
+          # binary with the app's entitlements and break its XPC connections.
+          SPARKLE_FRAMEWORK="${{ github.workspace }}/build/universal/OrcaSlicer/OrcaSlicer.app/Contents/Frameworks/Sparkle.framework"
+          if [ -d "$SPARKLE_FRAMEWORK" ]; then
+            sign_nested() {
+              codesign --force --options runtime --timestamp --sign "$CERTIFICATE_ID" "$@"
+            }
+            # Downloader is the one nested piece with its own entitlements (network
+            # client), so its signature metadata is preserved rather than replaced.
+            sign_nested --preserve-metadata=entitlements "$SPARKLE_FRAMEWORK/Versions/B/XPCServices/Downloader.xpc"
+            sign_nested "$SPARKLE_FRAMEWORK/Versions/B/XPCServices/Installer.xpc"
+            sign_nested "$SPARKLE_FRAMEWORK/Versions/B/Autoupdate"
+            sign_nested "$SPARKLE_FRAMEWORK/Versions/B/Updater.app"
+            sign_nested "$SPARKLE_FRAMEWORK"
+          fi
           sign_app() {
             local app="$1"
             local machos=()
             # file is batched via xargs (per-file it costs minutes); universal
             # binaries also print per-architecture lines, dropped by grep -v.
             while IFS= read -r f; do machos+=("$f"); done < <(
-              find "$app" -type f -print0 |
+              find "$app" -type f -not -path "*/Contents/Frameworks/Sparkle.framework/*" -print0 |
                 xargs -0 file --no-pad --mime-type -- |
                 grep -v ' (for architecture ' |
                 grep ': application/x-mach-binary$' |

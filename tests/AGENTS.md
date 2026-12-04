@@ -12,6 +12,7 @@ Rules for writing tests under `tests/`. [CATCH2.md](CATCH2.md) is the Catch2 ref
 - `automation`: the automation core: the command catalog's type, the dispatch core, the MCP protocol and transport, the replay model; no GUI library.
 - `filament_group`: filament-to-extruder grouping, checked against golden files.
 - `cli`: end-to-end runs of the built `orca-slicer` binary, Linux only. These tests carry the `RequiresApp` label, which the CI unit-test job excludes because it receives only `build/tests`; run them with `ctest --test-dir build/tests -C Release -L RequiresApp`.
+- `appcast`: the macOS update feed, built by `scripts/sparkle_appcast.sh` from the release's DMG. macOS only: the script mounts images with `hdiutil` and reads plists with `plutil`. It generates a throwaway signing key, so it skips where the Keychain or the network is unavailable (`SKIP_RETURN_CODE 77`).
 
 ## Building and running
 

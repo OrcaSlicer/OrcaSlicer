@@ -351,6 +351,17 @@ else ()
         set(MACOSX_BUNDLE_ICON_FILE Icon.icns)
         set(MACOSX_BUNDLE_BUNDLE_NAME "OrcaSlicer")
         set(MACOSX_BUNDLE_SHORT_VERSION_STRING ${SoftFever_VERSION})
+        # Sparkle orders updates by CFBundleVersion, so it has to differ between builds
+        # and grow over time. The build timestamp is already required of a release; its
+        # digits alone keep it an integer, e.g. 2026-11-30T12:34:56Z -> 20261130123456.
+        if (ORCA_BUILD_TIMESTAMP)
+            string(REGEX REPLACE "[^0-9]" "" _orca_bundle_version "${ORCA_BUILD_TIMESTAMP}")
+            set(MACOSX_BUNDLE_BUNDLE_VERSION "${_orca_bundle_version}")
+        else ()
+            # A developer build has nothing to order by, and an empty CFBundleVersion is
+            # not a value LaunchServices or Sparkle will read.
+            set(MACOSX_BUNDLE_BUNDLE_VERSION "0")
+        endif ()
         set(MACOSX_BUNDLE_COPYRIGHT "Copyright(C) 2022-2024 Li Jiang All Rights Reserved")
         if (XCODE)
             # Xcode's CodeSign phase fails on the bundled Python runtime's dotted
@@ -379,6 +390,21 @@ else ()
             COMMENT "Copying bundled uv into the build tree"
             VERBATIM)
     endif()
+    if (CMAKE_MACOSX_BUNDLE)
+        # Sparkle is linked by libslic3r_gui and loaded through the rpath
+        # @executable_path/../Frameworks, so the framework has to sit inside the bundle.
+        # build_release_macos.sh copies it too; this keeps a plain "cmake --build" tree
+        # launchable. ditto, not copy_directory: the framework is a versioned bundle
+        # whose symlinks and signature must survive the copy.
+        orca_find_sparkle_framework()
+        if (ORCA_SPARKLE_FRAMEWORK)
+            add_custom_command(TARGET OrcaSlicer POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:OrcaSlicer>/Frameworks"
+                COMMAND ditto "${ORCA_SPARKLE_FRAMEWORK}" "$<TARGET_BUNDLE_CONTENT_DIR:OrcaSlicer>/Frameworks/Sparkle.framework"
+                COMMENT "Copying Sparkle.framework into the app bundle"
+                VERBATIM)
+        endif ()
+    endif ()
 endif ()
 
 # Slic3r binary install target. Default build type is release in case no CMAKE_BUILD_TYPE is provided.
