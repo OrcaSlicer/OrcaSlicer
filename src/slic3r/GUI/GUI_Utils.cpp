@@ -15,6 +15,7 @@
 #include <boost/format.hpp>
 #include "libslic3r/Utils.hpp"
 #include <boost/log/trivial.hpp>
+#include <stdlib.h>
 #if defined(__linux__)
 #include <linux/limits.h>
 #endif
