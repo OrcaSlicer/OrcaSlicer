@@ -1,6 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "Cubicon xCeler-Mini",
+	"model_id": "Cubicon-xCeler-Mini",
 	"nozzle_diameter": "0.4",
 	"bed_model": "",
 	"bed_texture": "Cubicon xCeler-I_bed_texture.svg",
