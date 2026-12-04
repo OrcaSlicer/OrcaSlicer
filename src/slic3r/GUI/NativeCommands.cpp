@@ -543,6 +543,10 @@ AppActionRunResult MenuItems::publish_3mf(const std::string &path)
         return AppActionRunResult{AppActionRunResult::Level::Info, _L("Add a model to the plate first."), false};
     std::string       error;
     const std::string written = mf->publish_project(nullptr, path.empty() ? nullptr : &path, &error);
+    // A person's pick has no path: the dialog and its message box already said what happened, so
+    // nothing goes on as a notification. An automated call reads the result instead.
+    if (path.empty())
+        return AppActionRunResult{AppActionRunResult::Level::Succeeded};
     if (!error.empty())
         return publish_error(error);
     // A dialog closed without publishing wrote nothing, which is the person's decision, not a failure.
@@ -572,11 +576,14 @@ AppActionRunResult MenuItems::publish_3mf_from(const Slic3r::PublishedSelection 
             return publish_error("publish names filament slot " + std::to_string(entry.slot + 1) +
                                  ", which the project has no filament for");
         // A mixed slot publishes its definition as a whole, the way the dialog's checkbox does.
-        if (mixed != nullptr && size_t(entry.slot) < mixed->size() && mixed->values[size_t(entry.slot)]) {
+        const bool is_mixed = mixed != nullptr && size_t(entry.slot) < mixed->size() && mixed->values[size_t(entry.slot)];
+        if (is_mixed) {
             entry.keys.clear();
             for (const std::string& key : publish_mixed_keys())
                 entry.keys.push_back(key);
-        }
+        } else if (const std::vector<std::string> unknown = publish_unknown_keys(entry.keys, project); !unknown.empty())
+            return publish_error("publish names filament " + std::to_string(entry.slot + 1) +
+                                 " keys the project has no value for: " + json(unknown).dump());
         publish_fill_material_identity(entry, project);
         // The identity travels only where the entry publishes it, as the dialog's Color and Type rows do:
         // a type with no value, and a colour the entry turned off, ship neither.

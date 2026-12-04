@@ -503,7 +503,8 @@ void register_project_tools(CommandCatalog& catalog)
                                    {"path"}),
                      kObjects, false),
         [](const json& args, ToolContext& ctx) {
-            if (args.contains("publish"))
+            // publish: false says nothing to publish, as leaving it out does.
+            if (args.contains("publish") && args.at("publish") != false)
                 return publish_export(args, ctx);
             const std::string format     = args.contains("format") ? arg_string(args, "format") : format_of(arg_string(args, "path"));
             const bool        per_object = arg_bool(args, "per_object", false);
@@ -653,7 +654,8 @@ void register_project_tools(CommandCatalog& catalog)
                                "project_export with a path writes the model without one."),
     });
     catalog.add(NativeCommands::with_person_form(std::move(export_), [](const json& action_args) {
-        if (action_args.contains("publish"))
+        // publish: false says nothing to publish, as leaving it out does.
+        if (action_args.contains("publish") && action_args.at("publish") != false)
             return MenuItems::publish_3mf();
         const std::string format     = action_args.at("format");
         const bool        per_object = action_args.value("per_object", false);
