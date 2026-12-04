@@ -12511,7 +12511,7 @@ void GLCanvas3D::_render_preview_toolbar()
         layers_slider->switch_one_layer_mode();
         m_dirty = true;
     } else if (ImGui::IsItemHovered()) {
-        imgui.tooltip(_L("Single layer mode"), ImGui::GetFontSize() * 20.0f);
+        imgui.tooltip(_L("One layer mode"), ImGui::GetFontSize() * 20.0f);
     }
 
     ImGui::Dummy({ 0, spacing });
