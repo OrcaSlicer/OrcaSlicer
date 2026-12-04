@@ -1785,7 +1785,6 @@ private:
     void _render_assemble_view_toolbar() const;
     void _render_return_toolbar() const;
     void _render_canvas_toolbar();
-    // Preview: one layer mode and the preview menu, in the bottom-right corner.
     void _render_preview_toolbar();
     void _render_section_view_panel(const ImVec2& bottom_left);
     void _render_separator_toolbar_right() const;

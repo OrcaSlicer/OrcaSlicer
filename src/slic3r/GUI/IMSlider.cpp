@@ -1292,14 +1292,12 @@ bool IMSlider::render(int canvas_width, int canvas_height)
         }
         imgui.end();
     } else {
-        // ORCA: the slider takes the middle 80% of the canvas height, less what the round preview
-        // buttons need in the corner below it, so the two never overlap on a short canvas.
+        // ORCA: use 80% of the canvas height but stay above the buttons in the bottom-right corner
         const float top    = 0.1f * static_cast<float>(canvas_height);
         const float bottom = static_cast<float>(canvas_height) - std::max(top, m_bottom_margin);
         ImVec2 size = ImVec2(VERTICAL_SLIDER_WINDOW_WIDTH * m_scale, std::max(0.0f, bottom - top));
         imgui.set_next_window_pos(canvas_width, top, ImGuiCond_Always, 1.0f, 0.0f);
-        // The window is sized here rather than left to fit its content, which ImGui does only when
-        // a window first appears: it has to follow the canvas, or it would still cover the buttons.
+        // Set size explicitly, ImGui fits a window to its content only when it first appears
         ImGui::SetNextWindowSize(size);
         imgui.begin(std::string("laysers_slider"), windows_flag);
 
@@ -1319,7 +1317,7 @@ bool IMSlider::render(int canvas_width, int canvas_height)
         }
         render_menu();
         imgui.end();
-        // ORCA: the one layer mode button is drawn by GLCanvas3D::_render_preview_toolbar()
+        // ORCA: one layer mode button moved to GLCanvas3D::_render_preview_toolbar()
     }
 
     ImGui::PopStyleVar(3);

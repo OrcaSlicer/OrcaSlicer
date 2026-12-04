@@ -152,8 +152,7 @@ public:
     void set_scale(float scale = 1.0);
     // ORCA: expose vertical slider width for right-margin alignment in the preview UI.
     static float vertical_slider_window_width();
-    // ORCA: height at the bottom of the canvas the vertical slider stays above, in pixels.
-    // Keeps it clear of the round preview buttons in the bottom-right corner.
+    // ORCA: space to keep free below the vertical slider, in pixels
     void set_bottom_margin(float margin) { m_bottom_margin = margin; }
     void on_change_color_mode(bool is_dark);
     void set_menu_enable(bool enable = true) { m_menu_enable = enable; }
