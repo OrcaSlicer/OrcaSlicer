@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "Flashforge Guider4",
-	"model_id": "Flashforge-Guider4",
+	"model_id": "flashforge-flashforge-guider4",
 	"nozzle_diameter": "0.25;0.4;0.4HF;0.6;0.6HF;0.8HF",
 	"machine_tech": "FFF",
 	"family": "Flashforge",

@@ -4,7 +4,7 @@
 	"machine_tech": "FFF",
 	"family": "Snapmaker",
 	"url": "https://github.com/macdylan",
-	"model_id": "61280022",
+	"model_id": "snapmaker-snapmaker-a350-dual-qskit",
 	"default_materials": "PolyTerra Dual PLA @0.2 nozzle;Snapmaker Dual PLA",
 	"bed_model": "Snapmaker A350_bed.stl",
 	"bed_texture": "Snapmaker A350 Dual_texture.svg",
