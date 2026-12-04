@@ -3116,6 +3116,23 @@ static float canvas_corner_height()
     return CANVAS_TOOLBAR_MARGIN + 2.f * CANVAS_TOOLBAR_PADDING + buttons * CANVAS_TOOLBAR_BUTTON + (buttons - 1) * CANVAS_TOOLBAR_SPACING;
 }
 
+// The bottom-right corner of the sliced preview: the one layer mode button above the preview menu
+// button, a column of the same round buttons. In units of the toolbar scale.
+static float preview_toolbar_height()
+{
+    return CANVAS_TOOLBAR_MARGIN + 2.f * CANVAS_TOOLBAR_PADDING + 2.f * CANVAS_TOOLBAR_BUTTON + CANVAS_TOOLBAR_SPACING;
+}
+
+// The toolbar scale, which on Windows follows the monitor's DPI where the ImGui style does not.
+static float canvas_toolbar_scale(const GLCanvas3D& canvas)
+{
+    float sc = canvas.get_scale();
+#ifdef WIN32
+    sc *= (float) get_dpi_for_window(wxGetApp().GetTopWindow()) / (float) DPI_DEFAULT;
+#endif // WIN32
+    return sc;
+}
+
 float GLCanvas3D::get_canvas_toolbar_right() const
 {
     // The toolbar scale, which on Windows follows the monitor's DPI where the ImGui style does not.
@@ -5058,7 +5075,7 @@ bool GLCanvas3D::handle_shortcut(const KeyChord& chord)
         m_dirty = true;
         break;
     case Shortcut::ToggleBeltRawGcode:
-        // Same state as the canvas view menu item. The designed-view back-transform is
+        // Same state as the preview menu item. The designed-view back-transform is
         // baked into the toolpaths at load time, so the preview is re-converted.
         if (m_gcode_viewer.is_belt_view()) {
             m_gcode_viewer.toggle_belt_show_designed();
@@ -11064,7 +11081,13 @@ bool GLCanvas3D::_bind_gcode_shadow_map(bool bind) const
 
 void GLCanvas3D::_render_gcode_overlay(int canvas_width, int canvas_height)
 {
+    // ORCA: the layers slider ends above the round buttons in the bottom-right corner.
+    m_gcode_viewer.get_layers_slider()->set_bottom_margin(preview_toolbar_height() * canvas_toolbar_scale(*this));
     m_gcode_viewer.render_overlay(canvas_width, canvas_height, SLIDER_RIGHT_MARGIN * GCODE_VIEWER_SLIDER_SCALE);
+    // Shown along with the sliders, which need toolpaths. Before the sliders are applied below, so
+    // that one layer mode takes effect in the frame its button is clicked.
+    if (m_gcode_viewer.has_data())
+        _render_preview_toolbar();
 
     send_layer_ticks_changes();
 
@@ -12160,6 +12183,44 @@ void GLCanvas3D::_render_return_toolbar() const
     imgui.end();
 }
 
+// The look of the menus the round canvas buttons open, shared by _render_canvas_toolbar() and
+// _render_preview_toolbar(). Pushed around BeginPopup(), with pop_canvas_menu_style() after it.
+static void push_canvas_menu_style(float sc, bool is_dark)
+{
+    ImGui::PushStyleColor(ImGuiCol_PopupBg           , is_dark ? ImGuiWrapper::COL_TOOLBAR_BG_DARK : ImGuiWrapper::COL_TOOLBAR_BG);
+    ImGui::PushStyleColor(ImGuiCol_Separator         , is_dark ? ImVec4(1, 1, 1, .20f) : ImVec4(0, 0, 0, .2f));
+    ImGui::PushStyleColor(ImGuiCol_Text              , is_dark ? ImVec4(1, 1, 1, .88f) : ImVec4(50 / 255.f, 58 / 255.f, 61 / 255.f, 1.f));
+    ImGui::PushStyleColor(ImGuiCol_TextDisabled      , is_dark ? ImVec4(1, 1, 1, .44f) : ImVec4(50 / 255.f, 58 / 255.f, 61 / 255.f, .5f));
+    ImGui::PushStyleColor(ImGuiCol_HeaderHovered     , ImVec4(0, 0, 0, 0.f)); // bg color for menu item
+    ImGui::PushStyleColor(ImGuiCol_BorderActive      , ImGuiWrapper::COL_ORCA);
+    ImGui::PushStyleVar(ImGuiStyleVar_PopupBorderSize, 0.f     );
+    ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding  , 8.f * sc);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.f * sc);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding  , 2.f * sc);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding  , ImVec2(4.f, 10.f) * sc);
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing    , ImVec2(0.f, 8.f ) * sc);
+}
+
+static void pop_canvas_menu_style()
+{
+    ImGui::PopStyleColor(6);
+    ImGui::PopStyleVar(6);
+}
+
+// An entry of those menus: an eye that is lit while `condition` holds, then the name.
+// Returns whether the entry is hovered, for the caller to show its tooltip.
+static bool render_canvas_menu_item(float sc, const std::string& name, bool enable, bool condition, const std::function<void()>& action)
+{
+    ImGui::Dummy({2.f * sc,0});
+    ImGui::SameLine();
+    if (ImGui::BBLMenuItem(("        " + _u8L(name)).c_str(), nullptr, false, enable, ImGui::CalcTextSize(_u8L(name).c_str()).y))
+        action();
+    const bool hovered = ImGui::IsItemHovered();
+    ImGui::SameLine(12.f * sc);
+    ImGui::TextColored(enable ? ImVec4(1,1,1,1) : ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled), "%s", into_u8(condition ? ImGui::VisibleIcon : ImGui::HiddenIcon).c_str());
+    return hovered;
+}
+
 void GLCanvas3D::_render_canvas_toolbar() 
 {
     ImGuiWrapper &imgui    = *wxGetApp().imgui();
@@ -12187,8 +12248,10 @@ void GLCanvas3D::_render_canvas_toolbar()
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing    , {0,0});
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding  , padding); // without padding images clipping
 
+    // ORCA: sized to its buttons in every frame. A window otherwise keeps the size it first had, and
+    // turning the zoom button on would then push the menu button, the last one, out of the window.
     imgui.begin(_L("Canvas Toolbar"), ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoMove |
-                                           ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollWithMouse);//
+                                           ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_AlwaysAutoResize);
 
     // Section view, on top so its panel opens above the toolbar.
     const bool  section_view = is_section_view_active();
@@ -12216,19 +12279,7 @@ void GLCanvas3D::_render_canvas_toolbar()
 
     ImGui::Dummy({ 0, spacing.y});
 
-    ImTextureID m_normal_id = m_gizmos.get_icon_texture_id(m_is_dark ? GLGizmosManager::MENU_ICON_NAME::IC_CANVAS_MENU_DARK       : GLGizmosManager::MENU_ICON_NAME::IC_CANVAS_MENU);
-    ImTextureID m_hover_id  = m_gizmos.get_icon_texture_id(m_is_dark ? GLGizmosManager::MENU_ICON_NAME::IC_CANVAS_MENU_DARK_HOVER : GLGizmosManager::MENU_ICON_NAME::IC_CANVAS_MENU_HOVER);
-
-    if (ImGui::ImageButton3(m_normal_id, m_hover_id, btn_size)) {
-        if(!ImGui::IsPopupOpen("CanvasToolbarMenu")){
-            ImGui::SetNextWindowPos(ImVec2(pos[0] + padding.x, pos[1] - padding.y - (zoom_btn ? (btn_size.y + spacing.y) : 0.f)), ImGuiCond_Always, ImVec2(0, 1)); // pivot bottom-left
-            ImGui::OpenPopup("CanvasToolbarMenu");
-        }
-    }
- 
     if(zoom_btn){
-        ImGui::Dummy({ 0, spacing.y});
-
         ImTextureID z_normal_id = m_gizmos.get_icon_texture_id(m_is_dark ? GLGizmosManager::MENU_ICON_NAME::IC_CANVAS_ZOOM_DARK       : GLGizmosManager::MENU_ICON_NAME::IC_CANVAS_ZOOM);
         ImTextureID z_hover_id  = m_gizmos.get_icon_texture_id(m_is_dark ? GLGizmosManager::MENU_ICON_NAME::IC_CANVAS_ZOOM_DARK_HOVER : GLGizmosManager::MENU_ICON_NAME::IC_CANVAS_ZOOM_HOVER);
 
@@ -12260,25 +12311,29 @@ void GLCanvas3D::_render_canvas_toolbar()
             float width = ImGui::CalcTextSize(tooltip_str.c_str()).x + imgui.scaled(2.0f);
             imgui.tooltip(tooltip_str, width);
         }
+
+        ImGui::Dummy({ 0, spacing.y});
+    }
+
+    // ORCA: the menu button is the last one, in the corner as the preview menu's is in the other
+    // corner, and its menu opens beside it, leaving the buttons in view.
+    ImTextureID m_normal_id = m_gizmos.get_icon_texture_id(m_is_dark ? GLGizmosManager::MENU_ICON_NAME::IC_CANVAS_MENU_DARK       : GLGizmosManager::MENU_ICON_NAME::IC_CANVAS_MENU);
+    ImTextureID m_hover_id  = m_gizmos.get_icon_texture_id(m_is_dark ? GLGizmosManager::MENU_ICON_NAME::IC_CANVAS_MENU_DARK_HOVER : GLGizmosManager::MENU_ICON_NAME::IC_CANVAS_MENU_HOVER);
+
+    if (ImGui::ImageButton3(m_normal_id, m_hover_id, btn_size)) {
+        if(!ImGui::IsPopupOpen("CanvasToolbarMenu"))
+            ImGui::OpenPopup("CanvasToolbarMenu");
     }
 
     ImGui::PopStyleVar(4); // Window
 
-    ImGui::PushStyleColor(ImGuiCol_PopupBg           , m_is_dark ? ImGuiWrapper::COL_TOOLBAR_BG_DARK : ImGuiWrapper::COL_TOOLBAR_BG);
-    ImGui::PushStyleColor(ImGuiCol_Separator         , m_is_dark ? ImVec4(1, 1, 1, .20f) : ImVec4(0, 0, 0, .2f));
-    ImGui::PushStyleColor(ImGuiCol_Text              , m_is_dark ? ImVec4(1, 1, 1, .88f) : ImVec4(50 / 255.f, 58 / 255.f, 61 / 255.f, 1.f));
-    ImGui::PushStyleColor(ImGuiCol_TextDisabled      , m_is_dark ? ImVec4(1, 1, 1, .44f) : ImVec4(50 / 255.f, 58 / 255.f, 61 / 255.f, .5f));
-    ImGui::PushStyleColor(ImGuiCol_HeaderHovered     , ImVec4(0, 0, 0, 0.f)); // bg color for menu item
-    ImGui::PushStyleColor(ImGuiCol_BorderActive      , ImGuiWrapper::COL_ORCA);
-    ImGui::PushStyleVar(ImGuiStyleVar_PopupBorderSize, 0.f     );
-    ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding  , 8.f * sc);
-    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.f * sc);
-    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding  , 2.f * sc);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding  , ImVec2(4.f, 10.f) * sc);
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing    , ImVec2(0.f, 8.f ) * sc);
+    push_canvas_menu_style(sc, m_is_dark);
 
     // Drawn after the popup's style is popped, so the tooltip does not take the popup's colors.
     std::string hovered_tip;
+    // ORCA: placed in every frame, not only as it opens: the menu stays beside its button when the
+    // window is resized or the toolbar moves while it is open.
+    ImGui::SetNextWindowPos(ImVec2(pos[0] + padding.x + btn_size.x + spacing.x, pos[1] - padding.y), ImGuiCond_Always, ImVec2(0, 1)); // pivot bottom-left
     if (ImGui::BeginPopup("CanvasToolbarMenu", ImGuiWindowFlags_NoMove)) {
         ImGui::PushItemFlag(ImGuiItemFlags_SelectableDontClosePopup, true);
 
@@ -12292,14 +12347,8 @@ void GLCanvas3D::_render_canvas_toolbar()
             const std::function<void()>& action,
             const std::string& tooltip = {}
         ) {
-            ImGui::Dummy({2.f * sc,0});
-            ImGui::SameLine();
-            if (ImGui::BBLMenuItem(("        " + _u8L(name)).c_str(), nullptr, false, enable, ImGui::CalcTextSize(_u8L(name).c_str()).y))
-                action();
-            if (!tooltip.empty() && ImGui::IsItemHovered())
+            if (render_canvas_menu_item(sc, name, enable, condition, action) && !tooltip.empty())
                 hovered_tip = tooltip;
-            ImGui::SameLine(12.f * sc);
-            ImGui::TextColored(enable ? ImVec4(1,1,1,1) : ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled), "%s", into_u8(condition ? ImGui::VisibleIcon : ImGui::HiddenIcon).c_str());
         };
 
 
@@ -12323,6 +12372,18 @@ void GLCanvas3D::_render_canvas_toolbar()
 
         ImGui::Separator();
 
+        create_menu_item( _utf8(L("Axes")),
+            m_canvas_type != ECanvasType::CanvasAssembleView, // not work on assembly
+            m_show_world_axes,
+            [this]{toggle_world_axes_visibility(false);}
+        );
+
+        create_menu_item( _utf8(L("Gridlines")),
+            m_canvas_type != ECanvasType::CanvasAssembleView, // not work on assembly
+            wxGetApp().show_plate_gridlines(),
+            []{wxGetApp().toggle_show_plate_gridlines();}
+        );
+
         create_menu_item( _utf8(L("Overhangs")),
             m_canvas_type == ECanvasType::CanvasView3D, // work only on prepare
             p->is_view3D_overhang_shown(),
@@ -12334,6 +12395,8 @@ void GLCanvas3D::_render_canvas_toolbar()
             wxGetApp().show_outline(),
             [this]{wxGetApp().toggle_show_outline(); m_dirty = true;}
         );
+
+        ImGui::Separator();
 
         create_menu_item( _utf8(L("Wireframe")),
             m_canvas_type != ECanvasType::CanvasPreview, // not work on preview
@@ -12370,18 +12433,6 @@ void GLCanvas3D::_render_canvas_toolbar()
 
         ImGui::Separator();
 
-        create_menu_item( _utf8(L("Axes")),
-            m_canvas_type != ECanvasType::CanvasAssembleView, // not work on assembly
-            m_show_world_axes,
-            [this]{toggle_world_axes_visibility(false);}
-        );
-
-        create_menu_item( _utf8(L("Gridlines")),
-            m_canvas_type != ECanvasType::CanvasAssembleView, // not work on assembly
-            wxGetApp().show_plate_gridlines(),
-            []{wxGetApp().toggle_show_plate_gridlines();}
-        );
-
         create_menu_item( _utf8(L("Focus mode")),
             m_canvas_type == ECanvasType::CanvasView3D && !m_design_canvas, // work only on prepare
             wxGetApp().focus_mode(),
@@ -12395,26 +12446,122 @@ void GLCanvas3D::_render_canvas_toolbar()
 
         ImGui::Separator();
 
-        create_menu_item( _utf8(L("Labels")),
-            m_canvas_type == ECanvasType::CanvasView3D, // work only on prepare
-            p->are_view3D_labels_shown(),
-            [p]{p->show_view3D_labels(!p->are_view3D_labels_shown());}
-        );
-
         create_menu_item( _utf8(L("Center of mass")),
             m_canvas_type != ECanvasType::CanvasAssembleView && !m_design_canvas, // work on prepare and preview
             wxGetApp().show_center_of_mass(),
             [this]{wxGetApp().toggle_show_center_of_mass(); m_dirty = true;}
         );
 
-        ImGui::Separator();
+        create_menu_item( _utf8(L("Labels")),
+            m_canvas_type == ECanvasType::CanvasView3D, // work only on prepare
+            p->are_view3D_labels_shown(),
+            [p]{p->show_view3D_labels(!p->are_view3D_labels_shown());}
+        );
+
+        ImGui::PopItemFlag();
+        ImGui::EndPopup();
+    }
+
+    pop_canvas_menu_style();
+
+    if (!hovered_tip.empty())
+        imgui.tooltip(hovered_tip, ImGui::GetFontSize() * 20.f);
+
+    imgui.end();
+
+    _render_section_view_panel(section_panel_pos);
+}
+
+// ORCA: the round buttons in the bottom-right corner of the sliced preview, under the layers
+// slider: one layer mode, and below it the menu of the options that only the preview has.
+// The mirror image of _render_canvas_toolbar(), and shown along with the sliders.
+void GLCanvas3D::_render_preview_toolbar()
+{
+    ImGuiWrapper& imgui = *wxGetApp().imgui();
+    const float   sc    = canvas_toolbar_scale(*this);
+
+    const ImVec2 btn_size = ImVec2(CANVAS_TOOLBAR_BUTTON, CANVAS_TOOLBAR_BUTTON) * sc;
+    const float  margin   = CANVAS_TOOLBAR_MARGIN * sc;
+    const float  spacing  = CANVAS_TOOLBAR_SPACING * sc;
+    const ImVec2 padding  = ImVec2(CANVAS_TOOLBAR_PADDING, CANVAS_TOOLBAR_PADDING) * sc;
+    const Size   cnv_size = get_canvas_size();
+    const ImVec2 pos      = ImVec2(cnv_size.get_width() - margin, cnv_size.get_height() - margin);
+
+    imgui.set_next_window_pos(pos.x, pos.y, ImGuiCond_Always, 1, 1); // pivot bottom-right
+
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0    );
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding   , {0,0});
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing    , {0,0});
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding  , padding); // without padding images clipping
+
+    imgui.begin(std::string("##PreviewToolbar"), ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoMove |
+                                                 ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_AlwaysAutoResize);
+
+    // One layer mode of the layers slider. Lit while it is on, as the section view button is.
+    IMSlider*   layers_slider = m_gcode_viewer.get_layers_slider();
+    const bool  one_layer     = layers_slider->is_one_layer();
+    ImTextureID l_normal_id   = m_gizmos.get_icon_texture_id(one_layer ?
+        (m_is_dark ? GLGizmosManager::MENU_ICON_NAME::IC_CANVAS_ONE_LAYER_ACTIVE_DARK : GLGizmosManager::MENU_ICON_NAME::IC_CANVAS_ONE_LAYER_ACTIVE) :
+        (m_is_dark ? GLGizmosManager::MENU_ICON_NAME::IC_CANVAS_ONE_LAYER_DARK        : GLGizmosManager::MENU_ICON_NAME::IC_CANVAS_ONE_LAYER));
+    ImTextureID l_hover_id    = m_gizmos.get_icon_texture_id(one_layer ?
+        (m_is_dark ? GLGizmosManager::MENU_ICON_NAME::IC_CANVAS_ONE_LAYER_ACTIVE_DARK_HOVER : GLGizmosManager::MENU_ICON_NAME::IC_CANVAS_ONE_LAYER_ACTIVE_HOVER) :
+        (m_is_dark ? GLGizmosManager::MENU_ICON_NAME::IC_CANVAS_ONE_LAYER_DARK_HOVER        : GLGizmosManager::MENU_ICON_NAME::IC_CANVAS_ONE_LAYER_HOVER));
+
+    if (ImGui::ImageButton3(l_normal_id, l_hover_id, btn_size)) {
+        layers_slider->switch_one_layer_mode();
+        m_dirty = true;
+    } else if (ImGui::IsItemHovered()) {
+        imgui.tooltip(_L("Single layer mode"), ImGui::GetFontSize() * 20.0f);
+    }
+
+    ImGui::Dummy({ 0, spacing });
+
+    ImTextureID m_normal_id = m_gizmos.get_icon_texture_id(m_is_dark ? GLGizmosManager::MENU_ICON_NAME::IC_CANVAS_MENU_DARK       : GLGizmosManager::MENU_ICON_NAME::IC_CANVAS_MENU);
+    ImTextureID m_hover_id  = m_gizmos.get_icon_texture_id(m_is_dark ? GLGizmosManager::MENU_ICON_NAME::IC_CANVAS_MENU_DARK_HOVER : GLGizmosManager::MENU_ICON_NAME::IC_CANVAS_MENU_HOVER);
+
+    // The menu opens to the left of its button, which stays in view. A click on the button while
+    // the menu is open only closes the menu, as a click anywhere outside it does.
+    if (ImGui::ImageButton3(m_normal_id, m_hover_id, btn_size)) {
+        if (!ImGui::IsPopupOpen("PreviewToolbarMenu"))
+            ImGui::OpenPopup("PreviewToolbarMenu");
+    }
+
+    ImGui::PopStyleVar(4); // Window
+
+    push_canvas_menu_style(sc, m_is_dark);
+
+    // Drawn after the popup's style is popped, so the tooltip does not take the popup's colors.
+    std::string hovered_tip;
+    ImVec2      hovered_tip_pos; // the menu's left edge, at the top of the hovered entry
+    // Placed in every frame, not only as it opens: the menu stays beside its button when the
+    // window is resized while it is open.
+    ImGui::SetNextWindowPos(ImVec2(pos.x - padding.x - btn_size.x - spacing, pos.y - padding.y), ImGuiCond_Always, ImVec2(1, 1)); // pivot bottom-right
+    if (ImGui::BeginPopup("PreviewToolbarMenu", ImGuiWindowFlags_NoMove)) {
+        ImGui::PushItemFlag(ImGuiItemFlags_SelectableDontClosePopup, true);
+
+        Plater*    p   = wxGetApp().plater();
+        AppConfig* cfg = wxGetApp().app_config;
+
+        auto create_menu_item = [sc, &hovered_tip, &hovered_tip_pos](
+            const std::string& name,
+            bool enable,
+            bool condition,
+            const std::function<void()>& action,
+            const std::string& tooltip = {}
+        ) {
+            const float top = ImGui::GetCursorScreenPos().y;
+            if (render_canvas_menu_item(sc, name, enable, condition, action) && !tooltip.empty()) {
+                hovered_tip     = tooltip;
+                hovered_tip_pos = ImVec2(ImGui::GetWindowPos().x, top);
+            }
+        };
 
         // Both eyes closed means the full toolpaths are drawn while dragging.
         const std::string reduced_detail_mode = cfg->get("preview_reduced_detail_mode");
         auto create_drag_mode_item = [&](const std::string& name, const std::string& mode, const std::string& tooltip) {
             const bool on = reduced_detail_mode == mode;
             create_menu_item(name,
-                m_canvas_type == ECanvasType::CanvasPreview, // work only on preview
+                true,
                 on,
                 [this, p, next = on ? std::string("off") : mode]{
                     p->CallAfter([this, next]{ apply_preview_reduced_detail_mode(next); });
@@ -12422,22 +12569,36 @@ void GLCanvas3D::_render_canvas_toolbar()
                 tooltip
             );
         };
-        // TRN View menu toggle: what the sliced preview draws while the camera or a slider is dragged.
+        // TRN Preview menu toggle: what the sliced preview draws while the camera or a slider is dragged.
         create_drag_mode_item(_utf8(L("Solid model while dragging")), "solid",
             _u8L("While you drag the camera or a preview slider, or zoom, the sliced objects are drawn as solid shapes. "
                  "The full toolpaths return when you let go. A print made object by object, or one on a belt printer, keeps its full toolpaths."));
-        // TRN View menu toggle: what the sliced preview draws while the camera or a slider is dragged.
+        // TRN Preview menu toggle: what the sliced preview draws while the camera or a slider is dragged.
         create_drag_mode_item(_utf8(L("Shell only while dragging")), "shell",
             _u8L("While you drag the camera or a preview slider, or zoom, the toolpaths are drawn without the infill hidden under the walls. "
                  "The full toolpaths return when you let go."));
 
-        // Belt printers, G-code preview only: show the raw machine-frame G-code instead of
-        // the designed (upright) view. This menu is the only place the toggle lives (plus
-        // its shortcut); the reload is deferred (CallAfter) so the preview is not rebuilt
-        // mid-render.
-        if (m_canvas_type == ECanvasType::CanvasPreview && m_gcode_viewer.is_belt_view()) {
-            ImGui::Separator();
-            create_menu_item( _utf8(L("Show raw G-code (belt only)")),
+        ImGui::Separator();
+
+        // Same setting as Dim lower layers in Preferences, which also has the brightness.
+        create_menu_item( _utf8(L("Dim lower layers")),
+            true,
+            m_gcode_viewer.is_dim_previous_layers(),
+            [this, cfg]{
+                const bool dim = !m_gcode_viewer.is_dim_previous_layers();
+                cfg->set_bool("preview_dim_previous_layers", dim);
+                m_gcode_viewer.set_dim_previous_layers(dim);
+                m_dirty = true;
+            }
+        );
+
+        ImGui::Separator();
+
+        // Belt printers only: show the raw machine-frame G-code instead of the designed
+        // (upright) view. This menu is the only place the toggle lives (plus its shortcut);
+        // the reload is deferred (CallAfter) so the preview is not rebuilt mid-render.
+        if (m_gcode_viewer.is_belt_view()) {
+            create_menu_item( _utf8(L("Show raw G-code")),
                 true,
                 !m_gcode_viewer.is_belt_show_designed(), // eye lit = raw machine-frame G-code (designed view off)
                 [this, p]{
@@ -12447,19 +12608,59 @@ void GLCanvas3D::_render_canvas_toolbar()
             );
         }
 
+        // IDEX/IQEX printers only: the toolhead drawn around each active nozzle. Same setting
+        // as View > Show IDEX/IQEX Toolhead, where its absence also counts as on.
+        PresetBundle* preset_bundle = wxGetApp().preset_bundle;
+        const auto*   is_imex       = preset_bundle != nullptr ? preset_bundle->printers.get_edited_preset().config.option<ConfigOptionBool>("is_imex") : nullptr;
+        if (is_imex != nullptr && is_imex->value) {
+            const bool toolhead_shown = cfg->get("show_imex_toolhead_boxes") != "false";
+            create_menu_item( _utf8(L("Toolhead")),
+                true,
+                toolhead_shown,
+                [this, cfg, toolhead_shown]{
+                    cfg->set("show_imex_toolhead_boxes", toolhead_shown ? "false" : "true");
+                    m_dirty = true;
+                }
+            );
+        }
+
+        create_menu_item( _utf8(L("G-code Window")),
+            true,
+            wxGetApp().show_gcode_window(),
+            [this]{
+                wxGetApp().toggle_show_gcode_window();
+                m_dirty = true;
+                request_extra_frame();
+            }
+        );
+
         ImGui::PopItemFlag();
         ImGui::EndPopup();
     }
 
-    ImGui::PopStyleColor(6);
-    ImGui::PopStyleVar(6);
+    pop_canvas_menu_style();
 
-    if (!hovered_tip.empty())
-        imgui.tooltip(hovered_tip, ImGui::GetFontSize() * 20.f);
+    if (!hovered_tip.empty()) {
+        // To the left of the menu and level with its entry, instead of under the mouse where it
+        // would cover the menu. Placed by hand, so it is kept by hand from reaching below the menu.
+        const float  wrap   = ImGui::GetFontSize() * 20.f;
+        const ImVec2 tip_pd = ImGui::GetStyle().WindowPadding;
+        const float  height = ImGui::CalcTextSize(hovered_tip.c_str(), nullptr, false, wrap - tip_pd.x).y + 2.f * tip_pd.y;
+        const float  top    = std::max(0.f, std::min(hovered_tip_pos.y, pos.y - padding.y - height));
+        ImGui::SetNextWindowPos(ImVec2(hovered_tip_pos.x - spacing, top), ImGuiCond_Always, ImVec2(1, 0)); // pivot top-right
+        // As ImGuiWrapper::tooltip() draws it, and raised: ImGui leaves a tooltip where it was
+        // in the stack of windows, which here can be under the notifications it lies over.
+        ImGui::BeginTooltip();
+        ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
+        ImGui::PushTextWrapPos(wrap);
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.f, 1.f, 1.f, 1.f));
+        ImGui::TextUnformatted(hovered_tip.c_str());
+        ImGui::PopStyleColor(1);
+        ImGui::PopTextWrapPos();
+        ImGui::EndTooltip();
+    }
 
     imgui.end();
-
-    _render_section_view_panel(section_panel_pos);
 }
 
 void GLCanvas3D::_render_section_view_panel(const ImVec2& bottom_left)

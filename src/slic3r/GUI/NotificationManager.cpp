@@ -371,7 +371,9 @@ void NotificationManager::PopNotification::render(GLCanvas3D& canvas, float init
 	}
 
 	const bool gcode_window_visible = canvas.get_canvas_type() == GLCanvas3D::ECanvasType::CanvasPreview && wxGetApp().show_gcode_window();
-	if (!gcode_window_visible)
+	// ORCA: an open popup menu stays above the notifications it overlaps
+	const bool popup_open = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
+	if (!gcode_window_visible && !popup_open)
 	{
 		ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
 	}
@@ -464,7 +466,9 @@ void NotificationManager::PopNotification::bbl_render_block_notification(GLCanva
 		//if (m_multiline && m_lines_count > 3)
 		//	render_minimize_button(imgui, win_pos.x, win_pos.y);
 	}
-	ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
+	// ORCA: an open popup menu stays above the notifications it overlaps
+	if (!ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel))
+		ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
 	imgui.end();
 
 	ImGui::PopStyleColor(3);
