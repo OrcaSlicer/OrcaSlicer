@@ -19,7 +19,9 @@
 	"compatible_printers": [
 		"Flashforge Adventurer 5M 0.4 Nozzle"
 	],
-	"filename_format": "{input_filename_base}_{filament_type[initial_tool]}_{print_time}.gcode",
+	"filename_format": "{input_filename_base}.gcode",
 	"post_process": "",
-	"skirt_loops": "0"
+	"skirt_loops": "0",
+	"enable_prime_tower": "0",
+	"sparse_infill_pattern": "grid"
 }

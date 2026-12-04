@@ -141,7 +141,7 @@
 		"40"
 	],
 	"slow_down_layer_time": [
-		"7"
+		"8"
 	],
 	"slow_down_min_speed": [
 		"20"
@@ -164,5 +164,17 @@
 	"fan_max_speed": [
 		"100",
 		"100"
+	],
+	"filament_loading_speed": [
+		"28"
+	],
+	"filament_unloading_speed_start": [
+		"100"
+	],
+	"filament_cooling_moves": [
+		"4"
+	],
+	"filament_unloading_speed": [
+		"90"
 	]
 }

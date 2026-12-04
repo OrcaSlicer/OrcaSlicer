@@ -167,5 +167,17 @@
 	"filament_extruder_variant": [
 		"Direct Drive Standard",
 		"Direct Drive High Flow"
+	],
+	"filament_loading_speed": [
+		"28"
+	],
+	"filament_unloading_speed_start": [
+		"100"
+	],
+	"filament_cooling_moves": [
+		"4"
+	],
+	"filament_unloading_speed": [
+		"90"
 	]
 }

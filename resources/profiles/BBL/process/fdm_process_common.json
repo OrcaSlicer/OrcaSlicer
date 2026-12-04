@@ -199,5 +199,15 @@
 	"fuzzy_skin_mode": "displacement",
 	"fuzzy_skin_scale": "1.0",
 	"fuzzy_skin_octaves": "4",
-	"fuzzy_skin_persistence": "0.5"
+	"fuzzy_skin_persistence": "0.5",
+	"precise_outer_wall": "0",
+	"seam_gap": "15%",
+	"accel_to_decel_enable": "0",
+	"exclude_object": "1",
+	"internal_solid_infill_pattern": "rectilinear",
+	"seam_slope_conditional": "1",
+	"seam_slope_inner_walls": "1",
+	"travel_jerk": [
+		"9"
+	]
 }
