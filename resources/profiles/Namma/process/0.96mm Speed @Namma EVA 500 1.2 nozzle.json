@@ -3,6 +3,7 @@
   "name": "0.96mm Speed @Namma EVA 500 1.2 nozzle",
   "inherits": "fdm_process_common_2",
   "from": "system",
+  "setting_id": "KKTrFjToP8bRYzDU",
   "instantiation": "true",
   "top_surface_line_width": "100%",
   "layer_height": ["0.96"],

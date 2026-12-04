@@ -3,7 +3,7 @@
   "name": "Namma ANA 300 V2 0.6 nozzle",
   "inherits": "fdm_ana_common",
   "from": "system",
-  "setting_id": "NMANA30206",
+  "setting_id": "018CAxgdedW0aXPl",
   "instantiation": "true",
   "nozzle_diameter": ["0.6", "0.6"],
   "max_layer_height": ["0.48"],

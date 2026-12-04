@@ -3,6 +3,7 @@
   "name": "0.16mm Quality @Namma EVA 1000 0.4 nozzle",
   "inherits": "fdm_process_single_0.16",
   "from": "system",
+  "setting_id": "yaE2YfeeEuTrY0Gx",
   "instantiation": "true",
   "compatible_printers": ["Namma EVA 1000 - 3DF05 - 0.4 nozzle"],
   "top_surface_speed": "90",

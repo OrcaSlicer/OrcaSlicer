@@ -3,7 +3,8 @@
   "name": "Namma N-PLA @Namma ANA 300 0.8 nozzle",
   "inherits": "Namma N-PLA @Namma ANA 300",
   "from": "system",
-  "filament_id": "Namma N-PLA @Namma ANA 300 0.8 nozzle",
+  "setting_id": "YI96XHZTtS5JskiV",
+  "filament_id": "OF3rC5ik",
   "instantiation": "true",
   "compatible_printers": ["Namma ANA 300 0.8 nozzle", "Namma Lucy 300 0.8 nozzle", "Namma ANA 300G 0.8 nozzle"],
   "pressure_advance": ["0.02"]

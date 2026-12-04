@@ -3,6 +3,7 @@
   "name": "0.16mm Quality @Namma Lucy 300 0.4 nozzle",
   "inherits": "fdm_process_single_0.16",
   "from": "system",
+  "setting_id": "V4AY9lhxuSqdDjNz",
   "instantiation": "true",
   "compatible_printers": ["Namma Lucy 300 0.4 nozzle"],
   "gap_infill_speed": "80",

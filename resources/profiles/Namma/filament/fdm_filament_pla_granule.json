@@ -3,7 +3,7 @@
   "name": "fdm_filament_pla_granule",
   "inherits": "fdm_filament_granule",
   "from": "system",
-  "filament_id": "GFLA031",
+  "filament_id": "OFKgH4qd",
   "instantiation": "false",
   "default_filament_colour": ["#64B5F6"],
   "filament_notes": ["N-PLA Granulé"],

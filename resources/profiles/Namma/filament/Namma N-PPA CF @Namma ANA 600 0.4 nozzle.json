@@ -3,7 +3,8 @@
   "name": "Namma N-PPA CF @Namma ANA 600 0.4 nozzle",
   "inherits": "Namma N-PPA CF @Namma ANA 600",
   "from": "system",
-  "filament_id": "Namma N-PPA CF @Namma ANA 600 0.4 nozzle",
+  "setting_id": "OGv9qZjMjn1pBrjS",
+  "filament_id": "OFup2zPf",
   "instantiation": "true",
   "compatible_printers": ["Namma ANA 600 0.4 nozzle", "Namma ANA 600 0.4 nozzle - Mode Copie", "Namma ANA 600 0.4 nozzle - Mode Miroir"],
   "pressure_advance": ["0.03"]

@@ -3,7 +3,7 @@
   "name": "Namma ANA 600 1.0 nozzle - Mode Copie",
   "inherits": "Namma ANA 600 1.0 nozzle",
   "from": "system",
-  "setting_id": "NMANA60010C",
+  "setting_id": "F7zFjB7J3WtAUJef",
   "instantiation": "true",
   "nozzle_diameter": ["1.0"],
   "printer_model": "Namma ANA 600",

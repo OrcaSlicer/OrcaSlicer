@@ -3,7 +3,7 @@
   "name": "Namma EVA 500 - 3DF09 - 2.5 nozzle",
   "inherits": "fdm_eva_common",
   "from": "system",
-  "setting_id": "NMEVA5003DF0925",
+  "setting_id": "pzn0sbgXCXosSlDE",
   "instantiation": "true",
   "nozzle_diameter": ["2.5"],
   "max_layer_height": ["2.0"],

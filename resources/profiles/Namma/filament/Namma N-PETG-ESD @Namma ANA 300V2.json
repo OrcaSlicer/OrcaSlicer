@@ -3,7 +3,8 @@
   "name": "Namma N-PETG-ESD @Namma ANA 300V2",
   "inherits": "Namma N-PETG-ESD @Namma ANA 300",
   "from": "system",
-  "filament_id": "Namma N-PETG-ESD @Namma ANA 300V2",
+  "setting_id": "dsG1Z89U4bznt5OS",
+  "filament_id": "OF0fnvGC",
   "instantiation": "true",
   "pressure_advance": ["0.033"],
   "compatible_printers": ["Namma ANA 300 V2 0.8 nozzle"]

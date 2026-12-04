@@ -3,6 +3,7 @@
   "name": "0.16mm Quality @Namma ANA 300 V2 0.4 nozzle",
   "inherits": "fdm_process_single_0.16",
   "from": "system",
+  "setting_id": "gUJ3B3N6R7mUwPIS",
   "instantiation": "true",
   "compatible_printers": ["Namma ANA 300 V2 0.4 nozzle", "Namma ANA 300 V2 0.4 nozzle - Mode Copie", "Namma ANA 300 V2 0.4 nozzle - Mode Miroir"]
 }

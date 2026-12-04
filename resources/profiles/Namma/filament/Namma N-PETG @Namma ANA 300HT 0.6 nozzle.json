@@ -3,7 +3,8 @@
   "name": "Namma N-PETG @Namma ANA 300HT 0.6 nozzle",
   "inherits": "Namma N-PETG @Namma ANA 300HT",
   "from": "system",
-  "filament_id": "Namma N-PETG @Namma ANA 300HT 0.6 nozzle",
+  "setting_id": "A1fr30W1xdZu0kJo",
+  "filament_id": "OFP3Id41",
   "instantiation": "true",
   "compatible_printers": ["Namma ANA 300 HT 0.6 nozzle"],
   "pressure_advance": ["0.021"]

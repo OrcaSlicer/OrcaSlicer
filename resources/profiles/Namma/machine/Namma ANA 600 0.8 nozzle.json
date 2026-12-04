@@ -3,7 +3,7 @@
   "name": "Namma ANA 600 0.8 nozzle",
   "inherits": "fdm_ana_common",
   "from": "system",
-  "setting_id": "NMANA60008",
+  "setting_id": "1UMYdyzYj6lni2UY",
   "instantiation": "true",
   "nozzle_diameter": ["0.8", "0.8"],
   "max_layer_height": ["0.64"],

@@ -3,7 +3,8 @@
   "name": "Namma N-ABS-CF Granulé @Namma EVA 500 - 3DP25 - 3.0 nozzle",
   "inherits": "fdm_filament_abs_cf_granule",
   "from": "system",
-  "filament_id": "Namma N-ABS-CF Granulé @Namma EVA 500 - 3DP25 - 3.0 nozzle",
+  "setting_id": "AvG4kqLj5CoebIm0",
+  "filament_id": "OFt2JMvc",
   "instantiation": "true",
   "compatible_printers": ["Namma EVA 500 - 3DP25 - 3.0 nozzle"]
 }

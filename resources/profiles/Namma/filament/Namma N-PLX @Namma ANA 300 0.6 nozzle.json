@@ -3,7 +3,8 @@
   "name": "Namma N-PLX @Namma ANA 300 0.6 nozzle",
   "inherits": "Namma N-PLX @Namma ANA 300",
   "from": "system",
-  "filament_id": "Namma N-PLX @Namma ANA 300 0.6 nozzle",
+  "setting_id": "nnSSMiZ62JqlpDQp",
+  "filament_id": "OF2dBu39",
   "instantiation": "true",
   "pressure_advance": ["0.032"],
   "compatible_printers": ["Namma ANA 300 0.6 nozzle", "Namma ANA 300G 0.6 nozzle", "Namma Lucy 300 0.6 nozzle", "Namma ANA 300 0.6 nozzle - Mode Copie", "Namma ANA 300 0.6 nozzle - Mode Miroir"]

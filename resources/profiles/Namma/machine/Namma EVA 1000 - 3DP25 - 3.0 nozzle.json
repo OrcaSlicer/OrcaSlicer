@@ -3,7 +3,7 @@
   "name": "Namma EVA 1000 - 3DP25 - 3.0 nozzle",
   "inherits": "fdm_eva_common",
   "from": "system",
-  "setting_id": "NMEVA10003DP2530",
+  "setting_id": "WFG8WEVxXZaQdE3C",
   "instantiation": "true",
   "nozzle_diameter": ["3.0"],
   "max_layer_height": ["2.4"],

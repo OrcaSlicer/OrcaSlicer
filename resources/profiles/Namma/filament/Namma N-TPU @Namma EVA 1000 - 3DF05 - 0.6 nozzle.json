@@ -3,7 +3,8 @@
   "name": "Namma N-TPU @Namma EVA 1000 - 3DF05 - 0.6 nozzle",
   "inherits": "fdm_filament_tpu",
   "from": "system",
-  "filament_id": "Namma N-TPU @Namma EVA 1000 - 3DF05 - 0.6 nozzle",
+  "setting_id": "b0TQ4owTNa909Y2b",
+  "filament_id": "OFMw1kUo",
   "instantiation": "true",
   "compatible_printers": ["Namma EVA 1000 - 3DF05 - 0.6 nozzle"]
 }

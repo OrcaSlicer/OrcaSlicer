@@ -3,6 +3,7 @@
   "name": "0.24mm Strength @Namma Lucy 300 0.6 nozzle",
   "inherits": "fdm_process_single_0.24_nozzle_0.6",
   "from": "system",
+  "setting_id": "XgQmtm7nXMtwS18I",
   "instantiation": "true",
   "compatible_printers": ["Namma Lucy 300 0.6 nozzle"],
   "wall_loops": "4",

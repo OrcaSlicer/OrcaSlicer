@@ -3,7 +3,7 @@
   "name": "Namma EVA 500 - 3DF05 - 0.8 nozzle",
   "inherits": "fdm_eva_common",
   "from": "system",
-  "setting_id": "NMEVA5003DF0508",
+  "setting_id": "mUkQUHrxfOiimSMn",
   "instantiation": "true",
   "nozzle_diameter": ["0.8", "0.8"],
   "extruder_colour": ["#018001", "#FF6D00"],

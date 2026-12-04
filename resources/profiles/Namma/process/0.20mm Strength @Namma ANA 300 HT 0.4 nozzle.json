@@ -3,6 +3,7 @@
   "name": "0.20mm Strength @Namma ANA 300 HT 0.4 nozzle",
   "inherits": "fdm_process_common",
   "from": "system",
+  "setting_id": "srnjOEow5rxXTl6G",
   "instantiation": "true",
   "compatible_printers": ["Namma ANA 300 HT 0.4 nozzle"],
   "inner_wall_speed": "80",

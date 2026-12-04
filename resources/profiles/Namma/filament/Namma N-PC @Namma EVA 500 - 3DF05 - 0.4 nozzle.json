@@ -3,7 +3,8 @@
   "name": "Namma N-PC @Namma EVA 500 - 3DF05 - 0.4 nozzle",
   "inherits": "fdm_filament_pc",
   "from": "system",
-  "filament_id": "Namma N-PC @Namma EVA 500 - 3DF05 - 0.4 nozzle",
+  "setting_id": "uXTPB7AklB11EGDx",
+  "filament_id": "OFoydAUq",
   "instantiation": "true",
   "pressure_advance": ["0.035"],
   "compatible_printers": ["Namma EVA 500 - 3DF05 - 0.4 nozzle"]

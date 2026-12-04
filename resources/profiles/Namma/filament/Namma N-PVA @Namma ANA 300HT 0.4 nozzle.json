@@ -3,7 +3,8 @@
   "name": "Namma N-PVA @Namma ANA 300HT 0.4 nozzle",
   "inherits": "Namma N-PVA @Namma ANA 300HT",
   "from": "system",
-  "filament_id": "Namma N-PVA @Namma ANA 300HT 0.4 nozzle",
+  "setting_id": "87WJUqpfpxrrpgeu",
+  "filament_id": "OFrml3o5",
   "instantiation": "true",
   "compatible_printers": ["Namma ANA 300 HT 0.4 nozzle"],
   "pressure_advance": ["0.035"]

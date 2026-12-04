@@ -3,7 +3,7 @@
   "name": "Namma Lucy 300 0.4 nozzle",
   "inherits": "fdm_lucy_common",
   "from": "system",
-  "setting_id": "NMLUCY30004",
+  "setting_id": "AytjK2mfr404Fzyg",
   "instantiation": "true",
   "nozzle_diameter": ["0.4"],
   "printer_model": "Namma Lucy 300",

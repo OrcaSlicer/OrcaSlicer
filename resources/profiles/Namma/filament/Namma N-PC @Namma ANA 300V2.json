@@ -3,7 +3,8 @@
   "name": "Namma N-PC @Namma ANA 300V2",
   "inherits": "fdm_filament_pc",
   "from": "system",
-  "filament_id": "Namma N-PC @Namma ANA 300V2",
+  "setting_id": "g71YjsZzJF5K3Xdx",
+  "filament_id": "OFoydAUq",
   "instantiation": "true",
   "pressure_advance": ["0.018"],
   "compatible_printers": ["Namma ANA 300 V2 0.8 nozzle"]

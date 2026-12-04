@@ -3,6 +3,7 @@
   "name": "2.40mm Standard @Namma EVA 1000 3.0 nozzle",
   "inherits": "fdm_process_common_2",
   "from": "system",
+  "setting_id": "RtKYlqOiIxUNVE5i",
   "instantiation": "true",
   "top_surface_line_width": "100%",
   "layer_height": ["2.40"],

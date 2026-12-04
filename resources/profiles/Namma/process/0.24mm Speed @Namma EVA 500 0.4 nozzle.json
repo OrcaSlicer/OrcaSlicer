@@ -3,6 +3,7 @@
   "name": "0.24mm Speed @Namma EVA 500 0.4 nozzle",
   "inherits": "fdm_process_single_0.24",
   "from": "system",
+  "setting_id": "Kkx6GDRSoLtkGgNG",
   "instantiation": "true",
   "compatible_printers": ["Namma EVA 500 - 3DF05 - 0.4 nozzle"],
   "top_surface_speed": "90",

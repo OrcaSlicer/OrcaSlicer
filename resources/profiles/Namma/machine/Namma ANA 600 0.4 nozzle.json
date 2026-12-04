@@ -3,7 +3,7 @@
   "name": "Namma ANA 600 0.4 nozzle",
   "inherits": "fdm_ana_common",
   "from": "system",
-  "setting_id": "NMANA60004",
+  "setting_id": "TWjSZqEqIl9hrRsT",
   "instantiation": "true",
   "nozzle_diameter": ["0.4", "0.4"],
   "printer_model": "Namma ANA 600",

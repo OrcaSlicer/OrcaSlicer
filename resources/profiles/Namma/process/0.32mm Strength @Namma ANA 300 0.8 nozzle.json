@@ -3,6 +3,7 @@
   "name": "0.32mm Strength @Namma ANA 300 0.8 nozzle",
   "inherits": "fdm_process_single_0.32_nozzle_0.8",
   "from": "system",
+  "setting_id": "zyDznHDNEOaz0v3L",
   "instantiation": "true",
   "compatible_printers": ["Namma ANA 300 0.8 nozzle"],
   "wall_loops": "4",

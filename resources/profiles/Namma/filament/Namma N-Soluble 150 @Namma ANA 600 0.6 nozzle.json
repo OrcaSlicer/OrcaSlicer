@@ -3,7 +3,8 @@
   "name": "Namma N-Soluble 150 @Namma ANA 600 0.6 nozzle",
   "inherits": "Namma N-Soluble 150 @Namma ANA 600",
   "from": "system",
-  "filament_id": "Namma N-Soluble 150 @Namma ANA 600 0.6 nozzle",
+  "setting_id": "W1WgsOzntwA70Ral",
+  "filament_id": "OFYrYQFL",
   "instantiation": "true",
   "pressure_advance": ["0.021"],
   "compatible_printers": ["Namma ANA 600 0.6 nozzle", "Namma ANA 600 0.6 nozzle - Mode Copie", "Namma ANA 600 0.6 nozzle - Mode Miroir"]

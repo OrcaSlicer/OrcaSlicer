@@ -3,7 +3,7 @@
   "name": "Namma ANA 600 1.0 nozzle",
   "inherits": "fdm_ana_common",
   "from": "system",
-  "setting_id": "NMANA60010",
+  "setting_id": "CQLCgIRdbg0coQb2",
   "instantiation": "true",
   "nozzle_diameter": ["1.0", "1.0"],
   "max_layer_height": ["0.8"],

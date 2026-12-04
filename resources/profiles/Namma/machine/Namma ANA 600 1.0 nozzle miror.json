@@ -3,7 +3,7 @@
   "name": "Namma ANA 600 1.0 nozzle - Mode Miroir",
   "inherits": "Namma ANA 600 1.0 nozzle",
   "from": "system",
-  "setting_id": "NMANA60010M",
+  "setting_id": "82fDHRsIncTHv5zV",
   "instantiation": "true",
   "nozzle_diameter": ["1.0"],
   "printer_model": "Namma ANA 600",

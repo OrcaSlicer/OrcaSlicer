@@ -3,7 +3,7 @@
   "name": "Namma ANA 300 V2 0.4 nozzle",
   "inherits": "fdm_ana_common",
   "from": "system",
-  "setting_id": "NMANA30204",
+  "setting_id": "nj0uzLVuGruwTc3U",
   "instantiation": "true",
   "nozzle_diameter": ["0.4", "0.4"],
   "printer_model": "Namma ANA 300 V2",

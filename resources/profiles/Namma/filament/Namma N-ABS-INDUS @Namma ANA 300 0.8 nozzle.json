@@ -3,7 +3,8 @@
   "name": "Namma N-ABS-INDUS @Namma ANA 300 0.8 nozzle",
   "inherits": "Namma N-ABS-INDUS @Namma ANA 300",
   "from": "system",
-  "filament_id": "Namma N-ABS-INDUS @Namma ANA 300 0.8 nozzle",
+  "setting_id": "8viZ3NqToiI718Yo",
+  "filament_id": "OF3x8wMZ",
   "instantiation": "true",
   "compatible_printers": ["Namma ANA 300 0.8 nozzle", "Namma Lucy 300 0.8 nozzle", "Namma ANA 300G 0.8 nozzle"],
   "pressure_advance": ["0.013"]

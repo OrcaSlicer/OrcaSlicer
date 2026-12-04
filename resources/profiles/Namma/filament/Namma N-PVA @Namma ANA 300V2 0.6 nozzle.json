@@ -3,7 +3,8 @@
   "name": "Namma N-PVA @Namma ANA 300V2 0.6 nozzle",
   "inherits": "Namma N-PVA @Namma ANA 300V2",
   "from": "system",
-  "filament_id": "Namma N-PVA @Namma ANA 300V2 0.6 nozzle",
+  "setting_id": "oTatMo8Vq2cXufH1",
+  "filament_id": "OFrml3o5",
   "instantiation": "true",
   "compatible_printers": ["Namma ANA 300 V2 0.6 nozzle", "Namma ANA 300 V2 0.6 nozzle - Mode Copie", "Namma ANA 300 V2 0.6 nozzle - Mode Miroir"],
   "pressure_advance": ["0.025"]

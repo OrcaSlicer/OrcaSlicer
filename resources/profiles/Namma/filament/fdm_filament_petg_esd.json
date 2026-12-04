@@ -1,32 +1,80 @@
 {
-  "type": "filament",
-  "name": "fdm_filament_petg_esd",
-  "inherits": "fdm_filament_common",
-  "filament_id": "GFLA0021",
-  "from": "system",
-  "instantiation": "false",
-  "default_filament_colour": ["#6D4C41"],
-  "filament_notes": ["N-PETG ESD"],
-  "filament_type": ["PETG"],
-  "filament_density": ["1.27"],
-  "filament_shrink": ["99.7%"],
-  "filament_shrinkage_compensation_z": ["100%"],
-  "filament_cost": ["20"],
-  "temperature_vitrification": ["88"],
-  "idle_temperature": ["250"],
-  "nozzle_temperature_range_low": ["250"],
-  "nozzle_temperature_range_high": ["270"],
-  "enable_pressure_advance": ["1"],
-  "pressure_advance": ["0.035"],
-  "nozzle_temperature_initial_layer": ["260"],
-  "nozzle_temperature": ["260"],
-  "hot_plate_temp_initial_layer": ["80"],
-  "hot_plate_temp": ["80"],
-  "fan_min_speed": ["10"],
-  "fan_max_speed": ["60"],
-  "fan_cooling_layer_time": ["30"],
-  "slow_down_layer_time": ["3"],
-  "reduce_fan_stop_start_freq": ["1"],
-  "filament_max_volumetric_speed": ["15"],
-  "filament_flow_ratio": ["1.05"]
+	"type": "filament",
+	"name": "fdm_filament_petg_esd",
+	"inherits": "fdm_filament_common",
+	"from": "system",
+	"filament_id": "OF6Pf2mr",
+	"instantiation": "false",
+	"default_filament_colour": [
+		"#6D4C41"
+	],
+	"filament_notes": [
+		"N-PETG ESD"
+	],
+	"filament_type": [
+		"PETG"
+	],
+	"filament_density": [
+		"1.27"
+	],
+	"filament_shrink": [
+		"99.7%"
+	],
+	"filament_shrinkage_compensation_z": [
+		"100%"
+	],
+	"filament_cost": [
+		"20"
+	],
+	"temperature_vitrification": [
+		"88"
+	],
+	"idle_temperature": [
+		"250"
+	],
+	"nozzle_temperature_range_low": [
+		"250"
+	],
+	"nozzle_temperature_range_high": [
+		"270"
+	],
+	"enable_pressure_advance": [
+		"1"
+	],
+	"pressure_advance": [
+		"0.035"
+	],
+	"nozzle_temperature_initial_layer": [
+		"260"
+	],
+	"nozzle_temperature": [
+		"260"
+	],
+	"hot_plate_temp_initial_layer": [
+		"80"
+	],
+	"hot_plate_temp": [
+		"80"
+	],
+	"fan_min_speed": [
+		"10"
+	],
+	"fan_max_speed": [
+		"60"
+	],
+	"fan_cooling_layer_time": [
+		"30"
+	],
+	"slow_down_layer_time": [
+		"3"
+	],
+	"reduce_fan_stop_start_freq": [
+		"1"
+	],
+	"filament_max_volumetric_speed": [
+		"15"
+	],
+	"filament_flow_ratio": [
+		"1.05"
+	]
 }

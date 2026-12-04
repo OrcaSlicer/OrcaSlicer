@@ -3,7 +3,8 @@
   "name": "Namma N-PPS CF @Namma ANA 300V2",
   "inherits": "fdm_filament_pps",
   "from": "system",
-  "filament_id": "Namma N-PPS CF @Namma ANA 300V2",
+  "setting_id": "zY40KJyP8yic3z25",
+  "filament_id": "OFamrgv1",
   "instantiation": "true",
   "compatible_printers": ["Namma ANA 300 V2 0.8 nozzle"],
   "pressure_advance": ["0.005"]

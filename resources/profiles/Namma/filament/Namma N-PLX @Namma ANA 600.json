@@ -3,7 +3,8 @@
   "name": "Namma N-PLX @Namma ANA 600",
   "inherits": "fdm_filament_plx",
   "from": "system",
-  "filament_id": "Namma N-PLX @Namma ANA 600",
+  "setting_id": "JZh7NPFYrrYsR2N0",
+  "filament_id": "OF2dBu39",
   "instantiation": "true",
   "pressure_advance": ["0.023"],
   "compatible_printers": ["Namma ANA 600 0.8 nozzle", "Namma ANA 600 0.8 nozzle - Mode Copie", "Namma ANA 600 0.8 nozzle - Mode Miroir", "Namma ANA 600 1.0 nozzle", "Namma ANA 600 1.0 nozzle - Mode Copie", "Namma ANA 600 1.0 nozzle - Mode Miroir"]

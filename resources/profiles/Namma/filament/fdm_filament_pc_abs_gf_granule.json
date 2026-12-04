@@ -3,7 +3,7 @@
   "name": "fdm_filament_pc_abs_gf_granule",
   "inherits": "fdm_filament_abs_cf_granule",
   "from": "system",
-  "filament_id": "GFLA030",
+  "filament_id": "OFUNb8qg",
   "instantiation": "false",
   "default_filament_colour": ["#BCAAA4"],
   "filament_notes": ["N-PC-ABS-GF Granulé"],

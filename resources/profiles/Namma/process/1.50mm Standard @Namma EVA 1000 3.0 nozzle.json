@@ -3,6 +3,7 @@
   "name": "1.50mm Standard @Namma EVA 1000 3.0 nozzle",
   "inherits": "fdm_process_common_2",
   "from": "system",
+  "setting_id": "8iaA1uEXpBUPlSQF",
   "instantiation": "true",
   "layer_height": "1.5",
   "initial_layer_print_height": "1.5",

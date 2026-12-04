@@ -2,7 +2,7 @@
   "type": "filament",
   "name": "fdm_filament_common",
   "from": "system",
-  "filament_id": "GFLA001",
+  "filament_id": "OFnxKUL4",
   "instantiation": "false",
   "activate_air_filtration": ["0"],
   "activate_chamber_temp_control": ["0"],

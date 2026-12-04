@@ -3,7 +3,8 @@
   "name": "Namma N-PETG-GF UV @Namma ANA 300 0.6 nozzle",
   "inherits": "Namma N-PETG-GF UV @Namma ANA 300",
   "from": "system",
-  "filament_id": "Namma N-PETG-GF UV @Namma ANA 300 0.6 nozzle",
+  "setting_id": "gLn85gY3nBuW4TPI",
+  "filament_id": "OFwuIGHV",
   "instantiation": "true",
   "pressure_advance": ["0.028"],
   "compatible_printers": ["Namma ANA 300 0.6 nozzle", "Namma ANA 300G 0.6 nozzle", "Namma Lucy 300 0.6 nozzle", "Namma ANA 300 0.6 nozzle - Mode Copie", "Namma ANA 300 0.6 nozzle - Mode Miroir"]

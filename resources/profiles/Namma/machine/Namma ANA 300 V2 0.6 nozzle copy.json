@@ -3,7 +3,7 @@
   "name": "Namma ANA 300 V2 0.6 nozzle - Mode Copie",
   "inherits": "Namma ANA 300 V2 0.6 nozzle",
   "from": "system",
-  "setting_id": "NMANA30206C",
+  "setting_id": "CGLrdG79CNlnvc8J",
   "instantiation": "true",
   "nozzle_diameter": ["0.6"],
   "printer_model": "Namma ANA 300 V2",

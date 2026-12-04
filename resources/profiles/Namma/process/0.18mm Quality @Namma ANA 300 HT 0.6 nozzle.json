@@ -3,6 +3,7 @@
   "name": "0.18mm Quality @Namma ANA 300 HT 0.6 nozzle",
   "inherits": "fdm_process_single_0.18_nozzle_0.6",
   "from": "system",
+  "setting_id": "F1j5OkTptbscOHFd",
   "instantiation": "true",
   "compatible_printers": ["Namma ANA 300 HT 0.6 nozzle"],
   "sparse_infill_speed": "150",

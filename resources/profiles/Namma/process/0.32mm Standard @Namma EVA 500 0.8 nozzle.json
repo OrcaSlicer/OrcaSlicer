@@ -3,6 +3,7 @@
   "name": "0.32mm Standard @Namma EVA 500 0.8 nozzle",
   "inherits": "fdm_process_single_0.32_nozzle_0.8",
   "from": "system",
+  "setting_id": "tRe3T0VuEf744Kyx",
   "instantiation": "true",
   "compatible_printers": ["Namma EVA 500 - 3DF05 - 0.8 nozzle"],
   "top_surface_speed": "90",

@@ -3,7 +3,8 @@
   "name": "Namma Granulé @Namma ANA 300G 0.8 nozzle",
   "inherits": "Namma Granulé @Namma ANA 300G",
   "from": "system",
-  "filament_id": "Namma Granulé @Namma ANA 300G 0.8 nozzle",
+  "setting_id": "i1QVnLChP9KpEdN4",
+  "filament_id": "OFigV1jS",
   "instantiation": "true",
   "compatible_printers": ["Namma ANA 300G 0.8 nozzle"]
 }

@@ -3,7 +3,8 @@
   "name": "Namma N-Soluble 111 @Namma ANA 300HT",
   "inherits": "fdm_filament_soluble_111",
   "from": "system",
-  "filament_id": "Namma N-Soluble 111 @Namma ANA 300HT",
+  "setting_id": "U2bwSxVc7cfz2XU1",
+  "filament_id": "OF39aEPW",
   "instantiation": "true",
   "pressure_advance": ["0.015"],
   "compatible_printers": ["Namma ANA 300 HT 0.8 nozzle"]

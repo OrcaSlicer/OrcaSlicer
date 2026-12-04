@@ -3,7 +3,8 @@
   "name": "Namma N-ABS @Namma ANA 300V2",
   "inherits": "fdm_filament_abs",
   "from": "system",
-  "filament_id": "Namma N-ABS @Namma ANA 300V2",
+  "setting_id": "vRaAqsU8oSoH0yFp",
+  "filament_id": "OFTAJ9HA",
   "instantiation": "true",
   "pressure_advance": ["0.01"],
   "compatible_printers": ["Namma ANA 300 V2 0.8 nozzle"]

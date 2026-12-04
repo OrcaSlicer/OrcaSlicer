@@ -3,7 +3,7 @@
   "name": "fdm_filament_abs_indus",
   "inherits": "fdm_filament_abs",
   "from": "system",
-  "filament_id": "GFLA027",
+  "filament_id": "OFpGyNrn",
   "instantiation": "false",
   "default_filament_colour": ["#B71C1C"],
   "filament_notes": ["N-ABS INDUS"],

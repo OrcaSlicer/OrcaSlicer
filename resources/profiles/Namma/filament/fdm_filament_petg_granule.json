@@ -3,7 +3,7 @@
   "name": "fdm_filament_petg_granule",
   "inherits": "fdm_filament_granule",
   "from": "system",
-  "filament_id": "GFLA032",
+  "filament_id": "OFLgmRX2",
   "instantiation": "false",
   "default_filament_colour": ["#81C784"],
   "filament_notes": ["N-PETG Granulé"],

@@ -3,7 +3,7 @@
   "name": "fdm_filament_granule",
   "inherits": "fdm_filament_common",
   "from": "system",
-  "filament_id": "GFLA028",
+  "filament_id": "OFLXIixq",
   "instantiation": "false",
   "filament_diameter": ["2.85"],
   "pellet_flow_coefficient": ["0.156755"],
