@@ -2615,12 +2615,16 @@ void GCodeViewer::render_solid_model_casters(const Transform3d& light_view_matri
     shader->set_uniform("projection_matrix", light_projection_matrix);
     shader->set_uniform("clipping_plane", m_clipping_plane);
     shader->set_uniform("z_range", *z_range);
+    // ORCA: the X / Y range of the preview cuts casts nothing either; the cap passes below leave it off
+    shader->set_uniform("clipping_box", m_clipping_box);
+    shader->set_uniform("use_clipping_box", m_use_clipping_box);
     for (GLVolume* volume : m_shells.volumes.volumes) {
         const Transform3d world_matrix = volume->world_matrix();
         shader->set_uniform("volume_world_matrix", world_matrix);
         shader->set_uniform("view_model_matrix", light_view_matrix * world_matrix);
         volume->render();
     }
+    shader->set_uniform("use_clipping_box", false);
     shader->stop_using();
 
     GLShaderProgram* copy_shader = wxGetApp().get_shader("depth_copy");
