@@ -30,6 +30,9 @@ on:
      - 'scripts/flatpak/**'
      - 'scripts/msix/**'
      - 'scripts/sign_windows.ps1'
+     - 'scripts/sparkle_appcast.sh'
+     - 'scripts/check_macos_bundle.sh'
+     - ".github/workflows/publish_appcast.yml"
      - 'tests/**'
 
   pull_request:
@@ -59,6 +62,9 @@ on:
      - 'scripts/test_prune_cached_presets.ps1'
      - 'scripts/msix/**'
      - 'scripts/sign_windows.ps1'
+     - 'scripts/sparkle_appcast.sh'
+     - 'scripts/check_macos_bundle.sh'
+     - ".github/workflows/publish_appcast.yml"
      - 'tests/**'
 
 
@@ -211,6 +217,19 @@ jobs:
       os: ${{ vars.SELF_HOSTED && 'orca-macos-arm64' || 'macos-15' }}
       arch: universal
       macos-combine-only: true
+    secrets: inherit
+  # Sparkle reads a signed appcast, not the release list, so the nightly feed is
+  # rebuilt from the DMG this run has just replaced. The same reusable workflow
+  # builds the stable feed from publish_release.yml.
+  publish_appcast:
+    name: Publish nightly appcast
+    needs: build_macos_universal
+    if: ${{ !cancelled() && needs.build_macos_universal.result == 'success' && github.repository == 'OrcaSlicer/OrcaSlicer' && github.ref == 'refs/heads/main' && !vars.SELF_HOSTED }}
+    permissions:
+      contents: write   # push the feed to gh-pages
+    uses: ./.github/workflows/publish_appcast.yml
+    with:
+      nightly: true
     secrets: inherit
   # One test job per built arch, on the runner that built it.
   unit_tests_linux_x86_64:
