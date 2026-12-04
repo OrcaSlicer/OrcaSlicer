@@ -28,6 +28,7 @@ void chroma_set_stack_uniforms(GLShaderProgram &shader, const ChromaStack &stack
     // which is the filament it prints in and which the model treats as opaque anyway.
     const int count = std::min(int(stack.bands.size()), int(CHROMA_MAX_BANDS));
     shader.set_uniform("band_count", count);
+    shader.set_uniform("backlit_scale", chroma_backlit_layer_density(1.f, 1.f) / chroma_layer_density(1.f, 1.f));
     shader.set_uniform("total_layers", float(stack.total_layers()));
     // Printed picture down, the stack is read from the top: the painted face is the plate's underside
     // and the base is above it, so what a fragment is seen through is the filament over it. Only a

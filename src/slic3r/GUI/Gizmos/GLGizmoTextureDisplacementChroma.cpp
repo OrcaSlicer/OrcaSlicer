@@ -525,6 +525,7 @@ bool GLGizmoTextureDisplacement::render_chroma_layers(const TextureDisplacementL
     shader->set_uniform("alpha", 1.f);
     shader->set_uniform("led_color", Vec3f(stack.led_color.r(), stack.led_color.g(), stack.led_color.b()));
     shader->set_uniform("led_intensity", std::max(0.f, stack.led_intensity));
+    shader->set_uniform("backlit_scale", chroma_backlit_layer_density(1.f, 1.f) / chroma_layer_density(1.f, 1.f));
 
     shader->set_uniform("level_tex", 0);
     glsafe(::glActiveTexture(GL_TEXTURE0));

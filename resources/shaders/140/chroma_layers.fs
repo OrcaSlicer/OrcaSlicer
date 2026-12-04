@@ -97,6 +97,8 @@ uniform vec3  sheet_color_lin;
 // What this sheet absorbs along the stacking axis: chroma_layer_density() for one layer, times as
 // many layers as the sheet stands for.
 uniform float sheet_density;
+// What sheet_density becomes for light going straight through, as chroma_backlit_layer_density() has it.
+uniform float backlit_scale;
 // Whether the sheet covers every texel of the picture rather than being cut by the height map. The
 // backing is drawn this way, as one sheet carrying its whole thickness rather than its own hundreds:
 // it is uncut by construction, and at any real base thickness it stops the light anyway, so cutting
@@ -183,7 +185,7 @@ void main()
         // Straight through, like the surface pass and for the same reason. These sheets multiply, so a
         // lengthened path here is the same exponent on the whole stack's transmittance, and a stack is
         // opaque by design: at the angle a plate is looked at from it would take the picture to black.
-        out_color = vec4(exp(-sheet_density * cover) *
+        out_color = vec4(exp(-sheet_density * backlit_scale * cover) *
                        pow(chroma_backlit_tint(sheet_color_lin), vec3(cover)),
                    1.0);
         return;

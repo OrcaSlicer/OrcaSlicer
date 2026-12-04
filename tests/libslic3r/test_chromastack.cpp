@@ -1510,6 +1510,27 @@ TEST_CASE("A painted region survives being run-length encoded", "[ChromaStack]")
     }
 }
 
+TEST_CASE("A back-lit white stops 95% of the lamp at its TD, not at a tenth of it", "[ChromaStack]")
+{
+    // HueForge's TD read literally: a block TD millimetres thick passes 5%. The front-lit scale says a
+    // layer hides what is behind it at a tenth of that, and a lithophane on that scale went black after
+    // a few layers, where real white PLA two or three millimetres thick still glows.
+    const float td = 3.f;
+    REQUIRE_THAT(chroma_backlit_layer_density(td, 0.2f), WithinRel(chroma_layer_density(td, 0.2f) * CHROMA_TD_OPAQUE_FRACTION, 1e-5f));
+
+    ChromaStack stack;
+    stack.layer_height_mm = 0.2f;
+    stack.base_layers     = 0;
+    stack.bands           = { band(filament(0, ColorRGB(1.f, 1.f, 1.f), td), 15) }; // 3 mm, one TD
+    stack.lighting        = ChromaLighting::BackLit;
+
+    const std::vector<ColorRGB> palette = chroma_palette(stack);
+    REQUIRE(palette.size() == 16);
+    // Linear light: 5% of the lamp at the full TD, and a single layer barely dims it.
+    REQUIRE_THAT(chroma_srgb_to_linear(palette.back()).g(), WithinAbs(0.05f, 0.005f));
+    REQUIRE(chroma_srgb_to_linear(palette[1]).g() > 0.75f);
+}
+
 TEST_CASE("A back-lit stack darkens as the column gets thicker", "[ChromaStack]")
 {
     // Front lit, a column's colour is what it reflects and the base behind it is opaque. Back lit, the

@@ -100,9 +100,19 @@ tints what passes through it, and thicker means darker rather than more opaque. 
 returns the same shape in either mode, which is what lets the solve, the swaps and the preview shader
 stay exactly as they are.
 
+The two modes do not share a density. Front lit, a layer hides the colour behind it at about a tenth of
+its TD (see above): light reflected off a deeper layer crosses the layers over it twice and is
+scattered off its way on both. Light from a lamp crosses once, and scattered light still counts, so
+`chroma_backlit_layer_density()` is the front-lit density times `CHROMA_TD_OPAQUE_FRACTION`: TD
+millimetres of a filament stop 95% of the lamp, HueForge's definition read literally. That is what a
+real lithophane does - two or three millimetres of white PLA pass a few percent - and the front-lit
+scale took a back-lit plate to black in three layers. The palette's back-lit walk, the lithophane band
+order and the shaders' transmitted light all use it, the shaders through a `backlit_scale` uniform on
+the density they already have.
+
 Three things invert with it, and they are the user's problem rather than the model's, so the panel says
-so instead of silently compensating. The dark filaments belong at the bottom, because a dark band
-starves everything above it. The base is part of the column rather than an opaque backing, so it wants
+so instead of silently compensating. The filament that passes the most light belongs at the bottom,
+because every column holds it and a dark band there starves the whole picture. The base is part of the column rather than an opaque backing, so it wants
 to be a layer or two, and a picture on a hundred-layer base is black. And a stack solved for one lamp
 is not solved for another: the lamp's colour and brightness are part of the palette, which is why they
 live on the stack and are hashed into the key that decides when a re-solve is due.

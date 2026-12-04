@@ -612,6 +612,18 @@ struct ChromaStack
 // the preview's shader cannot drift apart: both ask here.
 float chroma_layer_density(float td_mm, float layer_height_mm);
 
+// The optical depth of one layer for light that goes straight through it: a lamp behind the print,
+// or a glow under it. CHROMA_TD_OPAQUE_FRACTION of chroma_layer_density(), which is HueForge's TD
+// read literally: TD millimetres of the filament stop 95% of the light.
+//
+// The two scales measure different things. The front-lit one says when a layer stops showing the
+// colour behind it: light reflected off a deeper layer crosses the layers above twice and is scattered
+// off its way on both, so a thin skin already hides it. Light from a lamp only has to get through once,
+// scattered or not, and a lithophane shows it: two or three millimetres of white PLA, opaque at a
+// tenth of a millimetre by the front-lit scale, pass a few percent of the lamp. With the front-lit
+// density here a back-lit stack went black after three layers.
+float chroma_backlit_layer_density(float td_mm, float layer_height_mm);
+
 // The colour the stack shows at every column height: entry k is a column of exactly k printed
 // layers, so the vector has total_layers() + 1 entries.
 //
@@ -636,11 +648,11 @@ float chroma_layer_density(float td_mm, float layer_height_mm);
 // Compositing is done on linear light and the entries are converted back to sRGB, because the
 // quantity being attenuated is light, not an sRGB code.
 //
-// A back-lit stack (ChromaLighting::BackLit) walks the same layers with the same per-layer
-// transmittance and composites the other thing: there is nothing illuminating a layer from the front,
+// A back-lit stack (ChromaLighting::BackLit) walks the same layers, with the per-layer
+// transmittance of chroma_backlit_layer_density(), and composites the other thing: there is nothing illuminating a layer from the front,
 // so no layer adds a colour of its own, and what entry k holds is the lamp's light after it has been
 // through all k layers. Each layer multiplies it by exp(-density) - how much gets through at all,
-// which is the TD's business and chroma_layer_density()'s alone - and tints what is left by that
+// which is the TD's business and chroma_backlit_layer_density()'s alone - and tints what is left by that
 // filament's hue, normalised so that a neutral filament does not darken the light twice. The base is
 // part of the column here rather than an opaque backing, because it is: it is the thinnest part of a
 // back-lit plate and the brightest part of the picture.

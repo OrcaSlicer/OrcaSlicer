@@ -109,6 +109,8 @@ uniform vec3  band_color_lin[CHROMA_MAX_BANDS];
 // passes exp(-density) of what is behind it. Precomputed because TD, the layer height and the
 // constants that relate them belong to the model, not to a shader.
 uniform float band_density[CHROMA_MAX_BANDS];
+// What band_density becomes for light going straight through, as chroma_backlit_layer_density() has it.
+uniform float backlit_scale;
 uniform float band_layers[CHROMA_MAX_BANDS];
 // How deep the whole stack is, base included: the budget the walk below spends, in both orientations.
 uniform float total_layers;
@@ -415,7 +417,7 @@ void main()
         // filaments against walk_back(), and a preview that disagrees with it by three orders of
         // magnitude is not showing the print at a grazing angle, it is showing a different print.
         if (lighting_mode != CHROMA_LIT_FRONT)
-            through *= exp(-band_density[i] * n) *
+            through *= exp(-band_density[i] * backlit_scale * n) *
                        pow(chroma_backlit_tint(band_color_lin[i]), vec3(n));
         own       = mix(band_color[i], band_shift[i], shift_t);
         own_gloss = band_gloss[i];

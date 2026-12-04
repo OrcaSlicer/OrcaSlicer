@@ -124,6 +124,11 @@ float chroma_layer_density(float td_mm, float layer_height_mm)
     return layer_height_mm / efold;
 }
 
+float chroma_backlit_layer_density(float td_mm, float layer_height_mm)
+{
+    return chroma_layer_density(td_mm, layer_height_mm) * CHROMA_TD_OPAQUE_FRACTION;
+}
+
 // The hue a filament lends to light passing through it, in linear light, with its own darkness taken
 // out: the brightest channel comes out 1 and the others in proportion.
 //
@@ -294,7 +299,7 @@ void chroma_make_lithophane(ChromaStack &stack, int base_layers)
     // back-lit palette multiplies by, so an opaque white goes above a translucent grey. Stable, so two
     // bands that pass the same light keep the order they had.
     const auto passes = [&stack](const ChromaBand &b) {
-        const float                t    = std::exp(-chroma_layer_density(b.filament.td_mm, stack.layer_height_mm));
+        const float                t    = std::exp(-chroma_backlit_layer_density(b.filament.td_mm, stack.layer_height_mm));
         const std::array<float, 3> tint = backlit_tint(b.filament.color);
         return t * (0.2126f * tint[0] + 0.7152f * tint[1] + 0.0722f * tint[2]);
     };
@@ -355,7 +360,7 @@ std::vector<ColorRGB> chroma_palette(const ChromaStack &stack)
         out[0] = light;
         for (int k = 1; k <= total; ++k) {
             const ChromaFilament      &f    = *per_layer[size_t(k - 1)];
-            const float                t    = std::exp(-chroma_layer_density(f.td_mm, stack.layer_height_mm));
+            const float                t    = std::exp(-chroma_backlit_layer_density(f.td_mm, stack.layer_height_mm));
             const std::array<float, 3> tint = backlit_tint(f.color);
             for (int c = 0; c < 3; ++c)
                 light[size_t(c)] *= t * tint[size_t(c)];
