@@ -296,6 +296,8 @@ struct SurfaceFillParams
     size_t 			idx = 0;
 	// Infill speed setting for the effective extrusion role.
 	float role_speed = 0;
+	// Orca: the flow ratio the G-code applies to the effective extrusion role, taken from the region the fill is assigned to.
+	double role_flow_ratio = 1.;
 
     // Params for lattice infill angles
     float lateral_lattice_angle_1 = 0.f;
@@ -352,6 +354,7 @@ struct SurfaceFillParams
 		RETURN_COMPARE_NON_EQUAL_TYPED(unsigned, bridge);
 		RETURN_COMPARE_NON_EQUAL_TYPED(unsigned, extrusion_role);
 		RETURN_COMPARE_NON_EQUAL(role_speed);
+		RETURN_COMPARE_NON_EQUAL(role_flow_ratio);
         RETURN_COMPARE_NON_EQUAL(lateral_lattice_angle_1);
 		RETURN_COMPARE_NON_EQUAL(lateral_lattice_angle_2);
 		RETURN_COMPARE_NON_EQUAL(symmetric_infill_y_axis);
@@ -388,6 +391,7 @@ struct SurfaceFillParams
 				this->flow                    == rhs.flow                    &&
 				this->extrusion_role          == rhs.extrusion_role          &&
 				this->role_speed              == rhs.role_speed              &&
+				this->role_flow_ratio         == rhs.role_flow_ratio         &&
                 this->lateral_lattice_angle_1 == rhs.lateral_lattice_angle_1 &&
 				this->lateral_lattice_angle_2 == rhs.lateral_lattice_angle_2 &&
 				this->infill_lock_depth       == rhs.infill_lock_depth       &&
@@ -1073,13 +1077,17 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
 					layerm.flow(extrusion_role, (surface.thickness == -1) ? layer.height : surface.thickness);
 
 				params.role_speed = 0;
+				params.role_flow_ratio = 1.;
                 if (params.extrusion_role == erBridgeInfill)
                     params.role_speed = region_config.bridge_speed.get_at(layer.get_extruder_id(params.extruder));
                 else if (params.extrusion_role == erInternalBridgeInfill)
                     params.role_speed = region_config.get_abs_value_at("internal_bridge_speed", layer.get_extruder_id(params.extruder));
-                else if (params.extrusion_role == erInternalInfill)
+                else if (params.extrusion_role == erInternalInfill) {
                     params.role_speed = region_config.sparse_infill_speed.get_at(layer.get_extruder_id(params.extruder));
-                else if (params.extrusion_role == erTopSolidInfill)
+                    // Orca: a modifier's sparse infill flow ratio is lost if its fill merges with another region's.
+                    if (object_config.set_other_flow_ratios)
+                        params.role_flow_ratio = region_config.sparse_infill_flow_ratio;
+                } else if (params.extrusion_role == erTopSolidInfill)
                     params.role_speed = region_config.top_surface_speed.get_at(layer.get_extruder_id(params.extruder));
                 else if (params.extrusion_role == erSolidInfill)
                     params.role_speed = region_config.internal_solid_infill_speed.get_at(layer.get_extruder_id(params.extruder));
