@@ -138,11 +138,26 @@ write-shaped, and a read-only mode is read-shaped.
 
 Attribution is thread-local. `ScopedPluginAuditContext` stores the previous plugin key,
 capability name, scoped filesystem roots and operation-root frames, then installs the
-current call's values. The trampoline machinery opens this scope for every C++ to Python
-capability call; the Script worker opens it for the whole invocation, including an async
+current call's values. Plugin module import, package registration and capability construction
+run under the loading plugin's scope. The trampoline machinery opens a scope for every C++ to
+Python capability call; the Script worker opens it for the whole invocation, including an async
 suspension, and the `_thread.start_new_thread` shim re-establishes it inside a thread the
-plugin creates. Events raised while no plugin scope is active are allowed and not
-attributed. Module import and `register_capabilities` run without such a scope.
+plugin creates. Events raised while no plugin scope is active are allowed and not attributed.
+
+Exception formatting can call plugin code, including an exception's `__str__` method. The
+plugin's scope remains active while a caught exception and its traceback are formatted.
+Operations without an existing grant are denied without opening a permission prompt during
+formatting; the original audit denial is preserved.
+The resulting text is written by C++ to the Python session log, without calling a
+plugin-replaceable `sys.stderr` or suppressing the audit context.
+
+Python's bytecode cache writer uses path-based `open` and rename operations, which the hook checks
+normally. It writes the already-open descriptor directly instead of wrapping it in `FileIO`: the
+latter raises a second `open` event with only a descriptor and would otherwise request a broad,
+targetless permission on each uncached import. Other descriptor opens keep their normal checks.
+The cache mirrors absolute source paths under the cache prefix. If the mirrored path contains a
+denied component such as `config`, cache access is still denied and Python recompiles the source;
+the cache writer does not bypass denied paths.
 
 ### Decision order
 
@@ -201,6 +216,9 @@ one combined prompt for the targets not already stored. The request joins the sa
 GUI-thread caller is rejected when another prompt is active instead of blocking the GUI.
 Denying the request aborts the load. A readable sidecar with `full_access` accepts the
 declaration without a prompt and without adding a grant.
+Code executed during import and registration is audited before those declarations are
+presented. An operation without an existing grant can therefore be denied and require a
+retry, even if the plugin declares that permission later in registration.
 
 `request_permissions(tools=True)` is one more bucket of that combined prompt, as `threading=True` is.
 
@@ -438,10 +456,15 @@ never treated as an opt-out.
 - **Only recognized events are judged.** An audit event outside the map is ignored.
   Native code that performs filesystem, network, or process work without raising a
   mapped CPython audit event is not checked.
-- **Module import and registration are not attributed.** The audit scope opens for
-  capability calls, not for importing a plugin module or running
-  `register_capabilities`. Code executed during those phases has no plugin audit
-  context, so its events are not attributed or restricted.
+- **Plugin UI callbacks can lack attribution.** Callbacks for plugin-owned host UI windows
+  are not bound to a script run and may execute without the plugin's audit context.
+- **Exception finalizers can outlive the call.** Some host callers can release a rethrown Python
+  exception after the capability's audit scope ends. Python can also retain an exception or
+  traceback beyond the host call, so later finalizers are not necessarily attributed to its
+  originating plugin.
+- **Load rollback can release plugin objects without attribution.** Failed imports and later load
+  failures can release captured objects or modules outside the loading plugin's audit scope;
+  finalizers run by those releases are not necessarily attributed.
 - **Subprocesses leave the policy.** A process created by a granted or full-access
   plugin runs with the user's rights and is not covered by the parent's audit scope.
 - **An `os.system` grant is a shell grant.** It authorizes every command string the plugin

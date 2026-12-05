@@ -5,7 +5,9 @@
 // service header stays free of the manager.
 #include "PluginManager.hpp"
 
+#include "PluginAuditManager.hpp"
 #include "PluginConfig.hpp"
+#include "PluginExceptionBoundary.hpp"
 #include "PluginFsUtils.hpp"
 #include "PythonInterpreter.hpp"
 #include "PythonPluginBridge.hpp"
@@ -226,6 +228,14 @@ PyObject* import_plugin_module(const PluginDescriptor& descriptor,
                                std::string&              error)
 {
     PythonInterpreter& interpreter = PythonInterpreter::instance();
+    PythonGILState gil;
+    if (!gil) {
+        error = "Python interpreter is shutting down";
+        return nullptr;
+    }
+    // Import executes plugin module bodies, not just host-owned module discovery.
+    ScopedPluginAuditDenialState denial_cleanup;
+    ScopedPluginAuditContext audit(descriptor.plugin_key);
 
     if (descriptor.entry_package.empty())
         return interpreter.load_module_from_file(descriptor.entry_path, error, &plugin_paths, &plugin_modules);
@@ -407,9 +417,14 @@ bool load(const PluginDescriptor&                          descriptor,
 
     {
         PythonGILState gil;
+        std::optional<ScopedPluginAuditDenialState> denial_cleanup;
+        std::optional<ScopedPluginAuditContext> audit;
         if (!gil) {
             materialization_error = "Python interpreter is shutting down";
         } else {
+            // Keep the loading identity through exception and failed capability destruction.
+            denial_cleanup.emplace();
+            audit.emplace(descriptor.plugin_key);
             try {
                 for (auto& found : capabilities_found) {
                     if (!found.instance) {
@@ -418,7 +433,7 @@ bool load(const PluginDescriptor&                          descriptor,
                     }
 
                     std::shared_ptr<PluginCapabilityInterface> instance = std::move(found.instance);
-                    const PluginCapabilityType                 type     = instance->get_type();
+                    const PluginCapabilityType type = call_plugin_from_host(*instance, [&] { return instance->get_type(); });
 
                     // An empty request restores the sidecar state (or enables capabilities by
                     // default). An explicit request overrides the sidecar for that capability;
@@ -443,7 +458,6 @@ bool load(const PluginDescriptor&                          descriptor,
                         break;
                     }
 
-                    instance->set_audit_plugin_key(descriptor.plugin_key);
                     instance->set_resolved_identity(found.name, type);
                     instance->set_enabled(enabled);
 
@@ -452,7 +466,8 @@ bool load(const PluginDescriptor&                          descriptor,
                     // optional and plugin-authored: a raising or non-bool override only costs this
                     // capability its custom UI, so it is caught locally rather than failing the load.
                     try {
-                        instance->set_config_ui_available(instance->has_config_ui());
+                        instance->set_config_ui_available(
+                            call_plugin_from_host(*instance, [&] { return instance->has_config_ui(); }));
                     } catch (const std::exception& ex) {
                         BOOST_LOG_TRIVIAL(warning)
                             << "Plugin capability '" << found.name << "' of plugin '" << descriptor.plugin_key
@@ -466,7 +481,8 @@ bool load(const PluginDescriptor&                          descriptor,
                     // has_config_ui() above rather than failing the load.
                     if (auto* resource_texture = dynamic_cast<ResourceTexturePluginCapability*>(instance.get())) {
                         try {
-                            const std::string texture_dir = resource_texture->get_texture_dir();
+                            const std::string texture_dir = call_plugin_from_host(
+                                *instance, [&] { return resource_texture->get_texture_dir(); });
                             if (texture_dir.empty()) {
                                 resource_texture->set_texture_dir({});
                             } else {
@@ -495,7 +511,8 @@ bool load(const PluginDescriptor&                          descriptor,
                     // here, and a fault only costs the pack its files.
                     if (auto* printer_bed = dynamic_cast<ResourcePrinterAssetPluginCapability*>(instance.get())) {
                         try {
-                            const std::string bed_dir = printer_bed->get_asset_dir();
+                            const std::string bed_dir = call_plugin_from_host(
+                                *instance, [&] { return printer_bed->get_asset_dir(); });
                             std::string       bed_error;
                             if (!bed_dir.empty())
                                 collect_printer_asset_files(bed_dir, descriptor.plugin_root, bed_error);
@@ -553,23 +570,30 @@ bool load(const PluginDescriptor&                          descriptor,
     // lifecycle_count is incremented BEFORE on_load(), so a capability whose on_load() throws
     // still gets its on_unload().
     std::size_t lifecycle_count = 0;
-    try {
+    {
         PythonGILState gil;
-        if (!gil)
-            throw std::runtime_error("Python interpreter is shutting down");
-        for (const auto& capability : plugin.capabilities) {
-            ++lifecycle_count;
-            capability->on_load();
+        if (!gil) {
+            teardown_capabilities(plugin.capabilities, 0);
+            error = GUI::format(_u8L("Plugin on_load failed: %1%"), "Python interpreter is shutting down");
+            return false;
         }
-    } catch (const std::exception& ex) {
-        teardown_capabilities(plugin.capabilities, lifecycle_count);
-        // TRN on_load is the name of the plugin's startup function; keep it untranslated.
-        error = GUI::format(_u8L("Plugin on_load failed: %1%"), ex.what());
-        return false;
-    } catch (...) {
-        teardown_capabilities(plugin.capabilities, lifecycle_count);
-        error = _u8L("Plugin on_load failed");
-        return false;
+        ScopedPluginAuditDenialState denial_cleanup;
+        ScopedPluginAuditContext audit(descriptor.plugin_key);
+        try {
+            for (const auto& capability : plugin.capabilities) {
+                ++lifecycle_count;
+                call_plugin_from_host(*capability, [&] { capability->on_load(); });
+            }
+        } catch (const std::exception& ex) {
+            teardown_capabilities(plugin.capabilities, lifecycle_count);
+            // TRN on_load is the name of the plugin's startup function; keep it untranslated.
+            error = GUI::format(_u8L("Plugin on_load failed: %1%"), ex.what());
+            return false;
+        } catch (...) {
+            teardown_capabilities(plugin.capabilities, lifecycle_count);
+            error = _u8L("Plugin on_load failed");
+            return false;
+        }
     }
 
     out = std::move(plugin);
