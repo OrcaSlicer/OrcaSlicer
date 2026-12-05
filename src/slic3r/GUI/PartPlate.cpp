@@ -654,8 +654,29 @@ void PartPlate::calc_exclude_triangles(const ExPolygon &poly)
 {
     m_exclude_triangles.reset();
 
-    if (!init_model_from_poly(m_exclude_triangles, poly, GROUND_Z))
-		BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << ":Unable to create exclude triangles\n";
+    // ORCA improved logging of exclude area
+    const size_t count    = m_exclude_area.size();
+    const bool   is_valid = is_valid_bed_exclude_area(m_exclude_area);
+    const bool   drawn    = init_model_from_poly(m_exclude_triangles, poly, GROUND_Z);
+
+    if (drawn && is_valid)
+        BOOST_LOG_TRIVIAL(info)    << __FUNCTION__ << ": "
+                                   << "configured with " << count << " points";
+    else if (drawn)
+        BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << ": "
+                                   << count << " points do not form a simple polygon; exclude area drawn as is";
+    else if (count <= 1) // Empty, or the single-point default "0x0".
+        BOOST_LOG_TRIVIAL(info)    << __FUNCTION__ << ": "
+                                   << "not configured or has 1 point, exclude area not drawn";
+    else if (count < 3)
+        BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << ": "
+                                   << "has " << count << " points, at least 3 are needed to form an area; exclude area not drawn";
+    else if (!is_valid)
+        BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << ": "
+                                   << count << " points not forming an area or a simple polygon; exclude area not drawn";
+    else
+        BOOST_LOG_TRIVIAL(error)   << __FUNCTION__ << ": "
+                                   << "failed to triangulate a valid area with " << count << " points";
 }
 
 // Forward declaration (defined later in this file)
@@ -3776,8 +3797,12 @@ bool PartPlate::check_mixture_of_pla_and_petg(const DynamicPrintConfig &config)
     std::vector<int> used_filaments = get_extruders(true); // 1-based
     if (!used_filaments.empty()) {
         const auto *filament_types = config.option<ConfigOptionStrings>("filament_type");
+        const auto *is_support     = config.option<ConfigOptionBools>("filament_is_support");
         for (auto filament_idx : used_filaments) {
             int filament_id = filament_idx - 1;
+            // A support filament such as Support for PLA/PETG takes the type of its base filament
+            if (is_support && is_support->get_at(filament_id))
+                continue;
             if (filament_id < (int)filament_types->values.size()) {
                 const std::string &filament_type = filament_types->values[filament_id];
                 if (filament_type == "PLA") {
