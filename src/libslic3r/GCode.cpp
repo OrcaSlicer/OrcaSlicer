@@ -1459,6 +1459,11 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
             toolchange_gcode_str = gcodegen.placeholder_parser_process("change_filament_gcode", change_filament_gcode, new_filament_id, &config);
 
             check_add_eol(toolchange_gcode_str);
+            if (gcodegen.config().machine_internal_flush_multiplier.value > 0.0) {
+                const double flush_len = config.opt_float("flush_length");
+                if (flush_len > 0.0)
+                    toolchange_gcode_str += "; INTERNAL_FLUSH_LENGTH " + std::to_string(flush_len) + "\n";
+            }
             // Type1 wipe tower path (every BBL printer): bracket the same way set_extruder() does,
             // so FanMover doesn't split a G1 inside this custom gcode either.
             toolchange_gcode_str = wrap_custom_gcode_for_fan_mover(gcodegen.config(), toolchange_gcode_str);
@@ -11512,6 +11517,8 @@ std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bo
 
         toolchange_gcode_parsed = placeholder_parser_process("change_filament_gcode", change_filament_gcode, new_filament_id, &dyn_config);
         check_add_eol(toolchange_gcode_parsed);
+        if (m_config.machine_internal_flush_multiplier.value > 0.0 && wipe_length > 0.0f)
+            toolchange_gcode_parsed += "; INTERNAL_FLUSH_LENGTH " + std::to_string(wipe_length) + "\n";
         // toolchange_gcode_parsed is still read below (get_last_z_from_gcode, custom_gcode_changes_tool).
         gcode += wrap_custom_gcode_for_fan_mover(m_config, toolchange_gcode_parsed);
 
