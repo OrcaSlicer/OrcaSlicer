@@ -852,6 +852,17 @@ private:
     };
     std::shared_ptr<SectionView> m_section_view{ std::make_shared<SectionView>(this) };
     std::map<const GLVolume*, MeshClipper> m_section_view_caps;
+    // X / Y range the preview keeps, per plate and in millimeters from the plate origin. A bound only cuts when it
+    // lies inside the extent of the toolpaths.
+    struct PreviewCut
+    {
+        std::array<double, 4> mm{ 0., 0., 0., 0. }; // x min, x max, y min, y max
+        std::array<bool, 4>   active{ false, false, false, false };
+        std::array<double, 4> extent{ 0., 0., 0., 0. }; // the toolpaths' X / Y range the bounds were set on
+        int                   axis{ 0 }; // the axis whose bounds the panel shows: 0 = X, 1 = Y, 2 = Z (the layers)
+        bool any() const { return active[0] || active[1] || active[2] || active[3]; }
+    };
+    std::map<int, PreviewCut> m_preview_cuts;
     // Its release would open the hidden window menu on Windows.
     bool m_alt_wheel_used{ false };
     std::array<SlaCap, 2> m_sla_caps;
@@ -1797,6 +1808,9 @@ private:
     void _render_return_toolbar() const;
     void _render_canvas_toolbar();
     void _render_section_view_panel(const ImVec2& bottom_left);
+    void _render_preview_cut_rows(ImGuiWrapper& imgui);
+    void _render_preview_cut_markers();
+    std::array<float, 4> _get_preview_cut_box() const;
     void _render_separator_toolbar_right() const;
     void _render_separator_toolbar_left() const;
     bool _is_mouse_over_top_toolbar(const Vec2d& mouse_pos) const;

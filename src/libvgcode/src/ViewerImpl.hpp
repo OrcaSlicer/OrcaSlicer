@@ -99,6 +99,8 @@ public:
     void set_tone(float exposure, float saturation);
     // ORCA: section view, see Viewer::set_clipping_plane()
     void set_clipping_plane(const std::array<float, 4>& plane) { m_clipping_plane = plane; }
+    // ORCA: preview cuts, see Viewer::set_clipping_box()
+    void set_clipping_box(const std::array<float, 4>& box) { m_clipping_box = box; }
     void set_light_top_dir(const Vec3& direction) { m_light_top_dir = direction; }
     void set_gloss(bool gloss) { m_gloss = gloss; }
 
@@ -411,6 +413,7 @@ private:
         int instances_count{ -1 };
         int first_instance{ -1 };
         int clipping_plane{ -1 };
+        int clipping_box{ -1 };
 
         void init(unsigned int shader_id);
     };
@@ -445,6 +448,7 @@ private:
     int m_uni_options_colors_tex_id{ -1 };
     int m_uni_options_segment_index_tex_id{ -1 };
     int m_uni_options_clipping_plane_id{ -1 };
+    int m_uni_options_clipping_box_id{ -1 };
     LayerColorsUniforms m_uni_options_layer_colors;
 #if VGCODE_ENABLE_COG_AND_TOOL_MARKERS
     //
@@ -638,6 +642,7 @@ private:
 
     // ORCA: section view
     std::array<float, 4> m_clipping_plane{ 0.0f, 0.0f, 0.0f, 1.0f };
+    std::array<float, 4> m_clipping_box{ -1.0e9f, 1.0e9f, -1.0e9f, 1.0e9f };
 
     // ORCA: the depth range the weights of render_translucent_segments() span
     AABox m_extrusions_box{ Vec3{ 0.0f, 0.0f, 0.0f }, Vec3{ 0.0f, 0.0f, 0.0f } };
