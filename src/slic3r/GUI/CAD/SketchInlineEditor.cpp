@@ -69,10 +69,8 @@ bool SketchInlineEditor::parse_value(const char* text, double& out)
     std::string t(text);
     for (char& c : t)
         if (c == ',') c = '.';
-    // strtod_decimal_point, not std::strtod: std::strtod reads the decimal separator of the C
-    // locale, which the UI language sets, so with a comma locale it stopped at the point and
-    // refused "10.5". It sets `end` too, which tells us whether the WHOLE field was a number.
-    // "12mm" must be refused, not silently read as 12.
+    // Not std::strtod, which reads the decimal separator from the UI language's locale.
+    // `end` must reach the end of the field, so "12mm" is refused.
     const char* b = t.c_str();
     char* end = nullptr;
     const double v = strtod_decimal_point(b, &end);
