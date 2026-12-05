@@ -463,6 +463,8 @@ public:
 
     // Remove objects/sub-object from the list
     void remove();
+    // Whether a painted modifier is among the selected items, for which the scene selects the whole instance.
+    bool has_selected_painted_modifier() const;
     void del_layer_range(const t_layer_height_range& range);
     // Add a new layer height after the current range if possible.
     // The current range is shortened and the new range is entered after the shortened current range if it fits.
