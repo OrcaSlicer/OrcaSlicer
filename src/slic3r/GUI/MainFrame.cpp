@@ -85,7 +85,7 @@
 
 #include "Tab.hpp"
 #include "ProgressStatusBar.hpp"
-#include "slic3r/Utils/ElegooPrinterAgent.hpp"
+#include "slic3r/Utils/ElegooCanvas.hpp"
 #include "3DScene.hpp"
 #include "ParamsDialog.hpp"
 #include "PrintHostDialogs.hpp"
@@ -2210,7 +2210,7 @@ bool MainFrame::can_send_gcode() const
         const auto *print_host_opt = cfg.option<ConfigOptionString>("print_host");
         if (! print_host_opt) return false;
         // The send dialog of the Centauri Carbon finds the printer on the network, so no address is needed.
-        if (print_host_opt->value.empty() && ElegooPrinterAgent::is_supported_model(cfg.opt_string("printer_model"))) {
+        if (print_host_opt->value.empty() && ElegooCanvas::is_supported_model(cfg.opt_string("printer_model"))) {
             const auto *host_type_opt = cfg.option<ConfigOptionEnum<PrintHostType>>("host_type");
             return host_type_opt != nullptr && host_type_opt->value == htElegooLink;
         }

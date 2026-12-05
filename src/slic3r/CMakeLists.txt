@@ -891,8 +891,8 @@ set(SLIC3R_GUI_SOURCES
     Utils/ElegooLink.hpp
     Utils/ElegooDiscovery.cpp
     Utils/ElegooDiscovery.hpp
-    Utils/ElegooPrinterAgent.cpp
-    Utils/ElegooPrinterAgent.hpp
+    Utils/ElegooCanvas.cpp
+    Utils/ElegooCanvas.hpp
     Utils/EmbossStyleManager.cpp
     Utils/EmbossStyleManager.hpp
     Utils/ESP3D.cpp

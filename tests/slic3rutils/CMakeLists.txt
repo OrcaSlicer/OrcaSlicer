@@ -10,7 +10,7 @@ add_executable(${_TEST_NAME}_tests
     test_creality_cfs_match.cpp
     test_creality_print.cpp
     test_elegoo_discovery.cpp
-    test_elegoo_printer_agent.cpp
+    test_elegoo_canvas.cpp
     test_dev_mapping.cpp
     test_dev_extruder_system.cpp
     test_device_access.cpp

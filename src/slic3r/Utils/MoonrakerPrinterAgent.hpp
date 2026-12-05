@@ -14,7 +14,6 @@
 #include <string>
 #include <thread>
 
-#include <boost/filesystem/path.hpp>
 #include <nlohmann/json.hpp>
 #include <vector>
 
@@ -25,10 +24,6 @@ class PresetBundle;
 }
 
 namespace Slic3r {
-
-// Extracts the G-code of one plate of a .gcode.3mf bundle. Without that plate's entry, a bundle holding a
-// single plate gives that plate's G-code; a bundle of several gives nothing.
-bool extract_3mf_plate_gcode(const std::string& archive_path, int plate_index, const boost::filesystem::path& gcode_path);
 
 class MoonrakerPrinterAgent : public IPrinterAgent
 {

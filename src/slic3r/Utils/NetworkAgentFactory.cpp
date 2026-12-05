@@ -10,7 +10,6 @@
 #include "slic3r/plugin/PluginManager.hpp"
 #include "slic3r/plugin/pluginTypes/printerAgent/PrinterAgentPluginCapability.hpp"
 #include "CrealityPrintAgent.hpp"
-#include "ElegooPrinterAgent.hpp"
 #include <algorithm>
 #include <boost/log/trivial.hpp>
 #include <chrono>
@@ -189,7 +188,6 @@ void NetworkAgentFactory::register_all_agents()
     register_agent<CrealityPrintAgent>();  // Must come BEFORE MoonrakerPrinterAgent —
                                             // CrealityPrintAgent extends Moonraker behaviour
                                             // for K-series boards with CFS support.
-    register_agent<ElegooPrinterAgent>();  // Must come BEFORE MoonrakerPrinterAgent, like CrealityPrintAgent.
     register_agent<MoonrakerPrinterAgent>();
 
     // Keep BBL as a built-in option. Python printer-agent plugins with the

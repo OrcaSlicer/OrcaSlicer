@@ -1,6 +1,6 @@
 #include "PrintHostDialogs.hpp"
 #include "slic3r/Utils/ElegooDiscovery.hpp"
-#include "slic3r/Utils/ElegooPrinterAgent.hpp"
+#include "slic3r/Utils/ElegooCanvas.hpp"
 #include "libslic3r/Utils.hpp"
 #include "PartPlate.hpp"
 #include "Plater.hpp"
@@ -1674,7 +1674,7 @@ void ElegooPrintHostSendDialog::init() {
     if (!bedType.empty())
         m_BedType = static_cast<BedType>(std::stoi(bedType));
 
-    const bool canvas_layout = ElegooPrinterAgent::is_supported_model(
+    const bool canvas_layout = ElegooCanvas::is_supported_model(
         wxGetApp().preset_bundle->printers.get_edited_preset().config.opt_string("printer_model"));
 
     auto* label_dir_hint = new wxStaticText(this, wxID_ANY, _L("Use forward slashes ( / ) as a directory separator if needed."));
@@ -2094,7 +2094,7 @@ void ElegooPrintHostSendDialog::load_trays(const std::string& host)
     std::string                   error;
     if (!host.empty()) {
         wxBusyCursor wait;
-        if (!ElegooPrinterAgent::query_canvas(host, trays, canvas_count, error)) {
+        if (!ElegooCanvas::query_canvas(host, trays, canvas_count, error)) {
             BOOST_LOG_TRIVIAL(warning) << "Elegoo send dialog: could not read the CANVAS of " << host << ": " << error;
             trays.clear();
         }
@@ -2281,7 +2281,7 @@ void ElegooPrintHostSendDialog::start_discovery()
                 bool configured_listed = false;
                 for (const ElegooDiscoveredPrinter& printer : printers) {
                     // The CANVAS mapping is the one of the Centauri Carbon
-                    if (!ElegooPrinterAgent::is_supported_model("Elegoo " + printer.model))
+                    if (!ElegooCanvas::is_supported_model("Elegoo " + printer.model))
                         continue;
                     m_printer_hosts.push_back(printer.ip);
                     m_printer_choice->Append(from_u8(printer.name.empty() ? printer.ip : printer.name + " (" + printer.ip + ")"));
@@ -2366,7 +2366,7 @@ std::map<std::string, std::string> ElegooPrintHostSendDialog::extendedInfo() con
         if (tray >= 0 && static_cast<size_t>(tray) < m_trays.size())
             items.push_back({m_filament_ids[tile], m_trays[tray].canvas_id, m_trays[tray].tray_id});
     }
-    const std::string slot_map = ElegooPrinterAgent::slot_map_to_json(items);
+    const std::string slot_map = ElegooCanvas::slot_map_to_json(items);
     if (!slot_map.empty())
         info["slotMap"] = slot_map;
     return info;
