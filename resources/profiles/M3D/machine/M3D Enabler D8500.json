@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "M3D Enabler D8500",
-	"model_id": "M3D_D8500",
+	"model_id": "m3d-m3d-enabler-d8500",
 	"family": "M3D",
 	"machine_tech": "FFF",
 	"nozzle_diameter": "0.4",
