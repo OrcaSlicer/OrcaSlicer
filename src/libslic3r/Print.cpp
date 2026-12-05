@@ -433,7 +433,11 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
         "use_3mf"
     };
 
-    static std::unordered_set<std::string> steps_ignore;
+    static std::unordered_set<std::string> steps_ignore = {
+        // Which printer asset packs and printer plugins the printer preset uses: no influence on slicing.
+        "printer_asset_plugins",
+        "printer_plugins",
+    };
     static const std::unordered_set<std::string> steps_exclusion_geometry = {
         "bed_exclude_area",
         "bed_exclude_volumes",
@@ -786,6 +790,8 @@ std::vector<unsigned int> Print::extruders(bool conside_custom_gcode) const
 
     if (conside_custom_gcode)
         this->append_tool_change_extruders(extruders);
+    // The supports and the brim list the object filaments again. Count each one once for the wipe tower filament.
+    sort_remove_duplicates(extruders);
     this->append_wipe_tower_extruder(extruders);
     sort_remove_duplicates(extruders);
     return extruders;
@@ -1940,7 +1946,7 @@ StringObjectException Print::check_multi_filament_valid(const Print& print)
     auto print_config = print.config();
     const std::string incompatible_temp_msg = L("Selected nozzle temperatures are incompatible. Each filament's nozzle temperature must fall within the recommended nozzle temperature range of the other filaments. Otherwise, nozzle clogging or printer damage may occur.");
     const std::string invalid_temp_range_msg = L("Invalid recommended nozzle temperature range. The lower bound must be lower than the upper bound.");
-    const std::string incompatible_temp_msg_preferences_enable = L("If you still want to print, you can enable the option in Preferences / Control / Slicing / Remove mixed temperature restriction.");
+    const std::string incompatible_temp_msg_preferences_enable = L("If you still want to print, you can enable the option in Preferences / Behaviour / Prepare / Remove mixed temperature restriction.");
     if(print_config.print_sequence == PrintSequence::ByObject) {// use ByObject valid under ByObject print sequence
         bool has_incompatible_object = false;
         bool enable_mix_printing = !print.need_check_multi_filaments_compatibility();
@@ -2152,6 +2158,24 @@ bool Print::wipe_tower_certain_before_slicing() const
     return extruders.size() > 1;
 }
 
+// Painted all over, the object prints only its painted filaments, unless the segmented region
+// max width or interlocking depth limits the paint to a band and fills the rest with its own filament.
+// Beam interlocking turns that band off.
+bool Print::append_painted_everywhere_extruders(const PrintObjectConfig &config, const ModelObject &mo, std::vector<unsigned int> &extruders)
+{
+    if (! ((config.interlocking_beam.value ||
+            (config.mmu_segmented_region_max_width.value == 0. && config.mmu_segmented_region_interlocking_depth.value == 0.)) &&
+           std::all_of(mo.volumes.begin(), mo.volumes.end(), [](const ModelVolume *volume) {
+               return !volume->is_model_part() || volume->is_mm_painted_everywhere();
+           })))
+        return false;
+    for (const ModelVolume *volume : mo.volumes)
+        if (volume->is_model_part())
+            for (size_t filament_id : volume->get_extruders_from_multi_material_painting())
+                extruders.push_back(static_cast<unsigned int>(filament_id));
+    return true;
+}
+
 StringObjectException Print::validate(std::vector<StringObjectException> *warnings, Polygons* collison_polygons, std::vector<std::pair<Polygon, float>>* height_polygons) const
 {
     auto add_warning = [warnings](StringObjectException w) {
@@ -2175,6 +2199,51 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
 
     if (extruders.empty())
         return { L("No extrusions under current settings.") };
+
+    // Orca: on a printer that addresses a filament slot as a physical tool, a used slot past the
+    // configured tool count can emit a tool the machine does not have. Warn without blocking.
+    // Bambu Lab and single-extruder multi-material printers map several filaments onto a nozzle.
+    const size_t tool_count = nozzles;
+    if (!this->is_BBL_printer() && !m_config.single_extruder_multi_material.value) {
+        // extruders includes the wipe tower. Add plate tool changes that match ToolOrdering's mode,
+        // sequence and index conditions, then expand mixed slots. Layers do not exist yet here, so
+        // a change stored above the final printed layer can still be included.
+        std::vector<unsigned int> used = extruders;
+        const unsigned int         num_filaments = unsigned(m_config.filament_diameter.size());
+        const CustomGCode::Info    custom_gcodes = m_model.get_curr_plate_custom_gcodes();
+        if (num_filaments > 1 && this->object_extruders().size() == 1 &&
+            m_config.print_sequence != PrintSequence::ByObject &&
+            custom_gcodes.mode == CustomGCode::MultiAsSingle) {
+            for (const CustomGCode::Item &item : custom_gcodes.gcodes) {
+                if (item.type != CustomGCode::ToolChange)
+                    continue;
+                // ToolOrdering uses 1-based item.extruder and clamps values above the filament
+                // count to T0; skip invalid or clamped values rather than underflowing.
+                if (item.extruder < 1 || size_t(item.extruder) > num_filaments)
+                    continue;
+                used.push_back(unsigned(item.extruder - 1));
+            }
+        }
+        used = expand_mixed_filaments(used, m_config.filament_is_mixed.values, m_config.filament_mixed_components.values);
+
+        std::vector<unsigned int> missing;
+        for (unsigned int slot : used)
+            if (slot >= tool_count)
+                missing.push_back(slot + 1);
+        std::sort(missing.begin(), missing.end());
+        missing.erase(std::unique(missing.begin(), missing.end()), missing.end());
+        if (!missing.empty()) {
+            std::string slot_list;
+            for (size_t i = 0; i < missing.size(); ++i) {
+                if (i > 0)
+                    slot_list += ", ";
+                slot_list += std::to_string(missing[i]);
+            }
+            // TRN %1% is a comma-separated list of 1-based filament slots, %2% the configured tool count.
+            warn(Slic3r::format(L("The print uses filament slots past the configured tool count (used: %1%; configured: %2%). The generated G-code may use a tool the printer does not have."),
+                               slot_list, tool_count));
+        }
+    }
 
     // A flow ratio of 0 would extrude nothing, and a nil one would write NaN extrusion lengths.
     {
@@ -2521,25 +2590,10 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
         // spiral vase cannot print.
         const auto &is_mixed = m_config.filament_is_mixed.values;
         for (const PrintObject *object : m_objects) {
-            auto used_filament_ids = object->object_extruders();
-            // Painted all over, the object prints only its painted filaments, unless the segmented region
-            // max width or interlocking depth limits the paint to a band and fills the rest with its own filament.
-            // Beam interlocking turns that band off.
-            const PrintObjectConfig &object_config = object->config();
-            const ModelVolumePtrs   &volumes       = object->model_object()->volumes;
-            if ((object_config.interlocking_beam.value ||
-                 (object_config.mmu_segmented_region_max_width.value == 0. &&
-                  object_config.mmu_segmented_region_interlocking_depth.value == 0.)) &&
-                std::all_of(volumes.begin(), volumes.end(), [](const ModelVolume *volume) {
-                    return !volume->is_model_part() || volume->is_mm_painted_everywhere();
-                })) {
-                used_filament_ids.clear();
-                for (const ModelVolume *volume : volumes)
-                    if (volume->is_model_part())
-                        for (size_t filament_id : volume->get_extruders_from_multi_material_painting())
-                            used_filament_ids.push_back(static_cast<unsigned int>(filament_id));
-                sort_remove_duplicates(used_filament_ids);
-            }
+            std::vector<unsigned int> used_filament_ids;
+            if (! append_painted_everywhere_extruders(object->config(), *object->model_object(), used_filament_ids))
+                used_filament_ids = object->object_extruders();
+            sort_remove_duplicates(used_filament_ids);
             if (used_filament_ids.size() > 1 ||
                 std::any_of(used_filament_ids.begin(), used_filament_ids.end(), [&is_mixed](unsigned int filament_id) {
                     return filament_id < is_mixed.size() && is_mixed[filament_id];
@@ -2970,34 +3024,34 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
     const ConfigOptionDef* bed_type_def = print_config_def.get("curr_bed_type");
     assert(bed_type_def != nullptr);
 
-    // ORCA: check if bed type is compatible with all selected filaments
+    // ORCA: a bed temperature of 0 marks the plate type as unsupported, but other printers also use it for an unheated bed
     if (is_BBL_printer() || m_config.support_multi_bed_types.value) {
 	    const t_config_enum_values* bed_type_keys_map = bed_type_def->enum_keys_map;
+	    const ConfigOptionInts* bed_temp_opt = m_config.option<ConfigOptionInts>(get_bed_temp_key(m_config.curr_bed_type));
 	    for (unsigned int extruder_id : extruders) {
-	        const ConfigOptionInts* bed_temp_opt = m_config.option<ConfigOptionInts>(get_bed_temp_key(m_config.curr_bed_type));
-	        for (unsigned int extruder_id : extruders) {
-	            int curr_bed_temp = bed_temp_opt->get_at(extruder_id);
-	            if (curr_bed_temp == 0 && bed_type_keys_map != nullptr) {
-	                std::string bed_type_name;
-	                for (auto item : *bed_type_keys_map) {
-	                    if (item.second == m_config.curr_bed_type) {
-	                        bed_type_name = item.first;
-	                        break;
-	                    }
+	        int curr_bed_temp = bed_temp_opt->get_at(extruder_id);
+	        if (curr_bed_temp == 0 && bed_type_keys_map != nullptr) {
+	            std::string bed_type_name;
+	            for (auto item : *bed_type_keys_map) {
+	                if (item.second == m_config.curr_bed_type) {
+	                    bed_type_name = item.first;
+	                    break;
 	                }
+	            }
 
-	                StringObjectException except;
-	                except.string = Slic3r::format(L("Plate %d: %s does not support filament %s"), this->get_plate_index() + 1, L(bed_type_name), extruder_id + 1);
-	                except.string += "\n";
-	                except.type   = STRING_EXCEPT_FILAMENT_NOT_MATCH_BED_TYPE;
-	                except.params.push_back(std::to_string(this->get_plate_index() + 1));
-	                except.params.push_back(L(bed_type_name));
-	                except.params.push_back(std::to_string(extruder_id+1));
-	                except.object = nullptr;
+	            StringObjectException except;
+	            except.string = Slic3r::format(L("Plate %d: %s does not support filament %s"), this->get_plate_index() + 1, L(bed_type_name), extruder_id + 1);
+	            except.string += "\n";
+	            except.type   = STRING_EXCEPT_FILAMENT_NOT_MATCH_BED_TYPE;
+	            except.params.push_back(std::to_string(this->get_plate_index() + 1));
+	            except.params.push_back(L(bed_type_name));
+	            except.params.push_back(std::to_string(extruder_id+1));
+	            except.object = nullptr;
+	            if (is_BBL_printer())
 	                return except;
-	           }
-            }
-        }
+	            add_warning(std::move(except));
+	        }
+	    }
     }
 
     // check if print speed/accel/jerk is higher than the maximum speed of the printer
@@ -3396,12 +3450,16 @@ BoundingBox PrintObject::get_first_layer_bbox(float& a, float& layer_height, std
     if (layer_count() > 0) {
         auto layer = get_layer(0);
         layer_height = layer->height;
-        // only work for object with single instance
-        auto shift = instances()[0].shift_without_plate_offset();
-        for (auto bb : layer->lslices_bboxes)
-        {
-            bb.translate(shift.x(), shift.y());
-            bbox.merge(bb);
+        // Instances share the same slices, but have different positions on the plate.
+        BoundingBox layer_bbox;
+        for (const auto &bb : layer->lslices_bboxes)
+            layer_bbox.merge(bb);
+        if (layer_bbox.defined) {
+            for (const auto &instance : instances()) {
+                BoundingBox bb = layer_bbox;
+                bb.translate(instance.shift_without_plate_offset());
+                bbox.merge(bb);
+            }
         }
         for (auto slice : layer->lslices) {
             a += area(slice);
@@ -5849,7 +5907,7 @@ void Print::_make_wipe_tower()
                                          config().wipe_tower_wall_type.value == WipeTowerWallType::wtwRib,
                                          wipe_tower.get_rib_width(), wipe_tower.get_rib_length(),
                                          config().wipe_tower_fillet_wall.value, cone_angle);
-        const Vec3d origin                      = Vec3d::Zero();
+        const Vec3d origin                      = this->get_plate_origin();
         // FakeWipeTower::pos is a bed-frame translation applied after rotation
         // (getFakeExtrusionPathsFromWipeTower2 rotates about the local origin), so the
         // tower-local rib offset must be rotated into the bed frame first.

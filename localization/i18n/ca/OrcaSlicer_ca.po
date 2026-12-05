@@ -15718,8 +15718,8 @@ msgid "Invalid recommended nozzle temperature range. The lower bound must be low
 msgstr "Rang de temperatura de broquet recomanat no vàlid. El límit inferior ha de ser més baix que el superior."
 
 # AI Translated
-msgid "If you still want to print, you can enable the option in Preferences / Control / Slicing / Remove mixed temperature restriction."
-msgstr "Si tot i així voleu imprimir, podeu activar l'opció a Preferències / Control / Laminat / Eliminar la restricció de temperatures mixtes."
+msgid "If you still want to print, you can enable the option in Preferences / Behaviour / Prepare / Remove mixed temperature restriction."
+msgstr "Si tot i així voleu imprimir, podeu activar l'opció a Preferències / Comportament / Preparació / Elimina la restricció de temperatures barrejades."
 
 msgid "No extrusions under current settings."
 msgstr "No hi ha extrusions a la configuració actual."

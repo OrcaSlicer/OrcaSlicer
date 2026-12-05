@@ -16643,8 +16643,8 @@ msgid "Invalid recommended nozzle temperature range. The lower bound must be low
 msgstr "Ongeldig aanbevolen mondstuktemperatuurbereik. De ondergrens moet lager zijn dan de bovengrens."
 
 # AI Translated
-msgid "If you still want to print, you can enable the option in Preferences / Control / Slicing / Remove mixed temperature restriction."
-msgstr "Als u toch wilt printen, kunt u de optie inschakelen via Voorkeuren / Besturing / Slicen / Beperking op gemengde temperaturen opheffen."
+msgid "If you still want to print, you can enable the option in Preferences / Behaviour / Prepare / Remove mixed temperature restriction."
+msgstr "Als u toch wilt printen, kunt u de optie inschakelen via Voorkeuren / Gedrag / Voorbereiden / Beperking op gemengde temperaturen opheffen."
 
 msgid "No extrusions under current settings."
 msgstr "Geen extrusion onder de huidige instellingen"

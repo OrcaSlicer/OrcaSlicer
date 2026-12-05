@@ -14637,8 +14637,8 @@ msgstr "As temperaturas dos bicos selecionadas são incompatíveis. A temperatur
 msgid "Invalid recommended nozzle temperature range. The lower bound must be lower than the upper bound."
 msgstr "Faixa de temperatura do bico recomendada inválida. O limite inferior deve ser menor que o limite superior."
 
-msgid "If you still want to print, you can enable the option in Preferences / Control / Slicing / Remove mixed temperature restriction."
-msgstr "Se ainda assim desejar imprimir, você pode ativar a opção em Preferências / Controle / Fatiamento / Remover restrição de temperatura mista."
+msgid "If you still want to print, you can enable the option in Preferences / Behaviour / Prepare / Remove mixed temperature restriction."
+msgstr "Se ainda assim desejar imprimir, você pode ativar a opção em Preferências / Comportamento / Preparar / Remover restrição de temperatura mista."
 
 msgid "No extrusions under current settings."
 msgstr "Nenhuma extrusão com as configurações atuais."
