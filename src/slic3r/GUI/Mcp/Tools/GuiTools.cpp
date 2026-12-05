@@ -17,6 +17,7 @@
 #include "slic3r/GUI/CommandTypes.hpp"
 #include "slic3r/GUI/Gizmos/GLGizmosManager.hpp"
 #include "slic3r/GUI/Gizmos/GLGizmoSVG.hpp"
+#include "slic3r/GUI/Gizmos/GLGizmoShadowBox.hpp"
 #include "slic3r/GUI/Gizmos/GLGizmoTextureDisplacement.hpp"
 #include "slic3r/GUI/GLCanvas3D.hpp"
 #include "slic3r/GUI/GUI.hpp"
@@ -1472,9 +1473,10 @@ void register_gui_tools(CommandCatalog& catalog)
         "Do what a file picker inside the open gizmo does, with a path instead of its dialog: `svg_change` loads another SVG "
         "file into the SVG part being edited, `svg_save_as` writes that part's SVG to a new file (an existing one only with "
         "overwrite), `texture_import` imports a height-map image into the texture library and puts it on Texture "
-        "Displacement's active layer. To add an SVG part, use `object_add_svg` with a path. Gizmos open with "
+        "Displacement's active layer, `shadow_box_picture` gives the Shadow Box gizmo its picture (SVG, PNG, JPG or BMP), which "
+        "puts the lamp on the plate or rebuilds the one being edited. To add an SVG part, use `object_add_svg` with a path. Gizmos open with "
         "`widget_click {target: {gizmo: name}}`, and their panels take `widget_set_value` / `widget_click` on the ImGui items `widget_list` lists.",
-        object_schema({{"action", enum_prop({"svg_change", "svg_save_as", "texture_import"}, "What to do.")},
+        object_schema({{"action", enum_prop({"svg_change", "svg_save_as", "texture_import", "shadow_box_picture"}, "What to do.")},
                        {"path", prop("string", "Absolute path of the file to read or write.")},
                        {"overwrite", prop("boolean", "`svg_save_as`: replace an existing file.")}},
                       {"action", "path"}),
@@ -1485,10 +1487,12 @@ void register_gui_tools(CommandCatalog& catalog)
                 if (canvas == nullptr)
                     throw ToolFailure("No 3D view is shown");
                 GLGizmosManager&                 gizmos = canvas->get_gizmos_manager();
-                const GLGizmosManager::EType     needed = action == "texture_import" ? GLGizmosManager::TextureDisplacement : GLGizmosManager::Svg;
+                const GLGizmosManager::EType     needed = action == "texture_import" ? GLGizmosManager::TextureDisplacement :
+                                                          action == "shadow_box_picture" ? GLGizmosManager::ShadowBox : GLGizmosManager::Svg;
                 if (gizmos.get_current_type() != needed)
                     throw ToolFailure(needed == GLGizmosManager::Svg ? "Open the SVG gizmo on an SVG part first" :
-                                                                       "Open the Texture displacement gizmo first");
+                                      needed == GLGizmosManager::ShadowBox ? "Open the Shadow Box gizmo first" :
+                                                                             "Open the Texture displacement gizmo first");
                 std::string err;
                 const auto  path = action == "svg_save_as" ? resolve_output_path(arg_string(args, "path"), arg_bool(args, "overwrite", false), err) :
                                                              resolve_input_path(arg_string(args, "path"), err);
@@ -1499,6 +1503,11 @@ void register_gui_tools(CommandCatalog& catalog)
                     if (!dynamic_cast<GLGizmoTextureDisplacement*>(gizmos.get_current())->import_texture(file, err))
                         throw ToolFailure(err);
                     return {{"imported", file}};
+                }
+                if (action == "shadow_box_picture") {
+                    if (!dynamic_cast<GLGizmoShadowBox*>(gizmos.get_current())->load_picture_file(file, err))
+                        throw ToolFailure(err);
+                    return {{"picture", file}};
                 }
                 auto* svg = dynamic_cast<GLGizmoSVG*>(gizmos.get_current());
                 if (action == "svg_change") {

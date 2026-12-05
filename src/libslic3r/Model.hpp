@@ -1051,6 +1051,11 @@ public:
     // Contain 2d information about embossed shape to be editabled
     std::optional<EmbossShape> emboss_shape; 
 
+    // Set on the parts of a shadow lamp, which the Shadow lamp gizmo generates and replaces: on the
+    // walls it is the design the lamp was made from (see ShadowBox::design_to_text()), on its other
+    // parts a word that names the part. Empty on every other volume.
+    std::string shadow_lamp;
+
     // A parent object owning this modifier volume.
     ModelObject*        get_object() const { return this->object; }
     ModelVolumeType     type() const { return m_type; }
@@ -1310,7 +1315,8 @@ private:
         texture_displacement_layers(other.texture_displacement_layers),
         texture_displacement_options(other.texture_displacement_options),
         texture_uv(other.texture_uv),
-        cut_info(other.cut_info), text_configuration(other.text_configuration), emboss_shape(other.emboss_shape)
+        cut_info(other.cut_info), text_configuration(other.text_configuration), emboss_shape(other.emboss_shape),
+        shadow_lamp(other.shadow_lamp)
     {
 		assert(this->id().valid());
         assert(this->config.id().valid());
@@ -1417,6 +1423,7 @@ private:
         cereal::load_by_value(ar, config);
         cereal::load(ar, text_configuration);
         cereal::load(ar, emboss_shape);
+        ar(shadow_lamp);
 		assert(m_mesh);
 		if (has_convex_hull) {
 			cereal::load_optional(ar, m_convex_hull);
@@ -1443,6 +1450,7 @@ private:
         cereal::save_by_value(ar, config);
         cereal::save(ar, text_configuration);
         cereal::save(ar, emboss_shape);
+        ar(shadow_lamp);
 		if (has_convex_hull)
 			cereal::save_optional(ar, m_convex_hull);
 	}
