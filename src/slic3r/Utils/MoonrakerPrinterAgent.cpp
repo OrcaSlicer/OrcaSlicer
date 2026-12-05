@@ -1035,6 +1035,133 @@ bool MoonrakerPrinterAgent::fetch_moonraker_filament_data(std::vector<AmsTrayDat
     trays.clear();
     max_lane_index = 0;
 
+
+    auto* bundle = GUI::wxGetApp().preset_bundle;
+    std::map<std::string, std::string> spool_setting_cache;
+
+    // Accept only positive integer Spoolman IDs from AFC lane_data.
+    auto get_lane_spool_id = [](const nlohmann::json& lane_obj) -> std::string {
+        auto it = lane_obj.find("spool_id");
+        if (it == lane_obj.end() || it->is_null())
+            return "";
+
+        std::string id;
+        if (it->is_string()) {
+            id = it->get<std::string>();
+        } else if (it->is_number_unsigned()) {
+            const auto number = it->get<std::uint64_t>();
+            if (number == 0)
+                return "";
+            id = std::to_string(number);
+        } else if (it->is_number_integer()) {
+            const auto number = it->get<std::int64_t>();
+            if (number <= 0)
+                return "";
+            id = std::to_string(number);
+        } else {
+            return "";
+        }
+
+        boost::trim(id);
+        if (id.empty()
+            || id.find_first_not_of("0123456789") != std::string::npos
+            || id.find_first_not_of('0') == std::string::npos)
+            return "";
+
+        return id;
+    };
+
+    // Match the visible, compatible preset by its own setting_id.
+    auto has_visible_base_preset = [&](const std::string& setting_id) -> bool {
+        if (!bundle || setting_id.empty())
+            return false;
+
+        for (const auto& preset : bundle->filaments.get_presets()) {
+            if (preset.is_visible && preset.is_compatible
+                && preset.setting_id == setting_id)
+                return true;
+        }
+        return false;
+    };
+
+    // Resolve an AFC spool through Moonraker's configured Spoolman proxy.
+    // Cache both successful and unsuccessful lookups for this synchronization.
+    auto fetch_spool_setting_id = [&](const std::string& spool_id) -> std::string {
+        if (spool_id.empty())
+            return "";
+
+        auto cached = spool_setting_cache.find(spool_id);
+        if (cached != spool_setting_cache.end())
+            return cached->second;
+
+        std::string setting_id;
+        std::string proxy_body;
+        bool proxy_success = false;
+
+        nlohmann::json proxy_request = {
+            {"request_method", "GET"},
+            {"path", "/v1/spool/" + spool_id},
+            {"use_v2_response", true}
+        };
+
+        auto proxy_http = Http::post(join_url(device_info.base_url, "/server/spoolman/proxy"));
+        if (!device_info.api_key.empty())
+            proxy_http.header("X-Api-Key", device_info.api_key);
+
+        proxy_http.header("Content-Type", "application/json")
+            .set_post_body(proxy_request.dump())
+            .timeout_connect(3)
+            .timeout_max(5)
+            .on_complete([&](std::string body, unsigned status) {
+                if (status == 200) {
+                    proxy_body = std::move(body);
+                    proxy_success = true;
+                }
+            })
+            .on_error([&](std::string, std::string, unsigned) {
+                // Spoolman lookup failure must not interrupt lane synchronization.
+            })
+            .perform_sync();
+
+        if (proxy_success) {
+            auto response_json = nlohmann::json::parse(proxy_body, nullptr, false, true);
+
+            if (!response_json.is_discarded() && response_json.is_object()) {
+                auto result_it = response_json.find("result");
+                if (result_it != response_json.end() && result_it->is_object()) {
+                    auto response_it = result_it->find("response");
+                    if (response_it != result_it->end() && response_it->is_object()) {
+                        auto filament_it = response_it->find("filament");
+                        if (filament_it != response_it->end() && filament_it->is_object()) {
+                            auto extra_it = filament_it->find("extra");
+                            if (extra_it != filament_it->end() && extra_it->is_object()) {
+                                auto setting_it = extra_it->find("setting_id");
+                                if (setting_it != extra_it->end() && setting_it->is_string()) {
+                                    setting_id = setting_it->get<std::string>();
+                                    boost::trim(setting_id);
+
+                                    // Some Spoolman records contain literal quote characters.
+                                    if (setting_id.size() >= 2
+                                        && setting_id.front() == '"'
+                                        && setting_id.back() == '"') {
+                                        setting_id = setting_id.substr(1, setting_id.size() - 2);
+                                        boost::trim(setting_id);
+                                    }
+
+                                    if (!has_visible_base_preset(setting_id))
+                                        setting_id.clear();
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        spool_setting_cache.emplace(spool_id, setting_id);
+        return setting_id;
+    };
+
     for (const auto& [lane_key, lane_obj] : value.items()) {
         if (!lane_obj.is_object()) {
             continue;
@@ -1062,11 +1189,15 @@ bool MoonrakerPrinterAgent::fetch_moonraker_filament_data(std::vector<AmsTrayDat
         tray.bed_temp = safe_json_int(lane_obj, "bed_temp");
         tray.nozzle_temp = safe_json_int(lane_obj, "nozzle_temp");
         tray.has_filament = !tray.tray_type.empty();
-        // A lane's filament_id goes to AMS sync as the tray id, which matches it like a Bambu tray's
-        // and falls back to the material type when no compatible preset carries it. Only a string
-        // counts: Happy Hare writes Spoolman's numeric filament record id under the same key.
-        tray.tray_info_idx = safe_json_string(lane_obj, "filament_id");
-        auto* bundle = GUI::wxGetApp().preset_bundle;
+        // Prefer the preset linked to this AFC lane's physical Spoolman spool.
+        const std::string spool_id = get_lane_spool_id(lane_obj);
+        tray.tray_info_idx = fetch_spool_setting_id(spool_id);
+
+        // Preserve the existing filament_id fallback for other Moonraker setups.
+        if (tray.tray_info_idx.empty())
+            tray.tray_info_idx = safe_json_string(lane_obj, "filament_id");
+
+        // Keep the 2.5.1 material-specific and generic fallbacks.
         if (tray.tray_info_idx.empty() && bundle)
             tray.tray_info_idx = bundle->filaments.filament_id_by_type(tray.tray_type);
         if (tray.tray_info_idx.empty())
