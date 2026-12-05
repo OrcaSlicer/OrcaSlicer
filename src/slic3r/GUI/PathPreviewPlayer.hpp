@@ -91,6 +91,9 @@ private:
     PathPreviewPlayback m_playback;
     // How the camera moves while playing; all off unless the user turns a motion on.
     PathPreviewCameraMotion m_camera_motion;
+    // The layer height the camera has followed to while playing; set from the layer shown on the first step
+    // and cleared whenever playback stops, so each play follows from where the user framed the view.
+    std::optional<double> m_followed_z;
     // Where playback is, unrounded: the moves slider only holds whole moves.
     PathPreviewPosition m_position;
     // What playback last set the sliders to. When they no longer match, the user moved a slider, and

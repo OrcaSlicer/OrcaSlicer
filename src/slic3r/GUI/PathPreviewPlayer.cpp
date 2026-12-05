@@ -59,6 +59,7 @@ constexpr const char* ModeMoves  = "moves";
 constexpr const char* ModeLayers = "layers";
 constexpr const char* CameraOrbitKey      = "path_preview_camera_orbit";
 constexpr const char* CameraOrbitSpeedKey = "path_preview_camera_orbit_speed";
+constexpr const char* CameraFollowKey     = "path_preview_camera_follow_layer";
 
 using OrbitSpeed = PathPreviewCameraMotion::OrbitSpeed;
 
@@ -137,6 +138,7 @@ void PathPreviewPlayer::load_settings()
     for (OrbitSpeed speed : {OrbitSpeed::Slow, OrbitSpeed::Normal, OrbitSpeed::Fast})
         if (orbit_speed == orbit_speed_key(speed))
             m_camera_motion.orbit_speed = speed;
+    m_camera_motion.follow_layer = config->get(CameraFollowKey) == "1";
 }
 
 void PathPreviewPlayer::save_settings() const
@@ -148,6 +150,7 @@ void PathPreviewPlayer::save_settings() const
     config->set(SpeedKey, speed_label(m_playback.speed()));
     config->set(CameraOrbitKey, m_camera_motion.orbit ? "1" : "0");
     config->set(CameraOrbitSpeedKey, orbit_speed_key(m_camera_motion.orbit_speed));
+    config->set(CameraFollowKey, m_camera_motion.follow_layer ? "1" : "0");
 }
 
 PathPreviewPlayer::~PathPreviewPlayer() { m_timer.Stop(); }
@@ -205,8 +208,8 @@ bool PathPreviewPlayer::advance(double dt)
     const PathPreviewPosition next = m_playback.advance(m_position, viewer.get_layers_slider()->GetMaxValue(), dt);
     m_position                     = next;
     const SliderValues before      = slider_values();
-    move_camera(dt);
     show(next);
+    move_camera(dt);
     if (!is_playing())
         stop_timer();
     return slider_values() != before;
@@ -510,6 +513,12 @@ bool PathPreviewPlayer::render_camera_menu()
     orbit_speed_item(_u8L("Normal orbit"), OrbitSpeed::Normal);
     orbit_speed_item(_u8L("Fast orbit"), OrbitSpeed::Fast);
 
+    ImGui::Separator();
+    if (menu_choice(_u8L("Follow the current layer"), m_camera_motion.follow_layer)) {
+        m_camera_motion.follow_layer = !m_camera_motion.follow_layer;
+        changed                      = true;
+    }
+
     end_menu();
     return changed;
 }
@@ -518,10 +527,23 @@ void PathPreviewPlayer::move_camera(double dt)
 {
     if (!m_camera_motion.any())
         return;
-    const PathPreviewCameraMotion::Step step = m_camera_motion.step({dt, m_playback.speed()});
-    // The plater's camera is the one the canvases draw with. The canvas redraws for the sliders playback
-    // moves on the same step, so the camera only needs moving.
-    wxGetApp().plater()->get_camera().rotate_on_sphere(step.azimuth, 0.0, true);
+    // The plater's camera is the one the canvases draw with. This runs after the step has moved the sliders,
+    // so the layer is the one now shown, and the canvas already redraws for them.
+    Camera& camera = wxGetApp().plater()->get_camera();
+
+    PathPreviewCameraMotion::Input in;
+    in.dt             = dt;
+    in.playback_speed = m_playback.speed();
+    in.layer_z        = m_canvas.get_gcode_viewer().get_layers_slider()->GetHigherValueD();
+    if (!m_followed_z)
+        m_followed_z = in.layer_z;
+    in.followed_z                            = *m_followed_z;
+    const PathPreviewCameraMotion::Step step = m_camera_motion.step(in);
+    *m_followed_z += step.target_dz;
+
+    camera.rotate_on_sphere(step.azimuth, 0.0, true);
+    if (step.target_dz != 0.0)
+        camera.set_target(camera.get_target() + Vec3d(0.0, 0.0, step.target_dz));
 }
 
 void PathPreviewPlayer::on_timer()
@@ -537,6 +559,9 @@ void PathPreviewPlayer::stop_timer()
     if (m_timer.IsRunning())
         m_timer.Stop();
     m_shown.reset();
+    // Every stop, paused or at the end, clears the camera's follow anchor, so the next play follows from the
+    // layer it starts on.
+    m_followed_z.reset();
 }
 
 } // namespace GUI

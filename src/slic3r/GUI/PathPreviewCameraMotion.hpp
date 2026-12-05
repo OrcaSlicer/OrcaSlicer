@@ -21,7 +21,15 @@ public:
     bool       orbit       = false;
     OrbitSpeed orbit_speed = OrbitSpeed::Normal;
 
-    bool any() const { return orbit; }
+    // Raises and lowers the camera with the layer being shown, so it keeps up with the print as it builds.
+    // It follows the layer's climb, not its height: what the camera looks at is a point on its line of
+    // sight, not on the print, so the view the user framed is kept and carried up with the layers.
+    bool follow_layer = false;
+    // How quickly the camera catches up with a new layer: it covers about two thirds of the way in this time,
+    // so stepping a layer at a time glides instead of jumping.
+    static constexpr double FollowSeconds = 0.3;
+
+    bool any() const { return orbit || follow_layer; }
 
     // What a playback step knows. Each motion reads only what it needs, so a new motion adds its inputs here
     // without changing how the others are called.
@@ -29,6 +37,8 @@ public:
     {
         double dt             = 0.0; // seconds the step took
         double playback_speed = 1.0; // 1 for 1x
+        double followed_z     = 0.0; // layer height the camera has followed to so far, in mm
+        double layer_z        = 0.0; // top of the layer being shown, in mm
     };
 
     // What one playback step moves the camera by.
@@ -36,6 +46,8 @@ public:
     {
         // Radians around the vertical axis, counter-clockwise seen from above.
         double azimuth = 0.0;
+        // Millimetres to raise the camera, and what it looks at with it. The caller adds it to followed_z too.
+        double target_dz = 0.0;
     };
     Step step(const Input& in) const;
 };

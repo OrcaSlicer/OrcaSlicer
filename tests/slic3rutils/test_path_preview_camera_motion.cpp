@@ -6,6 +6,8 @@
 #include "slic3r/GUI/PathPreviewCameraMotion.hpp"
 #include "libslic3r/Geometry.hpp"
 
+#include <cmath>
+
 using namespace Slic3r::GUI;
 using Catch::Matchers::WithinAbs;
 using Slic3r::Geometry::deg2rad;
@@ -58,4 +60,51 @@ TEST_CASE("A step that takes no time or plays at no speed does not move the came
     CHECK_THAT(motion.step({0.0, 1.0}).azimuth, WithinAbs(0.0, eps));
     CHECK_THAT(motion.step({-1.0, 1.0}).azimuth, WithinAbs(0.0, eps));
     CHECK_THAT(motion.step({1.0, 0.0}).azimuth, WithinAbs(0.0, eps));
+}
+
+TEST_CASE("Following the layer moves the camera by the layer's climb", "[PathPreviewCameraMotion]")
+{
+    PathPreviewCameraMotion motion;
+    motion.follow_layer = true;
+    CHECK(motion.any());
+
+    PathPreviewCameraMotion::Input in;
+    in.dt       = 0.1;
+    in.followed_z = 10.0;
+    in.layer_z  = GENERATE(2.0, 30.0);
+    const double dz = motion.step(in).target_dz;
+    // Towards the layer, and never past it.
+    CHECK(dz * (in.layer_z - in.followed_z) > 0.0);
+    CHECK(std::abs(dz) < std::abs(in.layer_z - in.followed_z));
+}
+
+TEST_CASE("Following the layer closes the gap at the same rate however the steps fall", "[PathPreviewCameraMotion]")
+{
+    PathPreviewCameraMotion motion;
+    motion.follow_layer = true;
+
+    // One step of 0.3 s and three of 0.1 s end up at the same height.
+    PathPreviewCameraMotion::Input in;
+    in.layer_z         = 20.0;
+    in.dt              = 0.3;
+    const double whole = in.followed_z + motion.step(in).target_dz;
+
+    double z = 0.0;
+    in.dt    = 0.1;
+    for (int i = 0; i < 3; ++i) {
+        in.followed_z = z;
+        z += motion.step(in).target_dz;
+    }
+    CHECK_THAT(z, WithinAbs(whole, 1e-9));
+    // After FollowSeconds about two thirds of the gap is closed.
+    CHECK_THAT(whole, WithinAbs(20.0 * (1.0 - std::exp(-1.0)), 1e-9));
+}
+
+TEST_CASE("Without following the layer the camera's height stays put", "[PathPreviewCameraMotion]")
+{
+    PathPreviewCameraMotion        motion;
+    PathPreviewCameraMotion::Input in;
+    in.dt      = 1.0;
+    in.layer_z = 50.0;
+    CHECK_THAT(motion.step(in).target_dz, WithinAbs(0.0, eps));
 }
