@@ -1686,19 +1686,21 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
     // Grab the lock for the Print / PrintObject milestones.
 	std::scoped_lock<std::mutex> lock(this->state_mutex());
 
-    // The device-owned AMS inventory only feeds filament grouping, so a changed payload invalidates
-    // the grouping steps.
+    // The device-owned AMS inventory and filament switcher state feed filament grouping, so a change
+    // to either invalidates the grouping steps.
+    bool device_state_changed = std::find(full_config_diff.begin(), full_config_diff.end(), "has_filament_switcher") != full_config_diff.end();
     if (m_extruder_filament_info_pending) {
-        if (FilamentGroupUtils::machine_filaments_changed(m_extruder_filament_info, m_pending_extruder_filament_info)) {
-            // Both steps are attempted on purpose, and the status escalates only when one was actually
-            // taken back, so a print that is already invalid stays UNCHANGED.
-            const bool wipe_tower_invalidated = this->invalidate_step(psWipeTower);
-            const bool skirt_brim_invalidated = this->invalidate_step(psSkirtBrim);
-            if (wipe_tower_invalidated || skirt_brim_invalidated)
-                update_apply_status(true);
-        }
+        device_state_changed |= FilamentGroupUtils::machine_filaments_changed(m_extruder_filament_info, m_pending_extruder_filament_info);
         m_extruder_filament_info = std::move(m_pending_extruder_filament_info);
         m_extruder_filament_info_pending = false;
+    }
+    if (device_state_changed) {
+        // Both steps are attempted on purpose, and the status escalates only when one was actually
+        // taken back, so a print that is already invalid stays UNCHANGED.
+        const bool wipe_tower_invalidated = this->invalidate_step(psWipeTower);
+        const bool skirt_brim_invalidated = this->invalidate_step(psSkirtBrim);
+        if (wipe_tower_invalidated || skirt_brim_invalidated)
+            update_apply_status(true);
     }
 
     // The following call may stop the background processing.

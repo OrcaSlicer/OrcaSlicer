@@ -4052,6 +4052,25 @@ TEST_CASE("A changed AMS filament inventory invalidates the grouping steps", "[P
     CHECK(print.get_extruder_filament_info().empty());
 }
 
+TEST_CASE("A changed filament switcher state invalidates the grouping steps", "[Print][MultiNozzle][Regression]")
+{
+    DynamicPrintConfig config = machine_inventory_config();
+    Print               print;
+    Model               model;
+    init_print({ cube(20) }, print, model, config);
+    REQUIRE(print.config().nozzle_diameter.size() == 2);
+
+    print.is_BBL_printer() = true;
+    print.process();
+    REQUIRE(print.is_step_done(psWipeTower));
+    REQUIRE(print.is_step_done(psSkirtBrim));
+
+    config.set_key_value("has_filament_switcher", new ConfigOptionBool(true));
+    CHECK(print.apply(model, config) == PrintBase::APPLY_STATUS_INVALIDATED);
+    CHECK_FALSE(print.is_step_done(psWipeTower));
+    CHECK_FALSE(print.is_step_done(psSkirtBrim));
+}
+
 TEST_CASE("Print validation warns about crossing sparse infill walls of more than 3 lines", "[Print]")
 {
     const auto [pattern, strategy, lines, warned] = GENERATE(table<std::string, std::string, int, bool>({
