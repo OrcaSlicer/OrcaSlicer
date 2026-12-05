@@ -36,13 +36,19 @@ public:
     // Advances playback by `dt` seconds and moves the sliders there. Returns whether a slider moved.
     bool advance(double dt);
 
-    // Draws the play/pause button just left of the moves slider, styled to match it. Call it in the ImGui
-    // frame, after the sliders, so it lines up with where the moves slider was drawn this frame.
+    // Draws the play/pause button just left of the moves slider, styled to match it, and the speed and mode
+    // menu it opens on a right-click. Call it in the ImGui frame, after the sliders, so it lines up with
+    // where the moves slider was drawn this frame.
     void render();
 
 private:
     // The round button with a play or pause sign. Returns whether it was clicked.
     bool render_button(float diameter);
+    // The right-click menu: how playback steps (move by move or layer by layer) and how fast.
+    void render_menu(float scale);
+    // The speed and mode are kept in the app config, so playback runs the same way the next time.
+    void load_settings();
+    void save_settings() const;
 
     struct SliderValues
     {

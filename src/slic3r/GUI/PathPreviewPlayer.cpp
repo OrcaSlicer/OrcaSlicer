@@ -6,11 +6,14 @@
 #include "I18N.hpp"
 #include "IMSlider.hpp"
 #include "ImGuiWrapper.hpp"
+#include "libslic3r/AppConfig.hpp"
 
 #include <imgui/imgui.h>
+#include <imgui/imgui_internal.h>
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <string>
 
 namespace Slic3r {
@@ -28,6 +31,22 @@ constexpr double MaxStepSeconds = 0.1;
 constexpr float ButtonToRail = 1.25f;
 constexpr float GapToRail    = 0.4f;
 
+constexpr const char* MenuPopupId = "path_preview_player_menu";
+
+// App config keys and the values the mode is saved as.
+constexpr const char* SpeedKey   = "path_preview_speed";
+constexpr const char* ModeKey    = "path_preview_mode";
+constexpr const char* ModeMoves  = "moves";
+constexpr const char* ModeLayers = "layers";
+
+// A speed as the menu shows it and as it is saved: "0.25x", "1x", "16x".
+std::string speed_label(double speed)
+{
+    char buf[16];
+    std::snprintf(buf, sizeof(buf), "%gx", speed);
+    return buf;
+}
+
 // The moves slider's tooltip look (IMSlider::show_tooltip), so the button's tooltip matches it.
 void slider_tooltip(const std::string& text, float scale)
 {
@@ -42,11 +61,52 @@ void slider_tooltip(const std::string& text, float scale)
     ImGui::PopStyleColor(3);
     ImGui::PopStyleVar(2);
 }
+
+// A menu item that can be the current choice, marked with a check mark. menu_item_with_icon() lays out a
+// column for that mark on the right but does not draw it in a vertical menu, so it is drawn here, in the
+// accent colour, or in white over the accent-coloured hover. Returns whether the item was clicked.
+bool menu_choice(const std::string& label, bool current)
+{
+    bool       hovered = false;
+    const bool clicked = menu_item_with_icon(label.c_str(), "", ImVec2(0, 0), 0, false, true, &hovered);
+    if (current) {
+        const float  font = ImGui::GetFontSize();
+        const ImVec2 max  = ImGui::GetItemRectMax();
+        const ImVec2 min  = ImGui::GetItemRectMin();
+        const ImU32  col  = hovered ? IM_COL32_WHITE : ImGui::GetColorU32(ImGuiWrapper::COL_ORCA);
+        ImGui::RenderCheckMark(ImGui::GetWindowDrawList(), ImVec2(max.x - 0.9f * font, 0.5f * (min.y + max.y) - 0.3f * font), col,
+                               0.6f * font);
+    }
+    return clicked;
+}
 } // namespace
 
 PathPreviewPlayer::PathPreviewPlayer(GLCanvas3D& canvas) : m_canvas(canvas)
 {
     m_timer.Bind(wxEVT_TIMER, [this](wxTimerEvent&) { on_timer(); });
+    load_settings();
+}
+
+void PathPreviewPlayer::load_settings()
+{
+    const AppConfig* config = wxGetApp().app_config;
+    if (config == nullptr)
+        return;
+    m_playback.set_mode(config->get(ModeKey) == ModeLayers ? PathPreviewPlayback::Mode::Layers : PathPreviewPlayback::Mode::Moves);
+    // Only the offered speeds are taken, so a hand-edited or stale value falls back to the default.
+    const std::string saved = config->get(SpeedKey);
+    for (double speed : PathPreviewPlayback::speeds())
+        if (saved == speed_label(speed))
+            m_playback.set_speed(speed);
+}
+
+void PathPreviewPlayer::save_settings() const
+{
+    AppConfig* config = wxGetApp().app_config;
+    if (config == nullptr)
+        return;
+    config->set(ModeKey, m_playback.mode() == PathPreviewPlayback::Mode::Layers ? ModeLayers : ModeMoves);
+    config->set(SpeedKey, speed_label(m_playback.speed()));
 }
 
 PathPreviewPlayer::~PathPreviewPlayer() { m_timer.Stop(); }
@@ -175,8 +235,12 @@ void PathPreviewPlayer::render()
                                                         ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize);
     if (render_button(diameter))
         toggle_play();
-    if (ImGui::IsItemHovered())
-        slider_tooltip(is_playing() ? _u8L("Pause") : _u8L("Play toolpaths"), moves->m_scale);
+    if (ImGui::IsItemClicked(ImGuiMouseButton_Right))
+        ImGui::OpenPopup(MenuPopupId);
+    // No tooltip while the menu is open: it would cover the menu.
+    if (ImGui::IsItemHovered() && !ImGui::IsPopupOpen(MenuPopupId))
+        slider_tooltip(is_playing() ? _u8L_CONTEXT("Pause", "Toolpath playback") : _u8L("Play toolpaths (right-click for speed)"), moves->m_scale);
+    render_menu(moves->m_scale);
     imgui.end();
     ImGui::PopStyleColor();
     ImGui::PopStyleVar(3);
@@ -214,6 +278,41 @@ bool PathPreviewPlayer::render_button(float diameter)
                                      ImVec2(center.x + s + nudge, center.y), accent);
     }
     return clicked;
+}
+
+void PathPreviewPlayer::render_menu(float scale)
+{
+    // The moves slider's own menu style (IMSlider::render_menu), so both read as one control.
+    ImGuiWrapper::push_menu_style(scale);
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 4.0f * scale);
+    if (ImGui::BeginPopup(MenuPopupId, ImGuiWindowFlags_NoMove)) {
+        using Mode    = PathPreviewPlayback::Mode;
+        bool changed  = false;
+        auto mode_item = [&](const std::string& label, Mode mode) {
+            if (menu_choice(label, m_playback.mode() == mode)) {
+                m_playback.set_mode(mode);
+                changed = true;
+            }
+        };
+        mode_item(_u8L("Play move by move"), Mode::Moves);
+        mode_item(_u8L("Play layer by layer"), Mode::Layers);
+
+        ImGui::Separator();
+        if (begin_menu(_u8L_CONTEXT("Speed", "Toolpath playback").c_str())) {
+            for (double speed : PathPreviewPlayback::speeds())
+                if (menu_choice(speed_label(speed), m_playback.speed() == speed)) {
+                    m_playback.set_speed(speed);
+                    changed = true;
+                }
+            end_menu();
+        }
+
+        if (changed)
+            save_settings();
+        ImGui::EndPopup();
+    }
+    ImGui::PopStyleVar();
+    ImGuiWrapper::pop_menu_style();
 }
 
 void PathPreviewPlayer::on_timer()
