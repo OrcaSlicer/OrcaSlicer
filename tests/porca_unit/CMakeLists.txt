@@ -37,7 +37,7 @@ add_executable(porca_unit_tests
 )
 target_include_directories(porca_unit_tests PRIVATE ${CMAKE_SOURCE_DIR}/src)
 target_include_directories(porca_unit_tests SYSTEM PRIVATE ${CMAKE_SOURCE_DIR}/deps_src)
-target_link_libraries(porca_unit_tests PRIVATE porca_model_library test_common cereal::cereal Catch2::Catch2WithMain)
+target_link_libraries(porca_unit_tests PRIVATE porca_model_library test_common boost_headeronly cereal::cereal Catch2::Catch2WithMain)
 set_property(TARGET porca_unit_tests PROPERTY FOLDER "tests")
 
 # The same cases remain registered in their original suites. Give this faster
