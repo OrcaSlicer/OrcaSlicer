@@ -4199,24 +4199,27 @@ int CLI::run(int argc, char **argv)
         }*/
     }
 
-    if (skip_modified_gcodes)
+    if (skip_modified_gcodes && !m_models.empty())
     {
-        std::map<int, CustomGCode::Info>::iterator gcodes_iter;
-        for (gcodes_iter = m_models[0].plates_custom_gcodes.begin(); gcodes_iter != m_models[0].plates_custom_gcodes.end(); gcodes_iter++)
-        {
-            CustomGCode::Info &gcode_info = gcodes_iter->second;
+        auto remove_custom = [](CustomGCode::Info &gcode_info, const std::string &location) {
             std::vector<CustomGCode::Item>::iterator item_iter = gcode_info.gcodes.begin();
 
             while ( item_iter != gcode_info.gcodes.end() )
             {
                 if (item_iter->type == CustomGCode::Custom) {
-                    BOOST_LOG_TRIVIAL(warning) << boost::format("skip_modified_gcodes: remove custom gcodes %1% in plate %2%") %item_iter->extra %gcodes_iter->first;
+                    BOOST_LOG_TRIVIAL(warning) << "skip_modified_gcodes: remove custom gcodes " << item_iter->extra << " in " << location;
                     item_iter = gcode_info.gcodes.erase(item_iter);
                 }
                 else
                     item_iter++;
             }
-        }
+        };
+        Model &model = m_models.front();
+        for (auto &[plate, events] : model.plates_custom_gcodes)
+            remove_custom(events, "plate " + std::to_string(plate));
+        for (ModelObject *object : model.objects)
+            for (size_t i = 0; i < object->instances.size(); ++i)
+                remove_custom(object->instances[i]->layer_events, "object " + object->name + " instance " + std::to_string(i + 1));
     }
 
     //ORCA: settings passed on the command line (--sparse-infill-density 25% ...) override the loaded
