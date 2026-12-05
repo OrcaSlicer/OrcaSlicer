@@ -278,6 +278,9 @@ constexpr const char* printer_change_reset[] = {
     // Toolchanger and belt printer hardware
     "toolchange_ordering", "toolchange_cyclic_first_layer", "belt_purge_tower_object", "belt_purge_tower_width",
     "leading_brim_length",
+    // Non-planar top surfaces: safe angles and heights depend on the toolhead's clearance
+    "use_nonplanar_layers", "nonplanar_layers_angle", "nonplanar_layers_height", "set_nonplanar_top_surface_flow_ratio",
+    "nonplanar_top_surface_flow_ratio", "set_nonplanar_top_surface_direction", "nonplanar_top_surface_direction",
 };
 
 PrinterChangeRule printer_change_rule(const std::string& key)
