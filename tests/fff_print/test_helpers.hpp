@@ -10,6 +10,7 @@
 
 #include "libslic3r/libslic3r.h"
 #include <cstddef>
+#include <functional>
 #include "libslic3r/PrintConfig.hpp"
 #include <initializer_list>
 #include <set>
@@ -135,6 +136,43 @@ int role_passes(const std::string &gcode, const std::string &role);
 
 // The `roles` in the order their extrusion blocks first appear, consecutive repeats collapsed.
 std::vector<std::string> role_sequence(const std::string &gcode, const std::vector<std::string> &roles);
+
+// A box modifier over x = x0..x1 and z = z0..z1, spanning y = -5..25 so it sticks out in Y of the 20 mm deep parts of
+// slice_parts_with_modifiers().
+struct ModifierBox
+{
+    double             x0, x1;
+    double             z0, z1;
+    DynamicPrintConfig config;
+};
+
+// A modifier over the whole height of the 2 mm tall parts of slice_parts_with_modifiers().
+inline ModifierBox modifier_box(double x0, double x1, const DynamicPrintConfig &config) { return { x0, x1, -1., 3., config }; }
+
+// Adds the modifiers to the object, in the order given.
+void add_modifiers(ModelObject &object, const std::vector<ModifierBox> &modifiers);
+
+// Touching 20x20x2 parts side by side from x = 0, the i-th at x = 20i..20i+20 with the config part_configs[i], and the
+// modifiers in the order given. `edit` may change the object before it is applied. Only applied, not processed.
+void apply_parts_with_modifiers(Print &print, Model &model, const DynamicPrintConfig &config, const std::vector<DynamicPrintConfig> &part_configs,
+                                const std::vector<ModifierBox> &modifiers, const std::function<void(ModelObject&)> &edit = {});
+// The same, processed.
+Print &slice_parts_with_modifiers(Print &print, Model &model, const DynamicPrintConfig &config, const std::vector<DynamicPrintConfig> &part_configs,
+                                  const std::vector<ModifierBox> &modifiers, const std::function<void(ModelObject&)> &edit = {});
+
+// The warnings of one step of the print's first object, run together.
+std::string step_warnings(const Print &print, PrintObjectStep step);
+
+// The wall counts the regions of the print's first object are keyed to over the taper, TaperKey::wall_base, in increasing
+// order.
+std::vector<int> taper_bases(const Print &print);
+
+// The G-code's lines that are not comments, and the comments that mark the extrusion role. The other comments carry
+// the header's time stamp and version, and the config block.
+std::vector<std::string> gcode_commands(const std::string &gcode);
+
+// The first command two G-codes differ at, empty if they are the same.
+std::string first_difference(const std::vector<std::string> &a, const std::vector<std::string> &b);
 
 } } // namespace Slic3r::Test
 

@@ -2635,6 +2635,39 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
             }
         }
 
+    // Orca: locally reinforced walls contradict spiral vase mode, which prints a single continuous wall, and its slicing
+    // builds no taper band, so a modifier with the Taper wall thickness transition is an error there.
+    if (m_config.spiral_mode)
+        for (const PrintObject *print_object : m_objects) {
+            const ModelObject *model_object = print_object->model_object();
+            if (std::any_of(model_object->volumes.begin(), model_object->volumes.end(),
+                            [](const ModelVolume *volume) { return is_taper_modifier(*volume); }))
+                // TRN: %1% is the name of an object. A tapered wall is the value "Tapered wall (no inner loops)" of the setting
+                // "Wall thickness transition".
+                return { Slic3r::format(_u8L("Object %1% has a modifier with a tapered wall, which can't be used with Spiral vase mode."),
+                                        model_object->name),
+                         model_object, "wall_thickness_transition" };
+        }
+
+    // Orca: only Arachne walls follow the Taper wall thickness transition, so with the Classic wall generator a modifier set
+    // to Taper uses the Default transition, see decide_tapers() in PrintApply.cpp. Warn once per object.
+    std::set<const ModelObject*> classic_taper_objects;
+    for (const PrintObject *print_object : m_objects) {
+        const ModelObject *model_object = print_object->model_object();
+        if (print_object->config().wall_generator.value == PerimeterGeneratorType::Arachne || classic_taper_objects.count(model_object) > 0 ||
+            std::none_of(model_object->volumes.begin(), model_object->volumes.end(),
+                         [](const ModelVolume *volume) { return is_taper_modifier(*volume); }))
+            continue;
+        classic_taper_objects.insert(model_object);
+        // TRN: %1% is the name of an object. "Wall generator" is the name of a setting, "Arachne" and "Classic" are its values.
+        // A tapered wall is the value "Tapered wall (no inner loops)" of the setting "Wall thickness transition", and "Default (full
+        // modifier loop)" is its other value.
+        warn(Slic3r::format(_u8L("The tapered walls of object %1% need Wall generator set to Arachne. With Classic, their modifiers use "
+                                 "Default (full modifier loop)."),
+                            model_object->name),
+             "wall_generator", model_object);
+    }
+
     // Cache of layer height profiles for checking:
     // 1) Whether all layers are synchronized if printing with wipe tower and / or unsynchronized supports.
     // 2) Whether layer height is constant for Organic supports.

@@ -1,6 +1,7 @@
 #include "ClipperUtils.hpp"
 #include "IMEXHelpers.hpp"
 #include "Geometry.hpp"
+#include "Layer.hpp"
 #include "CustomGCode.hpp"
 #include "Config.hpp"
 #include "Model.hpp"
@@ -27,8 +28,11 @@
 #include <cstddef>
 #include <initializer_list>
 #include <iterator>
+#include <map>
+#include <optional>
 #include <set>
 #include <string>
+#include <tuple>
 #include <cstdlib>
 #include <functional>
 #include <memory>
@@ -822,17 +826,152 @@ void print_region_ref_inc(PrintRegion &r) { ++ r.m_ref_cnt; }
 void print_region_ref_reset(PrintRegion &r) { r.m_ref_cnt = 0; }
 int  print_region_ref_cnt(const PrintRegion &r) { return r.m_ref_cnt; }
 
+bool is_taper_modifier(const ModelVolume &volume)
+{
+    const ConfigOption *transition = volume.is_modifier() ? volume.config.option("wall_thickness_transition") : nullptr;
+    return transition != nullptr && transition->getInt() == int(WallThicknessTransition::Taper);
+}
+
+bool alternates_extra_wall(const PrintRegionConfig &config)
+{
+    return config.alternate_extra_wall && config.sparse_infill_density.value > 0;
+}
+
+bool adds_walls_on_overhangs(const PrintRegionConfig &config)
+{
+    return config.detect_overhang_wall && config.extra_perimeters_on_overhangs && config.wall_loops > 0;
+}
+
+int PrintObjectRegions::LayerRangeRegions::wall_host(int idx) const
+{
+    // A modifier that does not modify its parent shares its parent's region.
+    while (volume_regions[idx].parent >= 0 &&
+           (volume_regions[idx].region->has_wall_taper() || volume_regions[idx].region == volume_regions[volume_regions[idx].parent].region))
+        idx = volume_regions[idx].parent;
+    return idx;
+}
+
+int PrintObjectRegions::LayerRangeRegions::part_of(int idx) const
+{
+    while (volume_regions[idx].parent >= 0)
+        idx = volume_regions[idx].parent;
+    return idx;
+}
+
+// Orca: The region of a modifier over a volume region it modifies, for decide_tapers().
+struct ModifierRegion
+{
+    PrintObjectRegions::LayerRangeRegions *layer_range;
+    int                                    parent;
+    PrintRegionConfig                      config;
+    TaperKey                               key {};
+    TaperFallback                          fallback { TaperFallback::None };
+
+    const PrintRegion& parent_region() const { return *layer_range->volume_regions[parent].region; }
+    // Whether the modifier changes the wall count of its parent or of the walls it would share.
+    bool changes_walls() const
+    {
+        const int wall_loops = config.wall_loops.value;
+        return wall_loops != this->parent_region().config().wall_loops.value || wall_loops != this->parent_region().wall_group_loops();
+    }
+};
+
+// Orca: What keeps a modifier set to the Taper transition from sharing the walls of its parent with the given key.
+static TaperFallback taper_obstacle(const Print &print, const ModifierRegion &modifier, const TaperKey &key)
+{
+    const PrintRegionConfig &config = modifier.config;
+    const PrintRegion       &parent = modifier.parent_region();
+    if (! (config.wall_transition_taper_ratio.value > 0.))
+        return TaperFallback::ZeroTaperRatio;
+    // The taper walls an island with a band of a given thickness, which has no room for walls added on some layers: Alternate
+    // extra wall adds one all around on every other layer, and Extra perimeters on overhangs fills overhangs from the inner
+    // edge of the walls on. Supporting them would mean skipping the taper only on the layers where the option acts: the odd
+    // ones, and those with an overhang.
+    if (alternates_extra_wall(config) || alternates_extra_wall(parent.config()))
+        return TaperFallback::AlternateExtraWall;
+    if (adds_walls_on_overhangs(config) || adds_walls_on_overhangs(parent.config()))
+        return TaperFallback::ExtraPerimetersOnOverhangs;
+    // Only the region of a part is tied to a volume.
+    if (parent.gradient_volume_id() != ObjectID())
+        return TaperFallback::PerPartGradient;
+    if (! Layer::is_perimeter_compatible(print, PrintRegion(config, 0, -1, ObjectID(), key), parent))
+        return TaperFallback::WallSettings;
+    return TaperFallback::None;
+}
+
+// Orca: The taper keys of all regions of one modifier, the keys of its parents being final. Only a modifier that sets the
+// Taper transition itself has tapered regions: the transition is not inherited from the process, the object, a layer range or
+// an enclosing modifier. Only Arachne walls follow the taper and spiral vase mode builds none, so where the transition is not
+// active (wall_taper_active()) the modifier keeps the Default transition, see Print::validate(). A painted modifier is never a
+// zone source: it shares its host's mesh, so its zone would be the whole part.
+//
+// The zone spans the object's whole height, so the modifier tapers the walls of a part, or of a modifier with walls of its
+// own, only if it can in every height range, between the same wall counts. Otherwise its regions there are exactly those of a
+// modifier on the Default transition, and ModifierRegion::fallback says why.
+static void decide_tapers(const Print &print, const ModelVolume &modifier, bool wall_taper_enabled, std::vector<ModifierRegion> &regions)
+{
+    auto set_untapered = [](ModifierRegion &region) {
+        const PrintRegion &parent = region.parent_region();
+        region.key = {};
+        if (region.config.wall_loops.value == parent.wall_group_loops())
+            region.key.apart = parent.taper_key().apart + int(parent.has_wall_taper());
+    };
+    // By the volume whose walls they would share and its part.
+    std::map<std::pair<const ModelVolume*, const ModelVolume*>, std::vector<ModifierRegion*>> by_host;
+    for (ModifierRegion &region : regions) {
+        set_untapered(region);
+        if (wall_taper_enabled && is_taper_modifier(modifier)) {
+            const PrintObjectRegions::LayerRangeRegions &range = *region.layer_range;
+            by_host[{ range.volume_regions[range.wall_host(region.parent)].model_volume, range.volume_regions[range.part_of(region.parent)].model_volume }]
+                .emplace_back(&region);
+        }
+    }
+    for (auto &[host, members] : by_host) {
+        // The base, shared and own wall count and the taper ratio per height range, none where the walls stay as they are.
+        std::map<const PrintObjectRegions::LayerRangeRegions*, std::optional<std::tuple<int, int, int, double>>> zones;
+        TaperFallback fallback   = TaperFallback::None;
+        bool          compatible = false;
+        for (ModifierRegion *region : members) {
+            const PrintRegion  &parent   = region->parent_region();
+            const TaperKey      key { parent.config().wall_loops.value, parent.wall_group_loops(), parent.taper_key().apart,
+                                      parent.wall_group_only_one_wall_top(), parent.wall_group_min_width_top_surface() };
+            auto               &zone     = zones[region->layer_range];
+            const TaperFallback obstacle = taper_obstacle(print, *region, key);
+            if (obstacle == TaperFallback::None) {
+                region->key = key;
+                compatible |= region->changes_walls();
+                if (region->config.wall_loops.value != key.wall_base)
+                    zone = { key.wall_base, key.wall_root, region->config.wall_loops.value, region->config.wall_transition_taper_ratio.value };
+            } else if (region->changes_walls() && (fallback == TaperFallback::None || obstacle < fallback))
+                fallback = obstacle;
+        }
+        const bool zones_differ = std::any_of(zones.begin(), zones.end(), [&zones](const auto &zone) { return zone.second != zones.begin()->second; });
+        if ((fallback == TaperFallback::WallSettings && compatible) || (fallback == TaperFallback::None && zones_differ))
+            fallback = TaperFallback::HeightRanges;
+        if (fallback != TaperFallback::None)
+            for (ModifierRegion *region : members) {
+                set_untapered(*region);
+                if (region->changes_walls())
+                    region->fallback = fallback;
+            }
+    }
+}
+
 // Verify whether the PrintRegions of a PrintObject are still valid, possibly after updating the region configs.
 // Before region configs are updated, callback_invalidate() is called to possibly stop background processing.
 // Returns false if this object needs to be resliced because regions were merged or split.
 bool verify_update_print_object_regions(
+    const Print                        &print,
     ModelVolumePtrs                     model_volumes,
     const PrintRegionConfig            &default_region_config,
     size_t                              num_extruders,
     PrintObjectRegions                 &print_object_regions,
     const std::function<void(const PrintRegionConfig&, const PrintRegionConfig&, const t_config_option_keys&)> &callback_invalidate,
-    std::vector<int>& variant_index)
+    std::vector<int>& variant_index,
+    // Orca: whether the Taper transition is active for the object, see wall_taper_active().
+    bool wall_taper_enabled)
 {
+    const ModelVolumePtrs model_volumes_in_order = model_volumes;
     // Sort by ModelVolume ID.
     model_volumes_sort_by_id(model_volumes);
 
@@ -903,6 +1042,50 @@ bool verify_update_print_object_regions(
             }
     }
 
+    // Orca: Verify and / or update the taper keys once all the configs they follow from are up to date, in the order the
+    // regions were generated in, as a region's key depends on its parent's.
+    {
+        std::set<const PrintRegion*> visited;
+        // Returns false if the region is being split.
+        auto update_key = [&visited, &callback_invalidate](PrintRegion &region, const TaperKey &key, bool fallback_changed) {
+            const bool key_changed = region.taper_key() != key;
+            if (! visited.insert(&region).second && key_changed)
+                return false;
+            if (key_changed || fallback_changed) {
+                // Neither has to change the config, so the walls and their warnings are invalidated by an option they depend on.
+                callback_invalidate(region.config(), region.config(), { "wall_thickness_transition" });
+                region.set_taper_key(key);
+            }
+            return true;
+        };
+        for (const ModelVolume *volume : model_volumes_in_order) {
+            std::vector<ModifierRegion>                    modifier_regions;
+            std::vector<PrintObjectRegions::VolumeRegion*> volume_regions;
+            for (PrintObjectRegions::LayerRangeRegions &layer_range : print_object_regions.layer_ranges)
+                for (PrintObjectRegions::VolumeRegion &region : layer_range.volume_regions)
+                    if (region.model_volume->id() == volume->id() && region.region != nullptr) {
+                        if (region.parent == -1) {
+                            if (! update_key(*region.region, {}, false))
+                                return false;
+                        } else if (const PrintRegion &parent = *layer_range.volume_regions[region.parent].region; region.region != &parent) {
+                            if (region.region->config() == parent.config() && (parent.has_wall_taper() || (wall_taper_enabled && is_taper_modifier(*volume))))
+                                // The modifier no longer overrides its parent, so it has the parent's key, which its own region does not get.
+                                // We need to reslice. Regions with the same key are verified below.
+                                return false;
+                            modifier_regions.push_back({ &layer_range, region.parent, region.region->config() });
+                            volume_regions.emplace_back(&region);
+                        }
+                    }
+            decide_tapers(print, *volume, wall_taper_enabled, modifier_regions);
+            for (size_t i = 0; i < volume_regions.size(); ++ i) {
+                PrintObjectRegions::VolumeRegion &region = *volume_regions[i];
+                if (! update_key(*region.region, modifier_regions[i].key, region.taper_fallback != modifier_regions[i].fallback))
+                    return false;
+                region.taper_fallback = modifier_regions[i].fallback;
+            }
+        }
+    }
+
     // Verify and / or update PrintRegions produced by color painting.
     for (const PrintObjectRegions::LayerRangeRegions &layer_range : print_object_regions.layer_ranges)
         for (const PrintObjectRegions::PaintedRegion &region : layer_range.painted_regions) {
@@ -914,7 +1097,8 @@ bool verify_update_print_object_regions(
             cfg.top_surface_filament_id.value = region.extruder_id;
             cfg.bottom_surface_filament_id.value = region.extruder_id;
             cfg.sparse_infill_filament_id.value       = region.extruder_id;
-            if (cfg != region.region->config()) {
+            const TaperKey &key = parent_region.region->taper_key();
+            if (cfg != region.region->config() || key != region.region->taper_key()) {
                 // Region configuration changed.
                 if (print_region_ref_cnt(*region.region) == 0) {
                     // Region is referenced for the first time. Just change its parameters.
@@ -922,6 +1106,7 @@ bool verify_update_print_object_regions(
                     t_config_option_keys diff = region.region->config().diff(cfg);
                     callback_invalidate(region.region->config(), cfg, diff);
                     region.region->config_apply_only(cfg, diff, false);
+                    region.region->set_taper_key(key);
                 } else {
                     // Region is referenced multiple times, thus the region is being split. We need to reslice.
                     return false;
@@ -936,7 +1121,8 @@ bool verify_update_print_object_regions(
             const PrintRegion &parent_print_region = *region.parent_print_object_region(layer_range);
             PrintRegionConfig  cfg                 = parent_print_region.config();
             if (cfg.fuzzy_skin.value != FuzzySkinType::Disabled_fuzzy) cfg.fuzzy_skin.value = FuzzySkinType::All;
-            if (cfg != region.region->config()) {
+            const TaperKey &key = parent_print_region.taper_key();
+            if (cfg != region.region->config() || key != region.region->taper_key()) {
                 // Region configuration changed.
                 if (print_region_ref_cnt(*region.region) == 0) {
                     // Region is referenced for the first time. Just change its parameters.
@@ -944,6 +1130,7 @@ bool verify_update_print_object_regions(
                     t_config_option_keys diff = region.region->config().diff(cfg);
                     callback_invalidate(region.region->config(), cfg, diff);
                     region.region->config_apply_only(cfg, diff, false);
+                    region.region->set_taper_key(key);
                 } else {
                     // Region is referenced multiple times, thus the region is being split. We need to reslice.
                     return false;
@@ -971,7 +1158,8 @@ bool verify_update_print_object_regions(
                 // carry an invalid (default) gradient_volume_id, so the AND condition is always
                 // true and behavior matches the legacy check.
                 if (regions[i]->config() == regions[j]->config()
-                    && regions[i]->gradient_volume_id() == regions[j]->gradient_volume_id()) {
+                    && regions[i]->gradient_volume_id() == regions[j]->gradient_volume_id()
+                    && regions[i]->taper_key() == regions[j]->taper_key()) {
                     // Regions were merged. We need to reslice.
                     return false;
                 }
@@ -1054,6 +1242,7 @@ void update_volume_bboxes(
 // Either a fresh PrintObject, or PrintObject regions were invalidated (merged, split).
 // Generate PrintRegions from scratch.
 static PrintObjectRegions* generate_print_object_regions(
+    const Print                                 &print,
     PrintObjectRegions                          *print_object_regions_old,
     const ModelVolumePtrs                       &model_volumes,
     const LayerRanges                           &model_layer_ranges,
@@ -1064,6 +1253,8 @@ static PrintObjectRegions* generate_print_object_regions(
     const std::vector<unsigned int>             &painting_extruders,
     std::vector<int>                            &variant_index,
     const bool                                   has_painted_fuzzy_skin,
+    // Orca: whether the Taper transition is active for the object, see wall_taper_active().
+    const bool                                   wall_taper_enabled,
     // Per-part gradient: slot_per_part_enabled[s-1] is true when mixed slot s has
     // filament_mixed_gradient_per_part on. Empty / all-false preserves legacy behavior.
     const std::vector<bool>                     &slot_per_part_enabled = {})
@@ -1111,16 +1302,19 @@ static PrintObjectRegions* generate_print_object_regions(
     // keys the region to one ModelVolume so two volumes with identical settings still get
     // separate regions — needed so each part can run its own gradient. A default (invalid)
     // tag reproduces the previous lookup exactly.
-    auto get_create_region = [&region_set, &all_regions](PrintRegionConfig &&config, ObjectID volume_tag = ObjectID()) -> PrintRegion* {
+    // Orca: the key keeps the region of a modifier with the Taper transition apart by the walls of its parent, see
+    // PrintRegion::taper_key(). The default key reproduces the previous lookup exactly.
+    auto get_create_region = [&region_set, &all_regions](PrintRegionConfig &&config, ObjectID volume_tag = ObjectID(), TaperKey key = {}) -> PrintRegion* {
         size_t hash = config.hash();
-        auto it = Slic3r::lower_bound_by_predicate(region_set.begin(), region_set.end(), [&config, hash, volume_tag](const PrintRegion* l) {
+        auto it = Slic3r::lower_bound_by_predicate(region_set.begin(), region_set.end(), [&config, hash, volume_tag, &key](const PrintRegion* l) {
             return l->config_hash() < hash || (l->config_hash() == hash && l->config() < config)
-                || (l->config_hash() == hash && l->config() == config && l->gradient_volume_id() < volume_tag); });
+                || (l->config_hash() == hash && l->config() == config && l->gradient_volume_id() < volume_tag)
+                || (l->config_hash() == hash && l->config() == config && l->gradient_volume_id() == volume_tag && l->taper_key() < key); });
         if (it != region_set.end() && (*it)->config_hash() == hash && (*it)->config() == config
-            && (*it)->gradient_volume_id() == volume_tag)
+            && (*it)->gradient_volume_id() == volume_tag && (*it)->taper_key() == key)
             return *it;
         // Insert into a sorted array, it has O(n) complexity, but the calling algorithm has an O(n^2*log(n)) complexity anyways.
-        all_regions.emplace_back(std::make_unique<PrintRegion>(std::move(config), hash, int(all_regions.size()), volume_tag));
+        all_regions.emplace_back(std::make_unique<PrintRegion>(std::move(config), hash, int(all_regions.size()), volume_tag, key));
         PrintRegion *region = all_regions.back().get();
         region_set.emplace(it, region);
         return region;
@@ -1176,6 +1370,8 @@ static PrintObjectRegions* generate_print_object_regions(
     for (int volume_id = 0; volume_id < int(model_volumes.size()); ++ volume_id) {
         const ModelVolume &volume = *model_volumes[volume_id];
         if (model_volume_solid_or_modifier(volume)) {
+            // Orca: The regions of a modifier, created once those of all layer ranges are known, see decide_tapers().
+            std::vector<ModifierRegion> modifier_regions;
             for (PrintObjectRegions::LayerRangeRegions &layer_range : layer_ranges_regions)
                 if (const PrintObjectRegions::BoundingBox *bbox = find_volume_extents(layer_range, volume); bbox) {
                     if (volume.is_model_part()) {
@@ -1204,7 +1400,7 @@ static PrintObjectRegions* generate_print_object_regions(
                                     if (PrintRegionConfig config = region_config_from_model_volume(parent_region.region->config(), nullptr, volume, num_extruders, variant_index);
                                         config != parent_region.region->config()) {
                                         added = true;
-                                        layer_range.volume_regions.push_back({ &volume, parent_region_id, get_create_region(std::move(config)), bbox });
+                                        modifier_regions.push_back({ &layer_range, parent_region_id, std::move(config) });
                                     } else if (parent_model_part_id == -1 && parent_volume.is_model_part())
                                         parent_model_part_id = parent_region_id;
                                 }
@@ -1215,6 +1411,10 @@ static PrintObjectRegions* generate_print_object_regions(
                             layer_range.volume_regions.push_back({ &volume, parent_model_part_id, layer_range.volume_regions[parent_model_part_id].region, bbox });
                     }
                 }
+            decide_tapers(print, volume, wall_taper_enabled, modifier_regions);
+            for (ModifierRegion &region : modifier_regions)
+                region.layer_range->volume_regions.push_back({ &volume, region.parent, get_create_region(std::move(region.config), ObjectID(), region.key),
+                                                               find_volume_extents(*region.layer_range, volume), nullptr, region.fallback });
             }
     }
 
@@ -1231,7 +1431,8 @@ static PrintObjectRegions* generate_print_object_regions(
                     cfg.top_surface_filament_id.value = painted_extruder_id;
                     cfg.bottom_surface_filament_id.value = painted_extruder_id;
                     cfg.sparse_infill_filament_id.value       = painted_extruder_id;
-                    layer_range.painted_regions.push_back({ painted_extruder_id, parent_region_id, get_create_region(std::move(cfg))});
+                    layer_range.painted_regions.push_back({ painted_extruder_id, parent_region_id,
+                        get_create_region(std::move(cfg), ObjectID(), parent_region.region->taper_key()) });
                 }
         // Sort the regions by parent region::print_object_region_id() and extruder_id to help the slicing algorithm when applying MM segmentation.
         std::sort(layer_range.painted_regions.begin(), layer_range.painted_regions.end(), [&layer_range](auto &l, auto &r) {
@@ -1250,7 +1451,8 @@ static PrintObjectRegions* generate_print_object_regions(
                 if (const PrintObjectRegions::VolumeRegion &parent_volume_region = layer_range.volume_regions[parent_volume_region_id]; parent_volume_region.model_volume->is_model_part() || parent_volume_region.model_volume->is_region_modifier()) {
                     PrintRegionConfig cfg = parent_volume_region.region->config();
                     if (cfg.fuzzy_skin.value != FuzzySkinType::Disabled_fuzzy) cfg.fuzzy_skin.value = FuzzySkinType::All;
-                    layer_range.fuzzy_skin_painted_regions.push_back({FuzzySkinParentType::VolumeRegion, parent_volume_region_id, get_create_region(std::move(cfg))});
+                    layer_range.fuzzy_skin_painted_regions.push_back({FuzzySkinParentType::VolumeRegion, parent_volume_region_id,
+                        get_create_region(std::move(cfg), ObjectID(), parent_volume_region.region->taper_key())});
                 }
             }
 
@@ -1259,7 +1461,8 @@ static PrintObjectRegions* generate_print_object_regions(
 
                 PrintRegionConfig cfg = parent_painted_region.region->config();
                 if (cfg.fuzzy_skin.value != FuzzySkinType::Disabled_fuzzy) cfg.fuzzy_skin.value = FuzzySkinType::All;
-                layer_range.fuzzy_skin_painted_regions.push_back({FuzzySkinParentType::PaintedRegion, parent_painted_regions_id, get_create_region(std::move(cfg))});
+                layer_range.fuzzy_skin_painted_regions.push_back({FuzzySkinParentType::PaintedRegion, parent_painted_regions_id,
+                    get_create_region(std::move(cfg), ObjectID(), parent_painted_region.region->taper_key())});
             }
 
             // Sort the regions by parent region::print_object_region_id() to help the slicing algorithm when applying fuzzy skin segmentation.
@@ -2153,6 +2356,8 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
         const ModelObject  &model_object         = *print_object.model_object();
         ModelObjectStatus  &model_object_status  = const_cast<ModelObjectStatus&>(model_object_status_db.reuse(model_object));
         PrintObjectRegions *print_object_regions = model_object_status.print_object_regions;
+        // Orca: the object's config and the print's are already up to date; a change of the wall generator or of spiral vase mode reslices the object.
+        const bool          wall_taper_enabled    = wall_taper_active(m_config, print_object.config());
         for (++ it_print_object_end; it_print_object_end != m_objects.end() && (*it_print_object)->model_object() == (*it_print_object_end)->model_object(); ++ it_print_object_end)
             assert((*it_print_object_end)->m_shared_regions == nullptr || (*it_print_object_end)->m_shared_regions == print_object_regions);
         if (print_object_regions == nullptr) {
@@ -2194,6 +2399,7 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
                 print_regions_reshuffled = true;
             } else if (print_object_regions &&
                 verify_update_print_object_regions(
+                    *this,
                     print_object.model_object()->volumes,
                     m_default_region_config,
                     num_extruders,
@@ -2203,7 +2409,8 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
                             if ((*it)->m_shared_regions != nullptr)
                                 update_apply_status((*it)->invalidate_state_by_config_options(old_config, new_config, diff_keys));
                     },
-                    print_variant_index)) {
+                    print_variant_index,
+                    wall_taper_enabled)) {
                 // Per-part gradient: PrintRegionConfig alone cannot reveal a change in which slots
                 // have per-part enabled, so compare against the snapshot taken when these regions
                 // were generated and regenerate on any difference (slot toggled, per-part moved
@@ -2228,6 +2435,7 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
             // A belt printer slices in the rotated frame, which the ranges do not follow (see slices_to_regions()),
             // so they stay as they are there.
             print_object_regions = generate_print_object_regions(
+                *this,
                 print_object_regions,
                 print_object.model_object()->volumes,
                 LayerRanges(print_object.model_object()->layer_config_ranges, m_config.belt_printer.value ? 1. : this->shrinkage_compensation().z()),
@@ -2238,6 +2446,7 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
                 painting_extruders,
                 print_variant_index,
                 print_object.is_fuzzy_skin_painted(),
+                wall_taper_enabled,
                 slot_per_part_enabled);
         }
         for (auto it = it_print_object; it != it_print_object_end; ++it)

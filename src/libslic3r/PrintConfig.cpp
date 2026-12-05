@@ -390,6 +390,13 @@ static t_config_enum_values s_keys_map_WallDirection{
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(WallDirection)
 
 //Orca
+static t_config_enum_values s_keys_map_WallThicknessTransition{
+    { "default", int(WallThicknessTransition::Default) },
+    { "taper", int(WallThicknessTransition::Taper) },
+};
+CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(WallThicknessTransition)
+
+//Orca
 static t_config_enum_values s_keys_map_SurfaceFillOrder{
     { "default",  int(SurfaceFillOrder::Default) },
     { "outward",  int(SurfaceFillOrder::Outward) },
@@ -6220,6 +6227,47 @@ void PrintConfigDef::init_fff_params()
     def->max = 1000;
     def->set_default_value(new ConfigOptionInt(2));
     
+    def = this->add("wall_thickness_transition", coEnum);
+    def->label = L("Wall thickness transition");
+    def->category = L("Strength");
+    // TRN: "Default (full modifier loop)" and "Tapered wall (no inner loops)" are the values of this option. "Wall transition taper ratio" is the
+    // name of another setting.
+    def->tooltip = L("How the wall thickness changes at the outline of a modifier that sets more or fewer walls than the part.\n\n"
+                     "Default (full modifier loop): the modifier gets its own full wall loops around its outline, including inside the part. "
+                     "The wall count changes in one step, and there are walls between the modifier and the rest of the part.\n"
+                     "Tapered wall (no inner loops): removes those wall loops. The modifier shares the walls of the part, and the "
+                     "wall thickness changes gradually from the part's to the modifier's, outside the modifier, over a length set "
+                     "by Wall transition taper ratio.\n\n"
+                     "A tapered wall needs the Arachne wall generator and can't be used with Spiral vase, Alternate extra wall or "
+                     "Extra perimeters on overhangs. The other wall settings of the modifier must match the part's, except for Only one "
+                     "wall on top surfaces and One wall threshold.\n\n"
+                     "This applies only to a modifier that sets it. It has no effect in the process or object settings, on parts "
+                     "or on painted modifiers, and nested modifiers do not inherit it.");
+    def->enum_keys_map = &ConfigOptionEnum<WallThicknessTransition>::get_enum_values();
+    def->enum_values.push_back("default");
+    def->enum_values.push_back("taper");
+    // TRN: A value of Wall thickness transition: the modifier gets its own wall loops, and the wall count changes in one step at its outline.
+    def->enum_labels.push_back(L("Default (full modifier loop)"));
+    // TRN: A value of Wall thickness transition: the modifier has no wall loops of its own at its outline inside the part; it
+    // shares the part's walls, and the wall thickness changes gradually outside it.
+    def->enum_labels.push_back(L("Tapered wall (no inner loops)"));
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionEnum<WallThicknessTransition>(WallThicknessTransition::Default));
+
+    def = this->add("wall_transition_taper_ratio", coFloat);
+    def->label = L("Wall transition taper ratio");
+    def->category = L("Strength");
+    // TRN: A tapered wall is the value "Tapered wall (no inner loops)" of the setting "Wall thickness transition", and "Default (full
+    // modifier loop)" is its other value.
+    def->tooltip = L("With a tapered wall, the length of the taper in mm per mm of change in wall thickness. "
+                     "For example, with 0.45 mm walls, going from 2 to 5 walls adds 1.35 mm of wall thickness, which a ratio "
+                     "of 20 spreads over about 27 mm.\n\n"
+                     "Higher values make a longer, gentler taper, but change the walls over a larger area around the modifier. "
+                     "0 keeps the step, as with Default (full modifier loop), and slicing shows a warning.");
+    def->min = 0;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(20.));
+
     def = this->add("alternate_extra_wall", coBool);
     def->label = L("Alternate extra wall");
     def->category = L("Strength");
