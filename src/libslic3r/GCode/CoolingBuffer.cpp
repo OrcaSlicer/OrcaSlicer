@@ -997,16 +997,16 @@ std::string CoolingBuffer::apply_layer_cooldown(
     int  supp_interface_fan_speed = 0;
     bool ironing_fan_control= false; // ORCA: Add support for ironing fan speed control
     int  ironing_fan_speed   = 0; // ORCA: Add support for ironing fan speed control
-#define EXTRUDER_CONFIG(OPT) m_config.OPT.get_at(m_current_extruder)
-    int close_fan_the_first_x_layers            = EXTRUDER_CONFIG(close_fan_the_first_x_layers);
+    int close_fan_the_first_x_layers = 0;
     // Is the fan speed ramp enabled?
-    int full_fan_speed_layer = EXTRUDER_CONFIG(full_fan_speed_layer);
+    int full_fan_speed_layer = 0;
     // ORCA: explicit per-filament first-layer override (-1 = disabled, 0-100 = forced PWM percent on layer 0).
     // The override is only honoured when the "No cooling for the first" gate is 0; otherwise the gate would
     // force layers 1..N-1 to zero while the override sets layer 0 to a non-zero value, which is confusing
     // and non-monotonic. The UI greys out and resets the value in that case, but we also guard here so
     // legacy profiles loaded with both set are neutralised at the slicer level.
-    int initial_layer_fan_speed = EXTRUDER_CONFIG(initial_layer_fan_speed);
+    int initial_layer_fan_speed = 0;
+#define EXTRUDER_CONFIG(OPT) m_config.OPT.get_at(m_current_extruder)
     const bool has_initial_layer_override = initial_layer_fan_speed >= 0 && close_fan_the_first_x_layers <= 0;
 
     const auto set_fan = [&](int speed) {
@@ -1038,7 +1038,7 @@ std::string CoolingBuffer::apply_layer_cooldown(
 
     auto change_extruder_set_fan = [ this, layer_id, layer_time, &new_gcode, part_cooling_fan_min_pwm,
         &overhang_fan_control, &overhang_fan_speed,
-        close_fan_the_first_x_layers, full_fan_speed_layer, has_initial_layer_override,initial_layer_fan_speed, set_fan,
+        &close_fan_the_first_x_layers, &full_fan_speed_layer, has_initial_layer_override, &initial_layer_fan_speed, set_fan,
         &internal_bridge_fan_control, &internal_bridge_fan_speed,
         &supp_interface_fan_control, &supp_interface_fan_speed,
         &ironing_fan_control, &ironing_fan_speed
@@ -1049,6 +1049,9 @@ std::string CoolingBuffer::apply_layer_cooldown(
         float fan_speed_new = EXTRUDER_CONFIG(reduce_fan_stop_start_freq) ? fan_min_speed : 0;
         //BBS
         int additional_fan_speed_new = m_config.additional_cooling_fan_speed.get_at(config_index);
+        close_fan_the_first_x_layers = EXTRUDER_CONFIG(close_fan_the_first_x_layers);
+        full_fan_speed_layer = EXTRUDER_CONFIG(full_fan_speed_layer);
+        initial_layer_fan_speed = EXTRUDER_CONFIG(initial_layer_fan_speed);
         supp_interface_fan_speed = EXTRUDER_CONFIG(support_material_interface_fan_speed);
 
         // ORCA: previously a silent override forced `close_fan_the_first_x_layers` from 0 up to 1 whenever a ramp
