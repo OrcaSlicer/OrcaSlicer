@@ -1036,7 +1036,7 @@ std::string CoolingBuffer::apply_layer_cooldown(
         }
     };
 
-    auto change_extruder_set_fan = [ this, layer_id, layer_time, &new_gcode, part_cooling_fan_min_pwm,
+    auto change_extruder_set_fan = [ this, layer_id, layer_time, &new_gcode,
         &overhang_fan_control, &overhang_fan_speed,
         &close_fan_the_first_x_layers, &full_fan_speed_layer, has_initial_layer_override, &initial_layer_fan_speed, set_fan,
         &internal_bridge_fan_control, &internal_bridge_fan_speed,
