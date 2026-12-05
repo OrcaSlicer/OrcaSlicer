@@ -1010,7 +1010,7 @@ std::string CoolingBuffer::apply_layer_cooldown(
     const bool has_initial_layer_override = initial_layer_fan_speed >= 0 && close_fan_the_first_x_layers <= 0;
 
     const auto set_fan = [&](int speed) {
-        if (int(layer_id) >= close_fan_the_first_x_layers && int(layer_id) + 1 < full_fan_speed_layer) {
+        if (speed > 0 && int(layer_id) >= close_fan_the_first_x_layers && int(layer_id) + 1 < full_fan_speed_layer) {
             if (has_initial_layer_override && close_fan_the_first_x_layers == 0 && full_fan_speed_layer > 1) {
                 // ORCA: Option-B anchored ramp. When the first-layer override is configured and there's
                 // no "no cooling" gate, the ramp interpolates linearly from `initial_layer_fan_speed` on
