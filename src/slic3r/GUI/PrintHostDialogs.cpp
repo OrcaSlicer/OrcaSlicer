@@ -2089,22 +2089,19 @@ void ElegooPrintHostSendDialog::add_filament_mapping(wxBoxSizer* parent)
 {
     const auto preset_bundle = wxGetApp().preset_bundle;
 
-    // The filaments the plate uses, by their number in the project: that number is the T of the G-code.
+    // Only the filaments the plate prints with, as the send dialog of the Bambu printers does. The plate counts
+    // them from 1, and their number in the project is the T of the G-code.
     std::vector<int> used;
     if (Plater* plater = wxGetApp().plater())
         if (PartPlate* plate = plater->get_partplate_list().get_curr_plate())
-            for (const FilamentInfo& info : plate->get_slice_filaments_info())
-                if (info.id >= 0)
-                    used.push_back(info.id);
+            for (const int filament : plate->get_used_filaments())
+                used.push_back(filament - 1);
 
     const auto  full_config     = preset_bundle->full_config();
     const auto* filament_colors = full_config.option<ConfigOptionStrings>("filament_colour");
     const auto* filament_types  = full_config.option<ConfigOptionStrings>("filament_type");
     const int   project_count   = filament_colors ? static_cast<int>(filament_colors->values.size()) : 0;
-    if (used.empty())
-        for (int i = 0; i < project_count; ++i)
-            used.push_back(i);
-    used.erase(std::remove_if(used.begin(), used.end(), [&](int id) { return id >= project_count; }), used.end());
+    used.erase(std::remove_if(used.begin(), used.end(), [&](int id) { return id < 0 || id >= project_count; }), used.end());
     if (used.size() < 2)
         return; // a single filament has nothing to map
 
