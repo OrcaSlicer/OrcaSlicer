@@ -33,8 +33,11 @@ void FillConcentricInternal::fill_surface_extrusion(const Surface* surface, cons
 
     ThickPolylines thick_polylines_out;
 
-    for (size_t i = 0; i < this->no_overlap_expolygons.size(); ++i) {
-        ExPolygon &expolygon = this->no_overlap_expolygons[i];
+    // Fill the surface itself, which reaches into the walls by the infill/wall overlap, so the loops
+    // bond to the walls like the other solid infill patterns. The no-overlap area stops at the walls'
+    // inner edge and left the loops only touching them (GH #17842).
+    const ExPolygons expolygons{surface->expolygon};
+    for (const ExPolygon &expolygon : expolygons) {
 
         // no rotation is supported for this infill pattern
         Point   bbox_size = expolygon.contour.bounding_box().size();
