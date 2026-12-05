@@ -22,6 +22,7 @@
 #include "../PrintConfig.hpp"
 #include "../Surface.hpp"
 
+#include <boost/log/trivial.hpp>
 #include <tbb/parallel_for.h>
 
 #include "AABBTreeLines.hpp"
@@ -1751,6 +1752,12 @@ void Layer::make_ironing()
 		double 		angle;
         bool        fixed_angle;
         double 		inset;
+		// The first pass, ironed before the pass above with its own spacing, flow height, speed and angle.
+		bool        first_pass = false;
+		double      first_pass_line_spacing = 0.;
+		double      first_pass_height = 0.;
+		double      first_pass_speed = 0.;
+		double      first_pass_angle = 0.;
 
 		bool operator<(const IroningParams &rhs) const {
             RETURN_COMPARE_NON_EQUAL(extruder);
@@ -1761,6 +1768,11 @@ void Layer::make_ironing()
             RETURN_COMPARE_NON_EQUAL(angle);
             RETURN_COMPARE_NON_EQUAL(fixed_angle);
             RETURN_COMPARE_NON_EQUAL(inset);
+            RETURN_COMPARE_NON_EQUAL(first_pass);
+            RETURN_COMPARE_NON_EQUAL(first_pass_line_spacing);
+            RETURN_COMPARE_NON_EQUAL(first_pass_height);
+            RETURN_COMPARE_NON_EQUAL(first_pass_speed);
+            RETURN_COMPARE_NON_EQUAL(first_pass_angle);
 			return false;
 		}
 
@@ -1773,7 +1785,12 @@ void Layer::make_ironing()
                     this->angle == rhs.angle && 
                     this->fixed_angle == rhs.fixed_angle && 
                     this->pattern == rhs.pattern && 
-                    this->inset == rhs.inset;
+                    this->inset == rhs.inset &&
+                    this->first_pass == rhs.first_pass &&
+                    this->first_pass_line_spacing == rhs.first_pass_line_spacing &&
+                    this->first_pass_height == rhs.first_pass_height &&
+                    this->first_pass_speed == rhs.first_pass_speed &&
+                    this->first_pass_angle == rhs.first_pass_angle;
 		}
 
 		LayerRegion *layerm		= nullptr;
@@ -1833,6 +1850,13 @@ void Layer::make_ironing()
                 ironing_params.angle      = ironing_angle;
                 ironing_params.fixed_angle = config.ironing_angle_fixed || top_layer_direction_set || !config.solid_infill_rotate_template.value.empty();
 				ironing_params.pattern      = config.ironing_pattern;
+				ironing_params.first_pass   = config.ironing_first_pass;
+				if (ironing_params.first_pass) {
+					ironing_params.first_pass_line_spacing = std::max(IRONING_SPACING_MIN, config.ironing_first_pass_spacing.value);
+					ironing_params.first_pass_height       = default_layer_height * 0.01 * config.ironing_first_pass_flow;
+					ironing_params.first_pass_speed        = config.ironing_first_pass_speed;
+					ironing_params.first_pass_angle        = ironing_angle + Geometry::deg2rad(config.ironing_first_pass_angle.value);
+				}
 				ironing_params.layerm 		= layerm;
 				by_extruder.emplace_back(ironing_params);
 			}
@@ -1925,34 +1949,41 @@ void Layer::make_ironing()
 			ironing_areas = intersection_ex(polys, offset(this->lslices, - ironing_areas_offset));
 		}
 
-        // Create the filler object.
-        f->spacing = ironing_params.line_spacing;
-        f->angle = float(ironing_params.angle);
         f->fixed_angle = ironing_params.fixed_angle;
-        f->link_max_length = (coord_t) scale_(3. * f->spacing);
-		double  extrusion_height = ironing_params.height * f->spacing / nozzle_dmr;
-		float  extrusion_width  = Flow::rounded_rectangle_extrusion_width_from_spacing(float(nozzle_dmr), float(extrusion_height));
-		double flow_mm3_per_mm = nozzle_dmr * extrusion_height;
-        Surface surface_fill(stTop, ExPolygon());
-        for (ExPolygon &expoly : ironing_areas) {
-			surface_fill.expolygon = std::move(expoly);
-			Polylines polylines;
-			try {
-				polylines = f->fill_surface(&surface_fill, fill_params);
-			} catch (InfillFailedException &) {
-			}
-	        if (! polylines.empty()) {
-		        // Save into layer.
-				ExtrusionEntityCollection *eec = nullptr;
-		        ironing_params.layerm->fills.entities.push_back(eec = new ExtrusionEntityCollection());
-		        // Don't sort the ironing infill lines as they are monotonicly ordered.
-				eec->no_sort = true;
-		        extrusion_entities_append_paths(
-		            eec->entities, std::move(polylines),
-		            erIroning,
-		            flow_mm3_per_mm, extrusion_width, float(extrusion_height));
-		    }
-		}
+        // One ironing pass over `expoly`, appended to `entities`. `speed` is 0 for the ironing speed.
+        auto iron = [&f, &fill_params, nozzle_dmr](const ExPolygon &expoly, double line_spacing, double angle, double height,
+                                                   double speed, ExtrusionEntitiesPtr &entities) {
+            f->spacing         = line_spacing;
+            f->angle           = float(angle);
+            f->link_max_length = (coord_t) scale_(3. * line_spacing);
+            Surface   surface_fill(stTop, expoly);
+            Polylines polylines;
+            try {
+                polylines = f->fill_surface(&surface_fill, fill_params);
+            } catch (InfillFailedException &) {
+                BOOST_LOG_TRIVIAL(debug) << "Ironing: no ironing lines fit in an area of layer " << f->layer_id << " at spacing "
+                                         << line_spacing << " mm";
+                return;
+            }
+            const double extrusion_height = height * line_spacing / nozzle_dmr;
+            const float  extrusion_width  = Flow::rounded_rectangle_extrusion_width_from_spacing(float(nozzle_dmr), float(extrusion_height));
+            const size_t first            = entities.size();
+            extrusion_entities_append_paths(entities, std::move(polylines), erIroning, nozzle_dmr * extrusion_height, extrusion_width,
+                                            float(extrusion_height));
+            for (size_t k = first; k < entities.size(); ++k)
+                static_cast<ExtrusionPath*>(entities[k])->fixed_speed = speed;
+        };
+        for (const ExPolygon &expoly : ironing_areas) {
+            // Both passes go in one unsorted collection, so the first pass always runs before the ironing pass.
+            auto eec     = std::make_unique<ExtrusionEntityCollection>();
+            eec->no_sort = true;
+            if (ironing_params.first_pass)
+                iron(expoly, ironing_params.first_pass_line_spacing, ironing_params.first_pass_angle, ironing_params.first_pass_height,
+                     ironing_params.first_pass_speed, eec->entities);
+            iron(expoly, ironing_params.line_spacing, ironing_params.angle, ironing_params.height, 0., eec->entities);
+            if (!eec->entities.empty())
+                ironing_params.layerm->fills.entities.push_back(eec.release());
+        }
 
 		// Regions up to j were processed.
 		i = j;

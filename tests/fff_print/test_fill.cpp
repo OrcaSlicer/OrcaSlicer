@@ -1148,6 +1148,109 @@ TEST_CASE("Ironing spacing below the minimum irons at the minimum spacing", "[Fi
     CHECK_THAT(clamped.second, Catch::Matchers::WithinRel(minimum.second, 1e-9));
 }
 
+// Paths of the two ironing passes in one ironing collection, as printed: first-pass paths carry its speed.
+struct IroningPasses
+{
+    std::vector<const ExtrusionPath *> first;
+    std::vector<const ExtrusionPath *> ironing;
+    bool first_pass_after_ironing = false;
+};
+
+// The pointers stay valid while `print` lives.
+static std::vector<IroningPasses> topmost_ironing_passes(const Print &print)
+{
+    std::vector<IroningPasses> passes;
+    for (const LayerRegion *region : print.objects().front()->layers().back()->regions())
+        for (const ExtrusionEntity *fill : region->fills.entities) {
+            const auto *eec = dynamic_cast<const ExtrusionEntityCollection *>(fill);
+            if (eec == nullptr || eec->role() != erIroning)
+                continue;
+            IroningPasses &pass = passes.emplace_back();
+            for (const ExtrusionEntity *entity : eec->entities) {
+                const auto *path = dynamic_cast<const ExtrusionPath *>(entity);
+                REQUIRE(path != nullptr);
+                if (path->fixed_speed > 0.) {
+                    pass.first_pass_after_ironing |= !pass.ironing.empty();
+                    pass.first.push_back(path);
+                } else
+                    pass.ironing.push_back(path);
+            }
+        }
+    return passes;
+}
+
+// Length of `paths` along X and along Y, in mm.
+static std::pair<double, double> xy_extent(const std::vector<const ExtrusionPath *> &paths)
+{
+    double x = 0., y = 0.;
+    for (const ExtrusionPath *path : paths)
+        for (size_t i = 1; i < path->polyline.points.size(); ++i) {
+            x += std::abs(unscale<double>(path->polyline.points[i].x() - path->polyline.points[i - 1].x()));
+            y += std::abs(unscale<double>(path->polyline.points[i].y() - path->polyline.points[i - 1].y()));
+        }
+    return {x, y};
+}
+
+static double total_length(const std::vector<const ExtrusionPath *> &paths)
+{
+    double length = 0.;
+    for (const ExtrusionPath *path : paths)
+        length += unscale<double>(path->length());
+    return length;
+}
+
+TEST_CASE("A first ironing pass irons each surface before the ironing pass, at its own spacing, angle and speed", "[Fill]")
+{
+    Print with_first_print, without_first_print;
+    auto passes_for = [](Print &print, bool first_pass) {
+        // Fixed ironing angle 0: the ironing lines run along X, and a 90° offset turns the first pass's along Y.
+        Slic3r::Test::init_and_process_print({Slic3r::Test::cube(20)}, print,
+                                            {{"ironing_type", "topmost"},
+                                             {"ironing_pattern", "rectilinear"},
+                                             {"ironing_angle_fixed", 1},
+                                             {"ironing_angle", 0},
+                                             {"ironing_spacing", 0.1},
+                                             {"ironing_first_pass", first_pass},
+                                             {"ironing_first_pass_angle", 90},
+                                             {"ironing_first_pass_spacing", 0.2},
+                                             {"ironing_first_pass_speed", 50},
+                                             {"layer_height", 0.2}});
+        return topmost_ironing_passes(print);
+    };
+
+    const std::vector<IroningPasses> with_first    = passes_for(with_first_print, true);
+    const std::vector<IroningPasses> without_first = passes_for(without_first_print, false);
+    REQUIRE_FALSE(with_first.empty());
+    REQUIRE(with_first.size() == without_first.size());
+
+    std::vector<const ExtrusionPath *> first, ironing, ironing_alone;
+    for (size_t i = 0; i < with_first.size(); ++i) {
+        CAPTURE(i);
+        CHECK_FALSE(with_first[i].first.empty());
+        CHECK_FALSE(with_first[i].first_pass_after_ironing);
+        CHECK(without_first[i].first.empty());
+        first.insert(first.end(), with_first[i].first.begin(), with_first[i].first.end());
+        ironing.insert(ironing.end(), with_first[i].ironing.begin(), with_first[i].ironing.end());
+        ironing_alone.insert(ironing_alone.end(), without_first[i].ironing.begin(), without_first[i].ironing.end());
+    }
+    REQUIRE_FALSE(first.empty());
+    for (const ExtrusionPath *path : first)
+        CHECK_THAT(path->fixed_speed, Catch::Matchers::WithinAbs(50., 1e-9));
+
+    // The ironing pass is the same as without the first pass.
+    CHECK(ironing.size() == ironing_alone.size());
+    CHECK_THAT(total_length(ironing), Catch::Matchers::WithinRel(total_length(ironing_alone), 1e-9));
+
+    // The ironing lines run along X and the first pass's along Y.
+    const auto [ironing_x, ironing_y] = xy_extent(ironing);
+    const auto [first_x, first_y]     = xy_extent(first);
+    CHECK(ironing_x > 10. * ironing_y);
+    CHECK(first_y > 10. * first_x);
+
+    // Twice the line spacing covers the same area with about half the line length.
+    CHECK_THAT(total_length(first) / total_length(ironing), Catch::Matchers::WithinRel(0.5, 0.15));
+}
+
 TEST_CASE("Concentric fill at zero spacing returns without paths", "[Fill]")
 {
     std::unique_ptr<Fill> filler(Fill::new_from_type(ipConcentric));

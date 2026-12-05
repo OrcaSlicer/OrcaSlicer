@@ -388,29 +388,18 @@ void ConfigManipulation::update_print_fff_config(DynamicPrintConfig* config, con
         is_msg_dlg_already_exist = false;
     }
 
-    //BBS: ironing_spacing shouldn't be too small or equal to zero
-    if (config->opt_float("ironing_spacing") < IRONING_SPACING_MIN)
-    {
-        const wxString msg_text = _(L("Ironing spacing too small\nIt has been reset to 0.1"));
-        MessageDialog dialog(nullptr, msg_text, "", wxICON_WARNING | wxOK);
-        DynamicPrintConfig new_conf = *config;
-        is_msg_dlg_already_exist = true;
-        dialog.ShowModal();
-        new_conf.set_key_value("ironing_spacing", new ConfigOptionFloat(0.1));
-        apply(config, &new_conf);
-        is_msg_dlg_already_exist = false;
-    }
-    if (config->opt_float("support_ironing_spacing") < IRONING_SPACING_MIN)
-    {
-        const wxString msg_text = _(L("Ironing spacing too small\nIt has been reset to 0.1"));
-        MessageDialog dialog(nullptr, msg_text, "", wxICON_WARNING | wxOK);
-        DynamicPrintConfig new_conf = *config;
-        is_msg_dlg_already_exist = true;
-        dialog.ShowModal();
-        new_conf.set_key_value("support_ironing_spacing", new ConfigOptionFloat(0.1));
-        apply(config, &new_conf);
-        is_msg_dlg_already_exist = false;
-    }
+    //BBS: ironing spacings shouldn't be too small or equal to zero
+    for (const char *key : {"ironing_spacing", "support_ironing_spacing", "ironing_first_pass_spacing"})
+        if (config->opt_float(key) < IRONING_SPACING_MIN) {
+            const wxString msg_text = _(L("Ironing spacing too small\nIt has been reset to 0.1"));
+            MessageDialog dialog(nullptr, msg_text, "", wxICON_WARNING | wxOK);
+            DynamicPrintConfig new_conf = *config;
+            is_msg_dlg_already_exist = true;
+            dialog.ShowModal();
+            new_conf.set_key_value(key, new ConfigOptionFloat(0.1));
+            apply(config, &new_conf);
+            is_msg_dlg_already_exist = false;
+        }
 
     if (config->option<ConfigOptionFloat>("initial_layer_print_height")->value < EPSILON)
     {
@@ -1161,13 +1150,18 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
                  !have_support_material ? support_reason : _L("Add a raft or choose a tree support style other than Slim or Strong to edit first layer expansion."));
 
     bool has_ironing = (config->opt_enum<IroningType>("ironing_type") != IroningType::NoIroning);
-    for (auto el : { "ironing_pattern", "ironing_flow", "ironing_spacing", "ironing_angle", "ironing_inset", "ironing_angle_fixed" })
+    for (auto el : { "ironing_pattern", "ironing_flow", "ironing_spacing", "ironing_angle", "ironing_inset", "ironing_angle_fixed", "ironing_first_pass" })
         toggle_line(el, has_ironing, -1, _L("Enable ironing to use this setting."));
     bool has_rectilinear_ironing = (config->opt_enum<InfillPattern>("ironing_pattern") == InfillPattern::ipRectilinear);
     for (auto el : {"ironing_angle", "ironing_angle_fixed"})
         toggle_field(el, has_ironing && has_rectilinear_ironing, -1, _L("Enable ironing with the Rectilinear pattern to edit ironing angles."));
     
     toggle_line("ironing_speed", has_ironing || has_support_ironing, -1, _L("Enable ironing or support ironing to edit ironing speed."));
+    const bool has_first_ironing_pass = has_ironing && config->opt_bool("ironing_first_pass");
+    for (auto el : {"ironing_first_pass_flow", "ironing_first_pass_spacing", "ironing_first_pass_speed", "ironing_first_pass_angle"})
+        toggle_line(el, has_first_ironing_pass, -1, _L("Enable the first ironing pass to use this setting."));
+    toggle_field("ironing_first_pass_angle", has_first_ironing_pass && has_rectilinear_ironing, -1,
+                 _L("Enable ironing with the Rectilinear pattern to edit ironing angles."));
 
     bool has_zaa = config->opt_bool("zaa_enabled");
     for (auto el : {"zaa_minimize_perimeter_height", "zaa_min_z", "zaa_dont_alternate_fill_direction", "ironing_expansion"})

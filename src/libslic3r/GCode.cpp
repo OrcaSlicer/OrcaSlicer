@@ -9652,6 +9652,9 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
     // rather than e_per_mm3(), which would apply the ratio a second time.
     double e_per_mm = _mm3_per_mm / m_writer.filament()->filament_crossection();
 
+    // A path with its own speed, such as the first ironing pass, keeps it.
+    if (speed == -1 && path.fixed_speed > 0)
+        speed = path.fixed_speed;
     // set speed
     if (speed == -1) {
         if (path.role() == erPerimeter) {

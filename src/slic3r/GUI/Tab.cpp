@@ -3100,6 +3100,10 @@ void TabPrint::build()
         optgroup->append_single_option_line("ironing_inset", "quality_settings_ironing#inset");
         optgroup->append_single_option_line("ironing_angle", "quality_settings_ironing#angle-offset");
         optgroup->append_single_option_line("ironing_angle_fixed", "quality_settings_ironing#fixed-angle");
+        optgroup->append_single_option_line("ironing_first_pass", "quality_settings_ironing");
+        optgroup->append_single_option_line("ironing_first_pass_flow", "quality_settings_ironing");
+        optgroup->append_single_option_line("ironing_first_pass_spacing", "quality_settings_ironing");
+        optgroup->append_single_option_line("ironing_first_pass_angle", "quality_settings_ironing");
 
         optgroup = page->new_optgroup(L("Z contouring"), L"param_z_contouring");
         optgroup->append_single_option_line("zaa_enabled", "quality_settings_z_contouring");
@@ -3278,6 +3282,7 @@ void TabPrint::build()
         optgroup->append_single_option_line("gap_infill_speed", "speed_settings_other_layers_speed#gap-infill", 0);
         optgroup->append_single_option_line("gap_infill_volumetric_flow", "speed_settings_other_layers_speed#gap-infill", 0);
         optgroup->append_single_option_line("ironing_speed", "speed_settings_other_layers_speed#ironing-speed");
+        optgroup->append_single_option_line("ironing_first_pass_speed", "speed_settings_other_layers_speed");
         optgroup->append_single_option_line("support_speed", "speed_settings_other_layers_speed#support", 0);
         optgroup->append_single_option_line("support_volumetric_flow", "speed_settings_other_layers_speed#support", 0);
         optgroup->append_single_option_line("support_interface_speed", "speed_settings_other_layers_speed#support-interface", 0);
