@@ -427,7 +427,7 @@ mutable bool m_no_render_path { false };
 
     bool  m_belt_view_enabled = false;
     bool  m_belt_show_designed = true;   // Designed (upright, back-transformed) view by default; off shows
-                                         // the raw machine-frame G-code (canvas view menu, hotkey B).
+                                         // the raw machine-frame G-code (preview menu, hotkey B).
     float m_belt_angle_deg = 0.f;
 
     libvgcode::Viewer m_viewer;
