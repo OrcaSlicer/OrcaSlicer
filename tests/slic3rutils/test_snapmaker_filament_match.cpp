@@ -402,7 +402,7 @@ TEST_CASE("A multi-colour U1 spool keeps every colour", "[Snapmaker]")
 {
     const auto trays = parse(u1_status);
     REQUIRE(trays.size() == 4);
-    CHECK(trays[1].tray_colors == std::vector<std::string>{"FF0000", "00FF00", "0000FF"});
+    CHECK(trays[1].tray_colors == std::vector<std::string>{"FF0000FF", "00FF00FF", "0000FFFF"});
     CHECK_FALSE(trays[1].colors_gradient);
     CHECK(trays[0].tray_colors.empty());
 }
@@ -416,7 +416,7 @@ TEST_CASE("A multi-colour count beyond the listed colours is clamped", "[Snapmak
         "filament_color_multi": [{"nums": 4, "colors": ["FF0000", "00FF00"]}, {"nums": 2}],
         "filament_exist": [true, true]}})");
     REQUIRE(trays.size() == 2);
-    CHECK(trays[0].tray_colors == std::vector<std::string>{"FF0000", "00FF00"});
+    CHECK(trays[0].tray_colors == std::vector<std::string>{"FF0000FF", "00FF00FF"});
     CHECK(trays[1].tray_colors.empty());
 }
 

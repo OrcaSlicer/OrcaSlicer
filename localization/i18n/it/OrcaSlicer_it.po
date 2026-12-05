@@ -15559,8 +15559,8 @@ msgstr "Le temperature degli ugelli selezionate sono incompatibili. La temperatu
 msgid "Invalid recommended nozzle temperature range. The lower bound must be lower than the upper bound."
 msgstr "Intervallo di temperatura dell'ugello consigliato non valido. Il limite inferiore deve essere minore del limite superiore."
 
-msgid "If you still want to print, you can enable the option in Preferences / Control / Slicing / Remove mixed temperature restriction."
-msgstr "Se desideri comunque stampare, puoi abilitare l'opzione in Preferenze / Controllo / Elaborazione / Rimuovi restrizione temperature miste."
+msgid "If you still want to print, you can enable the option in Preferences / Behaviour / Prepare / Remove mixed temperature restriction."
+msgstr "Se desideri comunque stampare, puoi abilitare l'opzione in Preferenze / Comportamento / Prepara / Rimuovi restrizione temperature miste."
 
 msgid "No extrusions under current settings."
 msgstr "Nessuna estrusione con le impostazioni attuali."

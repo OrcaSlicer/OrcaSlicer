@@ -15,6 +15,7 @@
 #include <utility>
 #include <algorithm>
 #include <cctype>
+#include <cstdio>
 
 namespace Slic3r {
 
@@ -342,8 +343,8 @@ bool SnapmakerPrinterAgent::parse_filament_status(const nlohmann::json&     stat
             nfc_info = status["filament_detect"]["info"];
         }
 
-        // Every colour of a multi-colour spool: {nums, alpha, mode, colors: [RRGGBB, ...]}. The
-        // firmware does not document what `mode` means, so the colours are shown as segments.
+        // Every colour of a multi-colour spool (optional), per head, e.g.
+        // {"nums": 2, "alpha": 255, "mode": 0, "colors": ["FF0000", "0000FF"]}
         const nlohmann::json color_multi = ptc.value("filament_color_multi", nlohmann::json::array());
 
         static const std::string empty_str;
@@ -381,17 +382,42 @@ bool SnapmakerPrinterAgent::parse_filament_status(const nlohmann::json&     stat
             tray.tray_type = combine_filament_type(raw_type, raw_sub_type);
 
             if (color_multi.is_array() && i < static_cast<int>(color_multi.size()) && color_multi[i].is_object()) {
-                // The colours are optional: a malformed record leaves this head with its single
-                // colour rather than failing the whole sync.
+                // The colors are optional: a malformed record leaves this slot with its single
+                // color rather than failing the whole sync.
                 try {
-                    const auto& multi  = color_multi[i];
-                    const auto  colors = multi.value("colors", std::vector<std::string>{});
-                    const int   nums   = std::min(multi.value("nums", 1), static_cast<int>(colors.size()));
-                    if (nums > 1)
-                        tray.tray_colors.assign(colors.begin(), colors.begin() + nums);
+                    const auto& multi = color_multi[i];
+                    if (multi.contains("colors") && multi["colors"].is_array()) {
+                        const auto& colors = multi["colors"];
+                        // Use no more colors than the record says it holds
+                        size_t count = colors.size();
+                        if (multi.contains("nums") && multi["nums"].is_number_integer())
+                            count = std::min(count, static_cast<size_t>(std::max(multi["nums"].get<int>(), 0)));
+
+                        // RRGGBB colors with one alpha for the spool
+                        const int alpha = multi.contains("alpha") && multi["alpha"].is_number() ?
+                                              static_cast<int>(std::clamp(multi["alpha"].get<double>(), 0.0, 255.0)) :
+                                              255;
+                        char alpha_hex[3];
+                        std::snprintf(alpha_hex, sizeof(alpha_hex), "%02X", static_cast<unsigned>(alpha));
+
+                        std::vector<std::string> tray_colors;
+                        for (size_t c = 0; c < count; ++c) {
+                            if (!colors[c].is_string())
+                                continue;
+                            std::string value = colors[c].get<std::string>();
+                            tray_colors.push_back(value.size() == 6 ? value + alpha_hex : value);
+                        }
+                        if (tray_colors.size() > 1) {
+                            tray.tray_colors = std::move(tray_colors);
+                            // Mode 0 = co-extruded (segments), other modes = gradient
+                            tray.colors_gradient = safe_json_int(multi, "mode") != 0;
+                        }
+                    }
                 } catch (const nlohmann::json::exception& e) {
+                    tray.tray_colors.clear();
+                    tray.colors_gradient = false;
                     BOOST_LOG_TRIVIAL(warning) << "SnapmakerPrinterAgent::parse_filament_status: Ignoring malformed "
-                                                  "filament_color_multi for head " << i << ": " << e.what();
+                                                  "filament_color_multi for slot " << i << ": " << e.what();
                 }
             }
 

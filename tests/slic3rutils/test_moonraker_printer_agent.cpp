@@ -48,10 +48,16 @@
 #include <miniz.h>
 #include <nlohmann/json.hpp>
 
+#include "libslic3r/AppConfig.hpp"
+#include "libslic3r/Config.hpp"
+#include "libslic3r/Preset.hpp"
+#include "libslic3r/PresetBundle.hpp"
+#include "libslic3r/Utils.hpp"
 #include "libslic3r/miniz_extension.hpp"
 #include "slic3r/GUI/DeviceCore/DevStorage.h"
 #include "slic3r/Utils/IPrinterAgent.hpp"
 #include "slic3r/Utils/MoonrakerPrinterAgent.hpp"
+#include "slic3r/Utils/NetworkAgentFactory.hpp"
 #include "slic3r/Utils/bambu_networking.hpp"
 #include "test_utils.hpp"
 
@@ -92,6 +98,7 @@ class DiscoveryAgent : public MoonrakerPrinterAgent
 public:
     using MoonrakerPrinterAgent::MoonrakerPrinterAgent;
     using MoonrakerPrinterAgent::device_info;
+    using MoonrakerPrinterAgent::init_device_model;
     mutable unsigned fetch_count = 0;
 
 protected:
@@ -655,6 +662,67 @@ TEST_CASE("Moonraker discovery waits for a complete device identity", "[Moonrake
     REQUIRE(announcement.at("dev_name") == "Test model");
 }
 
+TEST_CASE("Binding another address does not reuse the connected printer's identity", "[MoonrakerPrinterAgent][Bind]")
+{
+    // The agent was last connected to .5; binding .23 must not return .5's cached identity.
+    DiscoveryAgent agent("");
+    agent.device_info.dev_id     = "192.168.1.5";
+    agent.device_info.dev_ip     = "192.168.1.5";
+    agent.device_info.base_url   = "http://192.168.1.5";
+    agent.device_info.dev_name   = "Qidi Q2 at .5";
+    agent.device_info.model_id   = "qidi_q2";
+    agent.device_info.model_name = "Qidi Q2";
+    agent.device_info.version    = "01.02.03";
+
+    detectResult detect;
+    REQUIRE(agent.bind_detect("192.168.1.23", "secure", detect) == BAMBU_NETWORK_SUCCESS);
+
+    CHECK(detect.dev_id == "192.168.1.23");
+    CHECK(detect.dev_name == "192.168.1.23");
+    CHECK(detect.model_id.empty());
+    CHECK(detect.version.empty());
+    CHECK(detect.connect_type == "lan");
+    CHECK(detect.bind_state == "free");
+}
+
+TEST_CASE("A binding address is normalized like a preset's print host", "[MoonrakerPrinterAgent][Bind]")
+{
+    const auto [entered, expected] = GENERATE(table<std::string, std::string>({
+        {"192.168.1.23", "192.168.1.23"},
+        {"192.168.1.23:7125", "192.168.1.23:7125"},
+        {"http://192.168.1.23", "192.168.1.23"},
+        {"https://192.168.1.23:7126", "192.168.1.23:7126"},
+        {"http://192.168.1.23:7125/printer", "192.168.1.23:7125"},
+    }));
+    CAPTURE(entered);
+
+    DiscoveryAgent agent("");
+    detectResult detect;
+    REQUIRE(agent.bind_detect(entered, "secure", detect) == BAMBU_NETWORK_SUCCESS);
+    CHECK(detect.dev_id == expected);
+}
+
+TEST_CASE("Binding the connected address does not reuse cached metadata", "[MoonrakerPrinterAgent][Bind]")
+{
+    DiscoveryAgent agent("");
+    agent.device_info.dev_id   = "192.168.1.23:7125";
+    agent.device_info.dev_ip   = "192.168.1.23";
+    agent.device_info.dev_name = "Qidi Q2";
+    agent.device_info.model_id = "qidi_q2";
+    agent.device_info.version  = "01.02.03";
+
+    detectResult detect;
+    REQUIRE(agent.bind_detect("http://192.168.1.23:7125/printer", "secure", detect) == BAMBU_NETWORK_SUCCESS);
+
+    CHECK(detect.dev_id == "192.168.1.23:7125");
+    CHECK(detect.dev_name == "192.168.1.23:7125");
+    CHECK(detect.model_id.empty());
+    CHECK(detect.version.empty());
+    CHECK(agent.device_info.dev_name == "Qidi Q2");
+    CHECK(agent.device_info.model_id == "qidi_q2");
+    CHECK(agent.device_info.version == "01.02.03");
+}
+
 TEST_CASE("Stopping the status stream gives a silent printer no more than its timeouts", "[MoonrakerPrinterAgent][StatusStream]")
 {
     // An open websocket gets the 200 ms close timeout, and a stalled object list request up to 1 s of curl progress to see the stop.
@@ -1076,4 +1144,65 @@ TEST_CASE("A file that is not a 3MF is uploaded as it is, named after the job wh
     CHECK(upload.find("filename=\"" + file_name + "\"") != std::string::npos);
     CHECK(upload.find("; plain G-code") != std::string::npos);
     CHECK(std::distance(boost::filesystem::directory_iterator(dir.path()), boost::filesystem::directory_iterator()) == 1);
+}
+
+
+TEST_CASE("Moonraker reconnects a saved printer with its own model while another preset is edited",
+          "[MoonrakerPrinterAgent][SavedIdentity][Regression]")
+{
+    AppConfig app_config;
+    PresetBundle bundle;
+    VendorProfile::PrinterModel saved_model;
+    saved_model.name = "Saved printer";
+    saved_model.model_id = "saved-model";
+    VendorProfile::PrinterModel edited_model;
+    edited_model.name = "Edited printer";
+    edited_model.model_id = "edited-model";
+    bundle.vendors["test"].models = {saved_model, edited_model};
+    bundle.printers.get_edited_preset().config.set_key_value("printer_model", new ConfigOptionString(edited_model.name));
+
+    BBLocalMachine machine;
+    machine.dev_id = "192.0.2.10:7125";
+    machine.dev_ip = machine.dev_id;
+    machine.printer_type = saved_model.model_id;
+    machine.printer_agent_id = MOONRAKER_PRINTER_AGENT_ID;
+    const std::string scenario = GENERATE("Saved model id", "Saved model name", "Unknown saved model",
+                                          "Unsaved connection", "Missing app config", "Another agent");
+    CAPTURE(scenario);
+    bool saved_identity = true;
+    bool has_config = true;
+    if (scenario == "Saved model name")
+        machine.printer_type = saved_model.name;
+    if (scenario == "Unknown saved model") {
+        machine.printer_type = "custom-model";
+        saved_model.model_id = machine.printer_type;
+        saved_model.name = machine.printer_type;
+    }
+    if (scenario == "Unsaved connection")
+        saved_identity = false;
+    if (scenario == "Missing app config") {
+        has_config = false;
+        saved_identity = false;
+    }
+    if (scenario == "Another agent") {
+        machine.printer_agent_id = "another-agent";
+        saved_identity = false;
+    }
+    if (scenario != "Unsaved connection")
+        app_config.update_local_machine(machine);
+
+    DiscoveryAgent agent("");
+    agent.device_info.dev_id = machine.dev_id;
+    agent.device_info.dev_ip = machine.dev_ip;
+    agent.device_info.base_url = "http://" + machine.dev_ip;
+    agent.init_device_model(machine.dev_id, has_config ? &app_config : nullptr, bundle);
+    nlohmann::json announcement;
+    agent.set_on_ssdp_msg_fn([&](std::string payload) { announcement = nlohmann::json::parse(payload); });
+    agent.start_discovery(true, false);
+    REQUIRE_FALSE(announcement.is_null());
+    CHECK(announcement.at("dev_id") == machine.dev_id);
+    CHECK(announcement.at("dev_ip") == machine.dev_ip);
+    CHECK(announcement.at("dev_type") == (saved_identity ? saved_model.model_id : edited_model.model_id));
+    CHECK(announcement.at("dev_name") == (saved_identity ? saved_model.name : edited_model.name));
+    CHECK(agent.fetch_count == 0);
 }

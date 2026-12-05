@@ -149,6 +149,17 @@ namespace Slic3r
         }
     }
 
+    void DeviceManager::migrate_local_machine_model(MachineObject& machine, const std::string& agent_id,
+                                                    const std::string& model_name, const std::string& model_id)
+    {
+        // Older connections stored the model name. Upgrade only that model's alias.
+        if (!model_id.empty() && machine.printer_agent_id == agent_id && machine.printer_type == model_name &&
+            machine.printer_type != model_id) {
+            machine.printer_type = model_id;
+            update_local_machine(machine, get_app_config());
+        }
+    }
+
     DeviceManager::~DeviceManager()
     {
         if (m_refresher)
@@ -502,10 +513,12 @@ namespace Slic3r
             obj->printer_agent_id = get_current_printer_agent_id();
             localMachineList.insert(std::make_pair(machine.dev_id, obj));
         }
-        if (machine.printer_type.empty())
-            obj->printer_type = _parse_printer_type("C11");
-        else
+        // Only Bambu printers use the C11 fallback. Other agents may not report a model,
+        // so leave their existing model unchanged when none is provided.
+        if (!machine.printer_type.empty())
             obj->printer_type = _parse_printer_type(machine.printer_type);
+        else if (obj->printer_agent_id == BBL_PRINTER_AGENT_ID)
+            obj->printer_type = _parse_printer_type("C11");
         obj->dev_connection_type = connection_type == "farm" ? "lan":connection_type;
         obj->bind_state          = connection_type == "farm" ? "free":bind_state;
         obj->bind_sec_link = "secure";
