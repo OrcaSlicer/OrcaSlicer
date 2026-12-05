@@ -30,7 +30,6 @@
 #include <cmath>
 #include "test_utils.hpp"
 #include "test_process_plates.hpp"
-#include <regex>
 #include <string>
 #include <sstream>
 #include <set>
@@ -482,10 +481,16 @@ TEST_CASE("A saved 3MF retains project defaults and plate inheritance", "[PlateP
     REQUIRE(store_bbs_3mf(params));
     const auto metadata = [](const std::string& path) {
         const auto text = archive_entry(path, "Metadata/model_settings.config");
-        const std::regex setup("key=\"orca_plate_print_setup\" value=\"([^\"]*)\"");
+        // Plain search, not std::regex: libstdc++ matches recursively per character and
+        // overflows the stack on a full serialized setup.
+        const std::string prefix = "key=\"orca_plate_print_setup\" value=\"";
         std::vector<std::string> values;
-        for (auto it = std::sregex_iterator(text.begin(), text.end(), setup); it != std::sregex_iterator(); ++it) {
-            std::string value = (*it)[1];
+        for (size_t start = text.find(prefix); start != std::string::npos; start = text.find(prefix, start)) {
+            start += prefix.size();
+            const size_t end = text.find('"', start);
+            REQUIRE(end != std::string::npos);
+            std::string value = text.substr(start, end - start);
+            start = end;
             for (const auto& [entity, character] : {std::pair<std::string, std::string>{"&quot;", "\""}, {"&lt;", "<"}, {"&amp;", "&"}})
                 for (size_t at = value.find(entity); at != std::string::npos; at = value.find(entity, at + 1))
                     value.replace(at, entity.size(), character);
