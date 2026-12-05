@@ -4,6 +4,7 @@
 #include "Http.hpp"
 #include "NetworkAgentFactory.hpp"
 #include "PrintHost.hpp"
+#include "bambu_networking.hpp"
 #include "WebSocketClient.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/PrintConfig.hpp"
@@ -13,10 +14,12 @@
 #include <boost/algorithm/string/predicate.hpp>
 #include <boost/filesystem.hpp>
 #include <boost/log/trivial.hpp>
+#include <boost/system/error_code.hpp>
 #include <boost/uuid/uuid.hpp>
 #include <boost/uuid/uuid_generators.hpp>
 #include <boost/uuid/uuid_io.hpp>
 #include <nlohmann/json.hpp>
+#include <wx/string.h>
 
 #include <algorithm>
 #include <cctype>
