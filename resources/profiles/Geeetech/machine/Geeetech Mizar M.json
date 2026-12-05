@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "Geeetech Mizar M",
-	"model_id": "Geeetech_Mizar M",
+	"model_id": "geeetech-geeetech-mizar-m",
 	"nozzle_diameter": "0.4",
 	"machine_tech": "FFF",
 	"family": "Geeetech",

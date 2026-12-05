@@ -256,7 +256,7 @@ suits it, so the switch lands on one of them.
 |---|---|---|
 | `filament_list` | The filament list as the sidebar shows it: each slot's colour and preset, or a mixed filament's filaments, ratios, gradient and whether it is broken; the flushing volumes, multiplier and purge mode |  |
 | `filament_add` | Add a filament slot, as the + button above the filament list does |  |
-| `filament_delete` | Delete a slot, or merge it into another, as its Delete and Merge with items do | `filament_slot`, `merge_into`, `break_mix` |
+| `filament_delete` | Delete a slot, or merge it into another, as its Delete and Merge with items do | `filament_slot`, `merge_into`, `break_mix`, `confirm_shift` |
 | `filament_add_mixed` | Add a mixed filament, which prints physical slots in turn, layer by layer, in given ratios | `components`, `ratios` |
 | `filament_edit_mixed` | Change a mixed filament's filaments and ratios, as the Edit Mixed Filament dialog's OK does | `filament_slot`, `components`, `ratios` |
 | `filament_set_colour` | Set a physical slot's colour, as its colour button does | `filament_slot`, `colour` |
@@ -330,6 +330,9 @@ whose plugin has unloaded, or loaded again since, is refused.
   minimized from the desktop reads `normal`. `normal` and `raise` bring a minimized window back only while the
   compositor lets OrcaSlicer take the focus; otherwise the reply reads `minimized`, with a note that the person
   restores it from the taskbar, or `active: false`. sway never minimizes a window.
+- **GNOME Shell on X11.** It leaves a minimized window minimized when an app un-minimizes it, and brings it back when
+  the app activates it, so `normal` restores a minimized window as on Wayland: by activating it, which also raises it,
+  and with the same note when GNOME Shell doesn't let OrcaSlicer take the focus.
 - **The camera.** `camera_state`, in `view_set`'s reply as in `app_state.camera`, gives `click_px_per_mm`, the zoom in
   the logical pixels `widget_click` and `mouse_gesture` take; `type`, which says whether `zoom` holds across the whole
   view (orthographic) or only at the depth of `look_at` (perspective); and `elevation` and `azimuth` in `orbit`'s
@@ -648,6 +651,7 @@ and opens nothing.** A command's own action is `{}`.
 | `filament_add_mixed {}` | the Add Mixed Filament dialog, where a gradient is set | `components` and `ratios` |
 | `filament_edit_mixed {filament_slot}` | the Edit Mixed Filament dialog on that mix, where a gradient is set | `components` and `ratios` |
 | `filament_delete {filament_slot, merge_into}` into a mixed filament that mixes the slot | Merge with's question | `break_mix` |
+| `filament_delete {filament_slot, merge_into}` before a later slot on a non-Bambu Lab printer with more than one nozzle and without `single_extruder_multi_material` | Delete's and Merge with's question about the later tool numbers | `confirm_shift` |
 | `recording_start {}` | the Start Recording dialog | any argument, or `silent: true` |
 | `window_open {window}`, `app_open_web_page {page}` | nothing: opening is the job | the same call |
 
@@ -940,12 +944,12 @@ set as it is):
   the selection, so it refuses the assemble view and an open gizmo, and leaves that row selected.
 - **Layer G-codes.** `plate_set_custom_gcode` keeps the layer slider's rules: a plate that prints by object, or has
   nothing to print, takes no codes; a template needs the printer's `template_custom_gcode`; a filament change needs
-  two filaments or more, a slider that offers one (the plate's objects on one filament, no spiral vase) and the
-  slice's filament count; custom G-code is 1 to 1023 bytes, as the Custom G-code dialog takes. A call that changes
-  nothing leaves the slice valid, and a pause on a printer with no `machine_pause_gcode` is a warning. When the
-  slider next loads the plate it drops the codes it cannot keep: the filament changes once the objects print with
-  different filaments, and every code once the plate prints by object or across a spiral vase change. `plate_list`'s
-  `layer_gcode` can also hold `color_change`, an old project's colour change, which no call adds.
+  two filaments or more, a slider that offers one (the plate's objects on one filament) and the slice's filament
+  count; custom G-code is 1 to 1023 bytes, as the Custom G-code dialog takes. A call that changes nothing leaves the
+  slice valid, and a pause on a printer with no `machine_pause_gcode` is a warning. When the slider next loads the
+  plate it drops the codes it cannot keep: the filament changes once the objects print with different filaments, and
+  every code once the plate prints by object. `plate_list`'s `layer_gcode` can also hold `color_change`, an old
+  project's colour change, which no call adds.
 - **Work in the background.** `plate_slice`, `project_export` of G-code, `object_arrange`,
   `object_auto_orient`, `object_fix`, `script_run`, `replay_run`, `recording_encode` and `plugin_refresh`
   wait for their work within the reply budget, then reply with a job. A slice or export holds the project
