@@ -57,6 +57,7 @@
 #include "libslic3r/Arrange.hpp"
 #include "libslic3r/Polygon.hpp"
 #include "libslic3r/GCode/ThumbnailData.hpp"
+#include "libslic3r/GCode/Thumbnails.hpp"
 #include "slic3r/GUI/3DScene.hpp"
 #include "slic3r/GUI/GLShader.hpp"
 #include <cassert>
@@ -639,6 +640,122 @@ static int decode_png_to_thumbnail(std::string png_file, ThumbnailData& thumbnai
 static void glfw_callback(int error_code, const char* description)
 {
     BOOST_LOG_TRIVIAL(error) << "error_code " <<error_code <<", description: " <<description<< std::endl;
+}
+
+// Create a hidden GLFW window and make its OpenGL context current, for rendering thumbnails.
+static bool create_cli_gl_context()
+{
+    int glfw_major, glfw_minor, glfw_revision;
+    glfwGetVersion(&glfw_major, &glfw_minor, &glfw_revision);
+    BOOST_LOG_TRIVIAL(info) << boost::format("GLFW version %1%.%2%.%3%") % glfw_major % glfw_minor % glfw_revision;
+
+    glfwSetErrorCallback(glfw_callback);
+    int ret = glfwInit();
+    if (ret == GLFW_FALSE) {
+        const char* error_msg;
+        int code = glfwGetError(&error_msg);
+        BOOST_LOG_TRIVIAL(error) << "glfwInit return error, Error code: " << code << ", Error: " << error_msg << std::endl;
+        return false;
+    }
+    BOOST_LOG_TRIVIAL(info) << "glfwInit Success."<< std::endl;
+    // Request OrcaSlicer's minimum OpenGL version, independently of the GLFW library version.
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
+    glfwWindowHint(GLFW_RED_BITS, 8);
+    glfwWindowHint(GLFW_GREEN_BITS, 8);
+    glfwWindowHint(GLFW_BLUE_BITS, 8);
+    glfwWindowHint(GLFW_ALPHA_BITS, 8);
+    glfwWindowHint(GLFW_VISIBLE, false);
+    //glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+    //glfwDisable(GLFW_AUTO_POLL_EVENTS);
+#ifdef __WXMAC__
+    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+    glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GL_TRUE);
+#else
+    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_COMPAT_PROFILE);
+#endif
+
+    GLFWwindow* window = glfwCreateWindow(640, 480, "base_window", NULL, NULL);
+#ifndef __WXMAC__
+    if (window == NULL) {
+        // Some drivers (e.g. older Mesa) only expose compatibility profile 3.0; take whatever they offer.
+        BOOST_LOG_TRIVIAL(warning) << "Failed to create OpenGL 3.3 compatibility context, retrying with driver default" << std::endl;
+        glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 1);
+        glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 0);
+        glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_ANY_PROFILE);
+        window = glfwCreateWindow(640, 480, "base_window", NULL, NULL);
+    }
+#endif
+    if (window == NULL) {
+        BOOST_LOG_TRIVIAL(error) << "Failed to create GLFW window; skipping thumbnail rendering for CLI export" << std::endl;
+        return false;
+    }
+    glfwMakeContextCurrent(window);
+    return true;
+}
+
+static std::vector<ColorRGBA> parse_cli_filament_colors(const ConfigOptionStrings* filament_color)
+{
+    std::vector<std::string> colors;
+    if (filament_color)
+        colors = filament_color->vserialize();
+    else
+        colors.push_back("#FFFFFFFF");
+
+    std::vector<ColorRGBA> colors_out(colors.size());
+    unsigned char rgb_color[4] = {};
+    for (const std::string& color : colors) {
+        Slic3r::GUI::BitmapCache::parse_color4(color, rgb_color);
+        size_t color_idx = &color - &colors.front();
+        colors_out[color_idx] = ColorRGBA(float(rgb_color[0]) / 255.f, float(rgb_color[1]) / 255.f, float(rgb_color[2]) / 255.f, float(rgb_color[3]) / 255.f);
+    }
+    return colors_out;
+}
+
+static void load_cli_glvolumes(Model& model, const ConfigOptionStrings* filament_color, GLVolumeCollection& glvolume_collection)
+{
+    int obj_extruder_id = 1, volume_extruder_id = 1;
+    for (unsigned int obj_idx = 0; obj_idx < (unsigned int)model.objects.size(); ++ obj_idx) {
+        const ModelObject &model_object = *model.objects[obj_idx];
+        const ConfigOption* option = model_object.config.option("extruder");
+        if (option)
+            obj_extruder_id = (dynamic_cast<const ConfigOptionInt *>(option))->getInt();
+        else
+            obj_extruder_id = 1;
+        for (int volume_idx = 0; volume_idx < (int)model_object.volumes.size(); ++ volume_idx) {
+            const ModelVolume &model_volume = *model_object.volumes[volume_idx];
+            option = model_volume.config.option("extruder");
+            if (option)
+                volume_extruder_id = (dynamic_cast<const ConfigOptionInt *>(option))->getInt();
+            else
+                volume_extruder_id = obj_extruder_id;
+
+            BOOST_LOG_TRIVIAL(debug) << boost::format("volume %1%'s extruder_id %2%")%volume_idx %volume_extruder_id;
+            //if (!model_volume.is_model_part())
+            //    continue;
+            for (int instance_idx = 0; instance_idx < (int)model_object.instances.size(); ++ instance_idx) {
+                const ModelInstance &model_instance = *model_object.instances[instance_idx];
+                glvolume_collection.load_object_volume(&model_object, obj_idx, volume_idx, instance_idx, "volume", true, false, true);
+                //glvolume_collection.volumes.back()->geometry_id = key.geometry_id;
+                std::string color = filament_color?filament_color->get_at(volume_extruder_id - 1):"#00FF00FF";
+
+                BOOST_LOG_TRIVIAL(debug) << boost::format("volume %1%'s color %2%")%volume_idx %color;
+
+                unsigned char  rgb_color[4] = {};
+                Slic3r::GUI::BitmapCache::parse_color4(color, rgb_color);
+
+                ColorRGBA new_color;
+                new_color.r(float(rgb_color[0]) / 255.f);
+                new_color.g(float(rgb_color[1]) / 255.f);
+                new_color.b(float(rgb_color[2]) / 255.f);
+                new_color.a(float(rgb_color[3]) / 255.f);
+
+                glvolume_collection.volumes.back()->set_render_color(new_color);
+                glvolume_collection.volumes.back()->set_color(new_color);
+                glvolume_collection.volumes.back()->printable = model_instance.printable;
+            }
+        }
+    }
 }
 
 const float bed3d_ax3s_default_stem_radius = 0.5f;
@@ -6386,6 +6503,24 @@ int CLI::run(int argc, char **argv)
     sliced_info.prepare_time = (size_t) (global_current_time - global_begin_time);
     global_begin_time = global_current_time;
 
+    // GL context for rendering thumbnails; created on first use, only when a thumbnail is
+    // requested, so runs without thumbnails never touch GLFW/GL. A failed attempt is not retried.
+    std::unique_ptr<GUI::OpenGLManager> cli_opengl_mgr_holder;
+    bool cli_opengl_attempted = false;
+    auto get_cli_opengl_mgr = [&]() -> GUI::OpenGLManager* {
+        if (!cli_opengl_attempted) {
+            cli_opengl_attempted = true;
+            if (create_cli_gl_context()) {
+                auto mgr = std::make_unique<GUI::OpenGLManager>();
+                if (mgr->init_gl(false))
+                    cli_opengl_mgr_holder = std::move(mgr);
+                else
+                    BOOST_LOG_TRIVIAL(error) << "init opengl failed! skip thumbnail generating" << std::endl;
+            }
+        }
+        return cli_opengl_mgr_holder.get();
+    };
+
     for (auto const &opt_key : m_actions) {
         if (opt_key == "help") {
             this->print_help();
@@ -6608,6 +6743,7 @@ int CLI::run(int argc, char **argv)
                     //BBS: slice every partplate one by one
                     PrintBase  *print=NULL;
                     Print *print_fff = NULL;
+                    std::unique_ptr<GLVolumeCollection> gcode_glvolumes; // loaded on the first thumbnail render
 
                     Slic3r::GUI::GCodeResult *gcode_result = NULL;
                     int print_index;
@@ -7290,7 +7426,38 @@ int CLI::run(int argc, char **argv)
                                     }
                                     BOOST_LOG_TRIVIAL(info) << "process finished, will export gcode temporarily to " << outfile << std::endl;
                                     temp_time = (long long)Slic3r::Utils::get_current_time_utc();
-                                    outfile = print_fff->export_gcode(outfile, gcode_result, nullptr);
+                                    // BBL G-code takes its thumbnails from the 3MF. Otherwise render the ones the printer
+                                    // asks for; without them (or without GL) the callback stays empty.
+                                    ThumbnailsGeneratorCallback thumbnail_cb;
+                                    if (!is_bbl_vendor_preset && !GCodeThumbnails::make_and_check_thumbnail_list(print_fff->full_print_config()).first.empty()) {
+                                        GUI::OpenGLManager* opengl_mgr = get_cli_opengl_mgr();
+                                        GLShaderProgram* shader = opengl_mgr ? opengl_mgr->get_shader("thumbnail") : nullptr;
+                                        if (shader) {
+                                            const ConfigOptionStrings* filament_colour_opt = m_print_config.option<ConfigOptionStrings>("filament_colour");
+                                            if (!gcode_glvolumes) {
+                                                gcode_glvolumes = std::make_unique<GLVolumeCollection>();
+                                                load_cli_glvolumes(model, filament_colour_opt, *gcode_glvolumes);
+                                            }
+                                            thumbnail_cb = [&partplate_list, &model, &gcode_glvolumes, filament_colour_opt, shader](const ThumbnailsParams& params) {
+                                                ThumbnailsList thumbnails;
+                                                std::vector<ColorRGBA> colors = parse_cli_filament_colors(filament_colour_opt);
+                                                for (const Vec2d& size : params.sizes) {
+                                                    thumbnails.emplace_back();
+                                                    const Point isize(size); // round to ints
+                                                    if (GUI::OpenGLManager::get_framebuffers_type() == GUI::OpenGLManager::EFramebufferType::Ext)
+                                                        GUI::GLCanvas3D::render_thumbnail_framebuffer_ext(thumbnails.back(), isize.x(), isize.y(), params,
+                                                            partplate_list, model.objects, *gcode_glvolumes, colors, shader, GUI::Camera::EType::Ortho);
+                                                    else
+                                                        GUI::GLCanvas3D::render_thumbnail_framebuffer(thumbnails.back(), isize.x(), isize.y(), params,
+                                                            partplate_list, model.objects, *gcode_glvolumes, colors, shader, GUI::Camera::EType::Ortho);
+                                                    if (!thumbnails.back().is_valid())
+                                                        thumbnails.pop_back();
+                                                }
+                                                return thumbnails;
+                                            };
+                                        }
+                                    }
+                                    outfile = print_fff->export_gcode(outfile, gcode_result, thumbnail_cb);
                                     time_using_cache = time_using_cache + ((long long)Slic3r::Utils::get_current_time_utc() - temp_time);
                                     BOOST_LOG_TRIVIAL(info) << "export_gcode finished: time_using_cache update to " << time_using_cache << " secs.";
                                     if (gcode_result && gcode_result->gcode_check_result.error_code) {
@@ -7602,72 +7769,10 @@ int CLI::run(int argc, char **argv)
         }
 
         if (need_regenerate_thumbnail || need_regenerate_no_light_thumbnail || need_regenerate_top_thumbnail) {
-            std::vector<std::string> colors;
-            if (filament_color) {
-                colors= filament_color->vserialize();
-            }
-            else
-                colors.push_back("#FFFFFFFF");
+            std::vector<ColorRGBA> colors_out = parse_cli_filament_colors(filament_color);
 
-            std::vector<ColorRGBA> colors_out(colors.size());
-            unsigned char rgb_color[4] = {};
-            for (const std::string& color : colors) {
-                Slic3r::GUI::BitmapCache::parse_color4(color, rgb_color);
-                size_t color_idx = &color - &colors.front();
-                colors_out[color_idx] = ColorRGBA(float(rgb_color[0]) / 255.f, float(rgb_color[1]) / 255.f, float(rgb_color[2]) / 255.f, float(rgb_color[3]) / 255.f);
-            }
-
-            int glfw_major, glfw_minor, glfw_revision;
-            glfwGetVersion(&glfw_major, &glfw_minor, &glfw_revision);
-            BOOST_LOG_TRIVIAL(info) << boost::format("GLFW version %1%.%2%.%3%") % glfw_major % glfw_minor % glfw_revision;
-
-            bool thumbnail_opengl_ready = false;
-            glfwSetErrorCallback(glfw_callback);
-            int ret = glfwInit();
-            if (ret == GLFW_FALSE) {
-                const char* error_msg;
-                int code = glfwGetError(&error_msg);
-                BOOST_LOG_TRIVIAL(error) << "glfwInit return error, Error code: " << code << ", Error: " << error_msg << std::endl;
-            }
-            else {
-                BOOST_LOG_TRIVIAL(info) << "glfwInit Success."<< std::endl;
-                // Request OrcaSlicer's minimum OpenGL version, independently of the GLFW library version.
-                glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
-                glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
-                glfwWindowHint(GLFW_RED_BITS, 8);
-                glfwWindowHint(GLFW_GREEN_BITS, 8);
-                glfwWindowHint(GLFW_BLUE_BITS, 8);
-                glfwWindowHint(GLFW_ALPHA_BITS, 8);
-                glfwWindowHint(GLFW_VISIBLE, false);
-                //glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
-                //glfwDisable(GLFW_AUTO_POLL_EVENTS);
-#ifdef __WXMAC__
-                glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
-                glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GL_TRUE);
-#else
-                glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_COMPAT_PROFILE);
-#endif
-
-                GLFWwindow* window = glfwCreateWindow(640, 480, "base_window", NULL, NULL);
-#ifndef __WXMAC__
-                if (window == NULL) {
-                    // Some drivers (e.g. older Mesa) only expose compatibility profile 3.0; take whatever they offer.
-                    BOOST_LOG_TRIVIAL(warning) << "Failed to create OpenGL 3.3 compatibility context, retrying with driver default" << std::endl;
-                    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 1);
-                    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 0);
-                    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_ANY_PROFILE);
-                    window = glfwCreateWindow(640, 480, "base_window", NULL, NULL);
-                }
-#endif
-                if (window == NULL)
-                {
-                    BOOST_LOG_TRIVIAL(error) << "Failed to create GLFW window; skipping thumbnail rendering for CLI export" << std::endl;
-                }
-                else {
-                    glfwMakeContextCurrent(window);
-                    thumbnail_opengl_ready = true;
-                }
-            }
+            GUI::OpenGLManager* cli_opengl_mgr = get_cli_opengl_mgr();
+            const bool thumbnail_opengl_ready = cli_opengl_mgr != nullptr;
 
             //opengl manager related logic
             if (!thumbnail_opengl_ready) {
@@ -7678,7 +7783,7 @@ int CLI::run(int argc, char **argv)
             }
             else
             {
-                GUI::OpenGLManager opengl_mgr;
+                GUI::OpenGLManager& opengl_mgr = *cli_opengl_mgr;
                 bool opengl_valid = opengl_mgr.init_gl(false);
                 if (!opengl_valid) {
                     BOOST_LOG_TRIVIAL(error) << "init opengl failed! skip thumbnail generating" << std::endl;
@@ -7687,48 +7792,7 @@ int CLI::run(int argc, char **argv)
                     BOOST_LOG_TRIVIAL(info) << "gladLoadGL Success." << std::endl;
                     GLVolumeCollection glvolume_collection;
                     Model &model = m_models[0];
-                    int obj_extruder_id = 1, volume_extruder_id = 1;
-                    for (unsigned int obj_idx = 0; obj_idx < (unsigned int)model.objects.size(); ++ obj_idx) {
-                        const ModelObject &model_object = *model.objects[obj_idx];
-                        const ConfigOption* option = model_object.config.option("extruder");
-                        if (option)
-                            obj_extruder_id = (dynamic_cast<const ConfigOptionInt *>(option))->getInt();
-                        else
-                            obj_extruder_id = 1;
-                        for (int volume_idx = 0; volume_idx < (int)model_object.volumes.size(); ++ volume_idx) {
-                            const ModelVolume &model_volume = *model_object.volumes[volume_idx];
-                            option = model_volume.config.option("extruder");
-                            if (option)
-                                volume_extruder_id = (dynamic_cast<const ConfigOptionInt *>(option))->getInt();
-                            else
-                                volume_extruder_id = obj_extruder_id;
-
-                            BOOST_LOG_TRIVIAL(debug) << boost::format("volume %1%'s extruder_id %2%")%volume_idx %volume_extruder_id;
-                            //if (!model_volume.is_model_part())
-                            //    continue;
-                            for (int instance_idx = 0; instance_idx < (int)model_object.instances.size(); ++ instance_idx) {
-                                const ModelInstance &model_instance = *model_object.instances[instance_idx];
-                                glvolume_collection.load_object_volume(&model_object, obj_idx, volume_idx, instance_idx, "volume", true, false, true);
-                                //glvolume_collection.volumes.back()->geometry_id = key.geometry_id;
-                                std::string color = filament_color?filament_color->get_at(volume_extruder_id - 1):"#00FF00FF";
-
-                                BOOST_LOG_TRIVIAL(debug) << boost::format("volume %1%'s color %2%")%volume_idx %color;
-
-                                unsigned char  rgb_color[4] = {};
-                                Slic3r::GUI::BitmapCache::parse_color4(color, rgb_color);
-
-                                ColorRGBA new_color;
-                                new_color.r(float(rgb_color[0]) / 255.f);
-                                new_color.g(float(rgb_color[1]) / 255.f);
-                                new_color.b(float(rgb_color[2]) / 255.f);
-                                new_color.a(float(rgb_color[3]) / 255.f);
-
-                                glvolume_collection.volumes.back()->set_render_color(new_color);
-                                glvolume_collection.volumes.back()->set_color(new_color);
-                                glvolume_collection.volumes.back()->printable = model_instance.printable;
-                            }
-                        }
-                    }
+                    load_cli_glvolumes(model, filament_color, glvolume_collection);
 
                     ThumbnailsParams thumbnail_params;
                     GLShaderProgram* shader = opengl_mgr.get_shader("thumbnail");
@@ -7971,6 +8035,7 @@ int CLI::run(int argc, char **argv)
                 }
             }
             //BBS: release glfw
+            cli_opengl_mgr_holder.reset(); // its shaders need the context that glfwTerminate destroys
             glfwTerminate();
         }
         else {
