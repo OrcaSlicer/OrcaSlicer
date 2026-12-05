@@ -62,6 +62,8 @@ enum DevAmsType : int
     N3F = 3,            // N3F, AMS 2PRO
     N3S = 4,            // N3S, AMS HT
     AMS_LITE_MIXED = 5, // AMS-Lite for N9
+    ZMULTI_A = 6,       // rack AMS "AMS-3H" (H3C), 9 slots
+    ZMULTI_B = 7,       // rack AMS "AMS-B", 9 slots
 };
 
 enum DevFilamentStep
@@ -95,6 +97,14 @@ enum DevFilamentStep
 // Tray index offsets for different AMS types
 #define AMS_LITE_MIXED_TRAY_INDEX_OFFSET 24 // Offset for AMS_LITE_MIXED tray index (24)
 
+inline constexpr int AMS_3H_FIRST_TRAY = 28;
+inline constexpr int AMS_3H_SLOT_COUNT = 9;
+
+inline constexpr int ams_3h_tray_index(int unit_id, int slot_id)
+{
+    return AMS_3H_FIRST_TRAY + (unit_id - 32) * AMS_3H_SLOT_COUNT + slot_id;
+}
+
 #define INVALID_AMS_TEMPERATURE std::numeric_limits<float>::min()
 
 /* Extruder*/
@@ -119,6 +129,7 @@ enum NozzleFlowType : int
     H_FLOW,
     U_FLOW, // TPU 1.75 High Flow
     E_FLOW, // E3D High Flow
+    T_FLOW, // dedicated 2.85 mm filament path
 };
 /* 0.2mm  0.4mm  0.6mm 0.8mm */
 enum NozzleDiameterType : int
