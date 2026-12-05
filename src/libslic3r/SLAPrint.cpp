@@ -1235,7 +1235,7 @@ sla::DrainHoles SLAPrintObject::transformed_drainhole_points() const
 DynamicConfig SLAPrintStatistics::config() const
 {
     DynamicConfig config;
-    const std::string print_time = Slic3r::short_time(get_time_dhms(float(this->estimated_print_time)));
+    const std::string print_time = Slic3r::get_short_time_dhms(float(this->estimated_print_time));
     config.set_key_value("print_time", new ConfigOptionString(print_time));
     config.set_key_value("objects_used_material", new ConfigOptionFloat(this->objects_used_material));
     config.set_key_value("support_used_material", new ConfigOptionFloat(this->support_used_material));
