@@ -23,6 +23,7 @@ class SendJob : public Job
 {
     PrintPrepareData    job_data;
     std::string         m_dev_id;
+    const bool          m_imported_gcode;
     bool                m_job_finished{ false };
     bool                m_lifecycle_started{ false };
     bool                m_lifecycle_finished{ false };
@@ -36,7 +37,7 @@ class SendJob : public Job
 
 public:
     void prepare();
-    SendJob(std::string dev_id = "");
+    SendJob(std::string dev_id = "", bool imported_gcode = false);
 
     std::string m_project_name;
     std::string m_dev_ip;
