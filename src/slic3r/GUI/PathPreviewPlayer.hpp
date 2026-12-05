@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Camera.hpp"
 #include "PathPreviewCameraMotion.hpp"
 #include "PathPreviewPlayback.hpp"
 #include "PathPreviewTimeline.hpp"
@@ -94,6 +95,9 @@ private:
     // The layer height the camera has followed to while playing; set from the layer shown on the first step
     // and cleared whenever playback stops, so each play follows from where the user framed the view.
     std::optional<double> m_followed_z;
+    // The camera as it was when playback started, to put back when it stops; set only when the camera moves
+    // and the user asked for it back.
+    std::optional<Camera> m_camera_before_play;
     // Where playback is, unrounded: the moves slider only holds whole moves.
     PathPreviewPosition m_position;
     // What playback last set the sliders to. When they no longer match, the user moved a slider, and

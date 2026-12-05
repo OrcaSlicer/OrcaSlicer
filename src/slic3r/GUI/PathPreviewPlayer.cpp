@@ -61,6 +61,7 @@ constexpr const char* CameraOrbitKey      = "path_preview_camera_orbit";
 constexpr const char* CameraOrbitSpeedKey = "path_preview_camera_orbit_speed";
 constexpr const char* CameraFollowKey     = "path_preview_camera_follow_layer";
 constexpr const char* CameraTiltKey       = "path_preview_camera_tilt";
+constexpr const char* CameraReturnKey     = "path_preview_camera_return";
 
 using OrbitSpeed = PathPreviewCameraMotion::OrbitSpeed;
 using Tilt       = PathPreviewCameraMotion::Tilt;
@@ -155,6 +156,7 @@ void PathPreviewPlayer::load_settings()
     for (Tilt t : {Tilt::Off, Tilt::Up, Tilt::Down})
         if (tilt == tilt_key(t))
             m_camera_motion.tilt = t;
+    m_camera_motion.return_when_stopped = config->get(CameraReturnKey) == "1";
 }
 
 void PathPreviewPlayer::save_settings() const
@@ -168,6 +170,7 @@ void PathPreviewPlayer::save_settings() const
     config->set(CameraOrbitSpeedKey, orbit_speed_key(m_camera_motion.orbit_speed));
     config->set(CameraFollowKey, m_camera_motion.follow_layer ? "1" : "0");
     config->set(CameraTiltKey, tilt_key(m_camera_motion.tilt));
+    config->set(CameraReturnKey, m_camera_motion.return_when_stopped ? "1" : "0");
 }
 
 PathPreviewPlayer::~PathPreviewPlayer() { m_timer.Stop(); }
@@ -191,6 +194,9 @@ void PathPreviewPlayer::toggle_play()
 
     m_position = m_playback.play(position_from_sliders(), first_layer, layers->GetMaxValue());
     show(m_position);
+
+    if (m_camera_motion.return_when_stopped && m_camera_motion.any())
+        m_camera_before_play = wxGetApp().plater()->get_camera();
 
     m_last_tick = std::chrono::steady_clock::now();
     m_timer.Start(TimerIntervalMs);
@@ -547,6 +553,12 @@ bool PathPreviewPlayer::render_camera_menu()
     tilt_item(_u8L("Raise the viewing angle"), Tilt::Up);
     tilt_item(_u8L("Lower the viewing angle"), Tilt::Down);
 
+    ImGui::Separator();
+    if (menu_choice(_u8L("Return the camera when stopped"), m_camera_motion.return_when_stopped)) {
+        m_camera_motion.return_when_stopped = !m_camera_motion.return_when_stopped;
+        changed                             = true;
+    }
+
     end_menu();
     return changed;
 }
@@ -591,6 +603,12 @@ void PathPreviewPlayer::stop_timer()
     // Every stop, paused or at the end, clears the camera's follow anchor, so the next play follows from the
     // layer it starts on.
     m_followed_z.reset();
+    if (m_camera_before_play) {
+        wxGetApp().plater()->get_camera().load_camera_view(*m_camera_before_play);
+        m_camera_before_play.reset();
+        m_canvas.set_as_dirty();
+        m_canvas.request_extra_frame();
+    }
 }
 
 } // namespace GUI

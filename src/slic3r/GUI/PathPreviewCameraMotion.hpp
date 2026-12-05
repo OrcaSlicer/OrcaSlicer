@@ -42,6 +42,10 @@ public:
 
     bool any() const { return orbit || follow_layer || tilt != Tilt::Off; }
 
+    // Puts the camera back where it was when playback started, once it stops. Not a motion itself, so it
+    // isn't in any(): with nothing moving the camera, there is nothing to put back.
+    bool return_when_stopped = false;
+
     // What a playback step knows. Each motion reads only what it needs, so a new motion adds its inputs here
     // without changing how the others are called.
     struct Input
