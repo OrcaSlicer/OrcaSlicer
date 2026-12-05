@@ -5,9 +5,14 @@
 #include "NetworkAgentFactory.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/PrintConfig.hpp"
+#include "bambu_networking.hpp"
+#include "slic3r/Utils/Http.hpp"
+#include "slic3r/GUI/I18N.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
 
 #include <boost/log/trivial.hpp>
+#include <boost/filesystem/operations.hpp>
+#include <boost/filesystem/path.hpp>
 #include "libslic3r/Config.hpp"
 #include <exception>
 #include <nlohmann/json.hpp>
@@ -282,6 +287,60 @@ bool CrealityPrintAgent::parse_cfs_response(const std::string&    response,
     }
 
     box_count = cfs_count;
+    return true;
+}
+
+bool CrealityPrintAgent::upload_gcode(const std::string& local_path,
+                                      const std::string& filename,
+                                      const std::string& base_url,
+                                      const std::string& api_key,
+                                      OnUpdateStatusFn update_fn,
+                                      WasCancelledFn cancel_fn)
+{
+    namespace fs = boost::filesystem;
+
+    fs::path source_path(local_path);
+    if (!fs::exists(source_path)) {
+        BOOST_LOG_TRIVIAL(error) << "CrealityPrintAgent: File does not exist: " << local_path;
+        return false;
+    }
+
+    const std::string safe_filename = sanitize_filename(filename);
+
+    bool        result = true;
+    std::string http_error;
+
+    // K2 firmware implements Creality's own upload endpoint; Moonraker's
+    // /server/files/upload answers 501 on it.
+    auto http = Http::post(join_url(base_url, "/upload/" + Http::url_encode(safe_filename)));
+    if (!api_key.empty())
+        http.header("Authorization", "Bearer " + api_key);
+    http.form_add_file("file", source_path.string(), safe_filename)
+        .timeout_connect(5)
+        .timeout_max(300)
+        .on_complete([](std::string /*body*/, unsigned status) {
+            BOOST_LOG_TRIVIAL(debug) << "CrealityPrintAgent: file uploaded, HTTP " << status;
+        })
+        .on_error([&](std::string /*body*/, std::string err, unsigned status) {
+            BOOST_LOG_TRIVIAL(error) << "CrealityPrintAgent: upload error: " << err << ", HTTP " << status;
+            http_error = err;
+            result     = false;
+        })
+        .on_progress([&](Http::Progress progress, bool& cancel) {
+            if (cancel_fn && cancel_fn()) {
+                cancel = true;
+                result = false;
+                return;
+            }
+            if (update_fn && progress.ultotal > 0)
+                update_fn(PrintingStageUpload, static_cast<int>((progress.ulnow * 100) / progress.ultotal), _u8L("Uploading..."));
+        })
+        .perform_sync();
+
+    if (!result) {
+        BOOST_LOG_TRIVIAL(error) << "CrealityPrintAgent: upload failed: " << http_error;
+        return false;
+    }
     return true;
 }
 

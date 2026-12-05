@@ -57,6 +57,7 @@
 #include "slic3r/GUI/DeviceCore/DevStorage.h"
 #include "slic3r/Utils/IPrinterAgent.hpp"
 #include "slic3r/Utils/MoonrakerPrinterAgent.hpp"
+#include "slic3r/Utils/CrealityPrintAgent.hpp"
 #include "slic3r/Utils/NetworkAgentFactory.hpp"
 #include "slic3r/Utils/bambu_networking.hpp"
 #include "test_utils.hpp"
@@ -1205,4 +1206,23 @@ TEST_CASE("Moonraker reconnects a saved printer with its own model while another
     CHECK(announcement.at("dev_type") == (saved_identity ? saved_model.model_id : edited_model.model_id));
     CHECK(announcement.at("dev_name") == (saved_identity ? saved_model.name : edited_model.name));
     CHECK(agent.fetch_count == 0);
+}
+
+TEST_CASE("A Creality printer opts into the LAN send behaviours only it needs", "[MoonrakerPrinterAgent][CrealityPrintAgent]")
+{
+    CrealityPrintAgent   creality("");
+    MoonrakerPrinterAgent moonraker("");
+
+    // The K2 validates the access code on the real /upload transfer, so the dummy
+    // "verify_job" upload would only leave a file on the printer.
+    CHECK_FALSE(creality.requires_upload_check());
+    CHECK(moonraker.requires_upload_check());
+
+    // Its status only exists once the agent asks for it.
+    CHECK(creality.needs_status_pull_before_ready());
+    CHECK_FALSE(moonraker.needs_status_pull_before_ready());
+
+    // Uploads land in the K2's own storage.
+    CHECK(creality.supports_storage_upload());
+    CHECK_FALSE(moonraker.supports_storage_upload());
 }
