@@ -13,6 +13,11 @@
 #include <pybind11/pybind11.h>
 
 #include "slic3r/plugin/PythonPluginInterface.hpp"
+#include "slic3r/plugin/host/PluginPages.hpp"
+#include "slic3r/GUI/GUI_App.hpp"
+#include "slic3r/GUI/MainFrame.hpp"
+#include <stdexcept>
+#include <wx/app.h>
 #include <string>
 #include <utility>
 
@@ -49,7 +54,13 @@ void PagesPluginCapability::RegisterBindings(pybind11::module_& module)
             [](PagesPluginCapability& capability, py::object data) {
                 capability.post_message(py_to_json(data).dump());
             },
-            py::arg("data"), "Send a JSON-compatible value to the page's window.orca.onMessage handlers.");
+            py::arg("data"), "Send a JSON-compatible value to the page's window.orca.onMessage handlers.")
+        .def("show_page", &PagesPluginCapability::show_page,
+             "Bring this page's tab to the front of the main window, as clicking the tab does; a page behind the\n"
+             "tab overflow menu is swapped into view first. Only this capability's own page can be shown. It may be\n"
+             "called from any thread and returns at once: the tab changes on the UI thread afterwards. Nothing\n"
+             "happens while the page is disabled or once OrcaSlicer is closing. The main window is not raised and\n"
+             "keeps or lacks focus as before. Raises RuntimeError before the application is initialized.");
 }
 
 void PagesPluginCapability::post_message(std::string message)
@@ -62,6 +73,20 @@ void PagesPluginCapability::post_message(std::string message)
 
     if (sender)
         sender(message);
+}
+
+void PagesPluginCapability::show_page()
+{
+    if (wxTheApp == nullptr)
+        throw std::runtime_error("OrcaSlicer application is not initialized");
+
+    // Never blocks: a plugin may call this from a slicing pipeline hook, whose thread the UI thread can be waiting on.
+    GUI::wxGetApp().CallAfter([id = identity()]() {
+        GUI::GUI_App& app = GUI::wxGetApp();
+        if (app.is_closing() || app.mainframe == nullptr)
+            return;
+        app.mainframe->plugin_pages().select_page(id);
+    });
 }
 
 void PagesPluginCapability::set_message_sender(std::function<void(const std::string&)> sender)
