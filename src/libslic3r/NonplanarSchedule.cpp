@@ -11,6 +11,7 @@
 #include "Polyline.hpp"
 #include "Print.hpp"
 #include "PrintBase.hpp"
+#include "libslic3r.h"
 
 #include <boost/log/trivial.hpp>
 
