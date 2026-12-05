@@ -68,7 +68,7 @@ same data gives the same bytes. Readers must not depend on key order.
 | `source.bundles` | Each profile bundle's id and version. |
 | `source.tag` | `release` only: the stable release tag the profiles were read at. Two stable releases on one commit therefore still differ. |
 | `filaments` | Every filament product the library knows, keyed by `filament_id` (`docs/HLSD/filament_id.md`), each with `vendor`, `name` and `type`. Only the products in the current profiles of the file's own source are listed. |
-| `everywhere` | Products that fit every printer model: the Orca Filament Library's generics. They are listed once instead of in every model. |
+| `everywhere` | Products that fit every printer model: the Orca Filament Library products, generic and branded, that name no printer. They are listed once instead of in every model. |
 | `printer_models` | Printer models, keyed by model name. |
 | `printer_models.*.vendor` | The display name of the model's profile bundle, such as `Bambulab`. |
 | `printer_models.*.model_id` | The model's id in the profiles: the vendor's code for Bambu Lab (`N1`), and a slug of vendor and model name for the others (`prusa-prusa-mk4s`). Profile CI keeps it unique on `main`. It is empty when the profiles give the model none, as some older stable releases do. |
