@@ -320,14 +320,11 @@ bool ElegooPrinterAgent::parse_canvas_status(const std::string&            respo
     return true;
 }
 
-bool ElegooPrinterAgent::fetch_filament_info(std::string dev_id, FilamentSyncMode /*sync_mode*/)
+bool ElegooPrinterAgent::query_canvas(const std::string&            ip,
+                                      std::vector<ElegooCanvasTray>& trays,
+                                      int&                           canvas_count,
+                                      std::string&                   error)
 {
-    if (device_info.dev_ip.empty() || !is_supported_model(device_info.model_name)) {
-        BOOST_LOG_TRIVIAL(info) << "ElegooPrinterAgent::fetch_filament_info: not a Centauri Carbon, deferring to base agent";
-        return MoonrakerPrinterAgent::fetch_filament_info(std::move(dev_id));
-    }
-
-    // The printer also pushes its own status messages on this socket, so read until the answer to our request.
     std::string response;
     try {
         const auto deadline  = std::chrono::steady_clock::now() + CANVAS_QUERY_TIMEOUT;
@@ -339,7 +336,7 @@ bool ElegooPrinterAgent::fetch_filament_info(std::string dev_id, FilamentSyncMod
         const auto        now_ms     = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch());
 
         WebSocketClient client;
-        client.connect(device_info.dev_ip, ELEGOO_SDCP_PORT, ELEGOO_SDCP_PATH, remaining());
+        client.connect(ip, ELEGOO_SDCP_PORT, ELEGOO_SDCP_PATH, remaining());
         client.send(build_canvas_request(request_id, now_ms.count()));
         while (std::chrono::steady_clock::now() < deadline) {
             std::string message = client.receive(remaining());
@@ -354,20 +351,29 @@ bool ElegooPrinterAgent::fetch_filament_info(std::string dev_id, FilamentSyncMod
             }
         }
     } catch (const std::exception& e) {
-        BOOST_LOG_TRIVIAL(warning) << "ElegooPrinterAgent: CANVAS query to " << device_info.dev_ip << " failed: " << e.what();
+        error = e.what();
         return false;
     }
 
     if (response.empty()) {
-        BOOST_LOG_TRIVIAL(warning) << "ElegooPrinterAgent: no CANVAS answer from " << device_info.dev_ip << " within the time limit";
+        error = "no answer within the time limit";
         return false;
+    }
+    return parse_canvas_status(response, trays, canvas_count, error);
+}
+
+bool ElegooPrinterAgent::fetch_filament_info(std::string dev_id, FilamentSyncMode /*sync_mode*/)
+{
+    if (device_info.dev_ip.empty() || !is_supported_model(device_info.model_name)) {
+        BOOST_LOG_TRIVIAL(info) << "ElegooPrinterAgent::fetch_filament_info: not a Centauri Carbon, deferring to base agent";
+        return MoonrakerPrinterAgent::fetch_filament_info(std::move(dev_id));
     }
 
     std::vector<ElegooCanvasTray> canvas_trays;
     int                           canvas_count = 0;
     std::string                   error;
-    if (!parse_canvas_status(response, canvas_trays, canvas_count, error)) {
-        BOOST_LOG_TRIVIAL(warning) << "ElegooPrinterAgent: unusable CANVAS answer (" << error << ")";
+    if (!query_canvas(device_info.dev_ip, canvas_trays, canvas_count, error)) {
+        BOOST_LOG_TRIVIAL(warning) << "ElegooPrinterAgent: CANVAS query to " << device_info.dev_ip << " failed (" << error << ")";
         return false;
     }
     if (canvas_count == 0) {

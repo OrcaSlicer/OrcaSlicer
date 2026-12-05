@@ -189,16 +189,13 @@ public:
     BedType      bedType() const { return m_BedType; }
 
     virtual void                               init() override;
-    virtual std::map<std::string, std::string> extendedInfo() const override
-    {
-        return {{"bedType", std::to_string(static_cast<int>(m_BedType))},
-                {"timeLapse", std::to_string(m_timeLapse)},
-                {"heatedBedLeveling", std::to_string(m_heatedBedLeveling)}};
-    }
+    virtual std::map<std::string, std::string> extendedInfo() const override;
 
 private:
     BedType appBedType() const;
     void    refresh();
+    // Adds the choice of the CANVAS tray feeding each filament of the project, for a Centauri Carbon.
+    void add_filament_mapping(wxBoxSizer* parent);
 
     const char* CONFIG_KEY_UPLOADANDPRINT    = "elegoolink_upload_and_print";
     const char* CONFIG_KEY_TIMELAPSE         = "elegoolink_timelapse";
@@ -212,6 +209,9 @@ private:
     int     m_timeLapse;
     int     m_heatedBedLeveling;
     BedType m_BedType;
+
+    std::vector<std::pair<int, int>> m_tray_ids;    // (canvas id, tray id) of each entry of the tray lists
+    std::vector<BitmapComboBox*>     m_slot_combos; // one per filament of the project
 };
 
 class CrealityPrintHostSendDialog : public PrintHostSendDialog

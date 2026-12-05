@@ -61,6 +61,13 @@ public:
     // The slot map as the JSON array the printer takes, or an empty string when there is nothing to map.
     static std::string slot_map_to_json(const std::vector<ElegooSlotMapItem>& items);
 
+    // Asks the printer at `ip` for its CANVAS trays (SDCP command 324 over its WebSocket), waiting at most
+    // a few seconds. `error` says why when it returns false.
+    static bool query_canvas(const std::string&            ip,
+                             std::vector<ElegooCanvasTray>& trays,
+                             int&                           canvas_count,
+                             std::string&                   error);
+
     // The CANVAS status request (SDCP command 324) sent over the printer's WebSocket.
     static std::string build_canvas_request(const std::string& request_id, std::int64_t timestamp_ms);
 

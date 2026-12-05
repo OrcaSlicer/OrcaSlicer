@@ -1,4 +1,5 @@
 #include "PrintHostDialogs.hpp"
+#include "slic3r/Utils/ElegooPrinterAgent.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -1847,6 +1848,8 @@ void ElegooPrintHostSendDialog::init() {
         uploadandprint_sizer->AddSpacer(VERT_SPACING);
     }
 
+    add_filament_mapping(uploadandprint_sizer);
+
     content_sizer->Add(uploadandprint_sizer);
     uploadandprint_sizer->Show(post_upload_action == PrintHostPostUploadAction::StartPrint);
     warning_text->Show(post_upload_action == PrintHostPostUploadAction::StartPrint && appBedType() != m_BedType);
@@ -1902,6 +1905,122 @@ void ElegooPrintHostSendDialog::init() {
             txt_filename->SetSelection(recent_path_len, recent_path_len + stem_len);
         });
     });
+}
+
+void ElegooPrintHostSendDialog::add_filament_mapping(wxBoxSizer* parent)
+{
+    const auto  preset_bundle  = wxGetApp().preset_bundle;
+    const auto& printer_config = preset_bundle->printers.get_edited_preset().config;
+    if (!ElegooPrinterAgent::is_supported_model(printer_config.opt_string("printer_model")))
+        return;
+
+    const auto  full_config      = preset_bundle->full_config();
+    const auto* filament_colors  = full_config.option<ConfigOptionStrings>("filament_colour");
+    const auto* filament_types   = full_config.option<ConfigOptionStrings>("filament_type");
+    const int   filament_count   = filament_colors ? static_cast<int>(filament_colors->values.size()) : 0;
+    if (filament_count < 2)
+        return; // a single filament has nothing to map
+
+    std::vector<ElegooCanvasTray> trays;
+    int                           canvas_count = 0;
+    std::string                   error;
+    bool                          read         = false;
+    {
+        wxBusyCursor wait;
+        read = ElegooPrinterAgent::query_canvas(Http::get_host_from_url(printer_config.opt_string("print_host")), trays, canvas_count, error);
+    }
+    if (!read)
+        BOOST_LOG_TRIVIAL(warning) << "Elegoo send dialog: could not read the CANVAS: " << error;
+
+    if (!read || trays.empty()) {
+        if (!read) {
+            auto* notice = new wxStaticText(this, wxID_ANY, _L("Could not read the CANVAS filaments. The printer will use its own filament order."));
+            notice->SetFont(::Label::Body_13);
+            notice->SetForegroundColour(StateColor::darkModeColorFor(wxColour("#323A3D")));
+            notice->Wrap(FromDIP(350));
+            parent->Add(notice);
+            parent->AddSpacer(VERT_SPACING);
+        }
+        return;
+    }
+
+    auto* label = new wxStaticText(this, wxID_ANY, _L("Filament Mapping:"));
+    label->SetFont(::Label::Body_13);
+    label->SetForegroundColour(StateColor::darkModeColorFor(wxColour("#323A3D")));
+    parent->Add(label);
+    parent->AddSpacer(4);
+
+    for (const ElegooCanvasTray& tray : trays)
+        m_tray_ids.emplace_back(tray.canvas_id, tray.tray_id);
+
+    const int icon_size = FromDIP(16);
+    for (int i = 0; i < filament_count; ++i) {
+        const std::string project_color = filament_colors->values[i].empty() ? "#FFFFFF" : filament_colors->values[i];
+        const std::string project_type  = (filament_types && i < static_cast<int>(filament_types->values.size())) ? filament_types->values[i] : "?";
+
+        auto* row = new wxBoxSizer(wxHORIZONTAL);
+        auto* swatch = new wxPanel(this, wxID_ANY, wxDefaultPosition, wxSize(icon_size, icon_size));
+        swatch->SetBackgroundColour(wxColour(project_color));
+        swatch->SetMinSize(wxSize(icon_size, icon_size));
+        row->Add(swatch, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(4));
+
+        auto* name = new wxStaticText(this, wxID_ANY, wxString::Format("%d (%s)", i + 1, project_type.c_str()));
+        name->SetFont(::Label::Body_13);
+        name->SetForegroundColour(StateColor::darkModeColorFor(wxColour("#323A3D")));
+        name->SetMinSize(wxSize(FromDIP(80), -1));
+        row->Add(name, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(8));
+
+        auto* arrow = new wxStaticText(this, wxID_ANY, wxString::FromUTF8("\xe2\x86\x92"));
+        arrow->SetFont(::Label::Body_13);
+        row->Add(arrow, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(8));
+
+        auto* combo = new BitmapComboBox(this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize, 0, nullptr, wxCB_READONLY);
+        for (const ElegooCanvasTray& tray : trays) {
+            wxBitmap* bitmap = get_extruder_color_icon(tray.color_hex, "", icon_size, icon_size);
+            // TRN Elegoo send dialog: a CANVAS tray, then the filament type in it
+            combo->Append(wxString::Format(_L("Canvas %d - tray %d - %s"), tray.canvas_id + 1, tray.tray_id + 1,
+                                           tray.filament_type.empty() ? "?" : tray.filament_type.c_str()),
+                          bitmap ? *bitmap : wxNullBitmap);
+        }
+        // Default: the tray of the same color and type, then of the same type, then the tray in the same position.
+        int selected = i % static_cast<int>(trays.size());
+        for (int pass = 0, found = 0; pass < 2 && !found; ++pass) {
+            for (int t = 0; t < static_cast<int>(trays.size()); ++t) {
+                const bool same_type  = trays[t].filament_type == project_type;
+                const bool same_color = wxColour(trays[t].color_hex) == wxColour(project_color);
+                if (same_type && (pass == 1 || same_color)) {
+                    selected = t;
+                    found    = 1;
+                    break;
+                }
+            }
+        }
+        combo->SetSelection(selected);
+        row->Add(combo, 0, wxALIGN_CENTER_VERTICAL);
+
+        parent->Add(row);
+        parent->AddSpacer(4);
+        m_slot_combos.push_back(combo);
+    }
+    parent->AddSpacer(VERT_SPACING);
+}
+
+std::map<std::string, std::string> ElegooPrintHostSendDialog::extendedInfo() const
+{
+    std::map<std::string, std::string> info{{"bedType", std::to_string(static_cast<int>(m_BedType))},
+                                            {"timeLapse", std::to_string(m_timeLapse)},
+                                            {"heatedBedLeveling", std::to_string(m_heatedBedLeveling)}};
+
+    std::vector<ElegooSlotMapItem> items;
+    for (size_t filament = 0; filament < m_slot_combos.size(); ++filament) {
+        const int selected = m_slot_combos[filament]->GetSelection();
+        if (selected >= 0 && static_cast<size_t>(selected) < m_tray_ids.size())
+            items.push_back({static_cast<int>(filament), m_tray_ids[selected].first, m_tray_ids[selected].second});
+    }
+    const std::string slot_map = ElegooPrinterAgent::slot_map_to_json(items);
+    if (!slot_map.empty())
+        info["slotMap"] = slot_map;
+    return info;
 }
 
 void ElegooPrintHostSendDialog::EndModal(int ret)
