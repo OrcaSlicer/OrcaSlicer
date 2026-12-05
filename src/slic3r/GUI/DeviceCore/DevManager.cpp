@@ -1,3 +1,4 @@
+#include "slic3r/Utils/BambuFleet.hpp"
 #include "DevManager.h"
 #include "libslic3r/Utils.hpp"
 #include <boost/log/trivial.hpp>
@@ -28,6 +29,7 @@
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/Plater.hpp"
 #include "slic3r/GUI/PrinterScanDialog.hpp"
+#include "slic3r/Utils/ControlTarget.hpp"
 #include "slic3r/plugin/PluginManager.hpp"
 #include "slic3r/Utils/NetworkAgentFactory.hpp"
 
@@ -38,6 +40,11 @@
 using namespace nlohmann;
 
 namespace {
+    // The printer last selected under each printer agent, keyed by agent id.
+    const std::string LAST_SELECTED_MACHINE_SECTION = "last_selected_machine";
+    // Builds before that kept one printer for every agent in this app key.
+    const std::string LEGACY_LAST_SELECTED_MACHINE_KEY = "user_last_selected_machine";
+
     // Orca: access_code lives on BBLocalMachine::access_code (keyed by dev_id via
     // get_local_machines(), scoped by the record's own printer_agent_id field) - so binding a
     // printer under one agent doesn't silently appear as already-bound under a different,
@@ -566,6 +573,28 @@ namespace Slic3r
         return result;
     }
 
+    MachineObject* DeviceManager::inspect_bambu_account_printer(const BambuAccountPrinter& entry, const std::string& account)
+    {
+        if (!m_agent || account.empty() || get_current_printer_agent_id() != "bbl" ||
+            !m_agent->is_user_login(BBL_CLOUD_PROVIDER) || m_agent->get_user_id(BBL_CLOUD_PROVIDER) != account) return nullptr;
+        const auto& printer = entry.printer;
+        std::lock_guard<std::mutex> lock(listMutex);
+        auto& machine = userMachineList[printer.serial];
+        if (!machine) {
+            machine = new MachineObject(this, m_agent, printer.name, printer.serial, "");
+            machine->set_bind_status(m_agent->get_user_name(BBL_CLOUD_PROVIDER));
+        }
+        if (machine->is_lan_mode_printer()) return nullptr;
+        machine->printer_agent_id = "bbl";
+        machine->dev_connection_type = "cloud";
+        machine->set_dev_id(printer.serial);
+        machine->set_dev_name(printer.name);
+        if (machine->printer_type.empty()) machine->printer_type = _parse_printer_type(printer.model);
+        if (entry.online) machine->m_is_online = *entry.online;
+        machine->iot_print_status = entry.job;
+        return machine;
+    }
+
     MachineObject* DeviceManager::get_user_machine(std::string dev_id, const std::string& provider)
     {
         if (!m_agent || !m_agent->is_user_login(provider))
@@ -608,8 +637,15 @@ namespace Slic3r
             }
         }
         userMachineList.clear();
+        // A machine list that arrives for the signed-out account must not reselect its printer.
+        m_restore_last_machine = false;
 
         if (!keep_selected_machine) {
+            // The printer signing out deselects is not reconnected at the next start either. Its
+            // connection type can't tell which that is: a Bambu account printer LAN discovery never
+            // saw has none.
+            if (!selected_machine.empty())
+                record_user_last_machine("");
             selected_machine = "";
             local_selected_machine = "";
         }
@@ -639,6 +675,7 @@ namespace Slic3r
 
     bool DeviceManager::set_selected_machine(std::string dev_id)
     {
+        m_restore_last_machine = false; // any selection settles a pending restore_last_machine()
         BOOST_LOG_TRIVIAL(info) << "set_selected_machine=" << dev_id
             << " cur_selected=" << selected_machine;
         auto my_machine_list = get_my_machine_list(get_current_printer_agent_id());
@@ -865,6 +902,16 @@ namespace Slic3r
 
     void DeviceManager::parse_user_print_info(std::string body)
     {
+        // A pending restore waits for the first accepted list, whoever fetched it. It selects a
+        // machine, so it runs once listMutex is released.
+        if (read_user_print_info(body) && m_restore_last_machine) {
+            m_restore_last_machine = false;
+            load_last_machine();
+        }
+    }
+
+    bool DeviceManager::read_user_print_info(const std::string& body)
+    {
         BOOST_LOG_TRIVIAL(trace) << "DeviceManager::parse_user_print_info";
         std::lock_guard<std::mutex> lock(listMutex);
 
@@ -895,14 +942,16 @@ namespace Slic3r
                 BOOST_LOG_TRIVIAL(debug) << __FUNCTION__ << ": ignoring stale response provider="
                                          << provider << " agent_id=" << agent_id
                                          << " generation=" << generation;
-                return;
+                return false;
             }
 
 #if !BBL_RELEASE_TO_PUBLIC
             BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": " << j;
 #endif
 
-            if (j.contains("devices") && !j["devices"].is_null())
+            // Without a device list the response leaves the list as it is, so it is not one.
+            const bool has_device_list = j.contains("devices") && !j["devices"].is_null();
+            if (has_device_list)
             {
                 for (auto& elem : j["devices"])
                 {
@@ -1004,11 +1053,13 @@ namespace Slic3r
                                         << " parsed_count=" << new_list.size()
                                         << " stored_count=" << userMachineList.size();
             }
+            return has_device_list;
         }
         catch (std::exception& e)
         {
             BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << " exception=" << e.what();
         }
+        return false;
     }
 
     void DeviceManager::update_user_machine_list_info(const std::string& provider)
@@ -1027,42 +1078,72 @@ namespace Slic3r
             // parse_user_print_info and on_machine_alive (SSDP for discovery) both mutate the same userMachineList map.
             // on_machine_alive mutates the map on the UI thread, do the same for parse_user_print_info.
             BOOST_LOG_TRIVIAL(trace) << "Orca diagnostic: queueing parse_user_print_info on UI thread";
-            Slic3r::GUI::wxGetApp().CallAfter([this, body]() { parse_user_print_info(body); });
+            Slic3r::GUI::wxGetApp().CallAfter([this, body]() {
+                // The parse may restore a printer (restore_last_machine()), which needs a live app.
+                if (!Slic3r::GUI::wxGetApp().is_closing())
+                    parse_user_print_info(body);
+            });
         }
     }
 
+    // The remembered printer is kept per printer agent: each agent lists its own machines, so a
+    // printer preset of another agent in between must not make Orca forget this agent's printer.
     void DeviceManager::record_user_last_machine(const std::string& dev_id)
     {
-        if (AppConfig* config = get_app_config()) {
-            config->set("user_last_selected_machine", dev_id);
-        }
+        AppConfig*        config   = get_app_config();
+        const std::string agent_id = get_current_printer_agent_id();
+        if (!config || agent_id.empty())
+            return;
+
+        // A forget leaves no entry, so the section lists only remembered printers.
+        if (!dev_id.empty())
+            config->set(LAST_SELECTED_MACHINE_SECTION, agent_id, dev_id);
+        else
+            config->erase(LAST_SELECTED_MACHINE_SECTION, agent_id);
+        // The pre-per-agent key is only read until the Bambu agent records its own printer, a forget
+        // included, so it can't bring back a printer the user has left.
+        if (agent_id == BBL_PRINTER_AGENT_ID && config->has(LEGACY_LAST_SELECTED_MACHINE_KEY))
+            config->erase("app", LEGACY_LAST_SELECTED_MACHINE_KEY);
     }
 
     std::string DeviceManager::get_user_last_machine() const
     {
-        if (AppConfig* config = get_app_config()) {
-            const auto& user_last_machine = config->get("user_last_selected_machine");
-            if (!user_last_machine.empty()) {
-                return user_last_machine;
-            } else if (m_agent) {
-                return m_agent->get_user_selected_machine();
+        const std::string agent_id = get_current_printer_agent_id();
+        if (AppConfig* config = get_app_config(); config && !agent_id.empty()) {
+            const std::string last_machine = config->get(LAST_SELECTED_MACHINE_SECTION, agent_id);
+            if (!last_machine.empty())
+                return last_machine;
+            // The legacy key holds whichever agent's printer was selected last. Only Bambu printers
+            // are restored from it: the other agents select the preset's print_host.
+            if (agent_id == BBL_PRINTER_AGENT_ID) {
+                const std::string legacy_machine = config->get(LEGACY_LAST_SELECTED_MACHINE_KEY);
+                if (!legacy_machine.empty())
+                    return legacy_machine;
             }
         }
 
-        return "";
+        return m_agent ? m_agent->get_user_selected_machine() : "";
     }
 
     void DeviceManager::load_last_machine()
     {
-        // Only reconnect the remembered cloud machine. Do not select an arbitrary
-        // first machine: agent swaps intentionally leave the selection empty until
-        // the new agent explicitly selects its configured printer.
-        if (userMachineList.empty())
+        // Reconnect only the printer the user last selected under this agent, LAN or cloud, never
+        // another one: an unrequested connection to a printer the user then switches away from is
+        // torn down mid-flight, which the 02.08 network plugin does not survive.
+        if (GUI::printer_control_target().inspecting() || get_selected_machine())
             return;
 
-        const auto& last_monitor_machine = get_user_last_machine();
-        if (userMachineList.find(last_monitor_machine) != userMachineList.end())
-            set_selected_machine(last_monitor_machine);
+        const std::string last_machine = get_user_last_machine();
+        if (!last_machine.empty() && get_my_machine_list(get_current_printer_agent_id()).count(last_machine) != 0)
+            set_selected_machine(last_machine);
+    }
+
+    void DeviceManager::restore_last_machine()
+    {
+        // A cloud printer is listed only once the account's machine list arrives, so until a list is
+        // accepted (parse_user_print_info) or a selection is made, the restore stays pending.
+        m_restore_last_machine = true;
+        load_last_machine();
     }
 
     void DeviceManager::OnMachineBindStateChanged(MachineObject* obj, const std::string& new_state)
@@ -1076,7 +1157,7 @@ namespace Slic3r
 
     void DeviceManager::OnSelectedMachineLost()
     {
-        if (GUI::scanned_printer_control_config()) return;
+        if (!GUI::printer_control_target().updates_prepare()) return;
         GUI::wxGetApp().sidebar().update_sync_status(nullptr);
         GUI::wxGetApp().sidebar().load_ams_list(nullptr);
     }
@@ -1090,7 +1171,7 @@ namespace Slic3r
             ctx.code = LifecycleEvtCode::Ok;
             fire_lifecycle_event(LifecycleEvent::DeviceSelected, ctx);
         }
-        if (GUI::scanned_printer_control_config()) return;
+        if (!GUI::printer_control_target().updates_prepare()) return;
         if (MachineObject* obj_ = get_selected_machine()) {
             GUI::wxGetApp().sidebar().update_sync_status(obj_);
             if(m_agent->get_filament_sync_mode() == FilamentSyncMode::subscription)

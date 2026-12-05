@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <utility>
 #include <functional>
+#include <string>
 #include <wx/gdicmn.h>
 #include "slic3r/GUI/Widgets/StateColor.hpp"
 #include <boost/date_time/posix_time/ptime.hpp>
@@ -30,6 +31,7 @@ class PrinterDropDownDialog;
 #define DD_ITEM_STYLE_SPLIT_ITEM  0x0001 // ----text----, text with horizontal line arounds
 #define DD_ITEM_STYLE_DISABLED    0x0002 // ----text----, text with horizontal line arounds
 #define DD_ITEM_STYLE_DIMMED      0x0004 // gray text, but still selectable
+#define DD_ITEM_STYLE_COLLAPSIBLE 0x0008 // optional section in the printer picker
 
 wxDECLARE_EVENT(EVT_DISMISS, wxCommandEvent);
 wxDECLARE_EVENT(EVT_DROPDOWN_ITEM_ACTION, wxCommandEvent);
@@ -57,6 +59,7 @@ public:
         int      flag{0};
         int      style{ 0 };// the style of item
         wxString popup_label{}; // presentation only; selection still uses text and original index
+        std::string printer_destination; // Saved printer identity used by the Prepare picker.
         // Optional cached-state reader, called on the UI thread. Never performs I/O.
         std::function<ItemStatus()> status_provider;
     };

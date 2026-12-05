@@ -186,7 +186,7 @@ class ParamsPanel : public wxPanel
         void apply_sidebar_style();
         void switch_to_global();
         void show_cascade_scope();
-        // The Project and Stage editor, once Prepare has created it.
+        // Shared and pending batch print settings, once Prepare has created them.
         TabPrintScope* scope_tab() const { return m_tab_scope; }
         void switch_to_object(bool with_tips = false);
 

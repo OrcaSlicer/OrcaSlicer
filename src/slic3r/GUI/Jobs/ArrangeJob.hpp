@@ -12,6 +12,8 @@
 #include "libslic3r/Arrange.hpp"
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/IMEXArrange.hpp"
+#include "libslic3r/PlateArrangeScope.hpp"
+#include "libslic3r/Point.hpp"
 
 namespace Slic3r {
 
@@ -62,6 +64,10 @@ class ArrangeJob : public Job
 
     // BBS: add flag for whether on current part plate
     bool only_on_partplate{false};
+    // Which plates are packed; an independent plate is packed alone, on its own bed, and
+    // its result placed at its workspace origin, snapshotted on the main thread.
+    PlateArrangeScope m_scope;
+    Vec2d m_plate_origin{Vec2d::Zero()};
 
     // clear m_selected and m_unselected, reserve space for next usage
     void clear_input();
@@ -113,6 +119,8 @@ double bed_stride_x(const Plater* plater);
 double bed_stride_y(const Plater* plater);
 
 arrangement::ArrangeParams init_arrange_params(Plater *p);
+// As above; `one_plate` takes the current plate's own print sequence.
+arrangement::ArrangeParams init_arrange_params(Plater *p, bool one_plate);
 
 }} // namespace Slic3r::GUI
 

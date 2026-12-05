@@ -4,6 +4,8 @@
 #include <cmath>
 #include "libslic3r/Config.hpp"
 #include "libslic3r/PlatePrintSetup.hpp"
+#include "libslic3r/ProjectProcessSettings.hpp"
+#include "libslic3r/WorkspaceLayout.hpp"
 #include "libslic3r/PlateCapacity.hpp"
 #include <memory>
 #include <utility>
@@ -48,6 +50,7 @@
 #include "GLModel.hpp"
 #include "3DBed.hpp"
 #include "ViewportLighting.hpp"
+#include "WorkspaceGesture.hpp"
 #include "MeshUtils.hpp"
 #include "libslic3r/ParameterUtils.hpp"
 
@@ -96,6 +99,7 @@ class Plater;
 class GLCanvas3D;
 struct Camera;
 class PartPlateList;
+class PlateEditingContext;
 
 using GCodeResult = GCodeProcessorResult;
 
@@ -136,6 +140,7 @@ private:
     float m_height_to_rod;
     bool m_printable;
     bool m_locked;
+    bool m_production_done {false}; // Refreshed before drawing plate titles.
     bool m_ready_for_slice;
     bool m_slice_result_valid;
     bool m_apply_invalid {false};
@@ -646,9 +651,9 @@ public:
     const BoundingBoxf3& get_bounding_box(bool extended = false) const { return extended ? m_extended_bounding_box : m_bounding_box; }
     const BoundingBox get_bounding_box_crd();
     BoundingBoxf3 get_plate_box() {return get_build_volume();}
+    // With use_share, place objects in the area every extruder reaches, or on the whole plate when there is none.
     BoundingBoxf3 get_build_volume(bool use_share = false);
-    // Polygon counterpart of get_build_volume(true), in scaled world coordinates. The bounding box
-    // that one returns hides the corners a non-rectangular bed does not have.
+    // The shared printable polygon is in scaled world coordinates. It is empty when the extruder areas do not overlap.
     Polygon get_shared_printable_polygon() const;
 
     const std::vector<BoundingBoxf3>& get_exclude_areas() { return m_exclude_bounding_box; }
@@ -820,6 +825,8 @@ public:
 class PartPlateList : public ObjectBase
 {
     Plater* m_plater; //Plater reference, not own it
+    // Binds the preset bundle to the active plate; owned by the workspace, null without one.
+    PlateEditingContext* m_editing {nullptr};
     Model* m_model; //Model reference, not own it
     PrinterTechnology  printer_technology;
 
@@ -850,8 +857,23 @@ class PartPlateList : public ObjectBase
     bool m_intialized;
     bool m_independent_setups{false};
     std::vector<WorkspaceStage> m_stages;
-    ProcessSettingsScopes m_process_scopes;
-    std::map<std::string, BoundingBoxf> m_plate_drag_stage_bounds;
+    // The plates as the project's process settings see them.
+    struct ProcessPlates final : ProcessSettingsPlates
+    {
+        PartPlateList& list;
+        explicit ProcessPlates(PartPlateList& list) : list(list) {}
+        int plate_count() const override { return int(list.m_plate_list.size()); }
+        PlatePrintSetup& plate_setup(int plate) override { return list.m_plate_list.at(plate)->print_setup(); }
+        const PlatePrintSetup& plate_setup(int plate) const override { return list.m_plate_list.at(plate)->print_setup(); }
+        DynamicPrintConfig& plate_options(int plate) override { return *list.m_plate_list.at(plate)->config(); }
+        const DynamicPrintConfig& plate_options(int plate) const override { return *list.m_plate_list.at(plate)->config(); }
+        const std::string& plate_stage(int plate) const override { return list.m_plate_list.at(plate)->stage_id(); }
+        const DynamicPrintConfig* process_preset(const std::string& name) const override;
+        void invalidate_plate(int plate) override { list.m_plate_list.at(plate)->update_slice_result_valid_state(false); }
+    } m_process_plates {*this};
+    ProjectProcessSettings m_process {m_process_plates};
+    // Stage frames held in place by the plate drag in progress; owned by its WorkspaceGesture.
+    const std::map<std::string, BoundingBoxf>* m_pinned_stage_frames {nullptr};
     std::vector<ObjectID> m_workspace_selection;
     bool m_workspace_selection_explicit {false};
     // Parsed production record for the plate labels, refreshed only when it changes.
@@ -862,11 +884,22 @@ class PartPlateList : public ObjectBase
     // The first layout change fixes every bed's absolute position so later
     // additions, removals and moves cannot reflow the existing plates.
     void freeze_workspace_positions();
+    // Each plate's setup keeps only its own prime tower position, which
+    // renumbering plates leaves unchanged.
+    void keep_tower_positions();
     void workspace_layout_changed(bool beds_moved);
     std::vector<WorkspacePlateBounds> workspace_plate_bounds() const;
-    bool stage_area_is_available(const std::string& id, const BoundingBoxf& current, const BoundingBoxf& proposed) const;
-    bool can_move_stage_internal(const std::string& id, const Vec2d& position, bool check_stage_area) const;
-    bool move_stage_internal(const std::string& id, const Vec2d& position, bool check_stage_area);
+    std::vector<WorkspaceStage>::iterator find_stage(const std::string& id);
+    // A layout proposal that moves beds, accepted only when each moved plate has a usable bed of its own.
+    std::optional<WorkspaceOrigins> accept_bed_moves(std::optional<WorkspaceOrigins> origins) const;
+    // Moves, reshapes and invalidates each plate at its new origin, after fixing the free layout.
+    void apply_plate_origins(const WorkspaceOrigins& origins);
+    bool move_stage_internal(const std::string& id, const Vec2d& position, bool keep_separation);
+    // Gesture cancellation may restore a pre-existing overlapping stage position.
+    bool restore_stage_position(const std::string& id, const Vec2d& position);
+    // Gesture cancellation restores the original relative frame, including auto sizing.
+    bool restore_stage_frame(const std::string& id, const BoundingBoxf& frame);
+    friend class WorkspaceGesture;
     std::string m_logo_texture_filename;
     GLTexture m_logo_texture;
     GLTexture m_del_texture;
@@ -1042,7 +1075,7 @@ public:
     // Proposed origins for movable ungrouped plates, excluding plates that an
     // optimization preview will remove. Empty when there is nothing to arrange
     // or a safe layout cannot be computed.
-    std::vector<std::pair<int, Vec2d>> workspace_arrangement(const std::vector<int>& removed = {}) const;
+    WorkspaceOrigins workspace_arrangement(const std::vector<int>& removed = {}) const;
     bool arrange_workspace_plates();
     bool can_move_plates(const std::vector<int>& indices, const Vec2d& delta) const;
     bool move_plates(const std::vector<int>& indices, const Vec2d& delta);
@@ -1052,14 +1085,16 @@ public:
     bool has_workspace_selection() const;
     void select_workspace_plate(int index, bool toggle = false);
     void clear_workspace_selection();
-    void begin_plate_drag(int index);
-    void end_plate_drag();
+    // Layout edits wait for slicing, which reads every plate's workspace coordinates.
+    bool workspace_busy() const;
+    // Footprints and stages as they stand, including frames pinned by a plate drag.
+    WorkspaceLayout workspace_layout() const;
     const std::vector<WorkspaceStage>& stages() const { return m_stages; }
-    ProcessSettingsScopes& process_scopes() { return m_process_scopes; }
-    const ProcessSettingsScopes& process_scopes() const { return m_process_scopes; }
-    PlatePrintSetup process_setup(int index) const;
-    bool refresh_process_cascade();
-    std::string create_stage(const std::string& name, const Vec2d& position, int member_index = -1);
+    // Every plate's process settings and the project's catalog of shared settings.
+    ProjectProcessSettings& process() { return m_process; }
+    const ProjectProcessSettings& process() const { return m_process; }
+    std::string create_stage(const std::string& name, const Vec2d& position, int member_index = -1,
+                             const std::string& id_prefix = {});
     bool rename_stage(const std::string& id, const std::string& name);
     bool remove_stage(const std::string& id);
     bool can_set_plate_stage(int index, const std::string& id) const;
@@ -1069,18 +1104,19 @@ public:
     // position is the stage anchor; all members retain their bed-relative placement.
     bool move_stage(const std::string& id, const Vec2d& position);
     bool can_move_stage(const std::string& id, const Vec2d& position) const;
-    // Trusted gesture cancellation may restore a pre-existing overlapping area.
-    bool restore_stage_position(const std::string& id, const Vec2d& position);
     BoundingBoxf stage_bounds(const std::string& id) const;
     BoundingBoxf stage_minimum_bounds(const std::string& id) const;
     bool can_resize_stage(const std::string& id, const BoundingBoxf& bounds) const;
     bool resize_stage(const std::string& id, const BoundingBoxf& bounds);
-    // Gesture cancellation restores the original relative frame, including auto sizing.
-    bool restore_stage_frame(const std::string& id, const BoundingBoxf& frame);
     bool independent_setups() const { return m_independent_setups; }
-    // Production parts whose required count is accepted, or null without a valid record.
-    const std::unordered_set<std::string>* production_ready_keys(const Model& model);
+    struct ProductionCompletion {
+        std::set<int> plates;
+        std::set<std::string> stages;
+    };
+    // Uses the project's record unless Production has a newer journal revision.
+    ProductionCompletion production_completion(const std::string* record = nullptr);
     void enable_independent_setups();
+    void set_editing_context(PlateEditingContext* editing) { m_editing = editing; }
     PartPlate* get_curr_plate() { return m_plate_list[m_current_plate]; }
     const PartPlate* get_curr_plate() const { return m_plate_list[m_current_plate]; }
 
@@ -1230,9 +1266,11 @@ public:
     void print() const;
 
     //get the all the sliced result
-    void get_sliced_result(std::vector<bool>& sliced_result, std::vector<std::string>& gcode_paths);
+    // Porca: `sources` records the settings each valid result was produced from.
+    void get_sliced_result(std::vector<bool>& sliced_result, std::vector<std::string>& gcode_paths, PlateSliceSources& sources);
     //retruct plates structures after de-serialize
-    int rebuild_plates_after_deserialize(std::vector<bool>& previous_sliced_result, std::vector<std::string>& previous_gcode_paths);
+    int rebuild_plates_after_deserialize(std::vector<bool>& previous_sliced_result, std::vector<std::string>& previous_gcode_paths,
+                                         const PlateSliceSources& previous_sources);
 
     //retruct plates structures after auto-arrangement
     int rebuild_plates_after_arrangement(bool recycle_plates = true, bool except_locked = false, int plate_index = -1);
@@ -1252,7 +1290,7 @@ public:
     {
         //ar(cereal::base_class<ObjectBase>(this));
         //Cancel undo/redo for m_shape ,Because the printing area of different models is different, currently if the grid changes, it cannot correspond to the model on the left ui
-        ar(m_plate_width, m_plate_depth, m_plate_height, m_height_to_lid, m_height_to_rod, m_height_limit_mode, m_plate_count, m_current_plate, m_plate_list, unprintable_plate, m_independent_setups, m_stages, m_process_scopes);
+        ar(m_plate_width, m_plate_depth, m_plate_height, m_height_to_lid, m_height_to_rod, m_height_limit_mode, m_plate_count, m_current_plate, m_plate_list, unprintable_plate, m_independent_setups, m_stages, m_process);
         //ar(m_plate_width, m_plate_depth, m_plate_height, m_plate_count, m_current_plate);
     }
     struct Rect

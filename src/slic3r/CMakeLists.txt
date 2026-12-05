@@ -103,6 +103,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/CameraUtils.hpp
     GUI/CloneDialog.cpp
     GUI/CloneDialog.hpp
+    GUI/PlateEditingContext.cpp
+    GUI/PlateEditingContext.hpp
     GUI/PlateLayoutDialog.cpp
     GUI/PlateLayoutDialog.hpp
     GUI/PlateTransfer.cpp
@@ -124,10 +126,16 @@ set(SLIC3R_GUI_SOURCES
     GUI/PrinterScanDialog.cpp
     GUI/PrinterScanDialog.hpp
     Utils/PrinterDiscovery.cpp
+    Utils/ControlTarget.cpp
+    Utils/ControlTarget.hpp
     Utils/PrinterConnectionStatus.cpp
     Utils/PrinterConnectionStatus.hpp
     Utils/PrinterSessionRegistry.hpp
     Utils/PrinterDiscovery.hpp
+    Utils/PrinterScan.cpp
+    Utils/PrinterScan.hpp
+    Utils/SavedPrinterMonitor.cpp
+    Utils/SavedPrinterMonitor.hpp
     GUI/CreatePresetsDialog.cpp
     GUI/CreatePresetsDialog.hpp
     GUI/DailyTips.cpp
@@ -147,6 +155,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/PluginStatus.hpp
     GUI/PluginPickerDialog.cpp
     GUI/PluginPickerDialog.hpp
+    GUI/PluginPermissionValidation.cpp
+    GUI/PluginPermissionValidation.hpp
     GUI/PluginsDialog.cpp
     GUI/PluginsDialog.hpp
     GUI/Shortcuts.cpp
@@ -249,6 +259,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/Gizmos/GLGizmoUtils.hpp
     GUI/ViewportLighting.cpp
     GUI/ViewportLightingGL.cpp
+    GUI/WorkspaceGesture.cpp
+    GUI/WorkspaceGesture.hpp
     GUI/WorkspaceStyle.hpp
     GUI/ViewportLighting.hpp
     GUI/StudioEnvironment.cpp
@@ -309,6 +321,11 @@ set(SLIC3R_GUI_SOURCES
     GUI/HMS.hpp
     GUI/HMSPanel.cpp
     GUI/HMSPanel.hpp
+    GUI/TabletPaintDialog.cpp
+    GUI/TabletPaintDialog.hpp
+    Utils/TabletPaintServer.cpp
+    Utils/TabletPaintServer.hpp
+    Utils/TabletPaintQr.hpp
     GUI/HttpServer.cpp
     GUI/HttpServer.hpp
     GUI/I18N.cpp
@@ -534,6 +551,8 @@ set(SLIC3R_GUI_SOURCES
     Utils/ModelLibrary/Extract.cpp
     Utils/ModelLibrary/Extract.hpp
     GUI/ProductionPanel.cpp
+    GUI/ProductionFleet.cpp
+    GUI/ProductionFleet.hpp
     GUI/ProductionPanel.hpp
     GUI/PublishSettingsDialog.cpp
     GUI/PublishSettingsDialog.hpp
@@ -801,9 +820,12 @@ set(SLIC3R_GUI_SOURCES
     Utils/CloudDeleteQueue.hpp
     Utils/ColorSpaceConvert.cpp
     Utils/ColorSpaceConvert.hpp
+    Utils/CrealityCfs.cpp
+    Utils/CrealityCfs.hpp
     Utils/CrealityPrint.cpp
     Utils/CrealityPrint.hpp
     Utils/CrealityPrintAgent.cpp
+    Utils/CrealityStatusMonitor.cpp
     Utils/CrealityPrintAgent.hpp
     Utils/CrealityHostDiscovery.cpp
     Utils/CrealityHostDiscovery.hpp
@@ -876,6 +898,8 @@ set(SLIC3R_GUI_SOURCES
     Utils/Obico.hpp
     Utils/OctoPrint.cpp
     Utils/OctoPrint.hpp
+    Utils/PrusaLinkFilament.cpp
+    Utils/PrusaLinkFilament.hpp
     Utils/PresetUpdater.cpp
     Utils/PresetUpdater.hpp
     Utils/PrintHost.cpp

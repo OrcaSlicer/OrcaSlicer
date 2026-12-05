@@ -10,6 +10,7 @@
 #include "libslic3r/ProjectTask.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <string>
 #include <set>
@@ -132,9 +133,12 @@ struct PlateData
     bool has_model_origin {false};
     Vec2d model_origin {Vec2d::Zero()};
     std::string stage_id;
-    // The first exported plate carries the project-wide catalog, including empty stages.
+    // The first exported plate carries the project-wide catalogs: every stage,
+    // including empty ones, and the serialized process settings catalog, which
+    // is stored inside its print setup.
     bool has_workspace_stages {false};
     std::vector<WorkspaceStage> workspace_stages;
+    std::string process_catalog;
     bool            is_support_used {false};
     bool            is_sliced_valid = false;
     bool            toolpath_outside {false};
@@ -154,12 +158,8 @@ struct PlateData
     std::vector<MultiNozzleUtils::NozzleInfo> nozzles_info;
     std::optional<MultiNozzleUtils::LayeredNozzleGroupResult> nozzle_group_result;
 
-    // Hexadecimal number,
-    // the 0th digit corresponds to extruder 1
-    // the 1th digit corresponds to extruder 2
-    // ...  and so on.
-    // 0 means can be print on this extruder, 1 means cannot
-    std::vector<int>          limit_filament_maps;
+    // Per filament, bit i is set when extruder i + 1 can't print it.
+    std::vector<uint64_t>     limit_filament_maps;
 
     std::vector<GCodeProcessorResult::SliceWarning> warnings;
 
@@ -182,6 +182,7 @@ inline constexpr const char *ORCA_PUBLISHED_TAG          = "orca_published";
 inline constexpr const char *ORCA_PUBLISHED_KEYS_TAG     = "orca_published_keys";
 inline constexpr const char *ORCA_PUBLISHED_MATERIAL_TAG = "orca_published_material_keys";
 inline constexpr const char *ORCA_PUBLISHED_CONFIG_TAG   = "orca_published_config";
+inline constexpr const char *ORCA_PUBLISHED_LAYOUT_TAG   = "orca_published_extruder_layout";
 
 // Published files are produced with "1". The importer and the GUI loader both gate on this
 // exact value, so a "0"/"false"/unknown value is rejected consistently.
@@ -312,6 +313,7 @@ extern void put_other_changes(std::size_t project_id = 0);
 extern void clear_other_changes(bool backup, std::size_t project_id = 0);
 
 extern bool has_other_changes(bool backup, std::size_t project_id = 0);
+extern std::size_t other_changes_revision(std::size_t project_id);
 
 class SaveObjectGaurd {
 public:

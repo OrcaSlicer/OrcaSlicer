@@ -203,6 +203,12 @@ struct PublishedConfig
     // zero-based slot. Consumers (e.g. model extruder/color-painting remapping) use this to
     // keep geometry references pointing at the relocated definitions.
     std::map<int, int>          mixed_slot_relocations;
+    // The author's printer extruder layout. When set, published printer keys map to the receiver's
+    // extruder with the author's number (see resolve_published_extruder_slot).
+    PublishedExtruderLayout     printer_layout;
+    // The author's process extruder layout (print_extruder_id / print_extruder_variant). Empty for
+    // files published before per-extruder process keys were exported; those import positionally.
+    PublishedExtruderLayout     print_layout;
 };
 
 // Bundle of Print + Filament + Printer presets.
@@ -453,6 +459,10 @@ public:
 
     void get_ams_cobox_infos(AMSComboInfo &combox_info);
     unsigned int sync_ams_list(std::vector<std::pair<DynamicPrintConfig *,std::string>> &unknowns, bool use_map, std::map<int, AMSMapInfo> &maps, bool enable_append, MergeFilamentInfo &merge_info, bool color_only = false);
+    // Installs the system filament presets in the slots: visible now, and in config's filaments
+    // section, which load_selections() keeps a slot's preset by. After an AMS sync the slots hold the
+    // printer's filaments, which the user may never have ticked.
+    void install_slot_filaments(AppConfig &config);
     //BBS: check whether this is the only edited filament
     bool is_the_only_edited_filament(unsigned int filament_index);
 
@@ -641,6 +651,10 @@ public:
     // Read out the number of extruders from an active printer preset,
     // update size and content of filament_presets.
     void                        update_multi_material_filament_presets(size_t to_delete_filament_id = size_t(-1));
+    // Start a new, empty printer job from its factory selections rather than
+    // inheriting another plate's edited process, palette and purge settings.
+    // Validate all named defaults before changing the editing context.
+    bool                        select_printer_defaults();
     // Mixed-color filament slots: virtual slots realized from 2-3 physical filaments.
     bool                        is_mixed_filament(size_t idx) const;
     std::vector<size_t>         physical_filament_config_indices() const;
@@ -659,6 +673,9 @@ public:
     // preset if the current print or filament preset is not compatible.
     void                        update_compatible(PresetSelectCompatibleType select_other_print_if_incompatible, PresetSelectCompatibleType select_other_filament_if_incompatible);
     void                        update_compatible(PresetSelectCompatibleType select_other_if_incompatible) { this->update_compatible(select_other_if_incompatible, select_other_if_incompatible); }
+    // Porca: whether `printer` can use the filament preset named `filament`, by that preset's own
+    // compatibility rules, without selecting anything. A filament that is not loaded does not fit.
+    bool                        filament_fits(const std::string &filament, const Preset &printer) const;
 
     // Rewrite compatible_printers / compatible_prints references that point at a renamed system
     // preset to the current name, mirroring Preset::normalize_inherits for the "inherits" field.

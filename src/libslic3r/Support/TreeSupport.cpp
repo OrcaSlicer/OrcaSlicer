@@ -1658,6 +1658,12 @@ void TreeSupport::generate_toolpaths()
     // ORCA: base angle used for explicit interlaced interface orientation.
     const float base_support_angle = Geometry::deg2rad(object_config.support_angle.value);
 
+    // Keep the base fill grid fixed across independent support layer heights.
+    // Recomputing spacing from each layer's flow shifts long parallel lines off
+    // the previous layer. Keep actual-height flow for extrusion volume.
+    const coordf_t support_spacing = m_support_params.support_spacing;
+    const coordf_t support_density = m_support_params.support_density;
+
     // Belt floor: the lowest support layer rests on the moving, tilted belt, not
     // on a flat bed — so it must NOT get the bed first-layer treatment (a brim on
     // interface areas, a first-layer-flow sheath at raft_first_layer_density on
@@ -1681,8 +1687,6 @@ void TreeSupport::generate_toolpaths()
                 SupportLayer* ts_layer = m_object->get_support_layer(layer_id);
                 Flow support_flow(support_extrusion_width, ts_layer->height, nozzle_diameter);
                 Flow interface_flow = support_material_interface_flow(m_object, ts_layer->height); // update flow using real support layer height
-                coordf_t support_spacing         = object_config.support_base_pattern_spacing.value + support_flow.spacing();
-                coordf_t support_density         = std::min(1., support_flow.spacing() / support_spacing);
                 ts_layer->support_fills.no_sort = false;
                 // ORCA: per-layer Fill instances to avoid shared-state races during interlaced interfaces.
                 std::shared_ptr<Fill> filler_interface = std::shared_ptr<Fill>(Fill::new_from_type(m_support_params.contact_fill_pattern));
@@ -3357,7 +3361,7 @@ void TreeSupport::drop_nodes()
                     return; // from parallel_for_each lambda
                 }
                 const ExPolygons& next_collision = get_collision(0, obj_layer_nr_next);
-                const bool   to_buildplate  = !is_inside_ex(m_ts_data->m_layer_outlines[obj_layer_nr_next], next_layer_vertex);
+                const bool to_buildplate = !is_inside_ex(next_collision, next_layer_vertex);
                 // don't increase radius if next node will collide partially with the object (STUDIO-7883)
                 to_outside             = projection_onto(next_collision, next_layer_vertex);
                 direction_to_outer     = to_outside - node.position;

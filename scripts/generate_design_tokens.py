@@ -63,3 +63,6 @@ css_path = root / "resources/web/include/porca-theme.css"
 css_content = "\n".join(css)
 if not css_path.exists() or css_path.read_text() != css_content:
     css_path.write_text(css_content)
+tablet_css_path = root / "resources/web/tablet-paint/theme.css"
+if not tablet_css_path.exists() or tablet_css_path.read_text() != css_content:
+    tablet_css_path.write_text(css_content)

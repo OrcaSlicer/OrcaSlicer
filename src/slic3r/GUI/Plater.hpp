@@ -3,6 +3,8 @@
 
 #include "libslic3r/Config.hpp"
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/PlatePrintSetup.hpp"
+#include "libslic3r/ProjectProcessSettings.hpp"
 #include "libslic3r/PlateSliceBatch.hpp"
 #include <cstddef>
 #include <cstdint>
@@ -78,6 +80,7 @@ class BuildVolume;
 class MachineObject;
 enum class BuildVolume_Type : char;
 class Model;
+class ProjectRecoverySnapshot;
 class ModelObject;
 class ModelInstance;
 class Print;
@@ -119,6 +122,7 @@ class GLToolbar;
 class PlaterPresetComboBox;
 class PartPlate;
 class PartPlateList;
+class PlateEditingContext;
 class ObjectDataViewModelNode;
 class SyncNozzleAndAmsDialog;
 class FinishSyncAmsDialog;
@@ -170,6 +174,10 @@ public:
     static int ElementSpacing(){ return 5 ;} // Use if elements has relation between them like edit button for combo box etc.
 };
 
+// What the sidebar's settings editor shows: a plate, its objects, or a broader
+// process settings target. A batch is a pending one-time edit of several plates.
+enum class ProcessSettingsScope { Project, Stage, Plate, Object, Shared, Batch };
+
 class Sidebar : public wxPanel
 {
     ConfigOptionMode    m_mode;
@@ -214,6 +222,13 @@ public:
     void select_settings_scope(ProcessSettingsScope scope);
     bool apply_scope_setting(const std::string& key, const ConfigOption* value, bool inherit = false);
     bool applying_scope_setting() const;
+    size_t settings_edit_generation() const;
+    wxString settings_source_name() const;
+    ProcessScopeView settings_scope_view() const;
+    DynamicPrintConfig settings_scope_changes() const;
+    // Explains why `edit` cannot apply; true when it can.
+    bool check_process_edit(const ProcessSettingsEdit& edit) const;
+    bool commit_process_changes(ProcessSettingsEdit edit);
     //BBS
     const std::vector<BedType>& get_cur_combox_bed_types() { return m_cur_combox_bed_types; }
     void update_presets_from_to(Slic3r::Preset::Type preset_type, std::string from, std::string to);
@@ -244,6 +259,7 @@ public:
     void load_ams_list(MachineObject* obj);
     std::map<int, DynamicPrintConfig> build_filament_ams_list(MachineObject* obj);
     void sync_elegoo_filaments();
+    void sync_prusalink_filament();
     void sync_ams_list(bool is_from_big_sync_btn = false);
     bool sync_extruder_list();
     bool is_fila_switch_ready();
@@ -348,6 +364,9 @@ public:
     void set_need_auto_sync_after_connect_printer(bool need_auto_sync) { m_need_auto_sync_after_connect_printer = need_auto_sync; }
 
 private:
+    void show_process_actions(bool sharing);
+    void begin_process_batch(const std::vector<int>& indices);
+    void finish_process_batch(bool apply);
     void  auto_calc_flushing_volumes_internal(const int filament_id, const int extruder_id);
 
 private:
@@ -537,6 +556,8 @@ public:
     void select_view(const std::string& direction);
     //BBS: add no_slice logic
     void select_view_3D(const std::string& name, bool no_slice = true);
+    // Shows a retained project's Prepare or Preview view when its project becomes active.
+    void show_retained_view(bool preview);
 
     void reload_paint_after_background_process_apply();
     bool is_preview_shown() const;
@@ -624,12 +645,13 @@ public:
     // Write the project to output_path as a copy: the project's file name, dirty state and model stay
     // as they are, and the signed-in account is not added as the designer. False when the write fails.
     bool export_3mf_copy(const boost::filesystem::path& output_path);
+    std::shared_ptr<ProjectRecoverySnapshot> prepare_recovery_snapshot();
     // Export a "published" 3MF embedding the author-selected settings in the file metadata; a
     // pure export that leaves the in-memory project untouched.
     int  export_published_3mf(const std::vector<std::string>& published_keys, const std::vector<Slic3r::PublishedMaterialEntry>& material_keys);
     // Session-level stash of the last published selection, seeded into the Publish dialog on
     // open and written on publish or on loading a published 3MF
-    bool get_pending_published(std::vector<std::string>& out_keys, std::vector<Slic3r::PublishedMaterialEntry>& out_material) const;
+    bool get_pending_published(std::vector<std::string>& out_keys, std::vector<Slic3r::PublishedMaterialEntry>& out_material, bool& out_legacy_process) const;
     void set_pending_published(const std::vector<std::string>& published_keys, const std::vector<Slic3r::PublishedMaterialEntry>& material_keys);
     static TriangleMesh combine_mesh_fff(const ModelObject& mo, int instance_id, std::function<void(const std::string&)> notify_func = {});
     void export_stl(bool extended = false, bool selection_only = false, bool multi_stls = false, FileType file_type = FT_STL);
@@ -655,6 +677,8 @@ public:
     bool can_slice_scope(bool force = false) const;
     void slice_selected_scope(bool force = false);
     void slice_workspace_stage(const std::string& stage_id, bool force = false);
+    bool can_print_scope(SliceScope scope, const std::string& stage_id = {}) const;
+    void print_scope(SliceScope scope, const std::string& stage_id = {});
     bool slice_batch_running() const;
     wxString slice_batch_label() const;
     void cancel_slice_batch();
@@ -683,7 +707,7 @@ public:
     /* -1: send current gcode if not specified
      * -2: send all gcode to target machine */
     int send_gcode(int plate_idx = -1, Export3mfProgressFn proFn = nullptr);
-    void send_gcode_legacy(int plate_idx = -1, Export3mfProgressFn proFn = nullptr);
+    bool send_gcode_legacy(int plate_idx = -1, Export3mfProgressFn proFn = nullptr);
     int export_config_3mf(int plate_idx = -1, Export3mfProgressFn proFn = nullptr);
     //BBS jump to nonitor after print job finished
     void send_calibration_job_finished(wxCommandEvent &evt);
@@ -731,12 +755,10 @@ public:
     bool update_filament_colors_in_full_config();
     void config_change_notification(const DynamicPrintConfig &config, const std::string& key);
     void on_config_change(const DynamicPrintConfig &config);
+    // Converts a shared-setup FFF project to independent plate setups, as an unsaved change.
     void enable_independent_plates();
-    void capture_plate_setup();
-    bool prepare_plate_setup_switch(int plate_index);
-    // select_device: also select the plate's saved printer in the device manager.
-    void activate_plate_setup(bool select_device = true);
-    bool activating_plate_setup() const;
+    // The binding between the preset bundle and the active plate's setup.
+    PlateEditingContext& editing();
     void force_filament_colors_update();
     void force_print_bed_update();
     // On activating the parent window.
@@ -765,7 +787,8 @@ public:
         NOT_CONNECTED,
         INCONSISTENT,
         UNINSTALL_FILAMENT,
-        EMPTY_FILAMENT
+        EMPTY_FILAMENT,
+        NO_FILAMENT_SYSTEM
     };
     void pop_warning_and_go_to_device_page(wxString printer_name, PrinterWarningType type, const wxString &title);
     bool check_printer_initialized(MachineObject *obj, bool only_warning = false,bool popup_warning = true);

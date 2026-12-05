@@ -314,6 +314,10 @@ void* BBLNetworkPlugin::create_agent(const std::string& log_dir)
 
 int BBLNetworkPlugin::destroy_agent()
 {
+    // Stop the account SDK's discovery workers before the owner frees their state.
+    if (!m_device_instance && m_agent && m_start_discovery)
+        m_start_discovery(m_agent, false, false);
+
     if (m_device_instance && m_agent) {
         // Clear callbacks before the SDK joins its owned workers. Never clear
         // account callbacks or another device's callbacks during this teardown.

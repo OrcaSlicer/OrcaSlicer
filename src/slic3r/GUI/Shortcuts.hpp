@@ -47,9 +47,13 @@ enum class Shortcut : uint8_t {
     // Camera
     ViewDefault, ViewTop, ViewBottom, ViewFront, ViewRear, ViewLeft, ViewRight, ViewPlate, ZoomIn, ZoomOut, Mouse3DSettings,
     // Display
-    ShowLabels, ShowCollisionVolumes, ShowWireframe, ToggleGcodeWindow, ToggleOneLayerMode, ToggleBeltRawGcode,
+    ShowLabels, ShowCollisionVolumes, ShowWireframe, ToggleFocusMode, ToggleGcodeWindow, ToggleOneLayerMode, ToggleBeltRawGcode,
     // Application
-    Preferences, Search, SwitchView, CollapseSidebar, GoToPrepare, GoToPreview, GoToDevice, GoToProject, TabNext, TabPrevious, ReloadDevicePage, KeyboardShortcuts, Quit,
+    Preferences, Search, SwitchView, CollapseSidebar, GoToHome,
+#ifdef SLIC3R_CAD
+    GoToDesign,
+#endif
+    GoToPrepare, GoToPreview, GoToDevice, GoToMultiDevice, GoToProject, GoToCalibration, TabNext, TabPrevious, ReloadDevicePage, KeyboardShortcuts, Quit,
     // Speed Dial
     SpeedDial,
     Count

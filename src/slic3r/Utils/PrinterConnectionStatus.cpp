@@ -49,6 +49,9 @@ PrinterLinkResult printer_http_response(const std::string& vendor, const std::st
         } else if (vendor == "octoprint") {
             if (j.contains("server") && j.contains("api") && j.at("server").is_string() && j.at("api").is_string())
                 return {PrinterLinkStatus::connected, PrinterLinkFailure::none};
+        } else if (vendor == "prusa") {
+            if (j.contains("api") && j.at("api").is_string() && j.value("text", std::string()).rfind("PrusaLink", 0) == 0)
+                return {PrinterLinkStatus::connected, PrinterLinkFailure::none};
         } else if (vendor == "snapmaker" || vendor == "moonraker") {
             if (j.contains("result") && j.at("result").is_object() && j.at("result").contains("klippy_connected") &&
                 j.at("result").at("klippy_connected").is_boolean())

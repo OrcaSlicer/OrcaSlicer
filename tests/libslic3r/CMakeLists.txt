@@ -5,8 +5,11 @@ get_filename_component(_TEST_NAME ${CMAKE_CURRENT_LIST_DIR} NAME)
 target_sources(libslic3r_cgal PRIVATE texture_import_cgal.cpp)
 
 add_executable(${_TEST_NAME}_tests
+    test_tablet_paint.cpp
     test_project_slice_queue.cpp
+    test_plate_print_batch.cpp
     test_project_backup_state.cpp
+    test_project_recovery.cpp
     ${_TEST_NAME}_tests.cpp
     test_3mf.cpp
     test_amf.cpp
@@ -20,6 +23,7 @@ add_executable(${_TEST_NAME}_tests
     test_appconfig.cpp
     test_arachne_walls.cpp
     test_arrange.cpp
+    test_plate_arrange_scope.cpp
     test_plate_layout.cpp
     test_selection_alignment.cpp
     test_assemble_list.cpp
@@ -41,18 +45,25 @@ add_executable(${_TEST_NAME}_tests
     test_plate_material_transfer.cpp
     test_plate_print_setup.cpp
     test_project_plate_import.cpp
+    test_project_process_settings.cpp
     test_plate_slice_batch.cpp
+    test_plate_slice_runner.cpp
     test_production_ledger.cpp
+    test_production_planning.cpp
     test_slice_comparison.cpp
     test_slice_comparison_snapshot.cpp
     test_filament_usage.cpp
     test_workspace_stages.cpp
+    test_workspace_layout.cpp
     test_discovered_printer.cpp
+    test_saved_printers.cpp
+    test_printer_family.cpp
     test_elegoo_discovery.cpp
     test_print_delivery_validation.cpp
     test_discovery_policy.cpp
     test_preset_setting_id.cpp
     test_preset_diff.cpp
+    test_publish_settings.cpp
     test_vendor_cache.cpp
     test_preset_options.cpp
     test_edge_grid.cpp
@@ -64,6 +75,7 @@ add_executable(${_TEST_NAME}_tests
     test_adaptive_infill_field.cpp
     test_geometry.cpp
     test_kdtree.cpp
+    test_lightning.cpp
     test_imex_arrange.cpp
     test_imex_helpers.cpp
     test_imex_zones.cpp

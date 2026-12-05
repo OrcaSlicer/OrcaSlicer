@@ -8,7 +8,7 @@ on:
         required: true
         type: string
       tag:
-        description: New preview tag, for example porca-preview-2026.10.26
+        description: Release tag porca-v<PORCA_VERSION from version.inc>, for example porca-v1.0.0-beta.1
         required: true
         type: string
 
@@ -27,6 +27,7 @@ jobs:
     outputs:
       commit: ${{ steps.build.outputs.commit }}
       artifact: ${{ steps.stage.outputs.artifact-id }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
     env:
       RUN_ID: ${{ inputs.run_id }}
       TAG: ${{ inputs.tag }}
@@ -65,6 +66,22 @@ jobs:
           ref: ${{ steps.build.outputs.commit }}
           persist-credentials: false
 
+      # The in-app update check reads porca-v<version> tags and compares them with the
+      # PORCA_VERSION compiled into the build, so the tag must name that exact version.
+      - name: Match the tag to the built version
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^set(PORCA_VERSION "\(.*\)")$/\1/p' version.inc)
+          [[ -n "$version" ]] || { echo "::error::version.inc has no PORCA_VERSION."; exit 1; }
+          if [[ "$TAG" != "porca-v$version" ]]; then
+            echo "::error::This build is Porca $version; use tag porca-v$version."
+            exit 1
+          fi
+          # A version with a pre-release part (1.0.0-beta.1) publishes as a GitHub pre-release.
+          if [[ "$version" == *-* ]]; then echo "prerelease=true" >> "$GITHUB_OUTPUT"; else echo "prerelease=" >> "$GITHUB_OUTPUT"; fi
+
       - name: Check release assembly
         run: python3 -m unittest discover -s scripts -p test_prepare_porca_release.py
 
@@ -81,7 +98,13 @@ jobs:
       - name: Assemble Porca downloads
         env:
           BUILD_COMMIT: ${{ steps.build.outputs.commit }}
+          MACOS_SIGNED: ${{ vars.PORCA_MACOS_SIGNING == 'true' }}
         run: |
+          if [[ "$MACOS_SIGNED" == "true" ]]; then
+            signing="macOS downloads are Developer ID signed and notarized; Windows downloads are unsigned."
+          else
+            signing="macOS downloads are not Developer ID signed or notarized; Windows downloads are unsigned."
+          fi
           mkdir -p preview
           python3 scripts/prepare_porca_release.py --artifacts release-artifacts --output preview/assets \
             --tag "$TAG" --commit "$BUILD_COMMIT" \
@@ -89,12 +112,12 @@ jobs:
           cat resources/porca-release-notes.txt > preview/notes.txt
           cat >> preview/notes.txt <<EOF
 
-          Porca development preview, built from $BUILD_COMMIT.
+          Porca ${TAG#porca-v}, built from $BUILD_COMMIT.
 
           Build and test results: https://github.com/$GITHUB_REPOSITORY/actions/runs/$RUN_ID
 
           These are preview builds.
-          macOS downloads are not Developer ID signed or notarized; Windows downloads are unsigned.
+          $signing
           Check SHA256SUMS against your download. build-manifest.json records the source commit and build run.
 
           Source and inherited licenses are included in this repository's tagged source archives.
@@ -128,7 +151,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           BUILD_COMMIT: ${{ needs.prepare.outputs.commit }}
           TAG: ${{ inputs.tag }}
+          PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
         run: |
           gh release create "$TAG" preview/assets/* --repo "$GITHUB_REPOSITORY" --target "$BUILD_COMMIT" \
-            --title "Porca $TAG" --draft --prerelease \
+            --title "Porca ${TAG#porca-v}" --draft ${PRERELEASE:+--prerelease} \
             --notes-file preview/notes.txt

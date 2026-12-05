@@ -176,7 +176,7 @@ struct Http::priv
 
 	std::string curl_error(CURLcode curlcode);
 	std::string body_size_error();
-	void http_perform();
+	CURLcode http_perform();
 };
 
 // add a dummy log callback
@@ -209,6 +209,7 @@ Http::priv::priv(const std::string &url)
     set_timeout_max(DEFAULT_TIMEOUT_MAX);
 	::curl_easy_setopt(curl, CURLOPT_DEBUGFUNCTION, log_trace);
 	::curl_easy_setopt(curl, CURLOPT_URL, url.c_str());   // curl makes a copy internally
+	::curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
 	::curl_easy_setopt(curl, CURLOPT_USERAGENT, SLIC3R_APP_NAME "/" SoftFever_VERSION);
 	::curl_easy_setopt(curl, CURLOPT_ERRORBUFFER, &error_buffer.front());
 #ifdef __WINDOWS__
@@ -445,9 +446,8 @@ std::string Http::priv::body_size_error()
 	return (boost::format("HTTP body data size exceeded limit (%1% bytes)") % limit).str();
 }
 
-void Http::priv::http_perform()
+CURLcode Http::priv::http_perform()
 {
-	::curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
 	::curl_easy_setopt(curl, CURLOPT_POSTREDIR, CURL_REDIR_POST_ALL);
 	::curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, writecb);
 	::curl_easy_setopt(curl, CURLOPT_WRITEDATA, static_cast<void*>(this));
@@ -495,7 +495,7 @@ void Http::priv::http_perform()
 		::curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE_LARGE, static_cast<curl_off_t>(0));
 	}
 
-	CURLcode res = ::curl_easy_perform(curl);
+	const CURLcode res = ::curl_easy_perform(curl);
 
     putFile.reset();
 
@@ -526,8 +526,7 @@ void Http::priv::http_perform()
 			if (completefn) { completefn(std::move(buffer), http_status); }
 			if (ipresolvefn) {
 				char* ct;
-				res = curl_easy_getinfo(curl, CURLINFO_PRIMARY_IP, &ct);
-				if ((CURLE_OK == res) && ct) {
+				if (curl_easy_getinfo(curl, CURLINFO_PRIMARY_IP, &ct) == CURLE_OK && ct) {
 					ipresolvefn(ct);
 				}
 			}
@@ -537,6 +536,7 @@ void Http::priv::http_perform()
 			if (errorfn) { errorfn(std::move(buffer), std::string(), http_status); }
 		}
 	}
+	return res;
 }
 
 Http::Http(const std::string &url) : p(new priv(url)) {
@@ -578,6 +578,15 @@ Http& Http::size_limit(size_t sizeLimit)
 {
 	if (p) { p->limit = sizeLimit; }
 	return *this;
+}
+
+Http& Http::direct_connection()
+{
+    if (p) {
+        ::curl_easy_setopt(p->curl, CURLOPT_PROXY, "");
+        ::curl_easy_setopt(p->curl, CURLOPT_FOLLOWLOCATION, 0L);
+    }
+    return *this;
 }
 
 Http& Http::set_range(const std::string& range)
@@ -806,9 +815,9 @@ Http::Ptr Http::perform()
 	return self;
 }
 
-void Http::perform_sync()
+int Http::perform_sync()
 {
-	if (p) { p->http_perform(); }
+	return p ? p->http_perform() : CURLE_FAILED_INIT;
 }
 
 void Http::cancel()

@@ -9,7 +9,7 @@ NotificationProgressIndicator::NotificationProgressIndicator(NotificationManager
 
 void NotificationProgressIndicator::clear_percent()
 {
-
+    m_nm->progress_indicator_set_progress(-1);
 }
 
 void NotificationProgressIndicator::show_error_info(wxString msg, int code, wxString description, wxString extra)

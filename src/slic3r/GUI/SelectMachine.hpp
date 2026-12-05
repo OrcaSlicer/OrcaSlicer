@@ -2,6 +2,7 @@
 #define slic3r_GUI_SelectMachine_hpp_
 
 #include <string>
+#include "libslic3r/PlatePrintBatch.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include <vector>
 #include "libslic3r/ProjectTask.hpp"
@@ -82,6 +83,7 @@ namespace Slic3r { namespace GUI {
 
 std::string get_nozzle_volume_type_cloud_string(NozzleVolumeType nozzle_volume_type);
 void        print_ams_mapping_result(std::vector<FilamentInfo> &result);
+wxString    get_shown_printer_name(const MachineObject* obj);
 // enum PrintFromType moved to DeviceCore/DevDefs.h so shared device-mapping GUI
 // headers can name it without an include cycle. SelectMachine.hpp still sees it via DeviceManager.hpp.
 
@@ -372,6 +374,7 @@ private:
 
 protected:
     PrintFromType                       m_print_type{FROM_NORMAL};
+    PlateSendTarget                     m_send_target;
     AmsMapingPopup                      m_mapping_popup{ nullptr };
     AmsMapingTipPopup                   m_mapping_tip_popup{ nullptr };
     AmsTutorialPopup                    m_mapping_tutorial_popup{ nullptr };
@@ -484,7 +487,7 @@ public:
     void sending_mode();
     void finish_mode();
 	void sync_ams_mapping_result(std::vector<FilamentInfo>& result);
-    void prepare(int print_plate_idx);
+    void prepare(int print_plate_idx, const PlateSendTarget& target = {});
     void show_status(PrintDialogStatus status, std::vector<wxString> params = std::vector<wxString>(), wxString wiki_url = wxEmptyString);
     void sys_color_changed();
     void reset_timeout();

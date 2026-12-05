@@ -1,3 +1,4 @@
+#include "libslic3r/TabletPaint.hpp"
 #include <catch2/catch_all.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -368,6 +369,28 @@ static std::set<int> tools_for_feature(const std::string& gcode, std::string_vie
             tools.insert(current_tool);
     });
     return tools;
+}
+
+// Choosing the filament of one infill or surface must not move the others off "Default", the object's filament.
+TEST_CASE("Infill and surfaces left on Default print with the object filament", "[MultiFilament]")
+{
+    const std::pair<const char *, std::string_view> features[] = {
+        { "sparse_infill_filament_id",  "Sparse infill" },
+        { "internal_solid_filament_id", "Internal solid infill" },
+        { "top_surface_filament_id",    "Top surface" },
+        { "bottom_surface_filament_id", "Bottom surface" },
+    };
+    const std::string set_key = GENERATE("sparse_infill_filament_id", "internal_solid_filament_id",
+                                         "top_surface_filament_id", "bottom_surface_filament_id");
+    CAPTURE(set_key);
+
+    DynamicPrintConfig config = multifilament_config(2, { { "skirt_loops", 0 }, { "brim_type", "no_brim" } });
+    config.set_deserialize_strict(set_key, "2");
+    const std::string gcode = slice({ cube(20) }, config);
+    for (const auto &[key, feature] : features) {
+        CAPTURE(feature);
+        CHECK(tools_for_feature(gcode, feature) == std::set<int>{ key == set_key ? 1 : 0 });
+    }
 }
 
 // A 20x20mm slab on a 4x4mm pillar: on the slab's first layer both walls are overhangs from end to end, so
@@ -2239,4 +2262,28 @@ TEST_CASE("Nozzle change ramming is symmetric for identical filaments", "[MultiF
         CHECK(medians.back() > 0.);
     }
     CHECK_THAT(medians[0], Catch::Matchers::WithinRel(medians[1], 0.01));
+}
+
+TEST_CASE("Tablet brush subdivisions become real filament regions when sliced", "[TabletPaintSlice]")
+{
+    auto config = multifilament_config(2, {{"enable_prime_tower", "0"}});
+    Print print;
+    Model model;
+    init_print({cube(10)}, print, model, config);
+    auto* volume = model.objects.front()->volumes.front();
+    std::vector<std::string> trees(volume->mesh().its.indices.size(), "0");
+    trees[4] = "30008";
+    trees[5] = "30008";
+    size_t budget = TabletPaint::max_nodes;
+    volume->mmu_segmentation_facets.set_data(TabletPaint::decode(trees, trees.size(), 2, budget));
+    print.apply(model, config);
+    auto* object = print.objects_mutable().front();
+    object->slice();
+    const auto segmentation = multi_material_segmentation_by_painting(*object, [] {});
+    bool second_filament = false;
+    for (const auto& layer : segmentation) {
+        REQUIRE(layer.size() == 2);
+        second_filament |= !layer[1].empty();
+    }
+    REQUIRE(second_filament);
 }

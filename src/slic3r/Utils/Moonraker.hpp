@@ -53,7 +53,6 @@ public:
     const std::string& get_apikey() const { return m_apikey; }
     const std::string& get_cafile() const { return m_cafile; }
     bool is_snapmaker_u1() const { return m_snapmaker_u1; }
-    static bool is_snapmaker_u1_config(const DynamicPrintConfig& config);
     bool fetch_snapmaker_state(SnapmakerPrinterState& state, wxString& error) const;
 
 protected:

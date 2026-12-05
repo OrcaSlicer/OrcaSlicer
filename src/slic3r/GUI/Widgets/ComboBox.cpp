@@ -7,6 +7,7 @@
 #include "slic3r/GUI/Widgets/DropDown.hpp"
 #include <wx/clntdata.h>
 #include <vector>
+#include <string>
 #include <wx/arrstr.h>
 #include <cstddef>
 #include <wx/containr.h>
@@ -374,6 +375,13 @@ void ComboBox::SetPrinterPopupItemLabel(unsigned int n, const wxString& label)
 {
     if (n >= items.size()) return;
     items[n].popup_label = label;
+    drop.Invalidate();
+}
+
+void ComboBox::SetPrinterPopupItemDestination(unsigned int n, const std::string& destination)
+{
+    if (n >= items.size()) return;
+    items[n].printer_destination = destination;
     drop.Invalidate();
 }
 

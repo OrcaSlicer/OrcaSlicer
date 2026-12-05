@@ -198,6 +198,8 @@ private:
 // ***  PlaterPresetComboBox  ***
 // ---------------------------------
 
+wxBitmap fleet_printer_picture(wxWindow& owner, const Preset* preset, int size);
+
 class PlaterPresetComboBox : public PresetComboBox
 {
 public:

@@ -8,7 +8,7 @@ Hosted Intel macOS compilation and universal package assembly use macOS 15 Intel
 
 For a macOS-only run, `macos-arch` can select `arm64` or `x86_64` independently. Such a run builds that architecture's intermediate app bundle; arm64 also runs its unit tests. Only the default `all` architecture selection assembles a universal DMG. A complete `platform=all` run always builds both macOS architectures.
 
-Manual runs can select a supported Apple Silicon host with `macos-arm-runner` (`macos-26`, `macos-15`, or `macos-14`) when investigating runner availability or SDK compatibility. The selected host runs both compilation and unit tests, and its dependency cache is separate. Push and pull-request builds use macOS 14.
+Manual runs can select a supported Apple Silicon host with `macos-arm-runner` (`macos-26`, `macos-15`, or `macos-14`) when investigating runner availability or SDK compatibility. The selected host runs both compilation and unit tests, and its dependency cache is separate. Push and pull-request builds use macOS 26; GitHub no longer accepts the macOS 14 Apple Silicon configuration for them.
 
 The macOS build script selects an explicit SDK for dependencies and the application, preserving a supplied `SDKROOT`. This prevents CMake 4 and the Intel compiler from picking up Homebrew headers ahead of bundled libraries. Configuration also links a small curl/camera-transport probe without running it, so incompatible cached OpenSSL dependencies fail before the application compiles.
 
@@ -26,16 +26,18 @@ Start a build with:
 gh workflow run build_all.yml --repo Strata-Print-Works/PorcaSlicer --ref main
 ```
 
-Once the entire build run succeeds, start **Porca preview release** with that run ID and a new `porca-` tag:
+Once the entire build run succeeds, start **Porca preview release** with that run ID and the tag `porca-v<PORCA_VERSION>`. `PORCA_VERSION` in `version.inc` is Porca's own version; `SoftFever_VERSION` stays the inherited Orca version because project, preset and G-code compatibility depend on it. Raise `PORCA_VERSION` before building each release:
 
 ```sh
 gh workflow run porca_release.yml --repo Strata-Print-Works/PorcaSlicer --ref main \
-  -f run_id=123456789 -f tag=porca-preview-2026.10.26
+  -f run_id=123456789 -f tag=porca-v1.0.0-beta.1
 ```
 
-The workflow accepts only successful `Build all` push/manual runs from this repository's `main` branch. It checks out the exact built commit, requires every supported application package, and creates a draft prerelease at that commit. Existing tags/releases are rejected. `scripts/prepare_porca_release.py` gives downloads Porca names, packages portable applications, and generates `SHA256SUMS` plus `build-manifest.json`. Assembly runs with read access. A separate publishing job downloads the prepared artifact by ID and creates the draft without checking out or running project code. Drafts remain available for inspection before publication.
+The workflow accepts only successful `Build all` push/manual runs from this repository's `main` branch. It checks out the exact built commit, rejects a tag that does not match that commit's `PORCA_VERSION`, requires every supported application package, and creates a draft release at that commit. Versions with a pre-release part, such as `1.0.0-beta.1`, publish as GitHub pre-releases. Existing tags/releases are rejected. `scripts/prepare_porca_release.py` gives downloads Porca names, packages portable applications, and generates `SHA256SUMS` plus `build-manifest.json`. Assembly runs with read access. A separate publishing job downloads the prepared artifact by ID and creates the draft without checking out or running project code. Drafts remain available for inspection before publication.
 
-Developer previews use ad-hoc macOS signing rather than Developer ID signing/notarization, and Windows packages are unsigned. Apple Developer ID/notarization and Windows certificate signing are not configured. A green build verifies compilation and its CI checks, not native interaction, physical printer behavior or resolution of reported application crashes.
+Porca checks `https://api.github.com/repos/Strata-Print-Works/PorcaSlicer/releases` for updates. It considers only published `porca-v<version>` releases newer than its own `PORCA_VERSION`, and offers pre-releases unless **Check for stable updates only** is enabled. Drafts and other tags, including earlier date-stamped previews, are ignored. The request sends no install identifier.
+
+macOS Developer ID signing and notarization run in the universal packaging job for pushes and manual runs on `main` once the repository variable `PORCA_MACOS_SIGNING` is `true` and these repository secrets are set: `BUILD_CERTIFICATE_BASE64` (the Developer ID Application certificate as a base64 `.p12`), `P12_PASSWORD`, `KEYCHAIN_PASSWORD` (any new value for the temporary keychain), `MACOS_CERTIFICATE_ID` (the signing identity name), `APPLE_DEV_ACCOUNT`, `TEAM_ID` and `APP_PWD` (an app-specific password). `build_all` passes only those secrets, and only to that job; pull requests never receive them. Release notes describe macOS builds as signed while the variable is `true`, so enable it only together with the secrets and release builds made after enabling it. Without them, macOS previews use ad-hoc signing. Windows packages are unsigned; Windows certificate signing is not configured. A green build verifies compilation and its CI checks, not native interaction, physical printer behavior or resolution of reported application crashes.
 
 Release assembly and Linux packaging checks run without network access; packaging uses fake download and AppImage tools:
 
@@ -106,15 +108,15 @@ invoking the script from another directory does not change fixture isolation.
 | Group | Coverage | Target(s) |
 |---|---|---|
 | `u1` | U1 slice snapshots, toolhead/nozzle/material checks, calibration selection, upload acknowledgments and safe parameterized-start encoding; no sockets | `porca_unit_tests` |
-| `devices` | Device session reuse, routing, invalidated callbacks and Moonraker workers with fake transports; in-memory Flashforge reply parsing; Bambu sessions run in `porca_bambu_worker` child processes loaded with a fake SDK library and no network | `porca_unit_tests`, `slic3rutils_tests` (builds `porca_bambu_worker` and the fake SDK libraries) |
+| `devices` | Device session reuse, routing, invalidated callbacks and Moonraker workers with fake transports; saved-printer check/session scheduling and state with a fake clock; in-memory Flashforge reply parsing; Bambu sessions run in `porca_bambu_worker` child processes loaded with a fake SDK library and no network | `porca_unit_tests`, `slic3rutils_tests` (builds `porca_bambu_worker` and the fake SDK libraries) |
 | `layout` | Selection alignment math, density/rotation packing, exclusions, complete sets and cancellation | `libslic3r_tests`, `porca_unit_tests` |
 | `quick` | Pure panel allocation, scope estimates, filament totals, slice queue and discovery policy; no application library linkage | `porca_unit_tests` |
-| `persistence` | Plate setup capture/restore, credential stripping, 3MF round trips and compatibility | `libslic3r_tests` |
+| `persistence` | Plate setup capture/restore, credential stripping, 3MF round trips and compatibility, and each plate's prime tower position reaching Print | `libslic3r_tests`, `slic3rutils_tests`, `fff_print_tests` |
 | `production` | Production part counts, review correction and undo, and their 3MF round trip | `libslic3r_tests` |
 | `workspace` | Stage serialization, move/resize rules, physical bed display transforms | `libslic3r_tests`, `slic3rutils_tests` |
 | `preview` | Panel allocation, projection/picking math, overlay input, scope estimates and filament usage aggregation | `libslic3r_tests`, `slic3rutils_tests` |
 | `slicing` | Slice queue selection, cancellation and stale callbacks; does not execute the slicing pipeline | `libslic3r_tests` |
-| `discovery` | Interface/probe policy, backoff, destination identity and in-memory DNS/SSDP/MQTT parsing/encoding | `libslic3r_tests` |
+| `discovery` | Interface/probe policy, backoff, destination identity, saved-printer storage and in-memory DNS/SSDP/MQTT parsing/encoding | `libslic3r_tests` |
 | `delivery` | Printer model and nozzle checks across the saved printer, plate and slice before sending, plus saved destination identity | `libslic3r_tests` |
 
 Pass one or more names, for example `python3 scripts/verify_offline.py persistence discovery`.

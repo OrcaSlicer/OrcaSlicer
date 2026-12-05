@@ -6,12 +6,16 @@
 #include "libslic3r/Config.hpp"
 #include "libslic3r/Exception.hpp"
 #include "libslic3r/Format/bbs_3mf.hpp"
+#include "libslic3r/Format/ProjectStrategy.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/PlateCapacity.hpp"
 #include "libslic3r/PlatePrintSetup.hpp"
 #include "libslic3r/Point.hpp"
+#include "libslic3r/Preset.hpp"
+#include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/ProjectPlateImport.hpp"
+#include "libslic3r/Semver.hpp"
 #include "libslic3r/TriangleMesh.hpp"
 #include "libslic3r/Zipper.hpp"
 #include "test_utils.hpp"
@@ -73,6 +77,53 @@ void write_project_settings(const std::string& path, const std::string& settings
     Zipper zip(path);
     zip.add_entry("Metadata/project_settings.config", settings.data(), settings.size());
     zip.finalize();
+}
+
+// A one-cube project saved with these shared settings, read back the way
+// importing its plates reads it.
+DynamicPrintConfig import_project_settings(DynamicPrintConfig settings)
+{
+    // Reading stages the archive in the application's temporary directory.
+    ScopedSlic3rTemporaryDir backup;
+    ScopedTemporaryFile file(".3mf");
+    Model model;
+    model.set_backup_path(backup.string());
+    auto* object = model.add_object();
+    object->add_volume(make_cube(10, 10, 10));
+    object->add_instance();
+    PlateData plate;
+    plate.plate_index = 0;
+    plate.objects_and_instances = {{0, 0}};
+    StoreParams params;
+    params.path = file.string();
+    params.model = &model;
+    params.config = &settings;
+    params.plate_data_list = {&plate};
+    REQUIRE(store_bbs_3mf(params));
+
+    DynamicPrintConfig read;
+    ConfigSubstitutionContext substitutions{ForwardCompatibilitySubstitutionRule::Enable};
+    En3mfType type = En3mfType::From_BBS;
+    PlateDataPtrs plates;
+    std::vector<Preset*> presets;
+    Semver version;
+    Model::read_from_archive(file.string(), &read, &substitutions, type,
+                             LoadStrategy::LoadModel | LoadStrategy::AddDefaultInstances | LoadStrategy::LoadConfig,
+                             &plates, &presets, &version);
+    release_PlateData_list(plates);
+    for (Preset* preset : presets) delete preset;
+    return read;
+}
+
+// Two filaments on the built-in printer, each the built-in filament.
+DynamicPrintConfig installed_project_settings()
+{
+    DynamicPrintConfig settings = DynamicPrintConfig::full_print_config();
+    settings.option<ConfigOptionFloats>("filament_diameter")->values = {1.75, 1.75};
+    Preset::normalize(settings);
+    settings.set_key_value("printer_settings_id", new ConfigOptionString("Default Printer"));
+    settings.set_key_value("filament_settings_id", new ConfigOptionStrings({"Default Filament", "Default Filament"}));
+    return settings;
 }
 }
 
@@ -147,16 +198,19 @@ TEST_CASE("Each imported plate keeps its own prime tower position in the appende
     incoming.plates[1].print_setup.config.set_key_value("wipe_tower_y", new ConfigOptionFloats({70.}));
     constexpr int first = 3;
     prepare_project_plate_import(incoming.model, incoming.plates, incoming.plates[0].print_setup.config, Vec2d(1000., 0.), first);
-    // Each plate reads its tower at its own index in the combined project.
-    const auto tower = [&](size_t plate, const char* key) {
-        const auto& values = incoming.plates[plate].print_setup.config.option<ConfigOptionFloats>(key)->values;
-        REQUIRE(values.size() == first + incoming.plates.size());
-        return values[first + plate];
+    // Each plate reads its tower at its own index in the combined project, and
+    // keeps it when the combined project's plates are renumbered.
+    const auto tower = [&](size_t plate, int index) {
+        const auto position = plate_tower_position(incoming.plates[plate].print_setup.config, index);
+        REQUIRE(position);
+        return *position;
     };
-    CHECK_THAT(tower(0, "wipe_tower_x"), WithinAbs(10., 1e-12));
-    CHECK_THAT(tower(0, "wipe_tower_y"), WithinAbs(30., 1e-12));
-    CHECK_THAT(tower(1, "wipe_tower_x"), WithinAbs(20., 1e-12));
-    CHECK_THAT(tower(1, "wipe_tower_y"), WithinAbs(70., 1e-12));
+    for (int index : {first, first + 1, 0}) {
+        CHECK_THAT(tower(0, index).x(), WithinAbs(10., 1e-12));
+        CHECK_THAT(tower(0, index).y(), WithinAbs(30., 1e-12));
+        CHECK_THAT(tower(1, index).x(), WithinAbs(20., 1e-12));
+        CHECK_THAT(tower(1, index).y(), WithinAbs(70., 1e-12));
+    }
 }
 
 TEST_CASE("Imports stay within the project plate limit", "[ProjectPlateImport]")
@@ -319,4 +373,87 @@ TEST_CASE("Projects with only supported settings need no review", "[ProjectPlate
     ConfigSubstitutionContext context{ForwardCompatibilitySubstitutionRule::Enable};
     config.set_deserialize("top_surface_pattern", "monotonic", context);
     CHECK(review_project_settings(context).empty());
+}
+
+TEST_CASE("Imported settings report start G-code changed from the installed filament", "[ProjectPlateImport]")
+{
+    PresetBundle presets;
+    DynamicPrintConfig settings = installed_project_settings();
+    settings.set_key_value("filament_start_gcode", new ConfigOptionStrings({"M104 S300 ; edited", "; filament start"}));
+    // The print, each filament, then the printer.
+    settings.set_key_value("different_settings_to_system", new ConfigOptionStrings({"", "", "", ""}));
+    const auto unchanged = check_project_settings(presets, "project.3mf", import_project_settings(settings), true);
+    CHECK(unchanged.modified_gcode.empty());
+    CHECK(unchanged.unknown_presets.empty());
+
+    settings.set_key_value("different_settings_to_system", new ConfigOptionStrings({"", "filament_start_gcode", "", ""}));
+    const DynamicPrintConfig source = import_project_settings(settings);
+    const auto changed = check_project_settings(presets, "project.3mf", source, true);
+    CHECK(changed.modified_gcode == std::vector<std::string>{"filament_start_gcode"});
+    CHECK(changed.unknown_presets.empty());
+    CHECK(changed.invalid_values.empty());
+    // Without the G-code checks, only the values are checked.
+    CHECK(check_project_settings(presets, "project.3mf", source, false).modified_gcode.empty());
+    // The person asked not to be warned about modified G-code.
+    CHECK(check_project_settings(presets, "project.3mf", source, true, false).modified_gcode.empty());
+}
+
+TEST_CASE("Imported settings report start G-code changed from the installed printer", "[ProjectPlateImport]")
+{
+    PresetBundle presets;
+    DynamicPrintConfig settings = installed_project_settings();
+    settings.set_key_value("machine_start_gcode", new ConfigOptionString("G28\nM104 S300 ; edited"));
+    // The print, two filaments, then the printer.
+    settings.set_key_value("different_settings_to_system",
+                           new ConfigOptionStrings({"", "", "", "machine_start_gcode;printable_height"}));
+    const auto check = check_project_settings(presets, "project.3mf", import_project_settings(settings), true);
+    CHECK(check.modified_gcode == std::vector<std::string>{"machine_start_gcode"});
+    CHECK(check.unknown_presets.empty());
+}
+
+TEST_CASE("Imported settings report G-code changed from the last installed filament", "[ProjectPlateImport]")
+{
+    PresetBundle presets;
+    DynamicPrintConfig settings = installed_project_settings();
+    settings.set_key_value("filament_end_gcode", new ConfigOptionStrings({"; filament end", "M104 S0 ; edited"}));
+    settings.set_key_value("different_settings_to_system", new ConfigOptionStrings({"", "", "filament_end_gcode", ""}));
+    const auto check = check_project_settings(presets, "project.3mf", import_project_settings(settings), true);
+    CHECK(check.modified_gcode == std::vector<std::string>{"filament_end_gcode"});
+    CHECK(check.unknown_presets.empty());
+}
+
+TEST_CASE("Imported settings changed only outside G-code report nothing", "[ProjectPlateImport]")
+{
+    PresetBundle presets;
+    DynamicPrintConfig settings = installed_project_settings();
+    // Every entry, the print and the printer included, differs from its installed preset.
+    settings.set_key_value("different_settings_to_system",
+                           new ConfigOptionStrings({"layer_height", "nozzle_temperature", "filament_flow_ratio", "printable_height"}));
+    const auto check = check_project_settings(presets, "project.3mf", import_project_settings(settings), true);
+    CHECK(check.modified_gcode.empty());
+    CHECK(check.unknown_presets.empty());
+}
+
+TEST_CASE("Imported settings report a printer that is not based on an installed one", "[ProjectPlateImport]")
+{
+    PresetBundle presets;
+    DynamicPrintConfig settings = installed_project_settings();
+    settings.set_key_value("printer_settings_id", new ConfigOptionString("Workshop printer"));
+    const DynamicPrintConfig source = import_project_settings(settings);
+    const auto check = check_project_settings(presets, "project.3mf", source, true);
+    CHECK(check.unknown_presets == std::vector<std::string>{"Workshop printer"});
+    CHECK(check.modified_gcode.empty());
+    // Turning off the modified G-code warning does not hide a printer no installed one backs.
+    CHECK(check_project_settings(presets, "project.3mf", source, true, false).unknown_presets ==
+          std::vector<std::string>{"Workshop printer"});
+}
+
+TEST_CASE("Imported settings report invalid values", "[ProjectPlateImport]")
+{
+    PresetBundle presets;
+    DynamicPrintConfig settings = installed_project_settings();
+    settings.set_key_value("initial_layer_print_height", new ConfigOptionFloat(0.));
+    const auto check = check_project_settings(presets, "project.3mf", import_project_settings(settings), false);
+    CHECK(check.invalid_values.size() == 1);
+    CHECK(check.invalid_values.count("initial_layer_print_height") == 1);
 }

@@ -7,6 +7,9 @@
 
 #include "Settings.hpp"
 #include "SegmentTemplate.hpp"
+#ifndef ENABLE_OPENGL_ES
+#include "PathRenderer.hpp"
+#endif
 #include "OptionTemplate.hpp"
 #include "../include/Types.hpp"
 #include <vector>
@@ -66,6 +69,7 @@ public:
     // of the current settings
     //
     void update_enabled_entities();
+    bool use_opaque_segments() const;
     //
     // Update the color of toolpaths in dependence of the current
     // view type and settings
@@ -309,6 +313,10 @@ private:
     // The OpenGL element used to represent all toolpath segments
     //
     SegmentTemplate m_segment_template;
+#ifndef ENABLE_OPENGL_ES
+    PathRenderer m_path_renderer;
+    Interval m_path_range{};
+#endif
     //
     // The OpenGL element used to represent all option markers
     //
@@ -367,6 +375,7 @@ private:
     // OpenGL shaders ids
     //
     unsigned int m_segments_shader_id{ 0 };
+    unsigned int m_segments_opaque_shader_id{ 0 };
     // ORCA: realistic view. Depth-only ribbons for the shadow caster pass, and the empty vertex array they draw with.
     unsigned int m_segments_caster_shader_id{ 0 };
     unsigned int m_segments_caster_vao_id{ 0 };
@@ -417,6 +426,15 @@ private:
         void init(unsigned int shader_id);
     };
     LayerColorsUniforms m_uni_segments_layer_colors;
+    struct OpaqueSegmentsUniforms
+    {
+        SegmentsUniforms segments;
+        LayerColorsUniforms layers;
+        int exposure{ -1 };
+        int saturation{ -1 };
+        int light_top_dir{ -1 };
+        int vertex_range{ -1 };
+    } m_uni_segments_opaque;
     //
     // Caches for OpenGL uniforms id for options shader
     //
@@ -524,41 +542,9 @@ private:
 
     TextureData m_texture_data;
 #else
-    //
-    // OpenGL buffers to store positions
-    //
-    unsigned int m_positions_buf_id{ 0 };
-    unsigned int m_positions_tex_id{ 0 };
-    //
-    // OpenGL buffers to store heights, widths and angles
-    //
-    unsigned int m_heights_widths_angles_buf_id{ 0 };
-    unsigned int m_heights_widths_angles_tex_id{ 0 };
-    //
-    // OpenGL buffers to store colors
-    //
-    unsigned int m_colors_buf_id{ 0 };
-    unsigned int m_colors_tex_id{ 0 };
-    //
-    // OpenGL buffers to store enabled segments
-    //
-    unsigned int m_enabled_segments_buf_id{ 0 };
-    unsigned int m_enabled_segments_tex_id{ 0 };
     size_t m_enabled_segments_count{ 0 };
-    //
-    // OpenGL buffers to store enabled options
-    //
-    unsigned int m_enabled_options_buf_id{ 0 };
-    unsigned int m_enabled_options_tex_id{ 0 };
     size_t m_enabled_options_count{ 0 };
-    //
-    // Caches for size of data sent to gpu, in bytes
-    //
-    size_t m_positions_tex_size{ 0 };
-    size_t m_height_width_angle_tex_size{ 0 };
-    size_t m_colors_tex_size{ 0 };
-    size_t m_enabled_segments_tex_size{ 0 };
-    size_t m_enabled_options_tex_size{ 0 };
+    bool m_paths_dirty{ true };
 #endif // ENABLE_OPENGL_ES
 
     //

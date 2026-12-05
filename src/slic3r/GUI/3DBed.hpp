@@ -103,6 +103,8 @@ public:
 private:
     BuildVolume m_build_volume;
     Type m_type{ Type::System };
+    ColorRGBA m_workspace_color;
+    float m_surface_grain{0.f};
     //std::string m_texture_filename;
     std::string m_model_filename;
     // Print volume bounding box exteded with axes and model.

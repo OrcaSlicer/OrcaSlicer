@@ -97,7 +97,7 @@
 		"Slope Lift"
 	],
 	"hot_plate_temp_initial_layer": [
-		"65"
+		"70"
 	],
 	"nozzle_temperature": [
 		"240",
@@ -108,13 +108,13 @@
 		"240"
 	],
 	"slow_down_layer_time": [
-		"10"
+		"7"
 	],
 	"textured_plate_temp": [
-		"65"
+		"70"
 	],
 	"textured_plate_temp_initial_layer": [
-		"65"
+		"70"
 	],
 	"filament_extruder_variant": [
 		"Direct Drive Standard",
@@ -131,5 +131,14 @@
 	"fan_max_speed": [
 		"100",
 		"100"
+	],
+	"filament_density": [
+		"1.27"
+	],
+	"filament_cost": [
+		"100"
+	],
+	"hot_plate_temp": [
+		"70"
 	]
 }

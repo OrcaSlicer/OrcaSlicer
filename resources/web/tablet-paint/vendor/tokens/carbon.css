@@ -1,0 +1,87 @@
+/* Strata — carbon edition. The brand and the default; declared on :root.
+   Semantic tokens only — components never reference raw hexes.
+   Set data-theme="paper" (paper.css) or an app's own theme id to override. */
+
+:root {
+  color-scheme: dark;
+
+  /* surfaces */
+  --bg: #0C0D0F;          /* the ground */
+  --surface: #121316;     /* every panel */
+  --surface-2: #191B1F;   /* menus, raised */
+  --surface-3: #1F2227;   /* overlays */
+  --canvas: #1B1C1F;      /* 3D viewport / map ground */
+
+  /* strata surfaces */
+  --well: #060708;        /* cameras, code */
+  --inset: #101216;       /* input wells */
+  --line: #1C1F24;        /* inside a panel */
+  --edge-highlight: rgba(255, 255, 255, 0.07);
+  --edge-highlight-strong: rgba(255, 255, 255, 0.10);
+  --wash-selected: rgba(255, 255, 255, 0.07);
+
+  /* lines */
+  --border: #26292F;          /* panel outline */
+  --control-border: #707885; /* readable input boundaries across tools */
+  --artwork-paper: #f4f3ed; /* neutral backing for imported artwork thumbnails */
+  --border-strong: #3A3E47;   /* selected, window */
+
+  /* text */
+  --text-1: #E8EAED;
+  --text-2: #9BA1AB;
+  --text-3: #8E97A6;
+
+  /* accent — Strata blue */
+  --accent: #1B6DEB;
+  --accent-hover: #1558C4;
+  --accent-fg: #FFFFFF;
+  --accent-muted: rgba(27, 109, 235, 0.14);
+
+  /* semantics */
+  --ok: #3ECF8E;
+  --warn: #E7B549;
+  --err: #F4604F;
+  --info: #5CA8FF;
+  --ok-muted: rgba(62, 207, 142, 0.14);
+  --warn-muted: rgba(231, 181, 73, 0.14);
+  --err-muted: rgba(244, 96, 79, 0.14);
+  --info-muted: rgba(92, 168, 255, 0.14);
+
+  /* 3D axes */
+  --axis-x: #FF4564;
+  --axis-y: #55D65A;
+  --axis-z: #45A3FF;
+
+  /* interaction */
+  --hover: rgba(255, 255, 255, 0.05);
+  --press: rgba(255, 255, 255, 0.09);
+  --ring: #5CA8FF;
+  --selection: rgba(27, 109, 235, 0.25);
+}
+
+/* Status + alias tokens are declared on BOTH :root and the themed element on
+   purpose — do not "simplify" this back into :root. A var() inside a custom
+   property substitutes at computed-value time on the element where it is
+   DECLARED: declared only on :root, these would resolve once on <html> against
+   carbon primitives, and the frozen results would inherit straight past the
+   [data-theme] primitive overrides on <body>. Re-declaring them on
+   [data-theme] makes them re-resolve against that theme's primitives. */
+:root,
+[data-theme] {
+  /* fleet status */
+  --status-printing: var(--accent);
+  --status-idle: var(--ok);
+  --status-queued: var(--info);
+  --status-paused: var(--warn);
+  --status-error: var(--err);
+  --status-offline: var(--text-3);
+
+  /* aliases */
+  --focus: var(--ring);
+  --surface-card: var(--surface);
+  --surface-raised: var(--surface-2);
+  --surface-overlay: var(--surface-3);
+  --text-body: var(--text-1);
+  --text-muted: var(--text-2);
+  --scrim: rgba(0, 0, 0, 0.6);
+}

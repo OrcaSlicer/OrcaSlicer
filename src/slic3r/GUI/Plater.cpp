@@ -4,12 +4,18 @@
 #include "slic3r/Utils/ElegooLink.hpp"
 #include "slic3r/Utils/ElegooLinkProtocol.hpp"
 #include "slic3r/Utils/Moonraker.hpp"
+#include "slic3r/Utils/OctoPrint.hpp"
+#include "slic3r/Utils/PrusaLinkFilament.hpp"
 #include "PrinterScanDialog.hpp"
+#include "slic3r/Utils/ControlTarget.hpp"
 #include "slic3r/Utils/PrinterConnectionStatus.hpp"
 #include "FilamentUsageReport.hpp"
 #include "Widgets/TabCtrl.hpp"
 #include "libslic3r/PlatePrintSetup.hpp"
+#include "libslic3r/ProjectProcessSettings.hpp"
 #include "libslic3r/PlateSliceBatch.hpp"
+#include "libslic3r/PlatePrintBatch.hpp"
+#include "libslic3r/PlateSliceRunner.hpp"
 #include "libslic3r/PlatePrintSetup.hpp"
 #include "libslic3r/ProjectPlateImport.hpp"
 #include "libslic3r/BuildVolume.hpp"
@@ -18,6 +24,7 @@
 #include "libslic3r/ObjectID.hpp"
 #include <boost/system/error_code.hpp>
 #include "Widgets/TextInput.hpp"
+#include "Widgets/ComboBox.hpp"
 #include "GUI_Utils.hpp"
 #include <wx/menu.h>
 #include <wx/dcclient.h>
@@ -132,8 +139,11 @@
 #include <string>
 #include <regex>
 #include <atomic>
+#include <future>
+#include <chrono>
 #include <mutex>
 #include <boost/algorithm/string.hpp>
+#include <boost/algorithm/string/trim.hpp>
 #include <boost/iterator/counting_iterator.hpp>
 #include <boost/optional.hpp>
 #include <boost/filesystem/path.hpp>
@@ -172,6 +182,7 @@
 #include <wx/statbmp.h>
 #include <wx/filedlg.h>
 #include <wx/dnd.h>
+#include "slic3r/Utils/ElegooFeedMapping.hpp"
 #include <wx/progdlg.h>
 #include <wx/strconv.h>
 #include <wx/string.h>
@@ -250,6 +261,7 @@
 #include "UVEditorCanvas.hpp"
 #include "3DBed.hpp"
 #include "PartPlate.hpp"
+#include "PlateEditingContext.hpp"
 #include "BeltPurgeTower.hpp"
 #include "IMEXFilamentPickerPopover.hpp"
 #include "Camera.hpp"
@@ -277,6 +289,7 @@
 #include "SyncAmsInfoDialog.hpp"
 #include "../Utils/ASCIIFolding.hpp"
 #include "../Utils/UndoRedo.hpp"
+#include "libslic3r/Format/ProjectRecovery.hpp"
 #include "../Utils/PresetUpdater.hpp"
 #include "../Utils/Process.hpp"
 #include "RemovableDriveManager.hpp"
@@ -593,6 +606,7 @@ void SlicedInfo::SetTextAndShow(SlicedInfoIdx idx, const wxString& text, const w
 static wxString temp_dir;
 
 namespace {
+std::string request_shared_process_name(wxWindow* parent, const wxString& name);
 
 #ifdef __WXGTK__
 wxString sanitize_window_layout_for_wayland(const wxString& layout, bool* removed_floating_state = nullptr)
@@ -833,6 +847,8 @@ struct ExtruderGroup : StaticBox
     wxBoxSizer *      sizer        = nullptr;
     HoverLabel *      hover_label  = nullptr;
     wxStaticText*     ams_label{nullptr};
+    wxPanel *         ams_panel = nullptr;
+    wxPanel *         nozzle_panel = nullptr;
     ScalableButton *  btn_edit     = nullptr;
     ComboBox *        combo_diameter = nullptr;
     AMSPreview *      ams[4]       = {nullptr};
@@ -878,6 +894,7 @@ struct ExtruderGroup : StaticBox
     }
 
     void update_ams();
+    bool has_live_ams() const { return !ams_4.empty() || !ams_1.empty(); }
     void SetTitle(const wxString& title);
     void SetCount(int count) { if (hover_label) hover_label->SetCount(count); }
     void SetEditEnabled(bool enable) { if (hover_label) hover_label->EnableEdit(enable); }
@@ -1034,12 +1051,20 @@ struct Sidebar::priv
     wxStaticText* settings_overview = nullptr;
     TabCtrl* scope_tabs = nullptr;
     Button* inherit_process = nullptr;
+    Button* share_process = nullptr;
+    Button* batch_process = nullptr;
+    Button* apply_process = nullptr;
+    Button* close_process = nullptr;
+    ProcessSettingsBatch batch;
+    std::vector<PartPlate*> batch_members;
+    int scope_plate = -1;
+    PartPlate* scope_member = nullptr;
+    size_t edit_generation = 0;
     ProcessSettingsScope process_scope = ProcessSettingsScope::Plate;
     std::vector<int> scope_selection;
     std::string scope_stage;
     bool updating_scope = false;
     bool scope_object_selected = false;
-    bool applying_scope = false;
     wxString scope_feedback;
     PlaterPresetComboBox *combo_sla_print = nullptr;
     PlaterPresetComboBox *combo_sla_material = nullptr;
@@ -1085,6 +1110,7 @@ struct Sidebar::priv
 
     int  FromDIP(int n) { return plater->FromDIP(n); }
     void layout_printer(bool isBBL, bool isDual);
+    void update_printer_section();
     void apply_design_style();
     void apply_design_icons();
     void update_printer_image();
@@ -1161,6 +1187,7 @@ struct Sidebar::priv
     Button *       m_add_printer = nullptr;
     std::vector<wxPanel*> section_lines;
     wxPanel* m_panel_printer_content = nullptr;
+    bool printer_section_expanded = true;
     // Filament Track Switch status overlay: an icon floated over the left/single extruder AMS area,
     // shown only when the switch is installed (green when ready, red when not calibrated).
     wxStaticBitmap* extruder_separator_icon = nullptr;
@@ -1215,6 +1242,19 @@ struct Sidebar::priv
     void hide_rich_tip(wxButton* btn);
 #endif
 };
+
+void Sidebar::priv::update_printer_section()
+{
+    // A settings scope can hide the whole section without changing the user's choice.
+    const bool visible = m_panel_printer_title->IsShown();
+    m_panel_printer_content->Show(visible && printer_section_expanded);
+    m_panel_printer_separator->Show(visible && !printer_section_expanded);
+    wxString title = printer_setup_title();
+    if (!printer_section_expanded)
+        title += "  |  " + combo_printer->GetValue();
+    if (m_text_printer_settings->GetLabel() != title)
+        m_text_printer_settings->SetLabel(title);
+}
 
 void Sidebar::priv::update_bed_caption()
 {
@@ -1280,7 +1320,12 @@ void Sidebar::priv::update_tool_flow_summary()
     tool_flow_button->SetToolTip(tool_flows_expanded ? _L("Hide tool settings") : _L("Show tool settings"));
     tool_flow_button->SetIcon(sidebar_icon(tool_flow_button, tool_flows_expanded ? "chevron-up" : "chevron-down", 12));
     tool_flow_panel->Show(has_tool_flow_details);
-    extruder_single_sizer->Show(has_tool_flow_details && tool_flows_expanded);
+    const bool show_tools = has_tool_flow_details && tool_flows_expanded;
+    const bool show_ams = panel_nozzle_dia->IsShown() && single_extruder->has_live_ams();
+    extruder_single_sizer->Show(show_tools || show_ams);
+    single_extruder->nozzle_panel->Show(show_tools);
+    single_extruder->ams_panel->Show(show_ams);
+    single_extruder->Layout();
 }
 
 void Sidebar::priv::apply_design_style()
@@ -1603,16 +1648,6 @@ void Sidebar::priv::layout_printer(bool isBBL, bool isDual)
     }
 
     update_tool_flow_summary();
-
-    // ORCA ensure printer section is visible after changing printer from printer selection dialog
-    // this will inform user on printer change when printer section is collapsed
-    if (m_panel_printer_content){
-        bool isShown = m_panel_printer_content->IsShown();
-        if(!isShown && m_text_printer_settings){
-            m_text_printer_settings->SetLabel(printer_setup_title()); // ensure title returns to default state
-            m_panel_printer_content->Show();
-        }
-    }
 }
 
 void Sidebar::priv::flush_printer_sync(bool restart)
@@ -2005,7 +2040,7 @@ ExtruderGroup::ExtruderGroup(wxWindow * parent, int index, wxString const &title
     SetForegroundColour(wxColour("#CECECE"));
     SetBorderColor(wxColour("#EEEEEE"));
     SetCornerRadius(FromDIP(PRINTER_PANEL_RADIUS)); // ORCA match radius with other boxes
-    ShowBadge(true);
+    ShowBadge(index >= 0);
     SetTopMargin(FromDIP(7)); // ORCA
 
     // The title lives in an interactive row inside the card (with the nozzle-count badge and its edit button)
@@ -2014,14 +2049,16 @@ ExtruderGroup::ExtruderGroup(wxWindow * parent, int index, wxString const &title
 
     // Nozzle. Only the dual left/right cards show this combo: it is how they ask which nozzle the
     // project should print with. Every other card reads the diameter out as text.
-    auto combo_diameter = new ComboBox(this, wxID_ANY, wxString(""), wxDefaultPosition, wxDefaultSize, 0, nullptr, wxCB_READONLY);
+    nozzle_panel = new wxPanel(this, wxID_ANY);
+    nozzle_panel->SetBackgroundColour(sidebar_color(DesignSystem::ColorRole::Surface));
+    auto combo_diameter = new ComboBox(nozzle_panel, wxID_ANY, wxString(""), wxDefaultPosition, wxDefaultSize, 0, nullptr, wxCB_READONLY);
     this->combo_diameter = combo_diameter;
     combo_diameter->SetToolTip(_L("Diameter"));
     combo_diameter->Show(index >= 0);
     style_nozzle_selector(combo_diameter);
 
     // AMS
-    auto ams_panel = new wxPanel(this, wxID_ANY);
+    ams_panel = new wxPanel(this, wxID_ANY);
     ams_panel->SetBackgroundColour(sidebar_color(DesignSystem::ColorRole::Surface));
 
     ams_label  = new wxStaticText(ams_panel, wxID_ANY, _L("AMS"));
@@ -2106,10 +2143,10 @@ ExtruderGroup::ExtruderGroup(wxWindow * parent, int index, wxString const &title
     wxBoxSizer *vsizer = new wxBoxSizer(wxVERTICAL);
 
     if (index >= 0) vsizer->AddSpacer(FromDIP(16));
+    vsizer->Add(ams_panel, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(5));
     if (index < 0) {
         ams_panel->Hide();
     } else {
-        vsizer->Add(ams_panel, 0, wxEXPAND | wxLEFT | wxRIGHT , FromDIP(5));
         vsizer->AddSpacer(FromDIP(2));
     }
 
@@ -2122,7 +2159,8 @@ ExtruderGroup::ExtruderGroup(wxWindow * parent, int index, wxString const &title
         row_columns[i] = new wxBoxSizer(wxVERTICAL);
         rows_sizer->Add(row_columns[i], 1, wxEXPAND | wxLEFT, FromDIP(5));
     }
-    vsizer->Add(rows_sizer, 0, wxEXPAND | wxRIGHT, FromDIP(5));
+    nozzle_panel->SetSizer(rows_sizer);
+    vsizer->Add(nozzle_panel, 0, wxEXPAND | wxRIGHT, FromDIP(5));
     sizer = vsizer; // the floating filament-switch icon positions itself against this card
     SetSizer(vsizer);
     SetNozzleRowCount(1);
@@ -2143,7 +2181,7 @@ void ExtruderGroup::apply_design_style()
         hover_label->sys_color_changed();
     }
     // Child windows retain their own backgrounds through the app-wide theme pass.
-    wxWindow* ams_panel = ams_label->GetParent();
+    nozzle_panel->SetBackgroundColour(GetBackgroundColour());
     ams_panel->SetBackgroundColour(GetBackgroundColour());
     for (wxWindow* child : ams_panel->GetChildren())
         child->SetBackgroundColour(GetBackgroundColour());
@@ -2169,16 +2207,16 @@ ExtruderGroup::NozzleRow ExtruderGroup::create_nozzle_row()
     const size_t row_index = rows.size();
     NozzleRow row;
 
-    row.prefix = new Label(this, NozzleRow::prefix_font());
+    row.prefix = new Label(nozzle_panel, NozzleRow::prefix_font());
     row.prefix->SetForegroundColour(sidebar_color(DesignSystem::ColorRole::InkMuted));
     row.prefix->SetLabelText(wxString::Format("T%d", int(row_index) + 1));
     row.prefix->Hide();
 
-    row.diameter_label = new Label(this, NozzleRow::diameter_font());
+    row.diameter_label = new Label(nozzle_panel, NozzleRow::diameter_font());
     row.diameter_label->SetForegroundColour(sidebar_color(DesignSystem::ColorRole::InkMuted));
     row.diameter_label->Hide();
 
-    auto combo_flow = new ComboBox(this, wxID_ANY, wxString(""), wxDefaultPosition, wxDefaultSize, 0, nullptr, wxCB_READONLY);
+    auto combo_flow = new ComboBox(nozzle_panel, wxID_ANY, wxString(""), wxDefaultPosition, wxDefaultSize, 0, nullptr, wxCB_READONLY);
     combo_flow->GetDropDown().SetUseContentWidth(true);
     combo_flow->Bind(wxEVT_COMBOBOX, [this, row_index, combo_flow](wxCommandEvent &evt) {
         // A one-row card edits the extruder it was created for, a multi-row card one extruder per row.
@@ -2288,10 +2326,15 @@ void ExtruderGroup::update_ams()
         info1.cans.push_back({});
     }
 
-    if (btn_edit == nullptr)
-        return;
+    // Single-nozzle printers show only accessories reported by the connected device.
+    if (group_index < 0) {
+        ams_n4 = ams_4.size();
+        ams_n1 = ams_1.size();
+        ams_panel->Show(has_live_ams());
+    }
 
     page_num  = (ams_n4 * 2 + ams_n1 + 3) / 4;
+    page_cur = page_num == 0 ? 0 : std::min(page_cur, page_num - 1);
     size_t i4 = page_cur * 2;
     size_t i1 = 0;
     if (i4 > ams_n4) {
@@ -2318,8 +2361,9 @@ void ExtruderGroup::update_ams()
     btn_up->Show(page_cur > 0);
     btn_down->Show(page_cur + 1 < page_num);
 
-    while (hsizer_ams->GetItemCount() > 2)
-        hsizer_ams->Remove(2);
+    const size_t fixed_items = btn_edit ? 2 : 1;
+    while (hsizer_ams->GetItemCount() > fixed_items)
+        hsizer_ams->Remove(fixed_items);
     if (ams_not_installed_msg->IsShown()) {
         hsizer_ams->AddStretchSpacer(1);
         hsizer_ams->Add(ams_not_installed_msg, 0, wxALIGN_CENTER);
@@ -2345,6 +2389,7 @@ void ExtruderGroup::update_ams()
         }
     }
 
+    ams_panel->Layout();
     Layout();
 }
 
@@ -2365,7 +2410,9 @@ void ExtruderGroup::sync_ams(MachineObject const *obj, std::vector<DevAms *> con
         infos.swap(infos2);
         return true;
     };
-    if (sync(ams_4, ams4) || sync(ams_1, ams1))
+    const bool changed4 = sync(ams_4, ams4);
+    const bool changed1 = sync(ams_1, ams1);
+    if (changed4 || changed1)
         update_ams();
 }
 
@@ -2439,7 +2486,15 @@ bool Sidebar::priv::switch_diameter_to(const wxString &diameter)
         return false;
     }
     preset->is_visible = true; // force visible
-    return wxGetApp().get_tab(Preset::TYPE_PRINTER)->select_preset(preset->name);
+    if (!wxGetApp().get_tab(Preset::TYPE_PRINTER)->select_preset(preset->name)) return false;
+    const auto& plates = plater->get_partplate_list();
+    if (plates.independent_setups() && !plates.get_curr_plate()->print_setup().destination.empty()) {
+        // Switching the slicing preset replaces its connection fields. Keep
+        // the printer already assigned to this plate.
+        plater->editing().route();
+        plater->on_config_change(wxGetApp().preset_bundle->full_config());
+    }
+    return true;
 }
 
 static bool is_skip_high_flow_printer(const std::string& printer)
@@ -2504,7 +2559,7 @@ static std::map<int, std::vector<DevNozzle>> deserialize_nozzle_config(const std
             boost::split(values, part, boost::is_any_of(","));
             if (values.size() == 2) {
                 DevNozzle nozzle;
-                nozzle.m_diameter = std::stof(values[0]);
+                nozzle.m_diameter = string_to_double_decimal_point(values[0]);
                 nozzle.m_nozzle_flow = static_cast<NozzleFlowType>(std::stoi(values[1]));
                 nozzles.push_back(nozzle);
             }
@@ -2910,7 +2965,7 @@ bool Sidebar::priv::sync_extruder_list(bool &only_external_material, bool is_man
     std::vector<NozzleVolumeType> target_types(extruder_nums, NozzleVolumeType::nvtStandard);
     for (size_t index = 0; index < extruder_nums; ++index) {
         int extruder_id = extruder_map[index];
-        nozzle_diameters[extruder_id] = nozzle_option ? atof(nozzle_option->diameter.c_str()) : obj->GetExtderSystem()->GetNozzleDiameter(index);
+        nozzle_diameters[extruder_id] = nozzle_option ? string_to_double_decimal_point(nozzle_option->diameter) : obj->GetExtderSystem()->GetNozzleDiameter(index);
         NozzleVolumeType target_type = NozzleVolumeType::nvtStandard;
         std::optional<NozzleVolumeType> select_type;
         if (nozzle_option && nozzle_option->extruder_nozzle_stats.count(index)) {
@@ -3037,7 +3092,7 @@ void Sidebar::priv::update_sync_status(const MachineObject *obj)
         set_sidebar_icon(m_printer_bbl_sync, "rotate-cw");
     };
 
-    if (!obj || !obj->is_info_ready()) {
+    if (!obj || !const_cast<MachineObject *>(obj)->is_connected() || !obj->is_info_ready()) {
         clear_all_sync_status();
         return;
     }
@@ -3105,8 +3160,10 @@ void Sidebar::priv::update_sync_status(const MachineObject *obj)
 
     // 2. update extruder status
     int extruder_nums = preset_bundle->get_printer_extruder_count();
-    if (extruder_nums != obj->GetExtderSystem()->GetTotalExtderCount())
+    if (extruder_nums != obj->GetExtderSystem()->GetTotalExtderCount()) {
+        clear_all_sync_status();
         return;
+    }
 
     // Filament Track Switch: only ever surfaced on multi-extruder machines. When installed, tip/warn
     // and show the status icon (green ready / red not-calibrated); when absent the icon stays hidden.
@@ -3199,16 +3256,15 @@ void Sidebar::priv::update_sync_status(const MachineObject *obj)
 
     std::vector<bool> extruder_synced(extruder_nums, false);
     if (extruder_nums == 1) {
+        // An installed AMS remains visible even when the project's nozzle needs syncing.
+        single_extruder->sync_ams(obj, machine_extruder_infos[0].ams_v4, machine_extruder_infos[0].ams_v1);
         if (is_same_nozzle_info(extruder_infos[0], machine_extruder_infos[0])) {
-            single_extruder->ShowBadge(true);
             panel_nozzle_dia->ShowBadge(true); // ORCA add support for nozzle sync
-            single_extruder->sync_ams(obj, machine_extruder_infos[0].ams_v4, machine_extruder_infos[0].ams_v1);
             extruder_synced[0] = true;
         }
         else {
             single_extruder->ShowBadge(false);
             panel_nozzle_dia->ShowBadge(false); // ORCA add support for nozzle sync
-            single_extruder->sync_ams(obj, {}, {});
         }
     }
     else if (extruder_nums == 2) {
@@ -3291,23 +3347,57 @@ Sidebar::Sidebar(Plater *parent)
     p->settings_scope->SetBackgroundColour(sidebar_color(DesignSystem::ColorRole::Surface));
     auto* scope_sizer = new wxBoxSizer(wxVERTICAL);
     p->settings_target = new Label(p->settings_scope, _L("Print settings"), wxST_ELLIPSIZE_END);
-    scope_sizer->Add(p->settings_target, 0, wxEXPAND | wxBOTTOM, FromDIP(8));
-    p->settings_overview = new Label(p->settings_scope, _L("Select a plate to change its print settings."));
-    scope_sizer->Add(p->settings_overview, 0, wxBOTTOM, FromDIP(8));
-    p->settings_overview->Hide();
+    scope_sizer->Add(p->settings_target, 0, wxEXPAND | wxBOTTOM, FromDIP(6));
+    p->settings_overview = new Label(p->settings_scope, wxEmptyString);
+    scope_sizer->Add(p->settings_overview, 0, wxEXPAND | wxBOTTOM, FromDIP(8));
     p->scope_tabs = new TabCtrl(p->settings_scope, wxID_ANY);
-    for (const auto& title : {_L("Project"), _L("Stage"), _L("Plate"), _L("Object")})
-        p->scope_tabs->AppendItem(title);
+    p->scope_tabs->AppendItem(_L("Plate"));
+    p->scope_tabs->AppendItem(_L("Objects"));
     p->scope_tabs->Bind(wxEVT_TAB_SEL_CHANGED, [this](wxCommandEvent& event) {
         event.Skip();
-        if (!p->updating_scope) select_settings_scope(ProcessSettingsScope(p->scope_tabs->GetSelection()));
+        if (!p->updating_scope) select_settings_scope(p->scope_tabs->GetSelection() == 0 ?
+            ProcessSettingsScope::Plate : ProcessSettingsScope::Object);
     });
     scope_sizer->Add(p->scope_tabs, 0, wxEXPAND | wxBOTTOM, FromDIP(8));
-    p->inherit_process = new Button(p->settings_scope, _L("Use inherited settings"));
+    auto* actions = new wxBoxSizer(wxHORIZONTAL);
+    p->share_process = new Button(p->settings_scope, _L("Shared settings"));
+    p->share_process->SetStyle(ButtonStyle::Regular, ButtonType::Choice);
+    p->share_process->Bind(wxEVT_BUTTON, [this](wxCommandEvent& event) {
+        event.Skip();
+        CallAfter([this] { if (!wxGetApp().is_closing()) show_process_actions(true); });
+    });
+    actions->Add(p->share_process, 0, wxRIGHT, FromDIP(6));
+    p->batch_process = new Button(p->settings_scope, _L("Edit multiple…"));
+    p->batch_process->SetStyle(ButtonStyle::Regular, ButtonType::Choice);
+    p->batch_process->Bind(wxEVT_BUTTON, [this](wxCommandEvent& event) {
+        event.Skip();
+        CallAfter([this] { if (!wxGetApp().is_closing()) show_process_actions(false); });
+    });
+    actions->Add(p->batch_process, 0);
+    p->apply_process = new Button(p->settings_scope, _L("Apply to plates"));
+    p->apply_process->SetStyle(ButtonStyle::Confirm, ButtonType::Choice);
+    p->apply_process->Bind(wxEVT_BUTTON, [this](wxCommandEvent& event) {
+        event.Skip();
+        CallAfter([this] { if (!wxGetApp().is_closing()) finish_process_batch(true); });
+    });
+    actions->Add(p->apply_process, 0, wxRIGHT, FromDIP(6));
+    p->close_process = new Button(p->settings_scope, _L("Back to plate"));
+    p->close_process->SetStyle(ButtonStyle::Regular, ButtonType::Choice);
+    p->close_process->Bind(wxEVT_BUTTON, [this](wxCommandEvent& event) {
+        event.Skip();
+        CallAfter([this] { if (!wxGetApp().is_closing()) finish_process_batch(false); });
+    });
+    actions->Add(p->close_process, 0);
+    scope_sizer->Add(actions, 0, wxBOTTOM, FromDIP(6));
+    p->inherit_process = new Button(p->settings_scope, _L("Reset plate changes"));
     p->inherit_process->SetStyle(ButtonStyle::Regular, ButtonType::Choice);
     p->inherit_process->Bind(wxEVT_BUTTON, [this](wxCommandEvent& event) {
         event.Skip();
-        CallAfter([this] { apply_scope_setting({}, nullptr, true); update_settings_scope(true); });
+        CallAfter([this] {
+            if (wxGetApp().is_closing()) return;
+            apply_scope_setting({}, nullptr, true);
+            update_settings_scope(true);
+        });
     });
     scope_sizer->Add(p->inherit_process, 0);
     auto* scope_padding = new wxBoxSizer(wxVERTICAL);
@@ -3373,12 +3463,11 @@ Sidebar::Sidebar(Plater *parent)
         p->m_printer_connect = new ScalableButton(p->m_panel_printer_title, wxID_ANY, "monitor_signal_strong");
         p->m_printer_connect->SetToolTip(_L("Connection"));
         p->m_printer_connect->Bind(wxEVT_BUTTON, [this](wxCommandEvent &e) {
-            if (p->plater->get_partplate_list().independent_setups()) {
-                show_printer_scan(this->GetParent());
+            if (wxGetApp().app_config->get_bool("independent_plate_setups")) {
+                open_printer_devices(PrinterDevicesAction::browse, p->combo_printer->get_selected_dev_id());
                 return;
             }
-            PhysicalPrinterDialog dlg(this->GetParent());
-            dlg.ShowModal();
+            open_printer_devices(PrinterDevicesAction::plate_connection);
         });
 
         // ORCA use sync button on titlebar
@@ -3413,7 +3502,7 @@ Sidebar::Sidebar(Plater *parent)
             auto* scan = p->m_add_printer = new Button(p->m_panel_printer_title, _L("Add"), "add_filament", 0, 14);
             scan->SetStyle(ButtonStyle::Regular, ButtonType::Compact);
             scan->SetToolTip(_L("Add printer…"));
-            scan->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { show_printer_scan(this->GetParent()); });
+            scan->Bind(wxEVT_BUTTON, [this](wxCommandEvent& e) { e.Skip(); CallAfter([] { open_printer_devices(PrinterDevicesAction::add); }); });
             h_sizer_title->Insert(5, scan, 0, wxALIGN_CENTER | wxRIGHT, FromDIP(DesignSystem::space_8));
         }
 
@@ -3425,17 +3514,13 @@ Sidebar::Sidebar(Plater *parent)
         // add printer title
         scrolled_sizer->Add(p->m_panel_printer_title, 0, wxEXPAND | wxALL, 0);
         // ORCA Bind with LEFT_DOWN, since closing a dialog over the title bar can send it a stray LEFT_UP
-        auto toggle_printer_section = ([this] (wxMouseEvent & e) {
+        auto toggle_printer_section = [this](wxMouseEvent&) {
             if (!p || !p->combo_printer || !p->m_text_printer_settings || !p->m_panel_printer_content || !m_scrolled_sizer)
                 return;
-            // ORCA Show printer name on title when its folded to inform user without expanding it again
-            bool     isShown = p->m_panel_printer_content->IsShown();
-            wxString title   = printer_setup_title() + wxString(!isShown ? "" : ("  |  " + p->combo_printer->GetValue()));
-            p->m_text_printer_settings->SetLabel(title);
-            p->m_panel_printer_content->Show(!isShown);
-            p->m_panel_printer_separator->Show(isShown);
+            p->printer_section_expanded = !p->printer_section_expanded;
+            p->update_printer_section();
             m_scrolled_sizer->Layout();
-        });
+        };
         p->m_panel_printer_title->Bind(wxEVT_LEFT_DOWN  , toggle_printer_section);
         p->m_panel_printer_title->Bind(wxEVT_LEFT_DCLICK, toggle_printer_section);
         // ORCA add bottom border for seperation wile sections folded
@@ -3477,7 +3562,8 @@ Sidebar::Sidebar(Plater *parent)
             if (p->combo_printer->switch_to_tab())
                 p->editing_filament = 0;
             // Defer appearance cleanup until opening the preset has settled focus and hover.
-            wxGetApp().CallAfter([this, panel_color, printer_preset_hovered]() {
+            // Queue on the sidebar so closing its project tab discards the call.
+            this->CallAfter([this, panel_color, printer_preset_hovered]() {
                 // ORCA clicking edit button not triggers wxEVT_KILL_FOCUS wxEVT_LEAVE_WINDOW make changes manually to prevent stucked colors when opening printer settings
                 if (!p || !p->panel_printer_preset || !p->btn_edit_printer)
                     return;
@@ -3742,6 +3828,7 @@ Sidebar::Sidebar(Plater *parent)
         p->m_panel_printer_content->SetSizer(p->vsizer_printer);
         p->m_panel_printer_content->Layout();
         scrolled_sizer->Add(p->m_panel_printer_content, 0, wxEXPAND, 0);
+        p->update_printer_section();
     }
 
     {
@@ -4167,61 +4254,78 @@ Sidebar::Sidebar(Plater *parent)
 Sidebar::~Sidebar() {}
 
 ProcessSettingsScope Sidebar::settings_scope() const { return p->process_scope; }
-bool Sidebar::applying_scope_setting() const { return p->applying_scope; }
+bool Sidebar::applying_scope_setting() const { return p->plater->get_partplate_list().process().writing(); }
+size_t Sidebar::settings_edit_generation() const { return p->edit_generation; }
 
 void Sidebar::select_settings_scope(ProcessSettingsScope scope)
 {
     if (p->updating_scope) return;
+    if (p->process_scope == ProcessSettingsScope::Batch && scope != ProcessSettingsScope::Batch && !p->batch.draft.empty()) {
+        show_info(this, _L("Apply or cancel the pending changes before leaving this editor."));
+        return;
+    }
+    ++p->edit_generation;
     p->process_scope = scope;
     p->scope_feedback.clear();
     update_settings_scope(true);
 }
 
+namespace {
+ProcessSettingsTarget process_target(ProcessSettingsScope scope)
+{
+    switch (scope) {
+    case ProcessSettingsScope::Project: return ProcessSettingsTarget::Project;
+    case ProcessSettingsScope::Stage: return ProcessSettingsTarget::Stage;
+    case ProcessSettingsScope::Shared: return ProcessSettingsTarget::Shared;
+    default: return ProcessSettingsTarget::Plate;
+    }
+}
+}
+
 bool Sidebar::apply_scope_setting(const std::string& key, const ConfigOption* value, bool inherit)
+{
+    auto& plates = p->plater->get_partplate_list();
+    if (!plates.independent_setups() || plates.process().writing() || p->plater->is_background_process_slicing() ||
+        p->plater->slice_batch_running() || p->plater->is_export_gcode_scheduled()) return false;
+    if (!key.empty() && std::find(plate_process_edit_keys().begin(), plate_process_edit_keys().end(), key) == plate_process_edit_keys().end()) return false;
+    if (p->process_scope == ProcessSettingsScope::Batch) {
+        if (key.empty()) p->batch.draft.clear();
+        else if (inherit) p->batch.draft.erase(key);
+        else if (value) p->batch.draft.set_key_value(key, value->clone());
+        return true;
+    }
+    p->plater->editing().flush();
+    if (p->process_scope == ProcessSettingsScope::Object || (!key.empty() && !inherit && !value)) return false;
+    return commit_process_changes(plates.process().prepare(process_target(p->process_scope), plates.get_curr_plate_index(),
+                                                           key, inherit ? nullptr : value));
+}
+
+bool Sidebar::check_process_edit(const ProcessSettingsEdit& edit) const
+{
+    auto* plater = p->plater;
+    switch (edit.status) {
+    case ProcessSettingsEdit::Status::Ready: return true;
+    case ProcessSettingsEdit::Status::Unavailable: return false;
+    case ProcessSettingsEdit::Status::Unresolvable:
+        show_error(plater, _L("These print settings could not be applied. Check each plate's printer and print preset."));
+        return false;
+    case ProcessSettingsEdit::Status::Rejected: {
+        const auto* def = print_config_def.get(edit.key);
+        show_error(plater, format_wxstr(_L("Plate %1%: %2%. %3%"), edit.plate + 1,
+            def ? _L(def->label) : _L("Print settings"), _L(edit.error)));
+        return false;
+    }
+    }
+    return false;
+}
+
+bool Sidebar::commit_process_changes(ProcessSettingsEdit edit)
 {
     auto& plater = *p->plater;
     auto& plates = plater.get_partplate_list();
-    if (!plates.independent_setups() || p->applying_scope || plater.is_background_process_slicing() ||
-        plater.slice_batch_running() || plater.is_export_gcode_scheduled()) return false;
-    if (!key.empty() && std::find(plate_process_edit_keys().begin(), plate_process_edit_keys().end(), key) == plate_process_edit_keys().end()) return false;
-    plater.capture_plate_setup();
-    const auto scope = p->process_scope;
-    const auto scope_selection = plates.workspace_selection();
-    const auto stage = scope_selection.empty() ? std::string{} : plates.get_plate(scope_selection.front())->stage_id();
-    if (scope == ProcessSettingsScope::Object || (scope == ProcessSettingsScope::Stage && stage.empty())) return false;
-    auto scopes = plates.process_scopes();
-    std::vector<PlateProcessCascade> cascade;
-    for (int i = 0; i < plates.get_plate_count(); ++i)
-        cascade.push_back({plates.process_setup(i), *plates.get_plate(i)->config(), plates.get_plate(i)->stage_id()});
-    const int current = plates.get_curr_plate_index();
-    auto& patch = scope == ProcessSettingsScope::Project ? scopes.project :
-        scope == ProcessSettingsScope::Stage ? scopes.stages[stage] : cascade[current].setup.process_overrides;
-    if (key.empty()) patch.clear();
-    else if (inherit) patch.erase(key);
-    else if (value) patch.set_key_value(key, value->clone());
-    else return false;
-    // Returning a plate to its inherited values also clears the native plate value.
-    if (scope == ProcessSettingsScope::Plate && inherit) {
-        if (key.empty()) for (const auto& option : plate_process_edit_keys()) cascade[current].options.erase(option);
-        else cascade[current].options.erase(key);
-    }
-    auto resolved = resolve_process_cascade(cascade, scopes);
-    if (resolved.failed >= 0) {
-        const auto& error = *resolved.plates.back().errors.begin();
-        const auto* def = print_config_def.get(error.first);
-        show_error(&plater, format_wxstr(_L("Plate %1%: %2%. %3%"), resolved.failed + 1,
-            def ? _L(def->label) : _L("Print settings"), _L(error.second)));
-        return false;
-    }
-    const auto reach = key.empty() || scope == ProcessSettingsScope::Plate ? ProcessScopeReach{} :
-        process_scope_reach(cascade, scopes, scope == ProcessSettingsScope::Stage ? stage : std::string{}, key);
-    const auto previous_scopes = plates.process_scopes();
-    std::vector<PlatePrintSetup> previous_setups;
-    std::vector<DynamicPrintConfig> previous_options;
-    for (int i = 0; i < plates.get_plate_count(); ++i) {
-        previous_setups.push_back(plates.get_plate(i)->print_setup());
-        previous_options.push_back(*plates.get_plate(i)->config());
-    }
+    if (plates.process().writing() || plater.is_background_process_slicing() || plater.slice_batch_running() ||
+        plater.is_export_gcode_scheduled() || !check_process_edit(edit)) return false;
+    if (!edit.has_writes()) return true;
     auto& print_config = wxGetApp().preset_bundle->prints.get_edited_preset().config;
     const auto previous_print = print_config;
     auto refresh = [&] {
@@ -4233,50 +4337,171 @@ bool Sidebar::apply_scope_setting(const std::string& key, const ConfigOption* va
     };
     Plater::TakeSnapshot snapshot(&plater, _u8L("Change print settings"));
     SuppressBackgroundProcessingUpdate background;
-    p->applying_scope = true;
-    try {
-        plates.process_scopes() = std::move(scopes);
-        for (size_t i = 0; i < cascade.size(); ++i) {
-            auto* plate = plates.get_plate(int(i));
-            auto& edit = resolved.plates[i];
-            // Clearing a native plate value changes the plate even when its config already matches.
-            const bool changed = edit.changed || !(edit.overrides == *plate->config());
-            cascade[i].setup.config = std::move(edit.config);
-            plate->print_setup() = std::move(cascade[i].setup);
-            *plate->config() = std::move(edit.overrides);
-            if (changed) plate->update_slice_result_valid_state(false);
-        }
-        print_config.apply_only(plates.get_curr_plate()->print_setup().config, plate_process_edit_keys());
-        refresh();
-    } catch (const std::exception&) {
-        plates.process_scopes() = previous_scopes;
-        for (size_t i = 0; i < previous_setups.size(); ++i) {
-            plates.get_plate(int(i))->print_setup() = previous_setups[i];
-            *plates.get_plate(int(i))->config() = previous_options[i];
-        }
+    if (!plates.process().apply(std::move(edit), [&] {
+            print_config.apply_only(plates.get_curr_plate()->print_setup().config, plate_process_edit_keys());
+            refresh();
+        })) {
         print_config = previous_print;
-        p->applying_scope = false;
         refresh();
         show_error(&plater, _L("The changes could not be applied. Your previous print settings have been restored."));
         return false;
     }
-    p->applying_scope = false;
     p->scope_feedback.clear();
-    if (!key.empty()) p->scope_feedback =
-        format_wxstr(_L_PLURAL("%1% plate inherits this value.", "%1% plates inherit this value.", reach.inheriting), reach.inheriting) + " " +
-        format_wxstr(_L_PLURAL("%1% plate keeps an override.", "%1% plates keep overrides.", reach.overridden), reach.overridden) + " " +
-        _L("Object overrides still apply.");
     plater.set_plater_dirty(true);
-    // Process edits do not move objects between plates. Rebinding the object
-    // list here can change selection and refresh the editor inside its field event.
     plater.schedule_background_process();
     plater.get_view3D_canvas3D()->set_as_dirty();
     return true;
 }
 
+namespace {
+wxString print_preset_name(const DynamicPrintConfig& config)
+{
+    return config.has("print_settings_id") ? from_u8(config.opt_string("print_settings_id")) : _L("the embedded print preset");
+}
+}
+
+wxString Sidebar::settings_source_name() const
+{
+    const auto& plates = p->plater->get_partplate_list();
+    const int current = plates.get_curr_plate_index();
+    const auto source = plates.process().source_of(current);
+    if (source.layer == ProcessValueSource::Layer::Shared) return from_u8(source.name);
+    if (source.layer == ProcessValueSource::Layer::Project) return _L("the print preset and this project's saved shared settings");
+    return print_preset_name(plates.get_curr_plate()->print_setup().config);
+}
+
+ProcessScopeView Sidebar::settings_scope_view() const
+{
+    const auto& plates = p->plater->get_partplate_list();
+    if (p->process_scope == ProcessSettingsScope::Batch) return plates.process().view(p->batch);
+    return plates.process().view(process_target(p->process_scope), plates.get_curr_plate_index());
+}
+
+DynamicPrintConfig Sidebar::settings_scope_changes() const
+{
+    const auto& plates = p->plater->get_partplate_list();
+    if (p->process_scope == ProcessSettingsScope::Batch) return p->batch.draft;
+    return plates.process().settings(p->process_scope == ProcessSettingsScope::Shared ? ProcessSettingsTarget::Shared :
+        p->process_scope == ProcessSettingsScope::Project ? ProcessSettingsTarget::Project : ProcessSettingsTarget::Stage,
+        plates.get_curr_plate_index());
+}
+
+void Sidebar::begin_process_batch(const std::vector<int>& indices)
+{
+    auto& plates = p->plater->get_partplate_list();
+    p->plater->editing().flush();
+    p->batch = plates.process().begin_batch(indices);
+    p->batch_members.clear();
+    for (int index : p->batch.plates) p->batch_members.push_back(plates.get_plate(index));
+    if (p->batch.plates.empty()) return;
+    select_settings_scope(ProcessSettingsScope::Batch);
+}
+
+void Sidebar::finish_process_batch(bool apply)
+{
+    if (apply && p->process_scope == ProcessSettingsScope::Batch) {
+        auto& plates = p->plater->get_partplate_list();
+        p->plater->editing().flush();
+        bool unchanged = plates.process().batch_current(p->batch);
+        for (size_t n = 0; unchanged && n < p->batch.plates.size(); ++n)
+            unchanged = plates.get_plate(p->batch.plates[n]) == p->batch_members[n];
+        if (!unchanged) {
+            show_info(this, _L("These plates changed while you were editing. Cancel and choose the plates again before applying."));
+            return;
+        }
+        if (p->batch.draft.empty()) return;
+        if (!commit_process_changes(plates.process().prepare(p->batch))) return;
+    }
+    p->batch = {};
+    p->batch_members.clear();
+    select_settings_scope(ProcessSettingsScope::Plate);
+}
+
+void Sidebar::show_process_actions(bool sharing)
+{
+    auto& plates = p->plater->get_partplate_list();
+    if (!plates.independent_setups() || p->plater->is_background_process_slicing() ||
+        p->plater->slice_batch_running() || p->plater->is_export_gcode_scheduled()) return;
+    p->plater->editing().flush();
+    const int current = plates.get_curr_plate_index();
+    auto* source = plates.get_curr_plate();
+    const auto& process = plates.process();
+    const auto setup = process.setup(current);
+    wxMenu menu;
+    std::function<void()> chosen;
+    auto add = [&](const wxString& title, std::function<void()> action) {
+        const auto* item = menu.Append(wxID_ANY, title);
+        menu.Bind(wxEVT_MENU, [&chosen, action = std::move(action)](wxCommandEvent&) { chosen = action; }, item->GetId());
+    };
+    auto change_source = [this, current, source](const std::string& id, bool create) {
+        auto& plates = p->plater->get_partplate_list();
+        if (plates.get_curr_plate() != source) return;
+        p->plater->editing().flush();
+        auto& process = plates.process();
+        const auto before = process.setup(current);
+        std::string name;
+        if (create) {
+            name = request_shared_process_name(this, before.config.has("print_settings_id") ? from_u8(before.config.opt_string("print_settings_id")) : wxString{});
+            if (name.empty() || plates.get_curr_plate() != source || process.setup(current).serialize() != before.serialize()) return;
+        }
+        if (!create && !id.empty() && !process.can_link(current, id)) {
+            show_info(this, _L("Choose shared print settings for this plate's printer and nozzle."));
+            return;
+        }
+        if (create && !process.can_share()) {
+            show_info(this, _L("This project has reached its limit of 256 shared print settings. Use an existing setup."));
+            return;
+        }
+        auto edit = create ? process.prepare_share(current, name) :
+            id.empty() ? process.prepare_detach(current) : process.prepare_link(current, id);
+        if (commit_process_changes(std::move(edit))) update_settings_scope(true);
+    };
+    const auto& catalog = process.catalog();
+    if (sharing) {
+        if (setup.process.source() == ProcessSource::Linked) {
+            if (const auto* shared = process.linked(current))
+                add(format_wxstr(_L("Edit “%1%” for linked plates"), from_u8(shared->name)), [this] { select_settings_scope(ProcessSettingsScope::Shared); });
+            add(_L("Keep current settings on this plate"), [change_source] { change_source({}, false); });
+            menu.AppendSeparator();
+        }
+        add(_L("Share this plate's print settings…"), [change_source] { change_source({}, true); });
+        for (const auto& [id, shared] : catalog.shared) {
+            if (id == setup.process.shared() || !process.can_link(current, id)) continue;
+            add(format_wxstr(_L("Use “%1%” and keep plate changes"), from_u8(shared.name)), [change_source, shared_id = id] { change_source(shared_id, false); });
+        }
+        if (process.source_of(current).layer == ProcessValueSource::Layer::Project) {
+            menu.AppendSeparator();
+            add(_L("Stop following project and stage settings"), [change_source] { change_source({}, false); });
+        }
+    } else {
+        const auto selected = plates.workspace_selection();
+        if (selected.size() > 1) add(_L("Edit selected plates once…"), [this, selected] { begin_process_batch(selected); });
+        const auto stage = source->stage_id();
+        if (!stage.empty()) {
+            std::vector<int> members;
+            for (int i = 0; i < plates.get_plate_count(); ++i) if (plates.get_plate(i)->stage_id() == stage) members.push_back(i);
+            add(_L("Edit plates in this stage once…"), [this, members] { begin_process_batch(members); });
+        }
+        std::vector<int> all;
+        for (int i = 0; i < plates.get_plate_count(); ++i) all.push_back(i);
+        add(_L("Edit all plates once…"), [this, all] { begin_process_batch(all); });
+        if (!catalog.project.empty() || !catalog.stages.empty()) {
+            menu.AppendSeparator();
+            if (!catalog.project.empty())
+                add(_L("Edit existing project settings…"), [this] { select_settings_scope(ProcessSettingsScope::Project); });
+            if (catalog.stages.count(stage))
+                add(_L("Edit existing stage settings…"), [this] { select_settings_scope(ProcessSettingsScope::Stage); });
+        }
+    }
+    PopupMenu(&menu);
+    if (chosen) CallAfter([this, chosen = std::move(chosen), source] {
+        if (!wxGetApp().is_closing() && p->plater->get_partplate_list().get_curr_plate() == source) chosen();
+    });
+}
+
 void Sidebar::update_settings_scope(bool refresh_editor)
 {
-    if (!p->settings_scope || !wxGetApp().plater() || p->updating_scope || p->applying_scope) return;
+    if (!p->settings_scope || !wxGetApp().plater() || p->updating_scope || p->plater->get_partplate_list().process().writing()) return;
     p->updating_scope = true;
     auto& plates = p->plater->get_partplate_list();
     const bool independent = plates.independent_setups() && p->plater->printer_technology() == ptFFF;
@@ -4284,59 +4509,95 @@ void Sidebar::update_settings_scope(bool refresh_editor)
     p->scrolled->Show();
     if (independent) {
         const auto selected = plates.workspace_selection();
-        const bool plate_selected = selected.size() == 1 && selected.front() == plates.get_curr_plate_index();
+        const int current = plates.get_curr_plate_index();
         const bool object_selected = !p->plater->get_selection().is_empty();
-        const auto stage = selected.empty() ? std::string{} : plates.get_plate(selected.front())->stage_id();
-        const bool in_stage = !stage.empty() && !selected.empty() && std::all_of(selected.begin(), selected.end(), [&](int index) { return plates.get_plate(index)->stage_id() == stage; });
-        refresh_editor = refresh_editor || stage != p->scope_stage;
-        p->scope_stage = stage;
-        if (selected != p->scope_selection || object_selected != p->scope_object_selected) {
-            refresh_editor = true;
-            p->process_scope = object_selected ? ProcessSettingsScope::Object :
-                plate_selected ? ProcessSettingsScope::Plate : in_stage ? ProcessSettingsScope::Stage : ProcessSettingsScope::Project;
-            p->scope_selection = selected;
-            p->scope_object_selected = object_selected;
+        const auto stage = plates.get_curr_plate()->stage_id();
+        const bool batch = p->process_scope == ProcessSettingsScope::Batch;
+        if ((current != p->scope_plate || plates.get_curr_plate() != p->scope_member) && !batch) {
+            ++p->edit_generation;
+            if (p->process_scope != ProcessSettingsScope::Object)
+                p->process_scope = ProcessSettingsScope::Plate;
             p->scope_feedback.clear();
+            refresh_editor = true;
+        } else if (object_selected != p->scope_object_selected && p->process_scope == ProcessSettingsScope::Object) {
+            ++p->edit_generation;
+            refresh_editor = true;
         }
-        if ((p->process_scope == ProcessSettingsScope::Plate && !plate_selected) ||
-            (p->process_scope == ProcessSettingsScope::Object && !object_selected) ||
-            (p->process_scope == ProcessSettingsScope::Stage && !in_stage)) p->process_scope = ProcessSettingsScope::Project;
-        p->scope_tabs->EnableItem(0, true);
-        p->scope_tabs->EnableItem(1, in_stage);
-        p->scope_tabs->EnableItem(2, plate_selected);
-        p->scope_tabs->EnableItem(3, object_selected);
+        if (stage != p->scope_stage) refresh_editor = true;
+        p->scope_plate = current;
+        p->scope_member = plates.get_curr_plate();
+        p->scope_stage = stage;
+        p->scope_selection = selected;
+        p->scope_object_selected = object_selected;
+        const auto& process = plates.process();
+        const auto setup = process.setup(current);
+        const auto* shared = process.linked(current);
+        if ((p->process_scope == ProcessSettingsScope::Stage && stage.empty()) ||
+            (p->process_scope == ProcessSettingsScope::Shared && !shared)) {
+            p->process_scope = ProcessSettingsScope::Plate;
+            refresh_editor = true;
+        }
         const bool editable = !p->plater->is_background_process_slicing() && !p->plater->slice_batch_running() && !p->plater->is_export_gcode_scheduled();
+        const bool broad = p->process_scope != ProcessSettingsScope::Plate && p->process_scope != ProcessSettingsScope::Object;
+        p->scope_tabs->Show(!broad);
         p->scope_tabs->Enable(editable);
-        const bool broad = p->process_scope <= ProcessSettingsScope::Stage;
-        p->m_panel_printer_content->Show(!broad);
+        p->scope_tabs->EnableItem(0, true);
+        p->scope_tabs->EnableItem(1, true);
         p->m_panel_printer_title->Show(!broad);
         p->m_panel_filament_title->Show(!broad);
         p->m_filament_area_wrapper->Show(!broad);
-        wxString target;
-        wxString help;
-        auto setup = plates.process_setup(plates.get_curr_plate_index());
-        size_t overrides = setup.process_overrides.keys().size();
-        if (p->process_scope == ProcessSettingsScope::Project) {
-            target = _L("Project print settings");
-            help = _L("Defaults for this project. Stage, plate and object overrides keep their own values.");
-            overrides = plates.process_scopes().project.keys().size();
-        } else if (p->process_scope == ProcessSettingsScope::Stage) {
-            const auto found = std::find_if(plates.stages().begin(), plates.stages().end(), [&](const auto& item) { return item.id == stage; });
-            target = found == plates.stages().end() ? _L("Stage print settings") : from_u8(found->name);
-            help = _L("Inherits from Project. Plate and object overrides keep their own values.");
-            const auto patch = plates.process_scopes().stages.find(stage);
-            overrides = patch == plates.process_scopes().stages.end() ? 0 : patch->second.keys().size();
-        } else if (p->process_scope == ProcessSettingsScope::Plate) {
-            target = format_wxstr(_L("Plate %1%"), plates.get_curr_plate_index() + 1);
-            help = format_wxstr(_L("Inherits from %1%."), in_stage ? _L("Stage") : _L("Project"));
-            if (overrides > 0) help += " " + format_wxstr(
-                _L_PLURAL("%1% print setting overridden on this plate.", "%1% print settings overridden on this plate.", overrides), overrides);
+        const wxString preset = setup.config.has("print_settings_id") ? from_u8(setup.config.opt_string("print_settings_id")) : _L("Embedded print preset");
+        wxString target = format_wxstr(_L("Plate %1%"), current + 1);
+        const auto plate_name = plates.get_curr_plate()->get_plate_name();
+        if (!plate_name.empty()) target += " — " + from_u8(plate_name);
+        wxString help = format_wxstr(_L("Print preset: %1%"), preset);
+        wxString reset = _L("Reset plate changes");
+        size_t overrides = setup.process.overrides().keys().size();
+        if (p->process_scope == ProcessSettingsScope::Batch) {
+            const auto& draft = p->batch.draft;
+            target = _L("Edit multiple plates");
+            wxString names;
+            for (int i : p->batch.plates) {
+                if (!names.empty()) names += ", ";
+                names += wxString::Format("%d", i + 1);
+            }
+            help = format_wxstr(_L("Apply once to plates %1%. Each plate keeps its printer and materials."), names);
+            if (!draft.empty()) help += " " + format_wxstr(
+                _L_PLURAL("%1% setting ready to apply.", "%1% settings ready to apply.", draft.keys().size()), draft.keys().size());
+            overrides = draft.keys().size();
+            reset = _L("Clear pending changes");
+            wxString review;
+            for (const auto& key : draft.keys()) {
+                const auto* def = print_config_def.get(key);
+                if (!review.empty()) review += '\n';
+                review += (def ? _L(def->label) : from_u8(key)) + ": " + from_u8(draft.option(key)->serialize());
+            }
+            p->apply_process->SetToolTip(review);
+        } else if (p->process_scope == ProcessSettingsScope::Project || p->process_scope == ProcessSettingsScope::Stage) {
+            target = p->process_scope == ProcessSettingsScope::Project ? _L("Existing project settings") : _L("Existing stage settings");
+            help = _L("This saved project uses shared settings. Changes here continue to affect plates that follow them.");
+            overrides = settings_scope_changes().keys().size();
+            reset = _L("Remove these shared settings");
+        } else if (p->process_scope == ProcessSettingsScope::Shared) {
+            target = from_u8(shared->name);
+            const size_t followers = process.followers(setup.process.shared());
+            help = format_wxstr(_L_PLURAL("Editing shared print settings for %1% plate. Plate changes stay in place.",
+                "Editing shared print settings for %1% plates. Plate changes stay in place.", followers), followers);
+            if (!shared->preset.empty()) help += "\n" + format_wxstr(_L("Print preset: %1%"), from_u8(shared->preset));
+            overrides = 0;
+        } else if (p->process_scope == ProcessSettingsScope::Object) {
+            target = object_selected ? _L("Selected objects") : _L("Objects");
+            help = object_selected ? format_wxstr(_L("Changes apply to the selected objects on plate %1%."), current + 1) :
+                                     _L("Select an object to edit its settings.");
         } else {
-            target = _L("Selected object settings");
-            help = _L("Inherits from its plate. Changes apply to the selected objects.");
+            if (shared) {
+                help = format_wxstr(_L("Following “%1%”."), from_u8(shared->name));
+                reset = _L("Follow shared settings");
+            } else if (process.source_of(current).layer == ProcessValueSource::Layer::Project)
+                help += "\n" + _L("Also follows this project's saved shared settings.");
         }
         if (!p->scope_feedback.empty()) help = p->scope_feedback;
-        if (p->settings_target->GetLabel() != target) p->settings_target->SetLabel(target);
+        p->settings_target->SetLabel(target);
         p->settings_target->SetToolTip(target);
         if (p->settings_overview->GetLabel() != help) {
             p->settings_overview->SetLabel(help);
@@ -4344,19 +4605,29 @@ void Sidebar::update_settings_scope(bool refresh_editor)
             p->settings_overview->Wrap(std::max(FromDIP(180), GetClientSize().GetWidth() - FromDIP(24)));
         }
         p->settings_overview->Show();
+        p->share_process->Show(!broad && p->process_scope == ProcessSettingsScope::Plate);
+        p->batch_process->Show(!broad);
+        p->share_process->Enable(editable);
+        p->batch_process->Enable(editable);
+        p->apply_process->Show(batch);
+        p->apply_process->Enable(editable && !p->batch.draft.empty());
+        p->close_process->Show(broad);
+        p->close_process->SetLabel(batch ? _L("Cancel") : _L("Back to plate"));
+        p->inherit_process->SetLabel(reset);
+        p->inherit_process->SetToolTip(format_wxstr(_L("Return changed print settings to %1%."), settings_source_name()));
         p->inherit_process->Show(p->process_scope != ProcessSettingsScope::Object && overrides > 0);
         p->inherit_process->Enable(editable);
-        p->scope_tabs->SelectItem(int(p->process_scope));
+        if (!broad) p->scope_tabs->SelectItem(p->process_scope == ProcessSettingsScope::Object ? 1 : 0);
         // Native object selection already updates its editor. Rebinding it for
         // unchanged context interrupts typing and can return focus to the browser.
         if (refresh_editor) wxGetApp().params_panel()->show_cascade_scope();
     } else {
-        p->m_panel_printer_content->Show();
         p->m_panel_printer_title->Show();
         p->m_panel_filament_title->Show();
         p->m_filament_area_wrapper->Show();
         wxGetApp().params_panel()->show_cascade_scope();
     }
+    p->update_printer_section();
     p->scrolled->Layout();
     Layout();
     p->updating_scope = false;
@@ -4439,8 +4710,9 @@ void Sidebar::init_filament_combo(PlaterPresetComboBox **combo, const int filame
             if (!sidebar || !weak_selection || sidebar->IsBeingDeleted()) return;
             const auto& choices = sidebar->p->combos_filament;
             if (std::find(choices.begin(), choices.end(), weak_selection.get()) == choices.end()) return;
-            sidebar->p->editing_filament = filament_idx;
-            weak_selection->switch_to_tab();
+            sidebar->p->editing_filament = -1;
+            if (weak_selection->switch_to_tab())
+                sidebar->p->editing_filament = filament_idx;
         });
     });
 
@@ -4505,7 +4777,15 @@ void Sidebar::remove_unused_filament_combos(const size_t current_extruder_count)
     }
 }
 
-namespace { bool is_cc2_connection(const DynamicPrintConfig& config); }
+namespace {
+bool is_cc2_connection(const DynamicPrintConfig& config);
+bool is_prusalink_connection(const DynamicPrintConfig& config)
+{
+    const auto* host = config.option<ConfigOptionEnum<PrintHostType>>("host_type");
+    const auto* address = config.option<ConfigOptionString>("print_host");
+    return host && host->value == htPrusaLink && address && !address->value.empty();
+}
+}
 
 void Sidebar::update_all_preset_comboboxes()
 {
@@ -4518,8 +4798,11 @@ void Sidebar::update_all_preset_comboboxes()
     auto cfg = preset_bundle.printers.get_edited_preset().config;
     const bool use_printer_agents = wxGetApp().app_config->get_bool("use_printer_agents");
     const bool use_native_device_tab = preset_bundle.use_bbl_device_tab() || use_printer_agents;
-    p->m_bpButton_ams_filament->SetToolTip(is_cc2_connection(cfg) ?
-        _L("Read CANVAS filaments from this printer") : _L("Synchronize filament list from AMS"));
+    const bool prusalink = is_prusalink_connection(cfg);
+    const auto sync_label = prusalink ? _L("Sync loaded filament") : is_cc2_connection(cfg) ?
+        _L("Read CANVAS filaments from this printer") : _L("Synchronize filament list from AMS");
+    p->m_bpButton_ams_filament->SetToolTip(sync_label);
+    p->m_bpButton_ams_filament->SetName(sync_label);
 
     if (preset_bundle.use_bbl_network()) {
         //only show connection button for not-BBL printer
@@ -4536,7 +4819,7 @@ void Sidebar::update_all_preset_comboboxes()
 
         // ORCA: show/hide sync-ams button based on filament sync mode
         auto agent = wxGetApp().getAgent();
-        if (is_cc2_connection(cfg) || (agent && agent->get_filament_sync_mode() != FilamentSyncMode::none))
+        if (prusalink || is_cc2_connection(cfg) || (agent && agent->get_filament_sync_mode() != FilamentSyncMode::none))
             p->m_bpButton_ams_filament->Show();
         else
             p->m_bpButton_ams_filament->Hide();
@@ -4629,6 +4912,7 @@ void Sidebar::update_all_preset_comboboxes()
 
     if (p->combo_printer) {
         p->combo_printer->update();
+        p->update_printer_section();
         update_printer_thumbnail();
     }
 
@@ -4639,7 +4923,6 @@ void Sidebar::update_all_preset_comboboxes()
 void Sidebar::update_presets(Preset::Type preset_type)
 {
     update_settings_scope();
-    if (p->m_text_printer_settings) p->m_text_printer_settings->SetLabel(printer_setup_title());
     const auto& plates = p->plater->get_partplate_list();
     p->m_text_printer_plate->SetLabel(plates.independent_setups()
         ? wxString::Format(_L("Plate %d"), plates.get_curr_plate_index() + 1) : wxString());
@@ -6207,7 +6490,7 @@ void Sidebar::update_filaments_counter(bool force_layout)
 void Sidebar::msw_rescale()
 {
     p->scope_tabs->Rescale();
-    p->inherit_process->Rescale();
+    for (auto* button : {p->inherit_process, p->share_process, p->batch_process, p->apply_process, p->close_process}) button->Rescale();
     SetMinSize(wxSize(39 * wxGetApp().em_unit(), -1));
     p->m_panel_printer_title->GetSizer()->SetMinSize(-1, 3 * wxGetApp().em_unit());
     p->m_panel_filament_title->GetSizer()
@@ -6574,7 +6857,7 @@ void Sidebar::delete_filament(size_t filament_id, int replace_filament_id) {
 
     SuppressBackgroundProcessingUpdate suppress;
     if (wxGetApp().plater()->get_partplate_list().independent_setups()) {
-        wxGetApp().plater()->capture_plate_setup();
+        wxGetApp().plater()->editing().flush();
         wxGetApp().plater()->take_snapshot(_u8L("Remove filament"));
         // Detach before preset changes or shrinking arrays can remap shared paint.
         wxGetApp().plater()->separate_plate_instances();
@@ -6932,6 +7215,9 @@ bool Sidebar::need_auto_sync_extruder_list_after_connect_priner(const MachineObj
 void Sidebar::update_sync_status(const MachineObject *obj)
 {
     p->update_sync_status(obj);
+    p->update_tool_flow_summary();
+    p->m_panel_printer_content->Layout();
+    Layout();
 }
 
 int Sidebar::get_sidebar_pos_right_x()
@@ -7052,15 +7338,15 @@ void Sidebar::sync_elegoo_filaments()
     if (bundle.num_mixed_filaments() || plater.using_exported_file()) {
         show_info(this, _L("Open an editable plate without mixed filaments before adding CANVAS filaments.")); return;
     }
-    plater.capture_plate_setup();
+    const auto& setup = plater.editing().setup(plater.get_partplate_list().get_curr_plate_index());
     int index = -1;
     plater.get_partplate_list().get_curr_plate()->get_print(nullptr, nullptr, &index);
-    const auto before = plater.get_partplate_list().get_curr_plate()->print_setup().serialize();
+    const auto before = setup.serialize();
     const auto config = bundle.printers.get_edited_preset().config;
     auto local = config;
     const auto serial = ElegooLink(&local).get_sn();
     if (serial.empty()) { show_info(this, _L("Check this printer's serial number in Edit printer before syncing filaments.")); return; }
-    if (!saved_printer_matches_connection(plater.get_partplate_list().get_curr_plate()->print_setup().destination, config)) {
+    if (!saved_printer_matches_connection(setup.destination, config)) {
         show_info(this, _L("Check this plate's saved printer connection before syncing filaments.")); return;
     }
     const auto address = config.opt_string("print_host");
@@ -7076,14 +7362,16 @@ void Sidebar::sync_elegoo_filaments()
         if (canceled || wxGetApp().is_closing()) return;
         auto& plater = *p->plater;
         const auto unchanged = [&] {
-            plater.capture_plate_setup();
+            auto& plates = plater.get_partplate_list();
             int current_index = -1;
-            plater.get_partplate_list().get_curr_plate()->get_print(nullptr, nullptr, &current_index);
-            return ElegooSyncTarget{current_index, plater.get_partplate_list().get_curr_plate()->print_setup().serialize(),
+            plates.get_curr_plate()->get_print(nullptr, nullptr, &current_index);
+            // A check reads the active plate as it stands without storing it.
+            const auto current = plater.editing().effective_setup(plates.get_curr_plate_index());
+            return ElegooSyncTarget{current_index, current.serialize(),
                     wxGetApp().preset_bundle->printers.get_edited_preset().config.opt_string("print_host")} ==
                     ElegooSyncTarget{index, before, config.opt_string("print_host")} &&
                     wxGetApp().preset_bundle->printers.get_edited_preset().config == config &&
-                    saved_printer_matches_connection(plater.get_partplate_list().get_curr_plate()->print_setup().destination, config);
+                    saved_printer_matches_connection(current.destination, config);
         };
         if (!unchanged()) { show_info(this, _L("This plate changed while reading filaments. Sync again when you are ready.")); return; }
         if (!result->error.empty()) { show_error(this, _L(result->error.c_str())); return; }
@@ -7194,23 +7482,203 @@ void Sidebar::sync_elegoo_filaments()
         }
         plater.take_snapshot(_u8L("Add CANVAS filaments"));
         for (const auto& entry : additions) add_custom_filament(wxColour(from_u8(entry.second)), entry.first);
-        plater.capture_plate_setup(); plater.set_plater_dirty(true);
+        plater.set_plater_dirty(true);
+        plater.on_config_change(bundle.full_config());
+    });
+}
+
+void Sidebar::sync_prusalink_filament()
+{
+    auto& plater = *p->plater;
+    auto& bundle = *wxGetApp().preset_bundle;
+    auto& plates = plater.get_partplate_list();
+    if (plater.is_background_process_slicing() || !plater.get_ui_job_worker().is_idle()) return;
+    if (plater.using_exported_file() || plater.only_gcode_mode()) {
+        show_info(this, _L("Open an editable plate to sync filament."));
+        return;
+    }
+
+    auto config = bundle.printers.get_edited_preset().config;
+    if (!is_prusalink_connection(config)) return;
+    const auto before = plater.editing().effective_setup(plates.get_curr_plate_index());
+    if (!before.destination.empty() && !saved_printer_matches_connection(before.destination, config)) {
+        show_info(this, _L("Check this plate's saved printer connection before syncing filaments."));
+        return;
+    }
+    int plate_id = -1;
+    plates.get_curr_plate()->get_print(nullptr, nullptr, &plate_id);
+    const auto before_setup = before.serialize();
+    const auto slot_presets = bundle.filament_presets;
+    auto result = std::make_shared<PrusaLinkFilament>();
+    queue_job(plater.get_ui_job_worker(), [config, result](Job::Ctl& ctl) mutable {
+        ctl.update_status(0, _u8L("Reading the loaded filament…"));
+        *result = PrusaLink(&config).read_loaded_filament([&ctl] { return ctl.was_canceled(); });
+        ctl.update_status(100, "");
+    }, [this, result, plate_id, before_setup, config, slot_presets](bool canceled, std::exception_ptr& error) {
+        const bool failed = bool(error);
+        error = nullptr;
+        if (canceled || wxGetApp().is_closing() || !p->plater->is_active_project()) return;
+        auto& plater = *p->plater;
+        auto& bundle = *wxGetApp().preset_bundle;
+        const auto unchanged = [&] {
+            if (!plater.is_active_project() || plater.is_background_process_slicing()) return false;
+            auto& plates = plater.get_partplate_list();
+            int current_id = -1;
+            plates.get_curr_plate()->get_print(nullptr, nullptr, &current_id);
+            const auto current = plater.editing().effective_setup(plates.get_curr_plate_index());
+            return current_id == plate_id &&
+                current.serialize() == before_setup && bundle.filament_presets == slot_presets &&
+                bundle.printers.get_edited_preset().config == config &&
+                (current.destination.empty() || saved_printer_matches_connection(current.destination, config));
+        };
+        if (!unchanged()) {
+            show_info(this, _L("This plate changed while reading filaments. Sync again when you are ready."));
+            return;
+        }
+        using State = PrusaLinkFilament::State;
+        if (failed || result->state == State::failed) {
+            show_error(this, _L("Could not read the loaded filament. Check this printer's connection and try again."));
+            return;
+        }
+        if (result->state == State::credentials_rejected) {
+            show_error(this, _L("The printer rejected the connection. Check its PrusaLink credentials."));
+            return;
+        }
+        if (result->state != State::loaded) {
+            show_info(this, result->state == State::unloaded ? _L("The printer reports no filament loaded in the nozzle.") :
+                _L("The printer did not report a loaded filament type."));
+            return;
+        }
+
+        std::vector<std::string> candidates;
+        for (const auto& preset : bundle.filaments) {
+            if (!preset.is_default && preset.is_compatible && (preset.is_visible || preset.is_system) &&
+                prusalink_material_matches(result->material, preset.config.opt_string("filament_type", 0u)))
+                candidates.push_back(preset.name);
+        }
+        if (candidates.empty()) {
+            show_info(this, format_wxstr(_L("The printer reports %1%. No compatible preset matches that material. Choose a filament in Prepare."),
+                                       from_u8(result->material)));
+            return;
+        }
+        const auto slot_count = std::min(slot_presets.size(), p->combos_filament.size());
+        if (slot_count == 0) return;
+
+        class FilamentDialog final : public DPIDialog {
+        public:
+            explicit FilamentDialog(wxWindow* parent) : DPIDialog(parent, wxID_ANY, _L("Sync loaded filament"),
+                wxDefaultPosition, wxDefaultSize, wxCAPTION | wxCLOSE_BOX) {}
+            ::ComboBox* slots = nullptr;
+            ::ComboBox* presets = nullptr;
+            wxStaticText* description = nullptr;
+            void on_dpi_changed(const wxRect&) override {
+                if (slots) slots->Rescale();
+                presets->Rescale();
+                description->Wrap(-1);
+                description->Wrap(FromDIP(400));
+                GetSizer()->SetSizeHints(this);
+                Layout();
+            }
+        } dialog(this);
+        dialog.SetBackgroundColour(sidebar_color(DesignSystem::ColorRole::Surface));
+        auto* layout = new wxBoxSizer(wxVERTICAL);
+        dialog.description = new wxStaticText(&dialog, wxID_ANY, wxEmptyString);
+        dialog.description->SetLabelText(format_wxstr(_L("The printer reports %1%. Choose a matching preset for this plate."), from_u8(result->material)));
+        dialog.description->Wrap(dialog.FromDIP(400));
+        layout->Add(dialog.description, 0, wxEXPAND | wxALL, dialog.FromDIP(16));
+        const auto add_choice = [&](const wxString& label) {
+            layout->Add(new Label(&dialog, label), 0, wxLEFT | wxRIGHT, dialog.FromDIP(16));
+            auto* choice = new ::ComboBox(&dialog, wxID_ANY, wxEmptyString, wxDefaultPosition,
+                                          dialog.FromDIP(wxSize(400, -1)), 0, nullptr, wxCB_READONLY);
+            choice->SetName(label);
+            layout->Add(choice, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, dialog.FromDIP(16));
+            return choice;
+        };
+        if (slot_count > 1) {
+            dialog.slots = add_choice(_L("Filament to replace"));
+            for (size_t i = 0; i < slot_count; ++i)
+                dialog.slots->Append(format_wxstr(_L("Filament %1% — %2%"), i + 1, from_u8(slot_presets[i])));
+            dialog.slots->SetLabel(_L("Choose a filament"));
+        }
+        dialog.presets = add_choice(_L("Filament preset"));
+        for (const auto& candidate : candidates) dialog.presets->Append(from_u8(candidate));
+        const auto current = std::find(candidates.begin(), candidates.end(), slot_presets.front());
+        if (slot_count == 1 && current != candidates.end()) dialog.presets->SetSelection(int(current - candidates.begin()));
+        else if (candidates.size() == 1) dialog.presets->SetSelection(0);
+        else dialog.presets->SetLabel(_L("Choose a preset"));
+
+        auto* buttons = new DialogButtons(&dialog, {"OK", "Cancel"});
+        auto* apply = buttons->GetOK();
+        apply->SetLabel(_L("Use preset"));
+        const auto can_apply = [&] {
+            return dialog.presets->GetSelection() >= 0 && (!dialog.slots || dialog.slots->GetSelection() >= 0);
+        };
+        const auto selection_changed = [&](wxCommandEvent& event) { apply->Enable(can_apply()); event.Skip(); };
+        dialog.presets->Bind(wxEVT_COMBOBOX, selection_changed);
+        if (dialog.slots) dialog.slots->Bind(wxEVT_COMBOBOX, selection_changed);
+        apply->Enable(can_apply());
+        apply->Bind(wxEVT_BUTTON, [&](wxCommandEvent&) { if (can_apply()) dialog.EndModal(wxID_OK); });
+        layout->Add(buttons, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, dialog.FromDIP(16));
+        dialog.SetSizerAndFit(layout);
+        dialog.CentreOnParent();
+        wxGetApp().UpdateDlgDarkUI(&dialog);
+        if (dialog.ShowModal() != wxID_OK || !can_apply()) return;
+        if (!unchanged()) {
+            show_info(this, _L("This plate changed while syncing filaments. Sync again when you are ready."));
+            return;
+        }
+
+        const size_t slot = dialog.slots ? size_t(dialog.slots->GetSelection()) : 0;
+        const auto& name = candidates[size_t(dialog.presets->GetSelection())];
+        const auto* preset = bundle.filaments.find_preset(name, false);
+        if (!preset || !preset->is_compatible ||
+            !prusalink_material_matches(result->material, preset->config.opt_string("filament_type", 0u)) ||
+            bundle.filament_presets[slot] == name) return;
+        plater.editing().flush();
+        plater.take_snapshot(_u8L("Sync loaded filament"));
+        const bool was_support = is_support_filament(slot);
+        bundle.set_filament_preset(slot, name);
+        bundle.install_slot_filaments(*wxGetApp().app_config);
+        if (slot_presets.size() == 1) {
+            bundle.filaments.select_preset_by_name(name, false);
+            if (auto* tab = wxGetApp().get_tab(Preset::TYPE_FILAMENT)) tab->load_current_preset();
+        }
+        if (was_support != is_support_filament(slot) && wxGetApp().app_config->get("auto_calculate_flush") == "all")
+            auto_calc_flushing_volumes(slot);
+        bundle.export_selections(*wxGetApp().app_config);
+        p->combos_filament[slot]->update();
+        update_dynamic_filament_list();
+        plater.set_plater_dirty(true);
         plater.on_config_change(bundle.full_config());
     });
 }
 
 void Sidebar::sync_ams_list(bool is_from_big_sync_btn)
 {
-    if (is_cc2_connection(wxGetApp().preset_bundle->printers.get_edited_preset().config)) { sync_elegoo_filaments(); return; }
+    const auto& config = wxGetApp().preset_bundle->printers.get_edited_preset().config;
+    if (is_prusalink_connection(config)) { sync_prusalink_filament(); return; }
+    if (is_cc2_connection(config)) { sync_elegoo_filaments(); return; }
     wxBusyCursor cursor;
     // Force load ams list
     auto obj = wxGetApp().getDeviceManager()->get_selected_machine();
+    if (!p->plater->editing().accepts_filaments_from(obj ? obj->get_dev_id() : std::string())) {
+        show_info(this, _L("This plate's printer isn't connected, so its filaments can't be synced. Check it in Devices, then sync again."));
+        return;
+    }
     if (!obj)
         return;
     GUI::wxGetApp().sidebar().load_ams_list(obj);
 
     auto & list = wxGetApp().preset_bundle->filament_ams_list;
     if (list.empty()) {
+        // Only an unreachable printer is "not connected". One that is online and has
+        // delivered at least one status push answered the request without listing any
+        // filament slot, and the message then names the machine that answered.
+        if (obj->is_connected() && obj->m_push_count > 0) {
+            p->plater->pop_warning_and_go_to_device_page(from_u8(obj->get_dev_name()), Plater::PrinterWarningType::NO_FILAMENT_SYSTEM,
+                                                         _L("Sync printer information"));
+            return;
+        }
         auto printer_name = p->plater->get_selected_printer_name_in_combox();
         p->plater->pop_warning_and_go_to_device_page(printer_name, Plater::PrinterWarningType::NOT_CONNECTED, _L("Sync printer information"));
         return;
@@ -7352,6 +7820,8 @@ void Sidebar::sync_ams_list(bool is_from_big_sync_btn)
     // For full sync, preset selection/list update may rebuild combo widgets.
     // For color-only, keep current presets untouched and refresh colors only.
     if (!sync_color_only) {
+        // Keep the printer's filaments in their slots after a restart, ticked or not.
+        wxGetApp().preset_bundle->install_slot_filaments(*wxGetApp().app_config);
         wxGetApp().get_tab(Preset::TYPE_FILAMENT)->select_preset(wxGetApp().preset_bundle->filament_presets[0]);
         wxGetApp().preset_bundle->export_selections(*wxGetApp().app_config);
         update_dynamic_filament_list();
@@ -7488,7 +7958,9 @@ void Sidebar::enable_purge_mode_btn(bool enable)
     if (!p || !p->m_purge_mode_btn)
         return;
     p->m_purge_mode_btn->Show(enable);
-    wxGetApp().CallAfter([this]() {
+    // Queued on the sidebar, not the app: a project tab whose load fails is destroyed
+    // while its preset loading may still have this call pending.
+    this->CallAfter([this]() {
         p->m_panel_filament_title->Layout();
         this->Layout();
     });
@@ -7527,10 +7999,13 @@ PlaterPresetComboBox* Sidebar::printer_combox()
 
 void Sidebar::show_printer_picker()
 {
+    if (!p->m_panel_printer_title->IsShown()) {
+        select_settings_scope(ProcessSettingsScope::Plate);
+        if (!p->m_panel_printer_title->IsShown()) return;
+    }
     collapse(false);
-    p->m_text_printer_settings->SetLabel(printer_setup_title());
-    p->m_panel_printer_content->Show();
-    p->m_panel_printer_separator->Hide();
+    p->printer_section_expanded = true;
+    p->update_printer_section();
     m_scrolled_sizer->Layout();
     Layout();
     const wxWeakRef<PlaterPresetComboBox> combo(p->combo_printer);
@@ -7733,7 +8208,7 @@ static std::vector<Search::InputInfo> get_search_inputs(ConfigOptionMode mode)
 
 void Sidebar::update_searcher()
 {
-    p->searcher.init(get_search_inputs(m_mode));
+    p->searcher.init(get_search_inputs(wxGetApp().get_mode()));
 }
 
 void Sidebar::update_mode()
@@ -8064,6 +8539,9 @@ struct Plater::priv
     bool                                        m_has_pending_published{false};
     std::vector<std::string>                    m_pending_published_keys;
     std::vector<Slic3r::PublishedMaterialEntry> m_pending_material_keys;
+    // The pending keys come from a file published before per-extruder process keys were exported:
+    // a "key#N" process entry then stands for the whole vector.
+    bool                                        m_pending_published_legacy_process{false};
 
     // Data
     Slic3r::DynamicPrintConfig *config;        // FIXME: leak?
@@ -8098,22 +8576,63 @@ struct Plater::priv
     Camera camera;
     //BBS: partplate related structure
     PartPlateList partplate_list;
+    DynamicPrintConfig copied_print_settings;
+    // Plater's side of the active plate's editing context: the bundle, the
+    // controls that show a loaded setup and printer routing on this computer.
+    struct EditingPort final : PlateEditingPort
+    {
+        explicit EditingPort(priv& p) : p(p) {}
+        PresetBundle& bundle() override { return *wxGetApp().preset_bundle; }
+        const DynamicPrintConfig& applied_config() const override { return *p.config; }
+        bool loading_project() const override;
+        bool can_switch() override;
+        void print_preset_resolved() override;
+        std::string connect(const std::string& destination, DynamicPrintConfig& printer) override;
+        std::optional<std::string> printer_name(const std::string& destination) const override;
+        void select_device(const std::string& device_id, bool control) override;
+        void show(const std::string& destination, const std::string& device_id, bool control) override;
+        void begin_load() override;
+        void end_load(const PlatePrintSetup& setup) override;
+
+        priv& p;
+        bool was_dirty {false};
+    };
+    EditingPort m_editing_port {*this};
+    PlateEditingContext editing {partplate_list, m_editing_port};
     //BBS: add a flag to ignore cancel event
     bool m_ignore_event{false};
     bool m_slice_all{false};
-    bool m_activating_plate_setup{false};
     bool m_is_slicing {false};
     SliceScope m_slice_scope{SliceScope::Plate};
     std::string m_slice_scope_stage_id;
-    PlateSliceBatch m_scope_batch;
-    std::map<std::size_t, PlatePrintSetup> m_scope_setups;
+    // Plater's side of a scoped slice batch. The runner owns its order, job
+    // tokens and stop rules; the port activates plates and owns the worker's
+    // private completion event.
+    struct SliceScopePort final : PlateSliceRunner::Port
+    {
+        explicit SliceScopePort(priv& p) : p(p) {}
+        bool visible() const override;
+        std::string activate(ObjectID plate, bool visible) override;
+        bool reusable(ObjectID plate) const override;
+        bool confirm(ObjectID plate, bool visible) override;
+        std::string start(const PlateSliceRunner::Job& worker, bool force, bool visible) override;
+        void defer(std::function<void()> task) override;
+        void changed() override;
+        void failed(ObjectID plate, PlateSliceRunner::Failure failure, const std::string& message) override;
+        void bind(const PlateSliceRunner::Job& worker);
+        void release();
+
+        priv& p;
+        // Captured when the batch began; a hidden project slices from these.
+        std::map<std::size_t, PlatePrintSetup> setups;
+        wxString title;
+        // Bound to the worker of `job` only.
+        wxEventType finished_event {wxEVT_NULL};
+        PlateSliceRunner::Job job;
+    };
+    SliceScopePort m_slice_port {*this};
+    PlateSliceRunner m_slice_runner {m_slice_port};
     SliceComparisonHistory m_slice_comparisons;
-    bool m_scope_force{false};
-    bool m_scope_switching{false};
-    wxEventType m_scope_finished_event{wxEVT_NULL};
-    uint64_t m_scope_event_generation{0};
-    ObjectID m_scope_event_plate_id;
-    wxString m_scope_batch_title;
     // Missing-plugin set signatures (sorted full refs joined by '\n'), one per notification. They
     // gate plugin-load re-validation and avoid needlessly recreating the notification when the set
     // is unchanged. Whether missing plugins block slicing is derived directly from PluginResolver
@@ -8138,6 +8657,7 @@ struct Plater::priv
 #endif // ENABLE_ENVIRONMENT_MAP
     Mouse3DController mouse3d_controller;
     bool mouse3d_active {false};
+    wxSize suspended_size;
     View3D* view3D;
     // BBS
     //GLToolbar view_toolbar;
@@ -8476,7 +8996,7 @@ struct Plater::priv
         }
     }
     void export_gcode(fs::path output_path, bool output_path_on_removable_media);
-    void export_gcode(fs::path output_path, bool output_path_on_removable_media, PrintHostJob upload_job);
+    bool export_gcode(fs::path output_path, bool output_path_on_removable_media, PrintHostJob upload_job);
 
     void reload_from_disk();
     bool replace_volume_with_stl(int object_idx, int volume_idx, const fs::path& new_path, const std::string& snapshot = "");
@@ -8494,13 +9014,10 @@ struct Plater::priv
     void on_slicing_completed(wxCommandEvent&);
     void on_process_completed(SlicingProcessCompletedEvent&);
     void on_scope_process_completed(SlicingProcessCompletedEvent&);
-    void clear_scope_finished_event();
     std::vector<PlateSliceCandidate> scope_candidates();
+    PlateScope plate_scope(SliceScope scope, const std::string& stage_id);
     std::vector<ObjectID> scope_plate_ids(SliceScope scope, const std::string& stage_id);
     void start_slice_scope(SliceScope scope, const std::string& stage_id, bool force);
-    void advance_scope_batch();
-    void advance_hidden_scope_plate(PartPlate* plate, std::uint64_t generation);
-    void fail_scope_batch(const wxString& reason);
     void on_export_began(wxCommandEvent&);
     void on_export_finished(wxCommandEvent&);
     void on_slicing_began();
@@ -8549,6 +9066,9 @@ struct Plater::priv
     void on_action_print_plate(SimpleEvent&);
     void open_machine_select_dialog(int plate_idx, PrintFromType print_type = PrintFromType::FROM_NORMAL);
     void on_action_print_all(SimpleEvent&);
+    bool m_print_scope_running {false};
+    bool m_print_scope_native_success {false};
+    std::string m_print_scope_sent_device;
     void on_action_export_gcode(SimpleEvent&);
     void on_action_send_gcode(SimpleEvent&);
     void on_action_export_sliced_file(SimpleEvent&);
@@ -8662,8 +9182,9 @@ private:
     void update_sla_scene();
 
     void undo_redo_to(std::vector<UndoRedo::Snapshot>::const_iterator it_snapshot);
+    // `live_setup`: what the bundle held before an FFF jump replaced the stored setups.
     void update_after_undo_redo(const UndoRedo::Snapshot& snapshot, bool temp_snapshot_was_taken = false,
-                                bool activate_setup = false, bool destination_changed = false);
+                                const PlatePrintSetup* live_setup = nullptr);
     void on_action_export_to_sdcard(SimpleEvent&);
     void on_action_export_to_sdcard_all(SimpleEvent&);
     void update_plugin_when_launch(wxCommandEvent& event);
@@ -8783,6 +9304,7 @@ Plater::priv::priv(Plater *q, MainFrame *main_frame)
 
     m_aui_mgr.init(q);
     background_process.set_owner(q);
+    partplate_list.set_editing_context(&editing);
 
     this->q->SetFont(Slic3r::GUI::wxGetApp().normal_font());
 
@@ -8854,7 +9376,7 @@ Plater::priv::priv(Plater *q, MainFrame *main_frame)
     this->q->Bind(wxEVT_TIMER, [this](wxTimerEvent &evt)
     {
         if (&evt.GetTimer() == &this->background_process_timer) {
-            if (!this->suppressed_backround_processing_update && !this->m_scope_batch.running())
+            if (!this->suppressed_backround_processing_update && !this->m_slice_runner.running())
                 this->update_restart_background_process(false, false);
         } else if (&evt.GetTimer() == &this->auto_reslice_timer) {
             this->auto_reslice_timer.Stop();
@@ -9141,7 +9663,7 @@ Plater::priv::priv(Plater *q, MainFrame *main_frame)
         q->Bind(EVT_GLTOOLBAR_SLICE_ALL, &priv::on_action_slice_all, this);
         const auto bind_delivery_action = [this](const wxEventTypeTag<SimpleEvent>& type, void (priv::*action)(SimpleEvent&)) {
             this->q->Bind(type, [this, action](SimpleEvent& event) {
-                if (!m_scope_batch.running()) (this->*action)(event);
+                if (!m_slice_runner.running() && !m_print_scope_running) (this->*action)(event);
             });
         };
         bind_delivery_action(EVT_GLTOOLBAR_PRINT_PLATE, &priv::on_action_print_plate);
@@ -9204,7 +9726,7 @@ Plater::priv::priv(Plater *q, MainFrame *main_frame)
     if (wxGetApp().is_editor()) {
         this->q->Bind(EVT_EJECT_DRIVE_NOTIFICAION_CLICKED, [this](EjectDriveNotificationClickedEvent&) { this->q->eject_drive(); });
         this->q->Bind(EVT_EXPORT_GCODE_NOTIFICAION_CLICKED, [this](ExportGcodeNotificationClickedEvent&) {
-            if (!m_scope_batch.running()) this->q->export_gcode(true);
+            if (!m_slice_runner.running()) this->q->export_gcode(true);
         });
         this->q->Bind(EVT_PRESET_UPDATE_AVAILABLE_CLICKED, [](PresetUpdateAvailableClickedEvent&) {  wxGetApp().get_preset_updater()->on_update_notification_confirm(); });
         this->q->Bind(EVT_PRINTER_CONFIG_UPDATE_AVAILABLE_CLICKED, [](PrinterConfigUpdateAvailableClickedEvent&) {
@@ -9320,10 +9842,10 @@ Plater::priv::priv(Plater *q, MainFrame *main_frame)
 
 Plater::priv::~priv()
 {
-    m_scope_batch.cancel();
-    if (m_scope_finished_event != wxEVT_NULL) {
+    m_slice_runner.cancel();
+    if (m_slice_port.finished_event != wxEVT_NULL) {
         background_process.stop();
-        clear_scope_finished_event();
+        m_slice_port.release();
     }
     if (config != nullptr)
         delete config;
@@ -9898,7 +10420,7 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
     bool dlg_cont = true;
     bool is_user_cancel = false;
     bool translate_old = false;
-    int current_width = 0, current_depth = 0, project_filament_count = 1;
+    int current_width = 0, current_depth = 0;
     double current_height = 0;
 
     if (input_files.empty())
@@ -9980,6 +10502,7 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
     const float LOAD_MODEL_RATIO             = 0.9;
 
     for (size_t i = 0; i < input_files.size(); ++i) {
+        int project_filament_count = 1;
 
 #ifdef _WIN32
         auto path = input_files[i];
@@ -10180,6 +10703,25 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                                 }
                             }
 
+                            auto layout_it = model.model_info->metadata_items.find(ORCA_PUBLISHED_LAYOUT_TAG);
+                            if (layout_it != model.model_info->metadata_items.end()) {
+                                try {
+                                    auto jl = nlohmann::json::parse(layout_it->second);
+                                    PublishedExtruderLayout layout;
+                                    layout.extruder_ids = jl.at("extruder_ids").get<std::vector<int>>();
+                                    layout.variants     = jl.at("variants").get<std::vector<std::string>>();
+                                    published_config.printer_layout = std::move(layout);
+                                    if (jl.contains("print_extruder_ids") && jl.contains("print_variants")) {
+                                        PublishedExtruderLayout print_layout;
+                                        print_layout.extruder_ids = jl.at("print_extruder_ids").get<std::vector<int>>();
+                                        print_layout.variants     = jl.at("print_variants").get<std::vector<std::string>>();
+                                        published_config.print_layout = std::move(print_layout);
+                                    }
+                                } catch (const nlohmann::json::exception&) {
+                                    // Malformed layout: the keys without a parsed layout fall back to the positional import.
+                                }
+                            }
+
                             // Rebuild the published values from the metadata payload: a published
                             // file carries no project_settings.config, so config_loaded is filled
                             // from here; a missing or malformed payload leaves it empty and the
@@ -10199,8 +10741,6 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                         }
                     }
 
-                    // 1. add extruder for prusa model if the number of existing extruders is not enough
-                    // 2. add extruder for BBS or Other model if only import geometry
                     // Review before changing the workspace or loading embedded presets.
                     // Complete Porca plate setups are validated by their strict reader.
                     const bool uses_shared_setup = plate_data.empty() || std::any_of(plate_data.begin(), plate_data.end(),
@@ -10227,6 +10767,129 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                         }
                     }
 
+                    std::string import_project_action = wxGetApp().app_config->get("import_project_action");
+                    LoadType load_type;
+                    if (import_project_action.empty())
+                        load_type = LoadType::Unknown;
+                    else
+                        load_type  = static_cast<LoadType>(std::stoi(import_project_action));
+
+                    // BBS: version check
+                    Semver app_version = *(Semver::parse(SoftFever_VERSION));
+                    const wxString load_3mf_title              = _L("Load 3MF");
+                    const wxString newer_3mf_title             = _L("Newer 3MF version");
+                    const wxString msg_old_orca_geometry       = _L("The 3MF file was generated by an old OrcaSlicer version, loading geometry data only.");
+                    const wxString msg_older_geometry          = _L("The 3MF file was generated by an older version, loading geometry data only.");
+                    const wxString msg_bambu_geometry          = _L("The 3MF file was generated by BambuStudio, loading geometry data only.");
+                    const wxString msg_no_project_settings     = _L("The 3MF file has no project settings that OrcaSlicer can import.");
+                    auto log_and_show_3mf_info = [&](const wxString& text, const wxString& title) {
+                        BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ":" << __LINE__
+                                                << " "
+                                                << boost::format("3MF import message [%1%]: %2% | file: %3%") % into_u8(title) % into_u8(text) % path.string();
+                        show_info(q, text, title);
+                    };
+                    auto skip_project_config = [&](const wxString& geometry_msg) {
+                        BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ":" << __LINE__
+                                                << boost::format(" 3MF project config not loaded, importing geometry only: %1%") % path.string();
+                        load_config = false;
+                        if (!load_model)
+                            log_and_show_3mf_info(msg_no_project_settings, load_3mf_title);
+                        else if (!geometry_msg.empty())
+                            log_and_show_3mf_info(geometry_msg, load_3mf_title);
+                    };
+                    auto migrate_2_3_1_alpha_rotate_template = [&]() {
+                        auto* rotate_template = config_loaded.option<ConfigOptionString>("sparse_infill_rotate_template");
+                        if (rotate_template == nullptr || rotate_template->value.empty())
+                            return;
+                        const auto* pattern_opt = config_loaded.option<ConfigOptionEnum<InfillPattern>>("sparse_infill_pattern");
+                        const auto _sparse_infill_pattern =
+                            pattern_opt != nullptr ? pattern_opt->value : FullPrintConfig::defaults().sparse_infill_pattern.value;
+                        bool is_safe_to_rotate = _sparse_infill_pattern == ipRectilinear || _sparse_infill_pattern == ipLine ||
+                                                 _sparse_infill_pattern == ipZigZag || _sparse_infill_pattern == ipCrossZag ||
+                                                 _sparse_infill_pattern == ipLockedZag;
+                        if (!is_safe_to_rotate) {
+                            wxString msg_text = _(
+                                L("This project was created with an OrcaSlicer 2.3.1-alpha and uses "
+                                  "infill rotation template settings that may not work properly with your current infill pattern. "
+                                  "This could result in weak support or print quality issues."));
+                            msg_text += "\n\n" +
+                                        _(L("Would you like Porca to automatically fix this by clearing the rotation template settings?"));
+                            MessageDialog dialog(wxGetApp().plater(), msg_text, "", wxICON_WARNING | wxYES | wxNO);
+                            dialog.SetButtonLabel(wxID_YES, _L("Yes"));
+                            dialog.SetButtonLabel(wxID_NO, _L("No"));
+                            if (dialog.ShowModal() == wxID_YES) {
+                                rotate_template->value.clear();
+                            }
+                        }
+                    };
+                    // Untagged files up to 2.3.2 may also come from OrcaSlicer, which only started tagging its 3MFs after it.
+                    const bool is_bambu_studio_project = en_3mf_file_type == En3mfType::From_BBS && file_version > Semver(2, 3, 2);
+                    if (en_3mf_file_type == En3mfType::From_Prusa) {
+                        // do not reset the model config
+                        skip_project_config(load_type != LoadType::LoadGeometry ? _L("PrusaSlicer print settings cannot be imported. Your current printer and settings will be used.") : wxString());
+                    }
+                    else if (en_3mf_file_type == En3mfType::From_Orca) {
+                        // OrcaSlicer file (has OrcaSlicer tag) - compare file_version with SoftFever_VERSION
+                        if (load_config && !config_loaded.empty() && (file_version < app_version) && file_version == Semver("2.3.1-alpha")) {
+                            migrate_2_3_1_alpha_rotate_template();
+                        } else if (load_config && (file_version > app_version)) {
+                            if (config_substitutions.unrecogized_keys.size() > 0) {
+                                wxString text  = wxString::Format(_L("The 3MF file version %s is newer than %s's version %s, found the following unrecognized keys:"),
+                                                                 file_version.to_string_sf(), std::string(SLIC3R_APP_FULL_NAME), app_version.to_string_sf());
+                                text += "\n" + from_u8(boost::algorithm::join(config_substitutions.unrecogized_keys, ", ")) + "\n\n";
+                                text += _L("You should update your software.\n");
+                                log_and_show_3mf_info(text, newer_3mf_title);
+                            }
+                            else {
+                                //if the minor version is not matched
+                                if (file_version.min() != app_version.min()) {
+                                    wxString text  = wxString::Format(_L("The 3MF file version %s is newer than %s's version %s, we suggest to upgrade your software."),
+                                                     file_version.to_string_sf(), std::string(SLIC3R_APP_FULL_NAME), app_version.to_string_sf());
+                                    text += "\n";
+                                    log_and_show_3mf_info(text, newer_3mf_title);
+                                }
+                            }
+                            if (config_loaded.empty())
+                                skip_project_config(wxString());
+                        }
+                        else if (load_config && config_loaded.empty()) {
+                            skip_project_config(file_version < app_version ? msg_old_orca_geometry : wxString());
+                        }
+                    }
+                    else if (en_3mf_file_type == En3mfType::From_BBS) {
+                        // No OrcaSlicer tag - check Bambu/Application version
+                        if (!is_bambu_studio_project) {
+                            // Compatible old version (before OrcaSlicer tagging was introduced after 2.3.2).
+                            // Any version prior or equal to 2.3.2 is older than the current one, no version warnings needed.
+                            // Still apply migration fixes for known old versions.
+                            if (load_config && !config_loaded.empty() && (file_version == Semver("2.3.1-alpha"))) {
+                                migrate_2_3_1_alpha_rotate_template();
+                            }
+                            else if (load_config && config_loaded.empty()) {
+                                skip_project_config(msg_older_geometry);
+                            }
+                        } else {
+                            // BambuStudio project (version > 2.3.2 without OrcaSlicer tag)
+                            if (load_config && config_loaded.empty()) {
+                                skip_project_config(msg_bambu_geometry);
+                            }
+                            else if (load_config) {
+                                // Logged, not shown: it is the same for every BambuStudio project and needs no action.
+                                const std::string unrecognized = boost::algorithm::join(config_substitutions.unrecogized_keys, ", ");
+                                BOOST_LOG_TRIVIAL(info) << "BambuStudio " << file_version.to_string() << " project " << path.string()
+                                                        << ", unrecognized settings: " << (unrecognized.empty() ? "none" : unrecognized);
+                            }
+                        }
+                    }
+                    else if (en_3mf_file_type == En3mfType::From_Other) {
+                        // Generic CAD/other 3MF without slicer metadata: import geometry silently.
+                        if (load_config && config_loaded.empty()) {
+                            skip_project_config(wxString());
+                        }
+                    }
+
+                    // 1. add extruder for prusa model if the number of existing extruders is not enough
+                    // 2. add extruder for BBS or Other model if only import geometry, by choice or by the checks above
                     if (en_3mf_file_type == En3mfType::From_Prusa || (load_model && !load_config)) {
                         std::set<int> extruderIds;
                         for (ModelObject *o : model.objects) {
@@ -10250,168 +10913,6 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                         wxGetApp().get_tab(Preset::TYPE_PRINT)->update();
                     }
 
-                    std::string import_project_action = wxGetApp().app_config->get("import_project_action");
-                    LoadType load_type;
-                    if (import_project_action.empty())
-                        load_type = LoadType::Unknown;
-                    else
-                        load_type  = static_cast<LoadType>(std::stoi(import_project_action));
-
-                    // BBS: version check
-                    Semver app_version = *(Semver::parse(SoftFever_VERSION));
-                    const wxString load_3mf_title              = _L("Load 3MF");
-                    const wxString newer_3mf_title             = _L("Newer 3MF version");
-                    const wxString msg_unsupported_geometry    = _L("The 3MF is not supported by Porca, loading geometry data only.");
-                    const wxString msg_old_orca_geometry       = _L("The 3MF file was generated by an old OrcaSlicer version, loading geometry data only.");
-                    const wxString msg_older_geometry          = _L("The 3MF file was generated by an older version, loading geometry data only.");
-                    const wxString msg_bambu_geometry          = _L("The 3MF file was generated by BambuStudio, loading geometry data only.");
-                    auto log_and_show_3mf_info = [&](const wxString& text, const wxString& title) {
-                        BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ":" << __LINE__
-                                                << " "
-                                                << boost::format("3MF import message [%1%]: %2% | file: %3%") % into_u8(title) % into_u8(text) % path.string();
-                        show_info(q, text, title);
-                    };
-                    // Untagged files up to 2.3.2 may also come from OrcaSlicer, which only started tagging its 3MFs after it.
-                    const bool is_bambu_studio_project = en_3mf_file_type == En3mfType::From_BBS && file_version > Semver(2, 3, 2);
-                    if (en_3mf_file_type == En3mfType::From_Prusa) {
-                        // do not reset the model config
-                        load_config = false;
-                        if (load_type != LoadType::LoadGeometry)
-                            log_and_show_3mf_info(_L("PrusaSlicer print settings cannot be imported. Your current printer and settings will be used."), load_3mf_title);
-                    }
-                    else if (en_3mf_file_type == En3mfType::From_Orca) {
-                        // OrcaSlicer file (has OrcaSlicer tag) - compare file_version with SoftFever_VERSION
-                        // Migration fix for OrcaSlicer 2.3.1-alpha sparse infill rotation template
-                        if (load_config && (file_version < app_version) && file_version == Semver("2.3.1-alpha")) {
-                            if (!config_loaded.opt_string("sparse_infill_rotate_template").empty()) {
-                                const auto _sparse_infill_pattern =
-                                    config_loaded.option<ConfigOptionEnum<InfillPattern>>("sparse_infill_pattern")->value;
-                                bool is_safe_to_rotate = _sparse_infill_pattern == ipRectilinear || _sparse_infill_pattern == ipLine ||
-                                                         _sparse_infill_pattern == ipZigZag || _sparse_infill_pattern == ipCrossZag ||
-                                                         _sparse_infill_pattern == ipLockedZag;
-                                if (!is_safe_to_rotate) {
-                                    wxString msg_text = _(
-                                        L("This project was created with an OrcaSlicer 2.3.1-alpha and uses "
-                                          "infill rotation template settings that may not work properly with your current infill pattern. "
-                                          "This could result in weak support or print quality issues."));
-                                    msg_text += "\n\n" +
-                                                _(L("Would you like Porca to automatically fix this by clearing the rotation template settings?"));
-                                    MessageDialog dialog(wxGetApp().plater(), msg_text, "", wxICON_WARNING | wxYES | wxNO);
-                                    dialog.SetButtonLabel(wxID_YES, _L("Yes"));
-                                    dialog.SetButtonLabel(wxID_NO, _L("No"));
-                                    if (dialog.ShowModal() == wxID_YES) {
-                                        config_loaded.opt_string("sparse_infill_rotate_template") = "";
-                                    }
-                                }
-                            }
-                        } else if (load_config && (file_version > app_version)) {
-                            if (config_substitutions.unrecogized_keys.size() > 0) {
-                                wxString text  = wxString::Format(_L("The 3MF file version %s is newer than %s's version %s, found the following unrecognized keys:"),
-                                                                 file_version.to_string_sf(), std::string(SLIC3R_APP_FULL_NAME), app_version.to_string_sf());
-                                text += "\n" + from_u8(boost::algorithm::join(config_substitutions.unrecogized_keys, ", ")) + "\n\n";
-                                text += _L("You should update your software.\n");
-                                log_and_show_3mf_info(text, newer_3mf_title);
-                            }
-                            else {
-                                //if the minor version is not matched
-                                if (file_version.min() != app_version.min()) {
-                                    wxString text  = wxString::Format(_L("The 3MF file version %s is newer than %s's version %s, we suggest to upgrade your software."),
-                                                     file_version.to_string_sf(), std::string(SLIC3R_APP_FULL_NAME), app_version.to_string_sf());
-                                    text += "\n";
-                                    log_and_show_3mf_info(text, newer_3mf_title);
-                                }
-                            }
-                        }
-                        else if (load_config && config_loaded.empty()) {
-                            load_config = false;
-                            log_and_show_3mf_info(msg_old_orca_geometry, load_3mf_title);
-                        }
-                    }
-                    else if (en_3mf_file_type == En3mfType::From_BBS) {
-                        // No OrcaSlicer tag - check Bambu/Application version
-                        if (!is_bambu_studio_project) {
-                            // Compatible old version (before OrcaSlicer tagging was introduced after 2.3.2).
-                            // Any version prior or equal to 2.3.2 is older than the current one, no version warnings needed.
-                            // Still apply migration fixes for known old versions.
-                            if (load_config && (file_version == Semver("2.3.1-alpha"))) {
-                                if (!config_loaded.opt_string("sparse_infill_rotate_template").empty()) {
-                                    const auto _sparse_infill_pattern =
-                                        config_loaded.option<ConfigOptionEnum<InfillPattern>>("sparse_infill_pattern")->value;
-                                    bool is_safe_to_rotate = _sparse_infill_pattern == ipRectilinear || _sparse_infill_pattern == ipLine ||
-                                                             _sparse_infill_pattern == ipZigZag || _sparse_infill_pattern == ipCrossZag ||
-                                                             _sparse_infill_pattern == ipLockedZag;
-                                    if (!is_safe_to_rotate) {
-                                        wxString msg_text = _(
-                                            L("This project was created with an OrcaSlicer 2.3.1-alpha and uses "
-                                              "infill rotation template settings that may not work properly with your current infill pattern. "
-                                              "This could result in weak support or print quality issues."));
-                                        msg_text += "\n\n" +
-                                                    _(L("Would you like Porca to automatically fix this by clearing the rotation template settings?"));
-                                        MessageDialog dialog(wxGetApp().plater(), msg_text, "", wxICON_WARNING | wxYES | wxNO);
-                                        dialog.SetButtonLabel(wxID_YES, _L("Yes"));
-                                        dialog.SetButtonLabel(wxID_NO, _L("No"));
-                                        if (dialog.ShowModal() == wxID_YES) {
-                                            config_loaded.opt_string("sparse_infill_rotate_template") = "";
-                                        }
-                                    }
-                                }
-                            }
-                            else if (load_config && config_loaded.empty()) {
-                                load_config = false;
-                                log_and_show_3mf_info(msg_older_geometry, load_3mf_title);
-                            }
-                        } else {
-                            // BambuStudio project (version > 2.3.2 without OrcaSlicer tag)
-                            if (load_config && config_loaded.empty()) {
-                                load_config = false;
-                                log_and_show_3mf_info(msg_bambu_geometry, load_3mf_title);
-                            }
-                            else if (load_config) {
-                                // Logged, not shown: it is the same for every BambuStudio project and needs no action.
-                                const std::string unrecognized = boost::algorithm::join(config_substitutions.unrecogized_keys, ", ");
-                                BOOST_LOG_TRIVIAL(info) << "BambuStudio " << file_version.to_string() << " project " << path.string()
-                                                        << ", unrecognized settings: " << (unrecognized.empty() ? "none" : unrecognized);
-                            }
-                        }
-                    }
-                    else if (en_3mf_file_type == En3mfType::From_Other) {
-                        // Generic CAD/other 3MF without slicer metadata: import geometry silently.
-                        if (load_config && config_loaded.empty()) {
-                            BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ":" << __LINE__
-                                                    << " "
-                                                    << boost::format("3MF has no slicer metadata/project config, importing geometry only: %1%") % path.string();
-                            load_config = false;
-                        }
-                    }
-                    else if (load_config && config_loaded.empty()) {
-                        load_config = false;
-                        log_and_show_3mf_info(msg_old_orca_geometry, load_3mf_title);
-                    }
-                    else if (!load_config) {
-                        // reset config except color
-                        for (ModelObject *model_object : model.objects) {
-                            bool has_extruder = model_object->config.has("extruder");
-                            int  extruder_id  = -1;
-                            // save the extruder information before reset
-                            if (has_extruder) { extruder_id = model_object->config.extruder(); }
-
-                            model_object->config.reset();
-
-                            // restore the extruder after reset
-                            if (has_extruder) { model_object->config.set("extruder", extruder_id); }
-
-                            // Is there any modifier or advanced config data?
-                            for (ModelVolume *model_volume : model_object->volumes) {
-                                has_extruder = model_volume->config.has("extruder");
-                                if (has_extruder) { extruder_id = model_volume->config.extruder(); }
-
-                                model_volume->config.reset();
-
-                                if (has_extruder) { model_volume->config.set("extruder", extruder_id); }
-                            }
-                        }
-                    }
-
                     // ORCA: legacy feature-filament default migration (1 -> 0) is now handled
                     // uniformly in PrintConfigDef::handle_legacy() via the old->new key rename
                     // (wall_filament -> wall_filament_id, etc.), which also covers saved presets.
@@ -10426,6 +10927,7 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                         if (!recovered.empty()) {
                             auto current_setup = partplate_list.get_curr_plate()->print_setup();
                             current_setup.capture(*wxGetApp().preset_bundle);
+                            current_setup = partplate_list.process().derive({JobSetupSource::Kind::Copy, std::move(current_setup)});
                             for (auto& plate : recovered) {
                                 plate.print_setup = current_setup;
                                 plate_data.push_back(new PlateData(plate));
@@ -10457,8 +10959,10 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                                 //set the size back
                                 partplate_list.reset_size(current_width + Bed3D::Axes::DefaultTipRadius, current_depth + Bed3D::Axes::DefaultTipRadius, current_height, false);
                             }
-                            project_filament_count = recovered_prusa_layout ? wxGetApp().preset_bundle->filament_presets.size() :
-                                config_loaded.option<ConfigOptionStrings>("filament_colour")->size();
+                            if (recovered_prusa_layout)
+                                project_filament_count = wxGetApp().preset_bundle->filament_presets.size();
+                            else if (const auto* colours = config_loaded.option<ConfigOptionStrings>("filament_colour"))
+                                project_filament_count = colours->size();
                             loaded_plate_setups = loaded_plate_setups || std::any_of(plate_data.begin(), plate_data.end(),
                                 [](const auto* plate) { return plate && !plate->print_setup.empty(); });
                             remember_plate_placements(plate_data, recovered_prusa_layout ? nullptr : &config_loaded);
@@ -10506,21 +11010,8 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                         config.apply(static_cast<const ConfigBase &>(FullPrintConfig::defaults()));
                         // and place the loaded config over the base.
                         config += std::move(config_loaded);
-                        std::map<std::string, std::string> validity = config.validate();
-                        if (!validity.empty()) {
-                            BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ":" << __LINE__ << " " << boost::format("Param values in 3mf error: ");
-                            for (std::map<std::string, std::string>::iterator it=validity.begin(); it!=validity.end(); ++it)
-                                BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ":" << __LINE__ << " " << boost::format("%1%: %2%")%it->first %it->second;
-                            //
-                            NotificationManager *notify_manager = q->get_notification_manager();
-                            std::string error_message = _u8L("Invalid values found in the 3MF:");
-                            error_message += "\n";
-                            for (std::map<std::string, std::string>::iterator it=validity.begin(); it!=validity.end(); ++it)
-                                error_message += "-" + it->first + ": " + it->second + "\n";
-                            error_message += "\n";
-                            error_message += _u8L("Please correct them in the Param tabs");
-                            notify_manager->bbl_show_3mf_warn_notification(error_message);
-                        }
+                        // Importing plates shows the same warnings.
+                        warn_about_project_settings(*q, filename.string(), config, !published_config.published, false);
                     }
                     // BambuStudio projects routinely carry values Orca replaces; log them rather than showing a dialog on every open.
                     if (is_bambu_studio_project || reviewed_project_settings)
@@ -10550,6 +11041,7 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                     this->model.model_info->metadata_items.erase(ORCA_PUBLISHED_KEYS_TAG);
                     this->model.model_info->metadata_items.erase(ORCA_PUBLISHED_MATERIAL_TAG);
                     this->model.model_info->metadata_items.erase(ORCA_PUBLISHED_CONFIG_TAG);
+                    this->model.model_info->metadata_items.erase(ORCA_PUBLISHED_LAYOUT_TAG);
                 }
 
                 if (load_config) {
@@ -10606,40 +11098,6 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                                     diff_filament_settings   = Slic3r::escape_strings_cstyle(diff_filament_keys);
                                     diff_settings[index + 1] = diff_filament_settings;
                                 }
-                            }
-                        }
-
-                        auto choise = wxGetApp().app_config->get("no_warn_when_modified_gcodes");
-                        if (!published_config.published && (choise.empty() || choise != "true")) {
-                            // BBS: first validate the printer
-                            // validate the system profiles
-                            std::set<std::string> modified_gcodes;
-                            int validated = preset_bundle->validate_presets(filename.string(), config, modified_gcodes);
-                            if (validated == VALIDATE_PRESETS_MODIFIED_GCODES) {
-                                std::string warning_message;
-                                warning_message += "\n";
-                                for (std::set<std::string>::iterator it=modified_gcodes.begin(); it!=modified_gcodes.end(); ++it)
-                                    warning_message += "-" + *it + "\n";
-                                warning_message += "\n";
-                                //show_info(q, _L("The 3MF has the following modified G-code in filament or printer presets:") + warning_message + _L("Please confirm that all modified G-code is safe to prevent any damage to the machine!"), _L("Modified G-code"));
-                                MessageDialog dlg(q, _L("The 3MF has the following modified G-code in filament or printer presets:") + warning_message + _L("Please confirm that all modified G-code is safe to prevent any damage to the machine!"), _L("Modified G-code"));
-                                dlg.show_dsa_button();
-                                auto  res = dlg.ShowModal();
-                                if (dlg.get_checkbox_state())
-                                    wxGetApp().app_config->set("no_warn_when_modified_gcodes", "true");
-                            }
-                            else if ((validated == VALIDATE_PRESETS_PRINTER_NOT_FOUND) || (validated == VALIDATE_PRESETS_FILAMENTS_NOT_FOUND)) {
-                                std::string warning_message;
-                                warning_message += "\n";
-                                for (std::set<std::string>::iterator it=modified_gcodes.begin(); it!=modified_gcodes.end(); ++it)
-                                    warning_message += "-" + *it + "\n";
-                                warning_message += "\n";
-                                //show_info(q, _L("The 3MF has the following customized filament or printer presets:") + warning_message + _L("Please confirm that the G-code within these presets is safe to prevent any damage to the machine!"), _L("Customized Preset"));
-                                MessageDialog dlg(q, _L("The 3MF has the following customized filament or printer presets:") + from_u8(warning_message)+ _L("Please confirm that the G-code within these presets is safe to prevent any damage to the machine!"), _L("Customized Preset"));
-                                dlg.show_dsa_button();
-                                auto  res = dlg.ShowModal();
-                                if (dlg.get_checkbox_state())
-                                    wxGetApp().app_config->set("no_warn_when_modified_gcodes", "true");
                             }
                         }
 
@@ -10706,6 +11164,7 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                                 this->m_has_pending_published = true;
                                 this->m_pending_published_keys = published_config.published_keys;
                                 this->m_pending_material_keys  = published_config.material_keys;
+                                this->m_pending_published_legacy_process = published_config.print_layout.extruder_ids.empty();
                             }
 
                             ConfigOption* bed_type_opt = preset_bundle->project_config.option("curr_bed_type");
@@ -10844,7 +11303,7 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                             if (!isUtf8StepFile) {
                                 const auto no_warn = wxGetApp().app_config->get_bool("step_not_utf8_no_warn");
                                 if (!no_warn) {
-                                    MessageDialog dlg(nullptr, _L("Component name(s) inside step file not in UTF-8 format!") + "\n\n" + _L("Because of unsupported text encoding, garbage characters may appear!"),
+                                    MessageDialog dlg(nullptr, _L("Component name(s) inside STEP file not in UTF-8 format!") + "\n\n" + _L("Because of unsupported text encoding, garbage characters may appear!"),
                                                       wxString(SLIC3R_APP_FULL_NAME " - ") + _L("Attention!"), wxOK | wxICON_INFORMATION);
                                     dlg.show_dsa_button(_L("Remember my choice."));
                                     dlg.ShowModal();
@@ -10910,7 +11369,7 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                     remember_plate_placements(plate_data, nullptr);
                     partplate_list.load_from_3mf_structure(plate_data, project_filament_count);
                     partplate_list.update_slice_context_to_current_plate(background_process);
-                    q->activate_plate_setup();
+                    editing.load();
                     this->preview->update_gcode_result(partplate_list.get_current_slice_result());
                     release_PlateData_list(plate_data);
                     sidebar->obj_list()->reload_all_plates();
@@ -10927,7 +11386,7 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                     for (unsigned int i = 0; i < project_presets.size(); i++) { delete project_presets[i]; }
                     project_presets.clear();
                 }
-                q->activate_plate_setup();
+                editing.load();
             }
             if (load_model && (load_config || recovered_prusa_layout) && printer_technology == ptFFF) {
                 // Preset loading may resize every bed. Move the imported model only
@@ -11010,7 +11469,7 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
             }
 
              if (!is_project_file && !recovered_prusa_layout && model.looks_like_multipart_object()) {
-               MessageDialog msg_dlg(q, _L("This file contains several objects positioned at multiple heights.\nInstead of considering them as multiple objects, should \nthe file be loaded as a single object with multiple parts\?") + "\n",
+               MessageDialog msg_dlg(q, _L("This file contains several objects positioned at multiple heights.\nInstead of considering them as multiple objects, should the file be loaded as a single object with multiple parts\?") + "\n",
                     _L("Multi-part object detected"), wxICON_WARNING | wxYES | wxNO);
                 if (msg_dlg.ShowModal() == wxID_YES) {
                     model.convert_multipart_object(filaments_cnt);
@@ -11182,7 +11641,7 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
 
     // A retained monitor is not the destination of an imported independent job.
     if (may_sync_connected_printer_after_project_load(load_config, partplate_list.independent_setups(),
-                                                     scanned_printer_control_config() != nullptr)) {
+                                                     printer_control_target().inspecting())) {
         DeviceManager *dev = Slic3r::GUI::wxGetApp().getDeviceManager();
         if (dev) {
             MachineObject *obj = dev->get_selected_machine();
@@ -11892,7 +12351,7 @@ void Plater::priv::delete_all_objects_from_model()
 void Plater::priv::reset(bool apply_presets_change, bool reload_presets)
 {
     q->cancel_slice_batch();
-    m_scope_batch.cancel();
+    m_slice_runner.cancel();
     m_slice_comparisons.clear();
     m_slice_scope = SliceScope::Plate;
     m_slice_scope_stage_id.clear();
@@ -11916,6 +12375,7 @@ void Plater::priv::reset(bool apply_presets_change, bool reload_presets)
     m_has_pending_published   = false;
     m_pending_published_keys.clear();
     m_pending_material_keys.clear();
+    m_pending_published_legacy_process = false;
 
     set_project_filename("");
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << __LINE__ << " call set_project_filename: empty";
@@ -11950,13 +12410,6 @@ void Plater::priv::reset(bool apply_presets_change, bool reload_presets)
     // clear_objects() only drops the ModelObjects; the CAD recipe is Model-level state and would
     // otherwise be written into every project saved for the rest of the session.
     model.cad_recipe.clear();
-#ifdef SLIC3R_CAD
-    // Same reason, one level up: the Design tab keeps the editable document, not the Model, so
-    // clearing the recipe alone leaves the tab showing the previous project's feature tree —
-    // and its next edit syncs that tree straight back into the new project.
-    if (DesignPanel* design = DesignPanel::if_built())
-        design->clear_document();
-#endif
     assemble_view->get_canvas3d()->reset_explosion_ratio();
     update();
 
@@ -11966,6 +12419,17 @@ void Plater::priv::reset(bool apply_presets_change, bool reload_presets)
         sidebar->obj_list()->delete_all_objects_from_list();
         object_list_changed();
     }
+
+#ifdef SLIC3R_CAD
+    // Same reason as the recipe, one level up: the Design tab keeps the editable document, not
+    // the Model, so clearing the recipe alone leaves the tab showing the previous project's
+    // feature tree — and its next edit syncs that tree straight back into the new project.
+    // It runs only once the scene is rebuilt: clearing hands the keyboard to the Design canvas,
+    // and when the app has no focus that activates the main window, whose 3D view repaints on
+    // the spot. Before update() that repaint picks against the plates reinit() deleted.
+    if (DesignPanel* design = DesignPanel::if_built())
+        design->clear_document();
+#endif
 
     project.reset();
 
@@ -12186,18 +12650,19 @@ void Plater::priv::scale_selection_to_fit_print_volume()
 
 void Plater::priv::schedule_background_process()
 {
+    if (m_print_scope_running) return;
     if (!q->is_active_project()) return;
     if (main_frame->m_project_tabs && main_frame->m_project_tabs->changing()) return;
     delayed_error_message.clear();
     // Trigger the timer event after 0.5s
-    if (!m_scope_batch.running()) this->background_process_timer.Start(500, wxTIMER_ONE_SHOT);
+    if (!m_slice_runner.running()) this->background_process_timer.Start(500, wxTIMER_ONE_SHOT);
     // Notify the Canvas3D that something has changed, so it may invalidate some of the layer editing stuff.
     this->view3D->get_canvas3d()->set_config(this->config);
 }
 
 void Plater::priv::schedule_auto_reslice_if_needed()
 {
-    if (m_scope_batch.running()) return;
+    if (m_slice_runner.running() || m_print_scope_running) return;
     AppConfig* cfg = wxGetApp().app_config;
     if (cfg == nullptr || !cfg->get_bool("auto_slice_after_change"))
         return;
@@ -12232,13 +12697,14 @@ void Plater::priv::schedule_auto_reslice_if_needed()
 
     auto_reslice_pending = true;
     auto_reslice_timer.Stop();
-    wxGetApp().CallAfter([this]() { this->trigger_auto_reslice_now(); });
+    // Queued on this project's plater so a closed project tab discards it.
+    q->CallAfter([this]() { this->trigger_auto_reslice_now(); });
 }
 
 void Plater::priv::trigger_auto_reslice_now()
 {
     this->auto_reslice_pending = false;
-    if (m_scope_batch.running()) return;
+    if (m_slice_runner.running()) return;
 
     AppConfig* cfg = wxGetApp().app_config;
     if (cfg == nullptr || !cfg->get_bool("auto_slice_after_change"))
@@ -12795,16 +13261,16 @@ void Plater::priv::export_gcode(fs::path output_path, bool output_path_on_remova
     this->background_process.set_task(PrintBase::TaskParams());
     this->restart_background_process(priv::UPDATE_BACKGROUND_PROCESS_FORCE_EXPORT);
 }
-void Plater::priv::export_gcode(fs::path output_path, bool output_path_on_removable_media, PrintHostJob upload_job)
+bool Plater::priv::export_gcode(fs::path output_path, bool output_path_on_removable_media, PrintHostJob upload_job)
 {
-    wxCHECK_RET(!(output_path.empty() && upload_job.empty()), "export_gcode: output_path and upload_job empty");
+    if (output_path.empty() && upload_job.empty()) return false;
 
     if (model.objects.empty())
-        return;
+        return false;
 
     if (background_process.is_export_scheduled()) {
         GUI::show_error(q, _L("Another export job is running."));
-        return;
+        return false;
     }
 
     // bitmask of UpdateBackgroundProcessReturnState
@@ -12813,7 +13279,7 @@ void Plater::priv::export_gcode(fs::path output_path, bool output_path_on_remova
         view3D->reload_scene(false);
 
     if ((state & priv::UPDATE_BACKGROUND_PROCESS_INVALID) != 0)
-        return;
+        return false;
 
     show_warning_dialog = true;
     if (! output_path.empty()) {
@@ -12825,7 +13291,9 @@ void Plater::priv::export_gcode(fs::path output_path, bool output_path_on_remova
 
     // If the SLA processing of just a single object's supports is running, restart slicing for the whole object.
     this->background_process.set_task(PrintBase::TaskParams());
-    this->restart_background_process(priv::UPDATE_BACKGROUND_PROCESS_FORCE_EXPORT);
+    if (restart_background_process(priv::UPDATE_BACKGROUND_PROCESS_FORCE_EXPORT)) return true;
+    background_process.reset_export();
+    return false;
 }
 unsigned int Plater::priv::update_restart_background_process(bool force_update_scene, bool force_update_preview)
 {
@@ -14440,7 +14908,7 @@ void Plater::priv::on_process_completed(SlicingProcessCompletedEvent &evt)
 {
     // A legacy completion queued before this batch does not belong to its
     // worker. Scoped completions arrive through their unique registered type.
-    if (m_scope_batch.running() && evt.GetEventType() == EVT_PROCESS_COMPLETED) return;
+    if (m_slice_runner.running() && evt.GetEventType() == EVT_PROCESS_COMPLETED) return;
     if (!q->is_active_project()) {
         background_process.stop();
         background_process.reset_export();
@@ -14494,9 +14962,9 @@ void Plater::priv::on_process_completed(SlicingProcessCompletedEvent &evt)
     std::string lifecycle_error_msg;
     if (evt.error()) {
         auto message = evt.format_error_message();
-        if (m_scope_batch.running()) {
+        if (m_slice_runner.running()) {
             const auto* plate = background_process.get_current_plate();
-            if (plate && plate->id() == m_scope_batch.current()) {
+            if (plate && plate->id() == m_slice_runner.batch().current()) {
                 const wxString name = plate->get_plate_name().empty() ? _L("Untitled") : from_u8(plate->get_plate_name());
                 message.first = into_u8(format_wxstr(_L("Plate %1% (%2%): %3%"),
                     partplate_list.get_curr_plate_index() + 1, name, from_u8(message.first)));
@@ -14559,8 +15027,12 @@ void Plater::priv::on_process_completed(SlicingProcessCompletedEvent &evt)
     }
 
     //BBS: set the current plater's slice result to valid
-    if (!this->background_process.empty())
-        this->background_process.get_current_plate()->update_slice_result_valid_state(evt.success());
+    // A failed export or upload keeps a complete FFF slice valid, so Print and Export can be run again.
+    if (!this->background_process.empty()) {
+        const bool slice_valid = evt.success() ||
+                                 (evt.export_failed() && printer_technology == ptFFF && this->background_process.finished());
+        this->background_process.get_current_plate()->update_slice_result_valid_state(slice_valid);
+    }
 
     if (evt.success() && !has_error && printer_technology == ptFFF)
         q->remember_slice_for_comparison(true);
@@ -14981,7 +15453,7 @@ void Plater::priv::on_action_print_plate(SimpleEvent&)
 void Plater::priv::open_machine_select_dialog(int plate_idx, PrintFromType print_type)
 {
     const auto& config = wxGetApp().preset_bundle->printers.get_edited_preset().config;
-    if (print_type == PrintFromType::FROM_NORMAL && Moonraker::is_snapmaker_u1_config(config) && !config.opt_string("print_host").empty()) {
+    if (print_type == PrintFromType::FROM_NORMAL && is_snapmaker_u1_printer(config) && !config.opt_string("print_host").empty()) {
         q->send_gcode_legacy(plate_idx, nullptr);
         return;
     }
@@ -14989,7 +15461,10 @@ void Plater::priv::open_machine_select_dialog(int plate_idx, PrintFromType print
     if (!m_select_machine_dlg)
         m_select_machine_dlg = new SelectMachineDialog(q);
     m_select_machine_dlg->set_print_type(print_type);
-    m_select_machine_dlg->prepare(plate_idx);
+    // Porca: a plate with a printer is sent only to that printer.
+    const PartPlate* plate = print_type == PrintFromType::FROM_NORMAL && plate_idx >= 0 && partplate_list.independent_setups()
+        ? partplate_list.get_plate(plate_idx) : nullptr;
+    m_select_machine_dlg->prepare(plate_idx, plate ? saved_printer_send_target(plate->print_setup().destination) : PlateSendTarget{});
     m_select_machine_dlg->ShowModal();
 }
 
@@ -15029,7 +15504,8 @@ void Plater::priv::on_tab_selection_changing(wxBookCtrlEvent& e)
     const wxString new_name = main_frame->m_tabpanel->GetPageName(new_sel);
     sidebar_layout.show = new_name == TAB_ID_PREPARE || new_name == TAB_ID_PREVIEW;
     update_sidebar();
-    if (wxGetApp().app_config->get_bool("independent_plate_setups") && new_name == TAB_ID_MONITOR) {
+    if (new_name == saved_printer_fleet_tab ||
+        (wxGetApp().app_config->get_bool("independent_plate_setups") && new_name == TAB_ID_MONITOR)) {
         // The saved-device list and its independent LAN checks do not need
         // Bambu's plug-in; only the legacy printer control page does.
         e.Skip();
@@ -15079,7 +15555,7 @@ int Plater::priv::update_print_required_data(Slic3r::DynamicPrintConfig config, 
 void Plater::priv::on_action_send_to_printer(bool isall)
 {
     const auto& config = wxGetApp().preset_bundle->printers.get_edited_preset().config;
-    if (Moonraker::is_snapmaker_u1_config(config) && !config.opt_string("print_host").empty()) {
+    if (is_snapmaker_u1_printer(config) && !config.opt_string("print_host").empty()) {
         q->send_gcode_legacy(isall ? PLATE_ALL_IDX : partplate_list.get_curr_plate_index(), nullptr);
         return;
     }
@@ -15106,6 +15582,10 @@ void Plater::priv::on_action_select_sliced_plate(wxCommandEvent &evt)
 
 void Plater::priv::on_action_print_all(SimpleEvent&)
 {
+    if (partplate_list.independent_setups() && !q->only_gcode_mode()) {
+        q->print_scope(SliceScope::Project);
+        return;
+    }
     if (q != nullptr) {
         BOOST_LOG_TRIVIAL(debug) << __FUNCTION__ << ":received print all event\n" ;
     }
@@ -15499,8 +15979,28 @@ void Plater::priv::on_plate_right_click(RBtnPlateEvent& evt)
             if (weak && !weak->IsBeingDeleted()) weak->arrange_workspace_plates();
         });
     };
+    wxMenuItem* done = nullptr;
     wxMenuItem* arrange = nullptr;
+    wxMenuItem* copy = nullptr;
+    wxMenuItem* paste = nullptr;
+    wxMenuItem* settings_separator = nullptr;
+    int settings_action = wxID_NONE;
+    const auto choose_settings_action = [&settings_action](wxCommandEvent& event) { settings_action = event.GetId(); };
+    const auto can_edit = [&] {
+        return evt.data.second / PartPlate::GRABBER_COUNT == partplate_list.get_curr_plate_index() &&
+            partplate_list.independent_setups() && !q->only_gcode_mode() && !q->using_exported_file() &&
+            !q->editing().paused() && !q->slice_batch_running() &&
+            !q->is_background_process_slicing() && !q->is_export_gcode_scheduled() &&
+            sidebar->settings_scope() != ProcessSettingsScope::Batch;
+    };
     if (partplate_list.independent_setups()) {
+        copy = menu->Insert(0, wxID_ANY, _L("Copy print settings"));
+        paste = menu->Insert(1, wxID_ANY, _L("Apply copied print settings"));
+        settings_separator = menu->InsertSeparator(2);
+        copy->Enable(can_edit());
+        paste->Enable(can_edit() && !copied_print_settings.empty() && !partplate_list.get_curr_plate()->is_locked());
+        menu->Bind(wxEVT_MENU, choose_settings_action, copy->GetId());
+        menu->Bind(wxEVT_MENU, choose_settings_action, paste->GetId());
         arrange = menu->Append(wxID_ANY, _L("Arrange plates"), _L("Bring movable plates together"));
         menu->Bind(wxEVT_MENU, arrange_action, arrange->GetId());
         append_menu_item(stages_menu, wxID_ANY, _L("No stage"), "",
@@ -15510,6 +16010,15 @@ void Plater::priv::on_plate_right_click(RBtnPlateEvent& evt)
                 [assign, id = stage.id](wxCommandEvent&) { assign(id); }, "", stages_menu);
         stages_menu->AppendSeparator();
     }
+    if (printer_technology == ptFFF && !q->only_gcode_mode() && !q->using_exported_file()) {
+        const int index = partplate_list.get_curr_plate_index();
+        auto* plate = partplate_list.get_curr_plate();
+        const bool finished = partplate_list.production_completion().plates.count(index) != 0;
+        done = menu->Insert(copy ? 2 : 0, wxID_ANY, finished ? _L("Done") : _L("Mark plate done"));
+        done->Enable(!finished && index == evt.data.second / PartPlate::GRABBER_COUNT &&
+                     plate->is_printable() && plate->has_printable_instances());
+        menu->Bind(wxEVT_MENU, choose_settings_action, done->GetId());
+    }
     append_menu_item(stages_menu, wxID_ANY, _L("New stage…"), "",
         [weak = wxWeakRef<Plater>(q)](wxCommandEvent&) {
             if (weak) weak->CallAfter([weak]() { if (weak && !weak->IsBeingDeleted()) weak->create_workspace_stage(); });
@@ -15517,10 +16026,39 @@ void Plater::priv::on_plate_right_click(RBtnPlateEvent& evt)
     menu->AppendSeparator();
     menu->AppendSubMenu(stages_menu, _L("Move to stage"));
     show_right_click_menu(evt.data.first, menu);
+    const bool copying = copy && settings_action == copy->GetId();
+    const bool pasting = paste && settings_action == paste->GetId();
+    const bool mark_done = done && settings_action == done->GetId();
+    if (done) {
+        menu->Unbind(wxEVT_MENU, choose_settings_action, done->GetId());
+        menu->Destroy(done);
+    }
+    if (copy) {
+        menu->Unbind(wxEVT_MENU, choose_settings_action, copy->GetId());
+        menu->Unbind(wxEVT_MENU, choose_settings_action, paste->GetId());
+        menu->Destroy(copy);
+        menu->Destroy(paste);
+        menu->Destroy(settings_separator);
+    }
     if (arrange) menu->Unbind(wxEVT_MENU, arrange_action, arrange->GetId());
     // Destroy, unlike Delete, also deletes the stage submenu and its handlers.
     while (menu->GetMenuItemCount() > original_count)
         menu->Destroy(menu->FindItemByPosition(menu->GetMenuItemCount() - 1));
+
+    if (mark_done && wxGetApp().plater() == q && partplate_list.get_curr_plate()->id() == plate_id) {
+        ProductionPanel::mark_plate_done(*q, partplate_list.get_curr_plate_index());
+        return;
+    }
+    if ((!copying && !pasting) || !can_edit() || wxGetApp().plater() != q ||
+        partplate_list.get_curr_plate()->id() != plate_id) return;
+    q->editing().flush();
+    const int plate = partplate_list.get_curr_plate_index();
+    auto& process = partplate_list.process();
+    if (copying)
+        copied_print_settings = process.copy_print_settings(plate);
+    else if (!partplate_list.get_curr_plate()->is_locked() &&
+             sidebar->commit_process_changes(process.prepare_paste(plate, copied_print_settings)))
+        sidebar->update_settings_scope(true);
 }
 
 void Plater::priv::on_update_geometry(Vec3dsEvent<2>&)
@@ -15766,7 +16304,7 @@ void Plater::priv::init_notification_manager()
     notification_manager->init();
 
     auto cancel_callback = [this]() {
-        if (m_scope_batch.running()) { q->cancel_slice_batch(); return true; }
+        if (m_slice_runner.running()) { q->cancel_slice_batch(); return true; }
         if (this->background_process.idle())
             return false;
         this->background_process.stop();
@@ -15819,6 +16357,11 @@ void Plater::get_print_job_data(PrintPrepareData* data)
         data->plate_idx = p->m_print_job_data.plate_idx;
         data->_3mf_path = p->m_print_job_data._3mf_path;
         data->_3mf_config_path = p->m_print_job_data._3mf_config_path;
+        const PartPlateList& plates = get_partplate_list();
+        const int index = data->plate_idx >= 0 && data->plate_idx < plates.get_plate_count() ?
+            data->plate_idx : plates.get_curr_plate_index();
+        const auto* use_3mf = editing().config(index).option<ConfigOptionBool>("use_3mf");
+        data->use_3mf = use_3mf && use_3mf->value;
     }
 }
 
@@ -16522,11 +17065,10 @@ void Plater::priv::take_snapshot(const std::string& snapshot_name, const UndoRed
     // BBS: single snapshot
     if (m_single && !m_single->check(snapshot_modifies_project(snapshot_type) && (snapshot_name.empty() || snapshot_name.back() != '!')))
         return;
-    // Snapshots carry every plate's setup. Record the live editing context of the
-    // current plate first; capture itself never snapshots and is skipped while a
-    // setup is being activated or a project is loading.
-    if (partplate_list.independent_setups())
-        q->capture_plate_setup();
+    // Snapshots carry every plate's setup. Store the live editing context of the
+    // current plate first; storing never snapshots and pauses while a setup or
+    // the project is loading.
+    editing.flush();
     UndoRedo::SnapshotData snapshot_data;
     snapshot_data.snapshot_type      = snapshot_type;
     snapshot_data.printer_technology = this->printer_technology;
@@ -16726,13 +17268,11 @@ void Plater::priv::undo_redo_to(std::vector<UndoRedo::Snapshot>::const_iterator 
         view3D->get_canvas3d()->force_main_toolbar_left_action(view3D->get_canvas3d()->get_main_toolbar_item_id("layersediting"));
 
     // The jump replaces every plate's setup while the preset bundle keeps the live
-    // editing context. Capture it so a temporary top snapshot retains it and the
+    // editing context. Store it so a temporary top snapshot retains it and the
     // restored setup can be compared with what the bundle holds.
     PlatePrintSetup live_setup;
-    if (this->printer_technology == ptFFF && partplate_list.independent_setups()) {
-        q->capture_plate_setup();
-        live_setup = partplate_list.get_curr_plate()->print_setup();
-    }
+    if (this->printer_technology == ptFFF && partplate_list.independent_setups())
+        live_setup = editing.setup(partplate_list.get_curr_plate_index());
     // Make a copy of the snapshot, undo/redo could invalidate the iterator
     const UndoRedo::Snapshot snapshot_copy = *it_snapshot;
     // Do the jump in time.
@@ -16804,12 +17344,8 @@ void Plater::priv::undo_redo_to(std::vector<UndoRedo::Snapshot>::const_iterator 
         if (new_selected_settings_on_sidebar || new_selected_layer_on_sidebar)
             this->sidebar->obj_list()->set_selected_layers_range_idx(layer_range_idx);
 
-        const PlatePrintSetup* restored = this->printer_technology == ptFFF && partplate_list.independent_setups() ?
-            &partplate_list.get_curr_plate()->print_setup() : nullptr;
-        const bool activate_setup = restored && !restored->empty() &&
-            (restored->config != live_setup.config || restored->destination != live_setup.destination);
-        const bool destination_changed = activate_setup && restored->destination != live_setup.destination;
-        this->update_after_undo_redo(snapshot_copy, temp_snapshot_was_taken, activate_setup, destination_changed);
+        this->update_after_undo_redo(snapshot_copy, temp_snapshot_was_taken,
+                                     this->printer_technology == ptFFF ? &live_setup : nullptr);
         // Enable layer editing after the Undo / Redo jump.
         if (!view3D->is_layers_editing_enabled() && this->layers_height_allowed() && new_variable_layer_editing_active)
             view3D->get_canvas3d()->force_main_toolbar_left_action(view3D->get_canvas3d()->get_main_toolbar_item_id("layersediting"));
@@ -16820,16 +17356,15 @@ void Plater::priv::undo_redo_to(std::vector<UndoRedo::Snapshot>::const_iterator 
 }
 
 void Plater::priv::update_after_undo_redo(const UndoRedo::Snapshot& snapshot, bool /* temp_snapshot_was_taken */,
-                                          bool activate_setup, bool destination_changed)
+                                          const PlatePrintSetup* live_setup)
 {
     get_current_canvas3D()->get_canvas_type() == GLCanvas3D::CanvasAssembleView ? assemble_view->get_canvas3d()->get_selection().clear() : this->view3D->get_canvas3d()->get_selection().clear();
     // The restored current plate owns the editing context. Load it before the
     // background process and the settings scope read the preset bundle, so the
-    // undone values are sliced and are not captured back as plate overrides.
-    // Snapshots are suppressed for the whole jump. The device selection follows
-    // only a changed destination, as a plate switch would.
-    if (activate_setup)
-        q->activate_plate_setup(destination_changed);
+    // undone values are sliced and are not stored back as plate overrides.
+    // Snapshots are suppressed for the whole jump.
+    if (live_setup)
+        editing.restore(*live_setup);
     // Update volumes from the deserializd model, always stop / update the background processing (for both the SLA and FFF technologies).
     this->update((unsigned int)UpdateParams::FORCE_BACKGROUND_PROCESSING_UPDATE | (unsigned int)UpdateParams::POSTPONE_VALIDATION_ERROR_MESSAGE);
     // Release old snapshots if the memory allocated is excessive. This may remove the top most snapshot if jumping to the very first snapshot.
@@ -16955,7 +17490,7 @@ bool Plater::prepare_project_switch()
         p->view3D->get_canvas3d()->get_gizmos_manager().is_in_editing_mode(true))
         return false;
     sidebar().finish_param_edit();
-    capture_plate_setup();
+    p->editing.flush();
     return true;
 }
 
@@ -16964,6 +17499,7 @@ void Plater::suspend_project()
     if (is_active_project()) checkpoint_project();
     p->background_process_timer.Stop();
     p->auto_reslice_timer.Stop();
+    p->suspended_size = GetSize();
     if (p->mouse3d_active) {
         p->mouse3d_controller.shutdown();
         p->mouse3d_active = false;
@@ -16972,13 +17508,14 @@ void Plater::suspend_project()
 
 void Plater::resume_project()
 {
+    ProductionPanel::restore_journal(*this);
     if (!p->mouse3d_active) {
         p->mouse3d_controller.init();
         p->mouse3d_active = true;
     }
-    // The retained workspace was resized while hidden. Refresh its AUI panes
-    // after mapping it, including Preview's canvas and summary placement.
-    p->update_sidebar(true);
+    // A retained workspace resized while hidden needs its AUI panes refreshed after
+    // mapping it, including Preview's canvas and summary placement.
+    p->update_sidebar(GetSize() != p->suspended_size);
     p->set_current_canvas_as_dirty();
     update_title_dirty_status();
 }
@@ -16988,7 +17525,6 @@ bool Plater::checkpoint_project()
     if (p->main_frame->m_project_tabs) return p->main_frame->m_project_tabs->checkpoint(this);
     if (!is_active_project() || !p->is_project_dirty()) return true;
     if (up_to_date(false, true)) return true;
-    capture_plate_setup();
     const auto path = model().get_backup_path() + "/.3mf";
     if (export_3mf(path, SaveStrategy::Backup) < 0) return false;
     up_to_date(true, true);
@@ -17462,10 +17998,8 @@ int Plater::new_project(bool skip_confirm, bool silent, const wxString& project_
         reset(transfer_preset_changes, reload_presets);
         // Startup has already loaded presets and skips their reload here. Apply the
         // new-project preference after reset as well, before establishing the baseline.
-        if (p->printer_technology == ptFFF && wxGetApp().app_config->get_bool("independent_plate_setups")) {
-            p->partplate_list.enable_independent_setups();
-            capture_plate_setup();
-        }
+        if (p->printer_technology == ptFFF && wxGetApp().app_config->get_bool("independent_plate_setups"))
+            p->editing.enable();
         reset_project_dirty_after_save();
         reset_project_dirty_initial_presets();
         wxGetApp().update_saved_preset_from_current_preset();
@@ -17617,8 +18151,8 @@ void Plater::load_project(wxString const& filename2,
     std::vector<size_t> res = load_files(input_paths, strategy, false, &loaded_published);
 
     // Import may select a different plate while rebuilding object selections.
-    // Restore that final selection before normal edits can capture its setup.
-    activate_plate_setup();
+    // Restore that final selection before normal edits can store its setup.
+    p->editing.load();
 
     reset_project_dirty_initial_presets();
     update_project_dirty_from_presets();
@@ -17689,7 +18223,7 @@ void Plater::load_project(wxString const& filename2,
     auto       has_modify = is_flush_config_modified();
     sidebar().set_flushing_volume_warning(has_modify);
 
-    ProductionPanel::restore_journal();
+    ProductionPanel::restore_journal(*this);
 
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << __LINE__ << " load project done";
 }
@@ -17712,6 +18246,8 @@ int Plater::save_project(bool saveAs)
 
     if (p->main_frame->m_project_tabs && !p->main_frame->m_project_tabs->confirm_save(filename, this))
         return wxID_CANCEL;
+
+    ProductionPanel::restore_journal(*this);
 
     //BBS export 3mf without gcode
     auto save_strategy = SaveStrategy::SplitModel | SaveStrategy::ShareMesh;
@@ -20417,8 +20953,11 @@ bool Plater::import_project_plates(const fs::path& file_path, bool keep_settings
             if (dialog.ShowModal() != wxID_YES) return false;
             keep_settings = false;
         }
-        capture_plate_setup();
-        auto fallback = p->partplate_list.get_curr_plate()->print_setup();
+        // The same warnings as opening the project, while Cancel still leaves the workspace untouched.
+        if (keep_settings && type != En3mfType::From_Prusa && !source_config.empty() &&
+            !warn_about_project_settings(*this, file_path.string(), source_config, true, true))
+            return false;
+        auto fallback = p->editing.setup(p->partplate_list.get_curr_plate_index());
         fallback.capture(*wxGetApp().preset_bundle);
         if (!keep_settings) {
             unsigned slots = unsigned(wxGetApp().preset_bundle->filament_presets.size());
@@ -20644,6 +21183,19 @@ void Plater::select_view(const std::string& direction) { p->select_view(directio
 
 //BBS: add no_slice logic
 void Plater::select_view_3D(const std::string& name, bool no_slice) { p->select_view_3D(name, no_slice); }
+
+void Plater::show_retained_view(bool preview)
+{
+    wxPanel* panel = preview ? static_cast<wxPanel*>(p->preview) : static_cast<wxPanel*>(p->view3D);
+    // A retained project's object list and settings still match its selection, so a view
+    // it was already showing needs no selection refresh.
+    if (preview || p->current_panel != panel) {
+        p->select_view_3D(preview ? "Preview" : "3D", true);
+        return;
+    }
+    p->set_current_panel(panel, true);
+    p->apply_free_camera_correction(false);
+}
 
 void Plater::reload_paint_after_background_process_apply() {
     p->preview->set_reload_paint_after_background_process_apply(true);
@@ -20961,7 +21513,7 @@ void Plater::cleanup_empty_plates()
     const auto indices = plates.empty_plate_indices_to_remove();
     if (indices.empty() || is_background_process_slicing() || !p->background_process.can_switch_print()) return;
 
-    capture_plate_setup();
+    p->editing.flush();
     TakeSnapshot snapshot(this, _u8L("Clean up empty plates"));
     remove_empty_plates_in_current_snapshot(indices);
 }
@@ -21356,8 +21908,26 @@ int Plater::export_published_3mf(const std::vector<std::string>& published_keys,
     nlohmann::json j = nlohmann::json::array();
     for (const std::string& key : published_keys)
         j.push_back(key);
+    // A variant-bearing material key names a file column ("key#col"). Normalize the dialog's
+    // selection to the column each slot prints with before the metadata and the payload are built,
+    // so the receiver can put the value back on the same variant.
+    std::vector<Slic3r::PublishedMaterialEntry> material_entries = material_keys;
+    std::vector<std::string>                   publish_notices;
+    DynamicPrintConfig                         full_cfg;
+    try {
+        full_cfg = wxGetApp().preset_bundle->full_config_secure();
+        Slic3r::publish_normalize_material_entries(material_entries, full_cfg, &publish_notices);
+    } catch (...) {
+        MessageDialog(this, _L("Failed to export the published 3MF file.\nPlease check whether the folder exists online or if other programs "
+                               "have the file open."),
+                      _L("Publish"), wxOK | wxICON_WARNING)
+            .ShowModal();
+        return wxID_CANCEL;
+    }
+    for (const std::string& notice : publish_notices)
+        BOOST_LOG_TRIVIAL(warning) << "publish: " << notice;
     nlohmann::json jm = nlohmann::json::array();
-    for (const Slic3r::PublishedMaterialEntry& e : material_keys)
+    for (const Slic3r::PublishedMaterialEntry& e : material_entries)
         jm.push_back({{"material",
                        {{"filament_type", e.filament_type},
                         {"filament_vendor", e.filament_vendor},
@@ -21416,6 +21986,7 @@ int Plater::export_published_3mf(const std::vector<std::string>& published_keys,
                 model.model_info->metadata_items[ORCA_PUBLISHED_CONFIG_TAG] = prev_payload;
             else
                 model.model_info->metadata_items.erase(ORCA_PUBLISHED_CONFIG_TAG);
+            model.model_info->metadata_items.erase(ORCA_PUBLISHED_LAYOUT_TAG);
         }
     };
     bool state_restored = false;
@@ -21441,8 +22012,7 @@ int Plater::export_published_3mf(const std::vector<std::string>& published_keys,
         // filtered values are serialized into the published_config metadata payload instead, so
         // OrcaSlicer versions without the publish feature fall back to importing the geometry only
         // (keeping the receiver's presets) while new versions rebuild the config from the payload.
-        DynamicPrintConfig full_cfg     = wxGetApp().preset_bundle->full_config_secure();
-        DynamicPrintConfig filtered_cfg = filter_published_config(full_cfg, published_keys, material_keys);
+        DynamicPrintConfig filtered_cfg = filter_published_config(full_cfg, published_keys, material_entries);
         std::string payload;
         for (const std::string& key : filtered_cfg.keys()) {
             // A value containing a newline would break the INI written below (read_ini throws),
@@ -21457,6 +22027,17 @@ int Plater::export_published_3mf(const std::vector<std::string>& published_keys,
             payload += key + " = " + value + "\n";
         }
         model.model_info->metadata_items[ORCA_PUBLISHED_CONFIG_TAG] = std::move(payload);
+        // The author's extruder layouts, so the receiver can place each per-extruder key on the extruder with the same number.
+        const auto *layout_ids      = full_cfg.option<ConfigOptionInts>("printer_extruder_id");
+        const auto *layout_variants = full_cfg.option<ConfigOptionStrings>("printer_extruder_variant");
+        const auto *print_ids       = full_cfg.option<ConfigOptionInts>("print_extruder_id");
+        const auto *print_variants  = full_cfg.option<ConfigOptionStrings>("print_extruder_variant");
+        if (layout_ids != nullptr && layout_variants != nullptr && print_ids != nullptr && print_variants != nullptr)
+            model.model_info->metadata_items[ORCA_PUBLISHED_LAYOUT_TAG] =
+                nlohmann::json{{"extruder_ids", layout_ids->values},
+                               {"variants", layout_variants->values},
+                               {"print_extruder_ids", print_ids->values},
+                               {"print_variants", print_variants->values}}.dump();
 
         // Same file layout as save_project(), plus Silence (so export_3mf does not set the project
         // filename on success, keeping this a pure export like export_core_3mf()) and MinimalPublished.
@@ -21493,12 +22074,13 @@ int Plater::export_published_3mf(const std::vector<std::string>& published_keys,
 }
 
 bool Plater::get_pending_published(std::vector<std::string>& out_keys,
-                                   std::vector<Slic3r::PublishedMaterialEntry>& out_material) const
+                                   std::vector<Slic3r::PublishedMaterialEntry>& out_material, bool& out_legacy_process) const
 {
     if (!p->m_has_pending_published)
         return false;
-    out_keys     = p->m_pending_published_keys;
-    out_material = p->m_pending_material_keys;
+    out_keys           = p->m_pending_published_keys;
+    out_material       = p->m_pending_material_keys;
+    out_legacy_process = p->m_pending_published_legacy_process;
     return true;
 }
 
@@ -21508,6 +22090,7 @@ void Plater::set_pending_published(const std::vector<std::string>& published_key
     p->m_has_pending_published = true;
     p->m_pending_published_keys = published_keys;
     p->m_pending_material_keys  = material_keys;
+    p->m_pending_published_legacy_process = false;
 }
 
 Preset *get_printer_preset(const MachineObject *obj)
@@ -21828,10 +22411,28 @@ void Plater::export_stl(bool extended, bool selection_only, bool multi_stls, Fil
         case FT_DRC: ext = ".drc"; break;
         }
 
-        auto path = dir + name + ext;
+        // ORCA fix duplicate extensions, hidden files with leading dots ...
+        static const std::vector<std::string> model_exts{   // longest first
+            ".gcode.3mf", ".zip.amf",
+            ".stl", ".3mf", ".obj", ".step", ".stp", ".amf", ".xml", ".drc", ".ply", ".svg", ".oltp",
+            ".gltf", ".glb", ".fbx", ".usd", ".usda", ".usdc", ".usdz", ".abc"
+        };
+        std::string base_name = name;
+        for (bool stripped = true; stripped; ) {           // handles x.stl.stl
+            boost::algorithm::trim_if(base_name, boost::is_any_of(". "));   // leading/trailing dots & spaces
+            stripped = false;
+            for (const auto& e : model_exts)
+                if (boost::algorithm::iends_with(base_name, e)) {
+                    base_name.resize(base_name.size() - e.size());
+                    stripped = true;
+                    break;
+                }
+        }
+        if (base_name.empty()) base_name = "object";       // e.g. name was "..."
+        auto path = dir + base_name + ext;
         int n = 1;
         while (boost::filesystem::exists(path))
-            path = dir + name + "(" + std::to_string(n++) + ")"+ext;
+            path = dir + base_name + "(" + std::to_string(n++) + ")"+ext;
         return path;
     };
 
@@ -22005,6 +22606,22 @@ void publish(Model &model, SaveStrategy strategy) {
 }
 }
 
+std::shared_ptr<ProjectRecoverySnapshot> Plater::prepare_recovery_snapshot()
+{
+    auto& presets = *wxGetApp().preset_bundle;
+    PlateDataPtrs plates;
+    std::vector<Preset*> embedded;
+    ScopeGuard cleanup([&] {
+        release_PlateData_list(plates);
+        for (auto* preset : embedded) delete preset;
+    });
+    p->partplate_list.store_to_3mf_structure(plates, false);
+    embedded = presets.get_current_project_embedded_presets();
+    auto snapshot = std::make_shared<ProjectRecoverySnapshot>(p->model, presets.full_config_secure(), plates, embedded, p->project);
+    publish(snapshot->model(), SaveStrategy::Silence);
+    return snapshot;
+}
+
 // BBS: backup
 int Plater::export_3mf(const boost::filesystem::path& output_path, SaveStrategy strategy, int export_plate_idx, Export3mfProgressFn proFn)
 {
@@ -22123,6 +22740,8 @@ int Plater::export_3mf(const boost::filesystem::path& output_path, SaveStrategy 
     PlateDataPtrs plate_data_list;
     p->partplate_list.store_to_3mf_structure(plate_data_list, (strategy & SaveStrategy::WithGcode || strategy & SaveStrategy::WithSliceInfo), export_plate_idx,
                                              strategy & SaveStrategy::WithStatistics);
+    // Ordinary Orca reads every plate's tower from the project settings by index.
+    p->editing.write_tower_positions(cfg);
 
     // Orca: non-BBL G-code isn't post-processed in place, so run the scripts on a copy before packing it.
     std::vector<std::string> pp_tmp_files;
@@ -22355,6 +22974,13 @@ bool scope_result_reusable(PartPlate* plate)
     boost::system::error_code error;
     return fs::is_regular_file(fs::path(result->filename), error) && !error;
 }
+
+PartPlate* plate_by_id(PartPlateList& plates, ObjectID id)
+{
+    for (auto* plate : plates.get_plate_list())
+        if (plate->id() == id) return plate;
+    return nullptr;
+}
 }
 
 std::vector<PlateSliceCandidate> Plater::priv::scope_candidates()
@@ -22365,21 +22991,23 @@ std::vector<PlateSliceCandidate> Plater::priv::scope_candidates()
     return candidates;
 }
 
+PlateScope Plater::priv::plate_scope(SliceScope scope, const std::string& stage_id)
+{
+    return {scope, partplate_list.get_curr_plate()->id(), stage_id};
+}
+
 std::vector<ObjectID> Plater::priv::scope_plate_ids(SliceScope scope, const std::string& stage_id)
 {
+    const PlateScope members = plate_scope(scope, stage_id);
     std::vector<ObjectID> ids;
-    const ObjectID active = partplate_list.get_curr_plate()->id();
-    for (auto* plate : partplate_list.get_plate_list()) {
-        if (scope == SliceScope::Project || (scope == SliceScope::Plate && plate->id() == active) ||
-            (scope == SliceScope::Stage && !stage_id.empty() && plate->stage_id() == stage_id))
-            ids.push_back(plate->id());
-    }
+    for (auto* plate : partplate_list.get_plate_list())
+        if (members.contains(plate->id(), plate->stage_id())) ids.push_back(plate->id());
     return ids;
 }
 
 void Plater::set_slice_scope(SliceScope scope, const std::string& stage_id)
 {
-    if (!p || p->m_scope_batch.running()) return;
+    if (!p || p->m_slice_runner.running()) return;
     p->m_slice_scope = scope;
     p->m_slice_scope_stage_id = scope == SliceScope::Stage ? stage_id : std::string{};
     if (p->main_frame) p->main_frame->update_slice_print_status(MainFrame::eEventPlateUpdate, true);
@@ -22399,7 +23027,7 @@ wxString Plater::slice_scope_label() const
 
 bool Plater::can_slice_scope(bool force) const
 {
-    if (!p || p->m_scope_batch.running() || p->m_is_slicing || p->background_process.running() ||
+    if (!p || p->m_print_scope_running || p->m_slice_runner.running() || p->m_is_slicing || p->background_process.running() ||
         p->background_process.is_export_scheduled() || p->background_process.is_upload_scheduled() || !p->m_worker.is_idle()) return false;
     if (p->m_slice_scope == SliceScope::Stage && std::none_of(p->partplate_list.stages().begin(), p->partplate_list.stages().end(),
         [this](const WorkspaceStage& stage) { return stage.id == p->m_slice_scope_stage_id; })) return false;
@@ -22408,22 +23036,258 @@ bool Plater::can_slice_scope(bool force) const
         const auto* plate = p->partplate_list.get_curr_plate();
         return plate->can_slice() && (p->m_slice_scope != SliceScope::Plate || m_only_gcode || !plate->is_slice_result_valid());
     }
-    PlateSliceBatch batch;
-    batch.begin(p->scope_candidates(), p->m_slice_scope, p->partplate_list.get_curr_plate()->id(), p->m_slice_scope_stage_id, force);
-    return batch.running();
+    return !p->plate_scope(p->m_slice_scope, p->m_slice_scope_stage_id).jobs(p->scope_candidates(), force).empty();
 }
 
-bool Plater::slice_batch_running() const { return p && p->m_scope_batch.running(); }
+namespace {
+// The outer modal keeps the project stable while the existing printer-specific
+// dialogs run. A unique completion event isolates preparation from older jobs;
+// the review decides each next step.
+class PrintScopeDialog final : public DPIDialog
+{
+public:
+    PrintScopeDialog(Plater* owner, const wxString& title, PlatePrintReview& review, wxEventType finished_event,
+                     std::function<void(SlicingProcessCompletedEvent&)> cleanup)
+        : DPIDialog(owner, wxID_ANY, title, wxDefaultPosition, wxDefaultSize, wxCAPTION | wxCLOSE_BOX),
+          m_owner(owner), m_review(review), m_finished_event(finished_event), m_cleanup(std::move(cleanup))
+    {
+        SetBackgroundColour(*wxWHITE);
+        SetFont(Label::Body_14);
+        auto* sizer = new wxBoxSizer(wxVERTICAL);
+        m_status = new Label(this, format_wxstr(_L("Review printer and print options for %1% plates. Cancel stops the remaining plates; jobs already submitted stay in the upload queue or on the printer."), m_review.total()));
+        m_status->Wrap(FromDIP(440));
+        sizer->Add(m_status, 0, wxEXPAND | wxALL, FromDIP(16));
+        auto* buttons = new DialogButtons(this, {L("Review and send"), "Cancel"}, _L("Review and send"));
+        m_start = buttons->GetButtonFromIndex(0);
+        m_cancel = buttons->GetCANCEL();
+        m_start->Bind(wxEVT_BUTTON, [this](wxCommandEvent& event) {
+            event.Skip();
+            m_start->Disable();
+            defer_next();
+        });
+        sizer->Add(buttons, 0, wxEXPAND);
+        SetSizerAndFit(sizer);
+        CenterOnParent();
+        wxGetApp().UpdateDlgDarkUI(this);
+        m_owner->Bind(wxEventTypeTag<SlicingProcessCompletedEvent>(m_finished_event), &PrintScopeDialog::on_prepared, this);
+    }
+    ~PrintScopeDialog() override
+    {
+        m_owner->Unbind(wxEventTypeTag<SlicingProcessCompletedEvent>(m_finished_event), &PrintScopeDialog::on_prepared, this);
+    }
+    void EndModal(int result) override
+    {
+        if (result != wxID_OK && !m_review.cancel(!wxGetApp().is_closing())) {
+            m_status->SetLabel(_L("Finishing the current upload preparation. The remaining plates will not be sent."));
+            m_status->Wrap(FromDIP(440));
+            Layout();
+            return;
+        }
+        DPIDialog::EndModal(result);
+    }
+
+protected:
+    void on_dpi_changed(const wxRect&) override
+    {
+        m_start->Rescale();
+        m_cancel->Rescale();
+        m_status->Wrap(-1);
+        m_status->Wrap(FromDIP(440));
+        GetSizer()->SetSizeHints(this);
+    }
+
+private:
+    void defer_next()
+    {
+        CallAfter([weak = wxWeakRef<PrintScopeDialog>(this)] {
+            if (weak && weak->IsModal() && !wxGetApp().is_closing()) weak->next();
+        });
+    }
+    void next()
+    {
+        if (!m_review.begin()) return;
+        m_status->SetLabel(format_wxstr(_L("Reviewing plate %1% of %2%. Confirm its print options in the printer dialog."),
+                                      m_review.submitted() + 1, m_review.total()));
+        m_status->Wrap(FromDIP(440));
+        Layout();
+        auto result = PlatePrintReview::Submission::Stopped;
+        try { result = m_review.review(); }
+        catch (const std::exception& error) {
+            MessageDialog dialog(this, from_u8(error.what()), _L("Could not send plate"), wxOK | wxICON_ERROR);
+            dialog.ShowModal();
+        }
+        if (IsModal() && !wxGetApp().is_closing()) act(m_review.reviewed(result));
+    }
+    void on_prepared(SlicingProcessCompletedEvent& event)
+    {
+        m_cleanup(event);
+        // Let the native completion handler finish releasing the background worker
+        // before activating another plate. Never advance within a nested dialog.
+        CallAfter([weak = wxWeakRef<PrintScopeDialog>(this), success = event.success()] {
+            if (weak && weak->IsModal() && !wxGetApp().is_closing()) weak->act(weak->m_review.prepared(success));
+        });
+    }
+    void act(PlatePrintReview::Next next)
+    {
+        using Next = PlatePrintReview::Next;
+        if (next == Next::Wait) {
+            m_status->SetLabel(_L("Preparing the upload. Cancel stops the remaining plates."));
+            Layout();
+        } else if (next == Next::Review) defer_next();
+        else if (next != Next::None) EndModal(next == Next::Finish ? wxID_OK : wxID_CANCEL);
+    }
+    Plater* m_owner;
+    PlatePrintReview& m_review;
+    wxEventType m_finished_event;
+    std::function<void(SlicingProcessCompletedEvent&)> m_cleanup;
+    Label* m_status {nullptr};
+    Button* m_start {nullptr};
+    Button* m_cancel {nullptr};
+};
+}
+
+bool Plater::can_print_scope(SliceScope scope, const std::string& stage_id) const
+{
+    if (!p || p->m_print_scope_running || p->m_slice_runner.running() || p->m_is_slicing ||
+        p->background_process.running() || p->background_process.is_export_scheduled() ||
+        p->background_process.is_upload_scheduled() || !p->m_worker.is_idle() ||
+        printer_technology() != ptFFF || m_only_gcode || m_exported_file) return false;
+    return !p->plate_scope(scope, stage_id).jobs(p->scope_candidates(), true).empty();
+}
+
+void Plater::print_scope(SliceScope scope, const std::string& stage_id)
+{
+    if (!is_active_project() || !can_print_scope(scope, stage_id)) return;
+    apply_background_progress();
+    p->editing.flush();
+    // Plater's side of the review: each plate's facts, its activation and its
+    // existing single-plate delivery dialog.
+    struct Delivery final : PlatePrintReview::Port
+    {
+        Delivery(Plater& plater, const wxString& title) : plater(plater), title(title) {}
+        Plater& plater;
+        const wxString& title;
+        const wxEventType finished_event {wxNewEventType()};
+
+        PartPlate* plate(ObjectID id) const { return plate_by_id(plater.p->partplate_list, id); }
+        PlatePrintReview::Plate inspect(ObjectID id) override
+        {
+            PartPlate* target = plate(id);
+            const auto& config = wxGetApp().preset_bundle->printers.get_edited_preset().config;
+            const bool ready = scope_result_reusable(target);
+            if (!plater.p->partplate_list.independent_setups()) return {ready, true, true, config.opt_string("print_host")};
+            const std::string& destination = target->print_setup().destination;
+            const bool missing = missing_scanned_printer(destination);
+            return {ready, !destination.empty() && !missing, !missing && saved_printer_matches_connection(destination, config),
+                    saved_printer_send_target(destination).device};
+        }
+        bool activate(ObjectID id) override
+        {
+            PartPlate* target = plate(id);
+            if (!plater.is_active_project() || !target || !scope_result_reusable(target)) return false;
+            {
+                SingleSnapshot snapshot(&plater);
+                if (plater.select_plate(target->get_index()) != 0) return false;
+            }
+            plater.p->background_process_timer.Stop();
+            return true;
+        }
+        void refuse(ObjectID id, PlatePrintReview::Issue issue) override
+        {
+            PartPlate* target = plate(id);
+            wxString reason = _L("This plate's settings changed. Slice it again before printing.");
+            if (issue == PlatePrintReview::Issue::NotSelected) {
+                const auto& setup = target->print_setup();
+                wxString printer = from_u8(scanned_printer_name(setup.destination));
+                if (printer.empty()) printer = from_u8(setup.destination_name);
+                reason = printer.empty()
+                    ? format_wxstr(_L("Plate %1%: choose a saved printer before printing."), target->get_index() + 1)
+                    : format_wxstr(_L("Plate %1%: %2% is not selected for this plate. Choose that printer again before printing."),
+                                   target->get_index() + 1, printer);
+            }
+            MessageDialog warning(&plater, reason, title, wxOK | wxICON_WARNING);
+            warning.ShowModal();
+        }
+        bool confirm_repeat(ObjectID) override
+        {
+            MessageDialog ready(&plater,
+                _L("An earlier plate was submitted to this printer. Wait for it to finish and clear the bed before continuing. Is the printer ready for another plate?"),
+                title, wxYES_NO | wxICON_WARNING);
+            return ready.ShowModal() == wxID_YES;
+        }
+        PlatePrintReview::Receipt submit(ObjectID id) override
+        {
+            using Submission = PlatePrintReview::Submission;
+            const int index = plate(id)->get_index();
+            const auto& config = wxGetApp().preset_bundle->printers.get_edited_preset().config;
+            plater.p->background_process.set_finished_event(finished_event);
+            const std::string host = config.opt_string("print_host");
+            const bool native = wxGetApp().preset_bundle->use_bbl_network() ||
+                (host.empty() && wxGetApp().app_config->get_bool("use_printer_agents"));
+            // An upload goes to the active connection, which inspect() matched to the plate's printer.
+            if (!native) return {plater.send_gcode_legacy(index, nullptr) ? Submission::Preparing : Submission::Stopped, host};
+            plater.p->m_print_scope_native_success = false;
+            plater.p->m_print_scope_sent_device.clear();
+            plater.p->open_machine_select_dialog(index);
+            return {plater.p->m_print_scope_native_success ? Submission::Submitted : Submission::Stopped,
+                    plater.p->m_print_scope_sent_device};
+        }
+    };
+    const wxString title = scope == SliceScope::Stage ? _L("Print stage") : _L("Print project");
+    Delivery delivery(*this, title);
+    PlatePrintReview review(delivery, p->scope_candidates(), p->plate_scope(scope, stage_id));
+    wxString issues;
+    for (const auto& [id, issue] : review.preflight()) {
+        PartPlate* plate = delivery.plate(id);
+        wxString name = format_wxstr(_L("Plate %1%"), plate->get_index() + 1);
+        if (!plate->get_plate_name().empty()) name += " (" + from_u8(plate->get_plate_name()) + ")";
+        issues += name + ": " + (issue == PlatePrintReview::Issue::Unsliced ? _L("Slice this plate again.")
+                                                                           : _L("Choose a saved printer for this plate.")) + "\n";
+    }
+    if (!issues.empty()) {
+        MessageDialog dialog(this, issues, title, wxOK | wxICON_WARNING);
+        dialog.ShowModal();
+        return;
+    }
+
+    const ObjectID original = p->partplate_list.get_curr_plate()->id();
+    p->m_print_scope_running = true;
+    p->background_process_timer.Stop();
+    ScopeGuard restore([&] {
+        p->background_process.stop();
+        p->background_process.reset_export();
+        p->background_process.set_finished_event(EVT_PROCESS_COMPLETED);
+        p->m_print_scope_running = false;
+        if (!wxGetApp().is_closing() && is_active_project()) {
+            if (auto* plate = delivery.plate(original)) {
+                SingleSnapshot snapshot(this);
+                select_plate(plate->get_index());
+            }
+            p->main_frame->update_slice_print_status(MainFrame::eEventPlateUpdate, true, true);
+        }
+    });
+    PrintScopeDialog dialog(this, title, review, delivery.finished_event,
+                            [this](SlicingProcessCompletedEvent& event) { p->on_process_completed(event); });
+    dialog.ShowModal();
+    if (!wxGetApp().is_closing()) {
+        MessageDialog summary(this,
+            format_wxstr(_L("Submitted %1% of %2% plates. Check the upload queue or the printers for progress. Plates that were not submitted have not been sent."),
+                         review.submitted(), review.total()), title, wxOK | wxICON_INFORMATION);
+        summary.ShowModal();
+    }
+}
+
+bool Plater::slice_batch_running() const { return p && p->m_slice_runner.running(); }
 bool Plater::slice_worker_running() const { return p && p->background_process.running(); }
-void Plater::continue_queued_slice() { if (p && p->m_scope_batch.running()) p->advance_scope_batch(); }
+void Plater::continue_queued_slice() { if (p && wxTheApp && !wxGetApp().is_closing()) p->m_slice_runner.advance(); }
 
 
 wxString Plater::slice_batch_label() const
 {
-    if (p && p->m_scope_batch.state() == PlateSliceBatch::State::Failed) return _L("Slicing failed");
+    if (p && p->m_slice_runner.batch().state() == PlateSliceBatch::State::Failed) return _L("Slicing failed");
     if (!slice_batch_running()) return {};
-    return format_wxstr(_L("Slicing %1% — %2% of %3%"), p->m_scope_batch_title,
-        p->m_scope_batch.completed() + 1, p->m_scope_batch.total());
+    const auto& batch = p->m_slice_runner.batch();
+    return format_wxstr(_L("Slicing %1% — %2% of %3%"), p->m_slice_port.title, batch.completed() + 1, batch.total());
 }
 
 void Plater::slice_selected_scope(bool force)
@@ -22454,7 +23318,7 @@ std::string comparison_plate_label(PartPlate& plate)
 }
 bool Plater::can_compare_slices() const
 {
-    if (!p || p->background_process.running() || p->m_is_slicing || p->m_scope_batch.running() ||
+    if (!p || p->background_process.running() || p->m_is_slicing || p->m_slice_runner.running() ||
         p->printer_technology != ptFFF) return false;
     auto* plate = p->partplate_list.get_curr_plate();
     return plate && plate->is_slice_result_valid() && !plate->is_apply_result_invalid() &&
@@ -22462,7 +23326,7 @@ bool Plater::can_compare_slices() const
 }
 void Plater::remember_slice_for_comparison(bool completed)
 {
-    if (!p || (!completed && (p->background_process.running() || p->m_scope_batch.running()))) return;
+    if (!p || (!completed && (p->background_process.running() || p->m_slice_runner.running()))) return;
     auto* plate = completed ? p->background_process.get_current_plate() : p->partplate_list.get_curr_plate();
     if (!plate || !plate->is_slice_result_valid() || plate->is_apply_result_invalid()) return;
     const auto* result = plate->get_slice_result();
@@ -22526,7 +23390,7 @@ void Plater::show_filament_usage_report()
 {
     if (!p || slice_batch_running() || is_background_process_slicing() || p->background_process.running() ||
         p->background_process.is_export_scheduled() || p->background_process.is_upload_scheduled() || !p->m_worker.is_idle()) return;
-    capture_plate_setup();
+    p->editing.flush();
     p->update_background_process(false);
     wxString label = slice_scope_label();
     if (p->m_slice_scope == SliceScope::Plate) {
@@ -22537,27 +23401,15 @@ void Plater::show_filament_usage_report()
         p->scope_plate_ids(p->m_slice_scope, p->m_slice_scope_stage_id), label);
 }
 
-void Plater::priv::clear_scope_finished_event()
-{
-    if (m_scope_finished_event != wxEVT_NULL) {
-        q->Unbind(wxEventTypeTag<SlicingProcessCompletedEvent>(m_scope_finished_event), &priv::on_scope_process_completed, this);
-        m_scope_finished_event = wxEVT_NULL;
-    }
-    background_process.set_finished_event(EVT_PROCESS_COMPLETED);
-}
-
 void Plater::cancel_slice_batch()
 {
-    if (!p || (!p->m_scope_batch.running() && p->m_scope_finished_event == wxEVT_NULL)) return;
+    if (!p || (!p->m_slice_runner.running() && p->m_slice_port.finished_event == wxEVT_NULL)) return;
     // Invalidate the queue before waiting for the worker. Its queued completion
     // has a unique event type, so it cannot advance this or a later batch.
-    p->m_scope_batch.cancel();
+    p->m_slice_runner.cancel();
     if (p->main_frame->m_project_tabs) p->main_frame->m_project_tabs->cancel_slice(this);
-    if (p->m_scope_finished_event != wxEVT_NULL)
-        Unbind(wxEventTypeTag<SlicingProcessCompletedEvent>(p->m_scope_finished_event), &priv::on_scope_process_completed, p.get());
-    p->m_scope_finished_event = wxEVT_NULL;
     p->background_process.stop();
-    p->clear_scope_finished_event();
+    p->m_slice_port.release();
     p->m_is_slicing = false;
     p->auto_reslice_after_cancel = false;
     p->notification_manager->set_slicing_progress_canceled(_u8L("Slicing Canceled"));
@@ -22567,52 +23419,32 @@ void Plater::cancel_slice_batch()
     }
 }
 
-void Plater::priv::fail_scope_batch(const wxString& reason)
-{
-    const ObjectID failed = m_scope_batch.current();
-    m_scope_batch.complete(m_scope_batch.generation(), failed, false);
-    background_process.stop();
-    clear_scope_finished_event();
-    m_is_slicing = false;
-    const auto& plates = partplate_list.get_plate_list();
-    auto found = std::find_if(plates.begin(), plates.end(), [&](const PartPlate* plate) { return plate->id() == failed; });
-    wxString message = reason;
-    if (found != plates.end()) {
-        const int number = int(std::distance(plates.begin(), found)) + 1;
-        const wxString name = (*found)->get_plate_name().empty() ? _L("Untitled") : from_u8((*found)->get_plate_name());
-        message = format_wxstr(_L("Could not slice plate %1% (%2%). %3%"), number, name, reason);
-    }
-    notification_manager->push_notification(NotificationType::CustomNotification,
-        NotificationManager::NotificationLevel::ErrorNotificationLevel, into_u8(message));
-    if (q->is_active_project()) main_frame->update_slice_print_status(MainFrame::eEventSliceUpdate, true, true);
-}
-
 void Plater::priv::start_slice_scope(SliceScope scope, const std::string& stage_id, bool force)
 {
-    if (m_scope_batch.running() || m_is_slicing || background_process.running() ||
+    if (m_slice_runner.running() || m_is_slicing || background_process.running() ||
         background_process.is_export_scheduled() || background_process.is_upload_scheduled() || !m_worker.is_idle() || printer_technology != ptFFF || q->m_only_gcode)
         return;
     if (scope == SliceScope::Stage && std::none_of(partplate_list.stages().begin(), partplate_list.stages().end(),
         [&](const WorkspaceStage& stage) { return stage.id == stage_id; })) return;
     try {
-        q->capture_plate_setup();
-        // Flush the active plate's pending edits before deciding that a cached
-        // result can be reused. Inactive plates were applied when switched away.
+        // Store the active plate's pending edits before deciding that a cached
+        // result can be reused. Inactive plates were applied when switched away,
+        // and undo or redo cleared any result whose settings or objects they replaced.
+        editing.flush();
         const auto state = update_background_process(true);
         if (state & UPDATE_BACKGROUND_PROCESS_REFRESH_SCENE) view3D->reload_scene(false);
-        m_scope_batch.begin(scope_candidates(), scope, partplate_list.get_curr_plate()->id(), stage_id, force);
-        m_scope_setups.clear();
+        m_slice_runner.begin(scope_candidates(), plate_scope(scope, stage_id), force);
+        m_slice_port.setups.clear();
         for (const auto* plate : partplate_list.get_plate_list()) {
             auto setup = plate->print_setup();
             if (setup.empty()) setup.capture(q->project_presets());
-            m_scope_setups.emplace(plate->id().id, std::move(setup));
+            m_slice_port.setups.emplace(plate->id().id, std::move(setup));
         }
-        m_scope_force = force;
-        m_scope_batch_title = scope == SliceScope::Plate ? _L("Plate") : _L("Project");
+        m_slice_port.title = scope == SliceScope::Plate ? _L("Plate") : _L("Project");
         if (scope == SliceScope::Stage)
             for (const auto& stage : partplate_list.stages())
-                if (stage.id == stage_id) m_scope_batch_title = from_u8(stage.name);
-        if (!m_scope_batch.running()) {
+                if (stage.id == stage_id) m_slice_port.title = from_u8(stage.name);
+        if (!m_slice_runner.running()) {
             main_frame->update_slice_print_status(MainFrame::eEventSliceUpdate, false, true);
             q->select_view_3D("Preview", true);
             main_frame->select_tab(TAB_ID_PREVIEW);
@@ -22625,179 +23457,169 @@ void Plater::priv::start_slice_scope(SliceScope scope, const std::string& stage_
         auto_reslice_pending = false;
         auto_reslice_after_cancel = false;
         if (main_frame->m_project_tabs) main_frame->m_project_tabs->queue_slice(q);
-        else advance_scope_batch();
-        if (m_scope_batch.running()) {
+        else m_slice_runner.advance();
+        if (m_slice_runner.running()) {
             q->select_view_3D("Preview", true);
             main_frame->select_tab(TAB_ID_PREVIEW);
         }
         if (scope == SliceScope::Project) preview->get_canvas3d()->_update_select_plate_toolbar_stats_item(true);
     } catch (const std::exception& error) {
-        if (m_scope_batch.running()) fail_scope_batch(from_u8(error.what()));
+        if (m_slice_runner.running()) m_slice_runner.fail(PlateSliceRunner::Failure::Message, error.what());
         else show_error(q, from_u8(error.what()));
     } catch (...) {
-        if (m_scope_batch.running()) fail_scope_batch(_L("Review its settings and try again."));
+        if (m_slice_runner.running()) m_slice_runner.fail(PlateSliceRunner::Failure::Unknown);
         else show_error(q, _L("Could not prepare these plates for slicing."));
     }
 }
 
-void Plater::priv::advance_scope_batch()
+bool Plater::priv::SliceScopePort::visible() const { return p.q->is_active_project(); }
+
+std::string Plater::priv::SliceScopePort::activate(ObjectID id, bool visible)
 {
-    if (!m_scope_batch.running() || !wxTheApp || wxGetApp().is_closing()) return;
-    const auto generation = m_scope_batch.generation();
-    const ObjectID target = m_scope_batch.current();
-    const auto& plates = partplate_list.get_plate_list();
-    const auto found = std::find_if(plates.begin(), plates.end(), [&](const PartPlate* plate) { return plate->id() == target; });
-    if (found == plates.end()) { fail_scope_batch(_L("This plate is no longer in the project.")); return; }
+    const auto& plates = p.partplate_list.get_plate_list();
+    const auto found = std::find_if(plates.begin(), plates.end(), [id](const PartPlate* plate) { return plate->id() == id; });
+    if (found == plates.end()) return into_u8(_L("This plate is no longer in the project."));
+    if (!visible) return setups.count(id.id) ? std::string{} : into_u8(_L("This plate's settings have changed. Slice it again."));
     const int index = int(std::distance(plates.begin(), found));
-    if (!q->is_active_project()) {
-        advance_hidden_scope_plate(*found, generation);
-        return;
-    }
-    m_scope_switching = true;
-    try {
-        Plater::SingleSnapshot snapshot(q);
-        if (q->select_plate(index) != 0) { m_scope_switching = false; fail_scope_batch(_L("This plate could not be opened.")); return; }
-        background_process_timer.Stop();
-        PartPlate* target_plate = partplate_list.get_plate(index);
-        if (!target_plate || target_plate->id() != target) { m_scope_switching = false; fail_scope_batch(_L("This plate is no longer in the project.")); return; }
-        m_cur_slice_plate = index;
-        if (!m_scope_force && scope_result_reusable(target_plate)) {
-            m_scope_switching = false;
-            m_scope_batch.complete(generation, target, true);
-            if (m_scope_batch.running()) {
-                q->CallAfter([weak = wxWeakRef<Plater>(q), generation]() {
-                    if (weak && !weak->IsBeingDeleted() && wxTheApp && !wxGetApp().is_closing() &&
-                        weak->p->m_scope_batch.running() && weak->p->m_scope_batch.generation() == generation)
-                        weak->p->advance_scope_batch();
-                });
-            } else main_frame->update_slice_print_status(MainFrame::eEventSliceUpdate, false, true);
-            return;
-        }
-        if (wxGetApp().app_config->get("imex_pre_slice_warnings") != "false") {
-            const auto warnings = collect_imex_warnings(target_plate);
-            if (!warnings.empty()) {
-                wxString message = wxString::Format(_L("Plate %d:\n"), index + 1);
-                for (const auto& warning : warnings) message += warning + "\n\n";
-                message += _L("Continue slicing?");
-                RichMessageDialog dialog(q, message, _L("IDEX/IQEX Parallel Mode Warning"), wxICON_WARNING | wxYES | wxNO);
-                dialog.ShowCheckBox(_L("Don't show these warnings again"));
-                const int choice = dialog.ShowModal();
-                if (dialog.IsCheckBoxChecked()) wxGetApp().app_config->set("imex_pre_slice_warnings", "false");
-                if (choice != wxID_YES) { m_scope_switching = false; q->cancel_slice_batch(); return; }
-                if (!m_scope_batch.running() || m_scope_batch.generation() != generation || m_scope_batch.current() != target) {
-                    m_scope_switching = false;
-                    return;
-                }
-            }
-        }
-        if (m_scope_force || !scope_result_reusable(target_plate)) {
-            background_process.reset();
-            if (m_scope_force) background_process.fff_print()->clear();
-            else background_process.fff_print()->set_gcode_file_invalidated();
-            target_plate->update_slice_result_valid_state(false);
-        }
-        const auto config = wxGetApp().preset_bundle->full_config();
-        Model::setExtruderParams(config, int(wxGetApp().preset_bundle->filament_presets.size()));
-        Model::setPrintSpeedTable(config, partplate_list.get_current_fff_print().config());
-        m_scope_event_generation = generation;
-        m_scope_event_plate_id = target;
-        m_scope_finished_event = wxNewEventType();
-        q->Bind(wxEventTypeTag<SlicingProcessCompletedEvent>(m_scope_finished_event), &priv::on_scope_process_completed, this);
-        background_process.set_finished_event(m_scope_finished_event);
-        q->reslice();
-        m_scope_switching = false;
-        if (!m_scope_batch.running() || m_scope_batch.generation() != generation) return;
-        if (!background_process.running()) { fail_scope_batch(_L("Review its settings and try again.")); return; }
-        main_frame->update_slice_print_status(MainFrame::eEventSliceUpdate, false);
-    } catch (const std::exception& error) {
-        m_scope_switching = false;
-        if (m_scope_batch.running() && m_scope_batch.generation() == generation) fail_scope_batch(from_u8(error.what()));
-    } catch (...) {
-        m_scope_switching = false;
-        if (m_scope_batch.running() && m_scope_batch.generation() == generation)
-            fail_scope_batch(_L("Review its settings and try again."));
-    }
+    Plater::SingleSnapshot snapshot(p.q);
+    if (p.q->select_plate(index) != 0) return into_u8(_L("This plate could not be opened."));
+    p.background_process_timer.Stop();
+    const PartPlate* plate = p.partplate_list.get_plate(index);
+    if (!plate || plate->id() != id) return into_u8(_L("This plate is no longer in the project."));
+    p.m_cur_slice_plate = index;
+    return {};
 }
 
-void Plater::priv::advance_hidden_scope_plate(PartPlate* plate, std::uint64_t generation)
+bool Plater::priv::SliceScopePort::reusable(ObjectID id) const { return scope_result_reusable(plate_by_id(p.partplate_list, id)); }
+
+bool Plater::priv::SliceScopePort::confirm(ObjectID id, bool visible)
 {
-    try {
-        const auto saved = m_scope_setups.find(plate->id().id);
-        if (saved == m_scope_setups.end()) { fail_scope_batch(_L("This plate's settings have changed. Slice it again.")); return; }
-        if (!m_scope_force && scope_result_reusable(plate)) {
-            m_scope_batch.complete(generation, plate->id(), true);
-            if (m_scope_batch.running()) q->CallAfter([this, generation] {
-                if (m_scope_batch.running() && m_scope_batch.generation() == generation) advance_scope_batch();
-            });
-            return;
-        }
-        PresetBundle bundle(q->project_presets());
-        saved->second.activate(bundle, "Slice");
-        // Resolve against this plate's own printer, without touching the settings
-        // editor, active plate, camera or another project's preset bundle.
-        const auto maps = plate->get_real_filament_maps(bundle.project_config);
-        const auto config = bundle.get_printer_extruder_count() > 1
-            ? bundle.full_config(false, maps, plate->get_filament_volume_maps()) : bundle.full_config(false);
-        if (const auto* plugins = config.option<ConfigOptionStrings>("plugins"); plugins && !plugins->values.empty()) {
-            fail_scope_batch(_L("Open this project to review its plugin requirements before slicing."));
-            return;
-        }
-        plate->update_slice_context(background_process);
-        background_process.reset();
-        if (m_scope_force) background_process.fff_print()->clear();
-        else background_process.fff_print()->set_gcode_file_invalidated();
-        background_process.set_job_context(config, bundle.is_bbl_vendor());
-        background_process.apply(model, config);
-        background_process.fff_print()->set_extruder_filament_info(bundle.get_extruder_filament_info());
-        const auto error = background_process.validate();
-        if (!error.string.empty()) { fail_scope_batch(from_u8(error.string)); return; }
+    if (!visible || wxGetApp().app_config->get("imex_pre_slice_warnings") == "false") return true;
+    const auto warnings = collect_imex_warnings(plate_by_id(p.partplate_list, id));
+    if (warnings.empty()) return true;
+    wxString message = wxString::Format(_L("Plate %d:\n"), p.m_cur_slice_plate + 1);
+    for (const auto& warning : warnings) message += warning + "\n\n";
+    message += _L("Continue slicing?");
+    RichMessageDialog dialog(p.q, message, _L("IDEX/IQEX Parallel Mode Warning"), wxICON_WARNING | wxYES | wxNO);
+    dialog.ShowCheckBox(_L("Don't show these warnings again"));
+    const int choice = dialog.ShowModal();
+    if (dialog.IsCheckBoxChecked()) wxGetApp().app_config->set("imex_pre_slice_warnings", "false");
+    if (choice == wxID_YES) return true;
+    p.q->cancel_slice_batch();
+    return false;
+}
+
+std::string Plater::priv::SliceScopePort::start(const PlateSliceRunner::Job& worker, bool force, bool visible)
+{
+    PartPlate* plate = plate_by_id(p.partplate_list, worker.plate);
+    auto& process = p.background_process;
+    const auto discard_result = [&] {
+        process.reset();
+        if (force) process.fff_print()->clear();
+        else process.fff_print()->set_gcode_file_invalidated();
+    };
+    if (visible) {
+        discard_result();
         plate->update_slice_result_valid_state(false);
-        m_scope_event_generation = generation;
-        m_scope_event_plate_id = plate->id();
-        m_scope_finished_event = wxNewEventType();
-        q->Bind(wxEventTypeTag<SlicingProcessCompletedEvent>(m_scope_finished_event), &priv::on_scope_process_completed, this);
-        background_process.set_finished_event(m_scope_finished_event);
-        m_is_slicing = true;
-        if (!background_process.start()) fail_scope_batch(_L("Review this plate's settings and try slicing again."));
-    } catch (const std::exception& error) {
-        fail_scope_batch(from_u8(error.what()));
+        const auto config = wxGetApp().preset_bundle->full_config();
+        Model::setExtruderParams(config, int(wxGetApp().preset_bundle->filament_presets.size()));
+        Model::setPrintSpeedTable(config, p.partplate_list.get_current_fff_print().config());
+        bind(worker);
+        p.q->reslice();
+        return process.running() ? std::string{} : into_u8(_L("Review its settings and try again."));
     }
+    PresetBundle bundle(p.q->project_presets());
+    setups.at(worker.plate.id).activate(bundle, "Slice");
+    // Print reads only the entry at its plate's index.
+    p.editing.write_tower_positions(bundle.project_config, plate->get_index());
+    // Resolve against this plate's own printer, without touching the settings
+    // editor, active plate, camera or another project's preset bundle.
+    const auto maps = plate->get_real_filament_maps(bundle.project_config);
+    const auto config = bundle.get_printer_extruder_count() > 1
+        ? bundle.full_config(false, maps, plate->get_filament_volume_maps()) : bundle.full_config(false);
+    if (const auto* plugins = config.option<ConfigOptionStrings>("plugins"); plugins && !plugins->values.empty())
+        return into_u8(_L("Open this project to review its plugin requirements before slicing."));
+    plate->update_slice_context(process);
+    discard_result();
+    process.set_job_context(config, bundle.is_bbl_vendor());
+    process.apply(p.model, config);
+    process.fff_print()->set_extruder_filament_info(bundle.get_extruder_filament_info());
+    const auto error = process.validate();
+    if (!error.string.empty()) return error.string;
+    plate->update_slice_result_valid_state(false);
+    bind(worker);
+    p.m_is_slicing = true;
+    return process.start() ? std::string{} : into_u8(_L("Review this plate's settings and try slicing again."));
+}
+
+void Plater::priv::SliceScopePort::defer(std::function<void()> task)
+{
+    p.q->CallAfter([weak = wxWeakRef<Plater>(p.q), task = std::move(task)] {
+        if (weak && !weak->IsBeingDeleted() && wxTheApp && !wxGetApp().is_closing()) task();
+    });
+}
+
+void Plater::priv::SliceScopePort::changed()
+{
+    const bool running = p.m_slice_runner.running();
+    p.m_is_slicing = running;
+    if (p.q->is_active_project()) p.main_frame->update_slice_print_status(MainFrame::eEventSliceUpdate, !running, true);
+}
+
+void Plater::priv::SliceScopePort::failed(ObjectID id, PlateSliceRunner::Failure failure, const std::string& message)
+{
+    using Failure = PlateSliceRunner::Failure;
+    const wxString reason = failure == Failure::NoResult ? _L("No usable slice result was produced.") :
+        failure == Failure::Unknown ? _L("Review its settings and try again.") : from_u8(message);
+    p.background_process.stop();
+    release();
+    const auto& plates = p.partplate_list.get_plate_list();
+    const auto found = std::find_if(plates.begin(), plates.end(), [id](const PartPlate* plate) { return plate->id() == id; });
+    wxString notice = reason;
+    if (found != plates.end()) {
+        const int number = int(std::distance(plates.begin(), found)) + 1;
+        const wxString name = (*found)->get_plate_name().empty() ? _L("Untitled") : from_u8((*found)->get_plate_name());
+        notice = format_wxstr(_L("Could not slice plate %1% (%2%). %3%"), number, name, reason);
+    }
+    p.notification_manager->push_notification(NotificationType::CustomNotification,
+        NotificationManager::NotificationLevel::ErrorNotificationLevel, into_u8(notice));
+}
+
+void Plater::priv::SliceScopePort::bind(const PlateSliceRunner::Job& worker)
+{
+    job = worker;
+    finished_event = wxNewEventType();
+    p.q->Bind(wxEventTypeTag<SlicingProcessCompletedEvent>(finished_event), &priv::on_scope_process_completed, &p);
+    p.background_process.set_finished_event(finished_event);
+}
+
+void Plater::priv::SliceScopePort::release()
+{
+    if (finished_event != wxEVT_NULL) {
+        p.q->Unbind(wxEventTypeTag<SlicingProcessCompletedEvent>(finished_event), &priv::on_scope_process_completed, &p);
+        finished_event = wxEVT_NULL;
+    }
+    p.background_process.set_finished_event(EVT_PROCESS_COMPLETED);
 }
 
 void Plater::priv::on_scope_process_completed(SlicingProcessCompletedEvent& event)
 {
-    if (event.GetEventType() != m_scope_finished_event || !m_scope_batch.running() ||
-        m_scope_batch.generation() != m_scope_event_generation || m_scope_batch.current() != m_scope_event_plate_id)
-        return;
-    const auto generation = m_scope_event_generation;
-    const ObjectID plate_id = m_scope_event_plate_id;
-    background_process.stop();
-    clear_scope_finished_event();
-    // Reuse the mature result, warning, preview and lifecycle cleanup. The
-    // legacy contiguous batch flag is off; only this stable queue can advance.
-    on_process_completed(event);
-    if (!m_scope_batch.running() || m_scope_batch.generation() != generation) return;
-    if (event.cancelled()) m_scope_batch.cancel();
-    else if (event.success() && !scope_result_reusable(background_process.get_current_plate())) {
-        fail_scope_batch(_L("No usable slice result was produced."));
-        return;
-    } else m_scope_batch.complete(generation, plate_id, event.success());
-    if (m_scope_batch.running()) {
-        m_is_slicing = true;
-        q->CallAfter([weak = wxWeakRef<Plater>(q), generation]() {
-            if (weak && !weak->IsBeingDeleted() && wxTheApp && !wxGetApp().is_closing() &&
-                weak->p->m_scope_batch.running() && weak->p->m_scope_batch.generation() == generation)
-                weak->p->advance_scope_batch();
-        });
-    } else {
-        m_is_slicing = false;
-    }
-    if (q->is_active_project()) main_frame->update_slice_print_status(MainFrame::eEventSliceUpdate, !m_scope_batch.running(), true);
+    if (event.GetEventType() != m_slice_port.finished_event) return;
+    const auto job = m_slice_port.job;
+    m_slice_runner.finish(job, [&] {
+        background_process.stop();
+        m_slice_port.release();
+        // Reuse the mature result, warning, preview and lifecycle cleanup. The
+        // legacy contiguous batch flag is off; only this stable queue can advance.
+        on_process_completed(event);
+        using Outcome = PlateSliceRunner::Outcome;
+        return event.cancelled() ? Outcome::Cancelled : event.success() ? Outcome::Succeeded : Outcome::Failed;
+    });
 }
 
 void Plater::reslice()
 {
-    if (p->m_scope_batch.running() && !p->m_scope_switching) return;
+    if (p->m_slice_runner.running() && !p->m_slice_runner.driving()) return;
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(", Line %1%: enter, process_completed_with_error=%2%")%__LINE__ %p->process_completed_with_error;
     // There is "invalid data" button instead "slice now"
     if (p->process_completed_with_error == p->partplate_list.get_curr_plate_index())
@@ -22999,70 +23821,64 @@ void Plater::reslice_SLA_until_step(SLAPrintObjectStep step, const ModelObject &
     // and let the background processing start.
     this->p->restart_background_process(state | priv::UPDATE_BACKGROUND_PROCESS_FORCE_RESTART);
 }
-void Plater::send_gcode_legacy(int plate_idx, Export3mfProgressFn proFn)
+// One message for each delivery preflight issue; the saved-printer messages name
+// the plate's saved printer.
+static wxString print_delivery_message(const PrintDeliveryPreflight& preflight, const SavedPrinterChoice* printer)
+{
+    const wxString name = printer ? from_u8(printer->name) : wxString();
+    switch (preflight.issue) {
+    case PrintDeliveryIssue::destination_not_connected:
+        return _L("This plate is not connected to its saved printer. Choose the printer for this plate, then slice it again.");
+    case PrintDeliveryIssue::destination_setup_unavailable:
+        return _L("This printer's setup is unavailable. Choose a supported printer and nozzle for this plate, then slice it again.");
+    case PrintDeliveryIssue::unknown_destination_model:
+        return format_wxstr(_L("Confirm %1%'s actual printer model and installed nozzle in Add a printer. Then choose it for this plate and slice again."), name);
+    case PrintDeliveryIssue::destination_profile_mismatch:
+        return format_wxstr(_L("Can't send this plate to %1%. The printer is saved as %2%, but this plate uses %3% (%4% mm nozzle). Choose the correct printer and nozzle, then slice again."),
+            name, from_u8(preflight.destination_identity.model), from_u8(preflight.plate_identity.model), from_u8(preflight.plate_identity.nozzle));
+    case PrintDeliveryIssue::plate_profile_mismatch:
+        return format_wxstr(_L("Can't send this plate to %1%. The printer is saved as %2% (%3% mm nozzle), but this plate uses %4% (%5% mm nozzle). Choose the correct printer and nozzle, then slice again."),
+            name, from_u8(preflight.destination_identity.model), from_u8(preflight.destination_identity.nozzle),
+            from_u8(preflight.plate_identity.model), from_u8(preflight.plate_identity.nozzle));
+    case PrintDeliveryIssue::slice_profile_mismatch:
+        return format_wxstr(_L("This plate was sliced for %1% (%2% mm nozzle), but its current setup is %3% (%4% mm). Choose the correct printer and nozzle, then slice again."),
+            from_u8(preflight.sliced_identity.model), from_u8(preflight.sliced_identity.nozzle), from_u8(preflight.plate_identity.model), from_u8(preflight.plate_identity.nozzle));
+    case PrintDeliveryIssue::u1_plate_not_selected:
+        return _L("Select this plate before choosing its U1 toolheads and flow calibration.");
+    case PrintDeliveryIssue::u1_slice_unavailable:
+        return _L("Slice and send one plate at a time to choose U1 toolheads and flow calibration.");
+    case PrintDeliveryIssue::u1_too_many_filaments:
+        return _L("Assign up to four filaments to this U1 plate, then slice again. Each filament needs its own loaded toolhead.");
+    case PrintDeliveryIssue::none:
+    case PrintDeliveryIssue::editing_profile_mismatch:
+    case PrintDeliveryIssue::slice_not_ready:
+    case PrintDeliveryIssue::slice_identity_unavailable: break;
+    }
+    return _L("This plate's current slice cannot be confirmed for the selected printer. Choose the correct printer and nozzle, then slice again.");
+}
+
+bool Plater::send_gcode_legacy(int plate_idx, Export3mfProgressFn proFn)
 {
     // if physical_printer is selected, send gcode for this printer
     // DynamicPrintConfig* physical_printer_config = wxGetApp().preset_bundle->physical_printers.get_selected_printer_config();
     DynamicPrintConfig* physical_printer_config = &Slic3r::GUI::wxGetApp().preset_bundle->printers.get_edited_preset().config;
     if (! physical_printer_config || p->model.objects.empty())
-        return;
+        return false;
 
     const int delivery_plate_idx = plate_idx == PLATE_CURRENT_IDX || plate_idx == PLATE_ALL_IDX
         ? get_partplate_list().get_curr_plate_index() : plate_idx;
     PartPlate* delivery_plate = get_partplate_list().get_plate(delivery_plate_idx);
-    if (!delivery_plate) return;
-    const auto& setup = delivery_plate->print_setup();
-    const auto choices = saved_printer_choices();
-    const auto found = std::find_if(choices.begin(), choices.end(), [&](const SavedPrinterChoice& choice) {
-        return choice.destination == setup.destination && choice.vendor == "flashforge";
-    });
-    // Saved-printer delivery checks apply to plates sent to a saved printer. A plate
-    // without one keeps Orca's physical-printer upload through the preset's host.
-    if (!setup.destination.empty() &&
-        (physical_printer_config->opt_enum<PrintHostType>("host_type") == htFlashforge || found != choices.end())) {
-        if (found == choices.end() || physical_printer_config->opt_enum<PrintHostType>("host_type") != htFlashforge ||
-            !saved_printer_matches_connection(setup.destination, *physical_printer_config)) {
-            show_error(this, _L("This plate is not connected to its saved Flashforge printer. Choose the printer for this plate, then slice it again."), false);
-            return;
-        }
-        const Preset* saved_preset = wxGetApp().preset_bundle->printers.find_preset(found->preset);
-        if (!saved_preset) {
-            show_error(this, _L("This printer's setup is unavailable. Choose a supported printer and nozzle for this plate, then slice it again."), false);
-            return;
-        }
-        const auto identity = [](const DynamicPrintConfig& config) {
-            return PrintDeliveryIdentity{config.opt_string("printer_model"), config.opt_string("printer_variant"),
-                                         config.opt_string("printer_settings_id")};
-        };
-        const PrintDeliveryIdentity saved_identity = identity(saved_preset->config);
-        const PrintDeliveryIdentity plate_identity = identity(setup.empty() ? *physical_printer_config : setup.config);
-        const PrintDeliveryIdentity editing_identity = identity(*physical_printer_config);
-        const bool slice_ready = delivery_plate->is_slice_result_ready_for_print();
-        const PrintDeliveryIdentity slice_identity = slice_ready
-            ? read_gcode_delivery_identity(delivery_plate->get_tmp_gcode_path()) : PrintDeliveryIdentity{};
-        const auto issue = check_flashforge_delivery(found->physical_model, saved_identity, plate_identity,
-                                                      editing_identity, slice_identity, slice_ready);
-        if (issue != PrintDeliveryIssue::none) {
-            wxString message;
-            if (issue == PrintDeliveryIssue::unknown_destination_model)
-                message = format_wxstr(_L("Confirm %1%'s actual printer model and installed nozzle in Add a printer. Then choose it for this plate and slice again."), from_u8(found->name));
-            else if (issue == PrintDeliveryIssue::destination_profile_mismatch ||
-                     issue == PrintDeliveryIssue::plate_profile_mismatch)
-                message = format_wxstr(_L("Can't send this plate to %1%. The printer is saved as %2%, but this plate uses %3% (%4% mm nozzle). Choose the correct printer and nozzle, then slice again."),
-                    from_u8(found->name), from_u8(found->physical_model), from_u8(plate_identity.model), from_u8(plate_identity.nozzle));
-            else if (issue == PrintDeliveryIssue::slice_profile_mismatch)
-                message = format_wxstr(_L("This plate was sliced for %1% (%2% mm nozzle), but its current setup is %3% (%4% mm). Choose the correct printer and nozzle, then slice again."),
-                    from_u8(slice_identity.model), from_u8(slice_identity.nozzle), from_u8(plate_identity.model), from_u8(plate_identity.nozzle));
-            else
-                message = _L("This plate's current slice cannot be confirmed for the selected printer. Choose the correct printer and nozzle, then slice again.");
-            show_error(this, message, false);
-            return;
-        }
-    }
+    if (!delivery_plate) return false;
 
     PrintHostJob upload_job(physical_printer_config);
-    if (upload_job.empty())
-        return;
+    if (upload_job.empty()) {
+        if (p->m_print_scope_running) {
+            MessageDialog error(this, _L("This printer does not have a supported upload connection. Review its connection settings before printing."),
+                                _L("Could not send plate"), wxOK | wxICON_ERROR);
+            error.ShowModal();
+        }
+        return false;
+    }
     auto* moonraker_host = dynamic_cast<Moonraker*>(upload_job.printhost.get());
     const bool snapmaker_u1 = moonraker_host && moonraker_host->is_snapmaker_u1();
 
@@ -23073,7 +23889,7 @@ void Plater::send_gcode_legacy(int plate_idx, Export3mfProgressFn proFn)
 
     upload_job.upload_data.use_3mf = use_3mf;
     // Orca: the concrete plate to export/send (PLATE_CURRENT_IDX resolves to the current plate).
-    // Keep the original all-plates export scope; the selected plate was checked above.
+    // Keep the original all-plates export scope; delivery checks use the selected plate.
     const int resolved_plate_idx = plate_idx == PLATE_CURRENT_IDX ? get_partplate_list().get_curr_plate_index() : plate_idx;
 
     // Obtain default output path
@@ -23081,23 +23897,61 @@ void Plater::send_gcode_legacy(int plate_idx, Export3mfProgressFn proFn)
     try {
         // Update the background processing, so that the placeholder parser will get the correct values for the ouput file template.
         // Also if there is something wrong with the current configuration, a pop-up dialog will be shown and the export will not be performed.
-        unsigned int state = this->p->update_restart_background_process(false, false);
-        if (state & priv::UPDATE_BACKGROUND_PROCESS_INVALID)
-            return;
+        unsigned int state = p->m_print_scope_running ? p->update_background_process(false) :
+            p->update_restart_background_process(false, false);
+        if ((state & priv::UPDATE_BACKGROUND_PROCESS_INVALID) ||
+            (p->m_print_scope_running && !delivery_plate->is_slice_result_ready_for_print()))
+            return false;
         default_output_file = this->p->background_process.output_filepath_for_project(
             into_path(this->p->get_project_filename(".3mf")));
     } catch (const Slic3r::PlaceholderParserError& ex) {
         // Show the error with monospaced font.
         show_error(this, ex.what(), true);
-        return;
+        return false;
     } catch (const std::exception& ex) {
         show_error(this, ex.what(), false);
-        return;
+        return false;
     }
     default_output_file = fs::path(Slic3r::fold_utf8_to_ascii(default_output_file.string()));
+    if (p->m_print_scope_running)
+        default_output_file = default_output_file.parent_path() /
+            (default_output_file.stem().string() + "_plate_" + std::to_string(delivery_plate_idx + 1) + default_output_file.extension().string());
     if (use_3mf) {
         // Orca: a gcode-in-3mf bundle is named ".gcode.3mf" (matching "Export plate sliced file")
         default_output_file.replace_extension(".gcode.3mf");
+    }
+
+    // Delivery checks read the plate as it will be sent, after the update above
+    // and before any host is queried. Resolving the saved printer probes nothing.
+    const auto& setup = delivery_plate->print_setup();
+    const auto choices = saved_printer_choices();
+    const auto saved = std::find_if(choices.begin(), choices.end(), [&](const SavedPrinterChoice& choice) {
+        return !setup.destination.empty() && choice.destination == setup.destination;
+    });
+    SavedPrinterDestination saved_destination;
+    if (saved != choices.end()) {
+        const Preset* saved_preset = wxGetApp().preset_bundle->printers.find_preset(saved->preset);
+        saved_destination = {saved->vendor, saved->physical_model, saved_printer_matches_connection(setup.destination, *physical_printer_config),
+                             saved_preset ? &saved_preset->config : nullptr};
+    }
+    PrintDeliveryPlate sent_plate{setup, plate_idx == PLATE_ALL_IDX ? PrintDeliveryScope::all_plates :
+        delivery_plate_idx == get_partplate_list().get_curr_plate_index() ? PrintDeliveryScope::selected_plate :
+                                                                             PrintDeliveryScope::other_plate};
+    sent_plate.ready_for_print = delivery_plate->is_slice_result_ready_for_print();
+    if (sent_plate.ready_for_print) {
+        sent_plate.volumes = delivery_plate->get_slice_result()->print_statistics.total_volumes_per_extruder;
+        sent_plate.gcode_path = delivery_plate->get_tmp_gcode_path();
+    }
+    if (const Print* print = delivery_plate->fff_print()) {
+        sent_plate.sliced_config = &print->full_print_config();
+        sent_plate.filament_map = print->get_filament_maps();
+        sent_plate.filament_volume_map = print->get_filament_volume_maps();
+    }
+    auto preflight = preflight_print_delivery(*physical_printer_config, sent_plate,
+                                              saved != choices.end() ? &saved_destination : nullptr);
+    if (preflight.issue != PrintDeliveryIssue::none) {
+        show_error(this, print_delivery_message(preflight, saved != choices.end() ? &*saved : nullptr), false);
+        return false;
     }
 
     // Repetier specific: Query the server for the list of file groups.
@@ -23116,7 +23970,7 @@ void Plater::send_gcode_legacy(int plate_idx, Export3mfProgressFn proFn)
             upload_job.printhost->get_storage(storage_paths, storage_names);
         } catch (const Slic3r::IOError& ex) {
             show_error(this, ex.what(), false);
-            return;
+            return false;
         }
     }
 
@@ -23133,75 +23987,24 @@ void Plater::send_gcode_legacy(int plate_idx, Export3mfProgressFn proFn)
 
         std::unique_ptr<PrintHostSendDialog> pDlg;
         if (snapmaker_u1) {
-            if (delivery_plate_idx != get_partplate_list().get_curr_plate_index()) {
-                show_error(this, _L("Select this plate before choosing its U1 toolheads and flow calibration."), false);
-                return;
-            }
-            const auto* slice = delivery_plate->is_slice_result_ready_for_print() ? delivery_plate->get_slice_result() : nullptr;
-            auto* print = delivery_plate->fff_print();
-            if (!slice || !print || plate_idx == PLATE_ALL_IDX) {
-                show_error(this, _L("Slice and send one plate at a time to choose U1 toolheads and flow calibration."), false);
-                return;
-            }
-            const auto& sliced_config = print->full_print_config();
-            const auto* types = sliced_config.option<ConfigOptionStrings>("filament_type");
-            const auto* colors = sliced_config.option<ConfigOptionStrings>("filament_colour");
-            const auto* diameters = sliced_config.option<ConfigOptionFloats>("nozzle_diameter");
-            const auto* temperatures = sliced_config.option<ConfigOptionInts>("nozzle_temperature");
-            const auto* filament_diameters = sliced_config.option<ConfigOptionFloats>("filament_diameter");
-            const auto* ratios = sliced_config.option<ConfigOptionFloats>("filament_flow_ratio");
-            const auto* speeds = sliced_config.option<ConfigOptionFloats>("filament_max_volumetric_speed");
-            const auto volumes = print->get_filament_volume_maps();
-            const auto* nozzle_volumes = sliced_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type");
-            std::vector<SnapmakerPrintFilament> filaments;
-            for (const auto& used : slice->print_statistics.total_volumes_per_extruder) {
-                if (used.second <= 0.) continue;
-                SnapmakerPrintFilament f;
-                f.id = int(used.first);
-                f.default_toolhead = int(print->get_extruder_id(used.first));
-                if (types && !types->values.empty()) f.type = types->get_at(used.first);
-                if (colors && !colors->values.empty()) f.color = colors->get_at(used.first);
-                if (diameters && f.default_toolhead >= 0 && size_t(f.default_toolhead) < diameters->values.size())
-                    f.nozzle_diameter = diameters->values[f.default_toolhead];
-                if (temperatures && !temperatures->values.empty()) f.temperature = temperatures->get_at(used.first);
-                if (ratios && !ratios->values.empty()) f.flow_ratio = ratios->get_at(used.first);
-                if (speeds && !speeds->values.empty()) f.max_volumetric_speed = speeds->get_at(used.first);
-                if (used.first < volumes.size()) {
-                    if (volumes[used.first] == nvtStandard) f.volume_type = "standard";
-                    else if (volumes[used.first] == nvtHighFlow) f.volume_type = "high_flow";
-                } else if (nozzle_volumes && f.default_toolhead >= 0 && size_t(f.default_toolhead) < nozzle_volumes->values.size()) {
-                    if (nozzle_volumes->values[f.default_toolhead] == nvtStandard) f.volume_type = "standard";
-                    else if (nozzle_volumes->values[f.default_toolhead] == nvtHighFlow) f.volume_type = "high_flow";
-                }
-                if (filament_diameters && !filament_diameters->values.empty()) {
-                    const double diameter = filament_diameters->get_at(used.first);
-                    if (diameter > 0.) f.used_mm = used.second / (PI * diameter * diameter * 0.25);
-                }
-                filaments.push_back(std::move(f));
-            }
-            if (filaments.size() > 4) {
-                show_error(this, _L("Assign up to four filaments to this U1 plate, then slice again. Each filament needs its own loaded toolhead."), false);
-                return;
-            }
             SnapmakerPrinterState state;
             wxString error;
             {
                 wxBusyCursor wait;
                 if (!moonraker_host->fetch_snapmaker_state(state, error)) {
                     show_error(this, error, false);
-                    return;
+                    return false;
                 }
             }
             pDlg = std::make_unique<SnapmakerPrintHostSendDialog>(default_output_file,
                 upload_job.printhost->get_post_upload_actions(), groups, storage_paths, storage_names,
-                config->get_bool("open_device_tab_post_upload"), std::move(state), std::move(filaments));
+                config->get_bool("open_device_tab_post_upload"), std::move(state), std::move(preflight.u1_filaments));
         } else if (host_type == htElegooLink) {
-            // CC2 starts remotely only with one filament; the sliced plate reports how many it uses.
-            const auto* slice = delivery_plate->is_slice_result_valid() ? delivery_plate->get_slice_result() : nullptr;
-            const int used_filaments = slice ? int(slice->print_statistics.total_volumes_per_extruder.size()) : 0;
+            auto* cc2 = is_cc2_connection(*physical_printer_config) ? dynamic_cast<ElegooLink*>(upload_job.printhost.get()) : nullptr;
             pDlg = std::make_unique<ElegooPrintHostSendDialog>(default_output_file, upload_job.printhost->get_post_upload_actions(), groups,
                                                                storage_paths, storage_names,
-                                                               config->get_bool("open_device_tab_post_upload"), used_filaments);
+                                                               config->get_bool("open_device_tab_post_upload"),
+                                                               cc2, cc2 ? elegoo_plate_filaments(sent_plate, preflight.used_filaments) : std::vector<ElegooPlateFilament>{});
         } else if (host_type == htCrealityPrint) {
             pDlg = std::make_unique<CrealityPrintHostSendDialog>(default_output_file, upload_job.printhost->get_post_upload_actions(), groups,
                                                                  storage_paths, storage_names,
@@ -23211,7 +24014,7 @@ void Plater::send_gcode_legacy(int plate_idx, Export3mfProgressFn proFn)
             auto* flashforge_host = dynamic_cast<Flashforge*>(upload_job.printhost.get());
             if (flashforge_host == nullptr) {
                 show_error(this, _L("Flashforge host is not available."), false);
-                return;
+                return false;
             }
 
             std::vector<FlashforgeMaterialSlot> slots;
@@ -23221,7 +24024,7 @@ void Plater::send_gcode_legacy(int plate_idx, Export3mfProgressFn proFn)
                 wxString     msg;
                 if (!flashforge_host->fetch_material_slots(slots, &supports_material_station, msg)) {
                     show_error(this, msg.empty() ? _L("Unable to log in to the Flashforge printer.") : msg, false);
-                    return;
+                    return false;
                 }
             }
 
@@ -23285,12 +24088,12 @@ void Plater::send_gcode_legacy(int plate_idx, Export3mfProgressFn proFn)
 
         pDlg->init();
         if (pDlg->ShowModal() != wxID_OK) {
-            return;
+            return false;
         }
 
         config->set_bool("open_device_tab_post_upload", pDlg->switch_to_device_tab());
         // PrintHostUpload upload_data;
-        upload_job.switch_to_device_tab    = pDlg->switch_to_device_tab();
+        upload_job.switch_to_device_tab    = !p->m_print_scope_running && pDlg->switch_to_device_tab();
         upload_job.upload_data.upload_path = pDlg->filename();
         upload_job.upload_data.post_action = pDlg->post_action();
         upload_job.upload_data.group       = pDlg->group();
@@ -23302,8 +24105,7 @@ void Plater::send_gcode_legacy(int plate_idx, Export3mfProgressFn proFn)
         // forwards the field and servers that don't use it ignore it. "All plates" points at the
         // current plate — the bundle still carries every plate's gcode.
         if (use_3mf) {
-            const int plateindex = (plate_idx == PLATE_ALL_IDX ? get_partplate_list().get_curr_plate_index() : resolved_plate_idx) + 1;
-            upload_job.upload_data.extended_info["plateindex"] = std::to_string(plateindex);
+            upload_job.upload_data.extended_info["plateindex"] = std::to_string(delivery_plate_idx + 1);
         }
     }
 
@@ -23311,7 +24113,7 @@ void Plater::send_gcode_legacy(int plate_idx, Export3mfProgressFn proFn)
     if (std::string(upload_job.printhost->get_name()) == "PrusaConnect" && upload_job.upload_data.post_action == PrintHostPostUploadAction::StartPrint) {
         GUI::MessageDialog dlg(nullptr, _L("Is the printer ready? Is the print sheet in place, empty and clean?"), _L("Upload and Print"), wxOK | wxCANCEL);
         if (dlg.ShowModal() != wxID_OK)
-            return;
+            return false;
     }
 
     if (use_3mf) {
@@ -23321,13 +24123,18 @@ void Plater::send_gcode_legacy(int plate_idx, Export3mfProgressFn proFn)
         if (result < 0) {
             wxString msg = _L("Abnormal print file data. Please slice again");
             show_error(this, msg, false);
-            return;
+            return false;
         }
 
         upload_job.upload_data.source_path = p->m_print_job_data._3mf_path;
     }
 
-    p->export_gcode(fs::path(), false, std::move(upload_job));
+    if (upload_job.upload_data.post_action == PrintHostPostUploadAction::StartPrint) {
+        const std::string printer_name = saved != choices.end() ? saved->name :
+            wxGetApp().preset_bundle->printers.get_edited_preset().name;
+        upload_job.on_print_started = ProductionPanel::capture_print_host_start(*this, delivery_plate_idx, printer_name);
+    }
+    return p->export_gcode(fs::path(), false, std::move(upload_job));
 }
 int Plater::send_gcode(int plate_idx, Export3mfProgressFn proFn)
 {
@@ -23400,6 +24207,12 @@ void Plater::print_job_finished(wxCommandEvent &evt)
         if (PartPlate* plate = get_partplate_list().get_plate(evt.GetInt()))
             ProductionPanel::record_sent(evt.GetInt(), plate->print_setup().destination_name);
     }
+    if (p->m_print_scope_running) {
+        p->m_print_scope_native_success = true;
+        p->m_print_scope_sent_device = into_u8(evt.GetString());
+        p->hide_select_machine_dlg();
+        return;
+    }
     //start print failed
     if (p) {
 #ifdef __APPLE__
@@ -23424,9 +24237,10 @@ void Plater::print_job_finished(wxCommandEvent &evt)
     if (!selected || selected->get_dev_id() != dev_id || selected->connection_type() != "lan")
         dev->set_selected_machine(dev_id);
     // Devices shows the printer that received the job rather than the last one inspected.
-    if (wxGetApp().app_config->get_bool("independent_plate_setups"))
-        select_saved_printer_in_devices(dev_id);
-    p->main_frame->request_select_tab(TAB_ID_MONITOR);
+    if (wxGetApp().app_config->get_bool("independent_plate_setups") || printer_has_fleet_entry(dev_id))
+        CallAfter([dev_id] { open_printer_devices(PrinterDevicesAction::browse, dev_id); });
+    else
+        p->main_frame->request_select_tab(TAB_ID_MONITOR);
     // Selects the status page on a built Device tab; one built by the switch starts there.
     MonitorPanel* curr_monitor = MonitorPanel::if_built();
     if(curr_monitor)
@@ -23580,7 +24394,7 @@ void Plater::on_filament_count_change(size_t num_filaments)
     plate_list.set_filament_count(num_filaments);
     for (int i = 0; i < plate_list.get_plate_count(); ++i) {
         PartPlate* part_plate = plate_list.get_plate(i);
-        if (!plate_list.independent_setups() || (i == plate_list.get_curr_plate_index() && !activating_plate_setup()))
+        if (!plate_list.independent_setups() || (i == plate_list.get_curr_plate_index() && !p->editing.loading()))
             part_plate->update_first_layer_print_sequence(num_filaments);
     }
 
@@ -23757,7 +24571,7 @@ void Plater::config_change_notification(const DynamicPrintConfig &config, const 
         if (seq_print && view3d_canvas && view3d_canvas->is_initialized() && view3d_canvas->is_rendering_enabled()) {
             NotificationManager* notify_manager = get_notification_manager();
             if (seq_print->value == PrintSequence::ByObject) {
-                std::string info_text = _u8L("Print By Object: \nWe suggest using auto-arrange to avoid collisions when printing.");
+                std::string info_text = _u8L("Print By Object:\nWe suggest using auto-arrange to avoid collisions when printing.");
                 notify_manager->bbl_show_seqprintinfo_notification(info_text);
             }
             else
@@ -23767,119 +24581,97 @@ void Plater::config_change_notification(const DynamicPrintConfig &config, const 
     // notification for more options
 }
 
-bool Plater::activating_plate_setup() const { return p->m_activating_plate_setup; }
-
 void Plater::enable_independent_plates()
 {
-    if (p->printer_technology != ptFFF) return;
-    p->partplate_list.enable_independent_setups();
-    capture_plate_setup();
-    set_plater_dirty(true);
+    if (p->printer_technology == ptFFF && p->editing.enable()) set_plater_dirty(true);
 }
 
-void Plater::capture_plate_setup()
-{
-    if (!p->partplate_list.independent_setups() || p->m_activating_plate_setup || is_loading_project()) return;
-    auto* plate = p->partplate_list.get_curr_plate();
-    auto& setup = plate->print_setup();
-    auto& bundle = *wxGetApp().preset_bundle;
-    if (!setup.process_base.empty() && !sidebar().applying_scope_setting()) {
-        const auto& scopes = p->partplate_list.process_scopes();
-        const auto incoming = bundle.full_config_secure();
-        const Preset* preset = incoming.has("print_settings_id") && setup.config.has("print_settings_id") &&
-            incoming.opt_string("print_settings_id") != setup.config.opt_string("print_settings_id") ?
-            bundle.prints.find_preset(incoming.opt_string("print_settings_id")) : nullptr;
-        if (preset) {
-            // A preset switch loads raw preset values, which are not edits. Replace only
-            // the plate's fallback and show the values its cascade resolves to.
-            select_plate_process_preset(setup, preset->config);
-            PlateProcessCascade cascade{setup, *plate->config(), plate->stage_id()};
-            cascade.setup.config = incoming;
-            auto resolved = resolve_plate_process(cascade, scopes);
-            // As with a native preset switch, a conflict between the chosen preset and
-            // these defaults is kept as chosen. It is logged rather than corrected.
-            if (!resolved.errors.empty())
-                BOOST_LOG_TRIVIAL(warning) << "Process preset " << preset->name << " conflicts with plate defaults at "
-                                           << resolved.errors.begin()->first;
-            bundle.prints.get_edited_preset().config.apply_only(resolved.config, plate_process_edit_keys());
-            *plate->config() = std::move(resolved.overrides);
-            if (auto* tab = wxGetApp().get_tab(Preset::TYPE_PRINT)) {
-                tab->reload_config();
-                tab->toggle_options();
-                tab->update_dirty();
-            }
-        } else
-            record_plate_process_edits(setup, incoming, scopes, plate->stage_id());
-    }
-    setup.capture(bundle);
-    const auto destination = scanned_printer_destination(sidebar().printer_combox()->get_selected_dev_id());
-    // A project opened on another computer still remembers its intended printer.
-    // Choosing a different printer replaces that intent; a missing local match does not.
-    if (!destination.empty() || !missing_scanned_printer(setup.destination)) {
-        setup.destination = destination;
-        setup.destination_name = scanned_printer_name(destination);
-    }
-}
+PlateEditingContext& Plater::editing() { return p->editing; }
 
-bool Plater::prepare_plate_setup_switch(int index)
+bool Plater::priv::EditingPort::loading_project() const { return p.q->is_loading_project(); }
+
+bool Plater::priv::EditingPort::can_switch()
 {
-    if (!p->partplate_list.independent_setups()) return true;
-    if (index != p->partplate_list.get_curr_plate_index() && !p->background_process.can_switch_print()) return false;
-    if (index != p->partplate_list.get_curr_plate_index() && p->background_process_timer.IsRunning() && !p->background_process.running())
-        p->update_background_process(false);
-    capture_plate_setup();
+    if (!p.background_process.can_switch_print()) return false;
+    if (p.background_process_timer.IsRunning() && !p.background_process.running()) p.update_background_process(false);
     return true;
 }
 
-void Plater::activate_plate_setup(bool select_device)
+void Plater::priv::EditingPort::print_preset_resolved()
 {
-    if (!p->partplate_list.independent_setups() || p->m_activating_plate_setup) return;
-    const auto& setup = p->partplate_list.get_curr_plate()->print_setup();
-    if (setup.empty()) return;
-    const bool was_dirty = p->is_project_dirty();
-    p->background_process_timer.Stop();
-    p->partplate_list.update_slice_context_to_current_plate(p->background_process);
-    p->preview->update_gcode_result(p->partplate_list.get_current_slice_result());
-    p->m_activating_plate_setup = true;
-    try {
-        setup.activate(*wxGetApp().preset_bundle, "Plate " + std::to_string(p->partplate_list.get_curr_plate_index() + 1));
-        const auto device_id = restore_scanned_printer(setup.destination, wxGetApp().preset_bundle->printers.get_edited_preset().config);
-        wxGetApp().load_current_presets(false, false);
-        ensure_scanned_printer(setup.destination);
-        sidebar().printer_combox()->set_selected_dev_id(device_id);
-        if (auto* devices = wxGetApp().getDeviceManager(); devices && select_device)
-            devices->set_selected_machine(device_id);
-        on_config_change(wxGetApp().preset_bundle->full_config());
-        set_bed_shape();
-    } catch (...) {
-        p->m_activating_plate_setup = false;
-        throw;
+    if (auto* tab = wxGetApp().get_tab(Preset::TYPE_PRINT)) {
+        tab->reload_config();
+        tab->toggle_options();
+        tab->update_dirty();
     }
-    p->m_activating_plate_setup = false;
+}
+
+std::string Plater::priv::EditingPort::connect(const std::string& destination, DynamicPrintConfig& printer)
+{
+    return restore_scanned_printer(destination, printer);
+}
+
+std::optional<std::string> Plater::priv::EditingPort::printer_name(const std::string& destination) const
+{
+    if (missing_scanned_printer(destination)) return std::nullopt;
+    return scanned_printer_name(destination);
+}
+
+void Plater::priv::EditingPort::select_device(const std::string& device_id, bool control)
+{
+    p.sidebar->printer_combox()->set_selected_dev_id(device_id);
+    auto* devices = wxGetApp().getDeviceManager();
+    if (!devices || !control || devices->set_selected_machine(device_id) || !printer_control_target().updates_prepare()) return;
+    // The plate's printer is not selectable here yet; another printer must not stand in for it.
+    BOOST_LOG_TRIVIAL(warning) << "Plate device " << device_id << " could not be selected; selecting none";
+    devices->set_selected_machine("");
+}
+
+void Plater::priv::EditingPort::show(const std::string& destination, const std::string& device_id, bool control)
+{
+    // Preset-loading callbacks draw the printer choice before it is selected again below.
+    p.sidebar->printer_combox()->set_selected_dev_id(device_id);
+    wxGetApp().load_current_presets(false, false);
+    ensure_scanned_printer(destination);
+    select_device(device_id, control);
+    p.q->on_config_change(wxGetApp().preset_bundle->full_config());
+}
+
+void Plater::priv::EditingPort::begin_load()
+{
+    was_dirty = p.is_project_dirty();
+    p.background_process_timer.Stop();
+    p.partplate_list.update_slice_context_to_current_plate(p.background_process);
+    p.preview->update_gcode_result(p.partplate_list.get_current_slice_result());
+}
+
+void Plater::priv::EditingPort::end_load(const PlatePrintSetup& setup)
+{
+    auto* q = p.q;
+    q->set_bed_shape();
     if (missing_scanned_printer(setup.destination)) {
         const auto text = setup.destination_name.empty() ?
             _u8L("This plate's printer isn't saved on this computer. You can keep editing or choose another printer.") :
             format(_L("%s isn't saved on this computer. You can keep editing this plate or choose another printer."), setup.destination_name);
-        get_notification_manager()->push_notification(NotificationType::CustomNotification,
+        q->get_notification_manager()->push_notification(NotificationType::CustomNotification,
             NotificationManager::NotificationLevel::RegularNotificationLevel, text, _u8L("Add printer"),
-            [this](wxEvtHandler*) { show_printer_scan(this); return true; });
+            [](wxEvtHandler*) { wxGetApp().CallAfter([] { open_printer_devices(PrinterDevicesAction::add); }); return true; });
     }
     // Loading an external preset makes its edited values the preset baseline.
     // The project still needs saving when another plate carries unsaved edits.
-    if (was_dirty && !is_loading_project()) set_plater_dirty(true);
-    update_title_dirty_status();
-    p->view3D->get_canvas3d()->update_volumes_colors_by_extruder();
-    p->view3D->get_canvas3d()->set_as_dirty();
+    if (was_dirty && !q->is_loading_project()) q->set_plater_dirty(true);
+    q->update_title_dirty_status();
+    p.view3D->get_canvas3d()->update_volumes_colors_by_extruder();
+    p.view3D->get_canvas3d()->set_as_dirty();
 }
 
 void Plater::on_config_change(const DynamicPrintConfig &config)
 {
-    if (p->m_scope_batch.running() && !p->m_scope_switching && !p->m_activating_plate_setup &&
+    if (p->m_slice_runner.running() && !p->m_slice_runner.driving() && !p->editing.loading() &&
         !p->config->diff(config).empty()) cancel_slice_batch();
     // Independence is enabled by a new project, a stage, a saved printer assignment
     // or the explicit action; an edit never converts a shared-setup project.
-    if (!is_loading_project() && !p->m_activating_plate_setup)
-        capture_plate_setup();
+    p->editing.flush();
 
     bool update_scheduled = false;
     bool bed_shape_changed = false;
@@ -24035,7 +24827,7 @@ void Plater::on_config_change(const DynamicPrintConfig &config)
     }
 
     config_change_notification(config, std::string("print_sequence"));
-    capture_plate_setup();
+    p->editing.flush();
     // Finish the field event before rebuilding the scope pages or their controls.
     if (p->partplate_list.independent_setups() && !diff_keys.empty() &&
         sidebar().settings_scope() == ProcessSettingsScope::Plate && !sidebar().applying_scope_setting())
@@ -24055,7 +24847,7 @@ void Plater::on_config_change(const DynamicPrintConfig &config)
     if (update_scheduled)
         update();
 
-    if (p->main_frame->is_loaded() && !p->m_activating_plate_setup) {
+    if (p->main_frame->is_loaded() && !p->editing.loading()) {
         this->p->schedule_background_process();
         update_title_dirty_status();
         p->schedule_auto_reslice_if_needed();
@@ -24760,6 +25552,9 @@ void Plater::pop_warning_and_go_to_device_page(wxString printer_name, PrinterWar
         content = _L("There are no filaments on the printer. Please load the filaments on the printer first.");
     } else if (type == PrinterWarningType::EMPTY_FILAMENT) {
         content = _L("The filaments on the printer are all unknown types. Please go to the printer screen or software device page to set the filament type.");
+    } else if (type == PrinterWarningType::NO_FILAMENT_SYSTEM) {
+        // TRN %s is the connected printer's name.
+        content = wxString::Format(_L("%s is connected, but no filament system (AMS, CFS or other multi-material unit) was found on it, so there are no filaments to synchronize."), printer_name);
     }
     MessageDialog dlg(this, content, title, wxOK | wxFORWARD | wxICON_WARNING, _L("Device Page"));
     auto          result = dlg.ShowModal();
@@ -25921,18 +26716,19 @@ class WorkspaceStageNameDialog : public DPIDialog
 {
     ::TextInput* m_name;
     wxStaticText* m_error;
+    bool m_shared;
 public:
-    WorkspaceStageNameDialog(wxWindow* parent, const wxString& title, const wxString& name)
-        : DPIDialog(parent, wxID_ANY, title, wxDefaultPosition, wxDefaultSize, wxCAPTION | wxCLOSE_BOX)
+    WorkspaceStageNameDialog(wxWindow* parent, const wxString& title, const wxString& name, bool shared = false)
+        : DPIDialog(parent, wxID_ANY, title, wxDefaultPosition, wxDefaultSize, wxCAPTION | wxCLOSE_BOX), m_shared(shared)
     {
         SetBackgroundColour(sidebar_color(DesignSystem::ColorRole::Surface));
         SetFont(DesignSystem::font(DesignSystem::TypeStyle::Body));
         auto* sizer = new wxBoxSizer(wxVERTICAL);
-        auto* label = new wxStaticText(this, wxID_ANY, _L("Stage name"));
+        auto* label = new wxStaticText(this, wxID_ANY, m_shared ? _L("Shared print settings name") : _L("Stage name"));
         sizer->Add(label, 0, wxLEFT | wxRIGHT | wxTOP, FromDIP(20));
         m_name = new ::TextInput(this, name, "", "", wxDefaultPosition, FromDIP(wxSize(320, -1)), wxTE_PROCESS_ENTER);
         m_name->GetTextCtrl()->SetMaxLength(250);
-        m_name->GetTextCtrl()->SetName(_L("Stage name"));
+        m_name->GetTextCtrl()->SetName(label->GetLabel());
         sizer->Add(m_name, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, FromDIP(20));
         m_error = new wxStaticText(this, wxID_ANY, "");
         sizer->Add(m_error, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, FromDIP(20));
@@ -25960,13 +26756,19 @@ private:
     void accept()
     {
         if (stage_name().empty()) {
-            m_error->SetLabel(_L("Enter a name for this stage."));
+            m_error->SetLabel(m_shared ? _L("Enter a name for these print settings.") : _L("Enter a name for this stage."));
             GetSizer()->SetSizeHints(this);
             Layout();
             m_name->GetTextCtrl()->SetFocus();
         } else EndModal(wxID_OK);
     }
 };
+
+std::string request_shared_process_name(wxWindow* parent, const wxString& name)
+{
+    WorkspaceStageNameDialog dialog(parent, _L("Share print settings"), name, true);
+    return dialog.ShowModal() == wxID_OK ? dialog.stage_name() : std::string{};
+}
 
 class WorkspaceStageSizeDialog : public DPIDialog
 {
@@ -26074,6 +26876,8 @@ void Plater::show_workspace_stage_menu(const std::string& stage_id)
             [defer, id](wxCommandEvent&) { defer([id](Plater& plater) { plater.add_plate_to_stage(id); }); }, "", actions);
         append_menu_item(actions, wxID_ANY, _L("Slice stage"), "",
             [defer, id](wxCommandEvent&) { defer([id](Plater& plater) { plater.slice_workspace_stage(id); }); }, "", actions);
+        append_menu_item(actions, wxID_ANY, _L("Print stage"), _L("Review and send the plates in this stage"),
+            [defer, id](wxCommandEvent&) { defer([id](Plater& plater) { plater.print_scope(SliceScope::Stage, id); }); }, "", actions);
         auto* optimize = append_menu_item(actions, wxID_ANY, _L("Optimize plates…"),
             _L("Preview better placement and rotation in this stage"),
             [defer, id](wxCommandEvent&) { defer([id](Plater& plater) { show_optimize_plates_dialog(plater, id); }); }, "", actions);
@@ -26206,7 +27010,7 @@ int Plater::add_plate_to_stage(const std::string& id)
         [&](const WorkspaceStage& value) { return value.id == id; });
     if (stage == plates.stages().end()) return -1;
     const Vec2d anchor = stage->position;
-    capture_plate_setup();
+    p->editing.flush();
     // Search physical bed positions before changing the project, preserving existing
     // plates and their spacing, so a full stage leaves no undo step.
     const auto position = plates.new_stage_plate_position(anchor);
@@ -26244,7 +27048,6 @@ int Plater::add_plate()
 {
     if (!p->can_add_plate())
         return -1;
-    capture_plate_setup();
     SingleSnapshot snapshot(this);
     const auto stage = p->partplate_list.get_curr_plate()->stage_id();
     if (!stage.empty()) return add_plate_to_stage(stage);
@@ -26314,7 +27117,7 @@ void Plater::set_bed_position(Vec2d& pos)
 //BBS: is the background process slicing currently
 bool Plater::is_background_process_slicing() const
 {
-    return p && (p->m_is_slicing || p->m_scope_batch.running());
+    return p && (p->m_is_slicing || p->m_slice_runner.running());
 }
 
 //BBS: update slicing context

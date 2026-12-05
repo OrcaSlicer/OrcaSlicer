@@ -28,6 +28,7 @@
 #include <wx/srchctrl.h>
 #include <wx/string.h>
 #include <wx/variant.h>
+#include <wx/weakref.h>
 
 #include "wxExtensions.hpp"
 #include "GUI_Utils.hpp"
@@ -75,7 +76,7 @@ class OptionsSearcher
 
     std::string              search_line;
     Preset::Type             search_type = Preset::TYPE_INVALID;
-    PrinterTechnology        printer_technology;
+    PrinterTechnology        printer_technology{ptFFF};
     std::vector<FoundOption> found{};
 
     void sort_found()
@@ -196,6 +197,9 @@ public:
     void Die();
     void msw_rescale();
 
+private:
+    wxWeakRef<TextInput> m_bound_input;
+    bool m_dismissing{false};
 };
 
 // ----------------------------------------------------------------------------

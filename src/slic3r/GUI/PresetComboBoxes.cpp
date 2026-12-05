@@ -62,6 +62,7 @@
 #endif
 
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/PrintDeliveryValidation.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/Color.hpp"
 
@@ -116,9 +117,9 @@ static FilamentColorPickerValue filament_color_picker_value(const DynamicPrintCo
 
 #define BORDER_W 10
 
-static wxBitmap printer_popup_fallback(wxWindow* owner)
+static wxBitmap printer_popup_fallback(wxWindow* owner, int size = 27)
 {
-    const wxBitmap source = create_scaled_bitmap(resources_dir() + "/design-system/icons/printer", owner, 27);
+    const wxBitmap source = create_scaled_bitmap(resources_dir() + "/design-system/icons/printer", owner, size);
     wxImage image = source.ConvertToImage();
     const wxColour tint(DesignSystem::color_hex(DesignSystem::ColorRole::InkMuted, wxGetApp().dark_mode()));
     image.SetRGB(wxRect(0, 0, image.GetWidth(), image.GetHeight()), tint.Red(), tint.Green(), tint.Blue());
@@ -159,19 +160,13 @@ static boost::filesystem::path printer_cover_path(const Preset& preset, const Pr
     return cover;
 }
 
-// Pictures are loaded only while rebuilding the list, never while painting, and
-// each cover is read once for the current scale and theme.
-const wxBitmap& PlaterPresetComboBox::printer_picture(const Preset* preset)
+static wxBitmap load_printer_cover(wxWindow& owner, const boost::filesystem::path& cover, int size)
 {
-    const auto cover = preset ? printer_cover_path(*preset, *m_preset_bundle) : boost::filesystem::path();
-    const auto key = cover.string();
-    if (auto found = m_printer_pictures.find(key); found != m_printer_pictures.end())
-        return found->second;
     wxBitmap picture;
     if (!cover.empty() && boost::filesystem::is_regular_file(cover)) {
         BitmapCache cache;
-        const double scale = GetDPIScaleFactor();
-        const unsigned pixels = std::max(1, int(std::lround(40 * scale)));
+        const double scale = owner.GetDPIScaleFactor();
+        const unsigned pixels = std::max(1, int(std::lround(size * scale)));
         // BitmapCache takes an extensionless asset name and appends .png itself.
         const std::string bitmap_name = (cover.parent_path() / cover.stem()).string();
         wxBitmap* source = cache.load_png(bitmap_name, 0, pixels);
@@ -182,6 +177,27 @@ const wxBitmap& PlaterPresetComboBox::printer_picture(const Preset* preset)
             picture.SetScaleFactor(scale);
         }
     }
+    return picture;
+}
+
+wxBitmap fleet_printer_picture(wxWindow& owner, const Preset* preset, int size)
+{
+    if (preset) {
+        auto picture = load_printer_cover(owner, printer_cover_path(*preset, *wxGetApp().preset_bundle), size);
+        if (picture.IsOk()) return picture;
+    }
+    return printer_popup_fallback(&owner, size / 2);
+}
+
+// Pictures are loaded only while rebuilding the list, never while painting, and
+// each cover is read once for the current scale and theme.
+const wxBitmap& PlaterPresetComboBox::printer_picture(const Preset* preset)
+{
+    const auto cover = preset ? printer_cover_path(*preset, *m_preset_bundle) : boost::filesystem::path();
+    const auto key = cover.string();
+    if (auto found = m_printer_pictures.find(key); found != m_printer_pictures.end())
+        return found->second;
+    wxBitmap picture = load_printer_cover(*this, cover, 40);
     if (!picture.IsOk()) {
         // A missing cover shares the fallback, which is also built only once.
         if (!key.empty()) return m_printer_pictures.emplace(key, printer_picture(nullptr)).first->second;
@@ -396,6 +412,11 @@ int PresetComboBox::update_ams_color()
     auto color_head = static_cast<ConfigOptionStrings*>(cfg->option("filament_colour")->clone()); // single color (the first color if multi-color filament)
     auto color_pack = static_cast<ConfigOptionStrings *>(cfg->option("filament_multi_colour")->clone()); // multi color (all colors in all kinds of filament)
     auto color_type = static_cast<ConfigOptionStrings*>(cfg->option("filament_colour_type")->clone()); // color type
+
+    // The slot can lie past the colour arrays (see sync_colour_config()).
+    if (m_filament_idx >= color_head->values.size()) color_head->values.resize(m_filament_idx + 1);
+    if (m_filament_idx >= color_pack->values.size()) color_pack->values.resize(m_filament_idx + 1);
+    if (m_filament_idx >= color_type->values.size()) color_type->values.resize(m_filament_idx + 1);
 
     color_head->values[m_filament_idx] = color;
     color_type->values[m_filament_idx] = ctype;
@@ -1178,16 +1199,15 @@ bool PlaterPresetComboBox::switch_to_tab()
     const Preset* selected_filament_preset = nullptr;
     if (m_type == Preset::TYPE_FILAMENT)
     {
-        const std::string& selected_preset = GetString(GetSelection()).ToUTF8().data();
-        if (!boost::algorithm::starts_with(selected_preset, Preset::suffix_modified()))
+        // Reload the editor only when it has a different preset open than this slot.
+        const std::string& slot_preset_name = wxGetApp().preset_bundle->filament_presets[m_filament_idx];
+        if (slot_preset_name != wxGetApp().preset_bundle->filaments.get_selected_preset_name())
         {
-            const std::string& preset_name = wxGetApp().preset_bundle->filaments.get_preset_name_by_alias(selected_preset);
-            if (wxGetApp().get_tab(m_type)->select_preset(preset_name))
-                wxGetApp().get_tab(m_type)->get_combo_box()->set_filament_idx(m_filament_idx);
-            else {
+            if (!wxGetApp().get_tab(m_type)->select_preset(slot_preset_name))
                 return false;
-            }
         }
+        // Bind the editor to this slot even when its preset is already open.
+        wxGetApp().get_tab(m_type)->get_combo_box()->set_filament_idx(m_filament_idx);
     }
 
     /*
@@ -1317,13 +1337,11 @@ void PlaterPresetComboBox::update()
     const Preset* selected_filament_preset = nullptr;
     if (m_type == Preset::TYPE_FILAMENT)
     {
+        // The slot can lie past the colour arrays: it still lists its presets, with a blank swatch.
         std::vector<wxBitmap *> bitmaps = get_extruder_color_icons(true);
-        if (m_filament_idx < bitmaps.size()) {
-            const wxBitmap& swatch = *bitmaps[m_filament_idx];
-            clr_picker->SetBitmap(m_sidebar_framed ? rounded_filament_swatch(swatch) : swatch);
-        } else {
-            return;
-        }
+        const wxBitmap& swatch = m_filament_idx < bitmaps.size() ? *bitmaps[m_filament_idx] :
+            *get_extruder_color_icon("#F0F0F0FF", std::to_string(m_filament_idx + 1), lround(2 * m_em_unit), lround(2 * m_em_unit));
+        clr_picker->SetBitmap(m_sidebar_framed ? rounded_filament_swatch(swatch) : swatch);
 #ifdef __WXOSX__
         clr_picker->SetLabel(clr_picker->GetLabel()); // Let setBezelStyle: be called
         clr_picker->Refresh();
@@ -1377,22 +1395,21 @@ void PlaterPresetComboBox::update()
         std::string destination = plater && plater->get_partplate_list().independent_setups()
             ? plater->get_partplate_list().get_curr_plate()->print_setup().destination
             : scanned_printer_destination(m_selected_dev_id);
-        if (!choices.empty())
-            set_label_marker(Append(_L("Your printers"), wxNullBitmap, DD_ITEM_STYLE_SPLIT_ITEM));
+        set_label_marker(Append(_L("Your printers"), wxNullBitmap, DD_ITEM_STYLE_SPLIT_ITEM));
         for (const auto& choice : choices) {
             const auto* preset = m_collection->find_preset(choice.preset);
             const bool available = preset && preset->printer_technology() == ptFFF;
             const auto& active_config = m_collection->get_edited_preset().config;
             const bool assigned = destination == choice.destination;
-            const bool different_setup = assigned && available &&
-                (active_config.opt_string("printer_model") != preset->config.opt_string("printer_model") ||
-                 active_config.opt_string("printer_variant") != preset->config.opt_string("printer_variant"));
+            // The plate cannot be sent to this printer until its settings are chosen again.
+            const bool different_setup = assigned && available && !same_printer_setup(active_config, preset->config);
             const wxString update_hint = _L("Choose to use this printer's settings");
             const wxBitmap& picture = printer_picture(available ? preset : nullptr);
             const int row = Append(from_u8(choice.name), picture, available ? 0 : DD_ITEM_STYLE_DISABLED);
             set_label_marker(row, LABEL_ITEM_SAVED_PRINTER);
             SetItemAlias(row, from_u8(choice.preset));
             SetPrinterPopupItemLabel(row, from_u8(choice.name));
+            SetPrinterPopupItemDestination(row, choice.destination);
             SetItemSubtitle(row, different_setup ? from_u8(choice.model) + " · " + update_hint :
                 from_u8(choice.model + (choice.status.empty() ? "" : " · " + choice.status)));
             SetItemStatusProvider(row, [destination = choice.destination, model = choice.model, different_setup, update_hint] {
@@ -1592,9 +1609,8 @@ void PlaterPresetComboBox::update()
     auto  add_presets       = [this, &preset_descriptions, &printer_popup_labels, &printer_popup_subtitles, &filament_orders, &preset_filament_vendors, &first_vendors, &preset_filament_types, &preset_aliases, &preset_bundle_ids, &preset_bundle_names, &first_types, &selected_in_ams]
             (std::map<wxString, wxBitmap *> const &presets, wxString const &selected, std::string const &group, wxString const &groupName) {
         if (!presets.empty()) {
-            const wxString heading = HasPrinterPopupStyle() && m_type == Preset::TYPE_PRINTER && group == "System presets"
-                ? _L("Printer models") : _L(group);
-            set_label_marker(Append(heading, wxNullBitmap, DD_ITEM_STYLE_SPLIT_ITEM));
+            if (!(HasPrinterPopupStyle() && m_type == Preset::TYPE_PRINTER))
+                set_label_marker(Append(_L(group), wxNullBitmap, DD_ITEM_STYLE_SPLIT_ITEM));
             if (m_type == Preset::TYPE_FILAMENT || m_type == Preset::TYPE_PRINTER) {
                 std::vector<std::map<wxString, wxBitmap *>::value_type const*> list(presets.size(), nullptr);
                 std::transform(presets.begin(), presets.end(), list.begin(), [](auto & pair) { return &pair; });
@@ -1687,6 +1703,9 @@ void PlaterPresetComboBox::update()
         }
     };
 
+    if (HasPrinterPopupStyle() && m_type == Preset::TYPE_PRINTER)
+        set_label_marker(Append(_L("Profiles"), wxNullBitmap, DD_ITEM_STYLE_SPLIT_ITEM | DD_ITEM_STYLE_COLLAPSIBLE));
+
     //BBS: add project embedded preset logic
     add_presets(project_embedded_presets, selected_user_preset, L("Project-inside presets"), _L("Project") + " ");
     // ORCA add sorting support for vendor / type for user presets
@@ -1750,7 +1769,7 @@ void PlaterPresetComboBox::update()
             const int create_index = Append(separator(L("Create printer")), *bmp);
             set_label_marker(create_index, LABEL_ITEM_WIZARD_ADD_PRINTERS);
             if (HasPrinterPopupStyle()) {
-                SetPrinterPopupItemLabel(create_index, _L("Create printer…"));
+                SetPrinterPopupItemLabel(create_index, _L("Create profile…"));
                 SetItemSubtitle(create_index, wxEmptyString);
             }
         }

@@ -17,9 +17,11 @@
 	<key>CFBundleLongVersionString</key>
 	<string>${MACOSX_BUNDLE_LONG_VERSION_STRING}</string>
 	<key>CFBundleDisplayName</key>
-	<string>${SLIC3R_APP_DISPLAY_NAME}</string>
+	<!-- Match the development bundle's filename so macOS honors the Porca
+	     display name in Resources/en.lproj/InfoPlist.strings. -->
+	<string>${MACOSX_BUNDLE_EXECUTABLE_NAME}</string>
 	<key>CFBundleName</key>
-	<string>${MACOSX_BUNDLE_BUNDLE_NAME}</string>
+	<string>${MACOSX_BUNDLE_EXECUTABLE_NAME}</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>

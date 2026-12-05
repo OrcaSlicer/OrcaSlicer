@@ -7,6 +7,7 @@
 #include "libslic3r/Technologies.hpp"
 #include "libslic3r/Platform.hpp"
 #include "GUI_App.hpp"
+#include "ProductionFleet.hpp"
 #include "Branding.hpp"
 #include "BBLTopbar.hpp"
 #include "Shortcuts.hpp"
@@ -19,7 +20,10 @@
 #include "WebViewDialog.hpp"
 #include "slic3r/Utils/BBLCloudServiceAgent.hpp"
 #include "slic3r/Utils/CloudDeleteQueue.hpp"
+#include "slic3r/Utils/ControlTarget.hpp"
 #include "slic3r/Utils/NetworkAgent.hpp"
+#include "slic3r/Utils/PorcaRelease.hpp"
+#include "slic3r/Utils/PrinterSessionRegistry.hpp"
 #include "GUI_Init.hpp"
 #include "GUI_ObjectList.hpp"
 #include "slic3r/GUI/UserManager.hpp"
@@ -1237,6 +1241,8 @@ void GUI_App::shutdown()
 {
     BOOST_LOG_TRIVIAL(info) << "GUI_App::shutdown enter";
 
+    if (m_printhost_job_queue) m_printhost_job_queue->stop();
+
 	if (m_removable_drive_manager) {
 		removable_drive_manager()->shutdown();
 	}
@@ -2366,6 +2372,10 @@ void GUI_App::init_networking_callbacks()
                     if (is_closing() || (token && !token->valid)) {
                         return;
                     }
+                    // Orca: ends the connect a selection started; with the selection logs this shows
+                    // whether a later selection landed while that connect was in flight.
+                    BOOST_LOG_TRIVIAL(info) << "local connect result: dev_id=" << dev_id << ", state=" << state
+                                            << ", msg=" << msg;
                     /* request_pushing */
                     MachineObject* obj = m_device_manager->get_local_machine(dev_id);
                     if (!obj) obj = m_device_manager->get_my_machine(dev_id);
@@ -2443,11 +2453,14 @@ void GUI_App::init_networking_callbacks()
             }
         );
 
-        auto message_arrive_fn = [this](std::string dev_id, std::string msg) {
+        auto message_arrive_fn = [this](std::string dev_id, std::string msg, std::shared_ptr<PrinterSessionToken> token) {
             if (is_closing()) {
                 return;
             }
-            CallAfter([this, dev_id, msg] {
+            const auto received = std::chrono::steady_clock::now();
+            const auto generation = token ? token->connection_generation.load() : 0;
+            const bool received_connected = token && token->connected(generation);
+            CallAfter([this, dev_id, msg, token, received, generation, received_connected] {
                 if (is_closing())
                     return;
 
@@ -2455,26 +2468,28 @@ void GUI_App::init_networking_callbacks()
                     return;
                 }
 
-                const auto payload = nlohmann::json::parse(msg, nullptr, false);
+                auto payload = nlohmann::json::parse(msg, nullptr, false);
                 const auto origin = payload.is_object() ? payload.find("__porca_printer_agent_id") : payload.end();
                 const bool bambu_message = payload.is_object() && origin != payload.end() && *origin == BBL_PRINTER_AGENT_ID;
                 const std::string provider = bambu_message ? BBL_CLOUD_PROVIDER : this->get_printer_cloud_provider();
                 if (MachineObject* obj = this->m_device_manager->get_user_machine(dev_id, provider)) {
                     auto sel = this->m_device_manager->get_selected_machine();
                     if (sel && sel->get_dev_id() == dev_id) {
-                        obj->parse_json("cloud", msg);
-                        if (!scanned_printer_control_config()) GUI::wxGetApp().sidebar().load_ams_list(obj);
+                        if (bambu_message && received_connected && sel == obj && !obj->is_lan_mode_printer())
+                            record_bambu_production_filaments(dev_id, payload, token, generation, received, true);
+                        obj->parse_json("cloud", msg, false, std::move(payload));
+                        if (printer_control_target().updates_prepare()) GUI::wxGetApp().sidebar().load_ams_list(obj);
                     } else {
-                        obj->parse_json("cloud", msg, true);
+                        obj->parse_json("cloud", msg, true, std::move(payload));
                     }
                 }
 
-                if (!scanned_printer_control_config() && GUI::wxGetApp().plater())
+                if (printer_control_target().updates_prepare() && GUI::wxGetApp().plater())
                     GUI::wxGetApp().plater()->update_machine_sync_status();
             });
         };
 
-        m_agent->set_on_message_fn(message_arrive_fn);
+        m_agent->set_on_cloud_session_message_fn(message_arrive_fn);
 
         auto user_message_arrive_fn = [this](std::string user_id, std::string msg) {
             if (is_closing()) {
@@ -2495,12 +2510,14 @@ void GUI_App::init_networking_callbacks()
         m_agent->set_on_user_message_fn(user_message_arrive_fn);
 
 
-        auto lan_message_arrive_fn = [this](std::string dev_id, std::string msg) {
+        auto lan_message_arrive_fn = [this](std::string dev_id, std::string msg, std::shared_ptr<PrinterSessionToken> token) {
             if (is_closing()) {
                 return;
             }
-            const auto token = m_agent->printer_session_token(dev_id);
-            CallAfter([this, dev_id, msg, token] {
+            const auto received = std::chrono::steady_clock::now();
+            const auto generation = token ? token->connection_generation.load() : 0;
+            const bool received_connected = token && token->connected(generation);
+            CallAfter([this, dev_id, msg, token, received, generation, received_connected] {
                 if (is_closing() || (token && !token->valid)) return;
 
                 if (this->process_network_msg(dev_id, msg)) {
@@ -2510,19 +2527,25 @@ void GUI_App::init_networking_callbacks()
                 MachineObject* obj = m_device_manager->get_local_machine(dev_id);
                 if (!obj) obj = m_device_manager->get_my_machine(dev_id);
                 if (obj) {
-                    obj->parse_json("lan", msg);
+                    if (received_connected && obj->printer_agent_id == BBL_PRINTER_AGENT_ID) {
+                        auto payload = nlohmann::json::parse(msg, nullptr, false);
+                        record_bambu_production_filaments(dev_id, payload, token, generation, received);
+                        obj->parse_json("lan", msg, false, std::move(payload));
+                    } else {
+                        obj->parse_json("lan", msg);
+                    }
                     // Orca: skip it if it doesn't support subscription based filament sync
                     if (this->m_device_manager->get_selected_machine() == obj &&
                         m_agent->get_filament_sync_mode() == FilamentSyncMode::subscription) {
-                        if (!scanned_printer_control_config()) GUI::wxGetApp().sidebar().load_ams_list(obj);
+                        if (printer_control_target().updates_prepare()) GUI::wxGetApp().sidebar().load_ams_list(obj);
                     }
                 }
 
-                if (!scanned_printer_control_config() && GUI::wxGetApp().plater())
+                if (printer_control_target().updates_prepare() && GUI::wxGetApp().plater())
                     GUI::wxGetApp().plater()->update_machine_sync_status();
                 });
         };
-        m_agent->set_on_local_message_fn(lan_message_arrive_fn);
+        m_agent->set_on_local_session_message_fn(lan_message_arrive_fn);
         m_agent->set_queue_on_main_fn([this](std::function<void()> callback) {
             CallAfter(callback);
         });
@@ -2533,6 +2556,7 @@ void GUI_App::init_networking_callbacks()
 GUI_App::~GUI_App()
 {
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__<< boost::format(": enter");
+    shutdown_production_rescan();
 
     if (m_agent)
         m_agent->set_printer_agent(nullptr);
@@ -2730,10 +2754,12 @@ void GUI_App::init_app_config()
             set_data_dir(app_data_dir_path.string());
         }
         else{
-            std::string data_dir = wxStandardPaths::Get().GetUserDataDir().ToUTF8().data();
+            // The per-user application data folder, named by SLIC3R_DATA_DIR_KEY rather than by the
+            // wx application name, so Porca keeps its settings apart from an installed OrcaSlicer.
+            const boost::filesystem::path data_dir_path =
+                boost::filesystem::path(wxStandardPaths::Get().GetUserDataDir().ToUTF8().data()).parent_path() / SLIC3R_DATA_DIR_KEY;
             //BBS create folder if not exists
-            boost::filesystem::path data_dir_path(data_dir);
-            set_data_dir(data_dir);
+            set_data_dir(data_dir_path.string());
             if (!boost::filesystem::exists(data_dir_path)){
                 boost::filesystem::create_directory(data_dir_path);
             }
@@ -2765,7 +2791,7 @@ void GUI_App::init_app_config()
     set_log_path_and_level(log_filename, 3);
 #endif
 
-    BOOST_LOG_TRIVIAL(info) << boost::format("gui mode, Current OrcaSlicer Version %1% build %2%") % SoftFever_VERSION % build_commit_label;
+    BOOST_LOG_TRIVIAL(info) << boost::format("gui mode, Porca %1% (OrcaSlicer %2%) build %3%") % PORCA_VERSION % SoftFever_VERSION % build_commit_label;
 
     //BBS: remove GCodeViewer as seperate APP logic
 	if (!app_config)
@@ -2883,6 +2909,7 @@ bool GUI_App::OnInit()
 
 int GUI_App::OnExit()
 {
+    shutdown_production_rescan();
     stop_http_server();
     stop_sync_user_preset();
     if (m_startup_cloud_plugin_fetch_thread.joinable())
@@ -3231,6 +3258,7 @@ bool GUI_App::on_init_inner()
     // Stop the Orca Cloud health check as OnExit() does, so no request is in flight while exit() tears down.
     wxGetApp().Bind(wxEVT_END_SESSION, [this](wxCloseEvent &e) {
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << "received wxEVT_END_SESSION";
+        shutdown_production_rescan();
         stop_sync_user_preset();
         stop_orca_health_check(m_agent);
         // Before the plugin manager and network module go away.
@@ -3250,7 +3278,7 @@ bool GUI_App::on_init_inner()
         wxString::Format(_L("Resources path does not exist or is not a directory: %s"), resources_dir));
 
 #ifdef __linux__
-    if (! check_old_linux_datadir(GetAppName())) {
+    if (! check_old_linux_datadir(SLIC3R_DATA_DIR_KEY)) {
         std::cerr << "Quitting, user chose to move their data to new location." << std::endl;
         return false;
     }
@@ -3459,7 +3487,10 @@ bool GUI_App::on_init_inner()
                 bool skip_this_version = false;
                 if (!skip_version_str.empty()) {
                     BOOST_LOG_TRIVIAL(info) << "new version = " << version_info.version_str << ", skip version = " << skip_version_str;
-                    if (version_info.version_str <= skip_version_str) {
+                    // Compare as versions: "1.0.0-beta.10" sorts before "1.0.0-beta.9" as text.
+                    const auto online  = Semver::parse(version_info.version_str);
+                    const auto skipped = Semver::parse(skip_version_str);
+                    if (online && skipped ? *online <= *skipped : version_info.version_str <= skip_version_str) {
                         skip_this_version = true;
                     } else {
                         app_config->set("skip_version", "");
@@ -4228,7 +4259,10 @@ void GUI_App::set_live_printer_agent(std::shared_ptr<IPrinterAgent> agent)
     // a standalone helper. Pass nullptr to clear the selection.
     if (DeviceManager* dev = getDeviceManager())
     {
+        // Changing the visible agent does not forget the outgoing agent's selected printer.
+        const std::string last_machine = dev->get_user_last_machine();
         dev->set_selected_machine(""); // Release the view; owned LAN sessions remain retained.
+        dev->record_user_last_machine(last_machine);
         m_agent->set_user_selected_machine("");
         // note: belt-and-suspenders (precedent: DeviceManagerRefresher::on_timer)
         dev->OnSelectedMachineLost(); // why: clear stale sidebar sync-status / AMS
@@ -4238,7 +4272,7 @@ void GUI_App::set_live_printer_agent(std::shared_ptr<IPrinterAgent> agent)
     }
 
     m_agent->set_printer_agent(agent);
-    if (!scanned_printer_control_config()) sidebar().update_all_preset_comboboxes();
+    if (printer_control_target().updates_prepare()) sidebar().update_all_preset_comboboxes();
 }
 
 std::string GUI_App::resolve_printer_agent_id(const std::string& stored_id) const
@@ -4266,8 +4300,8 @@ void GUI_App::switch_printer_agent()
     if (!mainframe || !plater_)
         return;
 
-    const auto* inspected = scanned_printer_control_config();
-    const DynamicPrintConfig& config = inspected ? *inspected : preset_bundle->printers.get_edited_preset().config;
+    const auto& target = printer_control_target();
+    const DynamicPrintConfig& config = *target.config();
     const std::string effective_agent_id = resolve_printer_agent_id(config.opt_string("printer_agent"));
 
     // Check if agent is registered
@@ -4288,12 +4322,10 @@ void GUI_App::switch_printer_agent()
     std::shared_ptr<ICloudServiceAgent> cloud_agent = m_agent->get_cloud_agent(cloud_agent_id);
 
     // Create new printer agent via registry
-    const std::string device_key = effective_agent_id == BBL_PRINTER_AGENT_ID ?
-        (inspected ? scanned_printer_control_device_id() : sidebar().printer_combox()->get_selected_dev_id()) :
-        MachineObject::dev_id_from_address(config.opt_string("print_host"), config.opt_string("printhost_port"));
-    std::shared_ptr<IPrinterAgent> new_printer_agent =
-        NetworkAgentFactory::create_printer_agent_by_id(effective_agent_id, cloud_agent, log_dir,
-                                                       device_key);
+    const auto device = target.device_id(effective_agent_id == BBL_PRINTER_AGENT_ID);
+    const bool cloud_printer = effective_agent_id == BBL_PRINTER_AGENT_ID && printer_uses_bambu_cloud(device);
+    std::shared_ptr<IPrinterAgent> new_printer_agent = NetworkAgentFactory::create_printer_agent_by_id(
+        effective_agent_id, cloud_agent, log_dir, cloud_printer ? std::string() : device);
 
     if (!new_printer_agent) {
         BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << ": failed to create agent '" << effective_agent_id
@@ -4330,7 +4362,7 @@ void GUI_App::switch_printer_agent()
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": printer agent switched to " << effective_agent_id;
 
     // Start discovery so Python agents can populate the device list via SSDP callback
-    if (!inspected) m_agent->start_discovery(true, false);
+    if (!target.inspecting()) m_agent->start_discovery(true, false);
 
     // Auto-switch MachineObject (new agent has empty device_info, so always re-select)
     select_machine(effective_agent_id);
@@ -4353,21 +4385,21 @@ void GUI_App::switch_printer_agent_if_pending()
 
 void GUI_App::select_machine(const std::string& agent_id)
 {
-    // Skip for BBL agent for now - uses its own device discovery/selection
-    // Orca todo: revisit in future if we want to support auto-switching for BBL printers
-    if (agent_id == BBL_PRINTER_AGENT_ID) {
-        return;
-    }
-
     if (!m_device_manager || !preset_bundle) {
         BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << ": no device manager or preset bundle";
         return;
     }
 
-    // Get config source (preset or physical printer)
-    const auto& preset = preset_bundle->printers.get_edited_preset();
-    const DynamicPrintConfig* host_cfg = scanned_printer_control_config();
-    if (!host_cfg) host_cfg = &preset.config;
+    const auto& target = printer_control_target();
+    // Restore the remembered Bambu printer only when neither Prepare nor Devices has a saved target.
+    if (agent_id == BBL_PRINTER_AGENT_ID) {
+        if (!target.inspecting() && target.device_id(true).empty())
+            m_device_manager->restore_last_machine();
+        return;
+    }
+
+    // Get config source (preset or inspected printer)
+    const DynamicPrintConfig* host_cfg = target.config();
 
     // Hands the machine to the Device tab's full selection flow (UI updates, callbacks, etc.).
     auto select_dev = [this](const std::string& dev_id) {
@@ -4394,8 +4426,8 @@ void GUI_App::select_machine(const std::string& agent_id)
     }
     std::string port = host_cfg->opt_string("printhost_port");
     std::string access_code = host_cfg->opt_string("printhost_apikey");
-    if (access_code.empty() && agent_id != MOONRAKER_PRINTER_AGENT_ID)
-        access_code = "88888888";
+    if (agent_id != MOONRAKER_PRINTER_AGENT_ID)
+        access_code = lan_access_code(access_code);
 
     // Generate dev_id from host and port
     std::string dev_id = MachineObject::dev_id_from_address(print_host, port);
@@ -4414,8 +4446,10 @@ void GUI_App::select_machine(const std::string& agent_id)
         }
     }
 
-    // If machine doesn't exist, create it first
-    if (!existing) {
+    // If machine doesn't exist, create it first. The Orca agent never connects, so an entry saved
+    // under it holds no binding; re-insert it for the active agent, whose machine list can't see
+    // it otherwise. Entries bound by any other agent stay with that agent.
+    if (!existing || (existing->printer_agent_id == ORCA_PRINTER_AGENT_ID && agent_id != ORCA_PRINTER_AGENT_ID)) {
         BBLocalMachine machine;
         machine.dev_id = dev_id;
         // We use dev_id as dev_ip to store the address (host:port)
@@ -4423,42 +4457,26 @@ void GUI_App::select_machine(const std::string& agent_id)
         machine.dev_name = dev_id;
         machine.printer_type = host_cfg->opt_string("printer_model");
         machine.printer_agent_id = agent_id;
-        auto access_code = host_cfg->opt_string("printhost_apikey");
-        // Orca expect non empty access code
-        if (access_code.empty()) {
-            access_code = "88888888";
-        }
 
         existing = m_device_manager->insert_local_device(
-            machine, "lan", "free", "", access_code);
+            machine, "lan", "free", "", lan_access_code(host_cfg->opt_string("printhost_apikey")));
 
         if (!existing) {
             BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << ": failed to create machine dev_id=" << dev_id;
             return;
         }
-        BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": created new machine dev_id=" << dev_id;
+        BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": created or adopted machine dev_id=" << dev_id;
     } else if (agent_id == MOONRAKER_PRINTER_AGENT_ID && existing->printer_agent_id == agent_id &&
                (!existing->has_access_right() || existing->get_access_code() != access_code)) {
         existing->set_access_code(access_code);
     }
     existing->local_use_ssl = boost::istarts_with(print_host, "https://");
-    if (scanned_printer_control_config()) {
-        auto access_code = host_cfg->opt_string("printhost_apikey");
-        existing->set_access_code(access_code.empty() ? "88888888" : access_code, false);
-    }
-
-    // Use MonitorPanel::select_machine() to trigger full selection flow
-    // This reuses existing logic for machine switching (UI updates, callbacks, etc.)
-    if (scanned_printer_control_config()) {
+    if (target.inspecting()) {
+        existing->set_access_code(lan_access_code(host_cfg->opt_string("printhost_apikey")), false);
         // Inspection is synchronous: a queued selection could run after returning to Prepare.
         m_device_manager->set_selected_machine(dev_id);
-    } else if (MonitorPanel* monitor = MonitorPanel::if_built()) {
-        monitor->select_machine(dev_id);
-        BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": triggered select_machine for dev_id=" << dev_id;
-    } else if (m_device_manager->set_selected_machine(dev_id)) {
-        // The Device tab's own state is set when the tab is built.
-        MonitorPanel::on_machine_selected(m_device_manager->get_selected_machine());
-        BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": set_selected_machine dev_id=" << dev_id;
+    } else {
+        select_dev(dev_id);
     }
 }
 
@@ -5080,7 +5098,12 @@ void GUI_App::ShowUserLogin(bool show, const std::string& provider)
     if (show) {
         try {
             auto cloud_agent = m_agent->get_cloud_agent(provider);
-            if (!cloud_agent) return;
+            if (!cloud_agent) {
+                cloud_agent = NetworkAgentFactory::create_cloud_agent(provider, data_dir());
+                if (!cloud_agent) return;
+                m_agent->add_cloud_agent(provider, cloud_agent);
+                init_networking_callbacks();
+            }
             delete login_dlg;
             login_dlg        = new ZUserLogin(cloud_agent);
             login_dlg->ShowModal();
@@ -5088,7 +5111,7 @@ void GUI_App::ShowUserLogin(bool show, const std::string& provider)
             ;
         }
     } else {
-        if (login_dlg)
+        if (login_dlg && login_dlg->IsModal())
             login_dlg->EndModal(wxID_OK);
     }
 }
@@ -5350,10 +5373,8 @@ bool GUI_App::is_user_login(const std::string& provider/* = ORCA_CLOUD_PROVIDER*
 
 std::string GUI_App::get_printer_cloud_provider() const
 {
-    const auto* inspected = scanned_printer_control_config();
-    const std::string agent_id = resolve_printer_agent_id(
-        inspected ? inspected->opt_string("printer_agent") :
-        preset_bundle ? preset_bundle->printers.get_edited_preset().config.opt_string("printer_agent") : std::string());
+    const auto* config = printer_control_target().config();
+    const std::string agent_id = resolve_printer_agent_id(config ? config->opt_string("printer_agent") : std::string());
     return agent_id == BBL_PRINTER_AGENT_ID ? BBL_CLOUD_PROVIDER : ORCA_CLOUD_PROVIDER;
 }
 
@@ -6268,19 +6289,6 @@ void GUI_App::check_new_version(bool show_tips, int by_user)
     }).perform();
 }
 
-//parse the string, if it doesn't contain a valid version string, return invalid version.
-Semver get_version(const std::string& str, const std::regex& regexp) {
-    std::smatch match;
-    if (std::regex_match(str, match, regexp)) {
-        std::string version_cleaned = match[0];
-        const boost::optional<Semver> version = Semver::parse(version_cleaned);
-        if (version.has_value()) {
-            return *version;
-        }
-    }
-    return Semver::invalid();
-}
-
 namespace
 {
 
@@ -6526,15 +6534,18 @@ void GUI_App::check_new_version_sf(bool show_tips, int by_user)
         return;
     }
 
-    UpdaterQuery query{
-        detect_updater_iid(app_config),
-        detect_updater_version(),
-        platform_os_type(),
-        platform_architecture(),
-        detect_updater_os_info()
-    };
-
-    const std::string query_string = build_updater_query(query);
+    // The Porca feed is GitHub's public release list. Orca's updater query carries an
+    // install ID and OS details for Orca's own server; GitHub needs neither.
+    const bool github_feed = version_check_url.find("://api.github.com/") != std::string::npos;
+    std::string query_string;
+    if (!github_feed)
+        query_string = build_updater_query(UpdaterQuery{
+            detect_updater_iid(app_config),
+            detect_updater_version(),
+            platform_os_type(),
+            platform_architecture(),
+            detect_updater_os_info()
+        });
     if (!query_string.empty()) {
         const bool has_query = version_check_url.find('?') != std::string::npos;
         if (!has_query)
@@ -6570,8 +6581,7 @@ void GUI_App::check_new_version_sf(bool show_tips, int by_user)
             std::stringstream           json_stream(body);
             boost::property_tree::read_json(json_stream, root);
 
-            std::regex matcher("[0-9]+\\.[0-9]+(\\.[0-9]+)*(-[A-Za-z0-9]+)?(\\+[A-Za-z0-9]+)?");
-            Semver    current_version = get_version(SoftFever_VERSION, matcher);
+            const Semver current_version = Semver::parse(PORCA_VERSION).value_or(Semver());
             Semver    best_pre(0, 0, 0);
             Semver    best_release(0, 0, 0);
             bool      best_pre_valid = false;
@@ -6586,13 +6596,13 @@ void GUI_App::check_new_version_sf(bool show_tips, int by_user)
                 if (!tag_opt)
                     return;
 
-                std::string tag = *tag_opt;
-                if (!tag.empty() && tag.front() == 'v')
-                    tag.erase(0, 1);
-
-                Semver tag_version = get_version(tag, matcher);
-                if (!tag_version.valid())
+                const auto version_str = porca_release_version(*tag_opt);
+                if (!version_str)
                     return;
+                const auto parsed = Semver::parse(*version_str);
+                if (!parsed)
+                    return;
+                const Semver tag_version = *parsed;
 
                 const bool is_prerelease = node.get_optional<bool>("prerelease").get_value_or(false);
                 const std::string html_url = node.get_optional<std::string>("html_url").get_value_or(std::string());
@@ -7948,6 +7958,15 @@ void GUI_App::start_sync_user_preset(bool with_progress_dlg)
 
     m_sync_update_thread = Slic3r::create_thread(
         [this, progressFn, cancelFn, finishFn, t = std::weak_ptr<int>(m_user_sync_token)] {
+            // NotificationManager is not thread safe and is destroyed before this thread is joined
+            const auto notify = [this, t](const std::string& text) {
+                CallAfter([this, t, text] {
+                    if (t.expired() || is_closing())
+                        return;
+                    plater()->get_notification_manager()->push_notification(NotificationType::CustomNotification,
+                                                                             NotificationManager::NotificationLevel::RegularNotificationLevel, text);
+                });
+            };
             // finishFn tears down the progress dialog (and clears the re-entrancy guard), so it
             // must run on every exit path — otherwise an early bail-out would leak the modal
             // dialog and leave the guard stuck, blocking all later manual syncs.
@@ -8098,16 +8117,14 @@ void GUI_App::start_sync_user_preset(bool with_progress_dlg)
                         {
                             for(auto& n : not_found)
                             {
-                                std::string text = format(_L("Bundle %s is no longer available."), n);
-                                wxGetApp().plater()->get_notification_manager()->push_notification(NotificationType::CustomNotification,NotificationManager::NotificationLevel::RegularNotificationLevel,text);
+                                notify(format(_L("Bundle %s is no longer available."), n));
                             }
                         }
                         if(!unauthorized.empty())
                         {
                             for(auto& i : unauthorized)
                             {
-                                std::string text = format(_L("Bundle %s access is unauthorized."), i);
-                                wxGetApp().plater()->get_notification_manager()->push_notification(NotificationType::CustomNotification,NotificationManager::NotificationLevel::RegularNotificationLevel,text);
+                                notify(format(_L("Bundle %s access is unauthorized."), i));
                                 preset_bundle->bundles.ReadLock();
                                 if(preset_bundle->bundles.m_bundles.find(i) != preset_bundle->bundles.m_bundles.end())
                                 {
@@ -8119,6 +8136,9 @@ void GUI_App::start_sync_user_preset(bool with_progress_dlg)
                         
                             // Iterate over the bundles, and update/create
                         for (const auto& bundle_entry : bundles_to_sync) {
+                            // a partial bundles_synced would delete the unvisited bundles below
+                            if (t.expired() || is_closing())
+                                return;
                             bundles_synced.insert(bundle_entry.first);
                             // Sync each bundle individually
                             // if(!preset_bundle->bundles.pauseReads.load()) // if pause is true we will skip updating this frame altogether
@@ -8137,12 +8157,7 @@ void GUI_App::start_sync_user_preset(bool with_progress_dlg)
                         }
 
                         if (update_available) {
-                            wxGetApp()
-                                .plater()
-                                ->get_notification_manager()
-                                ->push_notification(NotificationType::CustomNotification,
-                                                    NotificationManager::NotificationLevel::RegularNotificationLevel, _u8L("There is an update available. Open the preset bundle dialog to update it."));
-
+                            notify(_u8L("There is an update available. Open the preset bundle dialog to update it."));
                             update_available = false;
                         }
                         
@@ -8183,8 +8198,7 @@ void GUI_App::start_sync_user_preset(bool with_progress_dlg)
                             preset_bundle->bundles.m_bundles.erase(bundle.id);
                             preset_bundle->bundles.WriteUnlock();
 
-                            std::string text = format(_L("%s has been removed."), bundle.name);
-                            wxGetApp().plater()->get_notification_manager()->push_notification(NotificationType::CustomNotification,NotificationManager::NotificationLevel::RegularNotificationLevel,text);
+                            notify(format(_L("%s has been removed."), bundle.name));
                             has_deletion = true;
                         }
 
@@ -8844,6 +8858,10 @@ bool GUI_App::show_modal_ip_address_enter_dialog(bool input_sn, wxString title)
     if (!dev->get_selected_machine()) return false;
     auto obj = dev->get_selected_machine();
 
+    if (printer_has_fleet_entry(obj->get_dev_id())) {
+        CallAfter([id = obj->get_dev_id()] { open_printer_devices(PrinterDevicesAction::browse, id); });
+        return false;
+    }
     InputIpAddressDialog dlg(nullptr);
     dlg.m_need_input_sn = input_sn;
     dlg.set_machine_obj(obj);
@@ -8940,6 +8958,17 @@ void GUI_App::open_plugins_dialog(size_t open_on_tab, const std::string& highlig
         }
         wxMessageBox(_L("Failed to open the Plugins dialog (unknown error)."), _L("Plugins"), wxOK | wxICON_ERROR, mainframe);
     }
+}
+
+void GUI_App::notify_plugin_permissions_changed(const std::string& plugin_key)
+{
+    // The dialog owns its webview and clears m_plugins_dlg from its destroy handler, so check the
+    // pointer here on the GUI thread rather than capturing it in an asynchronous callback.
+    if (is_closing() || m_plugins_dlg == nullptr)
+        return;
+
+    BOOST_LOG_TRIVIAL(debug) << "Plugins dialog refresh after a stored permission change for " << plugin_key;
+    m_plugins_dlg->refresh_permissions_if_visible();
 }
 
 void GUI_App::refresh_plugins()
@@ -9072,9 +9101,7 @@ void GUI_App::open_preferences(PreferencesTab tab, const std::string& highlight_
         SETTING_OPENGL_FXAA_ENABLED, SETTING_OPENGL_FPS_CAP, SETTING_OPENGL_SHOW_FPS_OVERLAY, SETTING_OPENGL_SHOW_RENDER_TIMINGS,
         SETTING_OPENGL_SCENE_CACHE, SETTING_OPENGL_SKIP_IDENTICAL_FRAMES, SETTING_OPENGL_REALISTIC_SHADOWS,
         SETTING_OPENGL_ENHANCED_MATERIAL_SURFACE, SETTING_OPENGL_REALISTIC_MODE, SETTING_OPENGL_REALISTIC_PHONG,
-        SETTING_OPENGL_PHONG_SSAO,
-        SETTING_OPENGL_SCENE_CACHE, SETTING_OPENGL_SKIP_IDENTICAL_FRAMES, SETTING_OPENGL_REALISTIC_SHADOWS,
-        SETTING_OPENGL_REALISTIC_GLOSS
+        SETTING_OPENGL_PHONG_SSAO, SETTING_OPENGL_REALISTIC_PREVIEW, SETTING_OPENGL_REALISTIC_GLOSS
     };
     std::vector<std::string> previous_opengl_render_settings;
     for (const char* key : opengl_render_setting_keys)

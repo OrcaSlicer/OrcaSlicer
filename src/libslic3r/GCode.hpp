@@ -9,6 +9,7 @@
 #include "GCodeWriter.hpp"
 #include "GCode/BeltKinematics.hpp"
 #include "Layer.hpp"
+#include "NonplanarSchedule.hpp"
 #include "Point.hpp"
 #include "PlaceholderParser.hpp"
 #include "PrintConfig.hpp"
@@ -305,6 +306,9 @@ public:
     void            apply_print_config(const PrintConfig &print_config);
 
     std::string     travel_to(const Point& point, ExtrusionRole role, std::string comment, double z = DBL_MAX);
+    // Nonplanar (ported from PrusaSlicer Nonplanar): a travel to another height
+    // or beside conformal material is a lift, a horizontal travel and a descent.
+    bool            needs_zmove(const Polyline &travel, double target_z);
     bool            needs_retraction(const Polyline& travel, ExtrusionRole role, LiftType& lift_type);
     std::string     retract(bool toolchange = false, bool is_last_retraction = false, LiftType lift_type = LiftType::NormalLift, bool apply_instantly = false, ExtrusionRole role = erNone);
     // extra_retract forwards a PETG pre-extrusion over-extrusion; default 0 -> identical to the plain deretract.
@@ -877,6 +881,57 @@ protected:
     void synchronize_toolchange_position(const ToolchangePositionState &before,
                                          const std::string             &emitted_gcode);
 
+    // ---- Nonplanar top shells (ported from PrusaSlicer Nonplanar) ----
+    // Deposited heights for the lift of nonplanar travels (only as high as
+    // the measured hotend needs above the material along the travel).
+    NonplanarHeightMap                  m_nonplanar_heights;
+    // Deferred material is emitted beside material printed after its own
+    // layer; a wipe along it is a travel the deposition plan never checked.
+    bool                                m_emitting_deferred{ false };
+    NonplanarClearanceModel             m_nonplanar_clearance;
+    bool                                m_nonplanar_printed_this_layer{ false };
+    // Path provenance IDs come from a global counter incremented during
+    // parallel generation.  Emit them renumbered in output order, so equal
+    // inputs give equal PATH_TASK IDs regardless of thread scheduling.
+    std::unordered_map<size_t, size_t>  m_path_task_ids;
+    // Cross-layer deposition order of conformal shells, per object.  Planar
+    // material that would obstruct a conformal shell is emitted as a whole
+    // unit at its own height at the end of a later layer (NonplanarSchedule.hpp).
+    struct DeferredExtrusion {
+        int                                     slot;
+        int                                     base;
+        double                                  z;
+        size_t                                  source_layer;
+        double                                  source_layer_z;
+        // Whole unit (loop with its seam already placed, multi path or path).
+        std::shared_ptr<ExtrusionEntity>        entity;
+        std::string                             description;
+        double                                  speed;
+        const PrintRegion                      *region;
+        unsigned int                            extruder;
+    };
+    std::map<const PrintObject*, NonplanarDeferral>                              m_nonplanar_deferral;
+    std::map<std::pair<const PrintObject*, size_t>, std::vector<DeferredExtrusion>> m_deferred_extrusions;
+    const NonplanarDeferral            *m_deferral_plan { nullptr };
+    std::pair<const PrintObject*, size_t> m_deferral_key { nullptr, 0 };
+    size_t                              m_deferral_layer_id { 0 };
+    const PrintRegion                  *m_current_region { nullptr };
+    // Travels to, between and away from deferred material are lifted above
+    // all deposited material and descend vertically; the plan only checks
+    // the deposited positions, not a low straight travel between them.
+    bool                                m_force_safe_travel { false };
+    bool                                m_force_safe_travel_once { false };
+    // Set while a deferred loop is emitted: its seam was placed in its own layer.
+    bool                                m_loop_seam_placed { false };
+    // Queue the whole entity if the plan moves it to a later slot.
+    bool                                defer_planar_material(const ExtrusionEntity &entity, const std::string &description,
+                                                              double speed, std::string &gcode);
+    // Queue the conformal material that the plan emits before its home layer.
+    void                                queue_advanced_conformal(const Print &print);
+    std::string                         emit_deferred_material(int slot, unsigned int extruder_id);
+    // Emit the deferred slots that belong after this object layer.
+    std::string                         emit_deferred_after_layer(const PrintObject &print_object, unsigned int extruder_id);
+
     std::unique_ptr<CoolingBuffer>      m_cooling_buffer;
     std::unique_ptr<SpiralVase>         m_spiral_vase;
     std::unique_ptr<PressureEqualizer>  m_pressure_equalizer;
@@ -962,6 +1017,12 @@ protected:
 
     // The last extrusion segment was inside the belt's first-layer fan band (see _extrude()).
     bool m_belt_in_band{false};
+    // The path that the travel being emitted leads to, for the writer's first-layer test on a
+    // belt; null for any other travel.
+    const ExtrusionPath *m_belt_travel_target{nullptr};
+    // For a path cut at the edges of the bands above a belt (see _extrude()), the length, mm,
+    // of the uncut line each of its lines comes from; null for any other path.
+    const std::vector<double> *m_belt_uncut_line_lengths{nullptr};
 
     std::set<unsigned int>                  m_initial_layer_extruders;
     std::vector<std::vector<unsigned int>>  m_sorted_layer_filaments;
@@ -973,6 +1034,9 @@ protected:
 
     double      calc_max_volumetric_speed(const double layer_height, const double line_width, const std::string co_str);
     std::string _extrude(const ExtrusionPath &path, const std::string &path_description = "", double speed = -1);
+    ExtrusionPaths belt_cut_at_band_edges(const ExtrusionPath &path, std::vector<std::vector<double>> &uncut_line_lengths) const;
+    // _extrude() of a path that stays in one band above the belt (see belt_cut_at_band_edges()).
+    std::string _extrude_piece(const ExtrusionPath &path, const std::string &path_description, double speed);
     bool _needSAFC(const ExtrusionPath &path);
     void print_machine_envelope(GCodeOutputStream& file, Print& print);
     void _print_first_layer_bed_temperature(GCodeOutputStream &file, Print &print, const std::string &gcode, unsigned int first_printing_extruder_id, bool wait);
@@ -983,10 +1047,12 @@ protected:
     // Per-point first-layer test.  On a belt printer the result depends on the
     // supplied slicing-frame point (its height above the belt); otherwise we
     // delegate to the legacy per-layer test.  This is the entry point used by
-    // per-path call sites in _extrude.
-    bool on_first_layer(const Vec3d &point_slicing_mm) const {
+    // per-path call sites in _extrude and by travels, which pass the width of the
+    // extrusion they lead to (see belt_height_above_floor()).  _extrude_piece()
+    // judges a belt path by all of its points (see belt_path_height()).
+    bool on_first_layer(const Vec3d &point_slicing_mm, double width = 0.) const {
         double h;
-        if (this->belt_height_above_floor(point_slicing_mm, h))
+        if (this->belt_height_above_floor(point_slicing_mm, h, width))
             return h <= m_config.initial_layer_print_height.value + EPSILON;
         return on_first_layer();
     }
@@ -995,11 +1061,13 @@ protected:
     // first_layer_band_mm() units; otherwise it is the legacy slicing layer index.
     int effective_layer_index_for_point(const Vec3d &point_slicing_mm) const {
         double h;
-        if (this->belt_height_above_floor(point_slicing_mm, h)) {
-            const double lh = this->first_layer_band_mm();
-            return h <= 0. ? 0 : int(std::floor(h / lh));
-        }
+        if (this->belt_height_above_floor(point_slicing_mm, h))
+            return this->belt_band_index(h);
         return on_first_layer() ? 0 : layer_id();
+    }
+    // The effective layer index of a height above the belt.
+    int belt_band_index(double height_mm) const {
+        return height_mm <= 0. ? 0 : int(std::floor(height_mm / this->first_layer_band_mm()));
     }
 
     // Band thickness for the *effective layer index*: one first layer height, so
@@ -1016,7 +1084,17 @@ protected:
     // parameters (belt_floor_shear_factor / _from_axis / _z_shift) -- the same
     // description the support generator uses, independent of every remap and
     // back-transform.
-    bool belt_height_above_floor(const Vec3d &point_slicing_mm, double &height_mm) const;
+    //
+    // With `width`, the point is the nozzle over an extrusion that wide, and the height
+    // is taken above the highest belt under the bead: the belt rises across it, so the
+    // wall of a tilted layer that rests on the belt has its nozzle half a layer plus
+    // half its width x tan(tilt) up, more than one first layer at 45 degrees.
+    bool belt_height_above_floor(const Vec3d &point_slicing_mm, double &height_mm, double width = 0.) const;
+    // Height above the belt of a point of `path` on the layer being emitted, with the nozzle
+    // over the path's bead and the Z offset of a contoured path; false when this is not a belt
+    // print.  A brim line rests on the belt by construction, however narrow the spacing of the
+    // bands makes its bead, so it is at 0.
+    bool belt_path_height(const ExtrusionPath &path, const Point3 &p, double &height_mm) const;
     // 1 / 0 / -1: the object layer is entirely past the first-layer band above the
     // belt / reaches into it / the belt surface is not known for it.
     int  belt_layer_past_first_layer_band(const Layer *object_layer) const;

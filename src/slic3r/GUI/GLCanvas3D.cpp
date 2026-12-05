@@ -112,6 +112,7 @@
 #include "OpenGLManager.hpp"
 #include "Plater.hpp"
 #include "PartPlate.hpp"
+#include "PlateEditingContext.hpp"
 #include "libslic3r/PlatePrintSetup.hpp"
 #include "MainFrame.hpp"
 #include "WipeTowerDialog.hpp"
@@ -1031,9 +1032,13 @@ void GLCanvas3D::Labels::render(const std::vector<const ModelInstance*>& sorted_
 // The sums a solid adds to a marker.
 static GCodeProcessorResult::ObjectMass::Sum mass_sum(const MassProperties& solid)
 {
-    return { solid.mass, solid.volume, solid.mass * solid.center,
-             solid.mass * (solid.spread.diagonal() + solid.center.cwiseProduct(solid.center)) };
+    GCodeProcessorResult::ObjectMass::Sum sum{ solid.mass, solid.volume, solid.mass * solid.center };
+    sum.set_second_moments(solid.mass * (solid.spread + solid.center * solid.center.transpose()));
+    return sum;
 }
+
+// The ImGui id of the window with a marker's details, whatever its title.
+static constexpr const char* details_window = "###center_of_mass";
 
 // On screen, of the plates, the objects, the supports and the bodies, each smaller than the one before, so that markers at
 // one place still show.
@@ -1184,14 +1189,16 @@ void GLCanvas3D::CenterOfMass::render(GLCanvas3D& canvas)
     if (shader == nullptr)
         return;
 
-    // Preview adds markers for what is printed up to the top layer shown.
+    // Preview adds markers for what is printed up to the top layer shown, unless that is the last, which is the finished print.
+    bool printing = false;
     if (preview) {
         const GCodeViewer& gcode_viewer = canvas.get_gcode_viewer();
         m_top_layer                     = gcode_viewer.get_layers_z_range()[1];
-        const auto add = [this](const GCodeProcessorResult::ObjectMass& mass, MarkerKind kind) {
+        printing                        = m_top_layer + 1 < gcode_viewer.get_layers_count();
+        const auto add = [this, printing](const GCodeProcessorResult::ObjectMass& mass, MarkerKind kind) {
             if (const Sum total = mass.total(); total.mass > 0.)
                 m_drawn[0][kind].push_back({ total, mass.box, mass.assembly });
-            if (!mass.printed_up_to_layer.empty())
+            if (printing && !mass.printed_up_to_layer.empty())
                 if (const Sum& sum = mass.printed_up_to_layer[std::min(m_top_layer, mass.printed_up_to_layer.size() - 1)]; sum.mass > 0.)
                     m_drawn[1][kind].push_back({ sum, mass.box, mass.assembly });
         };
@@ -1204,6 +1211,12 @@ void GLCanvas3D::CenterOfMass::render(GLCanvas3D& canvas)
             add(support, mkSupport);
     } else
         m_drawn[0] = model_markers(canvas);
+    // The section view cuts them away by their centers, as it does the toolpaths' option markers.
+    if (const ClippingPlane plane = canvas._get_section_view_plane(); plane.is_active())
+        for (Markers& markers : m_drawn)
+            for (std::vector<Marker>& kind : markers)
+                kind.erase(std::remove_if(kind.begin(), kind.end(), [&plane](const Marker& marker) { return plane.is_point_clipped(marker.center()); }),
+                           kind.end());
     if (std::all_of(m_drawn.begin(), m_drawn.end(),
                     [](const Markers& markers) { return std::all_of(markers.begin(), markers.end(), [](const auto& kind) { return kind.empty(); }); }))
         return;
@@ -1256,7 +1269,7 @@ void GLCanvas3D::CenterOfMass::render(GLCanvas3D& canvas)
             }
     };
     // Preview fades the finished parts' markers under those of what is printed so far.
-    draw(m_drawn[0], preview ? 0.4f : 1.f);
+    draw(m_drawn[0], printing ? 0.4f : 1.f);
     draw(m_drawn[1], 1.f);
     shader->stop_using();
     glsafe(::glEnable(GL_DEPTH_TEST));
@@ -1313,7 +1326,7 @@ void GLCanvas3D::CenterOfMass::render_details(GLCanvas3D& canvas)
                               marker.assembly       ? _u8L("Assembly center of mass") :
                                                       _u8L("Object center of mass");
     bool open = true;
-    imgui.begin(title + "###center_of_mass", &open,
+    imgui.begin(title + details_window, &open,
                 ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings);
     if (ImGui::IsWindowAppearing())
         imgui.set_requires_extra_frame();
@@ -1341,10 +1354,23 @@ void GLCanvas3D::CenterOfMass::render_details(GLCanvas3D& canvas)
         ImGui::EndTable();
     }
     imgui.end();
-    if (!open) {
-        m_picked.reset();
-        canvas._set_overlay_as_dirty();
-    }
+    if (!open)
+        hide_details(canvas);
+}
+
+bool GLCanvas3D::CenterOfMass::details_hovered() const
+{
+    const ImGuiWindow* hovered = ImGui::GetCurrentContext()->HoveredWindow;
+    return m_picked && hovered != nullptr && hovered == ImGui::FindWindowByName(details_window);
+}
+
+bool GLCanvas3D::CenterOfMass::hide_details(GLCanvas3D& canvas)
+{
+    if (!m_picked)
+        return false;
+    m_picked.reset();
+    canvas._set_overlay_as_dirty();
+    return true;
 }
 
 void GLCanvas3D::Tooltip::set_text(const std::string& text)
@@ -2224,7 +2250,7 @@ void GLCanvas3D::bed_shape_changed()
 {
     refresh_camera_scene_box();
     // Restoring a plate changes the active bed, not the user's workspace view.
-    if (!wxGetApp().plater()->activating_plate_setup())
+    if (!wxGetApp().plater()->editing().loading())
         wxGetApp().plater()->get_camera().requires_zoom_to_bed = true;
     m_dirty = true;
 }
@@ -2439,6 +2465,19 @@ void GLCanvas3D::zoom_to_plate(int plate_idx)
         box.max.z() = 0.0;
         _zoom_to_box(box, DefaultCameraZoomToPlateMarginFactor);
     }
+}
+
+void GLCanvas3D::toggle_focus_mode()
+{
+    if (m_canvas_type != CanvasView3D || m_design_canvas || m_mouse.dragging ||
+        m_gizmos.is_dragging() || m_rectangle_selection.is_dragging())
+        return;
+
+    wxGetApp().toggle_focus_mode();
+    if (wxGetApp().focus_mode())
+        zoom_to_plate(REQUIRES_ZOOM_TO_CUR_PLATE);
+    m_dirty = true;
+    request_extra_frame();
 }
 
 void GLCanvas3D::select_view(const std::string& direction)
@@ -2662,6 +2701,7 @@ void GLCanvas3D::_render_frame(bool scene_dirty, bool only_init)
         }
     }
 
+    const ImGuiID active_id = ImGui::GetActiveID();
     wxGetApp().imgui()->new_frame();
 
     if (_update_inactive_plates_visibility())
@@ -2698,6 +2738,8 @@ void GLCanvas3D::_render_frame(bool scene_dirty, bool only_init)
     Slic3r::ScopeGuard profiler_guard([this]() { m_frame_profiler.end_frame(); });
     if (!reuse_scene) {
         _render_scene(camera, cnv_size);
+        _capture_scene_cache(camera, scene_dirty);
+        m_frame_profiler.mark("cache");
         if (!overlay_tick)
             m_render_stats.increment_scene_fps_counter();
     }
@@ -2788,11 +2830,11 @@ void GLCanvas3D::_render_frame(bool scene_dirty, bool only_init)
     if (m_hover_ghost_head >= 0)
         tooltip.clear();
 
-    if (m_plate_drag_index >= 0 && m_mouse.dragging) {
+    if (m_workspace_gesture.kind() == WorkspaceGesture::Kind::Plates && m_mouse.dragging) {
         const auto& stages = wxGetApp().plater()->get_partplate_list().stages();
         const auto target = std::find_if(stages.begin(), stages.end(),
             [&](const WorkspaceStage& stage) { return stage.id == m_plate_drop_stage; });
-        const bool group = m_plate_drag_indices.size() > 1;
+        const bool group = m_workspace_gesture.plates().size() > 1;
         tooltip = target != stages.end()
             ? (boost::format(group ? _u8L("Release to move selected plates to %1%") : _u8L("Release to move this plate to %1%")) % target->name).str()
             : (group ? _u8L("Release to leave selected plates outside the stages") : _u8L("Release to leave this plate outside the stages"));
@@ -2826,6 +2868,7 @@ void GLCanvas3D::_render_frame(bool scene_dirty, bool only_init)
     m_frame_profiler.mark("notifications");
 
     ImDrawData* draw_data = wxGetApp().imgui()->end_frame();
+    m_overlay_dirty |= active_id != ImGui::GetActiveID();
 
     std::optional<size_t> signature;
     // A changed scene must be presented regardless of its overlay. Hashing all
@@ -3044,8 +3087,6 @@ void GLCanvas3D::_render_scene(const Camera& camera, const Size& cnv_size)
         m_design_sketch_tool->render(*this);
 #endif
 
-    _capture_scene_cache(camera);
-    m_frame_profiler.mark("cache");
 }
 
 void GLCanvas3D::render_thumbnail(ThumbnailData &         thumbnail_data,
@@ -3504,9 +3545,14 @@ void GLCanvas3D::reload_scene(bool refresh_immediately, bool force_full_scene_re
                 volume->is_modifier = !mvs->model_volume->is_model_part();
                 volume->set_color(color_from_model_volume(*mvs->model_volume));
 
+                const ModelInstance& instance = *mvs->model_volume->get_object()->instances[mvs->composite_id.instance_id];
+                // Follow the instance's printable flag on every reload; the assemble view never shows it.
+                if (m_canvas_type != ECanvasType::CanvasAssembleView)
+                    volume->printable = instance.printable;
+
                 // updates volumes transformations
                 if (m_canvas_type != ECanvasType::CanvasAssembleView) {
-                    volume->set_instance_transformation(mvs->model_volume->get_object()->instances[mvs->composite_id.instance_id]->get_transformation());
+                    volume->set_instance_transformation(instance.get_transformation());
                     volume->set_volume_transformation(mvs->model_volume->get_transformation());
                     // updates volumes convex hull
                     if (mvs->model_volume->is_model_part() && ! volume->convex_hull())
@@ -3516,14 +3562,14 @@ void GLCanvas3D::reload_scene(bool refresh_immediately, bool force_full_scene_re
                     volume->set_offset_to_assembly(Vec3d(0, 0, 0));
                 }
                 else {
-                    volume->set_instance_transformation(mvs->model_volume->get_object()->instances[mvs->composite_id.instance_id]->get_assemble_transformation());
+                    volume->set_instance_transformation(instance.get_assemble_transformation());
                     volume->set_volume_transformation(mvs->model_volume->get_transformation());
                     // updates volumes convex hull
                     if (mvs->model_volume->is_model_part() && ! volume->convex_hull())
                         // Model volume was likely changed from modifier or support blocker / enforcer to a model part.
                         // Only model parts require convex hulls.
                         volume->set_convex_hull(mvs->model_volume->get_convex_hull_shared_ptr());
-                    volume->set_offset_to_assembly(mvs->model_volume->get_object()->instances[mvs->composite_id.instance_id]->get_offset_to_assembly());
+                    volume->set_offset_to_assembly(instance.get_offset_to_assembly());
                 }
             }
         }
@@ -3593,6 +3639,8 @@ void GLCanvas3D::reload_scene(bool refresh_immediately, bool force_full_scene_re
                     it->volume_idx = m_volumes.volumes.size();
                     m_volumes.load_object_volume(&model_object, obj_idx, volume_idx, instance_idx, m_color_by, m_initialized, m_canvas_type == ECanvasType::CanvasAssembleView);
                     m_volumes.volumes.back()->geometry_id = key.geometry_id;
+                    if (m_canvas_type != ECanvasType::CanvasAssembleView)
+                        m_volumes.volumes.back()->printable = model_instance.printable;
                     update_object_list = true;
                 } else {
 					// Recycling an old GLVolume.
@@ -4065,7 +4113,7 @@ void GLCanvas3D::bind_event_handlers()
                 // Losing focus cancels a workspace gesture. Its rollback moves beds, edits the
                 // undo history, releases capture and refreshes the plater, so it runs after the
                 // focus change rather than inside it. Capture loss still cancels at once.
-                if ((m_plate_drag_index != -1 || !m_stage_drag_id.empty() || !m_stage_action_pressed.empty()) &&
+                if ((m_workspace_gesture.kind() != WorkspaceGesture::Kind::None || !m_stage_action_pressed.empty()) &&
                     !std::exchange(m_workspace_drag_cancel_pending, true)) {
                     wxWeakRef<wxGLCanvas> weak(m_canvas);
                     m_canvas->CallAfter([weak] {
@@ -4122,6 +4170,18 @@ void GLCanvas3D::bind_event_handlers()
 void GLCanvas3D::unbind_event_handlers()
 {
     if (m_canvas != nullptr && m_event_handlers_bound) {
+        // A slice can switch to Preview mid-drag. Once the outgoing canvas
+        // stops handling button-up it can no longer release its mouse capture.
+        if (has_mouse_capture()) {
+            if (m_workspace_gesture.kind() != WorkspaceGesture::Kind::None)
+                _cancel_workspace_drag();
+            else
+                mouse_up_cleanup();
+            m_rectangle_selection.stop_dragging();
+            m_navigator_dragging = false;
+            if (GImGui != nullptr)
+                ImGuiWrapper::cancel_mouse_drag();
+        }
         m_canvas->Unbind(wxEVT_SIZE, &GLCanvas3D::on_size, this);
         m_canvas->Unbind(wxEVT_IDLE, &GLCanvas3D::on_idle, this);
         m_canvas->Unbind(wxEVT_CHAR, &GLCanvas3D::on_char, this);
@@ -4218,8 +4278,10 @@ void GLCanvas3D::on_idle(wxIdleEvent& evt)
     if (m_extra_frame_requested || mouse3d_controller_applied) {
         m_dirty = true;
         m_extra_frame_requested = false;
-        evt.RequestMore();
     }
+
+    if (m_dirty)
+        evt.RequestMore();
 #if ENABLE_ENHANCED_IMGUI_SLIDER_FLOAT
     else if (imgui_requires_extra_frame || wxGetApp().imgui()->requires_extra_frame()) {
         // ImGui settling a window or fading a tooltip.
@@ -4413,6 +4475,9 @@ bool GLCanvas3D::handle_shortcut(const KeyChord& chord)
         m_dirty = true;
         request_extra_frame();
         break;
+    case Shortcut::ToggleFocusMode:
+        toggle_focus_mode();
+        break;
     case Shortcut::ToggleOneLayerMode:
         get_gcode_viewer().get_layers_slider()->switch_one_layer_mode();
         m_dirty = true;
@@ -4569,7 +4634,7 @@ void GLCanvas3D::on_key(wxKeyEvent& evt)
     const int  keyCode       = evt.GetKeyCode();
     const bool imgui_claimed = imgui->claim_key_event(evt);
     if (evt.GetEventType() == wxEVT_KEY_DOWN && keyCode == WXK_ESCAPE &&
-        (m_plate_drag_index != -1 || !m_stage_drag_id.empty() || !m_stage_action_pressed.empty())) {
+        (m_workspace_gesture.kind() != WorkspaceGesture::Kind::None || !m_stage_action_pressed.empty())) {
         _cancel_workspace_drag();
         return;
     }
@@ -4587,7 +4652,8 @@ void GLCanvas3D::on_key(wxKeyEvent& evt)
     if (!imgui_claimed)
     {
         // Before the gizmos and the selection, which Esc also closes.
-        if (evt.GetEventType() == wxEVT_KEY_DOWN && keyCode == WXK_ESCAPE && std::exchange(m_section_view->panel_open, false)) {
+        if (evt.GetEventType() == wxEVT_KEY_DOWN && keyCode == WXK_ESCAPE &&
+            (std::exchange(m_section_view->panel_open, false) || m_center_of_mass.hide_details(*this))) {
             _set_overlay_as_dirty();
             return;
         }
@@ -4688,7 +4754,8 @@ void GLCanvas3D::on_mouse_wheel(wxMouseEvent& evt)
     evt.SetY(evt.GetY() * scale);
 #endif
 
-    if (wxGetApp().imgui()->update_mouse_data(evt)) {
+    // A marker's details move with the view, so zooming can bring them under the mouse, where the wheel keeps zooming.
+    if (wxGetApp().imgui()->update_mouse_data(evt) && !m_center_of_mass.details_hovered()) {
         const ImGuiWindow* hovered = GImGui != nullptr ? GImGui->HoveredWindow : nullptr;
         const ImGuiWindow* root = hovered != nullptr ? hovered->RootWindow : nullptr;
         if (m_canvas_type == CanvasPreview && root != nullptr &&
@@ -4967,10 +5034,11 @@ static void queue_stage_action(wxGLCanvas* canvas, std::function<void(Plater&)> 
 std::string GLCanvas3D::_plate_drop_stage_at(const Vec2d& screen)
 {
     auto& plates = wxGetApp().plater()->get_partplate_list();
-    if (m_plate_drag_index < 0 || m_plate_drag_index >= plates.get_plate_count()) return {};
+    const int index = m_workspace_gesture.plate();
+    if (index < 0 || index >= plates.get_plate_count()) return {};
     const auto& camera = wxGetApp().plater()->get_camera();
     const auto& viewport = camera.get_viewport();
-    const auto center = plates.get_plate(m_plate_drag_index)->get_bounding_box().center().head<2>().eval();
+    const auto center = plates.get_plate(index)->get_bounding_box().center().head<2>().eval();
     std::vector<Vec2d> candidates;
     if (screen.x() >= 0. && screen.y() >= m_main_toolbar.get_height() &&
         screen.x() < viewport[2] && screen.y() < viewport[3] && camera.is_looking_downward()) {
@@ -4988,7 +5056,7 @@ std::string GLCanvas3D::_plate_drop_stage_at(const Vec2d& screen)
         for (auto stage = plates.stages().rbegin(); stage != plates.stages().rend(); ++stage) {
             const auto bounds = WorkspaceStyle::stage_display_area(plates.stage_bounds(stage->id));
             if (!bounds.defined) continue;
-            if (bounds.contains(point) && plates.can_set_plates_stage(m_plate_drag_indices, stage->id))
+            if (bounds.contains(point) && plates.can_set_plates_stage(m_workspace_gesture.plates(), stage->id))
                 return stage->id;
         }
     return {};
@@ -5038,50 +5106,26 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
 
     // Once a plate grip owns the gesture, keep routing motion here even when
     // the cursor crosses a stage, an overlay, or leaves the original hit area.
-    if (m_plate_drag_index != -1) {
+    const auto gesture = m_workspace_gesture.kind();
+    if (gesture == WorkspaceGesture::Kind::Plates || gesture == WorkspaceGesture::Kind::Held) {
         wxGetApp().imgui()->update_mouse_data(evt);
         m_mouse.position = pos.cast<double>();
         m_tooltip.set_in_imgui(false);
         auto* plater = wxGetApp().plater();
         auto& plates = plater->get_partplate_list();
-        const int index = m_plate_drag_index;
+        const int index = m_workspace_gesture.plate();
         if (index >= 0 && index < plates.get_plate_count() && evt.Dragging() && evt.LeftIsDown() &&
             m_mouse.is_move_threshold_met(pos) && !plater->is_background_process_slicing()) {
-            const Vec3d point = mouse_ray(pos).intersect_plane(WorkspaceStyle::chrome_z);
-            const Vec2d destination = m_plate_drag_origin.head<2>() + (point - m_plate_drag_anchor).head<2>();
-            const Vec2d delta = destination - plates.get_plate(index)->get_origin().head<2>();
-            if (point.allFinite() && m_plate_drag_anchor.allFinite() && destination.allFinite() &&
-                destination.cwiseAbs().maxCoeff() <= 100000. && plates.can_move_plates(m_plate_drag_indices, delta)) {
-                if (!m_plate_drag_snapshot) {
-                    m_workspace_drag_snapshot_time = plater->take_cancellable_snapshot(
-                        m_plate_drag_indices.size() > 1 ? _u8L("Move plates") : _u8L("Move plate"));
-                    m_plate_drag_snapshot = true;
-                }
-                if (plates.move_plates(m_plate_drag_indices, delta)) {
-                    m_mouse.dragging = true;
-                    m_dirty = true;
-                }
-            }
+            if (m_workspace_gesture.update(mouse_ray(pos).intersect_plane(WorkspaceStyle::chrome_z)))
+                m_mouse.dragging = true;
             m_plate_drop_stage = _plate_drop_stage_at(pos.cast<double>());
             m_dirty = true;
         }
         if (evt.LeftUp()) {
             const bool moved = m_mouse.dragging;
-            const bool pending = m_workspace_drag_pending_update;
-            if (moved && index >= 0 && index < plates.get_plate_count()) {
-                const std::string destination = _plate_drop_stage_at(pos.cast<double>());
-                if (plates.can_set_plates_stage(m_plate_drag_indices, destination)) {
-                    for (const auto& entry : m_plate_drag_source_bounds) {
-                        if (entry.first == destination || !entry.second.defined) continue;
-                        const auto source = std::find_if(plates.stages().begin(), plates.stages().end(),
-                            [&](const WorkspaceStage& stage) { return stage.id == entry.first; });
-                        if (source != plates.stages().end())
-                            plates.restore_stage_frame(source->id, BoundingBoxf(entry.second.min - source->position,
-                                entry.second.max - source->position));
-                    }
-                    plates.set_plates_stage(m_plate_drag_indices, destination);
-                }
-            }
+            const bool pending = m_workspace_gesture.update_pending();
+            if (moved && index >= 0 && index < plates.get_plate_count())
+                m_workspace_gesture.drop(_plate_drop_stage_at(pos.cast<double>()));
             mouse_up_cleanup();
             if (index >= 0) plater->schedule_background_process(moved || pending);
             if (moved) post_event(SimpleEvent(EVT_GLCANVAS_MOUSE_DRAGGING_FINISHED));
@@ -5106,59 +5150,20 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
         return;
     }
 
-    if (!m_stage_drag_id.empty()) {
+    if (gesture == WorkspaceGesture::Kind::Stage || gesture == WorkspaceGesture::Kind::Resize) {
         wxGetApp().imgui()->update_mouse_data(evt);
         m_mouse.position = pos.cast<double>();
         m_tooltip.set_in_imgui(false);
         auto* plater = wxGetApp().plater();
-        auto& plates = plater->get_partplate_list();
-        if (!m_stage_drag_blocked && evt.Dragging() && evt.LeftIsDown() && m_mouse.is_move_threshold_met(pos)) {
-            const Vec3d point = mouse_ray(pos).intersect_plane(WorkspaceStyle::chrome_z);
-            const Vec2d delta = (point - m_stage_drag_anchor).head<2>();
-            const auto stage = std::find_if(plates.stages().begin(), plates.stages().end(),
-                [&](const WorkspaceStage& value) { return value.id == m_stage_drag_id; });
-            if (point.allFinite() && delta.allFinite() && !plater->is_background_process_slicing() && stage != plates.stages().end()) {
-                if (m_stage_resize_corner >= 0) {
-                    auto bounds = m_stage_resize_origin;
-                    const auto minimum = plates.stage_minimum_bounds(m_stage_drag_id);
-                    const auto members = plates.get_plate_list();
-                    const bool has_members = std::any_of(members.begin(), members.end(),
-                        [&](const PartPlate* plate) { return plate->stage_id() == m_stage_drag_id; });
-                    for (int axis = 0; axis < 2; ++axis) {
-                        if (m_stage_resize_corner & (1 << axis))
-                            bounds.max[axis] = std::max({bounds.max[axis] + delta[axis], has_members ? minimum.max[axis] : bounds.min[axis] + 200., bounds.min[axis] + 200.});
-                        else bounds.min[axis] = std::min({bounds.min[axis] + delta[axis], has_members ? minimum.min[axis] : bounds.max[axis] - 200., bounds.max[axis] - 200.});
-                    }
-                    const auto current = plates.stage_bounds(m_stage_drag_id);
-                    if ((bounds.min != current.min || bounds.max != current.max) && plates.can_resize_stage(m_stage_drag_id, bounds)) {
-                        if (!m_stage_drag_snapshot) {
-                            m_workspace_drag_snapshot_time = plater->take_cancellable_snapshot(_u8L("Resize stage"));
-                            m_stage_drag_snapshot = true;
-                        }
-                        if (m_stage_drag_snapshot && plates.resize_stage(m_stage_drag_id, bounds)) {
-                            m_mouse.dragging = true;
-                            m_dirty = true;
-                        }
-                    }
-                } else {
-                    const Vec2d destination = m_stage_drag_origin + delta;
-                    if (plates.can_move_stage(m_stage_drag_id, destination)) {
-                        if (!m_stage_drag_snapshot) {
-                            m_workspace_drag_snapshot_time = plater->take_cancellable_snapshot(_u8L("Move stage"));
-                            m_stage_drag_snapshot = true;
-                        }
-                        if (plates.move_stage(m_stage_drag_id, destination)) {
-                            m_mouse.dragging = true;
-                            m_dirty = true;
-                        }
-                    }
-                }
-            }
+        if (!m_workspace_gesture.blocked() && evt.Dragging() && evt.LeftIsDown() && m_mouse.is_move_threshold_met(pos) &&
+            m_workspace_gesture.update(mouse_ray(pos).intersect_plane(WorkspaceStyle::chrome_z))) {
+            m_mouse.dragging = true;
+            m_dirty = true;
         }
         if (evt.LeftUp()) {
             const bool moved = m_mouse.dragging;
-            const bool pending = m_workspace_drag_pending_update;
-            const bool resizing = m_stage_resize_corner >= 0;
+            const bool pending = m_workspace_gesture.update_pending();
+            const bool resizing = gesture == WorkspaceGesture::Kind::Resize;
             mouse_up_cleanup();
             plater->schedule_background_process((moved && !resizing) || pending);
             if (moved && !resizing) post_event(SimpleEvent(EVT_GLCANVAS_MOUSE_DRAGGING_FINISHED));
@@ -5190,23 +5195,13 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
             wxGetApp().imgui()->update_mouse_data(evt);
             return;
         }
-        auto stage = std::find_if(plates.stages().begin(), plates.stages().end(),
-            [&](const WorkspaceStage& value) { return value.id == stage_control->id; });
-        if (stage != plates.stages().end()) {
-            m_stage_drag_id = stage->id;
-            m_stage_drag_origin = stage->position;
-            m_stage_resize_corner = stage_control->kind == StageControl::Resize ? stage_control->corner : -1;
-            m_stage_resize_origin = plates.stage_bounds(stage->id);
-            m_stage_resize_original_frame = stage->frame;
-            m_stage_drag_anchor = mouse_ray(pos).intersect_plane(WorkspaceStyle::chrome_z);
-            m_stage_drag_blocked = plater->is_background_process_slicing() || !m_stage_drag_anchor.allFinite();
-            if (m_stage_resize_corner < 0)
-                for (int i = 0; i < plates.get_plate_count(); ++i)
-                    m_stage_drag_blocked |= plates.get_plate(i)->stage_id() == stage->id && plates.is_locked(i);
+        const bool resize = stage_control->kind == StageControl::Resize;
+        const Vec3d anchor = mouse_ray(pos).intersect_plane(WorkspaceStyle::chrome_z);
+        m_canvas->SetFocus();
+        if (m_workspace_gesture.begin_stage(plates, m_workspace_gesture_host, stage_control->id, resize ? stage_control->corner : -1,
+                anchor, plater->is_background_process_update_scheduled(), resize ? _u8L("Resize stage") : _u8L("Move stage"))) {
             m_mouse.drag.move_start_threshold_position_2D = pos;
-            m_canvas->SetFocus();
-            _capture_workspace_drag_state(m_stage_drag_id, -1);
-            if (!m_stage_drag_blocked) plater->suppress_background_process(true);
+            if (!m_workspace_gesture.blocked()) plater->suppress_background_process(true);
             if (!has_mouse_capture()) m_canvas->CaptureMouse();
             wxGetApp().imgui()->update_mouse_data(evt);
             return;
@@ -5385,55 +5380,68 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
         auto* plater = wxGetApp().plater();
         auto& plates = plater->get_partplate_list();
         int handle_id = -1;
-        if (evt.LeftDown() && m_picking_enabled) {
+        if ((evt.LeftDown() || evt.LeftDClick()) && m_picking_enabled) {
             // A quick press may arrive before the next hover frame. Pick at the
             // press position so grabbing a title cannot fall through to orbit.
             const ClippingPlane clipping_plane = get_raycaster_clipping_plane();
             const auto hit = m_scene_raycaster.hit(pos.cast<double>(), plater->get_camera(), &clipping_plane);
             if (hit.type == SceneRaycaster::EType::Bed && hit.is_valid() &&
                 (hit.raycaster_id % PartPlate::GRABBER_COUNT == PartPlate::PLATE_DRAG_HOVER_ID ||
-                 (evt.ShiftDown() && hit.raycaster_id % PartPlate::GRABBER_COUNT == 0)))
+                 (evt.LeftDown() && evt.ShiftDown() && hit.raycaster_id % PartPlate::GRABBER_COUNT == 0)))
                 handle_id = hit.raycaster_id;
         }
         if (handle_id >= 0) {
             const int index = handle_id / PartPlate::GRABBER_COUNT;
+            if (evt.LeftDClick()) {
+                // Activation is independent of the movement lock and group selection.
+                // Consume the release too, so it cannot invoke another plate action.
+                if (plater->select_plate(index) == 0) {
+                    deselect_all();
+                    plates.select_workspace_plate(index);
+                    plater->sidebar().select_settings_scope(ProcessSettingsScope::Plate);
+                }
+                m_workspace_gesture.hold();
+                m_canvas->SetFocus();
+                m_dirty = true;
+                if (!has_mouse_capture()) m_canvas->CaptureMouse();
+                return;
+            }
             if (evt.ShiftDown()) {
                 // Selection changes neither the active printer nor the camera.
                 plates.select_workspace_plate(index, true);
                 deselect_all();
                 m_gizmos.reset_all_states();
-                m_plate_drag_index = -2;
+                m_workspace_gesture.hold();
                 m_canvas->SetFocus();
                 m_dirty = true;
                 if (!has_mouse_capture()) m_canvas->CaptureMouse();
                 return;
             }
             if (!plates.is_workspace_selected(index)) plates.select_workspace_plate(index);
-            m_plate_drag_indices = plates.workspace_selection();
+            auto indices = plates.workspace_selection();
             m_dirty = true;
-            if (std::any_of(m_plate_drag_indices.begin(), m_plate_drag_indices.end(),
-                    [&](int i) { return plates.is_locked(i); }) || plater->is_background_process_slicing()) {
-                m_plate_drag_index = -2; // Consume a blocked handle gesture without orbiting the camera.
+            if (std::any_of(indices.begin(), indices.end(), [&](int i) { return plates.is_locked(i); }) ||
+                plater->is_background_process_slicing()) {
+                m_workspace_gesture.hold(); // Consume a blocked handle gesture without orbiting the camera.
                 if (!has_mouse_capture()) m_canvas->CaptureMouse();
                 return;
             }
             // A group grip must not switch configurations just to move beds.
-            if (m_plate_drag_indices.size() > 1 || plater->select_plate(index) == 0) {
+            if (indices.size() > 1 || plater->select_plate(index) == 0) {
                 deselect_all();
                 m_gizmos.reset_all_states();
-                m_plate_drag_index = index;
-                m_plate_drag_origin = plates.get_plate(index)->get_origin();
-                m_plate_drag_anchor = mouse_ray(pos).intersect_plane(WorkspaceStyle::chrome_z);
+                const Vec3d anchor = mouse_ray(pos).intersect_plane(WorkspaceStyle::chrome_z);
                 m_canvas->SetFocus();
-                _capture_workspace_drag_state({}, index);
-                plates.begin_plate_drag(index);
+                std::string name = indices.size() > 1 ? _u8L("Move plates") : _u8L("Move plate");
+                m_workspace_gesture.begin_plates(plates, m_workspace_gesture_host, index, std::move(indices), anchor,
+                    plater->is_background_process_update_scheduled(), std::move(name));
                 plater->suppress_background_process(true);
                 m_mouse.drag.move_start_threshold_position_2D = pos;
                 if (!has_mouse_capture()) m_canvas->CaptureMouse();
                 return;
             }
             // A refused switch (a running task) still owns the grip: never orbit from a title.
-            m_plate_drag_index = -2;
+            m_workspace_gesture.hold();
             if (!has_mouse_capture()) m_canvas->CaptureMouse();
             return;
         }
@@ -5500,6 +5508,10 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
         return;
     }
 
+    if (evt.ButtonDown() && wxWindow::FindFocus() != m_canvas)
+        // Grab keyboard focus on any mouse click event.
+        m_canvas->SetFocus();
+
     // A click on a center of mass marker shows its details instead of selecting.
     if (evt.LeftDown() && !mouse_in_layer_editing && m_center_of_mass.on_left_down(*this, pos.cast<double>())) {
         m_mouse.ignore_left_up = true;
@@ -5517,10 +5529,6 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
         m_mouse.drag.move_requires_threshold = false;
         m_mouse.set_move_start_threshold_position_2D_as_invalid();
     }
-
-    if (evt.ButtonDown() && wxWindow::FindFocus() != m_canvas)
-        // Grab keyboard focus on any mouse click event.
-        m_canvas->SetFocus();
 
     if (evt.Entering()) {
         // Set focus in order to remove it from sidebar fields and ensure hotkeys work
@@ -5795,7 +5803,7 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
                 m_mouse.is_start_position_3D_defined()) {
                 Camera& camera = wxGetApp().plater()->get_camera();
                 auto mult_pref = wxGetApp().app_config->get("camera_orbit_mult");
-                const double mult = mult_pref.empty() ? 1.0 : std::stod(mult_pref);
+                const double mult = mult_pref.empty() ? 1.0 : string_to_double_decimal_point(mult_pref);
                 const Vec3d rot = (Vec3d(pos.x(), pos.y(), 0.) - m_mouse.drag.start_position_3D) * (PI * TRACKBALLSIZE / 180.) * mult;
                 if (this->m_canvas_type == ECanvasType::CanvasAssembleView || m_gizmos.get_current_type() == GLGizmosManager::FdmSupports ||
                     m_gizmos.get_current_type() == GLGizmosManager::Seam || m_gizmos.get_current_type() == GLGizmosManager::MmSegmentation ||
@@ -6829,8 +6837,7 @@ void GLCanvas3D::set_cursor(ECursorType type)
 void GLCanvas3D::mouse_up_cleanup()
 {
     const bool refresh_workspace = is_workspace_dragging() && m_mouse.dragging;
-    if (m_plate_drag_index >= 0)
-        wxGetApp().plater()->get_partplate_list().end_plate_drag();
+    m_workspace_gesture.end();
     m_plate_drop_stage.clear();
     // Both direct dragging and gizmo manipulation clear the expensive red
     // exclusion-intersection mesh while moving. Gizmo drags do not always set
@@ -6842,18 +6849,7 @@ void GLCanvas3D::mouse_up_cleanup()
     m_moving = false;
     m_camera_movement = false;
     m_mouse.drag.move_volume_idx = -1;
-    m_plate_drag_index = -1;
-    m_plate_drag_snapshot = false;
-    m_plate_drag_indices.clear();
-    m_plate_drag_source_bounds.clear();
-    m_stage_drag_id.clear();
     m_stage_action_pressed.clear();
-    m_stage_drag_snapshot = false;
-    m_stage_drag_blocked = false;
-    m_stage_resize_corner = -1;
-    m_workspace_drag_plate_states.clear();
-    m_workspace_drag_pending_update = false;
-    m_workspace_drag_snapshot_time.reset();
     m_workspace_drag_cancel_pending = false;
     m_mouse.set_start_position_3D_as_invalid();
     m_mouse.set_start_position_2D_as_invalid();
@@ -6871,95 +6867,26 @@ void GLCanvas3D::mouse_up_cleanup()
     }
 }
 
-void GLCanvas3D::_capture_workspace_drag_state(const std::string& stage_id, int plate_index)
+std::optional<size_t> GLCanvas3D::WorkspaceGestureHost::take_snapshot(const std::string& name)
 {
-    auto* plater = wxGetApp().plater();
-    auto& plates = plater->get_partplate_list();
-    m_workspace_drag_pending_update = plater->is_background_process_update_scheduled();
-    m_workspace_drag_has_canvas_config = m_config != nullptr;
-    m_workspace_drag_canvas_config = m_config ? *m_config : DynamicPrintConfig();
-    m_workspace_drag_plate_states.clear();
-    for (int i = 0; i < plates.get_plate_count(); ++i) {
-        auto* plate = plates.get_plate(i);
-        const bool affected = plate_index >= 0
-            ? std::find(m_plate_drag_indices.begin(), m_plate_drag_indices.end(), i) != m_plate_drag_indices.end()
-            : plate->stage_id() == stage_id;
-        if (plate_index >= 0 && affected && !plate->stage_id().empty())
-            m_plate_drag_source_bounds.emplace(plate->stage_id(), plates.stage_bounds(plate->stage_id()));
-        // Only moved plates can have their slice state restored, so only they need their
-        // settings for comparison. Stationary plates keep just their placement.
-        m_workspace_drag_plate_states.push_back({plate->id(), plate->get_origin(), affected,
-            plate->has_workspace_position(), plate->workspace_position(), plate->is_slice_result_valid(),
-            plate->is_apply_result_invalid(), plate->get_slicing_percent(),
-            affected ? plate->print_setup().config : DynamicPrintConfig(), affected ? *plate->config() : DynamicPrintConfig()});
-    }
+    return wxGetApp().plater()->take_cancellable_snapshot(name);
+}
+
+void GLCanvas3D::WorkspaceGestureHost::discard_snapshot(size_t time)
+{
+    wxGetApp().plater()->discard_cancelled_snapshot(time);
 }
 
 void GLCanvas3D::_cancel_workspace_drag()
 {
-    if (m_plate_drag_index == -1 && m_stage_drag_id.empty()) {
+    if (m_workspace_gesture.kind() == WorkspaceGesture::Kind::None) {
         if (!m_stage_action_pressed.empty()) mouse_up_cleanup();
         return;
     }
-    auto* plater = wxGetApp().plater();
-    auto& plates = plater->get_partplate_list();
-    const bool pending = m_workspace_drag_pending_update;
-    const bool idle = !plater->is_background_process_slicing();
-    const bool had_motion = m_plate_drag_snapshot || m_stage_drag_snapshot;
-    bool rolled_back = idle;
-    if (idle && m_plate_drag_index >= 0 && m_plate_drag_snapshot && !m_workspace_drag_plate_states.empty()) {
-        std::vector<int> indices;
-        Vec2d delta = Vec2d::Zero();
-        rolled_back = true;
-        for (const auto& original : m_workspace_drag_plate_states) {
-            if (!original.affected) continue;
-            int index = -1;
-            for (int i = 0; i < plates.get_plate_count(); ++i)
-                if (plates.get_plate(i)->id() == original.id) { index = i; break; }
-            if (index < 0) { rolled_back = false; break; }
-            const Vec2d displacement = (original.origin - plates.get_plate(index)->get_origin()).head<2>();
-            if (!indices.empty() && !delta.isApprox(displacement, 1e-8)) { rolled_back = false; break; }
-            delta = displacement;
-            indices.push_back(index);
-        }
-        rolled_back = rolled_back && !indices.empty() && (delta.squaredNorm() < 1e-12 || plates.move_plates(indices, delta));
-    }
-    if (idle && !m_stage_drag_id.empty() && m_stage_drag_snapshot) {
-        const auto stage = std::find_if(plates.stages().begin(), plates.stages().end(),
-            [&](const WorkspaceStage& value) { return value.id == m_stage_drag_id; });
-        rolled_back = stage != plates.stages().end() && (m_stage_resize_corner >= 0
-            ? plates.restore_stage_frame(m_stage_drag_id, m_stage_resize_original_frame)
-            : ((stage->position - m_stage_drag_origin).squaredNorm() < 1e-12 || plates.restore_stage_position(m_stage_drag_id, m_stage_drag_origin)));
-    }
-    const bool same_settings = (m_config != nullptr) == m_workspace_drag_has_canvas_config &&
-        (!m_config || *m_config == m_workspace_drag_canvas_config);
-    if (had_motion && rolled_back) {
-        bool restored = true;
-        for (const auto& original : m_workspace_drag_plate_states) {
-            bool found = false;
-            for (int i = 0; i < plates.get_plate_count(); ++i) {
-                auto* plate = plates.get_plate(i);
-                if (plate->id() != original.id) continue;
-                found = true;
-                if ((plate->get_origin() - original.origin).squaredNorm() < 1e-12) {
-                    plate->restore_workspace_position(original.has_workspace_position, original.workspace_position);
-                    if (original.affected && same_settings && plate->print_setup().config == original.setup_config &&
-                        *plate->config() == original.plate_config) {
-                        plate->update_slice_result_valid_state(original.slice_valid);
-                        plate->update_apply_result_invalid(original.apply_invalid);
-                        plate->update_slicing_percent(original.slice_percent);
-                    }
-                } else restored = false;
-                break;
-            }
-            restored &= found;
-        }
-        // With the layout restored, the cancelled drag leaves no undo step.
-        if (restored && m_workspace_drag_snapshot_time)
-            plater->discard_cancelled_snapshot(*m_workspace_drag_snapshot_time);
-    }
+    const bool pending = m_workspace_gesture.update_pending();
+    m_workspace_gesture.cancel();
     mouse_up_cleanup();
-    plater->schedule_background_process(pending);
+    wxGetApp().plater()->schedule_background_process(pending);
 }
 
 void GLCanvas3D::_finish_cancelled_workspace_drag()
@@ -9314,12 +9241,26 @@ GLCanvas3D::EShadowMode GLCanvas3D::_shadow_mode() const
     return mode == "static" ? EShadowMode::Static : mode == "orbit" ? EShadowMode::Orbit : EShadowMode::Off;
 }
 
+// The Z range _render_objects() draws the volumes in.
+static std::array<float, 2> volumes_z_range(const GLCanvas3D& canvas)
+{
+    if (!canvas.get_use_clipping_planes())
+        return { -FLT_MAX, FLT_MAX };
+    const std::array<ClippingPlane, 2>& planes = canvas.get_clipping_planes();
+    return { float(-planes[0].get_data()[3]), float(planes[1].get_data()[3]) };
+}
+
 size_t GLCanvas3D::_shadow_casters_signature(bool toolpath_casters, bool geometry_revision) const
 {
     if (toolpath_casters)
         return m_gcode_viewer.shadow_casters_signature();
 
     size_t hash = 1;
+    const ClippingPlane clipping_plane = get_raycaster_clipping_plane();
+    for (double value : clipping_plane.get_data())
+        boost::hash_combine(hash, value);
+    for (float value : volumes_z_range(*this))
+        boost::hash_combine(hash, value);
     for (const GLVolume* volume : m_volumes.volumes) {
         if (volume == nullptr || !volume->is_active || !volume->printable || volume->is_modifier || volume->is_wipe_tower)
             continue;
@@ -9631,12 +9572,16 @@ SceneCache::Key GLCanvas3D::_scene_cache_key(const Camera& camera) const
                 boost::hash_combine(key.render_settings_signature, bounds.max[axis]);
             }
         }
-        for (int i = 0; i < plates.get_plate_count(); ++i)
+        const auto completion = plates.production_completion();
+        for (int i = 0; i < plates.get_plate_count(); ++i) {
             boost::hash_combine(key.render_settings_signature, plates.get_plate(i)->stage_id());
+            boost::hash_combine(key.render_settings_signature, completion.plates.count(i));
+        }
     }
     if (const AppConfig* cfg = wxGetApp().app_config) {
         for (const char* setting : {SETTING_OPENGL_ENHANCED_MATERIAL_SURFACE, SETTING_OPENGL_REALISTIC_MODE,
                 SETTING_OPENGL_REALISTIC_PHONG, SETTING_OPENGL_REALISTIC_SHADOWS,
+                SETTING_OPENGL_REALISTIC_PREVIEW, SETTING_OPENGL_REALISTIC_GLOSS,
                 SETTING_OPENGL_PHONG_SSAO, SETTING_OPENGL_FXAA_ENABLED, "fixed_perspective_zoom"})
             boost::hash_combine(key.render_settings_signature, cfg->get(setting));
         boost::hash_combine(key.render_settings_signature, GUI_App::dark_mode());
@@ -9658,14 +9603,17 @@ bool GLCanvas3D::_can_reuse_cached_scene(const Camera& camera) const
     return _is_scene_cacheable() && m_scene_cache.matches(_scene_cache_key(camera));
 }
 
-void GLCanvas3D::_capture_scene_cache(const Camera& camera)
+void GLCanvas3D::_capture_scene_cache(const Camera& camera, bool scene_changed)
 {
     if (!_is_scene_cache_enabled()) {
         m_scene_cache.reset();
         return;
     }
 
-    if (!_is_scene_cacheable()) {
+    // Navigation and layer changes replace the scene on every frame. Resolving
+    // and copying each of those frames is wasted work. The first overlay-only
+    // frame redraws and captures the settled scene; subsequent overlays reuse it.
+    if (scene_changed || !_is_scene_cacheable()) {
         m_scene_cache.invalidate();
         return;
     }
@@ -9812,6 +9760,7 @@ void GLCanvas3D::_render_workspace_stages(const Transform3d& view_matrix, const 
 {
     auto& plates = wxGetApp().plater()->get_partplate_list();
     m_stage_controls.clear();
+    if (_hides_inactive_plates()) return;
     for (auto label = m_stage_labels.begin(); label != m_stage_labels.end();) {
         if (std::none_of(plates.stages().begin(), plates.stages().end(),
             [&](const WorkspaceStage& stage) { return stage.id == label->first; })) label = m_stage_labels.erase(label);
@@ -9842,6 +9791,7 @@ void GLCanvas3D::_render_workspace_stages(const Transform3d& view_matrix, const 
         geometry.add_triangle(base, base + 1, base + 2);
         geometry.add_triangle(base, base + 2, base + 3);
     };
+    const auto completion = plates.production_completion();
     for (const auto& stage : plates.stages()) {
         const auto frame = plates.stage_bounds(stage.id);
         if (!frame.defined) continue;
@@ -9850,9 +9800,10 @@ void GLCanvas3D::_render_workspace_stages(const Transform3d& view_matrix, const 
         auto& label = m_stage_labels[stage.id];
         if (!label) label = std::make_unique<StageLabel>();
         const double max_width = std::max(24., std::min(320., frame.size().x() - 140.));
-        if (label->name != stage.name || label->dark != dark || label->font_size != font_size ||
+        const std::string name = completion.stages.count(stage.id) ? format(_u8L("Done · %1%"), stage.name) : stage.name;
+        if (label->name != name || label->dark != dark || label->font_size != font_size ||
             label->available_width != max_width || label->texture.get_id() == 0) {
-            wxString title = from_u8(stage.name);
+            wxString title = from_u8(name);
             wxInfoDC dc(m_canvas);
             dc.SetFont(font);
             bool shortened = false;
@@ -9868,7 +9819,7 @@ void GLCanvas3D::_render_workspace_stages(const Transform3d& view_matrix, const 
                 label->model.reset();
             }
             label->text = text;
-            label->name = stage.name;
+            label->name = name;
             label->dark = dark;
             label->font_size = font_size;
             label->available_width = max_width;
@@ -10441,11 +10392,17 @@ void GLCanvas3D::_render_shadows(const Transform3d& view_matrix, const Transform
             }
             // Only the enabled layers are drawn, so fitting the map to the whole print wastes
             // its depth range and makes contact shadows shift as the slider moves. The z = 0
-            // shadow is enclosed separately below, so the plate shadow is unaffected.
+            // shadow is enclosed separately below, so the plate shadow is unaffected. A belt
+            // print's layers are tilted and its layer Zs are print Zs, which bound none of its
+            // toolpaths in either view, so it keeps the whole print.
             const std::vector<double> layer_zs = m_gcode_viewer.get_layers_zs();
-            if (!layer_zs.empty()) {
-                const size_t top = std::min<size_t>(m_gcode_viewer.get_layers_z_range()[1], layer_zs.size() - 1);
-                obj_bb.max.z() = std::max(obj_bb.min.z(), std::min(obj_bb.max.z(), layer_zs[top]));
+            if (!layer_zs.empty() && !m_gcode_viewer.is_belt_view()) {
+                const std::array<size_t, 2>& layers_range = m_gcode_viewer.get_layers_z_range();
+                const size_t top    = std::min<size_t>(layers_range[1], layer_zs.size() - 1);
+                const size_t bottom = std::min(layers_range[0], top);
+                // Layer Z drops back down for each object in a by object print, so take the highest enabled layer.
+                const double max_z = *std::max_element(layer_zs.begin() + bottom, layer_zs.begin() + top + 1);
+                obj_bb.max.z() = std::max(obj_bb.min.z(), std::min(obj_bb.max.z(), max_z));
             }
         }
         else {
@@ -10629,21 +10586,18 @@ void GLCanvas3D::_render_shadows(const Transform3d& view_matrix, const Transform
 
                 if (toolpath_casters)
                     m_gcode_viewer.render_shadow_casters(Transform3d(light_view), Transform3d(light_proj), eye);
-                // Only this branch draws through "flat"; the toolpaths bring their own program.
-                else if (GLShaderProgram* shader = wxGetApp().get_shader(map_only ? "flat_clip" : "flat"); shader != nullptr) {
+                // Only this branch draws through "flat_clip"; the toolpaths bring their own program.
+                else if (GLShaderProgram* shader = wxGetApp().get_shader("flat_clip"); shader != nullptr) {
                     shader->start_using();
                     shader->set_uniform("projection_matrix", Transform3d(light_proj));
-                    if (map_only) {
-                        shader->set_uniform("clipping_plane", caster_clip.get_data());
-                        shader->set_uniform("z_range", caster_z_range);
-                    }
+                    shader->set_uniform("clipping_plane", caster_clip.get_data());
+                    shader->set_uniform("z_range", caster_z_range);
                     for (GLVolume* volume : m_volumes.volumes) {
                         if (volume == nullptr || !volume->is_active || !volume->printable || volume->is_modifier || volume->is_wipe_tower)
                             continue;
-                        const Transform3d view_model = Transform3d(light_view) * volume->world_matrix();
-                        shader->set_uniform("view_model_matrix", view_model);
-                        if (map_only)
-                            shader->set_uniform("volume_world_matrix", volume->world_matrix());
+                        const Transform3d world = volume->world_matrix();
+                        shader->set_uniform("volume_world_matrix", world);
+                        shader->set_uniform("view_model_matrix", Transform3d(light_view) * world);
                         volume->model.render(shader);
                     }
                     shader->stop_using();
@@ -10834,10 +10788,8 @@ void GLCanvas3D::_render_objects(GLVolumeCollection::ERenderType type, bool with
         }
     }
 
-    if (m_use_clipping_planes)
-        m_volumes.set_z_range(-m_clipping_planes[0].get_data()[3], m_clipping_planes[1].get_data()[3]);
-    else
-        m_volumes.set_z_range(-FLT_MAX, FLT_MAX);
+    const std::array<float, 2> z_range = volumes_z_range(*this);
+    m_volumes.set_z_range(z_range[0], z_range[1]);
 
     GLGizmosManager& gm = get_gizmos_manager();
     GLGizmoBase* current_gizmo = gm.get_current();
@@ -11328,6 +11280,12 @@ void GLCanvas3D::_check_and_update_toolbar_icon_scale()
         return;
     }
 
+    // The fitted size is shared by the application, but each project's canvas can have its own
+    // width. Start from the size this canvas last fitted, so showing it again does not rebuild
+    // its icon textures for another canvas's size and then once more for its own.
+    if (m_fitted_toolbar_icon_scale && *m_fitted_toolbar_icon_scale != wxGetApp().toolbar_icon_scale())
+        wxGetApp().set_auto_toolbar_icon_scale(*m_fitted_toolbar_icon_scale);
+
     float scale = wxGetApp().toolbar_icon_scale() * get_scale();
     Size cnv_size = get_canvas_size();
 
@@ -11393,8 +11351,11 @@ void GLCanvas3D::_check_and_update_toolbar_icon_scale()
     new_scale /= get_scale();
     // Only a canvas with toolbars to fit sets the shared size: a collapse button alone (the Design
     // tab's canvas) always fits at the largest.
-    if (items_cnt > collapse_toolbar.get_visible_items_cnt() && fabs(new_scale - scale) > 0.05) // scale is changed by 5% and more
-        wxGetApp().set_auto_toolbar_icon_scale(new_scale);
+    if (items_cnt > collapse_toolbar.get_visible_items_cnt()) {
+        if (fabs(new_scale - scale) > 0.05) // scale is changed by 5% and more
+            wxGetApp().set_auto_toolbar_icon_scale(new_scale);
+        m_fitted_toolbar_icon_scale = wxGetApp().toolbar_icon_scale();
+    }
 }
 
 static void queue_stage_action(wxGLCanvas* canvas, std::function<void(Plater&)> action)
@@ -11410,7 +11371,7 @@ static void queue_stage_action(wxGLCanvas* canvas, std::function<void(Plater&)> 
 
 const GLCanvas3D::StageControl* GLCanvas3D::_workspace_stage_control_at(const Vec2d& screen)
 {
-    if (m_canvas_type != CanvasView3D || m_design_canvas || !m_show_bed ||
+    if (m_canvas_type != CanvasView3D || m_design_canvas || !m_show_bed || _hides_inactive_plates() ||
         screen.y() < m_main_toolbar.get_height() || ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel)) return nullptr;
     const auto& plates = wxGetApp().plater()->get_partplate_list();
     if (!plates.independent_setups() || plates.stages().empty() || m_gizmos.is_dragging() || m_mouse.dragging ||
@@ -11900,7 +11861,9 @@ void GLCanvas3D::_render_preview_navigation()
         const auto* result = plate->get_slice_result();
         const bool fresh = plate->is_slice_result_valid() && !plate->is_apply_result_invalid() && result && !result->moves.empty();
         static const std::string no_printer;
-        const std::string* printer_source = &plate->print_setup().destination_name;
+        const auto& setup = plate->print_setup();
+        const std::string unassigned = plates.independent_setups() && setup.destination.empty() ? _u8L("No printer assigned") : std::string{};
+        const std::string* printer_source = !unassigned.empty() ? &unassigned : &setup.destination_name;
         if (printer_source->empty()) {
             const auto& config = plates.independent_setups() ? plate->print_setup().config : wxGetApp().preset_bundle->printers.get_edited_preset().config;
             const auto* model = config.option<ConfigOptionString>("printer_model");
@@ -13031,15 +12994,10 @@ void GLCanvas3D::_render_canvas_toolbar()
             []{wxGetApp().toggle_show_plate_gridlines();}
         );
 
-        create_menu_item( _utf8(L("Focus mode")),
+        create_menu_item( wxGetApp().shortcuts().with_key(_u8L("Focus mode"), Shortcut::ToggleFocusMode),
             m_canvas_type == ECanvasType::CanvasView3D && !m_design_canvas, // work only on prepare
             wxGetApp().focus_mode(),
-            [this]{
-                wxGetApp().toggle_focus_mode();
-                if (wxGetApp().focus_mode())
-                    zoom_to_plate(REQUIRES_ZOOM_TO_CUR_PLATE);
-                m_dirty = true;
-            }
+            [this]{ toggle_focus_mode(); }
         );
 
         ImGui::Separator();

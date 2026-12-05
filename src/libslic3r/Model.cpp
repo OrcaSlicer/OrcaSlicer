@@ -3220,45 +3220,41 @@ void ModelInstance::transform_polygon(Polygon* polygon) const
 
 //BBS
 // BBS set print speed table and find maximum speed
-void Model::setPrintSpeedTable(const DynamicPrintConfig& config, const PrintConfig& print_config) {
-    //Slic3r::DynamicPrintConfig config = wxGetApp().preset_bundle->full_config();
-    printSpeedMap.maxSpeed = 0;
+GlobalSpeedMap Model::print_speed_table(const DynamicPrintConfig& config, const PrintConfig& print_config) {
+    GlobalSpeedMap speeds {};
+    speeds.maxSpeed = 0;
     if (config.has("inner_wall_speed")) {
-        printSpeedMap.perimeterSpeed = config.opt_float_nullable("inner_wall_speed", 0);
-        if (printSpeedMap.perimeterSpeed > printSpeedMap.maxSpeed)
-            printSpeedMap.maxSpeed = printSpeedMap.perimeterSpeed;
+        speeds.perimeterSpeed = config.opt_float_nullable("inner_wall_speed", 0);
+        if (speeds.perimeterSpeed > speeds.maxSpeed)
+            speeds.maxSpeed = speeds.perimeterSpeed;
     }
     if (config.has("outer_wall_speed")) {
-        printSpeedMap.externalPerimeterSpeed = config.opt_float_nullable("outer_wall_speed", 0);
-        printSpeedMap.maxSpeed = std::max(printSpeedMap.maxSpeed, printSpeedMap.externalPerimeterSpeed);
+        speeds.externalPerimeterSpeed = config.opt_float_nullable("outer_wall_speed", 0);
+        speeds.maxSpeed = std::max(speeds.maxSpeed, speeds.externalPerimeterSpeed);
     }
     if (config.has("sparse_infill_speed")) {
-        printSpeedMap.infillSpeed = config.opt_float_nullable("sparse_infill_speed", 0);
-        if (printSpeedMap.infillSpeed > printSpeedMap.maxSpeed)
-            printSpeedMap.maxSpeed = printSpeedMap.infillSpeed;
+        speeds.infillSpeed = config.opt_float_nullable("sparse_infill_speed", 0);
+        if (speeds.infillSpeed > speeds.maxSpeed)
+            speeds.maxSpeed = speeds.infillSpeed;
     }
     if (config.has("internal_solid_infill_speed")) {
-        printSpeedMap.solidInfillSpeed = config.opt_float_nullable("internal_solid_infill_speed", 0);
-        if (printSpeedMap.solidInfillSpeed > printSpeedMap.maxSpeed)
-            printSpeedMap.maxSpeed = printSpeedMap.solidInfillSpeed;
+        speeds.solidInfillSpeed = config.opt_float_nullable("internal_solid_infill_speed", 0);
+        if (speeds.solidInfillSpeed > speeds.maxSpeed)
+            speeds.maxSpeed = speeds.solidInfillSpeed;
     }
     if (config.has("top_surface_speed")) {
-        printSpeedMap.topSolidInfillSpeed = config.opt_float_nullable("top_surface_speed", 0);
-        if (printSpeedMap.topSolidInfillSpeed > printSpeedMap.maxSpeed)
-            printSpeedMap.maxSpeed = printSpeedMap.topSolidInfillSpeed;
+        speeds.topSolidInfillSpeed = config.opt_float_nullable("top_surface_speed", 0);
+        if (speeds.topSolidInfillSpeed > speeds.maxSpeed)
+            speeds.maxSpeed = speeds.topSolidInfillSpeed;
     }
     if (config.has("support_speed")) {
-        printSpeedMap.supportSpeed = config.opt_float_nullable("support_speed", 0);
+        speeds.supportSpeed = config.opt_float_nullable("support_speed", 0);
 
-        if (printSpeedMap.supportSpeed > printSpeedMap.maxSpeed)
-            printSpeedMap.maxSpeed = printSpeedMap.supportSpeed;
+        if (speeds.supportSpeed > speeds.maxSpeed)
+            speeds.maxSpeed = speeds.supportSpeed;
     }
 
-
-    //auto& print = wxGetApp().plater()->get_partplate_list().get_current_fff_print();
-    //auto print_config = print.config();
-    //printSpeedMap.bed_poly.points = get_bed_shape(*(wxGetApp().plater()->config()));
-    printSpeedMap.bed_poly.points = get_bed_shape(config);
+    speeds.bed_poly.points = get_bed_shape(config);
     // Collision volumes are additive to the legacy bed keep-out. Preserve the
     // established printable-bed polygon so bed-edge and legacy-area brim
     // clipping continue to work when collision volumes are also configured.
@@ -3273,8 +3269,16 @@ void Model::setPrintSpeedTable(const DynamicPrintConfig& config, const PrintConf
             exclude_poly.points.clear();
         }
     }
-    if (!exclude_polys.empty())
-        printSpeedMap.bed_poly = diff({ printSpeedMap.bed_poly }, exclude_polys)[0];
+    if (!exclude_polys.empty()) {
+        const auto printable = diff({speeds.bed_poly}, exclude_polys);
+        speeds.bed_poly = printable.empty() ? Polygon{} : printable.front();
+    }
+    return speeds;
+}
+
+void Model::setPrintSpeedTable(const DynamicPrintConfig& config, const PrintConfig& print_config)
+{
+    printSpeedMap = print_speed_table(config, print_config);
 }
 
 // find temperature of heatend and bed and matierial of an given extruder
@@ -3470,23 +3474,23 @@ bool Model::obj_import_face_color_deal(const std::vector<unsigned char> &face_fi
 }
 
 // update the maxSpeed of an object if it is different from the global configuration
-double Model::findMaxSpeed(const ModelObject* object) {
+double Model::findMaxSpeed(const ModelObject* object, const GlobalSpeedMap& speeds) {
     auto objectKeys = object->config.keys();
     double objMaxSpeed = -1.;
     if (objectKeys.empty())
-        return Model::printSpeedMap.maxSpeed;
-    double perimeterSpeedObj = Model::printSpeedMap.perimeterSpeed;
-    double externalPerimeterSpeedObj = Model::printSpeedMap.externalPerimeterSpeed;
-    double infillSpeedObj = Model::printSpeedMap.infillSpeed;
-    double solidInfillSpeedObj = Model::printSpeedMap.solidInfillSpeed;
-    double topSolidInfillSpeedObj = Model::printSpeedMap.topSolidInfillSpeed;
-    double supportSpeedObj = Model::printSpeedMap.supportSpeed;
-    double smallPerimeterSpeedObj = Model::printSpeedMap.smallPerimeterSpeed;
-    double smallSupportPerimeterSpeedObj = Model::printSpeedMap.smallSupportPerimeterSpeed;
+        return speeds.maxSpeed;
+    double perimeterSpeedObj = speeds.perimeterSpeed;
+    double externalPerimeterSpeedObj = speeds.externalPerimeterSpeed;
+    double infillSpeedObj = speeds.infillSpeed;
+    double solidInfillSpeedObj = speeds.solidInfillSpeed;
+    double topSolidInfillSpeedObj = speeds.topSolidInfillSpeed;
+    double supportSpeedObj = speeds.supportSpeed;
+    double smallPerimeterSpeedObj = speeds.smallPerimeterSpeed;
+    double smallSupportPerimeterSpeedObj = speeds.smallSupportPerimeterSpeed;
     for (std::string objectKey : objectKeys) {
         if (objectKey == "inner_wall_speed"){
             perimeterSpeedObj = object->config.get().opt_float_nullable(objectKey, 0);
-            externalPerimeterSpeedObj = Model::printSpeedMap.externalPerimeterSpeed / Model::printSpeedMap.perimeterSpeed * perimeterSpeedObj;
+            externalPerimeterSpeedObj = speeds.externalPerimeterSpeed / speeds.perimeterSpeed * perimeterSpeedObj;
         }
         if (objectKey == "sparse_infill_speed")
             infillSpeedObj = object->config.get().opt_float_nullable(objectKey, 0);

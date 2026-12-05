@@ -6,7 +6,7 @@ body:
     id: version
     attributes:
       label: Porca version or commit
-      description: Include the preview tag if you downloaded a preview.
+      description: In Porca, open Help → Troubleshoot Center and choose Copy to get the version and system details.
     validations:
       required: true
   - type: input
@@ -26,4 +26,8 @@ body:
     id: crash_report
     attributes:
       label: Crash report or log excerpt
-      description: Attach the relevant part of the application log or operating system crash report if available. Remove printer addresses, credentials and personal paths first.
+      description: |
+        After restarting Porca, open Help → Troubleshoot Center and use Stored logs to pack the logs into a ZIP you can attach.
+        On macOS, also attach the newest OrcaSlicer report from ~/Library/Logs/DiagnosticReports (Porca's program file keeps that name).
+        On Windows, Event Viewer → Windows Logs → Application lists the failure under Application Error.
+        Remove printer addresses, credentials and personal paths first.

@@ -11,6 +11,7 @@
 #include "GUI_Colors.hpp"
 #include "Plater.hpp"
 #include "PartPlate.hpp"
+#include "PlateEditingContext.hpp"
 #include "BitmapCache.hpp"
 #include "Camera.hpp"
 #include "ViewportLighting.hpp"
@@ -18,6 +19,7 @@
 #include "libslic3r/BuildVolume.hpp"
 #include "libslic3r/ExtrusionEntity.hpp"
 #include "libslic3r/ExtrusionEntityCollection.hpp"
+#include "libslic3r/FilamentMixer.hpp"
 #include "libslic3r/Geometry.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/SLAPrint.hpp"
@@ -723,8 +725,7 @@ void GLVolume::simple_render(GLShaderProgram* shader, ModelObjectPtrs& model_obj
             // Unassigned geometry must not borrow another plate's material identity.
             filament_config = nullptr;
             if (owner >= 0) {
-                filament_config = owner == plates.get_curr_plate_index() ? plater->config() :
-                    &plates.get_plate(owner)->print_setup().config;
+                filament_config = &plater->editing().config(owner);
                 const auto* colors = filament_config ? filament_config->option<ConfigOptionStrings>("filament_colour") : nullptr;
                 if (colors && !colors->values.empty()) {
                     extruder_colors.assign(colors->values.size(), ColorRGBA());
@@ -1659,9 +1660,10 @@ bool GLVolumeCollection::check_outside_state(const BuildVolume& build_volume, co
                     //unprintable_filament_ids.resize(inside_extruders.size());
                     ModelObject *model_object = model_objects[volume->object_idx()];
                     ModelVolume *model_volume = model_object->volumes[volume->volume_idx()];
+                    // A mixed filament prints with its component filaments.
+                    const std::vector<int> filaments = expand_mixed_filament_ids(model_volume->get_extruders(), plate_project_config);
                     for (size_t i = 0; i < printable_area_inside_extruders.size(); ++i) {
                         if (!printable_area_inside_extruders[i]) {
-                            std::vector<int> filaments = model_volume->get_extruders();
                             unprintable_filament_ids[i].insert(filaments.begin(), filaments.end());
                             if (object_results) {
                                 std::map<int, std::set<int>>& obj_extruder_filament_maps = objects_unprintable_filaments[model_object];

@@ -6,7 +6,7 @@ body:
     id: version
     attributes:
       label: Porca version or commit
-      description: Include the preview tag if you downloaded a preview.
+      description: In Porca, open Help → Troubleshoot Center and choose Copy to get the version and system details.
     validations:
       required: true
   - type: input

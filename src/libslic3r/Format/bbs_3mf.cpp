@@ -383,6 +383,7 @@ static constexpr const char* OTHER_LAYERS_PRINT_SEQUENCE_ATTR = "other_layers_pr
 static constexpr const char* OTHER_LAYERS_PRINT_SEQUENCE_NUMS_ATTR = "other_layers_print_sequence_nums";
 static constexpr const char* SPIRAL_VASE_MODE = "spiral_mode";
 static constexpr const char* IMEX_PARALLEL_MODE_ATTR = "imex_parallel_mode";
+static constexpr const char* NONPLANAR_TOP_SURFACES_ATTR = "use_nonplanar_layers";
 // The same attribute before the feature was renamed IMEX. Plate metadata is matched by exact
 // string and written with set_key_value, so it never passes through handle_legacy: without this
 // a project saved in that window loads every plate back on the Primary mode, silently.
@@ -1788,6 +1789,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             plate->stage_id = it->second->stage_id;
             plate->has_workspace_stages = it->second->has_workspace_stages;
             plate->workspace_stages = it->second->workspace_stages;
+            plate->process_catalog = it->second->process_catalog;
 
             if (!plate->thumbnail_file.empty())
                 _extract_from_archive(archive, plate->thumbnail_file, [&pixels = plate_data_list[it->first - 1]->plate_thumbnail.pixels](auto &archive, auto const &stat) -> bool {
@@ -2514,6 +2516,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             plate_data_list[it->first-1]->stage_id = it->second->stage_id;
             plate_data_list[it->first-1]->has_workspace_stages = it->second->has_workspace_stages;
             plate_data_list[it->first-1]->workspace_stages = it->second->workspace_stages;
+            plate_data_list[it->first-1]->process_catalog = it->second->process_catalog;
 
             current_plate_data = plate_data_list[it->first - 1];
             BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ":" << __LINE__ << boost::format(", plate %1%, thumbnail_file=%2%, no_light_thumbnail_file=%3%")%it->first %plate_data_list[it->first-1]->thumbnail_file %plate_data_list[it->first-1]->no_light_thumbnail_file;
@@ -4810,7 +4813,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             else if (key == "orca_plate_print_setup") {
                 if (!m_load_config) return true;
                 m_has_porca_setup_metadata = true;
-                m_curr_plater->print_setup = PlatePrintSetup::deserialize(value);
+                m_curr_plater->print_setup = PlatePrintSetup::deserialize(value, &m_curr_plater->process_catalog);
             }
             else if (key == PLATER_NAME_ATTR) {
                 // Expat has already decoded character references once. Orca and Bambu
@@ -4848,6 +4851,9 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 bool spiral_mode = false;
                 std::istringstream(value) >> std::boolalpha >> spiral_mode;
                 m_curr_plater->config.set_key_value("spiral_mode", new ConfigOptionBool(spiral_mode));
+            }
+            else if (key == NONPLANAR_TOP_SURFACES_ATTR) {
+                m_curr_plater->config.set_deserialize_strict(NONPLANAR_TOP_SURFACES_ATTR, value);
             }
             else if (key == IMEX_PARALLEL_MODE_ATTR || key == IXEX_PARALLEL_MODE_ATTR_LEGACY) {
                 m_curr_plater->config.set_key_value("imex_parallel_mode", new ConfigOptionString(value));
@@ -5045,7 +5051,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             std::istringstream(used_for_object) >> std::boolalpha >> filament_info.used_for_object;
             std::istringstream(used_for_support) >> std::boolalpha >> filament_info.used_for_support;
             filament_info.group_id = parse_int_list(group_id);
-            filament_info.nozzle_diameter = atof(nozzle_diameter.c_str());
+            filament_info.nozzle_diameter = string_to_double_decimal_point(nozzle_diameter);
             filament_info.nozzle_volume_type = volume_type;
             m_curr_plater->slice_filaments_info.push_back(filament_info);
         }
@@ -8682,7 +8688,7 @@ bool _BBS_3MF_Exporter::_add_model_config_file_to_archive(mz_zip_archive& archiv
                 stream << "    <" << METADATA_TAG << " " << KEY_ATTR << "=\"" << LOCK_ATTR << "\" " << VALUE_ATTR << "=\"" << std::boolalpha<< plate_data->locked<< "\"/>\n";
                 if (!plate_data->print_setup.empty())
                     stream << "    <metadata key=\"orca_plate_print_setup\" value=\""
-                           << xml_escape_double_quotes_attribute_value(plate_data->print_setup.serialize()) << "\"/>\n";
+                           << xml_escape_double_quotes_attribute_value(plate_data->print_setup.serialize(plate_data->process_catalog)) << "\"/>\n";
                 if (const auto frame = m_file_plate_origins.find(plate_data->plate_index); frame != m_file_plate_origins.end()) {
                     nlohmann::json layout{{"version", 1}, {"model_origin", {frame->second.x(), frame->second.y()}}};
                     if (plate_data->has_workspace_position)
@@ -8740,6 +8746,10 @@ bool _BBS_3MF_Exporter::_add_model_config_file_to_archive(mz_zip_archive& archiv
                 ConfigOption* spiral_mode_opt = plate_data->config.option("spiral_mode");
                 if (spiral_mode_opt)
                     stream << "    <" << METADATA_TAG << " " << KEY_ATTR << "=\"" << SPIRAL_VASE_MODE << "\" " << VALUE_ATTR << "=\"" << spiral_mode_opt->getBool() << "\"/>\n";
+
+                if (const auto *nonplanar = plate_data->config.option<ConfigOptionBool>(NONPLANAR_TOP_SURFACES_ATTR))
+                    stream << "    <" << METADATA_TAG << " " << KEY_ATTR << "=\"" << NONPLANAR_TOP_SURFACES_ATTR
+                           << "\" " << VALUE_ATTR << "=\"" << (nonplanar->value ? "1" : "0") << "\"/>\n";
 
                 {
                     // Mode names are user supplied free text, so the value has to be escaped for an
@@ -9064,7 +9074,7 @@ bool _BBS_3MF_Exporter::_add_model_config_file_to_archive(mz_zip_archive& archiv
 
                 if (plate_data->limit_filament_maps.size() > 0) {
                     stream << "    <" << METADATA_TAG << " " << KEY_ATTR << "=\"" << LIMIT_FILAMENT_MAP_ATTR << "\" " << VALUE_ATTR << "=\"";
-                    add_vector<int>(stream, plate_data->limit_filament_maps);
+                    add_vector<uint64_t>(stream, plate_data->limit_filament_maps);
                     stream << "\"/>\n";
                 }
 
@@ -9566,6 +9576,7 @@ public:
     void put_other_changes(std::size_t project_id) { m_project_changes.changed(project_id); }
     void clear_other_changes(bool backup, std::size_t project_id) { m_project_changes.clear(project_id, backup); }
     bool has_other_changes(bool backup, std::size_t project_id) const { return m_project_changes.dirty(project_id, backup); }
+    std::size_t other_changes_revision(std::size_t project_id) const { return m_project_changes.revision(project_id); }
 
 private:
     enum TaskType {
@@ -10090,6 +10101,11 @@ void clear_other_changes(bool backup, std::size_t project_id)
 bool has_other_changes(bool backup, std::size_t project_id)
 {
     return _BBS_Backup_Manager::get().has_other_changes(backup, project_id);
+}
+
+std::size_t other_changes_revision(std::size_t project_id)
+{
+    return _BBS_Backup_Manager::get().other_changes_revision(project_id);
 }
 
 SaveObjectGaurd::SaveObjectGaurd(ModelObject& object)

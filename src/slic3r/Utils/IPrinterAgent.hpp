@@ -58,6 +58,9 @@ struct PrinterConnectionParams
     }
 };
 
+// LAN machine records require an access code; a printer configured without one gets this placeholder.
+inline std::string lan_access_code(const std::string& code) { return code.empty() ? "88888888" : code; }
+
 /**
  * FilamentSyncMode - Modes for filament data synchronization.
  *

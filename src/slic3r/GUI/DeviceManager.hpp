@@ -405,7 +405,7 @@ public:
     bool upgrade_force_upgrade { false };
     bool upgrade_new_version { false };
     bool upgrade_consistency_request { false };
-    DevFirmwareUpgradingState upgrade_display_state;
+    DevFirmwareUpgradingState upgrade_display_state { DevFirmwareUpgradingState::UpgradingUnavaliable };
     int upgrade_display_hold_count = 0;
     PrinterFirmwareType       firmware_type; // engineer|production
     PrinterFirmwareType       lifecycle { PrinterFirmwareType::FIRMWARE_TYPE_PRODUCTION };
@@ -909,7 +909,7 @@ public:
     int publish_json(const std::string& json_str, int qos = 0, int flag = 0, bool show_unsupported = true) = delete;
     int cloud_publish_json(std::string json_str, int qos = 0, int flag = 0);
     int local_publish_json(std::string json_str, int qos = 0, int flag = 0);
-    int parse_json(std::string tunnel, std::string payload, bool key_filed_only = false);
+    int parse_json(std::string tunnel, std::string payload, bool key_field_only = false, nlohmann::json parsed = nullptr);
     int publish_gcode(std::string gcode_str);
     void update_device_cert_state(bool ready);
 

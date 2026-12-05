@@ -35,6 +35,7 @@ set(LIBVGCODE_SOURCES
 	src/Layers.cpp
 	src/OpenGLUtils.hpp
 	src/OpenGLUtils.cpp
+	src/OpaqueSegments.hpp
 	src/OptionTemplate.hpp
 	src/OptionTemplate.cpp
 	src/PathVertex.cpp
@@ -60,6 +61,10 @@ set(LIBVGCODE_SOURCES
 )
 
 add_library(libvgcode STATIC ${LIBVGCODE_SOURCES})
+
+if (NOT EMSCRIPTEN AND NOT SLIC3R_OPENGL_ES)
+    target_sources(libvgcode PRIVATE src/PathData.hpp src/PathRenderer.hpp src/PathRenderer.cpp src/PathShaders.hpp)
+endif ()
 
 if (EMSCRIPTEN OR SLIC3R_OPENGL_ES)
     add_compile_definitions(ENABLE_OPENGL_ES)

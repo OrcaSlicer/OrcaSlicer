@@ -239,7 +239,9 @@ src/libslic3r/PlaceholderParser.cpp
 src/libslic3r/Support/TreeSupport.cpp
 src/libslic3r/Model.cpp
 src/libslic3r/PlatePrintSetup.cpp
+src/libslic3r/PrinterFamily.cpp
 src/libslic3r/ProjectPlateImport.cpp
+src/libslic3r/ProjectProcessSettings.cpp
 src/libslic3r/Format/bbs_3mf.cpp
 src/libslic3r/Format/OBJ.cpp
 src/slic3r/GUI/CalibrationWizardPage.cpp
@@ -354,6 +356,7 @@ src/slic3r/GUI/MixedFilamentDialog.cpp
 src/slic3r/GUI/ModelMall.cpp
 src/slic3r/GUI/OAuthDialog.cpp
 src/slic3r/GUI/PluginPickerDialog.cpp
+src/slic3r/GUI/PluginPermissionValidation.cpp
 src/slic3r/GUI/PluginsConfigDialog.cpp
 src/slic3r/GUI/PluginsDialog.cpp
 src/slic3r/GUI/PrinterScanDialog.cpp
@@ -413,3 +416,5 @@ src/slic3r/GUI/ModelLibraryPanel.cpp
 
 src/slic3r/GUI/SliceComparisonDialog.cpp
 src/slic3r/Utils/SnapmakerPrintTask.cpp
+
+src/slic3r/GUI/TabletPaintDialog.cpp

@@ -1,3 +1,5 @@
+#include "slic3r/GUI/TabletPaintDialog.hpp"
+#include <wx/weakref.h>
 #include "GLGizmoMmuSegmentation.hpp"
 
 #include "slic3r/GUI/GLCanvas3D.hpp"
@@ -441,6 +443,14 @@ void GLGizmoMmuSegmentation::on_render_input_window(float x, float y, float bott
     const float drag_left_width = ImGui::GetStyle().WindowPadding.x + sliders_width - space_size;
 
     const float max_tooltip_width = ImGui::GetFontSize() * 20.0f;
+
+    if (m_imgui->button(_L("Paint on iPad…"))) {
+        wxWeakRef<Plater> plater(wxGetApp().plater());
+        wxGetApp().CallAfter([plater]() {
+            if (plater && !plater->IsBeingDeleted()) paint_on_tablet(*plater);
+        });
+    }
+    ImGui::Separator();
 
     m_imgui->text(m_desc.at("filaments"));
 

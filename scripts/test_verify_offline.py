@@ -39,6 +39,11 @@ class OfflineRunnerTests(unittest.TestCase):
         self.binary.parent.mkdir(parents=True)
         self.binary.write_text("not a real executable; all launches must be mocked\n")
         self.binary.chmod(0o755)
+        # Discovery and delivery also cover slic3rutils tags; fff_print stays absent.
+        utils = self.build / "tests/slic3rutils" / self.binary.name.replace("libslic3r", "slic3rutils")
+        utils.parent.mkdir(parents=True)
+        utils.write_bytes(self.binary.read_bytes())
+        utils.chmod(0o755)
         self.reports = self.root / "reports"
         self.arguments = ["discovery", "--build-dir", str(self.build), "--report-dir", str(self.reports), "--seed", "17"]
         self.stdout = io.StringIO()
@@ -197,7 +202,7 @@ class OfflineRunnerTests(unittest.TestCase):
 
     def test_all_binaries_are_checked_before_any_test_runs(self):
         with patch.object(verify.subprocess, "run") as run:
-            self.assertEqual(verify.main(self.arguments + ["preview"]), 1)
+            self.assertEqual(verify.main(self.arguments + ["tablet-paint"]), 1)
         run.assert_not_called()
         self.assertFalse(self.reports.exists())
 

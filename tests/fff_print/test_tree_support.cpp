@@ -1,7 +1,14 @@
 #include <catch2/catch_all.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <initializer_list>
+#include <limits>
+#include <utility>
+#include <vector>
+#include "libslic3r/ExtrusionEntity.hpp"
+#include "libslic3r/Line.hpp"
+#include "libslic3r/Polyline.hpp"
 #include "libslic3r/Config.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Point.hpp"
@@ -10,6 +17,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_message.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include "libslic3r/Layer.hpp"
 #include "libslic3r/TriangleMesh.hpp"
 
@@ -165,6 +173,75 @@ TEST_CASE("A raft is still generated under tree support", "[TreeSupport]")
     REQUIRE(rafted_object->support_layers().size() > unrafted_object->support_layers().size());
     // The raft goes under the object.
     REQUIRE(rafted_object->layers().front()->print_z > unrafted_object->layers().front()->print_z);
+}
+
+TEST_CASE("Hybrid support infill stays stacked when support layer heights change", "[TreeSupport][SupportInfillAlignment][Regression]")
+{
+    constexpr double width = 0.42;
+    const bool independent_height = GENERATE(false, true);
+    TriangleMesh mesh = make_cube(80, 40, 1);
+    TriangleMesh pillar = make_cube(8, 8, 15);
+    pillar.translate(36.f, 16.f, 0.5f);
+    TriangleMesh roof = make_cube(80, 40, 1);
+    roof.translate(0.f, 0.f, 15.f);
+    TriangleMesh shelf = make_cube(80, 8, 1);
+    shelf.translate(0.f, 16.f, 8.f);
+    mesh.merge(pillar);
+    mesh.merge(roof);
+    mesh.merge(shelf);
+    Print print;
+    slice_with_tree_support(mesh, print, "tree_hybrid", 30, 0, 0, {
+        {"initial_layer_print_height", 0.2}, {"nozzle_diameter", 0.4},
+        {"min_layer_height", 0.08}, {"max_layer_height", 0.32},
+        {"independent_support_layer_height", independent_height}, {"enable_prime_tower", false},
+        {"support_line_width", width}, {"support_base_pattern", "rectilinear"},
+        {"support_base_pattern_spacing", 2.5}, {"support_angle", 0},
+        {"support_interface_top_layers", 2}, {"support_top_z_distance", 0.2},
+        {"tree_support_wall_count", 0}, {"max_bridge_length", 0}
+    });
+
+    std::vector<Line> previous;
+    double previous_height = 0.;
+    size_t checked = 0;
+    size_t height_changes = 0;
+    double largest_shift = 0.;
+    // The intermediate shelf changes the independent layer schedule. Away
+    // from it and the outer edges, the ceiling's support keeps the same
+    // footprint, and its long fill lines must overlap the preceding layer.
+    for (const SupportLayer* layer : print.objects().front()->support_layers()) {
+        if (layer->print_z >= 14.5) break;
+        std::vector<Line> lines;
+        const auto paths = layer->support_fills.flatten();
+        for (const ExtrusionEntity* path : paths.entities) {
+            if (path->role() != erSupportMaterial) continue;
+            for (const Polyline& polyline : path->as_polylines())
+                for (const Line& line : polyline.lines())
+                    if (std::abs(line.a.y() - line.b.y()) < scale_(0.001) && line.length() > scale_(25.) &&
+                        std::abs(line.a.y()) > scale_(8.) && std::abs(line.a.y()) < scale_(15.))
+                        lines.push_back(line);
+        }
+        if (layer->print_z > 0.4 && !previous.empty()) {
+            height_changes += std::abs(layer->height - previous_height) > 1e-5;
+            for (const Line& line : lines) {
+                const coord_t middle_x = (line.a.x() + line.b.x()) / 2;
+                double shift = std::numeric_limits<double>::max();
+                for (const Line& lower : previous)
+                    if (middle_x >= std::min(lower.a.x(), lower.b.x()) && middle_x <= std::max(lower.a.x(), lower.b.x()))
+                        shift = std::min(shift, std::abs(unscale<double>(line.a.y() - lower.a.y())));
+                largest_shift = std::max(largest_shift, shift);
+                ++checked;
+            }
+        }
+        previous = std::move(lines);
+        previous_height = layer->height;
+    }
+    REQUIRE(checked > 0);
+    CAPTURE(independent_height);
+    if (independent_height)
+        REQUIRE(height_changes > 0);
+    else
+        REQUIRE(height_changes == 0);
+    CHECK(largest_shift < 0.001);
 }
 
 // drop_nodes() decides the node merges and spawns the next layer's nodes in parallel. Every one of

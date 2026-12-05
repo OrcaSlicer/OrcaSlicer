@@ -1,5 +1,6 @@
 #include "DiscoveredPrinter.hpp"
 #include "AppConfig.hpp"
+#include "PrinterFamily.hpp"
 
 #include <boost/algorithm/string/trim.hpp>
 #include <boost/algorithm/string/case_conv.hpp>
@@ -32,22 +33,33 @@ bool valid(const DiscoveredPrinter& p)
 {
     for (const auto* field : {&p.name, &p.model, &p.serial, &p.preset, &p.identity_key})
         if (std::any_of(field->begin(), field->end(), [](unsigned char c) { return c < 32 || c == 127; })) return false;
-    return (p.vendor == "bambu" || p.vendor == "snapmaker" || p.vendor == "flashforge" ||
-            p.vendor == "creality" || p.vendor == "moonraker" || p.vendor == "octoprint" || p.vendor == "elegoo") &&
-           !p.name.empty() && p.name.size() <= 256 && p.model.size() <= 256 && p.serial.size() <= 256 &&
-           p.preset.size() <= 512 && p.identity_key.size() <= 768 && p.port <= 65535 && valid_address(p.address);
+    return find_printer_family(p.vendor) && !p.name.empty() && p.name.size() <= 256 && p.model.size() <= 256 &&
+           p.serial.size() <= 256 && p.preset.size() <= 512 && p.identity_key.size() <= 768 && p.port <= 65535 && valid_address(p.address);
+}
+
+unsigned discovery_identity_port(const DiscoveredPrinter& printer)
+{
+    // PrusaLink's advertised port 80 and a manually saved default are the same endpoint.
+    return printer.vendor == "prusa" ? printer_family(printer.vendor).port(printer.port) : printer.port;
 }
 } // namespace
 
 std::string DiscoveredPrinter::key() const
 {
-    return identity_key.empty() ? vendor + ":" + (serial.empty() ? address + ":" + std::to_string(port) : serial) : identity_key;
+    return identity_key.empty() ? vendor + ":" + (serial.empty() ? address + ":" + std::to_string(discovery_identity_port(*this)) : serial) : identity_key;
 }
 
 bool discovered_printer_requires_code(const DiscoveredPrinter& printer)
 {
-    return printer.vendor == "bambu" || (printer.vendor == "elegoo" &&
+    const auto& family = printer_family(printer.vendor);
+    return family.credential == PrinterCredential::required || (family.reports_lan_mode &&
         printer.lan_mode.value_or(false) && printer.access_code_required != false);
+}
+
+bool printer_model_unconfirmed(const DiscoveredPrinter& printer)
+{
+    const auto* placeholder = printer_family(printer.vendor).unconfirmed_model;
+    return placeholder && printer.model == placeholder;
 }
 
 // Protocol facts: ELEGOO elegoo-link CC2 discovery (id 0 / method 7000),
@@ -109,10 +121,12 @@ bool change_discovered_printer_connection(DiscoveredPrinter& printer, const std:
         if (profile_model != "Elegoo Centauri Carbon" && profile_model != "Elegoo Centauri Carbon 2") return false;
         updated.model = profile_model;
     }
+    if (vendor == "prusa") updated.model = profile_model;
     // Only replace the old protocol's default. An explicit custom endpoint
     // remains the user's setting and is editable alongside the connection type.
-    if (!updated.port || updated.port == (printer.vendor == "moonraker" ? 7125u : 80u))
-        updated.port = vendor == "moonraker" ? 7125u : 0u;
+    const unsigned stored = printer_family(printer.vendor).stored_port;
+    if (!updated.port || updated.port == (stored ? stored : http_port))
+        updated.port = printer_family(vendor).stored_port;
     if (!valid(updated)) return false;
     printer = std::move(updated);
     return true;
@@ -149,11 +163,10 @@ bool address_based_printer_destination(const std::string& destination)
 std::string portable_printer_destination(const std::string& destination, AppConfig& config)
 {
     if (!address_based_printer_destination(destination)) return destination;
-    constexpr const char* section = "scanned_printer_destinations";
-    auto portable = config.get(section, destination);
+    auto portable = config.get(printer_destination_section, destination);
     if (portable.empty()) {
         portable = "scanned-id:" + boost::uuids::to_string(boost::uuids::random_generator()());
-        config.set(section, destination, portable);
+        config.set(printer_destination_section, destination, portable);
     }
     return portable;
 }
@@ -161,8 +174,8 @@ std::string portable_printer_destination(const std::string& destination, AppConf
 std::string local_printer_destination(const std::string& destination, const AppConfig& config)
 {
     if (destination.compare(0, 11, "scanned-id:") != 0) return destination;
-    if (config.has_section("scanned_printer_destinations"))
-        for (const auto& alias : config.get_section("scanned_printer_destinations"))
+    if (config.has_section(printer_destination_section))
+        for (const auto& alias : config.get_section(printer_destination_section))
             if (alias.second == destination && alias.first.compare(0, 8, "scanned:") != 0) return alias.first;
     return {};
 }
@@ -218,7 +231,7 @@ std::optional<DiscoveredPrinter> parse_bambu_printer_notice(const std::string& n
     if (p.name.empty()) p.name = "Bambu " + p.model;
     // The sender is authoritative; an advertised location may be stale or a URL.
     p.address = sender;
-    p.port = 8883;
+    p.port = printer_family(p.vendor).default_port;
     p.local_control = fields["devbind.bambu.com"] == "free" || fields["devconnect.bambu.com"] == "lan";
     return valid(p) ? std::optional<DiscoveredPrinter>(std::move(p)) : std::nullopt;
 }
@@ -237,16 +250,22 @@ bool merge_discovered_printer(std::vector<DiscoveredPrinter>& printers, Discover
     if (printer.serial.empty()) printer.serial = found->serial;
     if (printer.identity_key.empty()) printer.identity_key = found->identity_key;
     if (printer.vendor == "elegoo") {
-        // Discovery's UDP port is not the user's HTTP endpoint. Keep confirmed
-        // setup and user naming while accepting a new address for the same serial.
+        // Discovery's UDP port is not the user's HTTP endpoint. Keep confirmed setup.
         printer.port = found->port;
         if (!found->model.empty()) printer.model = found->model;
-        if (!found->preset.empty()) printer.name = found->name;
     }
-    // Flashforge discovery reports only the brand. Keep the model explicitly
-    // chosen by the user when a later scan refreshes the address.
-    if (printer.vendor == "flashforge" && printer.model == "Flashforge" &&
-        !found->model.empty() && found->model != "Flashforge") printer.model = found->model;
+    // An added printer keeps the name the user gave it and its saved endpoint: a
+    // reply does not prove identity, so SavedPrinters holds another address as pending.
+    if (!found->preset.empty()) {
+        printer.name = found->name;
+        printer.address = found->address;
+        printer.port = found->port;
+    }
+    // Discovery that reports only the brand keeps the model explicitly chosen
+    // by the user when a later scan sees the printer again.
+    if ((printer_model_unconfirmed(printer) || (printer.model.empty() && printer_family(printer.vendor).model_from_profile)) &&
+        !found->model.empty() && !printer_model_unconfirmed(*found))
+        printer.model = found->model;
     *found = std::move(printer);
     return false;
 }
@@ -255,7 +274,7 @@ bool same_discovered_printer(const DiscoveredPrinter& a, const DiscoveredPrinter
 {
     if (a.vendor != b.vendor) return false;
     if (!a.serial.empty() && !b.serial.empty()) return a.serial == b.serial;
-    return a.address == b.address && a.port == b.port;
+    return a.address == b.address && discovery_identity_port(a) == discovery_identity_port(b);
 }
 
 std::vector<unsigned char> bambu_connect_packet(const std::string& client, const std::string& code)

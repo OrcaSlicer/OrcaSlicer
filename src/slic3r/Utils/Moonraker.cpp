@@ -17,6 +17,7 @@
 
 #include "PrintHost.hpp"
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/PrintDeliveryValidation.hpp"
 #include "slic3r/GUI/I18N.hpp"
 #include "slic3r/GUI/format.hpp"
 #include "Http.hpp"
@@ -31,14 +32,7 @@ Moonraker::Moonraker(DynamicPrintConfig *config)
     , m_cafile(config->opt_string("printhost_cafile"))
     , m_ssl_revoke_best_effort(config->opt_bool("printhost_ssl_ignore_revoke"))
 {
-    m_snapmaker_u1 = is_snapmaker_u1_config(*config);
-}
-
-bool Moonraker::is_snapmaker_u1_config(const DynamicPrintConfig& config)
-{
-    const auto* model = config.option<ConfigOptionString>("printer_model");
-    const auto* host = config.option<ConfigOptionEnum<PrintHostType>>("host_type");
-    return model && model->value == "Snapmaker U1" && host && host->value == htMoonraker;
+    m_snapmaker_u1 = is_snapmaker_u1_printer(*config);
 }
 
 const char* Moonraker::get_name() const { return "Moonraker"; }

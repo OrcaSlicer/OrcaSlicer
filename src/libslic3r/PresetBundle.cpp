@@ -3172,7 +3172,8 @@ int PresetBundle::validate_presets(const std::string &file_name, DynamicPrintCon
         return ret;
     }
 
-    for(unsigned int index = 1; index < filament_count; index ++)
+    // Orca: the entries are the print, each filament, then the printer; inspect them all.
+    for(size_t index = 0; index < different_values.size(); index ++)
     {
         std::string different_settingss = different_values[index];
 
@@ -4775,6 +4776,16 @@ unsigned int PresetBundle::sync_ams_list(std::vector<std::pair<DynamicPrintConfi
         }
     }
 
+    // A slot whose current preset is a compatible user preset for the filament the sync picked keeps
+    // that preset and its overrides, so the sync updates the tray metadata only. User presets carry
+    // their system parent's filament_id.
+    auto synced_preset_name = [this](const std::string &current_name, const std::string &ams_name) -> std::string {
+        const Preset *current = filaments.find_preset(current_name, false);
+        const Preset *synced  = filaments.find_preset(ams_name, false);
+        return current && synced && !current->is_system && current->is_compatible &&
+               !synced->filament_id.empty() && current->filament_id == synced->filament_id ? current_name : ams_name;
+    };
+
     if (color_only) {
         auto get_map_index = [&ams_infos](const std::vector<AMSMapInfo> &infos, const AMSMapInfo &temp) {
             for (int i = 0; i < infos.size(); i++) {
@@ -4887,7 +4898,7 @@ unsigned int PresetBundle::sync_ams_list(std::vector<std::pair<DynamicPrintConfi
                 if (valid_index >= 0 && valid_index < ams_filament_presets.size()) {
                     exist_colors[i]           = ams_filament_colors[valid_index];
                     exist_color_types[i]      = ams_filament_color_types[valid_index];
-                    exist_filament_presets[i] = ams_filament_presets[valid_index];
+                    exist_filament_presets[i] = synced_preset_name(exist_filament_presets[i], ams_filament_presets[valid_index]);
                     exist_multi_color_filment[i] = ams_multi_color_filment[valid_index];
                 } else {
                     BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << "check error: array bound (mapping exist)";
@@ -4929,9 +4940,10 @@ unsigned int PresetBundle::sync_ams_list(std::vector<std::pair<DynamicPrintConfi
                                       ams_multi_color_filment.end());
         if (need_append_colors.size() > 0 && enable_append) {
             BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << "need_append_colors.size() > 0 && enable_append";
-            auto get_idx_in_array = [](std::vector<std::string> &presets, std::vector<std::string> &colors, const std::string &preset, const std::string &color) -> int {
+            // A slot that kept a user preset for the tray's filament counts as that filament too.
+            auto get_idx_in_array = [&synced_preset_name](std::vector<std::string> &presets, std::vector<std::string> &colors, const std::string &preset, const std::string &color) -> int {
                 for (size_t i = 0; i < presets.size(); i++) {
-                    if (presets[i] == preset && colors[i] == color) {
+                    if (synced_preset_name(presets[i], preset) == presets[i] && colors[i] == color) {
                         return i;
                     }
                 }
@@ -4982,7 +4994,11 @@ unsigned int PresetBundle::sync_ams_list(std::vector<std::pair<DynamicPrintConfi
                     // Loaded tray: use tray's filament data
                     result_colors.push_back(ams_filament_colors[i]);
                     result_color_types.push_back(ams_filament_color_types[i]);
-                    result_presets.push_back(ams_filament_presets[i]);
+                    // exist_presets[i] is the current preset for this slot; keep it when it is a user
+                    // preset for the same filament.
+                    result_presets.push_back(i < exist_presets.size()
+                                                 ? synced_preset_name(exist_presets[i], ams_filament_presets[i])
+                                                 : ams_filament_presets[i]);
                     result_multi_colors.push_back(
                         i < ams_multi_color_filment.size() ? ams_multi_color_filment[i]
                                                            : std::vector<std::string>{ams_filament_colors[i]});
@@ -5016,6 +5032,10 @@ unsigned int PresetBundle::sync_ams_list(std::vector<std::pair<DynamicPrintConfi
             // BBL: existing wholesale replace
             filament_color->values = ams_filament_colors;
             filament_color_type->values = ams_filament_color_types;
+            // Empty trays are left out of ams_filament_presets, so slot i may now hold a later tray.
+            // That is harmless here: a slot only keeps its preset when it is for the same filament.
+            for (size_t i = 0; i < std::min(ams_filament_presets.size(), this->filament_presets.size()); i++)
+                ams_filament_presets[i] = synced_preset_name(this->filament_presets[i], ams_filament_presets[i]);
             this->filament_presets = ams_filament_presets;
             filament_map->values.resize(ams_filament_colors.size(), 1);
             filament_volume_map->values.resize(ams_filament_colors.size(), static_cast<int>(NozzleVolumeType::nvtStandard));
@@ -5067,9 +5087,16 @@ unsigned int PresetBundle::sync_ams_list(std::vector<std::pair<DynamicPrintConfi
 
 void PresetBundle::update_filament_multi_color()
 {
+    const auto &single_colors = project_config.option<ConfigOptionStrings>("filament_colour")->values;
     std::vector<std::string> exsit_multi_colors;
     for (auto &fil_item : ams_multi_color_filment){
-        if (fil_item.empty()) break;
+        // Orca: placeholder slots that sync_ams_list() pushes as {} carry no multi-colour list.
+        // Fall back to the slot's own colour so the list stays aligned with filament_colour.
+        if (fil_item.empty()) {
+            const size_t idx = exsit_multi_colors.size();
+            exsit_multi_colors.push_back(idx < single_colors.size() ? single_colors[idx] : std::string());
+            continue;
+        }
         if (fil_item.size() == 1)
             exsit_multi_colors.push_back(fil_item[0]);
         else {
@@ -5325,6 +5352,16 @@ Preset *PresetBundle::get_similar_printer_preset(std::string printer_model, std:
             return preset.second;
     }
     return printer_presets.begin()->second;
+}
+
+void PresetBundle::install_slot_filaments(AppConfig &config)
+{
+    // User presets have no vendor, so the filaments section never hides them.
+    for (const std::string &name : filament_presets)
+        if (Preset *preset = filaments.find_preset(name, false, true); preset != nullptr && preset->is_system) {
+            preset->is_visible = true;
+            config.set(AppConfig::SECTION_FILAMENTS, preset->name, "true");
+        }
 }
 
 //BBS: check whether this is the only edited filament
@@ -6117,6 +6154,53 @@ void PresetBundle::convert_filament_preset_name(const std::string& machine_name,
         }
     }
 }
+
+// Porca: the compatibility of a filament no installed preset backs: the model and first nozzle of the
+// printer it came from. A printer that names no model matches only others that name none.
+static std::string source_printer_condition(const DynamicPrintConfig &printer)
+{
+    std::string model;
+    if (const auto *option = printer.option<ConfigOptionString>("printer_model"))
+        for (const char c : option->value) {
+            if (c == '"' || c == '\\')
+                model += '\\';
+            model += c;
+        }
+    std::string condition = "printer_model == \"" + model + "\"";
+    const auto *nozzles   = printer.option<ConfigOptionFloats>("nozzle_diameter");
+    if (nozzles != nullptr && !nozzles->values.empty())
+        condition += " and nozzle_diameter[0] == " + float_to_string_decimal_point(nozzles->values.front());
+    return condition;
+}
+
+// Porca: a project's filament that no installed preset backs, as its parent or by its name, carries the
+// tuning of the printer it came from, so unless it states its own compatibility it fits only that printer.
+// This covers a filament made from the project's settings and the project's own copy found by name, which
+// a file saved by Orca carries without a condition. A filament loaded from anything but a project or
+// G-code becomes a user preset and keeps Orca's rule.
+static void restrict_unbacked_filament(PresetCollection &filaments, Preset &loaded, const std::string &original_name,
+                                       const std::string &source_condition)
+{
+    const auto installed = [&filaments](const std::string &name) {
+        const Preset *preset = name.empty() ? nullptr : filaments.find_preset(name, false, true);
+        return preset != nullptr && !preset->is_external;
+    };
+    if (!loaded.is_project_embedded || installed(loaded.inherits()) || installed(original_name))
+        return;
+    const auto restrict = [&source_condition](Preset &preset) {
+        const auto  *listed    = preset.config.option<ConfigOptionStrings>("compatible_printers");
+        std::string &condition = preset.compatible_printers_condition();
+        if (!condition.empty() || (listed != nullptr && !listed->values.empty()))
+            return false;
+        condition = source_condition;
+        return true;
+    };
+    restrict(loaded);
+    // The selected filament is edited in a copy, which the file's own empty rule may have reached.
+    if (&filaments.get_selected_preset() == &loaded && restrict(filaments.get_edited_preset()))
+        filaments.update_saved_preset_from_current_preset();
+}
+
 // Load a config file from a boost property_tree. This is a private method called from load_config_file.
 // is_external == false on if called from ConfigWizard
 void PresetBundle::load_config_file_config(const std::string &name_or_path, bool is_external, DynamicPrintConfig &&config, Semver file_version, bool selected, PublishedConfig *published_config)
@@ -6296,6 +6380,8 @@ void PresetBundle::load_config_file_config(const std::string &name_or_path, bool
             old_filament_profile_names->values.resize(num_filaments, std::string());
 
             auto old_machine_profile_name = config.option<ConfigOptionString>("printer_settings_id", true);
+            // Porca: a filament whose vendor is not installed fits only the printer just loaded.
+            const std::string source_condition = source_printer_condition(this->printers.get_edited_preset().config);
 
             if (num_filaments <= 1) {
                 // Split the "compatible_printers_condition" and "inherits" values from the cummulative vectors to separate filament presets.
@@ -6316,6 +6402,7 @@ void PresetBundle::load_config_file_config(const std::string &name_or_path, bool
                     else
                         convert_filament_preset_name(old_machine_profile_name->value, inherits);
                     loaded = this->filaments.load_external_preset(name_or_path, name, old_filament_profile_names->values.front(), config, filament_different_keys_set, PresetCollection::LoadAndSelect::Always, file_version, filament_id).first;
+                    restrict_unbacked_filament(this->filaments, *loaded, old_filament_profile_names->values.front(), source_condition);
                 }
                 else {
                     // called from Config Wizard.
@@ -6378,8 +6465,9 @@ void PresetBundle::load_config_file_config(const std::string &name_or_path, bool
                         convert_filament_preset_name(old_machine_profile_name->value, old_filament_profile_names->values[i]);
                     else
                         convert_filament_preset_name(old_machine_profile_name->value, filament_inherit);
+                    const std::string original_name = (i < int(old_filament_profile_names->values.size())) ? old_filament_profile_names->values[i] : "";
                     auto [loaded, modified] = this->filaments.load_external_preset(name_or_path, name,
-                        (i < int(old_filament_profile_names->values.size())) ? old_filament_profile_names->values[i] : "",
+                        original_name,
                         std::move(cfg),
                         filament_different_keys_set,
                         i == 0 ?
@@ -6389,6 +6477,7 @@ void PresetBundle::load_config_file_config(const std::string &name_or_path, bool
                             PresetCollection::LoadAndSelect::OnlyIfModified,
                         file_version,
                         filament_id);
+                    restrict_unbacked_filament(this->filaments, *loaded, original_name, source_condition);
                     any_modified |= modified;
                     this->filament_presets[i] = loaded->name;
                 }
@@ -6418,6 +6507,9 @@ void PresetBundle::load_config_file_config(const std::string &name_or_path, bool
 
 	this->update_compatible(PresetSelectCompatibleType::Never);
     this->update_multi_material_filament_presets();
+    // The call above does not resize the colour and map arrays, which must match filament_presets.
+    if (printer_technology == ptFFF && this->filament_presets.size() > this->project_config.option<ConfigOptionStrings>("filament_colour")->values.size())
+        this->set_num_filaments(this->filament_presets.size());
 
     // A "published" 3MF project overlays the author-selected published keys onto the user's
     // currently-selected (edited) process preset. Keys that cannot be applied are collected for
@@ -6446,6 +6538,12 @@ void PresetBundle::load_config_file_config(const std::string &name_or_path, bool
             // (the author's "left or right" whichever came first), the rest are reported as
             // skipped. Per-target, so the process and printer passes each track their own bases.
             std::set<std::string> collapsed_bases;
+            // Per-extruder keys map by extruder identity when the file carries this pass's layout. Printer
+            // keys do so on any receiver; process keys only on a multi-extruder receiver, a single-extruder
+            // receiver keeps the positional / collapse import.
+            const bool is_printer_pass = allowlist != nullptr;
+            const PublishedExtruderLayout& layout = is_printer_pass ? published_config->printer_layout : published_config->print_layout;
+            const bool by_identity = !layout.extruder_ids.empty() && (is_printer_pass || this->get_printer_extruder_count() >= 2);
             for (const std::string& key : published_config->published_keys) {
                 if (applied_keys.count(key) != 0)
                     continue; // already applied
@@ -6500,6 +6598,19 @@ void PresetBundle::load_config_file_config(const std::string &name_or_path, bool
                         if (!valid || idx >= src_size)
                             continue; // malformed or out-of-range on the author's side: cannot apply; reported as skipped
                         const size_t dst_size = static_cast<const ConfigOptionVectorBase*>(dst_opt)->size();
+                        if (by_identity) {
+                            // Each key goes to the receiver's extruder with the author's number, in the nozzle
+                            // type it runs now. Anything that does not resolve stays unapplied and is reported.
+                            const int slot = is_printer_pass ?
+                                resolve_published_extruder_slot(layout, idx, target, this->project_config) :
+                                resolve_published_extruder_slot(layout, idx, this->printers.get_edited_preset().config, this->project_config,
+                                                                target, "print_extruder_id", "print_extruder_variant");
+                            if (slot < 0 || size_t(slot) >= dst_size)
+                                continue;
+                            static_cast<ConfigOptionVectorBase*>(dst_opt)->set_at(src_opt, size_t(slot), idx);
+                            applied_keys.insert(key);
+                            continue;
+                        }
                         if (dst_size == 1) {
                             // Single-extruder receiver: collapse the author's per-extruder slots
                             // onto the receiver's single slot. Only the first serialized variant
@@ -7053,13 +7164,24 @@ void PresetBundle::load_config_file_config(const std::string &name_or_path, bool
 
                 auto apply_slot_keys = [&](DynamicPrintConfig& preset_config, const std::vector<std::string>& slot_keys, int author_slot,
                                            const std::string& material_label) {
+                    // A variant-bearing key (filament_options_with_variant) addresses a file column
+                    // ("key#col"): the column names its owner slot (filament_self_index) and its
+                    // variant (filament_extruder_variant), and lands on the receiver variant with
+                    // that name. Every other filament key is a per-slot value, applied positionally
+                    // as before. A plain variant-bearing key from an older publish keeps the
+                    // positional meaning.
+                    // filament_self_index was moved out of `config` above; the local copy holds it.
+                    const auto *variant_list = config.option<ConfigOptionStrings>("filament_extruder_variant");
                     for (const std::string& key : slot_keys) {
                         const std::string base_key = publish_base_key(key);
                         if (structural_keys.count(base_key) != 0)
                             continue;
+                        // Layout keys describe the file's variant columns; they are never a value
+                        // to overlay (and overwriting one would corrupt every later lookup).
+                        if (base_key == "filament_extruder_variant" || base_key == "filament_self_index")
+                            continue;
                         const ConfigOption* src_opt = config.option(base_key);
-                        if (src_opt == nullptr || !src_opt->is_vector() || author_slot < 0 ||
-                            author_slot >= static_cast<int>(static_cast<const ConfigOptionVectorBase*>(src_opt)->size())) {
+                        if (src_opt == nullptr || !src_opt->is_vector()) {
                             skipped_keys.emplace_back("material:" + material_label + " (" + key + ")");
                             continue;
                         }
@@ -7069,9 +7191,49 @@ void PresetBundle::load_config_file_config(const std::string &name_or_path, bool
                             skipped_keys.emplace_back("material:" + material_label + " (" + key + ")");
                             continue;
                         }
-                        // Per-slot scalar copy: the receiver preset holds one value per key
-                        // (vector of size 1), the file holds the per-slot vector.
-                        static_cast<ConfigOptionVectorBase*>(dst_opt)->set_at(src_opt, 0, author_slot);
+                        const auto *src_vec = dynamic_cast<const ConfigOptionVectorBase*>(src_opt);
+                        auto       *dst_vec = dynamic_cast<ConfigOptionVectorBase*>(dst_opt);
+                        const int   column  = publish_key_index(key);
+                        if (column >= 0 && filament_options_with_variant.count(base_key) == 0) {
+                            // The key names a file column, so the author wrote it as a
+                            // variant-bearing value, but this build holds it per slot: the column
+                            // does not address a variant here, and reading the author's slot index
+                            // would return another slot's column. Skip and report.
+                            skipped_keys.emplace_back("material:" + material_label + " (" + key +
+                                                      ", not a per-variant key on this build)");
+                            continue;
+                        }
+                        if (column < 0) {
+                            // Per-slot scalar copy: the receiver preset holds one value per key
+                            // (vector of size 1), the file holds the per-slot vector.
+                            if (author_slot < 0 || size_t(author_slot) >= src_vec->size()) {
+                                skipped_keys.emplace_back("material:" + material_label + " (" + key + ")");
+                                continue;
+                            }
+                            dst_vec->set_at(src_opt, 0, author_slot);
+                            material_applied = true;
+                            continue;
+                        }
+                        // The file column must belong to this entry's author slot.
+                        if (size_t(column) >= filament_self_indice.size() || variant_list == nullptr ||
+                            size_t(column) >= variant_list->size() || filament_self_indice[size_t(column)] - 1 != author_slot) {
+                            skipped_keys.emplace_back("material:" + material_label + " (" + key + ", file column " +
+                                                      std::to_string(column) + " does not belong to this slot)");
+                            continue;
+                        }
+                        if (size_t(column) >= src_vec->size()) {
+                            skipped_keys.emplace_back("material:" + material_label + " (" + key + ", file column " +
+                                                      std::to_string(column) + " is out of range)");
+                            continue;
+                        }
+                        const std::string          &variant = variant_list->get_at(column);
+                        const std::optional<size_t> local   = publish_match_variant(preset_config, std::nullopt, variant);
+                        if (!local.has_value()) {
+                            skipped_keys.emplace_back("material:" + material_label + " (" + key + ", variant \"" + variant +
+                                                      "\" not in receiver preset)");
+                            continue;
+                        }
+                        dst_vec->set_at(src_opt, *local, column);
                         material_applied = true;
                     }
                 };
@@ -7231,6 +7393,22 @@ void PresetBundle::load_config_file_config(const std::string &name_or_path, bool
                     // stripped ("(Published)" uniquification on collision). No existing
                     // preset is ever mutated.
                     if (entry.full) {
+                        // The author slot's columns and their variant names are the copy's layout.
+                        // Both come from the file's identity keys and both must be complete before
+                        // any variant-bearing key is copied: a copy whose list and vectors disagree
+                        // silently reads one variant's value for another (V5).
+                        const std::vector<size_t> full_columns = entry.slot >= 0 ?
+                                                                     publish_filament_columns(filament_self_indice, size_t(entry.slot)) :
+                                                                     std::vector<size_t>();
+                        std::vector<std::string> author_variants;
+                        if (const auto *src_variants = config.option<ConfigOptionStrings>("filament_extruder_variant")) {
+                            author_variants.reserve(full_columns.size());
+                            for (const size_t column : full_columns)
+                                if (column < src_variants->size())
+                                    author_variants.push_back(src_variants->get_at(column));
+                        }
+                        const bool author_layout = !full_columns.empty() && author_variants.size() == full_columns.size();
+
                         std::string dedup_key = entry.setting_id + std::string("\x1f") + entry.preset_name;
                         // Identity-less hand-crafted files (empty setting_id+name) must not
                         // collide: fall back to slot-scoped key so each slot gets its own copy
@@ -7239,6 +7417,10 @@ void PresetBundle::load_config_file_config(const std::string &name_or_path, bool
                             dedup_key = dedup_key + std::to_string(slot);
                         else if (!entry.filament_id.empty())
                             dedup_key += std::string("\x1f") + entry.filament_id;
+                        // The layout joins the key: two entries naming one preset but carrying
+                        // different variants cannot share a copy.
+                        for (const std::string &variant : author_variants)
+                            dedup_key += std::string("\x1f") + variant;
                         std::string new_name;
                         const auto dedup_it = published_full_dedup.find(dedup_key);
                         if (dedup_it != published_full_dedup.end()) {
@@ -7247,19 +7429,89 @@ void PresetBundle::load_config_file_config(const std::string &name_or_path, bool
                             // Baseline: clone the receiver slot's stored preset config (schema-
                             // complete across versions), then overlay the published full_keys.
                             DynamicPrintConfig new_cfg = recv != nullptr ? recv->config : this->filaments.default_preset().config;
+                            std::set<std::string> copied_variant_keys;
                             for (const std::string& key : entry.full_keys) {
                                 const std::string base_key = publish_base_key(key);
                                 if (structural_keys.count(base_key) != 0)
                                     continue;
-                                const ConfigOption* src_opt = config.option(base_key);
-                                if (src_opt == nullptr || !src_opt->is_vector() || entry.slot < 0 ||
-                                    entry.slot >= static_cast<int>(static_cast<const ConfigOptionVectorBase*>(src_opt)->size()))
+                                // Layout keys describe the file's variant columns; the block below
+                                // writes the copy's variant list from the file.
+                                if (base_key == "filament_extruder_variant" || base_key == "filament_self_index")
                                     continue;
+                                const ConfigOption* src_opt = config.option(base_key);
+                                if (src_opt == nullptr || !src_opt->is_vector()) {
+                                    // The file carries no value for this key: nothing to copy, not a
+                                    // value the receiver lost.
+                                    continue;
+                                }
                                 ConfigOption* dst_opt = new_cfg.option(base_key);
                                 if (dst_opt == nullptr || !dst_opt->is_vector() ||
-                                    static_cast<const ConfigOptionVectorBase*>(dst_opt)->empty() || dst_opt->type() != src_opt->type())
+                                    static_cast<const ConfigOptionVectorBase*>(dst_opt)->empty() || dst_opt->type() != src_opt->type()) {
+                                    skipped_keys.emplace_back("material:" + material_label + " (" + base_key + ")");
                                     continue;
-                                static_cast<ConfigOptionVectorBase*>(dst_opt)->set_at(src_opt, 0, entry.slot);
+                                }
+                                const auto *src_vec = dynamic_cast<const ConfigOptionVectorBase*>(src_opt);
+                                auto       *dst_vec = dynamic_cast<ConfigOptionVectorBase*>(dst_opt);
+                                if (filament_options_with_variant.count(base_key) != 0) {
+                                    // Copy only when the author's layout is known and the file
+                                    // carries every one of its columns. A key left short would
+                                    // describe columns the copy cannot name; the cleanup after
+                                    // this loop drops it instead.
+                                    if (!author_layout ||
+                                        std::any_of(full_columns.begin(), full_columns.end(),
+                                                    [src_vec](size_t column) { return column >= src_vec->size(); })) {
+                                        BOOST_LOG_TRIVIAL(info) << "publish: not copying \"" << base_key << "\" for slot "
+                                                                << entry.slot << " (the file has no value for its variant column)";
+                                        continue;
+                                    }
+                                    dst_vec->resize(full_columns.size());
+                                    for (size_t i = 0; i < full_columns.size(); ++i)
+                                        dst_vec->set_at(src_opt, i, full_columns[i]);
+                                    copied_variant_keys.insert(base_key);
+                                } else {
+                                    if (entry.slot < 0 || size_t(entry.slot) >= src_vec->size()) {
+                                        // Nothing in the file for this slot; the copy keeps its own
+                                        // value. Only data that exists but cannot be applied is
+                                        // reported as skipped.
+                                        BOOST_LOG_TRIVIAL(info) << "publish: not copying \"" << base_key << "\" for slot "
+                                                                << entry.slot << " (the file has no value for it)";
+                                        continue;
+                                    }
+                                    dst_vec->set_at(src_opt, 0, entry.slot);
+                                }
+                            }
+                            // The copy's layout is the author's list. A key the file carried is
+                            // aligned by construction. A key it did not carry is kept only when
+                            // the receiver's own list already describes the same variants, or the
+                            // receiver has a single value whose position is the same either way;
+                            // otherwise its values would be relabelled with the author's variant
+                            // names, so it is dropped and reported.
+                            if (author_layout) {
+                                std::vector<std::string> receiver_variants;
+                                if (const auto *recv_list = new_cfg.option<ConfigOptionStrings>("filament_extruder_variant"))
+                                    receiver_variants = recv_list->values;
+                                const bool same_layout = receiver_variants == author_variants ||
+                                                         receiver_variants.size() <= 1;
+                                for (const std::string &key : new_cfg.keys()) {
+                                    // The layout key is the reference every other key is checked
+                                    // against; it is set below, never dropped.
+                                    if (key == "filament_extruder_variant")
+                                        continue;
+                                    if (filament_options_with_variant.count(key) == 0)
+                                        continue;
+                                    if (copied_variant_keys.count(key) != 0)
+                                        continue;
+                                    const auto *vec = dynamic_cast<const ConfigOptionVectorBase *>(new_cfg.option(key));
+                                    if (vec != nullptr && (!same_layout || vec->size() != full_columns.size())) {
+                                        BOOST_LOG_TRIVIAL(info) << "publish: dropping \"" << key << "\" from the Full copy of slot "
+                                                                << entry.slot << " (the file carries no value for its variant)";
+                                        skipped_keys.emplace_back("material:" + material_label + " (" + key +
+                                                                  ", the file carries no value for its variant)");
+                                        new_cfg.erase(key);
+                                    }
+                                }
+                                if (auto *dst_variants = new_cfg.option<ConfigOptionStrings>("filament_extruder_variant"))
+                                    dst_variants->values = author_variants;
                             }
                             // The published colour is authoritative even for Full (the payload's
                             // filament_colour plus the explicit publish_color field).
@@ -8396,6 +8648,48 @@ void PresetBundle::on_extruders_count_changed(int extruders_count)
     extruder_ams_counts.resize(extruders_count);
 }
 
+bool PresetBundle::select_printer_defaults()
+{
+    const auto& printer = printers.get_selected_preset();
+    const auto* process = printer.config.option<ConfigOptionString>("default_print_profile");
+    const auto* materials = printer.config.option<ConfigOptionStrings>("default_filament_profile");
+    if (!process || !materials || materials->values.empty()) return false;
+    const auto* default_process = prints.find_preset(process->value, false, true);
+    const auto active_printer = printers.get_preset_with_vendor_profile(printer);
+    if (!default_process || !is_compatible_with_printer(prints.get_preset_with_vendor_profile(*default_process), active_printer))
+        return false;
+    const auto active_process = prints.get_preset_with_vendor_profile(*default_process);
+    for (const auto& name : materials->values) {
+        const auto* material = filaments.find_preset(name, false, true);
+        if (!material) return false;
+        const auto candidate = filaments.get_preset_with_vendor_profile(*material);
+        if (!is_compatible_with_printer(candidate, active_printer) || !is_compatible_with_print(candidate, active_process, active_printer))
+            return false;
+    }
+
+    const auto process_name = process->value;
+    const auto material_names = materials->values;
+    prints.select_preset_by_name(process_name, true);
+    filaments.select_preset_by_name(material_names.front(), true);
+    filament_presets = material_names;
+    project_config.clear();
+    project_config.apply_only(FullPrintConfig::defaults(), s_project_options);
+    // These manufacturers' first-party project defaults use full purge volumes.
+    // Apply this only to an explicitly new job; loading a project retains its
+    // saved multiplier, including an intentional Orca calibration.
+    if (printer.vendor && (printer.vendor->id == "BBL" || printer.vendor->id == "Elegoo"))
+        project_config.set_key_value("flush_multiplier", new ConfigOptionFloats({1.}));
+    project_config.set_key_value("curr_bed_type", new ConfigOptionEnum<BedType>(printers.get_selected_preset().get_default_bed_type(this)));
+    update_compatible(PresetSelectCompatibleType::Never);
+    update_multi_material_filament_presets();
+    update_filament_count();
+    // A tool changer gets one filament per tool even when its defaults list fewer. The colour
+    // and map arrays reset above must match, or restoring this job later reads as an edit.
+    if (filament_presets.size() > project_config.option<ConfigOptionStrings>("filament_colour")->values.size())
+        set_num_filaments(filament_presets.size());
+    return true;
+}
+
 void PresetBundle::update_multi_material_filament_presets(size_t to_delete_filament_id)
 {
     if (printers.get_edited_preset().printer_technology() != ptFFF)
@@ -8691,6 +8985,13 @@ void PresetBundle::update_compatible(PresetSelectCompatibleType select_other_pri
     }
 
     BOOST_LOG_TRIVIAL(info) << boost::format("update_compatibility for all presets exit");
+}
+
+bool PresetBundle::filament_fits(const std::string &filament, const Preset &printer) const
+{
+    const Preset *preset = this->filaments.find_preset(filament, false);
+    return preset != nullptr &&
+           is_compatible_with_printer(this->filaments.get_preset_with_vendor_profile(*preset), this->printers.get_preset_with_vendor_profile(printer));
 }
 
 

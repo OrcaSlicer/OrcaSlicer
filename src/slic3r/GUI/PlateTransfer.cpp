@@ -8,6 +8,7 @@
 #include "I18N.hpp"
 #include "MsgDialog.hpp"
 #include "PartPlate.hpp"
+#include "PlateEditingContext.hpp"
 #include "Plater.hpp"
 #include "Selection.hpp"
 #include "BackgroundSlicingProcess.hpp"
@@ -450,16 +451,12 @@ DraftState draft_state(Plater& plater, const Draft& draft)
     auto& plates = plater.get_partplate_list();
     if (plates.get_plate_count() != int(draft.setups.size()) || plates.get_curr_plate_index() != draft.active_plate)
         return DraftState::Changed;
-    // A check must not change the project: read the active plate's live editing
-    // context the way a capture would, without storing it on the plate.
-    PlatePrintSetup live;
-    if (plates.independent_setups()) live.capture(*wxGetApp().preset_bundle);
+    // A check must not change the project, so it reads each plate as it stands.
     for (size_t i = 0; i < draft.setups.size(); ++i) {
         auto* plate = plates.get_plate(int(i));
-        const auto& config = int(i) == draft.active_plate && !live.empty() ? live.config : plate->print_setup().config;
+        const auto setup = plater.editing().effective_setup(int(i));
         if (plate->id() != draft.plate_ids[i] || plate->get_origin() != draft.origins[i] ||
-            config != draft.setups[i].config ||
-            plate->print_setup().destination != draft.setups[i].destination ||
+            setup.config != draft.setups[i].config || setup.destination != draft.setups[i].destination ||
             *plate->config() != draft.overrides[i]) return DraftState::Changed;
     }
     return stamp_model(plater.model()) == draft.model ? DraftState::Current : DraftState::Changed;
@@ -574,7 +571,7 @@ bool defer_plate_transfer(GLCanvas3D& canvas, const std::string& snapshot_name)
         ++index;
     }
 
-    plater.capture_plate_setup();
+    plater.editing().flush();
     draft->model = stamp_model(model);
     draft->undo_time = plater.undo_redo_stack_main().active_snapshot_time();
     draft->active_plate = plates.get_curr_plate_index();

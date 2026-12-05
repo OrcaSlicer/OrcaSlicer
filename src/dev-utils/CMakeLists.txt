@@ -1,6 +1,9 @@
 
 option(SLIC3R_ENC_CHECK "Verify encoding of source files" 1)
 
+# Keep command-line tools out of Finder's Open With menu.
+set(CMAKE_MACOSX_BUNDLE OFF)
+
 if (IS_CROSS_COMPILE)
     # Force disable due to cross compilation. This fact is already printed on cli for users
     set(SLIC3R_ENC_CHECK OFF CACHE BOOL "" FORCE)

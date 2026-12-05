@@ -1,4 +1,5 @@
 #include "SelectMachinePop.hpp"
+#include "PrinterScanDialog.hpp"
 #include "I18N.hpp"
 
 #include "libslic3r/Utils.hpp"
@@ -274,6 +275,11 @@ void MachineObjectPanel::on_mouse_leave(wxMouseEvent &evt)
 
 void MachineObjectPanel::on_mouse_left_up(wxMouseEvent &evt)
 {
+    if (m_info && (printer_has_fleet_entry(m_info->get_dev_id()) || m_info->is_lan_mode_printer())) {
+        const auto action = printer_has_fleet_entry(m_info->get_dev_id()) ? PrinterDevicesAction::browse : PrinterDevicesAction::add;
+        wxGetApp().CallAfter([action, id = m_info->get_dev_id()] { open_printer_devices(action, id); });
+        return;
+    }
     if (m_is_my_devices) {
         // show edit
         if (m_show_edit) {
@@ -892,8 +898,7 @@ void SelectMachinePopup::OnLeftUp(wxMouseEvent &event)
         //bind with access code
         auto dc_rect = m_panel_direct_connection->ClientToScreen(wxPoint(0, 0));
         if (mouse_pos.x > dc_rect.x && mouse_pos.y > dc_rect.y && mouse_pos.x < (dc_rect.x + m_panel_direct_connection->GetSize().x) && mouse_pos.y < (dc_rect.y + m_panel_direct_connection->GetSize().y)) {
-            InputIpAddressDialog dlgo;
-            dlgo.ShowModal();
+            wxGetApp().CallAfter([] { open_printer_devices(PrinterDevicesAction::add); });
         }
 
         //hyper link
@@ -1105,8 +1110,7 @@ PinCodePanel::PinCodePanel(wxWindow* parent, int type, wxWindowID winid /*= wxID
          wxGetApp().popup_ping_bind_dialog();
      }
      else if (m_type == 1) {
-         InputIpAddressDialog dlgo;
-         dlgo.ShowModal();
+         wxGetApp().CallAfter([] { open_printer_devices(PrinterDevicesAction::add); });
      }
  }
 

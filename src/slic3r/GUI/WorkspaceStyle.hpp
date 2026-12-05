@@ -4,6 +4,7 @@
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/Color.hpp"
 #include "libslic3r/Point.hpp"
+#include "libslic3r/WorkspaceLayout.hpp"
 
 #include <algorithm>
 #include <array>
@@ -18,15 +19,12 @@ inline constexpr float floor_z = float(sheet_top_z - sheet_thickness);
 inline constexpr float chrome_z = floor_z + 0.05f;
 
 // A stage's title bar sits on the plane directly above the frame's rear edge.
-inline constexpr double stage_title_height = 44.0;
+inline constexpr double stage_title_height = workspace_stage_title_height;
 // Height of the stage name drawn inside the title bar.
 inline constexpr double stage_title_text_height = 20.0;
 
 // The frame plus the title bar above it: the area other stages must keep clear of.
-inline BoundingBoxf stage_display_area(const BoundingBoxf& frame)
-{
-    return frame.defined ? BoundingBoxf(frame.min, frame.max + Vec2d(0.0, stage_title_height)) : BoundingBoxf{};
-}
+inline BoundingBoxf stage_display_area(const BoundingBoxf& frame) { return workspace_stage_display_area(frame); }
 
 // Workspace rectangles of one stage's title bar and controls. Rendering and
 // pointer hit tests both use this, so a drawn control is always where it is picked.

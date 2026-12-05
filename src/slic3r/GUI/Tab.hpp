@@ -370,8 +370,9 @@ public:
     bool 		completed() const { return m_completed; }
 	virtual bool supports_printer_technology(const PrinterTechnology tech) const = 0;
     bool        is_prepare_sidebar() const;
+    bool        is_ui_update_postponed() const { return m_postpone_update_ui; }
     void        apply_sidebar_style();
-    // Values the selected independent plate inherits from its project and stage.
+    // Values supplied by the selected plate's print preset or named shared source.
     // Prepare's print settings compare with and reset to them; empty elsewhere.
     DynamicPrintConfig inherited_process_values() const;
 
@@ -609,6 +610,9 @@ public:
 	void		update() override;
 	void		clear_pages() override;
 	bool 		supports_printer_technology(const PrinterTechnology tech) const override { return tech == ptFFF; }
+	// Column of the extruder's variant in the per-variant process vectors, as the extruder switch
+	// selects it; -1 when the printer has no such extruder variant.
+	int			extruder_variant_index(int extruder_id, NozzleVolumeType nozzle_type);
 
 private:
 	ogStaticText*	m_recommended_thin_wall_thickness_description_line = nullptr;

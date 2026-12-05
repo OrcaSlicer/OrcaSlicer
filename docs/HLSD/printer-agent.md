@@ -179,8 +179,9 @@ The selected printer preset contains the printer-agent choice. If no explicit ch
 application preserves the existing default behavior: Bambu presets select the Bambu agent and other
 presets select the native Orca agent. When a preset is changed, `GUI_App` resolves the effective agent
 ID, obtains the corresponding cloud agent and device-scoped instance through the registry,
-and selects it in `NetworkAgent`. Devices inspection supplies an isolated config;
-it does not load that preset into Prepare.
+and selects it in `NetworkAgent`. While Devices inspects a saved printer,
+[ControlTarget](../../src/slic3r/Utils/ControlTarget.hpp) supplies that printer's
+own configuration and device ID instead; it does not load that preset into Prepare.
 
 The registry rejects conflicting agent IDs. This matters for Python plugins because an agent ID is the
 stable identity used by presets and device ownership; two enabled plugin capabilities must not claim
@@ -266,7 +267,15 @@ before reporting Connected. It publishes that initial snapshot after the connect
 notifications, so monitoring does not depend on the WebSocket's first reply. Queued
 telemetry checks the connection generation again on delivery.
 
-HTTP hosts retain the existing WebSocket status stream. HTTPS hosts use the existing
+For a Creality HTTP host that answers `/server/info` with 404, the agent reads
+`/info`. Model F022 (SPARKX i7) uses Creality’s LAN WebSocket on port 9999.
+Only a recognized telemetry report opens the native monitor. Temperature, job
+state, progress and remaining time accumulate per connection. A heartbeat gets
+an acknowledgement and leaves telemetry freshness unchanged. Closing the stream
+or reaching the report deadline returns recovery to the saved-device owner.
+This stream is read-only. Creality’s print host still owns uploads and print starts.
+
+Moonraker HTTP hosts retain the existing WebSocket status stream. HTTPS hosts use the existing
 HTTP transport for fresh status snapshots, with a cancellable five-second wait between
 requests, five-second connection and ten-second total request timeouts. Each successful
 query replaces the polling snapshot. A failed read reports lost status; HTTP 401/403
@@ -323,7 +332,11 @@ resetting a job invalidates and cancels the previous request so late responses c
 current printer's thumbnail.
 
 Cloud URL and signaling requests are routed through `NetworkAgent` to the cloud provider selected for
-the device. Local URL requests use the selected device's printer agent. The native camera view
+the device. If Bambu Cloud denies camera access, playback can use the reported LAN live view
+protocol with an address and access code explicitly saved for the same serial. The local camera
+can also be selected while cloud printer information is incomplete if a supported LAN protocol
+was reported. The printer remains cloud-managed. Other local URL requests use the selected
+device's printer agent. The native camera view
 has its own target token, invalidated on selection changes; late URL responses
 cannot populate a replacement view, including an A → B → A switch. Retained LAN
 transports do not imply simultaneous camera playback.
@@ -357,19 +370,43 @@ inside the Bambu agent and the Orca agent's v1 sink adapter can be removed as a 
   — Python bindings
 - [`MediaPlayCtrl`](../../src/slic3r/GUI/MediaPlayCtrl.cpp) — camera backend selection and playback lifecycle
 
-## Flashforge delivery identity
+## Saved printer delivery identity
+
+Each saved printer keeps the model and nozzle profile the user chose when saving
+it. Choosing a profile in the Prepare printer chooser clears the plate's
+destination (unless a slice is running or Devices is inspecting a printer), and
+choosing the saved printer there gives the plate that printer's model and nozzle.
+A nozzle correction in Edit printer rewrites the nozzle of each assigned plate
+that uses the same model and leaves a plate of another model as it is. Other
+choices also leave the destination on a plate whose profile can differ from the
+saved printer's: a profile chosen in the Printer Settings tab, and adding again
+a printer the project already has a plate for, which changes its saved profile
+but keeps that plate's edited settings. Activating such a plate still applies
+the saved connection to whatever profile the plate carries.
+
+Before any legacy upload dialog for a plate with a saved printer, the delivery
+preflight (`PrintDeliveryValidation`) reads the plate after the background
+process is up to date. It checks the plate's destination against the active
+connection and its family's host type, then requires the plate setup and the
+active editing setup to name the saved profile's printer model and nozzle
+variant, the same comparison the printer chooser uses to offer that printer's
+settings again. A family whose model comes from the profile choice
+(`PrinterFamily::model_from_profile`) must also have saved that model; one that
+discovery reports only by brand stays unknown until the user confirms it. An
+unknown model is never guessed: delivery is refused and the user confirms the
+printer in Add a printer, which offers only installed system profiles, each
+naming its model. A plate without a destination keeps Orca's upload through the
+preset's host. So does a plate whose destination is not saved on this computer,
+unless that host is a Flashforge: a Flashforge upload goes only to a saved
+Flashforge printer. With printer agents enabled, printing a single
+plate opens the native printer dialog instead, except for a Snapmaker U1 with a
+print host; that dialog pins the plate's printer but does not run this preflight.
 
 Flashforge LAN discovery identifies a reachable device but does not verify its
-physical model or installed nozzle. The user explicitly chooses the matching
-model and nozzle profile when saving it; a later generic discovery result keeps
-that choice. Changing a saved profile does not rewrite an existing plate's
-edited setup or make an earlier slice valid.
-
-Before the legacy Flashforge upload dialog or local API request, Porca checks
-the selected plate's destination against the active connection and compares the
-saved printer model and nozzle profile, plate setup, active editing setup and
-the settings footer of that plate's actual G-code. An unknown saved model,
-missing or stale G-code, or a known disagreement blocks delivery and directs the
-user to choose the correct setup and slice again. The guard never changes
-G-code or sends printer commands. A matching profile still does not verify the
-nozzle mounted on the physical printer.
+physical model or installed nozzle; a later generic discovery result keeps the
+user's choice. The Flashforge upload also requires a ready slice whose actual
+G-code settings footer names the plate's model, nozzle and preset. A missing or
+stale G-code, or any known disagreement, blocks delivery and directs the user to
+choose the correct printer and slice again. The guard never changes G-code or
+sends printer commands. A matching profile still does not verify the nozzle
+mounted on the physical printer.

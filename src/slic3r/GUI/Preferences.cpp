@@ -6,6 +6,7 @@
 #include "WebViewDialog.hpp"
 #include "Plater.hpp"
 #include "PartPlate.hpp"
+#include "PlateEditingContext.hpp"
 #include "GLCanvas3D.hpp" // ORCA: for live preview refresh when toggling "Dim lower layers"
 #include "MsgDialog.hpp"
 #include "I18N.hpp"
@@ -419,6 +420,7 @@ wxBoxSizer *PreferencesDialog::create_item_language_combobox(wxString title, wxS
         wxLANGUAGE_TURKISH,
         wxLANGUAGE_POLISH,
         wxLANGUAGE_CATALAN,
+        wxLANGUAGE_BASQUE,
         wxLANGUAGE_PORTUGUESE_BRAZILIAN,
         wxLANGUAGE_LITHUANIAN,
         wxLANGUAGE_VIETNAMESE,
@@ -511,6 +513,9 @@ wxBoxSizer *PreferencesDialog::create_item_language_combobox(wxString title, wxS
         }
         else if (vlist[i] == wxLocale::GetLanguageInfo(wxLANGUAGE_CATALAN)) {
             language_name = wxString::FromUTF8("Catalan");
+        }
+        else if (vlist[i] == wxLocale::GetLanguageInfo(wxLANGUAGE_BASQUE)) {
+            language_name = wxString::FromUTF8("Euskara");
         }
         else if (vlist[i] == wxLocale::GetLanguageInfo(wxLANGUAGE_PORTUGUESE_BRAZILIAN)) {
             language_name = wxString::FromUTF8("Português (Brasil)");
@@ -1084,8 +1089,7 @@ wxBoxSizer *PreferencesDialog::create_item_checkbox(wxString title, wxString too
             if (plater && plater->printer_technology() == ptFFF && plater->is_empty_project() &&
                 !plater->is_project_dirty() && plater->get_project_filename().empty() &&
                 !plater->get_partplate_list().independent_setups()) {
-                plater->get_partplate_list().enable_independent_setups();
-                plater->capture_plate_setup();
+                plater->editing().enable();
                 plater->sidebar().update_settings_scope(true);
             }
         }
@@ -1549,6 +1553,13 @@ PreferencesDialog::PreferencesDialog(wxWindow *parent, wxWindowID id, const wxSt
     SetBackgroundColour(*wxWHITE);
     SetMinSize(DESIGN_WINDOW_SIZE);
     create();
+    // There is no Cancel/OK button for wxDialog to route Escape to.
+    Bind(wxEVT_CHAR_HOOK, [this](wxKeyEvent& event) {
+        if (event.GetKeyCode() == WXK_ESCAPE)
+            Close();
+        else
+            event.Skip();
+    });
     wxGetApp().UpdateDlgDarkUI(this);
 }
 
@@ -2056,10 +2067,10 @@ void PreferencesDialog::create_items()
     g_sizer->Add(item_realistic_phong);
 
     auto item_realistic_preview = create_item_checkbox(
-        _L("Enable in Preview"),
-        _L("Also applies realistic view to the Preview canvas, not just Prepare.\n"
-           "Preview draws the full toolpath geometry, so shadows and SSAO cost considerably"
-           " more there than on a plain model."),
+        _L("Enhanced preview graphics"),
+        _L("Use realistic lighting in sliced Preview when realistic appearance is enabled.\n"
+           "Turn off for faster navigation without shadows, recess shading or glossy toolpaths. "
+           "Your slice stays the same."),
         SETTING_OPENGL_REALISTIC_PREVIEW
     );
     g_sizer->Add(item_realistic_preview);
@@ -2135,7 +2146,7 @@ void PreferencesDialog::create_items()
 
     auto item_scene_cache = create_item_checkbox(
         _L("Reuse the 3D scene while idle"),
-        _L("Skips redrawing the 3D scene when only the mouse cursor moves over the viewport,\n"
+        _L("Skips redrawing the 3D scene when only the mouse cursor moves over the viewport, "
            "and reuses the previous frame's scene instead. Reduces GPU load.\n"
            "Disable it if the viewport shows stale or missing contents.\n\n"
            "Takes effect immediately."),

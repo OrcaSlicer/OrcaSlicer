@@ -36,6 +36,7 @@ class SystemBrowser {
         BonjourReply::TxtData txt;
         uint16_t port = 0;
         bool enumerate = false;
+        bool srv_only = false;
     };
     DnsReference m_connection;
     std::vector<std::unique_ptr<Query>> m_queries;
@@ -56,7 +57,9 @@ public:
         if (!m_connection.ref || m_queries.size() >= 128 || !m_seen.insert(type + ":" + std::to_string(index)).second) return false;
         auto query = std::make_unique<Query>();
         query->owner = this;
-        query->enumerate = enumerate;
+        // Buddy firmware advertises a zero-length TXT record. Resolve the SRV
+        // directly so the lookup can finish even if mDNSResponder discards TXT.
+        query->srv_only = type == "_prusalink._tcp.";
         auto ref = m_connection.ref;
         if (DNSServiceBrowse(&ref, kDNSServiceFlagsShareConnection, index, type.c_str(), "local.", browse_reply, query.get()) != kDNSServiceErr_NoError)
             return false;
@@ -104,6 +107,12 @@ private:
         if (error || !(flags & kDNSServiceFlagsAdd)) return;
         auto* query = static_cast<Query*>(context);
         auto* owner = query->owner;
+        if (query->srv_only) {
+            char fullname[kDNSServiceMaxDomainName];
+            if (DNSServiceConstructFullName(fullname, name, type, domain) == kDNSServiceErr_NoError)
+                owner->record(fullname, kDNSServiceType_SRV, name, index);
+            return;
+        }
         if (owner->m_queries.size() >= 128 ||
             !owner->m_seen.insert(std::string(name) + ":" + type + ":" + std::to_string(index)).second) return;
         auto resolve = std::make_unique<Query>();

@@ -1,3 +1,4 @@
+#include "PrinterScanDialog.hpp"
 #include <initializer_list>
 #include "Branding.hpp"
 #include "SelectMachine.hpp"
@@ -60,6 +61,7 @@
 #include "slic3r/GUI/Widgets/HyperLink.hpp"
 #include "slic3r/GUI/DeviceCore/DevDefs.h"
 #include <wx/busycursor.h>
+#include <boost/lexical_cast.hpp>
 #include <boost/log/trivial.hpp>
 #include <cstdio>
 #include <cstddef>
@@ -186,7 +188,7 @@ std::string get_nozzle_volume_type_cloud_string(NozzleVolumeType nozzle_volume_t
 static int s_nozzle_mapping_last_request_time = 0;
 
 // Printer agents name a printer after its model, so two printers of one model are told apart by their address.
-static wxString get_shown_printer_name(const MachineObject* obj)
+wxString get_shown_printer_name(const MachineObject* obj)
 {
     const wxString name = wxString::FromUTF8(obj->get_dev_name());
     if (!obj->printer_agent_id.empty() && obj->printer_agent_id != BBL_PRINTER_AGENT_ID && !obj->get_dev_ip().empty() &&
@@ -1927,9 +1929,10 @@ bool SelectMachineDialog::is_selected_ams_drying(MachineObject* obj)
     return false;
 }
 
-void SelectMachineDialog::prepare(int print_plate_idx)
+void SelectMachineDialog::prepare(int print_plate_idx, const PlateSendTarget& target)
 {
     m_print_plate_idx = print_plate_idx;
+    m_send_target = target;
 }
 
 void SelectMachineDialog::update_print_status_msg()
@@ -3506,13 +3509,14 @@ void SelectMachineDialog::navigate_to_timelapse_page()
 {
     if (m_timelapse_check_timer) m_timelapse_check_timer->Stop();
 
-    // EndModal closes the dialog; schedule navigation after the dialog is fully destroyed
-    wxGetApp().CallAfter([]() {
+    // Open Storage on the same printer after the send dialog closes.
+    const auto device_id = m_printer_last_select;
+    wxGetApp().CallAfter([device_id]() {
         auto* main_frame = wxGetApp().mainframe;
         if (!main_frame) return;
 
         // use existing jump_to_monitor to switch to Monitor tab
-        main_frame->jump_to_monitor();
+        main_frame->jump_to_monitor(device_id);
 
         // then switch to Storage (Media) tab inside Monitor
         MonitorPanel* monitor = MonitorPanel::if_built();
@@ -3550,6 +3554,11 @@ void SelectMachineDialog::on_send_print()
     MachineObject* obj_ = dev->get_selected_machine();
     assert(obj_->get_dev_id() == m_printer_last_select);
     if (obj_ == nullptr) { return; }
+    // The job and its connection details must both belong to a pinned plate's printer.
+    if (!m_send_target.allows(m_printer_last_select) || !m_send_target.allows(obj_->get_dev_id())) {
+        show_status(PrintDialogStatus::PrintStatusInvalidPrinter);
+        return;
+    }
 
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ", print_job: for send task, current printer id =  " << m_printer_last_select << std::endl;
     show_status(PrintDialogStatus::PrintStatusSending);
@@ -4037,6 +4046,10 @@ void SelectMachineDialog::update_user_printer()
 
     // update the machine list, and select a default machine
     _collect_sorted_machines(dev, m_list);
+    // A plate with a printer never falls back to another compatible printer.
+    m_list.erase(std::remove_if(m_list.begin(), m_list.end(), [this](const MachineObject* machine) {
+        return !m_send_target.allows(machine->get_dev_id());
+    }), m_list.end());
     m_printer_box->SetPrinters(m_list);
     if (!m_list.empty())
     {
@@ -4050,7 +4063,8 @@ void SelectMachineDialog::update_user_printer()
     {
         m_printer_last_select = "";
         update_select_layout(nullptr);
-        m_printer_box->GetPrinterComboBox()->SetValue(_L("No available printers"));
+        m_printer_box->GetPrinterComboBox()->SetValue(m_send_target.pinned ? _L("This plate's printer is not available")
+                                                                           : _L("No available printers"));
     }
 
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << "for send task, current printer id =  " << m_printer_last_select << std::endl;
@@ -4226,6 +4240,13 @@ void SelectMachineDialog::on_selection_changed(wxCommandEvent &event)
 
             //check lan mode machine
             if (m_list[i]->is_lan_mode_printer() && !m_list[i]->has_access_right()) {
+                const auto id = m_list[i]->get_dev_id();
+                if (printer_has_fleet_entry(id) && IsShownOnScreen()) {
+                    if (IsModal()) EndModal(wxID_CANCEL);
+                    else Hide();
+                    wxGetApp().CallAfter([id] { open_printer_devices(PrinterDevicesAction::browse, id); });
+                    return;
+                }
                 ConnectPrinterDialog dlg(wxGetApp().mainframe, wxID_ANY, _L("Input access code"));
                 dlg.set_machine_object(m_list[i]);
                 auto res = dlg.ShowModal();
@@ -4408,7 +4429,7 @@ static std::unordered_multimap<int, NozzleDef> s_get_slicing_extuder_nozzles()
             const auto& used_nozzles = nozzle_group_res->get_used_nozzles_in_extruder();
             for (const auto& used_nozzle : used_nozzles) {
                 NozzleDef nozzle_data;
-                nozzle_data.nozzle_diameter = std::stof(used_nozzle.diameter);
+                nozzle_data.nozzle_diameter = boost::lexical_cast<float>(used_nozzle.diameter);
                 nozzle_data.nozzle_flow_type = DevNozzle::ToNozzleFlowType(used_nozzle.volume_type);
                 if (used_nozzle.extruder_id == 0) {
                     used_extuder_nozzles.insert({ DEPUTY_EXTRUDER_ID, nozzle_data });
@@ -4516,7 +4537,7 @@ void SelectMachineDialog::CheckWarningRackStatus(MachineObject* obj_)
     for (const auto& slicing_nozzle : nozzle_vec) {
         try {
             NozzleDef data;
-            data.nozzle_diameter = std::stof(slicing_nozzle.diameter);
+            data.nozzle_diameter = boost::lexical_cast<float>(slicing_nozzle.diameter);
             data.nozzle_flow_type = DevNozzle::ToNozzleFlowType(slicing_nozzle.volume_type);
             need_nozzle_map[data]++;
         } catch (const std::exception& e) {

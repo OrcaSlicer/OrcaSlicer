@@ -20,9 +20,16 @@ parameterized-start implementation checks every used physical head against the
 first supplied diameter. Mixed diameters are reported as unsupported rather than
 omitting known nozzle metadata to bypass that firmware check.
 
-`SnapmakerPrintTask` owns the selected plate's slice-time filament IDs,
-temperatures, flow ratios, volumetric limits and usage, together with the chosen
-assignments and calibration heads. The upload queue retains this snapshot;
+The delivery preflight in `PrintDeliveryValidation` builds the task's filaments
+from the selected plate's own slice once the background process is up to date:
+logical IDs, default toolheads from the plate's filament map, types, colors,
+nozzle diameters and flow types, temperatures, flow ratios, volumetric limits
+and used length. It refuses another plate, an all-plates send, a slice not ready
+for print and more than four used filaments before the printer is queried. A
+filament is used when the slice lists positive volume for it; a non-positive or
+non-finite listed volume makes the set unknown and also refuses the send.
+`SnapmakerPrintTask` holds those filaments with the chosen assignments and
+calibration heads. The upload queue retains this snapshot;
 changing the active plate or its presets cannot rewrite an already queued job.
 It also retains the loaded colors shown when the assignments were confirmed;
 a color change during the upload requires review instead of printing with an
@@ -49,7 +56,10 @@ Filenames containing command delimiters, quotes, control characters or parent
 traversal are rejected. An unconfirmed start is never retried or followed by a
 generic start request: the printer may already have accepted it.
 
-The `[SnapmakerPrintTask]` cases run without wx, sockets or a printer in
+The `[PrintDelivery]` cases (`python3 scripts/verify_offline.py delivery`) build
+the task filaments from synthetic slice facts: sparse IDs, toolhead mapping,
+flow-type fallback, used length and each refusal. The `[SnapmakerPrintTask]`
+cases run without wx, sockets or a printer in
 `porca_unit_tests` (`python3 scripts/verify_offline.py u1`) and remain in
 `slic3rutils_tests`. They cover sparse IDs,
 snapshot ownership, changed or missing hardware/materials, selective calibration,

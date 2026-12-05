@@ -55,6 +55,10 @@ public:
 
     void StopWebStream();
 
+    // Stops playback for a view switch: not a stream failure, so it leaves no retry count,
+    // back-off or LAN dialog behind.
+    void StopPlayback();
+
     bool IsStreaming() const;
 
     void ToggleStream();
@@ -77,6 +81,9 @@ protected:
 
 private:
     void load();
+
+    std::string saved_bambu_camera_url(const std::string& machine) const;
+    void play_bambu_local_camera(std::string url, const std::string& agent_version);
 
     void on_show_hide(wxShowEvent & evt);
 
@@ -116,6 +123,8 @@ private:
     std::string m_tutk_state;
     bool m_camera_exists = false;
     bool m_lan_mode = false;
+    bool m_bambu_cloud = false;
+    bool m_bambu_info_ready = false;
     int m_remote_proto = 0;
     bool m_device_busy = false;
     bool m_disable_lan = false;
