@@ -436,6 +436,7 @@ set(lisbslic3r_sources
     MaterialType.cpp
     MaterialType.hpp
     PrintConfig.cpp
+    PrintConfigOverrides.cpp
     PrintConfig.hpp
     Print.cpp
     Print.hpp

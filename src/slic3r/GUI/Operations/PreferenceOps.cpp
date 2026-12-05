@@ -12,6 +12,7 @@
 #include "slic3r/GUI/MainFrame.hpp"
 #include "slic3r/GUI/Mcp/McpEndpoint.hpp"
 #include "slic3r/GUI/Mcp/McpOptions.hpp"
+#include "slic3r/GUI/PartPlate.hpp"
 #include "slic3r/GUI/Plater.hpp"
 #include "slic3r/GUI/Preferences.hpp"
 #include "slic3r/GUI/WebViewDialog.hpp"
@@ -559,6 +560,19 @@ std::vector<Preference> build_table()
                   "and an exported sliced 3MF file holds them inside: print time, filament and feature totals, "
                   "and the same per layer and per object.")});
 
+    //// DEVELOPER > Print settings for every slice
+    // The one row that reaches past the presets: what it holds is written into every configuration
+    // just before slicing, so a printer profile, a shared 3MF or an upgrade cannot turn it back on.
+    t.section(kDeveloper, L("Print settings for every slice"));
+    Preference& overrides = t.text("print_config_overrides", L("Overrides"),
+        {L("Settings that every slice uses, whatever the printer profile, the project or the plate says. Write them as "
+           "name=value, separated by ';' or by a new line, for example: reduce_infill_retraction=false. A value that contains "
+           "'\\;' or a new line, such as start_gcode, can carry them escaped: start_gcode=G28\\nG1 X10"), 
+         L("Options that only name a printer or a profile (printer_settings_id, print_settings_id, ...) cannot be overridden. "
+           "A name that no print setting has, or a value the setting cannot take, is listed under the field and left alone.")});
+    overrides.own_row = true; // the field reports what it did with the text
+    overrides.wiki    = "print_settings/others/others_settings_g_code_output#reduce-infill-retraction";
+
     //// DEVELOPER > Experimental Features
     t.section(kDeveloper, L("Experimental Features"));
     t.checkbox("keep_painting", L("Keep painted feature after mesh change"),
@@ -900,6 +914,14 @@ void apply_preference(const std::string& key)
         for (wxWindow* window : wxTopLevelWindows)
             if (auto* dialog = dynamic_cast<PreferencesDialog*>(window))
                 dialog->show_download_path();
+    } else if (key == "print_config_overrides") {
+        // The overrides are forced into every configuration right before slicing, so a result that
+        // was sliced before this edit no longer matches what the next slice produces. Mark the
+        // plates unsliced instead of leaving a preview the user could export as if it were current.
+        if (Plater* plater = app.plater()) {
+            plater->get_partplate_list().invalid_all_slice_result();
+            plater->update();
+        }
     } else if (key == "dark_color_mode") {
         app.Update_dark_mode_flag();
 #ifdef _MSW_DARK_MODE
