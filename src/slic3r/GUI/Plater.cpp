@@ -6227,10 +6227,13 @@ std::map<int, DynamicPrintConfig> Sidebar::build_filament_ams_list(MachineObject
     for (auto ams : list) {
         int ams_id   = std::stoi(ams.first);
         int extruder = ams.second->GetExtruderId() ? 0 : 0x10000; // Main (first) extruder at right
+        const bool is_ams_3p = ams.second->GetAmsType() == DevAmsType::ZMULTI_B;
         for (auto tray : ams.second->GetTrays()) {
-            int  slot_id = std::stoi(tray.first);
-            filament_ams_list.emplace(extruder + (ams_id * 4 + slot_id),
-                                      build_tray_config(*tray.second, get_ams_name(ams_id, slot_id), std::to_string(ams_id), std::to_string(slot_id)));
+            const int slot_id = std::stoi(tray.first);
+            const int tray_index = is_ams_3p ? AMS_3P_TRAY_INDEX_OFFSET + slot_id : ams_id * 4 + slot_id;
+            const std::string name = is_ams_3p ? into_u8(ams.second->GetDisplayName()) + "-" + std::to_string(slot_id + 1)
+                                               : get_ams_name(ams_id, slot_id);
+            filament_ams_list.emplace(extruder + tray_index, build_tray_config(*tray.second, name, ams.first, tray.first));
         }
     }
     return filament_ams_list;
