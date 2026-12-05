@@ -152,6 +152,13 @@ static std::vector<std::string> s_project_options {
     // Per-filament physical-nozzle choice the grouping engine writes back; project-level so a
     // saved project round-trips the assignment alongside filament_map/filament_volume_map.
     "filament_nozzle_map",
+    // Multi nozzle diameter mode and the per-slot rack model (H3C), project-level like the maps above.
+    "filament_diameter_map",
+    "multi_nozzle_diameter_mode",
+    "extruder_nozzle_count",
+    "extruder_nozzle_volume_type",
+    "extruder_nozzle_diameter",
+    "extruder_nozzle_slot",
     // Filament Track Switch device state: whether the switch is installed and ready, and
     // whether dynamic per-nozzle filament mapping is active. Persisted with the project and
     // restored from a saved 3mf; reset to false on load and set true only by live device sync.
@@ -800,6 +807,7 @@ PresetBundle& PresetBundle::operator=(const PresetBundle &rhs)
 
     filament_presets    = rhs.filament_presets;
     project_config      = rhs.project_config;
+    m_synced_multi_nozzle_rack = rhs.m_synced_multi_nozzle_rack;
     vendors             = rhs.vendors;
     obsolete_presets    = rhs.obsolete_presets;
     m_errors    = rhs.m_errors;
@@ -4237,12 +4245,13 @@ void PresetBundle::load_selections(AppConfig &config, const PresetPreferences& p
     }
 
     if (use_default_nozzle_volume_type) {
-        project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type")->values = current_printer.config.option<ConfigOptionEnumsGeneric>("default_nozzle_volume_type")->values;
+        // One value per extruder; a rack whose slots default to different types (H3C) is Hybrid.
+        project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type")->values = get_default_nozzle_volume_types_per_extruder(current_printer.config);
     } else {
-        // Orca: make sure `nozzle_volume_type` not shorter than `default_nozzle_volume_type`, otherwise we got array out of bound access
+        // Orca: make sure `nozzle_volume_type` not shorter than the per-extruder defaults, otherwise we got array out of bound access
         // later in `Tab::switch_excluder`
         auto& opt = project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type")->values;
-        const auto& opt_default = current_printer.config.option<ConfigOptionEnumsGeneric>("default_nozzle_volume_type")->values;
+        const std::vector<int> opt_default = get_default_nozzle_volume_types_per_extruder(current_printer.config);
         while (opt.size() < opt_default.size()) {
             opt.emplace_back(opt_default[opt.size()]);
         }
@@ -4387,6 +4396,9 @@ void PresetBundle::set_num_filaments(unsigned int n, std::string new_color)
     filament_nozzle_map->values.resize(n, 0);
     filament_volume_map->values.resize(n, static_cast<int>(NozzleVolumeType::nvtStandard));
     ams_multi_color_filment.resize(n);
+    // Mixed nozzle sizes: a new filament follows the printer's nozzle until a size is chosen.
+    if (auto *diameter_map = project_config.option<ConfigOptionStrings>("filament_diameter_map"); diameter_map && !diameter_map->values.empty())
+        diameter_map->values.resize(n);
 
     resize_mixed_filament_metadata(project_config, old_slot_count, n);
 
@@ -4459,6 +4471,13 @@ void PresetBundle::update_num_filaments(unsigned int to_del_flament_id)
     erase_or_resize(filament_multi_color->values);
     erase_or_resize(filament_color_type->values);
     erase_or_resize(ams_multi_color_filment);
+
+    // Mixed nozzle sizes: the deleted filament's size goes with it, and the rack may need fewer hotends.
+    if (auto *diameter_map = project_config.option<ConfigOptionStrings>("filament_diameter_map");
+        diameter_map && diameter_map->values.size() > to_del_flament_id) {
+        diameter_map->values.erase(diameter_map->values.begin() + to_del_flament_id);
+        this->update_multi_nozzle_rack();
+    }
 
     // Mixed-color metadata. Component IDs reference other slots by 1-based index, so a deleted
     // *physical* filament must be remapped out of every mix before the arrays themselves shrink.
@@ -5429,7 +5448,7 @@ bool PresetBundle::is_the_only_edited_filament(unsigned int filament_index)
 void PresetBundle::reset_default_nozzle_volume_type()
 {
     Preset& current_printer = this->printers.get_edited_preset();
-    this->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type")->values = current_printer.config.option<ConfigOptionEnumsGeneric>("default_nozzle_volume_type")->values;
+    this->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type")->values = get_default_nozzle_volume_types_per_extruder(current_printer.config);
 }
 
 int PresetBundle::get_printer_extruder_count() const
@@ -5568,6 +5587,18 @@ DynamicPrintConfig PresetBundle::full_fff_config(bool apply_extruder, std::optio
 	out.apply(this->filaments.default_preset().config);
 	out.apply(this->printers.get_edited_preset().config);
     out.apply(this->project_config);
+    // Multi nozzle diameter: a project saved for a hotend-rack printer keeps the mode on, but no other printer
+    // can honour it, so it is off for slicing there.
+    if (multi_nozzle_diameter_mode_enabled(out) && !this->supports_multi_nozzle_diameter_mode())
+        out.set_key_value("multi_nozzle_diameter_mode", new ConfigOptionBool(false));
+    // The chosen sizes stay in the project while the mode is off (turning it back on restores them), but they only
+    // apply in the mode. A mixed slot takes the size its components share.
+    if (auto *diameter_map = out.option<ConfigOptionStrings>("filament_diameter_map"); diameter_map != nullptr) {
+        if (! multi_nozzle_diameter_mode_enabled(out))
+            std::fill(diameter_map->values.begin(), diameter_map->values.end(), std::string());
+        else
+            sync_mixed_filament_nozzle_diameters(out);
+    }
 
     // BBS
     // Before the presets load, filament_presets is empty; that bundle has one filament, the edited preset.
@@ -8650,6 +8681,254 @@ void PresetBundle::on_extruders_count_changed(int extruders_count)
     extruder_ams_counts.resize(extruders_count);
 }
 
+bool PresetBundle::supports_multi_nozzle_diameter_mode() const
+{
+    const DynamicPrintConfig &printer = this->printers.get_edited_preset().config;
+    const auto *hotend = printer.option<ConfigOptionBool>("handle_hotend_as_extruder");
+    return hotend != nullptr && hotend->value && get_default_nozzle_volume_slots(printer, 0).size() >= 2;
+}
+
+bool PresetBundle::multi_nozzle_diameter_mode() const
+{
+    return this->supports_multi_nozzle_diameter_mode() && multi_nozzle_diameter_mode_enabled(this->project_config);
+}
+
+void PresetBundle::set_multi_nozzle_diameter_mode(bool enabled)
+{
+    this->project_config.set_key_value("multi_nozzle_diameter_mode", new ConfigOptionBool(enabled));
+    this->update_multi_nozzle_rack();
+    this->apply_filament_nozzle_size_presets();
+}
+
+double PresetBundle::filament_nozzle_diameter(size_t filament_idx) const
+{
+    const auto *map = this->project_config.option<ConfigOptionStrings>("filament_diameter_map");
+    if (map == nullptr || filament_idx >= map->values.size())
+        return 0.;
+    const std::string &entry = map->values[filament_idx];
+    if (entry.empty() || entry.find(';') != std::string::npos)
+        return 0.;
+    try {
+        return std::max(0., std::stod(entry));
+    } catch (...) {
+        return 0.;
+    }
+}
+
+void PresetBundle::set_filament_nozzle_diameter(size_t filament_idx, double diameter)
+{
+    auto *map = this->project_config.option<ConfigOptionStrings>("filament_diameter_map", true);
+    if (map->values.size() < this->filament_presets.size())
+        map->values.resize(this->filament_presets.size());
+    if (filament_idx >= map->values.size())
+        map->values.resize(filament_idx + 1);
+    map->values[filament_idx] = diameter > EPSILON ? float_to_string_decimal_point(diameter, 2) : std::string();
+    sync_mixed_filament_nozzle_diameters(this->project_config);
+    this->update_multi_nozzle_rack();
+    this->apply_filament_nozzle_size_presets();
+}
+
+// Multi nozzle diameter: sizes in hundredths of a millimetre, so 0.4 and 0.40 compare equal.
+static int nozzle_size_key(double diameter) { return int(std::lround(diameter * 100.)); }
+
+// Printer presets of the active printer model by the nozzle size they were made for (printer_variant).
+static std::map<std::string, int> printer_names_to_nozzle_size(const PresetBundle &bundle)
+{
+    std::map<std::string, int> out;
+    const std::string model = bundle.printers.get_edited_preset().config.opt_string("printer_model");
+    if (model.empty())
+        return out;
+    for (auto it = bundle.printers.begin(); it != bundle.printers.end(); ++it) {
+        if (it->config.opt_string("printer_model") != model)
+            continue;
+        const double size = string_to_double_decimal_point(it->config.opt_string("printer_variant"));
+        if (size > EPSILON)
+            out[it->name] = nozzle_size_key(size);
+    }
+    return out;
+}
+
+// The sizes a filament preset was made for, read from its compatible_printers.
+static std::set<int> filament_preset_nozzle_sizes(const Preset &preset, const std::map<std::string, int> &printer_sizes)
+{
+    std::set<int> out;
+    if (const auto *compatible = preset.config.option<ConfigOptionStrings>("compatible_printers"))
+        for (const std::string &name : compatible->values)
+            if (auto it = printer_sizes.find(name); it != printer_sizes.end())
+                out.insert(it->second);
+    return out;
+}
+
+// The preset of this filament (same filament_id) made for `size`, preferring one of the same kind (system or
+// user) as the current preset so a user's edits stay on their own variants. Empty when there is none.
+static std::string filament_preset_for_nozzle_size(const PresetBundle &bundle, const Preset &current, int size,
+                                                   const std::map<std::string, int> &printer_sizes)
+{
+    if (filament_preset_nozzle_sizes(current, printer_sizes).count(size) != 0)
+        return current.name;
+    if (current.filament_id.empty())
+        return {};
+    std::string fallback;
+    for (auto it = bundle.filaments.begin(); it != bundle.filaments.end(); ++it) {
+        if (it->filament_id != current.filament_id || filament_preset_nozzle_sizes(*it, printer_sizes).count(size) == 0)
+            continue;
+        if (it->is_system == current.is_system)
+            return it->name;
+        if (fallback.empty())
+            fallback = it->name;
+    }
+    return fallback;
+}
+
+std::vector<double> PresetBundle::filament_nozzle_size_options(size_t filament_idx) const
+{
+    std::vector<double> out;
+    if (filament_idx >= this->filament_presets.size() || this->is_mixed_filament(filament_idx))
+        return out;
+    const auto    printer_sizes = printer_names_to_nozzle_size(*this);
+    std::set<int> sizes;
+    if (const Preset *current = this->filaments.find_preset(this->filament_presets[filament_idx], false)) {
+        sizes = filament_preset_nozzle_sizes(*current, printer_sizes);
+        if (! current->filament_id.empty())
+            for (auto it = this->filaments.begin(); it != this->filaments.end(); ++it)
+                if (it->filament_id == current->filament_id) {
+                    const std::set<int> more = filament_preset_nozzle_sizes(*it, printer_sizes);
+                    sizes.insert(more.begin(), more.end());
+                }
+    }
+    if (sizes.empty())
+        for (const auto &[name, size] : printer_sizes)
+            sizes.insert(size);
+    if (m_synced_multi_nozzle_rack) {
+        std::set<int> installed;
+        for (double d : this->synced_multi_nozzle_diameters())
+            installed.insert(nozzle_size_key(d));
+        std::set<int> both;
+        std::set_intersection(sizes.begin(), sizes.end(), installed.begin(), installed.end(), std::inserter(both, both.end()));
+        sizes = std::move(both);
+    }
+    for (int size : sizes)
+        out.emplace_back(size / 100.);
+    return out;
+}
+
+std::vector<size_t> PresetBundle::apply_filament_nozzle_size_presets()
+{
+    std::vector<size_t> changed;
+    if (! this->supports_multi_nozzle_diameter_mode())
+        return changed;
+    const auto   printer_sizes = printer_names_to_nozzle_size(*this);
+    const double primary       = string_to_double_decimal_point(this->printers.get_edited_preset().config.opt_string("printer_variant"));
+    if (printer_sizes.empty() || primary <= EPSILON)
+        return changed;
+    const bool mode = this->multi_nozzle_diameter_mode();
+    for (size_t idx = 0; idx < this->filament_presets.size(); ++idx) {
+        if (this->is_mixed_filament(idx))
+            continue;
+        const Preset *current = this->filaments.find_preset(this->filament_presets[idx], false);
+        if (current == nullptr)
+            continue;
+        const double chosen = mode ? this->filament_nozzle_diameter(idx) : 0.;
+        const int    size   = nozzle_size_key(chosen > EPSILON ? chosen : primary);
+        // A filament without presets for this model's sizes (a generic or user filament) keeps its preset.
+        if (filament_preset_nozzle_sizes(*current, printer_sizes).empty())
+            continue;
+        const std::string target = filament_preset_for_nozzle_size(*this, *current, size, printer_sizes);
+        if (target.empty() || target == current->name)
+            continue;
+        this->filament_presets[idx] = target;
+        changed.emplace_back(idx);
+    }
+    if (! changed.empty()) {
+        this->update_compatible(PresetSelectCompatibleType::Never);
+        if (! this->filament_presets.empty() && std::find(changed.begin(), changed.end(), size_t(0)) != changed.end())
+            this->filaments.select_preset_by_name(this->filament_presets.front(), false);
+    }
+    return changed;
+}
+
+std::vector<std::string> PresetBundle::multi_nozzle_extra_compatible_printers() const
+{
+    std::vector<std::string> out;
+    if (! this->multi_nozzle_diameter_mode())
+        return out;
+    std::set<int> chosen;
+    for (size_t idx = 0; idx < this->filament_presets.size(); ++idx)
+        if (const double d = this->filament_nozzle_diameter(idx); d > EPSILON)
+            chosen.insert(nozzle_size_key(d));
+    if (chosen.empty())
+        return out;
+    for (const auto &[name, size] : printer_names_to_nozzle_size(*this))
+        if (chosen.count(size) != 0)
+            out.emplace_back(name);
+    return out;
+}
+
+void PresetBundle::update_multi_nozzle_rack()
+{
+    auto clear_rack = [this]() {
+        // The ConfigDef defaults: an empty per-slot list is ignored by the slicer.
+        this->project_config.set_key_value("extruder_nozzle_count", new ConfigOptionInts{1});
+        this->project_config.set_key_value("extruder_nozzle_diameter", new ConfigOptionFloats());
+        this->project_config.set_key_value("extruder_nozzle_slot", new ConfigOptionInts());
+    };
+    auto write_rack = [this](const MultiNozzleRackSlots &rack) {
+        this->project_config.set_key_value("extruder_nozzle_count", new ConfigOptionInts(rack.counts));
+        this->project_config.set_key_value("extruder_nozzle_diameter", new ConfigOptionFloats(rack.diameters));
+        auto *types = this->project_config.option<ConfigOptionEnumsGeneric>("extruder_nozzle_volume_type", true);
+        types->values = rack.volume_types;
+        this->project_config.set_key_value("extruder_nozzle_slot", new ConfigOptionInts(rack.slots));
+    };
+    if (!this->multi_nozzle_diameter_mode()) {
+        // One-extruder hotend rack (H3C) slicing one nozzle size: keep the rack synced from the printer, so the
+        // sliced file names the real rack slots. ToolOrdering disables the slots that hold another size.
+        if (m_synced_multi_nozzle_rack && is_single_ext_multi_nozzle(this->printers.get_edited_preset().config)) {
+            write_rack(*m_synced_multi_nozzle_rack);
+            return;
+        }
+        clear_rack();
+        return;
+    }
+    std::vector<double> sizes;
+    for (size_t idx = 0; idx < this->filament_presets.size(); ++idx)
+        // A mixed slot prints with its components' hotends and needs none of its own.
+        if (! this->is_mixed_filament(idx))
+            sizes.emplace_back(this->filament_nozzle_diameter(idx));
+    const MultiNozzleRackSlots rack = m_synced_multi_nozzle_rack ? *m_synced_multi_nozzle_rack :
+                                                                   build_multi_nozzle_rack_for_filaments(this->printers.get_edited_preset().config, sizes);
+    if (rack.counts.empty()) {
+        clear_rack();
+        return;
+    }
+    write_rack(rack);
+}
+
+void PresetBundle::set_synced_multi_nozzle_rack(MultiNozzleRackSlots rack)
+{
+    int total = 0;
+    for (int count : rack.counts)
+        total += std::max(0, count);
+    const bool valid = total > 0 && int(rack.volume_types.size()) == total && int(rack.diameters.size()) == total &&
+                       int(rack.slots.size()) == total;
+    if (valid)
+        m_synced_multi_nozzle_rack = std::move(rack);
+    else
+        m_synced_multi_nozzle_rack.reset();
+    this->update_multi_nozzle_rack();
+}
+
+std::vector<double> PresetBundle::synced_multi_nozzle_diameters() const
+{
+    std::vector<double> sizes;
+    if (!m_synced_multi_nozzle_rack)
+        return sizes;
+    for (double d : m_synced_multi_nozzle_rack->diameters)
+        if (d > EPSILON && std::none_of(sizes.begin(), sizes.end(), [d](double s) { return std::abs(s - d) < 0.001; }))
+            sizes.emplace_back(d);
+    std::sort(sizes.begin(), sizes.end());
+    return sizes;
+}
+
 void PresetBundle::update_multi_material_filament_presets(size_t to_delete_filament_id)
 {
     if (printers.get_edited_preset().printer_technology() != ptFFF)
@@ -8910,8 +9189,11 @@ void PresetBundle::update_compatible(PresetSelectCompatibleType select_other_pri
         for (size_t idx = 0; idx < prefered_filament_profiles.size(); ++idx) {
             BOOST_LOG_TRIVIAL(info) << boost::format("prefered filament： %1%") % prefered_filament_profiles[idx];
         }
+        // Multi nozzle diameter: the presets made for the nozzle sizes the filaments are given count as compatible.
+        this->filaments.set_extra_compatible_printers(this->multi_nozzle_extra_compatible_printers());
         this->filaments.update_compatible(printer_preset_with_vendor_profile, &print_preset_with_vendor_profile, select_other_filament_if_incompatible,
             PreferedFilamentsProfileMatch(this->filaments.get_selected_idx() == size_t(-1) ? nullptr : &this->filaments.get_edited_preset(), prefered_filament_profiles));
+        this->filaments.clear_extra_compatible_printers();
         if (select_other_filament_if_incompatible != PresetSelectCompatibleType::Never) {
             // Verify validity of the current filament presets.
             const std::string prefered_filament_profile = prefered_filament_profiles.empty() ? std::string() : prefered_filament_profiles.front();

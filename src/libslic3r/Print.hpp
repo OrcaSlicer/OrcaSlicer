@@ -396,7 +396,9 @@ public:
         float extrusion_width,
         PolysType* overhang_regions,
         float max_bridge_length = scale_(10),
-        bool break_bridge=false);
+        bool break_bridge=false,
+        // Multi nozzle diameter tree support: typed copy of overhang_regions, trimmed the same way.
+        std::vector<std::pair<ExPolygon, int>>* overhang_regions_with_type = nullptr);
 
     // Bounding box is used to align the object infill patterns, and to calculate attractor for the rear seam.
     // The bounding box may not be quite snug.
@@ -552,6 +554,10 @@ public:
 
     // BBS: returns 1-based indices of extruders used to print the first layer wall of objects
     std::vector<int>            object_first_layer_wall_extruders;
+    // Multi nozzle diameter: 1-based wall filament whose extrusion reaches the bed first, and the print_z it is
+    // extruded at. A coarse nozzle prints its bed band only at the band top, so its brim belongs to that layer.
+    int                         object_brim_filament = 0;
+    double                      object_brim_print_z  = 0.;
 
     // SoftFever
     size_t get_id() const { return m_id; }
@@ -658,6 +664,9 @@ private:
     void clip_fill_surfaces();
     void discover_horizontal_shells();
     void combine_infill();
+    // Multi nozzle diameter adaptive layer height.
+    void compute_adaptive_merge_groups();
+    void combine_adaptive_infill();
     void _generate_support_material();
     FillAdaptive::RegionOctrees prepare_adaptive_infill_data(
         const std::vector<std::pair<const Surface*, const Layer*>>& surfaces_w_layer) const;
@@ -1128,11 +1137,19 @@ public:
     double              skirt_first_layer_height() const;
     Flow                brim_flow() const;
     Flow                skirt_flow() const;
+    // Multi nozzle diameter: the brim of one object, on the nozzle of its brim filament and as tall as the band
+    // it lies under (PrintObject::object_brim_print_z). Otherwise brim_flow().
+    Flow                brim_flow(const PrintObject &object) const;
+    // Multi nozzle diameter: skirt_flow() on the nozzle of a 1-based filament. Otherwise skirt_flow().
+    Flow                skirt_flow_for_filament(unsigned int filament_id) const;
 
     std::vector<unsigned int> object_extruders() const;
     std::vector<unsigned int> support_material_extruders() const;
     std::vector<unsigned int> extruders(bool conside_custom_gcode = false) const;
     double              max_allowed_layer_height() const;
+    // Multi nozzle diameter mode with filaments that need adaptive layer merging: more than one nozzle
+    // diameter in use, or one coarser than the layer grid's anchor nozzle.
+    bool                uses_multiple_nozzle_diameters() const;
     bool                has_support_material() const;
     // Make sure the background processing has no access to this model_object during this call!
     void                auto_assign_extruders(ModelObject* model_object) const;

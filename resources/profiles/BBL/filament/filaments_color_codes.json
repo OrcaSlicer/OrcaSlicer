@@ -7653,7 +7653,439 @@
             "fila_color": [
                 "#bce194FF"
             ]
+        },
+        {
+            "fila_color_code": "PP001",
+            "fila_id": "OFAC57mK",
+            "fila_color_type": "单色",
+            "fila_type": "PETG",
+            "fila_color_name": {
+                "de": "Black",
+                "sv": "Black",
+                "pt": "Black",
+                "ko": "Black",
+                "ja": "Black",
+                "en": "Black",
+                "it": "Black",
+                "fr": "Black",
+                "hu": "Black",
+                "zh": "Black",
+                "nl": "Black",
+                "es": "Black"
+            },
+            "color_code": "P01",
+            "fila_color": [
+                "#000000FF"
+            ]
+        },
+        {
+            "fila_color_code": "PP002",
+            "fila_id": "OFAC57mK",
+            "fila_color_type": "单色",
+            "fila_type": "PETG",
+            "fila_color_name": {
+                "de": "Desert Tan",
+                "sv": "Desert Tan",
+                "pt": "Desert Tan",
+                "ko": "Desert Tan",
+                "ja": "Desert Tan",
+                "en": "Desert Tan",
+                "it": "Desert Tan",
+                "fr": "Desert Tan",
+                "hu": "Desert Tan",
+                "zh": "Desert Tan",
+                "nl": "Desert Tan",
+                "es": "Desert Tan"
+            },
+            "color_code": "P02",
+            "fila_color": [
+                "#E0DABBFF"
+            ]
+        },
+        {
+            "fila_color_code": "PP003",
+            "fila_id": "OFAC57mK",
+            "fila_color_type": "单色",
+            "fila_type": "PETG",
+            "fila_color_name": {
+                "de": "Green",
+                "sv": "Green",
+                "pt": "Green",
+                "ko": "Green",
+                "ja": "Green",
+                "en": "Green",
+                "it": "Green",
+                "fr": "Green",
+                "hu": "Green",
+                "zh": "Green",
+                "nl": "Green",
+                "es": "Green"
+            },
+            "color_code": "P03",
+            "fila_color": [
+                "#089A45FF"
+            ]
+        },
+        {
+            "fila_color_code": "PP004",
+            "fila_id": "OFAC57mK",
+            "fila_color_type": "单色",
+            "fila_type": "PETG",
+            "fila_color_name": {
+                "de": "Light Grey",
+                "sv": "Light Grey",
+                "pt": "Light Grey",
+                "ko": "Light Grey",
+                "ja": "Light Grey",
+                "en": "Light Grey",
+                "it": "Light Grey",
+                "fr": "Light Grey",
+                "hu": "Light Grey",
+                "zh": "Light Grey",
+                "nl": "Light Grey",
+                "es": "Light Grey"
+            },
+            "color_code": "P04",
+            "fila_color": [
+                "#C5C5BFFF"
+            ]
+        },
+        {
+            "fila_color_code": "PP005",
+            "fila_id": "OFAC57mK",
+            "fila_color_type": "单色",
+            "fila_type": "PETG",
+            "fila_color_name": {
+                "de": "Natural",
+                "sv": "Natural",
+                "pt": "Natural",
+                "ko": "Natural",
+                "ja": "Natural",
+                "en": "Natural",
+                "it": "Natural",
+                "fr": "Natural",
+                "hu": "Natural",
+                "zh": "Natural",
+                "nl": "Natural",
+                "es": "Natural"
+            },
+            "color_code": "P05",
+            "fila_color": [
+                "#D9D8DEFF"
+            ]
+        },
+        {
+            "fila_color_code": "PP006",
+            "fila_id": "OFAC57mK",
+            "fila_color_type": "单色",
+            "fila_type": "PETG",
+            "fila_color_name": {
+                "de": "Orange",
+                "sv": "Orange",
+                "pt": "Orange",
+                "ko": "Orange",
+                "ja": "Orange",
+                "en": "Orange",
+                "it": "Orange",
+                "fr": "Orange",
+                "hu": "Orange",
+                "zh": "Orange",
+                "nl": "Orange",
+                "es": "Orange"
+            },
+            "color_code": "P06",
+            "fila_color": [
+                "#FF5F2EFF"
+            ]
+        },
+        {
+            "fila_color_code": "PP007",
+            "fila_id": "OFAC57mK",
+            "fila_color_type": "单色",
+            "fila_type": "PETG",
+            "fila_color_name": {
+                "de": "PUSCH Green",
+                "sv": "PUSCH Green",
+                "pt": "PUSCH Green",
+                "ko": "PUSCH Green",
+                "ja": "PUSCH Green",
+                "en": "PUSCH Green",
+                "it": "PUSCH Green",
+                "fr": "PUSCH Green",
+                "hu": "PUSCH Green",
+                "zh": "PUSCH Green",
+                "nl": "PUSCH Green",
+                "es": "PUSCH Green"
+            },
+            "color_code": "P07",
+            "fila_color": [
+                "#2A4552FF"
+            ]
+        },
+        {
+            "fila_color_code": "PP008",
+            "fila_id": "OFAC57mK",
+            "fila_color_type": "单色",
+            "fila_type": "PETG",
+            "fila_color_name": {
+                "de": "PWalt Yellow",
+                "sv": "PWalt Yellow",
+                "pt": "PWalt Yellow",
+                "ko": "PWalt Yellow",
+                "ja": "PWalt Yellow",
+                "en": "PWalt Yellow",
+                "it": "PWalt Yellow",
+                "fr": "PWalt Yellow",
+                "hu": "PWalt Yellow",
+                "zh": "PWalt Yellow",
+                "nl": "PWalt Yellow",
+                "es": "PWalt Yellow"
+            },
+            "color_code": "P08",
+            "fila_color": [
+                "#FFB031FF"
+            ]
+        },
+        {
+            "fila_color_code": "PP009",
+            "fila_id": "OFAC57mK",
+            "fila_color_type": "单色",
+            "fila_type": "PETG",
+            "fila_color_name": {
+                "de": "Red",
+                "sv": "Red",
+                "pt": "Red",
+                "ko": "Red",
+                "ja": "Red",
+                "en": "Red",
+                "it": "Red",
+                "fr": "Red",
+                "hu": "Red",
+                "zh": "Red",
+                "nl": "Red",
+                "es": "Red"
+            },
+            "color_code": "P09",
+            "fila_color": [
+                "#E60000FF"
+            ]
+        },
+        {
+            "fila_color_code": "PP010",
+            "fila_id": "OFAC57mK",
+            "fila_color_type": "单色",
+            "fila_type": "PETG",
+            "fila_color_name": {
+                "de": "Rust",
+                "sv": "Rust",
+                "pt": "Rust",
+                "ko": "Rust",
+                "ja": "Rust",
+                "en": "Rust",
+                "it": "Rust",
+                "fr": "Rust",
+                "hu": "Rust",
+                "zh": "Rust",
+                "nl": "Rust",
+                "es": "Rust"
+            },
+            "color_code": "P10",
+            "fila_color": [
+                "#A54830FF"
+            ]
+        },
+        {
+            "fila_color_code": "PP011",
+            "fila_id": "OFAC57mK",
+            "fila_color_type": "单色",
+            "fila_type": "PETG",
+            "fila_color_name": {
+                "de": "Safety Yellow",
+                "sv": "Safety Yellow",
+                "pt": "Safety Yellow",
+                "ko": "Safety Yellow",
+                "ja": "Safety Yellow",
+                "en": "Safety Yellow",
+                "it": "Safety Yellow",
+                "fr": "Safety Yellow",
+                "hu": "Safety Yellow",
+                "zh": "Safety Yellow",
+                "nl": "Safety Yellow",
+                "es": "Safety Yellow"
+            },
+            "color_code": "P11",
+            "fila_color": [
+                "#EEEA44FF"
+            ]
+        },
+        {
+            "fila_color_code": "PP012",
+            "fila_id": "OFAC57mK",
+            "fila_color_type": "单色",
+            "fila_type": "PETG",
+            "fila_color_name": {
+                "de": "Silver Metallic",
+                "sv": "Silver Metallic",
+                "pt": "Silver Metallic",
+                "ko": "Silver Metallic",
+                "ja": "Silver Metallic",
+                "en": "Silver Metallic",
+                "it": "Silver Metallic",
+                "fr": "Silver Metallic",
+                "hu": "Silver Metallic",
+                "zh": "Silver Metallic",
+                "nl": "Silver Metallic",
+                "es": "Silver Metallic"
+            },
+            "color_code": "P12",
+            "fila_color": [
+                "#949597FF"
+            ]
+        },
+        {
+            "fila_color_code": "PP013",
+            "fila_id": "OFAC57mK",
+            "fila_color_type": "单色",
+            "fila_type": "PETG",
+            "fila_color_name": {
+                "de": "Translucent Amber",
+                "sv": "Translucent Amber",
+                "pt": "Translucent Amber",
+                "ko": "Translucent Amber",
+                "ja": "Translucent Amber",
+                "en": "Translucent Amber",
+                "it": "Translucent Amber",
+                "fr": "Translucent Amber",
+                "hu": "Translucent Amber",
+                "zh": "Translucent Amber",
+                "nl": "Translucent Amber",
+                "es": "Translucent Amber"
+            },
+            "color_code": "P13",
+            "fila_color": [
+                "#FF9A1480"
+            ]
+        },
+        {
+            "fila_color_code": "PP014",
+            "fila_id": "OFAC57mK",
+            "fila_color_type": "单色",
+            "fila_type": "PETG",
+            "fila_color_name": {
+                "de": "Translucent Blue",
+                "sv": "Translucent Blue",
+                "pt": "Translucent Blue",
+                "ko": "Translucent Blue",
+                "ja": "Translucent Blue",
+                "en": "Translucent Blue",
+                "it": "Translucent Blue",
+                "fr": "Translucent Blue",
+                "hu": "Translucent Blue",
+                "zh": "Translucent Blue",
+                "nl": "Translucent Blue",
+                "es": "Translucent Blue"
+            },
+            "color_code": "P14",
+            "fila_color": [
+                "#0353BA80"
+            ]
+        },
+        {
+            "fila_color_code": "PP015",
+            "fila_id": "OFAC57mK",
+            "fila_color_type": "单色",
+            "fila_type": "PETG",
+            "fila_color_name": {
+                "de": "Translucent Green",
+                "sv": "Translucent Green",
+                "pt": "Translucent Green",
+                "ko": "Translucent Green",
+                "ja": "Translucent Green",
+                "en": "Translucent Green",
+                "it": "Translucent Green",
+                "fr": "Translucent Green",
+                "hu": "Translucent Green",
+                "zh": "Translucent Green",
+                "nl": "Translucent Green",
+                "es": "Translucent Green"
+            },
+            "color_code": "P15",
+            "fila_color": [
+                "#00A59480"
+            ]
+        },
+        {
+            "fila_color_code": "PP016",
+            "fila_id": "OFAC57mK",
+            "fila_color_type": "单色",
+            "fila_type": "PETG",
+            "fila_color_name": {
+                "de": "Translucent Red",
+                "sv": "Translucent Red",
+                "pt": "Translucent Red",
+                "ko": "Translucent Red",
+                "ja": "Translucent Red",
+                "en": "Translucent Red",
+                "it": "Translucent Red",
+                "fr": "Translucent Red",
+                "hu": "Translucent Red",
+                "zh": "Translucent Red",
+                "nl": "Translucent Red",
+                "es": "Translucent Red"
+            },
+            "color_code": "P16",
+            "fila_color": [
+                "#E6000080"
+            ]
+        },
+        {
+            "fila_color_code": "PP017",
+            "fila_id": "OFAC57mK",
+            "fila_color_type": "单色",
+            "fila_type": "PETG",
+            "fila_color_name": {
+                "de": "Ultra Blue",
+                "sv": "Ultra Blue",
+                "pt": "Ultra Blue",
+                "ko": "Ultra Blue",
+                "ja": "Ultra Blue",
+                "en": "Ultra Blue",
+                "it": "Ultra Blue",
+                "fr": "Ultra Blue",
+                "hu": "Ultra Blue",
+                "zh": "Ultra Blue",
+                "nl": "Ultra Blue",
+                "es": "Ultra Blue"
+            },
+            "color_code": "P17",
+            "fila_color": [
+                "#0022FFFF"
+            ]
+        },
+        {
+            "fila_color_code": "PP018",
+            "fila_id": "OFAC57mK",
+            "fila_color_type": "单色",
+            "fila_type": "PETG",
+            "fila_color_name": {
+                "de": "White",
+                "sv": "White",
+                "pt": "White",
+                "ko": "White",
+                "ja": "White",
+                "en": "White",
+                "it": "White",
+                "fr": "White",
+                "hu": "White",
+                "zh": "White",
+                "nl": "White",
+                "es": "White"
+            },
+            "color_code": "P18",
+            "fila_color": [
+                "#FFFFFFFF"
+            ]
         }
     ],
-    "total": 318
+    "total": 336
 }

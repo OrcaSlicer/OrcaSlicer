@@ -7,6 +7,7 @@
 #include "Point.hpp"
 #include "Polygon.hpp"
 #include "Print.hpp"
+#include "SupportRecommendedParams.hpp"
 #include "BeltTransform.hpp"
 #include "FilamentMixer.hpp"
 #include "Slicing.hpp"
@@ -1354,6 +1355,102 @@ void Print::update_shrinkage_compensation(size_t num_extruders, std::vector<int>
         set_compensation(extruders.front());
 }
 
+// Multi nozzle diameter: the filaments an object prints with (parts, painted regions, modifiers, layer ranges).
+// The support gap is stored per object, so each object is classified on its own.
+static std::vector<SupportMaterialProperties> collect_model_filament_materials(const ModelObject &model_object, const DynamicPrintConfig &full_config)
+{
+    std::set<int> filament_ids;
+    auto collect_explicit_filaments = [&filament_ids](const auto &config) {
+        for (const char *key : { "extruder", "wall_filament", "sparse_infill_filament", "solid_infill_filament" })
+            if (config.has(key))
+                if (const int filament_id = config.option(key)->getInt(); filament_id > 0)
+                    filament_ids.insert(filament_id);
+    };
+    const int object_extruder = model_object.config.has("extruder") ? model_object.config.option("extruder")->getInt() : 0;
+    for (const ModelVolume *mv : model_object.volumes) {
+        if (mv == nullptr)
+            continue;
+        if (mv->is_model_part()) {
+            for (int filament_id : mv->get_extruders())
+                if (filament_id > 0)
+                    filament_ids.insert(filament_id);
+            if (mv->extruder_id() <= 0)
+                filament_ids.insert(std::max(1, object_extruder));
+        } else if (mv->is_modifier())
+            collect_explicit_filaments(mv->config);
+    }
+    collect_explicit_filaments(model_object.config);
+    for (const auto &layer_range : model_object.layer_config_ranges)
+        collect_explicit_filaments(layer_range.second);
+
+    const auto *types   = full_config.option<ConfigOptionStrings>("filament_type");
+    const auto *names   = full_config.option<ConfigOptionStrings>("filament_settings_id");
+    const auto *soluble = full_config.option<ConfigOptionBools>("filament_soluble");
+    const auto *support = full_config.option<ConfigOptionBools>("filament_is_support");
+    std::vector<SupportMaterialProperties> out;
+    for (int filament_id : filament_ids) {
+        const size_t idx = size_t(filament_id - 1);
+        SupportMaterialProperties material;
+        if (types != nullptr && idx < types->values.size())
+            material.type = types->values[idx];
+        if (names != nullptr && idx < names->values.size())
+            material.name = support_recommended_material_name(names->values[idx]);
+        if (soluble != nullptr && idx < soluble->values.size())
+            material.soluble = soluble->values[idx];
+        if (support != nullptr && idx < support->values.size())
+            material.support = support->values[idx];
+        // Unknown materials stay in: they must fail the name and type rules rather than be left out.
+        out.emplace_back(std::move(material));
+    }
+    return out;
+}
+
+struct MultiNozzleSupportCombo
+{
+    bool zero_top    { false };
+    bool zero_bottom { false };
+};
+
+// Whether the support interface filament and every filament of the object form a zero-gap pair. Without top
+// interface layers or an explicit interface filament there is no contact material to classify.
+static MultiNozzleSupportCombo multi_nozzle_support_combo(const DynamicPrintConfig &full_config, const PrintObjectConfig &object_config,
+                                                          const ModelObject &model_object)
+{
+    MultiNozzleSupportCombo combo;
+    const int interface = object_config.support_interface_filament.value;
+    if (object_config.support_interface_top_layers.value <= 0 || interface <= 0)
+        return combo;
+    const std::vector<SupportMaterialProperties> model_materials = collect_model_filament_materials(model_object, full_config);
+    if (model_materials.empty())
+        return combo;
+
+    const auto *types   = full_config.option<ConfigOptionStrings>("filament_type");
+    const auto *names   = full_config.option<ConfigOptionStrings>("filament_settings_id");
+    const auto *soluble = full_config.option<ConfigOptionBools>("filament_soluble");
+    const auto *support = full_config.option<ConfigOptionBools>("filament_is_support");
+    auto string_at = [](const ConfigOptionStrings *opt, int id) {
+        return opt != nullptr && id > 0 && size_t(id) <= opt->values.size() ? opt->values[id - 1] : std::string();
+    };
+    auto bool_at = [](const ConfigOptionBools *opt, int id) {
+        return opt != nullptr && id > 0 && size_t(id) <= opt->values.size() && opt->values[id - 1];
+    };
+    const SupportMaterialProperties interface_material { support_recommended_material_name(string_at(names, interface)),
+                                                         string_at(types, interface), bool_at(soluble, interface), bool_at(support, interface) };
+    const auto       *printer_model_opt = full_config.option<ConfigOptionString>("printer_model");
+    const std::string printer_model     = printer_model_opt != nullptr ? printer_model_opt->value : std::string();
+
+    combo.zero_top    = true;
+    combo.zero_bottom = true;
+    for (const SupportMaterialProperties &material : model_materials) {
+        const SupportMaterialCombination result = evaluate_support_material_combination(interface_material, material, printer_model);
+        combo.zero_top    &= result.zero_top;
+        combo.zero_bottom &= result.zero_bottom;
+        if (! combo.zero_top && ! combo.zero_bottom)
+            break;
+    }
+    return combo;
+}
+
 Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_config, bool extruder_applied)
 {
 #ifdef _DEBUG
@@ -1555,6 +1652,12 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
     // for any multi-extruder printer and permanently invalidate fresh slice results.
     print_diff.erase(std::remove(print_diff.begin(), print_diff.end(), "filament_map_2"), print_diff.end());
     t_config_option_keys full_config_diff = full_print_config_diffs(m_full_print_config, new_full_config, this->m_plate_index);
+    // Multi nozzle diameter: multi_nozzle_diameter_mode is project-only and not part of the static PrintConfig, so
+    // print_config_diffs() cannot see it. Once an old full config exists, only an actual mode transition
+    // invalidates slicing. Ported from BambuStudio.
+    if (m_full_print_config.option("multi_nozzle_diameter_mode") != nullptr &&
+        multi_nozzle_diameter_mode_enabled(m_full_print_config) != multi_nozzle_diameter_mode_enabled(new_full_config))
+        print_diff.emplace_back("multi_nozzle_diameter_mode");
     // Collect changes to object and region configs.
     t_config_option_keys object_diff      = m_default_object_config.diff(new_full_config);
     t_config_option_keys region_diff      = m_default_region_config.diff(new_full_config);
@@ -2327,6 +2430,40 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
         m_ori_full_print_config.apply_only(new_full_config, new_changed_keys, true);
         m_full_print_config = std::move(new_full_config);
         update_filament_self_index_cache();
+    }
+
+    // Multi nozzle diameter: the support gaps follow the support nozzle (0.1 on a 0.2 nozzle, 0.2 on 0.4 to 0.8),
+    // except where the support interface material and every material of the object form a pair that prints with
+    // a zero gap (soluble, dedicated support material, PETG on PLA and the like, or a recommended combination
+    // from support_recommended_params.json for this printer); there the gap is zero. A zero gap in the preset
+    // stays zero. The tuned values are recomputed from the untuned object config on every apply, so turning the
+    // mode off restores them and an unchanged result invalidates nothing. Ported from BambuStudio.
+    // Outside the mode this only runs on the apply that turns it off, so normal slicing never touches these values.
+    const bool multi_diameter_retune = multi_nozzle_diameter_mode_enabled(m_full_print_config) ||
+        std::find(print_diff.begin(), print_diff.end(), "multi_nozzle_diameter_mode") != print_diff.end();
+    for (PrintObject *object : multi_diameter_retune ? m_objects : PrintObjectPtrs()) {
+        const PrintObjectConfig base = PrintObject::object_config_from_model_object(m_default_object_config, *object->model_object(), num_extruders, print_variant_index);
+        PrintObjectConfig       tuned = object->config();
+        tuned.support_top_z_distance.value    = base.support_top_z_distance.value;
+        tuned.support_bottom_z_distance.value = base.support_bottom_z_distance.value;
+        if (multi_nozzle_diameter_mode_enabled(m_full_print_config)) {
+            const int    support_filament = base.support_interface_filament.value > 0 ? base.support_interface_filament.value : base.support_filament.value;
+            const double nozzle_diameter  = nozzle_diameter_for_filament(m_config, support_filament, false);
+            const MultiNozzleSupportCombo combo = multi_nozzle_support_combo(m_full_print_config, base, *object->model_object());
+            if (combo.zero_top)
+                tuned.support_top_z_distance.value = 0.;
+            else if (tuned.support_top_z_distance.value > EPSILON)
+                tuned.support_top_z_distance.value = multi_nozzle_support_z_distance(nozzle_diameter, tuned.support_top_z_distance.value);
+            if (combo.zero_bottom)
+                tuned.support_bottom_z_distance.value = 0.;
+            else if (tuned.support_bottom_z_distance.value > EPSILON)
+                tuned.support_bottom_z_distance.value = multi_nozzle_support_z_distance(nozzle_diameter, tuned.support_bottom_z_distance.value);
+        }
+        const t_config_option_keys diff = object->config().diff(tuned);
+        if (! diff.empty()) {
+            update_apply_status(object->invalidate_state_by_config_options(object->config(), tuned, diff));
+            object->config_apply_only(tuned, diff, true);
+        }
     }
 
     // Update SlicingParameters for each object where the SlicingParameters is not valid.

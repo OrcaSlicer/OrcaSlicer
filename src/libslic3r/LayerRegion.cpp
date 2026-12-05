@@ -107,10 +107,20 @@ void LayerRegion::slices_to_fill_surfaces_clipped()
     }
 }
 
-void LayerRegion::make_perimeters(const SurfaceCollection &slices, const LayerRegionPtrs &compatible_regions, SurfaceCollection* fill_surfaces, ExPolygons* fill_no_overlap)
+void LayerRegion::make_perimeters(const SurfaceCollection &slices, const LayerRegionPtrs &compatible_regions, SurfaceCollection* fill_surfaces, ExPolygons* fill_no_overlap,
+                                  double perimeter_layer_height, bool clear_outputs, const ExPolygons *lower_slices_override,
+                                  const ExPolygons *upper_slices_override, bool fill_only, bool starts_at_object_base)
 {
-    this->perimeters.clear();
-    this->thin_fills.clear();
+    if (clear_outputs && !fill_only) {
+        this->perimeters.clear();
+        this->thin_fills.clear();
+    }
+    ExtrusionEntityCollection discarded_perimeters;
+    ExtrusionEntityCollection discarded_thin_fills;
+    // Multi nozzle diameter: a merged band is printed at the height of the whole band, so its walls and
+    // their flow use that height. 0 means the physical layer height.
+    const double wall_layer_height  = perimeter_layer_height > 0. ? perimeter_layer_height : this->layer()->height;
+    const bool   first_object_layer = this->layer()->id() == 0 || starts_at_object_base;
 
     const PrintConfig       &print_config  = this->layer()->object()->print()->config();
     const PrintRegionConfig &region_config = this->region().config();
@@ -131,9 +141,9 @@ void LayerRegion::make_perimeters(const SurfaceCollection &slices, const LayerRe
         // input:
         &slices,
         &compatible_regions,
-        this->layer()->height,
+        wall_layer_height,
         this->layer()->slice_z,
-        this->flow(frPerimeter),
+        this->region().flow(*this->layer()->object(), frPerimeter, wall_layer_height, first_object_layer),
         &region_config,
         &this->layer()->object()->config(),
         &print_config,
@@ -141,28 +151,46 @@ void LayerRegion::make_perimeters(const SurfaceCollection &slices, const LayerRe
         model_rotation_rad,
         
         // output:
-        &this->perimeters,
-        &this->thin_fills,
+        fill_only ? &discarded_perimeters : &this->perimeters,
+        fill_only ? &discarded_thin_fills : &this->thin_fills,
         fill_surfaces,
         //BBS
         fill_no_overlap
     );
     
-    if (this->layer()->upper_layer != NULL)
+    if (upper_slices_override != nullptr)
+        g.upper_slices = upper_slices_override;
+    else if (this->layer()->upper_layer != NULL)
         g.upper_slices = &this->layer()->upper_layer->lslices;
 
     int region_id = this->region().print_object_region_id();
     if (this->layer()->upper_layer != NULL)
         g.upper_slices_same_region = &this->layer()->upper_layer->get_region(region_id)->slices;
 
-    g.layer_id              = (int)this->layer()->id();
-    g.ext_perimeter_flow    = this->flow(frExternalPerimeter);
-    g.overhang_flow         = this->bridging_flow(frPerimeter, object_config.thick_bridges);
-    g.solid_infill_flow     = this->flow(frSolidInfill);
+    // A merged band anchored at the object base is printed as the first object layer: the layers below its group
+    // top are inside the band, so overhang detection and the first-layer wall rules apply as on layer 0.
+    g.layer_id              = starts_at_object_base ? int(object_config.raft_layers.value) : (int)this->layer()->id();
+    // Multi nozzle diameter: per-size wall count of the wall nozzle (2 walls on 0.4 to 0.8, 4 on 0.2).
+    if (multi_nozzle_diameter_mode_enabled(this->layer()->object()->print()->full_print_config()) && region_config.wall_loops.value > 0)
+        g.wall_loops_override = multi_nozzle_wall_loops(
+            nozzle_diameter_for_filament(print_config, region_config.outer_wall_filament_id.value, false), region_config.wall_loops.value);
+    auto wall_flow = [&](FlowRole role) {
+        return this->region().flow(*this->layer()->object(), role, wall_layer_height, first_object_layer);
+    };
+    g.ext_perimeter_flow    = wall_flow(frExternalPerimeter);
+    // A merged overhang wall is the only extrusion filling its Z span, so it needs the merged height too.
+    g.overhang_flow         = wall_layer_height > this->layer()->height + EPSILON ?
+        wall_flow(frPerimeter).with_flow_ratio(region_config.bridge_flow) :
+        this->bridging_flow(frPerimeter, object_config.thick_bridges);
+    g.solid_infill_flow     = wall_flow(frSolidInfill);
 
     // Cumulative sum of polygons over all the regions, less what the lower layer could not print.
+    // A merged band anchored at the object base stands on the bed, like layer 0.
     ExPolygons lower_slices;
-    if (this->layer()->lower_layer != nullptr) {
+    if (lower_slices_override != nullptr) {
+        lower_slices   = g.printable_slices(*lower_slices_override);
+        g.lower_slices = &lower_slices;
+    } else if (this->layer()->lower_layer != nullptr && !first_object_layer) {
         lower_slices   = g.printable_slices(this->layer()->lower_layer->lslices);
         g.lower_slices = &lower_slices;
     }

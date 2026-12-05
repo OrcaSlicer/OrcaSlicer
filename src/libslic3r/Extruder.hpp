@@ -65,7 +65,11 @@ public:
     // Share-aware retracted-length readers (for extruders shared between filaments), consumed by GCodeWriter::get_extruder_retracted_length.
     bool   is_share_extruder() const { return m_share_extruder; }
     double get_single_retracted_length() const { return m_retracted; }
-    double get_share_retracted_length() const { return m_share_retracted[extruder_id()]; }
+    double get_share_retracted_length() const { return share_retracted(retracted_slot_id()); }
+    // Slot holding this filament's shared retraction state: its hotend on handle_hotend_as_extruder
+    // machines (H3C), otherwise its extruder.
+    unsigned int retracted_slot_id() const;
+    static double &share_retracted(unsigned int slot);
     // Setters for the PlaceholderParser.
     // Set current extruder position. Only applicable with absolute extruder addressing.
     void   set_position(double e) { m_E = e; }

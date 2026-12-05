@@ -1,9 +1,11 @@
 #include "MultiNozzleUtils.hpp"
+#include "LocalesUtils.hpp"
 #include "PrintConfig.hpp"
 #include "Config.hpp"
 #include "Utils.hpp"
 #include "ProjectTask.hpp" // Slic3r::FilamentInfo (StaticNozzleGroupResult / load_nozzle_infos_with_compatibility)
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <exception>
 #include <iomanip>
@@ -22,6 +24,97 @@
 
 namespace Slic3r { namespace MultiNozzleUtils {
 // ==================== tool function implementations ====================
+std::vector<NozzleInfo> build_nozzle_list_from_extruder_nozzles(const PrintConfig &print_config)
+{
+    std::vector<NozzleInfo> ret;
+
+    const std::vector<int>    &counts = print_config.extruder_nozzle_count.values;
+    const std::vector<int>    &vtypes = print_config.extruder_nozzle_volume_type.values;
+    const std::vector<double> &diams  = print_config.extruder_nozzle_diameter.values;
+    const std::vector<int>    &slots  = print_config.extruder_nozzle_slot.values;
+    if (counts.empty())
+        return ret;
+
+    int total = 0;
+    for (int c : counts)
+        total += std::max(0, c);
+    // The flat volume-type list must cover exactly the summed nozzle count.
+    if (total <= 0 || int(vtypes.size()) != total)
+        return ret;
+
+    const bool has_per_slot_diameter = int(diams.size()) == total;
+    const bool has_slot_id           = int(slots.size()) == total;
+    // Orca: the per-slot keys default to a one-nozzle rack, which every printer would match. Use them
+    // only when a project or a printer sync actually wrote them.
+    if (!has_slot_id && !(has_per_slot_diameter && total >= 2))
+        return ret;
+
+    const bool single_ext_multi_nozzle = is_single_ext_multi_nozzle(print_config);
+
+    // The list spans every physical slot, so group_id == index == physical slot.
+    int list_size = total;
+    if (has_slot_id)
+        for (int s : slots)
+            list_size = std::max(list_size, s + 1);
+
+    const std::vector<double> &extruder_diameters = print_config.nozzle_diameter.values;
+    const std::string default_diameter = extruder_diameters.empty() ? std::string() : format_diameter_to_str(extruder_diameters.front());
+
+    // Empty placeholders first, so filament_nozzle_map values index the list directly.
+    ret.resize(size_t(list_size));
+    for (int i = 0; i < list_size; ++i) {
+        ret[i].diameter    = default_diameter;
+        ret[i].volume_type = nvtStandard;
+        ret[i].group_id    = i;
+        ret[i].extruder_id = 0;
+        ret[i].installed   = false;
+    }
+
+    int    dense = 0;
+    size_t vi    = 0;
+    for (size_t e = 0; e < counts.size(); ++e) {
+        const std::string ext_diameter = e < extruder_diameters.size() ? format_diameter_to_str(extruder_diameters[e]) : default_diameter;
+        for (int s = 0; s < counts[e]; ++s, ++vi, ++dense) {
+            const int idx = has_slot_id ? slots[vi] : dense;
+            if (idx < 0 || idx >= list_size)
+                return {}; // inconsistent slot id: the caller falls back
+            NozzleInfo &info = ret[size_t(idx)];
+            info.diameter    = has_per_slot_diameter ? format_diameter_to_str(diams[vi]) : ext_diameter;
+            info.volume_type = NozzleVolumeType(vtypes[vi]);
+            info.group_id    = idx;
+            info.extruder_id = single_ext_multi_nozzle ? 0 : int(e);
+            info.installed   = true;
+        }
+    }
+    return ret;
+}
+
+std::vector<double> missing_rack_nozzle_diameters(const PrintConfig &print_config, const std::vector<unsigned int> &filament_ids)
+{
+    std::vector<double> missing;
+    const std::vector<NozzleInfo> rack = build_nozzle_list_from_extruder_nozzles(print_config);
+    std::vector<double> installed;
+    for (const NozzleInfo &nozzle : rack)
+        if (nozzle.installed)
+            installed.emplace_back(string_to_double_decimal_point(nozzle.diameter));
+    // Without a per-slot rack every hotend has the printer's nozzle size, so other sizes are missing.
+    if (rack.empty())
+        installed.assign(print_config.nozzle_diameter.values.begin(), print_config.nozzle_diameter.values.end());
+    const std::vector<std::string> &selected = print_config.filament_diameter_map.values;
+    for (unsigned int filament_id : filament_ids) {
+        if (filament_id >= selected.size() || selected[filament_id].empty() || selected[filament_id].find(';') != std::string::npos)
+            continue;
+        const double wanted = string_to_double_decimal_point(selected[filament_id]);
+        if (wanted <= 0.)
+            continue;
+        const auto near = [wanted](double d) { return std::abs(d - wanted) < 0.001; };
+        if (std::none_of(installed.begin(), installed.end(), near) && std::none_of(missing.begin(), missing.end(), near))
+            missing.emplace_back(wanted);
+    }
+    std::sort(missing.begin(), missing.end());
+    return missing;
+}
+
 std::vector<NozzleInfo> build_nozzle_list(std::vector<NozzleGroupInfo> nozzle_groups)
 {
     std::vector<NozzleInfo> ret;
@@ -241,6 +334,9 @@ bool LayeredNozzleGroupResult::are_filaments_same_extruder(int filament_id1, int
     std::optional<NozzleInfo> nozzle_info2 = get_nozzle_for_filament(filament_id2, layer_id);
 
     if (!nozzle_info1 || !nozzle_info2) return false;
+
+    if (_handle_nozzle_as_extruder)
+        return nozzle_info1->group_id == nozzle_info2->group_id;
 
     return nozzle_info1->extruder_id == nozzle_info2->extruder_id;
 }
