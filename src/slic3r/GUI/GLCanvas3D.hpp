@@ -42,6 +42,7 @@
 #include "SceneCache.hpp"
 #include "SelectionOutline.hpp"
 #include "FrameProfiler.hpp"
+#include "PreviewFrameRateMonitor.hpp"
 #include "IMToolbar.hpp"
 #include "slic3r/GUI/3DBed.hpp"
 #include "libslic3r/Slicing.hpp"
@@ -52,6 +53,7 @@
 #include <wx/event.h>
 #include <utility>
 #include <vector>
+#include <set>
 #include <string>
 #include <wx/string.h>
 
@@ -465,6 +467,7 @@ class GLCanvas3D
             int move_volume_idx{ -1 };
             bool move_requires_threshold{ false };
             Point move_start_threshold_position_2D{ Invalid_2D_Point };
+            Point camera_start_position_2D{ Invalid_2D_Point };
             // Orca: Keep the world-space point selected at the start of a mouse pan.
             std::optional<Vec3d> camera_pan_anchor;
         };
@@ -476,6 +479,7 @@ class GLCanvas3D
         bool ignore_right_up{ false };
         // ORCA a button was pressed on toolbar empty areas, swallow events until it is released
         bool down_on_toolbar{ false };
+        bool menu_armed{ false }; // a right press on the top toolbars, whose release opens their menu
 
         // Orca: The screen-space start and world-space anchor describe the same pan session.
         // Invalidating one must invalidate the other so a new drag cannot reuse stale depth.
@@ -485,13 +489,21 @@ class GLCanvas3D
         }
         void set_start_position_3D_as_invalid() { drag.start_position_3D = Drag::Invalid_3D_Point; }
         void set_move_start_threshold_position_2D_as_invalid() { drag.move_start_threshold_position_2D = Drag::Invalid_2D_Point; }
+        void set_camera_start_position_2D_as_invalid() { drag.camera_start_position_2D = Drag::Invalid_2D_Point; }
 
         bool is_start_position_2D_defined() const { return (drag.start_position_2D != Drag::Invalid_2D_Point); }
         bool is_start_position_3D_defined() const { return (drag.start_position_3D != Drag::Invalid_3D_Point); }
         bool is_move_start_threshold_position_2D_defined() const { return (drag.move_start_threshold_position_2D != Drag::Invalid_2D_Point); }
-        bool is_move_threshold_met(const Point& mouse_pos) const {
-            return (std::abs(mouse_pos(0) - drag.move_start_threshold_position_2D(0)) > Drag::MoveThresholdPx)
-                || (std::abs(mouse_pos(1) - drag.move_start_threshold_position_2D(1)) > Drag::MoveThresholdPx);
+        static bool is_threshold_met(const Point& mouse_pos, const Point& start_pos) {
+            return (std::abs(mouse_pos(0) - start_pos(0)) > Drag::MoveThresholdPx)
+                || (std::abs(mouse_pos(1) - start_pos(1)) > Drag::MoveThresholdPx);
+        }
+        bool is_move_threshold_met(const Point& mouse_pos) const { return is_threshold_met(mouse_pos, drag.move_start_threshold_position_2D); }
+        // Pointer jitter during a plain click must not read as a camera drag, or it silently cancels
+        // the context menu. An undefined start position means the drag began elsewhere: assume a drag.
+        bool is_camera_drag_threshold_met(const Point& mouse_pos) const {
+            return drag.camera_start_position_2D == Drag::Invalid_2D_Point
+                || is_threshold_met(mouse_pos, drag.camera_start_position_2D);
         }
     };
 
@@ -787,7 +799,9 @@ private:
     mutable IMReturnToolbar m_return_toolbar;
     mutable Vec2i32 m_canvas_toolbar_pos = {140, 5};
     mutable float m_sc{1};
-    mutable float m_paint_toolbar_width;
+    mutable float m_return_toolbar_right{0.f};
+    // Filament bar: the cursor is still where a scroll arrow was when it hid, {left, right}.
+    mutable std::array<bool, 2> m_paint_toolbar_arrow_held{false, false};
     bool m_collapse_toolbar_enabled{true};
     // The collapse button of a sidebar other than Prepare's, from set_collapse_toolbar().
     GLToolbar*                    m_collapse_toolbar{nullptr};
@@ -904,6 +918,13 @@ private:
     std::chrono::time_point<std::chrono::steady_clock> m_preview_interaction_until{};
     // whether the frame that restores the toolpaths once that time is up is still owed
     bool m_preview_settle_pending{ false };
+    // whether this frame is drawn while the user moves the preview (a drag or a wheel step's settle time)
+    bool m_preview_interacting{ false };
+    // watches those frames for a preview too slow to move in its current drag mode
+    PreviewFrameRateMonitor m_preview_frame_monitor;
+    // the drag modes the slow preview notification has offered, each once per run; static, so that
+    // rebuilding the GUI does not reset them
+    inline static std::set<std::string> s_preview_slow_hints_shown;
 
     //BBS:add plate related logic
     mutable std::vector<int> m_hover_volume_idxs;
@@ -1281,8 +1302,11 @@ public:
     int get_main_toolbar_width() const { return m_main_toolbar.get_width(); }
     float get_assemble_view_toolbar_width() const { return m_assemble_view_toolbar.get_width(); }
     float get_assemble_view_toolbar_height() const { return m_assemble_view_toolbar.get_height(); }
-    float get_assembly_paint_toolbar_width() const { return m_paint_toolbar_width; }
-    float get_separator_toolbar_width() const { return m_separator_toolbar.get_width(); }
+    float get_assemble_view_toolbar_margin() const { return m_assemble_view_toolbar.get_scaled_icon_size() * .2f; }
+    // Left edge, in pixels, of the gizmo bar in the assemble view: right aligned, inside the collapse button.
+    float get_assemble_view_gizmos_left() const;
+    // Half the separator toolbar follows each bar that shows icons: left the main toolbar, right the gizmo bar.
+    float get_separator_toolbar_width(bool left) const;
     float get_separator_toolbar_height() const { return m_separator_toolbar.get_height(); }
     bool  is_collapse_toolbar_on_left() const;
     float get_collapse_toolbar_width() const;
@@ -1434,10 +1458,17 @@ public:
     // Runs the Plater/Preview shortcut bound to chord, swallowing auto-repeats of one-shot
     // shortcuts; false when nothing is bound.
     bool handle_shortcut(const KeyChord& chord);
+    // handle_shortcut() for a key press another window received; repeat says whether it was an auto-repeat.
+    bool handle_forwarded_shortcut(const KeyChord& chord, bool repeat);
     void apply_selection_move(bool slow, bool camera_space);
     void apply_selection_rotate(double angle_z_rad);
     void finish_selection_edit();
     void update_shortcut_tooltips();
+    // Rebuilds the Prepare canvas's main toolbar and gizmo bar from the saved toolbar layout.
+    void apply_toolbar_layout();
+    void close_toolbar_group_lists();
+    // The stock visibility rule of a toolbar item or gizmo id, ignoring the user's layout.
+    bool is_toolbar_item_available(const std::string& id) const;
     void on_mouse_wheel(wxMouseEvent& evt);
     void on_timer(wxTimerEvent& evt);
     void on_render_timer(wxTimerEvent& evt);
@@ -1542,6 +1573,9 @@ public:
     void msw_rescale() { m_gcode_viewer.invalidate_legend(); }
 
     void request_extra_frame() { m_extra_frame_requested = true; }
+    // Stores what the preview draws while dragging ("off", "solid" or "shell") and applies it to this canvas.
+    // Inside a frame, call it through CallAfter: switching can upload volumes.
+    void apply_preview_reduced_detail_mode(const std::string& mode);
     // whether the user is holding the camera, the navigator, a gizmo, the rectangle selection or a preview slider
     bool is_user_interacting() const;
 
@@ -1552,7 +1586,7 @@ public:
     FrameProfiler& get_frame_profiler() { return m_frame_profiler; }
 
     int get_main_toolbar_item_id(const std::string& name) const { return m_main_toolbar.get_item_id(name); }
-    void force_main_toolbar_left_action(int item_id) { m_main_toolbar.force_left_action(item_id, *this); }
+    void force_main_toolbar_left_action(int item_id);
     void force_main_toolbar_right_action(int item_id) { m_main_toolbar.force_right_action(item_id, *this); }
 
     bool has_toolpaths_to_export() const { return m_gcode_viewer.can_export_toolpaths(); }
@@ -1737,6 +1771,8 @@ private:
     // decides whether the preview draws its reduced set this frame and returns whether what the scene
     // pass draws changed; runs before the cached scene is consulted
     bool _update_preview_interaction();
+    // feeds the render time of a frame drawn while the user moves the preview to the slow preview monitor
+    void _track_preview_frame_time(double frame_ms);
     //BBS: render a plane for assemble
     void _render_plane() const;
     void _render_selection();
@@ -1752,6 +1788,7 @@ private:
     void _render_volumes_for_picking(const Camera& camera) const;
     void _render_current_gizmo() const;
     void _render_gizmos_overlay();
+    void _place_main_toolbar();
     void _render_main_toolbar();
     void _render_imgui_select_plate_toolbar();
     // Prepare: picks the plate to show while the inactive ones are hidden.
