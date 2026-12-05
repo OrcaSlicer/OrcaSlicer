@@ -61,7 +61,6 @@ namespace Slic3r {
 class GCode;
 struct WipeInwardSupport;
 
-namespace CustomGCode{ struct Item; }
 struct PrintInstance;
 class ConstPrintObjectPtrsAdaptor;
 
@@ -534,7 +533,7 @@ protected:
         const Print                             &print,
         const ToolOrdering                      &tool_ordering,
         std::vector<LayerToPrint>                layers_to_print,
-        const size_t                             single_object_idx,
+        const PrintInstance                     &instance,
         GCodeOutputStream                       &output_stream,
         // BBS
         const bool                               prime_extruder = false);
