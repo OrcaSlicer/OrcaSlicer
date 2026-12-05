@@ -107,7 +107,9 @@ create, and models no printer preset uses, are not in the library.
 ## How the files are built and published
 
 `OrcaSlicer_profile_validator --export-library <file>` loads a profiles tree the way the app does
-and writes, for every system printer preset, the filaments the dialog's rule gives it.
+and writes, for every system printer preset, the filaments the dialog's rule gives it. A bundle that
+fails to load stops the export, where the app would skip it, so no file is published without a whole
+bundle's printers or filaments.
 `scripts/profile_library.py` folds that export into the format: a filament fits a model and nozzle
 when any of the model's printer presets on that nozzle accepts it. It then checks that the folded
 file decodes back to exactly the per-model, per-nozzle answers it came from, and checks a stamped

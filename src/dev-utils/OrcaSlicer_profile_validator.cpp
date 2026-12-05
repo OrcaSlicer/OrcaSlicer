@@ -655,7 +655,10 @@ int slice_all_printers(const std::string &vendor, const std::string &outdir)
 // the profiles tree. It loads the presets as the desktop app does, because the library records what
 // the app would load and judges nothing: values are substituted in system presets as the app does
 // (EnableSystemSilent), references to renamed printers are repaired before the printers are installed,
-// and load errors are reported as warnings. It fails only when it cannot produce the file.
+// and problems inside a bundle that loads are reported as warnings. Unlike the app, which skips a
+// bundle that fails to load, validation mode stops the export there: a file without that bundle would
+// lose all of its printers (all of the universal filaments, for OrcaFilamentLibrary), so the channel
+// keeps its last complete file instead. Otherwise it fails only when it cannot produce the file.
 int export_library(const std::string &vendor, const std::string &out_path)
 {
     PresetBundle bundle;
