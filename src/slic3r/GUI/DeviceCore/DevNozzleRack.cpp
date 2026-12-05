@@ -1,5 +1,7 @@
 #include "DevNozzleRack.h"
 #include "DevUtil.h"
+#include "DevFilaSystem.h" // H3C_DATA_LAYER
+#include "slic3r/GUI/DeviceManager.hpp"
 
 #include <wx/event.h>
 #include "slic3r/GUI/DeviceCore/DevNozzleSystem.h"
@@ -103,6 +105,15 @@ void DevNozzleRack::ParseRackInfoV1_0(const nlohmann::json& rack_info)
         BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << ": Invalid rack status: " << m_status << ", reset";
     }
 
+    // H3C_DATA_LAYER: rack type (Bambu Studio DevNozzleRack.cpp ParseRackInfoV1_0)
+    if (rack_info.contains("info")) {
+        m_rack_type = RackType_AB;
+    }
+    if (rack_info.contains("info2") && rack_info["info2"].is_number_integer()) {
+        const int info2 = rack_info["info2"].get<int>();
+        m_rack_type = (RackType) DevUtil::get_flag_bits(info2, 1, 4);
+    }
+
     DevJsonValParser::ParseVal(rack_info, "pos", m_position, RACK_POS_UNKNOWN);
     if (m_position < RACK_POS_UNKNOWN || m_position >= RACK_POS_END)
     {
@@ -110,7 +121,24 @@ void DevNozzleRack::ParseRackInfoV1_0(const nlohmann::json& rack_info)
         BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << ": Invalid rack position: " << m_position << ", reset";
     }
 
-    DevJsonValParser::ParseVal(rack_info, "info", m_cali_status);
+    if (rack_info.contains("info2") && rack_info["info2"].is_number_integer()) {
+        m_cali_status = (RackCaliStatus) DevUtil::get_flag_bits(rack_info["info2"].get<int>(), 0, 1);
+    } else {
+        DevJsonValParser::ParseVal(rack_info, "info", m_cali_status);
+    }
+}
+
+// H3C_DATA_LAYER
+int DevNozzleRack::GetTotalRackNozzleCount() const
+{
+    if (m_rack_type == RackType_AB) {
+        return 6;
+    } else if (IsDirectConnectedRack()) {
+        MachineObject* obj = m_nozzle_system ? m_nozzle_system->GetOwner() : nullptr;
+        int vt_count = obj ? (int) obj->vt_slot.size() : 0;
+        return vt_count > 0 ? vt_count : 9;
+    }
+    return 0;
 }
 
 };
