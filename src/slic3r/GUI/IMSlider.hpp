@@ -152,6 +152,12 @@ public:
     void set_scale(float scale = 1.0);
     // ORCA: expose vertical slider width for right-margin alignment in the preview UI.
     static float vertical_slider_window_width();
+    // The horizontal slider's rail background as drawn on its last render, in screen pixels, so a control
+    // can sit beside it. Both corners are at the origin before the first render.
+    ImVec2 rail_min() const { return m_rail_min; }
+    ImVec2 rail_max() const { return m_rail_max; }
+    // The colour behind the rail, for a control beside it to match.
+    ImU32 rail_background_color() const;
     void on_change_color_mode(bool is_dark);
     void set_menu_enable(bool enable = true) { m_menu_enable = enable; }
 
@@ -200,6 +206,9 @@ private:
 
     // Use those values to disable selection of active extruders
     bool m_is_dark = false;
+
+    ImVec2 m_rail_min{0.0f, 0.0f};
+    ImVec2 m_rail_max{0.0f, 0.0f};
 
     int  m_min_value;
     int  m_max_value;

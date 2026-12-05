@@ -103,6 +103,7 @@ namespace GUI {
 
 class Bed3D;
 class PartPlateList;
+class PathPreviewPlayer;
 #ifdef SLIC3R_CAD
 class DesignSketchTool;   // Design tab: interactive 2D sketch tool
 #endif
@@ -854,6 +855,8 @@ private:
 
     GLVolumeCollection m_volumes;
     GCodeViewer m_gcode_viewer;
+    // The play button beside the moves slider, and the toolpath playback it runs.
+    std::unique_ptr<PathPreviewPlayer> m_path_preview_player;
 
     RenderTimer m_render_timer;
 

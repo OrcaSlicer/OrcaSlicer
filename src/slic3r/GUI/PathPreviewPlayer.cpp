@@ -2,10 +2,16 @@
 
 #include "GCodeViewer.hpp"
 #include "GLCanvas3D.hpp"
+#include "GUI_App.hpp"
+#include "I18N.hpp"
 #include "IMSlider.hpp"
+#include "ImGuiWrapper.hpp"
+
+#include <imgui/imgui.h>
 
 #include <algorithm>
 #include <cmath>
+#include <string>
 
 namespace Slic3r {
 namespace GUI {
@@ -17,6 +23,25 @@ constexpr int TimerIntervalMs = 10;
 // A step longer than this (the app was busy, or a modal dialog was open) is cut down to it, so playback
 // doesn't jump ahead when the app wakes up.
 constexpr double MaxStepSeconds = 0.1;
+
+// The button's size and its gap to the moves slider, relative to the height of the slider's rail.
+constexpr float ButtonToRail = 1.25f;
+constexpr float GapToRail    = 0.4f;
+
+// The moves slider's tooltip look (IMSlider::show_tooltip), so the button's tooltip matches it.
+void slider_tooltip(const std::string& text, float scale)
+{
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {6 * scale, 3 * scale});
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 3 * scale);
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, ImGuiWrapper::COL_WINDOW_BACKGROUND);
+    ImGui::PushStyleColor(ImGuiCol_Border, {0, 0, 0, 0});
+    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.00f, 1.00f, 1.00f, 1.00f));
+    ImGui::BeginTooltip();
+    ImGui::TextUnformatted(text.c_str());
+    ImGui::EndTooltip();
+    ImGui::PopStyleColor(3);
+    ImGui::PopStyleVar(2);
+}
 } // namespace
 
 PathPreviewPlayer::PathPreviewPlayer(GLCanvas3D& canvas) : m_canvas(canvas)
@@ -121,6 +146,74 @@ void PathPreviewPlayer::show(const PathPreviewPosition& pos)
     m_shown = slider_values();
     m_canvas.set_as_dirty();
     m_canvas.request_extra_frame();
+}
+
+void PathPreviewPlayer::render()
+{
+    const IMSlider* moves     = m_canvas.get_gcode_viewer().get_moves_slider();
+    const ImVec2    rail_min  = moves->rail_min();
+    const ImVec2    rail_max  = moves->rail_max();
+    const float     rail_high = rail_max.y - rail_min.y;
+    // Nothing to line up with until the moves slider has been drawn once.
+    if (rail_high <= 0.0f)
+        return;
+
+    const float diameter = ButtonToRail * rail_high;
+    const float center_y = 0.5f * (rail_min.y + rail_max.y);
+
+    ImGuiWrapper& imgui = *wxGetApp().imgui();
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+    // The window hugs the button: at ImGui's default minimum size (32 px) it would be taller than the button,
+    // which sits at its top, so the button would ride above the rail's centre line.
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowMinSize, ImVec2(1.0f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+    // The window's right edge sits a gap left of the rail, its middle level with the rail's.
+    imgui.set_next_window_pos(rail_min.x - GapToRail * rail_high, center_y, ImGuiCond_Always, 1.0f, 0.5f);
+    imgui.begin(std::string("path_preview_player"), ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
+                                                        ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse |
+                                                        ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize);
+    if (render_button(diameter))
+        toggle_play();
+    if (ImGui::IsItemHovered())
+        slider_tooltip(is_playing() ? _u8L("Pause") : _u8L("Play toolpaths"), moves->m_scale);
+    imgui.end();
+    ImGui::PopStyleColor();
+    ImGui::PopStyleVar(3);
+}
+
+bool PathPreviewPlayer::render_button(float diameter)
+{
+    const IMSlider* moves   = m_canvas.get_gcode_viewer().get_moves_slider();
+    const ImVec2    pos     = ImGui::GetCursorScreenPos();
+    const bool      clicked = ImGui::InvisibleButton("##play_pause", ImVec2(diameter, diameter));
+    const bool      hovered = ImGui::IsItemHovered();
+
+    ImDrawList*  draw_list = ImGui::GetWindowDrawList();
+    const ImVec2 center(pos.x + 0.5f * diameter, pos.y + 0.5f * diameter);
+    const float  radius = 0.5f * diameter;
+    // The rail's background colour with Orca's accent for the sign, as on the slider's handle. Hovering
+    // tints the face with the accent, so the button reads as clickable.
+    const ImU32 accent = ImGui::GetColorU32(ImGuiWrapper::COL_ORCA);
+    draw_list->AddCircleFilled(center, radius, moves->rail_background_color(), 32);
+    if (hovered)
+        draw_list->AddCircleFilled(center, radius, ImGui::GetColorU32(ImVec4(ImGuiWrapper::COL_ORCA.x, ImGuiWrapper::COL_ORCA.y,
+                                                                              ImGuiWrapper::COL_ORCA.z, 0.2f)), 32);
+
+    const float s = 0.42f * radius; // half the sign's height
+    if (is_playing()) {
+        // Pause: two bars.
+        const float bar = 0.32f * s * 2.0f;
+        const float gap = 0.25f * s * 2.0f;
+        draw_list->AddRectFilled(ImVec2(center.x - gap * 0.5f - bar, center.y - s), ImVec2(center.x - gap * 0.5f, center.y + s), accent);
+        draw_list->AddRectFilled(ImVec2(center.x + gap * 0.5f, center.y - s), ImVec2(center.x + gap * 0.5f + bar, center.y + s), accent);
+    } else {
+        // Play: a triangle, nudged right so it looks centred.
+        const float nudge = 0.15f * s;
+        draw_list->AddTriangleFilled(ImVec2(center.x - 0.8f * s + nudge, center.y - s), ImVec2(center.x - 0.8f * s + nudge, center.y + s),
+                                     ImVec2(center.x + s + nudge, center.y), accent);
+    }
+    return clicked;
 }
 
 void PathPreviewPlayer::on_timer()

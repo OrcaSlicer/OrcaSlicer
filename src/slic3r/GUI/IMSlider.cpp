@@ -526,6 +526,8 @@ void IMSlider::draw_background_and_groove(const ImRect& bg_rect, const ImRect& g
     ImGui::RenderFrame(groove.Min, groove.Max, groove_col, false, 0.5 * groove.GetWidth());
 }
 
+ImU32 IMSlider::rail_background_color() const { return m_is_dark ? BACKGROUND_COLOR_DARK : BACKGROUND_COLOR_LIGHT; }
+
 bool IMSlider::is_dragging() const
 {
     return GImGui != nullptr && m_imgui_id != 0 && GImGui->ActiveId == m_imgui_id && GImGui->IO.MouseDown[0];
@@ -574,6 +576,8 @@ bool IMSlider::horizontal_slider(const char* str_id, int* value, int v_min, int 
     const ImRect groove = ImRect(groove_start, groove_start + groove_size);
     const ImRect bg_rect = ImRect(groove.Min - ImVec2(6.0f, 6.0f) * m_scale, groove.Max + ImVec2(6.0f, 6.0f) * m_scale);
     const float mid_y = groove.GetCenter().y;
+    m_rail_min = bg_rect.Min;
+    m_rail_max = bg_rect.Max;
 
     // set mouse active region. active region.
     bool slider_hovered = ImGui::ItemHoverable(draw_region, id);
