@@ -5053,6 +5053,23 @@ bool GLCanvas3D::handle_shortcut(const KeyChord& chord)
         if (wxGetApp().mainframe->is_printer_view())
             wxGetApp().mainframe->load_printer_url();
         break;
+    case Shortcut::GizmoCycleNext:
+    case Shortcut::GizmoCyclePrevious:
+        if (m_canvas_type == CanvasAssembleView || !m_gizmos.cycle_transform_gizmo(shortcut == Shortcut::GizmoCycleNext))
+            return false;
+        // The first time the default key is used, say what it did and where to rebind it.
+        if (AppConfig* config = wxGetApp().app_config; !wxGetApp().shortcuts().is_customized(shortcut) && !config->get_bool("gizmo_cycle_hint_shown")) {
+            config->set_bool("gizmo_cycle_hint_shown", true);
+            wxGetApp().plater()->get_notification_manager()->push_notification(
+                NotificationType::CustomNotification, NotificationManager::NotificationLevel::RegularNotificationLevel,
+                format(_u8L("%1% switches between the move, rotate and scale gizmos."), wxGetApp().shortcuts().display(shortcut)) + " ",
+                _u8L("Change the key"), [](wxEvtHandler*) {
+                    wxGetApp().CallAfter([] { wxGetApp().keyboard_shortcuts(ShortcutContext::Plater); });
+                    return true;
+                });
+        }
+        m_dirty = true;
+        break;
     case Shortcut::KeyboardShortcuts: post_event(SimpleEvent(EVT_GLCANVAS_QUESTION_MARK)); break;
     case Shortcut::ToggleGcodeWindow:
         wxGetApp().toggle_show_gcode_window();

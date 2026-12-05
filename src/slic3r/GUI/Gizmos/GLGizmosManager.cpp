@@ -50,6 +50,7 @@
 #include "slic3r/GUI/ImGuiWrapper.hpp"
 #include "slic3r/GUI/Gizmos/GLGizmoBase.hpp"
 #include <algorithm>
+#include <array>
 #include <memory>
 #include "slic3r/GUI/Gizmos/GLGizmoPainterBase.hpp"
 #include <cassert>
@@ -689,6 +690,17 @@ bool GLGizmosManager::open_gizmo_by_shortcut(Shortcut shortcut)
         return false;
 
     return open_gizmo(EType(it - m_gizmos.begin()));
+}
+
+bool GLGizmosManager::cycle_transform_gizmo(bool forward)
+{
+    static constexpr std::array<EType, 3> cycle = { Move, Rotate, Scale };
+    const auto it = std::find(cycle.begin(), cycle.end(), m_current);
+    if (!m_enabled || it == cycle.end() || m_parent.get_selection().is_empty())
+        return false;
+
+    const size_t current = size_t(it - cycle.begin());
+    return open_gizmo(cycle[(current + (forward ? 1 : cycle.size() - 1)) % cycle.size()]);
 }
 
 bool GLGizmosManager::on_delete_key()

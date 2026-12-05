@@ -348,6 +348,8 @@ public:
     bool is_busy() const;
     // Opens the gizmo bound to a Plater-context shortcut; false when no gizmo has it or it cannot open now.
     bool open_gizmo_by_shortcut(Shortcut shortcut);
+    // While Move, Rotate or Scale is open, opens the next (or previous) of the three; false otherwise.
+    bool cycle_transform_gizmo(bool forward);
     // Lets the current gizmo consume the delete key; false when it did not.
     bool on_delete_key();
 
