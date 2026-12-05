@@ -173,6 +173,9 @@ private:
     bool load_user_data(int, std::vector<int>&);
 };
 
+class MaterialItem;
+class ElegooTrayPopup;
+
 class ElegooPrintHostSendDialog : public PrintHostSendDialog
 {
 public:
@@ -191,9 +194,19 @@ public:
     virtual void                               init() override;
     virtual std::map<std::string, std::string> extendedInfo() const override;
 
+    // A loaded tray of a CANVAS unit, as the send dialog offers it.
+    struct CanvasTray
+    {
+        int      canvas_id = 0;
+        int      tray_id   = 0;
+        wxColour color;
+        wxString type;
+    };
+
 private:
     BedType appBedType() const;
     void    refresh();
+    void    choose_tray(int filament, int tray);
     // Adds the choice of the CANVAS tray feeding each filament of the project, for a Centauri Carbon.
     void add_filament_mapping(wxBoxSizer* parent);
 
@@ -210,8 +223,11 @@ private:
     int     m_heatedBedLeveling;
     BedType m_BedType;
 
-    std::vector<std::pair<int, int>> m_tray_ids;    // (canvas id, tray id) of each entry of the tray lists
-    std::vector<BitmapComboBox*>     m_slot_combos; // one per filament of the project
+    std::vector<CanvasTray>    m_trays;          // the loaded CANVAS trays the printer reported
+    std::vector<MaterialItem*> m_material_items; // one tile per filament of the project
+    std::vector<int>           m_choices;        // per filament, the index in m_trays of its tray
+    int                        m_picking{0};     // the filament whose tray the popup is choosing
+    ElegooTrayPopup*           m_tray_popup{nullptr};
 };
 
 class CrealityPrintHostSendDialog : public PrintHostSendDialog

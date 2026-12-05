@@ -1,5 +1,7 @@
 #include "PrintHostDialogs.hpp"
 #include "slic3r/Utils/ElegooPrinterAgent.hpp"
+#include "AmsMappingPopup.hpp"
+#include "Widgets/PopupWindow.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -1907,6 +1909,105 @@ void ElegooPrintHostSendDialog::init() {
     });
 }
 
+// The label of a CANVAS tray: the unit letter, then the tray number (A1 to A4 for the first unit).
+static wxString canvas_tray_label(int canvas_id, int tray_id)
+{
+    return wxString::Format("%c%d", 'A' + canvas_id, tray_id + 1);
+}
+
+// The popup listing the trays of each CANVAS unit, drawn like the AMS slots of the Bambu send dialog.
+class ElegooTrayPopup : public PopupWindow
+{
+public:
+    ElegooTrayPopup(wxWindow* parent, const std::vector<ElegooPrintHostSendDialog::CanvasTray>& trays, std::function<void(int)> on_pick)
+        : PopupWindow(parent, wxBORDER_NONE | wxPU_CONTAINS_CONTROLS)
+    {
+        SetBackgroundColour(*wxWHITE);
+        auto* main_sizer = new wxBoxSizer(wxVERTICAL);
+
+        auto* title = new wxStaticText(this, wxID_ANY, _L("CANVAS Slots"));
+        title->SetFont(::Label::Body_16);
+        title->SetForegroundColour(wxColour("#262E30"));
+        main_sizer->Add(title, 0, wxALL, FromDIP(8));
+
+        int units = 0;
+        for (const auto& tray : trays)
+            units = std::max(units, tray.canvas_id + 1);
+
+        for (int unit = 0; unit < units; ++unit) {
+            auto* container = new MappingContainer(this, wxString::Format("%c", 'A' + unit), 4);
+            auto* row       = new wxBoxSizer(wxHORIZONTAL);
+            container->SetSizer(row);
+            row->Add(0, 0, 0, wxLEFT, FromDIP(6));
+            for (int slot = 0; slot < 4; ++slot) {
+                int found = -1;
+                for (int i = 0; i < static_cast<int>(trays.size()); ++i)
+                    if (trays[i].canvas_id == unit && trays[i].tray_id == slot)
+                        found = i;
+
+                auto* item = new MappingItem(container);
+                item->SetSize(wxSize(FromDIP(48), FromDIP(60)));
+                item->SetMinSize(wxSize(FromDIP(48), FromDIP(60)));
+                item->SetMaxSize(wxSize(FromDIP(48), FromDIP(60)));
+                item->set_tray_index(canvas_tray_label(unit, slot));
+                item->m_ams_id  = unit;
+                item->m_slot_id = slot;
+
+                TrayData data;
+                data.type    = found >= 0 ? NORMAL : EMPTY;
+                data.id      = slot;
+                data.ams_id  = unit;
+                data.slot_id = slot;
+                if (found >= 0) {
+                    data.colour        = trays[found].color;
+                    data.filament_type = trays[found].type.ToStdString();
+                    data.name          = data.filament_type;
+                }
+                item->set_data(wxEmptyString, found >= 0 ? trays[found].color : wxColour(0xCE, 0xCE, 0xCE),
+                               found >= 0 ? (trays[found].type.empty() ? wxString("?") : trays[found].type) : wxString("-"), false, data,
+                               found < 0);
+                if (found >= 0) {
+                    item->Bind(wxEVT_LEFT_DOWN, [this, found, on_pick](wxMouseEvent&) {
+                        on_pick(found);
+                        Dismiss();
+                    });
+                    m_items.emplace_back(item, found);
+                }
+                row->Add(0, 0, 0, wxRIGHT, FromDIP(6));
+                row->Add(item, 0, wxTOP, FromDIP(1));
+            }
+            main_sizer->Add(container, 0, wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(8));
+        }
+
+#ifdef __APPLE__
+        // The items do not get the click on macOS, so the popup finds the item under the mouse.
+        Bind(wxEVT_LEFT_DOWN, [this, on_pick](wxMouseEvent& evt) {
+            const wxPoint pos = ClientToScreen(evt.GetPosition());
+            for (const auto& [item, index] : m_items) {
+                if (wxRect(item->ClientToScreen(wxPoint(0, 0)), item->GetSize()).Contains(pos)) {
+                    on_pick(index);
+                    Dismiss();
+                    break;
+                }
+            }
+            evt.Skip();
+        });
+#endif
+        SetSizerAndFit(main_sizer);
+    }
+
+private:
+    std::vector<std::pair<MappingItem*, int>> m_items; // the tray items that can be picked, and their index
+};
+
+void ElegooPrintHostSendDialog::choose_tray(int filament, int tray)
+{
+    if (filament < 0 || filament >= static_cast<int>(m_choices.size()) || tray < 0 || tray >= static_cast<int>(m_trays.size()))
+        return;
+    m_choices[filament] = tray;
+    m_material_items[filament]->set_ams_info(m_trays[tray].color, canvas_tray_label(m_trays[tray].canvas_id, m_trays[tray].tray_id));
+}
+
 void ElegooPrintHostSendDialog::add_filament_mapping(wxBoxSizer* parent)
 {
     const auto  preset_bundle  = wxGetApp().preset_bundle;
@@ -1914,10 +2015,10 @@ void ElegooPrintHostSendDialog::add_filament_mapping(wxBoxSizer* parent)
     if (!ElegooPrinterAgent::is_supported_model(printer_config.opt_string("printer_model")))
         return;
 
-    const auto  full_config      = preset_bundle->full_config();
-    const auto* filament_colors  = full_config.option<ConfigOptionStrings>("filament_colour");
-    const auto* filament_types   = full_config.option<ConfigOptionStrings>("filament_type");
-    const int   filament_count   = filament_colors ? static_cast<int>(filament_colors->values.size()) : 0;
+    const auto  full_config     = preset_bundle->full_config();
+    const auto* filament_colors = full_config.option<ConfigOptionStrings>("filament_colour");
+    const auto* filament_types  = full_config.option<ConfigOptionStrings>("filament_type");
+    const int   filament_count  = filament_colors ? static_cast<int>(filament_colors->values.size()) : 0;
     if (filament_count < 2)
         return; // a single filament has nothing to map
 
@@ -1944,64 +2045,52 @@ void ElegooPrintHostSendDialog::add_filament_mapping(wxBoxSizer* parent)
         return;
     }
 
+    for (const ElegooCanvasTray& tray : trays)
+        m_trays.push_back({tray.canvas_id, tray.tray_id, wxColour(tray.color_hex), wxString::FromUTF8(tray.filament_type)});
+
     auto* label = new wxStaticText(this, wxID_ANY, _L("Filament Mapping:"));
     label->SetFont(::Label::Body_13);
     label->SetForegroundColour(StateColor::darkModeColorFor(wxColour("#323A3D")));
     parent->Add(label);
     parent->AddSpacer(4);
 
-    for (const ElegooCanvasTray& tray : trays)
-        m_tray_ids.emplace_back(tray.canvas_id, tray.tray_id);
+    m_tray_popup = new ElegooTrayPopup(this, m_trays, [this](int tray) { choose_tray(m_picking, tray); });
 
-    const int icon_size = FromDIP(16);
+    auto* tiles = new wxWrapSizer(wxHORIZONTAL);
     for (int i = 0; i < filament_count; ++i) {
-        const std::string project_color = filament_colors->values[i].empty() ? "#FFFFFF" : filament_colors->values[i];
-        const std::string project_type  = (filament_types && i < static_cast<int>(filament_types->values.size())) ? filament_types->values[i] : "?";
+        const wxColour project_color(filament_colors->values[i].empty() ? "#FFFFFF" : filament_colors->values[i]);
+        const wxString project_type = (filament_types && i < static_cast<int>(filament_types->values.size())) ?
+                                          wxString::FromUTF8(filament_types->values[i]) :
+                                          wxString("?");
 
-        auto* row = new wxBoxSizer(wxHORIZONTAL);
-        auto* swatch = new wxPanel(this, wxID_ANY, wxDefaultPosition, wxSize(icon_size, icon_size));
-        swatch->SetBackgroundColour(wxColour(project_color));
-        swatch->SetMinSize(wxSize(icon_size, icon_size));
-        row->Add(swatch, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(4));
+        auto* item = new MaterialItem(this, project_color, project_type);
+        item->Bind(wxEVT_LEFT_DOWN, [this, item, i](wxMouseEvent&) {
+            if (m_tray_popup->IsShown())
+                return;
+            m_picking = i;
+            wxPoint pos = item->ClientToScreen(wxPoint(0, 0));
+            pos.y += item->GetRect().height;
+            m_tray_popup->Move(pos);
+            m_tray_popup->Popup();
+        });
+        tiles->Add(item, 0, wxALL, FromDIP(5));
+        m_material_items.push_back(item);
+        m_choices.push_back(-1);
 
-        auto* name = new wxStaticText(this, wxID_ANY, wxString::Format("%d (%s)", i + 1, project_type.c_str()));
-        name->SetFont(::Label::Body_13);
-        name->SetForegroundColour(StateColor::darkModeColorFor(wxColour("#323A3D")));
-        name->SetMinSize(wxSize(FromDIP(80), -1));
-        row->Add(name, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(8));
-
-        auto* arrow = new wxStaticText(this, wxID_ANY, wxString::FromUTF8("\xe2\x86\x92"));
-        arrow->SetFont(::Label::Body_13);
-        row->Add(arrow, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(8));
-
-        auto* combo = new BitmapComboBox(this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize, 0, nullptr, wxCB_READONLY);
-        for (const ElegooCanvasTray& tray : trays) {
-            wxBitmap* bitmap = get_extruder_color_icon(tray.color_hex, "", icon_size, icon_size);
-            // TRN Elegoo send dialog: a CANVAS tray, then the filament type in it
-            combo->Append(wxString::Format(_L("Canvas %d - tray %d - %s"), tray.canvas_id + 1, tray.tray_id + 1,
-                                           tray.filament_type.empty() ? "?" : tray.filament_type.c_str()),
-                          bitmap ? *bitmap : wxNullBitmap);
-        }
         // Default: the tray of the same color and type, then of the same type, then the tray in the same position.
-        int selected = i % static_cast<int>(trays.size());
+        int selected = i % static_cast<int>(m_trays.size());
         for (int pass = 0, found = 0; pass < 2 && !found; ++pass) {
-            for (int t = 0; t < static_cast<int>(trays.size()); ++t) {
-                const bool same_type  = trays[t].filament_type == project_type;
-                const bool same_color = wxColour(trays[t].color_hex) == wxColour(project_color);
-                if (same_type && (pass == 1 || same_color)) {
+            for (int t = 0; t < static_cast<int>(m_trays.size()); ++t) {
+                if (m_trays[t].type == project_type && (pass == 1 || m_trays[t].color == project_color)) {
                     selected = t;
                     found    = 1;
                     break;
                 }
             }
         }
-        combo->SetSelection(selected);
-        row->Add(combo, 0, wxALIGN_CENTER_VERTICAL);
-
-        parent->Add(row);
-        parent->AddSpacer(4);
-        m_slot_combos.push_back(combo);
+        choose_tray(i, selected);
     }
+    parent->Add(tiles, 0, wxEXPAND);
     parent->AddSpacer(VERT_SPACING);
 }
 
@@ -2012,10 +2101,10 @@ std::map<std::string, std::string> ElegooPrintHostSendDialog::extendedInfo() con
                                             {"heatedBedLeveling", std::to_string(m_heatedBedLeveling)}};
 
     std::vector<ElegooSlotMapItem> items;
-    for (size_t filament = 0; filament < m_slot_combos.size(); ++filament) {
-        const int selected = m_slot_combos[filament]->GetSelection();
-        if (selected >= 0 && static_cast<size_t>(selected) < m_tray_ids.size())
-            items.push_back({static_cast<int>(filament), m_tray_ids[selected].first, m_tray_ids[selected].second});
+    for (size_t filament = 0; filament < m_choices.size(); ++filament) {
+        const int tray = m_choices[filament];
+        if (tray >= 0 && static_cast<size_t>(tray) < m_trays.size())
+            items.push_back({static_cast<int>(filament), m_trays[tray].canvas_id, m_trays[tray].tray_id});
     }
     const std::string slot_map = ElegooPrinterAgent::slot_map_to_json(items);
     if (!slot_map.empty())
