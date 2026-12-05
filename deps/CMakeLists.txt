@@ -502,6 +502,7 @@ set(_dep_list
     dep_Assimp
     ${DATACHANNEL_PKG}
     dep_AsyncMqtt
+    ${SPARKLE_PKG}
     )
 
 if (MSVC)

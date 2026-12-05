@@ -528,7 +528,12 @@ std::vector<Preference> build_table()
 
     //// ONLINE > Update & sync
     t.section(kOnline, L("Update & sync"));
-    t.checkbox("check_stable_update_only", L("Check for stable updates only"));
+    // Ordered by risk: Stable, Pre-Release. The stored value is the key, never the index.
+    Preference& update_channel = t.choice("update_channel", L("Update channel"),
+                                          {{"stable", L("Stable")}, {"prerelease", L("Pre-Release")}},
+                                          {L("Choose which releases Orca Slicer offers as updates.")});
+    // TRN %1% is the key of a setting of the Preferences dialog; the sentence says why a script may not change it.
+    update_channel.refused     = L("%1%: changing the update channel checks for updates and discards the downloaded one.");
     t.checkbox("sync_user_preset", L("Auto sync user presets (Printer/Filament/Process)"));
     t.choice("sync_ams_filament_mode", L("Filament sync mode"), {{"0", L("Filament & Color")}, {"1", L("Color only")}},
              {L("Choose whether sync updates both filament preset and color, or only color.")});
@@ -819,6 +824,10 @@ void apply_preference(const std::string& key)
     } else if (key == "hide_login_side_panel") {
         if (WebViewPanel* home = WebViewPanel::if_built())
             home->SendCloudProvidersInfo();
+    } else if (key == "update_channel") {
+        // A skip names a version, not a channel: what was skipped on one channel must not
+        // silence another.
+        config.set("skip_version", "");
     } else if (key == "preview_translucent_filaments") {
         // ORCA: apply the filament translucency change immediately to the currently loaded preview
         if (GLCanvas3D* canvas = preview_canvas()) {
