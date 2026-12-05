@@ -35,6 +35,8 @@
 #include <cstdint>
 #include <wx/gbsizer.h>
 #include <wx/gdicmn.h>
+#include <wx/display.h>
+#include <wx/window.h>
 #include <wx/tglbtn.h>
 #include <wx/panel.h>
 #include <wx/timer.h>
@@ -365,16 +367,21 @@ void HistoryWindow::enbale_action_buttons(bool enable) {
     }
 }
 
-// The main extruder can carry a nozzle rack (H2C); the Nozzle-ID column only shows for it.
+// A nozzle rack: the H2C's, or a direct-connected one (H3C), which the printer does not flag as supported.
+static bool has_nozzle_rack(const MachineObject* obj)
+{
+    if (!obj || !obj->GetNozzleSystem())
+        return false;
+    auto rack = obj->GetNozzleSystem()->GetNozzleRack();
+    return rack && (rack->IsSupported() || rack->IsDirectConnectedRack());
+}
+
+// The main extruder can carry a nozzle rack (H2C, H3C); the Nozzle-ID column only shows for it.
 bool HistoryWindow::support_nozzle_id_column()
 {
-    if (!curr_obj || get_extruder_id() != MAIN_EXTRUDER_ID)
-        return false;
-    auto ns = curr_obj->GetNozzleSystem();
-    if (!ns)
-        return false;
-    auto rack = ns->GetNozzleRack();
-    return rack && rack->IsSupported();
+    // -1: a printer with one extruder, which has no extruder switch
+    const int extruder_id = get_extruder_id();
+    return (extruder_id == MAIN_EXTRUDER_ID || extruder_id == -1) && has_nozzle_rack(curr_obj);
 }
 
 void HistoryWindow::sync_history_data() {
@@ -516,6 +523,20 @@ void HistoryWindow::sync_history_data() {
         m_ui_op_lock = false;
     }
 
+    // Widen the window to the table, up to most of the screen, so the Delete and Edit buttons are not hidden
+    // past the right edge: the Nozzle ID and Nozzle Flow columns make it wider than the default size.
+    if (wxWindow *scroll_window = m_history_data_panel->GetParent()) {
+        const int display     = wxDisplay::GetFromWindow(this);
+        const int max_width   = display == wxNOT_FOUND ? HISTORY_WINDOW_SIZE.GetWidth()
+                                                       : wxDisplay(unsigned(display)).GetClientArea().GetWidth() * 9 / 10;
+        const int table_width = m_history_data_panel->GetBestSize().GetWidth() + FromDIP(30);
+        const wxSize size(std::clamp(table_width, HISTORY_WINDOW_SIZE.GetWidth(), std::max(max_width, HISTORY_WINDOW_SIZE.GetWidth())),
+                          HISTORY_WINDOW_SIZE.GetHeight());
+        scroll_window->SetMinSize(size);
+        scroll_window->SetMaxSize(size);
+        scroll_window->SetSize(size);
+    }
+
     wxGetApp().UpdateDlgDarkUI(this);
 
     Layout();
@@ -613,8 +634,7 @@ EditCalibrationHistoryDialog::EditCalibrationHistoryDialog(wxWindow             
         flex_sizer->Add(extruder_name_value);
     }
 
-    if (obj && obj->GetNozzleSystem() && obj->GetNozzleSystem()->GetNozzleRack()
-        && obj->GetNozzleSystem()->GetNozzleRack()->IsSupported() && result.extruder_id == MAIN_EXTRUDER_ID) {
+    if (has_nozzle_rack(obj) && result.extruder_id == MAIN_EXTRUDER_ID) {
         Label*   nozzle_id_title = new Label(top_panel, _L("Nozzle ID"));
         wxString nozzle_id       = nozzle_id_code_to_string(result.nozzle_pos_id);
         Label*   nozzle_id_value = new Label(top_panel, nozzle_id);
@@ -823,22 +843,30 @@ NewCalibrationHistoryDialog::NewCalibrationHistoryDialog(wxWindow *parent, const
     }
 
     // Nozzle ID (rack printers only): choose the hotend position this manual record belongs to.
-    if (curr_obj->GetNozzleSystem() && curr_obj->GetNozzleSystem()->GetNozzleRack()
-        && curr_obj->GetNozzleSystem()->GetNozzleRack()->IsSupported()) {
+    if (has_nozzle_rack(curr_obj)) {
         auto rack = curr_obj->GetNozzleSystem()->GetNozzleRack();
         Label *nozzle_id_title = new Label(top_panel, _L("Nozzle ID"));
         m_comboBox_nozzle_id   = new ::ComboBox(top_panel, wxID_ANY, wxEmptyString, wxDefaultPosition, NEW_HISTORY_DIALOG_INPUT_SIZE, 0, nullptr, wxCB_READONLY);
         m_comboBox_nozzle_id->Bind(wxEVT_COMMAND_COMBOBOX_SELECTED, &NewCalibrationHistoryDialog::on_select_nozzle_pos, this);
 
-        auto main_extder = curr_obj->GetExtderSystem()->GetExtderById(MAIN_EXTRUDER_ID);
-        int  r_nozzle_id = main_extder ? main_extder->GetNozzleId() : 0;
-        auto r_nozzle    = curr_obj->GetNozzleSystem()->GetExtNozzle(r_nozzle_id);
-        if (r_nozzle.IsNormal()) {
-            m_comboBox_nozzle_id->Append("R", wxNullBitmap, new int{0});
-        }
-        for (auto nozzle_item : rack->GetRackNozzles()) {
-            if (nozzle_item.second.IsNormal()) {
-                m_comboBox_nozzle_id->Append(wxString::Format("%d", nozzle_item.first + 1), wxNullBitmap, new int{0x10 | nozzle_item.first});
+        if (rack->IsDirectConnectedRack()) {
+            // every hotend has a rack address, the one on the toolhead too
+            for (int addr = 0; addr < rack->GetTotalRackNozzleCount(); ++addr) {
+                const auto nozzle = curr_obj->GetNozzleSystem()->GetNozzleByAddrId(addr);
+                if (nozzle && nozzle->IsNormal())
+                    m_comboBox_nozzle_id->Append(wxString::Format("%d", addr + 1), wxNullBitmap, new int{0x10 | addr});
+            }
+        } else {
+            auto main_extder = curr_obj->GetExtderSystem()->GetExtderById(MAIN_EXTRUDER_ID);
+            int  r_nozzle_id = main_extder ? main_extder->GetNozzleId() : 0;
+            auto r_nozzle    = curr_obj->GetNozzleSystem()->GetExtNozzle(r_nozzle_id);
+            if (r_nozzle.IsNormal()) {
+                m_comboBox_nozzle_id->Append("R", wxNullBitmap, new int{0});
+            }
+            for (auto nozzle_item : rack->GetRackNozzles()) {
+                if (nozzle_item.second.IsNormal()) {
+                    m_comboBox_nozzle_id->Append(wxString::Format("%d", nozzle_item.first + 1), wxNullBitmap, new int{0x10 | nozzle_item.first});
+                }
             }
         }
         m_comboBox_nozzle_id->SetSelection(-1);
@@ -932,7 +960,7 @@ void NewCalibrationHistoryDialog::on_select_nozzle_pos(wxCommandEvent &event)
     if (pos < 0)
         return;
 
-    DevNozzle nozzle = curr_obj->GetNozzleSystem()->GetNozzleByPosId(pos);
+    DevNozzle nozzle = curr_obj->GetNozzleSystem()->GetNozzleByIdCode(pos);
     if (nozzle.IsNormal()) {
         NozzleVolumeType volume_type = DevNozzle::ToNozzleVolumeType(nozzle.GetNozzleFlowType());
         for (unsigned int i = 0; i < m_comboBox_nozzle_type->GetCount(); ++i)
@@ -996,6 +1024,8 @@ void NewCalibrationHistoryDialog::on_ok(wxCommandEvent &event)
     m_new_result.filament_id = filament_item->second.filament_id;
     m_new_result.setting_id = filament_item->second.setting_id;
     m_new_result.nozzle_pos_id = get_nozzle_combo_id_code();
+    if (m_new_result.nozzle_pos_id >= 0)
+        m_new_result.nozzle_sn = curr_obj->GetNozzleSystem()->GetNozzleByIdCode(m_new_result.nozzle_pos_id).GetSerialNumber();
 
     // Check for duplicate names from history
     {
