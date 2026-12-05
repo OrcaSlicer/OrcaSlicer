@@ -416,6 +416,10 @@ Outcome<Vec3d> lay_on_face(const LayOnFaceArgs& args)
         return *missing;
     if (args.normal.norm() < EPSILON)
         return refusal("zero_normal", L("The normal is zero: give the direction the face to lay on the bed points to."));
+    Targets turned;
+    turned.instances = {{args.object, args.instance}};
+    if (std::optional<Refusal> locked = position_locked_refusal(model, turned))
+        return *locked;
     const ModelInstance& instance = *model.objects[std::size_t(args.object)]->instances[std::size_t(args.instance)];
     const Vec3d          normal   = flatten_normal(instance, args.normal, args.world);
 

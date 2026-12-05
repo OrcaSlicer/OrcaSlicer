@@ -155,8 +155,14 @@ void GLGizmoAssembly::render_input_window_warning(bool same_model_object)
     const bool not_assembled_warning    = m_hit_different_volumes.size() == 2 && same_model_object == false &&
                                         wxGetApp().plater()->canvas3D()->get_canvas_type() == GLCanvas3D::ECanvasType::CanvasView3D;
 
-    if (same_mesh_warning || not_assembled_warning || wrong_feature_warning) {
+    const bool position_locked_warning  = moves_locked_object(same_model_object);
+
+    if (same_mesh_warning || not_assembled_warning || wrong_feature_warning || position_locked_warning) {
         ImGui::Separator();
+    }
+
+    if (position_locked_warning) {
+        m_imgui->warning_text(_L("Warning: the position of the object to move is locked.\nUnlock it first, or select it as the first feature."));
     }
 
     if (same_mesh_warning) {

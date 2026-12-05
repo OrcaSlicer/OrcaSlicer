@@ -54,6 +54,7 @@ enum ColumnNumber
     colSupportPaint    ,
     colColorPaint      ,
     colSinking         ,
+    colLock            ,    // position lock of an object
     colEditing         ,    // item editing
     colCount           ,
 };
@@ -108,6 +109,7 @@ class ObjectDataViewModelNode
     wxBitmap                        m_support_icon;
     wxBitmap                        m_color_icon;
     wxBitmap                        m_sinking_icon;
+    wxBitmap                        m_lock_icon;
     PrintIndicator                  m_printable {piUndef};
     wxBitmap                        m_printable_icon;
 
@@ -126,6 +128,7 @@ class ObjectDataViewModelNode
     bool                            m_support_enable = false;
     bool                            m_color_enable = false;
     bool                            m_sink_enable = false;
+    bool                            m_position_locked = false;
 
 public:
     PartPlate*                      m_part_plate;
@@ -268,6 +271,7 @@ public:
     bool            HasColorPainting() const        { return m_color_enable; }
     bool            HasSupportPainting() const      { return m_support_enable; }
     bool            HasSinking() const              { return m_sink_enable; }
+    bool            IsPositionLocked() const        { return m_position_locked; }
     bool            IsActionEnabled() const         { return m_action_enable; }
     void            UpdateExtruderAndColorIcon(wxString extruder = "");
 
@@ -311,6 +315,8 @@ public:
     void        set_color_icon(bool enable, bool force = false);
     void        set_support_icon(bool enable,bool force = false);
     void        set_sinking_icon(bool enable, bool force = false);
+    // A closed lock for a locked object and an open one for an unlocked object: the cell toggles the lock.
+    void        set_lock_icon(bool locked, bool force = false);
 
     // Set warning icon for node
     void        set_warning_icon(const std::string& warning_icon);
@@ -523,6 +529,7 @@ public:
     void    SetColorPaintState(const bool painted, wxDataViewItem obj_item,bool force = false);
     void    SetSupportPaintState(const bool painted, wxDataViewItem obj_item,bool force = false);
     void    SetSinkState(const bool painted, wxDataViewItem obj_item,bool force = false);
+    void    SetPositionLockState(bool locked, wxDataViewItem obj_item, bool force = false);
 
     void    SetAssociatedControl(wxDataViewCtrl* ctrl) { m_ctrl = ctrl; }
     // Rescale bitmaps for existing Items

@@ -424,6 +424,12 @@ void GLGizmoBase::render_grabbers(float size) const
     render_grabbers(0, m_grabbers.size() - 1, size, false);
 }
 
+void GLGizmoBase::hide_grabbers_from_picking()
+{
+    unregister_grabbers_for_picking();
+    register_grabbers_for_picking();
+}
+
 void GLGizmoBase::render_grabbers(size_t first, size_t last, float size, bool force_hover) const
 {
     GLShaderProgram* shader = wxGetApp().get_shader("gouraud_light");

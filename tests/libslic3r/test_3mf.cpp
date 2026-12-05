@@ -800,6 +800,49 @@ TEST_CASE("A project in the 2.4.x layout keeps auto drop off from its build item
     CHECK_FALSE(model.objects.front()->auto_drop);
 }
 
+TEST_CASE("An object's position lock survives a project round trip", "[3mf]")
+{
+    ScopedTemporaryFile temp(".3mf");
+    {
+        Model model;
+        for (const bool locked : {true, false}) {
+            ModelObject* object = model.add_object();
+            object->add_volume(make_cube(10., 10., 10.));
+            object->add_instance();
+            object->position_locked = locked;
+        }
+        store_project(model, temp.string(), SaveStrategy::Zip64 | SaveStrategy::Silence);
+    }
+
+    ScopedTemporaryDir backup_dir("orca_position_lock_dst");
+    Model              model;
+    REQUIRE(load_project(temp.string(), model, backup_dir));
+    REQUIRE(model.objects.size() == 2);
+    CHECK(model.objects[0]->position_locked);
+    CHECK_FALSE(model.objects[1]->position_locked);
+}
+
+TEST_CASE("A project saved without a position lock loads its objects unlocked", "[3mf]")
+{
+    ScopedTemporaryFile temp(".3mf");
+    {
+        Model        model;
+        ModelObject* object = model.add_object();
+        object->add_volume(make_cube(10., 10., 10.));
+        object->add_instance();
+        object->position_locked = true;
+        store_project(model, temp.string(), SaveStrategy::Zip64 | SaveStrategy::Silence);
+    }
+    // What a version without the lock writes: no such attribute on the object.
+    REQUIRE(replace_in_3mf_entry(temp.string(), "model_settings.config", " position_locked=\"1\"", ""));
+
+    ScopedTemporaryDir backup_dir("orca_position_lock_absent_dst");
+    Model              model;
+    REQUIRE(load_project(temp.string(), model, backup_dir));
+    REQUIRE(model.objects.size() == 1);
+    CHECK_FALSE(model.objects.front()->position_locked);
+}
+
 TEST_CASE("An object loads up to the component reference budget and fails past it", "[3mf][Regression]")
 {
     // The importer queues at most 100000 component references per object. Every reference besides the
