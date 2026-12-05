@@ -3035,9 +3035,9 @@ void AMSHumidity::doRender(wxDC& dc)
             // percentage sign
             dc.SetFont(Label::Body_12);
             WxFontUtils::get_suitable_font_size(0.5 * size.GetHeight(), dc);
-            auto tsize2 = dc.GetMultiLineTextExtent(_L("%"));
+            auto tsize2 = dc.GetMultiLineTextExtent("%");
             pot.y = pot.y + ((tsize1.y - tsize2.y) / 2) + FromDIP(2);
-            dc.DrawText(_L("%"), pot);
+            dc.DrawText("%", pot);
 
             pot.x += tsize2.x;
         }
