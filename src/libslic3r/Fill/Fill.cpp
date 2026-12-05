@@ -15,6 +15,7 @@
 #include <unordered_set>
 #include <utility>
 #include <random>
+#include <limits>
 
 #include "../ClipperUtils.hpp"
 #include "../Geometry.hpp"
