@@ -120,11 +120,12 @@ class HashAndOutputTest(unittest.TestCase):
         other["filaments"]["OFvnd111"]["name"] = "Renamed"
         self.assertNotEqual(pl.data_hash(doc), pl.data_hash(other))
 
-    def test_output_is_sorted_with_one_entry_per_line(self):
+    def test_output_is_ordered_with_one_entry_per_line(self):
         text = pl.dumps(fold())
         self.assertEqual(json.loads(text), fold())
         self.assertIn('    "OFgenAAA": {"name": "Generic PLA", "type": "PLA", "vendor": "Generic"},\n', text)
-        self.assertLess(text.index('"channel"'), text.index('"everywhere"'))
+        self.assertEqual(list(json.loads(pl.dumps(pl.stamp(fold(), "", "202612041506")))),
+                         ["channel", "filaments", "everywhere", "printer_models", "schema", "source", "version"])
 
     def test_gzip_has_a_fixed_header(self):
         data = pl.gzip_bytes("{}\n")

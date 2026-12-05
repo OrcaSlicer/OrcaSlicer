@@ -33,9 +33,10 @@ install a newer file from Orca's signed download mirror.
 
 ## Format
 
-`orca.profile_library.v1`. The data file is written with sorted keys and one entry per line, so a
-diff between two versions reads as a list of changes, and gzipped with a fixed header, so the same
-data gives the same bytes.
+`orca.profile_library.v1`. The data file puts `filaments` right after `channel` at the top level,
+so the product catalogue comes first, and sorts every other key. It is written one entry per line,
+so a diff between two versions reads as a list of changes, and gzipped with a fixed header, so the
+same data gives the same bytes. Readers must not depend on key order.
 
 ```json
 {

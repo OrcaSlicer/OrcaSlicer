@@ -123,13 +123,27 @@ def _is_scalar(value):
     return not isinstance(value, (dict, list))
 
 
+# The top level is written in this order, so a reader opening the file meets the filament catalogue
+# right after the channel. Keys missing from the list follow it, sorted.
+TOP_LEVEL_ORDER = ("channel", "filaments", "everywhere", "printer_models", "schema", "source", "version")
+
+
+def _top_level_rank(item):
+    key = item[0]
+    return (TOP_LEVEL_ORDER.index(key) if key in TOP_LEVEL_ORDER else len(TOP_LEVEL_ORDER), key)
+
+
 def dumps(doc):
-    """Sorted keys, with a container of scalars on one line when short, and one entry per line
-    otherwise, so a diff between two files reads as a list of changes."""
+    """Keys in TOP_LEVEL_ORDER at the top and sorted below it, with a container of scalars on one
+    line when short, and one entry per line otherwise, so a diff between two files reads as a list
+    of changes."""
     def render(value, indent):
         if _is_scalar(value):
             return json.dumps(value, ensure_ascii=False)
-        items = sorted(value.items()) if isinstance(value, dict) else list(value)
+        if isinstance(value, dict):
+            items = sorted(value.items(), key=_top_level_rank if indent == 0 else None)
+        else:
+            items = list(value)
         if not items:
             return "{}" if isinstance(value, dict) else "[]"
         children = [v for _, v in items] if isinstance(value, dict) else items
