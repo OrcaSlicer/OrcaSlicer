@@ -1196,6 +1196,38 @@ VirtualFlushEstimate estimate_virtual_flush(const std::string &indent, bool load
 
 } // namespace
 
+// The arc is processed in segments; each must start from the G92 origin like any other move.
+TEST_CASE("An arc after G92 follows the origin it sets, with absolute and relative extrusion", "[GCodeProcessor][Regression]")
+{
+    const bool relative_e = GENERATE(false, true);
+    INFO((relative_e ? "M83" : "M82"));
+    // From X10 Y0 a G92 makes this point X0 Y0, so the half circle ends at X20 Y0 of the bed and extrudes 2 mm.
+    const std::string gcode = std::string("G90\n") + (relative_e ? "M83\n" : "M82\n") +
+                              "G1 X0 Y0 Z0.2 F3000\n"
+                              "G1 X10 E5 F1200\n" +
+                              (relative_e ? "" : "G92 E0\n") +
+                              "G92 X0 Y0\n"
+                              "G2 X10 Y0 I5 J0 E2\n";
+    const std::vector<GCodeProcessorResult::MoveVertex> extrusions = extrusions_of(process_klipper_stream(gcode));
+    REQUIRE_FALSE(extrusions.empty());
+    // The arc's segments: the moves of its line, without the points the preview adds inside a move.
+    const unsigned int arc_line = extrusions.back().gcode_id;
+    double arc_e = 0.;
+    size_t segments = 0;
+    for (const GCodeProcessorResult::MoveVertex &move : extrusions) {
+        if (move.gcode_id != arc_line || move.internal_only)
+            continue;
+        ++segments;
+        arc_e += move.delta_extruder;
+        CHECK(move.position.x() > 9.99f);
+        CHECK(move.position.x() < 20.01f);
+    }
+    REQUIRE(segments > 1);
+    CHECK_THAT(arc_e, Catch::Matchers::WithinAbs(2., 0.001));
+    CHECK_THAT(extrusions.back().position.x(), Catch::Matchers::WithinAbs(20., 0.001));
+    CHECK_THAT(extrusions.back().position.y(), Catch::Matchers::WithinAbs(0., 0.001));
+}
+
 TEST_CASE("Klipper RESTORE_GCODE_STATE undoes a G92 made after SAVE_GCODE_STATE", "[GCodeProcessor][Regression]")
 {
     // GH #17428: start G-code raised Z, saved the state, set Z0 and restored it.
