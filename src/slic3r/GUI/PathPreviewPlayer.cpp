@@ -10,6 +10,7 @@
 #include "ImGuiWrapper.hpp"
 #include "Plater.hpp"
 #include "libslic3r/AppConfig.hpp"
+#include "libslic3r/LocalesUtils.hpp"
 #include "libslic3r/Utils.hpp"
 #include "libslic3r/format.hpp"
 
@@ -59,21 +60,36 @@ constexpr const char* ModeMoves  = "moves";
 constexpr const char* ModeLayers = "layers";
 constexpr const char* CameraOrbitKey      = "path_preview_camera_orbit";
 constexpr const char* CameraOrbitSpeedKey = "path_preview_camera_orbit_speed";
+constexpr const char* CameraOrbitCustomKey = "path_preview_camera_orbit_custom";
 constexpr const char* CameraFollowKey     = "path_preview_camera_follow_layer";
 constexpr const char* CameraTiltKey       = "path_preview_camera_tilt";
+constexpr const char* CameraTiltSpeedKey  = "path_preview_camera_tilt_speed";
+constexpr const char* CameraTiltCustomKey = "path_preview_camera_tilt_custom";
 constexpr const char* CameraReturnKey     = "path_preview_camera_return";
 
-using OrbitSpeed = PathPreviewCameraMotion::OrbitSpeed;
-using Tilt       = PathPreviewCameraMotion::Tilt;
+using CameraSpeed = PathPreviewCameraMotion::Speed;
+using Tilt        = PathPreviewCameraMotion::Tilt;
 
-// An orbit speed as it is saved.
-const char* orbit_speed_key(OrbitSpeed speed)
+// A camera motion's speed as it is saved.
+const char* camera_speed_key(CameraSpeed speed)
 {
     switch (speed) {
-    case OrbitSpeed::Slow: return "slow";
-    case OrbitSpeed::Fast: return "fast";
+    case CameraSpeed::Slow: return "slow";
+    case CameraSpeed::Fast: return "fast";
+    case CameraSpeed::Custom: return "custom";
     default: return "normal";
     }
+}
+
+void load_camera_speed(const AppConfig& config, const char* speed_key, const char* custom_key, CameraSpeed& speed, double& custom)
+{
+    const std::string saved = config.get(speed_key);
+    for (CameraSpeed s : {CameraSpeed::Slow, CameraSpeed::Normal, CameraSpeed::Fast, CameraSpeed::Custom})
+        if (saved == camera_speed_key(s))
+            speed = s;
+    const std::string saved_custom = config.get(custom_key);
+    if (!saved_custom.empty())
+        custom = string_to_double_decimal_point(saved_custom);
 }
 
 // A tilt as it is saved.
@@ -147,15 +163,13 @@ void PathPreviewPlayer::load_settings()
             m_playback.set_speed(speed);
 
     m_camera_motion.orbit = config->get(CameraOrbitKey) == "1";
-    const std::string orbit_speed = config->get(CameraOrbitSpeedKey);
-    for (OrbitSpeed speed : {OrbitSpeed::Slow, OrbitSpeed::Normal, OrbitSpeed::Fast})
-        if (orbit_speed == orbit_speed_key(speed))
-            m_camera_motion.orbit_speed = speed;
+    load_camera_speed(*config, CameraOrbitSpeedKey, CameraOrbitCustomKey, m_camera_motion.orbit_speed, m_camera_motion.orbit_custom);
     m_camera_motion.follow_layer = config->get(CameraFollowKey) == "1";
     const std::string tilt       = config->get(CameraTiltKey);
     for (Tilt t : {Tilt::Off, Tilt::Up, Tilt::Down})
         if (tilt == tilt_key(t))
             m_camera_motion.tilt = t;
+    load_camera_speed(*config, CameraTiltSpeedKey, CameraTiltCustomKey, m_camera_motion.tilt_speed, m_camera_motion.tilt_custom);
     m_camera_motion.return_when_stopped = config->get(CameraReturnKey) == "1";
 }
 
@@ -167,9 +181,12 @@ void PathPreviewPlayer::save_settings() const
     config->set(ModeKey, m_playback.mode() == PathPreviewPlayback::Mode::Layers ? ModeLayers : ModeMoves);
     config->set(SpeedKey, speed_label(m_playback.speed()));
     config->set(CameraOrbitKey, m_camera_motion.orbit ? "1" : "0");
-    config->set(CameraOrbitSpeedKey, orbit_speed_key(m_camera_motion.orbit_speed));
+    config->set(CameraOrbitSpeedKey, camera_speed_key(m_camera_motion.orbit_speed));
+    config->set(CameraOrbitCustomKey, float_to_string_decimal_point(m_camera_motion.orbit_custom));
     config->set(CameraFollowKey, m_camera_motion.follow_layer ? "1" : "0");
     config->set(CameraTiltKey, tilt_key(m_camera_motion.tilt));
+    config->set(CameraTiltSpeedKey, camera_speed_key(m_camera_motion.tilt_speed));
+    config->set(CameraTiltCustomKey, float_to_string_decimal_point(m_camera_motion.tilt_custom));
     config->set(CameraReturnKey, m_camera_motion.return_when_stopped ? "1" : "0");
 }
 
@@ -524,17 +541,9 @@ bool PathPreviewPlayer::render_camera_menu()
         m_camera_motion.orbit = !m_camera_motion.orbit;
         changed               = true;
     }
-    // The orbit's speed, offered only while it orbits.
-    auto orbit_speed_item = [&](const std::string& label, OrbitSpeed speed) {
-        if (menu_choice(label, m_camera_motion.orbit_speed == speed, m_camera_motion.orbit)) {
-            m_camera_motion.orbit_speed = speed;
-            changed                     = true;
-        }
-    };
-    ImGui::Separator();
-    orbit_speed_item(_u8L("Slow orbit"), OrbitSpeed::Slow);
-    orbit_speed_item(_u8L("Normal orbit"), OrbitSpeed::Normal);
-    orbit_speed_item(_u8L("Fast orbit"), OrbitSpeed::Fast);
+    if (render_camera_speed_menu(_u8L("Orbit speed"), "##orbit_custom_speed", m_camera_motion.orbit_speed, m_camera_motion.orbit_custom,
+                                 PathPreviewCameraMotion::orbit_preset, PathPreviewCameraMotion::MaxOrbitDegreesPerSecond))
+        changed = true;
 
     ImGui::Separator();
     if (menu_choice(_u8L("Follow the current layer"), m_camera_motion.follow_layer)) {
@@ -552,11 +561,47 @@ bool PathPreviewPlayer::render_camera_menu()
     };
     tilt_item(_u8L("Raise the viewing angle"), Tilt::Up);
     tilt_item(_u8L("Lower the viewing angle"), Tilt::Down);
+    if (render_camera_speed_menu(_u8L("Tilt speed"), "##tilt_custom_speed", m_camera_motion.tilt_speed, m_camera_motion.tilt_custom,
+                                 PathPreviewCameraMotion::tilt_preset, PathPreviewCameraMotion::MaxTiltDegreesPerSecond))
+        changed = true;
 
     ImGui::Separator();
     if (menu_choice(_u8L("Return the camera when stopped"), m_camera_motion.return_when_stopped)) {
         m_camera_motion.return_when_stopped = !m_camera_motion.return_when_stopped;
         changed                             = true;
+    }
+
+    end_menu();
+    return changed;
+}
+
+bool PathPreviewPlayer::render_camera_speed_menu(
+    const std::string& title, const char* slider_id, CameraSpeed& speed, double& custom, double (*preset)(CameraSpeed), double max)
+{
+    if (!begin_menu(title.c_str()))
+        return false;
+
+    bool changed = false;
+    auto preset_item = [&](const std::string& label, CameraSpeed choice) {
+        if (menu_choice(label, speed == choice)) {
+            speed   = choice;
+            changed = true;
+        }
+    };
+    preset_item(_u8L_CONTEXT("Slow", "Camera speed"), CameraSpeed::Slow);
+    preset_item(_u8L_CONTEXT("Normal", "Camera speed"), CameraSpeed::Normal);
+    preset_item(_u8L_CONTEXT("Fast", "Camera speed"), CameraSpeed::Fast);
+    preset_item(_u8L_CONTEXT("Custom", "Camera speed"), CameraSpeed::Custom);
+
+    // The custom rate, in degrees per second at 1x. Setting it chooses it. It starts from the speed in use, so
+    // the first change is a nudge from what the user sees rather than a jump.
+    float value = float(speed == CameraSpeed::Custom ? custom : preset(speed));
+    ImGui::SetNextItemWidth(8.0f * ImGui::GetFontSize());
+    if (wxGetApp().imgui()->slider_float(slider_id, &value, float(PathPreviewCameraMotion::MinCustomDegreesPerSecond), float(max),
+                                         "%.1f\u00b0/s")) {
+        speed   = CameraSpeed::Custom;
+        custom  = value;
+        changed = true;
     }
 
     end_menu();

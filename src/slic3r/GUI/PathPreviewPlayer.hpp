@@ -9,6 +9,7 @@
 
 #include <chrono>
 #include <optional>
+#include <string>
 #include <vector>
 
 namespace Slic3r {
@@ -60,7 +61,15 @@ private:
     // The Camera submenu of the right-click menu. Returns whether a setting changed.
     bool render_camera_menu();
     // Moves the camera by what m_camera_motion makes of a playback step of `dt` seconds.
-    void move_camera(double dt);
+    // A submenu of a camera motion's speed presets and a slider for a custom rate of up to `max` degrees per
+    // second. Returns whether the user changed it.
+    static bool render_camera_speed_menu(const std::string&               title,
+                                         const char*                      slider_id,
+                                         PathPreviewCameraMotion::Speed&  speed,
+                                         double&                          custom,
+                                         double (*preset)(PathPreviewCameraMotion::Speed),
+                                         double max);
+    void        move_camera(double dt);
 
     // The whole print on one strip just above the moves slider: the time played so far fills it up to a
     // playhead, a label gives the elapsed and total time, and dragging it scrubs through the print.

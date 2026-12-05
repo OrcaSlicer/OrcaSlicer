@@ -11,7 +11,7 @@
 using namespace Slic3r::GUI;
 using Catch::Matchers::WithinAbs;
 using Slic3r::Geometry::deg2rad;
-using OrbitSpeed = PathPreviewCameraMotion::OrbitSpeed;
+using Speed = PathPreviewCameraMotion::Speed;
 
 namespace {
 constexpr double eps = 1e-9;
@@ -26,28 +26,28 @@ TEST_CASE("The camera stays still by default", "[PathPreviewCameraMotion]")
 
 TEST_CASE("Orbit turns the camera at its speed", "[PathPreviewCameraMotion]")
 {
-    const OrbitSpeed        speed = GENERATE(OrbitSpeed::Slow, OrbitSpeed::Normal, OrbitSpeed::Fast);
+    const Speed             speed = GENERATE(Speed::Slow, Speed::Normal, Speed::Fast);
     PathPreviewCameraMotion motion;
     motion.orbit       = true;
     motion.orbit_speed = speed;
     CHECK(motion.any());
-    CHECK_THAT(motion.step({0.5, 1.0}).azimuth, WithinAbs(deg2rad(0.5 * PathPreviewCameraMotion::orbit_degrees_per_second(speed)), eps));
+    CHECK_THAT(motion.step({0.5, 1.0}).azimuth, WithinAbs(deg2rad(0.5 * PathPreviewCameraMotion::orbit_preset(speed)), eps));
 }
 
-TEST_CASE("The orbit speeds are ascending", "[PathPreviewCameraMotion]")
+TEST_CASE("The orbit presets are ascending", "[PathPreviewCameraMotion]")
 {
-    CHECK(PathPreviewCameraMotion::orbit_degrees_per_second(OrbitSpeed::Slow) <
-          PathPreviewCameraMotion::orbit_degrees_per_second(OrbitSpeed::Normal));
-    CHECK(PathPreviewCameraMotion::orbit_degrees_per_second(OrbitSpeed::Normal) <
-          PathPreviewCameraMotion::orbit_degrees_per_second(OrbitSpeed::Fast));
+    CHECK(PathPreviewCameraMotion::orbit_preset(Speed::Slow) <
+          PathPreviewCameraMotion::orbit_preset(Speed::Normal));
+    CHECK(PathPreviewCameraMotion::orbit_preset(Speed::Normal) <
+          PathPreviewCameraMotion::orbit_preset(Speed::Fast));
 }
 
 TEST_CASE("Faster playback orbits faster, up to a limit", "[PathPreviewCameraMotion]")
 {
     PathPreviewCameraMotion motion;
     motion.orbit       = true;
-    motion.orbit_speed = OrbitSpeed::Normal;
-    const double base  = PathPreviewCameraMotion::orbit_degrees_per_second(OrbitSpeed::Normal);
+    motion.orbit_speed = Speed::Normal;
+    const double base  = PathPreviewCameraMotion::orbit_preset(Speed::Normal);
 
     CHECK_THAT(motion.step({1.0, 2.0}).azimuth, WithinAbs(deg2rad(2.0 * base), eps));
     CHECK_THAT(motion.step({1.0, 16.0}).azimuth, WithinAbs(deg2rad(PathPreviewCameraMotion::MaxOrbitDegreesPerSecond), eps));
@@ -116,7 +116,7 @@ TEST_CASE("Tilting raises or lowers the viewing angle at its speed", "[PathPrevi
 
     motion.tilt = PathPreviewCameraMotion::Tilt::Up;
     CHECK(motion.any());
-    const double degrees = PathPreviewCameraMotion::TiltDegreesPerSecond;
+    const double degrees = PathPreviewCameraMotion::tilt_preset(Speed::Normal);
     CHECK_THAT(motion.step({1.0, 1.0}).zenith, WithinAbs(deg2rad(degrees), eps));
     motion.tilt = PathPreviewCameraMotion::Tilt::Down;
     CHECK_THAT(motion.step({1.0, 1.0}).zenith, WithinAbs(-deg2rad(degrees), eps));
@@ -131,7 +131,7 @@ TEST_CASE("Faster playback tilts faster, up to a limit", "[PathPreviewCameraMoti
     in.zenith = 10.0;
 
     in.playback_speed = 2.0;
-    CHECK_THAT(motion.step(in).zenith, WithinAbs(deg2rad(0.5 * 2.0 * PathPreviewCameraMotion::TiltDegreesPerSecond), eps));
+    CHECK_THAT(motion.step(in).zenith, WithinAbs(deg2rad(0.5 * 2.0 * PathPreviewCameraMotion::tilt_preset(Speed::Normal)), eps));
     in.playback_speed = 16.0;
     CHECK_THAT(motion.step(in).zenith, WithinAbs(deg2rad(0.5 * PathPreviewCameraMotion::MaxTiltDegreesPerSecond), eps));
 }
@@ -153,4 +153,55 @@ TEST_CASE("Tilting stops at the top view and at the bed", "[PathPreviewCameraMot
     // Past a limit, where the user put it, it stays put rather than jumping back.
     in.zenith = PathPreviewCameraMotion::MinZenith - 20.0;
     CHECK_THAT(motion.step(in).zenith, WithinAbs(0.0, eps));
+}
+
+TEST_CASE("The tilt presets are ascending", "[PathPreviewCameraMotion]")
+{
+    CHECK(PathPreviewCameraMotion::tilt_preset(Speed::Slow) < PathPreviewCameraMotion::tilt_preset(Speed::Normal));
+    CHECK(PathPreviewCameraMotion::tilt_preset(Speed::Normal) < PathPreviewCameraMotion::tilt_preset(Speed::Fast));
+}
+
+TEST_CASE("A custom speed is the rate the user set", "[PathPreviewCameraMotion]")
+{
+    PathPreviewCameraMotion motion;
+    motion.orbit        = true;
+    motion.orbit_speed  = Speed::Custom;
+    motion.orbit_custom = 35.0;
+    motion.tilt         = PathPreviewCameraMotion::Tilt::Up;
+    motion.tilt_speed   = Speed::Custom;
+    motion.tilt_custom  = 7.0;
+
+    PathPreviewCameraMotion::Input in;
+    in.dt     = 0.5;
+    in.zenith = 10.0;
+    const PathPreviewCameraMotion::Step step = motion.step(in);
+    CHECK_THAT(step.azimuth, WithinAbs(deg2rad(0.5 * 35.0), eps));
+    CHECK_THAT(step.zenith, WithinAbs(deg2rad(0.5 * 7.0), eps));
+}
+
+TEST_CASE("A custom speed is kept within the motion's range", "[PathPreviewCameraMotion]")
+{
+    PathPreviewCameraMotion motion;
+    motion.orbit_speed = Speed::Custom;
+    motion.tilt_speed  = Speed::Custom;
+
+    motion.orbit_custom = 0.0;
+    motion.tilt_custom  = -5.0;
+    CHECK_THAT(motion.orbit_degrees_per_second(), WithinAbs(PathPreviewCameraMotion::MinCustomDegreesPerSecond, eps));
+    CHECK_THAT(motion.tilt_degrees_per_second(), WithinAbs(PathPreviewCameraMotion::MinCustomDegreesPerSecond, eps));
+
+    motion.orbit_custom = 1000.0;
+    motion.tilt_custom  = 1000.0;
+    CHECK_THAT(motion.orbit_degrees_per_second(), WithinAbs(PathPreviewCameraMotion::MaxOrbitDegreesPerSecond, eps));
+    CHECK_THAT(motion.tilt_degrees_per_second(), WithinAbs(PathPreviewCameraMotion::MaxTiltDegreesPerSecond, eps));
+}
+
+TEST_CASE("A custom speed is kept while a preset is chosen", "[PathPreviewCameraMotion]")
+{
+    PathPreviewCameraMotion motion;
+    motion.orbit_custom = 35.0;
+    motion.orbit_speed  = Speed::Fast;
+    CHECK_THAT(motion.orbit_degrees_per_second(), WithinAbs(PathPreviewCameraMotion::orbit_preset(Speed::Fast), eps));
+    motion.orbit_speed = Speed::Custom;
+    CHECK_THAT(motion.orbit_degrees_per_second(), WithinAbs(35.0, eps));
 }

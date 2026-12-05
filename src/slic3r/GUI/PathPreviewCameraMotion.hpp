@@ -11,15 +11,19 @@ namespace GUI {
 class PathPreviewCameraMotion
 {
 public:
-    // How fast the camera orbits at 1x playback speed.
-    enum class OrbitSpeed { Slow, Normal, Fast };
-    static double orbit_degrees_per_second(OrbitSpeed speed);
-    // Faster playback orbits faster, but never beyond this, so fast playback doesn't spin the view.
-    static constexpr double MaxOrbitDegreesPerSecond = 90.0;
+    // How fast a motion goes at 1x playback speed: one of its presets, or a rate the user sets.
+    enum class Speed { Slow, Normal, Fast, Custom };
+    // A custom rate is at least this, in degrees per second, and at most the motion's own maximum.
+    static constexpr double MinCustomDegreesPerSecond = 1.0;
 
     // Turns the camera around the vertical axis through what it looks at.
-    bool       orbit       = false;
-    OrbitSpeed orbit_speed = OrbitSpeed::Normal;
+    bool   orbit        = false;
+    Speed  orbit_speed  = Speed::Normal;
+    double orbit_custom = 20.0; // degrees per second at 1x, when orbit_speed is Custom
+    static double orbit_preset(Speed speed);
+    double        orbit_degrees_per_second() const;
+    // Faster playback orbits faster, but never beyond this, so fast playback doesn't spin the view.
+    static constexpr double MaxOrbitDegreesPerSecond = 90.0;
 
     // Raises and lowers the camera with the layer being shown, so it keeps up with the print as it builds.
     // It follows the layer's climb, not its height: what the camera looks at is a point on its line of
@@ -31,9 +35,12 @@ public:
 
     // Raises or lowers the viewing angle: up looks down on the print from above, down looks at it from the side.
     enum class Tilt { Off, Up, Down };
-    Tilt tilt = Tilt::Off;
-    // How fast the viewing angle changes at 1x playback speed, and the most it changes however fast playback is.
-    static constexpr double TiltDegreesPerSecond    = 5.0;
+    Tilt   tilt        = Tilt::Off;
+    Speed  tilt_speed  = Speed::Normal;
+    double tilt_custom = 5.0; // degrees per second at 1x, when tilt_speed is Custom
+    static double tilt_preset(Speed speed);
+    double        tilt_degrees_per_second() const;
+    // The most the viewing angle changes however fast playback is.
     static constexpr double MaxTiltDegreesPerSecond = 20.0;
     // The tilt stops at these viewing angles, in degrees above the bed: straight down from above, and level with it,
     // so it never looks up from under the bed. It doesn't move an angle the user has set beyond them.
