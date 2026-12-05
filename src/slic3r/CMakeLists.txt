@@ -251,6 +251,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/WebPanel.hpp
     GUI/Widgets/WebHosting.cpp
     GUI/Widgets/WebHosting.hpp
+    GUI/Widgets/SplashScreen.cpp
+    GUI/Widgets/SplashScreen.hpp
     GUI/AuiMgr.cpp
     GUI/AuiMgr.hpp
     GUI/AuiPaneLayout.cpp
@@ -1029,6 +1031,8 @@ endif ()
 
 if (APPLE)
     list(APPEND SLIC3R_GUI_SOURCES
+            GUI/MacUpdater.mm
+            GUI/MacUpdater.hpp
             Utils/RetinaHelperImpl.mm
             Utils/MacDarkMode.mm
             GUI/RemovableDriveManagerMM.mm
@@ -1146,6 +1150,48 @@ elseif (APPLE)
     endif()
     # MCP window captures (ScreenCapture_mac.mm); weak, since macOS before 12.3 has no ScreenCaptureKit.
     target_link_libraries(libslic3r_gui "-weak_framework ScreenCaptureKit")
+
+    # Sparkle 2 from the deps prefix: a prebuilt framework, nothing is built here.
+    orca_find_sparkle_framework()
+    find_library(SPARKLE Sparkle PATHS ${ORCA_SPARKLE_FRAMEWORK_DIRS} NO_DEFAULT_PATH)
+    if (SPARKLE)
+        # The framework's own floor raises ours: dyld refuses to load a framework whose
+        # minimum is above the running system, so no LSMinimumSystemVersion we write can
+        # let a bundle linked against a newer one launch anywhere older. Read it from the
+        # framework and refuse the mismatch here, where the pin is the thing to change.
+        set(_orca_sparkle_plist "${SPARKLE}/Versions/Current/Resources/Info.plist")
+        if (EXISTS "${_orca_sparkle_plist}" AND CMAKE_OSX_DEPLOYMENT_TARGET)
+            file(READ "${_orca_sparkle_plist}" _orca_sparkle_plist_text)
+            # [^<] rather than a whitespace class: the key and its value sit on two
+            # lines with tabs between them.
+            string(REGEX MATCH
+                "<key>LSMinimumSystemVersion</key>[^<]*<string>([0-9.]+)</string>"
+                _orca_sparkle_min_match "${_orca_sparkle_plist_text}")
+            set(_orca_sparkle_min "${CMAKE_MATCH_1}")
+            if (_orca_sparkle_min AND CMAKE_OSX_DEPLOYMENT_TARGET VERSION_LESS _orca_sparkle_min)
+                message(FATAL_ERROR
+                    "The pinned Sparkle needs macOS ${_orca_sparkle_min}, but "
+                    "CMAKE_OSX_DEPLOYMENT_TARGET is ${CMAKE_OSX_DEPLOYMENT_TARGET}. "
+                    "Pin an older Sparkle in deps/deps-macos.cmake, or raise the deployment target.")
+            endif ()
+        endif ()
+        target_link_libraries(libslic3r_gui ${SPARKLE})
+        foreach (_orca_framework_dir IN LISTS ORCA_SPARKLE_FRAMEWORK_DIRS)
+            target_compile_options(libslic3r_gui PRIVATE "-F${_orca_framework_dir}")
+        endforeach ()
+        target_compile_definitions(libslic3r_gui PRIVATE
+            ORCA_HAVE_SPARKLE
+            "ORCA_SPARKLE_FEED_URL=\"${ORCA_SPARKLE_FEED_URL}\"")
+        # The executable loads the framework, not this static library, so the rpath has
+        # to reach the executable's link line.
+        target_link_options(libslic3r_gui INTERFACE "LINKER:-rpath,@executable_path/../Frameworks")
+    elseif (ORCA_RELEASE_BUILD)
+        message(FATAL_ERROR "Sparkle not found under ${ORCA_SPARKLE_FRAMEWORK_DIRS}. "
+                            "A release build cannot ship without the macOS update checker.")
+    else ()
+        message(WARNING "Sparkle not found under ${ORCA_SPARKLE_FRAMEWORK_DIRS}: "
+                        "this build has no macOS update checker.")
+    endif ()
 endif()
 
 if (SLIC3R_STATIC)
