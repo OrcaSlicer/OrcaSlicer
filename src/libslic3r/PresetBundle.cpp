@@ -8683,6 +8683,10 @@ bool PresetBundle::select_printer_defaults()
     update_compatible(PresetSelectCompatibleType::Never);
     update_multi_material_filament_presets();
     update_filament_count();
+    // A tool changer gets one filament per tool even when its defaults list fewer. The colour
+    // and map arrays reset above must match, or restoring this job later reads as an edit.
+    if (filament_presets.size() > project_config.option<ConfigOptionStrings>("filament_colour")->values.size())
+        set_num_filaments(filament_presets.size());
     return true;
 }
 
