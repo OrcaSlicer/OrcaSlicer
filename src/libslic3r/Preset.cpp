@@ -3092,19 +3092,21 @@ Preset& PresetCollection::load_preset(const std::string &path, const std::string
     return this->load_preset(path, name, std::move(cfg), select, file_version);
 }
 
+bool is_profile_metadata(const std::string &key)
+{
+    static const std::set<std::string> keys = {
+        "compatible_prints", "compatible_prints_condition", "compatible_printers", "compatible_printers_condition",
+        "inherits", "print_settings_id", "filament_settings_id", "sla_print_settings_id", "sla_material_settings_id",
+        "printer_settings_id", "printer_model", "printer_variant", "default_print_profile", "default_filament_profile",
+        "default_sla_print_profile", "default_sla_material_profile"
+    };
+    return keys.count(key) != 0;
+}
+
 static bool profile_print_params_same(const DynamicPrintConfig &cfg_old, const DynamicPrintConfig &cfg_new)
 {
-    t_config_option_keys diff = cfg_old.diff(cfg_new);
-    // Following keys are used by the UI, not by the slicing core, therefore they are not important
-    // when comparing profiles for equality. Ignore them.
-    for (const char *key : { "compatible_prints", "compatible_prints_condition",
-                             "compatible_printers", "compatible_printers_condition", "inherits",
-                             "print_settings_id", "filament_settings_id", "sla_print_settings_id", "sla_material_settings_id", "printer_settings_id",
-                             "printer_model", "printer_variant", "default_print_profile", "default_filament_profile", "default_sla_print_profile", "default_sla_material_profile"
-                             })
-        diff.erase(std::remove(diff.begin(), diff.end(), key), diff.end());
-    // Preset with the same name as stored inside the config exists.
-    return diff.empty();
+    const t_config_option_keys diff = cfg_old.diff(cfg_new);
+    return std::all_of(diff.begin(), diff.end(), is_profile_metadata);
 }
 
 // Load a preset from an already parsed config file, insert it into the sorted sequence of presets
@@ -4231,7 +4233,7 @@ bool is_edited_as_whole_list(const ConfigDef *def, const std::string &opt_key)
 }
 
 // Use deep_diff to correct return of changed options, considering individual options for each extruder.
-inline t_config_option_keys deep_diff(const ConfigBase &config_this, const ConfigBase &config_other, bool strict = true)
+t_config_option_keys deep_diff(const ConfigBase &config_this, const ConfigBase &config_other, bool strict)
 {
     t_config_option_keys diff;
     t_config_option_keys keys;

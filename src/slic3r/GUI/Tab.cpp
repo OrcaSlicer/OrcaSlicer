@@ -1,9 +1,11 @@
 //#include "slic3r/Utils/Serial.hpp"
 #include "Tab.hpp"
 #include "PresetHints.hpp"
+#include "PresetSwitchLogic.hpp"
 #include "libslic3r/IMEXHelpers.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/ProcessSettingsMerger.hpp"
 #include "libslic3r/BeltTransform.hpp"
 #include "libslic3r/FilamentMixer.hpp"
 #include "libslic3r/Utils.hpp"
@@ -23,6 +25,7 @@
 #include "slic3r/GUI/Widgets/StateColor.hpp"
 #include "slic3r/GUI/Widgets/TextInput.hpp"
 #include <memory>
+#include <optional>
 #include "slic3r/GUI/Field.hpp"
 #include <map>
 #include <set>
@@ -130,8 +133,6 @@
 
 namespace Slic3r {
 
-t_config_option_keys deep_diff(const ConfigBase &config_this, const ConfigBase &config_other, bool strict = true);
-
 namespace GUI {
 
 namespace
@@ -159,6 +160,113 @@ static std::pair<std::string, std::string> extruder_variant_keys[]{
     {},                                                  // invalid
     {"printer_extruder_id", "printer_extruder_variant"}, // Preset::TYPE_PRINTER
 };
+
+static std::vector<std::string> compatible_print_transfer_targets(const PresetCollection &prints)
+{
+    std::vector<std::string> targets;
+    for (const Preset &preset : prints.get_presets()) {
+        if (!preset.is_visible || !preset.is_compatible)
+            continue;
+
+        targets.emplace_back(preset.name);
+    }
+    return targets;
+}
+
+static bool has_transferable_process_settings(
+    const DynamicPrintConfig &saved_config,
+    const DynamicPrintConfig &edited_config,
+    const DynamicPrintConfig *parent_config,
+    const PresetCollection &target_prints, bool no_transfer_variant)
+{
+    for (const Preset &preset : target_prints.get_presets()) {
+        if (!preset.is_visible || !preset.is_compatible)
+            continue;
+
+        if (!ProcessSettingsMerger::transferable_settings(saved_config, edited_config, parent_config, &preset.config, no_transfer_variant).empty())
+            return true;
+    }
+    return false;
+}
+
+static std::string print_profile_name_from_config(const DynamicPrintConfig &config)
+{
+    const ConfigOptionString *print_settings_id = config.option<ConfigOptionString>("print_settings_id");
+    return print_settings_id != nullptr ? print_settings_id->value : std::string();
+}
+
+struct ProcessTransferSource
+{
+    std::string profile_name;
+    ProcessSettingsMerger::TransferSourceSettings settings;
+};
+
+static ProcessTransferSource resolve_process_transfer_source(const PresetCollection &prints, const std::string &requested_profile_name = {})
+{
+    const Preset &selected_preset = prints.get_selected_preset();
+    const Preset &edited_preset   = prints.get_edited_preset();
+    const Preset &saved_preset    = prints.get_saved_preset();
+
+    const std::string edited_profile_id = print_profile_name_from_config(edited_preset.config);
+    const std::string saved_profile_id = print_profile_name_from_config(saved_preset.config);
+    const std::string initial_profile_name = !saved_profile_id.empty()  ? saved_profile_id :
+                                             !edited_profile_id.empty() ? edited_profile_id :
+                                                                          edited_preset.name;
+    const bool use_initial_source = requested_profile_name.empty() || requested_profile_name == initial_profile_name;
+    std::string source_profile_name = use_initial_source ? initial_profile_name : requested_profile_name;
+    if (source_profile_name.empty())
+        source_profile_name = selected_preset.name;
+
+    const Preset *source_preset = source_profile_name.empty() ? nullptr : prints.find_preset(source_profile_name, false, true);
+    const DynamicPrintConfig *saved_config = use_initial_source && !saved_preset.config.empty() ?
+                                                 &saved_preset.config :
+                                                 &selected_preset.config;
+    const DynamicPrintConfig *edited_config = &edited_preset.config;
+    const Preset *parent_preset = nullptr;
+
+    if (!use_initial_source && source_preset != nullptr && source_preset->name == source_profile_name) {
+        saved_config = &source_preset->config;
+        edited_config = &source_preset->config;
+        parent_preset = prints.get_preset_parent(*source_preset);
+    } else if (source_preset != nullptr) {
+        parent_preset = prints.get_preset_parent(*source_preset);
+    }
+
+    if (parent_preset == nullptr)
+        parent_preset = prints.get_selected_preset_parent();
+
+    return {
+        source_profile_name,
+        ProcessSettingsMerger::transfer_source_settings(
+            *saved_config,
+            *edited_config,
+            parent_preset != nullptr ? &parent_preset->config : nullptr)
+    };
+}
+
+static bool has_transferable_process_settings(
+    const PresetCollection &source_prints,
+    const ProcessTransferSource &initial_source,
+    const PresetCollection &target_prints, bool no_transfer_variant)
+{
+    if (has_transferable_process_settings(
+            initial_source.settings.saved_settings,
+            initial_source.settings.edited_settings,
+            initial_source.settings.parent_settings(),
+            target_prints, no_transfer_variant))
+        return true;
+
+    for (const Preset &source_preset : source_prints.get_presets()) {
+        if (!source_preset.is_visible || !source_preset.is_compatible || source_preset.name == initial_source.profile_name)
+            continue;
+
+        const ProcessTransferSource source = resolve_process_transfer_source(source_prints, source_preset.name);
+        if (has_transferable_process_settings(source.settings.saved_settings, source.settings.edited_settings, source.settings.parent_settings(), target_prints, no_transfer_variant))
+            return true;
+    }
+
+    return false;
+}
 
 void Tab::Highlighter::set_timer_owner(wxEvtHandler* owner, int timerid/* = wxID_ANY*/)
 {
@@ -7606,6 +7714,9 @@ bool Tab::select_preset(
     bool canceled      = false;
     bool no_transfer = !can_transfer_changes_to(preset_name);
     bool technology_changed = false;
+    std::string selected_target_print_profile_name;
+    std::optional<ProcessTransferSource> selected_transfer_source;
+    ProcessSettingsMerger::TransferSelection transfer_selection;
     m_dependent_tabs.clear();
 
     if (force_no_transfer) {
@@ -7670,8 +7781,81 @@ bool Tab::select_preset(
             for (PresetUpdate &pu : updates) {
                 pu.old_preset_dirty = (old_printer_technology == pu.technology) && pu.presets->current_is_dirty();
                 pu.new_preset_compatible = (new_printer_technology == pu.technology) && is_compatible_with_printer(pu.presets->get_edited_preset_with_vendor_profile(), new_printer_preset_with_vendor_profile);
-                if (!canceled)
+            }
+
+            auto print_update = std::find_if(updates.begin(), updates.end(), [](const PresetUpdate &update) {
+                return update.tab_type == Preset::Type::TYPE_PRINT;
+            });
+            const PresetCollection &prints = m_preset_bundle->prints;
+            const bool use_process_transfer_dialog =
+                print_update != updates.end() &&
+                m_dirty_preset_answer == DirtyPresetAnswer::Ask &&
+                !force_select &&
+                !force_no_transfer &&
+                old_printer_technology == ptFFF &&
+                new_printer_technology == ptFFF &&
+                !print_update->new_preset_compatible &&
+                has_process_transfer_changes(prints.get_selected_preset_base(), prints.get_saved_preset(), prints.get_edited_preset());
+
+            for (PresetUpdate &pu : updates) {
+                const bool handled_by_process_transfer_dialog = use_process_transfer_dialog && pu.tab_type == Preset::Type::TYPE_PRINT;
+                if (!canceled && !handled_by_process_transfer_dialog)
                     canceled = pu.old_preset_dirty && !may_discard_current_dirty_preset(pu.presets, preset_name, false, no_transfer_variant) && !pu.new_preset_compatible && !force_select;
+            }
+
+            if (!canceled && use_process_transfer_dialog) {
+                bool process_transfer_handled = false;
+                if (print_update != updates.end()) {
+                    Tab *target_print_tab = wxGetApp().get_tab(Preset::TYPE_PRINT);
+                    if (target_print_tab != nullptr) {
+                        auto update_compatible_type = [](bool technology_changed, bool on_page, bool show_incompatible_presets) {
+                            return technology_changed ? PresetSelectCompatibleType::Always :
+                                   on_page            ? PresetSelectCompatibleType::Never :
+                                   show_incompatible_presets ? PresetSelectCompatibleType::OnlyIfWasCompatible : PresetSelectCompatibleType::Always;
+                        };
+
+                        PresetBundle simulated_bundle(*m_preset_bundle);
+                        if (simulated_bundle.printers.select_preset_by_name(preset_name, false)) {
+                            simulated_bundle.update_compatible(
+                                update_compatible_type(technology_changed, false, target_print_tab->m_show_incompatible_presets),
+                                update_compatible_type(technology_changed, false, wxGetApp().get_tab(Preset::TYPE_FILAMENT)->m_show_incompatible_presets));
+
+                            const ProcessTransferSource transfer_source = resolve_process_transfer_source(m_preset_bundle->prints);
+                            const std::string predicted_target_profile_name = simulated_bundle.prints.get_selected_preset_name();
+                            const auto compatible_target_profiles = compatible_print_transfer_targets(simulated_bundle.prints);
+                            if (!compatible_target_profiles.empty() &&
+                                (print_update->old_preset_dirty || compatible_target_profiles.size() > 1 ||
+                                 has_transferable_process_settings(prints, transfer_source, simulated_bundle.prints, no_transfer_variant))) {
+                                DiffPresetDialog transfer_dialog(wxGetApp().mainframe);
+                                const wxString project_path = wxGetApp().plater()->get_project_filename(".3mf");
+                                const wxString project_file_name = project_path.empty() ?
+                                                                       wxString() :
+                                                                       from_path(into_path(project_path).filename());
+                                const int action = transfer_dialog.show_process_transfer(
+                                    simulated_bundle, transfer_source.profile_name, predicted_target_profile_name,
+                                    transfer_source.settings.saved_settings, transfer_source.settings.edited_settings,
+                                    transfer_source.settings.parent_settings(), project_file_name, no_transfer_variant);
+                                process_transfer_handled = true;
+                                if (action == wxID_SAVE)
+                                    canceled = !target_print_tab->save_preset();
+                                else if (action == wxID_OK) {
+                                    transfer_selection = transfer_dialog.selected_transfer_options();
+                                    if (!transfer_selection.empty())
+                                        selected_transfer_source = resolve_process_transfer_source(prints, transfer_dialog.selected_transfer_source_profile_name());
+                                } else
+                                    canceled = true;
+                                if (!canceled)
+                                    selected_target_print_profile_name = transfer_dialog.selected_transfer_target_profile_name();
+                            } else if (compatible_target_profiles.size() == 1) {
+                                process_transfer_handled = !print_update->old_preset_dirty;
+                                selected_target_print_profile_name = compatible_target_profiles.front();
+                            }
+                        }
+                    }
+                }
+
+                if (!canceled && !process_transfer_handled && print_update != updates.end() && print_update->old_preset_dirty)
+                    canceled = !may_discard_current_dirty_preset(print_update->presets, preset_name, false, no_transfer_variant) && !force_select;
             }
             if (!canceled) {
                 for (PresetUpdate &pu : updates) {
@@ -7766,6 +7950,7 @@ bool Tab::select_preset(
             m_preset_bundle->update_compatible(
             	update_compatible_type(technology_changed, print_tab,   (print_tab ? this : wxGetApp().get_tab(Preset::TYPE_PRINT))->m_show_incompatible_presets),
             	update_compatible_type(technology_changed, false, 		wxGetApp().get_tab(Preset::TYPE_FILAMENT)->m_show_incompatible_presets));
+
         // Initialize the UI from the current preset.
         if (printer_tab)
             static_cast<TabPrinter*>(this)->update_pages();
@@ -7787,9 +7972,6 @@ bool Tab::select_preset(
                 m_dependent_tabs = { Preset::Type::TYPE_SLA_PRINT, Preset::Type::TYPE_SLA_MATERIAL };
         }
 
-        // check if there is something in the cache to move to the new selected preset
-        apply_config_from_cache();
-
         // Orca: update presets for the selected printer
         if (m_type == Preset::TYPE_PRINTER && wxGetApp().app_config->get_bool("remember_printer_config")) {
             m_preset_bundle->update_selections(*wxGetApp().app_config);
@@ -7801,7 +7983,22 @@ bool Tab::select_preset(
             for (int i = 0; i < plate_list.get_plate_count(); ++i)
                 plate_list.get_plate(i)->update_first_layer_print_sequence(filament_count);
         }
+
+        if (printer_tab && !selected_target_print_profile_name.empty())
+            m_preset_bundle->prints.select_preset_by_name(selected_target_print_profile_name, true);
+
+        // check if there is something in the cache to move to the new selected preset
+        apply_config_from_cache();
+
         load_current_preset();
+
+        // Loading the printer refreshes its dependent process tab. Apply the transfer to the
+        // final selection after that refresh, so it never reselects an already edited target.
+        if (selected_transfer_source && m_preset_bundle->prints.get_selected_preset_name() == selected_target_print_profile_name) {
+            const auto &source = selected_transfer_source->settings;
+            wxGetApp().get_tab(Preset::TYPE_PRINT)->load_config(ProcessSettingsMerger::merge_settings(
+                source.saved_settings, source.edited_settings, m_preset_bundle->prints.get_edited_preset().config, transfer_selection));
+        }
 
         // Wait for the settings dialog to close; its edits are still provisional.
         if (printer_tab && is_selected) {
