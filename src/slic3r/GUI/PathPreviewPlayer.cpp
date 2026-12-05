@@ -7,14 +7,21 @@
 #include "IMSlider.hpp"
 #include "ImGuiWrapper.hpp"
 #include "libslic3r/AppConfig.hpp"
+#include "libslic3r/Utils.hpp"
+#include "libslic3r/format.hpp"
+
+#include <wx/glcanvas.h>
+#include <wx/timer.h>
 
 #include <imgui/imgui.h>
 #include <imgui/imgui_internal.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <string>
+#include <vector>
 
 namespace Slic3r {
 namespace GUI {
@@ -31,7 +38,16 @@ constexpr double MaxStepSeconds = 0.1;
 constexpr float ButtonToRail = 1.25f;
 constexpr float GapToRail    = 0.4f;
 
+// The timeline strip's height, its track's, the playhead's radius and the strip's gap to the rail below,
+// relative to the height of the moves slider's rail.
+constexpr float StripToRail    = 0.5f;
+constexpr float TrackToRail    = 0.18f;
+constexpr float PlayheadToRail = 0.3f;
+
 constexpr const char* MenuPopupId = "path_preview_player_menu";
+
+// A print time as Orca shows estimated times elsewhere: "35m18s", "1h2m".
+std::string time_label(double seconds) { return short_time(get_time_dhms(float(seconds))); }
 
 // App config keys and the values the mode is saved as.
 constexpr const char* SpeedKey   = "path_preview_speed";
@@ -113,6 +129,7 @@ PathPreviewPlayer::~PathPreviewPlayer() { m_timer.Stop(); }
 
 void PathPreviewPlayer::toggle_play()
 {
+    m_timeline_shown = true;
     if (is_playing()) {
         pause();
         return;
@@ -132,6 +149,12 @@ void PathPreviewPlayer::toggle_play()
 
     m_last_tick = std::chrono::steady_clock::now();
     m_timer.Start(TimerIntervalMs);
+}
+
+void PathPreviewPlayer::leave()
+{
+    pause();
+    m_timeline_shown = false;
 }
 
 void PathPreviewPlayer::pause()
@@ -246,8 +269,126 @@ void PathPreviewPlayer::render()
         slider_tooltip(is_playing() ? _u8L_CONTEXT("Pause", "Toolpath playback") : _u8L("Play toolpaths (right-click for speed)"), moves->m_scale);
     render_menu(moves->m_scale);
     imgui.end();
+
+    if (m_timeline_shown && update_timeline())
+        render_timeline(*moves, rail_high);
+
     ImGui::PopStyleColor();
     ImGui::PopStyleVar(3);
+}
+
+bool PathPreviewPlayer::update_timeline()
+{
+    const std::vector<float>& times = m_canvas.get_gcode_layers_times_cache();
+    if (times != m_timeline_times) {
+        m_timeline_times = times;
+        m_timeline.set_layer_times(times);
+    }
+    // With a wipe tower and no sparse layers the viewer can count the layers differently from the slider,
+    // and the times would land on the wrong layers; leave the timeline out rather than show it wrong.
+    const IMSlider* layers = m_canvas.get_gcode_viewer().get_layers_slider();
+    return m_timeline.total() > 0.0 && m_timeline.layers_count() == size_t(layers->GetMaxValue()) + 1;
+}
+
+void PathPreviewPlayer::render_timeline(const IMSlider& moves, float rail_high)
+{
+    const float  scale    = moves.m_scale;
+    const ImVec2 rail_min = moves.rail_min();
+    const ImVec2 rail_max = moves.rail_max();
+
+    // The strip spans the rail and sits a gap above it, inside the slider's own strip of the canvas.
+    const float  strip_high = StripToRail * rail_high;
+    const float  center_y   = rail_min.y - GapToRail * rail_high - 0.5f * strip_high;
+    const ImVec2 strip_min(rail_min.x, center_y - 0.5f * strip_high);
+    const ImVec2 strip_max(rail_max.x, center_y + 0.5f * strip_high);
+    // The track runs between the round ends, so the playhead stays inside the strip.
+    const float track_x0 = strip_min.x + 0.5f * strip_high;
+    const float track_x1 = strip_max.x - 0.5f * strip_high;
+    if (track_x1 <= track_x0)
+        return;
+
+    const double total    = m_timeline.total();
+    const double played   = m_timeline.time_at(position_from_sliders());
+    const float  played_x = track_x0 + float(played / total) * (track_x1 - track_x0);
+
+    // The window is as tall as the enlarged playhead, centred on the strip, so ImGui doesn't clip the playhead.
+    const float   playhead_r = PlayheadToRail * rail_high;
+    const float   ring       = 1.5f * scale;
+    const float   window_h   = std::max(strip_high, 2.0f * (1.2f * playhead_r + ring));
+    ImGuiWrapper& imgui      = *wxGetApp().imgui();
+    imgui.set_next_window_pos(strip_min.x, center_y, ImGuiCond_Always, 0.0f, 0.5f);
+    imgui.begin(std::string("path_preview_timeline"), ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
+                                                          ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse |
+                                                          ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize);
+    // The moves slider's window covers this strip and comes to the front when it is clicked, which would
+    // take the mouse from the strip; keep the strip on top of it. Not while a popup is open: that would
+    // lift the strip over the popup too, such as the play button's or the slider's right-click menu.
+    if (!ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel))
+        ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
+
+    // The strip is the drag area. Pressing it pauses playback, as grabbing a slider does, and every frame it
+    // is held jumps to the time under the mouse.
+    ImGui::InvisibleButton("##timeline", ImVec2(strip_max.x - strip_min.x, window_h));
+    const bool   hovered    = ImGui::IsItemHovered();
+    const bool   held       = ImGui::IsItemActive();
+    const float  mouse_x    = std::clamp(ImGui::GetIO().MousePos.x, track_x0, track_x1);
+    const double mouse_time = total * double(mouse_x - track_x0) / double(track_x1 - track_x0);
+    if (ImGui::IsItemActivated())
+        pause();
+    if (held)
+        seek_later(m_timeline.position_at(mouse_time));
+
+    // Drawn like the moves slider: the rail's background, a grey track, Orca's accent for what has played.
+    ImDrawList* draw_list = ImGui::GetWindowDrawList();
+    const ImU32 accent    = ImGui::GetColorU32(ImGuiWrapper::COL_ORCA);
+    const float track_h   = TrackToRail * rail_high;
+    draw_list->AddRectFilled(strip_min, strip_max, moves.rail_background_color(), 0.5f * strip_high);
+    draw_list->AddRectFilled(ImVec2(track_x0, center_y - 0.5f * track_h), ImVec2(track_x1, center_y + 0.5f * track_h),
+                             ImGui::GetColorU32(ImVec4(0.5f, 0.5f, 0.5f, 0.35f)), 0.5f * track_h);
+    draw_list->AddRectFilled(ImVec2(track_x0, center_y - 0.5f * track_h), ImVec2(played_x, center_y + 0.5f * track_h), accent,
+                             0.5f * track_h);
+    // The playhead is a small copy of the slider's handle: an accent dot in a ring of the rail's colour. It
+    // grows under the mouse, to show it can be dragged.
+    const float head_r = playhead_r * (hovered || held ? 1.2f : 1.0f);
+    draw_list->AddCircleFilled(ImVec2(played_x, center_y), head_r + ring, moves.rail_background_color(), 24);
+    draw_list->AddCircleFilled(ImVec2(played_x, center_y), head_r, accent, 24);
+    // Hovering shows the time under the mouse, to see where a click would jump to.
+    if (hovered && !held)
+        slider_tooltip(time_label(mouse_time), scale);
+    imgui.end();
+
+    // The elapsed and total time, just right of the strip, in a box like the moves slider's value label.
+    // TRN Path preview timeline: the print time played back so far, then the whole print's.
+    const std::string label   = format(_u8L("%1% / %2%"), time_label(played), time_label(total));
+    const ImVec2      padding(5.0f * scale, 2.0f * scale);
+    const ImVec2      text    = ImGui::CalcTextSize(label.c_str());
+    const ImVec2      box(text.x + 2.0f * padding.x, text.y + 2.0f * padding.y);
+    imgui.set_next_window_pos(strip_max.x + GapToRail * rail_high, center_y, ImGuiCond_Always, 0.0f, 0.5f);
+    imgui.begin(std::string("path_preview_timeline_label"), ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
+                                                                ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollbar |
+                                                                ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize |
+                                                                ImGuiWindowFlags_NoInputs);
+    const ImVec2 pos = ImGui::GetCursorScreenPos();
+    ImGui::Dummy(box);
+    ImDrawList*  label_list = ImGui::GetWindowDrawList();
+    const ImVec2 box_max(pos.x + box.x, pos.y + box.y);
+    label_list->AddRectFilled(pos, box_max, moves.rail_background_color(), 5.0f * scale);
+    label_list->AddRect(pos, box_max, ImGui::GetColorU32(ImVec4(0.5f, 0.5f, 0.5f, 0.35f)), 5.0f * scale, 0, scale);
+    label_list->AddText(ImVec2(pos.x + padding.x, pos.y + padding.y), ImGui::GetColorU32(ImGuiWrapper::COL_ORCA), label.c_str());
+    imgui.end();
+}
+
+void PathPreviewPlayer::seek_later(const PathPreviewPosition& pos)
+{
+    // The canvas window owns the call, so it is dropped if the canvas goes away first.
+    m_canvas.get_wxglcanvas()->CallAfter([this, pos]() {
+        GCodeViewer& viewer = m_canvas.get_gcode_viewer();
+        if (!viewer.has_data())
+            return;
+        pause();
+        m_position = pos;
+        show(pos);
+    });
 }
 
 bool PathPreviewPlayer::render_button(float diameter)

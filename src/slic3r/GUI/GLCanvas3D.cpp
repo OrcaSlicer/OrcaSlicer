@@ -4612,6 +4612,8 @@ void GLCanvas3D::set_shell_transparence(float alpha){
     m_gcode_viewer.set_shell_transparency(alpha);
 
 }
+void GLCanvas3D::stop_path_preview() { m_path_preview_player->leave(); }
+
 //BBS: add only gcode mode
 void GLCanvas3D::load_gcode_preview(const GCodeProcessorResult& gcode_result, const std::vector<std::string>& str_tool_colors, const std::vector<std::string>& str_color_print_colors, bool only_gcode)
 {

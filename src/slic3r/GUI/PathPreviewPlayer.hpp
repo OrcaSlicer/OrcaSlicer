@@ -1,16 +1,19 @@
 #pragma once
 
 #include "PathPreviewPlayback.hpp"
+#include "PathPreviewTimeline.hpp"
 
 #include <wx/timer.h>
 
 #include <chrono>
 #include <optional>
+#include <vector>
 
 namespace Slic3r {
 namespace GUI {
 
 class GLCanvas3D;
+class IMSlider;
 
 // Plays the preview's toolpaths back by moving its sliders: the layers slider's higher thumb climbs layer by
 // layer and, in Moves mode, the moves slider sweeps through each layer. The sliders stay the timeline, so
@@ -32,13 +35,15 @@ public:
     // Plays from where the sliders are, or pauses.
     void toggle_play();
     void pause();
+    // Stops playback and hides the timeline until play is pressed again, for when the user leaves the Preview.
+    void leave();
 
     // Advances playback by `dt` seconds and moves the sliders there. Returns whether a slider moved.
     bool advance(double dt);
 
-    // Draws the play/pause button just left of the moves slider, styled to match it, and the speed and mode
-    // menu it opens on a right-click. Call it in the ImGui frame, after the sliders, so it lines up with
-    // where the moves slider was drawn this frame.
+    // Draws the play/pause button just left of the moves slider, styled to match it, the speed and mode menu
+    // it opens on a right-click, and the whole-print timeline above the slider. Call it in the ImGui frame,
+    // after the sliders, so it lines up with where the moves slider was drawn this frame.
     void render();
 
 private:
@@ -49,6 +54,16 @@ private:
     // The speed and mode are kept in the app config, so playback runs the same way the next time.
     void load_settings();
     void save_settings() const;
+
+    // The whole print on one strip just above the moves slider: the time played so far fills it up to a
+    // playhead, a label gives the elapsed and total time, and dragging it scrubs through the print.
+    void render_timeline(const IMSlider& moves, float rail_high);
+    // Loads the viewer's layer times into m_timeline when they changed. Returns whether the timeline can be
+    // shown: it needs a time for every layer of the layers slider.
+    bool update_timeline();
+    // Jumps to `pos` after the current frame, pausing playback, as grabbing a slider does. It is deferred
+    // because moving to another layer reloads the moves slider, which must not happen while it is drawn.
+    void seek_later(const PathPreviewPosition& pos);
 
     struct SliderValues
     {
@@ -73,6 +88,13 @@ private:
     // What playback last set the sliders to. When they no longer match, the user moved a slider, and
     // playback goes on from there.
     std::optional<SliderValues> m_shown;
+
+    PathPreviewTimeline m_timeline;
+    // The timeline shows once play has been pressed, and stays until the user leaves the Preview, so it
+    // only takes room under the preview once someone uses playback.
+    bool m_timeline_shown = false;
+    // The layer times m_timeline was built from, to notice a new slice.
+    std::vector<float> m_timeline_times;
 
     wxTimer                               m_timer;
     std::chrono::steady_clock::time_point m_last_tick;
