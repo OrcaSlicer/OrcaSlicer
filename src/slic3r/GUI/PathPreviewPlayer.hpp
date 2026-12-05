@@ -1,5 +1,6 @@
 #pragma once
 
+#include "PathPreviewCameraMotion.hpp"
 #include "PathPreviewPlayback.hpp"
 #include "PathPreviewTimeline.hpp"
 
@@ -55,6 +56,11 @@ private:
     void load_settings();
     void save_settings() const;
 
+    // The Camera submenu of the right-click menu. Returns whether a setting changed.
+    bool render_camera_menu();
+    // Moves the camera by what m_camera_motion makes of a playback step of `dt` seconds.
+    void move_camera(double dt);
+
     // The whole print on one strip just above the moves slider: the time played so far fills it up to a
     // playhead, a label gives the elapsed and total time, and dragging it scrubs through the print.
     void render_timeline(const IMSlider& moves, float rail_high);
@@ -83,6 +89,8 @@ private:
 
     GLCanvas3D&         m_canvas;
     PathPreviewPlayback m_playback;
+    // How the camera moves while playing; all off unless the user turns a motion on.
+    PathPreviewCameraMotion m_camera_motion;
     // Where playback is, unrounded: the moves slider only holds whole moves.
     PathPreviewPosition m_position;
     // What playback last set the sliders to. When they no longer match, the user moved a slider, and

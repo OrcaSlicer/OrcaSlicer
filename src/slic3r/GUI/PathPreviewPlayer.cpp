@@ -4,8 +4,11 @@
 #include "GLCanvas3D.hpp"
 #include "GUI_App.hpp"
 #include "I18N.hpp"
+#include "Camera.hpp"
+#include "PathPreviewCameraMotion.hpp"
 #include "IMSlider.hpp"
 #include "ImGuiWrapper.hpp"
+#include "Plater.hpp"
 #include "libslic3r/AppConfig.hpp"
 #include "libslic3r/Utils.hpp"
 #include "libslic3r/format.hpp"
@@ -54,6 +57,20 @@ constexpr const char* SpeedKey   = "path_preview_speed";
 constexpr const char* ModeKey    = "path_preview_mode";
 constexpr const char* ModeMoves  = "moves";
 constexpr const char* ModeLayers = "layers";
+constexpr const char* CameraOrbitKey      = "path_preview_camera_orbit";
+constexpr const char* CameraOrbitSpeedKey = "path_preview_camera_orbit_speed";
+
+using OrbitSpeed = PathPreviewCameraMotion::OrbitSpeed;
+
+// An orbit speed as it is saved.
+const char* orbit_speed_key(OrbitSpeed speed)
+{
+    switch (speed) {
+    case OrbitSpeed::Slow: return "slow";
+    case OrbitSpeed::Fast: return "fast";
+    default: return "normal";
+    }
+}
 
 // A speed as the menu shows it and as it is saved: "0.25x", "1x", "16x".
 std::string speed_label(double speed)
@@ -81,10 +98,10 @@ void slider_tooltip(const std::string& text, float scale)
 // A menu item that can be the current choice, marked with a check mark. menu_item_with_icon() lays out a
 // column for that mark on the right but does not draw it in a vertical menu, so it is drawn here, in the
 // accent colour, or in white over the accent-coloured hover. Returns whether the item was clicked.
-bool menu_choice(const std::string& label, bool current)
+bool menu_choice(const std::string& label, bool current, bool enabled = true)
 {
     bool       hovered = false;
-    const bool clicked = menu_item_with_icon(label.c_str(), "", ImVec2(0, 0), 0, false, true, &hovered);
+    const bool clicked = menu_item_with_icon(label.c_str(), "", ImVec2(0, 0), 0, false, enabled, &hovered);
     if (current) {
         const float  font = ImGui::GetFontSize();
         const ImVec2 max  = ImGui::GetItemRectMax();
@@ -114,6 +131,12 @@ void PathPreviewPlayer::load_settings()
     for (double speed : PathPreviewPlayback::speeds())
         if (saved == speed_label(speed))
             m_playback.set_speed(speed);
+
+    m_camera_motion.orbit = config->get(CameraOrbitKey) == "1";
+    const std::string orbit_speed = config->get(CameraOrbitSpeedKey);
+    for (OrbitSpeed speed : {OrbitSpeed::Slow, OrbitSpeed::Normal, OrbitSpeed::Fast})
+        if (orbit_speed == orbit_speed_key(speed))
+            m_camera_motion.orbit_speed = speed;
 }
 
 void PathPreviewPlayer::save_settings() const
@@ -123,6 +146,8 @@ void PathPreviewPlayer::save_settings() const
         return;
     config->set(ModeKey, m_playback.mode() == PathPreviewPlayback::Mode::Layers ? ModeLayers : ModeMoves);
     config->set(SpeedKey, speed_label(m_playback.speed()));
+    config->set(CameraOrbitKey, m_camera_motion.orbit ? "1" : "0");
+    config->set(CameraOrbitSpeedKey, orbit_speed_key(m_camera_motion.orbit_speed));
 }
 
 PathPreviewPlayer::~PathPreviewPlayer() { m_timer.Stop(); }
@@ -180,6 +205,7 @@ bool PathPreviewPlayer::advance(double dt)
     const PathPreviewPosition next = m_playback.advance(m_position, viewer.get_layers_slider()->GetMaxValue(), dt);
     m_position                     = next;
     const SliderValues before      = slider_values();
+    move_camera(dt);
     show(next);
     if (!is_playing())
         stop_timer();
@@ -451,6 +477,8 @@ void PathPreviewPlayer::render_menu(float scale)
                 }
             end_menu();
         }
+        if (render_camera_menu())
+            changed = true;
 
         if (changed)
             save_settings();
@@ -458,6 +486,42 @@ void PathPreviewPlayer::render_menu(float scale)
     }
     ImGui::PopStyleVar();
     ImGuiWrapper::pop_menu_style();
+}
+
+bool PathPreviewPlayer::render_camera_menu()
+{
+    if (!begin_menu(_u8L_CONTEXT("Camera", "Toolpath playback").c_str()))
+        return false;
+
+    bool changed = false;
+    if (menu_choice(_u8L("Orbit around the print"), m_camera_motion.orbit)) {
+        m_camera_motion.orbit = !m_camera_motion.orbit;
+        changed               = true;
+    }
+    // The orbit's speed, offered only while it orbits.
+    auto orbit_speed_item = [&](const std::string& label, OrbitSpeed speed) {
+        if (menu_choice(label, m_camera_motion.orbit_speed == speed, m_camera_motion.orbit)) {
+            m_camera_motion.orbit_speed = speed;
+            changed                     = true;
+        }
+    };
+    ImGui::Separator();
+    orbit_speed_item(_u8L("Slow orbit"), OrbitSpeed::Slow);
+    orbit_speed_item(_u8L("Normal orbit"), OrbitSpeed::Normal);
+    orbit_speed_item(_u8L("Fast orbit"), OrbitSpeed::Fast);
+
+    end_menu();
+    return changed;
+}
+
+void PathPreviewPlayer::move_camera(double dt)
+{
+    if (!m_camera_motion.any())
+        return;
+    const PathPreviewCameraMotion::Step step = m_camera_motion.step({dt, m_playback.speed()});
+    // The plater's camera is the one the canvases draw with. The canvas redraws for the sliders playback
+    // moves on the same step, so the camera only needs moving.
+    wxGetApp().plater()->get_camera().rotate_on_sphere(step.azimuth, 0.0, true);
 }
 
 void PathPreviewPlayer::on_timer()
