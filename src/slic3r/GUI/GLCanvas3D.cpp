@@ -3100,7 +3100,7 @@ float GLCanvas3D::get_collapse_toolbar_height() const
 
 // The bottom-left corner: the 3D navigator, then the column of round canvas buttons beside it, in
 // units of the toolbar scale. Shared by _render_3d_navigator, _render_canvas_toolbar,
-// get_canvas_toolbar_right and canvas_corner_height, so an overlay kept clear of the corner follows its layout.
+// get_canvas_toolbar_right and get_canvas_corner_height, so an overlay kept clear of the corner follows its layout.
 static constexpr float NAVIGATOR_SIZE         = 128.f;
 static constexpr float CANVAS_TOOLBAR_MARGIN  = 10.f;   // off the canvas edge, when there is no navigator
 static constexpr float CANVAS_TOOLBAR_PADDING = 2.f;
@@ -3108,28 +3108,12 @@ static constexpr float CANVAS_TOOLBAR_BUTTON  = 36.f;
 static constexpr float CANVAS_TOOLBAR_SPACING = 6.f;
 
 // What the corner takes at the left edge of the canvas: the 3D navigator, or else the canvas toolbar.
-static float canvas_corner_height()
+float GLCanvas3D::get_canvas_corner_height() const
 {
     if (wxGetApp().show_3d_navigator())
         return NAVIGATOR_SIZE;
     const int buttons = wxGetApp().show_canvas_zoom_button() ? 3 : 2;
     return CANVAS_TOOLBAR_MARGIN + 2.f * CANVAS_TOOLBAR_PADDING + buttons * CANVAS_TOOLBAR_BUTTON + (buttons - 1) * CANVAS_TOOLBAR_SPACING;
-}
-
-// Height of the two buttons on the bottom-right corner of the sliced preview, with their margin.
-static float preview_toolbar_height()
-{
-    return CANVAS_TOOLBAR_MARGIN + 2.f * CANVAS_TOOLBAR_PADDING + 2.f * CANVAS_TOOLBAR_BUTTON + CANVAS_TOOLBAR_SPACING;
-}
-
-// Toolbar scale. On Windows it also follows the monitor's DPI.
-static float canvas_toolbar_scale(const GLCanvas3D& canvas)
-{
-    float sc = canvas.get_scale();
-#ifdef WIN32
-    sc *= (float) get_dpi_for_window(wxGetApp().GetTopWindow()) / (float) DPI_DEFAULT;
-#endif // WIN32
-    return sc;
 }
 
 float GLCanvas3D::get_canvas_toolbar_right() const
@@ -11081,7 +11065,13 @@ bool GLCanvas3D::_bind_gcode_shadow_map(bool bind) const
 void GLCanvas3D::_render_gcode_overlay(int canvas_width, int canvas_height)
 {
     // ORCA: keep the layers slider above the buttons in the bottom-right corner
-    m_gcode_viewer.get_layers_slider()->set_bottom_margin(preview_toolbar_height() * canvas_toolbar_scale(*this));
+    float preview_toolbar_h = CANVAS_TOOLBAR_MARGIN + 2.f * CANVAS_TOOLBAR_PADDING + 2.f * CANVAS_TOOLBAR_BUTTON + CANVAS_TOOLBAR_SPACING;
+    float sc = get_scale();
+#ifdef WIN32
+    sc *= (float) get_dpi_for_window(wxGetApp().GetTopWindow()) / (float) DPI_DEFAULT;
+#endif // WIN32
+
+    m_gcode_viewer.get_layers_slider()->set_bottom_margin(preview_toolbar_h * sc);
     m_gcode_viewer.render_overlay(canvas_width, canvas_height, SLIDER_RIGHT_MARGIN * GCODE_VIEWER_SLIDER_SCALE);
     // Before apply_gcode_sliders(), which redraws after a click on the one layer mode button
     if (m_gcode_viewer.has_data())
@@ -11683,7 +11673,7 @@ void GLCanvas3D::_render_imgui_select_plate_toolbar()
         window_height_max -= (128 * f_scale + 5);
     }
     else { // ORCA spacing for canvas menu, zoom button is optional
-        window_height_max -= ((canvas_corner_height() + 4.f) * f_scale + 5);
+        window_height_max -= ((get_canvas_corner_height() + 4.f) * f_scale + 5);
     }
 
     // ORCA simplify and correct window size and margin calculations and get values from style
@@ -12025,7 +12015,7 @@ void GLCanvas3D::_render_plate_switcher()
     const float   scrollbar = PLATE_TOOLBAR_SCROLLBAR * sc;
     const float   top       = std::max(m_main_toolbar.get_height(), m_gizmos.get_scaled_total_height()) + CANVAS_TOOLBAR_MARGIN * sc;
     const float   content_h = plate_count * (btn_size.y + spacing) - spacing + 2.f * padding.y;
-    const float   max_h     = std::max(btn_size.y + 2.f * padding.y, float(get_canvas_size().get_height()) - top - (canvas_corner_height() + CANVAS_TOOLBAR_MARGIN) * sc);
+    const float   max_h     = std::max(btn_size.y + 2.f * padding.y, float(get_canvas_size().get_height()) - top - (get_canvas_corner_height() + CANVAS_TOOLBAR_MARGIN) * sc);
     // As in the Preview plate toolbar, the scrollbar shows only while the mouse is over the column.
     const bool    scroll    = m_plate_switcher_scrollbar && content_h > max_h;
 
@@ -12469,7 +12459,11 @@ void GLCanvas3D::_render_canvas_toolbar()
 void GLCanvas3D::_render_preview_toolbar()
 {
     ImGuiWrapper& imgui = *wxGetApp().imgui();
-    const float   sc    = canvas_toolbar_scale(*this);
+
+    float sc = get_scale();
+#ifdef WIN32
+    sc *= (float) get_dpi_for_window(wxGetApp().GetTopWindow()) / (float) DPI_DEFAULT;
+#endif // WIN32
 
     const ImVec2 btn_size = ImVec2(CANVAS_TOOLBAR_BUTTON, CANVAS_TOOLBAR_BUTTON) * sc;
     const float  margin   = CANVAS_TOOLBAR_MARGIN * sc;
@@ -12568,7 +12562,6 @@ void GLCanvas3D::_render_preview_toolbar()
 
         ImGui::Separator();
 
-        // Same setting as Preferences > Dim lower layers
         create_menu_item( _utf8(L("Dim lower layers")),
             true,
             m_gcode_viewer.is_dim_previous_layers(),
@@ -12611,7 +12604,7 @@ void GLCanvas3D::_render_preview_toolbar()
             );
         }
 
-        create_menu_item( _utf8(L("G-code Window")),
+        create_menu_item( _utf8(L("G-code window")),
             true,
             wxGetApp().show_gcode_window(),
             [this]{

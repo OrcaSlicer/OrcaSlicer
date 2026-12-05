@@ -1302,6 +1302,8 @@ public:
     bool  is_collapse_toolbar_on_left() const;
     float get_collapse_toolbar_width() const;
     float get_collapse_toolbar_height() const;
+    // What the corner takes at the left edge of the canvas: the 3D navigator, or else the canvas toolbar.
+    float get_canvas_corner_height() const;
     // Right edge, in canvas pixels, of the bottom-left corner the 3D navigator and the round
     // canvas buttons own. An overlay along the bottom edge starts past it.
     float get_canvas_toolbar_right() const;
