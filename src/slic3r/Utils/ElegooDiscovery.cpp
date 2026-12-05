@@ -15,6 +15,10 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include <boost/asio/ip/address_v4.hpp>
+#include <boost/asio/socket_base.hpp>
+#include <chrono>
+#include <cstddef>
 
 namespace Slic3r {
 

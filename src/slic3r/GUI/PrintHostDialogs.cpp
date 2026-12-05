@@ -105,6 +105,10 @@
 #include "slic3r/GUI/Widgets/Button.hpp"
 #include "slic3r/GUI/Widgets/CheckBox.hpp"
 #include <wx/defs.h>
+#include <wx/popupwin.h>
+#include <libslic3r/GCode/ThumbnailData.hpp>
+#include <wx/image.h>
+#include <chrono>
 
 namespace fs = boost::filesystem;
 using json = nlohmann::json;

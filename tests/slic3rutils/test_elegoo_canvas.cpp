@@ -5,6 +5,7 @@
 
 #include "slic3r/Utils/ElegooLink.hpp"
 #include "slic3r/Utils/ElegooCanvas.hpp"
+#include <cstddef>
 
 using namespace Slic3r;
 
