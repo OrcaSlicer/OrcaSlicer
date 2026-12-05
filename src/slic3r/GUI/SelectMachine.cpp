@@ -6165,7 +6165,7 @@ void SelectMachineDialog::set_default_normal(const ThumbnailData &data)
     wxString   time;
     PartPlate *plate = m_plater->get_partplate_list().get_curr_plate();
     if (plate) {
-        if (plate->get_slice_result()) { time = wxString::Format("%s", short_time(get_time_dhms(plate->get_slice_result()->print_statistics.modes[0].time))); }
+        if (plate->get_slice_result()) { time = wxString::Format("%s", get_short_time_dhms(plate->get_slice_result()->print_statistics.modes[0].time)); }
     }
 
     char weight[64];
@@ -6381,7 +6381,7 @@ void SelectMachineDialog::set_default_from_sdcard()
         float float_time = std::stof(m_required_data_plate_data_list[m_print_plate_idx]->get_gcode_prediction_str());
         double float_weight = std::stof(m_required_data_plate_data_list[m_print_plate_idx]->get_gcode_weight_str());
         wxString   time;
-        time = wxString::Format("%s", short_time(get_time_dhms(float_time)));
+        time = wxString::Format("%s", get_short_time_dhms(float_time));
         char weight[64];
         ::sprintf(weight, "%.2f g", float_weight); // ORCA remove spacing before text
         m_stext_time->SetLabel(time);

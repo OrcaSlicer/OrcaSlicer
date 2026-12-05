@@ -1384,9 +1384,172 @@ bool is_shapes_dir(const std::string& dir)
 
 namespace Slic3r {
 
+// Returns the given time is seconds in format DDdHHhMMmSSs
+// Shorten the dhms time by removing the seconds, rounding the dhm to full minutes
+// and removing spaces.
+std::string get_short_time_dhms(float time_in_secs)
+{
+    auto days = static_cast<int>(time_in_secs / 86400);
+    time_in_secs -= days * 86400;
+    auto hours = static_cast<int>(time_in_secs / 3600);
+    time_in_secs -= hours * 3600;
+    auto minutes = static_cast<int>(time_in_secs / 60);
+    time_in_secs -= minutes * 60;
+    auto seconds = static_cast<int>(time_in_secs);
+
+    // Round to full minutes.
+    if (days + hours > 0 && seconds >= 30) {
+        if (++minutes == 60) {
+            minutes = 0;
+            if (++hours == 24) {
+                hours = 0;
+                ++days;
+            }
+        }
+    }
+
+    // Format the dhm time.
+    char buffer[64];
+    if (days > 0)
+        ::sprintf(buffer, "%d%s%d%s%d%s", days, L_CONTEXT("d", "day"), hours, L_CONTEXT("h", "hour"), minutes, L_CONTEXT("min", "minute"));
+    else if (hours > 0)
+        ::sprintf(buffer, "%d%s%d%s", hours, L_CONTEXT("h", "hour"), minutes, L_CONTEXT("min", "minute"));
+    else if (minutes > 0)
+        ::sprintf(buffer, "%d%s%d%s", minutes, L_CONTEXT("min", "minute"), seconds, L_CONTEXT("s", "second"));
+    else if (seconds >= 1)
+        ::sprintf(buffer, "%d%s", seconds, L_CONTEXT("s", "second"));
+    else if (time_in_secs > 0 && time_in_secs < 1)
+        ::sprintf(buffer, "<1%s", L_CONTEXT("s", "second"));
+    else if (seconds == 0)
+        ::sprintf(buffer, "0%s", L_CONTEXT("s", "second"));
+
+    return buffer;
+}
+
+// Returns the given time is seconds in format DDd HHh MMm SSs
+std::string get_time_dhms(float time_in_secs)
+{
+    const auto days = static_cast<int>(time_in_secs / 86400);
+    time_in_secs -= days * 86400;
+    const auto hours = static_cast<int>(time_in_secs / 3600);
+    time_in_secs -= hours * 3600;
+    const auto minutes = static_cast<int>(time_in_secs / 60);
+    time_in_secs -= minutes * 60;
+
+    char buffer[64];
+    if (days > 0)
+        ::sprintf(buffer, "%d%s %d%s %d%s %d%s", days, L_CONTEXT("d", "day"), hours, L_CONTEXT("h", "hour"), minutes, L_CONTEXT("min", "minute"), (int)time_in_secs, L_CONTEXT("s", "second"));
+    else if (hours > 0)
+        ::sprintf(buffer, "%d%s %d%s %d%s", hours, L_CONTEXT("h", "hour"), minutes, L_CONTEXT("min", "minute"), (int)time_in_secs, L_CONTEXT("s", "second"));
+    else if (minutes > 0)
+        ::sprintf(buffer, "%d%s %d%s", minutes, L_CONTEXT("min", "minute"), (int)time_in_secs, L_CONTEXT("s", "second"));
+    else if (time_in_secs > 1)
+        ::sprintf(buffer, "%d%s", (int)time_in_secs, L_CONTEXT("s", "second"));
+    else
+        ::sprintf(buffer, "%f%s", time_in_secs, L_CONTEXT("s", "second"));
+
+    return buffer;
+}
+
+std::string get_bbl_time_dhms(float time_in_secs)
+{
+    const auto days = static_cast<int>(time_in_secs / 86400);
+    time_in_secs -= days * 86400;
+    const auto hours = static_cast<int>(time_in_secs / 3600);
+    time_in_secs -= hours * 3600;
+    const auto minutes = static_cast<int>(time_in_secs / 60);
+    time_in_secs -= minutes * 60;
+
+    char buffer[64];
+    if (days > 0)
+        ::sprintf(buffer, "%d%s%d%s%d%s%d%s", days, L_CONTEXT("d", "day"), hours, L_CONTEXT("h", "hour"), minutes, L_CONTEXT("min", "minute"), (int)time_in_secs, L_CONTEXT("s", "second"));
+    else if (hours > 0)
+        ::sprintf(buffer, "%d%s%d%s%d%s", hours, L_CONTEXT("h", "hour"), minutes, L_CONTEXT("min", "minute"), (int)time_in_secs, L_CONTEXT("s", "second"));
+    else if (minutes > 0)
+        ::sprintf(buffer, "%d%s%d%s", minutes, L_CONTEXT("min", "minute"), (int)time_in_secs, L_CONTEXT("s", "second"));
+    else
+        ::sprintf(buffer, "%d%s", (int)time_in_secs, L_CONTEXT("s", "second"));
+
+    return buffer;
+}
+
+std::string get_timezone_utc_hm(long second)
+{
+    bool pos = true;
+    if (second < 0) {
+        pos = false;
+        second = -second;
+    }
+
+    const auto hours = static_cast<int>(second / 3600);
+    second -= hours * 3600;
+    const auto minutes = static_cast<int>(second / 60);
+    second -= minutes * 60;
+
+    char buffer[64];
+    ::sprintf(buffer, "UTC%s%02d:%02d", pos ? "+" : "-", hours, minutes);
+    return buffer;
+}
+
+std::string get_time_dhm(float time_in_secs)
+{
+    const auto days = static_cast<int>(time_in_secs / 86400);
+    time_in_secs -= days * 86400;
+    const auto hours = static_cast<int>(time_in_secs / 3600);
+    time_in_secs -= hours * 3600;
+    const auto minutes = static_cast<int>(time_in_secs / 60);
+
+    char buffer[64];
+    if (days > 0)
+        ::sprintf(buffer, "%d%s %d%s %d%s", days, L_CONTEXT("d", "day"), hours, L_CONTEXT("h", "hour"), minutes, L_CONTEXT("min", "minute"));
+    else if (hours > 0)
+        ::sprintf(buffer, "%d%s %d%s", hours, L_CONTEXT("h", "hour"), minutes, L_CONTEXT("min", "minute"));
+    else if (minutes > 0)
+        ::sprintf(buffer, "%d%s", minutes, L_CONTEXT("min", "minute"));
+    else
+        ::sprintf(buffer, "%d%s", 0, L_CONTEXT("min", "minute"));
+
+    return buffer;
+}
+
+std::string get_time_hms(float time_in_secs)
+{
+    const auto hours = static_cast<int>(time_in_secs / 3600);
+    time_in_secs -= hours * 3600;
+    const auto minutes = static_cast<int>(time_in_secs / 60);
+    time_in_secs -= minutes * 60;
+    const int secs = static_cast<int>(time_in_secs);
+
+    char buffer[64];
+    ::sprintf(buffer, "%02d:%02d:%02d", hours, minutes, secs);
+    return buffer;
+}
+
+std::string get_bbl_monitor_time_dhm(float time_in_secs)
+{
+    const auto days = static_cast<int>(time_in_secs / 86400);
+    time_in_secs -= days * 86400;
+    const auto hours = static_cast<int>(time_in_secs / 3600);
+    time_in_secs -= hours * 3600;
+    const auto minutes = static_cast<int>(time_in_secs / 60);
+
+    char buffer[64];
+    if (days > 0)
+        ::sprintf(buffer, "%d%s%d%s%d%s", days, L_CONTEXT("d", "day"), hours, L_CONTEXT("h", "hour"), minutes, L_CONTEXT("min", "minute"));
+    else if (hours > 0)
+        ::sprintf(buffer, "%d%s%d%s", hours, L_CONTEXT("h", "hour"), minutes, L_CONTEXT("min", "minute"));
+    else if (minutes >= 0)
+        ::sprintf(buffer, "%d%s", minutes, L_CONTEXT("min", "minute"));
+    else {
+        return "";
+    }
+
+    return buffer;
+}
+
 std::string get_bbl_monitor_end_time_dhm(float time_in_secs)
 {
-    if (time_in_secs == 0.0f)
+    if (time_in_secs == 0)
         return {};
 
     std::stringstream stream;
@@ -1397,6 +1560,28 @@ std::string get_bbl_monitor_end_time_dhm(float time_in_secs)
     stream << endTime;
 
     return stream.str();
+}
+
+std::string get_bbl_remain_time_dhms(float time_in_secs)
+{
+    const auto days = static_cast<int>(time_in_secs / 86400);
+    time_in_secs -= days * 86400;
+    const auto hours = static_cast<int>(time_in_secs / 3600);
+    time_in_secs -= hours * 3600;
+    const auto minutes = static_cast<int>(time_in_secs / 60);
+    time_in_secs -= minutes * 60;
+
+    char buffer[64];
+    if (days > 0)
+        ::sprintf(buffer, "%d%s%d%s%d%s%d%s", days, L_CONTEXT("d", "day"), hours, L_CONTEXT("h", "hour"), minutes, L_CONTEXT("min", "minute"), (int)time_in_secs, L_CONTEXT("s", "second"));
+    else if (hours > 0)
+        ::sprintf(buffer, "%d%s%d%s%d%s", hours, L_CONTEXT("h", "hour"), minutes, L_CONTEXT("min", "minute"), (int)time_in_secs, L_CONTEXT("s", "second"));
+    else if (minutes > 0)
+        ::sprintf(buffer, "%d%s%d%s", minutes, L_CONTEXT("min", "minute"), (int)time_in_secs, L_CONTEXT("s", "second"));
+    else
+        ::sprintf(buffer, "%d%s", (int)time_in_secs, L_CONTEXT("s", "second"));
+
+    return buffer;
 }
 
 size_t get_utf8_sequence_length(const std::string& text, size_t pos)

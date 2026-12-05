@@ -568,197 +568,23 @@ public:
     void reset() { closure = Closure(); }
 };
 
-// Shorten the dhms time by removing the seconds, rounding the dhm to full minutes
-// and removing spaces.
-inline std::string short_time(const std::string &time)
-{
-    // Parse the dhms time format.
-    int days = 0;
-    int hours = 0;
-    int minutes = 0;
-    int seconds = 0;
-    float f_seconds = 0.0;
-    if (time.find('d') != std::string::npos)
-        ::sscanf(time.c_str(), "%dd %dh %dm %ds", &days, &hours, &minutes, &seconds);
-    else if (time.find('h') != std::string::npos)
-        ::sscanf(time.c_str(), "%dh %dm %ds", &hours, &minutes, &seconds);
-    else if (time.find('m') != std::string::npos)
-        ::sscanf(time.c_str(), "%dm %ds", &minutes, &seconds);
-    else if (time.find('s') != std::string::npos) {
-        ::sscanf(time.c_str(), "%fs", &f_seconds);
-        seconds = int(f_seconds);
-    }
-    // Round to full minutes.
-    if (days + hours > 0 && seconds >= 30) {
-        if (++minutes == 60) {
-            minutes = 0;
-            if (++hours == 24) {
-                hours = 0;
-                ++days;
-            }
-        }
-    }
-    // Format the dhm time.
-    char buffer[64];
-    if (days > 0)
-        ::sprintf(buffer, "%dd%dh%dm", days, hours, minutes);
-    else if (hours > 0)
-        ::sprintf(buffer, "%dh%dm", hours, minutes);
-    else if (minutes > 0)
-        ::sprintf(buffer, "%dm%ds", minutes, (int)seconds);
-    else if (seconds >= 1)
-        ::sprintf(buffer, "%ds", (int)seconds);
-    else if (f_seconds > 0 && f_seconds < 1)
-        ::sprintf(buffer, "<1s");
-    else if (seconds == 0)
-        ::sprintf(buffer, "0s");
-    return buffer;
-}
+std::string get_short_time_dhms(float time_in_secs);
 
-// Returns the given time is seconds in format DDd HHh MMm SSs
-inline std::string get_time_dhms(float time_in_secs)
-{
-    int days = (int)(time_in_secs / 86400.0f);
-    time_in_secs -= (float)days * 86400.0f;
-    int hours = (int)(time_in_secs / 3600.0f);
-    time_in_secs -= (float)hours * 3600.0f;
-    int minutes = (int)(time_in_secs / 60.0f);
-    time_in_secs -= (float)minutes * 60.0f;
+std::string get_time_dhms(float time_in_secs);
 
-    char buffer[64];
-    if (days > 0)
-        ::sprintf(buffer, "%dd %dh %dm %ds", days, hours, minutes, (int)time_in_secs);
-    else if (hours > 0)
-        ::sprintf(buffer, "%dh %dm %ds", hours, minutes, (int)time_in_secs);
-    else if (minutes > 0)
-        ::sprintf(buffer, "%dm %ds", minutes, (int)time_in_secs);
-    else if (time_in_secs > 1)
-        ::sprintf(buffer, "%ds", (int)time_in_secs);
-    else
-        ::sprintf(buffer, "%fs", time_in_secs);
+std::string get_bbl_time_dhms(float time_in_secs);
 
-    return buffer;
-}
+std::string get_timezone_utc_hm(long second);
 
-inline std::string get_bbl_time_dhms(float time_in_secs)
-{
-    int days = (int)(time_in_secs / 86400.0f);
-    time_in_secs -= (float)days * 86400.0f;
-    int hours = (int)(time_in_secs / 3600.0f);
-    time_in_secs -= (float)hours * 3600.0f;
-    int minutes = (int)(time_in_secs / 60.0f);
-    time_in_secs -= (float)minutes * 60.0f;
+std::string get_time_dhm(float time_in_secs);
 
-    char buffer[64];
-    if (days > 0)
-        ::sprintf(buffer, "%dd%dh%dm%ds", days, hours, minutes, (int)time_in_secs);
-    else if (hours > 0)
-        ::sprintf(buffer, "%dh%dm%ds", hours, minutes, (int)time_in_secs);
-    else if (minutes > 0)
-        ::sprintf(buffer, "%dm%ds", minutes, (int)time_in_secs);
-    else
-        ::sprintf(buffer, "%ds", (int)time_in_secs);
+std::string get_time_hms(float time_in_secs);
 
-    return buffer;
-}
-
-inline std::string get_timezone_utc_hm(long second)
-{
-    bool pos = true;
-    if (second < 0) {
-        pos = false;
-        second = -second;
-    }
-
-    int hours = (int)(second / 3600.0f);
-    second -= (float)hours * 3600.0f;
-    int minutes = (int)(second / 60.0f);
-    second -= (float)minutes * 60.0f;
-
-    char buffer[64];
-    ::sprintf(buffer, "UTC%s%02d:%02d", pos ? "+" : "-", hours, minutes);
-    return buffer;
-}
-
-inline std::string get_time_dhm(float time_in_secs)
-{
-    int days = (int)(time_in_secs / 86400.0f);
-    time_in_secs -= (float)days * 86400.0f;
-    int hours = (int)(time_in_secs / 3600.0f);
-    time_in_secs -= (float)hours * 3600.0f;
-    int minutes = (int)(time_in_secs / 60.0f);
-
-    char buffer[64];
-    if (days > 0)
-        ::sprintf(buffer, "%dd %dh %dm", days, hours, minutes);
-    else if (hours > 0)
-        ::sprintf(buffer, "%dh %dm", hours, minutes);
-    else if (minutes > 0)
-        ::sprintf(buffer, "%dm", minutes);
-    else
-        ::sprintf(buffer, "%dm", 0);
-
-    return buffer;
-}
-
-inline std::string get_time_hms(float time_in_secs)
-{
-    int hours = (int)(time_in_secs / 3600.0f);
-    time_in_secs -= (float)hours * 3600.0f;
-    int minutes = (int)(time_in_secs / 60.0f);
-    time_in_secs -= (float)minutes * 60.0f;
-    int secs = (int)time_in_secs;
-
-    char buffer[64];
-    ::sprintf(buffer, "%02d:%02d:%02d", hours, minutes, secs);
-    return buffer;
-}
-
-inline std::string get_bbl_monitor_time_dhm(float time_in_secs)
-{
-    int days = (int)(time_in_secs / 86400.0f);
-    time_in_secs -= (float)days * 86400.0f;
-    int hours = (int)(time_in_secs / 3600.0f);
-    time_in_secs -= (float)hours * 3600.0f;
-    int minutes = (int)(time_in_secs / 60.0f);
-
-    char buffer[64];
-    if (days > 0)
-        ::sprintf(buffer, "%dd%dh%dm", days, hours, minutes);
-    else if (hours > 0)
-        ::sprintf(buffer, "%dh%dm", hours, minutes);
-    else if (minutes >= 0)
-        ::sprintf(buffer, "%dm", minutes);
-    else {
-        return "";
-    }
-
-    return buffer;
-}
+std::string get_bbl_monitor_time_dhm(float time_in_secs);
 
 std::string get_bbl_monitor_end_time_dhm(float time_in_secs);
 
-inline std::string get_bbl_remain_time_dhms(float time_in_secs)
-{
-    int days = (int) (time_in_secs / 86400.0f);
-    time_in_secs -= (float) days * 86400.0f;
-    int hours = (int) (time_in_secs / 3600.0f);
-    time_in_secs -= (float) hours * 3600.0f;
-    int minutes = (int) (time_in_secs / 60.0f);
-    time_in_secs -= (float) minutes * 60.0f;
-
-    char buffer[64];
-    if (days > 0)
-        ::sprintf(buffer, "%dd%dh%dm%ds", days, hours, minutes, (int) time_in_secs);
-    else if (hours > 0)
-        ::sprintf(buffer, "%dh%dm%ds", hours, minutes, (int) time_in_secs);
-    else if (minutes > 0)
-        ::sprintf(buffer, "%dm%ds", minutes, (int) time_in_secs);
-    else
-        ::sprintf(buffer, "%ds", (int) time_in_secs);
-
-    return buffer;
-}
+std::string get_bbl_remain_time_dhms(float time_in_secs);
 
 bool bbl_calc_md5(std::string &filename, std::string &md5_out);
 
