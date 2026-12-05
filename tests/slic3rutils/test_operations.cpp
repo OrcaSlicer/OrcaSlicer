@@ -2187,6 +2187,45 @@ TEST_CASE("a filament pick finds the selector's row that stores the preset, else
     CHECK(row_for_preset({}, "Bambu ABS") == -1);
 }
 
+TEST_CASE("a preset named by its own name wins over a preset whose alias shows that name", "[Operations]")
+{
+    using Slic3r::GUI::match_preset_name;
+    using Slic3r::GUI::PresetRow;
+    // A filament selector with a user preset named like a system preset's alias: both rows show
+    // "SUNLU PLA+ 2.0", and only the user preset's row stores that name.
+    const std::vector<PresetRow> rows = {{"", "User presets", true},
+                                         {"SUNLU PLA+ 2.0", "SUNLU PLA+ 2.0"},
+                                         {"", "System presets", true},
+                                         {"SUNLU PLA+ 2.0 @System", "SUNLU PLA+ 2.0"},
+                                         {"Generic PLA @System", "Generic PLA"},
+                                         {"Generic PLA @BBL X1C", "Generic PLA"},
+                                         {"Bambu PLA Basic @BBL X1C", "Bambu PLA Basic"},
+                                         {"Bambu PLA Basic @BBL X1C", "Bambu PLA Basic"}};
+
+    const Slic3r::GUI::PresetNameMatch user = match_preset_name(rows, "SUNLU PLA+ 2.0");
+    CHECK_FALSE(user.ambiguous);
+    CHECK(user.item == 1);
+    CHECK(user.internal_name == "SUNLU PLA+ 2.0");
+
+    // The system preset stays reachable by its own name.
+    const Slic3r::GUI::PresetNameMatch system = match_preset_name(rows, "SUNLU PLA+ 2.0 @System");
+    CHECK_FALSE(system.ambiguous);
+    CHECK(system.item == 3);
+
+    // An alias two different presets show is still ambiguous.
+    CHECK(match_preset_name(rows, "Generic PLA").ambiguous);
+
+    // Two rows of one preset are not two presets.
+    const Slic3r::GUI::PresetNameMatch twice = match_preset_name(rows, "Bambu PLA Basic");
+    CHECK_FALSE(twice.ambiguous);
+    CHECK(twice.item == 6);
+    CHECK(twice.internal_name == "Bambu PLA Basic @BBL X1C");
+
+    // A header is never a match, and an unknown name matches nothing.
+    CHECK(match_preset_name(rows, "User presets").item == -1);
+    CHECK(match_preset_name(rows, "Bambu PETG HF").item == -1);
+}
+
 TEST_CASE("a command that changes something names its operations or is a listed exception", "[Operations]")
 {
     for (const Slic3r::GUI::NativeCommand& command : Slic3r::GUI::NativeCommands::instance().commands()) {
