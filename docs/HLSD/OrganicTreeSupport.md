@@ -448,7 +448,9 @@ touching one of them with its edge, while a line across the gap bridges it, so
 the bodies close the gap under it with their bands, printed solid. The flares of
 tips merge with each other, being printed solid: kept apart, tips a lattice
 pitch apart would leave the middle of each triangle of them hanging. Only a body
-wide enough to print counts as holding the interface. A tip, no wider than a tip
+wide enough to print counts as holding the interface, whether it widens or not:
+a body far from where the roof hangs holds what lies over it all along, so that
+the others widen no step longer for it. A tip, no wider than a tip
 and half a line, is printed solid with its flare, as a spiral from its outline
 in instead of a wall; a wider body prints the part of the band it widens by that
 lies within two lines of its outline solid, where its walls lie. A sliver of the
