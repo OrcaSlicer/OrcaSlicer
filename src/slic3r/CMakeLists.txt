@@ -889,6 +889,8 @@ set(SLIC3R_GUI_SOURCES
     Utils/Duet.hpp
     Utils/ElegooLink.cpp
     Utils/ElegooLink.hpp
+    Utils/ElegooDiscovery.cpp
+    Utils/ElegooDiscovery.hpp
     Utils/ElegooPrinterAgent.cpp
     Utils/ElegooPrinterAgent.hpp
     Utils/EmbossStyleManager.cpp
