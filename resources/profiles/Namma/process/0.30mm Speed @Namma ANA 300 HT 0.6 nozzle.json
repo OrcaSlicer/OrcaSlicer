@@ -1,0 +1,19 @@
+{
+  "type": "process",
+  "name": "0.30mm Speed @Namma ANA 300 HT 0.6 nozzle",
+  "inherits": "fdm_process_single_0.30_nozzle_0.6",
+  "from": "system",
+  "setting_id": "Oqn4kJG78uKagEsV",
+  "instantiation": "true",
+  "compatible_printers": ["Namma ANA 300 HT 0.6 nozzle"],
+  "default_acceleration": "4000",
+  "outer_wall_acceleration": "2000",
+  "inner_wall_acceleration": "5000",
+  "sparse_infill_acceleration": "5000",
+  "internal_solid_infill_acceleration": "5000",
+  "inner_wall_speed": "200",
+  "internal_solid_infill_speed": "250",
+  "outer_wall_speed": "100",
+  "sparse_infill_speed": "250",
+  "top_surface_speed": "100"
+}

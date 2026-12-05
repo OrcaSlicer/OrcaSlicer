@@ -1,0 +1,11 @@
+{
+  "type": "filament",
+  "name": "Namma N-Soluble 150 @Namma ANA 300V2 0.6 nozzle",
+  "inherits": "Namma N-Soluble 150 @Namma ANA 300V2",
+  "from": "system",
+  "setting_id": "EV9sR6jNS8CShBU2",
+  "filament_id": "OFYrYQFL",
+  "instantiation": "true",
+  "pressure_advance": ["0.021"],
+  "compatible_printers": ["Namma ANA 300 V2 0.6 nozzle", "Namma ANA 300 V2 0.6 nozzle - Mode Copie", "Namma ANA 300 V2 0.6 nozzle - Mode Miroir"]
+}

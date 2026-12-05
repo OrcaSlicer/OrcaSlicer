@@ -1,0 +1,12 @@
+{
+  "type": "filament",
+  "name": "Namma N-TPU @Namma EVA 500 - 3DF09 - 2.5 nozzle",
+  "inherits": "fdm_filament_tpu",
+  "from": "system",
+  "setting_id": "6xZoRJtYzkIyqrHs",
+  "filament_id": "OFMw1kUo",
+  "instantiation": "true",
+  "filament_max_volumetric_speed": ["75"],
+  "compatible_printers": ["Namma EVA 500 - 3DF09 - 2.5 nozzle"],
+  "filament_diameter": ["2.85"]
+}

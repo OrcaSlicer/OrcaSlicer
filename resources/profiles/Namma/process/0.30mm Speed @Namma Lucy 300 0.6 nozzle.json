@@ -1,0 +1,9 @@
+{
+  "type": "process",
+  "name": "0.30mm Speed @Namma Lucy 300 0.6 nozzle",
+  "inherits": "fdm_process_single_0.30_nozzle_0.6",
+  "from": "system",
+  "setting_id": "njXBXFOIhmdBBqTu",
+  "instantiation": "true",
+  "compatible_printers": ["Namma Lucy 300 0.6 nozzle"]
+}

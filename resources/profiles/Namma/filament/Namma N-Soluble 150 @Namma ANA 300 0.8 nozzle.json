@@ -1,0 +1,11 @@
+{
+  "type": "filament",
+  "name": "Namma N-Soluble 150 @Namma ANA 300 0.8 nozzle",
+  "inherits": "Namma N-Soluble 150 @Namma ANA 300",
+  "from": "system",
+  "setting_id": "QNVRu8qpip1VMHff",
+  "filament_id": "OFYrYQFL",
+  "instantiation": "true",
+  "compatible_printers": ["Namma ANA 300 0.8 nozzle", "Namma Lucy 300 0.8 nozzle", "Namma ANA 300G 0.8 nozzle"],
+  "pressure_advance": ["0.015"]
+}

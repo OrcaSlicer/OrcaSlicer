@@ -1,0 +1,32 @@
+{
+	"type": "filament",
+	"name": "fdm_filament_easy_v0",
+	"inherits": "fdm_filament_pla",
+	"from": "system",
+	"filament_id": "OFUXASoC",
+	"instantiation": "false",
+	"default_filament_colour": [
+		"#D81B60"
+	],
+	"filament_notes": [
+		"N-EASY V0"
+	],
+	"filament_density": [
+		"1.31"
+	],
+	"temperature_vitrification": [
+		"70"
+	],
+	"idle_temperature": [
+		"195"
+	],
+	"hot_plate_temp_initial_layer": [
+		"55"
+	],
+	"hot_plate_temp": [
+		"55"
+	],
+	"filament_flow_ratio": [
+		"0.98"
+	]
+}

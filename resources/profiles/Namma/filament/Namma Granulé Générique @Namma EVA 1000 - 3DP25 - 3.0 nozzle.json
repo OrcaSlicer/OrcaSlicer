@@ -1,0 +1,10 @@
+{
+  "type": "filament",
+  "name": "Namma Granulé Générique @Namma EVA 1000 - 3DP25 - 3.0 nozzle",
+  "inherits": "fdm_filament_generic_granule",
+  "from": "system",
+  "setting_id": "0azCjVk2EuHIY0UK",
+  "filament_id": "OFHAUgZ0",
+  "instantiation": "true",
+  "compatible_printers": ["Namma EVA 1000 - 3DP25 - 3.0 nozzle"]
+}

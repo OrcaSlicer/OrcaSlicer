@@ -1,0 +1,13 @@
+{
+  "type": "machine",
+  "name": "Namma Lucy 300 0.4 nozzle",
+  "inherits": "fdm_lucy_common",
+  "from": "system",
+  "setting_id": "AytjK2mfr404Fzyg",
+  "instantiation": "true",
+  "nozzle_diameter": ["0.4"],
+  "printer_model": "Namma Lucy 300",
+  "printer_variant": "0.4",
+  "default_filament_profile": ["Namma N-PLA @Namma ANA 300 0.4 nozzle"],
+  "default_print_profile": "0.20mm Standard @Namma Lucy 300 0.4 nozzle"
+}

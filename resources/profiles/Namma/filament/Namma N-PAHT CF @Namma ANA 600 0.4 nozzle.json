@@ -1,0 +1,11 @@
+{
+  "type": "filament",
+  "name": "Namma N-PAHT CF @Namma ANA 600 0.4 nozzle",
+  "inherits": "Namma N-PAHT CF @Namma ANA 600",
+  "from": "system",
+  "setting_id": "NMGiXK2qASCL3rMV",
+  "filament_id": "OFOSJVkq",
+  "instantiation": "true",
+  "compatible_printers": ["Namma ANA 600 0.4 nozzle", "Namma ANA 600 0.4 nozzle - Mode Copie", "Namma ANA 600 0.4 nozzle - Mode Miroir"],
+  "pressure_advance": ["0.025"]
+}

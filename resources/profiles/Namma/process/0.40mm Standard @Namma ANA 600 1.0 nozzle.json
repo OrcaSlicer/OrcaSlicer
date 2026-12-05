@@ -1,0 +1,11 @@
+{
+  "type": "process",
+  "name": "0.40mm Standard @Namma ANA 600 1.0 nozzle",
+  "inherits": "fdm_process_single_0.40_nozzle_1.0",
+  "from": "system",
+  "setting_id": "IsDVCLXDj2xa8zEe",
+  "instantiation": "true",
+  "compatible_printers": ["Namma ANA 600 1.0 nozzle", "Namma ANA 600 1.0 nozzle - Mode Copie", "Namma ANA 600 1.0 nozzle - Mode Miroir"],
+  "sparse_infill_speed": "150",
+  "top_surface_speed": "100"
+}

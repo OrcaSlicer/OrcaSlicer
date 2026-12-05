@@ -1,0 +1,11 @@
+{
+  "type": "filament",
+  "name": "Namma N-PVA @Namma ANA 300V2",
+  "inherits": "fdm_filament_pva",
+  "from": "system",
+  "setting_id": "L44KpRE1hJbPFoGr",
+  "filament_id": "OFrml3o5",
+  "instantiation": "true",
+  "pressure_advance": ["0.018"],
+  "compatible_printers": ["Namma ANA 300 V2 0.8 nozzle"]
+}

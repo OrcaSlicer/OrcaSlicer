@@ -1,0 +1,11 @@
+{
+  "type": "filament",
+  "name": "Namma N-TPU @Namma ANA 600 0.6 nozzle",
+  "inherits": "Namma N-TPU @Namma ANA 600",
+  "from": "system",
+  "setting_id": "ER47dynw3p5gh5Gw",
+  "filament_id": "OFMw1kUo",
+  "instantiation": "true",
+  "filament_max_volumetric_speed": ["4"],
+  "compatible_printers": ["Namma ANA 600 0.6 nozzle", "Namma ANA 600 0.6 nozzle - Mode Copie", "Namma ANA 600 0.6 nozzle - Mode Miroir"]
+}

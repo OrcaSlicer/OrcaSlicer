@@ -1,0 +1,11 @@
+{
+  "type": "filament",
+  "name": "Namma N-PPS CF @Namma ANA 600 0.6 nozzle",
+  "inherits": "Namma N-PPS CF @Namma ANA 600",
+  "from": "system",
+  "setting_id": "TiWmADTps7qfH0hq",
+  "filament_id": "OFamrgv1",
+  "instantiation": "true",
+  "compatible_printers": ["Namma ANA 600 0.6 nozzle", "Namma ANA 600 0.6 nozzle - Mode Copie", "Namma ANA 600 0.6 nozzle - Mode Miroir"],
+  "pressure_advance": ["0.007"]
+}
