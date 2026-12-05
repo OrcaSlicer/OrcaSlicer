@@ -139,7 +139,10 @@ TEST_CASE("Spiral vase mode warns about an object that overrides infill, walls o
 // once drove the nozzle down into the print (#8387). The layer holding the change must stay flat.
 TEST_CASE("A filament change in spiral vase mode prints its layer flat and the spiral resumes above it", "[SpiralVase][Regression]")
 {
+    const bool by_object = GENERATE(false, true);
+    CAPTURE(by_object);
     const DynamicPrintConfig config = multifilament_config(2, {
+        { "print_sequence",        by_object ? "by object" : "by layer" },
         { "spiral_mode",           1 },
         { "sparse_infill_density", "0%" },
         { "wall_loops",            1 },
@@ -153,7 +156,7 @@ TEST_CASE("A filament change in spiral vase mode prints its layer flat and the s
     Print print;
     Model model;
     init_print({cube(20)}, print, model, config);
-    CustomGCode::Info &ticks = model.plates_custom_gcodes[model.curr_plate_index];
+    CustomGCode::Info &ticks = by_object ? model.objects.front()->instances.front()->layer_events : model.plates_custom_gcodes[model.curr_plate_index];
     ticks.mode = CustomGCode::MultiAsSingle; // a one-filament plate, as the layer slider stores it
     ticks.gcodes.push_back({ 5.0, CustomGCode::ToolChange, 2, "", "" });
     print.apply(model, print.full_print_config());

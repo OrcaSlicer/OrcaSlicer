@@ -35,6 +35,7 @@ public:
     }
 
     std::string process_layer(const std::string &gcode, bool last_layer);
+    bool added_finishing_pass() const { return m_added_finishing_pass; }
     void set_max_xy_smoothing(float max) {
         m_max_xy_smoothing = max;
     }
@@ -48,6 +49,7 @@ private:
     bool 				m_transition_layer = false;
     // Whether to interpolate XY coordinates with the previous layer. Results in no seam at layer changes
     bool                m_smooth_spiral = false;
+    bool                m_added_finishing_pass = false;
     std::vector<SpiralPoint> * m_previous_layer;
 };
 }

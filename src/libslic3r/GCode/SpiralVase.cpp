@@ -86,6 +86,7 @@ std::string SpiralVase::process_layer(const std::string &gcode, bool last_layer)
     // If we're not going to modify G-code, just feed it to the reader
     // in order to update positions.
     if (! m_enabled) {
+        m_added_finishing_pass = false;
         m_reader.parse_buffer(gcode);
         return gcode;
     }
@@ -229,6 +230,7 @@ std::string SpiralVase::process_layer(const std::string &gcode, bool last_layer)
     delete m_previous_layer;
     m_previous_layer = current_layer;
     
+    m_added_finishing_pass = !transition_gcode.empty();
     return new_gcode + transition_gcode;
 }
 

@@ -19,7 +19,6 @@
 #include <cstdlib>
 #include <cassert>
 #include "libslic3r/PrintConfig.hpp"
-#include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/ExPolygon.hpp"
 #include <cmath>
 #include <cstdint>
@@ -498,7 +497,7 @@ static int find_close_layer_idx(const std::vector<double> &zs, double &z, double
     return -1;
 }
 
-void Preview::update_layers_slider_mode(bool spiral_vase)
+void Preview::update_layers_slider_mode()
 {
     //    true  -> single-extruder printer profile OR
     //             multi-extruder printer profile , but whole model is printed by only one extruder
@@ -541,7 +540,7 @@ void Preview::update_layers_slider_mode(bool spiral_vase)
     }
 
     IMSlider *m_layers_slider = m_canvas->get_gcode_viewer().get_layers_slider();
-    m_layers_slider->SetModeAndOnlyExtruder(one_extruder_printed_model, only_extruder, can_change_color, spiral_vase);
+    m_layers_slider->SetModeAndOnlyExtruder(one_extruder_printed_model, only_extruder, can_change_color);
 }
 
 void Preview::update_layers_slider(const std::vector<double>& layers_z, bool keep_z_range)
@@ -560,17 +559,14 @@ void Preview::update_layers_slider(const std::vector<double>& layers_z, bool kee
     const bool was_at_min = m_layers_slider->is_lower_at_min();
     const bool was_at_max = m_layers_slider->is_higher_at_max();
 
+    // Detect and set manipulation mode for double slider
+    update_layers_slider_mode();
+
     Plater* plater = wxGetApp().plater();
     const Model &model = plater->model();
     const bool editor = wxGetApp().is_editor() && !plater->only_gcode_mode() && !plater->using_exported_file() && !model.objects.empty();
     auto *plate = plater->get_partplate_list().get_curr_plate();
     const bool project_by_object = editor && plate->get_real_print_seq() == PrintSequence::ByObject;
-    const bool spiral_vase = project_by_object ? plate->get_spiral_vase_mode() : wxGetApp().preset_bundle->full_config().opt_bool("spiral_mode");
-    update_layers_slider_mode(spiral_vase);
-    if (project_by_object && spiral_vase && plate->clear_instance_tool_changes()) {
-        plater->set_plater_dirty(true);
-        m_schedule_background_process();
-    }
     const bool sequential = project_by_object || (editor && !m_gcode_result->instance_layer_ranges.empty());
     const auto old_low = m_layers_slider->instance_layer(m_layers_slider->GetLowerValue());
     const auto old_high = m_layers_slider->instance_layer(m_layers_slider->GetHigherValue());

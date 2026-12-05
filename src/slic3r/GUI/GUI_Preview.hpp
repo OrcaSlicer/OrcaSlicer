@@ -179,7 +179,7 @@ private:
         const std::vector<double>& layers_z);
 
     void update_layers_slider(const std::vector<double>& layers_z, bool keep_z_range = false);    
-    void update_layers_slider_mode(bool spiral_vase);
+    void update_layers_slider_mode();
     //BBS: add only gcode mode
     void load_print_as_fff(bool keep_z_range = false, bool only_gcode = false);
 };

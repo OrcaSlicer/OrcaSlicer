@@ -1,6 +1,8 @@
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
+#include "libslic3r/Config.hpp"
 #include "libslic3r/CustomGCode.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "libslic3r/Model.hpp"
@@ -161,10 +163,17 @@ TEST_CASE("Sequential slider edits follow the same physical copies through a rea
 {
     Model model;
     Print print;
-    const auto config = Test::multifilament_config(2, {{"print_sequence", "by object"}, {"enable_prime_tower", 0},
+    const bool spiral_vase = GENERATE(false, true);
+    CAPTURE(spiral_vase);
+    // Two millimetres at 0.2 mm per layer, plus the vase's finishing pass at the same top Z.
+    const int ticks_per_copy = spiral_vase ? 11 : 10;
+    auto config = Test::multifilament_config(2, {{"print_sequence", "by object"}, {"enable_prime_tower", 0},
         {"initial_layer_print_height", 0.2}, {"layer_height", 0.2}, {"layer_change_gcode", "G92 E0"},
         {"machine_pause_gcode", "M117 pause left"}, {"change_filament_gcode", "T[next_extruder]"},
         {"gcode_label_objects", false}, {"exclude_object", false}});
+    if (spiral_vase)
+        config.set_deserialize_strict({{"spiral_mode", 1}, {"use_relative_e_distances", 1}, {"wall_loops", 1},
+                                       {"top_shell_layers", 0}, {"sparse_infill_density", "0%"}});
     Test::init_print({Test::cube(2)}, print, model, config);
     auto &copies = model.objects.front()->instances;
     ModelInstance *left = copies.front();
@@ -191,7 +200,7 @@ TEST_CASE("Sequential slider edits follow the same physical copies through a rea
                 heights.push_back(move.position.z());
             }
         }
-        REQUIRE(source_layers.size() == 20);
+        REQUIRE(source_layers.size() == 2 * ticks_per_copy);
         slider.SetSliderValues(heights);
         slider.SetMaxValue(int(heights.size() - 1));
         slider.SetSequentialTicks(model, print, preview, source_layers, true);
@@ -200,7 +209,7 @@ TEST_CASE("Sequential slider edits follow the same physical copies through a rea
     slice();
     slider.SetHigherValue(1);
     slider.add_code_as_tick(CustomGCode::PausePrint);
-    slider.SetHigherValue(11);
+    slider.SetHigherValue(ticks_per_copy + 1);
     slider.add_custom_gcode("M117 custom right");
     REQUIRE(right->layer_events.gcodes.size() == 1);
     slider.SetHigherValue(3);
@@ -212,9 +221,13 @@ TEST_CASE("Sequential slider edits follow the same physical copies through a rea
             std::swap(copies.front(), copies.back());
         const std::string output = slice();
         REQUIRE(slider.instance_events().size() == 3);
+        if (spiral_vase) {
+            CHECK(slider.instance_layer(ticks_per_copy - 2).local_layer == 10);
+            CHECK(slider.instance_layer(ticks_per_copy - 1).instance_id == 0);
+        }
         const auto marker = "\n;" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Layer_Change) + "\n";
         const auto check = [&](const ModelInstance &owner, int local_layer, CustomGCode::Type type, const std::string &command) {
-            const int tick = (&owner == first ? 0 : 10) + local_layer - 1;
+            const int tick = (&owner == first ? 0 : ticks_per_copy) + local_layer - 1;
             CAPTURE(tick, command);
             CHECK(slider.instance_layer(tick).instance_id == owner.id().id);
             CHECK(slider.instance_layer(tick).local_layer == unsigned(local_layer));

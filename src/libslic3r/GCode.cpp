@@ -5186,11 +5186,12 @@ static bool overhang_fan_enabled(const PrintConfig &config, bool cooling_markers
     return cooling_markers && any_enabled(config.enable_overhang_bridge_fan);
 }
 
-static void store_instance_layers(GCodeProcessor &processor, GCodeProcessorResult::InstanceLayerRange &&range)
+static void store_instance_layers(GCodeProcessor &processor, GCodeProcessorResult::InstanceLayerRange &&range, const SpiralVase *vase)
 {
-    // Custom G-code may contain its own layer-change markers. A mismatch makes this
-    // instance ambiguous; the next instance starts at the processor's actual layer count.
-    if (!range.print_zs.empty() && range.print_zs.size() == processor.layer_count() - range.first_layer_id)
+    // The vase finishing pass repeats the top layer's tag at the same Z. Any other extra
+    // layer tag (e.g. in custom G-code) makes the correspondence with sliced layers ambiguous.
+    const size_t expected_layers = range.print_zs.size() + (vase && vase->added_finishing_pass() ? 1 : 0);
+    if (!range.print_zs.empty() && expected_layers == processor.layer_count() - range.first_layer_id)
         processor.result().instance_layer_ranges.emplace_back(std::move(range));
 }
 
@@ -5301,7 +5302,7 @@ void GCode::process_layers(
     	tbb::parallel_pipeline(12, source & generator & cooling & fan_mover & pa_processor_filter & output);
     // The estimator's precomputed data points into this print's layers.
     m_extrusion_quality_estimator.set_precomputed_layers({});
-    store_instance_layers(m_processor, std::move(range));
+    store_instance_layers(m_processor, std::move(range), m_spiral_vase.get());
 }
 
 // Process all layers of a single object instance (sequential mode) with a parallel pipeline:
@@ -5401,7 +5402,7 @@ void GCode::process_layers(
     	tbb::parallel_pipeline(12, source & generator & cooling & fan_mover & pa_processor_filter & output);
     // The estimator's precomputed data points into this print's layers.
     m_extrusion_quality_estimator.set_precomputed_layers({});
-    store_instance_layers(m_processor, std::move(range));
+    store_instance_layers(m_processor, std::move(range), m_spiral_vase.get());
 }
 
 std::string GCode::placeholder_parser_process(const std::string &name, const std::string &templ, unsigned int current_filament_id, const DynamicConfig *config_override)

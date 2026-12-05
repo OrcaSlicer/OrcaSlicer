@@ -381,7 +381,7 @@ bool IMSlider::can_change_filament(int tick) const
     if (!is_sequential())
         return m_can_change_color;
     const auto it = m_instances.find(instance_layer(tick).instance_id);
-    return it != m_instances.end() && it->second.filament > 0 && !m_is_spiral_vase;
+    return it != m_instances.end() && it->second.filament > 0;
 }
 
 std::string IMSlider::instance_layer_label(int tick) const
@@ -438,7 +438,7 @@ void IMSlider::SetDrawMode(bool is_sequential_print)
     }
 }
 
-void IMSlider::SetModeAndOnlyExtruder(const bool is_one_extruder_printed_model, const int only_extruder, bool can_change_color, bool spiral_vase)
+void IMSlider::SetModeAndOnlyExtruder(const bool is_one_extruder_printed_model, const int only_extruder, bool can_change_color)
 {
     m_mode = !is_one_extruder_printed_model ? MultiExtruder : only_extruder < 0 ? SingleExtruder : MultiAsSingle;
     if (!m_ticks.mode || (m_ticks.empty() && m_ticks.mode != m_mode)) m_ticks.mode = m_mode;
@@ -448,7 +448,6 @@ void IMSlider::SetModeAndOnlyExtruder(const bool is_one_extruder_printed_model, 
 
     m_is_wipe_tower = m_mode != SingleExtruder;
 
-    m_is_spiral_vase = spiral_vase;
     m_can_change_color = can_change_color;
 
     // close opened menu window after reslice
