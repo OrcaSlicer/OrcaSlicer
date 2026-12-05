@@ -1509,8 +1509,7 @@ static std::vector<MultiNozzleUtils::NozzleInfo> build_default_nozzle_list(const
 
 // Best-effort readers for the multi-nozzle dev config keys. These are registered in the ConfigDef
 // but not (yet) static PrintConfig members, so the slicing PrintConfig reads them as inert defaults,
-// which keeps the auto grouping path bit-exact (all these degrade to the flush-only, non-switcher
-// case).
+// which keeps the auto grouping path bit-exact (all these degrade to the flush-only case).
 static bool cfg_bool(const ConfigBase& c, const char* key, bool def)
 {
     if (auto* o = c.option<ConfigOptionBool>(key)) return o->value;
@@ -1635,8 +1634,9 @@ static FilamentGroupContext build_filament_group_context(
     auto extruder_ams_counts = get_extruder_ams_count(print_config.extruder_ams_count.values);
     std::vector<int> group_size = calc_max_group_size(extruder_ams_counts, ignore_ext_filament);
 
+    // The GUI sets has_filament_switcher in the project config, which the static PrintConfig lacks.
+    const bool has_filament_switcher = cfg_bool(print->full_print_config(), "has_filament_switcher", false);
     // When a filament switcher is connected, disable the AMS capacity limit for grouping.
-    const bool has_filament_switcher = cfg_bool(print_config, "has_filament_switcher", false);
     if (has_filament_switcher) {
         int total_filaments = (int)filament_nums;
         for (auto& s : group_size)

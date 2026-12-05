@@ -295,6 +295,23 @@ TEST_CASE("Filament-saving grouping puts a filament on the extruder the printer 
     REQUIRE(result.get_extruder_id(0) == 0);
 }
 
+TEST_CASE("Filament-saving grouping keeps a lone filament on the master extruder when a filament switcher feeds both", "[ToolOrdering]")
+{
+    Model model;
+    model.add_object("cube", "", make_cube(20, 20, 20))->add_instance();
+    Print print;
+    print.is_BBL_printer() = true;
+    DynamicPrintConfig config = master_second_extruder_config(1, {"#F98C36"});
+    config.set_key_value("has_filament_switcher", new ConfigOptionBool(true));
+    apply_with_filament_info(print, model, config,
+                             {{loaded_filament("#F98C36", "PLA", "A1"), loaded_filament("#BCBCBC", "PETG", "A2")},
+                              {loaded_filament("#F95D73", "PETG", "Ext")}});
+
+    auto result = ToolOrdering::get_recommended_filament_maps({{0}, {0}, {0}}, &print, FilamentMapMode::fmmAutoForFlush, {}, {});
+
+    REQUIRE(result.get_extruder_id(0) == 1);
+}
+
 TEST_CASE("Filament-saving grouping keeps a lone filament on the master extruder when the printer reports none", "[ToolOrdering]")
 {
     Model model;
