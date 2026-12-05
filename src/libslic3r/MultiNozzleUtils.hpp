@@ -33,6 +33,7 @@ struct NozzleInfo
     NozzleVolumeType volume_type;
     int              extruder_id{-1}; // logical extruder id
     int              group_id{-1};    // logical nozzle id
+    bool             installed{true}; // false: the physical slot holds no usable nozzle; never assign to it
 
     std::string serialize() const;
 
@@ -128,6 +129,7 @@ private:
     std::vector<std::vector<unsigned int>> _layer_filament_sequences;   // per-layer filament print order
     std::vector<int>                       _default_filament_nozzle_map; // global filament -> nozzle map
     std::vector<unsigned int>              _used_filaments;              // all used filament indices
+    bool                                   _handle_nozzle_as_extruder{ false };
     std::vector<NozzleInfo>                _nozzle_list;                 // global nozzle list
 
 public:
@@ -155,6 +157,10 @@ public:
         const std::vector<std::map<NozzleVolumeType, int>>& nozzle_count,
         float                                               diameter);
 
+    // Single-extruder multi-nozzle printers (H3C): every nozzle is its own extruder, so two filaments
+    // share an extruder only when they share a nozzle.
+    void set_handle_nozzle_as_extruder(bool value) { _handle_nozzle_as_extruder = value; }
+    bool is_handle_nozzle_as_extruder() const { return _handle_nozzle_as_extruder; }
     bool are_filaments_same_extruder(int filament_id1, int filament_id2, int layer_id = -1) const;
     bool are_filaments_same_nozzle(int filament_id1, int filament_id2, int layer_id = -1) const;
     int get_extruder_count() const override;
@@ -280,6 +286,16 @@ FilamentChangeSimResult simulate_filament_change_time(
 void normalize_nozzle_map_per_layer(std::vector<std::vector<int>>&                layer_filament_nozzle_maps,
                                     const std::vector<std::vector<unsigned int>>& layer_filaments);
 std::vector<NozzleInfo> build_nozzle_list(std::vector<NozzleGroupInfo> info);
+
+// The nozzle list from the per-slot rack keys (extruder_nozzle_count / _volume_type / _diameter / _slot),
+// one entry per physical slot so group_id == index == physical slot; empty slots are placeholders with
+// installed == false. Returns an empty list unless the keys were explicitly provided and are
+// consistent (slot ids present, or a diameter for each of at least two nozzles), so printers without
+// per-slot data keep the per-type grouping. Ported from BambuStudio.
+std::vector<NozzleInfo> build_nozzle_list_from_extruder_nozzles(const PrintConfig &print_config);
+// The nozzle sizes the given filaments (0-based) were set to that no installed hotend of the per-slot
+// rack has, smallest first. Empty when the config holds no per-slot rack.
+std::vector<double> missing_rack_nozzle_diameters(const PrintConfig &print_config, const std::vector<unsigned int> &filament_ids);
 std::vector<NozzleInfo> build_nozzle_list(double diameter, const std::vector<int>& filament_nozzle_map,
                                           const std::vector<int>& filament_volume_map, const std::vector<int>& filament_map);
 // Load nozzle infos from a gcode.3mf, handling backward compatibility with older 3mf that did not

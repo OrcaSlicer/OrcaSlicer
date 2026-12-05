@@ -2,6 +2,7 @@
 #include <set>
 #include "libslic3r/Config.hpp"
 #include <vector>
+#include <algorithm>
 
 #include <catch2/catch_test_macros.hpp>
 #include "libslic3r/PrintConfig.hpp"
@@ -38,10 +39,10 @@ TEST_CASE("convert_to_nvt_type maps extruder variant strings to nozzle volume ty
     }
 }
 
-TEST_CASE("E3D High Flow is nozzle volume type 5, after the reserved 4", "[Config]")
+TEST_CASE("E3D High Flow is nozzle volume type 5, after TPU285 at 4", "[Config]")
 {
     REQUIRE(int(nvtE3DHighFlow) == 5);
-    REQUIRE(get_valid_nozzle_volume_type() == std::set<NozzleVolumeType>{nvtStandard, nvtHighFlow, nvtTPUHighFlow, nvtE3DHighFlow, nvtExtraHighFlow});
+    REQUIRE(get_valid_nozzle_volume_type() == std::set<NozzleVolumeType>{nvtStandard, nvtHighFlow, nvtTPUHighFlow, nvtTPU285, nvtE3DHighFlow, nvtExtraHighFlow});
     REQUIRE(get_nozzle_volume_type_string(nvtE3DHighFlow) == "E3D High Flow");
     REQUIRE(get_extruder_variant_string(etDirectDrive, nvtE3DHighFlow) == "Direct Drive E3D High Flow");
     REQUIRE(get_extruder_variant_string(etBowden, nvtE3DHighFlow) == "Bowden E3D High Flow");
@@ -108,5 +109,54 @@ TEST_CASE("get_extruder_supported_nozzle_volume_types reads the extruder's varia
     SECTION("an extruder past the profile's lists gives the empty, unknown set") {
         REQUIRE(get_extruder_supported_nozzle_volume_types(config, 2).empty());
         REQUIRE(get_extruder_supported_nozzle_volume_types(config, -1).empty());
+    }
+}
+
+TEST_CASE("TPU285 is nozzle volume type 4, BambuStudio's value for the H3C's 2.85mm TPU hotend", "[Config]")
+{
+    REQUIRE(int(nvtTPU285) == 4);
+    REQUIRE(get_nozzle_volume_type_string(nvtTPU285) == "TPU285");
+    REQUIRE(convert_to_nvt_type("Direct Drive TPU285") == nvtTPU285);
+    REQUIRE(get_extruder_variant_string(etDirectDrive, nvtTPU285) == "Direct Drive TPU285");
+
+    SECTION("nozzle_volume_type round-trips it by name") {
+        DynamicPrintConfig config;
+        config.set_deserialize_strict("nozzle_volume_type", "Standard,TPU285");
+        REQUIRE(config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type")->values == std::vector<int>{nvtStandard, nvtTPU285});
+        REQUIRE(config.opt_serialize("nozzle_volume_type") == "Standard,TPU285");
+    }
+}
+
+TEST_CASE("default_nozzle_volume_type is read per extruder or per rack slot", "[Config]")
+{
+    DynamicPrintConfig config;
+
+    SECTION("one value per rack slot (H3C: 9 slots, slot 8 is TPU285)") {
+        config.set_deserialize_strict("nozzle_diameter", "0.4");
+        config.set_deserialize_strict("extruder_max_nozzle_count", "9");
+        config.set_deserialize_strict("default_nozzle_volume_type",
+                                      "Standard,Standard,Standard,Standard,Standard,Standard,Standard,TPU285,Standard");
+        const std::vector<NozzleVolumeType> slots = get_default_nozzle_volume_slots(config, 0);
+        REQUIRE(slots.size() == 9);
+        REQUIRE(std::count(slots.begin(), slots.end(), nvtStandard) == 8);
+        REQUIRE(slots[7] == nvtTPU285);
+        REQUIRE(get_extruder_default_nozzle_volume_type(config, 0) == nvtHybrid);
+        REQUIRE(get_default_nozzle_volume_types_per_extruder(config) == std::vector<int>{nvtHybrid});
+    }
+
+    SECTION("one value per extruder keeps that value for every slot") {
+        config.set_deserialize_strict("nozzle_diameter", "0.4,0.4");
+        config.set_deserialize_strict("extruder_max_nozzle_count", "1,6");
+        config.set_deserialize_strict("default_nozzle_volume_type", "Standard,High Flow");
+        REQUIRE(get_default_nozzle_volume_slots(config, 0) == std::vector<NozzleVolumeType>{nvtStandard});
+        REQUIRE(get_default_nozzle_volume_slots(config, 1) == std::vector<NozzleVolumeType>(6, nvtHighFlow));
+        REQUIRE(get_default_nozzle_volume_types_per_extruder(config) == std::vector<int>{nvtStandard, nvtHighFlow});
+    }
+
+    SECTION("a list of the wrong length falls back to Standard") {
+        config.set_deserialize_strict("nozzle_diameter", "0.4");
+        config.set_deserialize_strict("extruder_max_nozzle_count", "9");
+        config.set_deserialize_strict("default_nozzle_volume_type", "Standard,TPU285,Standard");
+        REQUIRE(get_default_nozzle_volume_slots(config, 0) == std::vector<NozzleVolumeType>(9, nvtStandard));
     }
 }

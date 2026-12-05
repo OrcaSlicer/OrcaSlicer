@@ -39,6 +39,10 @@ namespace Slic3r
             // algorithm does not read it yet; defaulted so a default-built FilamentInfo
             // is deterministic. The nozzle-centric engine consumes it later.
             FilamentUsageType usage_type = FilamentUsageType::ModelOnly;
+            // Filament diameter in mm; 0 means unknown. Keeps 2.85mm filament on the dedicated
+            // TPU285 hotend and 1.75mm filament off it (H3C), even for custom filaments whose
+            // variant list is incomplete.
+            float diameter{0.f};
         };
 
         struct MachineFilamentInfo: public FilamentInfo {

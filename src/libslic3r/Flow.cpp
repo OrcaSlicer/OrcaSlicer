@@ -237,13 +237,24 @@ double Flow::mm3_per_mm() const
     return res;
 }
 
-Flow support_material_flow(const PrintObject *object, float layer_height)
+ConfigOptionFloatOrPercent Flow::width_for_nozzle(const ConfigOptionFloatOrPercent &width, const ConfigOptionResolver &full_config)
+{
+    if (width.percent || width.value <= 0. || !multi_nozzle_diameter_mode_enabled(full_config))
+        return width;
+    const auto *config = dynamic_cast<const ConfigBase *>(&full_config);
+    const double preset_nozzle = config != nullptr ? primary_nozzle_diameter(*config) : 0.;
+    return preset_nozzle > 0. ? ConfigOptionFloatOrPercent(100. * width.value / preset_nozzle, true) : width;
+}
+
+Flow support_material_flow(const PrintObject *object, float layer_height, double nozzle_diameter)
 {
     return Flow::new_from_config_width(
         frSupportMaterial,
         // The width parameter accepted by new_from_config_width is of type ConfigOptionFloatOrPercent, the Flow class takes care of the percent to value substitution.
-        (object->config().support_line_width.value > 0) ? object->config().support_line_width : object->config().line_width,
+        Flow::width_for_nozzle((object->config().support_line_width.value > 0) ? object->config().support_line_width : object->config().line_width,
+                               object->print()->full_print_config()),
         // if object->config().support_filament == 0 (which means to not trigger tool change, but use the current extruder instead), get_at will return the 0th component.
+        nozzle_diameter > 0. ? float(nozzle_diameter) :
         float(nozzle_diameter_for_filament(object->print()->config(), object->config().support_filament, object->print()->is_BBL_printer())),
         (layer_height > 0.f) ? layer_height : float(object->config().layer_height.value));
 }
@@ -255,25 +266,28 @@ Flow support_transition_flow(const PrintObject* object)
     return Flow::bridging_flow(dmr, dmr);
 }
 
-Flow support_material_1st_layer_flow(const PrintObject *object, float layer_height)
+Flow support_material_1st_layer_flow(const PrintObject *object, float layer_height, double nozzle_diameter)
 {
     const PrintConfig &print_config = object->print()->config();
     const auto &width = (print_config.initial_layer_line_width.value > 0) ? print_config.initial_layer_line_width : object->config().support_line_width;
     return Flow::new_from_config_width(
         frSupportMaterial,
         // The width parameter accepted by new_from_config_width is of type ConfigOptionFloatOrPercent, the Flow class takes care of the percent to value substitution.
-        (width.value > 0) ? width : object->config().line_width,
+        Flow::width_for_nozzle((width.value > 0) ? width : object->config().line_width, object->print()->full_print_config()),
+        nozzle_diameter > 0. ? float(nozzle_diameter) :
         float(nozzle_diameter_for_filament(print_config, object->config().support_filament, object->print()->is_BBL_printer())),
         (layer_height > 0.f) ? layer_height : float(print_config.initial_layer_print_height.value));
 }
 
-Flow support_material_interface_flow(const PrintObject *object, float layer_height)
+Flow support_material_interface_flow(const PrintObject *object, float layer_height, double nozzle_diameter)
 {
     return Flow::new_from_config_width(
         frSupportMaterialInterface,
         // The width parameter accepted by new_from_config_width is of type ConfigOptionFloatOrPercent, the Flow class takes care of the percent to value substitution.
-        (object->config().support_line_width > 0) ? object->config().support_line_width : object->config().line_width,
+        Flow::width_for_nozzle((object->config().support_line_width > 0) ? object->config().support_line_width : object->config().line_width,
+                               object->print()->full_print_config()),
         // if object->config().support_interface_filament == 0 (which means to not trigger tool change, but use the current extruder instead), get_at will return the 0th component.
+        nozzle_diameter > 0. ? float(nozzle_diameter) :
         float(nozzle_diameter_for_filament(object->print()->config(), object->config().support_interface_filament, object->print()->is_BBL_printer())),
         (layer_height > 0.f) ? layer_height : float(object->config().layer_height.value));
 }

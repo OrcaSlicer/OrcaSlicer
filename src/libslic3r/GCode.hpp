@@ -34,6 +34,7 @@
 #include "GCode/TimelapsePosPicker.hpp"
 #include "libslic3r_version.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <limits>
 #include <cstdio>
@@ -131,8 +132,9 @@ public:
     {
         // Precomputed rather than accumulated while emitting, so that the clearance validator and
         // the emitter cannot disagree about where the compacted tower sits on any given layer.
+        m_compacted_tower_base_z = float(print_config.z_offset.value);
         if (m_sparse_layers_skipped)
-            m_compacted_tower_z = compute_compacted_wipe_tower_z(tool_changes, float(print_config.z_offset.value));
+            m_compacted_tower_z = compute_compacted_wipe_tower_z(tool_changes, m_compacted_tower_base_z);
         // initialize with the extruder offset of master extruder id
         m_extruder_offsets.resize(print_config.filament_map.size(), print_config.extruder_offset.get_at(print_config.master_extruder_id.value - 1));
         const auto& filament_map = print_config.filament_map.values; // 1 based idx
@@ -202,6 +204,9 @@ private:
     const bool                                                   m_sparse_layers_skipped;
     // Print z of the compacted tower per planned layer. Empty when the tower is not compacted.
     std::vector<float>                                           m_compacted_tower_z;
+    // Print z of the compacted tower's first printed layer, the floor of a side scrape on a compacted tower.
+    double                                                       compacted_tower_base_z() const;
+    float                                                        m_compacted_tower_base_z = 0.f;
 };
 
 class ColorPrintColors
@@ -309,7 +314,12 @@ public:
     bool            needs_retraction(const Polyline& travel, ExtrusionRole role, LiftType& lift_type);
     std::string     retract(bool toolchange = false, bool is_last_retraction = false, LiftType lift_type = LiftType::NormalLift, bool apply_instantly = false, ExtrusionRole role = erNone);
     // extra_retract forwards a PETG pre-extrusion over-extrusion; default 0 -> identical to the plain deretract.
-    std::string     unretract(float extra_retract = 0.f) { return m_writer.unlift() + m_writer.unretract(extra_retract); }
+    // include_unlift = false leaves the Z where it is, for the prime tower's side scrape, which deretracts
+    // only after the scrape.
+    std::string     unretract(float extra_retract = 0.f, bool include_unlift = true)
+    {
+        return (include_unlift ? m_writer.unlift() : std::string()) + m_writer.unretract(extra_retract);
+    }
     std::string     set_extruder(unsigned int extruder_id, double print_z, bool by_object=false, int toolchange_temp_override = -1, bool defer_temp_wait = false);
     // Sets the pressure advance of the filament's extruder variant, if enabled for it.
     // tool addresses one IMEX carriage explicitly. -1 means no carriage: it omits the tool
@@ -463,7 +473,9 @@ protected:
         const LayerTools &layer_tools,
         const Layer& layer,
         unsigned int extruder_id,
-        std::vector<coordf_t> &skirt_done);
+        std::vector<coordf_t> &skirt_done,
+        // Multi nozzle diameter: print_z and 0-based filament of the last skirt layer of this skirt.
+        std::pair<coordf_t, unsigned int> &multi_diameter_choice);
     std::string generate_object_skirt_group(const Print &print,
         const PrintObject &object,
         size_t instance_id,
@@ -906,6 +918,10 @@ protected:
     
     // Heights (print_z) at which each grouped skirt has already been extruded.
     std::vector<std::vector<coordf_t>>   m_skirt_group_done;
+    // Multi nozzle diameter: per grouped skirt, print_z and 0-based filament of its last skirt layer.
+    std::vector<std::pair<coordf_t, unsigned int>> m_skirt_group_multi_diameter_choice;
+    // Multi nozzle diameter: object layers per preset layer, 1 otherwise. See preset_layer_index().
+    size_t                               m_layer_grid_subdivision = 1;
     // Has the brim been extruded already? Brim is being extruded only for the first object of a multi-object print.
     bool                                m_brim_done;
     // Flag indicating whether the nozzle temperature changes from 1st to 2nd layer were performed.
@@ -1018,7 +1034,7 @@ protected:
     void _print_first_layer_extruder_temperatures(GCodeOutputStream &file, Print &print, const std::string &gcode, unsigned int first_printing_extruder_id, bool wait);
     // On the first printing layer. This flag triggers first layer speeds.
     //BBS
-    bool    on_first_layer() const { return m_layer != nullptr && m_layer->id() == 0 && abs(m_layer->bottom_z()) < EPSILON; }
+    bool    on_first_layer() const { return m_layer != nullptr && m_layer->is_first_printed_layer(); }
     // Per-point first-layer test.  On a belt printer the result depends on the
     // supplied slicing-frame point (its height above the belt); otherwise we
     // delegate to the legacy per-layer test.  This is the entry point used by
@@ -1038,7 +1054,7 @@ protected:
         double h;
         if (this->belt_height_above_floor(point_slicing_mm, h))
             return this->belt_band_index(h);
-        return on_first_layer() ? 0 : layer_id();
+        return on_first_layer() ? 0 : int(this->preset_layer_index(size_t(std::max(0, layer_id()))));
     }
     // The effective layer index of a height above the belt.
     int belt_band_index(double height_mm) const {
@@ -1077,6 +1093,12 @@ protected:
         if (m_layer == nullptr)
             return -1;
         return m_layer->id();
+    }
+    // Layer index for layer-count settings (cooling, slow down layers). Multi nozzle diameter slicing cuts every
+    // preset layer into m_layer_grid_subdivision object layers, so a raw layer id would count each preset layer
+    // that many times and put the first printed layer at index 1.
+    size_t preset_layer_index(size_t layer_id) const {
+        return m_layer_grid_subdivision > 1 ? (layer_id + m_layer_grid_subdivision) / m_layer_grid_subdivision - 1 : layer_id;
     }
     // To control print speed of 1st object layer over raft interface.
     bool                                object_layer_over_raft() const { return m_object_layer_over_raft; }

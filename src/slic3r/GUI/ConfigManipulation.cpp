@@ -1204,6 +1204,25 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
     for (auto el : {"prime_tower_width", "prime_tower_brim_width", "prime_tower_skip_points", "wipe_tower_wall_type", "prime_tower_infill_gap","prime_tower_enable_framework", "enable_tower_interface_features"})
         toggle_line(el, have_prime_tower && !is_belt_printer, -1, prime_tower_reason);
 
+    // Prime tower options ported from Bambu Studio with its tower. Every Bambu Lab printer uses that tower.
+    for (auto el : {"prime_tower_acceleration", "prime_tower_line_width", "prime_tower_ramming_line_width",
+                    "prime_tower_line_ironing", "prime_tower_ironing_speed", "prime_tower_side_scrape"})
+        toggle_line(el, have_prime_tower && !is_belt_printer, -1, prime_tower_reason);
+    toggle_field("prime_tower_ironing_speed", config->opt_bool("prime_tower_line_ironing"));
+    const bool have_side_scrape = have_prime_tower && !is_belt_printer && config->opt_bool("prime_tower_side_scrape");
+    for (auto el : {"prime_tower_side_scrape_face", "prime_tower_side_scrape_length", "prime_tower_side_scrape_height",
+                    "prime_tower_side_scrape_speed", "prime_tower_side_scrape_wall_gap", "prime_tower_side_scrape_point_spacing",
+                    "prime_tower_side_scrape_along_length"})
+        toggle_line(el, have_side_scrape, -1, _L("Enable the prime tower and side scrape after tool change to use this setting."));
+    // The feedrate factor and tail slowdown apply only to printers that change hotends from a rack (H3C).
+    {
+        const auto &printer_config            = preset_bundle->printers.get_edited_preset().config;
+        const bool  handle_hotend_as_extruder = printer_config.has("handle_hotend_as_extruder") && printer_config.opt_bool("handle_hotend_as_extruder");
+        for (auto el : {"prime_tower_feedrate_factor", "prime_tower_tail_speed_factor", "prime_tower_tail_slowdown_volume"})
+            toggle_line(el, have_prime_tower && !is_belt_printer && handle_hotend_as_extruder, -1,
+                        _L("Enable the prime tower on a printer that changes hotends from a rack to use this setting."));
+    }
+
     toggle_line("enable_tower_interface_cooldown_during_tower",
                 have_prime_tower && !is_belt_printer && config->opt_bool("enable_tower_interface_features"), -1, _L("Enable the prime tower and tower interface features on a non-belt printer to use this setting."));
 
