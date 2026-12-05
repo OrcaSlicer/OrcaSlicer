@@ -1186,6 +1186,71 @@ TEST_CASE("Organic bodies widen under a part of a roof printed in loops too narr
     CHECK(diff(roofs[roof_layer], offset(storage.back().polygons, scaled<float>(reach + 0.005))).empty());
 }
 
+TEST_CASE("Organic bodies widen under a roof only as far as it hangs near them", "[TreeSupport][Material][Regression]")
+{
+    using namespace Slic3r;
+    using namespace Slic3r::TreeSupport3D;
+    auto disc = [](double x, double radius) {
+        Polygon circle = make_circle_num_segments(scale_(radius), 64);
+        circle.translate(Point::new_scale(x, 0.));
+        return circle;
+    };
+    auto rectangle = [](double x, double y, double width, double depth) {
+        return Polygon({Point::new_scale(x, y), Point::new_scale(x + width, y), Point::new_scale(x + width, y + depth),
+                        Point::new_scale(x, y + depth)});
+    };
+    // Lines 0.42 mm wide, layers 0.12 mm and a branch angle of 40 degrees. A tip 0.8 mm across stands under a strip of
+    // roof 0.4 mm wide reaching 1.1 mm beyond it, which the tip widens toward until it holds it. 8 mm away a trunk 2 mm
+    // across holds a square of the same roof all over, farther from the strip than the bodies near it widen. The roof
+    // printed in lines or in loops, the tip widens as far with the trunk as without it: the part of the roof the trunk
+    // holds never hangs, so it keeps the tip widening no step longer.
+    const bool lines = GENERATE(false, true);
+    CAPTURE(lines);
+    const coord_t   line_width = scaled<coord_t>(0.42), tip_radius = scaled<coord_t>(0.4);
+    const double    move       = std::tan(40. * M_PI / 180.) * 0.12;
+    const double    reach      = 0.63;
+    const size_t    num_layers = 20, roof_layer = num_layers - 1;
+    const Polygon   strip      = rectangle(0., -0.2, 1.5, 0.4);
+    const Polygons  near_tip{ rectangle(-3., -3., 6., 6.) };
+    // The layers of the bodies near the tip once widened.
+    const auto widen = [&](const bool trunk) {
+        std::vector<SupportGeneratorLayer> storage(roof_layer);
+        std::vector<Polygons> roofs(num_layers), model(num_layers);
+        roofs[roof_layer] = { strip };
+        if (trunk)
+            roofs[roof_layer].push_back(rectangle(-8.5, -0.5, 1., 1.));
+        SupportGeneratorLayersPtr bodies(num_layers, nullptr);
+        for (size_t i = 0; i < storage.size(); ++ i) {
+            SupportGeneratorLayer &layer = storage[i];
+            layer.bottom_z = 1. + 0.12 * double(i);
+            layer.print_z  = layer.bottom_z + 0.12;
+            layer.height   = 0.12;
+            layer.polygons = { disc(0., 0.4) };
+            if (trunk)
+                layer.polygons.push_back(disc(-8., 1.));
+            bodies[i] = &layer;
+        }
+        organic_widen_bodies_under_roofs(bodies, roofs, model, {}, true, line_width, tip_radius, scaled<coord_t>(move),
+            scaled<coord_t>(reach), lines ? std::vector<double>{ 0. } : std::vector<double>{});
+        std::vector<Polygons> widened;
+        for (const SupportGeneratorLayer &layer : storage)
+            widened.push_back(intersection(layer.polygons, near_tip));
+        return widened;
+    };
+    const std::vector<Polygons> alone = widen(false), beside = widen(true);
+    REQUIRE(alone.size() == beside.size());
+    CHECK(diff(Polygons{ strip }, offset(beside.back(), scaled<float>(reach + 0.005))).empty());
+    // Holding the strip, the tip stops short of the widest, two and a half lines out, which reaches 1.4 mm along it.
+    CHECK(intersection(beside.back(), Polygons{ rectangle(1.4, -0.2, 0.4, 0.4) }).empty());
+    // 0.001 mm2.
+    const double tolerance = scaled<double>(scaled<double>(0.001));
+    for (size_t i = 0; i < alone.size(); ++ i) {
+        CAPTURE(i, area(alone[i]), area(beside[i]));
+        CHECK(area(diff(beside[i], alone[i])) < tolerance);
+        CHECK(area(diff(alone[i], beside[i])) < tolerance);
+    }
+}
+
 TEST_CASE("Organic bodies widen under a roof printed in loops but where a base interface under it prints lines", "[TreeSupport][Material][Regression]")
 {
     using namespace Slic3r;
