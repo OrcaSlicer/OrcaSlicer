@@ -944,12 +944,12 @@ set as it is):
   the selection, so it refuses the assemble view and an open gizmo, and leaves that row selected.
 - **Layer G-codes.** `plate_set_custom_gcode` keeps the layer slider's rules: a plate that prints by object, or has
   nothing to print, takes no codes; a template needs the printer's `template_custom_gcode`; a filament change needs
-  two filaments or more, a slider that offers one (the plate's objects on one filament, no spiral vase) and the
-  slice's filament count; custom G-code is 1 to 1023 bytes, as the Custom G-code dialog takes. A call that changes
-  nothing leaves the slice valid, and a pause on a printer with no `machine_pause_gcode` is a warning. When the
-  slider next loads the plate it drops the codes it cannot keep: the filament changes once the objects print with
-  different filaments, and every code once the plate prints by object or across a spiral vase change. `plate_list`'s
-  `layer_gcode` can also hold `color_change`, an old project's colour change, which no call adds.
+  two filaments or more, a slider that offers one (the plate's objects on one filament) and the slice's filament
+  count; custom G-code is 1 to 1023 bytes, as the Custom G-code dialog takes. A call that changes nothing leaves the
+  slice valid, and a pause on a printer with no `machine_pause_gcode` is a warning. When the slider next loads the
+  plate it drops the codes it cannot keep: the filament changes once the objects print with different filaments, and
+  every code once the plate prints by object. `plate_list`'s `layer_gcode` can also hold `color_change`, an old
+  project's colour change, which no call adds.
 - **Work in the background.** `plate_slice`, `project_export` of G-code, `object_arrange`,
   `object_auto_orient`, `object_fix`, `script_run`, `replay_run`, `recording_encode` and `plugin_refresh`
   wait for their work within the reply budget, then reply with a job. A slice or export holds the project

@@ -5250,15 +5250,19 @@ std::vector<Preset *> PresetBundle::get_filament_presets_for_machine(const std::
     const Preset *printer = printer_names.empty() ? nullptr : printers.find_preset(*printer_names.begin());
     if (printer == nullptr)
         return {};
+    return get_filament_presets_for_printer(*printer, include_user_presets);
+}
 
+std::vector<Preset *> PresetBundle::get_filament_presets_for_printer(const Preset &printer, bool include_user_presets)
+{
     // Preset::is_visible is deliberately not consulted: it tracks what the Configuration Wizard
     // installed, while the caller identifies a physically connected machine the user may never
     // have installed - gating on it would empty the list for exactly those machines.
-    const PresetWithVendorProfile active_printer = printers.get_preset_with_vendor_profile(*printer);
+    const PresetWithVendorProfile active_printer = printers.get_preset_with_vendor_profile(printer);
     // Loop invariant - the two argument is_compatible_with_printer() would rebuild it per preset.
     DynamicPrintConfig printer_config;
-    printer_config.set_key_value("printer_preset", new ConfigOptionString(printer->name));
-    if (const ConfigOption *opt = printer->config.option("nozzle_diameter"))
+    printer_config.set_key_value("printer_preset", new ConfigOptionString(printer.name));
+    if (const ConfigOption *opt = printer.config.option("nozzle_diameter"))
         printer_config.set_key_value("num_extruders", new ConfigOptionInt((int) static_cast<const ConfigOptionFloats *>(opt)->values.size()));
 
     std::vector<Preset *> compatible;
