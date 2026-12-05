@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Config.hpp"
 #include "PlatePrintSetup.hpp"
 #include "PrintConfig.hpp"
 

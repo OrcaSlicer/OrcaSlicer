@@ -7,6 +7,7 @@
 #include "libslic3r/Geometry.hpp"
 #include "libslic3r/libslic3r.h"
 #include "libslic3r/ExtrusionEntity.hpp"
+#include "libslic3r/ProductionPlanning.hpp"
 #include "slic3r/GUI/BackgroundSlicingProcess.hpp"
 #include <cstdint>
 #include <wx/string.h>
@@ -28,10 +29,12 @@
 #include "slic3r/GUI/GCodeViewer.hpp"
 #include "slic3r/GUI/Jobs/Worker.hpp"
 #include "slic3r/Utils/UndoRedo.hpp"
+#include <boost/container_hash/hash.hpp>
 #include <boost/functional/hash.hpp>
 #include <nlohmann/json.hpp>
 #include <pybind11/stl.h>
 #include <algorithm>
+#include <exception>
 #include <functional>
 #include <filesystem>
 #include <system_error>

@@ -22,6 +22,7 @@
 #include "Widgets/TextInput.hpp"
 #include "Widgets/ProgressBar.hpp"
 #include "slic3r/Utils/UndoRedo.hpp"
+#include "libslic3r/Config.hpp"
 #include "libslic3r/GCode/ThumbnailData.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/PlatePrintSetup.hpp"
@@ -30,10 +31,13 @@
 #include "libslic3r/Utils.hpp"
 
 #include <boost/filesystem.hpp>
+#include <boost/filesystem/exception.hpp>
+#include <boost/filesystem/operations.hpp>
 #include <boost/nowide/fstream.hpp>
 #include <boost/uuid/random_generator.hpp>
 #include <boost/uuid/uuid_io.hpp>
 #include <nlohmann/json.hpp>
+#include <wx/event.h>
 #include <wx/image.h>
 #include <wx/weakref.h>
 #include <wx/scrolwin.h>
@@ -51,6 +55,7 @@
 #include <exception>
 #include <functional>
 #include <iomanip>
+#include <ios>
 #include <iterator>
 #include <map>
 #include <memory>

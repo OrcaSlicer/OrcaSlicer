@@ -2,10 +2,13 @@
 
 #include "libslic3r.h"
 #include "ExPolygon.hpp"
+#include "Point.hpp"
 #include "Polyline.hpp"
 
+#include <cstddef>
 #include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace Slic3r {

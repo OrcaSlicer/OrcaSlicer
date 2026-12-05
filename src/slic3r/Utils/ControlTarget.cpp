@@ -1,8 +1,11 @@
 #include "ControlTarget.hpp"
 
 #include "libslic3r/SavedPrinters.hpp"
+#include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Utils.hpp"
 
+#include <functional>
+#include <string>
 #include <utility>
 
 namespace Slic3r {

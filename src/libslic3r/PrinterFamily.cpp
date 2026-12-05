@@ -1,5 +1,6 @@
 #include "PrinterFamily.hpp"
 #include "I18N.hpp"
+#include "PrintConfig.hpp"
 
 #include <algorithm>
 #include <string_view>

@@ -46,6 +46,7 @@
 #include "libslic3r.h"
 #include "libslic3r/ExtrusionEntityCollection.hpp"
 #include "libslic3r/MultiMaterialSegmentation.hpp"
+#include "libslic3r/NonplanarSurface.hpp"
 #include "libslic3r/Slicing.hpp"
 #include "libslic3r/SurfaceCollection.hpp"
 

@@ -22,6 +22,8 @@
 #include "Line.hpp"
 #include "ObjectID.hpp"
 #include "Layer.hpp"
+#include "NonplanarSchedule.hpp"
+#include "NonplanarSurface.hpp"
 #include "Polygon.hpp"
 #include "Polyline.hpp"
 #include "PrintBase.hpp"

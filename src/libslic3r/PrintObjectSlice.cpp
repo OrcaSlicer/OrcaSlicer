@@ -10,6 +10,7 @@
 #include <math.h>
 #include <cmath>
 #include <iterator>
+#include <map>
 #include <tbb/parallel_for.h>
 #include <vector>
 #include <utility>
@@ -25,6 +26,8 @@
 #include "Layer.hpp"
 #include "Model.hpp"
 #include "MultiMaterialSegmentation.hpp"
+#include "NonplanarFacet.hpp"
+#include "NonplanarSurface.hpp"
 #include "ObjectID.hpp"
 #include "Point.hpp"
 #include "Polygon.hpp"

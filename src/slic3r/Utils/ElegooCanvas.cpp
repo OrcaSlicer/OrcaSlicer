@@ -1,4 +1,5 @@
 #include "ElegooCanvas.hpp"
+#include "ElegooFeedMapping.hpp"
 #include <boost/asio.hpp>
 #include <boost/uuid/string_generator.hpp>
 #include <boost/uuid/uuid.hpp>

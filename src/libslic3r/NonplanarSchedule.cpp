@@ -1,12 +1,16 @@
 #include "NonplanarSchedule.hpp"
 
+#include "BoundingBox.hpp"
 #include "ClipperUtils.hpp"
 #include "Exception.hpp"
 #include "ExtrusionEntity.hpp"
 #include "ExtrusionEntityCollection.hpp"
 #include "Layer.hpp"
 #include "NonplanarSurface.hpp"
+#include "Point.hpp"
+#include "Polyline.hpp"
 #include "Print.hpp"
+#include "PrintBase.hpp"
 
 #include <boost/log/trivial.hpp>
 
@@ -14,9 +18,17 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <ios>
+#include <iterator>
+#include <limits>
+#include <map>
 #include <set>
 #include <sstream>
+#include <string>
+#include <tuple>
 #include <unordered_map>
+#include <utility>
+#include <vector>
 
 namespace Slic3r {
 

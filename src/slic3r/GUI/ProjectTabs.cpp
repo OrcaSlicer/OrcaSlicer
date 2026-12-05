@@ -28,8 +28,10 @@
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/Utils.hpp"
 #include "libslic3r/Format/ProjectRecovery.hpp"
+#include "libslic3r/Format/bbs_3mf.hpp"
 #include "slic3r/Utils/UndoRedo.hpp"
 #include "Jobs/BoostThreadWorker.hpp"
+#include "Jobs/Job.hpp"
 #include "Jobs/Worker.hpp"
 #include <nlohmann/json.hpp>
 #include <fstream>
@@ -43,6 +45,7 @@
 
 #include <algorithm>
 #include <functional>
+#include <memory>
 #include <utility>
 #include <vector>
 #include <boost/filesystem/operations.hpp>

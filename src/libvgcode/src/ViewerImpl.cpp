@@ -11,6 +11,7 @@
 #endif
 #include "OpenGLUtils.hpp"
 #include "OpaqueSegments.hpp"
+#include "PathData.hpp"
 #include "Utils.hpp"
 
 #include <cstdint>

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "libslic3r/Config.hpp"
 #include "libslic3r/DiscoveredPrinter.hpp"
 #include "libslic3r/PlatePrintBatch.hpp"
 #include "libslic3r/PrintConfig.hpp"

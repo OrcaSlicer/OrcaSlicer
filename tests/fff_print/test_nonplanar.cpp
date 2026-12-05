@@ -2,15 +2,21 @@
 #include "test_process_plates.hpp"
 #include "test_utils.hpp"
 
+#include "libslic3r/Config.hpp"
 #include "libslic3r/Format/bbs_3mf.hpp"
+#include "libslic3r/Format/ProjectStrategy.hpp"
 #include "libslic3r/GCodeReader.hpp"
 #include "libslic3r/Preset.hpp"
+#include "libslic3r/Print.hpp"
 #include "libslic3r/ProjectProcessSettings.hpp"
+#include "libslic3r/Semver.hpp"
+#include "libslic3r/TriangleMesh.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
 #include <cmath>
+#include <cstddef>
 #include <string>
 #include <utility>
 #include <vector>

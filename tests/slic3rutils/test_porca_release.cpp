@@ -2,6 +2,9 @@
 
 #include "slic3r/Utils/PorcaRelease.hpp"
 
+#include <optional>
+#include <string>
+
 using namespace Slic3r;
 
 TEST_CASE("Porca release tags carry the application version", "[PorcaRelease]")

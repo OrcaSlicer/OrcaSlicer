@@ -1,18 +1,29 @@
 #include "ProjectRecovery.hpp"
 
 #include "libslic3r/EmbossShape.hpp"
+#include "libslic3r/Format/ProjectStrategy.hpp"
+#include "libslic3r/Format/bbs_3mf.hpp"
 #include "libslic3r/LocalesUtils.hpp"
+#include "libslic3r/Model.hpp"
+#include "libslic3r/Preset.hpp"
+#include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/ProjectTask.hpp"
 #include "libslic3r/Utils.hpp"
+#include <boost/filesystem/directory.hpp>
 #include <boost/filesystem/operations.hpp>
 #include <boost/filesystem/path.hpp>
 #include <boost/log/trivial.hpp>
 #include <boost/nowide/fstream.hpp>
 #include <boost/system/error_code.hpp>
 #include <exception>
+#include <functional>
 #include <ios>
 #include <iterator>
+#include <memory>
 #include <stdexcept>
+#include <string>
 #include <utility>
+#include <vector>
 
 namespace Slic3r {
 namespace {

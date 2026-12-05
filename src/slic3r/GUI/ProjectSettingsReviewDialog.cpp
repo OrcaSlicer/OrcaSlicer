@@ -4,6 +4,7 @@
 #include "GUI.hpp"
 #include "GUI_App.hpp"
 #include "I18N.hpp"
+#include "MsgDialog.hpp"
 #include "NotificationManager.hpp"
 #include "Plater.hpp"
 #include "Typography.hpp"
@@ -22,6 +23,7 @@
 #include <wx/sizer.h>
 #include <wx/string.h>
 #include <wx/textctrl.h>
+#include <string>
 
 namespace Slic3r {
 namespace GUI {

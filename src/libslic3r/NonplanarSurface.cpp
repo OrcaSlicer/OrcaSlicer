@@ -1,6 +1,7 @@
 #include "NonplanarSurface.hpp"
 #include "ClipperUtils.hpp"
 #include "Exception.hpp"
+#include "ExPolygon.hpp"
 #include "Point.hpp"
 #include "Polygon.hpp"
 #include "libslic3r.h"
@@ -9,7 +10,10 @@
 #include <cmath>
 #include <cstdio>
 #include <limits>
+#include <map>
+#include <string>
 #include <utility>
+#include <vector>
 #include <boost/log/trivial.hpp>
 
 namespace Slic3r {

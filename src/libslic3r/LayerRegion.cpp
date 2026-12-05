@@ -4,6 +4,7 @@
 #include "ExtrusionEntity.hpp"
 #include "Exception.hpp"
 #include "Layer.hpp"
+#include "NonplanarSurface.hpp"
 #include "BridgeDetector.hpp"
 #include "ClipperUtils.hpp"
 #include "Geometry.hpp"
@@ -29,6 +30,7 @@
 #include <cstdint>
 #include <optional>
 #include <iterator>
+#include <limits>
 #include <stdexcept>
 #include <math.h>
 #include <cassert>

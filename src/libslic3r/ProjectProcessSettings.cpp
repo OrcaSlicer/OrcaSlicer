@@ -3,6 +3,8 @@
 #include "Config.hpp"
 #include "Exception.hpp"
 #include "I18N.hpp"
+#include "PlatePrintSetup.hpp"
+#include "PrintConfig.hpp"
 
 #include <boost/log/trivial.hpp>
 #include <boost/uuid/uuid.hpp>
@@ -14,6 +16,7 @@
 #include <exception>
 #include <functional>
 #include <map>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>

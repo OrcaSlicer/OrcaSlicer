@@ -1,14 +1,17 @@
 #include "SavedPrinters.hpp"
 #include "AppConfig.hpp"
+#include "DiscoveredPrinter.hpp"
 #include "PrintConfig.hpp"
 #include "PrinterFamily.hpp"
 
 #include <algorithm>
 #include <cstring>
 #include <initializer_list>
+#include <map>
 #include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace Slic3r {
 namespace {

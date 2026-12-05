@@ -1,6 +1,10 @@
 #include "TabletPaint.hpp"
+#include "TriangleSelector.hpp"
+#include <cstddef>
 #include <stdexcept>
 #include <functional>
+#include <string>
+#include <vector>
 
 namespace Slic3r::TabletPaint {
 std::vector<std::string> encode(const TriangleSelector::TriangleSplittingData& paint, size_t faces)

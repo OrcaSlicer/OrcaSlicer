@@ -51,6 +51,7 @@
 #include <wx/popupwin.h>
 #include <wx/stattext.h>
 #include <wx/gdicmn.h>
+#include <wx/localedefs.h>
 #include <wx/window.h>
 #include <wx/utils.h>
 

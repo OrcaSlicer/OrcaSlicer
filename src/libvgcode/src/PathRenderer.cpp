@@ -3,9 +3,15 @@
 // retained; endpoints map to Porca's original samples and existing color tables.
 #include "PathRenderer.hpp"
 #include "OpenGLUtils.hpp"
+#include "OpaqueSegments.hpp"
+#include "OptionTemplate.hpp"
+#include "PathData.hpp"
+#include "../include/PathVertex.hpp"
+#include "../include/Types.hpp"
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <utility>

@@ -7,6 +7,7 @@
 #include "libslic3r/Exception.hpp"
 #include <sstream>
 #include <exception>
+#include <functional>
 #include <boost/format.hpp>
 #include <boost/log/trivial.hpp>
 #include <boost/property_tree/ptree.hpp>

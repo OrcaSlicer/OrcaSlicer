@@ -1,5 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 #include "slic3r/Utils/Bonjour.hpp"
+#include "slic3r/Utils/PrinterDiscovery.hpp"
 #include "slic3r/Utils/PrinterScan.hpp"
 #include "libslic3r/DiscoveredPrinter.hpp"
 #include "libslic3r/DiscoveryPolicy.hpp"
@@ -7,12 +8,14 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstddef>
 #include <functional>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 using namespace Slic3r;

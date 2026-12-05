@@ -1,7 +1,9 @@
 // A real preset bundle and plate list behind a fake workspace port: no wx
 // application, GL context, saved printers, device manager or sockets.
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/catch_message.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <catch2/matchers/catch_matchers.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include "slic3r/GUI/PartPlate.hpp"

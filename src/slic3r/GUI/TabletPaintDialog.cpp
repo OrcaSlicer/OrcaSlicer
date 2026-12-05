@@ -23,6 +23,8 @@
 #include "slic3r/Utils/DiscoveryNetwork.hpp"
 #include "slic3r/Utils/TabletPaintServer.hpp"
 #include "libslic3r/TabletPaint.hpp"
+#include "libslic3r/Config.hpp"
+#include "libslic3r/Point.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/PresetBundle.hpp"
@@ -33,10 +35,14 @@
 #include <nlohmann/json.hpp>
 #include <wx/clipbrd.h>
 #include <wx/dataobj.h>
+#include <wx/event.h>
+#include <wx/gdicmn.h>
 #include <wx/sizer.h>
 #include <wx/stattext.h>
+#include <wx/string.h>
 #include <wx/timer.h>
 #include <wx/textctrl.h>
+#include <wx/toplevel.h>
 #include <algorithm>
 #include <cstddef>
 #include <exception>
@@ -46,6 +52,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace Slic3r::GUI {

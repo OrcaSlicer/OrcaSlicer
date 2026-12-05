@@ -7,6 +7,7 @@
 #include "slic3r/GUI/Widgets/DropDown.hpp"
 #include <wx/clntdata.h>
 #include <vector>
+#include <string>
 #include <wx/arrstr.h>
 #include <cstddef>
 #include <wx/containr.h>

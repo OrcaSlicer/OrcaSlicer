@@ -4,6 +4,7 @@
 #include "DeviceManager.hpp"
 #include "DeviceCore/DevManager.h"
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/ProductionPlanning.hpp"
 #include "slic3r/Utils/CloudProvider.hpp"
 #include "slic3r/Utils/Http.hpp"
 #include "slic3r/Utils/CrealityCfs.hpp"

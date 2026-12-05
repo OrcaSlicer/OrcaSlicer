@@ -2,7 +2,9 @@
 #include "libslic3r/ProductionLedger.hpp"
 #include <catch2/catch_test_macros.hpp>
 #include <map>
+#include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace Slic3r;

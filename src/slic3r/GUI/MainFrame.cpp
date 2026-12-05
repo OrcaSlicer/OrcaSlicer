@@ -69,6 +69,7 @@
 #include <wx/menu.h>
 #include <wx/control.h>
 #include <wx/weakref.h>
+#include <wx/timer.h>
 #include <wx/string.h>
 #include <wx/progdlg.h>
 #include <wx/tooltip.h>

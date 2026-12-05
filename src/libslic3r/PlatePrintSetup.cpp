@@ -12,6 +12,7 @@
 #include "Point.hpp"
 #include "PrintConfig.hpp"
 #include <boost/log/trivial.hpp>
+#include <Eigen/Core>
 #include <nlohmann/json.hpp>
 #include <string>
 #include <vector>

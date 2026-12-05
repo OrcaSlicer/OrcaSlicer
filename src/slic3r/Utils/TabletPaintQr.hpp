@@ -62,8 +62,8 @@ inline std::array<std::array<bool, 37>, 37> tablet_paint_qr(const std::string& t
     for (int i = 8; i < 29; ++i) { set(6, i, i % 2 == 0); set(i, 6, i % 2 == 0); }
     for (int y = -2; y <= 2; ++y) for (int x = -2; x <= 2; ++x)
         set(30 + x, 30 + y, std::max(std::abs(x), std::abs(y)) != 1);
-    const unsigned format = 0x77c4; // BCH-protected L / mask 0, XOR 0x5412.
-    auto bit = [format](int i) { return (format >> i) & 1; };
+    static constexpr unsigned format = 0x77c4; // BCH-protected L / mask 0, XOR 0x5412.
+    auto bit = [](int i) { return (format >> i) & 1; };
     for (int i = 0; i <= 5; ++i) set(8, i, bit(i));
     set(8, 7, bit(6)); set(8, 8, bit(7)); set(7, 8, bit(8));
     for (int i = 9; i < 15; ++i) set(14 - i, 8, bit(i));

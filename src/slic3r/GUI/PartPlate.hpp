@@ -50,6 +50,7 @@
 #include "GLModel.hpp"
 #include "3DBed.hpp"
 #include "ViewportLighting.hpp"
+#include "WorkspaceGesture.hpp"
 #include "MeshUtils.hpp"
 #include "libslic3r/ParameterUtils.hpp"
 

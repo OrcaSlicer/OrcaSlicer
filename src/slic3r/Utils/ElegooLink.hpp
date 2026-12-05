@@ -13,6 +13,7 @@
 #include <vector>
 #include <utility>
 #include "ElegooCanvas.hpp"
+#include "ElegooFeedMapping.hpp"
 #include "PrintHost.hpp"
 #include "OctoPrint.hpp"
 

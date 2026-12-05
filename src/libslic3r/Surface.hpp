@@ -7,6 +7,7 @@
 #include <utility>
 #include <vector>
 #include <cstddef>
+#include <cstdlib>
 #include <algorithm>
 #include <iterator>
 #include "BoundingBox.hpp"

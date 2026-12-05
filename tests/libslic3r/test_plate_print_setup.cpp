@@ -15,6 +15,7 @@
 #include "libslic3r/Exception.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/Preset.hpp"
+#include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Format/bbs_3mf.hpp"
 #include "libslic3r/Format/3mf.hpp"
 #include "libslic3r/miniz_extension.hpp"
@@ -32,6 +33,7 @@
 #include <regex>
 #include <string>
 #include <sstream>
+#include <set>
 #include <vector>
 #include <functional>
 #include <exception>

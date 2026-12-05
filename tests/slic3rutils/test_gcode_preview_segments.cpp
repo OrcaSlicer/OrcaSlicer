@@ -1,5 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include "libvgcode/include/PathVertex.hpp"
+#include "libvgcode/include/Types.hpp"
 #include "libvgcode/src/OpaqueSegments.hpp"
 #include "libvgcode/src/PathData.hpp"
 
