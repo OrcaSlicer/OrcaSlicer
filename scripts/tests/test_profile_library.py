@@ -10,6 +10,7 @@ import gzip
 import io
 import json
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -19,6 +20,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 import profile_library as pl  # noqa: E402
 
 FIXTURE = os.path.join(os.path.dirname(__file__), "profile_library_fixture.json")
+SCHEMA = os.path.join(os.path.dirname(__file__), "..", "profile_library.schema.json")
 COMMIT = "0123456789abcdef0123456789abcdef01234567"
 
 
@@ -292,6 +294,33 @@ class FixtureTest(unittest.TestCase):
         for case in self.fixture["cases"]["refuse"]:
             with self.assertRaises(pl.LibraryError, msg=case["why"]):
                 pl.Library(case["library"])
+
+
+
+class SchemaTest(unittest.TestCase):
+    """The published schema's patterns, read with Python's re as Python validators read them."""
+
+    def test_every_pattern_refuses_a_trailing_newline(self):
+        def patterns(node):
+            if isinstance(node, dict):
+                for key, value in node.items():
+                    if key == "pattern":
+                        yield value
+                    else:
+                        yield from patterns(value)
+            elif isinstance(node, list):
+                for value in node:
+                    yield from patterns(value)
+
+        with open(SCHEMA, encoding="utf-8") as f:
+            found = list(patterns(json.load(f)))
+        # One valid value per pattern: a version, a commit, a data_hash and a filament_id.
+        samples = ["2.6.0_202612041506", "0" * 40, "sha256:" + "0" * 64, "OF5CgdDq"]
+        self.assertEqual(len(found), len(samples))
+        for pattern in found:
+            matching = [s for s in samples if re.search(pattern, s)]
+            self.assertEqual(len(matching), 1, pattern)
+            self.assertIsNone(re.search(pattern, matching[0] + "\n"), pattern)
 
 
 VALIDATOR_JOB = "build_linux (aarch64, ubuntu-24.04-arm) / Build Deps / Build OrcaSlicer / Build OrcaSlicer"

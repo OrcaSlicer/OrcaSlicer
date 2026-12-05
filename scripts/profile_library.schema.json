@@ -10,7 +10,7 @@
     "version": {
       "description": "The OrcaSlicer version without its suffix, then the UTC minute the file was published. Only ever increases within a channel.",
       "type": "string",
-      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+_[0-9]{12}$"
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+_[0-9]{12}(?!\\n)$"
     },
     "channel": { "enum": ["nightly", "release"] },
     "source": {
@@ -18,11 +18,11 @@
       "required": ["orca_version", "commit", "data_hash", "bundles"],
       "properties": {
         "orca_version": { "description": "The full OrcaSlicer version of the profiles, such as 2.6.0-dev.", "type": "string", "minLength": 1 },
-        "commit": { "description": "The OrcaSlicer commit the profiles were read from.", "type": "string", "pattern": "^[0-9a-f]{40}$" },
+        "commit": { "description": "The OrcaSlicer commit the profiles were read from.", "type": "string", "pattern": "^[0-9a-f]{40}(?!\\n)$" },
         "data_hash": {
           "description": "SHA-256 of the file without version and source, as compact JSON with sorted keys.",
           "type": "string",
-          "pattern": "^sha256:[0-9a-f]{64}$"
+          "pattern": "^sha256:[0-9a-f]{64}(?!\\n)$"
         },
         "bundles": {
           "description": "Each profile bundle's id and version.",
@@ -84,7 +84,7 @@
     }
   },
   "$defs": {
-    "filament_id": { "type": "string", "pattern": "^OF[0-9A-Za-z]{6}$" },
+    "filament_id": { "type": "string", "pattern": "^OF[0-9A-Za-z]{6}(?!\\n)$" },
     "filament_ids": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/filament_id" } }
   }
 }
