@@ -39,7 +39,7 @@ enum class Shortcut : uint8_t {
     // Gizmos
     GizmoMove, GizmoRotate, GizmoScale, GizmoFlatten, GizmoCut, GizmoMeshBoolean, GizmoFdmSupports, GizmoSeam, GizmoFuzzySkin,
     GizmoMmuSegmentation, GizmoEmboss, GizmoMeasure, GizmoAssembly, GizmoBrimEars, GizmoDisplacement,
-    GizmoCycleNext, GizmoCyclePrevious,
+    GizmoCycleNext, GizmoCyclePrevious, GizmoGroupNext, GizmoGroupPrevious,
     // Sliders
     GoToLayer, LayerSliderUp, LayerSliderDown, MovesSliderLeft, MovesSliderRight, MovesSliderStart, MovesSliderEnd,
     // Painting tools

@@ -444,6 +444,43 @@ TEST_CASE("Gizmo bar slot lookup maps a grouped member to the group slot", "[Too
     CHECK(bar_slot_shown_for(slots, "cut").empty());
 }
 
+TEST_CASE("Gizmo cycling without groups goes round the whole bar", "[ToolbarLayout]")
+{
+    const auto slots = compute_bar_slots({"move", "rotate", "scale", "flatten"}, {}, "scale", {});
+    CHECK(bar_cycle_order(slots, "scale", false, true, {}) == std::vector<std::string>{"flatten", "move", "rotate"});
+    CHECK(bar_cycle_order(slots, "scale", false, false, {}) == std::vector<std::string>{"rotate", "move", "flatten"});
+    // Between slots is the same walk when every slot is one icon.
+    CHECK(bar_cycle_order(slots, "scale", true, true, {}) == bar_cycle_order(slots, "scale", false, true, {}));
+}
+
+TEST_CASE("Gizmo cycling within a group stays in the group", "[ToolbarLayout]")
+{
+    const std::vector<ToolbarIconGroup> groups{{"Transform", {"move", "rotate", "scale"}}};
+    const auto slots = compute_bar_slots({"move", "rotate", "scale", "flatten", "cut"}, groups, "scale", {});
+    CHECK(bar_cycle_order(slots, "scale", false, true, {}) == std::vector<std::string>{"move", "rotate"});
+    CHECK(bar_cycle_order(slots, "move", false, false, {}) == std::vector<std::string>{"scale", "rotate"});
+}
+
+TEST_CASE("Gizmo cycling between slots enters a group at the member its slot shows", "[ToolbarLayout]")
+{
+    const std::vector<ToolbarIconGroup> groups{{"Transform", {"move", "rotate", "scale"}}, {"Paint", {"seam", "fdm_supports"}}};
+    const std::vector<std::string>      bar{"move", "rotate", "scale", "flatten", "seam", "fdm_supports"};
+    const auto slots = compute_bar_slots(bar, groups, "rotate", {"fdm_supports"});
+    CHECK(bar_cycle_order(slots, "rotate", true, true, {}) == std::vector<std::string>{"flatten", "fdm_supports"});
+    CHECK(bar_cycle_order(slots, "rotate", true, false, {}) == std::vector<std::string>{"fdm_supports", "flatten"});
+    // A gizmo in no group cycles the slots with either shortcut.
+    const auto from_flatten = compute_bar_slots(bar, groups, "flatten", {"rotate", "fdm_supports"});
+    CHECK(bar_cycle_order(from_flatten, "flatten", false, true, {}) == std::vector<std::string>{"fdm_supports", "rotate"});
+}
+
+TEST_CASE("Gizmo cycling skips what cannot open and needs the open gizmo on the bar", "[ToolbarLayout]")
+{
+    const auto slots = compute_bar_slots({"move", "rotate", "scale", "flatten"}, {}, "move", {});
+    CHECK(bar_cycle_order(slots, "move", false, true, {"rotate", "flatten"}) == std::vector<std::string>{"scale"});
+    CHECK(bar_cycle_order(slots, "move", false, true, {"rotate", "scale", "flatten"}).empty());
+    CHECK(bar_cycle_order(slots, "emboss", false, true, {}).empty());
+}
+
 TEST_CASE("ToolbarLayout user groups survive a saved groups value that is not an array", "[ToolbarLayout]")
 {
     ToolbarLayout l = parse_toolbar_layout(R"({"version":1,"groups":"weird"})");

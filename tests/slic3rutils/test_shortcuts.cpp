@@ -334,10 +334,10 @@ TEST_CASE("Tab shortcuts: jump-to-tab is unbound by default, Ctrl+Tab cycles", "
     CHECK(registry.lookup(ShortcutContext::Global, KeyChord{ WXK_F3 }) == Shortcut::GoToDevice);
 }
 
-TEST_CASE("Shift+Space cycles the transform gizmos in the 3D view and leaves Space to the Speed Dial", "[Shortcuts]")
+TEST_CASE("Shift+Space cycles the gizmos in the 3D view and leaves Space to the Speed Dial", "[Shortcuts]")
 {
     ShortcutRegistry registry;
-    for (Shortcut shortcut : { Shortcut::GizmoCycleNext, Shortcut::GizmoCyclePrevious }) {
+    for (Shortcut shortcut : { Shortcut::GizmoCycleNext, Shortcut::GizmoCyclePrevious, Shortcut::GizmoGroupNext, Shortcut::GizmoGroupPrevious }) {
         CHECK(shortcut_section(shortcut) == ShortcutSection::Gizmos);
         CHECK(shortcut_info(shortcut).contexts == context_bit(ShortcutContext::Plater));
     }
@@ -346,7 +346,9 @@ TEST_CASE("Shift+Space cycles the transform gizmos in the 3D view and leaves Spa
     CHECK(registry.lookup(ShortcutContext::Plater, shift_space) == Shortcut::GizmoCycleNext);
     CHECK_FALSE(registry.lookup(ShortcutContext::Preview, shift_space).has_value());
     CHECK(registry.lookup(ShortcutContext::Global, KeyChord{ WXK_SPACE }) == Shortcut::SpeedDial);
-    CHECK_FALSE(registry.binding(Shortcut::GizmoCyclePrevious).valid());
+    // The other directions are left for the user to bind.
+    for (Shortcut shortcut : { Shortcut::GizmoCyclePrevious, Shortcut::GizmoGroupNext, Shortcut::GizmoGroupPrevious })
+        CHECK_FALSE(registry.binding(shortcut).valid());
 
     // Space itself would clash with the Speed Dial, which is Global and so shares every context.
     CHECK(registry.conflicts(Shortcut::GizmoCycleNext, KeyChord{ WXK_SPACE }) == std::vector<Shortcut>{ Shortcut::SpeedDial });

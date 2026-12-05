@@ -5055,15 +5055,21 @@ bool GLCanvas3D::handle_shortcut(const KeyChord& chord)
         break;
     case Shortcut::GizmoCycleNext:
     case Shortcut::GizmoCyclePrevious:
-        if (m_canvas_type == CanvasAssembleView || !m_gizmos.cycle_transform_gizmo(shortcut == Shortcut::GizmoCycleNext))
+    case Shortcut::GizmoGroupNext:
+    case Shortcut::GizmoGroupPrevious:
+        if (!m_gizmos.cycle_gizmo(shortcut == Shortcut::GizmoGroupNext || shortcut == Shortcut::GizmoGroupPrevious,
+                                  shortcut == Shortcut::GizmoCycleNext || shortcut == Shortcut::GizmoGroupNext))
             return false;
-        // The first time the default key is used, say what it did and where to rebind it.
+        // The first time the default key is used, say what it did and that the other directions can have keys.
         if (AppConfig* config = wxGetApp().app_config; !wxGetApp().shortcuts().is_customized(shortcut) && !config->get_bool("gizmo_cycle_hint_shown")) {
             config->set_bool("gizmo_cycle_hint_shown", true);
             wxGetApp().plater()->get_notification_manager()->push_notification(
                 NotificationType::CustomNotification, NotificationManager::NotificationLevel::RegularNotificationLevel,
-                format(_u8L("%1% switches between the move, rotate and scale gizmos."), wxGetApp().shortcuts().display(shortcut)) + " ",
-                _u8L("Change the key"), [](wxEvtHandler*) {
+                // TRN %1% is a key, such as Shift+Space.
+                format(_u8L("%1% opens the next tool in the open tool's group, or the next tool on the gizmo bar. Separate keys "
+                            "can be set for the previous tool and for jumping between groups."),
+                       wxGetApp().shortcuts().display(shortcut)) + " ",
+                _u8L("Change the keys"), [](wxEvtHandler*) {
                     wxGetApp().CallAfter([] { wxGetApp().keyboard_shortcuts(ShortcutContext::Plater); });
                     return true;
                 });
