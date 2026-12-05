@@ -1,0 +1,26 @@
+{
+	"type": "machine",
+	"name": "Rigid3D Mucit 0.4 nozzle",
+	"inherits": "fdm_rigid3d_common",
+	"from": "system",
+	"setting_id": "szpORyz1vfzzPYJi",
+	"instantiation": "true",
+	"printer_model": "Rigid3D Mucit",
+	"default_print_profile": "0.20mm Standard @Rigid3D",
+	"default_filament_profile": [
+		"Rigid3D PLA @Rigid3D"
+	],
+	"nozzle_diameter": [
+		"0.4"
+	],
+	"printer_variant": "0.4",
+	"printable_area": [
+		"0x0",
+		"150x0",
+		"150x150",
+		"0x150"
+	],
+	"printable_height": "150",
+	"machine_start_gcode": "G21\nG92 E0\nM140 S[bed_temperature_initial_layer_single]\nM104 S[nozzle_temperature_initial_layer]\nG28\nM420 S1\nM107\nG90\nM190 S[bed_temperature_initial_layer_single]\nM109 S[nozzle_temperature_initial_layer]\nG1 X10.0 Y0.1 Z0.3 F3000.0\nG1 X140.0 Y0.1 Z0.3 F1500.0 E10\nG1 X140 Y0.4 Z0.3 F3000.0\nG1 X10.0 Y0.4 Z0.3 F1500.0 E20\nG1 Z2.0 F1500.0\nG92 E0\n",
+	"machine_end_gcode": "G1 X0 Y140\nM107\nG91\nG0 Z20\nT0\nG1 E-2\nM104 T0 S0\nG90\nG92 E0\nM140 S0\nM84\nM300 S2093 P150\nM300 S2637 P150\nM300 S3135 P150\nM300 S4186 P150\nM300 S3135 P150\nM300 S2637 P150\nM300 S2793 P150\nM300 S2349 P150\nM300 S1975 P150\nM300 S2093 P450\n"
+}
