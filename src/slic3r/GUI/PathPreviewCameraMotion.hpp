@@ -29,7 +29,18 @@ public:
     // so stepping a layer at a time glides instead of jumping.
     static constexpr double FollowSeconds = 0.3;
 
-    bool any() const { return orbit || follow_layer; }
+    // Raises or lowers the viewing angle: up looks down on the print from above, down looks at it from the side.
+    enum class Tilt { Off, Up, Down };
+    Tilt tilt = Tilt::Off;
+    // How fast the viewing angle changes at 1x playback speed, and the most it changes however fast playback is.
+    static constexpr double TiltDegreesPerSecond    = 5.0;
+    static constexpr double MaxTiltDegreesPerSecond = 20.0;
+    // The tilt stops at these viewing angles, in degrees above the bed: straight down from above, and level with it,
+    // so it never looks up from under the bed. It doesn't move an angle the user has set beyond them.
+    static constexpr double MaxZenith = 90.0;
+    static constexpr double MinZenith = 0.0;
+
+    bool any() const { return orbit || follow_layer || tilt != Tilt::Off; }
 
     // What a playback step knows. Each motion reads only what it needs, so a new motion adds its inputs here
     // without changing how the others are called.
@@ -39,6 +50,7 @@ public:
         double playback_speed = 1.0; // 1 for 1x
         double followed_z     = 0.0; // layer height the camera has followed to so far, in mm
         double layer_z        = 0.0; // top of the layer being shown, in mm
+        double zenith         = 45.0; // the camera's viewing angle, in degrees above the bed
     };
 
     // What one playback step moves the camera by.
@@ -48,6 +60,8 @@ public:
         double azimuth = 0.0;
         // Millimetres to raise the camera, and what it looks at with it. The caller adds it to followed_z too.
         double target_dz = 0.0;
+        // Radians to raise the viewing angle by; negative lowers it.
+        double zenith = 0.0;
     };
     Step step(const Input& in) const;
 };

@@ -60,8 +60,10 @@ constexpr const char* ModeLayers = "layers";
 constexpr const char* CameraOrbitKey      = "path_preview_camera_orbit";
 constexpr const char* CameraOrbitSpeedKey = "path_preview_camera_orbit_speed";
 constexpr const char* CameraFollowKey     = "path_preview_camera_follow_layer";
+constexpr const char* CameraTiltKey       = "path_preview_camera_tilt";
 
 using OrbitSpeed = PathPreviewCameraMotion::OrbitSpeed;
+using Tilt       = PathPreviewCameraMotion::Tilt;
 
 // An orbit speed as it is saved.
 const char* orbit_speed_key(OrbitSpeed speed)
@@ -70,6 +72,16 @@ const char* orbit_speed_key(OrbitSpeed speed)
     case OrbitSpeed::Slow: return "slow";
     case OrbitSpeed::Fast: return "fast";
     default: return "normal";
+    }
+}
+
+// A tilt as it is saved.
+const char* tilt_key(Tilt tilt)
+{
+    switch (tilt) {
+    case Tilt::Up: return "up";
+    case Tilt::Down: return "down";
+    default: return "off";
     }
 }
 
@@ -139,6 +151,10 @@ void PathPreviewPlayer::load_settings()
         if (orbit_speed == orbit_speed_key(speed))
             m_camera_motion.orbit_speed = speed;
     m_camera_motion.follow_layer = config->get(CameraFollowKey) == "1";
+    const std::string tilt       = config->get(CameraTiltKey);
+    for (Tilt t : {Tilt::Off, Tilt::Up, Tilt::Down})
+        if (tilt == tilt_key(t))
+            m_camera_motion.tilt = t;
 }
 
 void PathPreviewPlayer::save_settings() const
@@ -151,6 +167,7 @@ void PathPreviewPlayer::save_settings() const
     config->set(CameraOrbitKey, m_camera_motion.orbit ? "1" : "0");
     config->set(CameraOrbitSpeedKey, orbit_speed_key(m_camera_motion.orbit_speed));
     config->set(CameraFollowKey, m_camera_motion.follow_layer ? "1" : "0");
+    config->set(CameraTiltKey, tilt_key(m_camera_motion.tilt));
 }
 
 PathPreviewPlayer::~PathPreviewPlayer() { m_timer.Stop(); }
@@ -519,6 +536,17 @@ bool PathPreviewPlayer::render_camera_menu()
         changed                      = true;
     }
 
+    // Tilting up and down rule each other out; choosing the one that is on turns it off.
+    ImGui::Separator();
+    auto tilt_item = [&](const std::string& label, Tilt tilt) {
+        if (menu_choice(label, m_camera_motion.tilt == tilt)) {
+            m_camera_motion.tilt = m_camera_motion.tilt == tilt ? Tilt::Off : tilt;
+            changed              = true;
+        }
+    };
+    tilt_item(_u8L("Raise the viewing angle"), Tilt::Up);
+    tilt_item(_u8L("Lower the viewing angle"), Tilt::Down);
+
     end_menu();
     return changed;
 }
@@ -534,6 +562,7 @@ void PathPreviewPlayer::move_camera(double dt)
     PathPreviewCameraMotion::Input in;
     in.dt             = dt;
     in.playback_speed = m_playback.speed();
+    in.zenith         = camera.get_zenit();
     in.layer_z        = m_canvas.get_gcode_viewer().get_layers_slider()->GetHigherValueD();
     if (!m_followed_z)
         m_followed_z = in.layer_z;
@@ -541,7 +570,7 @@ void PathPreviewPlayer::move_camera(double dt)
     const PathPreviewCameraMotion::Step step = m_camera_motion.step(in);
     *m_followed_z += step.target_dz;
 
-    camera.rotate_on_sphere(step.azimuth, 0.0, true);
+    camera.rotate_on_sphere(step.azimuth, step.zenith, true);
     if (step.target_dz != 0.0)
         camera.set_target(camera.get_target() + Vec3d(0.0, 0.0, step.target_dz));
 }

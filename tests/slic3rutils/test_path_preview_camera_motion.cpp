@@ -108,3 +108,49 @@ TEST_CASE("Without following the layer the camera's height stays put", "[PathPre
     in.layer_z = 50.0;
     CHECK_THAT(motion.step(in).target_dz, WithinAbs(0.0, eps));
 }
+
+TEST_CASE("Tilting raises or lowers the viewing angle at its speed", "[PathPreviewCameraMotion]")
+{
+    PathPreviewCameraMotion motion;
+    CHECK_THAT(motion.step({1.0, 1.0}).zenith, WithinAbs(0.0, eps));
+
+    motion.tilt = PathPreviewCameraMotion::Tilt::Up;
+    CHECK(motion.any());
+    const double degrees = PathPreviewCameraMotion::TiltDegreesPerSecond;
+    CHECK_THAT(motion.step({1.0, 1.0}).zenith, WithinAbs(deg2rad(degrees), eps));
+    motion.tilt = PathPreviewCameraMotion::Tilt::Down;
+    CHECK_THAT(motion.step({1.0, 1.0}).zenith, WithinAbs(-deg2rad(degrees), eps));
+}
+
+TEST_CASE("Faster playback tilts faster, up to a limit", "[PathPreviewCameraMotion]")
+{
+    PathPreviewCameraMotion motion;
+    motion.tilt = PathPreviewCameraMotion::Tilt::Up;
+    PathPreviewCameraMotion::Input in;
+    in.dt     = 0.5;
+    in.zenith = 10.0;
+
+    in.playback_speed = 2.0;
+    CHECK_THAT(motion.step(in).zenith, WithinAbs(deg2rad(0.5 * 2.0 * PathPreviewCameraMotion::TiltDegreesPerSecond), eps));
+    in.playback_speed = 16.0;
+    CHECK_THAT(motion.step(in).zenith, WithinAbs(deg2rad(0.5 * PathPreviewCameraMotion::MaxTiltDegreesPerSecond), eps));
+}
+
+TEST_CASE("Tilting stops at the top view and at the bed", "[PathPreviewCameraMotion]")
+{
+    PathPreviewCameraMotion        motion;
+    PathPreviewCameraMotion::Input in;
+    in.dt = 1.0;
+
+    // Close to a limit it goes only as far as the limit.
+    motion.tilt = PathPreviewCameraMotion::Tilt::Up;
+    in.zenith   = PathPreviewCameraMotion::MaxZenith - 1.0;
+    CHECK_THAT(motion.step(in).zenith, WithinAbs(deg2rad(1.0), eps));
+    motion.tilt = PathPreviewCameraMotion::Tilt::Down;
+    in.zenith   = PathPreviewCameraMotion::MinZenith + 1.0;
+    CHECK_THAT(motion.step(in).zenith, WithinAbs(-deg2rad(1.0), eps));
+
+    // Past a limit, where the user put it, it stays put rather than jumping back.
+    in.zenith = PathPreviewCameraMotion::MinZenith - 20.0;
+    CHECK_THAT(motion.step(in).zenith, WithinAbs(0.0, eps));
+}

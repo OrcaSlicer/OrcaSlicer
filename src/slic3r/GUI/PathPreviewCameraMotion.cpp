@@ -32,6 +32,13 @@ PathPreviewCameraMotion::Step PathPreviewCameraMotion::step(const Input& in) con
         // Playback speed is already in how fast the layer climbs, so it doesn't scale this.
         step.target_dz = (in.layer_z - in.followed_z) * (1.0 - std::exp(-in.dt / FollowSeconds));
     }
+    if (tilt != Tilt::Off) {
+        const double degrees = std::min(TiltDegreesPerSecond * in.playback_speed, MaxTiltDegreesPerSecond) * in.dt;
+        // Up to the limit and no further; an angle already past it stays where the user put it.
+        const double change = tilt == Tilt::Up ? std::clamp(MaxZenith - in.zenith, 0.0, degrees) :
+                                                 -std::clamp(in.zenith - MinZenith, 0.0, degrees);
+        step.zenith = Geometry::deg2rad(change);
+    }
     return step;
 }
 
