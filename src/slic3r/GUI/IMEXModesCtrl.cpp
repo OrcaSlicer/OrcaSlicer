@@ -23,10 +23,12 @@
 #include <boost/algorithm/string/predicate.hpp>
 #include <utility>
 #include <wx/string.h>
+#include <wx/textctrl.h>
 
 #include "slic3r/GUI/EditGCodeDialog.hpp"
 #include "slic3r/GUI/GUI.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
+#include "slic3r/GUI/GUI_Utils.hpp"
 #include "slic3r/GUI/I18N.hpp"
 #include "slic3r/GUI/Widgets/Button.hpp"
 #include "slic3r/GUI/Widgets/ComboBox.hpp"
@@ -703,6 +705,9 @@ void IMEXModesCtrl::add_row(const std::string& name,
     r.gcode->SetFont(wxGetApp().code_font());
     r.gcode->SetBackgroundColour(*wxWHITE);
     r.gcode->SetForegroundColour(wxColour("#262E30")); // the palette's input text color
+#ifdef __WXOSX__
+    textctrl_set_substitutions(r.gcode, /*is_code=*/true);
+#endif
     wxGetApp().UpdateDarkUI(r.gcode);
     // Tooltip only, no SetHint(): wxTextEntry has no native placeholder for a
     // multiline control, so wxWidgets emulates one by writing the hint into the

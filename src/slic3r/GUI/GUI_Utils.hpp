@@ -525,7 +525,9 @@ int get_dpi_for_window(const wxWindow *window);
 #ifdef __WXOSX__
 void dataview_remove_insets(wxDataViewCtrl* dv);
 void staticbox_remove_margin(wxStaticBox* sb);
-void textctrl_disable_text_replacement(wxTextCtrl* ctrl);
+// Sets macOS text rewriting on a multiline control: substitutions and spell checking off always,
+// and autocorrect (from the system setting) and smart insert/delete only when the field is prose.
+void textctrl_set_substitutions(wxTextCtrl* ctrl, bool is_code);
 // Clip a top-level window (and its webview) to a rounded rect with a native layer.
 void set_window_corner_radius(wxWindow* win, int radius);
 // Returns an opaque sRGB color, or std::nullopt on cancel, on the GUI thread.
