@@ -7,6 +7,7 @@
 #include <wx/choice.h>
 #include <wx/statbmp.h>
 #include "AmsMappingPopup.hpp"
+#include "Widgets/SwitchButton.hpp"
 #include "Widgets/PopupWindow.hpp"
 
 #include <algorithm>
@@ -1681,8 +1682,10 @@ void ElegooPrintHostSendDialog::init() {
 
     wxSizerFlags flags = wxSizerFlags().Border(wxRIGHT, 16).Expand();
 
-    if (canvas_layout)
+    if (canvas_layout) {
+        logo->Hide(); // the plate preview takes its place
         add_canvas_header(content_sizer);
+    }
 
     content_sizer->Add(txt_filename, flags);
     content_sizer->AddSpacer(4);
@@ -1729,48 +1732,60 @@ void ElegooPrintHostSendDialog::init() {
 
     txt_filename->SetValue(recent_path);
 
-    {
-        auto checkbox_sizer = new wxBoxSizer(wxHORIZONTAL);
-        auto checkbox       = new ::CheckBox(this, wxID_APPLY);
-        checkbox->SetValue(m_switch_to_device_tab);
-        checkbox->Bind(wxEVT_TOGGLEBUTTON, [this](wxCommandEvent& e) {
-            m_switch_to_device_tab = e.IsChecked();
-            e.Skip();
-        });
-        checkbox_sizer->Add(checkbox, 0, wxALL | wxALIGN_CENTER, FromDIP(2));
+    if (canvas_layout) {
+        add_toggle_row(content_sizer, _L("Switch to Device tab after upload."), m_switch_to_device_tab,
+                       [this](bool on) { m_switch_to_device_tab = on; });
+    } else {
+        {
+            auto checkbox_sizer = new wxBoxSizer(wxHORIZONTAL);
+            auto checkbox       = new ::CheckBox(this, wxID_APPLY);
+            checkbox->SetValue(m_switch_to_device_tab);
+            checkbox->Bind(wxEVT_TOGGLEBUTTON, [this](wxCommandEvent& e) {
+                m_switch_to_device_tab = e.IsChecked();
+                e.Skip();
+            });
+            checkbox_sizer->Add(checkbox, 0, wxALL | wxALIGN_CENTER, FromDIP(2));
 
-        auto checkbox_text = new wxStaticText(this, wxID_ANY, _L("Switch to Device tab after upload."), wxDefaultPosition, wxDefaultSize, 0);
-        checkbox_sizer->Add(checkbox_text, 0, wxALL | wxALIGN_CENTER, FromDIP(2));
-        checkbox_text->SetFont(::Label::Body_13);
-        checkbox_text->SetForegroundColour(StateColor::darkModeColorFor(wxColour("#323A3D")));
-        content_sizer->Add(checkbox_sizer);
-        content_sizer->AddSpacer(VERT_SPACING);
+            auto checkbox_text = new wxStaticText(this, wxID_ANY, _L("Switch to Device tab after upload."), wxDefaultPosition, wxDefaultSize, 0);
+            checkbox_sizer->Add(checkbox_text, 0, wxALL | wxALIGN_CENTER, FromDIP(2));
+            checkbox_text->SetFont(::Label::Body_13);
+            checkbox_text->SetForegroundColour(StateColor::darkModeColorFor(wxColour("#323A3D")));
+            content_sizer->Add(checkbox_sizer);
+            content_sizer->AddSpacer(VERT_SPACING);
+        }
     }
     warning_text = new wxStaticText(this, wxID_ANY,
                                     _L("The selected bed type does not match the file. Please confirm before starting the print."),
                                     wxDefaultPosition, wxDefaultSize, 0);
     uploadandprint_sizer = new wxBoxSizer(wxVERTICAL);
-    {
-        auto checkbox_sizer = new wxBoxSizer(wxHORIZONTAL);
-        auto checkbox       = new ::CheckBox(this);
-        checkbox->SetValue(post_upload_action == PrintHostPostUploadAction::StartPrint);
-        checkbox->Bind(wxEVT_TOGGLEBUTTON, [this](wxCommandEvent& e) {
-            if (e.IsChecked()) {
-                post_upload_action = PrintHostPostUploadAction::StartPrint;
-            } else {
-                post_upload_action = PrintHostPostUploadAction::None;
-            }
+    if (canvas_layout) {
+        add_toggle_row(content_sizer, _L("Upload and Print"), post_upload_action == PrintHostPostUploadAction::StartPrint, [this](bool on) {
+            post_upload_action = on ? PrintHostPostUploadAction::StartPrint : PrintHostPostUploadAction::None;
             refresh();
-            e.Skip();
         });
-        checkbox_sizer->Add(checkbox, 0, wxALL | wxALIGN_CENTER, FromDIP(2));
+    } else {
+        {
+            auto checkbox_sizer = new wxBoxSizer(wxHORIZONTAL);
+            auto checkbox       = new ::CheckBox(this);
+            checkbox->SetValue(post_upload_action == PrintHostPostUploadAction::StartPrint);
+            checkbox->Bind(wxEVT_TOGGLEBUTTON, [this](wxCommandEvent& e) {
+                if (e.IsChecked()) {
+                    post_upload_action = PrintHostPostUploadAction::StartPrint;
+                } else {
+                    post_upload_action = PrintHostPostUploadAction::None;
+                }
+                refresh();
+                e.Skip();
+            });
+            checkbox_sizer->Add(checkbox, 0, wxALL | wxALIGN_CENTER, FromDIP(2));
 
-        auto checkbox_text = new wxStaticText(this, wxID_ANY, _L("Upload and Print"), wxDefaultPosition, wxDefaultSize, 0);
-        checkbox_sizer->Add(checkbox_text, 0, wxALL | wxALIGN_CENTER, FromDIP(2));
-        checkbox_text->SetFont(::Label::Body_13);
-        checkbox_text->SetForegroundColour(StateColor::darkModeColorFor(wxColour("#323A3D")));
-        content_sizer->Add(checkbox_sizer);
-        content_sizer->AddSpacer(VERT_SPACING);
+            auto checkbox_text = new wxStaticText(this, wxID_ANY, _L("Upload and Print"), wxDefaultPosition, wxDefaultSize, 0);
+            checkbox_sizer->Add(checkbox_text, 0, wxALL | wxALIGN_CENTER, FromDIP(2));
+            checkbox_text->SetFont(::Label::Body_13);
+            checkbox_text->SetForegroundColour(StateColor::darkModeColorFor(wxColour("#323A3D")));
+            content_sizer->Add(checkbox_sizer);
+            content_sizer->AddSpacer(VERT_SPACING);
+        }
     }
 
     if (canvas_layout) {
@@ -1907,6 +1922,7 @@ void ElegooPrintHostSendDialog::init() {
 
     add_button(wxID_CANCEL, false, _L("Cancel"));
     finalize();
+    update_upload_button();
 
 #ifdef __linux__
     // On Linux with GTK2 when text control lose the focus then selection (colored background) disappears but text color stay white
@@ -2033,7 +2049,8 @@ void ElegooPrintHostSendDialog::choose_tray(int filament, int tray)
         return;
     }
     m_choices[filament] = tray;
-    m_material_items[filament]->set_ams_info(m_trays[tray].color, canvas_tray_label(m_trays[tray].canvas_id, m_trays[tray].tray_id));
+    m_material_items[filament]->set_ams_info(m_trays[tray].color, canvas_tray_label(m_trays[tray].canvas_id, m_trays[tray].tray_id), 0,
+                                            std::vector<wxColour>(), true);
 }
 
 void ElegooPrintHostSendDialog::apply_trays(const std::vector<ElegooCanvasTray>& trays)
@@ -2075,7 +2092,7 @@ void ElegooPrintHostSendDialog::load_trays(const std::string& host)
     std::vector<ElegooCanvasTray> trays;
     int                           canvas_count = 0;
     std::string                   error;
-    {
+    if (!host.empty()) {
         wxBusyCursor wait;
         if (!ElegooPrinterAgent::query_canvas(host, trays, canvas_count, error)) {
             BOOST_LOG_TRIVIAL(warning) << "Elegoo send dialog: could not read the CANVAS of " << host << ": " << error;
@@ -2102,8 +2119,10 @@ void ElegooPrintHostSendDialog::add_filament_mapping(wxBoxSizer* parent)
     const auto* filament_types  = full_config.option<ConfigOptionStrings>("filament_type");
     const int   project_count   = filament_colors ? static_cast<int>(filament_colors->values.size()) : 0;
     used.erase(std::remove_if(used.begin(), used.end(), [&](int id) { return id < 0 || id >= project_count; }), used.end());
-    if (used.size() < 2)
-        return; // a single filament has nothing to map
+    if (used.empty() && project_count > 0)
+        used.push_back(0); // a plate with no filament list still prints with the first one
+    if (used.empty())
+        return;
 
     m_filament_panel = new wxPanel(this);
     m_filament_panel->SetBackgroundColour(StateColor::darkModeColorFor(wxColour("#F8F8F8")));
@@ -2166,7 +2185,7 @@ void ElegooPrintHostSendDialog::add_canvas_header(wxBoxSizer* parent)
                         image.SetRGB(int(x), int(y), px[0], px[1], px[2]);
                         image.SetAlpha(int(x), int(y), px[3]);
                     }
-                image = image.Mirror(false).Rescale(FromDIP(90), FromDIP(90), wxIMAGE_QUALITY_HIGH);
+                image = image.Mirror(false).Rescale(FromDIP(130), FromDIP(130), wxIMAGE_QUALITY_HIGH);
                 row->Add(new wxStaticBitmap(this, wxID_ANY, wxBitmap(image)), 0, wxRIGHT | wxALIGN_CENTER_VERTICAL, FromDIP(12));
             }
         }
@@ -2212,11 +2231,12 @@ void ElegooPrintHostSendDialog::add_printer_row(wxBoxSizer* parent)
 
     m_printer_choice = new wxChoice(this, wxID_ANY);
     m_printer_hosts.push_back(m_configured_host);
-    m_printer_choice->Append(from_u8(m_configured_host));
+    m_printer_choice->Append(m_configured_host.empty() ? _L("Searching for printers...") : from_u8(m_configured_host));
     m_printer_choice->SetSelection(0);
     m_printer_choice->Bind(wxEVT_CHOICE, [this](wxCommandEvent&) {
         if (m_filament_panel || !m_material_items.empty())
             load_trays(selected_printer());
+        update_upload_button();
     });
     row->Add(m_printer_choice, 1, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(8));
 
@@ -2226,6 +2246,13 @@ void ElegooPrintHostSendDialog::add_printer_row(wxBoxSizer* parent)
 
     parent->Add(row, 0, wxEXPAND | wxRIGHT | wxBOTTOM, FromDIP(16));
     start_discovery();
+}
+
+void ElegooPrintHostSendDialog::update_upload_button()
+{
+    // Nothing can be sent while no printer is chosen.
+    if (wxWindow* button = FindWindow(wxID_OK))
+        button->Enable(m_printer_choice == nullptr || !selected_printer().empty());
 }
 
 std::string ElegooPrintHostSendDialog::selected_printer() const
@@ -2261,13 +2288,19 @@ void ElegooPrintHostSendDialog::start_discovery()
                     configured_listed = configured_listed || printer.ip == m_configured_host;
                 }
                 if (!configured_listed) {
+                    // Without a configured address, an empty list says that nothing answered.
                     m_printer_hosts.insert(m_printer_hosts.begin(), m_configured_host);
-                    m_printer_choice->Insert(from_u8(m_configured_host), 0);
+                    m_printer_choice->Insert(m_configured_host.empty() ? _L("No printer found") : from_u8(m_configured_host), 0);
+                }
+                if (m_printer_hosts.size() > 1 && m_printer_hosts.front().empty()) {
+                    m_printer_hosts.erase(m_printer_hosts.begin());
+                    m_printer_choice->Delete(0);
                 }
                 const auto kept = std::find(m_printer_hosts.begin(), m_printer_hosts.end(), before);
                 m_printer_choice->SetSelection(kept != m_printer_hosts.end() ? int(kept - m_printer_hosts.begin()) : 0);
                 if (selected_printer() != before && !m_material_items.empty())
                     load_trays(selected_printer());
+                update_upload_button();
             });
         }).detach();
     } catch (const std::system_error& e) {
@@ -2275,37 +2308,48 @@ void ElegooPrintHostSendDialog::start_discovery()
     }
 }
 
+void ElegooPrintHostSendDialog::add_toggle_row(wxBoxSizer* parent, const wxString& title, bool value, std::function<void(bool)> on_change)
+{
+    auto* row    = new wxBoxSizer(wxHORIZONTAL);
+    auto* toggle = new SwitchButton(this);
+    toggle->SetValue(value);
+    toggle->Bind(wxEVT_TOGGLEBUTTON, [on_change](wxCommandEvent& e) {
+        on_change(e.IsChecked());
+        e.Skip();
+    });
+    row->Add(toggle, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(8));
+
+    auto* label = new wxStaticText(this, wxID_ANY, title);
+    label->SetFont(::Label::Body_13);
+    label->SetForegroundColour(StateColor::darkModeColorFor(wxColour("#323A3D")));
+    row->Add(label, 0, wxALIGN_CENTER_VERTICAL);
+
+    parent->Add(row, 0, wxBOTTOM, VERT_SPACING);
+}
+
 void ElegooPrintHostSendDialog::add_canvas_options(wxBoxSizer* parent)
 {
-    auto* grid = new wxFlexGridSizer(2, FromDIP(8), FromDIP(16));
+    add_toggle_row(parent, _L("Time-lapse"), m_timeLapse == 1, [this](bool on) { m_timeLapse = on ? 1 : 0; });
+    add_toggle_row(parent, _L("Heated Bed Leveling"), m_heatedBedLeveling == 1, [this](bool on) { m_heatedBedLeveling = on ? 1 : 0; });
 
-    const auto add_choice = [&](const wxString& title, const wxArrayString& items, int selected, std::function<void(int)> on_choice) {
-        auto* label = new wxStaticText(this, wxID_ANY, title);
-        label->SetFont(::Label::Body_13);
-        label->SetForegroundColour(StateColor::darkModeColorFor(wxColour("#323A3D")));
-        auto* choice = new wxChoice(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, items);
-        choice->SetSelection(selected);
-        choice->Bind(wxEVT_CHOICE, [on_choice](wxCommandEvent& e) { on_choice(e.GetSelection()); });
-        grid->Add(label, 0, wxALIGN_CENTER_VERTICAL);
-        grid->Add(choice, 0, wxALIGN_CENTER_VERTICAL);
-    };
-
-    wxArrayString on_off;
-    on_off.Add(_L("Off"));
-    on_off.Add(_L("On"));
-    add_choice(_L("Time-lapse"), on_off, m_timeLapse == 1 ? 1 : 0, [this](int i) { m_timeLapse = i; });
-    add_choice(_L("Heated Bed Leveling"), on_off, m_heatedBedLeveling == 1 ? 1 : 0, [this](int i) { m_heatedBedLeveling = i; });
+    auto* row   = new wxBoxSizer(wxHORIZONTAL);
+    auto* label = new wxStaticText(this, wxID_ANY, _L("Build Plate"));
+    label->SetFont(::Label::Body_13);
+    label->SetForegroundColour(StateColor::darkModeColorFor(wxColour("#323A3D")));
+    row->Add(label, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(16));
 
     wxArrayString plates;
     plates.Add(_L("Textured Build Plate (Side A)"));
     plates.Add(_L("Smooth Build Plate (Side B)"));
-    add_choice(_L("Build Plate"), plates, m_BedType == BedType::btPC ? 1 : 0, [this](int i) {
-        m_BedType = i == 1 ? BedType::btPC : BedType::btPTE;
+    auto* choice = new wxChoice(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, plates);
+    choice->SetSelection(m_BedType == BedType::btPC ? 1 : 0);
+    choice->Bind(wxEVT_CHOICE, [this](wxCommandEvent& e) {
+        m_BedType = e.GetSelection() == 1 ? BedType::btPC : BedType::btPTE;
         refresh();
     });
+    row->Add(choice, 0, wxALIGN_CENTER_VERTICAL);
 
-    parent->Add(grid, 0, wxLEFT | wxBOTTOM, FromDIP(4));
-    parent->AddSpacer(VERT_SPACING);
+    parent->Add(row, 0, wxBOTTOM, VERT_SPACING);
 }
 
 std::map<std::string, std::string> ElegooPrintHostSendDialog::extendedInfo() const

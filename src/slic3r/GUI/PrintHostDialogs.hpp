@@ -2,6 +2,7 @@
 #define slic3r_PrintHostSendDialog_hpp_
 
 #include <atomic>
+#include <functional>
 #include <map>
 #include <cstddef>
 #include <memory>
@@ -218,8 +219,11 @@ private:
     void add_printer_row(wxBoxSizer* parent);
     void add_filament_mapping(wxBoxSizer* parent);
     void add_canvas_options(wxBoxSizer* parent);
+    // A row with an on / off switch, as the options of the Bambu send dialog.
+    void add_toggle_row(wxBoxSizer* parent, const wxString& title, bool value, std::function<void(bool)> on_change);
     // Finds the Centauri Carbons of the network, in the background, and lists them in the printer choice.
     void start_discovery();
+    void update_upload_button();
     std::string selected_printer() const;
     // Shows the CANVAS trays of the printer at `host`, or hides the filament mapping when it has none.
     void load_trays(const std::string& host);
