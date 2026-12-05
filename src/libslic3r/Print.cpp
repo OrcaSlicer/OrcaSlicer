@@ -6164,13 +6164,13 @@ int Print::object_skirt_loops(const Polygon *hull) const
 
 
 // Returns the offset of the skirt from the object, in mm.
-// If there is hull it calculates real offset taking into account minimal extrusion length,
-// if not it returns the configured skirt distance.
 float Print::object_skirt_offset(const Polygon* hull) const
 {
     int skirt_loops;
 
-    if (config().skirt_type == stCombined || m_objects.empty() || (skirt_loops = (hull ? object_skirt_loops(hull) : config().skirt_loops))==0)
+    if (config().skirt_type == stCombined || // no object skirt
+        m_objects.empty() ||                 // no objects at all
+        (skirt_loops = (hull ? object_skirt_loops(hull) /*if there is a hull take into account minimal extrusion length*/ : config().skirt_loops)) == 0) // no skirt loops
         return 0;
 
     float max_nozzle_diameter = *std::max_element(m_config.nozzle_diameter.values.begin(), m_config.nozzle_diameter.values.end());
@@ -6181,12 +6181,16 @@ float Print::object_skirt_offset(const Polygon* hull) const
     float object_skirt_offset = 0;
 
     if (is_all_objects_are_short())
+        // just avoid skirts overlapping with each other, no object collision is possible because all objects are short
         object_skirt_offset = skirt_border * 2;
     else if (config().draft_shield == dsEnabled || config().skirt_height * max_layer_height > config().nozzle_height)
+        // avoid collision with draft shield or skirt which is taller than nozzle height
         object_skirt_offset = config().skirt_distance + line_width*0.75;
     else if (skirt_border > config().extruder_clearance_radius / 2)
-        object_skirt_offset = std::max(skirt_border /2. ,skirt_border - config().extruder_clearance_radius / 2);
+        // first argument prevents skirt overlap, second collision with other object
+        object_skirt_offset = std::max(skirt_border / 2. ,skirt_border - config().extruder_clearance_radius / 2);
     else
+        // avoid with other objects
         object_skirt_offset = skirt_border / 2;
 
     return object_skirt_offset;
