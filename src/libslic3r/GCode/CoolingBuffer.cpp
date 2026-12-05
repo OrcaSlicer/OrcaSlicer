@@ -1042,7 +1042,7 @@ std::string CoolingBuffer::apply_layer_cooldown(
         &internal_bridge_fan_control, &internal_bridge_fan_speed,
         &supp_interface_fan_control, &supp_interface_fan_speed,
         &ironing_fan_control, &ironing_fan_speed
-    ](bool immediately_apply) {
+    ]() {
         // The per-variant options take the extruder variant the filament prints with on this layer
         const size_t config_index = m_gcodegen.get_filament_config_index(m_current_extruder, layer_id);
         float fan_min_speed = m_config.fan_min_speed.get_at(config_index);
@@ -1124,23 +1124,21 @@ std::string CoolingBuffer::apply_layer_cooldown(
         // A tool change may keep the same configured base fan speed while the physical fan is
         // still running at the previous filament's overhang speed. Restore the base speed before
         // emitting G-code for the new tool in that case.
-        if (fan_speed_new != m_fan_speed || (immediately_apply && m_current_fan_speed != fan_speed_new)) {
+        if (fan_speed_new != m_fan_speed || m_current_fan_speed != fan_speed_new) {
             m_fan_speed = fan_speed_new;
-            m_current_fan_speed = fan_speed_new;
-            if (immediately_apply)
-                set_fan(m_fan_speed);
+            set_fan(m_fan_speed);
         }
         //BBS
         if (additional_fan_speed_new != m_additional_fan_speed) {
             m_additional_fan_speed = additional_fan_speed_new;
-            if (immediately_apply && m_config.auxiliary_fan.value)
+            if (m_config.auxiliary_fan.value)
                 new_gcode += GCodeWriter::set_additional_fan(m_additional_fan_speed);
         }
     };
 
     const char         *pos               = gcode.c_str();
     int                 current_feedrate  = 0;
-    change_extruder_set_fan(true);
+    change_extruder_set_fan();
 
     // Orca: Reduce set fan commands by deferring the GCodeWriter::set_fan calls. Inspired by SuperSlicer
     // define fan_speed_change_requests and initialize it with all possible types fan speed change requests
@@ -1164,7 +1162,7 @@ std::string CoolingBuffer::apply_layer_cooldown(
             if (std::errc::invalid_argument != ret.ec) {
                 if (new_extruder != m_current_extruder) {
                     m_current_extruder = new_extruder;
-                    change_extruder_set_fan(true);
+                    change_extruder_set_fan();
                     if (m_belt_band_active)
                         need_set_fan = true;
                 }
@@ -1332,7 +1330,7 @@ std::string CoolingBuffer::apply_layer_cooldown(
                 set_fan(ironing_fan_speed);
             }
             else if(fan_speed_change_requests[CoolingLine::TYPE_FORCE_RESUME_FAN] && m_current_fan_speed != -1){
-                set_fan(m_current_fan_speed);
+                new_gcode += GCodeWriter::set_fan(m_config.gcode_flavor, m_current_fan_speed, part_cooling_fan_min_pwm);
                 fan_speed_change_requests[CoolingLine::TYPE_FORCE_RESUME_FAN] = false;
             }
             else {
