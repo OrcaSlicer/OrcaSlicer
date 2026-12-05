@@ -162,3 +162,14 @@ TEST_CASE("Only the Centauri Carbon is a supported model", "[ElegooCanvas]")
     CHECK_FALSE(ElegooCanvas::is_supported_model("Elegoo Neptune 4 Pro"));
     CHECK_FALSE(ElegooCanvas::is_supported_model(""));
 }
+
+TEST_CASE("The start print command carries the mainboard id of the printer only when it is known", "[ElegooCanvas]")
+{
+    const auto unknown = nlohmann::json::parse(ElegooLink::build_start_print_request("1", "0", "0", "part.gcode", "id", "123"));
+    CHECK(unknown["Id"] == "");
+    CHECK(unknown["Data"]["MainboardID"] == "");
+
+    const auto known = nlohmann::json::parse(ElegooLink::build_start_print_request("1", "0", "0", "part.gcode", "id", "123", "", "40491ad1"));
+    CHECK(known["Id"] == "40491ad1");
+    CHECK(known["Data"]["MainboardID"] == "40491ad1");
+}
