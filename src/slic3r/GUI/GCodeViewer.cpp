@@ -257,23 +257,29 @@ static int find_close_layer_idx(const std::vector<double> &zs, double &z, double
 static std::string format_compact_weight(double value_in_grams, bool imperial_units)
 {
     char buffer[64];
+    double scaled_value;
+    const char* unit;
+
     if (imperial_units) {
-        ::sprintf(buffer, "%.2f oz", value_in_grams / GizmoObjectManipulation::oz_to_g);
-        return buffer;
+        scaled_value = value_in_grams / GizmoObjectManipulation::oz_to_g;
+        unit = L_CONTEXT("oz", "ounce");
+    }
+    else {
+        const double abs_value = value_in_grams < 0.0 ? -value_in_grams : value_in_grams;
+        scaled_value = value_in_grams;
+
+        if (abs_value >= 1000000.0) {
+            scaled_value /= 1000000.0;
+            unit = L_CONTEXT("t", "tonne");	// tonnes, CIS languages need translation
+        } else if (abs_value >= 1000.0) {
+            scaled_value /= 1000.0;
+            unit = L_CONTEXT("kg", "kilogram");	// kilograms, CIS languages need translation
+        } else {
+            unit = L_CONTEXT("g", "gram");	// grams, CIS languages need translation
+        }
     }
 
-    const double abs_value = value_in_grams < 0.0 ? -value_in_grams : value_in_grams;
-    const char* unit = "g";
-    double scaled_value = abs_value;
-    if (scaled_value >= 1000000.0) {
-        scaled_value /= 1000000.0;
-        unit = "t";
-    } else if (scaled_value >= 1000.0) {
-        scaled_value /= 1000.0;
-        unit = "kg";
-    }
-
-    ::sprintf(buffer, "%s%.2f%s", value_in_grams < 0.0 ? "-" : "", scaled_value, unit);
+    ::sprintf(buffer, "%.2f%s", scaled_value, unit);
     return buffer;
 }
 
