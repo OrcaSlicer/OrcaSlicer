@@ -158,6 +158,9 @@ public:
     ImVec2 rail_max() const { return m_rail_max; }
     // The colour behind the rail, for a control beside it to match.
     ImU32 rail_background_color() const;
+    // Keeps the horizontal slider's left end at least `pixels` from the canvas's left edge, so a control
+    // can sit before it; its right end does not move. 0, the default, leaves the slider centred as before.
+    void set_left_clearance(float pixels) { m_left_clearance = pixels; }
     void on_change_color_mode(bool is_dark);
     void set_menu_enable(bool enable = true) { m_menu_enable = enable; }
 
@@ -209,6 +212,7 @@ private:
 
     ImVec2 m_rail_min{0.0f, 0.0f};
     ImVec2 m_rail_max{0.0f, 0.0f};
+    float  m_left_clearance = 0.0f;
 
     int  m_min_value;
     int  m_max_value;

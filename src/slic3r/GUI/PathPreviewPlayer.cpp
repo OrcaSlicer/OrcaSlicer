@@ -210,15 +210,19 @@ void PathPreviewPlayer::show(const PathPreviewPosition& pos)
 
 void PathPreviewPlayer::render()
 {
-    const IMSlider* moves     = m_canvas.get_gcode_viewer().get_moves_slider();
-    const ImVec2    rail_min  = moves->rail_min();
-    const ImVec2    rail_max  = moves->rail_max();
-    const float     rail_high = rail_max.y - rail_min.y;
+    IMSlider*    moves     = m_canvas.get_gcode_viewer().get_moves_slider();
+    const ImVec2 rail_min  = moves->rail_min();
+    const ImVec2 rail_max  = moves->rail_max();
+    const float  rail_high = rail_max.y - rail_min.y;
     // Nothing to line up with until the moves slider has been drawn once.
     if (rail_high <= 0.0f)
         return;
 
     const float diameter = ButtonToRail * rail_high;
+    // Keep the slider's left end clear of the corner's navigator and round buttons, with room for this
+    // button between them, so on a narrow canvas the button doesn't land on the corner. It takes effect
+    // when the slider is next drawn.
+    moves->set_left_clearance(m_canvas.get_canvas_toolbar_right() + 2.0f * GapToRail * rail_high + diameter);
     const float center_y = 0.5f * (rail_min.y + rail_max.y);
 
     ImGuiWrapper& imgui = *wxGetApp().imgui();
