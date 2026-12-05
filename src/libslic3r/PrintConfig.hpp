@@ -65,8 +65,7 @@ enum GCodeFlavor : unsigned char {
     gcfNoExtrusion
 };
 
-// How a filament is used across the model. Part of the multi-nozzle grouping data; not yet
-// read by the shipping slicer — the nozzle-centric FilamentGroup engine consumes it.
+// How a filament is used across the model.
 enum FilamentUsageType {
     SupportOnly,
     ModelOnly,

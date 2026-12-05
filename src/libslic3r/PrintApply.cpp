@@ -1680,6 +1680,17 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
     // Grab the lock for the Print / PrintObject milestones.
 	std::scoped_lock<std::mutex> lock(this->state_mutex());
 
+    // The device's filament switcher state feeds filament grouping, so a change to it
+    // invalidates the grouping steps.
+    if (std::find(full_config_diff.begin(), full_config_diff.end(), "has_filament_switcher") != full_config_diff.end()) {
+        // Both steps are attempted on purpose, and the status escalates only when one was actually
+        // taken back, so a print that is already invalid stays UNCHANGED.
+        const bool wipe_tower_invalidated = this->invalidate_step(psWipeTower);
+        const bool skirt_brim_invalidated = this->invalidate_step(psSkirtBrim);
+        if (wipe_tower_invalidated || skirt_brim_invalidated)
+            update_apply_status(true);
+    }
+
     // The following call may stop the background processing.
     if (! print_diff.empty())
         update_apply_status(this->invalidate_state_by_config_options(new_full_config, print_diff));
