@@ -7385,7 +7385,9 @@ void GLCanvas3D::update_sequential_clearance()
             Polygon hull_no_offset = model_object->convex_hull_2d(Geometry::assemble_transform({ 0.0, 0.0, model_instance0->get_offset().z() }, model_instance0->get_rotation(),
                 model_instance0->get_scaling_factor(), model_instance0->get_mirror()));
 
-            float object_skirt_offset = fff_print()->object_skirt_offset(&hull_no_offset);
+            const PrintObject*     print_obj = fff_print()->objects()[i];
+            const PrintObjectConfig* obj_cfg = &print_obj->config();
+            float object_skirt_offset = fff_print()->object_skirt_offset(&hull_no_offset, obj_cfg);
             float shrink_factor;
             if (fff_print()->is_all_objects_are_short())
                 shrink_factor = scale_(std::max(float(MAX_OUTER_NOZZLE_DIAMETER), object_skirt_offset)/2 - 0.1);

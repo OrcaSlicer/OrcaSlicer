@@ -1022,7 +1022,7 @@ StringObjectException Print::sequential_print_clearance_valid(const Print &print
 
                 // Shrink the extruder_clearance_radius a tiny bit, so that if the object arrangement algorithm placed the objects
                 // exactly by satisfying the extruder_clearance_radius, this test will not trigger collision.
-                object_skirt_offset = print.object_skirt_offset(&convex_hull0);
+                object_skirt_offset = print.object_skirt_offset(&convex_hull0, &print_object->config());
                 float obj_distance  = print.is_all_objects_are_short() ? scale_(std::max(float(MAX_OUTER_NOZZLE_DIAMETER), object_skirt_offset)/2 - 0.1) : scale_(0.5 * print.config().extruder_clearance_radius.value + object_skirt_offset - 0.1);
 
                 Polygon convex_hull_no_offset = convex_hull0, convex_hull;
@@ -6164,7 +6164,7 @@ int Print::object_skirt_loops(const Polygon *hull) const
 
 
 // Returns the offset of the skirt from the object, in mm.
-float Print::object_skirt_offset(const Polygon* hull) const
+float Print::object_skirt_offset(const Polygon* hull, const PrintObjectConfig* objconfig) const
 {
     int skirt_loops;
 
@@ -6179,6 +6179,15 @@ float Print::object_skirt_offset(const Polygon* hull) const
     float object_skirt_witdh  = skirt_flow().width() + (skirt_loops - 1) * skirt_flow().spacing();
     float skirt_border        = config().skirt_distance + object_skirt_witdh;
     float object_skirt_offset = 0;
+
+    if (objconfig) {
+        if (objconfig->raft_layers > 0)
+            // add raft expansion to skirt border if raft is enabled
+            skirt_border += objconfig->raft_expansion;
+        if (objconfig->raft_layers > 1)
+            // for two or more raft layers, add support expansion
+            skirt_border += objconfig->raft_first_layer_expansion;
+    }
 
     if (is_all_objects_are_short())
         // just avoid skirts overlapping with each other, no object collision is possible because all objects are short

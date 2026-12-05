@@ -1436,7 +1436,7 @@ public:
     // Returns scaling for each axis representing shrinkage compensations in each axis.
     Vec3d shrinkage_compensation() const { return m_shrinkage_compensation; }
 
-    float object_skirt_offset(const Polygon* hull = nullptr) const;
+    float object_skirt_offset(const Polygon* hull = nullptr, const PrintObjectConfig* objconfig = nullptr) const;
 
 protected:
     struct FilamentIndexKey
