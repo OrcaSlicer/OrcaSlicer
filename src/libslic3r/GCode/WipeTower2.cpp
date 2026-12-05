@@ -1133,6 +1133,11 @@ WipeTower2::WipeTower2(const PrintConfig& config, const PrintRegionConfig& defau
 
 
 
+void WipeTower2::set_nozzle_diameter(float nozzle_diameter)
+{
+    m_perimeter_width = nozzle_diameter * Width_To_Nozzle_Ratio;
+}
+
 void WipeTower2::set_extruder(size_t idx, const PrintConfig& config)
 {
     //while (m_filpar.size() < idx+1)   // makes sure the required element is in the vector
@@ -1194,8 +1199,6 @@ void WipeTower2::set_extruder(size_t idx, const PrintConfig& config)
     float max_vol_speed = float(config.filament_max_volumetric_speed.get_at(idx));
     if (max_vol_speed!= 0.f)
         m_filpar[idx].max_e_speed = (max_vol_speed / filament_area());
-
-    m_perimeter_width = nozzle_diameter * Width_To_Nozzle_Ratio; // all extruders are now assumed to have the same diameter
 
     if (m_semm) {
         std::istringstream stream{config.filament_ramming_parameters.get_at(idx)};

@@ -541,3 +541,19 @@ TEST_CASE("A tower slides off a slanted side of an object", "[WipeTowerEstimate]
     CHECK(clear_of(square_footprint(10.), *anchor, obstacles));
     CHECK_THAT(unscaled((*anchor - target).cast<double>().norm()), WithinAbs(13.75 / std::sqrt(1. + 1. / 16.), 1e-3));
 }
+
+TEST_CASE("The estimate sizes the tower for the nozzles of the filaments it purges", "[WipeTowerEstimate]") {
+    // Filaments 2 and 3 print through 0.4 mm nozzles; the idle first tool carries a 0.2 mm one. The
+    // printed tower is sized for the 0.4 mm nozzles, so the estimate must match an all-0.4 printer.
+    const WipeTowerType type = GENERATE(WipeTowerType::Type1, WipeTowerType::Type2);
+    DynamicPrintConfig  config = make_config();
+    config.set_key_value("filament_prime_volume", new ConfigOptionFloats({100., 100., 100.}));
+    config.set_key_value("filament_adhesiveness_category", new ConfigOptionInts({0, 0, 0}));
+    DynamicPrintConfig same_nozzles = config;
+    config.set_key_value("nozzle_diameter", new ConfigOptionFloats({0.2, 0.4, 0.4}));
+    same_nozzles.set_key_value("nozzle_diameter", new ConfigOptionFloats({0.4, 0.4, 0.4}));
+    const WipeTowerFootprint mixed    = estimate_wipe_tower_footprint(config, type, {1, 2}, 0.2, 5.);
+    const WipeTowerFootprint expected = estimate_wipe_tower_footprint(same_nozzles, type, {1, 2}, 0.2, 5.);
+    CHECK_THAT(mixed.depth, WithinAbs(expected.depth, 1e-9));
+    CHECK_THAT(mixed.brim_width, WithinAbs(expected.brim_width, 1e-9));
+}
