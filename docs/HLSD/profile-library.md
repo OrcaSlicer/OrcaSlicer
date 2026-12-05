@@ -48,7 +48,7 @@ same data gives the same bytes. Readers must not depend on key order.
   "filaments": {
     "OF5CgdDq": { "vendor": "Polymaker", "name": "PolyLite PLA", "type": "PLA" }
   },
-  "everywhere": [ "OFDSrzZ8" ],
+  "universal_filaments": [ "OFDSrzZ8" ],
   "printer_models": {
     "Bambu Lab A1 mini": { "vendor": "Bambulab", "model_id": "N1", "nozzles": ["0.2", "0.4", "0.6", "0.8"],
                            "filaments": [ "OF5CgdDq" ], "hidden": [],
@@ -68,13 +68,13 @@ same data gives the same bytes. Readers must not depend on key order.
 | `source.bundles` | Each profile bundle's id and version. |
 | `source.tag` | `release` only: the stable release tag the profiles were read at. Two stable releases on one commit therefore still differ. |
 | `filaments` | Every filament product the library knows, keyed by `filament_id` (`docs/HLSD/filament_id.md`), each with `vendor`, `name` and `type`. Only the products in the current profiles of the file's own source are listed. |
-| `everywhere` | Products that fit every printer model: the Orca Filament Library products, generic and branded, that name no printer. They are listed once instead of in every model. |
+| `universal_filaments` | Products that fit every printer model: the Orca Filament Library products, generic and branded, that name no printer. They are listed once instead of in every model. |
 | `printer_models` | Printer models, keyed by model name. |
 | `printer_models.*.vendor` | The display name of the model's profile bundle, such as `Bambulab`. |
 | `printer_models.*.model_id` | The model's id in the profiles: the vendor's code for Bambu Lab (`N1`), and a slug of vendor and model name for the others (`prusa-prusa-mk4s`). Profile CI keeps it unique on `main`. It is empty when the profiles give the model none, as some older stable releases do. |
 | `printer_models.*.nozzles` | The model's nozzles, named as its printer presets name them (`printer_variant`), such as `0.4`, `0.4HF` or `0.4+0.6`. |
-| `printer_models.*.filaments` | The model's own products, on top of `everywhere`. |
-| `printer_models.*.hidden` | Products in `everywhere` that this model does not offer. |
+| `printer_models.*.filaments` | The model's own products, on top of `universal_filaments`. |
+| `printer_models.*.hidden` | Products in `universal_filaments` that this model does not offer. |
 | `printer_models.*.nozzle_limits` | Products that fit only some of the model's nozzles, each with those nozzles. |
 
 The library carries no `setting_id` and no per-printer presets: a product has at most one
@@ -87,7 +87,7 @@ create, and models no printer preset uses, are not in the library.
   `<major>.<minor>.<patch>_<yyyymmddHHMM>`, or whose `channel` is neither `nightly` nor `release`,
   and fall back to what the reader shows without a library.
 - **Ignore** fields you don't know. Future v1 files may add some.
-- **Products that fit a model** are `everywhere` − `hidden` + `filaments`.
+- **Products that fit a model** are `universal_filaments` − `hidden` + `filaments`.
 - **For one nozzle,** drop the products whose `nozzle_limits` exclude it. A nozzle is matched by its
   exact name: on a model with `0.4` and `0.4HF` nozzles, `0.4` means the plain nozzle only. A
   nozzle the model doesn't list gives no list, with the reason `unknown_nozzle` and the model's
@@ -144,5 +144,5 @@ with the next successful Build all, or at once by a manual run.
 Lists in expectations are compared as sets. The libraries cover a hidden generic, nozzle limits,
 two nozzles of one size, a model whose id differs between the files, an id two models share, a
 model with an empty id, products and models found in one file only, and fields readers don't know.
-Each reader runs the cases in its own tests, so a reader that forgets `everywhere`, `hidden` or a
-nozzle limit fails at once.
+Each reader runs the cases in its own tests, so a reader that forgets `universal_filaments`,
+`hidden` or a nozzle limit fails at once.

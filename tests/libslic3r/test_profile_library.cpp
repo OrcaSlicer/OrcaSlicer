@@ -187,7 +187,7 @@ TEST_CASE("The profile library export records the dialog's filaments for every p
     }
 
     SECTION("the generics that name no printer are listed once") {
-        CHECK(raw.at("everywhere").get<std::set<std::string>>() == std::set<std::string>{"OFgenABS", "OFgenPET"});
+        CHECK(raw.at("universal_filaments").get<std::set<std::string>>() == std::set<std::string>{"OFgenABS", "OFgenPET"});
     }
 
     SECTION("a model carries its bundle's display name, its model_id and the nozzles its presets have") {

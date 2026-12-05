@@ -57,9 +57,9 @@ def fold(raw, channel, orca_version, commit, tag=None):
         raise LibraryError("a release file needs --tag, and a nightly file takes none")
 
     known = set(raw["filaments"])
-    everywhere = set(raw["everywhere"])
+    universal = set(raw["universal_filaments"])
     answers = answers_by_model(raw)
-    missing = (everywhere | {i for p in raw["printers"] for i in p["filaments"]}) - known
+    missing = (universal | {i for p in raw["printers"] for i in p["filaments"]}) - known
     if missing:
         raise LibraryError("the export lists filaments it does not name: %s" % ", ".join(sorted(missing)))
 
@@ -77,8 +77,8 @@ def fold(raw, channel, orca_version, commit, tag=None):
             "vendor": model["vendor"],
             "model_id": model["model_id"],
             "nozzles": nozzles,
-            "filaments": sorted(fits_some_nozzle - everywhere),
-            "hidden": sorted(everywhere - fits_some_nozzle),
+            "filaments": sorted(fits_some_nozzle - universal),
+            "hidden": sorted(universal - fits_some_nozzle),
             "nozzle_limits": limits,
         }
 
@@ -86,7 +86,7 @@ def fold(raw, channel, orca_version, commit, tag=None):
         "schema": SCHEMA,
         "channel": channel,
         "filaments": {fid: raw["filaments"][fid] for fid in sorted(known)},
-        "everywhere": sorted(everywhere),
+        "universal_filaments": sorted(universal),
         "printer_models": models,
         "source": {"orca_version": orca_version, "commit": commit, "bundles": dict(raw["bundles"])},
     }
@@ -125,7 +125,7 @@ def _is_scalar(value):
 
 # The top level is written in this order, so a reader opening the file meets the filament catalogue
 # right after the channel. Keys missing from the list follow it, sorted.
-TOP_LEVEL_ORDER = ("channel", "filaments", "everywhere", "printer_models", "schema", "source", "version")
+TOP_LEVEL_ORDER = ("channel", "filaments", "universal_filaments", "printer_models", "schema", "source", "version")
 
 
 def _top_level_rank(item):
@@ -256,7 +256,7 @@ class Library:
         model = self.doc["printer_models"][name]
         if nozzle not in model["nozzles"]:
             return None
-        fits = (set(self.doc.get("everywhere", [])) - set(model.get("hidden", []))) | set(model.get("filaments", []))
+        fits = (set(self.doc.get("universal_filaments", [])) - set(model.get("hidden", []))) | set(model.get("filaments", []))
         limits = model.get("nozzle_limits", {})
         return {fid for fid in fits if fid not in limits or nozzle in limits[fid]}
 

@@ -34,7 +34,7 @@ def raw_export():
             "OFvnd222": {"vendor": "V", "name": "V PETG", "type": "PETG"},
             "OFvndCCC": {"vendor": "V", "name": "V PLA-CF", "type": "PLA-CF"},
         },
-        "everywhere": ["OFgenBBB", "OFgenAAA"],
+        "universal_filaments": ["OFgenBBB", "OFgenAAA"],
         "models": {
             "M1": {"vendor": "V", "model_id": "v-m1", "nozzles": ["0.4", "0.6"]},
             "M2": {"vendor": "V", "model_id": "v-m2", "nozzles": ["0.4"]},
@@ -85,7 +85,7 @@ class FoldTest(unittest.TestCase):
         self.assertNotIn("version", doc)
         self.assertEqual(doc["source"]["tag"], "v2.5.3")
         self.assertEqual(doc["source"]["commit"], COMMIT)
-        self.assertEqual(doc["everywhere"], ["OFgenAAA", "OFgenBBB"])
+        self.assertEqual(doc["universal_filaments"], ["OFgenAAA", "OFgenBBB"])
         self.assertNotIn("tag", fold()["source"])
 
     def test_a_release_file_needs_a_tag_and_nightly_takes_none(self):
@@ -125,7 +125,7 @@ class HashAndOutputTest(unittest.TestCase):
         self.assertEqual(json.loads(text), fold())
         self.assertIn('    "OFgenAAA": {"name": "Generic PLA", "type": "PLA", "vendor": "Generic"},\n', text)
         self.assertEqual(list(json.loads(pl.dumps(pl.stamp(fold(), "", "202612041506")))),
-                         ["channel", "filaments", "everywhere", "printer_models", "schema", "source", "version"])
+                         ["channel", "filaments", "universal_filaments", "printer_models", "schema", "source", "version"])
 
     def test_gzip_has_a_fixed_header(self):
         data = pl.gzip_bytes("{}\n")

@@ -4,7 +4,7 @@
   "title": "OrcaSlicer profile library, orca.profile_library.v1",
   "description": "Filament products, printer models and the products that fit each model, compiled from OrcaSlicer's system profiles. Format and reading rules: docs/HLSD/profile-library.md. Readers ignore fields they don't know, so every object allows more properties than it lists.",
   "type": "object",
-  "required": ["schema", "version", "channel", "source", "filaments", "everywhere", "printer_models"],
+  "required": ["schema", "version", "channel", "source", "filaments", "universal_filaments", "printer_models"],
   "properties": {
     "schema": { "const": "orca.profile_library.v1" },
     "version": {
@@ -46,7 +46,7 @@
         }
       }
     },
-    "everywhere": {
+    "universal_filaments": {
       "description": "Products that fit every printer model, unless the model lists them in hidden.",
       "$ref": "#/$defs/filament_ids"
     },
@@ -66,8 +66,8 @@
             "uniqueItems": true,
             "items": { "type": "string", "minLength": 1 }
           },
-          "filaments": { "description": "The model's own products, on top of everywhere.", "$ref": "#/$defs/filament_ids" },
-          "hidden": { "description": "Products in everywhere that this model does not offer.", "$ref": "#/$defs/filament_ids" },
+          "filaments": { "description": "The model's own products, on top of universal_filaments.", "$ref": "#/$defs/filament_ids" },
+          "hidden": { "description": "Products in universal_filaments that this model does not offer.", "$ref": "#/$defs/filament_ids" },
           "nozzle_limits": {
             "description": "Products that fit only some of the model's nozzles, with those nozzles.",
             "type": "object",

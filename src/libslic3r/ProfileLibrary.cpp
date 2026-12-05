@@ -69,7 +69,7 @@ nlohmann::json collect_profile_library(PresetBundle &bundle)
         bundles[id] = vendor.config_version.to_string();
 
     nlohmann::json        filaments = nlohmann::json::object();
-    std::set<std::string> everywhere;
+    std::set<std::string> universal;
     for (const Preset &preset : bundle.filaments) {
         if (!preset.is_system || preset.filament_id.empty())
             continue;
@@ -79,7 +79,7 @@ nlohmann::json collect_profile_library(PresetBundle &bundle)
                                              {"name", product_name(preset)},
                                              {"type", preset.config.get_filament_type()}};
         if (fits_every_printer(preset))
-            everywhere.insert(preset.filament_id);
+            universal.insert(preset.filament_id);
     }
 
     struct UsedModel
@@ -129,7 +129,7 @@ nlohmann::json collect_profile_library(PresetBundle &bundle)
 
     return {{"bundles", bundles},
             {"filaments", filaments},
-            {"everywhere", everywhere},
+            {"universal_filaments", universal},
             {"models", models},
             {"printers", printers}};
 }

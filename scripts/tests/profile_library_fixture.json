@@ -391,7 +391,7 @@
       {
         "library": {
           "channel": "nightly",
-          "everywhere": [
+          "universal_filaments": [
             "OFgenPET",
             "OFgenPLA"
           ],
@@ -515,7 +515,7 @@
               "OrcaFilamentLibrary": "02.04.00.26"
             },
             "commit": "e827b74ab7000000000000000000000000000000",
-            "data_hash": "sha256:454b3226ca5226432272fd1a2e47f0b0677da1c4e1fe6d6265ad53106c696f57",
+            "data_hash": "sha256:70cd97b271a03dbf123894c578090815694c6b4ac4843f0f006ae43c6eabd0c6",
             "orca_version": "2.6.0-dev"
           },
           "version": "2.6.0_202612041506"
@@ -525,7 +525,7 @@
       {
         "library": {
           "channel": "nightly",
-          "everywhere": [
+          "universal_filaments": [
             "OFgenPET",
             "OFgenPLA"
           ],
@@ -648,7 +648,7 @@
               "OrcaFilamentLibrary": "02.04.00.26"
             },
             "commit": "e827b74ab7000000000000000000000000000000",
-            "data_hash": "sha256:454b3226ca5226432272fd1a2e47f0b0677da1c4e1fe6d6265ad53106c696f57",
+            "data_hash": "sha256:70cd97b271a03dbf123894c578090815694c6b4ac4843f0f006ae43c6eabd0c6",
             "orca_version": "2.6.0-dev"
           },
           "version": "2.6.0_202612041506"
@@ -659,7 +659,7 @@
         "why": "a version that is not <x.y.z>_<12 digits>",
         "library": {
           "channel": "nightly",
-          "everywhere": [
+          "universal_filaments": [
             "OFgenPET",
             "OFgenPLA"
           ],
@@ -783,7 +783,7 @@
               "OrcaFilamentLibrary": "02.04.00.26"
             },
             "commit": "e827b74ab7000000000000000000000000000000",
-            "data_hash": "sha256:454b3226ca5226432272fd1a2e47f0b0677da1c4e1fe6d6265ad53106c696f57",
+            "data_hash": "sha256:70cd97b271a03dbf123894c578090815694c6b4ac4843f0f006ae43c6eabd0c6",
             "orca_version": "2.6.0-dev"
           },
           "version": "2.6.0-dev"
@@ -793,7 +793,7 @@
         "why": "an unknown channel",
         "library": {
           "channel": "beta",
-          "everywhere": [
+          "universal_filaments": [
             "OFgenPET",
             "OFgenPLA"
           ],
@@ -917,7 +917,7 @@
               "OrcaFilamentLibrary": "02.04.00.26"
             },
             "commit": "e827b74ab7000000000000000000000000000000",
-            "data_hash": "sha256:454b3226ca5226432272fd1a2e47f0b0677da1c4e1fe6d6265ad53106c696f57",
+            "data_hash": "sha256:70cd97b271a03dbf123894c578090815694c6b4ac4843f0f006ae43c6eabd0c6",
             "orca_version": "2.6.0-dev"
           },
           "version": "2.6.0_202612041506"
@@ -927,7 +927,7 @@
         "why": "a version with a trailing newline",
         "library": {
           "channel": "nightly",
-          "everywhere": [
+          "universal_filaments": [
             "OFgenPET",
             "OFgenPLA"
           ],
@@ -1051,7 +1051,7 @@
               "OrcaFilamentLibrary": "02.04.00.26"
             },
             "commit": "e827b74ab7000000000000000000000000000000",
-            "data_hash": "sha256:454b3226ca5226432272fd1a2e47f0b0677da1c4e1fe6d6265ad53106c696f57",
+            "data_hash": "sha256:70cd97b271a03dbf123894c578090815694c6b4ac4843f0f006ae43c6eabd0c6",
             "orca_version": "2.6.0-dev"
           },
           "version": "2.6.0_202612041506\n"
@@ -1061,7 +1061,7 @@
         "why": "a version with a digit that is not ASCII",
         "library": {
           "channel": "nightly",
-          "everywhere": [
+          "universal_filaments": [
             "OFgenPET",
             "OFgenPLA"
           ],
@@ -1185,7 +1185,7 @@
               "OrcaFilamentLibrary": "02.04.00.26"
             },
             "commit": "e827b74ab7000000000000000000000000000000",
-            "data_hash": "sha256:454b3226ca5226432272fd1a2e47f0b0677da1c4e1fe6d6265ad53106c696f57",
+            "data_hash": "sha256:70cd97b271a03dbf123894c578090815694c6b4ac4843f0f006ae43c6eabd0c6",
             "orca_version": "2.6.0-dev"
           },
           "version": "2.6.0_２02612041506"
@@ -1197,7 +1197,7 @@
   "libraries": {
     "nightly": {
       "channel": "nightly",
-      "everywhere": [
+      "universal_filaments": [
         "OFgenPET",
         "OFgenPLA"
       ],
@@ -1321,14 +1321,14 @@
           "OrcaFilamentLibrary": "02.04.00.26"
         },
         "commit": "e827b74ab7000000000000000000000000000000",
-        "data_hash": "sha256:454b3226ca5226432272fd1a2e47f0b0677da1c4e1fe6d6265ad53106c696f57",
+        "data_hash": "sha256:70cd97b271a03dbf123894c578090815694c6b4ac4843f0f006ae43c6eabd0c6",
         "orca_version": "2.6.0-dev"
       },
       "version": "2.6.0_202612041506"
     },
     "release": {
       "channel": "release",
-      "everywhere": [
+      "universal_filaments": [
         "OFgenPET",
         "OFgenPLA"
       ],
@@ -1436,7 +1436,7 @@
           "OrcaFilamentLibrary": "02.04.00.20"
         },
         "commit": "40c0512900000000000000000000000000000000",
-        "data_hash": "sha256:33bcdb86da15114bcacf6d4ebd67639db354805310410d571f62a53a731ef3ed",
+        "data_hash": "sha256:bb4e7e25c732decdd127bcd9918c1e2809963b3ba6592d8cbc94cbba4126a3b6",
         "orca_version": "2.5.3",
         "tag": "v2.5.3"
       },
