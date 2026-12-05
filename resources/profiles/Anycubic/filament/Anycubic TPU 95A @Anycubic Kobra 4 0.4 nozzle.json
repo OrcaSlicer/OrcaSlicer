@@ -1,0 +1,39 @@
+{
+	"type": "filament",
+	"name": "Anycubic TPU 95A @Anycubic Kobra 4 0.4 nozzle",
+	"inherits": "fdm_filament_anycubic_kobra_4_tpu",
+	"from": "system",
+	"setting_id": "NPXeyqPZgBVHEzO6",
+	"filament_id": "OFML2aVd",
+	"instantiation": "true",
+	"compatible_printers": [
+		"Anycubic Kobra 4 0.4 nozzle"
+	],
+	"adaptive_pressure_advance_model": [
+		"0,0,0\n0,0,0"
+	],
+	"complete_print_exhaust_fan_speed": [
+		"80"
+	],
+	"during_print_exhaust_fan_speed": [
+		"60"
+	],
+	"fan_cooling_layer_time": [
+		"100"
+	],
+	"filament_retraction_length": [
+		"nil"
+	],
+	"nozzle_temperature": [
+		"210"
+	],
+	"nozzle_temperature_initial_layer": [
+		"215"
+	],
+	"required_nozzle_HRC": [
+		"0"
+	],
+	"temperature_vitrification": [
+		"60"
+	]
+}

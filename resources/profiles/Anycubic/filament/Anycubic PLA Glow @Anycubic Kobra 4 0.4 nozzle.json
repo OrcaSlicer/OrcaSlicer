@@ -1,0 +1,72 @@
+{
+	"type": "filament",
+	"name": "Anycubic PLA Glow @Anycubic Kobra 4 0.4 nozzle",
+	"inherits": "fdm_filament_anycubic_kobra_4_pla",
+	"from": "system",
+	"setting_id": "Dv4iGoEqGP2vaRIj",
+	"filament_id": "OF5PtjTp",
+	"instantiation": "true",
+	"compatible_printers": [
+		"Anycubic Kobra 4 0.4 nozzle"
+	],
+	"adaptive_pressure_advance_model": [
+		"0,0,0\n0,0,0"
+	],
+	"complete_print_exhaust_fan_speed": [
+		"80"
+	],
+	"during_print_exhaust_fan_speed": [
+		"60"
+	],
+	"fan_cooling_layer_time": [
+		"100"
+	],
+	"fan_min_speed": [
+		"80"
+	],
+	"filament_deretraction_speed": [
+		"0"
+	],
+	"filament_minimal_purge_on_wipe_tower": [
+		"40"
+	],
+	"filament_retract_before_wipe": [
+		"0%"
+	],
+	"filament_retract_when_changing_layer": [
+		"1"
+	],
+	"filament_retraction_length": [
+		"0.8"
+	],
+	"filament_retraction_minimum_travel": [
+		"1"
+	],
+	"filament_retraction_speed": [
+		"30"
+	],
+	"filament_wipe": [
+		"1"
+	],
+	"filament_wipe_distance": [
+		"2"
+	],
+	"filament_z_hop": [
+		"0.4"
+	],
+	"filament_z_hop_types": [
+		"Slope Lift"
+	],
+	"nozzle_temperature": [
+		"210"
+	],
+	"nozzle_temperature_range_high": [
+		"230"
+	],
+	"pressure_advance": [
+		"0.03"
+	],
+	"slow_down_layer_time": [
+		"9"
+	]
+}

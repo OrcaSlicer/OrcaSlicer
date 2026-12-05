@@ -1,0 +1,18 @@
+{
+	"type": "filament",
+	"name": "Anycubic ASA @Anycubic Kobra 4 0.8 nozzle",
+	"inherits": "fdm_filament_anycubic_kobra_4_asa",
+	"from": "system",
+	"setting_id": "LmUGFUIfwynC5SQ3",
+	"filament_id": "OF0yFLkY",
+	"instantiation": "true",
+	"compatible_printers": [
+		"Anycubic Kobra 4 0.8 nozzle"
+	],
+	"filament_flow_ratio": [
+		"0.95"
+	],
+	"pressure_advance": [
+		"0.03"
+	]
+}
