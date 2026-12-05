@@ -5149,11 +5149,17 @@ void organic_widen_bodies_under_roofs(SupportGeneratorLayersPtr &bodies, const s
         const auto held_by = [half](const Polygons &held) {
             return opening(held, half, jtRound, scaled<double>(0.005));
         };
+        // The bodies far from where the roof hangs hold what of it lies over them all along: held by the bodies that
+        // widen alone, it would hang, and keep them widening to the widest. They are islands apart from the bodies that
+        // widen, which keep out of the room around them, so opened on their own they hold what the whole layer would.
+        const Polygons held_far = held_by(ClipperUtils::clip_clipper_polygons_with_subject_bbox(fixed, where));
         while (steps.size() <= max_steps && ! hanging.empty() && widen()) {
             Polygons all;
             for (const Polygons &shape : shapes)
                 append(all, shape);
-            hanging = hanging_over(union_(held_by(all), roofs_below));
+            Polygons held = held_by(all);
+            append(held, held_far);
+            hanging = hanging_over(union_(held, roofs_below));
         }
         // The layer m layers below the interface takes the bodies as many steps narrower as they lean over m layers,
         // each standing on the one below it, and no farther from the bodies of that layer than its steps, as a leaning
