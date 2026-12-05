@@ -25,6 +25,7 @@
 #include <wx/event.h>
 #include <utility>
 #include <wx/anybutton.h>
+#include "slic3r/GUI/Widgets/SpinInput.hpp"
 #include <wx/panel.h>
 #include <wx/notebook.h>
 #include <wx/listbook.h>
@@ -737,6 +738,14 @@ private:
     unsigned int    selected_variant_index() const;
 
     std::map<std::string, ::CheckBox*> m_overrides_options;
+
+    struct CustomPlateTempCtrl {
+        std::string plate_id;
+        ::SpinInput* first_layer {nullptr};
+        ::SpinInput* other_layers {nullptr};
+    };
+    std::vector<CustomPlateTempCtrl> m_custom_plate_temp_ctrls;
+    void update_custom_plate_temp_ctrls();
 
 public:
 	//BBS: GUI refactor

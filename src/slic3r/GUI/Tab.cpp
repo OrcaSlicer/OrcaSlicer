@@ -3,6 +3,7 @@
 #include "PresetHints.hpp"
 #include "libslic3r/IMEXHelpers.hpp"
 #include "libslic3r/PresetBundle.hpp"
+#include "libslic3r/HardwareRegistry.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/BeltTransform.hpp"
 #include "libslic3r/FilamentMixer.hpp"
@@ -22,6 +23,7 @@
 #include <cassert>
 #include "slic3r/GUI/Widgets/StateColor.hpp"
 #include "slic3r/GUI/Widgets/TextInput.hpp"
+#include "slic3r/GUI/Widgets/SpinInput.hpp"
 #include <memory>
 #include "slic3r/GUI/Field.hpp"
 #include <map>
@@ -149,7 +151,7 @@ int mode_to_selection(ConfigOptionMode mode)
 // Forward declaration for early use; definitions live later in this translation unit.
 static void validate_custom_gcode_cb(Tab* tab, const wxString& title, const t_config_option_key& opt_key, const boost::any& value);
 
-static const std::vector<std::string> plate_keys = { "curr_bed_type", "skirt_start_angle", "first_layer_print_sequence", "first_layer_sequence_choice", "other_layers_print_sequence", "other_layers_sequence_choice", "print_sequence", "spiral_mode"};
+static const std::vector<std::string> plate_keys = { "curr_bed_type", "custom_bed_plate_id", "custom_hotend_id", "skirt_start_angle", "first_layer_print_sequence", "first_layer_sequence_choice", "other_layers_print_sequence", "other_layers_sequence_choice", "print_sequence", "spiral_mode"};
 
 static std::pair<std::string, std::string> extruder_variant_keys[]{
     {},                                                  // invalid
@@ -3627,6 +3629,38 @@ void TabPrint::toggle_options()
         const auto &printer_config = m_preset_bundle->printers.get_edited_preset().config;
         toggle_option("curr_bed_type", m_preset_bundle->is_bbl_vendor() || printer_config.opt_bool("support_multi_bed_types"), -1,
             _L("The selected printer does not support multiple bed types."));
+
+        auto populate_hw_choice = [this](const char *opt_key, const std::vector<std::pair<std::string, std::string>> &entries) {
+            Field *hw_field = m_active_page->get_field(opt_key);
+            if (auto choice = dynamic_cast<Choice *>(hw_field)) {
+                auto &opt = const_cast<ConfigOptionDef &>(hw_field->m_opt);
+                auto  cb  = dynamic_cast<ComboBox *>(choice->window);
+                if (!cb) return;
+                auto current_val = cb->GetValue();
+                opt.enum_values.clear();
+                opt.enum_labels.clear();
+                cb->Clear();
+                opt.enum_values.emplace_back("");
+                opt.enum_labels.emplace_back(L("Default (Slicer)"));
+                cb->Append(_L("Default (Slicer)"));
+                for (const auto &[id, label] : entries) {
+                    opt.enum_values.push_back(id);
+                    opt.enum_labels.push_back(label);
+                    cb->Append(wxString::FromUTF8(label));
+                }
+                cb->SetValue(current_val);
+            }
+        };
+
+        std::vector<std::pair<std::string, std::string>> plate_entries;
+        for (const auto &[id, p] : HardwareRegistry::global().plates())
+            plate_entries.emplace_back(id, p.name);
+        populate_hw_choice("custom_bed_plate_id", plate_entries);
+
+        std::vector<std::pair<std::string, std::string>> hotend_entries;
+        for (const auto &[id, h] : HardwareRegistry::global().hotends())
+            hotend_entries.emplace_back(id, h.name);
+        populate_hw_choice("custom_hotend_id", hotend_entries);
     }
 
     Field *field = m_active_page->get_field("support_style");
@@ -4161,6 +4195,8 @@ void TabPrintPlate::build()
         global_bed_type = BedType(global_bed_type - 1);
         m_config->set_key_value("curr_bed_type", new ConfigOptionEnum<BedType>(global_bed_type));
     }
+    m_config->option("custom_bed_plate_id", true);
+    m_config->option("custom_hotend_id", true);
     m_config->option("first_layer_sequence_choice", true);
     m_config->option("first_layer_print_sequence", true);
     m_config->option("other_layers_print_sequence", true);
@@ -4169,6 +4205,8 @@ void TabPrintPlate::build()
     auto page = add_options_page(L("Plate Settings"), "empty");
     auto optgroup = page->new_optgroup("");
     optgroup->append_single_option_line("curr_bed_type");
+    optgroup->append_single_option_line("custom_bed_plate_id");
+    optgroup->append_single_option_line("custom_hotend_id");
     optgroup->append_single_option_line("skirt_start_angle");
     optgroup->append_single_option_line("print_sequence");
     optgroup->append_single_option_line("spiral_mode");
@@ -4947,6 +4985,79 @@ void TabFilament::build()
         line.append_option(optgroup->get_option("textured_plate_temp"));
         optgroup->append_line(line);
 
+        for (const auto &[plate_id, plate] : HardwareRegistry::global().plates()) {
+            if (plate.vendor == "Bambu Lab")
+                continue;
+            const std::string pid = plate_id;
+            const std::string tip = plate.notes.empty()
+                ? "Bed temperature for " + plate.name + ". A value of 0 marks this filament as incompatible with the plate."
+                : plate.notes;
+            line = { plate.name, tip };
+            line.label_path = "material_temperatures#bed";
+            line.widget = [this, pid](wxWindow *parent) -> wxSizer * {
+                auto *sizer = new wxBoxSizer(wxHORIZONTAL);
+                const wxColour sublabel_col = StateColor::darkModeColorFor(wxColour("#6B6B6B"));
+                const wxSize spin_sz(FromDIP(98), FromDIP(24));
+                const wxString deg_c = wxString::FromUTF8("\xc2\xb0" "C");
+
+                auto *lbl_first = new wxStaticText(parent, wxID_ANY, _L("First layer"));
+                lbl_first->SetForegroundColour(sublabel_col);
+                lbl_first->SetMinSize(wxSize(FromDIP(72), -1));
+
+                auto *spin_first = new ::SpinInput(parent, "", deg_c, wxDefaultPosition, spin_sz, wxSP_ARROW_KEYS, 0, 300, 0);
+                spin_first->SetSize(spin_sz);
+                spin_first->SetRange(0, 300);
+#ifndef __WXOSX__
+                spin_first->SetBackgroundStyle(wxBG_STYLE_PAINT);
+#endif
+                wxGetApp().UpdateDarkUI(spin_first);
+
+                auto *lbl_other = new wxStaticText(parent, wxID_ANY, _L("Other layers"));
+                lbl_other->SetForegroundColour(sublabel_col);
+                lbl_other->SetMinSize(wxSize(FromDIP(82), -1));
+
+                auto *spin_other = new ::SpinInput(parent, "", deg_c, wxDefaultPosition, spin_sz, wxSP_ARROW_KEYS, 0, 300, 0);
+                spin_other->SetSize(spin_sz);
+                spin_other->SetRange(0, 300);
+#ifndef __WXOSX__
+                spin_other->SetBackgroundStyle(wxBG_STYLE_PAINT);
+#endif
+                wxGetApp().UpdateDarkUI(spin_other);
+
+                sizer->Add(lbl_first, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(8));
+                sizer->Add(spin_first, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(20));
+                sizer->Add(lbl_other, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(8));
+                sizer->Add(spin_other, 0, wxALIGN_CENTER_VERTICAL);
+
+                auto on_spin = [this, pid, spin_first, spin_other](wxCommandEvent &) {
+                    if (m_update_cnt > 0 || !m_config)
+                        return;
+                    std::string cur_json = "{}";
+                    if (const auto *opt = m_config->option<ConfigOptionStrings>("custom_plate_bed_temps");
+                        opt && !opt->values.empty()) {
+                        cur_json = opt->values.front();
+                    }
+                    std::string updated = HardwareRegistry::set_filament_plate_override(
+                        cur_json, pid, spin_first->GetValue(), spin_other->GetValue());
+                    m_config->set_key_value("custom_plate_bed_temps", new ConfigOptionStrings{updated});
+                    if (m_preset_bundle) {
+                        m_preset_bundle->filaments.get_edited_preset().config.set_key_value(
+                            "custom_plate_bed_temps", new ConfigOptionStrings{updated});
+                    }
+                    update_dirty();
+                    wxGetApp().mainframe->on_config_changed(m_config);
+                };
+                spin_first->Bind(wxEVT_SPINCTRL, on_spin);
+                spin_other->Bind(wxEVT_SPINCTRL, on_spin);
+                spin_first->Bind(wxEVT_TEXT_ENTER, on_spin);
+                spin_other->Bind(wxEVT_TEXT_ENTER, on_spin);
+
+                m_custom_plate_temp_ctrls.push_back(CustomPlateTempCtrl{pid, spin_first, spin_other});
+                return sizer;
+            };
+            optgroup->append_line(line);
+        }
+
         optgroup->m_on_change = [this](t_config_option_key opt_key, boost::any value)
         {
             DynamicPrintConfig& filament_config = m_preset_bundle->filaments.get_edited_preset().config;
@@ -5182,6 +5293,7 @@ void TabFilament::reload_config()
 
     // Recompute derived override UI from the newly loaded config
     update_filament_overrides_page(&m_preset_bundle->printers.get_edited_preset().config);
+    update_custom_plate_temp_ctrls();
 }
 
 //void TabFilament::update_volumetric_flow_preset_hints()
@@ -5368,6 +5480,37 @@ void TabFilament::toggle_options()
     }
 }
 
+void TabFilament::update_custom_plate_temp_ctrls()
+{
+    if (!m_config || m_custom_plate_temp_ctrls.empty())
+        return;
+
+    std::string fil_type;
+    if (const auto *ft = m_config->option<ConfigOptionStrings>("filament_type");
+        ft && !ft->values.empty()) {
+        fil_type = ft->values.front();
+    }
+    std::string ov_json;
+    if (const auto *ov = m_config->option<ConfigOptionStrings>("custom_plate_bed_temps");
+        ov && !ov->values.empty()) {
+        ov_json = ov->values.front();
+    }
+
+    const auto &reg = HardwareRegistry::global();
+    m_update_cnt++;
+    for (const auto &ctrl : m_custom_plate_temp_ctrls) {
+        if (!ctrl.first_layer || !ctrl.other_layers)
+            continue;
+        int t_first = reg.resolve_bed_temp_c(ctrl.plate_id, fil_type, true, ov_json).value_or(0);
+        int t_other = reg.resolve_bed_temp_c(ctrl.plate_id, fil_type, false, ov_json).value_or(0);
+        if (ctrl.first_layer->GetValue() != t_first)
+            ctrl.first_layer->SetValue(t_first);
+        if (ctrl.other_layers->GetValue() != t_other)
+            ctrl.other_layers->SetValue(t_other);
+    }
+    m_update_cnt--;
+}
+
 void TabFilament::update()
 {
     if (m_preset_bundle->printers.get_selected_preset().printer_technology() == ptSLA)
@@ -5379,6 +5522,7 @@ void TabFilament::update()
     m_update_cnt++;
 
     update_description_lines();
+    update_custom_plate_temp_ctrls();
     //BBS: GUI refactor
     //Layout();
     m_parent->Layout();
@@ -5400,6 +5544,7 @@ void TabFilament::clear_pages()
 
     //BBS: GUI refactor
     m_overrides_options.clear();
+    m_custom_plate_temp_ctrls.clear();
 }
 
 // Orca:
