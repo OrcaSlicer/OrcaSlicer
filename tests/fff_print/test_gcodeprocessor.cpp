@@ -282,6 +282,36 @@ TEST_CASE("Actual speed moves are inserted on their block's segment just before 
     REQUIRE(inserted > 0);
 }
 
+TEST_CASE("Scarf endpoint tags leave simulated moves intact", "[GCodeProcessor][Regression]")
+{
+    const std::string lead = "M83\nG90\n; CHANGE_LAYER\nG1 X8 Y10 Z0.15 F12000\n"
+                             "; FEATURE: Outer wall\nG1 X10 Y10\nG1 E0.8 F1800\n";
+    const std::string scarf = "G1 X20 Y10 Z0.2 E0.5 F3000\nG1 X20 Y20 E1\nG1 X10 Y20 E1\n"
+                              "G1 X10 Y10 E1\nG1 X19.95 Y10 E0.5\nG1 X20 Y10\n";
+    const std::string after = "G1 E-0.8 F1800\nG1 X50 Y50 F12000\n";
+    GCodeProcessorResult tagged;
+    process_gcode(lead + ";SCARF_SEAM_START\n" + scarf + ";SCARF_SEAM_END\n" + after, tagged);
+    GCodeProcessorResult legacy;
+    process_gcode(lead + scarf + after, legacy);
+
+    CHECK(legacy.scarf_seams.empty());
+    REQUIRE(tagged.scarf_seams.size() == 1);
+    const auto &seam = tagged.scarf_seams.front();
+    CHECK_THAT((seam.start.position - Vec3f(10.f, 10.f, 0.15f)).norm(), Catch::Matchers::WithinAbs(0., 1e-4));
+    CHECK_THAT((seam.end.position - Vec3f(19.95f, 10.f, 0.2f)).norm(), Catch::Matchers::WithinAbs(0., 1e-4));
+    CHECK(seam.last_move_gcode_id == seam.end.gcode_id + 1);
+
+    REQUIRE(tagged.moves.size() == legacy.moves.size());
+    for (size_t i = 0; i < tagged.moves.size(); ++i) {
+        const auto &actual = tagged.moves[i];
+        const auto &expected = legacy.moves[i];
+        CHECK(actual.type == expected.type);
+        CHECK_THAT((actual.position - expected.position).norm(), Catch::Matchers::WithinAbs(0., 1e-5));
+        CHECK_THAT(actual.actual_feedrate, Catch::Matchers::WithinAbs(expected.actual_feedrate, 1e-5));
+        CHECK_THAT(actual.time[0], Catch::Matchers::WithinAbs(expected.time[0], 1e-5));
+    }
+}
+
 TEST_CASE("A seam takes the actual speed of the move it follows", "[GCodeProcessor]")
 {
     GCodeProcessorResult result;

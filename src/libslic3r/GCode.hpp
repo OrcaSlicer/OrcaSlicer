@@ -1003,7 +1003,7 @@ protected:
     std::string _extrude(const ExtrusionPath &path, const std::string &path_description = "", double speed = -1);
     ExtrusionPaths belt_cut_at_band_edges(const ExtrusionPath &path, std::vector<std::vector<double>> &uncut_line_lengths) const;
     // _extrude() of a path that stays in one band above the belt (see belt_cut_at_band_edges()).
-    std::string _extrude_piece(const ExtrusionPath &path, const std::string &path_description, double speed);
+    std::string _extrude_piece(const ExtrusionPath &path, const std::string &path_description, double speed, bool begin_scarf_seam = false);
     // First point of the path in the slicing frame, for the per-point first-layer test.
     Vec3d path_slicing_point(const ExtrusionPath &path) const;
     // Flow in mm³ per mm the path is extruded with, after the flow ratios (the first layer's when `on_first_layer`).
