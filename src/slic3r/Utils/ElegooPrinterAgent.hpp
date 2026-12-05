@@ -22,6 +22,14 @@ struct ElegooCanvasTray
     int         max_nozzle_temp = 0;
 };
 
+// Filament `t` of the G-code is fed by tray `tray_id` of CANVAS unit `canvas_id`.
+struct ElegooSlotMapItem
+{
+    int t         = 0;
+    int canvas_id = 0;
+    int tray_id   = 0;
+};
+
 // Elegoo Centauri Carbon (CC1) with a CANVAS multi-filament unit.
 //
 // Inherits MoonrakerPrinterAgent for the connection / discovery / binding plumbing, like
@@ -40,6 +48,18 @@ public:
     // Reads the CANVAS trays of the printer and publishes them to the filament panel. A model other than
     // the Centauri Carbon, or a printer without a CANVAS, is left to the base agent.
     bool fetch_filament_info(std::string dev_id, FilamentSyncMode sync_mode = FilamentSyncMode::pull) override;
+
+    // Uploads the plate's G-code and starts the print with the filament -> CANVAS tray mapping chosen in the
+    // send dialog.
+    int start_local_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn) override;
+
+    // The mapping of the send dialog (PrintParams::ams_mapping2, a JSON array with one {"ams_id", "slot_id"}
+    // per filament, 255 for a filament without a tray) as slot map items. A filament without a CANVAS
+    // tray is left out, and the printer feeds it as it would have without a mapping.
+    static std::vector<ElegooSlotMapItem> build_slot_map(const std::string& ams_mapping2_json);
+
+    // The slot map as the JSON array the printer takes, or an empty string when there is nothing to map.
+    static std::string slot_map_to_json(const std::vector<ElegooSlotMapItem>& items);
 
     // The CANVAS status request (SDCP command 324) sent over the printer's WebSocket.
     static std::string build_canvas_request(const std::string& request_id, std::int64_t timestamp_ms);

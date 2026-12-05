@@ -1,10 +1,17 @@
 #include "ElegooPrinterAgent.hpp"
 #include "CrealityPrintAgent.hpp"
+#include "ElegooLink.hpp"
+#include "Http.hpp"
 #include "NetworkAgentFactory.hpp"
+#include "PrintHost.hpp"
 #include "WebSocketClient.hpp"
 #include "libslic3r/PresetBundle.hpp"
+#include "libslic3r/PrintConfig.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
+#include "slic3r/GUI/I18N.hpp"
 
+#include <boost/algorithm/string/predicate.hpp>
+#include <boost/filesystem.hpp>
 #include <boost/log/trivial.hpp>
 #include <boost/uuid/uuid.hpp>
 #include <boost/uuid/uuid_generators.hpp>
@@ -16,6 +23,7 @@
 #include <chrono>
 #include <exception>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -50,6 +58,37 @@ int int_value(const json& obj, const char* key)
     return static_cast<int>(obj[key].get<double>());
 }
 
+// Removes the G-code taken out of a .gcode.3mf once the print has been handed over.
+struct TempGcode
+{
+    boost::filesystem::path path;
+    ~TempGcode()
+    {
+        if (!path.empty()) {
+            boost::system::error_code ec;
+            boost::filesystem::remove(path, ec);
+        }
+    }
+};
+
+// The printer lists files by name: keep the project name, minus what can't be part of a file name.
+std::string upload_file_name(std::string name, const std::string& fallback_path)
+{
+    if (name.empty())
+        name = boost::filesystem::path(fallback_path).filename().string();
+    for (const char* extension : {".3mf", ".gcode"})
+        if (boost::iends_with(name, extension))
+            name.erase(name.size() - std::string_view(extension).size());
+    std::replace_if(name.begin(), name.end(), [](char c) {
+        const auto byte = static_cast<unsigned char>(c);
+        return byte < 0x20 || byte == 0x7F || std::string_view("\"#;*/\\").find(c) != std::string_view::npos;
+    }, '_');
+    name.erase(0, name.find_first_not_of(". "));
+    if (name.empty())
+        name = "print";
+    return name + ".gcode";
+}
+
 } // namespace
 
 ElegooPrinterAgent::ElegooPrinterAgent(std::string log_dir) : MoonrakerPrinterAgent(std::move(log_dir)) {}
@@ -72,6 +111,124 @@ bool ElegooPrinterAgent::is_supported_model(const std::string& printer_model)
         return false;
     // "Elegoo Centauri Carbon 2" is a different machine with its own protocol.
     return printer_model.find("Carbon 2") == std::string::npos;
+}
+
+std::vector<ElegooSlotMapItem> ElegooPrinterAgent::build_slot_map(const std::string& ams_mapping2_json)
+{
+    std::vector<ElegooSlotMapItem> items;
+    json                           mapping;
+    try {
+        mapping = json::parse(ams_mapping2_json);
+    } catch (const std::exception&) {
+        return items;
+    }
+    if (!mapping.is_array())
+        return items;
+
+    for (size_t filament = 0; filament < mapping.size(); ++filament) {
+        const json& entry = mapping[filament];
+        if (!entry.is_object())
+            continue;
+        const int unit = int_value(entry, "ams_id");
+        const int tray = int_value(entry, "slot_id");
+        // 254 and 255 are the external spool and "not mapped", not a CANVAS tray
+        if (!entry.contains("ams_id") || !entry.contains("slot_id") || unit < 0 || unit > 15 || tray < 0 || tray >= TRAYS_PER_CANVAS)
+            continue;
+        items.push_back({static_cast<int>(filament), unit, tray});
+    }
+    return items;
+}
+
+std::string ElegooPrinterAgent::slot_map_to_json(const std::vector<ElegooSlotMapItem>& items)
+{
+    if (items.empty())
+        return {};
+    json list = json::array();
+    for (const ElegooSlotMapItem& item : items)
+        list.push_back({{"t", item.t}, {"canvas_id", item.canvas_id}, {"tray_id", item.tray_id}});
+    return list.dump();
+}
+
+int ElegooPrinterAgent::start_local_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn)
+{
+    if (device_info.dev_ip.empty() || !is_supported_model(device_info.model_name))
+        return MoonrakerPrinterAgent::start_local_print(std::move(params), update_fn, cancel_fn);
+
+    if (update_fn)
+        update_fn(PrintingStageCreate, 0, _u8L("Preparing..."));
+    if (cancel_fn && cancel_fn())
+        return BAMBU_NETWORK_ERR_CANCELED;
+
+    // The printer takes G-code, and the send dialog hands over the .gcode.3mf of the plate.
+    const std::string& source = params.dst_file.empty() ? params.filename : params.dst_file;
+    TempGcode          extracted;
+    std::string        gcode_path = source;
+    if (boost::iends_with(source, ".3mf")) {
+        boost::system::error_code ec;
+        extracted.path = boost::filesystem::temp_directory_path(ec) / boost::filesystem::unique_path("orca-upload-%%%%-%%%%-%%%%.gcode", ec);
+        if (ec || !extract_3mf_plate_gcode(source, params.plate_index, extracted.path)) {
+            BOOST_LOG_TRIVIAL(error) << "ElegooPrinterAgent: no G-code for plate " << params.plate_index << " in " << source;
+            extracted.path.clear();
+            return BAMBU_NETWORK_ERR_FILE_NOT_EXIST;
+        }
+        gcode_path = extracted.path.string();
+    }
+    if (!boost::filesystem::exists(gcode_path)) {
+        BOOST_LOG_TRIVIAL(error) << "ElegooPrinterAgent: G-code file does not exist: " << gcode_path;
+        return BAMBU_NETWORK_ERR_FILE_NOT_EXIST;
+    }
+
+    DynamicPrintConfig cfg;
+    cfg.set_key_value("print_host", new ConfigOptionString("http://" + device_info.dev_ip));
+    cfg.set_key_value("print_host_webui", new ConfigOptionString(""));
+    cfg.set_key_value("printhost_cafile", new ConfigOptionString(""));
+    cfg.set_key_value("printhost_port", new ConfigOptionString(""));
+    cfg.set_key_value("printhost_apikey", new ConfigOptionString(device_info.api_key));
+    cfg.set_key_value("printhost_ssl_ignore_revoke", new ConfigOptionBool(false));
+    cfg.set_key_value("printer_model", new ConfigOptionString(device_info.model_name));
+    ElegooLink host(&cfg);
+
+    // The values the send dialog of the Elegoo print host gives: bed type as the BedType number, switches as 0 / 1.
+    PrintHostUpload upload;
+    upload.source_path = gcode_path;
+    upload.upload_path = upload_file_name(params.project_name, source);
+    upload.post_action = PrintHostPostUploadAction::StartPrint;
+    upload.extended_info["timeLapse"]         = params.task_record_timelapse ? "1" : "0";
+    upload.extended_info["heatedBedLeveling"] = params.task_bed_leveling ? "1" : "0";
+    upload.extended_info["bedType"]           = std::to_string(static_cast<int>(params.task_bed_type == bed_type_to_gcode_string(BedType::btPC) ? BedType::btPC : BedType::btPTE));
+    upload.extended_info["slotMap"]           = slot_map_to_json(build_slot_map(params.ams_mapping2));
+
+    bool        cancelled = false;
+    std::string failure;
+    if (update_fn)
+        update_fn(PrintingStageUpload, 0, _u8L("Uploading G-code..."));
+    const bool started = host.upload(
+        std::move(upload),
+        [&](Http::Progress progress, bool& cancel) {
+            if (cancel_fn && cancel_fn()) {
+                cancelled = true;
+                cancel    = true;
+                return;
+            }
+            if (!update_fn || progress.ultotal == 0)
+                return;
+            if (progress.ulnow >= progress.ultotal)
+                update_fn(PrintingStageSending, 0, _u8L("Starting print..."));
+            else
+                update_fn(PrintingStageUpload, static_cast<int>(100 * progress.ulnow / progress.ultotal), _u8L("Uploading G-code..."));
+        },
+        [&](wxString error) { failure = error.ToStdString(); }, [](wxString, wxString) {});
+
+    if (cancelled || (cancel_fn && cancel_fn() && !started))
+        return BAMBU_NETWORK_ERR_CANCELED;
+    if (!started) {
+        BOOST_LOG_TRIVIAL(error) << "ElegooPrinterAgent: sending the print to " << device_info.dev_ip << " failed: " << failure;
+        return BAMBU_NETWORK_ERR_PRINT_LP_UPLOAD_FTP_FAILED;
+    }
+
+    if (update_fn)
+        update_fn(PrintingStageFinished, 100, _u8L("Print started"));
+    return BAMBU_NETWORK_SUCCESS;
 }
 
 std::string ElegooPrinterAgent::build_canvas_request(const std::string& request_id, std::int64_t timestamp_ms)

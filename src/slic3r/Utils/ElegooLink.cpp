@@ -880,7 +880,7 @@ namespace Slic3r {
                 if (checkResult(client, error_fn)) {
                     // send print command
                     std::this_thread::sleep_for(std::chrono::seconds(1));
-                    res = print(client, timeLapse, heatedBedLeveling, bedType, upload_filename, error_fn);
+                    res = print(client, timeLapse, heatedBedLeveling, bedType, upload_filename, error_fn, upload_data.extended("slotMap"));
                 }else{
                     res = false;
                 }
@@ -1092,12 +1092,43 @@ namespace Slic3r {
     #endif // WIN32
     }
 
+    std::string ElegooLink::build_start_print_request(const std::string& timeLapse,
+                                                      const std::string& heatedBedLeveling,
+                                                      const std::string& bedType,
+                                                      const std::string& filename,
+                                                      const std::string& uuid_string,
+                                                      const std::string& timestamp,
+                                                      const std::string& slot_map_json)
+    {
+        // The mapping is only sent when the slicer has one, so the command of a print without it is unchanged.
+        const std::string slot_map = slot_map_json.empty() ? std::string() : R"(,
+                                                "slot_map":)" + slot_map_json;
+        return R"({
+                                        "Id":"",
+                                        "Data":{
+                                            "Cmd":)"+std::to_string(ElegooLinkCommand::ELEGOO_START_PRINT)+R"(,
+                                            "Data":{
+                                                "Filename":"/local/)" + filename + R"(",
+                                                "StartLayer":0,
+                                                "Calibration_switch":)" + heatedBedLeveling + R"(,
+                                                "PrintPlatformType":)" + bedType + R"(,
+                                                "Tlp_Switch":)" + timeLapse + slot_map + R"(
+                                            },
+                                            "RequestID":")"+ uuid_string + R"(",
+                                            "MainboardID":"",
+                                            "TimeStamp":)" + timestamp + R"(,
+                                            "From":1
+                                        }
+                                    })";
+    }
+
     bool ElegooLink::print(WebSocketClient&  client,
                            std::string       timeLapse,
                            std::string       heatedBedLeveling,
                            std::string       bedType,
                            const std::string filename,
-                           ErrorFn           error_fn) const
+                           ErrorFn           error_fn,
+                           const std::string& slot_map_json) const
     {
 
         // convert bedType to 0 or 1, 0 is PTE, 1 is PC
@@ -1118,23 +1149,7 @@ namespace Slic3r {
             auto duration = now.time_since_epoch();
             auto milliseconds = std::chrono::duration_cast<std::chrono::milliseconds>(duration).count();
             std::string timestamp = std::to_string(milliseconds);     
-            std::string jsonString = R"({
-                                        "Id":"",
-                                        "Data":{
-                                            "Cmd":)"+std::to_string(ElegooLinkCommand::ELEGOO_START_PRINT)+R"(,
-                                            "Data":{
-                                                "Filename":"/local/)" + filename + R"(",
-                                                "StartLayer":0,
-                                                "Calibration_switch":)" + heatedBedLeveling + R"(,
-                                                "PrintPlatformType":)" + bedType + R"(,
-                                                "Tlp_Switch":)" + timeLapse + R"(
-                                            },
-                                            "RequestID":")"+ uuid_string + R"(",
-                                            "MainboardID":"",
-                                            "TimeStamp":)" + timestamp + R"(,
-                                            "From":1
-                                        }
-                                    })";
+            std::string jsonString = build_start_print_request(timeLapse, heatedBedLeveling, bedType, filename, uuid_string, timestamp, slot_map_json);
                     std::cout << "send: " << jsonString << std::endl;
                     BOOST_LOG_TRIVIAL(info) << "start print, param: " << jsonString;
                     client.send(jsonString);

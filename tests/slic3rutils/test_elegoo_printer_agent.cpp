@@ -3,6 +3,7 @@
 #include <string>
 #include <vector>
 
+#include "slic3r/Utils/ElegooLink.hpp"
 #include "slic3r/Utils/ElegooPrinterAgent.hpp"
 
 using namespace Slic3r;
@@ -122,6 +123,52 @@ TEST_CASE("The CANVAS status request is the SDCP command 324 with the caller's i
     CHECK(request["Data"]["RequestID"] == "abc");
     CHECK(request["Data"]["TimeStamp"] == 1700000000123);
     CHECK(request["Data"]["From"] == 1);
+}
+
+TEST_CASE("A filament without a CANVAS tray is left out of the slot map", "[ElegooPrinterAgent]")
+{
+    const auto items = ElegooPrinterAgent::build_slot_map(R"([{"ams_id":0,"slot_id":2},{"ams_id":255,"slot_id":255},{"ams_id":1,"slot_id":3}])");
+    REQUIRE(items.size() == 2);
+    CHECK(items[0].t == 0);
+    CHECK(items[0].canvas_id == 0);
+    CHECK(items[0].tray_id == 2);
+    CHECK(items[1].t == 2);
+    CHECK(items[1].canvas_id == 1);
+    CHECK(items[1].tray_id == 3);
+}
+
+TEST_CASE("An empty or unreadable mapping gives an empty slot map", "[ElegooPrinterAgent]")
+{
+    CHECK(ElegooPrinterAgent::build_slot_map("").empty());
+    CHECK(ElegooPrinterAgent::build_slot_map("not json").empty());
+    CHECK(ElegooPrinterAgent::build_slot_map("[]").empty());
+    CHECK(ElegooPrinterAgent::build_slot_map(R"([{"ams_id":254,"slot_id":254}])").empty());
+    CHECK(ElegooPrinterAgent::slot_map_to_json({}).empty());
+}
+
+TEST_CASE("The slot map is written with the keys the printer reads", "[ElegooPrinterAgent]")
+{
+    const auto list = nlohmann::json::parse(ElegooPrinterAgent::slot_map_to_json({{1, 0, 2}}));
+    REQUIRE(list.size() == 1);
+    CHECK(list[0]["t"] == 1);
+    CHECK(list[0]["canvas_id"] == 0);
+    CHECK(list[0]["tray_id"] == 2);
+}
+
+TEST_CASE("The start print command carries a slot map only when one is given", "[ElegooPrinterAgent]")
+{
+    const std::string slot_map = ElegooPrinterAgent::slot_map_to_json({{0, 0, 3}});
+
+    const auto without = nlohmann::json::parse(ElegooLink::build_start_print_request("1", "0", "0", "part.gcode", "id", "123"));
+    CHECK(without["Data"]["Cmd"] == 128);
+    CHECK(without["Data"]["Data"]["Filename"] == "/local/part.gcode");
+    CHECK(without["Data"]["Data"]["Tlp_Switch"] == 1);
+    CHECK_FALSE(without["Data"]["Data"].contains("slot_map"));
+
+    const auto with = nlohmann::json::parse(ElegooLink::build_start_print_request("1", "0", "0", "part.gcode", "id", "123", slot_map));
+    REQUIRE(with["Data"]["Data"].contains("slot_map"));
+    CHECK(with["Data"]["Data"]["slot_map"][0]["tray_id"] == 3);
+    CHECK(with["Data"]["Data"]["Filename"] == "/local/part.gcode");
 }
 
 TEST_CASE("The flat slot index and the supported models follow the CC1 layout", "[ElegooPrinterAgent]")
