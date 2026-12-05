@@ -44,6 +44,7 @@
 #include "mcp_test_utils.hpp"
 #include "test_utils.hpp"
 
+#include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
 #include <BRep_Tool.hxx>
 #include <GeomAbs_SurfaceType.hxx>
@@ -378,7 +379,7 @@ TEST_CASE("every block has a silent function and every silent function a block",
         CHECK(functions.insert(id).second);
         CHECK(run != nullptr);
     }
-    CHECK(blocks.size() == 83);
+    CHECK(blocks.size() == 90);
     CHECK(blocks == functions);
 }
 
@@ -1185,7 +1186,7 @@ TEST_CASE("a CAD param whose default is null takes null, which its function read
     // The params with a null default that admit null, sketch_draw's twenty-seven fields of its shapes, sketch_mirror's
     // axis, sketch_project's and sketch_insert_svg's plane, sketch_text's height, design_select's eight and body_place's
     // move, rotate and face among them.
-    CHECK(admitting == 84);
+    CHECK(admitting == 85);
 }
 
 TEST_CASE("a CAD command takes the names its function also reads", "[Mcp][CAD]")
@@ -1658,7 +1659,7 @@ TEST_CASE("the Design commands are the design's, under its headings", "[Mcp][CAD
     const std::map<std::string, std::set<std::string>> design = {
         {"Document",
          {"design_new", "design_describe", "design_import_step", "design_import_mesh", "design_export_step", "design_commit_to_plate", "design_set_variable",
-          "design_select", "design_confirm_tool", "design_cancel_tool"}},
+          "design_select", "design_confirm_tool", "design_cancel_tool", "design_sheet_rule"}},
         {"Sketch",
          {"sketch_create", "sketch_finish", "sketch_cancel", "sketch_describe", "sketch_validate", "sketch_select", "sketch_edit", "sketch_draw",
           "sketch_text", "sketch_insert_svg", "sketch_mirror", "sketch_pattern", "sketch_project", "sketch_dimension",
@@ -1667,7 +1668,8 @@ TEST_CASE("the Design commands are the design's, under its headings", "[Mcp][CAD
           "sketch_constrain", "sketch_list_constraints", "sketch_delete_constraint"}},
         {"Solid",
          {"solid_extrude", "solid_revolve", "solid_sweep", "solid_loft", "solid_rib", "solid_hole", "solid_thread", "solid_thicken", "solid_pattern", "solid_mirror", "solid_fillet", "solid_chamfer",
-          "solid_shell", "solid_draft", "solid_delete_face", "solid_boolean", "solid_split", "solid_align", "solid_list_align_types"}},
+          "solid_shell", "solid_draft", "solid_delete_face", "solid_boolean", "solid_split", "solid_align", "solid_list_align_types",
+          "solid_sheet_base", "solid_sheet_flange", "solid_sheet_contour", "solid_sheet_hem", "solid_sheet_unfold", "solid_sheet_refold"}},
         {"Surface", {"surface_extrude", "surface_revolve", "surface_loft", "surface_patch", "surface_offset"}},
         {"Construct", {"construct_plane", "construct_axis", "construct_coordinate_system", "construct_helix"}},
         {"Inspect", {"design_measure", "design_interference", "body_describe", "body_mass_properties", "body_section", "body_compare"}},
@@ -1975,7 +1977,7 @@ TEST_CASE("every example passes its command's schema", "[Mcp][CAD]")
     // filament_install and filament_uninstall, Part 5c's preferences_set, Part 5d's plugin_list, plugin_enable,
     // plugin_reload and plugin_uninstall, the seven gizmo commands, and the six printing commands (print_start,
     // printer_test_host, printer_status, print_pause, print_resume and print_stop).
-    CHECK(described == 116);
+    CHECK(described == 123);
 }
 
 TEST_CASE("an example's argument goes by a name its command takes", "[Mcp][CAD]")
@@ -6250,4 +6252,144 @@ TEST_CASE("the rows for the sketch's shapes, edit ops and constraints", "[Mcp][C
         INFO(d.dump());
         CHECK(std::find(geometric.begin(), geometric.end(), d) == geometric.end());
     }
+}
+
+namespace {
+
+// A closed a x b rectangle from the origin on XY.
+int sheet_rect(CadDocument& doc, double a, double b)
+{
+    return doc.add_sketch_entities({line(0, 0, a, 0), line(a, 0, a, b), line(a, b, 0, b), line(0, b, 0, 0)}, SketchPlane::XY(), "Sketch");
+}
+
+// The edge of body 0 whose middle is `p`.
+int edge_mid_at(const CadDocument& doc, const Vec3d& p)
+{
+    for (int i = 0;; ++i) {
+        const TopoDS_Edge e = GeometryEngine::edge_by_index(doc.bodies.at(0).shape, i);
+        if (e.IsNull())
+            break;
+        BRepAdaptor_Curve c(e);
+        const gp_Pnt      m = c.Value(0.5 * (c.FirstParameter() + c.LastParameter()));
+        if ((Vec3d(m.X(), m.Y(), m.Z()) - p).norm() < 1e-6)
+            return i;
+    }
+    FAIL("no edge with its middle at " << p.transpose());
+    return -1;
+}
+
+// Adds sheet-metal command `command` to the design, rebuilds, and says what the rebuild said ("" when it built).
+std::string sheet(CadDocument& doc, const char* command, const json& params)
+{
+    GUI::Mcp::cad_sheet(doc, command, params)(command);
+    return doc.recompute() ? std::string() : doc.error;
+}
+
+double volume_of(const CadDocument& doc) { return doc.body_mass_properties(0).volume; }
+
+} // namespace
+
+TEST_CASE("the sheet-metal commands build the card's features, with the closed-form volumes", "[Mcp][CAD]")
+{
+    CadDocument doc;
+    const int   sk = sheet_rect(doc, 100, 60);
+    CHECK(sheet(doc, "solid_sheet_base", {{"sketch", sk}}) == "");
+    CHECK(doc.features.back().type == CadFeatureType::SmBase);
+    CHECK_THAT(volume_of(doc), WithinAbs(15000.0, 1e-3));
+    CHECK_THAT(doc.body_mass_properties(0).surface_area, WithinAbs(12800.0, 1e-3));
+
+    CadDocument flat = doc;
+    CHECK_THAT(sheet(flat, "solid_sheet_unfold", json::object()), ContainsSubstring("the body has no bends"));
+
+    CadDocument four = doc;
+    const json  tops = json::array({edge_mid_at(four, {50, 0, 2.5}), edge_mid_at(four, {50, 60, 2.5}), edge_mid_at(four, {0, 30, 2.5}),
+                                    edge_mid_at(four, {100, 30, 2.5})});
+    CHECK(sheet(four, "solid_sheet_flange", {{"edges", tops}, {"height", 25}}) == "");
+    CHECK_THAT(volume_of(four), WithinAbs(29666.2336, 1e-3));
+
+    CadDocument low = doc;
+    CHECK_THAT(sheet(low, "solid_sheet_flange", {{"edges", edge_mid_at(low, {50, 0, 2.5})}, {"height", 4}}),
+               ContainsSubstring("the flange height must be more than the bend setback"));
+
+    CHECK(sheet(doc, "solid_sheet_flange", {{"edges", edge_mid_at(doc, {50, 0, 2.5})}, {"height", 20}, {"angle", 90}}) == "");
+    CHECK(doc.features.back().type == CadFeatureType::SmEdgeFlange);
+    CHECK_THAT(volume_of(doc), WithinAbs(18972.6216, 1e-3));
+    CHECK_THAT(doc.body_mass_properties(0).surface_area, WithinAbs(16057.5497, 1e-3));
+
+    CadDocument hem = doc;
+    CHECK(sheet(hem, "solid_sheet_hem", {{"edges", edge_mid_at(hem, {50, 0, 20})}, {"length", 8}}) == "");
+    CHECK(hem.features.back().type == CadFeatureType::SmHem);
+    CHECK_THAT(volume_of(hem), WithinAbs(21334.7233, 1e-3));
+    CadDocument short_hem = doc;
+    CHECK_THAT(sheet(short_hem, "solid_sheet_hem", {{"edges", edge_mid_at(short_hem, {50, 0, 20})}, {"length", 2}}),
+               ContainsSubstring("the hem is too short for its fold"));
+
+    CHECK(sheet(doc, "solid_sheet_unfold", json::object()) == "");
+    const int unfold = int(doc.features.size()) - 1;
+    CHECK(doc.features.back().type == CadFeatureType::SmUnfold);
+    CHECK_THAT(volume_of(doc), WithinAbs(18913.7167, 1e-3));
+    CHECK_THAT(failure([&] { GUI::Mcp::cad_sheet(doc, "solid_sheet_refold", {{"unfold", 0}}); }),
+               ContainsSubstring("needs 'unfold': the index of an Unfold feature"));
+    CHECK(sheet(doc, "solid_sheet_refold", {{"unfold", unfold}}) == "");
+    CHECK(doc.features.back().type == CadFeatureType::SmRefold);
+    CHECK_THAT(volume_of(doc), WithinAbs(18972.6216, 1e-3));
+}
+
+TEST_CASE("the sheet rule drives the features after it, and a contour flange follows its lines", "[Mcp][CAD]")
+{
+    CadDocument doc;
+    CHECK(sheet(doc, "design_sheet_rule", {{"thickness", 1.5}, {"bend_radius", 3}, {"k_factor", 0.33}}) == "");
+    CHECK(doc.features.back().type == CadFeatureType::SmRule);
+    CHECK(doc.bodies.empty());
+    CHECK(sheet(doc, "solid_sheet_base", {{"sketch", sheet_rect(doc, 80, 50)}}) == "");
+    const json edges = json::array({edge_mid_at(doc, {40, 0, 1.5}), edge_mid_at(doc, {40, 50, 1.5})});
+    CHECK(sheet(doc, "solid_sheet_flange", {{"edges", edges}, {"height", 20}}) == "");
+    CHECK_THAT(volume_of(doc), WithinAbs(10053.7167, 1e-3));
+
+    // feature_edit's fields reach a rule's values, and what follows is rebuilt.
+    CadDocument plate;
+    CHECK(sheet(plate, "design_sheet_rule", json::object()) == "");
+    CHECK(sheet(plate, "solid_sheet_base", {{"sketch", sheet_rect(plate, 100, 60)}}) == "");
+    CHECK_THAT(volume_of(plate), WithinAbs(15000.0, 1e-3));
+    GUI::Mcp::cad_apply_feature_fields(plate.features.front(), {{"sm_thickness", 3}});
+    REQUIRE(plate.recompute());
+    CHECK_THAT(volume_of(plate), WithinAbs(18000.0, 1e-3));
+
+    // On XZ the sketch's -y is the world's +z.
+    CadDocument bent;
+    const int   sk = bent.add_sketch_entities({line(0, 0, 40, 0), line(40, 0, 40, -30), line(40, -30, 70, -30)}, SketchPlane::XZ(), "Sketch");
+    CHECK(sheet(bent, "solid_sheet_contour", {{"sketch", sk}, {"width", 50}}) == "");
+    CHECK(bent.features.back().type == CadFeatureType::SmContourFlange);
+    CHECK_THAT(volume_of(bent), WithinAbs(12097.6216, 1e-3));
+    CadDocument twisted;
+    const int   tiny = twisted.add_sketch_entities({line(0, 0, 2, 0), line(2, 0, 2, -30)}, SketchPlane::XZ(), "Sketch");
+    CHECK_THAT(sheet(twisted, "solid_sheet_contour", {{"sketch", tiny}, {"width", 50}}),
+               ContainsSubstring("a contour line is too short for its bends"));
+}
+
+TEST_CASE("a sheet-metal call wrong in itself is refused before the design changes", "[Mcp][CAD]")
+{
+    CadDocument empty;
+    CHECK(failure_code([&] { GUI::Mcp::cad_sheet(empty, "solid_sheet_flange", {{"edges", 0}}); }) == "precondition");
+    CHECK(failure_code([&] { GUI::Mcp::cad_sheet(empty, "solid_sheet_hem", {{"edges", 0}}); }) == "precondition");
+    CHECK(failure_code([&] { GUI::Mcp::cad_sheet(empty, "solid_sheet_unfold", json::object()); }) == "precondition");
+
+    CadDocument doc;
+    const int   sk = sheet_rect(doc, 100, 60);
+    CHECK(sheet(doc, "solid_sheet_base", {{"sketch", sk}}) == "");
+    const std::size_t features = doc.features.size();
+    for (const auto& [command, params] : std::vector<std::pair<std::string, json>>{
+             {"design_sheet_rule", {{"thickness", 0}}},
+             {"design_sheet_rule", {{"k_factor", 1.5}}},
+             {"solid_sheet_base", json::object()},
+             {"solid_sheet_contour", json::object()},
+             {"solid_sheet_flange", {{"edges", 0}, {"angle", 171}}},
+             {"solid_sheet_flange", {{"edges", 0}, {"height", 0}}},
+             {"solid_sheet_hem", {{"edges", json::array({0, 1})}}},
+             {"solid_sheet_unfold", {{"body", 7}}},
+             {"solid_sheet_refold", json::object()}}) {
+        INFO(command << " " << params.dump());
+        CHECK(failure_code([&] { GUI::Mcp::cad_sheet(doc, command, params); }) == "invalid_argument");
+    }
+    CHECK(doc.features.size() == features);
 }

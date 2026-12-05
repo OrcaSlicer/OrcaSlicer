@@ -439,4 +439,10 @@ std::function<int(const std::string& name)> cad_pattern(CadDocument& doc, const 
 std::function<int(const std::string& name)> cad_align(CadDocument& doc, const nlohmann::json& params);
 std::function<int(const std::string& name)> cad_dressup(CadDocument& doc, const nlohmann::json& params, bool chamfer);
 
+// The sheet-metal commands, one per `command`: design_sheet_rule (the sheet rule the sheet features bend by),
+// solid_sheet_base and solid_sheet_contour (a flange from a committed sketch), solid_sheet_flange (an edge flange on
+// picked edges), solid_sheet_hem (a hem on one edge), solid_sheet_unfold and solid_sheet_refold. Like cad_dressup()
+// it checks every argument and returns the call that adds the feature, without rebuilding. Throws std::runtime_error.
+std::function<int(const std::string& name)> cad_sheet(CadDocument& doc, const std::string& command, const nlohmann::json& params);
+
 }}} // namespace Slic3r::GUI::Mcp

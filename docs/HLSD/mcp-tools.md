@@ -1124,6 +1124,7 @@ every argument, its default and its range are in the command's schema.
 | `design_export_step` | Write every body to a STEP file, at its placement | `path`, `overwrite` |
 | `design_commit_to_plate` | Send the visible bodies (a lone body even when hidden) to Prepare at their placement, in one Prepare undo step, and show Prepare | `mode`: assembly, bodies (left out, the Commit button's mode); `replace` |
 | `design_set_variable` | Set a design variable to an expression, or remove it | `name`, `expr` |
+| `design_sheet_rule` | Set the sheet rule for the sheet-metal features made after it | `thickness`, `bend_radius`, `k_factor`, `hem_gap` |
 | `design_select` | Select a body, a face, edges, a vertex, a reference plane, a sketch's loop or a feature by id, as a click selects it, for the menu-item forms to act on | one of: `body`; `body` with `face`, `edges` or `vertex`; `plane`; `sketch` with `loop`; `feature`; nothing, which clears |
 | `design_confirm_tool` | Confirm what is open, as its Confirm button and Enter do |  |
 | `design_cancel_tool` | Cancel what is open, as its Cancel button does |  |
@@ -1206,6 +1207,12 @@ every argument, its default and its range are in the command's schema.
 | `solid_delete_face` | Remove faces and heal the gap | `body`, `faces` |
 | `solid_boolean` | Join two bodies, cut one from the other, or keep their overlap | `operation`: join, cut, intersect, required in a call that runs; `target`, `tool`, `keep_tool` |
 | `solid_split` | Split a body with a plane, or along the plane of a face | `plane`, `offset`, `flip`; or `face`; `keep_upper`, `keep_lower` |
+| `solid_sheet_base` | A flat plate of the sheet thickness from a closed sketch, as a new body | `sketch`, `flip` |
+| `solid_sheet_flange` | Bend a flange up from end edges of a sheet body | `edges`, `height`, `angle`, `flip`, `body` |
+| `solid_sheet_contour` | A bent sheet from an open chain of lines, as a new body | `sketch`, `width`, `flip` |
+| `solid_sheet_hem` | Fold a hem back along one end edge | `edges`, `length`, `body` |
+| `solid_sheet_unfold` | Unfold a sheet body into its flat pattern | `body` |
+| `solid_sheet_refold` | Fold an unfolded body back, with the cuts made while flat | `unfold`, `body` |
 | `solid_align` | Move one body so its coordinate system lines up with another's; the two stay separate bodies | `type`: fastened, planar, revolute, slider, cylindrical; `cs_a`, `cs_b`, `offset`, `angle`, `flip` |
 | `solid_list_align_types` | Which `solid_align` types fit a pair of coordinate systems, and why each other one does not | `cs_a`, `cs_b` |
 
@@ -1431,8 +1438,8 @@ and replays the same rejection: `body_transform`, `solid_boolean`, `construct_ax
 carry no `"ok": true` and no empty `"error"`, which would say nothing more. Each says so in its description, and
 for some `ok: false` means more (`sketch_finish` of a re-opened sketch that was not replaced). `solid_extrude`,
 `solid_revolve`, `solid_sweep`, `solid_loft`, `solid_hole`, `solid_thread`, `solid_split`, `solid_fillet`,
-`solid_chamfer`, `solid_thicken`, `solid_pattern`, `solid_align` and `sketch_draw` fail as errors, so none of them
-fails two ways depending on its arguments.
+`solid_chamfer`, `solid_thicken`, `solid_pattern`, `solid_align`, `sketch_draw`, `design_sheet_rule` and the
+`solid_sheet_` commands fail as errors, so none of them fails two ways depending on its arguments.
 
 ### When a call opens a tool
 
@@ -1492,6 +1499,13 @@ opens that item's tool for a person, as a pick of the item does; any other call 
 | `solid_thread` | model | Thread `{}` |
 | `solid_shell` | model | Shell `{}` |
 | `solid_split` | model | Cut `{}` |
+| `solid_sheet_base` | model | Base flange `{}` |
+| `solid_sheet_flange` | model | Edge flange `{}` |
+| `solid_sheet_contour` | model | Contour flange `{}` |
+| `solid_sheet_hem` | model | Hem `{}` |
+| `solid_sheet_unfold` | model | Unfold `{}` |
+| `solid_sheet_refold` | model | Refold `{}` |
+| `design_sheet_rule` | model | Sheet rule `{}` |
 | `solid_fillet` | model | Fillet `{}` |
 | `solid_chamfer` | model | Chamfer `{}` |
 | `solid_draft` | model | Draft `{}` |

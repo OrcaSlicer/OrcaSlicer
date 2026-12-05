@@ -446,6 +446,46 @@ screenshots unchecked, slow_build has no time bound, and the examples only run.
 
 **Strength:** Strong — the running-job bookkeeping, the failure text and the replayed result are each checked exactly.
 
+## `test_cad_sheet_metal`
+`test_cad_sheet_metal.py` · Python
+
+**Tests:** The seven sheet-metal commands, `design_sheet_rule` and `solid_sheet_{base,flange,contour,hem,unfold,refold}`: the body each builds against closed forms, that the rule drives the features after it, that a flat pattern's cut is carried back into the folded part, and each refusal with the design left as it was.
+
+**Starts from:** `start(client)` on the Generic Klipper Printer, `reset_switches()`, `exact_numbers`. Each part makes its own `project_new` and `design_new`. O is `modeling_origin`; every position is written from O. B(a, b) is a sketch on XY with a rectangle from (0, 0) to (a, b), then `solid_sheet_base`. E(y, z) is the edge `body_describe` lists as a line from (0, y, z) to (a, y, z); it is picked by its ends, never by a written id. A call with no other argument passes `silent` true, since with none it opens the card for a person.
+
+**Leaves:** the last part's design unsaved; `sheet.3mf` in the recent projects, in the test's temporary folder.
+
+**Decides by:** Exits 1 when any check fails. "State" is `design_describe` (feature types, body count, `undo_depth`) with `body_mass_properties` (volume, area, centre of mass) and the body's bbox. Volumes and areas within 1e-3, positions within 1e-4. Each command that succeeds raises `undo_depth` by exactly 1.
+
+- Default rule: t 2.5, R = t, K 0.44, hem gap 0.01. The setback of a bend is (R + t)·tan(angle/2), 5 at 90°.
+- base: B(100, 60). Volume 15000, area 12800, centre (50, 30, 1.25), bbox (0, 0, 0) to (100, 60, 2.5). With `flip` in a new design: the same volume, bbox z -2.5 to 0.
+- flange: B(100, 60), then `solid_sheet_flange {edges: E(0, 2.5), height: 20, angle: 90}`. Volume 18972.6216, area 16057.5497, centre (50, 23.9967, 3.5725), bbox (0, 0, 0) to (100, 60, 20), one body. `undo` gives the base again (15000); `redo` gives 18972.6216.
+  - 45°, height 15, new design: volume 18450.7769, area 15629.6370.
+  - `flip`, new design, edge E(0, 2.5): volume 18972.6216, bbox z -17.5 to 2.5.
+  - Four top edges of a 100 x 60 base in one call, height 25: volume 29666.2336, area 24980.0859, bbox (0, 0, 0) to (100, 60, 25), one body.
+  - Refused: `height: 4` on a fresh B(100, 60), `rebuild_failed`, "the flange height must be more than the bend setback"; `angle: 171`, `invalid_argument`. After each: volume 15000, the features and `undo_depth` as before.
+- contour: a sketch on XZ, lines (0, 0), (40, 0), (40, -30), (70, -30) (sketch -y is world +Z). `solid_sheet_contour {sketch, width: 50}`: volume 12097.6216, area 10412.0021, bbox (0, 0, 0) to (70, 50, 32.5).
+  - Refused: the lines (0, 0), (2, 0), (2, -30): "a contour line is too short for its bends"; the design has the sketch and no body.
+- hem: the flange part at height 20, then `solid_sheet_hem {edges: E(0, 20), length: 8}`. Volume 21334.7233, area 17994.4731, bbox top z 22.51, centre (50, 21.6988, 5.2641).
+  - Refused: `length: 2` on the same flange part, "the hem is too short for its fold"; volume stays 18972.6216.
+- rule: new design, `design_sheet_rule {thickness: 1.5, bend_radius: 3, k_factor: 0.33}`: one feature, no body. Then B(80, 50) and two flanges of 20 on E(0, 1.5) and E(50, 1.5) in one call: volume 10053.7167, area 13896.2985, bbox (0, 0, 0) to (80, 50, 20).
+  - A rule drives only the features after it: B(100, 60), then a rule of thickness 1 leaves the volume 15000; a second base from a sketch of 100 x 60 after it has volume 6000.
+  - `feature_edit` of the rule's `sm_thickness` rebuilds what follows it: new design, rule t 2.5, B(100, 60) = 15000, edit to 3 gives 18000.
+  - Refused: `thickness: 0` and `k_factor: 1.5`, each `invalid_argument`; feature list unchanged.
+- unfold: the flange part, `solid_sheet_unfold {silent: true}`. A bend becomes a strip of angle·(R + K·t) = 5.654867. Volume 18913.7167, bbox (0, -15.654867, 0) to (100, 60, 2.5), area 16009.2477, one body.
+  - Refused: on a fresh B(100, 60), "the body has no bends"; volume 15000.
+- refold, nothing cut: after that unfold, `solid_sheet_refold {unfold: <its index>}`: volume 18972.6216, area 16057.5497, bbox (0, 0, 0) to (100, 60, 20).
+  - With a cut: B(80, 50), flanges of 20 on E(0, 2.5) and E(50, 2.5), unfold, then a sketch on XY with the rectangle x 35 to 45, y -12 to 10 and `solid_extrude {operation: "cut", end: "through_all"}`, then refold. Volume 15800.3040, area 13610.3262, bbox (0, 0, 0) to (80, 50, 20), centre (40, 25.7743, 5.5311).
+  - Refused: `unfold: 0` (a Sketch feature), `invalid_argument`, "needs 'unfold': the index of an Unfold feature"; volume unchanged.
+- file: the rule part (10053.7167) is saved as `sheet.3mf`, then `project_new`, `project_open`: the same feature types, volume 10053.7167.
+
+**Not checked:**
+- The flat pattern's outline: only its volume, area and bbox.
+- Contour `flip`, hem on a flipped flange, corners of flanges at other than 90°.
+- Cuts made while flat that do not run along or across a bend.
+
+**Strength:** Strong: every body is held to a closed form, and every command has a refusal with its state read back.
+
 ## `test_cad_commands`
 `test_cad_commands.py` · Python
 

@@ -341,6 +341,40 @@ json feature_card(const CadFeature& f)
     case T::SurfaceFill:
         ref("sketch_ref", f.sketch_ref);
         break;
+    case T::SmRule:
+        num("sm_thickness", f.sm_thickness, 0.001, 1000);
+        num("sm_radius", f.sm_radius, -1, 1000);
+        num("sm_k", f.sm_k, 0, 1);
+        num("sm_gap", f.sm_gap, 0, 100);
+        break;
+    case T::SmBase:
+        edit("flip", f.flip);
+        ref("sketch_ref", f.sketch_ref);
+        break;
+    case T::SmEdgeFlange:
+        num("distance", f.distance, 0.001, 100000);
+        num("sm_angle", f.sm_angle, 0.001, 170);
+        edit("flip", f.flip);
+        ref("edges", f.dressup_edge_ids());
+        ref("target_body", f.target_body);
+        break;
+    case T::SmContourFlange:
+        num("distance", f.distance, 0.001, 100000);
+        edit("flip", f.flip);
+        ref("sketch_ref", f.sketch_ref);
+        break;
+    case T::SmHem:
+        num("distance", f.distance, 0.001, 100000);
+        ref("edges", f.dressup_edge_ids());
+        ref("target_body", f.target_body);
+        break;
+    case T::SmUnfold:
+        ref("target_body", f.target_body);
+        break;
+    case T::SmRefold:
+        show("sm_ref", f.sm_ref);
+        ref("target_body", f.target_body);
+        break;
     case T::Import:
         break;
     }

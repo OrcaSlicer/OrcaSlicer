@@ -1686,8 +1686,98 @@ static const DesignTool kDesignTools[] = {
      "s\":[{\"tool\":\"solid_extrude\",\"args\":{\"distance\":10,\"height\":20,\"width\":30}},{\"tool\":\"body_describ"
      "e\",\"args\":{\"at_extreme\":\"-y\",\"body\":0}},{\"tool\":\"body_place\",\"args\":{\"body\":0,\"face\":0,\"generati"
      "on\":{\"from_call\":1,\"key\":\"generation\"}}}]}],\"ids\":true}", nullptr, nullptr, "Bodies", false, nullptr},
+    {"solid_sheet_base", L_CONTEXT("Base flange", "Design"), -1, nullptr, nullptr, nullptr, 0x00000000u, 0, 0, false, false, nullptr, nullptr, nullptr, false, CadAccess::Change, false,
+     "{\"summary\":\"Make a base flange: a flat plate of the sheet thickness from a closed sketch, as a n"
+     "ew body.\",\"details\":\"The plate grows from the sketch plane along its normal, or the other way wi"
+     "th flip. Thickness, bend radius and K factor come from the sheet rule in force (design_sheet_rul"
+     "e). Reply: feature_index, bodies.\",\"params\":[{\"name\":\"sketch\",\"type\":\"integer\",\"description\":\"a "
+     "committed sketch with a closed profile (sketch_finish's sketch_index)\"},{\"name\":\"flip\",\"type\":\"b"
+     "oolean\",\"default\":false,\"description\":\"grow against the sketch plane's normal\"}],\"examples\":[{\"t"
+     "itle\":\"A 40 x 20 mm sheet plate\",\"calls\":[{\"tool\":\"sketch_create\",\"args\":{\"plane\":\"XY\"}},{\"tool\""
+     ":\"sketch_draw\",\"args\":{\"type\":\"rectangle_2_point\",\"p0\":[0,0],\"p1\":[40,20]}},{\"tool\":\"sketch_fini"
+     "sh\",\"args\":{}},{\"tool\":\"solid_sheet_base\",\"args\":{\"sketch\":0}}]}],\"ids\":false}", nullptr, nullptr, "Solid", false, nullptr},
+    {"solid_sheet_flange", L_CONTEXT("Edge flange", "Design"), -1, nullptr, nullptr, nullptr, 0x00000000u, 0, 0, false, false, nullptr, nullptr, nullptr, false, CadAccess::Change, false,
+     "{\"summary\":\"Bend a flange up from end edges of a sheet body (edge ids from body_describe).\",\"det"
+     "ails\":\"height is measured along the outer face and must exceed the bend setback, (radius + thick"
+     "ness) x tan(angle / 2). Several edges make one feature, with the corners of 90 degree flanges cl"
+     "osed. Thickness, bend radius and K factor come from the sheet rule in force (design_sheet_rule)."
+     " Reply: feature_index, bodies.\",\"params\":[{\"name\":\"edges\",\"type\":\"integer|array\",\"description\":\""
+     "one end edge id, or an array of ids flanged together in one feature\"},{\"name\":\"height\",\"type\":\"n"
+     "umber\",\"unit\":\"mm\",\"default\":20,\"min\":0.001,\"max\":100000,\"description\":\"flange height along its "
+     "outer face\"},{\"name\":\"angle\",\"type\":\"number\",\"unit\":\"deg\",\"default\":90,\"min\":0.001,\"max\":170,\"de"
+     "scription\":\"bend angle\"},{\"name\":\"flip\",\"type\":\"boolean\",\"default\":false,\"description\":\"bend to "
+     "the other side of the sheet\"},{\"name\":\"body\",\"type\":\"integer\",\"default\":-1,\"description\":\"the sh"
+     "eet body; omit for the last body\"}],\"examples\":[{\"title\":\"A 15 mm flange on one end of a plate\","
+     "\"calls\":[{\"tool\":\"sketch_create\",\"args\":{\"plane\":\"XY\"}},{\"tool\":\"sketch_draw\",\"args\":{\"type\":\"re"
+     "ctangle_2_point\",\"p0\":[0,0],\"p1\":[40,20]}},{\"tool\":\"sketch_finish\",\"args\":{}},{\"tool\":\"solid_she"
+     "et_base\",\"args\":{\"sketch\":0}},{\"tool\":\"body_describe\",\"args\":{\"body\":0}},{\"tool\":\"solid_sheet_fl"
+     "ange\",\"args\":{\"edges\":3,\"height\":15,\"generation\":{\"from_call\":4,\"key\":\"generation\"}}}]}],\"ids\":t"
+     "rue}", nullptr, nullptr, "Solid", false, nullptr},
+    {"solid_sheet_contour", L_CONTEXT("Contour flange", "Design"), -1, nullptr, nullptr, nullptr, 0x00000000u, 0, 0, false, false, nullptr, nullptr, nullptr, false, CadAccess::Change, false,
+     "{\"summary\":\"Make a contour flange: a bent sheet from an open chain of sketch lines, as a new bod"
+     "y.\",\"details\":\"Every corner of the chain becomes a bend; each line must be longer than its bends"
+     " take. flip puts the thickness on the other side of the lines. Thickness, bend radius and K fact"
+     "or come from the sheet rule in force (design_sheet_rule). Reply: feature_index, bodies.\",\"params"
+     "\":[{\"name\":\"sketch\",\"type\":\"integer\",\"description\":\"a committed sketch holding one open chain of"
+     " lines\"},{\"name\":\"width\",\"type\":\"number\",\"unit\":\"mm\",\"default\":20,\"min\":0.001,\"max\":100000,\"desc"
+     "ription\":\"how far the profile is extruded from the sketch plane\"},{\"name\":\"flip\",\"type\":\"boolean"
+     "\",\"default\":false,\"description\":\"put the thickness on the other side of the lines\"}],\"examples\":"
+     "[{\"title\":\"An L-shaped bent sheet 25 mm wide\",\"calls\":[{\"tool\":\"sketch_create\",\"args\":{\"plane\":\""
+     "XZ\"}},{\"tool\":\"sketch_draw\",\"args\":{\"entities\":[{\"type\":\"line\",\"p0\":[0,0],\"p1\":[40,0]},{\"type\":\""
+     "line\",\"p0\":[40,0],\"p1\":[40,-30]}]}},{\"tool\":\"sketch_finish\",\"args\":{}},{\"tool\":\"solid_sheet_cont"
+     "our\",\"args\":{\"sketch\":0,\"width\":25}}]}],\"ids\":false}", nullptr, nullptr, "Solid", false, nullptr},
+    {"solid_sheet_hem", L_CONTEXT("Hem", "Design"), -1, nullptr, nullptr, nullptr, 0x00000000u, 0, 0, false, false, nullptr, nullptr, nullptr, false, CadAccess::Change, false,
+     "{\"summary\":\"Fold a hem back along one end edge of a sheet body (edge id from body_describe).\",\"d"
+     "etails\":\"The sheet folds back on itself leaving the rule's hem gap; length must exceed the fold'"
+     "s outer radius. Thickness, bend radius and K factor come from the sheet rule in force (design_sh"
+     "eet_rule). Reply: feature_index, bodies.\",\"params\":[{\"name\":\"edges\",\"type\":\"integer|array\",\"desc"
+     "ription\":\"the one end edge to hem, an id or an array holding it\"},{\"name\":\"length\",\"type\":\"numbe"
+     "r\",\"unit\":\"mm\",\"default\":8,\"min\":0.001,\"max\":100000,\"description\":\"hem length\"},{\"name\":\"body\",\""
+     "type\":\"integer\",\"default\":-1,\"description\":\"the sheet body; omit for the last body\"}],\"examples\""
+     ":[{\"title\":\"A 5 mm hem on a flange's top edge\",\"calls\":[{\"tool\":\"sketch_create\",\"args\":{\"plane\":"
+     "\"XY\"}},{\"tool\":\"sketch_draw\",\"args\":{\"type\":\"rectangle_2_point\",\"p0\":[0,0],\"p1\":[40,20]}},{\"tool"
+     "\":\"sketch_finish\",\"args\":{}},{\"tool\":\"solid_sheet_base\",\"args\":{\"sketch\":0}},{\"tool\":\"body_descr"
+     "ibe\",\"args\":{\"body\":0}},{\"tool\":\"solid_sheet_flange\",\"args\":{\"edges\":3,\"height\":15,\"generation\":"
+     "{\"from_call\":4,\"key\":\"generation\"}}},{\"tool\":\"body_describe\",\"args\":{\"body\":0}},{\"tool\":\"solid_s"
+     "heet_hem\",\"args\":{\"edges\":1,\"length\":5,\"generation\":{\"from_call\":6,\"key\":\"generation\"}}}]}],\"ids"
+     "\":true}", nullptr, nullptr, "Solid", false, nullptr},
+    {"solid_sheet_unfold", L_CONTEXT("Unfold", "Design"), -1, nullptr, nullptr, nullptr, 0x00000000u, 0, 0, false, false, nullptr, nullptr, nullptr, false, CadAccess::Change, false,
+     "{\"summary\":\"Unfold a sheet body into its flat pattern.\",\"details\":\"Each bend becomes a strip of "
+     "angle x (radius + K factor x thickness); cuts made while flat are carried back by solid_sheet_re"
+     "fold. A body with no bends is refused. Called with silent true when no other argument is given. "
+     "Reply: feature_index, bodies.\",\"params\":[{\"name\":\"body\",\"type\":\"integer\",\"default\":-1,\"descripti"
+     "on\":\"the sheet body; omit for the last body\"}],\"examples\":[{\"title\":\"The flat pattern of a flang"
+     "ed plate\",\"calls\":[{\"tool\":\"sketch_create\",\"args\":{\"plane\":\"XY\"}},{\"tool\":\"sketch_draw\",\"args\":{"
+     "\"type\":\"rectangle_2_point\",\"p0\":[0,0],\"p1\":[40,20]}},{\"tool\":\"sketch_finish\",\"args\":{}},{\"tool\":"
+     "\"solid_sheet_base\",\"args\":{\"sketch\":0}},{\"tool\":\"body_describe\",\"args\":{\"body\":0}},{\"tool\":\"soli"
+     "d_sheet_flange\",\"args\":{\"edges\":3,\"height\":15,\"generation\":{\"from_call\":4,\"key\":\"generation\"}}},"
+     "{\"tool\":\"solid_sheet_unfold\",\"args\":{\"body\":0}}]}],\"ids\":false}", nullptr, nullptr, "Solid", false, nullptr},
+    {"solid_sheet_refold", L_CONTEXT("Refold", "Design"), -1, nullptr, nullptr, nullptr, 0x00000000u, 0, 0, false, false, nullptr, nullptr, nullptr, false, CadAccess::Change, false,
+     "{\"summary\":\"Fold an unfolded sheet body back, with the cuts made while it was flat.\",\"details\":\""
+     "unfold names the Unfold feature to reverse (design_describe's features[].index). Reply: feature_"
+     "index, bodies.\",\"params\":[{\"name\":\"unfold\",\"type\":\"integer\",\"description\":\"the feature index of "
+     "the Unfold to fold back\"},{\"name\":\"body\",\"type\":\"integer\",\"default\":-1,\"description\":\"the sheet "
+     "body; omit for the last body\"}],\"examples\":[{\"title\":\"A flat pattern folded back\",\"calls\":[{\"too"
+     "l\":\"sketch_create\",\"args\":{\"plane\":\"XY\"}},{\"tool\":\"sketch_draw\",\"args\":{\"type\":\"rectangle_2_poin"
+     "t\",\"p0\":[0,0],\"p1\":[40,20]}},{\"tool\":\"sketch_finish\",\"args\":{}},{\"tool\":\"solid_sheet_base\",\"args"
+     "\":{\"sketch\":0}},{\"tool\":\"body_describe\",\"args\":{\"body\":0}},{\"tool\":\"solid_sheet_flange\",\"args\":{"
+     "\"edges\":3,\"height\":15,\"generation\":{\"from_call\":4,\"key\":\"generation\"}}},{\"tool\":\"solid_sheet_unf"
+     "old\",\"args\":{\"body\":0}},{\"tool\":\"solid_sheet_refold\",\"args\":{\"unfold\":3}}]}],\"ids\":false}", nullptr, nullptr, "Solid", false, nullptr},
+    {"design_sheet_rule", L_CONTEXT("Sheet rule", "Design"), -1, nullptr, nullptr, nullptr, 0x00000000u, 0, 0, false, false, nullptr, nullptr, nullptr, false, CadAccess::Change, false,
+     "{\"summary\":\"Set the sheet rule: the thickness, bend radius and K factor of the sheet-metal featu"
+     "res made after it.\",\"details\":\"Adds one rule feature and no body. Features already in the design"
+     " keep the rule they were built with; feature_edit on the rule rebuilds what follows it. Reply: f"
+     "eature_index, bodies.\",\"params\":[{\"name\":\"thickness\",\"type\":\"number\",\"unit\":\"mm\",\"default\":2.5,\""
+     "min\":0.001,\"max\":1000,\"description\":\"sheet thickness\"},{\"name\":\"bend_radius\",\"type\":\"number\",\"un"
+     "it\":\"mm\",\"default\":null,\"exclusive_min\":0,\"max\":1000,\"description\":\"inside bend radius; left out"
+     ", equal to the thickness\"},{\"name\":\"k_factor\",\"type\":\"number\",\"default\":0.44,\"min\":0,\"max\":1,\"de"
+     "scription\":\"neutral-fibre position as a fraction of the thickness, for the flat pattern\"},{\"name"
+     "\":\"hem_gap\",\"type\":\"number\",\"unit\":\"mm\",\"default\":0.01,\"min\":0,\"max\":100,\"description\":\"gap a he"
+     "m leaves between its two layers\"}],\"examples\":[{\"title\":\"A 1.5 mm sheet with a 3 mm bend radius\""
+     ",\"calls\":[{\"tool\":\"design_sheet_rule\",\"args\":{\"thickness\":1.5,\"bend_radius\":3,\"k_factor\":0.33}}]"
+     "}],\"ids\":false}", nullptr, nullptr, "Document", false, nullptr},
 };
-static const int kDesignToolCount = 127;
+static const int kDesignToolCount = 134;
 
 }} // namespace Slic3r::GUI
 

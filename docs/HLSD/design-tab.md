@@ -219,6 +219,15 @@ delete; the eye and the right-click menu are the only targets, and a row's label
 thing is hidden, as a hidden body's does. Because the block never takes the focus, `Ctrl+Shift+O`
 and `Ctrl+Shift+B` flip the Origin and the Bed from the keyboard.
 
+## Sheet metal
+
+A sheet-metal body is built by features of their own (`libslic3r/CAD/SheetMetal.hpp`): a base flange from a closed
+sketch, edge flanges and hems on its end edges, a contour flange from an open chain of lines, and an unfold that
+flattens every bend, with a refold that folds it back and carries the cuts made while flat. A sheet rule feature
+sets the thickness, bend radius, K factor and hem gap; a feature takes the rule in force where it stands in the
+list, so editing a rule rebuilds what follows it and leaves what is before it. The
+`solid_sheet_` and `design_sheet_rule` commands add them through `CadDocument::add_sm_*()`.
+
 ## Rendering the bodies
 
 The tab draws its bodies through the same `GLCanvas3D` object path as Prepare, so how they look

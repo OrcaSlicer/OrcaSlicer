@@ -2,7 +2,7 @@
  "commands": [
   {
    "completion": "immediate",
-   "description": "The commands the tool list does not show, each with what it does: the Design tab's (group Design, with the CAD feature on, each under its heading), the menu items that take no arguments (in their places' groups), and the operations plugins offer (group Plugins, `plugin.<plugin>.<name>`). The reply says how to read a command's manual and how to run one. `group` keeps one group's; one whose commands the tool list all shows gives none and a note. The Design tab's CAD commands (sketches, solid and surface features, bodies, measurements) follow by heading; `tool_list {group: \"Design\"}` says what each does and `tool_describe {tool}` gives one's manual. One whose schema has `silent` does what its menu item does when called with no arguments, unless `silent` is true. Document: `design_describe`, `design_import_step`, `design_import_mesh`, `design_set_variable`, `design_commit_to_plate`, `design_new`, `design_export_step`, `design_select`, `design_confirm_tool`, `design_cancel_tool`. Sketch: `sketch_create`, `sketch_project`, `sketch_text`, `sketch_insert_svg`, `sketch_offset`, `sketch_trim`, `sketch_fillet`, `sketch_chamfer`, `sketch_mirror`, `sketch_dimension`, `sketch_constrain`, `sketch_toggle_construction`, `sketch_extend`, `sketch_delete`, `sketch_describe`, `sketch_validate`, `sketch_list_constraints`, `sketch_blend_curve`, `sketch_finish`, `sketch_cancel`, `sketch_edit`, `sketch_draw`, `sketch_select`, `sketch_repair`, `sketch_set_value`, `sketch_transform`, `sketch_pattern`, `sketch_delete_constraint`. Solid: `solid_extrude`, `solid_revolve`, `solid_sweep`, `solid_loft`, `solid_thicken`, `solid_rib`, `solid_boolean`, `solid_hole`, `solid_thread`, `solid_shell`, `solid_split`, `solid_fillet`, `solid_chamfer`, `solid_draft`, `solid_pattern`, `solid_mirror`, `solid_align`, `solid_delete_face`, `solid_list_align_types`. Surface: `surface_extrude`, `surface_revolve`, `surface_loft`, `surface_patch`, `surface_offset`. Construct: `construct_plane`, `construct_axis`, `construct_coordinate_system`, `construct_helix`. Inspect: `design_measure`, `body_mass_properties`, `design_interference`, `body_describe`, `body_section`, `body_compare`. Bodies: `body_transform`, `body_delete`, `body_set`, `body_place`. History: `feature_edit`, `feature_delete`, `feature_describe`, `feature_set_expression`, `feature_move`, `feature_suppress`, `feature_rename`. Menu items, which take no arguments and do what their item of the right-click menu does: `design_rename_selected`, `design_zoom_to_selection`, `sketch_polygon_inscribed`, `sketch_polygon_circumscribed`, `sketch_constrain_selected`.",
+   "description": "The commands the tool list does not show, each with what it does: the Design tab's (group Design, with the CAD feature on, each under its heading), the menu items that take no arguments (in their places' groups), and the operations plugins offer (group Plugins, `plugin.<plugin>.<name>`). The reply says how to read a command's manual and how to run one. `group` keeps one group's; one whose commands the tool list all shows gives none and a note. The Design tab's CAD commands (sketches, solid and surface features, bodies, measurements) follow by heading; `tool_list {group: \"Design\"}` says what each does and `tool_describe {tool}` gives one's manual. One whose schema has `silent` does what its menu item does when called with no arguments, unless `silent` is true. Document: `design_sheet_rule`, `design_describe`, `design_import_step`, `design_import_mesh`, `design_set_variable`, `design_commit_to_plate`, `design_new`, `design_export_step`, `design_select`, `design_confirm_tool`, `design_cancel_tool`. Sketch: `sketch_create`, `sketch_project`, `sketch_text`, `sketch_insert_svg`, `sketch_offset`, `sketch_trim`, `sketch_fillet`, `sketch_chamfer`, `sketch_mirror`, `sketch_dimension`, `sketch_constrain`, `sketch_toggle_construction`, `sketch_extend`, `sketch_delete`, `sketch_describe`, `sketch_validate`, `sketch_list_constraints`, `sketch_blend_curve`, `sketch_finish`, `sketch_cancel`, `sketch_edit`, `sketch_draw`, `sketch_select`, `sketch_repair`, `sketch_set_value`, `sketch_transform`, `sketch_pattern`, `sketch_delete_constraint`. Solid: `solid_extrude`, `solid_revolve`, `solid_sweep`, `solid_loft`, `solid_thicken`, `solid_rib`, `solid_boolean`, `solid_hole`, `solid_thread`, `solid_shell`, `solid_split`, `solid_fillet`, `solid_chamfer`, `solid_draft`, `solid_pattern`, `solid_mirror`, `solid_align`, `solid_delete_face`, `solid_sheet_base`, `solid_sheet_flange`, `solid_sheet_contour`, `solid_sheet_hem`, `solid_sheet_unfold`, `solid_sheet_refold`, `solid_list_align_types`. Surface: `surface_extrude`, `surface_revolve`, `surface_loft`, `surface_patch`, `surface_offset`. Construct: `construct_plane`, `construct_axis`, `construct_coordinate_system`, `construct_helix`. Inspect: `design_measure`, `body_mass_properties`, `design_interference`, `body_describe`, `body_section`, `body_compare`. Bodies: `body_transform`, `body_delete`, `body_set`, `body_place`. History: `feature_edit`, `feature_delete`, `feature_describe`, `feature_set_expression`, `feature_move`, `feature_suppress`, `feature_rename`. Menu items, which take no arguments and do what their item of the right-click menu does: `sketch_curve_3d`, `design_toggle_dimensions`, `design_rename_selected`, `design_zoom_to_selection`, `sketch_polygon_inscribed`, `sketch_polygon_circumscribed`, `sketch_constrain_selected`, `sketch_include`, `sketch_split`, `sketch_constrain_horizontal`, `sketch_constrain_vertical`, `sketch_constrain_parallel`, `sketch_constrain_perpendicular`, `sketch_constrain_coincident`, `sketch_constrain_equal_length`, `sketch_constrain_equal_radius`, `sketch_constrain_collinear`, `sketch_constrain_concentric`, `sketch_constrain_tangent`, `sketch_constrain_midpoint`, `sketch_constrain_symmetric`, `sketch_constrain_symmetric_about_y`, `sketch_constrain_symmetric_about_x`, `sketch_constrain_angle`, `sketch_constrain_radius`, `sketch_constrain_diameter`, `sketch_constrain_fix`, `sketch_constrain_distance_x`, `sketch_constrain_distance_y`, `sketch_dimension_names`, `sketch_grid_magnet`.",
    "destructive": false,
    "group": "Tools and actions",
    "guard": "inspect",
@@ -8412,6 +8412,87 @@
   },
   {
    "completion": "immediate",
+   "description": "Set the sheet rule: the thickness, bend radius and K factor of the sheet-metal features made after it. Adds one rule feature and no body. Features already in the design keep the rule they were built with; feature_edit on the rule rebuilds what follows it. Reply: feature_index, bodies.",
+   "destructive": false,
+   "examples": [
+    {
+     "calls": [
+      {
+       "args": {
+        "bend_radius": 3,
+        "k_factor": 0.33,
+        "thickness": 1.5
+       },
+       "tool": "design_sheet_rule"
+      }
+     ],
+     "title": "A 1.5 mm sheet with a 3 mm bend radius"
+    }
+   ],
+   "group": "Design",
+   "guard": "mutate",
+   "has_own_action": true,
+   "heading": "Document",
+   "icon": "design_sheet_rule",
+   "idempotent": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+     "bend_radius": {
+      "default": null,
+      "description": "inside bend radius; left out, equal to the thickness (mm)",
+      "exclusiveMinimum": 0,
+      "maximum": 1000,
+      "type": [
+       "number",
+       "null"
+      ]
+     },
+     "generation": {
+      "description": "The generation (design_describe, body_describe) the face and edge ids this call passes were read at. Ids expire when a feature rebuilds the model, and a stale id still names a real face or edge: with the generation, a call whose ids were read before the model changed is refused.",
+      "minimum": 0,
+      "type": "integer"
+     },
+     "hem_gap": {
+      "default": 0.01,
+      "description": "gap a hem leaves between its two layers (mm)",
+      "maximum": 100,
+      "minimum": 0,
+      "type": "number"
+     },
+     "k_factor": {
+      "default": 0.44,
+      "description": "neutral-fibre position as a fraction of the thickness, for the flat pattern",
+      "maximum": 1,
+      "minimum": 0,
+      "type": "number"
+     },
+     "silent": {
+      "description": "true runs the tool with the other arguments and opens nothing. A call with no arguments does what the Design tab's menu item does, as a person's pick does. Called with no arguments, it runs only outside a sketch (sketch_finish or sketch_cancel ends one; while the tab constrains a sketch, its Confirm or Cancel button ends that).",
+      "enum": [
+       true
+      ],
+      "type": "boolean"
+     },
+     "thickness": {
+      "default": 2.5,
+      "description": "sheet thickness (mm)",
+      "maximum": 1000,
+      "minimum": 0.001,
+      "type": "number"
+     }
+    },
+    "type": "object"
+   },
+   "key": "design_sheet_rule",
+   "listed": false,
+   "open_world": false,
+   "operations": [],
+   "read_only": false,
+   "title": "Sheet rule"
+  },
+  {
+   "completion": "immediate",
    "description": "The Design document: features, variables with their values, bodies, undo_depth / redo_depth and generation. A feature's bound lists the fields an expression drives; a body gives bbox, where the model has it, source_feature, visible, color, moved, and placement: where the body stands for Commit to Plate and Export STEP (body_place, the Move gizmo, Place on Face), null where the model has it, else three rows of four numbers, the rotation and the translation in mm, in the world frame. commit_mode is the Commit button's mode, assembly or bodies, which design_commit_to_plate uses when given none. selection is what the right-click menu would be built for: its kind, the selection_kind a tool's opening reply gives, and its id (none, face_planar, body_solid, sk_line and the like). picked_plane is the reference plane picked in the view (XY, XZ, YZ), which the next Sketch opens on, and feature_row the selected row of the Feature list, a feature index; each is null when there is none.",
    "destructive": false,
    "examples": [
@@ -12627,7 +12708,7 @@
      "args": {
       "type": "move"
      },
-     "description": "Pick entities, then drag the handle or click the distance; click empty to apply. It takes no arguments and does what the Design tab's right-click menu item does, as a person's pick does: open a tool, start a sketch tool, act at once, or tell the person why it cannot. The reply's status is what the tab's status line shows then. It runs only in an open sketch (sketch_create opens one).",
+     "description": "Pick entities, then drag the handle or click the distance; Enter or the check mark applies, Esc discards. It takes no arguments and does what the Design tab's right-click menu item does, as a person's pick does: open a tool, start a sketch tool, act at once, or tell the person why it cannot. The reply's status is what the tab's status line shows then. It runs only in an open sketch (sketch_create opens one).",
      "icon": "design_move",
      "key": "sk_move",
      "title": "Move"
@@ -12636,7 +12717,7 @@
      "args": {
       "type": "rotate"
      },
-     "description": "Pick entities, then drag around the pivot or click the angle; click empty to apply. It takes no arguments and does what the Design tab's right-click menu item does, as a person's pick does: open a tool, start a sketch tool, act at once, or tell the person why it cannot. The reply's status is what the tab's status line shows then. It runs only in an open sketch (sketch_create opens one).",
+     "description": "Pick entities, then drag around the pivot or click the angle; Enter or the check mark applies, Esc discards. It takes no arguments and does what the Design tab's right-click menu item does, as a person's pick does: open a tool, start a sketch tool, act at once, or tell the person why it cannot. The reply's status is what the tab's status line shows then. It runs only in an open sketch (sketch_create opens one).",
      "icon": "design_rotate",
      "key": "sk_rotate",
      "title": "Rotate"
@@ -12645,7 +12726,7 @@
      "args": {
       "type": "scale"
      },
-     "description": "Pick entities, then drag the handle or click the factor; click empty to apply. It takes no arguments and does what the Design tab's right-click menu item does, as a person's pick does: open a tool, start a sketch tool, act at once, or tell the person why it cannot. The reply's status is what the tab's status line shows then. It runs only in an open sketch (sketch_create opens one).",
+     "description": "Pick entities, then drag the handle or click the factor; Enter or the check mark applies, Esc discards. It takes no arguments and does what the Design tab's right-click menu item does, as a person's pick does: open a tool, start a sketch tool, act at once, or tell the person why it cannot. The reply's status is what the tab's status line shows then. It runs only in an open sketch (sketch_create opens one).",
      "icon": "design_scale",
      "key": "sk_scale",
      "title": "Scale"
@@ -12809,7 +12890,7 @@
      "args": {
       "type": "linear"
      },
-     "description": "Pick entities, drag the spacing handle, click the count; click empty to apply. It takes no arguments and does what the Design tab's right-click menu item does, as a person's pick does: open a tool, start a sketch tool, act at once, or tell the person why it cannot. The reply's status is what the tab's status line shows then. It runs only in an open sketch (sketch_create opens one).",
+     "description": "Pick entities, drag the spacing handle, click the count; Enter or the check mark applies, Esc discards. It takes no arguments and does what the Design tab's right-click menu item does, as a person's pick does: open a tool, start a sketch tool, act at once, or tell the person why it cannot. The reply's status is what the tab's status line shows then. It runs only in an open sketch (sketch_create opens one).",
      "icon": "design_array",
      "key": "sk_array",
      "title": "Linear array"
@@ -12818,7 +12899,7 @@
      "args": {
       "type": "circular"
      },
-     "description": "Pick entities, drag the sweep handle, click the count; click empty to apply. It takes no arguments and does what the Design tab's right-click menu item does, as a person's pick does: open a tool, start a sketch tool, act at once, or tell the person why it cannot. The reply's status is what the tab's status line shows then. It runs only in an open sketch (sketch_create opens one).",
+     "description": "Pick entities, drag the sweep handle, click the count; Enter or the check mark applies, Esc discards. It takes no arguments and does what the Design tab's right-click menu item does, as a person's pick does: open a tool, start a sketch tool, act at once, or tell the person why it cannot. The reply's status is what the tab's status line shows then. It runs only in an open sketch (sketch_create opens one).",
      "icon": "design_polararray",
      "key": "sk_array_polar",
      "title": "Polar array"
@@ -16005,6 +16086,686 @@
    "operations": [],
    "read_only": false,
    "title": "Delete Face"
+  },
+  {
+   "completion": "immediate",
+   "description": "Make a base flange: a flat plate of the sheet thickness from a closed sketch, as a new body. The plate grows from the sketch plane along its normal, or the other way with flip. Thickness, bend radius and K factor come from the sheet rule in force (design_sheet_rule). Reply: feature_index, bodies.",
+   "destructive": false,
+   "examples": [
+    {
+     "calls": [
+      {
+       "args": {
+        "plane": "XY"
+       },
+       "tool": "sketch_create"
+      },
+      {
+       "args": {
+        "p0": [
+         0,
+         0
+        ],
+        "p1": [
+         40,
+         20
+        ],
+        "type": "rectangle_2_point"
+       },
+       "tool": "sketch_draw"
+      },
+      {
+       "args": {},
+       "tool": "sketch_finish"
+      },
+      {
+       "args": {
+        "sketch": 0
+       },
+       "tool": "solid_sheet_base"
+      }
+     ],
+     "title": "A 40 x 20 mm sheet plate"
+    }
+   ],
+   "group": "Design",
+   "guard": "mutate",
+   "has_own_action": true,
+   "heading": "Solid",
+   "icon": "design_sheet_base",
+   "idempotent": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "if": {
+     "minProperties": 1
+    },
+    "properties": {
+     "flip": {
+      "default": false,
+      "description": "grow against the sketch plane's normal",
+      "type": "boolean"
+     },
+     "generation": {
+      "description": "The generation (design_describe, body_describe) the face and edge ids this call passes were read at. Ids expire when a feature rebuilds the model, and a stale id still names a real face or edge: with the generation, a call whose ids were read before the model changed is refused.",
+      "minimum": 0,
+      "type": "integer"
+     },
+     "silent": {
+      "description": "true runs the tool with the other arguments and opens nothing. A call with no arguments does what the Design tab's menu item does, as a person's pick does. Called with no arguments, it runs only outside a sketch (sketch_finish or sketch_cancel ends one; while the tab constrains a sketch, its Confirm or Cancel button ends that).",
+      "enum": [
+       true
+      ],
+      "type": "boolean"
+     },
+     "sketch": {
+      "description": "a committed sketch with a closed profile (sketch_finish's sketch_index)",
+      "type": "integer"
+     }
+    },
+    "then": {
+     "required": [
+      "sketch"
+     ]
+    },
+    "type": "object"
+   },
+   "key": "solid_sheet_base",
+   "listed": false,
+   "open_world": false,
+   "operations": [],
+   "read_only": false,
+   "title": "Base flange"
+  },
+  {
+   "completion": "immediate",
+   "description": "Bend a flange up from end edges of a sheet body (edge ids from body_describe). height is measured along the outer face and must exceed the bend setback, (radius + thickness) x tan(angle / 2). Several edges make one feature, with the corners of 90 degree flanges closed. Thickness, bend radius and K factor come from the sheet rule in force (design_sheet_rule). Reply: feature_index, bodies.",
+   "destructive": false,
+   "examples": [
+    {
+     "calls": [
+      {
+       "args": {
+        "plane": "XY"
+       },
+       "tool": "sketch_create"
+      },
+      {
+       "args": {
+        "p0": [
+         0,
+         0
+        ],
+        "p1": [
+         40,
+         20
+        ],
+        "type": "rectangle_2_point"
+       },
+       "tool": "sketch_draw"
+      },
+      {
+       "args": {},
+       "tool": "sketch_finish"
+      },
+      {
+       "args": {
+        "sketch": 0
+       },
+       "tool": "solid_sheet_base"
+      },
+      {
+       "args": {
+        "body": 0
+       },
+       "tool": "body_describe"
+      },
+      {
+       "args": {
+        "edges": 3,
+        "generation": {
+         "from_call": 4,
+         "key": "generation"
+        },
+        "height": 15
+       },
+       "tool": "solid_sheet_flange"
+      }
+     ],
+     "title": "A 15 mm flange on one end of a plate"
+    }
+   ],
+   "group": "Design",
+   "guard": "mutate",
+   "has_own_action": true,
+   "heading": "Solid",
+   "icon": "design_sheet_flange",
+   "idempotent": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "if": {
+     "minProperties": 1
+    },
+    "properties": {
+     "angle": {
+      "default": 90,
+      "description": "bend angle (deg)",
+      "maximum": 170,
+      "minimum": 0.001,
+      "type": "number"
+     },
+     "body": {
+      "default": -1,
+      "description": "the sheet body; omit for the last body",
+      "type": "integer"
+     },
+     "edges": {
+      "description": "one end edge id, or an array of ids flanged together in one feature",
+      "type": [
+       "integer",
+       "array"
+      ]
+     },
+     "flip": {
+      "default": false,
+      "description": "bend to the other side of the sheet",
+      "type": "boolean"
+     },
+     "generation": {
+      "description": "The generation (design_describe, body_describe) the face and edge ids this call passes were read at. Ids expire when a feature rebuilds the model, and a stale id still names a real face or edge: with the generation, a call whose ids were read before the model changed is refused.",
+      "minimum": 0,
+      "type": "integer"
+     },
+     "height": {
+      "default": 20,
+      "description": "flange height along its outer face (mm)",
+      "maximum": 100000,
+      "minimum": 0.001,
+      "type": "number"
+     },
+     "silent": {
+      "description": "true runs the tool with the other arguments and opens nothing. A call with no arguments does what the Design tab's menu item does, as a person's pick does. Called with no arguments, it runs only outside a sketch (sketch_finish or sketch_cancel ends one; while the tab constrains a sketch, its Confirm or Cancel button ends that).",
+      "enum": [
+       true
+      ],
+      "type": "boolean"
+     }
+    },
+    "then": {
+     "required": [
+      "edges"
+     ]
+    },
+    "type": "object"
+   },
+   "key": "solid_sheet_flange",
+   "listed": false,
+   "open_world": false,
+   "operations": [],
+   "read_only": false,
+   "title": "Edge flange"
+  },
+  {
+   "completion": "immediate",
+   "description": "Make a contour flange: a bent sheet from an open chain of sketch lines, as a new body. Every corner of the chain becomes a bend; each line must be longer than its bends take. flip puts the thickness on the other side of the lines. Thickness, bend radius and K factor come from the sheet rule in force (design_sheet_rule). Reply: feature_index, bodies.",
+   "destructive": false,
+   "examples": [
+    {
+     "calls": [
+      {
+       "args": {
+        "plane": "XZ"
+       },
+       "tool": "sketch_create"
+      },
+      {
+       "args": {
+        "entities": [
+         {
+          "p0": [
+           0,
+           0
+          ],
+          "p1": [
+           40,
+           0
+          ],
+          "type": "line"
+         },
+         {
+          "p0": [
+           40,
+           0
+          ],
+          "p1": [
+           40,
+           -30
+          ],
+          "type": "line"
+         }
+        ]
+       },
+       "tool": "sketch_draw"
+      },
+      {
+       "args": {},
+       "tool": "sketch_finish"
+      },
+      {
+       "args": {
+        "sketch": 0,
+        "width": 25
+       },
+       "tool": "solid_sheet_contour"
+      }
+     ],
+     "title": "An L-shaped bent sheet 25 mm wide"
+    }
+   ],
+   "group": "Design",
+   "guard": "mutate",
+   "has_own_action": true,
+   "heading": "Solid",
+   "icon": "design_sheet_contour",
+   "idempotent": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "if": {
+     "minProperties": 1
+    },
+    "properties": {
+     "flip": {
+      "default": false,
+      "description": "put the thickness on the other side of the lines",
+      "type": "boolean"
+     },
+     "generation": {
+      "description": "The generation (design_describe, body_describe) the face and edge ids this call passes were read at. Ids expire when a feature rebuilds the model, and a stale id still names a real face or edge: with the generation, a call whose ids were read before the model changed is refused.",
+      "minimum": 0,
+      "type": "integer"
+     },
+     "silent": {
+      "description": "true runs the tool with the other arguments and opens nothing. A call with no arguments does what the Design tab's menu item does, as a person's pick does. Called with no arguments, it runs only outside a sketch (sketch_finish or sketch_cancel ends one; while the tab constrains a sketch, its Confirm or Cancel button ends that).",
+      "enum": [
+       true
+      ],
+      "type": "boolean"
+     },
+     "sketch": {
+      "description": "a committed sketch holding one open chain of lines",
+      "type": "integer"
+     },
+     "width": {
+      "default": 20,
+      "description": "how far the profile is extruded from the sketch plane (mm)",
+      "maximum": 100000,
+      "minimum": 0.001,
+      "type": "number"
+     }
+    },
+    "then": {
+     "required": [
+      "sketch"
+     ]
+    },
+    "type": "object"
+   },
+   "key": "solid_sheet_contour",
+   "listed": false,
+   "open_world": false,
+   "operations": [],
+   "read_only": false,
+   "title": "Contour flange"
+  },
+  {
+   "completion": "immediate",
+   "description": "Fold a hem back along one end edge of a sheet body (edge id from body_describe). The sheet folds back on itself leaving the rule's hem gap; length must exceed the fold's outer radius. Thickness, bend radius and K factor come from the sheet rule in force (design_sheet_rule). Reply: feature_index, bodies.",
+   "destructive": false,
+   "examples": [
+    {
+     "calls": [
+      {
+       "args": {
+        "plane": "XY"
+       },
+       "tool": "sketch_create"
+      },
+      {
+       "args": {
+        "p0": [
+         0,
+         0
+        ],
+        "p1": [
+         40,
+         20
+        ],
+        "type": "rectangle_2_point"
+       },
+       "tool": "sketch_draw"
+      },
+      {
+       "args": {},
+       "tool": "sketch_finish"
+      },
+      {
+       "args": {
+        "sketch": 0
+       },
+       "tool": "solid_sheet_base"
+      },
+      {
+       "args": {
+        "body": 0
+       },
+       "tool": "body_describe"
+      },
+      {
+       "args": {
+        "edges": 3,
+        "generation": {
+         "from_call": 4,
+         "key": "generation"
+        },
+        "height": 15
+       },
+       "tool": "solid_sheet_flange"
+      },
+      {
+       "args": {
+        "body": 0
+       },
+       "tool": "body_describe"
+      },
+      {
+       "args": {
+        "edges": 1,
+        "generation": {
+         "from_call": 6,
+         "key": "generation"
+        },
+        "length": 5
+       },
+       "tool": "solid_sheet_hem"
+      }
+     ],
+     "title": "A 5 mm hem on a flange's top edge"
+    }
+   ],
+   "group": "Design",
+   "guard": "mutate",
+   "has_own_action": true,
+   "heading": "Solid",
+   "icon": "design_sheet_hem",
+   "idempotent": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "if": {
+     "minProperties": 1
+    },
+    "properties": {
+     "body": {
+      "default": -1,
+      "description": "the sheet body; omit for the last body",
+      "type": "integer"
+     },
+     "edges": {
+      "description": "the one end edge to hem, an id or an array holding it",
+      "type": [
+       "integer",
+       "array"
+      ]
+     },
+     "generation": {
+      "description": "The generation (design_describe, body_describe) the face and edge ids this call passes were read at. Ids expire when a feature rebuilds the model, and a stale id still names a real face or edge: with the generation, a call whose ids were read before the model changed is refused.",
+      "minimum": 0,
+      "type": "integer"
+     },
+     "length": {
+      "default": 8,
+      "description": "hem length (mm)",
+      "maximum": 100000,
+      "minimum": 0.001,
+      "type": "number"
+     },
+     "silent": {
+      "description": "true runs the tool with the other arguments and opens nothing. A call with no arguments does what the Design tab's menu item does, as a person's pick does. Called with no arguments, it runs only outside a sketch (sketch_finish or sketch_cancel ends one; while the tab constrains a sketch, its Confirm or Cancel button ends that).",
+      "enum": [
+       true
+      ],
+      "type": "boolean"
+     }
+    },
+    "then": {
+     "required": [
+      "edges"
+     ]
+    },
+    "type": "object"
+   },
+   "key": "solid_sheet_hem",
+   "listed": false,
+   "open_world": false,
+   "operations": [],
+   "read_only": false,
+   "title": "Hem"
+  },
+  {
+   "completion": "immediate",
+   "description": "Unfold a sheet body into its flat pattern. Each bend becomes a strip of angle x (radius + K factor x thickness); cuts made while flat are carried back by solid_sheet_refold. A body with no bends is refused. Called with silent true when no other argument is given. Reply: feature_index, bodies.",
+   "destructive": false,
+   "examples": [
+    {
+     "calls": [
+      {
+       "args": {
+        "plane": "XY"
+       },
+       "tool": "sketch_create"
+      },
+      {
+       "args": {
+        "p0": [
+         0,
+         0
+        ],
+        "p1": [
+         40,
+         20
+        ],
+        "type": "rectangle_2_point"
+       },
+       "tool": "sketch_draw"
+      },
+      {
+       "args": {},
+       "tool": "sketch_finish"
+      },
+      {
+       "args": {
+        "sketch": 0
+       },
+       "tool": "solid_sheet_base"
+      },
+      {
+       "args": {
+        "body": 0
+       },
+       "tool": "body_describe"
+      },
+      {
+       "args": {
+        "edges": 3,
+        "generation": {
+         "from_call": 4,
+         "key": "generation"
+        },
+        "height": 15
+       },
+       "tool": "solid_sheet_flange"
+      },
+      {
+       "args": {
+        "body": 0
+       },
+       "tool": "solid_sheet_unfold"
+      }
+     ],
+     "title": "The flat pattern of a flanged plate"
+    }
+   ],
+   "group": "Design",
+   "guard": "mutate",
+   "has_own_action": true,
+   "heading": "Solid",
+   "icon": "design_sheet_unfold",
+   "idempotent": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+     "body": {
+      "default": -1,
+      "description": "the sheet body; omit for the last body",
+      "type": "integer"
+     },
+     "generation": {
+      "description": "The generation (design_describe, body_describe) the face and edge ids this call passes were read at. Ids expire when a feature rebuilds the model, and a stale id still names a real face or edge: with the generation, a call whose ids were read before the model changed is refused.",
+      "minimum": 0,
+      "type": "integer"
+     },
+     "silent": {
+      "description": "true runs the tool with the other arguments and opens nothing. A call with no arguments does what the Design tab's menu item does, as a person's pick does. Called with no arguments, it runs only outside a sketch (sketch_finish or sketch_cancel ends one; while the tab constrains a sketch, its Confirm or Cancel button ends that).",
+      "enum": [
+       true
+      ],
+      "type": "boolean"
+     }
+    },
+    "type": "object"
+   },
+   "key": "solid_sheet_unfold",
+   "listed": false,
+   "open_world": false,
+   "operations": [],
+   "read_only": false,
+   "title": "Unfold"
+  },
+  {
+   "completion": "immediate",
+   "description": "Fold an unfolded sheet body back, with the cuts made while it was flat. unfold names the Unfold feature to reverse (design_describe's features[].index). Reply: feature_index, bodies.",
+   "destructive": false,
+   "examples": [
+    {
+     "calls": [
+      {
+       "args": {
+        "plane": "XY"
+       },
+       "tool": "sketch_create"
+      },
+      {
+       "args": {
+        "p0": [
+         0,
+         0
+        ],
+        "p1": [
+         40,
+         20
+        ],
+        "type": "rectangle_2_point"
+       },
+       "tool": "sketch_draw"
+      },
+      {
+       "args": {},
+       "tool": "sketch_finish"
+      },
+      {
+       "args": {
+        "sketch": 0
+       },
+       "tool": "solid_sheet_base"
+      },
+      {
+       "args": {
+        "body": 0
+       },
+       "tool": "body_describe"
+      },
+      {
+       "args": {
+        "edges": 3,
+        "generation": {
+         "from_call": 4,
+         "key": "generation"
+        },
+        "height": 15
+       },
+       "tool": "solid_sheet_flange"
+      },
+      {
+       "args": {
+        "body": 0
+       },
+       "tool": "solid_sheet_unfold"
+      },
+      {
+       "args": {
+        "unfold": 3
+       },
+       "tool": "solid_sheet_refold"
+      }
+     ],
+     "title": "A flat pattern folded back"
+    }
+   ],
+   "group": "Design",
+   "guard": "mutate",
+   "has_own_action": true,
+   "heading": "Solid",
+   "icon": "design_sheet_refold",
+   "idempotent": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "if": {
+     "minProperties": 1
+    },
+    "properties": {
+     "body": {
+      "default": -1,
+      "description": "the sheet body; omit for the last body",
+      "type": "integer"
+     },
+     "generation": {
+      "description": "The generation (design_describe, body_describe) the face and edge ids this call passes were read at. Ids expire when a feature rebuilds the model, and a stale id still names a real face or edge: with the generation, a call whose ids were read before the model changed is refused.",
+      "minimum": 0,
+      "type": "integer"
+     },
+     "silent": {
+      "description": "true runs the tool with the other arguments and opens nothing. A call with no arguments does what the Design tab's menu item does, as a person's pick does. Called with no arguments, it runs only outside a sketch (sketch_finish or sketch_cancel ends one; while the tab constrains a sketch, its Confirm or Cancel button ends that).",
+      "enum": [
+       true
+      ],
+      "type": "boolean"
+     },
+     "unfold": {
+      "description": "the feature index of the Unfold to fold back",
+      "type": "integer"
+     }
+    },
+    "then": {
+     "required": [
+      "unfold"
+     ]
+    },
+    "type": "object"
+   },
+   "key": "solid_sheet_refold",
+   "listed": false,
+   "open_world": false,
+   "operations": [],
+   "read_only": false,
+   "title": "Refold"
   },
   {
    "completion": "immediate",
@@ -19265,6 +20026,49 @@
   },
   {
    "completion": "immediate",
+   "description": "Click points in space; Tab cycles the working plane. Use it as a Sweep path. It takes no arguments and does what the Design tab's right-click menu item does, as a person's pick does: open a tool, start a sketch tool, act at once, or tell the person why it cannot. The reply's status is what the tab's status line shows then. It runs only outside a sketch (sketch_finish or sketch_cancel ends one; while the tab constrains a sketch, its Confirm or Cancel button ends that).",
+   "destructive": false,
+   "group": "Design",
+   "guard": "mutate",
+   "has_own_action": true,
+   "heading": "Menu items",
+   "icon": "design_sketch",
+   "idempotent": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {},
+    "type": "object"
+   },
+   "key": "sketch_curve_3d",
+   "listed": false,
+   "open_world": false,
+   "operations": [],
+   "read_only": false,
+   "title": "3D Sketch"
+  },
+  {
+   "completion": "immediate",
+   "description": "Show the dimensions of the body in drafting style: overall size, hole diameters and fillet radii; click one to edit it. It takes no arguments and does what the Design tab's right-click menu item does, as a person's pick does: open a tool, start a sketch tool, act at once, or tell the person why it cannot. The reply's status is what the tab's status line shows then. It runs only outside a sketch (sketch_finish or sketch_cancel ends one; while the tab constrains a sketch, its Confirm or Cancel button ends that).",
+   "destructive": false,
+   "group": "Design",
+   "guard": "mutate",
+   "has_own_action": true,
+   "heading": "Menu items",
+   "idempotent": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {},
+    "type": "object"
+   },
+   "key": "design_toggle_dimensions",
+   "listed": false,
+   "open_world": false,
+   "operations": [],
+   "read_only": false,
+   "title": "Dimensions"
+  },
+  {
+   "completion": "immediate",
    "description": "Give the selected feature, or the selected body, a name you will recognise in its list. It takes no arguments and does what the Design tab's right-click menu item does, as a person's pick does: open a tool, start a sketch tool, act at once, or tell the person why it cannot. The reply's status is what the tab's status line shows then. It runs only outside a sketch (sketch_finish or sketch_cancel ends one; while the tab constrains a sketch, its Confirm or Cancel button ends that).",
    "destructive": false,
    "group": "Design",
@@ -19372,6 +20176,531 @@
    "operations": [],
    "read_only": false,
    "title": "Constrain sketch"
+  },
+  {
+   "completion": "immediate",
+   "description": "Include the model's edges that lie in this plane as fixed reference lines to dimension and constrain to. It takes no arguments and does what the Design tab's right-click menu item does, as a person's pick does: open a tool, start a sketch tool, act at once, or tell the person why it cannot. The reply's status is what the tab's status line shows then. It runs only in an open sketch (sketch_create opens one).",
+   "destructive": false,
+   "group": "Design",
+   "guard": "mutate",
+   "has_own_action": true,
+   "heading": "Menu items",
+   "idempotent": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {},
+    "type": "object"
+   },
+   "key": "sketch_include",
+   "listed": false,
+   "open_world": false,
+   "operations": [],
+   "read_only": false,
+   "title": "Include"
+  },
+  {
+   "completion": "immediate",
+   "description": "Split — click a line or an arc to cut it in two at that point. It takes no arguments and does what the Design tab's right-click menu item does, as a person's pick does: open a tool, start a sketch tool, act at once, or tell the person why it cannot. The reply's status is what the tab's status line shows then. It runs only in an open sketch (sketch_create opens one).",
+   "destructive": false,
+   "group": "Design",
+   "guard": "mutate",
+   "has_own_action": true,
+   "heading": "Menu items",
+   "icon": "design_split",
+   "idempotent": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {},
+    "type": "object"
+   },
+   "key": "sketch_split",
+   "listed": false,
+   "open_world": false,
+   "operations": [],
+   "read_only": false,
+   "title": "Split"
+  },
+  {
+   "completion": "immediate",
+   "description": "Make the selected line horizontal (pick one straight line). It takes no arguments and does what the Design tab's right-click menu item does, as a person's pick does: open a tool, start a sketch tool, act at once, or tell the person why it cannot. The reply's status is what the tab's status line shows then. It runs only in an open sketch (sketch_create opens one).",
+   "destructive": false,
+   "group": "Design",
+   "guard": "mutate",
+   "has_own_action": true,
+   "heading": "Menu items",
+   "icon": "design_c_horizontal",
+   "idempotent": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {},
+    "type": "object"
+   },
+   "key": "sketch_constrain_horizontal",
+   "listed": false,
+   "open_world": false,
+   "operations": [],
+   "read_only": false,
+   "title": "Horizontal"
+  },
+  {
+   "completion": "immediate",
+   "description": "Make the selected line vertical (pick one straight line). It takes no arguments and does what the Design tab's right-click menu item does, as a person's pick does: open a tool, start a sketch tool, act at once, or tell the person why it cannot. The reply's status is what the tab's status line shows then. It runs only in an open sketch (sketch_create opens one).",
+   "destructive": false,
+   "group": "Design",
+   "guard": "mutate",
+   "has_own_action": true,
+   "heading": "Menu items",
+   "icon": "design_c_vertical",
+   "idempotent": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {},
+    "type": "object"
+   },
+   "key": "sketch_constrain_vertical",
+   "listed": false,
+   "open_world": false,
+   "operations": [],
+   "read_only": false,
+   "title": "Vertical"
+  },
+  {
+   "completion": "immediate",
+   "description": "Make two selected lines parallel. It takes no arguments and does what the Design tab's right-click menu item does, as a person's pick does: open a tool, start a sketch tool, act at once, or tell the person why it cannot. The reply's status is what the tab's status line shows then. It runs only in an open sketch (sketch_create opens one).",
+   "destructive": false,
+   "group": "Design",
+   "guard": "mutate",
+   "has_own_action": true,
+   "heading": "Menu items",
+   "icon": "design_c_parallel",
+   "idempotent": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {},
+    "type": "object"
+   },
+   "key": "sketch_constrain_parallel",
+   "listed": false,
+   "open_world": false,
+   "operations": [],
+   "read_only": false,
+   "title": "Parallel"
+  },
+  {
+   "completion": "immediate",
+   "description": "Make two selected lines perpendicular. It takes no arguments and does what the Design tab's right-click menu item does, as a person's pick does: open a tool, start a sketch tool, act at once, or tell the person why it cannot. The reply's status is what the tab's status line shows then. It runs only in an open sketch (sketch_create opens one).",
+   "destructive": false,
+   "group": "Design",
+   "guard": "mutate",
+   "has_own_action": true,
+   "heading": "Menu items",
+   "icon": "design_c_perpendicular",
+   "idempotent": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {},
+    "type": "object"
+   },
+   "key": "sketch_constrain_perpendicular",
+   "listed": false,
+   "open_world": false,
+   "operations": [],
+   "read_only": false,
+   "title": "Perpendicular"
+  },
+  {
+   "completion": "immediate",
+   "description": "Join the nearest points of two picks (endpoint, centre or point). It takes no arguments and does what the Design tab's right-click menu item does, as a person's pick does: open a tool, start a sketch tool, act at once, or tell the person why it cannot. The reply's status is what the tab's status line shows then. It runs only in an open sketch (sketch_create opens one).",
+   "destructive": false,
+   "group": "Design",
+   "guard": "mutate",
+   "has_own_action": true,
+   "heading": "Menu items",
+   "icon": "design_c_coincident",
+   "idempotent": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {},
+    "type": "object"
+   },
+   "key": "sketch_constrain_coincident",
+   "listed": false,
+   "open_world": false,
+   "operations": [],
+   "read_only": false,
+   "title": "Coincident"
+  },
+  {
+   "completion": "immediate",
+   "description": "Make two selected lines the same length. It takes no arguments and does what the Design tab's right-click menu item does, as a person's pick does: open a tool, start a sketch tool, act at once, or tell the person why it cannot. The reply's status is what the tab's status line shows then. It runs only in an open sketch (sketch_create opens one).",
+   "destructive": false,
+   "group": "Design",
+   "guard": "mutate",
+   "has_own_action": true,
+   "heading": "Menu items",
+   "icon": "design_c_equal",
+   "idempotent": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {},
+    "type": "object"
+   },
+   "key": "sketch_constrain_equal_length",
+   "listed": false,
+   "open_world": false,
+   "operations": [],
+   "read_only": false,
+   "title": "Equal length"
+  },
+  {
+   "completion": "immediate",
+   "description": "Make two selected circles or arcs the same radius. It takes no arguments and does what the Design tab's right-click menu item does, as a person's pick does: open a tool, start a sketch tool, act at once, or tell the person why it cannot. The reply's status is what the tab's status line shows then. It runs only in an open sketch (sketch_create opens one).",
+   "destructive": false,
+   "group": "Design",
+   "guard": "mutate",
+   "has_own_action": true,
+   "heading": "Menu items",
+   "icon": "design_c_equal_radius",
+   "idempotent": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {},
+    "type": "object"
+   },
+   "key": "sketch_constrain_equal_radius",
+   "listed": false,
+   "open_world": false,
+   "operations": [],
+   "read_only": false,
+   "title": "Equal radius"
+  },
+  {
+   "completion": "immediate",
+   "description": "Put two selected lines on one line. It takes no arguments and does what the Design tab's right-click menu item does, as a person's pick does: open a tool, start a sketch tool, act at once, or tell the person why it cannot. The reply's status is what the tab's status line shows then. It runs only in an open sketch (sketch_create opens one).",
+   "destructive": false,
+   "group": "Design",
+   "guard": "mutate",
+   "has_own_action": true,
+   "heading": "Menu items",
+   "icon": "design_c_collinear",
+   "idempotent": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {},
+    "type": "object"
+   },
+   "key": "sketch_constrain_collinear",
+   "listed": false,
+   "open_world": false,
+   "operations": [],
+   "read_only": false,
+   "title": "Collinear"
+  },
+  {
+   "completion": "immediate",
+   "description": "Give two selected circles or arcs one centre. It takes no arguments and does what the Design tab's right-click menu item does, as a person's pick does: open a tool, start a sketch tool, act at once, or tell the person why it cannot. The reply's status is what the tab's status line shows then. It runs only in an open sketch (sketch_create opens one).",
+   "destructive": false,
+   "group": "Design",
+   "guard": "mutate",
+   "has_own_action": true,
+   "heading": "Menu items",
+   "icon": "design_c_concentric",
+   "idempotent": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {},
+    "type": "object"
+   },
+   "key": "sketch_constrain_concentric",
+   "listed": false,
+   "open_world": false,
+   "operations": [],
+   "read_only": false,
+   "title": "Concentric"
+  },
+  {
+   "completion": "immediate",
+   "description": "Make two selected curves tangent. It takes no arguments and does what the Design tab's right-click menu item does, as a person's pick does: open a tool, start a sketch tool, act at once, or tell the person why it cannot. The reply's status is what the tab's status line shows then. It runs only in an open sketch (sketch_create opens one).",
+   "destructive": false,
+   "group": "Design",
+   "guard": "mutate",
+   "has_own_action": true,
+   "heading": "Menu items",
+   "icon": "design_c_tangent",
+   "idempotent": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {},
+    "type": "object"
+   },
+   "key": "sketch_constrain_tangent",
+   "listed": false,
+   "open_world": false,
+   "operations": [],
+   "read_only": false,
+   "title": "Tangent"
+  },
+  {
+   "completion": "immediate",
+   "description": "Put a selected point at the middle of a selected line. It takes no arguments and does what the Design tab's right-click menu item does, as a person's pick does: open a tool, start a sketch tool, act at once, or tell the person why it cannot. The reply's status is what the tab's status line shows then. It runs only in an open sketch (sketch_create opens one).",
+   "destructive": false,
+   "group": "Design",
+   "guard": "mutate",
+   "has_own_action": true,
+   "heading": "Menu items",
+   "icon": "design_c_midpoint",
+   "idempotent": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {},
+    "type": "object"
+   },
+   "key": "sketch_constrain_midpoint",
+   "listed": false,
+   "open_world": false,
+   "operations": [],
+   "read_only": false,
+   "title": "Midpoint"
+  },
+  {
+   "completion": "immediate",
+   "description": "Make two points (or two lines) mirror images about a line - pick the axis line LAST. It takes no arguments and does what the Design tab's right-click menu item does, as a person's pick does: open a tool, start a sketch tool, act at once, or tell the person why it cannot. The reply's status is what the tab's status line shows then. It runs only in an open sketch (sketch_create opens one).",
+   "destructive": false,
+   "group": "Design",
+   "guard": "mutate",
+   "has_own_action": true,
+   "heading": "Menu items",
+   "icon": "design_c_symmetric",
+   "idempotent": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {},
+    "type": "object"
+   },
+   "key": "sketch_constrain_symmetric",
+   "listed": false,
+   "open_world": false,
+   "operations": [],
+   "read_only": false,
+   "title": "Symmetric"
+  },
+  {
+   "completion": "immediate",
+   "description": "Make two points mirror images about the vertical axis. It takes no arguments and does what the Design tab's right-click menu item does, as a person's pick does: open a tool, start a sketch tool, act at once, or tell the person why it cannot. The reply's status is what the tab's status line shows then. It runs only in an open sketch (sketch_create opens one).",
+   "destructive": false,
+   "group": "Design",
+   "guard": "mutate",
+   "has_own_action": true,
+   "heading": "Menu items",
+   "icon": "design_c_sym_v",
+   "idempotent": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {},
+    "type": "object"
+   },
+   "key": "sketch_constrain_symmetric_about_y",
+   "listed": false,
+   "open_world": false,
+   "operations": [],
+   "read_only": false,
+   "title": "Symmetric about the vertical axis"
+  },
+  {
+   "completion": "immediate",
+   "description": "Make two points mirror images about the horizontal axis. It takes no arguments and does what the Design tab's right-click menu item does, as a person's pick does: open a tool, start a sketch tool, act at once, or tell the person why it cannot. The reply's status is what the tab's status line shows then. It runs only in an open sketch (sketch_create opens one).",
+   "destructive": false,
+   "group": "Design",
+   "guard": "mutate",
+   "has_own_action": true,
+   "heading": "Menu items",
+   "icon": "design_c_sym_h",
+   "idempotent": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {},
+    "type": "object"
+   },
+   "key": "sketch_constrain_symmetric_about_x",
+   "listed": false,
+   "open_world": false,
+   "operations": [],
+   "read_only": false,
+   "title": "Symmetric about the horizontal axis"
+  },
+  {
+   "completion": "immediate",
+   "description": "Fix the angle between two selected lines. It takes no arguments and does what the Design tab's right-click menu item does, as a person's pick does: open a tool, start a sketch tool, act at once, or tell the person why it cannot. The reply's status is what the tab's status line shows then. It runs only in an open sketch (sketch_create opens one).",
+   "destructive": false,
+   "group": "Design",
+   "guard": "mutate",
+   "has_own_action": true,
+   "heading": "Menu items",
+   "icon": "design_c_angle",
+   "idempotent": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {},
+    "type": "object"
+   },
+   "key": "sketch_constrain_angle",
+   "listed": false,
+   "open_world": false,
+   "operations": [],
+   "read_only": false,
+   "title": "Angle"
+  },
+  {
+   "completion": "immediate",
+   "description": "Fix the radius of the selected arc or circle. It takes no arguments and does what the Design tab's right-click menu item does, as a person's pick does: open a tool, start a sketch tool, act at once, or tell the person why it cannot. The reply's status is what the tab's status line shows then. It runs only in an open sketch (sketch_create opens one).",
+   "destructive": false,
+   "group": "Design",
+   "guard": "mutate",
+   "has_own_action": true,
+   "heading": "Menu items",
+   "icon": "design_c_radius",
+   "idempotent": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {},
+    "type": "object"
+   },
+   "key": "sketch_constrain_radius",
+   "listed": false,
+   "open_world": false,
+   "operations": [],
+   "read_only": false,
+   "title": "Radius"
+  },
+  {
+   "completion": "immediate",
+   "description": "Fix the diameter of the selected circle. It takes no arguments and does what the Design tab's right-click menu item does, as a person's pick does: open a tool, start a sketch tool, act at once, or tell the person why it cannot. The reply's status is what the tab's status line shows then. It runs only in an open sketch (sketch_create opens one).",
+   "destructive": false,
+   "group": "Design",
+   "guard": "mutate",
+   "has_own_action": true,
+   "heading": "Menu items",
+   "icon": "design_c_diameter",
+   "idempotent": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {},
+    "type": "object"
+   },
+   "key": "sketch_constrain_diameter",
+   "listed": false,
+   "open_world": false,
+   "operations": [],
+   "read_only": false,
+   "title": "Diameter"
+  },
+  {
+   "completion": "immediate",
+   "description": "Anchor the selected point where it is. It takes no arguments and does what the Design tab's right-click menu item does, as a person's pick does: open a tool, start a sketch tool, act at once, or tell the person why it cannot. The reply's status is what the tab's status line shows then. It runs only in an open sketch (sketch_create opens one).",
+   "destructive": false,
+   "group": "Design",
+   "guard": "mutate",
+   "has_own_action": true,
+   "heading": "Menu items",
+   "icon": "design_c_fix",
+   "idempotent": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {},
+    "type": "object"
+   },
+   "key": "sketch_constrain_fix",
+   "listed": false,
+   "open_world": false,
+   "operations": [],
+   "read_only": false,
+   "title": "Fix point"
+  },
+  {
+   "completion": "immediate",
+   "description": "Fix the horizontal distance between two points. It takes no arguments and does what the Design tab's right-click menu item does, as a person's pick does: open a tool, start a sketch tool, act at once, or tell the person why it cannot. The reply's status is what the tab's status line shows then. It runs only in an open sketch (sketch_create opens one).",
+   "destructive": false,
+   "group": "Design",
+   "guard": "mutate",
+   "has_own_action": true,
+   "heading": "Menu items",
+   "icon": "design_c_dist_x",
+   "idempotent": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {},
+    "type": "object"
+   },
+   "key": "sketch_constrain_distance_x",
+   "listed": false,
+   "open_world": false,
+   "operations": [],
+   "read_only": false,
+   "title": "Horizontal distance"
+  },
+  {
+   "completion": "immediate",
+   "description": "Fix the vertical distance between two points. It takes no arguments and does what the Design tab's right-click menu item does, as a person's pick does: open a tool, start a sketch tool, act at once, or tell the person why it cannot. The reply's status is what the tab's status line shows then. It runs only in an open sketch (sketch_create opens one).",
+   "destructive": false,
+   "group": "Design",
+   "guard": "mutate",
+   "has_own_action": true,
+   "heading": "Menu items",
+   "icon": "design_c_dist_y",
+   "idempotent": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {},
+    "type": "object"
+   },
+   "key": "sketch_constrain_distance_y",
+   "listed": false,
+   "open_world": false,
+   "operations": [],
+   "read_only": false,
+   "title": "Vertical distance"
+  },
+  {
+   "completion": "immediate",
+   "description": "Show the variable behind each dimension instead of its value, and back. It takes no arguments and does what the Design tab's right-click menu item does, as a person's pick does: open a tool, start a sketch tool, act at once, or tell the person why it cannot. The reply's status is what the tab's status line shows then. It runs only in an open sketch (sketch_create opens one).",
+   "destructive": false,
+   "group": "Design",
+   "guard": "mutate",
+   "has_own_action": true,
+   "heading": "Menu items",
+   "idempotent": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {},
+    "type": "object"
+   },
+   "key": "sketch_dimension_names",
+   "listed": false,
+   "open_world": false,
+   "operations": [],
+   "read_only": false,
+   "title": "Dimension names"
+  },
+  {
+   "completion": "immediate",
+   "description": "Magnet: pull the points you draw onto the grid, or let them move freely. It takes no arguments and does what the Design tab's right-click menu item does, as a person's pick does: open a tool, start a sketch tool, act at once, or tell the person why it cannot. The reply's status is what the tab's status line shows then. It runs only in an open sketch (sketch_create opens one).",
+   "destructive": false,
+   "group": "Design",
+   "guard": "mutate",
+   "has_own_action": true,
+   "heading": "Menu items",
+   "idempotent": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {},
+    "type": "object"
+   },
+   "key": "sketch_grid_magnet",
+   "listed": false,
+   "open_world": false,
+   "operations": [],
+   "read_only": false,
+   "title": "Snap to grid"
   },
   {
    "completion": "immediate",
