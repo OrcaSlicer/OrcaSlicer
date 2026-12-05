@@ -1,4 +1,5 @@
 #include "SelectMachine.hpp"
+#include "SOFIT/SOFIT.hpp"
 #include "I18N.hpp"
 
 #include "libslic3r/Utils.hpp"
@@ -3833,6 +3834,12 @@ void SelectMachineDialog::on_send_print()
     }
 
     replace_job(*m_worker, m_print_job);
+    if (m_print_type == PrintFromType::FROM_NORMAL && !m_plater->using_exported_file()) {
+        if (m_print_plate_idx == PLATE_ALL_IDX)
+            SOFIT::deduct_committed_all_plates(m_plater);
+        else
+            SOFIT::deduct_committed_plate(m_plater, m_print_plate_idx);
+    }
     BOOST_LOG_TRIVIAL(info) << "print_job: start print job";
 }
 

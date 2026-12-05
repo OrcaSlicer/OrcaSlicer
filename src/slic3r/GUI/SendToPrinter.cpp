@@ -1,4 +1,5 @@
 #include "SendToPrinter.hpp"
+#include "SOFIT/SOFIT.hpp"
 #include "I18N.hpp"
 
 #include "libslic3r/Utils.hpp"
@@ -793,6 +794,7 @@ void SendToPrinterDialog::sending_mode()
 void SendToPrinterDialog::prepare(int print_plate_idx)
 {
     m_print_plate_idx = print_plate_idx;
+    m_sofit_committed = false;
 }
 
 void SendToPrinterDialog::update_priner_status_msg(wxString msg, bool is_warning)
@@ -1007,6 +1009,7 @@ void SendToPrinterDialog::on_ok(wxCommandEvent &event)
              _3mf_path = print_data._3mf_path.string();
 
         CreateUploadFileJob(_3mf_path, project_name);
+        if (!m_filetransfer_uploadfile_job || !m_filetransfer_tunnel) return;
 
         // time out
         if (m_task_timer && m_task_timer->IsRunning()) m_task_timer->Stop();
@@ -1074,6 +1077,13 @@ void SendToPrinterDialog::on_ok(wxCommandEvent &event)
         replace_job(*m_worker, std::move(m_send_job));
     }
 
+    if (!m_sofit_committed && !m_plater->using_exported_file()) {
+        m_sofit_committed = true;
+        if (m_print_plate_idx == PLATE_ALL_IDX)
+            SOFIT::deduct_committed_all_plates(m_plater);
+        else
+            SOFIT::deduct_committed_plate(m_plater, m_print_plate_idx);
+    }
     BOOST_LOG_TRIVIAL(info) << "send_job: send print job";
 }
 
