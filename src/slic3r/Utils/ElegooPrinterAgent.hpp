@@ -3,6 +3,7 @@
 #include "IPrinterAgent.hpp"
 #include "MoonrakerPrinterAgent.hpp"
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -35,6 +36,13 @@ public:
 
     static AgentInfo get_agent_info_static();
     AgentInfo        get_agent_info() override { return get_agent_info_static(); }
+
+    // Reads the CANVAS trays of the printer and publishes them to the filament panel. A model other than
+    // the Centauri Carbon, or a printer without a CANVAS, is left to the base agent.
+    bool fetch_filament_info(std::string dev_id, FilamentSyncMode sync_mode = FilamentSyncMode::pull) override;
+
+    // The CANVAS status request (SDCP command 324) sent over the printer's WebSocket.
+    static std::string build_canvas_request(const std::string& request_id, std::int64_t timestamp_ms);
 
     // Parse the answer to the CANVAS status request (SDCP command 324) into the loaded trays,
     // and the number of CANVAS units the printer reports as connected.

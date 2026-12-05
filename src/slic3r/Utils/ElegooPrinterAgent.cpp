@@ -1,10 +1,19 @@
 #include "ElegooPrinterAgent.hpp"
+#include "CrealityPrintAgent.hpp"
 #include "NetworkAgentFactory.hpp"
+#include "WebSocketClient.hpp"
+#include "libslic3r/PresetBundle.hpp"
+#include "slic3r/GUI/GUI_App.hpp"
 
+#include <boost/log/trivial.hpp>
+#include <boost/uuid/uuid.hpp>
+#include <boost/uuid/uuid_generators.hpp>
+#include <boost/uuid/uuid_io.hpp>
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <exception>
 #include <string>
 #include <utility>
@@ -18,6 +27,10 @@ namespace {
 
 constexpr const char* ElegooPrinterAgent_VERSION = "0.1.0";
 constexpr int         TRAYS_PER_CANVAS           = 4;
+constexpr const char* ELEGOO_SDCP_PORT           = "3030";
+constexpr const char* ELEGOO_SDCP_PATH           = "/websocket";
+constexpr int         SDCP_CMD_CANVAS_STATUS     = 324;
+constexpr auto        CANVAS_QUERY_TIMEOUT       = std::chrono::seconds(3);
 
 // The printer sometimes reports a single space for an unknown brand or name.
 std::string trimmed_string(const json& obj, const char* key)
@@ -59,6 +72,20 @@ bool ElegooPrinterAgent::is_supported_model(const std::string& printer_model)
         return false;
     // "Elegoo Centauri Carbon 2" is a different machine with its own protocol.
     return printer_model.find("Carbon 2") == std::string::npos;
+}
+
+std::string ElegooPrinterAgent::build_canvas_request(const std::string& request_id, std::int64_t timestamp_ms)
+{
+    json request;
+    request["Id"]                  = "";
+    request["Data"]["Cmd"]         = SDCP_CMD_CANVAS_STATUS;
+    request["Data"]["Data"]        = json::object();
+    request["Data"]["RequestID"]   = request_id;
+    request["Data"]["MainboardID"] = "";
+    request["Data"]["TimeStamp"]   = timestamp_ms;
+    request["Data"]["From"]        = 1;
+    request["Topic"]               = "";
+    return request.dump();
 }
 
 // Answer to SDCP command 324:
@@ -130,6 +157,90 @@ bool ElegooPrinterAgent::parse_canvas_status(const std::string&            respo
             trays.push_back(std::move(t));
         }
     }
+    return true;
+}
+
+bool ElegooPrinterAgent::fetch_filament_info(std::string dev_id, FilamentSyncMode /*sync_mode*/)
+{
+    if (device_info.dev_ip.empty() || !is_supported_model(device_info.model_name)) {
+        BOOST_LOG_TRIVIAL(info) << "ElegooPrinterAgent::fetch_filament_info: not a Centauri Carbon, deferring to base agent";
+        return MoonrakerPrinterAgent::fetch_filament_info(std::move(dev_id));
+    }
+
+    // The printer also pushes its own status messages on this socket, so read until the answer to our request.
+    std::string response;
+    try {
+        const auto deadline  = std::chrono::steady_clock::now() + CANVAS_QUERY_TIMEOUT;
+        const auto remaining = [&] {
+            const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now());
+            return static_cast<int>(std::max<std::int64_t>(1, left.count()));
+        };
+        const std::string request_id = boost::uuids::to_string(boost::uuids::random_generator()());
+        const auto        now_ms     = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch());
+
+        WebSocketClient client;
+        client.connect(device_info.dev_ip, ELEGOO_SDCP_PORT, ELEGOO_SDCP_PATH, remaining());
+        client.send(build_canvas_request(request_id, now_ms.count()));
+        while (std::chrono::steady_clock::now() < deadline) {
+            std::string message = client.receive(remaining());
+            try {
+                const json parsed = json::parse(message);
+                if (parsed.contains("Data") && parsed["Data"].is_object() && int_value(parsed["Data"], "Cmd") == SDCP_CMD_CANVAS_STATUS) {
+                    response = std::move(message);
+                    break;
+                }
+            } catch (const std::exception&) {
+                // not a message we can use, keep waiting for ours
+            }
+        }
+    } catch (const std::exception& e) {
+        BOOST_LOG_TRIVIAL(warning) << "ElegooPrinterAgent: CANVAS query to " << device_info.dev_ip << " failed: " << e.what();
+        return false;
+    }
+
+    if (response.empty()) {
+        BOOST_LOG_TRIVIAL(warning) << "ElegooPrinterAgent: no CANVAS answer from " << device_info.dev_ip << " within the time limit";
+        return false;
+    }
+
+    std::vector<ElegooCanvasTray> canvas_trays;
+    int                           canvas_count = 0;
+    std::string                   error;
+    if (!parse_canvas_status(response, canvas_trays, canvas_count, error)) {
+        BOOST_LOG_TRIVIAL(warning) << "ElegooPrinterAgent: unusable CANVAS answer (" << error << ")";
+        return false;
+    }
+    if (canvas_count == 0) {
+        BOOST_LOG_TRIVIAL(info) << "ElegooPrinterAgent: no CANVAS connected, deferring to base agent";
+        return MoonrakerPrinterAgent::fetch_filament_info(std::move(dev_id));
+    }
+
+    // The panel lists units from 0, so a unit that is not connected still takes its place.
+    int unit_count = canvas_count;
+    for (const ElegooCanvasTray& t : canvas_trays)
+        unit_count = std::max(unit_count, t.canvas_id + 1);
+
+    const auto*              bundle = GUI::wxGetApp().preset_bundle;
+    std::vector<AmsTrayData> trays;
+    for (int slot = 0; slot < unit_count * TRAYS_PER_CANVAS; ++slot) {
+        AmsTrayData tray;
+        tray.slot_index = slot;
+        for (const ElegooCanvasTray& t : canvas_trays) {
+            if (flat_slot_index(t.canvas_id, t.tray_id) != slot)
+                continue;
+            tray.has_filament = true;
+            tray.tray_type    = CrealityPrintAgent::normalize_filament_type(t.filament_type);
+            tray.tray_color   = t.color_hex;
+            tray.nozzle_temp  = t.max_nozzle_temp;
+            if (bundle)
+                tray.tray_info_idx = CrealityPrintAgent::match_filament_preset(bundle->filaments, t.brand, t.filament_name, tray.tray_type);
+            break;
+        }
+        trays.push_back(std::move(tray));
+    }
+
+    BOOST_LOG_TRIVIAL(info) << "ElegooPrinterAgent: " << canvas_trays.size() << " CANVAS tray(s) read from " << device_info.dev_ip;
+    build_ams_payload(unit_count, unit_count * TRAYS_PER_CANVAS - 1, trays);
     return true;
 }
 

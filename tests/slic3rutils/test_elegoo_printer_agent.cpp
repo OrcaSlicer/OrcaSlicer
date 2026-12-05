@@ -1,4 +1,5 @@
 #include <catch2/catch_test_macros.hpp>
+#include <nlohmann/json.hpp>
 #include <string>
 #include <vector>
 
@@ -112,6 +113,15 @@ TEST_CASE("A refused or malformed CANVAS answer is an error", "[ElegooPrinterAge
     error.clear();
     CHECK_FALSE(ElegooPrinterAgent::parse_canvas_status("{\"Data\":{}}", trays, canvas_count, error));
     CHECK_FALSE(error.empty());
+}
+
+TEST_CASE("The CANVAS status request is the SDCP command 324 with the caller's identifiers", "[ElegooPrinterAgent]")
+{
+    const auto request = nlohmann::json::parse(ElegooPrinterAgent::build_canvas_request("abc", 1700000000123));
+    CHECK(request["Data"]["Cmd"] == 324);
+    CHECK(request["Data"]["RequestID"] == "abc");
+    CHECK(request["Data"]["TimeStamp"] == 1700000000123);
+    CHECK(request["Data"]["From"] == 1);
 }
 
 TEST_CASE("The flat slot index and the supported models follow the CC1 layout", "[ElegooPrinterAgent]")
