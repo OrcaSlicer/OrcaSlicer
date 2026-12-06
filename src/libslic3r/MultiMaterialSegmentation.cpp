@@ -1190,6 +1190,154 @@ static void remove_multiple_edges_in_vertex(const VD::vertex_type &vertex) {
     }
 }
 
+// Returns list of ExPolygons for each facet state, extracted directly from the Voronoi diagram of the colored polygons.
+// It iterates through all Voronoi cells of the segments of the input polygons, and from the Voronoi vertex on the input polygon,
+// it always follows the left-most edges to construct CCW polygons.
+// Returns an empty list when the Voronoi diagram is invalid even after the repair attempt.
+static std::vector<ExPolygons> extract_colored_segments(const std::vector<ColoredLines> &colored_polygons,
+                                                        const size_t                     num_facets_states,
+                                                        const size_t                     layer_idx)
+{
+    ColoredLines      colored_lines = to_lines(colored_polygons);
+    const BoundingBox bbox          = get_extents(colored_polygons);
+
+    // The lines carry the indices of the whole layer, and colored_polygons may hold just one island of it.
+    for (size_t poly_idx = 0, line_idx = 0; poly_idx < colored_polygons.size(); ++poly_idx)
+        for (size_t local_line_idx = 0; local_line_idx < colored_polygons[poly_idx].size(); ++local_line_idx, ++line_idx) {
+            colored_lines[line_idx].poly_idx       = int(poly_idx);
+            colored_lines[line_idx].local_line_idx = int(local_line_idx);
+        }
+
+    auto get_next_contour_line = [&colored_polygons](const ColoredLine &line) -> const ColoredLine & {
+        size_t contour_line_size = colored_polygons[line.poly_idx].size();
+        size_t contour_next_idx  = (line.local_line_idx + 1) % contour_line_size;
+        return colored_polygons[line.poly_idx][contour_next_idx];
+    };
+
+    Voronoi::VD vd;
+    vd.construct_voronoi(colored_lines.cbegin(), colored_lines.cend());
+
+    // The extraction below relies on a valid Voronoi diagram. Let the caller handle the polygons otherwise.
+    if (!vd.is_valid())
+        return {};
+
+    // First, mark each Voronoi vertex on the input polygon to prevent it from being deleted later.
+    for (const Voronoi::VD::cell_type &cell : vd.cells()) {
+        if (cell.is_degenerate() || !cell.contains_segment())
+            continue;
+
+        if (const Geometry::SegmentCellRange<Point> cell_range = Geometry::VoronoiUtils::compute_segment_cell_range(cell, colored_lines.cbegin(), colored_lines.cend()); cell_range.is_valid())
+            cell_range.edge_begin->vertex0()->color(VD_ANNOTATION::VERTEX_ON_CONTOUR);
+    }
+
+    // Second, remove all Voronoi vertices that are outside the bounding box of input polygons.
+    // Such Voronoi vertices are definitely not inside of input polygons, so we don't care about them.
+    for (const Voronoi::VD::vertex_type &vertex : vd.vertices()) {
+        if (vertex.color() == VD_ANNOTATION::DELETED || vertex.color() == VD_ANNOTATION::VERTEX_ON_CONTOUR)
+            continue;
+
+        if (!Geometry::VoronoiUtils::is_in_range<coord_t>(vertex) || !bbox.contains(Geometry::VoronoiUtils::to_point(vertex).cast<coord_t>()))
+            delete_vertex_deep(vertex);
+    }
+
+    // Third, remove all Voronoi edges that are infinite.
+    for (const Voronoi::VD::edge_type &edge : vd.edges()) {
+        if (edge.color() != VD_ANNOTATION::DELETED && edge.is_infinite()) {
+            edge.color(VD_ANNOTATION::DELETED);
+            edge.twin()->color(VD_ANNOTATION::DELETED);
+
+            if (edge.vertex0() != nullptr && can_vertex_be_deleted(*edge.vertex0()))
+                delete_vertex_deep(*edge.vertex0());
+
+            if (edge.vertex1() != nullptr && can_vertex_be_deleted(*edge.vertex1()))
+                delete_vertex_deep(*edge.vertex1());
+        }
+    }
+
+    // Fourth, remove all edges that point outward from the input polygon.
+    for (const Voronoi::VD::cell_type &cell : vd.cells()) {
+        if (cell.is_degenerate() || !cell.contains_segment())
+            continue;
+
+        if (const Geometry::SegmentCellRange<Point> cell_range = Geometry::VoronoiUtils::compute_segment_cell_range(cell, colored_lines.cbegin(), colored_lines.cend()); cell_range.is_valid()) {
+            const ColoredLine &current_line = Geometry::VoronoiUtils::get_source_segment(cell, colored_lines.cbegin(), colored_lines.cend());
+            const ColoredLine &next_line    = get_next_contour_line(current_line);
+
+            const VD::edge_type *edge = cell_range.edge_begin;
+            do {
+                if (edge->color() == VD_ANNOTATION::DELETED)
+                    continue;
+
+                if (!points_inside(current_line.line, next_line.line, Geometry::VoronoiUtils::to_point(edge->vertex1()).cast<coord_t>())) {
+                    edge->color(VD_ANNOTATION::DELETED);
+                    edge->twin()->color(VD_ANNOTATION::DELETED);
+                    delete_vertex_deep(*edge->vertex1());
+                }
+            } while (edge = edge->prev()->twin(), edge != cell_range.edge_begin);
+        }
+    }
+
+    // Fifth, if a Voronoi vertex has more than one Voronoi edge, remove all but one of them based on heuristics.
+    for (const Voronoi::VD::vertex_type &vertex : vd.vertices()) {
+        if (vertex.color() == VD_ANNOTATION::VERTEX_ON_CONTOUR)
+            remove_multiple_edges_in_vertex(vertex);
+    }
+
+#ifdef MM_SEGMENTATION_DEBUG_GRAPH
+    {
+        static int iRun = 0;
+        export_graph_to_svg(debug_out_path("mm-graph-%d-%d.svg", layer_idx, iRun++), vd, colored_polygons);
+    }
+#endif // MM_SEGMENTATION_DEBUG_GRAPH
+
+    // Sixth, extract the colored segments from the annotated Voronoi diagram.
+    std::vector<ExPolygons> segmented_expolygons_per_state(num_facets_states);
+    for (const Voronoi::VD::cell_type &cell : vd.cells()) {
+        if (cell.is_degenerate() || !cell.contains_segment())
+            continue;
+
+        if (const Geometry::SegmentCellRange<Point> cell_range = Geometry::VoronoiUtils::compute_segment_cell_range(cell, colored_lines.cbegin(), colored_lines.cend()); cell_range.is_valid()) {
+            if (cell_range.edge_begin->vertex0()->color() != VD_ANNOTATION::VERTEX_ON_CONTOUR)
+                continue;
+
+            const ColoredLine &source_segment = Geometry::VoronoiUtils::get_source_segment(cell, colored_lines.cbegin(), colored_lines.cend());
+
+            Polygon segmented_polygon;
+            segmented_polygon.points.emplace_back(source_segment.line.b);
+
+            // We have ensured that each segmented_polygon have to start at edge_begin->vertex0() and end at edge_end->vertex1().
+            const VD::edge_type *edge = cell_range.edge_begin;
+            do {
+                if (edge->color() == VD_ANNOTATION::DELETED)
+                    continue;
+
+                const VD::vertex_type &next_vertex = *edge->vertex1();
+                segmented_polygon.points.emplace_back(Geometry::VoronoiUtils::to_point(next_vertex).cast<coord_t>());
+                edge->color(VD_ANNOTATION::DELETED);
+
+                if (next_vertex.color() == VD_ANNOTATION::VERTEX_ON_CONTOUR || next_vertex.color() == VD_ANNOTATION::DELETED) {
+                    assert(next_vertex.color() == VD_ANNOTATION::VERTEX_ON_CONTOUR);
+                    break;
+                }
+
+                edge = edge->twin();
+            } while (edge = edge->twin()->next(), edge != cell_range.edge_begin);
+
+            if (edge->vertex1() != cell_range.edge_end->vertex1())
+                continue;
+
+            cell_range.edge_begin->vertex0()->color(VD_ANNOTATION::DELETED);
+            segmented_expolygons_per_state[source_segment.color].emplace_back(std::move(segmented_polygon));
+        }
+    }
+
+    // Merge all polygons together for each facet state.
+    for (ExPolygons &segmented_expolygons : segmented_expolygons_per_state)
+        segmented_expolygons = union_ex(segmented_expolygons);
+
+    return segmented_expolygons_per_state;
+}
+
 static void cut_segmented_layers(const std::vector<ExPolygons>        &input_expolygons,
                                  std::vector<std::vector<ExPolygons>> &segmented_regions,
                                  const float                           cut_width,
@@ -2393,7 +2541,9 @@ static std::vector<std::vector<ExPolygons>> segment_layers_by_painted_contours(c
                     if (has_layer_only_one_color(island_poly)) {
                         regions.assign(num_facets_states, ExPolygons());
                         regions[size_t(island_poly.front().front().color)].emplace_back(islands[island_idx]);
-                    } else {
+                    } else if (regions = extract_colored_segments(island_poly, num_facets_states, layer_idx); regions.empty()) {
+                        // The regions are extracted directly from the Voronoi diagram. The extraction based on MMU_Graph
+                        // is used only for an island whose Voronoi diagram is invalid even after the repair attempt.
                         MMU_Graph graph = build_graph(layer_idx, island_poly);
                         remove_multiple_edges_in_vertices(graph, island_poly);
                         graph.remove_nodes_with_one_arc();
