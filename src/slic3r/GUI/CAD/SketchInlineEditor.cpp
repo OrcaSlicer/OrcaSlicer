@@ -3,6 +3,7 @@
 #include "slic3r/GUI/ImGuiWrapper.hpp"
 #include "slic3r/GUI/I18N.hpp"
 #include "libslic3r/Color.hpp"
+#include "libslic3r/LocalesUtils.hpp"
 
 #include <functional>
 #include <imgui/imgui.h>
@@ -43,24 +44,6 @@ std::string fmt_value(double v, int digits = 3)
     return s;
 }
 
-bool parse_value(const char* text, double& out)
-{
-    if (text == nullptr) return false;
-    std::string t(text);
-    for (char& c : t)
-        if (c == ',') c = '.';
-    // strtod, not std::stod: no exceptions, and `end` tells us whether the WHOLE field was a
-    // number. "12mm" must be refused, not silently read as 12.
-    const char* b = t.c_str();
-    char* end = nullptr;
-    const double v = std::strtod(b, &end);
-    if (end == b) return false;
-    while (*end == ' ' || *end == '\t') ++end;
-    if (*end != '\0') return false;
-    out = v;
-    return true;
-}
-
 // With ORCA_CAD_UXTRACE set, one line on stderr per event of the click-edit contract,
 // `[UX] <event> title=<field> <detail>`: a field opening (its prefill), committing (what was
 // typed and the value it gave), refused (why) and cancelled; render() adds a `frame` line for
@@ -79,6 +62,26 @@ void ux_trace(const char* event, const std::string& title, const std::string& de
 }
 
 } // namespace
+
+bool SketchInlineEditor::parse_value(const char* text, double& out)
+{
+    if (text == nullptr) return false;
+    std::string t(text);
+    for (char& c : t)
+        if (c == ',') c = '.';
+    // strtod_decimal_point, not std::strtod: std::strtod reads the decimal separator of the C
+    // locale, which the UI language sets, so with a comma locale it stopped at the point and
+    // refused "10.5". It sets `end` too, which tells us whether the WHOLE field was a number.
+    // "12mm" must be refused, not silently read as 12.
+    const char* b = t.c_str();
+    char* end = nullptr;
+    const double v = strtod_decimal_point(b, &end);
+    if (end == b) return false;
+    while (*end == ' ' || *end == '\t') ++end;
+    if (*end != '\0') return false;
+    out = v;
+    return true;
+}
 
 void SketchInlineEditor::open(const wxPoint& canvas_px, double value, const std::string& title,
                               std::function<void(double)> on_commit,
