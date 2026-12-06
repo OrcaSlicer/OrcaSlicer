@@ -1039,8 +1039,7 @@ void TextCtrl::BUILD() {
 		// This does not apply to the multi-line edit field, where the last line and a narrow frame around the text is not cleared.
 		temp->SetBackgroundStyle(wxBG_STYLE_PAINT);
 #ifdef __WXOSX__
-    text_ctrl->OSXDisableAllSmartSubstitutions(); // BBS
-    textctrl_disable_text_replacement(text_ctrl);
+    textctrl_set_substitutions(text_ctrl, m_opt.is_code);
 #endif // __WXOSX__
 
 	temp->SetToolTip(get_tooltip_text(text_value));
