@@ -453,6 +453,7 @@ void draw_rows(DesignRowList* list, float em, SidebarCtx& cx)
             if (!ImGui::IsRectVisible(p0, ImVec2(p0.x + avail, p0.y + row_h))) ImGui::SetScrollHereY(0.5f);
         }
         ImGui::Selectable("##row", selected, ImGuiSelectableFlags_AllowDoubleClick | ImGuiSelectableFlags_AllowItemOverlap, ImVec2(std::max(avail - acts_w, 20.f * em), row_h));
+        wxGetApp().imgui()->record_named_item(u8(r.label), "row");   // the row's text is drawn apart from the item: name it for automation
         const bool hovered = ImGui::IsItemHovered();
         if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
             const bool dbl = ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);

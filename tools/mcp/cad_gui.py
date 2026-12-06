@@ -567,11 +567,20 @@ class CadGui:
                 raise
         return self._click_imgui(IMGUI_NAMES.get(label, label))
 
+    def _imgui_click(self, name, **kw):
+        """widget_click on the ImGui item labelled `name`, else the one named so (icon buttons and rows carry names)."""
+        try:
+            return self.client.call("widget_click", target={"imgui": name}, **kw)
+        except orca_mcp.McpError as e:
+            if "No ImGui item matches" not in str(e):
+                raise
+        return self.client.call("widget_click", target={"imgui_name": name}, **kw)
+
     def _click_imgui(self, name):
         """Click the ImGui item named `name`. A ribbon group's other tools are in the list its arrow opens, which
         names them only while it is open, so the arrows are opened one at a time until the item is there."""
         try:
-            return self.client.call("widget_click", target={"imgui": name})
+            return self._imgui_click(name)
         except orca_mcp.McpError as e:
             if "No ImGui item matches" not in str(e):
                 raise
@@ -579,7 +588,7 @@ class CadGui:
             self.client.call("widget_click", target=arrow.ref)
             self.settle()
             try:
-                return self.client.call("widget_click", target={"imgui": name})
+                return self._imgui_click(name)
             except orca_mcp.McpError as e:
                 if "No ImGui item matches" not in str(e):
                     raise
@@ -593,7 +602,12 @@ class CadGui:
         return self.client.call("widget_set_value", target=target, value=value, submit=submit)
 
     def row(self, label, double=False):
-        return self.client.call("widget_click", target={"row": label}, double=double)
+        try:
+            return self.client.call("widget_click", target={"row": label}, double=double)
+        except orca_mcp.McpError as e:   # the feature tree is ImGui rows, which the wx list holds no rows for
+            if "No shown list" not in str(e):
+                raise
+        return self._imgui_click(label, double=double)
 
     def menu(self, path):
         return self.client.call("widget_click", target={"menu": path})
@@ -766,9 +780,14 @@ class CadGui:
         return self.sketch()
 
     def confirm(self):
-        self.press("Confirm")
-        if not until(lambda: self._sketch_or_none() is None):
-            raise RuntimeError("the sketch is still open after Confirm")
+        # The ribbon's Confirm button is covered by its own tool buttons at the rig's 1600 px width (a click on it arms
+        # the Triangle tool), so Enter does it, which is what the button runs: first it ends an armed tool, then,
+        # pressed again, it commits the sketch.
+        for _ in range(3):
+            self.keys("Return", target=CANVAS)
+            if until(lambda: self._sketch_or_none() is None, timeout=3):
+                return
+        raise RuntimeError("the sketch is still open after Confirm")
 
     def cancel(self):
         """Leave the open sketch with the ribbon's Cancel, discarding what it holds."""
