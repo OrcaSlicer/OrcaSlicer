@@ -1,11 +1,15 @@
 #include "CalibUtils.hpp"
 #include "../GUI/I18N.hpp"
+#include "../GUI/GUI.hpp"
 #include "../GUI/GUI_App.hpp"
 #include "../GUI/DeviceCore/DevStorage.h"
 #include "../GUI/DeviceManager.hpp"
+#include "IPrinterAgent.hpp"
 #include "NetworkAgent.hpp"
 #include "../GUI/Jobs/ProgressIndicator.hpp"
 #include "../GUI/PartPlate.hpp"
+#include <map>
+#include <libslic3r/PresetBundle.hpp>
 #include <nlohmann/json.hpp>
 #include "libslic3r/CutUtils.hpp"
 #include "libslic3r/ClipperUtils.hpp"
@@ -19,11 +23,15 @@
 
 #include "../GUI/DeviceCore/DevConfig.h"
 #include "../GUI/DeviceCore/DevExtruderSystem.h"
+#include "../GUI/DeviceCore/DevFilaSystem.h"
+#include "../GUI/DeviceCore/DevNozzleSystem.h"
 #include "../GUI/DeviceCore/DevManager.h"
 #include "../GUI/Plater.hpp"
 #include <memory>
 #include "slic3r/GUI/Jobs/Worker.hpp"
 #include "slic3r/GUI/format.hpp"
+#include <optional>
+#include <exception>
 #include <string>
 #include <vector>
 #include "libslic3r/PrintConfig.hpp"
@@ -228,6 +236,80 @@ static int get_physical_extruder_idx(std::vector<int> physical_extruder_maps, in
     return extruder_id;
 }
 
+// Ported from Bambu Studio CalibUtils::build_filament_ams_list: calibration keys every slot by its tray id
+// (GetTrayIdByAmsSlotId), so rack AMS slots (28+slot / 37+slot) neither clash nor drop out the way the
+// Sidebar's extruder + ams_id * 4 + slot_id keys do.
+std::map<int, DynamicPrintConfig> CalibUtils::build_filament_ams_list(MachineObject* obj)
+{
+    std::map<int, DynamicPrintConfig> filament_ams_list;
+    if (!obj) return filament_ams_list;
+
+    // Orca: pull-mode agents refresh the filament system first (as Sidebar::build_filament_ams_list)
+    auto* agent = wxGetApp().getDeviceManager()->get_agent();
+    if (agent && agent->get_filament_sync_mode() == FilamentSyncMode::pull) {
+        if (!agent->fetch_filament_info(obj->get_dev_id())) {
+            return filament_ams_list;
+        }
+    }
+
+    auto build_tray_config = [](DevAmsTray const &tray, std::string const &name, std::string ams_id, std::string slot_id) {
+        DynamicPrintConfig tray_config;
+        tray_config.set_key_value("filament_id", new ConfigOptionStrings{tray.setting_id});
+        tray_config.set_key_value("tag_uid", new ConfigOptionStrings{tray.tag_uid});
+        tray_config.set_key_value("ams_id", new ConfigOptionStrings{ams_id});
+        tray_config.set_key_value("slot_id", new ConfigOptionStrings{slot_id});
+        tray_config.set_key_value("filament_type", new ConfigOptionStrings{tray.m_fila_type});
+        tray_config.set_key_value("tray_name", new ConfigOptionStrings{ name });
+        tray_config.set_key_value("filament_colour", new ConfigOptionStrings{into_u8(wxColour("#" + tray.color).GetAsString(wxC2S_HTML_SYNTAX))});
+        tray_config.set_key_value("filament_multi_colour", new ConfigOptionStrings{});
+        tray_config.set_key_value("filament_colour_type", new ConfigOptionStrings{std::to_string(tray.ctype)});
+        tray_config.set_key_value("filament_exist", new ConfigOptionBools{tray.is_exists});
+        tray_config.set_key_value("filament_slot_placeholder", new ConfigOptionBools{tray.is_slot_placeholder});
+        std::optional<FilamentBaseInfo> info;
+        if (wxGetApp().preset_bundle) {
+            info = wxGetApp().preset_bundle->get_filament_by_filament_id(tray.setting_id);
+        }
+        tray_config.set_key_value("filament_is_support", new ConfigOptionBools{ info.has_value() ? info->is_support : false});
+        for (int i = 0; i < tray.cols.size(); ++i) {
+            tray_config.opt<ConfigOptionStrings>("filament_multi_colour")->values.push_back(into_u8(wxColour("#" + tray.cols[i]).GetAsString(wxC2S_HTML_SYNTAX)));
+        }
+        return tray_config;
+    };
+    if (obj->ams_support_virtual_tray) {
+        for (auto &vt_tray : obj->vt_slot) {
+            try {
+                filament_ams_list.emplace(std::stoi(vt_tray.id), build_tray_config(vt_tray, "Ext", vt_tray.id, "0"));
+            } catch (...) {
+                BOOST_LOG_TRIVIAL(warning) << "build_filament_ams_list: invalid virtual tray id " << vt_tray.id;
+            }
+        }
+    }
+
+    auto get_ams_name = [](int ams_id, int slot_id) -> std::string {
+        if (ams_id >= 0 && ams_id < 64) { // includes rack AMS ids (0x10..), as Bambu Studio
+            char slot_name = slot_id + '1';
+            return std::string(1, 'A' + ams_id) + std::string(1, slot_name);
+        } else if (ams_id >= 128 && ams_id < 153) {
+            return "HT-" + std::string(1, 'A' + (ams_id - 128));
+        }
+        return std::string();
+    };
+
+    for (const auto &ams : obj->GetFilaSystem()->GetAmsList()) {
+        for (const auto &tray : ams.second->GetTrays()) {
+            try {
+                int ams_id  = std::stoi(ams.first);
+                int slot_id = std::stoi(tray.first);
+                int tray_id = obj->GetFilaSystem()->GetTrayIdByAmsSlotId(ams_id, slot_id);
+                if (tray_id < 0) continue;
+                filament_ams_list.emplace(tray_id, build_tray_config(*tray.second, get_ams_name(ams_id, slot_id), std::to_string(ams_id), std::to_string(slot_id)));
+            } catch (...) {
+                BOOST_LOG_TRIVIAL(error) << "build_filament_ams_list: invalid ams id " << ams.first << " or slot id " << tray.first;
+            }
+        }
+    }
+    return filament_ams_list;
+}
 void get_tray_ams_and_slot_id(MachineObject* obj, int in_tray_id, int &ams_id, int &slot_id, int &tray_id)
 {
     assert(obj);
@@ -241,8 +323,16 @@ void get_tray_ams_and_slot_id(MachineObject* obj, int in_tray_id, int &ams_id, i
         if (!obj->is_enable_np)
             tray_id = VIRTUAL_TRAY_DEPUTY_ID;
     } else {
-        ams_id  = in_tray_id / 4;
-        slot_id = in_tray_id % 4;
+        // decode through the printer's tray map, as Bambu Studio: rack AMS trays are 28+slot / 37+slot
+        auto tray_ams_slot_map = obj->GetFilaSystem()->GetTrayIndexMap();
+        auto it = tray_ams_slot_map.find(in_tray_id);
+        if (it != tray_ams_slot_map.end()) {
+            ams_id  = it->second.first;
+            slot_id = it->second.second;
+        } else {
+            ams_id  = in_tray_id / 4;
+            slot_id = in_tray_id % 4;
+        }
         tray_id = in_tray_id;
     }
 }
@@ -991,8 +1081,14 @@ void CalibUtils::set_for_auto_pa_model_and_config(const std::vector<CalibInfo> &
 
     std::vector<std::string> &filament_colors = full_config.option<ConfigOptionStrings>("filament_colour")->values;
     filament_colors.resize(sorted_calib_infos.size(), "#000000");
+    // construct_full_config() fills filament_ids for one filament only; start G-code that indexes it
+    // (A2L, H3C) fails on a run with several filaments.
+    std::vector<std::string> &filament_ids = full_config.option<ConfigOptionStrings>("filament_ids", true)->values;
+    filament_ids.resize(sorted_calib_infos.size());
     for (size_t i = 0; i < sorted_calib_infos.size(); ++i) {
         filament_colors[i] = sorted_calib_infos[i].filament_color;
+        if (sorted_calib_infos[i].filament_prest)
+            filament_ids[i] = sorted_calib_infos[i].filament_prest->filament_id;
     }
 
     // Add flush volume matrix
@@ -1048,6 +1144,14 @@ bool CalibUtils::calib_generic_auto_pa_cali(const std::vector<CalibInfo> &calib_
         input_file = Slic3r::resources_dir() + "/calib/pressure_advance/auto_pa_line_single.3mf";
 
     read_model_from_file(input_file, model);
+
+    // a rack AMS offers more slots than the template has objects: refuse rather than index past them
+    for (const CalibInfo &calib_info : calib_infos) {
+        if (calib_info.index < 0 || calib_info.index >= (int) model.objects.size()) {
+            error_message = _L("Too many filaments are selected for one nozzle. Please select fewer filaments.");
+            return false;
+        }
+    }
 
     DynamicPrintConfig print_config    = calib_infos[0].print_prest->config;
     DynamicPrintConfig filament_config = calib_infos[0].filament_prest->config;
@@ -1589,7 +1693,12 @@ bool CalibUtils::check_printable_status_before_cali(const MachineObject *obj, co
             return false;
         }
 
-        if (!obj->GetExtderSystem()->NozzleDiameterMatchesOrUnknown(extruder_id, cali_info.nozzle_diameter)) {
+        // a rack hotend is checked itself, not the one on the toolhead
+        const bool      on_rack     = is_rack_nozzle_pos(cali_info.nozzle_pos_id);
+        const DevNozzle rack_nozzle = on_rack ? obj->GetNozzleSystem()->GetNozzleByIdCode(cali_info.nozzle_pos_id) : DevNozzle();
+        const bool diameter_matches = on_rack ? is_approx(rack_nozzle.GetNozzleDiameter(), cali_info.nozzle_diameter)
+                                              : obj->GetExtderSystem()->NozzleDiameterMatchesOrUnknown(extruder_id, cali_info.nozzle_diameter);
+        if (!diameter_matches) {
             if (is_multi_extruder)
                 error_message = wxString::Format(_L("The currently selected nozzle diameter of %s extruder does not match the actual nozzle diameter.\n"
                                                     "Please click the Sync button above and restart the calibration."), name);
@@ -1600,7 +1709,7 @@ bool CalibUtils::check_printable_status_before_cali(const MachineObject *obj, co
         }
 
                 
-        NozzleFlowType nozzle_volume_type = obj->GetExtderSystem()->GetNozzleFlowType(extruder_id);
+        NozzleFlowType nozzle_volume_type = on_rack ? rack_nozzle.GetNozzleFlowType() : obj->GetExtderSystem()->GetNozzleFlowType(extruder_id);
         
         if (nozzle_volume_type == NozzleFlowType::NONE_FLOWTYPE) {
             if (is_multi_extruder)
@@ -1704,11 +1813,18 @@ bool CalibUtils::process_and_store_3mf(Model *model, const DynamicPrintConfig &f
     if (!check_nozzle_diameter_and_type(full_config, error_message))
         return false;
 
-    fff_print->process();
-    part_plate->update_slice_result_valid_state(true);
+    try {
+        fff_print->process();
+        part_plate->update_slice_result_valid_state(true);
 
-    gcode_result->reset();
-    fff_print->export_gcode(calib_temp_file(gcode_filename), gcode_result, nullptr);
+        gcode_result->reset();
+        fff_print->export_gcode(calib_temp_file(gcode_filename), gcode_result, nullptr);
+    } catch (const std::exception &e) {
+        // slicing and custom G-code errors throw; report them instead of ending the app
+        BOOST_LOG_TRIVIAL(error) << "calibration slicing failed: " << e.what();
+        error_message = from_u8(e.what());
+        return false;
+    }
 
     std::vector<ThumbnailData*> thumbnails;
     PlateDataPtrs plate_data_list;

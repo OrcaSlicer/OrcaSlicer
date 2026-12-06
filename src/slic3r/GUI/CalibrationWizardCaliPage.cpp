@@ -5,6 +5,7 @@
 #include "DeviceCore/DevManager.h"
 #include <wx/string.h>
 #include "libslic3r/calib.hpp"
+#include "libslic3r/PrintConfig.hpp"
 #include "slic3r/GUI/CalibrationWizardPage.hpp"
 #include <wx/event.h>
 #include <wx/gdicmn.h>
@@ -26,6 +27,13 @@
 #include "slic3r/GUI/Monitor.hpp"
 #include "slic3r/GUI/Widgets/Button.hpp"
 #include "slic3r/GUI/wxExtensions.hpp"
+#include "slic3r/GUI/format.hpp"
+#include "slic3r/GUI/Widgets/Label.hpp"
+#include "slic3r/GUI/Widgets/StepCtrl.hpp"
+#include "slic3r/GUI/Widgets/StateColor.hpp"
+#include <vector>
+#include <algorithm>
+#include <utility>
 
 class wxWindow;
 
@@ -71,8 +79,26 @@ void CalibrationCaliPage::create_page(wxWindow* parent)
     m_step_panel->set_steps(1);
     m_top_sizer->Add(m_step_panel, 0, wxEXPAND, 0);
 
+    auto picture_sizer = new wxBoxSizer(wxHORIZONTAL);
     m_picture_panel = new CaliPagePicture(parent);
-    m_top_sizer->Add(m_picture_panel, 0, wxEXPAND, 0);
+    picture_sizer->Add(m_picture_panel, 1, wxEXPAND, 0);
+
+    m_stage_panel = new wxPanel(parent);
+    m_stage_panel->SetBackgroundColour(*wxWHITE);
+    auto stage_sizer = new wxBoxSizer(wxVERTICAL);
+    m_hotend_list = new Label(m_stage_panel, Label::Body_14);
+    m_hotend_list->Hide();
+    stage_sizer->Add(m_hotend_list, 0, wxBOTTOM, FromDIP(16));
+    m_stage_count = new Label(m_stage_panel, Label::Head_14);
+    stage_sizer->Add(m_stage_count, 0, wxBOTTOM, FromDIP(10));
+    m_stage_flow = new StepIndicator(m_stage_panel, wxID_ANY);
+    m_stage_flow->SetBackgroundColor(StateColor(std::pair<wxColour, int>(*wxWHITE, StateColor::Normal)));
+    m_stage_flow->SetFont(Label::Body_12);
+    stage_sizer->Add(m_stage_flow, 0, 0, 0);
+    m_stage_panel->SetSizer(stage_sizer);
+    m_stage_panel->Hide();
+    picture_sizer->Add(m_stage_panel, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(20));
+    m_top_sizer->Add(picture_sizer, 0, wxEXPAND, 0);
     m_top_sizer->AddSpacer(FromDIP(20));
 
     set_cali_img();
@@ -180,6 +206,7 @@ void CalibrationCaliPage::set_pa_cali_image(int stage)
 void CalibrationCaliPage::clear_last_job_status()
 {
     m_is_between_start_and_running = true;
+    m_job_sent_here                = true;
 }
 
 void CalibrationCaliPage::update(MachineObject* obj)
@@ -226,6 +253,9 @@ void CalibrationCaliPage::update(MachineObject* obj)
 
         if (obj->print_status == "RUNNING")
             m_is_between_start_and_running = false;
+        // the job this wizard sent is over once the printer stops printing; a later one may come from elsewhere
+        else if (!m_is_between_start_and_running && !obj->is_in_printing())
+            m_job_sent_here = false;
         if (obj->is_connecting() || !obj->is_connected() || m_is_between_start_and_running) {
             reset_printing_values();
             m_action_panel->enable_button(CaliPageActionType::CALI_ACTION_CALI_NEXT, false);
@@ -316,9 +346,106 @@ void CalibrationCaliPage::update(MachineObject* obj)
     // only display calibration printing status
     if (get_obj_calibration_mode(obj) == m_cali_mode) {
         update_subtask(obj);
+        update_stage_list(obj);
     } else {
         update_subtask(nullptr);
+        update_stage_list(nullptr);
     }
+}
+
+// The job's own percent comes from the slicer's time estimate, which counts the printer's preparation steps
+// (homing, leveling, each hotend's flow measurement) as seconds although they are most of the run, so it sits
+// at a few percent for most of it. Count the steps done as well, and show whichever is further.
+int CalibrationCaliPage::get_progress_percent(int task_progress) const
+{
+    const int count = int(m_last_stage_list.size());
+    if (count == 0 || m_stage_reached < 0)
+        return task_progress;
+    // 99 at most: only the job itself says when it is done
+    return std::max(task_progress, std::min(99, m_stage_reached * 100 / count));
+}
+
+// On a rack (H3C) the run measures hotends, not slots; list them so the user knows which ones are on test.
+void CalibrationCaliPage::update_hotend_list(MachineObject* obj)
+{
+    wxString text;
+    // selected_cali_preset holds what this wizard last sent; a calibration started elsewhere would list stale hotends
+    static const std::vector<CaliPresetInfo> no_presets;
+    for (const CaliPresetInfo &info : m_job_sent_here ? obj->selected_cali_preset : no_presets) {
+        if (!is_rack_nozzle_pos(info.nozzle_pos_id))
+            continue;
+        const int hotend = rack_hotend_number(info.nozzle_pos_id);
+        if (!text.empty())
+            text += "\n";
+        text += is_high_flow_volume(info.nozzle_volume_type)
+                    // TRN: a rack hotend being calibrated: %1% its number, %2% its nozzle diameter.
+                    ? format_wxstr(_L("Hotend %1%: %2% mm High Flow"), hotend, wxString::Format("%g", info.nozzle_diameter))
+                    // TRN: a rack hotend being calibrated: %1% its number, %2% its nozzle diameter.
+                    : format_wxstr(_L("Hotend %1%: %2% mm"), hotend, wxString::Format("%g", info.nozzle_diameter));
+    }
+    if (text != m_hotend_list->GetLabel())
+        m_hotend_list->SetLabel(text);
+    m_hotend_list->Show(!text.empty());
+}
+
+void CalibrationCaliPage::update_stage_list(MachineObject* obj)
+{
+    const bool running = obj && obj->is_in_printing() && !obj->stage_list_info.empty();
+    if (!running) {
+        if (m_stage_panel->IsShown()) {
+            m_stage_panel->Hide();
+            Layout();
+        }
+        m_last_stage_list.clear();
+        m_stage_reached      = -1;
+        m_stage_window_first = -2;
+        return;
+    }
+
+    update_hotend_list(obj);
+
+    const std::vector<int> &stages = obj->stage_list_info;
+    if (stages != m_last_stage_list) {
+        m_last_stage_list    = stages;
+        m_stage_reached      = -1;
+        m_stage_window_first = -2;
+    }
+    // A step can come back after the list ends (a second filament changes filament and prints again);
+    // keep the furthest step reached instead of jumping back to its first place in the list.
+    m_stage_reached = std::max(m_stage_reached, obj->get_curr_stage_idx());
+
+    const int count = int(stages.size());
+    if (m_stage_reached < 0)
+        m_stage_count->SetLabel(wxString::Format(_L_PLURAL("%d step", "%d steps", count), count));
+    else
+        // TRN: %1% is the step the printer is on, %2% the number of steps it plans for the job.
+        m_stage_count->SetLabel(format_wxstr(_L("Step %1% of %2%"), m_stage_reached + 1, count));
+
+    // the last step done, the current one and the next STAGE_LIST_AHEAD; the picture beside it leaves room for that
+    constexpr int STAGE_LIST_AHEAD = 5;
+    const int first = std::max(0, m_stage_reached - 1);
+    if (first != m_stage_window_first) {
+        m_stage_window_first = first;
+        const int last = std::min(count, std::max(m_stage_reached, 0) + 1 + STAGE_LIST_AHEAD);
+        m_stage_flow->DeleteAllItems();
+        for (int i = first; i < last; ++i) {
+            wxString name = get_stage_string(stages[i]);
+            // TRN: a printer step OrcaSlicer has no name for; %d is the printer's step number.
+            m_stage_flow->AppendItem(name.empty() ? wxString::Format(_L("Step %d"), stages[i]) : name, wxString::Format("%d", i + 1));
+        }
+        // a row tall enough for a name that wraps to two lines
+        const wxSize size(FromDIP(260), (last - first) * FromDIP(42));
+        m_stage_flow->SetMinSize(size);
+        m_stage_flow->SetMaxSize(size);
+        m_stage_flow->SetSize(size);
+    }
+    m_stage_flow->SelectItem(m_stage_reached < 0 ? -1 : m_stage_reached - first);
+
+    if (!m_stage_panel->IsShown())
+        m_stage_panel->Show();
+    m_stage_panel->Layout();
+    m_stage_panel->Fit();
+    Layout();
 }
 
 void CalibrationCaliPage::update_subtask(MachineObject* obj)
@@ -417,8 +544,9 @@ void CalibrationCaliPage::update_subtask(MachineObject* obj)
 
             m_printing_panel->update_left_time(obj->mc_left_time);
             if (obj->subtask_) {
-                m_printing_panel->update_stage_value(obj->get_curr_stage(), obj->subtask_->task_progress);
-                m_printing_panel->update_progress_percent(wxString::Format("%d", obj->subtask_->task_progress), "%");
+                const int percent = get_progress_percent(obj->subtask_->task_progress);
+                m_printing_panel->update_stage_value(obj->get_curr_stage(), percent);
+                m_printing_panel->update_progress_percent(wxString::Format("%d", percent), "%");
                 m_printing_panel->update_layers_num(true, wxString::Format(_L("Layer: %d/%d"), obj->curr_layer, obj->total_layers));
 
             }
