@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <array>
 #include <boost/log/trivial.hpp>
+#include <boost/format.hpp>
 #include <cassert>
 #include <cfloat>
 #include <cmath>
@@ -37,6 +38,8 @@
 #include <utility>
 #include <vector>
 
+#include "FilamentGroupUtils.hpp"
+#include "GCode/WipeTower.hpp"
 #include "MultiNozzleUtils.hpp"
 #include "ObjectID.hpp"
 #include "PlaceholderParser.hpp"
@@ -124,6 +127,9 @@ static inline void model_volume_list_copy_configs(ModelObject &model_object_dst,
         mv_dst.mmu_segmentation_facets.assign(mv_src.mmu_segmentation_facets);
         assert(mv_dst.fuzzy_skin_facets.id() == mv_src.fuzzy_skin_facets.id());
         mv_dst.fuzzy_skin_facets.assign(mv_src.fuzzy_skin_facets);
+        assert(mv_dst.painted_modifier_facets.id() == mv_src.painted_modifier_facets.id());
+        mv_dst.painted_modifier_facets.assign(mv_src.painted_modifier_facets);
+        mv_dst.painted_modifier_depth = mv_src.painted_modifier_depth;
         //FIXME what to do with the materials?
         // mv_dst.m_material_id = mv_src.m_material_id;
         ++ i_src;
@@ -1338,6 +1344,11 @@ void Print::update_shrinkage_compensation(size_t num_extruders, std::vector<int>
     for (const ModelObject *model_object : m_model.objects) {
         if (std::none_of(model_object->instances.begin(), model_object->instances.end(), [](const ModelInstance *mi) { return mi->is_printable(); }))
             continue;
+        const PrintObjectConfig object_config = PrintObject::object_config_from_model_object(m_default_object_config, *model_object, num_extruders, variant_index);
+        if (PrintObject::has_support_material(object_config))
+            append_support_extruders(object_config, (unsigned int)num_extruders, extruders);
+        if (append_painted_everywhere_extruders(object_config, *model_object, extruders))
+            continue;
         std::vector<const ModelVolume*> modifiers;
         std::copy_if(model_object->volumes.begin(), model_object->volumes.end(), std::back_inserter(modifiers), [](const ModelVolume *mv) { return mv->is_modifier(); });
         for (const ModelVolume *part : model_object->volumes) {
@@ -1353,9 +1364,6 @@ void Print::update_shrinkage_compensation(size_t num_extruders, std::vector<int>
             }
         }
         append_model_object_extruders(*model_object, extruders);
-        const PrintObjectConfig object_config = PrintObject::object_config_from_model_object(m_default_object_config, *model_object, num_extruders, variant_index);
-        if (PrintObject::has_support_material(object_config))
-            append_support_extruders(object_config, (unsigned int)num_extruders, extruders);
     }
     this->append_tool_change_extruders(extruders);
     // A mixed slot prints with its physical components.
@@ -1705,6 +1713,23 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
 
     // Grab the lock for the Print / PrintObject milestones.
 	std::scoped_lock<std::mutex> lock(this->state_mutex());
+
+    // The device-owned AMS inventory and filament switcher state feed filament grouping, so a change
+    // to either invalidates the grouping steps.
+    bool device_state_changed = std::find(full_config_diff.begin(), full_config_diff.end(), "has_filament_switcher") != full_config_diff.end();
+    if (m_extruder_filament_info_pending) {
+        device_state_changed |= FilamentGroupUtils::machine_filaments_changed(m_extruder_filament_info, m_pending_extruder_filament_info);
+        m_extruder_filament_info = std::move(m_pending_extruder_filament_info);
+        m_extruder_filament_info_pending = false;
+    }
+    if (device_state_changed) {
+        // Both steps are attempted on purpose, and the status escalates only when one was actually
+        // taken back, so a print that is already invalid stays UNCHANGED.
+        const bool wipe_tower_invalidated = this->invalidate_step(psWipeTower);
+        const bool skirt_brim_invalidated = this->invalidate_step(psSkirtBrim);
+        if (wipe_tower_invalidated || skirt_brim_invalidated)
+            update_apply_status(true);
+    }
 
     // The following call may stop the background processing.
     if (! print_diff.empty())

@@ -23,6 +23,7 @@
 #include <wx/sizer.h>
 #include <wx/string.h>
 #include <wx/spinctrl.h>
+#include <wx/tglbtn.h>
 #include <wx/toplevel.h>
 #include <wx/webview.h>
 #include <wx/weakref.h>

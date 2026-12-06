@@ -1,4 +1,5 @@
 #include "ExPolygon.hpp"
+#include "ExtrusionEntity.hpp"
 #include "Config.hpp"
 #include "Exception.hpp"
 #include "Line.hpp"
@@ -1763,7 +1764,9 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "lateral_lattice_angle_1"
             || opt_key == "lateral_lattice_angle_2"
             || opt_key == "infill_overhang_angle"
-            || opt_key == "sparse_infill_strategy") {
+            || opt_key == "sparse_infill_strategy"
+            // Orca: regions differing in it no longer share a sparse infill fill.
+            || opt_key == "sparse_infill_flow_ratio") {
             steps.emplace_back(posInfill);
         } else if (opt_key == "sparse_infill_pattern"
                    || opt_key == "adaptive_infill_mode"
@@ -1902,7 +1905,6 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "outer_wall_flow_ratio"
             || opt_key == "inner_wall_flow_ratio"
             || opt_key == "overhang_flow_ratio"
-            || opt_key == "sparse_infill_flow_ratio"
             || opt_key == "internal_solid_infill_flow_ratio"
             || opt_key == "gap_fill_flow_ratio"
             || opt_key == "support_flow_ratio"
@@ -4559,21 +4561,31 @@ void PrintObject::bridge_over_infill()
                             
                             // Overlapping portion found -> this will become the second internal bridge
                             if (!overlap.empty()) {
-                                // Create second bridge surface
-                                Surface tmp{*s, {}};
-                                tmp.surface_type = stSecondInternalBridge;
-                                tmp.bridge_angle = bridging_angle_second;
-                                
-                                // Insert bridging polygons
-                                for (const ExPolygon &ep : overlap) {
-                                    next_new_surfaces.emplace_back(tmp, ep);
-                                }
-                                
                                 // Calculate leftover polygons = s->expolygon - bridging_union
                                 ExPolygons leftover = diff_ex(s->expolygon, bridging_union, ApplySafetyOffset::Yes);
                                 // Shrink + expand to remove trivial polygons
                                 leftover = offset_ex(shrink_ex(leftover, offset_distance), offset_distance);
-                                
+                                // ORCA: solid infill that neither opening keeps would leave a hole. Pieces sharing more than
+                                // half a line of edge with the second bridge join it, and the rest are still dropped.
+                                if (s->surface_type == stInternalSolid) {
+                                    const ExPolygons bridge_grown = offset_ex(overlap, 2.f * float(SCALED_EPSILON));
+                                    const double     min_contact  = 0.5 * double(offset_distance) * 2. * SCALED_EPSILON;
+                                    for (ExPolygon &ep : diff_ex(diff_ex(s->expolygon, overlap), leftover))
+                                        if (area(intersection_ex(ExPolygons{ ep }, bridge_grown)) > min_contact)
+                                            overlap.emplace_back(std::move(ep));
+                                    overlap = union_ex(overlap);
+                                }
+
+                                // Create second bridge surface
+                                Surface tmp{*s, {}};
+                                tmp.surface_type = stSecondInternalBridge;
+                                tmp.bridge_angle = bridging_angle_second;
+
+                                // Insert bridging polygons
+                                for (const ExPolygon &ep : overlap) {
+                                    next_new_surfaces.emplace_back(tmp, ep);
+                                }
+
                                 // Leftover polygons exist. Add them to the new surface maintaining their original attributes
                                 if (!leftover.empty()) {
                                     ExPolygons unified_leftover = union_safety_offset_ex(leftover);

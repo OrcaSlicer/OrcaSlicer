@@ -1,15 +1,22 @@
 #include <catch2/catch_all.hpp>
+#include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <cstddef>
+#include <math.h>
 #include <numeric>
+#include <vector>
 
 #include "libslic3r/libslic3r.h"
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/ExPolygon.hpp"
+#include "libslic3r/ExtrusionEntity.hpp"
 #include "libslic3r/Flow.hpp"
+#include "libslic3r/Point.hpp"
 #include "libslic3r/Polygon.hpp"
 #include "libslic3r/Polyline.hpp"
+#include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/WaveOverhangs/WaveOverhangs.hpp"
 
 using namespace Slic3r;
@@ -35,9 +42,9 @@ WO::CommonParams default_params()
     return params;
 }
 
-std::vector<Points> all_paths(const WO::GenerateResult &result)
+std::vector<Points3> all_paths(const WO::GenerateResult &result)
 {
-    std::vector<Points> out;
+    std::vector<Points3> out;
     for (const ExtrusionPaths &region : result.paths)
         for (const ExtrusionPath &path : region)
             out.push_back(path.polyline.points);
@@ -157,8 +164,8 @@ TEST_CASE("generate covers a cantilever with tagged wave paths", "[WaveOverhangs
             REQUIRE(path.wave_overhang);
             REQUIRE(path.role() == erOverhangPerimeter);
             REQUIRE(path.polyline.points.size() >= 2);
-            for (const Point &pt : path.polyline.points)
-                REQUIRE(island_grown.front().contains(pt));
+            for (const Point3 &pt : path.polyline.points)
+                REQUIRE(island_grown.front().contains(Point(pt.x(), pt.y())));
         }
     }
 }
@@ -196,7 +203,7 @@ TEST_CASE("generate survives a tiny island", "[WaveOverhangs]")
     WO::GenerateResult result;
     REQUIRE_NOTHROW(result = WO::generate(island, lower, default_params()));
     size_t points = 0;
-    for (const Points &p : all_paths(result))
+    for (const Points3 &p : all_paths(result))
         points += p.size();
     REQUIRE(points < 1000);
 }
@@ -215,9 +222,9 @@ TEST_CASE("generate handles a hole in the overhang", "[WaveOverhangs]")
 
     const ExPolygons deep_hole = offset_ex(ExPolygons{ ExPolygon(rect_mm(10, 8, 14, 12)) }, -float(scale_(0.3)));
     REQUIRE(! deep_hole.empty());
-    for (const Points &path : all_paths(result))
-        for (const Point &pt : path)
-            REQUIRE(! deep_hole.front().contains(pt));
+    for (const Points3 &path : all_paths(result))
+        for (const Point3 &pt : path)
+            REQUIRE(! deep_hole.front().contains(Point(pt.x(), pt.y())));
 }
 
 TEST_CASE("generate respects max_iterations", "[WaveOverhangs]")

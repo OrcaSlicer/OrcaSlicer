@@ -1,4 +1,5 @@
 #include "MainFrame.hpp"
+#include "ToolbarCustomizeDialog.hpp"
 #include "slic3r/plugin/host/PluginPages.hpp"
 
 #include <wx/event.h>
@@ -65,7 +66,7 @@
 #include <wx/menu.h>
 #include <wx/progdlg.h>
 #include <wx/tooltip.h>
-//#include <wx/glcanvas.h>
+#include <wx/glcanvas.h>
 #include <wx/filename.h>
 #include <wx/debug.h>
 #include <wx/toplevel.h>
@@ -774,6 +775,8 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
     Bind(wxEVT_ACTIVATE, [this](wxActivateEvent& event) {
         if (m_plater != nullptr && event.GetActive())
             m_plater->on_activate();
+        if (event.GetActive())
+            wxGetApp().request_subscriptions_fetch();
         event.Skip();
     });
 
@@ -847,7 +850,8 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             evt.Skip();
             return;
         }
-        if (!handle_global_shortcut(KeyChord::from_event(evt)))
+        const KeyChord chord = KeyChord::from_event(evt);
+        if (!handle_global_shortcut(chord) && !handle_canvas_edit_shortcut(chord, evt.IsAutoRepeat()))
             evt.Skip();
     });
 
@@ -1008,6 +1012,31 @@ bool MainFrame::handle_global_shortcut(const KeyChord& chord)
     default: return false;
     }
     return true;
+}
+
+bool MainFrame::handle_canvas_edit_shortcut(const KeyChord& chord, bool repeat)
+{
+#ifdef __APPLE__
+    // The macOS Edit menu runs these from anywhere through its key equivalents.
+    return false;
+#else
+    // Off macOS the Edit menu lives in the topbar dropdown, which registers no accelerator, so these
+    // shortcuts only run while the canvas holds the keyboard focus, and GTK drops that focus silently
+    // (#10268). Text fields and the sidebar (object list included) give these keys their own meaning.
+    if (m_plater == nullptr || !is_prepare_or_preview_tab())
+        return false;
+    GLCanvas3D* const canvas = m_plater->get_current_canvas3D();
+    wxWindow* const   focus  = wxWindow::FindFocus();
+    if (canvas == nullptr || focus == canvas->get_wxglcanvas() || focus_is_text_field(focus) || m_plater->sidebar().IsDescendant(focus))
+        return false;
+    switch (wxGetApp().shortcuts().lookup(ShortcutContext::Plater, chord).value_or(Shortcut::Count)) {
+    case Shortcut::Cut:
+    case Shortcut::Copy:
+    case Shortcut::Paste:
+    case Shortcut::DeleteSelected: return canvas->handle_forwarded_shortcut(chord, repeat);
+    default: return false;
+    }
+#endif
 }
 
 DiffPresetDialog* MainFrame::make_diff_dialog()
@@ -1570,6 +1599,12 @@ void MainFrame::init_tabpanel() {
         //BBS
         wxWindow* panel = m_tabpanel->GetCurrentPage();
         //wxString page_text = m_tabpanel->GetPageText(sel);
+        // Leaving the Home tab with the cloud pane open: a bundle subscribed there never took the focus from
+        // the main window, so ask for it here. The old page comes from the event: the Home page shown at
+        // startup is never recorded in m_last_selected_tab.
+        if (const int old_sel = e.GetOldSelection(); old_sel != wxNOT_FOUND && m_tabpanel->GetPageName(size_t(old_sel)) == TAB_ID_HOME)
+            if (WebViewPanel* home = WebViewPanel::if_built(); home && home->cloud_mode_active())
+                wxGetApp().request_subscriptions_fetch();
         m_last_selected_tab = m_tabpanel->GetSelectedPageName();
         if (panel == m_plater) {
             if (m_last_selected_tab == TAB_ID_PREPARE) {
@@ -3716,6 +3751,11 @@ void MainFrame::init_menubar_as_editor()
                 return panel != nullptr && panel->on_screen();
             },
             this);
+
+        append_menu_item(
+            viewMenu, wxID_ANY, _L("Customize Toolbar..."), _L("Choose which toolbar icons are shown and in what order."),
+            [this](wxCommandEvent&) { show_toolbar_customize_dialog(this); }, "", this,
+            [this]() { return m_plater != nullptr && m_plater->is_view3D_shown(); }, this);
 
         append_menu_item(
             viewMenu, wxID_ANY, _L("Reset Window Layout"), _L("Reset to default window layout"),
