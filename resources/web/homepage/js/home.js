@@ -83,6 +83,7 @@ function Set_RecentFile_MouseRightBtn_Event()
 		//					 DocumentWidth+' - '+DocumentHeight+'<br/>'+
 		//					 MousePosX+' - '+MousePosY +'<br/>' );
 	} );
+}
 
 
 function Set_PopupDismiss_Event() {

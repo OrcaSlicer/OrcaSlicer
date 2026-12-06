@@ -588,6 +588,14 @@ body.cloud-mode #LeftBoard
 	filter: invert(1);
 }
 
+@media (prefers-color-scheme: dark)
+{
+	#cali_menu_trigger .MenuIcon img
+	{
+		filter: none;
+	}
+}
+
 
 /*-----Calibration test picker (opens from the calibration tile)-----*/
 #cali_context_menu
@@ -600,10 +608,10 @@ body.cloud-mode #LeftBoard
 	max-width: 460px;
 	max-height: calc(100vh - 60px);
 	overflow-y: auto;
-	border: 1px solid #D7D7D7;
+	border: 1px solid var(--border-color);
 	border-radius: 8px;
-	color: #323A3D;
-	background-color: #fff;
+	color: var(--fg-color-text);
+	background-color: var(--bg-color);
 	display: none;
 	z-index: 2;
 }
@@ -629,7 +637,7 @@ body.cloud-mode #LeftBoard
 {
 	margin-top: 12px;
 	padding-top: 14px;
-	border-top: 1px solid #E2E2E2;
+	border-top: 1px solid var(--border-color);
 }
 
 .CaliItem
@@ -644,7 +652,7 @@ body.cloud-mode #LeftBoard
 .CaliItem:hover
 {
 	cursor: pointer;
-	background-color: #E5F0EE; /*ORCA color with %25 opacity*/
+	background-color: var(--focus-bg-box); /*ORCA color with %25 opacity*/
 }
 
 .CaliItemIcon
@@ -677,7 +685,7 @@ body.cloud-mode #LeftBoard
 	display: inline-block;
 	margin-left: 4px;
 	padding: 0px 6px;
-	border: 1px solid #D7D7D7;
+	border: 1px solid var(--border-color);
 	border-radius: 8px;
 	color: #737373;
 	font-size: 11px;
@@ -728,7 +736,7 @@ body.cloud-mode #LeftBoard
 {
 	margin-top: 12px;
 	padding: 14px 12px 14px 38px;
-	border-top: 1px solid #E2E2E2;
+	border-top: 1px solid var(--border-color);
 	color: #009688; /*ORCA color*/
 	cursor: pointer;
 }
@@ -738,6 +746,15 @@ body.cloud-mode #LeftBoard
 	color: #fff;
 	background-color: #009688; /*ORCA color*/
 	border-radius: 6px;
+}
+
+@media (prefers-color-scheme: dark)
+{
+	.CaliGroupHeader,
+	.CaliItemTag
+	{
+		color: #A8A8A8;
+	}
 }
 
 .Content-Title
