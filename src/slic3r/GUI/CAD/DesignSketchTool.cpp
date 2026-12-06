@@ -14221,7 +14221,9 @@ bool DesignSketchTool::on_mouse_impl(wxMouseEvent& evt, GLCanvas3D& canvas)
             p = snap_vertex(canvas, evt, p, vsnap);   // snap onto an existing endpoint
             if (snap_chain_start(canvas, evt, p)) {   // clicked the previewed close target
                 const int base = int(m_entities.size());
-                push_closed_lines(m_points);  // close the loop
+                std::vector<Vec2d> loop = m_points;   // close the loop, one undo step per line as for the open chain
+                loop.push_back(m_points.front());
+                push_open_chain(loop);
                 infer_auto_constraints(base); // loop self-closes via auto Coincident + H/V
                 m_points.clear();
                 return true;

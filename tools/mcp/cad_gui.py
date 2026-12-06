@@ -428,7 +428,7 @@ class CadGui:
         """widget_list's tree as [Widget], asked for at the tool's largest size. A tree larger than
         that raises: the nodes past the cut include the canvas and its ImGui items, which would
         otherwise read as not shown."""
-        _, texts = self.client.call_with_text("widget_list", max_nodes=5000, max_web_nodes=5000)
+        _, texts = self.client.call_with_text("widget_list", max_nodes=5000, max_web_nodes=5000, include_web=False)
         text = texts[0] if texts else ""
         cut = next((line for line in text.splitlines() if line.startswith("... ") and " more nodes" in line), None)
         if cut is not None:
@@ -564,6 +564,15 @@ class CadGui:
         except orca_mcp.McpError as e:
             # The Design ribbon, top bar and sidebar are ImGui items, named by their own label, not wx widgets.
             if within is not None or "Nothing matches" not in str(e):
+                raise
+        if label == "Construction" and self.sketch().get("selection"):
+            # With geometry selected the Construction button converts that geometry (the line just drawn stays
+            # selected); the tests mean the draw mode, which is what it sets when nothing is selected.
+            self.cad("sketch_select", entities=[])
+        try:   # a card's tick box is named "<label> (toggle)"; the ribbon item of the same name acts on the selection
+            return self.client.call("widget_click", target={"imgui_name": f"{label} (toggle)"})
+        except orca_mcp.McpError as e:
+            if "No ImGui item matches" not in str(e):
                 raise
         return self._click_imgui(IMGUI_NAMES.get(label, label))
 
