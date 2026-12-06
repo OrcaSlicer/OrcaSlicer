@@ -178,6 +178,7 @@ const std::string GCodeProcessor::VFlush_End_Tag  = " VFLUSH_END";
 
 //Orca: External device purge tag
 const std::string GCodeProcessor::External_Purge_Tag = " EXTERNAL_PURGE";
+const std::string GCodeProcessor::Internal_Flush_Length_Tag = " INTERNAL_FLUSH_LENGTH";
 
 // SKIPPABLE region tags. SKIPTYPE carries a trailing "<type>" payload so it is matched with
 // starts_with; START/END are whole-line tags.
@@ -3256,6 +3257,9 @@ void GCodeProcessor::apply_config(const PrintConfig& config)
     m_time_processor.filament_load_times = static_cast<float>(config.machine_load_filament_time.value);
     m_time_processor.filament_unload_times = static_cast<float>(config.machine_unload_filament_time.value);
     m_time_processor.machine_tool_change_time = static_cast<float>(config.machine_tool_change_time.value);
+    m_internal_flush_parse_comments = config.machine_internal_flush_parse_comments.value;
+    m_internal_flush_fixed_length = static_cast<float>(config.machine_internal_flush_fixed_length.value);
+    m_internal_flush_multiplier = static_cast<float>(config.machine_internal_flush_multiplier.value);
 
     for (size_t i = 0; i < static_cast<size_t>(PrintEstimatedStatistics::ETimeMode::Count); ++i) {
         float max_acceleration = get_option_value(m_time_processor.machine_limits.machine_max_acceleration_extruding, i);
@@ -3614,6 +3618,13 @@ void GCodeProcessor::apply_config(const DynamicPrintConfig& config)
     if (machine_tool_change_time != nullptr)
         m_time_processor.machine_tool_change_time = static_cast<float>(machine_tool_change_time->value);
 
+    if (const auto* opt = config.option<ConfigOptionBool>("machine_internal_flush_parse_comments"))
+        m_internal_flush_parse_comments = opt->value;
+    if (const auto* opt = config.option<ConfigOptionFloat>("machine_internal_flush_fixed_length"))
+        m_internal_flush_fixed_length = static_cast<float>(opt->value);
+    if (const auto* opt = config.option<ConfigOptionFloat>("machine_internal_flush_multiplier"))
+        m_internal_flush_multiplier = static_cast<float>(opt->value);
+
     if (m_flavor == gcfMarlinLegacy || m_flavor == gcfMarlinFirmware || m_flavor == gcfKlipper) {
         const ConfigOptionFloats* machine_max_acceleration_x = config.option<ConfigOptionFloats>("machine_max_acceleration_x");
         if (machine_max_acceleration_x != nullptr)
@@ -3767,6 +3778,9 @@ void GCodeProcessor::reset()
     m_wiping = false;
     m_flushing = false;
     m_virtual_flushing = false;
+    m_internal_flush_parse_comments = true;
+    m_internal_flush_fixed_length = 0.0f;
+    m_internal_flush_multiplier = 0.0f;
     m_wipe_tower = false;
     // reset SKIPPABLE tracking + the collected ranges (stored on the member; see run_post_process).
     m_skippable = false;
@@ -4576,6 +4590,18 @@ void GCodeProcessor::process_tags(const std::string_view comment, bool producers
         return;
     }
 
+    auto add_flush_length = [this](float dE) {
+        if (dE <= 0.0f || m_result.filament_diameters.empty())
+            return;
+        const int filament_id = get_filament_id();
+        const float filament_diameter = (static_cast<size_t>(filament_id) < m_result.filament_diameters.size())
+            ? m_result.filament_diameters[filament_id]
+            : m_result.filament_diameters.back();
+        const float filament_radius = 0.5f * filament_diameter;
+        const float area_filament_cross_section = static_cast<float>(M_PI) * sqr(filament_radius);
+        m_used_filaments.update_flush_per_filament(filament_id, area_filament_cross_section * dE);
+    };
+
     //BBS: flush start tag
     if (boost::starts_with(comment, GCodeProcessor::Flush_Start_Tag)) {
         m_flushing = true;
@@ -4584,7 +4610,37 @@ void GCodeProcessor::process_tags(const std::string_view comment, bool producers
 
     //BBS: flush end tag
     if (boost::starts_with(comment, GCodeProcessor::Flush_End_Tag)) {
+        if (m_flushing && m_internal_flush_fixed_length > 0.0f)
+            add_flush_length(m_internal_flush_fixed_length);
         m_flushing = false;
+        return;
+    }
+
+    // Closed-firmware printers (e.g. Kobra X) emit purge extrusions as `;;; G1 E<val> F...`
+    // inside `; FLUSH_START` ... `; FLUSH_END`. GCodeReader strips the first `;`, so `comment`
+    // starts with `;;`. Count positive extrusion moves (> 0.001 mm) toward flush_per_filament.
+    if (m_flushing && m_internal_flush_parse_comments && boost::starts_with(comment, ";;")) {
+        std::string_view inner = comment.substr(2);
+        while (!inner.empty() && (inner.front() == ';' || inner.front() == ' ' || inner.front() == '\t'))
+            inner.remove_prefix(1);
+        if (boost::starts_with(inner, "G1 ") || boost::starts_with(inner, "G0 ")) {
+            static const std::regex e_regex(R"(\s[Ee]([-+]?\d*\.?\d+(?:[eE][-+]?\d+)?))");
+            std::cmatch match;
+            if (std::regex_search(inner.begin(), inner.end(), match, e_regex)) {
+                const float dE = std::stof(match[1].str());
+                if (dE > 0.001f)
+                    add_flush_length(dE);
+            }
+        }
+        return;
+    }
+
+    if (boost::starts_with(comment, GCodeProcessor::Internal_Flush_Length_Tag)) {
+        if (m_internal_flush_multiplier > 0.0f) {
+            float flush_len = 0.0f;
+            if (parse_number(comment.substr(GCodeProcessor::Internal_Flush_Length_Tag.size()), flush_len))
+                add_flush_length(flush_len * m_internal_flush_multiplier);
+        }
         return;
     }
 
