@@ -490,10 +490,12 @@ DesignPanel::DesignPanel(wxWindow* parent)
     sk_key('P', DesignSketchTool::Mode::Point,        _L("Point — click to place"));
     sk_key('D', DesignSketchTool::Mode::Dimension,    _L("Dimension — click 2 points or an entity"));
     sk_key('T', DesignSketchTool::Mode::Trim,         _L("Trim — click a segment to trim it"));
-    // Split has no letter left (the alphabet is spent): the toolbar button and the Offer row arm it.
-    m_verb_actions["btn:sk_split"] = [select_tool] {
+    // Split has no letter left (the alphabet is spent): its key is "/", and the toolbar button and the Offer row arm it too.
+    const auto arm_split = [select_tool] {
         select_tool(DesignSketchTool::Mode::Split, _L("Split — click a line or an arc to cut it in two there"));
     };
+    m_verb_actions["btn:sk_split"] = arm_split;
+    m_keys_sketch['/'] = arm_split;
     sk_key('X', DesignSketchTool::Mode::Extend,       _L("Extend — click a line/arc to extend it"));
     sk_key('O', DesignSketchTool::Mode::Offset,       _L("Offset — pick an entity, drag the distance"));
     sk_key('M', DesignSketchTool::Mode::Mirror,       _L("Mirror — pick axis, then entities"));
@@ -14303,7 +14305,7 @@ wxString DesignPanel::missing_reference_text(Tool t) const
         break;
     case Tool::Thicken:
         if (no_body) return need_body;
-        if (!editing && m_sel_solid_face < 0) return _L("Select the solid face to thicken: click it in the viewport");
+        if (!editing && m_sel_solid_face < 0) return _L("Pick a solid face to thicken first: click it in the viewport");
         break;
     case Tool::Draft:
         if (no_body) return need_body;

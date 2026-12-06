@@ -428,12 +428,30 @@ class CadGui:
         """widget_list's tree as [Widget], asked for at the tool's largest size. A tree larger than
         that raises: the nodes past the cut include the canvas and its ImGui items, which would
         otherwise read as not shown."""
-        _, texts = self.client.call_with_text("widget_list", max_nodes=5000, max_web_nodes=5000, include_web=False)
-        text = texts[0] if texts else ""
-        cut = next((line for line in text.splitlines() if line.startswith("... ") and " more nodes" in line), None)
+        def listing(**kw):
+            _, texts = self.client.call_with_text("widget_list", max_nodes=5000, max_web_nodes=5000, include_web=False, **kw)
+            text = texts[0] if texts else ""
+            return text, next((line for line in text.splitlines() if line.startswith("... ") and " more nodes" in line), None)
+        text, cut = listing()
+        for drop in ({"include_menus": False}, {"include_menus": False, "include_imgui": False}):
+            if cut is None:   # a sketch of hundreds of entities has a sidebar row, with its icons, for each: drop what a test does not need
+                break
+            text, cut = listing(**drop)
         if cut is not None:
             raise RuntimeError(f"widget_list cut its tree short: {cut}")
-        return parse_widgets(text)
+        return [self._as_wx(w) for w in parse_widgets(text)]
+
+    @staticmethod
+    def _as_wx(w):
+        """An ImGui item the interface names for automation, as the wx widget it stands in for: the rename field is a
+        text field, a card's tick box ("<label> (toggle)") a toggle labelled <label>."""
+        if w.kind != "imgui":
+            return w
+        if w.name == "rename":
+            return w._replace(kind="text")
+        if w.name.endswith(" (toggle)"):
+            return w._replace(kind="toggle", label=w.name[:-len(" (toggle)")])
+        return w
 
     def modeless(self):
         """The titles of the shown dialogs that are not modal."""
@@ -570,11 +588,17 @@ class CadGui:
             # selected); the tests mean the draw mode, which is what it sets when nothing is selected.
             self.cad("sketch_select", entities=[])
         try:   # a card's tick box is named "<label> (toggle)"; the ribbon item of the same name acts on the selection
-            return self.client.call("widget_click", target={"imgui_name": f"{label} (toggle)"})
+            reply = self.client.call("widget_click", target={"imgui_name": f"{label} (toggle)"})
+            time.sleep(0.4)
+            _, texts = self.client.call_with_text("widget_list", query=f"{label} (toggle)", include_web=False, include_menus=False)
+            reply["checked"] = any("[checked]" in line for line in (texts[0] if texts else "").splitlines())   # as a wx tick box replies
+            return reply
         except orca_mcp.McpError as e:
             if "No ImGui item matches" not in str(e):
                 raise
-        return self._click_imgui(IMGUI_NAMES.get(label, label))
+        reply = self._click_imgui(IMGUI_NAMES.get(label, label))
+        time.sleep(0.4)   # an ImGui click acts on the next frame, where a wx one acts before its reply
+        return reply
 
     def _imgui_click(self, name, **kw):
         """widget_click on the ImGui item labelled `name`, else the one named so (icon buttons and rows carry names)."""
@@ -608,7 +632,13 @@ class CadGui:
         """Give the widget `target` names (a widget_list locator) `value` with widget_set_value,
         the way into a native text field, which key presses never type into. `submit` also
         presses Enter in it, as the tool does by default."""
-        return self.client.call("widget_set_value", target=target, value=value, submit=submit)
+        try:
+            return self.client.call("widget_set_value", target=target, value=value, submit=submit)
+        except orca_mcp.McpError as e:
+            # an ImGui field that Enter closes (a row's rename) is gone when the tool reads it back: the value was taken
+            if not (submit and "is no longer shown" in str(e)):
+                raise
+            return {"submitted": True}
 
     def row(self, label, double=False):
         try:
@@ -799,8 +829,9 @@ class CadGui:
     def confirm(self):
         # The ribbon's Confirm first ends an armed tool and, pressed again, commits the sketch.
         for _ in range(3):
+            had_sketch = self._sketch_or_none() is not None
             self.press("Confirm")
-            if until(lambda: self._sketch_or_none() is None, timeout=3):
+            if not had_sketch or until(lambda: self._sketch_or_none() is None, timeout=3):
                 return
         raise RuntimeError("the sketch is still open after Confirm")
 

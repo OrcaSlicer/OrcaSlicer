@@ -3753,7 +3753,7 @@
       "name": "Sketch split",
       "section": "Sketch",
       "slot": "modify",
-      "key": null,
+      "key": "/",
       "feature": "Sketch",
       "mode": "sketch",
       "accepts": ["sk_none", "sk_line", "sk_arc", "sk_2ent"],
