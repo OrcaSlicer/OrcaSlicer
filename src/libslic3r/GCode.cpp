@@ -1088,6 +1088,14 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
         return ";_FAN_MOVER_SKIP_START\n" + gcode + ";_FAN_MOVER_SKIP_END\n";
     }
 
+    static std::string mark_rack_filament_change(const FullPrintConfig &config, std::string gcode)
+    {
+        if (config.enable_pre_heating && config.handle_hotend_as_extruder)
+            return ";" + GCodeProcessor::Filament_Change_GCode_Start_Tag + "\n" +
+                gcode + ";" + GCodeProcessor::Filament_Change_GCode_End_Tag + "\n";
+        return gcode;
+    }
+
     std::string WipeTowerIntegration::append_tcr(GCode& gcodegen, const WipeTower::ToolChangeResult& tcr, int new_filament_id, double z) const
     {
         if (new_filament_id != -1 && new_filament_id != tcr.new_tool)
@@ -1461,7 +1469,8 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
             check_add_eol(toolchange_gcode_str);
             // Type1 wipe tower path (every BBL printer): bracket the same way set_extruder() does,
             // so FanMover doesn't split a G1 inside this custom gcode either.
-            toolchange_gcode_str = wrap_custom_gcode_for_fan_mover(gcodegen.config(), toolchange_gcode_str);
+            toolchange_gcode_str = wrap_custom_gcode_for_fan_mover(gcodegen.config(),
+                mark_rack_filament_change(gcodegen.config(), std::move(toolchange_gcode_str)));
 
             //BBS
             {
@@ -3137,9 +3146,8 @@ namespace DoExport {
                                      const std::shared_ptr<MultiNozzleUtils::NozzleGroupResultBase>& nozzle_group_result = nullptr)
     {
         processor.reset();
-        // Slot-resolution context for the streaming replay (reset() just cleared it). This is NOT
-        // the post-stream result-field handover at the end of do_export, which gates the richer
-        // change-time model and must stay after the stream.
+        // The streaming replay uses the grouping for slot resolution and for independently fed
+        // rack hotends. The result-field handover still happens at the end of do_export.
         processor.initialize_from_context(nozzle_group_result);
         processor.initialize_result_moves();
         processor.apply_config(config);
@@ -3774,6 +3782,9 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     this->placeholder_parser().set("first_non_support_hotend", new ConfigOptionInts(first_non_support_hotends));
     this->placeholder_parser().set("initial_no_support_tool", initial_non_support_extruder_id);
     this->placeholder_parser().set("initial_no_support_extruder", initial_non_support_extruder_id);
+    this->placeholder_parser().set("initial_no_support_nozzle_id",
+        first_nozzle_id_for_gcode_placeholder(group_result, (int) initial_non_support_extruder_id,
+                                              (int) get_extruder_id(initial_non_support_extruder_id)));
     this->placeholder_parser().set("initial_no_support_hotend",
         first_hotend_id_for_gcode_placeholder(group_result, is_bbl_printers, (int) initial_non_support_extruder_id,
                                               (int) get_extruder_id(initial_non_support_extruder_id)));
@@ -8322,6 +8333,17 @@ void GCode::apply_print_config(const PrintConfig &print_config)
 void GCode::append_full_config(const Print &print, std::string &str)
 {
     DynamicPrintConfig cfg = print.full_print_config();
+    if (!print.config().handle_hotend_as_extruder)
+        cfg.erase("hotend_cooling_rate_on_rack");
+    if (print.config().prime_tower_line_width.value == 0.)
+        cfg.erase("prime_tower_line_width");
+    if (print.config().prime_tower_line_ironing.value)
+        cfg.erase("prime_tower_line_ironing");
+    if (print.config().prime_tower_feedrate_factor.value == 1.)
+        cfg.erase("prime_tower_feedrate_factor");
+    const auto &wipe_curves = print.config().filament_prime_tower_speed_factor_curve.values;
+    if (std::all_of(wipe_curves.begin(), wipe_curves.end(), [](const std::string &curve) { return curve.empty(); }))
+        cfg.erase("filament_prime_tower_speed_factor_curve");
     { // correct the flush_volumes_matrix with flush_multiplier values
         // Fast purge mode uses flush_multiplier_fast; Default is inert.
         std::vector<double> temp_cfg_flush_multiplier = (print.config().prime_volume_mode == PrimeVolumeMode::pvmFast)
@@ -11518,7 +11540,7 @@ std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bo
         toolchange_gcode_parsed = placeholder_parser_process("change_filament_gcode", change_filament_gcode, new_filament_id, &dyn_config);
         check_add_eol(toolchange_gcode_parsed);
         // toolchange_gcode_parsed is still read below (get_last_z_from_gcode, custom_gcode_changes_tool).
-        gcode += wrap_custom_gcode_for_fan_mover(m_config, toolchange_gcode_parsed);
+        gcode += wrap_custom_gcode_for_fan_mover(m_config, mark_rack_filament_change(m_config, toolchange_gcode_parsed));
 
         //BBS
         {
