@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Flashforge Device</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <main class="shell">
+    <header class="top">
+      <div>
+        <p class="eyebrow">Flashforge Device</p>
+        <h1 id="printer-name">Connecting…</h1>
+        <p id="printer-meta" class="meta"></p>
+      </div>
+      <div id="conn-badge" class="badge badge-warn">Connecting</div>
+    </header>
+
+    <section class="grid">
+      <article class="panel">
+        <h2>Status</h2>
+        <p id="machine-status" class="value">—</p>
+        <p id="move-mode" class="sub">—</p>
+      </article>
+      <article class="panel">
+        <h2>Progress</h2>
+        <p id="progress-value" class="value">0%</p>
+        <div class="bar"><div id="progress-bar" class="bar-fill"></div></div>
+        <p id="progress-bytes" class="sub">—</p>
+      </article>
+      <article class="panel">
+        <h2>Nozzle</h2>
+        <p id="nozzle-temp" class="value">—</p>
+        <p id="nozzle-target" class="sub">target —</p>
+      </article>
+      <article class="panel">
+        <h2>Bed</h2>
+        <p id="bed-temp" class="value">—</p>
+        <p id="bed-target" class="sub">target —</p>
+      </article>
+    </section>
+
+    <section class="panel camera-panel">
+      <div class="camera-head">
+        <h2>Camera</h2>
+        <p id="camera-note" class="sub">Checking stream…</p>
+      </div>
+      <div id="camera-wrap" class="camera-wrap hidden">
+        <img id="camera" alt="Printer camera stream" />
+      </div>
+    </section>
+
+    <footer class="foot">
+      <span id="host-line"></span>
+      <span id="updated"></span>
+    </footer>
+  </main>
+  <script src="/app.js"></script>
+</body>
+</html>

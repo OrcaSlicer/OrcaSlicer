@@ -1,0 +1,52 @@
+#ifndef slic3r_FlashforgeDeviceServer_hpp_
+#define slic3r_FlashforgeDeviceServer_hpp_
+
+#include <atomic>
+#include <cstdint>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+
+namespace Slic3r {
+
+// Localhost HTTP bridge for Flashforge Device tab (#6106).
+// Stock Flashforge firmware has no management web UI, so Orca would otherwise
+// load http://print_host and show connection refused. This server talks the
+// legacy TCP console protocol (port 8899) and serves a small dashboard from
+// resources/web/flashforge/.
+class FlashforgeDeviceServer
+{
+public:
+    static FlashforgeDeviceServer &instance();
+
+    // Ensure the server is running and return Device UI URL for printer_host.
+    std::string ensure_url_for_host(const std::string &printer_host, const std::string &console_port = "8899");
+
+    uint16_t port() const { return m_port.load(); }
+    bool     running() const { return m_running.load(); }
+
+    FlashforgeDeviceServer(const FlashforgeDeviceServer &)            = delete;
+    FlashforgeDeviceServer &operator=(const FlashforgeDeviceServer &) = delete;
+
+private:
+    FlashforgeDeviceServer() = default;
+    ~FlashforgeDeviceServer();
+
+    bool start_locked();
+    void stop();
+
+    std::mutex              m_mutex;
+    std::thread             m_thread;
+    std::atomic<bool>       m_running{false};
+    std::atomic<uint16_t>   m_port{0};
+    std::string             m_printer_host;
+    std::string             m_console_port{"8899"};
+
+    struct Impl;
+    std::unique_ptr<Impl>   m_impl;
+};
+
+} // namespace Slic3r
+
+#endif
