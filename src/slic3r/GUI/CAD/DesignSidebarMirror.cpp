@@ -690,8 +690,12 @@ void DesignPanel::mirror_card(CardModel& card, SidebarCtx& cx)
                 if (inline_action_button("##inl_no", false, true, u8(_L("Cancel (Esc)")))) CallAfter([this] { tool_cancel(); });
                 // Enter in the field commits the number first (queued), then confirms, in that order.
                 if (entered && can) CallAfter([this] { if (confirm_enabled()) tool_confirm(); });
-            } else
+            } else {
                 cell(f);
+                if (f->kind() == CardField::Kind::Toggle)   // its label is drawn apart from the box: name the box for automation
+                    wxGetApp().imgui()->record_named_item(u8(row.field2 != nullptr ? static_cast<CardText*>(row.field2)->GetLabel() : row.label) + " (toggle)",
+                                                          "toggle", static_cast<ToggleField*>(f)->GetValue() ? 1 : 0);
+            }
         }
         ImGui::PopID();
         ImGui::Spacing();
