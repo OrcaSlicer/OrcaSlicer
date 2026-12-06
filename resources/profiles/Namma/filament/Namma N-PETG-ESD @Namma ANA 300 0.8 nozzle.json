@@ -1,0 +1,11 @@
+{
+  "type": "filament",
+  "name": "Namma N-PETG-ESD @Namma ANA 300 0.8 nozzle",
+  "inherits": "Namma N-PETG-ESD @Namma ANA 300",
+  "from": "system",
+  "setting_id": "TX100H9G6RQ1lCRt",
+  "filament_id": "OF0fnvGC",
+  "instantiation": "true",
+  "compatible_printers": ["Namma ANA 300 0.8 nozzle", "Namma Lucy 300 0.8 nozzle", "Namma ANA 300G 0.8 nozzle"],
+  "pressure_advance": ["0.033"]
+}

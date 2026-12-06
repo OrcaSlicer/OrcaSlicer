@@ -1,0 +1,11 @@
+{
+  "type": "filament",
+  "name": "Namma N-Soluble 111 @Namma ANA 600 0.4 nozzle",
+  "inherits": "Namma N-Soluble 111 @Namma ANA 600",
+  "from": "system",
+  "setting_id": "0h7eSZ4hfJkat0A4",
+  "filament_id": "OF39aEPW",
+  "instantiation": "true",
+  "pressure_advance": ["0.03"],
+  "compatible_printers": ["Namma ANA 600 0.4 nozzle", "Namma ANA 600 0.4 nozzle - Mode Copie", "Namma ANA 600 0.4 nozzle - Mode Miroir"]
+}

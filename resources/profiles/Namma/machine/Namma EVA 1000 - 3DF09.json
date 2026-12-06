@@ -1,0 +1,11 @@
+{
+  "type": "machine_model",
+  "name": "Namma EVA 1000 - 3DF09",
+  "model_id": "EVA10003DF09",
+  "nozzle_diameter": "1.2;2.5",
+  "family": "EVA",
+  "machine_tech": "FFF",
+  "bed_model": "",
+  "bed_texture": "",
+  "default_materials": "Namma N-ABS @Namma EVA 1000 - 3DF09 - 1.2 nozzle;Namma N-PLA @Namma EVA 1000 - 3DF09 - 1.2 nozzle;Namma N-ABS @Namma EVA 1000 - 3DF09 - 2.5 nozzle;Namma N-PLA @Namma EVA 1000 - 3DF09 - 2.5 nozzle"
+}

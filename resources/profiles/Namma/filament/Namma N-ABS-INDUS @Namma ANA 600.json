@@ -1,0 +1,11 @@
+{
+  "type": "filament",
+  "name": "Namma N-ABS-INDUS @Namma ANA 600",
+  "inherits": "fdm_filament_abs_indus",
+  "from": "system",
+  "setting_id": "TIMOMkmTJIsEskPJ",
+  "filament_id": "OF3x8wMZ",
+  "instantiation": "true",
+  "pressure_advance": ["0.013"],
+  "compatible_printers": ["Namma ANA 600 0.8 nozzle", "Namma ANA 600 0.8 nozzle - Mode Copie", "Namma ANA 600 0.8 nozzle - Mode Miroir", "Namma ANA 600 1.0 nozzle", "Namma ANA 600 1.0 nozzle - Mode Copie", "Namma ANA 600 1.0 nozzle - Mode Miroir"]
+}

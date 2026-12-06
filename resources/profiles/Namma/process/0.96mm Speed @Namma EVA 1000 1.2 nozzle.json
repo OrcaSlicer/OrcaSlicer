@@ -1,0 +1,12 @@
+{
+  "type": "process",
+  "name": "0.96mm Speed @Namma EVA 1000 1.2 nozzle",
+  "inherits": "fdm_process_common_2",
+  "from": "system",
+  "setting_id": "xpkjC4OIRXq5I0fW",
+  "instantiation": "true",
+  "top_surface_line_width": "100%",
+  "layer_height": ["0.96"],
+  "initial_layer_print_height": "0.96",
+  "compatible_printers": ["Namma EVA 1000 - 3DF09 - 1.2 nozzle"]
+}

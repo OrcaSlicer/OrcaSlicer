@@ -1,0 +1,11 @@
+{
+  "type": "filament",
+  "name": "Namma N-BVOH @Namma ANA 300HT 0.4 nozzle",
+  "inherits": "Namma N-BVOH @Namma ANA 300HT",
+  "from": "system",
+  "setting_id": "Y44Mfuh9vYc9cA5T",
+  "filament_id": "OFyWQw0o",
+  "instantiation": "true",
+  "compatible_printers": ["Namma ANA 300 HT 0.4 nozzle"],
+  "pressure_advance": ["0.03"]
+}

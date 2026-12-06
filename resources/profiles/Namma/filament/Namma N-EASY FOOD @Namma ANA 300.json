@@ -1,0 +1,10 @@
+{
+  "type": "filament",
+  "name": "Namma N-EASY FOOD @Namma ANA 300",
+  "inherits": "fdm_filament_easy_food",
+  "from": "system",
+  "filament_id": "OFo10ZJr",
+  "instantiation": "false",
+  "pressure_advance": ["0.035"],
+  "compatible_printers": ["Namma ANA 300 0.8 nozzle", "Namma ANA 300G 0.8 nozzle"]
+}

@@ -1,0 +1,14 @@
+{
+  "type": "process",
+  "name": "0.16mm Quality @Namma ANA 300 0.4 nozzle",
+  "inherits": "fdm_process_single_0.16",
+  "from": "system",
+  "setting_id": "HAhxbIARscsUQvpu",
+  "instantiation": "true",
+  "compatible_printers": ["Namma ANA 300 0.4 nozzle", "Namma ANA 300 0.4 nozzle - Mode Copie", "Namma ANA 300 0.4 nozzle - Mode Miroir"],
+  "gap_infill_speed": "80",
+  "initial_layer_infill_speed": "60",
+  "sparse_infill_speed": "100",
+  "support_speed": "80",
+  "top_surface_speed": "85"
+}

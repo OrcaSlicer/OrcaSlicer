@@ -1,0 +1,13 @@
+{
+  "type": "filament",
+  "name": "Namma N-PC @Namma ANA 300HT",
+  "inherits": "fdm_filament_pc",
+  "from": "system",
+  "setting_id": "DfnFVe8Viyt1D31C",
+  "filament_id": "OFoydAUq",
+  "instantiation": "true",
+  "chamber_temperature": ["80"],
+  "chamber_minimal_temperature": ["80"],
+  "pressure_advance": ["0.018"],
+  "compatible_printers": ["Namma ANA 300 HT 0.8 nozzle"]
+}

@@ -1,0 +1,10 @@
+{
+  "type": "filament",
+  "name": "Namma N-PC-ABS-GF Granulé @Namma EVA 1000 - 3DP25 - 3.0 nozzle",
+  "inherits": "fdm_filament_pc_abs_gf_granule",
+  "from": "system",
+  "setting_id": "cmYjsq9ih8U1a3XO",
+  "filament_id": "OFophksw",
+  "instantiation": "true",
+  "compatible_printers": ["Namma EVA 1000 - 3DP25 - 3.0 nozzle"]
+}

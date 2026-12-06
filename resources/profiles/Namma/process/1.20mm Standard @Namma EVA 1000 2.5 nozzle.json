@@ -1,0 +1,11 @@
+{
+  "type": "process",
+  "name": "1.20mm Standard @Namma EVA 1000 2.5 nozzle",
+  "inherits": "fdm_process_common_2",
+  "from": "system",
+  "setting_id": "cFQlHbRXHQwh9iPr",
+  "instantiation": "true",
+  "layer_height": ["1.20"],
+  "initial_layer_print_height": "1.2",
+  "compatible_printers": ["Namma EVA 1000 - 3DF09 - 2.5 nozzle"]
+}

@@ -1,0 +1,11 @@
+{
+  "type": "filament",
+  "name": "Namma N-EASY FOOD @Namma ANA 600",
+  "inherits": "fdm_filament_easy_food",
+  "from": "system",
+  "setting_id": "MczzeEaKmnmybkDv",
+  "filament_id": "OFo10ZJr",
+  "instantiation": "true",
+  "pressure_advance": ["0.015"],
+  "compatible_printers": ["Namma ANA 600 0.8 nozzle", "Namma ANA 600 0.8 nozzle - Mode Copie", "Namma ANA 600 0.8 nozzle - Mode Miroir", "Namma ANA 600 1.0 nozzle", "Namma ANA 600 1.0 nozzle - Mode Copie", "Namma ANA 600 1.0 nozzle - Mode Miroir"]
+}

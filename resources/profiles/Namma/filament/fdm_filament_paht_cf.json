@@ -1,0 +1,92 @@
+{
+	"type": "filament",
+	"name": "fdm_filament_paht_cf",
+	"inherits": "fdm_filament_common",
+	"from": "system",
+	"filament_id": "OFO8ZlmV",
+	"instantiation": "false",
+	"default_filament_colour": [
+		"#37474F"
+	],
+	"filament_notes": [
+		"N-PAHT_CF"
+	],
+	"filament_type": [
+		"PA-CF"
+	],
+	"filament_density": [
+		"1.17"
+	],
+	"filament_shrink": [
+		"99.9%"
+	],
+	"temperature_vitrification": [
+		"203"
+	],
+	"chamber_temperature": [
+		"60"
+	],
+	"chamber_minimal_temperature": [
+		"60"
+	],
+	"idle_temperature": [
+		"265"
+	],
+	"nozzle_temperature_range_low": [
+		"270"
+	],
+	"nozzle_temperature_range_high": [
+		"310"
+	],
+	"filament_flow_ratio": [
+		"0.94"
+	],
+	"enable_pressure_advance": [
+		"1"
+	],
+	"pressure_advance": [
+		"0.035"
+	],
+	"nozzle_temperature_initial_layer": [
+		"290"
+	],
+	"nozzle_temperature": [
+		"290"
+	],
+	"hot_plate_temp_initial_layer": [
+		"110"
+	],
+	"hot_plate_temp": [
+		"110"
+	],
+	"filament_max_volumetric_speed": [
+		"10"
+	],
+	"fan_min_speed": [
+		"10"
+	],
+	"fan_cooling_layer_time": [
+		"30"
+	],
+	"fan_max_speed": [
+		"50"
+	],
+	"slow_down_layer_time": [
+		"3"
+	],
+	"reduce_fan_stop_start_freq": [
+		"1"
+	],
+	"enable_overhang_bridge_fan": [
+		"1"
+	],
+	"overhang_fan_speed": [
+		"60"
+	],
+	"internal_bridge_fan_speed": [
+		"-1"
+	],
+	"support_material_interface_fan_speed": [
+		"-1"
+	]
+}
