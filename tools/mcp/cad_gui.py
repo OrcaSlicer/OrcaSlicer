@@ -609,6 +609,14 @@ class CadGui:
                 raise
         return self._imgui_click(label, double=double)
 
+    def row_menu(self, label, item):
+        """Run `item` of the right-click menu of the Feature tree row `label` (the row is an ImGui item, its menu a wx one)."""
+        return self._imgui_click(label, button="right", popup_item=item)
+
+    def row_action(self, label, tip):
+        """Click the icon of the Feature tree row `label` whose tooltip is `tip` (Show, Hide, ...)."""
+        return self._imgui_click(f"{label} / {tip}")
+
     def menu(self, path):
         return self.client.call("widget_click", target={"menu": path})
 
