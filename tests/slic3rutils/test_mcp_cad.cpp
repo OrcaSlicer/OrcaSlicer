@@ -6904,6 +6904,11 @@ TEST_CASE("feature_delete asks for discard_changes when it would wipe the design
     CHECK_THAT(why, ContainsSubstring("pass discard_changes"));
     CHECK_NOTHROW(GUI::Mcp::cad_check_delete(stack, sk, true));
     CHECK_NOTHROW(GUI::Mcp::cad_check_delete(stack, 3, false));   // one extrude of the three
+    // A sketch and the extrude built on it are two of two, and no wipe: upstream's own example deletes them.
+    CadDocument pair;
+    const int ps = pair.add_sketch_entities({circle(0, 0, 1)}, SketchPlane::XY(), "P");
+    pair.add_extrude(ps, 5, false, BooleanMode::New, "E");
+    CHECK_NOTHROW(GUI::Mcp::cad_check_delete(pair, ps, false));
     // A design of one feature has nothing to protect.
     CadDocument one;
     one.add_sketch_entities({circle(0, 0, 1)}, SketchPlane::XY(), "Only");

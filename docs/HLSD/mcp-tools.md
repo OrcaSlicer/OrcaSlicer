@@ -1393,7 +1393,7 @@ from the cache), `body_changes` (`{body, volume: [old, new], bbox}` for each bod
 made by recreating: a create command whose new feature repeats one the design has (a hole at the same place on the same
 plane, an extrude of the same sketch in the same operation, a sketch of the same shapes about the same centre) replies
 `warnings: [{code: "recreate", of_feature, use}]`, which is a hint and refuses nothing; and `design_new`, and
-`feature_delete` of more than half the features (at least two), need `discard_changes: true`.
+`feature_delete` of more than half the features (at least three), need `discard_changes: true`.
 
 **A feature's fields.** `feature_describe`, `feature_edit` and `feature_set_expression` use the engine's
 field names (`hole_diameter`, `mate_offset`, `cut_offset`), which the project file stores and expressions bind
