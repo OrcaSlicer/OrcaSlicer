@@ -218,6 +218,8 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         // g-code. Consumed by the print-dispatch nozzle mapping (DevNozzleMappingCtrl) via
         // DevUtilBackend::GetNozzleGroupResult.
         std::shared_ptr<MultiNozzleUtils::NozzleGroupResultBase> nozzle_group_result;
+        // The bounds supplied to first_layer_print_min/max, in print-space mm.
+        std::optional<BoundingBoxf> first_layer_print_bbox;
         float initial_layer_time;
 
         struct SettingsIds
@@ -489,6 +491,7 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
             filament_change_count_map = std::forward<Other>(other).filament_change_count_map;
             // Keep the SKIPPABLE per-type time on a copied result.
             skippable_part_time = std::forward<Other>(other).skippable_part_time;
+            first_layer_print_bbox = std::forward<Other>(other).first_layer_print_bbox;
             initial_layer_time = std::forward<Other>(other).initial_layer_time;
             belt_tilt_angle = std::forward<Other>(other).belt_tilt_angle;
             belt_z_origin = std::forward<Other>(other).belt_z_origin;

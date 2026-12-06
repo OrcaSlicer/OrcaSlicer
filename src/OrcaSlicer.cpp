@@ -8075,6 +8075,10 @@ int CLI::run(int argc, char **argv)
             calibration_thumbnails.push_back(calibration_data);*/
 
             PlateBBoxData* plate_bbox = new PlateBBoxData();
+            if (const auto& bbox = gcode_result->first_layer_print_bbox; bbox) {
+                plate_bbox->first_layer_print_min = {bbox->min.x(), bbox->min.y()};
+                plate_bbox->first_layer_print_max = {bbox->max.x(), bbox->max.y()};
+            }
             std::vector<BBoxData>& id_bboxes = plate_bbox->bbox_objs;
             BoundingBoxf bbox_all;
             PrintSequence curr_plate_seq = part_plate->get_print_seq();
