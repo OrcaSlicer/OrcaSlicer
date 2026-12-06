@@ -363,7 +363,7 @@ struct SelectorChoices
 std::optional<SelectorChoices> selector_choices(wxWindow* w);
 
 // Rows of the lists widget_list reads: wxDataViewCtrl (every row, collapsed branches too), wxListBox and
-// wxCheckListBox, wxListCtrl, Orca's DropDown, wxGrid (read-only) and the Design tab's DesignRowList.
+// wxCheckListBox, wxListCtrl, Orca's DropDown, wxGrid (read-only).
 // Empty for other windows. With a `limit`, only shown rows are read (a tree's collapsed branches are
 // skipped), and at most `limit` of them: what a summary of the list costs, whatever its size.
 std::vector<ListRow> list_rows(wxWindow* list, std::size_t limit = std::numeric_limits<std::size_t>::max());

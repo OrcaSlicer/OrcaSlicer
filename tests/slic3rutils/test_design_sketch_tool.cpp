@@ -41,12 +41,15 @@
 #include "libslic3r/Point.hpp"
 #include "libslic3r/TriangleMesh.hpp"
 #include "libslic3r/CAD/CadDocument.hpp"
+#include "slic3r/GUI/CAD/DesignRibbonTable.hpp"
 #include "slic3r/GUI/3DScene.hpp"
 #include "slic3r/GUI/ImGuiWrapper.hpp"
 #include "slic3r/GUI/CAD/DesignSketchTool.hpp"
 #include "slic3r/GUI/CAD/SketchInlineEditor.hpp"
 #include "libslic3r/LocalesUtils.hpp"
 #include "test_utils.hpp"
+#include "slic3r/GUI/CAD/DesignOffer.hpp"
+#include <catch2/catch_message.hpp>
 
 using namespace Slic3r;
 using namespace Slic3r::GUI;
@@ -618,6 +621,41 @@ TEST_CASE("Every value field takes typed digits from the first one after launch 
     f.enter();
     REQUIRE(f.committed.has_value());
     CHECK_THAT(*f.committed, WithinAbs(80., 1e-12));
+}
+
+
+// Item 2 (ribbon): the table is derived from the atlas, so every verb is reachable, exactly once.
+TEST_CASE("The ribbon table reaches every offer verb exactly once", "[Ribbon]")
+{
+    using namespace Slic3r::GUI;
+    const std::vector<RibbonTab> tabs = build_ribbon_table();
+    REQUIRE(tabs.size() == 4);
+    std::vector<int> seen(kDesignToolCount, 0);
+    for (const RibbonTab& t : tabs)
+        for (const RibbonGroup& g : t.groups) {
+            CHECK_FALSE(g.verbs.empty());
+            for (const DesignTool* v : g.verbs) ++seen[v - kDesignTools];
+        }
+    for (int i = 0; i < kDesignToolCount; ++i)
+    {
+        INFO("verb " << kDesignTools[i].id << " appears " << seen[i] << " times");
+        CHECK(seen[i] == (kDesignTools[i].row < 0 ? 0 : 1));   // a command with no menu item is on no tab
+    }
+
+    auto find_group = [&](const char* name) -> const RibbonGroup* {
+        for (const RibbonTab& t : tabs) for (const RibbonGroup& g : t.groups) if (g.name == name) return &g;
+        return nullptr;
+    };
+    const RibbonGroup* add = find_group("Add material");
+    REQUIRE(add != nullptr);
+    CHECK(add->verbs.size() >= 4);                    // Extrude | Revolve | Sweep | Loft: one split button
+    const RibbonGroup* dress = find_group("Dress-up");
+    REQUIRE(dress != nullptr);
+    CHECK(dress->verbs.size() >= 3);                  // Fillet | Chamfer | Draft
+    // Sketch-mode verbs live on the Sketch tab only; model verbs never do.
+    for (const RibbonGroup& g : tabs[2].groups) for (const DesignTool* v : g.verbs) CHECK(v->sketch_mode);
+    for (int t : {0, 1, 3})
+        for (const RibbonGroup& g : tabs[t].groups) for (const DesignTool* v : g.verbs) CHECK_FALSE(v->sketch_mode);
 }
 
 namespace {
