@@ -758,11 +758,16 @@ void DesignSketchTool::commit_undo_point()
 {
     if (!m_active || m_mouse_down) return;
     std::string fp = snap_fingerprint();
+    // A value typed into the field a drawn shape opened changes that shape: when the field was open at the last point, the
+    // change joins that step instead of being a step of its own, so one Ctrl+Z takes the whole line.
+    const bool field_was_open = std::exchange(m_undo_field_open, m_awaiting_length);
     if (!m_undo_cur_valid) { m_undo_cur = capture_snap(); m_undo_fp = std::move(fp); m_undo_cur_valid = true; return; }
     if (fp == m_undo_fp) return;
-    m_undo_hist.push_back(std::move(m_undo_cur));
-    if (m_undo_hist.size() > 200) m_undo_hist.erase(m_undo_hist.begin());
-    m_sketch_redo.clear();                      // a new edit ends the redo branch
+    if (!field_was_open) {
+        m_undo_hist.push_back(std::move(m_undo_cur));
+        if (m_undo_hist.size() > 200) m_undo_hist.erase(m_undo_hist.begin());
+        m_sketch_redo.clear();                  // a new edit ends the redo branch
+    }
     m_undo_cur = capture_snap();
     m_undo_fp  = std::move(fp);
 }
@@ -3812,8 +3817,13 @@ void DesignSketchTool::push_closed_lines(const std::vector<Vec2d>& corners)
 
 void DesignSketchTool::push_open_chain(const std::vector<Vec2d>& pts)
 {
-    for (size_t i = 0; i + 1 < pts.size(); ++i)
+    // One undo step per line, as each was clicked: the chain enters when it ends, but Ctrl+Z still takes one line.
+    const bool down = std::exchange(m_mouse_down, false);   // the closing click is still down: its steps are taken now
+    for (size_t i = 0; i + 1 < pts.size(); ++i) {
+        if (i > 0) commit_undo_point();
         push_line(pts[i], pts[i + 1]);
+    }
+    m_mouse_down = down;
 }
 
 void DesignSketchTool::push_circle(const Vec2d& center, double radius)

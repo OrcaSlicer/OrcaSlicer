@@ -895,3 +895,46 @@ TEST_CASE("A sketch value refuses text that is not only a number", "[DesignSketc
     CHECK_FALSE(SketchInlineEditor::parse_value(text, value));
     CHECK_THAT(value, WithinAbs(7., 1e-12));
 }
+
+namespace {
+SketchEntity line_of(const Vec2d& a, const Vec2d& b)
+{
+    SketchEntity e;
+    e.type = SketchEntity::Type::Line;
+    e.p0   = a;
+    e.p1   = b;
+    return e;
+}
+} // namespace
+
+// Behaviour decision: one undo takes one drawn line away, as the wx sketcher's did and the MCP tests pin.
+TEST_CASE("A polyline chain's lines are one undo step each", "[DesignSketchTool]")
+{
+    DesignSketchTool tool;
+    tool.begin(SketchPlane::XY(), DesignSketchTool::Mode::Polyline);
+    tool.undo_last_entity();             // nothing to undo yet: takes the baseline, as the first mouse event does
+    tool.set_profile_points({ { 0., 0. }, { 40., 0. }, { 40., 30. } });
+    REQUIRE(tool.end_chain());
+
+    REQUIRE(tool.undo_last_entity());
+    CHECK(tool.has_entities());          // the first line is still there
+    REQUIRE(tool.undo_last_entity());
+    CHECK_FALSE(tool.has_entities());
+}
+
+// Behaviour decision: a value typed into the field a drawn shape opened changes that shape, in the step that drew it.
+TEST_CASE("A value typed after a drawn line joins the line's undo step", "[DesignSketchTool]")
+{
+    DesignSketchTool tool;
+    tool.begin(SketchPlane::XY(), DesignSketchTool::Mode::Select);
+    tool.add_entities_scripted({ line_of({ 0., 0. }, { 10., 0. }) });   // an earlier line: its own step
+    tool.add_entities_scripted({ line_of({ 0., 5. }, { 10., 5. }) });   // the line just drawn, which opens its value field
+    tool.set_inline_busy(true);
+    tool.add_entities_scripted({ line_of({ 0., 8. }, { 10., 8. }) });   // the edit the typed value makes
+    tool.set_inline_busy(false);
+
+    REQUIRE(tool.undo_last_entity());    // drawn line and its typed value together
+    CHECK(tool.has_entities());
+    REQUIRE(tool.undo_last_entity());    // the earlier line
+    CHECK_FALSE(tool.has_entities());
+}
