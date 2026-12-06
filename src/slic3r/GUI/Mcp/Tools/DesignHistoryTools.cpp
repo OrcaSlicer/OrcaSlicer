@@ -22,6 +22,8 @@
 #include <optional>
 
 #include <nlohmann/json.hpp>
+#include <BRepBndLib.hxx>
+#include <Bnd_Box.hxx>
 
 #include "slic3r/GUI/I18N.hpp"
 #include "slic3r/GUI/CommandTypes.hpp"
@@ -119,6 +121,20 @@ json feature_card(const CadFeature& f, const Vec3d& origin)
             num("height", f.height, 0.1, 1000);
             num("radius", f.radius, 0.1, 1000);
         }
+        // A sketch drawn from entities: its dimensions, as dim:<index>, the names feature_set_expression binds. A
+        // geometric constraint and a REFERENCE quote hold no value to change. Angles are shown in degrees.
+        if (f.imported_regions.empty() && !f.entities.empty())
+            for (size_t k = 0; k < f.entity_constraints.size(); ++k) {
+                using C = SketchConstraintType;
+                const SketchEntityConstraintDef& c = f.entity_constraints[k];
+                const std::string                key = "dim:" + std::to_string(k);
+                switch (c.type) {
+                case C::Distance: case C::Radius: case C::Diameter: num(key.c_str(), c.value, 0.001, 100000); break;
+                case C::DistanceX: case C::DistanceY:               num(key.c_str(), c.value, -100000, 100000); break;
+                case C::Angle:                                      num(key.c_str(), c.value * 180.0 / M_PI, -360, 360); break;
+                default: break;
+                }
+            }
         break;
     case T::Extrude:
         num("distance", f.distance, -1000, 1000);
@@ -573,7 +589,8 @@ json action_feature_edit(DesignPanel* panel, const json& params)
             throw std::runtime_error(why);
     }
     if (!refs.empty()) cad_apply_feature_refs(edited, refs, cad_document_before(doc, fi), doc, fi);
-    const json described = cad_feature_json(doc, fi);
+    const json                     described = cad_feature_json(doc, fi);
+    const std::vector<CadBodyStat> was_bodies = cad_body_stats(doc);
     doc.checkpoint();
     if (!doc.replace_feature(fi, edited)) {
         // The features are back already; rollback() also takes back the undo step and restores
@@ -584,13 +601,15 @@ json action_feature_edit(DesignPanel* panel, const json& params)
         panel->mcp_after_change(false);
         throw ToolFailure(why, {{"code", "rebuild_failed"}});
     }
+    json reply{{"ok", true},
+               {"feature", fi},
+               {"changed", cad_feature_changes(described, cad_feature_json(doc, fi))},
+               {"bodies", int(doc.bodies.size())},
+               {"generation", doc.topo_generation},
+               {"error", doc.error}};
+    reply.update(cad_edit_effect(doc, was_bodies));   // before the panel's refresh, which may recompute again
     panel->mcp_after_change();
-    return json{{"ok", true},
-                {"feature", fi},
-                {"changed", cad_feature_changes(described, cad_feature_json(doc, fi))},
-                {"bodies", int(doc.bodies.size())},
-                {"generation", doc.topo_generation},
-                {"error", doc.error}};
+    return reply;
 }
 
 json action_feature_set_expression(DesignPanel* panel, const json& params)
@@ -610,6 +629,7 @@ json action_feature_set_expression(DesignPanel* panel, const json& params)
     const bool clear = expr.empty();
     if (clear && doc.features[fi].expr.count(field) == 0)
         throw std::runtime_error(field + " has no binding on feature " + std::to_string(fi));
+    const std::vector<CadBodyStat> was_bodies = cad_body_stats(doc);
     doc.checkpoint();
     if (clear)
         doc.features[fi].expr.erase(field);
@@ -619,8 +639,10 @@ json action_feature_set_expression(DesignPanel* panel, const json& params)
     // rollback() rebuilds, which succeeds and clears doc.error; carry the reason across so the
     // reply says why the edit was rejected.
     if (!ok) { const std::string why = doc.error; doc.rollback(); doc.error = why; }
+    json reply{{"ok", ok}, {"feature", fi}, {"field", field}, {"error", doc.error}};
+    if (ok) reply.update(cad_edit_effect(doc, was_bodies));
     panel->mcp_after_change(ok);
-    return json{{"ok", ok}, {"feature", fi}, {"field", field}, {"error", doc.error}};
+    return reply;
 }
 
 } // namespace
@@ -661,6 +683,9 @@ json action_feature_delete(DesignPanel* panel, const json& params)
     const CadDocument& doc    = panel->mcp_doc();
     const int          fi     = feature_arg(params, doc);
     const size_t       before = doc.features.size();
+    const json         discard = params.value("discard_changes", json(false));
+    if (!discard.is_boolean()) throw std::runtime_error("discard_changes must be true or false");
+    cad_check_delete(doc, fi, discard.get<bool>());
     if (!panel->delete_feature(fi)) tree_edit_refused(doc);
     return tree_edit_reply(doc, {{"removed", before - doc.features.size()}});
 }
@@ -795,6 +820,134 @@ json cad_feature_changes(const json& was, const json& now)
     return changed;
 }
 
+namespace {
+
+double round6(double v) { return std::round(v * 1e6) / 1e6; }
+json   vec3_json(const Vec3d& v) { return json::array({round6(v.x()), round6(v.y()), round6(v.z())}); }
+
+// Whether two sketch planes are one plane with one frame, at the 0.01 mm the kernel treats as one place.
+bool same_plane(const SketchPlane& a, const SketchPlane& b)
+{
+    return (a.origin - b.origin).norm() < 0.01 && (a.normal - b.normal).norm() < 1e-6 && (a.x_axis - b.x_axis).norm() < 1e-6;
+}
+
+// The middle of the box of a sketch's shapes, and the kinds of its shapes in order.
+Vec2d sketch_middle(const std::vector<SketchEntity>& ents)
+{
+    Vec2d lo(1e300, 1e300), hi(-1e300, -1e300);
+    auto take = [&](const Vec2d& p, double r) {
+        lo = lo.cwiseMin(p - Vec2d(r, r));
+        hi = hi.cwiseMax(p + Vec2d(r, r));
+    };
+    for (const SketchEntity& e : ents) {
+        if (e.type == SketchEntity::Type::Circle || e.type == SketchEntity::Type::Arc) take(e.center, e.radius);
+        else { take(e.p0, 0); take(e.p1, 0); }
+    }
+    return 0.5 * (lo + hi);
+}
+
+} // namespace
+
+json cad_feature_editable(const CadFeature& f) { return feature_card(f, Vec3d::Zero())["editable"]; }
+
+std::vector<CadBodyStat> cad_body_stats(const CadDocument& doc)
+{
+    std::vector<CadBodyStat> out;
+    for (const CadBody& b : doc.bodies) {
+        CadBodyStat s;
+        if (!b.shape.IsNull()) {
+            s.volume = GeometryEngine::mass_properties(b.shape).volume;
+            Bnd_Box box;
+            BRepBndLib::AddOptimal(b.shape, box, false, false);   // the shape's own box, not one widened by tolerance
+            if (!box.IsVoid()) {
+                double x0, y0, z0, x1, y1, z1;
+                box.Get(x0, y0, z0, x1, y1, z1);
+                s.bmin = Vec3d(x0, y0, z0);
+                s.bmax = Vec3d(x1, y1, z1);
+            }
+        }
+        out.push_back(s);
+    }
+    return out;
+}
+
+json cad_edit_effect(const CadDocument& doc, const std::vector<CadBodyStat>& before)
+{
+    json out{{"recomputed", doc.replay_stats.replayed}, {"restored", doc.replay_stats.restored}};
+    const std::vector<CadBodyStat> now     = cad_body_stats(doc);
+    json                           changes = json::array();
+    for (size_t i = 0; i < std::min(before.size(), now.size()); ++i) {
+        const CadBodyStat &a = before[i], &b = now[i];
+        json c{{"body", int(i)}};
+        if (std::abs(a.volume - b.volume) > 1e-6) c["volume"] = json::array({round6(a.volume), round6(b.volume)});
+        if ((a.bmin - b.bmin).cwiseAbs().maxCoeff() > 1e-6 || (a.bmax - b.bmax).cwiseAbs().maxCoeff() > 1e-6)
+            c["bbox"] = json{{"min", json::array({vec3_json(a.bmin), vec3_json(b.bmin)})},
+                             {"max", json::array({vec3_json(a.bmax), vec3_json(b.bmax)})}};
+        if (c.size() > 1) changes.push_back(std::move(c));
+    }
+    out["body_changes"] = std::move(changes);
+    if (!doc.feature_warnings.empty()) {
+        json warnings = json::array();
+        for (const auto& [feature, why] : doc.feature_warnings) warnings.push_back("feature " + std::to_string(feature) + ": " + why);
+        out["warnings"] = std::move(warnings);
+    }
+    return out;
+}
+
+void cad_check_delete(const CadDocument& doc, int feature, bool discard_changes)
+{
+    check_feature_index(feature, doc);
+    // What CadDocument::remove_feature() takes: the feature, and for a sketch those that read it as profile, sweep path
+    // or rib sketch.
+    int removed = 1;
+    if (doc.features[size_t(feature)].type == CadFeatureType::Sketch)
+        for (int j = 0; j < int(doc.features.size()); ++j) {
+            const CadFeature& c = doc.features[size_t(j)];
+            if (j != feature && (c.sketch_ref == feature || c.sweep_path_ref == feature || c.rib_sketch_ref == feature)) ++removed;
+        }
+    const int total = int(doc.features.size());
+    if (discard_changes || removed < 2 || removed * 2 <= total) return;
+    throw std::runtime_error("feature_delete would delete " + std::to_string(removed) + " of " + std::to_string(total) +
+                             " features, most of the design; to change a value use feature_edit (feature_describe lists what it "
+                             "can change; design_set_variable for a field a variable drives); to start a different part pass "
+                             "discard_changes: true");
+}
+
+json cad_recreate_warnings(const CadDocument& doc, int feature)
+{
+    check_feature_index(feature, doc);
+    const CadFeature& n   = doc.features[size_t(feature)];
+    json              out = json::array();
+    for (int j = 0; j < feature; ++j) {
+        const CadFeature& g = doc.features[size_t(j)];
+        if (!g.enabled || g.type != n.type) continue;
+        bool same = false;
+        switch (n.type) {
+        case CadFeatureType::Hole:
+            same = same_plane(g.plane, n.plane) && std::abs(g.hole_x - n.hole_x) < 0.01 && std::abs(g.hole_y - n.hole_y) < 0.01 &&
+                   g.target_body == n.target_body;
+            break;
+        case CadFeatureType::Extrude:
+            same = n.sketch_ref >= 0 && g.sketch_ref == n.sketch_ref && g.mode == n.mode && g.target_body == n.target_body;
+            break;
+        case CadFeatureType::Sketch:
+            if (!n.imported_regions.empty() || n.entities.empty() || g.entities.size() != n.entities.size() || !same_plane(g.plane, n.plane))
+                break;
+            same = (sketch_middle(g.entities) - sketch_middle(n.entities)).norm() < 0.01;
+            for (size_t k = 0; same && k < n.entities.size(); ++k) same = g.entities[k].type == n.entities[k].type;
+            break;
+        default: break;
+        }
+        if (same)
+            out.push_back(json{{"code", "recreate"},
+                               {"of_feature", j},
+                               {"use", "feature_edit {feature: " + std::to_string(j) + ", fields: {...}}; this call made a second " +
+                                           feature_type_name(n.type) + " where feature " + std::to_string(j) + " already is (feature_describe " +
+                                           std::to_string(j) + " lists what it can change); undo it if you meant to change that one"}});
+    }
+    return out;
+}
+
 void cad_apply_feature_fields(CadFeature& f, const json& fields, const Vec3d& origin)
 {
     if (!fields.is_object() || fields.empty())
@@ -814,7 +967,10 @@ void cad_apply_feature_fields(CadFeature& f, const json& fields, const Vec3d& or
     };
 
     CadFeature edited = f;
-    for (const auto& [key, v] : fields.items()) {
+    bool       solve  = false;   // a sketch dimension changed: the entities are solved again
+    for (const auto& [given, v] : fields.items()) {
+        // A dimension may be named with sketch_name_dimension: dim:<name> is dim:<index>.
+        const std::string key = cad_dimension_field(f, given);
         if (std::find(editable.begin(), editable.end(), json(key)) == editable.end()) {
             std::string list;
             for (const json& e : editable) list += (list.empty() ? "" : ", ") + e.get<std::string>();
@@ -835,6 +991,13 @@ void cad_apply_feature_fields(CadFeature& f, const json& fields, const Vec3d& or
         if (!(x >= lo && x <= hi)) throw std::runtime_error(Slic3r::format("%1% must be between %2% and %3%", key, lo, hi));
         if (key == "pattern_count" && x != std::floor(x)) throw std::runtime_error("pattern_count must be a whole number");
         CadDocument::set_numeric_field(edited, key, x);
+        if (key.rfind("dim:", 0) == 0) solve = true;
+    }
+    if (solve) {
+        std::vector<SketchEntity> ents = edited.entities;
+        if (!solve_sketch_entities(ents, edited.entity_constraints))
+            throw std::runtime_error("the dimension values conflict in sketch \"" + edited.name + "\"");
+        edited.entities = std::move(ents);
     }
     f = std::move(edited);
 }

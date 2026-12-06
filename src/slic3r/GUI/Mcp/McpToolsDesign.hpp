@@ -484,4 +484,30 @@ nlohmann::json cad_committed_constraints(const CadFeature& sketch);
 // dimension of `f`.
 std::string cad_dimension_field(const CadFeature& f, const std::string& field);
 
+// The names of the fields feature_edit takes on `f`, as feature_describe's `editable` lists them; design_describe shows
+// them for each feature, so that a caller sees at once that what it means to change can be edited.
+nlohmann::json cad_feature_editable(const CadFeature& f);
+
+// What an edit did, for the reply of feature_edit, feature_set_expression and design_set_variable, so the caller need not
+// read the model again. cad_body_stats() is taken BEFORE the edit; cad_edit_effect() after it gives `recomputed` and
+// `restored` (features the last recompute rebuilt, and took from its cache), `body_changes` ({body, volume: [old, new],
+// bbox: {min: [old, new], max: [old, new]}} for each body whose volume or box moved) and, when the recompute raised any,
+// `warnings` ("feature N: ..." as doc.feature_warnings holds them, among them that a face or edge reference may now
+// point elsewhere).
+struct CadBodyStat { double volume{0}; Vec3d bmin{Vec3d::Zero()}, bmax{Vec3d::Zero()}; };
+std::vector<CadBodyStat> cad_body_stats(const CadDocument& doc);
+nlohmann::json cad_edit_effect(const CadDocument& doc, const std::vector<CadBodyStat>& before);
+
+// feature_delete's guard: deleting feature `feature` (and what a sketch's deletion takes with it) removes more than half
+// the features of the design, and at least two, which is a wipe; it needs discard_changes, as design_new does. Throws
+// std::runtime_error with the rule: to change a value use feature_edit.
+void cad_check_delete(const CadDocument& doc, int feature, bool discard_changes);
+
+// The warning for a create command whose new feature `feature` repeats one the design has: a `warnings` array of
+// {code: "recreate", of_feature, use}, empty when it repeats none. Two features repeat each other when they are of one
+// kind in one place: a Hole on the same plane at the same centre (0.01 mm), an Extrude of the same sketch in the same
+// operation on the same target, a Sketch of the same shapes on the same plane about the same centre. Suppressed features
+// are not compared. A hint, never a refusal.
+nlohmann::json cad_recreate_warnings(const CadDocument& doc, int feature);
+
 }}} // namespace Slic3r::GUI::Mcp

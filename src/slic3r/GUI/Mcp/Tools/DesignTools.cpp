@@ -259,7 +259,11 @@ json add_feature(DesignPanel* panel, const char* index_key, const std::function<
         throw ToolFailure(why, std::move(details));
     }
     panel->mcp_after_change();
-    return json{{"ok", true}, {index_key, idx}, {"bodies", int(doc.bodies.size())}};
+    json reply{{"ok", true}, {index_key, idx}, {"bodies", int(doc.bodies.size())}};
+    // A create that repeats a feature the design has is a recreate: said, not refused.
+    if (idx >= 0 && idx < int(doc.features.size()))
+        if (json warnings = cad_recreate_warnings(doc, idx); !warnings.empty()) reply["warnings"] = std::move(warnings);
+    return reply;
 }
 
 std::string input_path(const json& value, const std::string& what)
@@ -323,6 +327,8 @@ json describe_design(DesignPanel* panel)
             for (const auto& kv : f.expr) bound.push_back(kv.first);
             jf["bound"] = std::move(bound);
         }
+        // What feature_edit changes in place: an edit, not a delete and a new feature, is how to change any of them.
+        if (json editable = cad_feature_editable(f); !editable.empty()) jf["editable"] = std::move(editable);
         features.push_back(std::move(jf));
     }
 
@@ -493,6 +499,7 @@ json action_set_variable(DesignPanel* panel, const json& params)
     const bool remove = expr.empty();
     if (remove && doc.variables.count(name) == 0)
         throw std::runtime_error("there is no variable '" + name + "'");
+    const std::vector<CadBodyStat> was_bodies = cad_body_stats(doc);
     doc.checkpoint();
     if (remove)
         doc.variables.erase(name);
@@ -510,8 +517,9 @@ json action_set_variable(DesignPanel* panel, const json& params)
                                                           wxString::FromUTF8(name), wxString::FromUTF8(why)).ToUTF8().data())
                            : why;
     }
-    panel->mcp_after_change(ok);
     json r{{"ok", ok}, {"name", name}, {"error", doc.error}};
+    if (ok) r.update(cad_edit_effect(doc, was_bodies));   // before the panel's refresh, which may recompute again
+    panel->mcp_after_change(ok);
     if (remove) r["removed"] = ok;
     return r;
 }
@@ -639,7 +647,8 @@ json action_new_design(DesignPanel* panel, const json& params)
     const json cleared = {{"features", doc.features.size()}, {"bodies", doc.bodies.size()}, {"variables", doc.variables.size()}};
     if (!discard.get<bool>() && !(doc.features.empty() && doc.bodies.empty() && doc.variables.empty()))
         throw std::runtime_error("The design is not empty (" + cleared.dump() +
-                                 "); pass discard_changes: true to erase it. This also clears the Design undo history; "
+                                 "). To change a value use feature_edit, not a new design; to start a different part pass "
+                                 "discard_changes: true to erase it. This also clears the Design undo history; "
                                  "committed objects stay on the plate.");
     panel->clear_document();
     return json{{"ok", true}, {"cleared", cleared}};

@@ -1123,7 +1123,7 @@ every argument, its default and its range are in the command's schema.
 
 | Command | What it does | Variants and main arguments |
 |---|---|---|
-| `design_new` | Erase every feature, body and variable, and the Design undo history; committed objects stay on the plate | `discard_changes`, needed when the design is not empty |
+| `design_new` | Erase every feature, body and variable, and the Design undo history; committed objects stay on the plate. Not a way to change something: edit the feature | `discard_changes`, needed when the design is not empty |
 | `design_describe` | The document: features, variables with their values, bodies with their placement, undo and redo depth, the Commit button's mode, the selection, the picked plane and the Feature list's selected row |  |
 | `design_import_step` | Import a STEP file as bodies | `path` |
 | `design_import_mesh` | Convert an STL or OBJ mesh into an editable body, reporting whether it is a solid or an open shell | `path`, `tolerance`, `merge_angle_deg` |
@@ -1273,12 +1273,12 @@ every argument, its default and its range are in the command's schema.
 | Command | What it does | Variants and main arguments |
 |---|---|---|
 | `feature_describe` | One feature as its card shows it: parameters, the editable ones with their ranges, expressions, references, what uses it, the bodies it made and the bodies just before it | `feature` |
-| `feature_edit` | Change a feature's fields and what it refers to, as its card's Confirm does when editing | `feature`, `fields`, `refs` |
+| `feature_edit` | Edit a feature in place: its fields, a drawn sketch's dimensions and what it refers to; same index, one undo step | `feature`, `fields`, `refs` |
 | `feature_set_expression` | Bind a feature's numeric field to an expression over the variables, or unbind it | `feature`, `field`, `expr` |
 | `feature_suppress` | Leave a feature out of the rebuild, or bring it back | `feature`, `suppressed` |
 | `feature_move` | Move a feature one place up or down the history | `feature`, `delta` |
 | `feature_rename` | Rename a feature | `feature`, `name` |
-| `feature_delete` | Delete a feature, with what is built on it | `feature` |
+| `feature_delete` | Delete a feature, with what is built on it; to change a feature use `feature_edit` | `feature`; `discard_changes`, needed when it would delete more than half the design |
 
 #### Menu items
 
@@ -1380,6 +1380,20 @@ pattern, `dx` with a circular sketch pattern, `face` with `solid_thicken {type: 
 **A guessed word.** Where a command has no argument of the name a call gives and the value fits, the server
 reads `type` as `operation` and `operation` as `type`, so `solid_boolean {type: "cut"}` and `solid_extrude {type:
 "cut"}` cut; it reads `index` as `feature`, and `params` and `values` as `fields`. Each schema shows one name.
+
+**Changing what exists.** A part is changed by editing the feature that makes the thing, never by deleting it and making
+another: `feature_edit` keeps the index, takes one undo step and recomputes what follows. `design_describe` lists the
+`editable` fields of each feature, and `feature_describe` their values and ranges. A field a variable drives
+(`bound`, `expr`) is changed with `design_set_variable`; any other with `feature_edit {fields}`; a dimension of a sketch
+drawn from entities as `dim:<index>` or `dim:<name>` (`sketch_name_dimension`), the sketch's entities solved again, so a
+hole's diameter is changed on the circle sketch it was cut from. The replies of `feature_edit`, `feature_set_expression`
+and `design_set_variable` say what the change did: `recomputed` and `restored` (the body-making features rebuilt and taken
+from the cache), `body_changes` (`{body, volume: [old, new], bbox}` for each body that moved) and `warnings`
+(the kernel's, such as a face or edge reference that may now point elsewhere). Two guards keep a change from being
+made by recreating: a create command whose new feature repeats one the design has (a hole at the same place on the same
+plane, an extrude of the same sketch in the same operation, a sketch of the same shapes about the same centre) replies
+`warnings: [{code: "recreate", of_feature, use}]`, which is a hint and refuses nothing; and `design_new`, and
+`feature_delete` of more than half the features (at least two), need `discard_changes: true`.
 
 **A feature's fields.** `feature_describe`, `feature_edit` and `feature_set_expression` use the engine's
 field names (`hole_diameter`, `mate_offset`, `cut_offset`), which the project file stores and expressions bind
