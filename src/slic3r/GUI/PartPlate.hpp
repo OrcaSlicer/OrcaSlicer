@@ -29,6 +29,8 @@
 #include <mutex>
 #include <memory>
 #include <wx/types.h>
+#include <wx/font.h>
+#include <wx/string.h>
 
 #include "libslic3r/ObjectID.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
@@ -230,8 +232,15 @@ private:
     std::string m_name;
     GLModel m_plate_name_icon;
     GLTexture m_name_texture;
-    wxCoord m_name_texture_width;
-    wxCoord m_name_texture_height;
+    struct PlateNameLayout {
+        wxString text;
+        wxFont font;
+        GLTexture::TextDimensions dimensions;
+        BoundingBox name_box;
+        BoundingBox edit_icon_box;
+    };
+    std::optional<PlateNameLayout> m_plate_name_layout;
+    const PlateNameLayout* plate_name_layout();
 
     // Copies m_name to the Print; invalidates the G-code export if a G-code template uses {plate_name}.
     void sync_plate_name_to_print();
@@ -614,6 +623,7 @@ public:
     void set_unselected();
     void set_hover_id(int id) { m_hover_id = id; }
     const BoundingBoxf3& get_bounding_box(bool extended = false) { return extended ? m_extended_bounding_box : m_bounding_box; }
+    BoundingBoxf3 get_icon_bounding_box();
     const BoundingBox get_bounding_box_crd();
     BoundingBoxf3 get_plate_box() {return get_build_volume();}
     // The volume to place objects in. With use_share it is bounded by the area every extruder
@@ -764,6 +774,7 @@ public:
             instance_outside_set.insert(std::pair(it->first, it->second));
 
         invalidate_exclusion_volume_preview();
+        invalidate_plate_name_texture();
     }
     template<class Archive> void save(Archive& ar) const {
         std::vector<std::pair<int, int>>	objects_and_instances;
@@ -1094,6 +1105,7 @@ public:
     //int select_plate_by_hover_id(int hover_id);
     int select_plate_by_obj(int obj_index, int instance_index);
     void calc_bounding_boxes();
+    void rescale_plate_names();
     void select_plate_view();
     bool set_shapes(const Pointfs              &shape,
                     const Pointfs              &exclude_areas,

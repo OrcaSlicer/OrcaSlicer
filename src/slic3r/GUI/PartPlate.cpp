@@ -105,6 +105,7 @@
 #include <imgui/imgui_internal.h>
 #include <wx/colour.h>
 #include <wx/dcgraph.h>
+#include <wx/font.h>
 #include <wx/string.h>
 #include <wx/types.h>
 #include <wx/dcmemory.h>
@@ -1694,38 +1695,6 @@ void PartPlate::calc_vertex_for_number(int index, bool one_number, GLModel &buff
 		BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << "Unable to generate geometry buffers for icons\n";
 }
 
-void PartPlate::calc_vertex_for_plate_name_edit_icon(GLTexture *texture, int index, PickingModel &model) {
-    model.reset();
-
-    ExPolygon poly;
-    auto  bed_ext  = get_extents(m_shape);
-    Vec2d p        = bed_ext[3];
-    float factor   = icon_scale_factor();
-    float icon_sz  = factor * PARTPLATE_EDIT_PLATE_NAME_ICON_SIZE;
-    float width    = icon_sz;
-    float height   = icon_sz;
-    float offset_y = factor * PARTPLATE_TEXT_OFFSET_Y;
-
-    float name_width = 0.0;
-    if (texture && texture->get_width() > 0 && texture->get_height())
-        // original width give correct ratio in here since rendering width can be much higher because of next_highest_power_of_2 for rendering
-        name_width = icon_sz * texture->m_original_width / texture->get_height(); 
-
-    //if (m_plater && m_plater->get_build_volume_type() == BuildVolume_Type::Circle)
-    //    px = scale_(bed_ext.center()(0)) + m_name_texture_width * 0.50 - height * 0.50;
-    p += Vec2d(name_width, offset_y);
-
-    poly.contour.append({ scale_(p(0)        ), scale_(p(1)         ) });
-    poly.contour.append({ scale_(p(0) + width), scale_(p(1)         ) });
-    poly.contour.append({ scale_(p(0) + width), scale_(p(1) + height) });
-    poly.contour.append({ scale_(p(0)        ), scale_(p(1) + height) });
-
-    if (!init_model_from_poly(model.model, poly, GROUND_Z))
-		BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << "Unable to generate geometry buffers for icons\n";
-
-    init_raycaster_from_model(model);
-}
-
 void PartPlate::calc_vertex_for_icons(int index, PickingModel &model)
 {
     model.reset();
@@ -2522,9 +2491,6 @@ void PartPlate::render_icon_texture(GLModel &buffer, GLTexture &texture)
 
 void PartPlate::render_plate_name_texture()
 {
-	if (m_plate_name_edit_icon.mesh_raycaster == nullptr)
-		generate_plate_name_texture();
-
 	if (m_name_texture.get_id() == 0)
 		return;
 
@@ -2543,6 +2509,9 @@ void PartPlate::render_icons(bool bottom, bool only_name, int hover_id)
 {
 	GLShaderProgram* shader = wxGetApp().get_shader("printbed");
 	if (shader != nullptr) {
+		if (m_plate_name_edit_icon.mesh_raycaster == nullptr)
+            generate_plate_name_texture();
+
 		shader->start_using();
         const Camera &camera = wxGetApp().plater()->get_camera();
         shader->set_uniform("view_model_matrix", camera.get_view_matrix());
@@ -4282,58 +4251,63 @@ Vec3d PartPlate::get_center_origin()
 	return origin;
 }
 
+const PartPlate::PlateNameLayout* PartPlate::plate_name_layout()
+{
+    if (m_plater == nullptr || m_shape.empty())
+        return nullptr;
+
+    if (!m_plate_name_layout) {
+        PlateNameLayout& layout = m_plate_name_layout.emplace();
+        layout.text = m_name.empty() ? _L("Untitled") : from_u8(m_name);
+        layout.font = Label::sysFont(wxGetApp().em_unit() * PARTPLATE_EDIT_PLATE_NAME_ICON_SIZE, true);
+        layout.dimensions = GLTexture::measure_text(layout.text, layout.font);
+        if (layout.dimensions.texture.x > 0 && layout.dimensions.texture.y > 0) {
+            const float factor = icon_scale_factor();
+            const float icon_size = factor * PARTPLATE_EDIT_PLATE_NAME_ICON_SIZE;
+            const float name_width = icon_size * layout.dimensions.texture.x / layout.dimensions.texture.y;
+            // Place the pencil at the edge of the text, before the texture's horizontal padding.
+            const float edit_offset = icon_size * layout.dimensions.text.x / layout.dimensions.texture.y;
+            const Vec2d name_pos(m_bounding_box.min.x(), m_bounding_box.max.y() + factor * PARTPLATE_TEXT_OFFSET_Y);
+            const Vec2d edit_pos = name_pos + Vec2d(edit_offset, 0.0);
+            layout.name_box = BoundingBox(Point::new_scale(name_pos),
+                Point::new_scale(name_pos + Vec2d(name_width, icon_size)));
+            layout.edit_icon_box = BoundingBox(Point::new_scale(edit_pos),
+                Point::new_scale(edit_pos + Vec2d(icon_size, icon_size)));
+        }
+    }
+    return &*m_plate_name_layout;
+}
+
 void PartPlate::generate_plate_name_texture()
 {
-	auto canvas = this->m_partplate_list->m_plater->get_view3D_canvas3D();
-	if (canvas == nullptr)
-		return;
-
-    m_plate_name_icon.reset();
-
-	// generate m_name_texture texture from m_name with generate_from_text_string
-	m_name_texture.reset();
-	auto text = m_name.empty()? _L("Untitled") : from_u8(m_name);
-
-    // ORCA also scale font size to prevent low res texture
-    int size = wxGetApp().em_unit() * PARTPLATE_EDIT_PLATE_NAME_ICON_SIZE;
-    auto l = Label::sysFont(size, true);
-    wxFont* font = &l;
-
-	wxColour foreground(0xf2, 0x75, 0x4e, 0xff);
-	if (!m_name_texture.generate_from_text_string(text.ToUTF8().data(), *font, *wxBLACK, foreground)) {
-		BOOST_LOG_TRIVIAL(error) << "PartPlate::generate_plate_name_texture(): generate_from_text_string() failed";
-		return;
-	}
-
-    ExPolygon poly;
-    auto  bed_ext  = get_extents(m_shape);
-    Vec2d p        = bed_ext[3];
-    float factor   = icon_scale_factor();
-    float icon_sz  = factor * PARTPLATE_EDIT_PLATE_NAME_ICON_SIZE;
-    float width    = icon_sz * m_name_texture.get_width() / m_name_texture.get_height(); // icon size * text_bb_ratio
-    float height   = icon_sz; // scale with icon size to preserve ratio while system scaling
-    float offset_y = factor * PARTPLATE_TEXT_OFFSET_Y;
-
-    //if (m_plater && m_plater->get_build_volume_type() == BuildVolume_Type::Circle)
-    //    px = scale_(bed_ext.center()(0)) - (width + height) / 2.00;
-
-    p += Vec2d(0, offset_y);
-
-    poly.contour.append({ scale_(p(0)        ), scale_(p(1)         ) });
-    poly.contour.append({ scale_(p(0) + width), scale_(p(1)         ) });
-    poly.contour.append({ scale_(p(0) + width), scale_(p(1) + height) });
-    poly.contour.append({ scale_(p(0)        ), scale_(p(1) + height) });
-
-    if (!init_model_from_poly(m_plate_name_icon, poly, GROUND_Z))
-        BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << "Unable to generate geometry buffers for icons\n";
+    const PlateNameLayout* layout = plate_name_layout();
+    auto* canvas = m_plater != nullptr ? m_plater->get_view3D_canvas3D() : nullptr;
+    if (layout == nullptr || canvas == nullptr)
+        return;
 
     canvas->remove_raycasters_for_picking(SceneRaycaster::EType::Bed, picking_id_component(6));
-    calc_vertex_for_plate_name_edit_icon(&m_name_texture, 0, m_plate_name_edit_icon);
-    register_model_for_picking(*canvas, m_plate_name_edit_icon, picking_id_component(6));
+    m_plate_name_icon.reset();
+    m_plate_name_edit_icon.reset();
+    m_name_texture.reset();
+
+    const wxColour foreground(0xf2, 0x75, 0x4e, 0xff);
+    if (!m_name_texture.generate_from_text(layout->text, layout->font, layout->dimensions, *wxBLACK, foreground)) {
+        BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << ": could not generate plate name texture";
+        return;
+    }
+
+    if (!init_model_from_poly(m_plate_name_icon, ExPolygon(layout->name_box.polygon()), GROUND_Z))
+        BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << ": could not generate plate name geometry";
+
+    if (init_model_from_poly(m_plate_name_edit_icon.model, ExPolygon(layout->edit_icon_box.polygon()), GROUND_Z)) {
+        init_raycaster_from_model(m_plate_name_edit_icon);
+        register_model_for_picking(*canvas, m_plate_name_edit_icon, picking_id_component(6));
+    }
 }
 
 void PartPlate::invalidate_plate_name_texture()
 {
+	m_plate_name_layout.reset();
 	m_plate_name_edit_icon.mesh_raycaster.reset();
 
 	auto canvas = (m_plater != nullptr) ? m_plater->get_view3D_canvas3D() : nullptr;
@@ -4380,6 +4354,8 @@ void PartPlate::set_plate_name(const std::string& name)
     sync_plate_name_to_print();
 
 	invalidate_plate_name_texture();
+	if (m_plater != nullptr && m_partplate_list != nullptr)
+        m_partplate_list->calc_bounding_boxes();
 
     if (m_plater != nullptr && !m_plater->is_loading_project()) {
         LifecycleEventContext ctx;
@@ -5263,6 +5239,35 @@ const BoundingBox PartPlate::get_bounding_box_crd()
 	const auto plate_shape = Slic3r::Polygon::new_scale(m_shape);
 
 	return plate_shape.bounding_box();
+}
+
+BoundingBoxf3 PartPlate::get_icon_bounding_box()
+{
+    BoundingBoxf3 box;
+	const GLModel* icons[] = {
+		&m_del_icon.model,
+		&m_orient_icon.model,
+		&m_arrange_icon.model,
+		&m_lock_icon.model,
+		&m_plate_settings_icon.model,
+		&m_plate_filament_map_icon.model,
+		&m_move_front_icon.model,
+		&m_imex_mode_icon.model,
+		&m_imex_warn_icon,
+		&m_plate_idx_icon,
+	};
+	for (const GLModel* icon : icons)
+		box.merge(icon->get_bounding_box());
+
+    if (const PlateNameLayout* layout = plate_name_layout()) {
+        for (const BoundingBox* bounds : { &layout->name_box, &layout->edit_icon_box }) {
+            if (bounds->defined) {
+                box.merge(Vec3d(unscale_(bounds->min.x()), unscale_(bounds->min.y()), GROUND_Z));
+                box.merge(Vec3d(unscale_(bounds->max.x()), unscale_(bounds->max.y()), GROUND_Z));
+            }
+        }
+    }
+    return box;
 }
 
 BoundingBoxf3 PartPlate::get_build_volume(bool use_share)
@@ -8131,7 +8136,15 @@ void PartPlateList::calc_bounding_boxes()
 	std::vector<PartPlate*>::iterator it = m_plate_list.begin();
 	for (it = m_plate_list.begin(); it != m_plate_list.end(); it++) {
 		m_bounding_box.merge((*it)->get_bounding_box(true));
+		m_bounding_box.merge((*it)->get_icon_bounding_box());
 	}
+}
+
+void PartPlateList::rescale_plate_names()
+{
+    for (PartPlate* plate : m_plate_list)
+        plate->invalidate_plate_name_texture();
+    calc_bounding_boxes();
 }
 
 void PartPlateList::select_plate_view()
@@ -9268,6 +9281,8 @@ void PartPlateList::refresh_imex_icons()
     const std::lock_guard<std::mutex> local_lock(m_plates_mutex);
     for (PartPlate* plate : m_plate_list)
         plate->refresh_imex_icon();
+
+	calc_bounding_boxes();
 }
 
 void PartPlateList::on_extruder_count_changed(int extruder_count)
