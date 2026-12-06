@@ -66,16 +66,20 @@ GizmoObjectManipulation::GizmoObjectManipulation(GLCanvas3D& glcanvas)
     const wxString shift                   = GUI::shortkey_shift_prefix();
     const wxString alt                     = GUI::shortkey_alt_prefix();
     const wxString ctrl                    = GUI::shortkey_ctrl_prefix();
+    // A focused field keeps its text while another object is selected, and Enter applies it to that object.
+    const std::pair<wxString, wxString> copy_value = {_L("Click a field, then another object"), _L("Press Enter to copy the value to it")};
 
     m_shortcuts_move = {
         {alt + _L("Left mouse button"),     _L("Part selection")},
         {ctrl + _L("Left mouse button"),    _L("Select multiple objects")},
         {shift + _L("Left mouse button"),   _L("Fixed step drag")},
+        copy_value,
         {_L("Context Menu"),                _L("Toggle Auto-Drop")}
     };
 
     m_shortcuts_rotate = {
         {alt + _L("Left mouse button"),     _L("Part selection")},
+        copy_value,
         {_L("Context Menu"),                _L("Toggle Auto-Drop")}
     };
 
@@ -83,6 +87,7 @@ GizmoObjectManipulation::GizmoObjectManipulation(GLCanvas3D& glcanvas)
         {alt + _L("Left mouse button"),     _L("Part selection")},
         {shift + _L("Left mouse button"),   _L("Fixed step drag")},
         {ctrl + _L("Left mouse button"),    _L("Single sided scaling")},
+        copy_value,
         {_L("Context Menu"),                _L("Toggle Auto-Drop")}
     };
 }
