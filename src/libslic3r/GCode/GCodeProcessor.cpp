@@ -8260,6 +8260,7 @@ void GCodeProcessor::process_filaments(CustomGCode::Type code)
 
     if (code == CustomGCode::ToolChange) {
         m_used_filaments.process_model_cache(this);
+        m_used_filaments.process_wipe_tower_cache(this);
         m_used_filaments.process_support_cache(this);
         m_used_filaments.process_total_volume_cache(this);
         //BBS: reset remaining filament

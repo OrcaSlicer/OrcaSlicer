@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "Creality K1 SE",
-	"model_id": "Creality-K1-SE",
+	"model_id": "creality-creality-k1-se",
 	"nozzle_diameter": "0.8;0.6;0.4",
 	"machine_tech": "FFF",
 	"family": "Creality",
