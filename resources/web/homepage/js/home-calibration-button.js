@@ -1,16 +1,16 @@
 function CloseCalibrationMenu()
 {
-	$('#cali_context_menu').hide();
-	$('#cali_menu_trigger').attr('aria-expanded', 'false');
+	$('#calibration_context_menu').hide();
+	$('#calibration_menu_trigger').attr('aria-expanded', 'false');
 }
 
 function Set_CalibrationMenu_Event()
 {
 	$(document).off("keydown.calibrationMenu").on("keydown.calibrationMenu", function(e) {
 		if (e.key === "Escape") {
-			if ($('#cali_context_menu').is(':visible')) {
+			if ($('#calibration_context_menu').is(':visible')) {
 				CloseCalibrationMenu();
-				$('#cali_menu_trigger').trigger('focus');
+				$('#calibration_menu_trigger').trigger('focus');
 			}
 			return;
 		}
@@ -19,7 +19,7 @@ function Set_CalibrationMenu_Event()
 			return;
 
 		let target = $(e.target);
-		if (target.is('#cali_menu_trigger, #cali_context_menu [role="menuitem"]')) {
+		if (target.is('#calibration_menu_trigger, #calibration_context_menu [role="menuitem"]')) {
 			e.preventDefault();
 			target.trigger('click');
 		}
@@ -30,7 +30,7 @@ $(Set_CalibrationMenu_Event);
 
 function OnClickCalibration()
 {
-	if ($('#cali_context_menu').is(':visible')) {
+	if ($('#calibration_context_menu').is(':visible')) {
 		CloseCalibrationMenu();
 		return;
 	}
@@ -39,15 +39,15 @@ function OnClickCalibration()
 
 function ShowCalibrationMenu()
 {
-	$("#cali_context_menu").offset({top: 10000, left:-10000});
-	$('#cali_context_menu').show();
+	$("#calibration_context_menu").offset({top: 10000, left:-10000});
+	$('#calibration_context_menu').show();
 
-	let MenuWidth = $('#cali_context_menu').width();
-	let MenuHeight = $('#cali_context_menu').height();
+	let MenuWidth = $('#calibration_context_menu').width();
+	let MenuHeight = $('#calibration_context_menu').height();
 	let DocumentWidth = $(document).width();
 	let DocumentHeight = $(document).height();
 
-	let Trigger = $('#cali_menu_trigger');
+	let Trigger = $('#calibration_menu_trigger');
 	Trigger.attr('aria-expanded', 'true');
 	let RealX = Trigger.offset().left;
 	let RealY = Trigger.offset().top + Trigger.height() + 4;
@@ -57,7 +57,7 @@ function ShowCalibrationMenu()
 	if (RealY + MenuHeight + 24 > DocumentHeight)
 		RealY = Math.max(0, DocumentHeight - MenuHeight - 24);
 
-	$("#cali_context_menu").offset({top: RealY, left: RealX});
+	$("#calibration_context_menu").offset({top: RealY, left: RealX});
 }
 
 function OnSelectCalibrationTest(nKind)

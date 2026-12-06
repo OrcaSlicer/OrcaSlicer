@@ -583,14 +583,14 @@ body.cloud-mode #LeftBoard
 	color: var(--fg-color-disabled);
 }
 
-#cali_menu_trigger .MenuIcon img
+#calibration_menu_trigger .MenuIcon img
 {
 	filter: invert(1);
 }
 
 @media (prefers-color-scheme: dark)
 {
-	#cali_menu_trigger .MenuIcon img
+	#calibration_menu_trigger .MenuIcon img
 	{
 		filter: none;
 	}
@@ -598,7 +598,7 @@ body.cloud-mode #LeftBoard
 
 
 /*-----Calibration test picker (opens from the calibration tile)-----*/
-#cali_context_menu
+#calibration_context_menu
 {
 	position: absolute;
 	margin: 0px;
@@ -616,13 +616,13 @@ body.cloud-mode #LeftBoard
 	z-index: 2;
 }
 
-.CaliMenuTitle
+.CalibrationMenuTitle
 {
 	padding: 6px 12px 8px 12px;
 	font-weight: 700;
 }
 
-.CaliGroupHeader
+.CalibrationGroupHeader
 {
 	padding: 4px 12px 4px 38px;
 	color: var(--icon-color);
@@ -633,14 +633,14 @@ body.cloud-mode #LeftBoard
 	text-align: left;
 }
 
-.CaliGroupHeaderSep
+.CalibrationGroupHeaderSep
 {
 	margin-top: 12px;
 	padding-top: 14px;
 	border-top: 1px solid var(--border-color);
 }
 
-.CaliItem
+.CalibrationItem
 {
 	padding: 6px 12px;
 	display: flex;
@@ -649,38 +649,38 @@ body.cloud-mode #LeftBoard
 	border-radius: 6px;
 }
 
-.CaliItem:hover
+.CalibrationItem:hover
 {
 	cursor: pointer;
 	background-color: var(--focus-bg-box); /*ORCA color with %25 opacity*/
 }
 
-.CaliItemIcon
+.CalibrationItemIcon
 {
 	margin-right: 8px;
 	width: 18px;
 	min-width: 18px;
 }
 
-.CaliItemIcon img
+.CalibrationItemIcon img
 {
 	width: 18px;
 	height: 18px;
 	margin-top: 1px;
 }
 
-.CaliItemText
+.CalibrationItemText
 {
 	flex: 1;
 }
 
-.CaliItemName
+.CalibrationItemName
 {
 	line-height: 20px;
 	font-weight: 700;
 }
 
-.CaliItemTag
+.CalibrationItemTag
 {
 	display: inline-block;
 	margin-left: 4px;
@@ -694,8 +694,8 @@ body.cloud-mode #LeftBoard
 	vertical-align: 1px;
 }
 
-.CaliItemWhen,
-.CaliItemOrder
+.CalibrationItemWhen,
+.CalibrationItemOrder
 {
 	display: flex;
 	margin-top: 2px;
@@ -703,28 +703,28 @@ body.cloud-mode #LeftBoard
 	line-height: 16px;
 }
 
-.CaliWhenText,
-.CaliWhenList
+.CalibrationWhenText,
+.CalibrationWhenList
 {
 	flex: 1;
 }
 
-.CaliWhenItem
+.CalibrationWhenItem
 {
 	display: block;
 	position: relative;
 	padding-left: 10px;
 }
 
-.CaliWhenItem::before
+.CalibrationWhenItem::before
 {
 	content: "•";
 	position: absolute;
 	left: 0;
 }
 
-.CaliWhenLabel,
-.CaliOrderLabel
+.CalibrationWhenLabel,
+.CalibrationOrderLabel
 {
 	flex: none;
 	margin-right: 4px;
@@ -732,7 +732,7 @@ body.cloud-mode #LeftBoard
 	font-weight: 700;
 }
 
-.CaliMenuFooter
+.CalibrationMenuFooter
 {
 	margin-top: 12px;
 	padding: 14px 12px 14px 38px;
@@ -741,7 +741,7 @@ body.cloud-mode #LeftBoard
 	cursor: pointer;
 }
 
-.CaliMenuFooter:hover
+.CalibrationMenuFooter:hover
 {
 	color: var(--button-fg-light);
 	background-color: var(--main-color); /*ORCA color*/

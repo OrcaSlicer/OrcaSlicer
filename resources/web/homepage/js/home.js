@@ -90,7 +90,7 @@ function Set_PopupDismiss_Event() {
   $(document).off("click.popupDismiss").on("click.popupDismiss", function (e) {
     var elem = e.target;
     while (elem) {
-      if (elem.id == 'recnet_context_menu' || elem.id == 'cali_context_menu' || elem.id == 'cali_menu_trigger')
+      if (elem.id == 'recnet_context_menu' || elem.id == 'calibration_context_menu' || elem.id == 'calibration_menu_trigger')
         return;
       elem = elem.parentNode;
     }
