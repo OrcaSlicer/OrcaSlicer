@@ -354,23 +354,24 @@ ObjectList::ObjectList(wxWindow* parent) :
     //Bind(wxCUSTOMEVT_LAST_VOLUME_IS_DELETED, [this](wxCommandEvent& e)   { last_volume_is_deleted(e.GetInt()); });
 
     Bind(wxEVT_SIZE, ([this](wxSizeEvent &e) {
-             // ORCA: compare client size instead window size
-             // Name column stays wide that shows horizontal scrollbar when vertical scrollbar (dis)appears
-             if (m_last_size == this->GetClientSize()) {
-                 e.Skip();
-                 return;
-             } else {
-                 m_last_size = this->GetClientSize();
-             }
-
-        update_name_column_width();
-
-        // BBS
-        this->CallAfter([this]() { ensure_current_item_visible(); });
+        // Refit the Name column whenever the client size changes, which includes a scrollbar showing or
+        // hiding, so it never leaves a horizontal scrollbar behind. Scroll to the current item only when
+        // the control itself was resized: EnsureVisible can toggle a scrollbar, and re-posting it on that
+        // toggle can keep the event queue busy forever.
+        if (m_last_client_size != this->GetClientSize()) {
+            m_last_client_size = this->GetClientSize();
+            update_name_column_width();
+        }
+        if (m_last_size != this->GetSize()) {
+            m_last_size = this->GetSize();
+            // BBS
+            this->CallAfter([this]() { ensure_current_item_visible(); });
+        }
 
         e.Skip();
     }));
-    m_last_size = this->GetClientSize();
+    m_last_size        = this->GetSize();
+    m_last_client_size = this->GetClientSize();
 }
 
 ObjectList::~ObjectList()
