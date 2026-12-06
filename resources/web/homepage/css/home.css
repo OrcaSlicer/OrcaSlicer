@@ -611,7 +611,7 @@ body.cloud-mode #LeftBoard
 	border: 1px solid var(--border-color);
 	border-radius: 8px;
 	color: var(--fg-color-text);
-	background-color: var(--bg-color);
+	background-color: var(--bg-color-alt);
 	display: none;
 	z-index: 2;
 }
@@ -699,7 +699,7 @@ body.cloud-mode #LeftBoard
 {
 	display: flex;
 	margin-top: 2px;
-	color: var(--fg-color-disabled);
+	color: var(--fg-color-label);
 	line-height: 16px;
 }
 
@@ -728,7 +728,7 @@ body.cloud-mode #LeftBoard
 {
 	flex: none;
 	margin-right: 4px;
-	color: var(--fg-color-disabled);
+	color: var(--fg-color-label);
 	font-weight: 700;
 }
 
