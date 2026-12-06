@@ -187,6 +187,7 @@ public:
     void CreateAmsSingleNozzle(const std::string &series_name, const std::string &printer_type);
     void ClearAms();
     void UpdateAmsDryControl(MachineObject* obj);
+    void ShowAmsDryControl(const std::string& ams_id); // H3C_P5B: opened from the H3C Filament view's dryer box
     void UpdateAms(const std::string   &series_name,
                    const std::string   &printer_type,
                    std::vector<AMSinfo> ams_info,

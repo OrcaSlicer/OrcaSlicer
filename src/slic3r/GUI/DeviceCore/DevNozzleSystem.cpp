@@ -3,7 +3,9 @@
 #include "DevNozzleRack.h"
 #include "DevNozzleSystem.h"
 #include "DevUtil.h"
+#include "DevFilaSystem.h" // H3C_DATA_LAYER
 
+#include <cstdlib>
 #include <nlohmann/json.hpp>
 #include "slic3r/GUI/DeviceManager.hpp"
 #include "slic3r/GUI/I18N.hpp"
@@ -528,9 +530,20 @@ void DevNozzleSystemParser::ParseV1_0(const nlohmann::json& nozzletype_json,
 
 void DevNozzleSystemParser::ParseV2_0(const json& device_json, DevNozzleSystem* system)
 {
+    // H3C_DATA_LAYER: holder first, so the rack type is known before nozzle stat bits are decoded (as Studio does)
+    if (device_json.contains("holder"))
+    {
+        system->m_nozzle_rack->ParseRackInfo(device_json["holder"]);
+    }
+
     if (device_json.contains("nozzle"))
     {
         const json& nozzle_json = device_json["nozzle"];
+        std::optional<int> hc_bits_opt;
+        if (nozzle_json.contains("hc") && nozzle_json["hc"].is_number_integer()) {
+            hc_bits_opt = nozzle_json["hc"].get<int>();
+        }
+        const bool direct_rack = system->m_nozzle_rack->IsDirectConnectedRack();
         if (nozzle_json.contains("exist"))
         {
             system->m_extder_exist = DevUtil::get_flag_bits(nozzle_json["exist"].get<int>(), 0, 16);
@@ -590,6 +603,48 @@ void DevNozzleSystemParser::ParseV2_0(const json& device_json, DevNozzleSystem* 
                 nozzle_obj.m_filament_clr = njon["color_m"].get<std::string>();
             }
 
+            // H3C_DATA_LAYER: fields ported from Bambu Studio DevNozzleSystemParser::ParseV2_0
+            if (njon.contains("addr_id") && njon["addr_id"].is_number_integer()) {
+                nozzle_obj.m_addr_id = njon["addr_id"].get<int>();
+                if (hc_bits_opt.has_value()) {
+                    nozzle_obj.m_hc_state = DevUtil::get_flag_bits(hc_bits_opt.value(), nozzle_obj.m_addr_id.value()) != 0;
+                }
+            }
+            if (njon.contains("stat") && njon["stat"].is_number_integer() && direct_rack) {
+                const int stat = njon["stat"].get<int>();
+                switch (DevUtil::get_flag_bits(stat, 3, 2)) {
+                case 1: nozzle_obj.m_temp_status = DevNozzle::NozzleTempStatus::Heating; break;
+                case 2: nozzle_obj.m_temp_status = DevNozzle::NozzleTempStatus::Keeping; break;
+                case 3: nozzle_obj.m_temp_status = DevNozzle::NozzleTempStatus::Cooling; break;
+                default: nozzle_obj.m_temp_status = DevNozzle::NozzleTempStatus::Idle; break;
+                }
+                nozzle_obj.m_has_filament_in_nozzle = DevUtil::get_flag_bits(stat, 5, 1) == 1 || DevUtil::get_flag_bits(stat, 6, 3) != 0;
+            } else if (!direct_rack) {
+                nozzle_obj.m_has_filament_in_nozzle = !nozzle_obj.m_fila_id.empty() || !nozzle_obj.m_filament_clr.empty();
+            }
+            if (njon.contains("temp") && njon["temp"].is_number_integer()) {
+                const int temp = njon["temp"].get<int>();
+                nozzle_obj.m_current_temp = DevUtil::get_flag_bits(temp, 0, 16);
+                nozzle_obj.m_target_temp  = DevUtil::get_flag_bits(temp, 16, 16);
+            }
+            if (njon.contains("c_t") && njon["c_t"].is_number_integer()) {
+                nozzle_obj.m_nozzle_switch_count = njon["c_t"].get<int>();
+            }
+            if (njon.contains("snow") && njon["snow"].is_number_integer()) {
+                const int snow = njon["snow"].get<int>();
+                if (DevUtil::get_flag_bits(snow, 0, 8) != 0xff) {
+                    nozzle_obj.m_slot_now = DevAmsSlotId{ DevUtil::get_flag_bits(snow, 8, 8), DevUtil::get_flag_bits(snow, 0, 8) };
+                } else {
+                    nozzle_obj.m_slot_now.reset();
+                }
+            }
+            if (njon.contains("bind_ams") && njon["bind_ams"].is_array()) {
+                nozzle_obj.m_bind_ams.clear();
+                for (const auto& b : njon["bind_ams"]) {
+                    if (b.is_number_integer()) nozzle_obj.m_bind_ams.push_back(b.get<int>());
+                }
+            }
+
             if (DevUtil::get_hex_bits(njon["id"].get<int>(), 1) == 1)
             {
                 system->m_nozzle_rack->AddRackNozzle(nozzle_obj);
@@ -601,9 +656,58 @@ void DevNozzleSystemParser::ParseV2_0(const json& device_json, DevNozzleSystem* 
         }
     }
 
-    if (device_json.contains("holder"))
-    {
-        system->m_nozzle_rack->ParseRackInfo(device_json["holder"]);
+}
+
+// H3C_DATA_LAYER ------------------------------------------------------------
+std::optional<DevNozzle> DevNozzleSystem::GetNozzleByAddrId(int addr_id) const
+{
+    for (const auto& [id, nozzle] : m_ext_nozzles) {
+        if (nozzle.GetAddrId().has_value() && nozzle.GetAddrId().value() == addr_id) { return nozzle; }
     }
+    for (const auto& [id, nozzle] : m_nozzle_rack->GetRackNozzles()) {
+        if (nozzle.GetAddrId().has_value() && nozzle.GetAddrId().value() == addr_id) { return nozzle; }
+    }
+    return std::nullopt;
+}
+
+std::optional<int> DevNozzleSystem::GetMountedNozzleAddrId(int ext_id) const
+{
+    auto it = m_ext_nozzles.find(ext_id);
+    if (it != m_ext_nozzles.end()) { return it->second.GetAddrId(); }
+    return std::nullopt;
+}
+
+// Ported from Bambu Studio DevNozzleSystemParser::sTraverseBindAmsSlot (DevNozzleSystem.cpp 1027-1078).
+// Evaluated on demand (not at parse time) so it always sees the current AMS / external-spool data.
+std::optional<DevAmsSlotId> DevNozzleSystem::GetBindAmsSlot(const DevNozzle& nozzle) const
+{
+    if (!m_owner || !m_nozzle_rack || !m_nozzle_rack->IsDirectConnectedRack()) { return std::nullopt; }
+    auto fila_sys = m_owner->GetFilaSystem();
+    if (!fila_sys) { return std::nullopt; }
+
+    // 1. the slot currently feeding this nozzle
+    if (nozzle.GetSlotNowId().has_value()) {
+        const DevAmsSlotId sn = nozzle.GetSlotNowId().value();
+        const bool in_ams = fila_sys->GetAmsTray(std::to_string(sn.first), std::to_string(sn.second)) != nullptr;
+        const bool in_vt  = m_owner->get_vt_slot(std::to_string(sn.first)) != nullptr;
+        if (in_ams || in_vt) {
+            if (!nozzle.IsInBindAms(sn.first) || nozzle.HasFilamentAtNozzleInlet()) { return sn; }
+        }
+    }
+
+    if (!nozzle.GetAddrId().has_value()) { return std::nullopt; }
+    const int addr = nozzle.GetAddrId().value();
+
+    // 2. the AMS slot with the same index, when the AMS has one slot per rack position
+    for (const auto& [ams_id, ams] : fila_sys->GetAmsList()) {
+        if (ams && ams->GetSlotCount() == m_nozzle_rack->GetTotalRackNozzleCount()) {
+            if (fila_sys->GetAmsTray(ams_id, std::to_string(addr))) { return DevAmsSlotId{ atoi(ams_id.c_str()), addr }; }
+        }
+    }
+
+    // 3. the matching external spool (255 - addr)
+    const int vt_id = 255 - addr;
+    if (m_owner->get_vt_slot(std::to_string(vt_id)) != nullptr) { return DevAmsSlotId{ vt_id, 0 }; }
+    return std::nullopt;
 }
 };

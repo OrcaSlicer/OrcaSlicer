@@ -82,6 +82,57 @@ static std::string get_humidity_level_img_path(int humidity_percent)
 
 }
 
+// H3C_P5B: Studio DevDryer (DevDryerMgr::FromAms) - an AMS with a dryable zone (AMS 3H on the H3C) reports
+// its dryer's readings and state in that zone; other AMS keep the AMS-level values.
+static const DevAms::DevAmsZone* s_dry_zone(const DevAms* ams)
+{
+    if (!ams) return nullptr;
+    for (const auto& kv : ams->GetZones()) {
+        if (kv.second.SupportDrying()) return &kv.second;
+    }
+    return nullptr;
+}
+static std::optional<int> s_dry_zone_id(const DevAms* ams)
+{
+    const DevAms::DevAmsZone* zone = s_dry_zone(ams);
+    return zone ? std::optional<int>(zone->zone_id) : std::nullopt;
+}
+static std::optional<DevAms::DryStatus> s_dry_status(const DevAms* ams)
+{
+    const DevAms::DevAmsZone* zone = s_dry_zone(ams);
+    return zone ? zone->dry_status : ams->GetDryStatus();
+}
+static std::optional<DevAms::DrySubStatus> s_dry_sub_status(const DevAms* ams)
+{
+    const DevAms::DevAmsZone* zone = s_dry_zone(ams);
+    return zone ? zone->dry_sub_status : ams->GetDrySubStatus();
+}
+static int s_dry_humidity_percent(const DevAms* ams)
+{
+    const DevAms::DevAmsZone* zone = s_dry_zone(ams);
+    return zone ? zone->humidity_percent : ams->GetHumidityPercent();
+}
+static float s_dry_current_temperature(const DevAms* ams)
+{
+    const DevAms::DevAmsZone* zone = s_dry_zone(ams);
+    return zone ? zone->current_temperature : ams->GetCurrentTemperature();
+}
+static int s_dry_left_time(const DevAms* ams)
+{
+    const DevAms::DevAmsZone* zone = s_dry_zone(ams);
+    return zone ? zone->left_dry_time : ams->GetLeftDryTime();
+}
+static std::optional<std::vector<DevAms::CannotDryReason>> s_dry_cannot_reasons(const DevAms* ams)
+{
+    const DevAms::DevAmsZone* zone = s_dry_zone(ams);
+    return zone ? zone->dry_cannot_reasons : ams->GetCannotDryReason();
+}
+static std::optional<DevAms::DrySettings> s_dry_settings(const DevAms* ams)
+{
+    const DevAms::DevAmsZone* zone = s_dry_zone(ams);
+    return zone ? zone->dry_settings : ams->GetDrySettings();
+}
+
 static std::string get_dry_status_img_path(DevAmsType type, DevAms::DryStatus status, DevAms::DrySubStatus sub_status)
 {
     std::string img_name = "dev_ams_dry_ctr_";
@@ -91,6 +142,9 @@ static std::string get_dry_status_img_path(DevAmsType type, DevAms::DryStatus st
             break;
         case DevAmsType::N3F:
             img_name += "n3f";
+            break;
+        case DevAmsType::ZMULTI_A: // H3C_P5B: Studio dev_ams_dry_ctr_zmulti_a_*
+            img_name += "zmulti_a";
             break;
         default:
             return "";
@@ -854,7 +908,8 @@ void AMSDryCtrWin::start_sending_drying_command()
     }
 
     fila_system->CtrlAmsStartDryingHour(std::stoi(m_ams_info.m_ams_id), m_tray_ids[tray_index].filament_type,
-        temperature, time, m_rotate_spool_toggle->GetValue(), cooling_temp, false);
+        temperature, time, m_rotate_spool_toggle->GetValue(), cooling_temp, false,
+        s_dry_zone_id(fila_system->GetAmsById(m_ams_info.m_ams_id))); // H3C_P5B: AMS 3H dries its dryable zone
 
     m_dry_setting.m_filament_names[m_ams_info.m_ams_id] = m_tray_ids[tray_index].filament_name;
     m_dry_setting.m_filament_type[m_ams_info.m_ams_id] = m_tray_ids[tray_index].filament_type;
@@ -1163,7 +1218,8 @@ int AMSDryCtrWin::update_image(DevAmsType model, DevAms::DryStatus status, DevAm
     std::string img_path;
 
     if (status == DevAms::DryStatus::Off && sub_status == DevAms::DrySubStatus::Off) {
-        img_path = get_humidity_level_img_path(humidity_percent);
+        img_path = model == DevAmsType::ZMULTI_A ? std::string("dev_ams_dry_ctr_zmulti_a_idle") // H3C_P5B2
+                                                 : get_humidity_level_img_path(humidity_percent);
     } else {
         img_path = get_dry_status_img_path(model, status, sub_status);
     }
@@ -1189,18 +1245,18 @@ bool AMSDryCtrWin::check_values_changed(DevAms* dev_ams)
         changed = true;
     }
 
-    if (dev_ams->GetDryStatus().has_value() && m_ams_info.m_dry_status != dev_ams->GetDryStatus()) {
-        m_ams_info.m_dry_status = dev_ams->GetDryStatus().value();
+    if (s_dry_status(dev_ams).has_value() && m_ams_info.m_dry_status != s_dry_status(dev_ams)) {
+        m_ams_info.m_dry_status = s_dry_status(dev_ams).value();
         changed = true;
     }
 
-    if (dev_ams->GetDrySubStatus().has_value() && m_ams_info.m_dry_sub_status != dev_ams->GetDrySubStatus()) {
-        m_ams_info.m_dry_sub_status = dev_ams->GetDrySubStatus().value();
+    if (s_dry_sub_status(dev_ams).has_value() && m_ams_info.m_dry_sub_status != s_dry_sub_status(dev_ams)) {
+        m_ams_info.m_dry_sub_status = s_dry_sub_status(dev_ams).value();
         changed = true;
     }
 
-    if (m_ams_info.m_humidity_percent != dev_ams->GetHumidityPercent()) {
-        m_ams_info.m_humidity_percent = dev_ams->GetHumidityPercent();
+    if (m_ams_info.m_humidity_percent != s_dry_humidity_percent(dev_ams)) {
+        m_ams_info.m_humidity_percent = s_dry_humidity_percent(dev_ams);
         changed = true;
     }
 
@@ -1223,7 +1279,8 @@ void AMSDryCtrWin::update_normal_description(DevAms* dev_ams)
     struct AmsTempLimit { DevAmsType type; int min_temp; int max_temp; const char* name; };
     static const AmsTempLimit ams_limits[] = {
         { DevAmsType::N3F, 45, 65, "AMS2" },
-        { DevAmsType::N3S, 45, 85, "AMS-S" }
+        { DevAmsType::N3S, 45, 85, "AMS-S" },
+        { DevAmsType::ZMULTI_A, 45, 85, "AMS 3H" } // H3C_P5B: Studio s_ams_dryer_specs
     };
 
     for (const auto& lim : ams_limits) {
@@ -1441,8 +1498,8 @@ wxString organize_cannot_reasons_text(std::vector<DevAms::CannotDryReason>& reas
 
 int AMSDryCtrWin::update_state(DevAms* dev_ams)
 {
-    std::vector<DevAms::CannotDryReason> cannot_reasons = dev_ams->GetCannotDryReason().has_value()?
-        dev_ams->GetCannotDryReason().value(): std::vector<DevAms::CannotDryReason>();
+    std::vector<DevAms::CannotDryReason> cannot_reasons = s_dry_cannot_reasons(dev_ams).has_value()?
+        s_dry_cannot_reasons(dev_ams).value(): std::vector<DevAms::CannotDryReason>();
 
     if (cannot_reasons.size() == 0 ||
         (cannot_reasons.size() == 1 && cannot_reasons[0] == DevAms::CannotDryReason::DryingInProgress)) {
@@ -1478,7 +1535,7 @@ int AMSDryCtrWin::update_ams_change(DevAms* dev_ams)
     m_ams_info.m_ams_id = dev_ams->GetAmsId();
     if (dev_ams->GetAmsType() == DevAmsType::N3F) {
         m_temperature_input->SetHint("45-65" + wxString::FromUTF8(u8"\u2103" /* °C */));
-    } else if (dev_ams->GetAmsType() == DevAmsType::N3S) {
+    } else if (dev_ams->GetAmsType() == DevAmsType::N3S || dev_ams->GetAmsType() == DevAmsType::ZMULTI_A) { // H3C_P5B
         m_temperature_input->SetHint("45-85" + wxString::FromUTF8(u8"\u2103" /* °C */));
     }
 
@@ -1491,15 +1548,15 @@ int AMSDryCtrWin::update_dryness_status(DevAms* dev_ams)
 {
     int updated = 0;
 
-    if (m_ams_info.m_humidity_percent != dev_ams->GetHumidityPercent()) {
+    if (m_ams_info.m_humidity_percent != s_dry_humidity_percent(dev_ams)) {
         updated += 1;
-        m_ams_info.m_humidity_percent = dev_ams->GetHumidityPercent();
+        m_ams_info.m_humidity_percent = s_dry_humidity_percent(dev_ams);
         m_humidity_data_label->SetLabel(std::to_string(m_ams_info.m_humidity_percent) + "%");
     }
 
-    if (m_ams_info.m_temperature != dev_ams->GetCurrentTemperature()) {
+    if (m_ams_info.m_temperature != s_dry_current_temperature(dev_ams)) {
         updated += 1;
-        m_ams_info.m_temperature = dev_ams->GetCurrentTemperature();
+        m_ams_info.m_temperature = s_dry_current_temperature(dev_ams);
         m_temperature_data_label->SetLabel(std::to_string(m_ams_info.m_temperature) + wxString::FromUTF8(u8"\u2103" /* °C */));
     }
 
@@ -1512,9 +1569,9 @@ int AMSDryCtrWin::update_dryness_status(DevAms* dev_ams)
             m_original_page->Layout();
         }
 
-        if (m_ams_info.m_left_dry_time != dev_ams->GetLeftDryTime()) {
+        if (m_ams_info.m_left_dry_time != s_dry_left_time(dev_ams)) {
             updated += 1;
-            m_ams_info.m_left_dry_time = dev_ams->GetLeftDryTime();
+            m_ams_info.m_left_dry_time = s_dry_left_time(dev_ams);
             m_time_data_label->SetLabel(wxString::Format("%02d : %02d",
                 m_ams_info.m_left_dry_time / 60, m_ams_info.m_left_dry_time % 60));
         }
@@ -1669,7 +1726,7 @@ int AMSDryCtrWin::update_filament_list(DevAms* dev_ams, MachineObject* obj)
 
     if (!is_dry_ctr_idle(dev_ams)) {
         const std::string& ams_id = dev_ams->GetAmsId();
-        const auto settings_opt = dev_ams->GetDrySettings();
+        const auto settings_opt = s_dry_settings(dev_ams);
 
         // Set the combobox display label by the filament "type" string.
         // Priority: last saved selection for this AMS (if the type matches) -> fallback to current `m_tray_ids`.
@@ -1825,9 +1882,9 @@ void AMSDryCtrWin::update(std::shared_ptr<DevFilaSystem> fila_system, MachineObj
     update_ams_change(dev_ams);
 
     update_image(dev_ams->GetAmsType(),
-        dev_ams->GetDryStatus().has_value()? dev_ams->GetDryStatus().value(): DevAms::DryStatus::Off,
-        dev_ams->GetDrySubStatus().has_value()? dev_ams->GetDrySubStatus().value(): DevAms::DrySubStatus::Off,
-        dev_ams->GetHumidityPercent());
+        s_dry_status(dev_ams).has_value()? s_dry_status(dev_ams).value(): DevAms::DryStatus::Off,
+        s_dry_sub_status(dev_ams).has_value()? s_dry_sub_status(dev_ams).value(): DevAms::DrySubStatus::Off,
+        s_dry_humidity_percent(dev_ams));
 
     update_state(dev_ams);
     update_dryness_status(dev_ams);
@@ -1850,22 +1907,22 @@ bool AMSDryCtrWin::is_ams_changed(DevAms* dev_ams)
 
 bool AMSDryCtrWin::is_dry_status_changed(DevAms* dev_ams)
 {
-    if (!dev_ams->GetDryStatus().has_value() || !dev_ams->GetDrySubStatus().has_value()) {
+    if (!s_dry_status(dev_ams).has_value() || !s_dry_sub_status(dev_ams).has_value()) {
         return true;
     }
 
-    return dev_ams->GetDryStatus().value() != m_ams_info.m_dry_status
-        || dev_ams->GetDrySubStatus().value() != m_ams_info.m_dry_sub_status;
+    return s_dry_status(dev_ams).value() != m_ams_info.m_dry_status
+        || s_dry_sub_status(dev_ams).value() != m_ams_info.m_dry_sub_status;
 }
 
 bool AMSDryCtrWin::is_dry_ctr_idle(DevAms* dev_ams)
 {
-    if (!dev_ams->GetDryStatus().has_value() || !dev_ams->GetDrySubStatus().has_value()) {
+    if (!s_dry_status(dev_ams).has_value() || !s_dry_sub_status(dev_ams).has_value()) {
         return true;
     }
 
-    return dev_ams->GetDryStatus().value() == DevAms::DryStatus::Off
-        || dev_ams->GetDryStatus().value() == DevAms::DryStatus::Cooling;
+    return s_dry_status(dev_ams).value() == DevAms::DryStatus::Off
+        || s_dry_status(dev_ams).value() == DevAms::DryStatus::Cooling;
 }
 
 bool AMSDryCtrWin::is_dry_ctr_idle()
@@ -1875,11 +1932,11 @@ bool AMSDryCtrWin::is_dry_ctr_idle()
 
 bool AMSDryCtrWin::is_dry_ctr_err(DevAms* dev_ams)
 {
-    if (!dev_ams->GetDryStatus().has_value() || !dev_ams->GetDrySubStatus().has_value()) {
+    if (!s_dry_status(dev_ams).has_value() || !s_dry_sub_status(dev_ams).has_value()) {
         return false;
     }
 
-    return dev_ams->GetDryStatus().value() == DevAms::DryStatus::Error;
+    return s_dry_status(dev_ams).value() == DevAms::DryStatus::Error;
 }
 
 } // GUI
