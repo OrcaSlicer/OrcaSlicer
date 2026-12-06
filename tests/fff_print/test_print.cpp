@@ -853,6 +853,35 @@ TEST_CASE("Print::validate ignores a flow ratio of 0 on an unused filament", "[P
     CHECK(err.string.empty());
 }
 
+TEST_CASE("Print::validate refuses a plate temperature of 0 only on Bambu Lab printers", "[Print][validate][Regression]")
+{
+    // Filament presets use 0 to mark an unsupported plate type; other printers also use it to print on an unheated bed.
+    const bool bbl = GENERATE(false, true);
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_key_value("support_multi_bed_types", new ConfigOptionBool(true));
+    config.set_key_value("curr_bed_type", new ConfigOptionEnum<BedType>(btPTE));
+    config.set_key_value("textured_plate_temp", new ConfigOptionInts{ 0 });
+    config.set_key_value("textured_plate_temp_initial_layer", new ConfigOptionInts{ 0 });
+
+    Slic3r::Model model;
+    Slic3r::Print print;
+    print.is_BBL_printer() = bbl;
+    build_cubes(model, print, config, /*n=*/1, /*overlap=*/false);
+    std::vector<StringObjectException> warnings;
+    const StringObjectException err = print.validate(&warnings);
+
+    const auto is_bed_type = [](const StringObjectException& e) { return e.type == STRING_EXCEPT_FILAMENT_NOT_MATCH_BED_TYPE; };
+    const auto bed_type_warnings = std::count_if(warnings.begin(), warnings.end(), is_bed_type);
+    INFO("BBL " << bbl << ", error: " << err.string);
+    if (bbl) {
+        CHECK(is_bed_type(err));
+        CHECK(bed_type_warnings == 0);
+    } else {
+        CHECK(err.string.empty());
+        CHECK(bed_type_warnings == 1);
+    }
+}
+
 TEST_CASE("Print::validate checks skin and skeleton line widths only for Locked Zag infill", "[Print][validate][Regression]")
 {
     const auto [pattern, rejected] = GENERATE(table<std::string, bool>({ { "crosshatch", false }, { "lockedzag", true } }));
@@ -4021,6 +4050,25 @@ TEST_CASE("A changed AMS filament inventory invalidates the grouping steps", "[P
     print.set_extruder_filament_info({});
     CHECK(print.apply(model, config) != PrintBase::APPLY_STATUS_INVALIDATED);
     CHECK(print.get_extruder_filament_info().empty());
+}
+
+TEST_CASE("A changed filament switcher state invalidates the grouping steps", "[Print][MultiNozzle][Regression]")
+{
+    DynamicPrintConfig config = machine_inventory_config();
+    Print               print;
+    Model               model;
+    init_print({ cube(20) }, print, model, config);
+    REQUIRE(print.config().nozzle_diameter.size() == 2);
+
+    print.is_BBL_printer() = true;
+    print.process();
+    REQUIRE(print.is_step_done(psWipeTower));
+    REQUIRE(print.is_step_done(psSkirtBrim));
+
+    config.set_key_value("has_filament_switcher", new ConfigOptionBool(true));
+    CHECK(print.apply(model, config) == PrintBase::APPLY_STATUS_INVALIDATED);
+    CHECK_FALSE(print.is_step_done(psWipeTower));
+    CHECK_FALSE(print.is_step_done(psSkirtBrim));
 }
 
 TEST_CASE("Print validation warns about crossing sparse infill walls of more than 3 lines", "[Print]")

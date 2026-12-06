@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "Raise3D Pro3 Plus",
-	"model_id": "Raise3D-Pro3-Plus",
+	"model_id": "raise3d-raise3d-pro3-plus",
 	"nozzle_diameter": "0.4",
 	"machine_tech": "FFF",
 	"family": "Raise3D",

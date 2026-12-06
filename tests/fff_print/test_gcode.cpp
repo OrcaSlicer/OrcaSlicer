@@ -1158,6 +1158,44 @@ TEST_CASE("A filament change lifts the way the Z hop type says", "[GCode][Regres
     CHECK(spiral == (z_hop_type == "Spiral Lift"));
 }
 
+TEST_CASE("The travel to the next object keeps the height a filament change lifted to", "[GCode][Regression]")
+{
+    const int    cube_size         = 20;
+    const double z_hop             = 0.4;
+    const int    change_gcode_lift = GENERATE(3, 0);
+    CAPTURE(change_gcode_lift);
+    DynamicPrintConfig config = Test::multifilament_config(2, {
+        { "z_hop",                 z_hop },
+        { "enable_prime_tower",    0 },
+        { "print_sequence",        "by object" },
+        { "skirt_loops",           0 },
+        { "brim_type",             "no_brim" },
+        { "change_filament_gcode", "G1 Z{max_layer_z + " + std::to_string(change_gcode_lift) + "} ; filament change lift" },
+    });
+    const std::string gcode = Test::slice_with_object_overrides({ Test::cube(cube_size), Test::cube(cube_size) }, config,
+        { {}, { { "extruder", "2" } } });
+
+    // Track the Z written between the last filament change and the first XY move after it.
+    double z_before_travel = -1.;
+    bool   travelled       = true;
+    GCodeReader reader;
+    reader.parse_buffer(gcode, [&](GCodeReader &, const GCodeReader::GCodeLine &line) {
+        if (!line.cmd_is("G1"))
+            return;
+        if (line.comment().find("filament change lift") != std::string_view::npos) {
+            z_before_travel = -1.;
+            travelled       = false;
+        } else if (!travelled) {
+            if (line.has_x() || line.has_y())
+                travelled = true;
+            else if (line.has_z())
+                z_before_travel = line.z();
+        }
+    });
+    REQUIRE(travelled);
+    CHECK(z_before_travel >= cube_size + std::max<double>(change_gcode_lift, z_hop) - EPSILON);
+}
+
 TEST_CASE("A timelapse frame on a bed slinger lifts straight up with slope lift", "[GCode][Regression]")
 {
     // A bed slinger with Timelapse G-code takes a frame every layer, after a lift with no travel.

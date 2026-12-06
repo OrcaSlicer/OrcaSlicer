@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "Meltingplot CHX 350",
-	"model_id": "Meltingplot-CHX-350",
+	"model_id": "meltingplot-meltingplot-chx-350",
 	"nozzle_diameter": "0.4;0.6;0.8;1.0;1.2",
 	"machine_tech": "FFF",
 	"family": "Meltingplot",
