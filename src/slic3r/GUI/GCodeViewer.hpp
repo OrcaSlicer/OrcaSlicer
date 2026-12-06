@@ -361,10 +361,19 @@ private:
         std::array<float, 4> quad_plane{ 0.0f, 0.0f, 0.0f, 1.0f };
         // which of the sampled cap colours it takes
         std::optional<size_t> color_index;
+        // ORCA: the X / Y range of the preview cuts, as the count sees it (the one bound the cap is at)
+        // and as the quad is cut (the other bounds); see set_clipping_box()
+        std::array<float, 4> count_box{ -1.0e9f, 1.0e9f, -1.0e9f, 1.0e9f };
+        bool use_count_box{ false };
+        std::array<float, 4> quad_box{ -1.0e9f, 1.0e9f, -1.0e9f, 1.0e9f };
+        bool use_quad_box{ false };
     };
-    // the bottom cap, then the top one, then the section view's, as the colours are indexed; a cap
+    // the caps the solid is cut at: the bottom, the top, the section view's, then one for each bound
+    // of the X / Y range (x min, x max, y min, y max)
+    static constexpr size_t SolidModelCapsCount = 7;
+    // the bottom cap, then the top one, then the section view's, as the colours are indexed, then the X / Y range's; a cap
     // the solid is not cut at is left without a quad
-    void init_solid_model_caps(const std::array<float, 2>& z_range, std::array<SolidModelCap, 3>& caps) const;
+    void init_solid_model_caps(const std::array<float, 2>& z_range, std::array<SolidModelCap, SolidModelCapsCount>& caps) const;
     void release_caster_depth();
     // ORCA: realistic view. The shadow map and light the canvas last passed on, which the solid
     // model samples through its own shader as the toolpaths do through theirs.
@@ -434,6 +443,8 @@ mutable bool m_no_render_path { false };
     // ORCA: section view, as the viewer has it: kept where the dot with it is positive, a zero
     // normal when off. The solid model is cut by it too, and what it cuts away casts no shadow.
     std::array<float, 4> m_clipping_plane{ 0.0f, 0.0f, 0.0f, 1.0f };
+    std::array<float, 4> m_clipping_box{ -1.0e9f, 1.0e9f, -1.0e9f, 1.0e9f };
+    bool                 m_use_clipping_box{ false };
     bool m_loaded_as_preview{ false };
 
 public:
@@ -478,6 +489,8 @@ public:
     void set_tone(float exposure, float saturation);
     // ORCA: section view
     void set_clipping_plane(const ClippingPlane& plane);
+    // Keeps what lies within { x_min, x_max, y_min, y_max } (world coordinates).
+    void set_clipping_box(const std::array<float, 4>& box);
     void set_light_top_dir(const Vec3d& direction);
     // ORCA: the untinted highlight of the filaments, which the canvas gives them in realistic view only
     void set_gloss(bool gloss) { m_viewer.set_gloss(gloss); }
@@ -516,6 +529,7 @@ public:
     const std::vector<GCodeProcessorResult::ObjectMass>& get_body_masses() const { return m_body_masses; }
     const std::vector<GCodeProcessorResult::ObjectMass>& get_support_masses() const { return m_support_masses; }
     size_t get_vertices_count() const { return m_viewer.get_vertices_count(); }
+    float  get_layer_z(size_t id) const { return m_viewer.get_layer_z(id); }
     size_t get_layers_count() const { return m_viewer.get_layers_count(); }
     // ORCA: realistic view. Changes whenever the toolpaths casting shadows do.
     size_t shadow_casters_signature() const;

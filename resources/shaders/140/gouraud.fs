@@ -74,6 +74,7 @@ uniform vec3 static_light_dir;
 vec3 top_light_dir() { return use_static_light ? static_light_dir : SHADOW_LIGHT_DIR; }
 
 in vec3 clipping_planes_dots;
+in vec4 clipping_box_dots;
 in float color_clip_plane_dot;
 
 // x = diffuse, y = specular;
@@ -124,7 +125,7 @@ out vec4 out_color;
 
 void main()
 {
-    if (any(lessThan(clipping_planes_dots, ZERO)))
+    if (any(lessThan(clipping_planes_dots, ZERO)) || any(lessThan(clipping_box_dots, vec4(0.0))))
         discard;
 
     vec4 color;
