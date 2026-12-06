@@ -738,7 +738,7 @@ def rung_svg_art():
 
 def row_menu(name, item):
     """The item `item` of the Feature tree row `name`'s right-click menu."""
-    gui.client.call("widget_click", target={"row": name}, button="right", popup_item=item)
+    gui.row_menu(name, item)
 
 
 def rung_scale_artwork():
@@ -1337,8 +1337,8 @@ def rung_edit_repick_hidden():
     picked = selection()
     gui.check("edit_repick_hidden: a click on the hidden block picks nothing in the Fillet's card", picked == "none", picked)
     # The Bodies row's eye, as a person shows and hides a body with the card open.
-    gui.client.call("widget_click", target={"row": "Body 2 — Block B", "column": "Show"})
-    gui.client.call("widget_click", target={"row": "Body 2 — Block B", "column": "Hide"})
+    gui.row_action("Body 2 — Block B", "Show")
+    gui.row_action("Body 2 — Block B", "Hide")
     gui._follow_canvas()
     gui.click_mm(*on_frame(frame, on_top_edge(edge)))
     gui.click_mm(*on_frame(frame, other["centroid"]))

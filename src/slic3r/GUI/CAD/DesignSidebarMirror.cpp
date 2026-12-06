@@ -520,6 +520,7 @@ void draw_rows(DesignRowList* list, float em, SidebarCtx& cx)
                     const int id = act.id;
                     list->CallAfter([list, i, id, rf = cx.refocus] { if (list->on_action) list->on_action(i, id); if (rf) rf(); });
                 }
+                wxGetApp().imgui()->record_named_item(u8(r.label) + " / " + u8(act.tip));   // an icon: named by its row and what it does
                 ImGui::PopStyleVar();
                 ImGui::PopStyleColor();
                 if (ImGui::IsItemHovered() && !act.tip.IsEmpty()) ImGui::SetTooltip("%s", u8(act.tip).c_str());
