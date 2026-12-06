@@ -212,10 +212,8 @@ TEST_CASE("a number field takes a comma or a point under a decimal comma locale"
     const bool                bbl_field = GENERATE(true, false);
     const std::string         typed     = GENERATE(as<std::string>{}, "1,5", "1.5");
     ProcessCommaNumericLocale comma;
-    if (!comma.apply()) {
-        SUCCEED("no locale with a comma decimal separator is installed");
-        return;
-    }
+    if (!comma.apply())
+        SKIP("no locale with a comma decimal separator is installed");
     CHECK_THAT(typed_value(bbl_field, typed), WithinAbs(1.5, 1e-9));
 }
 
