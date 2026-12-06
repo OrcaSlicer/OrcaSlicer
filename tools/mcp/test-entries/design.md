@@ -316,7 +316,7 @@ off when an `app_state` or screenshot probe raises, or when the build is seen ne
 
 That every example `tool_describe {tool}` documents for the Design commands, which `tool_list {group: "Design"}` lists,
 and for `undo` and `redo`, still runs as written. Two checks hold the part to its inputs: `tool_list {group: "Design"}`
-lists 97 commands, and at least one example of `solid_extrude` ran. Each example runs on a fresh empty design, with `from_call` arguments filled from earlier results.
+lists 98 commands, and at least one example of `solid_extrude` ran. Each example runs on a fresh empty design, with `from_call` arguments filled from earlier results.
 
 Its start: before each example, what `start()` closes is closed as between parts (`checks.close_open()`), and
 `design_new` discards the rest. Two examples send bodies to the plate with `design_commit_to_plate`, which places them on
@@ -524,6 +524,26 @@ screenshots unchecked, slow_build has no time bound, and the examples only run.
 **Not checked:** `smooth` and `closed` (no closed-form volume); a path with a corner.
 
 **Strength:** Partial: straight paths only.
+
+## `test_cad_named_dimensions`
+`test_cad_named_dimensions.py` · Python
+
+**Tests:** `sketch_name_dimension`; the name and bound expression read back by `sketch_list_constraints`; `feature_set_expression` with `field: "dim:<name>"` and `dim:<index>`.
+
+**Starts from:** `start(client)` on the Generic Klipper Printer, `reset_switches()`, `exact_numbers`, `project_new`, `design_new`; a committed XY sketch with a 20 x 10 rectangle at its (0, 0) and a distance `sketch_dimension` of 20 on its first line; extruded 5. I is the index of the distance item in `sketch_list_constraints {sketch: 0}`, picked by its type.
+
+**Leaves:** `dims.3mf` in a temporary folder.
+
+**Decides by:** Exits 1 when any check fails. Volume ± 1e-3.
+- `sketch_name_dimension {sketch: 0, index: I, name: "width"}`: reply sketch 0, index I, name "width"; the listed item has `name` "width" and no `expr`; volume 1000; `undo_depth` up 1.
+- `design_set_variable {name: "w", expr: "30"}`, `feature_set_expression {feature: 0, field: "dim:width", expr: "w"}`: the item's value 30 and `expr` "w"; volume 1500. `w` to "40": volume 2000. Binding `dim:<I>` to "25": volume 1250.
+- `name: ""` removes the name: the item has no `name`, volume stays 1250.
+- file: name it "width" again, save, `project_new`, open: name "width", volume 1250.
+- Refused with error code `invalid_argument`, each leaving the name "width", volume 1250 and `undo_depth` as before: `name: "12"` ("cannot be only digits"), `name: "a b"` ("letters, digits and _"), `index: 99` ("no dimension 99"), an index of a constraint of the rectangle that is not a dimension, if it lists one ("is not a dimension"), a second dimension of 10 on its second line named "width" ("already on dimension"). `feature_set_expression` with `field: "dim:nope"` is refused ("no dimension named 'nope'").
+
+**Not checked:** angle, radius and diameter dimensions; naming a dimension of the open sketch (committed sketches only).
+
+**Strength:** Strong: the binding is shown to drive geometry, by volume.
 
 ## `test_cad_commands`
 `test_cad_commands.py` · Python

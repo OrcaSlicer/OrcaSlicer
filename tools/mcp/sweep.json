@@ -5,6 +5,7 @@
     "test_cad_context_menu": {"path": "test_cad_context_menu.py"},
     "test_cad_curve_sweep": {"path": "test_cad_curve_sweep.py"},
     "test_cad_failed_job": {"path": "test_cad_failed_job.py", "env": {"ORCA_MCP_REPLY_BUDGET_MS": "4000"}},
+    "test_cad_named_dimensions": {"path": "test_cad_named_dimensions.py"},
     "test_cad_print_check": {"path": "test_cad_print_check.py"},
     "test_cad_replays": {"path": "test_cad_replays.py"},
     "test_cad_sheet_metal": {"path": "test_cad_sheet_metal.py"},

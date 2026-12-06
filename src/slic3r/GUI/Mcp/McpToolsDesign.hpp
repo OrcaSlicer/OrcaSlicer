@@ -457,4 +457,19 @@ std::function<int(const std::string& name)> cad_sheet(CadDocument& doc, const st
 // Throws std::runtime_error.
 std::function<int(const std::string& name)> cad_curve_3d(CadDocument& doc, const nlohmann::json& params);
 
+// sketch_name_dimension {sketch, index, name}: names one of a committed sketch's dimensions, an entry of its
+// entity_constraints, so that feature_set_expression can drive it as "dim:<name>"; `name` "" takes the name off
+// again. Like cad_curve_3d() it checks every argument and returns the call that makes the change, without
+// rebuilding. Throws std::runtime_error.
+std::function<void()> cad_name_dimension(CadDocument& doc, const nlohmann::json& params);
+
+// The constraints of committed sketch `sketch` as sketch_list_constraints writes them, each item's "name" where the
+// sketch names that constraint and its "expr" where a binding drives it as "dim:<index>".
+nlohmann::json cad_committed_constraints(const CadFeature& sketch);
+
+// `field` as feature_set_expression takes it, a dimension's name written "dim:<name>" turned into the "dim:<index>"
+// form expr holds; any other field is returned unchanged. Throws std::runtime_error for a "dim:<name>" that names no
+// dimension of `f`.
+std::string cad_dimension_field(const CadFeature& f, const std::string& field);
+
 }}} // namespace Slic3r::GUI::Mcp

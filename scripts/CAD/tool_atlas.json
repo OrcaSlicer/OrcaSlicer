@@ -4169,7 +4169,7 @@
         "details": "Unbound, the field keeps its value.",
         "params": [
           {"name": "feature", "type": "integer", "description": "feature index (design_describe)"},
-          {"name": "field", "type": "string", "description": "a numeric field of feature_describe's params, e.g. width, distance, hole_diameter, thread_diameter"},
+          {"name": "field", "type": "string", "description": "a numeric field of feature_describe's params, e.g. width, distance, hole_diameter, thread_diameter; on a sketch, dim:<index> or dim:<name> (sketch_name_dimension)"},
           {"name": "expr", "type": "string", "description": "\"\" removes the binding"}
         ],
         "examples": [
@@ -5319,6 +5319,95 @@
             "title": "A 1.5 mm sheet with a 3 mm bend radius",
             "calls": [
               {"tool": "design_sheet_rule", "args": {"thickness": 1.5, "bend_radius": 3, "k_factor": 0.33}}
+            ]
+          }
+        ],
+        "ids": false
+      }
+    },
+    {
+      "id": "sketch_name_dimension",
+      "name": "Sketch name dimension",
+      "section": "Sketch",
+      "slot": null,
+      "action": null,
+      "gui": false,
+      "tool": {
+        "access": "change",
+        "ok_false": false,
+        "summary": "Name a committed sketch's dimension, so feature_set_expression can bind it as dim:<name>.",
+        "details": "index is the constraint's, from sketch_list_constraints {sketch}, which then reports the name and any bound expr. A name is letters, digits and _, not only digits, and unique on the sketch; \"\" removes it. One undo step. Reply: sketch, index, name.",
+        "params": [
+          {
+            "name": "sketch",
+            "type": "integer",
+            "description": "a committed Sketch feature's index"
+          },
+          {
+            "name": "index",
+            "type": "integer",
+            "min": 0,
+            "description": "the dimension's index in sketch_list_constraints"
+          },
+          {
+            "name": "name",
+            "type": "string",
+            "description": "\"\" removes the name"
+          }
+        ],
+        "examples": [
+          {
+            "title": "A line's length named width",
+            "calls": [
+              {
+                "tool": "sketch_create",
+                "args": {
+                  "plane": "XY"
+                }
+              },
+              {
+                "tool": "sketch_draw",
+                "args": {
+                  "type": "line",
+                  "p0": [
+                    0,
+                    0
+                  ],
+                  "p1": [
+                    20,
+                    0
+                  ]
+                }
+              },
+              {
+                "tool": "sketch_dimension",
+                "args": {
+                  "type": "distance",
+                  "refs": [
+                    {
+                      "entity": 0,
+                      "role": "p0"
+                    },
+                    {
+                      "entity": 0,
+                      "role": "p1"
+                    }
+                  ],
+                  "value": 20
+                }
+              },
+              {
+                "tool": "sketch_finish",
+                "args": {}
+              },
+              {
+                "tool": "sketch_name_dimension",
+                "args": {
+                  "sketch": 0,
+                  "index": 1,
+                  "name": "width"
+                }
+              }
             ]
           }
         ],

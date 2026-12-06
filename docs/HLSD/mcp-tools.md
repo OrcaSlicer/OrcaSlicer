@@ -1178,6 +1178,7 @@ every argument, its default and its range are in the command's schema.
 |---|---|---|
 | `sketch_constrain` | Add a geometric constraint | `type`: fix, coincident, horizontal, vertical, lock_x, lock_y, equal_length, parallel, perpendicular, concentric, tangent, midpoint, symmetric, point_on_line, point_on_object, equal_radius, collinear, symmetric_about_y, symmetric_about_x, equal; `entities` or `refs`; `value` for lock_x, lock_y and point_on_line |
 | `sketch_list_constraints` | A sketch's constraints and dimensions, by index, with their references and values | `sketch`, left out for the open one |
+| `sketch_name_dimension` | Name a committed sketch's dimension, so `feature_set_expression` binds it as `dim:<name>` | `sketch`, `index`, `name` |
 | `sketch_delete_constraint` | Delete one constraint or dimension; those after it move down one index | `index` |
 
 #### Solid

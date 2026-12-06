@@ -1288,15 +1288,15 @@ static const DesignTool kDesignTools[] = {
      " it with an empty expr.\",\"details\":\"Unbound, the field keeps its value.\",\"params\":[{\"name\":\"feat"
      "ure\",\"type\":\"integer\",\"description\":\"feature index (design_describe)\"},{\"name\":\"field\",\"type\":\"s"
      "tring\",\"description\":\"a numeric field of feature_describe's params, e.g. width, distance, hole_d"
-     "iameter, thread_diameter\"},{\"name\":\"expr\",\"type\":\"string\",\"description\":\"\\\"\\\" removes the bindin"
-     "g\"}],\"examples\":[{\"title\":\"A plate's thickness bound to the variable t\",\"calls\":[{\"tool\":\"solid_"
-     "extrude\",\"args\":{\"distance\":5,\"height\":20,\"width\":20}},{\"tool\":\"design_set_variable\",\"args\":{\"ex"
-     "pr\":\"8\",\"name\":\"t\"}},{\"tool\":\"feature_set_expression\",\"args\":{\"expr\":\"t\",\"feature\":1,\"field\":\"di"
-     "stance\"}}]},{\"title\":\"A plate's thickness unbound, keeping the 8 mm the binding gave it\",\"calls\""
-     ":[{\"tool\":\"solid_extrude\",\"args\":{\"distance\":5,\"height\":20,\"width\":20}},{\"tool\":\"design_set_vari"
-     "able\",\"args\":{\"expr\":\"8\",\"name\":\"t\"}},{\"tool\":\"feature_set_expression\",\"args\":{\"expr\":\"t\",\"featu"
-     "re\":1,\"field\":\"distance\"}},{\"tool\":\"feature_set_expression\",\"args\":{\"expr\":\"\",\"feature\":1,\"field"
-     "\":\"distance\"}}]}],\"ids\":false}", nullptr, nullptr, "History", false, nullptr},
+     "iameter, thread_diameter; on a sketch, dim:<index> or dim:<name> (sketch_name_dimension)\"},{\"nam"
+     "e\":\"expr\",\"type\":\"string\",\"description\":\"\\\"\\\" removes the binding\"}],\"examples\":[{\"title\":\"A pla"
+     "te's thickness bound to the variable t\",\"calls\":[{\"tool\":\"solid_extrude\",\"args\":{\"distance\":5,\"h"
+     "eight\":20,\"width\":20}},{\"tool\":\"design_set_variable\",\"args\":{\"expr\":\"8\",\"name\":\"t\"}},{\"tool\":\"fe"
+     "ature_set_expression\",\"args\":{\"expr\":\"t\",\"feature\":1,\"field\":\"distance\"}}]},{\"title\":\"A plate's "
+     "thickness unbound, keeping the 8 mm the binding gave it\",\"calls\":[{\"tool\":\"solid_extrude\",\"args\""
+     ":{\"distance\":5,\"height\":20,\"width\":20}},{\"tool\":\"design_set_variable\",\"args\":{\"expr\":\"8\",\"name\":"
+     "\"t\"}},{\"tool\":\"feature_set_expression\",\"args\":{\"expr\":\"t\",\"feature\":1,\"field\":\"distance\"}},{\"too"
+     "l\":\"feature_set_expression\",\"args\":{\"expr\":\"\",\"feature\":1,\"field\":\"distance\"}}]}],\"ids\":false}", nullptr, nullptr, "History", false, nullptr},
     {"feature_move", L_CONTEXT("Feature move", "Design"), -1, nullptr, nullptr, nullptr, 0x00000000u, 0, 0, false, false, nullptr, nullptr, nullptr, false, CadAccess::Change, false,
      "{\"summary\":\"Move a feature one place up or down the history, as Move up / Move down do.\",\"detail"
      "s\":\"A feature cannot come before one it uses. One undo step. Reply: feature (its new index), fro"
@@ -1799,8 +1799,21 @@ static const DesignTool kDesignTools[] = {
      "m leaves between its two layers\"}],\"examples\":[{\"title\":\"A 1.5 mm sheet with a 3 mm bend radius\""
      ",\"calls\":[{\"tool\":\"design_sheet_rule\",\"args\":{\"thickness\":1.5,\"bend_radius\":3,\"k_factor\":0.33}}]"
      "}],\"ids\":false}", nullptr, nullptr, "Document", false, nullptr},
+    {"sketch_name_dimension", L_CONTEXT("Sketch name dimension", "Design"), -1, nullptr, nullptr, nullptr, 0x00000000u, 0, 0, false, false, nullptr, nullptr, nullptr, false, CadAccess::Change, false,
+     "{\"summary\":\"Name a committed sketch's dimension, so feature_set_expression can bind it as dim:<n"
+     "ame>.\",\"details\":\"index is the constraint's, from sketch_list_constraints {sketch}, which then r"
+     "eports the name and any bound expr. A name is letters, digits and _, not only digits, and unique"
+     " on the sketch; \\\"\\\" removes it. One undo step. Reply: sketch, index, name.\",\"params\":[{\"name\":\""
+     "sketch\",\"type\":\"integer\",\"description\":\"a committed Sketch feature's index\"},{\"name\":\"index\",\"ty"
+     "pe\":\"integer\",\"min\":0,\"description\":\"the dimension's index in sketch_list_constraints\"},{\"name\":"
+     "\"name\",\"type\":\"string\",\"description\":\"\\\"\\\" removes the name\"}],\"examples\":[{\"title\":\"A line's le"
+     "ngth named width\",\"calls\":[{\"tool\":\"sketch_create\",\"args\":{\"plane\":\"XY\"}},{\"tool\":\"sketch_draw\","
+     "\"args\":{\"type\":\"line\",\"p0\":[0,0],\"p1\":[20,0]}},{\"tool\":\"sketch_dimension\",\"args\":{\"type\":\"distan"
+     "ce\",\"refs\":[{\"entity\":0,\"role\":\"p0\"},{\"entity\":0,\"role\":\"p1\"}],\"value\":20}},{\"tool\":\"sketch_fini"
+     "sh\",\"args\":{}},{\"tool\":\"sketch_name_dimension\",\"args\":{\"sketch\":0,\"index\":1,\"name\":\"width\"}}]}],"
+     "\"ids\":false}", nullptr, nullptr, "Sketch", false, nullptr},
 };
-static const int kDesignToolCount = 136;
+static const int kDesignToolCount = 137;
 
 }} // namespace Slic3r::GUI
 

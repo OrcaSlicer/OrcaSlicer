@@ -379,7 +379,7 @@ TEST_CASE("every block has a silent function and every silent function a block",
         CHECK(functions.insert(id).second);
         CHECK(run != nullptr);
     }
-    CHECK(blocks.size() == 92);
+    CHECK(blocks.size() == 93);
     CHECK(blocks == functions);
 }
 
@@ -397,7 +397,7 @@ TEST_CASE("a row with no slot has no menu item", "[Mcp][CAD]")
         CHECK(t.action == nullptr);
         CHECK(t.doc != nullptr);
     }
-    CHECK(commands_only == 36);
+    CHECK(commands_only == 37);
 }
 
 TEST_CASE("the Design table names the row and the family submenu each verb sits in", "[Mcp][CAD]")
@@ -1665,7 +1665,7 @@ TEST_CASE("the Design commands are the design's, under its headings", "[Mcp][CAD
           "sketch_text", "sketch_insert_svg", "sketch_mirror", "sketch_pattern", "sketch_project", "sketch_dimension",
           "sketch_set_value", "sketch_fillet", "sketch_chamfer", "sketch_trim", "sketch_extend", "sketch_offset",
           "sketch_transform", "sketch_blend_curve", "sketch_toggle_construction", "sketch_delete", "sketch_repair",
-          "sketch_constrain", "sketch_list_constraints", "sketch_delete_constraint"}},
+          "sketch_constrain", "sketch_list_constraints", "sketch_delete_constraint", "sketch_name_dimension"}},
         {"Solid",
          {"solid_extrude", "solid_revolve", "solid_sweep", "solid_loft", "solid_rib", "solid_hole", "solid_thread", "solid_thicken", "solid_pattern", "solid_mirror", "solid_fillet", "solid_chamfer",
           "solid_shell", "solid_draft", "solid_delete_face", "solid_boolean", "solid_split", "solid_align", "solid_list_align_types",
@@ -1977,7 +1977,7 @@ TEST_CASE("every example passes its command's schema", "[Mcp][CAD]")
     // filament_install and filament_uninstall, Part 5c's preferences_set, Part 5d's plugin_list, plugin_enable,
     // plugin_reload and plugin_uninstall, the seven gizmo commands, and the six printing commands (print_start,
     // printer_test_host, printer_status, print_pause, print_resume and print_stop).
-    CHECK(described == 125);
+    CHECK(described == 126);
 }
 
 TEST_CASE("an example's argument goes by a name its command takes", "[Mcp][CAD]")
@@ -6480,4 +6480,55 @@ TEST_CASE("sketch_curve_3d records a path in world coordinates and refuses a deg
     REQUIRE(tube.recompute());
     REQUIRE(tube.bodies.size() == 1);
     CHECK_THAT(tube.body_mass_properties(0).volume, WithinAbs(376.9911, 1e-3));
+}
+
+TEST_CASE("sketch_name_dimension names a dimension, and dim:<name> binds it", "[Mcp][CAD]")
+{
+    CadDocument doc;
+    const int   sk = doc.add_sketch_entities(
+        {line(0, 0, 20, 0), line(20, 0, 20, 10), line(20, 10, 0, 10), line(0, 10, 0, 0)}, SketchPlane::XY(), "Sketch",
+        {constraint(SketchConstraintType::Distance, 0, SketchPointRole::P0, 0, SketchPointRole::P1, 20),
+         constraint(SketchConstraintType::Horizontal, 0, SketchPointRole::P0, 0, SketchPointRole::P1),
+         constraint(SketchConstraintType::Distance, 1, SketchPointRole::P0, 1, SketchPointRole::P1, 10)});
+    doc.add_extrude(sk, 5.0, false, BooleanMode::New, "Extrude");
+    REQUIRE(doc.recompute());
+
+    GUI::Mcp::cad_name_dimension(doc, {{"sketch", sk}, {"index", 0}, {"name", "width"}})();
+    CHECK(doc.features[sk].dim_names == std::map<int, std::string>{{0, "width"}});
+    CHECK(GUI::Mcp::cad_dimension_field(doc.features[sk], "dim:width") == "dim:0");
+    CHECK(GUI::Mcp::cad_dimension_field(doc.features[sk], "dim:2") == "dim:2");
+    CHECK(GUI::Mcp::cad_dimension_field(doc.features[sk], "distance") == "distance");
+    // Unnamed words are refused: the kernel would read them as dimension 0.
+    for (const char* field : {"dim:nope", "dim:2x"}) {
+        INFO(field);
+        CHECK_THAT(failure([&] { GUI::Mcp::cad_dimension_field(doc.features[sk], field); }), ContainsSubstring("no dimension named"));
+    }
+
+    doc.features[sk].expr["dim:0"] = "30";
+    const json items = GUI::Mcp::cad_committed_constraints(doc.features[sk]);
+    REQUIRE(items.size() == 3);
+    CHECK(items[0].at("name") == "width");
+    CHECK(items[0].at("expr") == "30");
+    CHECK_FALSE(items[2].contains("name"));
+    CHECK_FALSE(items[2].contains("expr"));
+
+    const std::vector<std::pair<json, std::string>> refusals = {
+        {{{"sketch", sk}, {"index", 0}, {"name", "12"}}, "cannot be only digits"},
+        {{{"sketch", sk}, {"index", 0}, {"name", "a b"}}, "letters, digits and _"},
+        {{{"sketch", sk}, {"index", 99}, {"name", "x"}}, "no dimension 99"},
+        {{{"sketch", sk}, {"index", 1}, {"name", "x"}}, "not a dimension"},
+        {{{"sketch", sk}, {"index", 2}, {"name", "width"}}, "already on dimension"},
+        {{{"sketch", 1}, {"index", 0}, {"name", "x"}}, "is not a sketch"},
+        {{{"sketch", sk}, {"index", 0}}, "needs 'name'"},
+    };
+    for (const auto& refusal : refusals) {
+        const json& params = refusal.first;
+        INFO(params.dump());
+        CHECK_THAT(failure([&] { GUI::Mcp::cad_name_dimension(doc, params); }), ContainsSubstring(refusal.second));
+        CHECK(failure_code([&] { GUI::Mcp::cad_name_dimension(doc, params); }) == "invalid_argument");
+    }
+    CHECK(doc.features[sk].dim_names == std::map<int, std::string>{{0, "width"}});
+
+    GUI::Mcp::cad_name_dimension(doc, {{"sketch", sk}, {"index", 0}, {"name", ""}})();
+    CHECK(doc.features[sk].dim_names.empty());
 }

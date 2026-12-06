@@ -1453,8 +1453,20 @@ json action_sketch_list_constraints(DesignPanel* panel, const json& params)
     const CadFeature&  f   = doc.features[si];
     if (f.entities.empty())
         throw std::runtime_error("sketch " + std::to_string(si) + " is not drawn from entities; feature_describe reads its constraints");
-    return json{{"ok", true}, {"scope", "committed"}, {"sketch", si}, {"items", constraint_items(f.entity_constraints)},
+    return json{{"ok", true}, {"scope", "committed"}, {"sketch", si}, {"items", cad_committed_constraints(f)},
                 {"constraints", int(f.entity_constraints.size())}};
+}
+
+// A committed sketch's dimension named, as the Binding row names it: one undo step, the name read off the feature the
+// document holds when the call runs.
+json action_sketch_name_dimension(DesignPanel* panel, const json& params)
+{
+    CadDocument& doc   = panel->mcp_doc();
+    const auto   apply = cad_name_dimension(doc, params);
+    doc.checkpoint();
+    apply();
+    panel->mcp_after_change();
+    return json{{"sketch", params.at("sketch")}, {"index", params.at("index")}, {"name", params.at("name")}};
 }
 
 // ---- Text and SVG art ---------------------------------------------------------------------------
@@ -1646,6 +1658,56 @@ std::function<int(const std::string& name)> cad_curve_3d(CadDocument& doc, const
     return [&doc, pts, smooth, closed](const std::string& name) { return doc.add_sketch3d(pts, smooth, closed, name); };
 }
 
+std::function<void()> cad_name_dimension(CadDocument& doc, const nlohmann::json& params)
+{
+    const json nv = param(params, "name");
+    if (!nv.is_string()) throw std::runtime_error("sketch_name_dimension needs 'name' (\"\" removes it)");
+    const std::string name = nv.get<std::string>();
+    const int         si   = sketch_arg(param(params, "sketch"), doc);
+    const json        iv   = param(params, "index");
+    const int         at   = iv.is_number_integer() ? iv.get<int>() : -1;
+    const int         n    = int(doc.features[si].entity_constraints.size());
+    if (at < 0 || at >= n) throw std::runtime_error("no dimension " + std::to_string(at) + " on that sketch");
+    if (!is_dimension(doc.features[si].entity_constraints[size_t(at)].type))
+        throw std::runtime_error("constraint " + std::to_string(at) + " is not a dimension");
+    if (!name.empty()) {
+        // Only digits would read as an index wherever the name is written, so it is no name.
+        if (name.find_first_not_of("0123456789") == std::string::npos)
+            throw std::runtime_error("a name cannot be only digits (that is an index)");
+        if (name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_") != std::string::npos)
+            throw std::runtime_error("a name is letters, digits and _");
+        for (const auto& [index, held] : doc.features[si].dim_names)
+            if (held == name && index != at)
+                throw std::runtime_error("the name '" + name + "' is already on dimension " + std::to_string(index));
+    }
+    return [&doc, si, at, name] {
+        if (name.empty()) doc.features[si].dim_names.erase(at);
+        else              doc.features[si].dim_names[at] = name;
+    };
+}
+
+nlohmann::json cad_committed_constraints(const CadFeature& sketch)
+{
+    json items = constraint_items(sketch.entity_constraints);
+    for (size_t i = 0; i < items.size(); ++i) {
+        if (const auto named = sketch.dim_names.find(int(i)); named != sketch.dim_names.end()) items[i]["name"] = named->second;
+        if (const auto bound = sketch.expr.find("dim:" + std::to_string(i)); bound != sketch.expr.end()) items[i]["expr"] = bound->second;
+    }
+    return items;
+}
+
+std::string cad_dimension_field(const CadFeature& f, const std::string& field)
+{
+    static const std::string prefix = "dim:";
+    if (field.compare(0, prefix.size(), prefix) != 0) return field;
+    // What follows is an index already ("dim:3"), or nothing; only a name is read here.
+    const std::string rest = field.substr(prefix.size());
+    if (rest.empty() || rest.find_first_not_of("0123456789") == std::string::npos) return field;
+    for (const auto& [index, name] : f.dim_names)
+        if (name == rest) return prefix + std::to_string(index);
+    throw std::runtime_error("no dimension named '" + rest + "' on that feature (name one with sketch_name_dimension)");
+}
+
 std::vector<SketchEntityConstraintDef> cad_constraint_defs(const json& params, const std::vector<SketchEntity>& ents,
                                                            const std::vector<int>& selection)
 {
@@ -1704,6 +1766,7 @@ void sketch_silent_forms(std::vector<SilentForm>& forms)
         {"sketch_describe",              action_sketch_describe},
         {"sketch_validate",              action_sketch_validate},
         {"sketch_list_constraints",      action_sketch_list_constraints},
+        {"sketch_name_dimension",        action_sketch_name_dimension},
         {"sketch_project",               action_sketch_project},
         {"sketch_text",                  action_sketch_text},
         {"sketch_insert_svg",            action_sketch_insert_svg},

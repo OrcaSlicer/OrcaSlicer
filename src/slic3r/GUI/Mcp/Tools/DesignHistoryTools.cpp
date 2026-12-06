@@ -585,7 +585,8 @@ json action_feature_set_expression(DesignPanel* panel, const json& params)
     const int    fi  = feature_arg(params, doc);
     if (!params.contains("field")) throw std::runtime_error("feature_set_expression needs 'field' name");
     if (!params.contains("expr"))  throw std::runtime_error("feature_set_expression needs 'expr' string");
-    const std::string field = params["field"].get<std::string>();
+    // A dimension named with sketch_name_dimension is written as the binding holds it, "dim:<index>".
+    const std::string field = cad_dimension_field(doc.features[fi], params["field"].get<std::string>());
     const std::string expr  = params["expr"].get<std::string>();
     // A name the evaluator does not know would fail every later rebuild; the binding row refuses it too.
     if (!CadDocument::is_bindable_field(field))

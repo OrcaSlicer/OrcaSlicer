@@ -2,7 +2,7 @@
  "commands": [
   {
    "completion": "immediate",
-   "description": "The commands the tool list does not show, each with what it does: the Design tab's (group Design, with the CAD feature on, each under its heading), the menu items that take no arguments (in their places' groups), and the operations plugins offer (group Plugins, `plugin.<plugin>.<name>`). The reply says how to read a command's manual and how to run one. `group` keeps one group's; one whose commands the tool list all shows gives none and a note. The Design tab's CAD commands (sketches, solid and surface features, bodies, measurements) follow by heading; `tool_list {group: \"Design\"}` says what each does and `tool_describe {tool}` gives one's manual. One whose schema has `silent` does what its menu item does when called with no arguments, unless `silent` is true. Document: `design_sheet_rule`, `design_describe`, `design_import_step`, `design_import_mesh`, `design_set_variable`, `design_commit_to_plate`, `design_new`, `design_export_step`, `design_select`, `design_confirm_tool`, `design_cancel_tool`. Sketch: `sketch_create`, `sketch_curve_3d`, `sketch_project`, `sketch_text`, `sketch_insert_svg`, `sketch_offset`, `sketch_trim`, `sketch_fillet`, `sketch_chamfer`, `sketch_mirror`, `sketch_dimension`, `sketch_constrain`, `sketch_toggle_construction`, `sketch_extend`, `sketch_delete`, `sketch_describe`, `sketch_validate`, `sketch_list_constraints`, `sketch_blend_curve`, `sketch_finish`, `sketch_cancel`, `sketch_edit`, `sketch_draw`, `sketch_select`, `sketch_repair`, `sketch_set_value`, `sketch_transform`, `sketch_pattern`, `sketch_delete_constraint`. Solid: `solid_extrude`, `solid_revolve`, `solid_sweep`, `solid_loft`, `solid_thicken`, `solid_rib`, `solid_boolean`, `solid_hole`, `solid_thread`, `solid_shell`, `solid_split`, `solid_fillet`, `solid_chamfer`, `solid_draft`, `solid_pattern`, `solid_mirror`, `solid_align`, `solid_delete_face`, `solid_sheet_base`, `solid_sheet_flange`, `solid_sheet_contour`, `solid_sheet_hem`, `solid_sheet_unfold`, `solid_sheet_refold`, `solid_list_align_types`. Surface: `surface_extrude`, `surface_revolve`, `surface_loft`, `surface_patch`, `surface_offset`. Construct: `construct_plane`, `construct_axis`, `construct_coordinate_system`, `construct_helix`. Inspect: `design_measure`, `body_mass_properties`, `design_print_check`, `design_interference`, `body_describe`, `body_section`, `body_compare`. Bodies: `body_transform`, `body_delete`, `body_set`, `body_place`. History: `feature_edit`, `feature_delete`, `feature_describe`, `feature_set_expression`, `feature_move`, `feature_suppress`, `feature_rename`. Menu items, which take no arguments and do what their item of the right-click menu does: `design_toggle_dimensions`, `design_rename_selected`, `design_zoom_to_selection`, `sketch_polygon_inscribed`, `sketch_polygon_circumscribed`, `sketch_constrain_selected`, `sketch_include`, `sketch_split`, `sketch_constrain_horizontal`, `sketch_constrain_vertical`, `sketch_constrain_parallel`, `sketch_constrain_perpendicular`, `sketch_constrain_coincident`, `sketch_constrain_equal_length`, `sketch_constrain_equal_radius`, `sketch_constrain_collinear`, `sketch_constrain_concentric`, `sketch_constrain_tangent`, `sketch_constrain_midpoint`, `sketch_constrain_symmetric`, `sketch_constrain_symmetric_about_y`, `sketch_constrain_symmetric_about_x`, `sketch_constrain_angle`, `sketch_constrain_radius`, `sketch_constrain_diameter`, `sketch_constrain_fix`, `sketch_constrain_distance_x`, `sketch_constrain_distance_y`, `sketch_dimension_names`, `sketch_grid_magnet`.",
+   "description": "The commands the tool list does not show, each with what it does: the Design tab's (group Design, with the CAD feature on, each under its heading), the menu items that take no arguments (in their places' groups), and the operations plugins offer (group Plugins, `plugin.<plugin>.<name>`). The reply says how to read a command's manual and how to run one. `group` keeps one group's; one whose commands the tool list all shows gives none and a note. The Design tab's CAD commands (sketches, solid and surface features, bodies, measurements) follow by heading; `tool_list {group: \"Design\"}` says what each does and `tool_describe {tool}` gives one's manual. One whose schema has `silent` does what its menu item does when called with no arguments, unless `silent` is true. Document: `design_sheet_rule`, `design_describe`, `design_import_step`, `design_import_mesh`, `design_set_variable`, `design_commit_to_plate`, `design_new`, `design_export_step`, `design_select`, `design_confirm_tool`, `design_cancel_tool`. Sketch: `sketch_create`, `sketch_curve_3d`, `sketch_project`, `sketch_text`, `sketch_insert_svg`, `sketch_offset`, `sketch_trim`, `sketch_fillet`, `sketch_chamfer`, `sketch_mirror`, `sketch_dimension`, `sketch_constrain`, `sketch_toggle_construction`, `sketch_extend`, `sketch_delete`, `sketch_describe`, `sketch_validate`, `sketch_list_constraints`, `sketch_name_dimension`, `sketch_blend_curve`, `sketch_finish`, `sketch_cancel`, `sketch_edit`, `sketch_draw`, `sketch_select`, `sketch_repair`, `sketch_set_value`, `sketch_transform`, `sketch_pattern`, `sketch_delete_constraint`. Solid: `solid_extrude`, `solid_revolve`, `solid_sweep`, `solid_loft`, `solid_thicken`, `solid_rib`, `solid_boolean`, `solid_hole`, `solid_thread`, `solid_shell`, `solid_split`, `solid_fillet`, `solid_chamfer`, `solid_draft`, `solid_pattern`, `solid_mirror`, `solid_align`, `solid_delete_face`, `solid_sheet_base`, `solid_sheet_flange`, `solid_sheet_contour`, `solid_sheet_hem`, `solid_sheet_unfold`, `solid_sheet_refold`, `solid_list_align_types`. Surface: `surface_extrude`, `surface_revolve`, `surface_loft`, `surface_patch`, `surface_offset`. Construct: `construct_plane`, `construct_axis`, `construct_coordinate_system`, `construct_helix`. Inspect: `design_measure`, `body_mass_properties`, `design_print_check`, `design_interference`, `body_describe`, `body_section`, `body_compare`. Bodies: `body_transform`, `body_delete`, `body_set`, `body_place`. History: `feature_edit`, `feature_delete`, `feature_describe`, `feature_set_expression`, `feature_move`, `feature_suppress`, `feature_rename`. Menu items, which take no arguments and do what their item of the right-click menu does: `design_toggle_dimensions`, `design_rename_selected`, `design_zoom_to_selection`, `sketch_polygon_inscribed`, `sketch_polygon_circumscribed`, `sketch_constrain_selected`, `sketch_include`, `sketch_split`, `sketch_constrain_horizontal`, `sketch_constrain_vertical`, `sketch_constrain_parallel`, `sketch_constrain_perpendicular`, `sketch_constrain_coincident`, `sketch_constrain_equal_length`, `sketch_constrain_equal_radius`, `sketch_constrain_collinear`, `sketch_constrain_concentric`, `sketch_constrain_tangent`, `sketch_constrain_midpoint`, `sketch_constrain_symmetric`, `sketch_constrain_symmetric_about_y`, `sketch_constrain_symmetric_about_x`, `sketch_constrain_angle`, `sketch_constrain_radius`, `sketch_constrain_diameter`, `sketch_constrain_fix`, `sketch_constrain_distance_x`, `sketch_constrain_distance_y`, `sketch_dimension_names`, `sketch_grid_magnet`.",
    "destructive": false,
    "group": "Tools and actions",
    "guard": "inspect",
@@ -11463,6 +11463,107 @@
   },
   {
    "completion": "immediate",
+   "description": "Name a committed sketch's dimension, so feature_set_expression can bind it as dim:<name>. index is the constraint's, from sketch_list_constraints {sketch}, which then reports the name and any bound expr. A name is letters, digits and _, not only digits, and unique on the sketch; \"\" removes it. One undo step. Reply: sketch, index, name.",
+   "destructive": false,
+   "examples": [
+    {
+     "calls": [
+      {
+       "args": {
+        "plane": "XY"
+       },
+       "tool": "sketch_create"
+      },
+      {
+       "args": {
+        "p0": [
+         0,
+         0
+        ],
+        "p1": [
+         20,
+         0
+        ],
+        "type": "line"
+       },
+       "tool": "sketch_draw"
+      },
+      {
+       "args": {
+        "refs": [
+         {
+          "entity": 0,
+          "role": "p0"
+         },
+         {
+          "entity": 0,
+          "role": "p1"
+         }
+        ],
+        "type": "distance",
+        "value": 20
+       },
+       "tool": "sketch_dimension"
+      },
+      {
+       "args": {},
+       "tool": "sketch_finish"
+      },
+      {
+       "args": {
+        "index": 1,
+        "name": "width",
+        "sketch": 0
+       },
+       "tool": "sketch_name_dimension"
+      }
+     ],
+     "title": "A line's length named width"
+    }
+   ],
+   "group": "Design",
+   "guard": "mutate",
+   "has_own_action": false,
+   "heading": "Sketch",
+   "idempotent": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+     "generation": {
+      "description": "The generation (design_describe, body_describe) the face and edge ids this call passes were read at. Ids expire when a feature rebuilds the model, and a stale id still names a real face or edge: with the generation, a call whose ids were read before the model changed is refused.",
+      "minimum": 0,
+      "type": "integer"
+     },
+     "index": {
+      "description": "the dimension's index in sketch_list_constraints",
+      "minimum": 0,
+      "type": "integer"
+     },
+     "name": {
+      "description": "\"\" removes the name",
+      "type": "string"
+     },
+     "sketch": {
+      "description": "a committed Sketch feature's index",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "sketch",
+     "index",
+     "name"
+    ],
+    "type": "object"
+   },
+   "key": "sketch_name_dimension",
+   "listed": false,
+   "open_world": false,
+   "operations": [],
+   "read_only": false,
+   "title": "Sketch name dimension"
+  },
+  {
+   "completion": "immediate",
    "description": "Build a cubic-Bezier G1 bridge (BSpline) between two sketch-entity endpoints within a sketch feature. A rejected rebuild is reported in the reply: ok is false or error is not empty.",
    "destructive": false,
    "examples": [
@@ -19913,7 +20014,7 @@
       "type": "integer"
      },
      "field": {
-      "description": "a numeric field of feature_describe's params, e.g. width, distance, hole_diameter, thread_diameter",
+      "description": "a numeric field of feature_describe's params, e.g. width, distance, hole_diameter, thread_diameter; on a sketch, dim:<index> or dim:<name> (sketch_name_dimension)",
       "type": "string"
      },
      "generation": {
