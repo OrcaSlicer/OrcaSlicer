@@ -1129,7 +1129,7 @@ static const DesignTool kDesignTools[] = {
      "xtended down to the line below it\",\"calls\":[{\"tool\":\"sketch_create\",\"args\":{\"plane\":\"XY\"}},{\"too"
      "l\":\"sketch_draw\",\"args\":{\"entities\":[{\"p0\":[-10,0],\"p1\":[10,0],\"type\":\"line\"},{\"p0\":[0,3],\"p1\":["
      "0,8],\"type\":\"line\"}]}},{\"tool\":\"sketch_extend\",\"args\":{\"at\":[0,3]}}]}],\"ids\":false}", nullptr, nullptr, "Sketch", false, nullptr},
-    {"sketch_split", L_CONTEXT("Sketch split", "Design"), 7, nullptr, "btn:sk_split", nullptr, 0x000b8000u, 0, 0, false, true, nullptr, "design_split", L("Split — click a line or an arc to cut it in two at that point"), false, CadAccess::Sketch, false,
+    {"sketch_split", L_CONTEXT("Sketch split", "Design"), 7, "/", "btn:sk_split", nullptr, 0x000b8000u, 0, 0, false, true, nullptr, "design_split", L("Split — click a line or an arc to cut it in two at that point"), false, CadAccess::Sketch, false,
      "{\"summary\":\"Cut the open sketch's line or arc nearest `at` in two there, as a Split click does.\""
      ",\"details\":\"The first piece keeps the entity's index and the second is appended (reply: second)."
      " The pieces share the cut as one coincident point and stay one curve (parallel for a line, conce"
