@@ -257,23 +257,29 @@ static int find_close_layer_idx(const std::vector<double> &zs, double &z, double
 static std::string format_compact_weight(double value_in_grams, bool imperial_units)
 {
     char buffer[64];
+    double scaled_value;
+    const char* unit;
+
     if (imperial_units) {
-        ::sprintf(buffer, "%.2f oz", value_in_grams / GizmoObjectManipulation::oz_to_g);
-        return buffer;
+        scaled_value = value_in_grams / GizmoObjectManipulation::oz_to_g;
+        unit = L_CONTEXT("oz", "ounce");
+    }
+    else {
+        const double abs_value = value_in_grams < 0.0 ? -value_in_grams : value_in_grams;
+        scaled_value = value_in_grams;
+
+        if (abs_value >= 1000000.0) {
+            scaled_value /= 1000000.0;
+            unit = L_CONTEXT("t", "tonne");	// tonnes, CIS languages need translation
+        } else if (abs_value >= 1000.0) {
+            scaled_value /= 1000.0;
+            unit = L_CONTEXT("kg", "kilogram");	// kilograms, CIS languages need translation
+        } else {
+            unit = L_CONTEXT("g", "gram");	// grams, CIS languages need translation
+        }
     }
 
-    const double abs_value = value_in_grams < 0.0 ? -value_in_grams : value_in_grams;
-    const char* unit = "g";
-    double scaled_value = abs_value;
-    if (scaled_value >= 1000000.0) {
-        scaled_value /= 1000000.0;
-        unit = "t";
-    } else if (scaled_value >= 1000.0) {
-        scaled_value /= 1000.0;
-        unit = "kg";
-    }
-
-    ::sprintf(buffer, "%s%.2f%s", value_in_grams < 0.0 ? "-" : "", scaled_value, unit);
+    ::sprintf(buffer, "%.2f%s", scaled_value, unit);
     return buffer;
 }
 
@@ -5074,11 +5080,11 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
     auto format_distance = [imperial_units](float distance_mm) {
         char buffer[64];
         if (imperial_units) {
-            ::sprintf(buffer, "%.2fin", distance_mm / GizmoObjectManipulation::in_to_mm);
+            ::sprintf(buffer, "%.2f%s", distance_mm / GizmoObjectManipulation::in_to_mm, L_CONTEXT("in", "inches"));
         } else if (std::fabs(distance_mm) < 1000.0f) {
-            ::sprintf(buffer, "%.0fmm", distance_mm);
+            ::sprintf(buffer, "%.0f%s", distance_mm, L("mm"));
         } else {
-            ::sprintf(buffer, "%.2fm", distance_mm / 1000.0f);
+            ::sprintf(buffer, "%.2f%s", distance_mm / 1000.0f, L_CONTEXT("m", "meter"));
         }
         return std::string(buffer);
     };
@@ -5293,7 +5299,7 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
                 percents.push_back(buffer);
 
                 auto [model_used_filament_m, model_used_filament_g] = used_filament_per_role(convert(role));
-                ::sprintf(buffer, imperial_units ? "%.2fin" : "%.2fm", model_used_filament_m); // ORCA dont use spacing between value and unit
+                ::sprintf(buffer, "%.2f%s", model_used_filament_m, imperial_units ? L_CONTEXT("in", "inches") : L_CONTEXT("m", "meter")); // ORCA don't use spacing between value and unit
                 used_filaments_length.push_back(buffer);
                 used_filaments_weight.push_back(format_compact_weight(model_used_filament_g, imperial_units));
             }
@@ -5910,7 +5916,7 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
             if (used_filament.first > 0.0f) {
                 char buffer[64];
                 ImGui::SameLine(offsets[2]);
-                ::sprintf(buffer, imperial_units ? "%.2f in" : "%.2f m", used_filament.first);
+                ::sprintf(buffer, "%.2f%s", used_filament.first, imperial_units ? L_CONTEXT("in", "inches") : L_CONTEXT("m", "meter")); // ORCA don't use spacing between value and unit
                 imgui.text(buffer);
 
                 ImGui::SameLine(offsets[3]);
@@ -5937,7 +5943,7 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
             for (const PartialTime& item : partial_times) {
                 if (item.used_filament.first > 0.0f) {
                     char buffer[64];
-                    ::sprintf(buffer, imperial_units ? "%.2f in" : "%.2f m", item.used_filament.first);
+                    ::sprintf(buffer, "%.2f%s", item.used_filament.first, imperial_units ? L_CONTEXT("in", "inches") : L_CONTEXT("m", "meter")); // ORCA don't use spacing between value and unit
                     if (::strlen(buffer) > longest_used_filament_string.length())
                         longest_used_filament_string = buffer;
                 }
@@ -6224,7 +6230,7 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
         //BBS: use current plater's print statistics
         bool imperial_units = wxGetApp().app_config->get("use_inches") == "1";
         char buf[64];
-        ::sprintf(buf, imperial_units ? "%.2f in" : "%.2f m", ps.total_used_filament / koef);
+        ::sprintf(buf, "%.2f%s", ps.total_used_filament / koef, imperial_units ? L_CONTEXT("in", "inches") : L_CONTEXT("m", "meter")); // ORCA don't use spacing between value and unit
         imgui.text(buf);
         ImGui::SameLine();
         imgui.text("  " + format_compact_weight(ps.total_weight, imperial_units));
@@ -6234,7 +6240,7 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
         ImGui::SameLine(max_len);
         auto exlude_m = total_support_used_filament_m + total_flushed_filament_m + total_wipe_tower_used_filament_m;
         auto exlude_g = total_support_used_filament_g + total_flushed_filament_g + total_wipe_tower_used_filament_g;
-        ::sprintf(buf, imperial_units ? "%.2f in" : "%.2f m", ps.total_used_filament / koef - exlude_m);
+        ::sprintf(buf, "%.2f%s", ps.total_used_filament / koef - exlude_m, imperial_units ? L_CONTEXT("in", "inches") : L_CONTEXT("m", "meter")); // ORCA don't use spacing between value and unit);
         imgui.text(buf);
         ImGui::SameLine();
         imgui.text("  " + format_compact_weight(ps.total_weight - exlude_g, imperial_units));
