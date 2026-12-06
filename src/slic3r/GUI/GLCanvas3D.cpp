@@ -6554,8 +6554,8 @@ Vec2d GLCanvas3D::get_local_mouse_position() const
 
 std::string GLCanvas3D::transfer_value_tooltip()
 {
-    // A Move, Rotate or Scale field being edited keeps its text when another object is clicked, and Enter applies it
-    // to that object. Say so while such an object is hovered.
+    // A Move, Rotate or Scale field being edited is applied to another object when that object is clicked.
+    // Say so while such an object is hovered.
     const GLGizmosManager::EType type = m_gizmos.get_current_type();
     if (type != GLGizmosManager::Move && type != GLGizmosManager::Rotate && type != GLGizmosManager::Scale)
         return {};
@@ -6568,7 +6568,7 @@ std::string GLCanvas3D::transfer_value_tooltip()
     if (volume->is_wipe_tower || volume->object_idx() < 0)
         return {};
     // TRN %1% is the edited field's axis and value, such as "Y = 100.00".
-    return format(_u8L("Click this object, then press Enter to copy %1% to it"),
+    return format(_u8L("Click this object to copy %1% to it"),
                   std::string(1, "XYZ"[axis]) + " = " + manipulation.get_focused_text());
 }
 
