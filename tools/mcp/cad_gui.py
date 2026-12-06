@@ -34,7 +34,7 @@ ATLAS = os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir, os.p
 # The 3D canvas by its window name, which every platform lists; only Windows gives it as its label too.
 CANVAS = {"name": "OrcaSceneCanvas"}
 # A wx button's label, where the same tool's ImGui item is named otherwise.
-IMGUI_NAMES = {"Fix point (anchor in place)": "Fix point"}
+IMGUI_NAMES = {"Fix point (anchor in place)": "Fix point", "Commit to Plate — send the solid to Prepare": "Commit to Plate"}
 NEW_DESIGN = "New Design — clear the feature tree"
 
 # The Design view's switches as a new data folder and a newly started app have them, under view_set's names: the
@@ -780,11 +780,9 @@ class CadGui:
         return self.sketch()
 
     def confirm(self):
-        # The ribbon's Confirm button is covered by its own tool buttons at the rig's 1600 px width (a click on it arms
-        # the Triangle tool), so Enter does it, which is what the button runs: first it ends an armed tool, then,
-        # pressed again, it commits the sketch.
+        # The ribbon's Confirm first ends an armed tool and, pressed again, commits the sketch.
         for _ in range(3):
-            self.keys("Return", target=CANVAS)
+            self.press("Confirm")
             if until(lambda: self._sketch_or_none() is None, timeout=3):
                 return
         raise RuntimeError("the sketch is still open after Confirm")

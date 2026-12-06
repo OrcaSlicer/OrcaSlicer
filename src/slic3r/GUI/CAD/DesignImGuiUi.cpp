@@ -592,11 +592,14 @@ void DesignTopBar::render(ImGuiWrapper& imgui, float scale, float inset_left)
 
     for (size_t i = 0; i < docs.size(); ++i) {
         const Doc& d = docs[i];
-        begin_item(btn_w, false);
+        const ImTextureID doc_tex = svg_texture(std::string("icon:") + d.icon, { d.icon });
+        // An action with no icon is a text button (fit_label to 6 icons wide): the line wraps by the width it really has,
+        // or the buttons run on under the Confirm / Cancel on the right.
+        begin_item(doc_tex ? btn_w : ImGui::CalcTextSize(fit_label(d.tip, 6.f * isz).c_str()).x + 2.f * fp_x, false);
         ImGui::PushID(int(i));
         const bool on = d.checked && d.checked();
         if (on) ImGui::PushStyleColor(ImGuiCol_Button, style.Colors[ImGuiCol_ButtonActive]);   // a toggle that is on stays pressed
-        const bool hit = icon_button(svg_texture(std::string("icon:") + d.icon, { d.icon }), d.tip, !d.enabled || d.enabled());
+        const bool hit = icon_button(doc_tex, d.tip, !d.enabled || d.enabled());
         if (on) ImGui::PopStyleColor();
         if (hit && d.run) d.run();
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", d.tip.c_str());
