@@ -1862,9 +1862,10 @@ void Tab::msw_rescale()
         //m_icons->Add(bmp.bmp());
     m_tabctrl->AssignImageList(m_icons);
 
-    // rescale options_groups
-    if (m_active_page)
-        m_active_page->msw_rescale();
+    // rescale options_groups (including any cached hidden pages on Windows)
+    for (auto &p : m_pages)
+        if (p && (p.get() == m_active_page || !p->build_pending()))
+            p->msw_rescale();
 
     m_tabctrl->Rescale();
 
@@ -1908,9 +1909,10 @@ void Tab::sys_color_changed()
 #endif
     update_changed_tree_ui();
 
-    // update options_groups
-    if (m_active_page)
-        m_active_page->sys_color_changed();
+    // update options_groups (including any cached hidden pages on Windows)
+    for (auto &p : m_pages)
+        if (p && (p.get() == m_active_page || !p->build_pending()))
+            p->sys_color_changed();
     if (m_extruder_switch)
         m_extruder_switch->Rescale();
     if (m_variant_combo)
@@ -8232,6 +8234,14 @@ bool Tab::tree_sel_change_delayed(wxCommandEvent& event)
     if (m_active_page == page)
         return false;
 
+#ifdef __WXMSW__
+    // Keep built process settings pages alive and hidden when switching between them on Windows
+    // to avoid repeatedly destroying and recreating native HWND controls.
+    Page *outgoing = m_active_page;
+    const bool reuse = this == wxGetApp().get_tab(Preset::TYPE_PRINT) && outgoing != nullptr && page != nullptr;
+    const bool had_built_groups = reuse && std::any_of(page->m_optgroups.begin(), page->m_optgroups.end(),
+        [](const auto &group) { return group->is_activated(); });
+#endif
     m_active_page = page;
     update_variant_sizer_visibility();
 
@@ -8248,15 +8258,39 @@ bool Tab::tree_sel_change_delayed(wxCommandEvent& event)
 #endif
         });
 
+    bool freeze_page = true;
+#ifdef __WXMSW__
+    freeze_page = !(reuse && !page->build_pending());
+#endif
     try {
-        m_page_view->Freeze();
-        // clear pages from the controls
-        clear_pages();
+        if (freeze_page)
+            m_page_view->Freeze();
+#ifdef __WXMSW__
+        if (reuse) {
+            m_highlighter.invalidate();
+            for (auto &group : outgoing->m_optgroups)
+                if (group->sizer)
+                    outgoing->vsizer()->Show(group->sizer, false);
+            for (auto &group : page->m_optgroups)
+                if (group->sizer)
+                    page->vsizer()->Show(group->sizer, true);
+            m_page_view->Scroll(0, 0);
+        } else
+#endif
+            // clear pages from the controls
+            clear_pages();
         throw_if_canceled();
 
         //BBS: GUI refactor
-        if (wxGetApp().mainframe!=nullptr && wxGetApp().mainframe->is_active_and_shown_tab(m_parent))
+        if (wxGetApp().mainframe!=nullptr && wxGetApp().mainframe->is_active_and_shown_tab(m_parent)) {
             activate_selected_page(throw_if_canceled);
+#ifdef __WXMSW__
+            // Reload cached controls after activate_selected_page() so toggle_options() updates
+            // dynamic choice lists (e.g. support_style, brim_type, wipe_tower_wall_type) first.
+            if (had_built_groups)
+                page->reload_config();
+#endif
+        }
 
         #ifdef __linux__
             no_updates.reset(nullptr);
@@ -8272,11 +8306,18 @@ bool Tab::tree_sel_change_delayed(wxCommandEvent& event)
         throw_if_canceled();
         // Refresh();
 
-        m_page_view->Thaw();
+        if (freeze_page)
+            m_page_view->Thaw();
     } catch (const UIBuildCanceled&) {
-	    if (m_active_page)
-		    m_active_page->clear();
-        m_page_view->Thaw();
+#ifdef __WXMSW__
+        if (reuse)
+            clear_pages();
+        else
+#endif
+        if (m_active_page)
+            m_active_page->clear();
+        if (freeze_page)
+            m_page_view->Thaw();
         return true;
     }
 
