@@ -58,6 +58,7 @@ inline double miscalculation() { return scale_(scale_(1)); }
 
 static const float  LEFT_MARGIN       = 13.0f + 100.0f;  // avoid thumbnail toolbar
 static const float  HORIZONTAL_SLIDER_WINDOW_HEIGHT  = 64.0f;
+static const float  HORIZONTAL_SLIDER_MIN_WIDTH     = 200.0f; // the shortest set_left_clearance() may make it
 // ORCA: widen slider window to account for one-layer label box left shift.
 static const float  VERTICAL_SLIDER_WINDOW_WIDTH     = 164.0f;
 static const float  GROOVE_WIDTH      = 12.0f;
@@ -513,6 +514,8 @@ void IMSlider::draw_background_and_groove(const ImRect& bg_rect, const ImRect& g
     ImGui::RenderFrame(groove.Min, groove.Max, groove_col, false, 0.5 * groove.GetWidth());
 }
 
+ImU32 IMSlider::rail_background_color() const { return m_is_dark ? BACKGROUND_COLOR_DARK : BACKGROUND_COLOR_LIGHT; }
+
 bool IMSlider::is_dragging() const
 {
     return GImGui != nullptr && m_imgui_id != 0 && GImGui->ActiveId == m_imgui_id && GImGui->IO.MouseDown[0];
@@ -561,6 +564,8 @@ bool IMSlider::horizontal_slider(const char* str_id, int* value, int v_min, int 
     const ImRect groove = ImRect(groove_start, groove_start + groove_size);
     const ImRect bg_rect = ImRect(groove.Min - ImVec2(6.0f, 6.0f) * m_scale, groove.Max + ImVec2(6.0f, 6.0f) * m_scale);
     const float mid_y = groove.GetCenter().y;
+    m_rail_min = bg_rect.Min;
+    m_rail_max = bg_rect.Max;
 
     // set mouse active region. active region.
     bool slider_hovered = ImGui::ItemHoverable(draw_region, id);
@@ -1277,8 +1282,13 @@ bool IMSlider::render(int canvas_width, int canvas_height)
     float scale = (float) wxGetApp().em_unit() / 10.0f;
 
     if (is_horizontal()) {
-        ImVec2 size  = ImVec2(canvas_width - 2 * std::max(LEFT_MARGIN * m_scale, 0.2f * canvas_width), HORIZONTAL_SLIDER_WINDOW_HEIGHT * m_scale);
-        imgui.set_next_window_pos(0.5f * static_cast<float>(canvas_width), canvas_height, ImGuiCond_Always, 0.5f, 1.0f);
+        const float margin = std::max(LEFT_MARGIN * m_scale, 0.2f * canvas_width);
+        // A control before the slider can push its left end right, while the right end stays put. The slider
+        // keeps a minimum length, so on a narrow canvas the clearance gives way.
+        const float max_left = canvas_width - margin - HORIZONTAL_SLIDER_MIN_WIDTH * m_scale;
+        const float left     = std::max(margin, std::min(m_left_clearance, max_left));
+        ImVec2 size  = ImVec2(canvas_width - left - margin, HORIZONTAL_SLIDER_WINDOW_HEIGHT * m_scale);
+        imgui.set_next_window_pos(left + 0.5f * size.x, canvas_height, ImGuiCond_Always, 0.5f, 1.0f);
         imgui.begin(std::string("moves_slider"), windows_flag);
         int value = GetHigherValue();
         if (horizontal_slider("moves_slider", &value, GetMinValue(), GetMaxValue(), size, scale)) {

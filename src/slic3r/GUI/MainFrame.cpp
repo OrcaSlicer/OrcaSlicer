@@ -1605,6 +1605,12 @@ void MainFrame::init_tabpanel() {
         if (const int old_sel = e.GetOldSelection(); old_sel != wxNOT_FOUND && m_tabpanel->GetPageName(size_t(old_sel)) == TAB_ID_HOME)
             if (WebViewPanel* home = WebViewPanel::if_built(); home && home->cloud_mode_active())
                 wxGetApp().request_subscriptions_fetch();
+        // Leaving the Preview tab, for Prepare or for another page such as Device, stops toolpath playback.
+        // Prepare would do it on its own when the plater switches views; the other pages leave the plater's
+        // view as it is.
+        if (const int old_sel = e.GetOldSelection(); old_sel != wxNOT_FOUND && m_tabpanel->GetPageName(size_t(old_sel)) == TAB_ID_PREVIEW)
+            if (GLCanvas3D* preview = m_plater->get_preview_canvas3D())
+                preview->stop_path_preview();
         m_last_selected_tab = m_tabpanel->GetSelectedPageName();
         if (panel == m_plater) {
             if (m_last_selected_tab == TAB_ID_PREPARE) {
