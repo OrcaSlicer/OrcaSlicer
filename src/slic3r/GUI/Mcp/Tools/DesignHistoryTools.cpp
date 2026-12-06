@@ -906,7 +906,7 @@ void cad_check_delete(const CadDocument& doc, int feature, bool discard_changes)
             if (j != feature && (c.sketch_ref == feature || c.sweep_path_ref == feature || c.rib_sketch_ref == feature)) ++removed;
         }
     const int total = int(doc.features.size());
-    if (discard_changes || removed < 2 || removed * 2 <= total) return;
+    if (discard_changes || removed < 3 || removed * 2 <= total) return;
     throw std::runtime_error("feature_delete would delete " + std::to_string(removed) + " of " + std::to_string(total) +
                              " features, most of the design; to change a value use feature_edit (feature_describe lists what it "
                              "can change; design_set_variable for a field a variable drives); to start a different part pass "

@@ -499,8 +499,9 @@ std::vector<CadBodyStat> cad_body_stats(const CadDocument& doc);
 nlohmann::json cad_edit_effect(const CadDocument& doc, const std::vector<CadBodyStat>& before);
 
 // feature_delete's guard: deleting feature `feature` (and what a sketch's deletion takes with it) removes more than half
-// the features of the design, and at least two, which is a wipe; it needs discard_changes, as design_new does. Throws
-// std::runtime_error with the rule: to change a value use feature_edit.
+// the features of the design, and at least three, which is a wipe (a sketch and the extrude built on it is not one);
+// it needs discard_changes, as design_new does. Throws std::runtime_error with the rule: to change a value use
+// feature_edit.
 void cad_check_delete(const CadDocument& doc, int feature, bool discard_changes);
 
 // The warning for a create command whose new feature `feature` repeats one the design has: a `warnings` array of

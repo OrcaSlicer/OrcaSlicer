@@ -564,7 +564,7 @@ screenshots unchecked, slow_build has no time bound, and the examples only run.
 - `solid_hole` at (10, 10) of diameter 5 and again of 8 on XY: the second reply has one warning, code `recreate`, `of_feature` the first hole, `use` naming `feature_edit`; the first has none. A hole at (30, 10): no warning. All three holes exist (a warning refuses nothing). A circle sketch about (20, 10) finished: one warning naming feature 2; one about (5, 5): none.
 - On a new design with a sketch and two extrudes of it: `feature_delete {feature: 0}` is refused ("to change a value use feature_edit", and says discard_changes), as is `design_new` without `discard_changes` ("use feature_edit"), each leaving the features, `undo_depth` and volume as they were. `feature_delete` of the last extrude: `removed` 1. With `discard_changes: true` the sketch goes with its extrude: `removed` 2.
 
-**Not checked:** a warning that a face or edge reference may point elsewhere (the kernel raises it only when a reference cannot be followed; the C++ test gives `cad_edit_effect` one); an angle or radius dimension edited in place; a refusal by `feature_delete` of a design of two features.
+**Not checked:** a warning that a face or edge reference may point elsewhere (the kernel raises it only when a reference cannot be followed; the C++ test gives `cad_edit_effect` one); an angle or radius dimension edited in place; a delete of a sketch and its extrude, two of two features, which is no wipe and passes (upstream's own example).
 
 **Strength:** Strong for the edit (closed form); the recreate warning is a hint and its false positives are only probed with a hole and a circle sketch elsewhere.
 
