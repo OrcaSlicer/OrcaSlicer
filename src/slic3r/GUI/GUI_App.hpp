@@ -450,6 +450,14 @@ public:
     // finishes loading after the startup preset was applied. Otherwise leave the live agent alone.
     void switch_printer_agent_if_pending();
 
+    // Discover on every registered printer agent that scans the LAN, except the ones the
+    // "disabled_discovery_agents" setting lists, and on the live agent. Starts the agents that
+    // joined and stops the ones that left, so call it after the registry or the live agent changes.
+    void refresh_discovery_agents();
+    // The registered agents that scan the LAN, as {id, display name}: the agents the
+    // "disabled_discovery_agents" setting can turn off.
+    std::vector<std::pair<std::string, std::string>> lan_discovery_agents();
+
     std::string resolve_printer_agent_id(const std::string& stored_id) const;
     // ORCA TODO: in the future, bbl presets should specify "bbl" printer agent id
     // then, all resolve and canonical would just be ORCA<->""

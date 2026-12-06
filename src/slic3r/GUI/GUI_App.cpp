@@ -252,6 +252,7 @@
 #include "slic3r/Utils/NetworkAgentFactory.hpp"
 #include "slic3r/Utils/BBLNetworkPlugin.hpp"
 #include "slic3r/Utils/bambu_networking.hpp"
+#include "slic3r/Utils/PrinterCommLogger.hpp"
 
 #include "PluginsDialog.hpp"
 #include "SpeedDialDialog.hpp"
@@ -1191,16 +1192,22 @@ void GUI_App::post_init()
     }
 
     if(!m_networking_need_update && m_agent) {
-        m_agent->set_on_ssdp_msg_fn(
-            [this](std::string json_str) {
+        m_agent->set_on_discovery_fn(
+            [this](const std::string& agent_id, std::string json_str) {
+                // connect_type in this payload is the only source of dev_connection_type, which
+                // is in turn the sole input to every LAN-vs-cloud routing decision in the app.
+                PRINTER_COMM_LOG(PrinterCommLogger::instance().log_event("discovery", "ssdp", nlohmann::json::parse(json_str, nullptr, false)));
                 if (!is_closing() && m_device_manager)
-                    m_device_manager->on_machine_alive(json_str);
+                    m_device_manager->on_machine_alive(std::move(json_str), agent_id);
             }
         );
         m_agent->set_on_http_error_fn([this](CloudEvent event, unsigned int status, std::string body) {
+            PRINTER_COMM_LOG(PrinterCommLogger::instance().log_event(
+                "cloud", "http_error",
+                {{"provider", event.provider}, {"status", status}, {"body", PrinterCommLogger::body_for_log(body, 8192)}}));
             this->handle_http_error(status, body, event.provider);
         });
-        m_agent->start_discovery(true, false);
+        refresh_discovery_agents();
     }
 
     //update the plugin tips
@@ -1319,8 +1326,10 @@ void GUI_App::shutdown()
     set_closing(true);
     Slic3r::PluginManager::instance().set_shutting_down();
 
-    if (m_agent)
+    if (m_agent) {
         m_agent->set_printer_agent(nullptr);
+        m_agent->stop_all_discovery(BBL_PRINTER_AGENT_ID);
+    }
     NetworkAgentFactory::clear_printer_agent_cache();
 
     BOOST_LOG_TRIVIAL(info) << "GUI_App::shutdown exit";
@@ -1884,22 +1893,27 @@ void GUI_App::restart_networking()
     StaticBambuLib::reset();
     if(m_agent) {
         init_networking_callbacks();
-        m_agent->set_on_ssdp_msg_fn(
-            [this](std::string json_str) {
+        m_agent->set_on_discovery_fn(
+            [this](const std::string& agent_id, std::string json_str) {
+                // connect_type in this payload is the only source of dev_connection_type, which
+                // is in turn the sole input to every LAN-vs-cloud routing decision in the app.
+                PRINTER_COMM_LOG(PrinterCommLogger::instance().log_event("discovery", "ssdp", nlohmann::json::parse(json_str, nullptr, false)));
                 if (!is_closing() && m_device_manager)
-                    m_device_manager->on_machine_alive(json_str);
+                    m_device_manager->on_machine_alive(std::move(json_str), agent_id);
             }
         );
         m_agent->set_on_http_error_fn([this](CloudEvent event, unsigned int status, std::string body) {
+            PRINTER_COMM_LOG(PrinterCommLogger::instance().log_event(
+                "cloud", "http_error",
+                {{"provider", event.provider}, {"status", status}, {"body", PrinterCommLogger::body_for_log(body, 8192)}}));
             this->handle_http_error(status, body, event.provider);
         });
-        // on_init_network() rebuilt m_agent with a null printer agent, so calling
-        // m_agent->start_discovery() directly would no-op (NetworkAgent::start_discovery
-        // returns false when m_printer_agent is null). Re-establish the printer agent for the
-        // active preset first - switch_printer_agent() installs it and then starts discovery,
-        // mirroring startup - otherwise LAN discovery stays dead after a plugin hot reload
-        // until the user next changes a preset/tab.
+        // on_init_network() rebuilt m_agent with no printer agent and no discovering agents.
+        // Re-establish the printer agent for the active preset, then discover on every scanning
+        // agent (the plug-in may have just been loaded or unloaded), otherwise LAN discovery
+        // stays dead after a plugin hot reload until the user next changes a preset/tab.
         switch_printer_agent();
+        refresh_discovery_agents();
         if (mainframe)
             mainframe->refresh_plugin_tips();
         if (plater_)
@@ -2078,7 +2092,7 @@ bool GUI_App::hot_reload_network_plugin()
 
         // Phase 1: Clear all callbacks (stops new invocations)
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": Phase 1 - clearing callbacks";
-        m_agent->set_on_ssdp_msg_fn(nullptr);
+        m_agent->set_on_discovery_fn(nullptr);
         m_agent->set_on_printer_connected_fn(nullptr);
         m_agent->set_on_server_connected_fn(nullptr);
         m_agent->set_on_http_error_fn(nullptr);
@@ -2095,10 +2109,10 @@ bool GUI_App::hot_reload_network_plugin()
 
         // Phase 3: Stop operations and verify return values
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": Phase 3 - stopping operations";
-        bool discovery_stopped = m_agent->start_discovery(false, false);
+        // Every discovering agent runs its own scan, not only the live one.
+        m_agent->stop_all_discovery();
         int disconnect_result = m_agent->disconnect_printer();
-        BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": discovery_stopped=" << discovery_stopped
-                                << ", disconnect_result=" << disconnect_result;
+        BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": discovery stopped, disconnect_result=" << disconnect_result;
 
         // Phase 4: Wait for idle with state verification
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": Phase 4 - waiting for idle";
@@ -2334,6 +2348,9 @@ void GUI_App::init_networking_callbacks()
 
 
         m_agent->set_on_server_connected_fn([this](CloudEvent event, int return_code, int reason_code) {
+            PRINTER_COMM_LOG(PrinterCommLogger::instance().log_event(
+                "lifecycle", "server_connected",
+                {{"provider", event.provider}, {"return_code", return_code}, {"reason_code", reason_code}}));
             if (is_closing()) {
                 return;
             }
@@ -2392,6 +2409,7 @@ void GUI_App::init_networking_callbacks()
             GUI::wxGetApp().CallAfter([this, dev_id] {
                 if (is_closing())
                     return;
+                PRINTER_COMM_LOG(PrinterCommLogger::instance().log_event("lifecycle", "printer_connected", {{"topic", dev_id}}));
                 bool tunnel = boost::algorithm::starts_with(dev_id, "tunnel/");
                 /* request_pushing */
                 MachineObject* obj = m_device_manager->get_my_machine(tunnel ? dev_id.substr(7) : dev_id);
@@ -2416,6 +2434,7 @@ void GUI_App::init_networking_callbacks()
         );
 
         m_agent->set_on_subscribe_failure_fn([this](std::string dev_id) {
+            PRINTER_COMM_LOG(PrinterCommLogger::instance().log_event("lifecycle", "subscribe_failure", {{"topic", dev_id}}));
             CallAfter([this, dev_id] {
                 on_start_subscribe_again(dev_id);
             });
@@ -2434,6 +2453,14 @@ void GUI_App::init_networking_callbacks()
                     // whether a later selection landed while that connect was in flight.
                     BOOST_LOG_TRIVIAL(info) << "local connect result: dev_id=" << dev_id << ", state=" << state
                                             << ", msg=" << msg;
+                    PRINTER_COMM_LOG(PrinterCommLogger::instance().log_event(
+                        "lifecycle", "local_connect",
+                        {{"dev_id", dev_id},
+                         {"state", state},
+                         {"state_name", state == ConnectStatus::ConnectStatusOk       ? "ok" :
+                                        state == ConnectStatus::ConnectStatusFailed   ? "failed" :
+                                        state == ConnectStatus::ConnectStatusLost     ? "lost" : "other"},
+                         {"msg", msg}}));
                     /* request_pushing */
                     MachineObject* obj = m_device_manager->get_my_machine(dev_id);
                     wxCommandEvent event(EVT_CONNECT_LAN_MODE_PRINT);
@@ -2472,9 +2499,21 @@ void GUI_App::init_networking_callbacks()
 
                                 obj->set_online_state(false);
                             } else if (state == ConnectStatus::ConnectStatusLost) {
-                                m_device_manager->set_selected_machine("");
+                                // Orca: only update status if same device id
+                                if (m_device_manager->selected_machine != dev_id) return;
+
+                                // The Orca agent's worker keeps retrying a dropped LAN session, and the
+                                // session it reaches again is the one a command or a running send needs.
+                                // Only this agent: the Bambu plug-in has given up when it reports a loss.
+                                // Deselecting here calls disconnect_printer(), which stops that worker
+                                // for good, so a print job past its upload could never start afterwards.
+                                if (obj->printer_agent_id == ORCA_PRINTER_AGENT_ID) {
+                                    BOOST_LOG_TRIVIAL(info) << "set_on_local_connect_fn: state = lost, the agent retries the LAN session, so the printer stays selected";
+                                } else {
+                                    m_device_manager->set_selected_machine("");
+                                    BOOST_LOG_TRIVIAL(info) << "set_on_local_connect_fn: state = lost";
+                                }
                                 event.SetInt(-1);
-                                BOOST_LOG_TRIVIAL(info) << "set_on_local_connect_fn: state = lost";
 
                                 obj->set_online_state(false);
                             } else {
@@ -2514,7 +2553,8 @@ void GUI_App::init_networking_callbacks()
                 if (is_closing())
                     return;
 
-                if (process_network_msg(dev_id, msg)) {
+                if (PRINTER_COMM_RESULT(process_network_msg(dev_id, msg),
+                                        PrinterCommLogger::instance().log_mqtt_raw("cloud-mqtt", dev_id, msg, rc))) {
                     return;
                 }
 
@@ -2545,6 +2585,7 @@ void GUI_App::init_networking_callbacks()
                     return;
 
                 //check user
+                PRINTER_COMM_LOG(PrinterCommLogger::instance().log_mqtt_raw("user-mqtt", user_id, msg, false));
                 if (user_id == m_agent->get_user_id(get_printer_cloud_provider())) {
                     this->m_user_manager->parse_json(msg);
                 }
@@ -2563,7 +2604,8 @@ void GUI_App::init_networking_callbacks()
                 if (is_closing())
                     return;
 
-                if (this->process_network_msg(dev_id, msg)) {
+                if (PRINTER_COMM_RESULT(this->process_network_msg(dev_id, msg),
+                                        PrinterCommLogger::instance().log_mqtt_raw("lan-mqtt", dev_id, msg, rc))) {
                     return;
                 }
 
@@ -2592,8 +2634,10 @@ GUI_App::~GUI_App()
 {
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__<< boost::format(": enter");
 
-    if (m_agent)
+    if (m_agent) {
         m_agent->set_printer_agent(nullptr);
+        m_agent->stop_all_discovery(BBL_PRINTER_AGENT_ID);
+    }
     NetworkAgentFactory::clear_printer_agent_cache();
 
     Slic3r::PluginManager::instance().shutdown();
@@ -2863,6 +2907,9 @@ void GUI_App::init_app_config()
         app_config->set("mcp_port", std::to_string(Mcp::kDefaultPort));
     set_logging_level(Slic3r::level_string_to_boost(app_config->get("log_severity_level")));
 
+    // A build with ORCA_PRINTER_COMM_LOG records all printer and cloud traffic, redacted so the
+    // capture can be shared.
+    PRINTER_COMM_LOG(PrinterCommLogger::instance().initialize(Slic3r::data_dir() + "/log"));
 }
 
 // returns true if found newer version and user agreed to use it
@@ -2941,6 +2988,7 @@ bool GUI_App::OnInit()
 
 int GUI_App::OnExit()
 {
+    PRINTER_COMM_LOG(PrinterCommLogger::instance().flush());
     destroy_automation();
     stop_http_server();
     stop_sync_user_preset();
@@ -2960,6 +3008,11 @@ int GUI_App::OnExit()
         m_user_manager = nullptr;
     }
 
+    // Stop the scanning agents' threads before the cache is cleared, so they do not outlive it.
+    // The Bambu plug-in scan is left to the Windows-only stop below.
+    if (m_agent)
+        m_agent->stop_all_discovery(BBL_PRINTER_AGENT_ID);
+
     // Clear the printer agent cache before destroying the NetworkAgent.
     // This disconnects all cached agents and releases their shared_ptrs,
     // ensuring clean thread shutdown before the agent is deleted.
@@ -2967,9 +3020,9 @@ int GUI_App::OnExit()
 
     if (m_agent) {
         stop_orca_health_check(m_agent);
-        // BBS avoid a crash on mac platform
+        // BBS avoid a crash on mac platform: only Windows stops the Bambu plug-in scan here
 #ifdef __WINDOWS__
-        m_agent->start_discovery(false, false);
+        m_agent->stop_all_discovery();
 #endif
         delete m_agent;
         m_agent = nullptr;
@@ -3089,8 +3142,10 @@ void GUI_App::init_plugin_gui_wiring()
             if (app->is_closing())
                 return;
 
-            if (provides_printer_connection)
+            if (provides_printer_connection) {
                 app->switch_printer_agent_if_pending();
+                app->refresh_discovery_agents();
+            }
             app->refresh_printer_agent_dropdown();
         });
     };
@@ -3112,6 +3167,7 @@ void GUI_App::init_plugin_gui_wiring()
                 return;
 
             app->switch_printer_agent();
+            app->refresh_discovery_agents();
             app->refresh_printer_agent_dropdown();
         });
     };
@@ -3835,6 +3891,11 @@ bool GUI_App::on_init_inner()
         }
     //}
 
+    // Register installed vendor models on the GUI thread. Model reports from workers only do a
+    // registry lookup; they never touch wx or the preset bundle.
+    if (preset_bundle)
+        DevPrinterConfigUtil::set_installed_printer_models(*preset_bundle);
+
 #ifdef WIN32
     register_win32_device_notification_event();
 #endif // WIN32
@@ -4286,6 +4347,16 @@ bool GUI_App::on_init_network(bool try_backup)
     stop_orca_health_check(m_agent);
     m_agent = agent_ptr.release();
 
+    // Every printer agent exists from here on, so any that scans can discover before it is selected.
+    // A rebuilt m_agent has new cloud agents, which the cached agents are handed again.
+    if (m_agent) {
+        Slic3r::NetworkAgentFactory::create_printer_agents(
+            [this](const std::string& agent_id) {
+                return m_agent->get_cloud_agent(agent_id == BBL_PRINTER_AGENT_ID ? BBL_CLOUD_PROVIDER : ORCA_CLOUD_PROVIDER);
+            },
+            data_directory);
+    }
+
     if (!m_device_manager)
         m_device_manager = new Slic3r::DeviceManager(m_agent);
     else
@@ -4457,6 +4528,33 @@ std::string GUI_App::resolve_printer_agent_id(const std::string& stored_id) cons
     return (preset_bundle && preset_bundle->is_bbl_vendor()) ? BBL_PRINTER_AGENT_ID : ORCA_PRINTER_AGENT_ID;
 }
 
+void GUI_App::refresh_discovery_agents()
+{
+    // Once closing, shutdown has stopped discovery (leaving Bambu's scan to the plug-in) and cleared the
+    // agents; a late refresh, such as a printer picker closing, must not stop or restart anything.
+    if (!m_agent || !app_config || is_closing())
+        return;
+    // The factory's cached instances, so the live agent and the discovering one are the same object.
+    m_agent->sync_discovery(NetworkAgentFactory::get_discovery_candidates(), app_config->get_disabled_discovery_agents());
+}
+
+std::vector<std::pair<std::string, std::string>> GUI_App::lan_discovery_agents()
+{
+    std::vector<std::pair<std::string, std::string>> agents;
+    if (!m_agent)
+        return agents;
+    for (const std::shared_ptr<IPrinterAgent>& agent : NetworkAgentFactory::get_discovery_candidates()) {
+        if (!agent || !agent->discovers_on_lan())
+            continue;
+        const std::string id = agent->get_agent_info().id;
+        if (id.empty())
+            continue;
+        const PrinterAgentInfo* info = NetworkAgentFactory::get_printer_agent_info(id);
+        agents.emplace_back(id, info ? info->display_name : id);
+    }
+    return agents;
+}
+
 std::string GUI_App::canonical_printer_agent_id(const std::string& picked_id)
 {
     return picked_id == resolve_printer_agent_id("") ? std::string() : picked_id;
@@ -4486,6 +4584,7 @@ void GUI_App::switch_printer_agent()
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": agent ID '" << effective_agent_id
                                 << "' is unregistered; clearing live printer agent";
         set_live_printer_agent(nullptr);
+        refresh_discovery_agents();
         return;
     }
     const PrinterAgentInfo agent_info = *agent_info_ptr;
@@ -4503,6 +4602,7 @@ void GUI_App::switch_printer_agent()
         BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << ": failed to create agent '" << effective_agent_id
                                    << "'; clearing live printer agent";
         set_live_printer_agent(nullptr);
+        refresh_discovery_agents();
         return;
     }
 
@@ -4535,8 +4635,8 @@ void GUI_App::switch_printer_agent()
 
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": printer agent switched to " << effective_agent_id;
 
-    // Start discovery so Python agents can populate the device list via SSDP callback
-    m_agent->start_discovery(true, false);
+    // The new live agent reports its configured host; the scanning agents keep running untouched.
+    refresh_discovery_agents();
 
     // Auto-switch MachineObject (new agent has empty device_info, so always re-select)
     select_machine(effective_agent_id);
@@ -4563,6 +4663,9 @@ void GUI_App::select_machine(const std::string& agent_id)
         BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << ": no device manager or preset bundle";
         return;
     }
+
+    // A vendor installed after startup becomes recognizable without a restart.
+    DevPrinterConfigUtil::set_installed_printer_models(*preset_bundle);
 
     // Orca: Bambu printers are not tied to the preset's print_host. Reconnect the one the user last
     // selected, as BambuStudio does at startup: a saved LAN printer now, a cloud printer once the
@@ -4637,6 +4740,11 @@ void GUI_App::select_machine(const std::string& agent_id)
         machine.dev_ip = dev_id;
         machine.dev_name = dev_id;
         machine.printer_type = model_id.empty() ? preset.config.opt_string("printer_model") : model_id;
+        auto access_code = preset.config.opt_string("printhost_apikey");
+        // Orca expect non empty access code
+        if (access_code.empty()) {
+            access_code = NO_API_KEY_SENTINEL;
+        }
 
         existing = m_device_manager->insert_local_device(
             machine, "lan", "free", "", access_code);

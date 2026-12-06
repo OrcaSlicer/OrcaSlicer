@@ -11,6 +11,7 @@
 #include <functional>
 #include <pybind11/cast.h>
 #include <pybind11/pytypes.h>
+#include <pybind11/stl.h>
 #include <boost/log/trivial.hpp>
 #include <slic3r/plugin/PluginAuditManager.hpp>
 #include "slic3r/plugin/PluginManager.hpp"
@@ -25,6 +26,7 @@
 #include <string>
 #include <system_error>
 #include <thread>
+#include <vector>
 
 #include <type_traits>
 
@@ -35,13 +37,24 @@
     catch (const std::exception& ex) { this->log_failure(#name, ex.what()); } \
     catch (...) { this->log_failure(#name, "unknown error"); }
 
+// Once the plugin is unloading, a call answers as if no agent were set instead of reaching its module:
+// the host may still hold the agent (a deferred deregistration, a discovery refresh) after the module
+// is released. The reference is taken before the check, so the unload's drain waits for any call that
+// passed it, within its grace period.
+#define ORCA_PY_AGENT_UNLOADING_GUARD(ret) \
+    ::Slic3r::PluginCapabilityInterface::RefCounter _orca_unload_ref(*this); \
+    if (this->is_unloading()) \
+        return printer_agent_failure<ret>()
+
 #define ORCA_PY_AGENT_OVERRIDE(ret, name, ...) \
+    ORCA_PY_AGENT_UNLOADING_GUARD(ret); \
     try { \
         ORCA_PY_OVERRIDE_AUDITED([] {}, PYBIND11_OVERRIDE_PURE, ret, PrinterAgentPluginCapability, name, ##__VA_ARGS__); \
     } ORCA_PY_AGENT_CATCH(name) \
     return printer_agent_failure<ret>()
 
 #define ORCA_PY_AGENT_OVERRIDE_DEFAULT(ret, name, ...) \
+    ORCA_PY_AGENT_UNLOADING_GUARD(ret); \
     try { \
         ORCA_PY_OVERRIDE_AUDITED([] {}, PYBIND11_OVERRIDE, ret, PrinterAgentPluginCapability, name, ##__VA_ARGS__); \
     } ORCA_PY_AGENT_CATCH(name) \
@@ -65,6 +78,11 @@ public:
     AgentInfo get_agent_info() override
     {
         ORCA_PY_AGENT_OVERRIDE(AgentInfo, get_agent_info);
+    }
+
+    std::vector<int> tool_display_order(const std::string& dev_id, int tool_count) const override
+    {
+        ORCA_PY_AGENT_OVERRIDE_DEFAULT(std::vector<int>, tool_display_order, dev_id, tool_count);
     }
 
     int connect_printer(const PrinterConnectionParams& params) override
@@ -149,6 +167,11 @@ public:
     bool start_discovery(bool start, bool sending) override
     {
         ORCA_PY_AGENT_OVERRIDE(bool, start_discovery, start, sending);
+    }
+
+    bool discovers_on_lan() const override
+    {
+        ORCA_PY_AGENT_OVERRIDE_DEFAULT(bool, discovers_on_lan);
     }
 
     int bind_detect(std::string dev_ip, std::string sec_link, detectResult& detect) override
@@ -294,6 +317,7 @@ public:
     // as the other printer-agent operations. Leave the out-param untouched on failure.
     int request_bind_ticket(std::string* ticket) override
     {
+        ORCA_PY_AGENT_UNLOADING_GUARD(int);
         try {
             ::Slic3r::PluginCapabilityInterface::RefCounter _orca_ref_counter(*this);
             ::Slic3r::PythonGILState gil;

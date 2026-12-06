@@ -37,6 +37,7 @@
 #include "slic3r/Utils/ICloudServiceAgent.hpp"
 #include "slic3r/Utils/OrcaCloudServiceAgent.hpp"
 #include "slic3r/Utils/bambu_networking.hpp"
+#include "orca_cloud_test_utils.hpp"
 #include "test_utils.hpp"
 #include <nlohmann/json.hpp>
 
@@ -44,17 +45,6 @@ using namespace Slic3r;
 namespace fs = boost::filesystem;
 
 namespace {
-
-// The encrypted token file is the one secret backend a test can observe without a system
-// keychain. Every agent pointed at the same directory shares it, like separate app instances
-// share the keychain entry.
-std::unique_ptr<OrcaCloudServiceAgent> make_file_backed_agent(const fs::path& dir)
-{
-    auto agent = std::make_unique<OrcaCloudServiceAgent>(dir.string());
-    agent->set_use_encrypted_token_file(true);
-    agent->set_config_dir(dir.string());
-    return agent;
-}
 
 fs::path secret_file(const fs::path& dir) { return dir / secret_constants::USER_SECRET_FILENAME; }
 
@@ -251,9 +241,6 @@ private:
     std::string                              m_reply_body;
     std::string                              m_reply_etag;
 };
-
-// A JWT whose only claim is {"exp":4102444800} (2100-01-01); the agent reads nothing else from it.
-constexpr const char* FAR_FUTURE_JWT = "eyJhbGciOiJub25lIn0.eyJleHAiOjQxMDI0NDQ4MDB9.sig";
 
 // What the agent reported through its callbacks, recorded on whichever thread delivers it so the
 // assertions can run on the test thread.
@@ -531,6 +518,7 @@ TEST_CASE_METHOD(HealthCheckFixture, "Stopping the health check cancels the requ
 
 TEST_CASE_METHOD(HealthCheckFixture, "Connecting to the server reports the result synchronously", "[OrcaCloudServiceAgent]")
 {
+    sign_in("test-user");
     server.set_mode(LoopbackServer::Mode::Ok);
     CHECK(agent->connect_server() == BAMBU_NETWORK_SUCCESS);
     CHECK(agent->is_server_connected());

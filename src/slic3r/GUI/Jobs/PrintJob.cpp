@@ -434,10 +434,13 @@ void PrintJob::process(Ctl &ctl)
 
     bool is_try_lan_mode = false;
     bool is_try_lan_mode_failed = false;
+    // Whether the agent described a failure itself, with a code and its own detail.
+    bool error_info_reported = false;
 
     auto update_fn = [this, &ctl,
         &is_try_lan_mode,
         &is_try_lan_mode_failed,
+        &error_info_reported,
         &msg,
         &curr_percent,
         StagePercentPoint
@@ -503,6 +506,7 @@ void PrintJob::process(Ctl &ctl)
 
                         //get errors
                         if (code > 100 || code < 0 || stage == SendingPrintJobStage::PrintingStageERROR) {
+                            error_info_reported = true;
                             if (code == BAMBU_NETWORK_ERR_PRINT_WR_FILE_OVER_SIZE || code == BAMBU_NETWORK_ERR_PRINT_SP_FILE_OVER_SIZE) {
                                 m_plater->update_print_error_info(code, desc_file_too_large, info);
                             }else if (code == BAMBU_NETWORK_ERR_PRINT_WR_FILE_NOT_EXIST || code == BAMBU_NETWORK_ERR_PRINT_SP_FILE_NOT_EXIST){
@@ -638,6 +642,8 @@ void PrintJob::process(Ctl &ctl)
                     // try to send with cloud
                     BOOST_LOG_TRIVIAL(warning) << "print_job: try to send with cloud";
                     ctl.update_status(curr_percent, _u8L("Sending print job through cloud service"));
+                    // What the local attempt reported does not describe this one's result.
+                    error_info_reported = false;
                     // Started was already emitted before the local attempt.
                     result = m_agent->start_print(params, update_fn, cancel_fn, wait_fn);
                 }
@@ -701,6 +707,14 @@ void PrintJob::process(Ctl &ctl)
             msg_text = timeout_to_upload_str;
         } else if (result == BAMBU_NETWORK_ERR_PRINT_LP_UPLOAD_FTP_FAILED || result == BAMBU_NETWORK_ERR_PRINT_SG_UPLOAD_FTP_FAILED) {
             msg_text = upload_ftp_failed_str;
+        } else if (result == BAMBU_NETWORK_ERR_PRINT_LP_PUBLISH_MSG_FAILED) {
+            // Starting the print failed. A job that sent a file has finished its upload by then;
+            // one that prints a file already on the printer sent nothing.
+            if (m_print_type == "from_sdcard_view")
+                msg_text = _u8L("The print could not be started.");
+            else
+                // TRN: the print file reached the printer, then starting the print failed.
+                msg_text = _u8L("The file was uploaded, but the print could not be started.");
         } else if (result == BAMBU_NETWORK_ERR_CANCELED) {
             msg_text = print_canceled_str;
             ctl.update_status(0, msg_text);
@@ -709,7 +723,12 @@ void PrintJob::process(Ctl &ctl)
         }
 
         if (result != BAMBU_NETWORK_ERR_CANCELED) {
-            ctl.show_error_info(msg_text, 0, "", "");
+            // The panel shows its own fields, which only update_print_error_info() fills. An agent
+            // that described the failure has filled them with more detail than is known here.
+            // The panel walks its pages, so fill the fields on the main thread.
+            if (!error_info_reported)
+                ctl.call_on_main_thread([this, result, msg_text] { m_plater->update_print_error_info(result, msg_text, ""); }).wait();
+            ctl.show_error_info(msg_text, result, msg_text, "");
         }
 
         BOOST_LOG_TRIVIAL(error) << "print_job: failed, result = " << result;

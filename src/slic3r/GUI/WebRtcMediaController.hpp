@@ -45,6 +45,7 @@ public:
             UNAVAILABLE_DISABLED,
             DECODE_ERROR,
             TIMEOUT,
+            UNAVAILABLE_SIGN_IN_REFUSED,
         } code = ICE_FAILED;
         // Identifies the Play attempt this status belongs to, so the
         // consumer can drop CallAfter-queued events from a superseded attempt.

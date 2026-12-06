@@ -146,6 +146,7 @@ public:
     wxBoxSizer *with_mcp_hint(wxBoxSizer *row, ::Label *hint);
     void        update_mcp_status(const std::string& note = {});
     wxBoxSizer *create_item_network_plugin_version(wxString title, wxString tooltip);
+    wxBoxSizer *create_item_discovery_agents(wxFlexGridSizer *g_sizer, const wxString &tooltip);
 #ifdef WIN32
     wxBoxSizer *create_item_link_association(wxString url_prefix, wxString website_name);
 #endif // WIN32
