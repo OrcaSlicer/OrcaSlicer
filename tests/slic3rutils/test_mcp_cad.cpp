@@ -2178,7 +2178,8 @@ TEST_CASE("feature_describe reads a sketch and the extrude bound to a variable",
     CHECK(sketch.at("suppressed") == false);
     CHECK_FALSE(sketch.contains("enabled"));
     CHECK(sketch.at("plane").at("base") == "XY");
-    CHECK(sketch.at("editable").empty());   // the sketch session edits entities, not feature_edit
+    // The sketch session edits its entities; feature_edit reaches its dimensions, as dim:<index>.
+    CHECK(sketch.at("editable") == json::array({"dim:4"}));
     REQUIRE(sketch.at("entities").size() == 4);
     CHECK(sketch.at("entities")[0].at("type") == "line");
     const json& cons = sketch.at("constraints");
@@ -2426,7 +2427,7 @@ TEST_CASE("feature_edit refuses what the card would not produce, changing nothin
     CHECK_THAT(failure([&] { GUI::Mcp::cad_apply_feature_fields(ex, {{"sketch_ref", 2}}); }),
                ContainsSubstring("'sketch_ref' is not an editable field"));
     CHECK_THAT(failure([&] { GUI::Mcp::cad_apply_feature_fields(doc.features[0], {{"width", 30}}); }),
-               ContainsSubstring("no field feature_edit can change"));   // an entity sketch
+               ContainsSubstring("'width' is not an editable field; editable: dim:4"));   // an entity sketch: its dimensions only
     CHECK_THAT(failure([&] { GUI::Mcp::cad_apply_feature_fields(ex, {{"distance", 2000}}); }),
                ContainsSubstring("distance must be between -1000 and 1000"));
     CHECK_THAT(failure([&] { GUI::Mcp::cad_apply_feature_fields(ex, {{"distance", "15"}}); }), ContainsSubstring("must be a number"));
@@ -6760,4 +6761,197 @@ TEST_CASE("the commands that change what the app shows are not read-only", "[Mcp
         INFO(name);
         CHECK_FALSE(command_of(catalog, name).read_only);
     }
+}
+
+// ---- Editing in place: a sketch's dimension, what an edit reports, the guards against recreating --------------------
+
+namespace {
+
+// A 40 x 20 x 10 plate (features 0 and 1) with a hole of diameter 6 at (20, 10) cut through it from a circle sketch
+// dimensioned by a Diameter (features 2 and 3).
+void add_plate_with_drawn_hole(CadDocument& doc)
+{
+    using T = SketchConstraintType;
+    using R = SketchPointRole;
+    const std::vector<SketchEntity> rect = {line(0, 0, 40, 0), line(40, 0, 40, 20), line(40, 20, 0, 20), line(0, 20, 0, 0)};
+    std::vector<SketchEntityConstraintDef> cons;
+    for (int i = 0; i < 4; ++i) cons.push_back(constraint(T::Coincident, i, R::P1, (i + 1) % 4, R::P0));
+    const int plate = doc.add_sketch_entities(rect, SketchPlane::XY(), "Plate sketch", cons);
+    doc.add_extrude(plate, 10.0, false, BooleanMode::New, "Plate");
+    const int hole = doc.add_sketch_entities({circle(20, 10, 3)}, SketchPlane::XY(), "Hole sketch",
+                                             {constraint(T::Diameter, 0, R::Center, -1, R::P0, 6)});
+    doc.add_extrude(hole, 10.0, false, BooleanMode::Cut, "Hole");
+    REQUIRE(doc.recompute());
+}
+
+const double kDrawnPlate = 40.0 * 20.0 * 10.0;
+
+} // namespace
+
+TEST_CASE("feature_edit changes a dimension of a sketch drawn from entities, in place", "[Mcp][CAD]")
+{
+    CadDocument doc;
+    add_plate_with_drawn_hole(doc);
+    REQUIRE(doc.bodies.size() == 1);
+    CHECK_THAT(body_volume(doc, 0), WithinAbs(kDrawnPlate - PI * 9.0 * 10.0, 1e-6));
+
+    // design_describe shows the same names for each feature, so a caller sees what can be edited without asking.
+    CHECK(GUI::Mcp::cad_feature_editable(doc.features[2]) == json::array({"dim:0"}));
+    CHECK_THAT(GUI::Mcp::cad_feature_editable(doc.features[3]).dump(), ContainsSubstring("distance"));   // the cut
+    CHECK(GUI::Mcp::cad_feature_editable(doc.features[0]).empty());   // the plate's sketch has no dimension
+
+    // The card lists the sketch's dimensions as dim:<index>, with the value and the range, as feature_set_expression names them.
+    const json card = GUI::Mcp::cad_feature_json(doc, 2);
+    INFO(card.dump());
+    CHECK(card.at("editable") == json::array({"dim:0"}));
+    CHECK(card.at("params").at("dim:0") == 6);
+    CHECK(card.at("ranges").at("dim:0") == json::array({0.001, 100000}));
+
+    CadFeature f = doc.features[2];
+    GUI::Mcp::cad_apply_feature_fields(f, {{"dim:0", 8}});
+    REQUIRE(doc.replace_feature(2, f));
+    CHECK(doc.features.size() == 4);   // the same features, nothing recreated
+    CHECK(doc.features[2].expr.empty());   // a literal, no binding left behind
+    CHECK_THAT(body_volume(doc, 0), WithinAbs(kDrawnPlate - PI * 16.0 * 10.0, 1e-6));
+    CHECK(GUI::Mcp::cad_feature_changes(card, GUI::Mcp::cad_feature_json(doc, 2)).at("dim:0") == json::array({6, 8}));
+
+    // A dimension named with sketch_name_dimension is addressed by its name.
+    doc.features[2].dim_names[0] = "hole_d";
+    CadFeature g = doc.features[2];
+    GUI::Mcp::cad_apply_feature_fields(g, {{"dim:hole_d", 10}});
+    REQUIRE(doc.replace_feature(2, g));
+    CHECK_THAT(body_volume(doc, 0), WithinAbs(kDrawnPlate - PI * 25.0 * 10.0, 1e-6));
+}
+
+TEST_CASE("feature_edit refuses a sketch dimension it cannot change, changing nothing", "[Mcp][CAD]")
+{
+    CadDocument doc;
+    add_plate_with_drawn_hole(doc);
+    CadFeature f = doc.features[2];
+    CHECK_THAT(failure([&] { GUI::Mcp::cad_apply_feature_fields(f, {{"dim:0", 0}}); }), ContainsSubstring("dim:0 must be between"));
+    CHECK_THAT(failure([&] { GUI::Mcp::cad_apply_feature_fields(f, {{"dim:5", 8}}); }), ContainsSubstring("'dim:5' is not an editable field; editable: dim:0"));
+    CHECK_THAT(failure([&] { GUI::Mcp::cad_apply_feature_fields(f, {{"dim:0", "8"}}); }), ContainsSubstring("must be a number"));
+    CHECK_THAT(failure([&] { GUI::Mcp::cad_apply_feature_fields(f, {{"dim:nope", 8}}); }), ContainsSubstring("no dimension named 'nope'"));
+    CHECK(f.entity_constraints[0].value == 6);
+    // A dimension a variable drives is changed with design_set_variable, as for any bound field.
+    f.expr["dim:0"] = "d";
+    CHECK_THAT(failure([&] { GUI::Mcp::cad_apply_feature_fields(f, {{"dim:0", 8}}); }), ContainsSubstring("driven by the expression 'd'"));
+    // The plate's sketch has no dimension, so no field.
+    CadFeature plate = doc.features[0];
+    CHECK_THAT(failure([&] { GUI::Mcp::cad_apply_feature_fields(plate, {{"width", 30}}); }), ContainsSubstring("no field feature_edit can change"));
+}
+
+TEST_CASE("an edit's reply reports what was recomputed and restored, and what moved", "[Mcp][CAD]")
+{
+    CadDocument doc;
+    add_plate_with_drawn_hole(doc);
+    const std::vector<GUI::Mcp::CadBodyStat> before = GUI::Mcp::cad_body_stats(doc);
+    REQUIRE(before.size() == 1);
+    CHECK_THAT(before[0].volume, WithinAbs(kDrawnPlate - PI * 90.0, 1e-6));
+
+    CadFeature f = doc.features[2];
+    GUI::Mcp::cad_apply_feature_fields(f, {{"dim:0", 8}});
+    REQUIRE(doc.replace_feature(2, f));
+    json effect = GUI::Mcp::cad_edit_effect(doc, before);
+    INFO(effect.dump());
+    // The counts are of the features that make a body, as the kernel counts them: the plate's extrude comes from the
+    // cache, the cut is rebuilt (the sketches in between make none).
+    CHECK(effect.at("recomputed") == 1);
+    CHECK(effect.at("restored") == 1);
+    REQUIRE(effect.at("body_changes").size() == 1);
+    const json& change = effect.at("body_changes")[0];
+    CHECK(change.at("body") == 0);
+    CHECK_THAT(change.at("volume")[0].get<double>(), WithinAbs(kDrawnPlate - PI * 90.0, 1e-6));
+    CHECK_THAT(change.at("volume")[1].get<double>(), WithinAbs(kDrawnPlate - PI * 160.0, 1e-6));
+    CHECK_FALSE(change.contains("bbox"));   // the plate's box did not move
+    CHECK_FALSE(effect.contains("warnings"));
+
+    // A reference the recompute could not follow is reported as the kernel words it, with its feature.
+    doc.feature_warnings.emplace_back(3, "Some face/edge references could not be followed through the edit and may point elsewhere");
+    effect = GUI::Mcp::cad_edit_effect(doc, before);
+    REQUIRE(effect.contains("warnings"));
+    CHECK(effect.at("warnings")[0] == "feature 3: Some face/edge references could not be followed through the edit and may point elsewhere");
+
+    // A box that moved is reported with its old and new corners.
+    CadDocument wide;
+    add_plate_with_drawn_hole(wide);
+    const auto was = GUI::Mcp::cad_body_stats(wide);
+    CadFeature e = wide.features[1];
+    GUI::Mcp::cad_apply_feature_fields(e, {{"distance", 15}});
+    REQUIRE(wide.replace_feature(1, e));
+    const json moved = GUI::Mcp::cad_edit_effect(wide, was);
+    REQUIRE(moved.at("body_changes").size() == 1);
+    CHECK(moved.at("body_changes")[0].at("bbox").at("max")[0][2] == 10);
+    CHECK(moved.at("body_changes")[0].at("bbox").at("max")[1][2] == 15);
+}
+
+TEST_CASE("feature_delete asks for discard_changes when it would wipe the design", "[Mcp][CAD]")
+{
+    CadDocument doc;
+    add_plate_with_drawn_hole(doc);
+    // The hole's sketch and its cut are two of four: an ordinary delete.
+    CHECK_NOTHROW(GUI::Mcp::cad_check_delete(doc, 2, false));
+    CHECK_NOTHROW(GUI::Mcp::cad_check_delete(doc, 3, false));
+    // A plate sketch extruded three times: deleting the sketch takes all four with it.
+    CadDocument stack;
+    const int sk = stack.add_sketch_entities({line(0, 0, 10, 0), line(10, 0, 10, 10), line(10, 10, 0, 10), line(0, 10, 0, 0)}, SketchPlane::XY(), "S");
+    stack.add_extrude(sk, 5, false, BooleanMode::New, "E1");
+    stack.add_extrude(sk, 6, false, BooleanMode::Add, "E2");
+    stack.add_extrude(sk, 7, false, BooleanMode::Add, "E3");
+    const std::string why = failure([&] { GUI::Mcp::cad_check_delete(stack, sk, false); });
+    CHECK_THAT(why, ContainsSubstring("would delete 4 of 4 features"));
+    CHECK_THAT(why, ContainsSubstring("to change a value use feature_edit"));
+    CHECK_THAT(why, ContainsSubstring("pass discard_changes"));
+    CHECK_NOTHROW(GUI::Mcp::cad_check_delete(stack, sk, true));
+    CHECK_NOTHROW(GUI::Mcp::cad_check_delete(stack, 3, false));   // one extrude of the three
+    // A design of one feature has nothing to protect.
+    CadDocument one;
+    one.add_sketch_entities({circle(0, 0, 1)}, SketchPlane::XY(), "Only");
+    CHECK_NOTHROW(GUI::Mcp::cad_check_delete(one, 0, false));
+}
+
+TEST_CASE("a create that repeats a feature warns, and one at another place does not", "[Mcp][CAD]")
+{
+    CadDocument doc;
+    add_plate_with_drawn_hole(doc);
+    const int first = doc.add_hole(5, 10, true, 10, 10, SketchPlane::XY(), "Hole A");
+    CHECK(GUI::Mcp::cad_recreate_warnings(doc, first).empty());   // nothing before it
+
+    // The same plane, the same centre, another diameter: the hole made again with the value changed.
+    const int again = doc.add_hole(8, 10, true, 10, 10, SketchPlane::XY(), "Hole B");
+    const json w = GUI::Mcp::cad_recreate_warnings(doc, again);
+    INFO(w.dump());
+    REQUIRE(w.size() == 1);
+    CHECK(w[0].at("code") == "recreate");
+    CHECK(w[0].at("of_feature") == first);
+    CHECK_THAT(w[0].at("use").get<std::string>(), ContainsSubstring("feature_edit {feature: " + std::to_string(first)));
+
+    // A second hole at another centre is no repeat.
+    const int other = doc.add_hole(5, 10, true, 30, 10, SketchPlane::XY(), "Hole C");
+    CHECK(GUI::Mcp::cad_recreate_warnings(doc, other).empty());
+    // Nor is the same centre on another plane.
+    const int xz = doc.add_hole(5, 10, true, 10, 10, SketchPlane::XZ(), "Hole D");
+    CHECK(GUI::Mcp::cad_recreate_warnings(doc, xz).empty());
+    // A suppressed feature is not there to be repeated.
+    doc.features[first].enabled = false;
+    doc.features[again].enabled = false;
+    const int third = doc.add_hole(6, 10, true, 10, 10, SketchPlane::XY(), "Hole E");
+    CHECK(GUI::Mcp::cad_recreate_warnings(doc, third).empty());
+
+    // A circle sketch about the hole sketch's centre on its plane is the sketch drawn again, whatever its radius;
+    // another centre is a second hole.
+    const int redrawn = doc.add_sketch_entities({circle(20, 10, 4)}, SketchPlane::XY(), "Hole sketch 2");
+    const json s = GUI::Mcp::cad_recreate_warnings(doc, redrawn);
+    REQUIRE(s.size() == 1);
+    CHECK(s[0].at("of_feature") == 2);
+    const int apart = doc.add_sketch_entities({circle(5, 5, 3)}, SketchPlane::XY(), "Hole sketch 3");
+    CHECK(GUI::Mcp::cad_recreate_warnings(doc, apart).empty());
+
+    // An extrude of a sketch already extruded in the same operation repeats that extrude.
+    const int cut2 = doc.add_extrude(2, 10.0, false, BooleanMode::Cut, "Hole 2");
+    const json x = GUI::Mcp::cad_recreate_warnings(doc, cut2);
+    REQUIRE(x.size() == 1);
+    CHECK(x[0].at("of_feature") == 3);
+    const int join = doc.add_extrude(2, 10.0, false, BooleanMode::Add, "Boss");
+    CHECK(GUI::Mcp::cad_recreate_warnings(doc, join).empty());
 }
