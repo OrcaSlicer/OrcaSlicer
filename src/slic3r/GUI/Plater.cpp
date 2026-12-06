@@ -1,4 +1,5 @@
 #include "Plater.hpp"
+#include "SOFIT/SOFIT.hpp"
 #include "LazyPage.hpp"
 #include "../Utils/NetworkAgent.hpp"
 #include "IPrinterAgent.hpp"
@@ -3790,6 +3791,8 @@ void Sidebar::init_filament_combo(PlaterPresetComboBox **combo, const int filame
             p->editing_filament = -1;
             if (combobox->switch_to_tab())
                 p->editing_filament = filament_idx;
+            if (auto* tab = dynamic_cast<TabFilament*>(wxGetApp().get_tab(Preset::TYPE_FILAMENT)))
+                tab->refresh_sofit_inventory();
         }
     });
     combobox->edit_btn = edit_btn;
@@ -5916,6 +5919,30 @@ void Sidebar::delete_filament(size_t filament_id, int replace_filament_id, std::
         }
     }
 
+    // SOFIT: only explicit physical filament deletion reaches this path.
+    // Printer/project changes use the normal filament-count update instead.
+    if (!is_mixed) {
+        const auto& printer = wxGetApp().preset_bundle->printers.get_selected_preset().name;
+        SOFIT::Inventory inventory;
+        if (!inventory.load()) {
+            wxMessageBox(_L("Could not load filament inventory. No filament was removed."),
+                         _L("Filament Inventory"), wxOK | wxICON_ERROR, this);
+            return;
+        }
+        const auto record = inventory.get(printer, SOFIT::slot_key(static_cast<int>(filament_id)));
+        if (record.active() &&
+            wxMessageBox(_L("Removing this filament slot will permanently erase its filament inventory data. Continue?"),
+                         _L("Remove tracked filament"),
+                         wxYES_NO | wxNO_DEFAULT | wxICON_WARNING, this) != wxYES)
+            return;
+        if (!inventory.remove_slot(printer, static_cast<int>(filament_id),
+                                   static_cast<int>(p->combos_filament.size()))) {
+            wxMessageBox(_L("Could not save filament inventory. No filament was removed."),
+                         _L("Filament Inventory"), wxOK | wxICON_ERROR, this);
+            return;
+        }
+    }
+
     if (!is_mixed) {
         if (wxGetApp().preset_bundle->is_the_only_edited_filament(filament_id) || (filament_id == 0)) {
             wxGetApp().get_tab(Preset::TYPE_FILAMENT)->select_preset(wxGetApp().preset_bundle->filament_presets[0], false, "", true);
@@ -6012,6 +6039,8 @@ void Sidebar::edit_filament()
     if (p->m_menu_filament_id >= 0 && p->m_menu_filament_id < p->combos_filament.size()
             && p->combos_filament[p->m_menu_filament_id]->switch_to_tab())
         p->editing_filament = p->m_menu_filament_id; // sync with TabPresetComboxBox's m_filament_idx
+    if (auto* tab = dynamic_cast<TabFilament*>(wxGetApp().get_tab(Preset::TYPE_FILAMENT)))
+        tab->refresh_sofit_inventory();
 }
 
 bool Sidebar::load_filament_in_tab(size_t filament_id)
@@ -7042,6 +7071,11 @@ bool Sidebar::show_object_list(bool show) const
         p->m_object_list->part_selection_changed();
     p->scrolled->Layout();
     return true;
+}
+
+int Sidebar::sofit_editing_slot() const {
+    const int slot = p->editing_filament;
+    return slot >= 0 && static_cast<size_t>(slot) < p->combos_filament.size() ? slot : -1;
 }
 
 void Sidebar::finish_param_edit() { p->editing_filament = -1; }
@@ -13523,21 +13557,27 @@ static std::string preset_name_of_item(PlaterPresetComboBox& combo, int selectio
     return wxGetApp().preset_bundle->get_preset_name_by_alias(combo.get_type(), Preset::remove_suffix_modified(wx_name.ToUTF8().data()));
 }
 
-void Sidebar::select_filament_preset(size_t slot_index, const std::string& preset_name, bool switch_tab)
+bool Sidebar::select_filament_preset(size_t slot_index, const std::string& preset_name, bool switch_tab)
 {
     PlaterPresetComboBox* combo = slot_index < p->combos_filament.size() ? p->combos_filament[slot_index] : nullptr;
     const int             item  = combo != nullptr ? combo->item_for_preset(preset_name) : -1;
-    std::string           name  = preset_name;
+    const std::string name = item >= 0 ? preset_name_of_item(*combo, item) : preset_name;
+    const auto& bundle = *wxGetApp().preset_bundle;
+    if (slot_index >= bundle.filament_presets.size())
+        return false;
+    if (!SOFIT::confirm_preset_replacement(bundle.printers.get_selected_preset().name,
+                                           int(slot_index), bundle.filament_presets[slot_index], name, combo))
+        return false;
     if (item >= 0) {
         // The selector's part of a pick, then the plater's, in the order its event runs them.
         combo->SetSelection(item);
         combo->item_picked(item);
-        name = preset_name_of_item(*combo, item);
     }
     p->plater->p->filament_preset_picked(int(slot_index), name, combo, item, switch_tab);
     // What the sidebar's handler does after the plater's part of any selector's pick
     // (Plater::priv::on_combobox_select()).
     update_printer_thumbnail();
+    return true;
 }
 
 void Plater::priv::filament_preset_picked(int idx, const std::string& preset_name, PlaterPresetComboBox* combo, int item, bool switch_tab)
@@ -20484,6 +20524,7 @@ void Plater::export_gcode(bool prefer_removable)
         p->last_output_path = output_path.string();
         p->last_output_dir_path = output_path.parent_path().string();
         p->export_gcode(output_path, path_on_removable_media);
+        SOFIT::deduct_committed_plate(this, get_partplate_list().get_curr_plate_index());
         // Storing a path to AppConfig either as path to removable media or a path to internal media.
         // is_path_on_removable_drive() is called with the "true" parameter to update its internal database as the user may have shuffled the external drives
         // while the dialog was open.
@@ -22169,6 +22210,10 @@ void Plater::send_gcode_legacy(int plate_idx, Export3mfProgressFn proFn)
     }
 
     p->export_gcode(fs::path(), false, std::move(upload_job));
+    if (resolved_plate_idx == PLATE_ALL_IDX)
+        SOFIT::deduct_committed_all_plates(this);
+    else
+        SOFIT::deduct_committed_plate(this, resolved_plate_idx);
 }
 int Plater::send_gcode(int plate_idx, Export3mfProgressFn proFn)
 {
