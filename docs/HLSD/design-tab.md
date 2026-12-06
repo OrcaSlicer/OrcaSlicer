@@ -219,6 +219,15 @@ delete; the eye and the right-click menu are the only targets, and a row's label
 thing is hidden, as a hidden body's does. Because the block never takes the focus, `Ctrl+Shift+O`
 and `Ctrl+Shift+B` flip the Origin and the Bed from the keyboard.
 
+## Sheet metal
+
+A sheet-metal body is built by features of their own (`libslic3r/CAD/SheetMetal.hpp`): a base flange from a closed
+sketch, edge flanges and hems on its end edges, a contour flange from an open chain of lines, and an unfold that
+flattens every bend, with a refold that folds it back and carries the cuts made while flat. A sheet rule feature
+sets the thickness, bend radius, K factor and hem gap; a feature takes the rule in force where it stands in the
+list, so editing a rule rebuilds what follows it and leaves what is before it. The
+`solid_sheet_` and `design_sheet_rule` commands add them through `CadDocument::add_sm_*()`.
+
 ## Rendering the bodies
 
 The tab draws its bodies through the same `GLCanvas3D` object path as Prepare, so how they look
@@ -418,6 +427,10 @@ stale id still names a real face or edge, so the replies carry the model's `gene
 passes ids with the `generation` they were read at is refused (`stale_ids`) once the model has moved
 on, rather than acting on another face or edge.
 
+`feature_rollback` moves the history bar as one undo step (`CadDocument::set_rollback()`), so undo puts the bar
+back; dragging the bar in the Feature tree takes no step. `design_describe` reports it as `rollback_index`, and
+`sketch_curve_3d` takes world coordinates, not offsets from the modeling origin.
+
 The commands add features through the kernel calls the cards use, named as the cards name them,
 one checkpoint per call. A rebuild that fails is taken back with `CadDocument::rollback()`, which
 leaves nothing to redo, and the status line says "Edit rejected" as it does for a refused GUI
@@ -454,6 +467,14 @@ and Bodies list's row actions are split the same way, into cores that take an in
 the automation calls without selecting anything. A tree edit the kernel refuses has its features put back by the
 kernel, and `CadDocument::abandon_checkpoint()` drops the checkpoint and restores the redo branch it cleared, so
 no undo step is left. `design_select` selects through `mcp_select()` what a click would select.
+
+Four commands set or act on what a person does with the sketch tool and the viewport, and add no feature:
+`sketch_split` is the Split click (`DesignSketchTool::split_scripted()`: the nearest line or arc is cut in two, the first
+piece keeps the index, the halves are joined and keep the line's own direction, a length between its ends is dropped);
+`sketch_set_grid_snap` turns the grid snap of the sketch's clicks on or off and sets its step, which scripted drawing
+never uses; `sketch_show_dimension_names` shows a dimension's name, or the expression bound to it, in place of its value,
+on the sketch being edited; `design_show_dimensions` draws the overall dimensions of the selected body over the
+viewport (`DesignQuotes`). The last three are view settings: no undo step, no change to the document.
 
 A body's placement, where Commit to Plate and Export STEP send it, is view state the panel keeps per body
 (`m_body_xform`), keyed by the transient `uid` of the feature that made the body (`CadFeature::uid`), so that it

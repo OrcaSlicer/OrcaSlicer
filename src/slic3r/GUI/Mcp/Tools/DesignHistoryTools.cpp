@@ -1,6 +1,6 @@
 // The place Design, its History heading: feature_describe and feature_edit, a feature as its card shows and edits it;
-// feature_set_expression; and the Feature tree's edits, feature_delete, feature_move, feature_suppress and
-// feature_rename. history_silent_forms() binds them to their tool blocks, and run_design_tool() (DesignTools.cpp) runs
+// feature_set_expression; and the Feature tree's edits, feature_delete, feature_move, feature_suppress,
+// feature_rename and feature_rollback, the history bar. history_silent_forms() binds them to their tool blocks, and run_design_tool() (DesignTools.cpp) runs
 // them behind the Design commands' gate.
 
 #include "slic3r/GUI/Mcp/Tools/DesignCommon.hpp"
@@ -341,6 +341,40 @@ json feature_card(const CadFeature& f)
     case T::SurfaceFill:
         ref("sketch_ref", f.sketch_ref);
         break;
+    case T::SmRule:
+        num("sm_thickness", f.sm_thickness, 0.001, 1000);
+        num("sm_radius", f.sm_radius, -1, 1000);
+        num("sm_k", f.sm_k, 0, 1);
+        num("sm_gap", f.sm_gap, 0, 100);
+        break;
+    case T::SmBase:
+        edit("flip", f.flip);
+        ref("sketch_ref", f.sketch_ref);
+        break;
+    case T::SmEdgeFlange:
+        num("distance", f.distance, 0.001, 100000);
+        num("sm_angle", f.sm_angle, 0.001, 170);
+        edit("flip", f.flip);
+        ref("edges", f.dressup_edge_ids());
+        ref("target_body", f.target_body);
+        break;
+    case T::SmContourFlange:
+        num("distance", f.distance, 0.001, 100000);
+        edit("flip", f.flip);
+        ref("sketch_ref", f.sketch_ref);
+        break;
+    case T::SmHem:
+        num("distance", f.distance, 0.001, 100000);
+        ref("edges", f.dressup_edge_ids());
+        ref("target_body", f.target_body);
+        break;
+    case T::SmUnfold:
+        ref("target_body", f.target_body);
+        break;
+    case T::SmRefold:
+        show("sm_ref", f.sm_ref);
+        ref("target_body", f.target_body);
+        break;
     case T::Import:
         break;
     }
@@ -551,7 +585,8 @@ json action_feature_set_expression(DesignPanel* panel, const json& params)
     const int    fi  = feature_arg(params, doc);
     if (!params.contains("field")) throw std::runtime_error("feature_set_expression needs 'field' name");
     if (!params.contains("expr"))  throw std::runtime_error("feature_set_expression needs 'expr' string");
-    const std::string field = params["field"].get<std::string>();
+    // A dimension named with sketch_name_dimension is written as the binding holds it, "dim:<index>".
+    const std::string field = cad_dimension_field(doc.features[fi], params["field"].get<std::string>());
     const std::string expr  = params["expr"].get<std::string>();
     // A name the evaluator does not know would fail every later rebuild; the binding row refuses it too.
     if (!CadDocument::is_bindable_field(field))
@@ -603,6 +638,17 @@ std::string name_arg(const json& params)
     return name;
 }
 
+int cad_rollback_index(const CadDocument& doc, const nlohmann::json& params)
+{
+    const json v = param(params, "index");
+    if (!v.is_number_integer())
+        throw std::runtime_error("feature_rollback needs 'index' (-1 is the whole history)");
+    const int index = v.get<int>();
+    if (index < -1 || index >= int(doc.features.size()))
+        throw std::runtime_error("index out of range");
+    return index;
+}
+
 namespace {
 
 // ---- The Feature tree's edits -------------------------------------------------------------------
@@ -651,6 +697,25 @@ json action_feature_rename(DesignPanel* panel, const json& params)
     const bool         changed = doc.features[fi].name != name;
     panel->rename_feature(fi, name);
     return json{{"ok", true}, {"feature", fi}, {"name", name}, {"changed", changed}, {"undo_depth", doc.undo_depth()}};
+}
+
+// The history bar: one undo step to the feature `index` stands at, or back to the whole history with -1.
+json action_feature_rollback(DesignPanel* panel, const json& params)
+{
+    CadDocument& doc   = panel->mcp_doc();
+    const int    index = cad_rollback_index(doc, params);
+    const bool   changed = doc.set_rollback(index);
+    if (changed) {
+        const bool ok = doc.recompute();
+        if (!ok) {
+            const std::string why = doc.error;
+            doc.rollback();
+            panel->mcp_after_change(false);
+            throw std::runtime_error(why);
+        }
+        panel->mcp_after_change();
+    }
+    return json{{"rollback_index", doc.rollback_index}, {"changed", changed}, {"bodies", int(doc.bodies.size())}};
 }
 
 } // namespace
@@ -1033,7 +1098,7 @@ void apply_model_refs(CadFeature& g, const json& refs, const RefReader& r)
         g.revolve_axis_entity = e;
     }
     if (given("sweep_path_ref")) {
-        g.sweep_path_ref = r.earlier("sweep_path_ref", refs["sweep_path_ref"], {T::Sketch, T::Helix}, "a Sketch or a Helix");
+        g.sweep_path_ref = r.earlier("sweep_path_ref", refs["sweep_path_ref"], {T::Sketch, T::Sketch3D, T::Helix}, "a Sketch or a Helix");
         if (g.sweep_path_ref == g.sketch_ref) throw std::runtime_error("sweep_path_ref cannot be the profile sketch itself");
     }
     if (given("loft_profile_refs")) {
@@ -1154,6 +1219,7 @@ void history_silent_forms(std::vector<SilentForm>& forms)
         {"feature_move",                 action_feature_move},
         {"feature_suppress",             action_feature_suppress},
         {"feature_rename",               action_feature_rename},
+        {"feature_rollback",             action_feature_rollback},
     });
 }
 

@@ -276,7 +276,7 @@ const std::map<std::string, ParameterClass>& classes_by_name()
         {"target", source({"widget_list"})},
         // The Design document: features, bodies, their faces and edges, and a sketch's entities.
         {"body", design}, {"source_body", design}, {"face_body", design}, {"feature", design}, {"before", design},
-        {"sketch", design}, {"profiles", design}, {"cs_a", design}, {"cs_b", design}, {"plane_a", design},
+        {"sketch", design}, {"unfold", design}, {"profiles", design}, {"cs_a", design}, {"cs_b", design}, {"plane_a", design},
         {"plane_b", design}, {"reference", design}, {"base", design},
         {"generation", source({"design_describe", "body_describe"})}, {"plane", source({"design_describe", "body_describe"})},
         {"face", geometry}, {"faces", geometry}, {"face_a", geometry}, {"face_b", geometry}, {"edge", geometry},
@@ -291,6 +291,7 @@ const std::map<std::string, ParameterClass>& classes_by_name()
         {"modifiers", kDescribed}, {"tab", kDescribed}, {"group", kDescribed},
         // Free: the caller's own numbers, points, text, paths, names and shapes.
         {"accelerations", kFree}, {"across_flats", kFree}, {"angle", kFree}, {"angle_deg", kFree}, {"at", kFree},
+        {"bend_radius", kFree}, {"hem_gap", kFree}, {"k_factor", kFree}, {"overhang_angle", kFree},
         {"axis_a", kFree}, {"axis_b", kFree}, {"axis_x", kFree}, {"axis_y", kFree}, {"axis_z", kFree}, {"c0", kFree},
         {"c1", kFree}, {"cbore_depth", kFree}, {"cbore_diameter", kFree}, {"center", kFree}, {"code", kFree},
         {"color", kFree}, {"colour", kFree}, {"corner", kFree}, {"count", kFree}, {"crf", kFree},
