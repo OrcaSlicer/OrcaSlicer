@@ -411,7 +411,12 @@ public:
 protected:
     class GCodeOutputStream {
     public:
-        GCodeOutputStream(FILE *f, GCodeProcessor &processor) : f(f), m_processor(processor) {}
+        GCodeOutputStream(FILE *f, GCodeProcessor &processor) : f(f), m_processor(processor) {
+            if (f != nullptr) {
+                m_io_buf.resize(1024 * 1024);
+                std::setvbuf(f, m_io_buf.data(), _IOFBF, m_io_buf.size());
+            }
+        }
         ~GCodeOutputStream() { this->close(); }
 
         bool is_open() const { return f; }
@@ -423,7 +428,7 @@ protected:
         void close();
 
         // Write a string into a file.
-        void write(const std::string& what) { this->write(what.c_str()); }
+        void write(const std::string& what);
         void write(const char* what);
 
         // Write a string into a file.
@@ -438,6 +443,7 @@ protected:
         FILE *f = nullptr;
         GCodeProcessor &m_processor;
         int m_write_errno = 0;
+        std::vector<char> m_io_buf;
     };
 
     // Virtual hooks for belt printer subclass (BeltGCode).

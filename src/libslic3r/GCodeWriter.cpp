@@ -35,10 +35,6 @@
 #include <math.h>
 #include <memory>
 
-#ifdef __APPLE__
-    #include <boost/spirit/include/karma.hpp>
-#endif
-
 #define FLAVOR_IS(val) this->config.gcode_flavor == val
 #define FLAVOR_IS_NOT(val) this->config.gcode_flavor != val
 
@@ -1690,45 +1686,76 @@ bool GCodeWriter::need_toolchange(unsigned int filament_id)const
 void GCodeFormatter::emit_axis(const char axis, const double v, size_t digits) {
     assert(digits <= 9);
     static constexpr const std::array<int, 10> pow_10{1, 10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000, 1000000000};
-    *ptr_err.ptr++ = ' '; *ptr_err.ptr++ = axis;
+    static constexpr const char digits2[201] =
+        "0001020304050607080910111213141516171819"
+        "2021222324252627282930313233343536373839"
+        "4041424344454647484950515253545556575859"
+        "6061626364656667686970717273747576777879"
+        "8081828384858687888990919293949596979899";
 
-    char *base_ptr = this->ptr_err.ptr;
-    auto  v_int    = int64_t(std::round(v * pow_10[digits]));
-    // Older stdlib on macOS doesn't support std::from_chars at all, so it is used boost::spirit::karma::generate instead of it.
-    // That is a little bit slower than std::to_chars but not much.
-#ifdef __APPLE__
-    boost::spirit::karma::generate(this->ptr_err.ptr, boost::spirit::karma::int_generator<int64_t>(), v_int);
-#else
-    // this->buf_end minus 1 because we need space for adding the extra decimal point.
-    this->ptr_err = std::to_chars(this->ptr_err.ptr, this->buf_end - 1, v_int);
-#endif
-    size_t writen_digits = (this->ptr_err.ptr - base_ptr) - (v_int < 0 ? 1 : 0);
-    if (writen_digits < digits) {
-        // Number is smaller than 10^digits, so that we will pad it with zeros.
-        size_t remaining_digits = digits - writen_digits;
-        // Move all newly inserted chars by remaining_digits to allocate space for padding with zeros.
-        for (char *from_ptr = this->ptr_err.ptr - 1, *to_ptr = from_ptr + remaining_digits; from_ptr >= this->ptr_err.ptr - writen_digits; --to_ptr, --from_ptr)
-            *to_ptr = *from_ptr;
+    char *p = this->ptr_err.ptr;
+    *p++ = ' ';
+    *p++ = axis;
 
-        memset(this->ptr_err.ptr - writen_digits, '0', remaining_digits);
-        this->ptr_err.ptr += remaining_digits;
+    const int64_t v_int = int64_t(std::round(v * pow_10[digits]));
+    if (v_int == 0) {
+        *p++ = '0';
+        this->ptr_err.ptr = p;
+        return;
     }
 
-    // Move all newly inserted chars by one to allocate space for a decimal point.
-    for (char *to_ptr = this->ptr_err.ptr, *from_ptr = to_ptr - 1; from_ptr >= this->ptr_err.ptr - digits; --to_ptr, --from_ptr)
-        *to_ptr = *from_ptr;
-
-    *(this->ptr_err.ptr - digits) = '.';
-    for (size_t i = 0; i < digits; ++i) {
-        if (*this->ptr_err.ptr != '0')
-            break;
-        this->ptr_err.ptr--;
+    uint64_t uv;
+    if (v_int < 0) {
+        *p++ = '-';
+        uv = uint64_t(-(v_int + 1)) + 1;
+    } else {
+        uv = uint64_t(v_int);
     }
-    if (*this->ptr_err.ptr == '.')
-        this->ptr_err.ptr--;
-    if ((this->ptr_err.ptr + 1) == base_ptr || *this->ptr_err.ptr == '-')
-        *(++this->ptr_err.ptr) = '0';
-    this->ptr_err.ptr++;
+
+    const uint64_t scale = uint64_t(pow_10[digits]);
+    const uint64_t ipart = (digits == 0) ? uv : (uv / scale);
+    const uint64_t fpart = (digits == 0) ? 0  : (uv % scale);
+
+    if (ipart > 0) {
+        char tmp[24];
+        char *t = tmp + sizeof(tmp);
+        uint64_t n = ipart;
+        while (n >= 100) {
+            const uint64_t q = n / 100;
+            const size_t r = size_t(n - q * 100) * 2;
+            n = q;
+            *--t = digits2[r + 1];
+            *--t = digits2[r];
+        }
+        if (n >= 10) {
+            const size_t r = size_t(n) * 2;
+            *--t = digits2[r + 1];
+            *--t = digits2[r];
+        } else {
+            *--t = char('0' + n);
+        }
+        const size_t len = size_t((tmp + sizeof(tmp)) - t);
+        std::memcpy(p, t, len);
+        p += len;
+    }
+
+    if (fpart > 0) {
+        *p++ = '.';
+        // Write `digits` fractional digits, then strip trailing zeros without shifting characters.
+        char *fend = p + digits;
+        char *ft = fend;
+        uint64_t fn = fpart;
+        for (size_t i = 0; i < digits; ++i) {
+            const uint64_t q = fn / 10;
+            *--ft = char('0' + (fn - q * 10));
+            fn = q;
+        }
+        while (fend > p && fend[-1] == '0')
+            --fend;
+        p = fend;
+    }
+
+    this->ptr_err.ptr = p;
 
 #if 0 // #ifndef NDEBUG
     {
