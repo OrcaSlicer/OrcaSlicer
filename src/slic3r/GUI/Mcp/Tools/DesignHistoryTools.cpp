@@ -1,6 +1,6 @@
 // The place Design, its History heading: feature_describe and feature_edit, a feature as its card shows and edits it;
-// feature_set_expression; and the Feature tree's edits, feature_delete, feature_move, feature_suppress and
-// feature_rename. history_silent_forms() binds them to their tool blocks, and run_design_tool() (DesignTools.cpp) runs
+// feature_set_expression; and the Feature tree's edits, feature_delete, feature_move, feature_suppress,
+// feature_rename and feature_rollback, the history bar. history_silent_forms() binds them to their tool blocks, and run_design_tool() (DesignTools.cpp) runs
 // them behind the Design commands' gate.
 
 #include "slic3r/GUI/Mcp/Tools/DesignCommon.hpp"
@@ -638,6 +638,17 @@ std::string name_arg(const json& params)
     return name;
 }
 
+int cad_rollback_index(const CadDocument& doc, const nlohmann::json& params)
+{
+    const json v = param(params, "index");
+    if (!v.is_number_integer())
+        throw std::runtime_error("feature_rollback needs 'index' (-1 is the whole history)");
+    const int index = v.get<int>();
+    if (index < -1 || index >= int(doc.features.size()))
+        throw std::runtime_error("index out of range");
+    return index;
+}
+
 namespace {
 
 // ---- The Feature tree's edits -------------------------------------------------------------------
@@ -686,6 +697,25 @@ json action_feature_rename(DesignPanel* panel, const json& params)
     const bool         changed = doc.features[fi].name != name;
     panel->rename_feature(fi, name);
     return json{{"ok", true}, {"feature", fi}, {"name", name}, {"changed", changed}, {"undo_depth", doc.undo_depth()}};
+}
+
+// The history bar: one undo step to the feature `index` stands at, or back to the whole history with -1.
+json action_feature_rollback(DesignPanel* panel, const json& params)
+{
+    CadDocument& doc   = panel->mcp_doc();
+    const int    index = cad_rollback_index(doc, params);
+    const bool   changed = doc.set_rollback(index);
+    if (changed) {
+        const bool ok = doc.recompute();
+        if (!ok) {
+            const std::string why = doc.error;
+            doc.rollback();
+            panel->mcp_after_change(false);
+            throw std::runtime_error(why);
+        }
+        panel->mcp_after_change();
+    }
+    return json{{"rollback_index", doc.rollback_index}, {"changed", changed}, {"bodies", int(doc.bodies.size())}};
 }
 
 } // namespace
@@ -1189,6 +1219,7 @@ void history_silent_forms(std::vector<SilentForm>& forms)
         {"feature_move",                 action_feature_move},
         {"feature_suppress",             action_feature_suppress},
         {"feature_rename",               action_feature_rename},
+        {"feature_rollback",             action_feature_rollback},
     });
 }
 

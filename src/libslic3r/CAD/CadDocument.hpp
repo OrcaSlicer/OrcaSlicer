@@ -1093,6 +1093,10 @@ public:
     // body) is derived by recompute(), snapshotting `features` alone is a complete,
     // exact history; one checkpoint == one Ctrl+Z step.
     void checkpoint();   // snapshot `features` for undo + invalidate redo
+    // Move the history bar as one undo step: features after `index` stay listed and are not built; -1, or the last
+    // feature, is the whole history. undo()/redo()/rollback() of that step put the bar back. False, with no step
+    // taken, when the bar is already there. `index` is -1 or a feature index. Does not recompute.
+    bool set_rollback(int index);
     // Drop the most recent checkpoint and put back the redo branch it cleared. For a mutation
     // that took a checkpoint, then failed and restored the pre-mutation state itself (the
     // constraint paths reject an over-constrained addition this way, and the feature-tree edits
@@ -1227,6 +1231,7 @@ private:
     struct Snapshot {
         std::vector<CadFeature>            features;
         std::map<std::string, std::string> variables;
+        std::optional<int>                 bar{};   // a set_rollback() step's: where the history bar stood
     };
     std::vector<Snapshot> m_undo;
     std::vector<Snapshot> m_redo;

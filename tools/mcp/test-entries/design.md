@@ -316,7 +316,7 @@ off when an `app_state` or screenshot probe raises, or when the build is seen ne
 
 That every example `tool_describe {tool}` documents for the Design commands, which `tool_list {group: "Design"}` lists,
 and for `undo` and `redo`, still runs as written. Two checks hold the part to its inputs: `tool_list {group: "Design"}`
-lists 98 commands, and at least one example of `solid_extrude` ran. Each example runs on a fresh empty design, with `from_call` arguments filled from earlier results.
+lists 99 commands, and at least one example of `solid_extrude` ran. Each example runs on a fresh empty design, with `from_call` arguments filled from earlier results.
 
 Its start: before each example, what `start()` closes is closed as between parts (`checks.close_open()`), and
 `design_new` discards the rest. Two examples send bodies to the plate with `design_commit_to_plate`, which places them on
@@ -544,6 +544,26 @@ screenshots unchecked, slow_build has no time bound, and the examples only run.
 **Not checked:** angle, radius and diameter dimensions; naming a dimension of the open sketch (committed sketches only).
 
 **Strength:** Strong: the binding is shown to drive geometry, by volume.
+
+## `test_cad_rollback`
+`test_cad_rollback.py` · Python
+
+**Tests:** `feature_rollback`, the history bar: features after it are not built, all stay listed, it is one undo step and it survives a save.
+
+**Starts from:** `start(client)` on the Generic Klipper Printer, `reset_switches()`, `exact_numbers`, `project_new`, `design_new`; features 0 sketch (a 20 x 20 rectangle centred at sketch (0, 0) on XY), 1 extrude 10, 2 `solid_hole` of diameter 5, through, at the middle of the plate.
+
+**Leaves:** `rollback.3mf` in a temporary folder.
+
+**Decides by:** Exits 1 when any check fails. Volume ± 1e-3. `design_describe` reports the bar as `rollback_index`.
+- Fixture: volume 3803.6505 (4000 - pi 6.25 10), `rollback_index` -1.
+- `index: 1`: reply rollback_index 1, changed true; volume 4000, `design_describe` lists 3 features, `undo_depth` up 1. Again `index: 1`: changed false, `undo_depth` unchanged. `index: 0`: no body, 3 features.
+- `undo` (history design) puts the bar back at 1 (volume 4000), another at -1 (3803.6505); `redo` twice goes to 1 and to 0. `index: -1`: 3803.6505. `index: 2`, the last feature: `rollback_index` -1.
+- file: `index: 1`, save, `project_new`, open: volume 4000, 3 features, `rollback_index` 1; `index: -1`: 3803.6505.
+- Refused with error code `invalid_argument`: `index: 3` ("index out of range"), `index: -2` (refused by the schema's minimum, any words); volume, features and `undo_depth` as before.
+
+**Not checked:** a feature added while rolled back.
+
+**Strength:** Strong.
 
 ## `test_cad_commands`
 `test_cad_commands.py` · Python

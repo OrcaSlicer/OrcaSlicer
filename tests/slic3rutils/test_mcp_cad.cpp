@@ -379,7 +379,7 @@ TEST_CASE("every block has a silent function and every silent function a block",
         CHECK(functions.insert(id).second);
         CHECK(run != nullptr);
     }
-    CHECK(blocks.size() == 93);
+    CHECK(blocks.size() == 94);
     CHECK(blocks == functions);
 }
 
@@ -397,7 +397,7 @@ TEST_CASE("a row with no slot has no menu item", "[Mcp][CAD]")
         CHECK(t.action == nullptr);
         CHECK(t.doc != nullptr);
     }
-    CHECK(commands_only == 37);
+    CHECK(commands_only == 38);
 }
 
 TEST_CASE("the Design table names the row and the family submenu each verb sits in", "[Mcp][CAD]")
@@ -1675,7 +1675,7 @@ TEST_CASE("the Design commands are the design's, under its headings", "[Mcp][CAD
         {"Inspect", {"design_measure", "design_interference", "body_describe", "body_mass_properties", "design_print_check", "body_section", "body_compare"}},
         {"Bodies", {"body_transform", "body_set", "body_delete", "body_place"}},
         {"History",
-         {"feature_describe", "feature_edit", "feature_set_expression", "feature_suppress", "feature_move", "feature_rename",
+         {"feature_describe", "feature_edit", "feature_set_expression", "feature_suppress", "feature_rollback", "feature_move", "feature_rename",
           "feature_delete"}},
         {"Menu items",
          {"design_rename_selected", "design_zoom_to_selection", "sketch_polygon_inscribed", "sketch_polygon_circumscribed",
@@ -1977,7 +1977,7 @@ TEST_CASE("every example passes its command's schema", "[Mcp][CAD]")
     // filament_install and filament_uninstall, Part 5c's preferences_set, Part 5d's plugin_list, plugin_enable,
     // plugin_reload and plugin_uninstall, the seven gizmo commands, and the six printing commands (print_start,
     // printer_test_host, printer_status, print_pause, print_resume and print_stop).
-    CHECK(described == 126);
+    CHECK(described == 127);
 }
 
 TEST_CASE("an example's argument goes by a name its command takes", "[Mcp][CAD]")
@@ -6531,4 +6531,61 @@ TEST_CASE("sketch_name_dimension names a dimension, and dim:<name> binds it", "[
 
     GUI::Mcp::cad_name_dimension(doc, {{"sketch", sk}, {"index", 0}, {"name", ""}})();
     CHECK(doc.features[sk].dim_names.empty());
+}
+
+TEST_CASE("feature_rollback moves the history bar as one undo step", "[Mcp][CAD]")
+{
+    CadDocument doc;
+    doc.add_extrude(doc.add_sketch(SketchShape::Rectangle, SketchPlane::XY(), 20, 20, 0, "Sketch"), 10.0, false, BooleanMode::New, "Extrude");
+    doc.add_hole(5.0, 10.0, true, 0.0, 0.0, SketchPlane::XY(), "Hole");
+    REQUIRE(doc.recompute());
+    const double full = 3803.6505;
+    REQUIRE_THAT(doc.body_mass_properties(0).volume, WithinAbs(full, 1e-3));
+    const size_t depth = doc.undo_depth();
+    auto move = [&](int index) {
+        doc.set_rollback(GUI::Mcp::cad_rollback_index(doc, {{"index", index}}));
+        REQUIRE(doc.recompute());
+    };
+
+    move(1);
+    CHECK(doc.rollback_index == 1);
+    CHECK(doc.features.size() == 3);
+    CHECK(doc.undo_depth() == depth + 1);
+    CHECK_THAT(doc.body_mass_properties(0).volume, WithinAbs(4000.0, 1e-3));
+    move(0);
+    CHECK(doc.bodies.empty());
+    CHECK(doc.undo_depth() == depth + 2);
+    move(0);   // already there: no step
+    CHECK(doc.undo_depth() == depth + 2);
+
+    REQUIRE(doc.undo());   // back to the bar after the extrude, not to the whole history
+    CHECK(doc.rollback_index == 1);
+    CHECK_THAT(doc.body_mass_properties(0).volume, WithinAbs(4000.0, 1e-3));
+    REQUIRE(doc.undo());
+    CHECK(doc.rollback_index == -1);
+    CHECK_THAT(doc.body_mass_properties(0).volume, WithinAbs(full, 1e-3));
+    REQUIRE(doc.redo());
+    CHECK(doc.rollback_index == 1);
+    CHECK_THAT(doc.body_mass_properties(0).volume, WithinAbs(4000.0, 1e-3));
+    REQUIRE(doc.redo());
+    CHECK(doc.rollback_index == 0);
+    CHECK(doc.bodies.empty());
+
+    move(2);   // the last feature: the whole history
+    CHECK(doc.rollback_index == -1);
+    CHECK_THAT(doc.body_mass_properties(0).volume, WithinAbs(full, 1e-3));
+
+    // An ordinary step undoes as before: to the whole history.
+    move(1);
+    doc.checkpoint();
+    doc.features[1].distance = 20.0;
+    REQUIRE(doc.recompute());
+    REQUIRE(doc.undo());
+    CHECK(doc.rollback_index == -1);
+
+    for (const json& bad : {json{{"index", 3}}, json{{"index", -2}}, json{{"index", "0"}}, json::object()}) {
+        INFO(bad.dump());
+        CHECK(failure_code([&] { GUI::Mcp::cad_rollback_index(doc, bad); }) == "invalid_argument");
+    }
+    CHECK_THAT(failure([&] { GUI::Mcp::cad_rollback_index(doc, {{"index", 3}}); }), ContainsSubstring("index out of range"));
 }

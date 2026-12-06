@@ -427,6 +427,10 @@ stale id still names a real face or edge, so the replies carry the model's `gene
 passes ids with the `generation` they were read at is refused (`stale_ids`) once the model has moved
 on, rather than acting on another face or edge.
 
+`feature_rollback` moves the history bar as one undo step (`CadDocument::set_rollback()`), so undo puts the bar
+back; dragging the bar in the Feature tree takes no step. `design_describe` reports it as `rollback_index`, and
+`sketch_curve_3d` takes world coordinates, not offsets from the modeling origin.
+
 The commands add features through the kernel calls the cards use, named as the cards name them,
 one checkpoint per call. A rebuild that fails is taken back with `CadDocument::rollback()`, which
 leaves nothing to redo, and the status line says "Edit rejected" as it does for a refused GUI

@@ -2,7 +2,7 @@
  "commands": [
   {
    "completion": "immediate",
-   "description": "The commands the tool list does not show, each with what it does: the Design tab's (group Design, with the CAD feature on, each under its heading), the menu items that take no arguments (in their places' groups), and the operations plugins offer (group Plugins, `plugin.<plugin>.<name>`). The reply says how to read a command's manual and how to run one. `group` keeps one group's; one whose commands the tool list all shows gives none and a note. The Design tab's CAD commands (sketches, solid and surface features, bodies, measurements) follow by heading; `tool_list {group: \"Design\"}` says what each does and `tool_describe {tool}` gives one's manual. One whose schema has `silent` does what its menu item does when called with no arguments, unless `silent` is true. Document: `design_sheet_rule`, `design_describe`, `design_import_step`, `design_import_mesh`, `design_set_variable`, `design_commit_to_plate`, `design_new`, `design_export_step`, `design_select`, `design_confirm_tool`, `design_cancel_tool`. Sketch: `sketch_create`, `sketch_curve_3d`, `sketch_project`, `sketch_text`, `sketch_insert_svg`, `sketch_offset`, `sketch_trim`, `sketch_fillet`, `sketch_chamfer`, `sketch_mirror`, `sketch_dimension`, `sketch_constrain`, `sketch_toggle_construction`, `sketch_extend`, `sketch_delete`, `sketch_describe`, `sketch_validate`, `sketch_list_constraints`, `sketch_name_dimension`, `sketch_blend_curve`, `sketch_finish`, `sketch_cancel`, `sketch_edit`, `sketch_draw`, `sketch_select`, `sketch_repair`, `sketch_set_value`, `sketch_transform`, `sketch_pattern`, `sketch_delete_constraint`. Solid: `solid_extrude`, `solid_revolve`, `solid_sweep`, `solid_loft`, `solid_thicken`, `solid_rib`, `solid_boolean`, `solid_hole`, `solid_thread`, `solid_shell`, `solid_split`, `solid_fillet`, `solid_chamfer`, `solid_draft`, `solid_pattern`, `solid_mirror`, `solid_align`, `solid_delete_face`, `solid_sheet_base`, `solid_sheet_flange`, `solid_sheet_contour`, `solid_sheet_hem`, `solid_sheet_unfold`, `solid_sheet_refold`, `solid_list_align_types`. Surface: `surface_extrude`, `surface_revolve`, `surface_loft`, `surface_patch`, `surface_offset`. Construct: `construct_plane`, `construct_axis`, `construct_coordinate_system`, `construct_helix`. Inspect: `design_measure`, `body_mass_properties`, `design_print_check`, `design_interference`, `body_describe`, `body_section`, `body_compare`. Bodies: `body_transform`, `body_delete`, `body_set`, `body_place`. History: `feature_edit`, `feature_delete`, `feature_describe`, `feature_set_expression`, `feature_move`, `feature_suppress`, `feature_rename`. Menu items, which take no arguments and do what their item of the right-click menu does: `design_toggle_dimensions`, `design_rename_selected`, `design_zoom_to_selection`, `sketch_polygon_inscribed`, `sketch_polygon_circumscribed`, `sketch_constrain_selected`, `sketch_include`, `sketch_split`, `sketch_constrain_horizontal`, `sketch_constrain_vertical`, `sketch_constrain_parallel`, `sketch_constrain_perpendicular`, `sketch_constrain_coincident`, `sketch_constrain_equal_length`, `sketch_constrain_equal_radius`, `sketch_constrain_collinear`, `sketch_constrain_concentric`, `sketch_constrain_tangent`, `sketch_constrain_midpoint`, `sketch_constrain_symmetric`, `sketch_constrain_symmetric_about_y`, `sketch_constrain_symmetric_about_x`, `sketch_constrain_angle`, `sketch_constrain_radius`, `sketch_constrain_diameter`, `sketch_constrain_fix`, `sketch_constrain_distance_x`, `sketch_constrain_distance_y`, `sketch_dimension_names`, `sketch_grid_magnet`.",
+   "description": "The commands the tool list does not show, each with what it does: the Design tab's (group Design, with the CAD feature on, each under its heading), the menu items that take no arguments (in their places' groups), and the operations plugins offer (group Plugins, `plugin.<plugin>.<name>`). The reply says how to read a command's manual and how to run one. `group` keeps one group's; one whose commands the tool list all shows gives none and a note. The Design tab's CAD commands (sketches, solid and surface features, bodies, measurements) follow by heading; `tool_list {group: \"Design\"}` says what each does and `tool_describe {tool}` gives one's manual. One whose schema has `silent` does what its menu item does when called with no arguments, unless `silent` is true. Document: `design_sheet_rule`, `design_describe`, `design_import_step`, `design_import_mesh`, `design_set_variable`, `design_commit_to_plate`, `design_new`, `design_export_step`, `design_select`, `design_confirm_tool`, `design_cancel_tool`. Sketch: `sketch_create`, `sketch_curve_3d`, `sketch_project`, `sketch_text`, `sketch_insert_svg`, `sketch_offset`, `sketch_trim`, `sketch_fillet`, `sketch_chamfer`, `sketch_mirror`, `sketch_dimension`, `sketch_constrain`, `sketch_toggle_construction`, `sketch_extend`, `sketch_delete`, `sketch_describe`, `sketch_validate`, `sketch_list_constraints`, `sketch_name_dimension`, `sketch_blend_curve`, `sketch_finish`, `sketch_cancel`, `sketch_edit`, `sketch_draw`, `sketch_select`, `sketch_repair`, `sketch_set_value`, `sketch_transform`, `sketch_pattern`, `sketch_delete_constraint`. Solid: `solid_extrude`, `solid_revolve`, `solid_sweep`, `solid_loft`, `solid_thicken`, `solid_rib`, `solid_boolean`, `solid_hole`, `solid_thread`, `solid_shell`, `solid_split`, `solid_fillet`, `solid_chamfer`, `solid_draft`, `solid_pattern`, `solid_mirror`, `solid_align`, `solid_delete_face`, `solid_sheet_base`, `solid_sheet_flange`, `solid_sheet_contour`, `solid_sheet_hem`, `solid_sheet_unfold`, `solid_sheet_refold`, `solid_list_align_types`. Surface: `surface_extrude`, `surface_revolve`, `surface_loft`, `surface_patch`, `surface_offset`. Construct: `construct_plane`, `construct_axis`, `construct_coordinate_system`, `construct_helix`. Inspect: `design_measure`, `body_mass_properties`, `design_print_check`, `design_interference`, `body_describe`, `body_section`, `body_compare`. Bodies: `body_transform`, `body_delete`, `body_set`, `body_place`. History: `feature_edit`, `feature_delete`, `feature_describe`, `feature_set_expression`, `feature_move`, `feature_suppress`, `feature_rollback`, `feature_rename`. Menu items, which take no arguments and do what their item of the right-click menu does: `design_toggle_dimensions`, `design_rename_selected`, `design_zoom_to_selection`, `sketch_polygon_inscribed`, `sketch_polygon_circumscribed`, `sketch_constrain_selected`, `sketch_include`, `sketch_split`, `sketch_constrain_horizontal`, `sketch_constrain_vertical`, `sketch_constrain_parallel`, `sketch_constrain_perpendicular`, `sketch_constrain_coincident`, `sketch_constrain_equal_length`, `sketch_constrain_equal_radius`, `sketch_constrain_collinear`, `sketch_constrain_concentric`, `sketch_constrain_tangent`, `sketch_constrain_midpoint`, `sketch_constrain_symmetric`, `sketch_constrain_symmetric_about_y`, `sketch_constrain_symmetric_about_x`, `sketch_constrain_angle`, `sketch_constrain_radius`, `sketch_constrain_diameter`, `sketch_constrain_fix`, `sketch_constrain_distance_x`, `sketch_constrain_distance_y`, `sketch_dimension_names`, `sketch_grid_magnet`.",
    "destructive": false,
    "group": "Tools and actions",
    "guard": "inspect",
@@ -8493,7 +8493,7 @@
   },
   {
    "completion": "immediate",
-   "description": "The Design document: features, variables with their values, bodies, undo_depth / redo_depth and generation. A feature's bound lists the fields an expression drives; a body gives bbox, where the model has it, source_feature, visible, color, moved, and placement: where the body stands for Commit to Plate and Export STEP (body_place, the Move gizmo, Place on Face), null where the model has it, else three rows of four numbers, the rotation and the translation in mm, in the world frame. commit_mode is the Commit button's mode, assembly or bodies, which design_commit_to_plate uses when given none. selection is what the right-click menu would be built for: its kind, the selection_kind a tool's opening reply gives, and its id (none, face_planar, body_solid, sk_line and the like). picked_plane is the reference plane picked in the view (XY, XZ, YZ), which the next Sketch opens on, and feature_row the selected row of the Feature list, a feature index; each is null when there is none.",
+   "description": "The Design document: features, variables with their values, bodies, undo_depth / redo_depth and generation. A feature's bound lists the fields an expression drives; a body gives bbox, where the model has it, source_feature, visible, color, moved, and placement: where the body stands for Commit to Plate and Export STEP (body_place, the Move gizmo, Place on Face), null where the model has it, else three rows of four numbers, the rotation and the translation in mm, in the world frame. commit_mode is the Commit button's mode, assembly or bodies, which design_commit_to_plate uses when given none. selection is what the right-click menu would be built for: its kind, the selection_kind a tool's opening reply gives, and its id (none, face_planar, body_solid, sk_line and the like). picked_plane is the reference plane picked in the view (XY, XZ, YZ), which the next Sketch opens on, and feature_row the selected row of the Feature list, a feature index; each is null when there is none. rollback_index is where the history bar stands (feature_rollback): the last feature built, or -1 for the whole history.",
    "destructive": false,
    "examples": [
     {
@@ -20211,6 +20211,68 @@
    "operations": [],
    "read_only": false,
    "title": "Feature suppress"
+  },
+  {
+   "completion": "immediate",
+   "description": "Move the history bar: features after it stay listed but are not built, as dragging the bar in the Feature tree. index keeps features 0 to index; -1, or the last feature's index, builds the whole history. design_describe reports it as rollback_index. One undo step, none when the bar is already there; undo puts the bar back. Reply: rollback_index, changed, bodies.",
+   "destructive": false,
+   "examples": [
+    {
+     "calls": [
+      {
+       "args": {
+        "distance": 5,
+        "height": 20,
+        "width": 20
+       },
+       "tool": "solid_extrude"
+      },
+      {
+       "args": {
+        "index": 0
+       },
+       "tool": "feature_rollback"
+      },
+      {
+       "args": {
+        "index": -1
+       },
+       "tool": "feature_rollback"
+      }
+     ],
+     "title": "A plate rolled back to its sketch-less start and forward again"
+    }
+   ],
+   "group": "Design",
+   "guard": "mutate",
+   "has_own_action": false,
+   "heading": "History",
+   "idempotent": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+     "generation": {
+      "description": "The generation (design_describe, body_describe) the face and edge ids this call passes were read at. Ids expire when a feature rebuilds the model, and a stale id still names a real face or edge: with the generation, a call whose ids were read before the model changed is refused.",
+      "minimum": 0,
+      "type": "integer"
+     },
+     "index": {
+      "description": "the last feature built (design_describe), or -1",
+      "minimum": -1,
+      "type": "integer"
+     }
+    },
+    "required": [
+     "index"
+    ],
+    "type": "object"
+   },
+   "key": "feature_rollback",
+   "listed": false,
+   "open_world": false,
+   "operations": [],
+   "read_only": false,
+   "title": "Feature rollback"
   },
   {
    "completion": "immediate",

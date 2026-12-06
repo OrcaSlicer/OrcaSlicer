@@ -2463,6 +2463,18 @@ void CadDocument::checkpoint()
         m_undo.erase(m_undo.begin());
 }
 
+bool CadDocument::set_rollback(int index)
+{
+    const int to = index >= int(features.size()) - 1 ? -1 : index;
+    if (to == rollback_index)
+        return false;
+    const int from = rollback_index;
+    checkpoint();
+    m_undo.back().bar = from;
+    rollback_index = m_bar = to;
+    return true;
+}
+
 void CadDocument::abandon_checkpoint()
 {
     if (m_undo.empty())
@@ -2476,8 +2488,10 @@ bool CadDocument::undo()
 {
     if (m_undo.empty())
         return false;
-    rollback_index = -1;
-    m_redo.push_back(Snapshot{std::move(features), std::move(variables)});   // current state becomes redoable
+    const std::optional<int> bar = m_undo.back().bar;
+    m_redo.push_back(Snapshot{std::move(features), std::move(variables),   // current state becomes redoable
+                              bar ? std::optional<int>(rollback_index) : std::nullopt});
+    rollback_index = bar.value_or(-1);
     features  = std::move(m_undo.back().features);
     variables = std::move(m_undo.back().variables);
     m_undo.pop_back();
@@ -2489,8 +2503,10 @@ bool CadDocument::redo()
 {
     if (m_redo.empty())
         return false;
-    rollback_index = -1;
-    m_undo.push_back(Snapshot{std::move(features), std::move(variables)});
+    const std::optional<int> bar = m_redo.back().bar;
+    m_undo.push_back(Snapshot{std::move(features), std::move(variables),
+                              bar ? std::optional<int>(rollback_index) : std::nullopt});
+    rollback_index = bar.value_or(-1);
     features  = std::move(m_redo.back().features);
     variables = std::move(m_redo.back().variables);
     m_redo.pop_back();
@@ -2504,6 +2520,7 @@ bool CadDocument::rollback()
         return false;
     features  = std::move(m_undo.back().features);
     variables = std::move(m_undo.back().variables);
+    rollback_index = m_undo.back().bar.value_or(rollback_index);
     m_undo.pop_back();
     m_redo = std::move(m_redo_at_checkpoint);
     m_redo_at_checkpoint.clear();

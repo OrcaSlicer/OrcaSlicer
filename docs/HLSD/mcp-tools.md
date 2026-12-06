@@ -1266,6 +1266,7 @@ every argument, its default and its range are in the command's schema.
 | `feature_edit` | Change a feature's fields and what it refers to, as its card's Confirm does when editing | `feature`, `fields`, `refs` |
 | `feature_set_expression` | Bind a feature's numeric field to an expression over the variables, or unbind it | `feature`, `field`, `expr` |
 | `feature_suppress` | Leave a feature out of the rebuild, or bring it back | `feature`, `suppressed` |
+| `feature_rollback` | Move the history bar: the features after it stay listed and are not built | `index`: a feature, or -1 for the whole history |
 | `feature_move` | Move a feature one place up or down the history | `feature`, `delta` |
 | `feature_rename` | Rename a feature | `feature`, `name` |
 | `feature_delete` | Delete a feature, with what is built on it | `feature` |
