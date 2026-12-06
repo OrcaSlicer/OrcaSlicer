@@ -2094,6 +2094,80 @@ TEST_CASE("Sequential printing publishes the nozzle group result", "[Print][Mult
     }
 }
 
+TEST_CASE("G-code brackets each printed scarf with endpoint tags", "[Print][Seam]")
+{
+    const bool scarf = GENERATE(false, true);
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "initial_layer_print_height", 0.2 },
+        { "layer_height",                0.2 },
+        { "wall_loops",                   1 },
+        { "seam_slope_type",              scarf ? "external" : "none" },
+        { "seam_slope_conditional",       false },
+        { "seam_slope_entire_loop",       false },
+        { "seam_slope_min_length",        10. },
+        { "seam_slope_start_height",     0. },
+        { "use_relative_e_distances",    true },
+    });
+    Print print;
+    Model model;
+    Slic3r::Test::init_print({ make_cube(20., 20., 1.) }, print, model, config);
+    GCodeProcessorResult sliced;
+    const std::string gcode = Slic3r::Test::gcode(print, &sliced);
+    REQUIRE(!gcode.empty());
+
+    int layer = 0;
+    int pairs = 0;
+    float z = 0.f;
+    bool active = false;
+    bool ramp = false;
+    GCodeReader reader;
+    reader.parse_buffer(gcode, [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        if (line.raw() == ";LAYER_CHANGE" || line.raw() == "; CHANGE_LAYER") {
+            CHECK_FALSE(active);
+            ++layer;
+        } else if (line.raw() == ";SCARF_SEAM_START") {
+            CHECK(layer > 1);
+            CHECK_FALSE(active);
+            active = true;
+            ramp = false;
+        } else if (line.raw() == ";SCARF_SEAM_END") {
+            CHECK(active);
+            CHECK(ramp);
+            active = false;
+            ++pairs;
+        }
+        if (line.cmd_is("G1") && line.has_z()) {
+            if (active && line.has_e() && line.e() > 0.f && line.dist_XY(self) > EPSILON && line.z() > z)
+                ramp = true;
+            z = line.z();
+        }
+    });
+    CHECK_FALSE(active);
+    CHECK(layer == 5);
+    CHECK(pairs == (scarf ? 4 : 0));
+    REQUIRE(sliced.scarf_seams.size() == static_cast<size_t>(pairs));
+
+    ScopedTemporaryFile file(".gcode");
+    std::ofstream(file.string(), std::ios::binary) << gcode;
+    GCodeProcessor viewer_processor;
+    viewer_processor.process_file(file.string(), nullptr);
+    const auto &reopened = viewer_processor.result().scarf_seams;
+    REQUIRE(reopened.size() == sliced.scarf_seams.size());
+    for (size_t i = 0; i < reopened.size(); ++i) {
+        const auto &expected = sliced.scarf_seams[i];
+        const auto &actual = reopened[i];
+        CHECK(expected.layer_id == i + 1);
+        CHECK(actual.layer_id == expected.layer_id);
+        CHECK(actual.start.gcode_id == expected.start.gcode_id);
+        CHECK(actual.end.gcode_id == expected.end.gcode_id);
+        CHECK_THAT((actual.start.position - expected.start.position).norm(), Catch::Matchers::WithinAbs(0., 1e-4));
+        CHECK_THAT((actual.end.position - expected.end.position).norm(), Catch::Matchers::WithinAbs(0., 1e-4));
+        CHECK_THAT(expected.end.position.z() - expected.start.position.z(), Catch::Matchers::WithinAbs(0.2, 0.001));
+        CHECK((expected.end.position.head<2>() - expected.start.position.head<2>()).norm() > 1.f);
+    }
+}
+
 // A scarf joint starts one layer height below the layer and ramps up along the
 // wall. On a tilted belt that start is a step backwards along the belt axis, into
 // the previous layer's wall at the seam: 0.283 mm per 0.2 mm layer at 45 degrees.

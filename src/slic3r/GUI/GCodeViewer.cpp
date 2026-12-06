@@ -1808,7 +1808,7 @@ void GCodeViewer::load_as_gcode(const GCodeProcessorResult& gcode_result, const 
         move_type_times.fill(0.0f);
     m_move_type_distances.fill(0.0f);
     for (const GCodeProcessorResult::MoveVertex& move : gcode_result.moves) {
-        if (move.internal_only)
+        if (move.internal_only || libvgcode::is_replaced_seam(gcode_result, move))
             continue;
 
         const size_t move_type = static_cast<size_t>(move.type);
@@ -5445,7 +5445,7 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
             }
             const std::string time_text = full_layout && time > 0.0f ? short_time(get_time_dhms(time)) : "";
             const std::string percent_text = full_layout && total_estimated_time > 0.0f ? format_percent(time / total_estimated_time) : "";
-            const float seam_distance = m_print_statistics.total_seam_gap_distance + m_print_statistics.total_seam_scarf_distance;
+            const float seam_distance = m_print_statistics.total_seam_gap_distance;
             const float distance = (option_type == libvgcode::EOptionType::Seams && seam_distance > 0.0f) ? seam_distance : m_move_type_distances[move_type_idx];
             const std::string distance_text = full_layout && (option_type == libvgcode::EOptionType::Wipes || option_type == libvgcode::EOptionType::Retractions || option_type == libvgcode::EOptionType::Unretractions || option_type == libvgcode::EOptionType::Seams)
                 ? format_distance(distance)
@@ -5478,8 +5478,17 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
         }
         else if (type == libvgcode::EOptionType::Seams) {
             const auto option_values = option_stats(type);
-            append_option_item_with_type(type, libvgcode::convert(m_viewer.get_option_color(libvgcode::EOptionType::Seams)), _u8L("Seams"), visible,
+            append_option_item_with_type(type, libvgcode::convert(m_viewer.get_option_color(type)), _u8L("Seams"), visible,
                 option_values[0], option_values[1], option_values[2], option_values[3]);
+        }
+        else if (type == libvgcode::EOptionType::ScarfSeamStarts || type == libvgcode::EOptionType::ScarfSeamEnds) {
+            const bool is_start = type == libvgcode::EOptionType::ScarfSeamStarts;
+            const std::string label = is_start ? _u8L("Scarf start") : _u8L("Scarf end");
+            const std::string distance = !is_start && full_layout && m_print_statistics.total_seam_scarf_distance > 0.f
+                ? format_distance(m_print_statistics.total_seam_scarf_distance) : "";
+            const std::string count = full_layout && !m_loaded_as_preview && m_gcode_result != nullptr
+                ? format_compact_count(m_gcode_result->scarf_seams.size()) : "";
+            append_option_item_with_type(type, libvgcode::convert(m_viewer.get_option_color(type)), label, visible, "", "", distance, count);
         }
         else if (type == libvgcode::EOptionType::Retractions) {
             const auto option_values = option_stats(type);
