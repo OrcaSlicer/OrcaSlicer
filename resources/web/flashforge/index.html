@@ -10,7 +10,7 @@
   <main class="shell">
     <header class="top">
       <div>
-        <p class="eyebrow">Flashforge Device</p>
+        <p class="eyebrow">Flashforge · OrcaSlicer Device</p>
         <h1 id="printer-name">Connecting…</h1>
         <p id="printer-meta" class="meta"></p>
       </div>
@@ -39,6 +39,22 @@
         <p id="bed-temp" class="value">—</p>
         <p id="bed-target" class="sub">target —</p>
       </article>
+    </section>
+
+    <section class="panel preview-panel">
+      <div class="preview-head">
+        <h2>Preview</h2>
+        <p id="preview-note" class="sub">Waiting for job…</p>
+      </div>
+      <div id="preview-wrap" class="preview-wrap hidden">
+        <img id="preview" alt="Print preview" />
+      </div>
+      <div class="controls">
+        <button type="button" id="btn-pause" class="btn">Pause</button>
+        <button type="button" id="btn-resume" class="btn">Resume</button>
+        <button type="button" id="btn-stop" class="btn btn-danger">Stop</button>
+        <span id="cmd-note" class="sub"></span>
+      </div>
     </section>
 
     <section class="panel camera-panel">

@@ -230,7 +230,7 @@ Flashforge::Flashforge(DynamicPrintConfig* config)
     , m_check_code()
     , m_console_port("8899")
     , m_gcFlavor(gcfMarlinLegacy)
-    , m_bufferSize(4096) // 4K buffer size
+    , m_bufferSize(4112) // Adventurer firmware expects 4112-byte M28 blocks
 {
     m_host          = safe_config_string(config, "print_host");
     m_serial_number = safe_config_string(config, "flashforge_serial_number");
@@ -492,15 +492,18 @@ bool Flashforge::upload(PrintHostUpload upload_data, ProgressFn progress_fn, Err
             upload_filename = sanitize_flashforge_filename(flashforge_gx_upload_filename(upload_filename), ".gx");
         }
 
+        // Pad to a multiple of 4112 — otherwise large .gx uploads land as Size:0 / "file format error".
+        if (!file_bytes.empty() && (file_bytes.size() % static_cast<size_t>(m_bufferSize)) != 0) {
+            file_bytes.append(static_cast<size_t>(m_bufferSize) - (file_bytes.size() % static_cast<size_t>(m_bufferSize)), '\0');
+        }
+
         Slic3r::Utils::SerialMessage fileuploadCommand =
             {(boost::format("~M28 %1% 0:/user/%2%") % file_bytes.size() % upload_filename).str(),
              Slic3r::Utils::Command};
         client.enqueue_cmd(fileuploadCommand);
 
         for (int bytePos = 0; bytePos < static_cast<int>(file_bytes.size()); bytePos += m_bufferSize) {
-            const int bytePosEnd = (static_cast<int>(file_bytes.size()) - bytePos > m_bufferSize - 1) ? m_bufferSize :
-                                                                                                         static_cast<int>(file_bytes.size()) - bytePos;
-            Slic3r::Utils::SerialMessage dataCommand = {file_bytes.substr(bytePos, bytePosEnd), Slic3r::Utils::Data};
+            Slic3r::Utils::SerialMessage dataCommand = {file_bytes.substr(bytePos, m_bufferSize), Slic3r::Utils::Data};
             client.enqueue_cmd(dataCommand);
         }
 

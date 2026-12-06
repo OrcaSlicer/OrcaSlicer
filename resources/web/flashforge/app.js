@@ -1,5 +1,6 @@
 (() => {
   const el = (id) => document.getElementById(id);
+  let lastPreviewFile = "";
 
   const setBadge = (ok, text) => {
     const badge = el("conn-badge");
@@ -8,6 +9,59 @@
   };
 
   const fmtTemp = (v) => (v == null || Number.isNaN(v) ? "—" : `${Number(v).toFixed(0)}°C`);
+
+  const refreshPreview = async (fileName) => {
+    const wrap = el("preview-wrap");
+    const img = el("preview");
+    const note = el("preview-note");
+    if (!fileName) {
+      note.textContent = "No active job";
+      wrap.classList.add("hidden");
+      img.removeAttribute("src");
+      lastPreviewFile = "";
+      return;
+    }
+    if (fileName === lastPreviewFile && img.getAttribute("src")) {
+      note.textContent = fileName;
+      return;
+    }
+    try {
+      const res = await fetch(`/api/thumbnail?file=${encodeURIComponent(fileName)}`, { cache: "no-store" });
+      if (!res.ok) {
+        note.textContent = `${fileName} · no preview`;
+        wrap.classList.add("hidden");
+        img.removeAttribute("src");
+        lastPreviewFile = "";
+        return;
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      if (img.dataset.objectUrl) URL.revokeObjectURL(img.dataset.objectUrl);
+      img.dataset.objectUrl = url;
+      img.src = url;
+      note.textContent = fileName;
+      wrap.classList.remove("hidden");
+      lastPreviewFile = fileName;
+    } catch (err) {
+      note.textContent = String(err);
+    }
+  };
+
+  const sendCommand = async (cmd) => {
+    const note = el("cmd-note");
+    note.textContent = `${cmd}…`;
+    try {
+      const res = await fetch("/api/command", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ cmd }),
+      });
+      const data = await res.json();
+      note.textContent = data.ok ? `${cmd} ok` : (data.error || `${cmd} failed`);
+    } catch (err) {
+      note.textContent = String(err);
+    }
+  };
 
   const render = (snap) => {
     const info = snap.info || {};
@@ -49,6 +103,8 @@
       setBadge(false, "Offline");
     }
 
+    refreshPreview((status.CurrentFile || "").trim());
+
     const wrap = el("camera-wrap");
     const img = el("camera");
     const note = el("camera-note");
@@ -83,6 +139,12 @@
       el("printer-meta").textContent = String(err);
     }
   };
+
+  el("btn-pause").addEventListener("click", () => sendCommand("pause"));
+  el("btn-resume").addEventListener("click", () => sendCommand("resume"));
+  el("btn-stop").addEventListener("click", () => {
+    if (window.confirm("Stop the current print?")) sendCommand("stop");
+  });
 
   tick();
   setInterval(tick, 2500);

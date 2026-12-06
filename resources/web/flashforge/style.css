@@ -114,7 +114,9 @@ h1 {
   transition: width 0.4s ease;
 }
 
+.preview-panel,
 .camera-panel { margin-bottom: 0.85rem; }
+.preview-head,
 .camera-head {
   display: flex;
   justify-content: space-between;
@@ -122,13 +124,28 @@ h1 {
   align-items: baseline;
   margin-bottom: 0.75rem;
 }
+.preview-head h2,
 .camera-head h2 { margin: 0; }
+.preview-wrap,
 .camera-wrap {
   border-radius: 10px;
   overflow: hidden;
   border: 1px solid var(--line);
   background: #0b0e12;
-  min-height: 180px;
+  min-height: 120px;
+}
+.preview-wrap {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 140px;
+}
+.preview-wrap img {
+  display: block;
+  width: 160px;
+  height: 120px;
+  image-rendering: pixelated;
+  background: #0b0e12;
 }
 .camera-wrap img {
   display: block;
@@ -137,6 +154,27 @@ h1 {
   object-fit: contain;
   background: #0b0e12;
 }
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  align-items: center;
+  margin-top: 0.9rem;
+}
+.btn {
+  appearance: none;
+  border: 1px solid var(--line);
+  background: #141a22;
+  color: var(--text);
+  border-radius: 10px;
+  padding: 0.45rem 0.9rem;
+  font: inherit;
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+.btn:hover { border-color: var(--accent); }
+.btn-danger { color: #ffb4b4; border-color: color-mix(in srgb, var(--bad) 45%, var(--line)); }
+.btn-danger:hover { border-color: var(--bad); }
 .hidden { display: none; }
 
 .foot {

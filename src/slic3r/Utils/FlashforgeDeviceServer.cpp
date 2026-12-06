@@ -4,6 +4,7 @@
 #include <boost/algorithm/string/classification.hpp>
 #include <boost/algorithm/string/predicate.hpp>
 #include <boost/algorithm/string/split.hpp>
+#include <boost/algorithm/string/trim.hpp>
 #include <boost/asio/buffer.hpp>
 #include <boost/asio/connect.hpp>
 #include <boost/asio/error.hpp>
@@ -18,9 +19,12 @@
 #include <boost/log/trivial.hpp>
 #include <boost/system/error_code.hpp>
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
+#include <cstring>
 #include <exception>
 #include <fstream>
 #include <functional>
@@ -53,8 +57,12 @@ constexpr const char *kStatusCmd   = "~M119\r\n";
 constexpr const char *kTempCmd     = "~M105\r\n";
 constexpr const char *kProgressCmd = "~M27\r\n";
 constexpr const char *kHeadCmd     = "~M114\r\n";
+constexpr const char *kPauseCmd    = "~M25\r\n";
+constexpr const char *kResumeCmd   = "~M24\r\n";
+constexpr const char *kStopCmd     = "~M26\r\n";
 
-std::string tcp_exchange(const std::string &host, const std::string &port, const std::string &payload, int timeout_ms = 4000)
+std::string tcp_exchange(const std::string &host, const std::string &port, const std::string &payload,
+                         int timeout_ms = 4000, bool binary = false, std::size_t max_bytes = 200000)
 {
     boost::asio::io_context io;
     tcp::resolver           resolver(io);
@@ -65,21 +73,28 @@ std::string tcp_exchange(const std::string &host, const std::string &port, const
 
     boost::asio::write(socket, boost::asio::buffer(payload));
 
-    std::string         result;
-    std::array<char, 4096> buf{};
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
-    while (std::chrono::steady_clock::now() < deadline) {
+    std::string            result;
+    std::array<char, 8192> buf{};
+    const auto             deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+    auto                   last_data = std::chrono::steady_clock::now();
+    bool                   got_data  = false;
+    while (std::chrono::steady_clock::now() < deadline && result.size() < max_bytes) {
         socket.non_blocking(true);
         boost::system::error_code ec;
         const std::size_t n = socket.read_some(boost::asio::buffer(buf), ec);
         if (ec == boost::asio::error::would_block) {
+            if (binary && got_data &&
+                std::chrono::steady_clock::now() - last_data > std::chrono::milliseconds(400))
+                break;
             std::this_thread::sleep_for(std::chrono::milliseconds(20));
             continue;
         }
         if (ec || n == 0)
             break;
         result.append(buf.data(), n);
-        if (boost::algorithm::icontains(result, "ok") || result.size() > 4096)
+        got_data  = true;
+        last_data = std::chrono::steady_clock::now();
+        if (!binary && (boost::algorithm::icontains(result, "ok") || result.size() > 4096))
             break;
     }
     boost::system::error_code ignored;
@@ -87,15 +102,75 @@ std::string tcp_exchange(const std::string &host, const std::string &port, const
     return result;
 }
 
-std::string controlled_cmd(const std::string &host, const std::string &port, const std::string &cmd)
+std::string controlled_cmd(const std::string &host, const std::string &port, const std::string &cmd,
+                           bool binary = false, int timeout_ms = 4000)
 {
     tcp_exchange(host, port, kControlCmd);
-    std::string response = tcp_exchange(host, port, cmd);
+    std::string response = tcp_exchange(host, port, cmd, timeout_ms, binary);
     try {
         tcp_exchange(host, port, kReleaseCmd, 1500);
     } catch (...) {
     }
     return response;
+}
+
+std::string preview_path_for(std::string filename)
+{
+    boost::algorithm::trim(filename);
+    while (!filename.empty() && filename.front() == '/')
+        filename.erase(filename.begin());
+    if (boost::algorithm::starts_with(filename, "data/"))
+        return "/" + filename;
+    if (boost::algorithm::starts_with(filename, "0:/user/"))
+        filename = filename.substr(std::strlen("0:/user/"));
+    return "/data/" + filename;
+}
+
+bool extract_preview(const std::string &raw, std::string &out_bytes, std::string &out_ctype)
+{
+    const auto bmp = raw.find("BM");
+    const auto png = raw.find("\x89PNG\r\n\x1a\n");
+    if (bmp != std::string::npos && (png == std::string::npos || bmp < png)) {
+        if (raw.size() < bmp + 6)
+            return false;
+        std::uint32_t size = 0;
+        std::memcpy(&size, raw.data() + bmp + 2, sizeof(size));
+        if (size < 54 || size > 500000)
+            size = static_cast<std::uint32_t>(raw.size() - bmp);
+        out_bytes = raw.substr(bmp, size);
+        out_ctype = "image/bmp";
+        return true;
+    }
+    if (png != std::string::npos) {
+        out_bytes = raw.substr(png);
+        out_ctype = "image/png";
+        return true;
+    }
+    return false;
+}
+
+std::string read_request_body(std::istream &is, boost::asio::streambuf &request, tcp::socket &sock, std::size_t length)
+{
+    std::string body;
+    body.reserve(length);
+    while (body.size() < length) {
+        const auto avail = request.in_avail();
+        if (avail > 0) {
+            const auto take = std::min<std::size_t>(static_cast<std::size_t>(avail), length - body.size());
+            std::vector<char> chunk(take);
+            is.read(chunk.data(), static_cast<std::streamsize>(take));
+            body.append(chunk.data(), take);
+            continue;
+        }
+        std::array<char, 4096> buf{};
+        boost::system::error_code ec;
+        const std::size_t n = sock.read_some(boost::asio::buffer(buf), ec);
+        if (ec || n == 0)
+            break;
+        const auto take = std::min(n, length - body.size());
+        body.append(buf.data(), take);
+    }
+    return body;
 }
 
 std::optional<std::string> match_field(const std::string &raw, const std::string &field)
@@ -310,6 +385,20 @@ bool FlashforgeDeviceServer::start_locked()
                             std::istream is(&request);
                             std::string method, target, version;
                             is >> method >> target >> version;
+                            std::string header_line;
+                            std::getline(is, header_line); // rest of request line
+                            std::size_t content_length = 0;
+                            while (std::getline(is, header_line) && header_line != "\r" && !header_line.empty()) {
+                                if (!header_line.empty() && header_line.back() == '\r')
+                                    header_line.pop_back();
+                                if (boost::algorithm::istarts_with(header_line, "Content-Length:")) {
+                                    try {
+                                        content_length = static_cast<std::size_t>(std::stoul(boost::algorithm::trim_copy(header_line.substr(15))));
+                                    } catch (...) {
+                                        content_length = 0;
+                                    }
+                                }
+                            }
 
                             std::string host = m_printer_host;
                             std::string port = m_console_port;
@@ -323,7 +412,7 @@ bool FlashforgeDeviceServer::start_locked()
 
                             if (method == "OPTIONS") {
                                 response = "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\n"
-                                           "Access-Control-Allow-Methods: GET, OPTIONS\r\n"
+                                           "Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n"
                                            "Access-Control-Allow-Headers: Content-Type\r\nConnection: close\r\n\r\n";
                             } else if (route == "/" || route == "/index.html") {
                                 const auto body = read_file(web_root() / "index.html");
@@ -336,6 +425,32 @@ bool FlashforgeDeviceServer::start_locked()
                                 response = body.empty()
                                     ? http_response(404, "Not Found", "text/plain", "missing asset")
                                     : http_response(200, "OK", content_type_for(file), body);
+                            } else if (method == "POST" && route == "/api/command") {
+                                try {
+                                    const auto body = read_request_body(is, request, sock, content_length);
+                                    const auto req  = body.empty() ? json::object() : json::parse(body);
+                                    const auto cmd  = boost::algorithm::to_lower_copy(req.value("cmd", std::string()));
+                                    const char *gcode = nullptr;
+                                    if (cmd == "pause")
+                                        gcode = kPauseCmd;
+                                    else if (cmd == "resume")
+                                        gcode = kResumeCmd;
+                                    else if (cmd == "stop")
+                                        gcode = kStopCmd;
+                                    if (!gcode) {
+                                        response = http_response(400, "Bad Request", "application/json; charset=utf-8",
+                                                                 json({{"ok", false}, {"error", "unknown cmd: " + cmd}}).dump(2));
+                                    } else {
+                                        const auto raw = controlled_cmd(host, port, gcode);
+                                        response = http_response(200, "OK", "application/json; charset=utf-8",
+                                                                 json({{"ok", boost::algorithm::icontains(raw, "ok")},
+                                                                       {"cmd", cmd},
+                                                                       {"response", raw}}).dump(2));
+                                    }
+                                } catch (const std::exception &ex) {
+                                    json err = {{"ok", false}, {"error", ex.what()}};
+                                    response = http_response(502, "Bad Gateway", "application/json; charset=utf-8", err.dump(2));
+                                }
                             } else if (boost::algorithm::starts_with(route, "/api/")) {
                                 json payload = json::object();
                                 try {
@@ -368,6 +483,28 @@ bool FlashforgeDeviceServer::start_locked()
                                         for (const char *axis : {"X", "Y", "Z"}) {
                                             if (std::regex_search(raw, m, std::regex(std::string(axis) + R"(:(-?\d+(?:\.\d+)?))")) && m.size() > 1)
                                                 payload[axis] = std::string(m[1]);
+                                        }
+                                    } else if (route == "/api/thumbnail") {
+                                        std::string file = query_param(target, "file");
+                                        if (file.empty()) {
+                                            auto status = parse_status(controlled_cmd(host, port, kStatusCmd));
+                                            if (status.contains("CurrentFile"))
+                                                file = status["CurrentFile"].get<std::string>();
+                                        }
+                                        boost::algorithm::trim(file);
+                                        if (file.empty() || boost::algorithm::iequals(file, "ok")) {
+                                            response = http_response(404, "Not Found", "application/json; charset=utf-8",
+                                                                     "{\"ok\":false,\"error\":\"no current file\"}");
+                                        } else {
+                                            const auto path = preview_path_for(file);
+                                            const auto raw  = controlled_cmd(host, port, "~M662 " + path + "\r\n", true, 8000);
+                                            std::string bytes, ctype;
+                                            if (!extract_preview(raw, bytes, ctype)) {
+                                                response = http_response(404, "Not Found", "application/json; charset=utf-8",
+                                                                         "{\"ok\":false,\"error\":\"no preview\"}");
+                                            } else {
+                                                response = http_response(200, "OK", ctype, bytes);
+                                            }
                                         }
                                     } else if (route == "/api/snapshot") {
                                         payload = {
