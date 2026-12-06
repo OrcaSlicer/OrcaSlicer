@@ -1243,6 +1243,7 @@ every argument, its default and its range are in the command's schema.
 | `design_interference` | The solid bodies that overlap, with the overlapping volume | `min_volume` |
 | `body_describe` | A body's faces and edges, with ids, kinds and geometry, filtered and paged; its vertices on request | `body`; filters by kind, direction, extreme and convexity; `adjacency`; `vertices`; `before`: a feature, for the body as it stood just before it |
 | `body_mass_properties` | Volume, surface area, centre of mass, inertia | `body` |
+| `design_print_check` | Whether a body prints as it stands: bed contact, overhang area and levels, with an optional trial turn | `body`, `overhang_angle`, `rotate` |
 | `body_section` | The cross-section of a body at a base plane through the world origin, as contours | `body`, `plane`, `offset` |
 | `body_compare` | Compare a body with another body or a STEP file: volume, bounding box, centroid, surface deviation | `body`, `reference` |
 

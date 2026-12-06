@@ -291,7 +291,7 @@ const std::map<std::string, ParameterClass>& classes_by_name()
         {"modifiers", kDescribed}, {"tab", kDescribed}, {"group", kDescribed},
         // Free: the caller's own numbers, points, text, paths, names and shapes.
         {"accelerations", kFree}, {"across_flats", kFree}, {"angle", kFree}, {"angle_deg", kFree}, {"at", kFree},
-        {"bend_radius", kFree}, {"hem_gap", kFree}, {"k_factor", kFree},
+        {"bend_radius", kFree}, {"hem_gap", kFree}, {"k_factor", kFree}, {"overhang_angle", kFree},
         {"axis_a", kFree}, {"axis_b", kFree}, {"axis_x", kFree}, {"axis_y", kFree}, {"axis_z", kFree}, {"c0", kFree},
         {"c1", kFree}, {"cbore_depth", kFree}, {"cbore_diameter", kFree}, {"center", kFree}, {"code", kFree},
         {"color", kFree}, {"colour", kFree}, {"corner", kFree}, {"count", kFree}, {"crf", kFree},

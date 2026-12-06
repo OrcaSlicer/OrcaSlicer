@@ -316,7 +316,7 @@ off when an `app_state` or screenshot probe raises, or when the build is seen ne
 
 That every example `tool_describe {tool}` documents for the Design commands, which `tool_list {group: "Design"}` lists,
 and for `undo` and `redo`, still runs as written. Two checks hold the part to its inputs: `tool_list {group: "Design"}`
-lists 88 commands, and at least one example of `solid_extrude` ran. Each example runs on a fresh empty design, with `from_call` arguments filled from earlier results.
+lists 96 commands, and at least one example of `solid_extrude` ran. Each example runs on a fresh empty design, with `from_call` arguments filled from earlier results.
 
 Its start: before each example, what `start()` closes is closed as between parts (`checks.close_open()`), and
 `design_new` discards the rest. Two examples send bodies to the plate with `design_commit_to_plate`, which places them on
@@ -485,6 +485,26 @@ screenshots unchecked, slow_build has no time bound, and the examples only run.
 - Cuts made while flat that do not run along or across a bend.
 
 **Strength:** Strong: every body is held to a closed form, and every command has a refusal with its state read back.
+
+## `test_cad_print_check`
+`test_cad_print_check.py` · Python
+
+**Tests:** `design_print_check`: height, footprint, bed contact, overhang area and levels of a body, with an angle and a trial rotation, changing nothing.
+
+**Starts from:** `start(client)` on the Generic Klipper Printer, `reset_switches()`, `exact_numbers`, its own `project_new` and `design_new` per part; O is `modeling_origin`, (125, 125, 0). Part tee: a sketch on XY, a 10 x 10 square centred at sketch (0, 0), extruded 10; a sketch on that body's top face, a 30 x 30 square centred on the stem, extruded 5 joined. Part slant: a sketch on XZ (sketch +y is world +Z) with (-5, 0), (5, 0), (16.917536, 10), (-16.917536, 10), closed, extruded 20; its two side faces lean 50 degrees from vertical.
+
+**Leaves:** the last design unsaved.
+
+**Decides by:** Exits 1 when any check fails. Lengths ± 1e-3, areas ± 0.01 (measured on the display mesh, in floats).
+- tee, defaults: `height_mm` 15, `footprint_mm` [30, 30], `bed_contact_mm2` 100, `overhang_mm2` 800, `overhang_pct` 28.5714, `overhang_angle` 45, `solids` 1, `warnings` [], one level: z 10, area_mm2 800, min O - 15 and max O + 15 in x and y.
+- tee, `rotate: [180, 0, 0]`: height 15, bed contact 900, overhang 0, levels [].
+- After both: `design_describe` has the same features, `undo_depth` and `redo_depth` as before them, and `body_mass_properties` volume 5500: the trial rotation moved nothing.
+- slant, 45 degrees: bed contact 200, overhang 622.29, pct 32.12. slant, `overhang_angle: 60`: overhang 0, bed contact 200.
+- Refused, error code `invalid_argument`: `overhang_angle: 90` ("in (0, 90) degrees from vertical"); `body: 7` ("no body 7"). After them `undo_depth` is unchanged.
+
+**Not checked:** `solids` above 1 and its warning; curved overhangs, whose area depends on the tessellation; levels beyond the sixth.
+
+**Strength:** Strong: planar fixtures, so every figure is a closed form.
 
 ## `test_cad_commands`
 `test_cad_commands.py` · Python

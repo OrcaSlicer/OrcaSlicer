@@ -379,7 +379,7 @@ TEST_CASE("every block has a silent function and every silent function a block",
         CHECK(functions.insert(id).second);
         CHECK(run != nullptr);
     }
-    CHECK(blocks.size() == 90);
+    CHECK(blocks.size() == 91);
     CHECK(blocks == functions);
 }
 
@@ -397,7 +397,7 @@ TEST_CASE("a row with no slot has no menu item", "[Mcp][CAD]")
         CHECK(t.action == nullptr);
         CHECK(t.doc != nullptr);
     }
-    CHECK(commands_only == 35);
+    CHECK(commands_only == 36);
 }
 
 TEST_CASE("the Design table names the row and the family submenu each verb sits in", "[Mcp][CAD]")
@@ -1186,7 +1186,7 @@ TEST_CASE("a CAD param whose default is null takes null, which its function read
     // The params with a null default that admit null, sketch_draw's twenty-seven fields of its shapes, sketch_mirror's
     // axis, sketch_project's and sketch_insert_svg's plane, sketch_text's height, design_select's eight and body_place's
     // move, rotate and face among them.
-    CHECK(admitting == 85);
+    CHECK(admitting == 86);
 }
 
 TEST_CASE("a CAD command takes the names its function also reads", "[Mcp][CAD]")
@@ -1672,7 +1672,7 @@ TEST_CASE("the Design commands are the design's, under its headings", "[Mcp][CAD
           "solid_sheet_base", "solid_sheet_flange", "solid_sheet_contour", "solid_sheet_hem", "solid_sheet_unfold", "solid_sheet_refold"}},
         {"Surface", {"surface_extrude", "surface_revolve", "surface_loft", "surface_patch", "surface_offset"}},
         {"Construct", {"construct_plane", "construct_axis", "construct_coordinate_system", "construct_helix"}},
-        {"Inspect", {"design_measure", "design_interference", "body_describe", "body_mass_properties", "body_section", "body_compare"}},
+        {"Inspect", {"design_measure", "design_interference", "body_describe", "body_mass_properties", "design_print_check", "body_section", "body_compare"}},
         {"Bodies", {"body_transform", "body_set", "body_delete", "body_place"}},
         {"History",
          {"feature_describe", "feature_edit", "feature_set_expression", "feature_suppress", "feature_move", "feature_rename",
@@ -1977,7 +1977,7 @@ TEST_CASE("every example passes its command's schema", "[Mcp][CAD]")
     // filament_install and filament_uninstall, Part 5c's preferences_set, Part 5d's plugin_list, plugin_enable,
     // plugin_reload and plugin_uninstall, the seven gizmo commands, and the six printing commands (print_start,
     // printer_test_host, printer_status, print_pause, print_resume and print_stop).
-    CHECK(described == 123);
+    CHECK(described == 124);
 }
 
 TEST_CASE("an example's argument goes by a name its command takes", "[Mcp][CAD]")
@@ -6392,4 +6392,61 @@ TEST_CASE("a sheet-metal call wrong in itself is refused before the design chang
         CHECK(failure_code([&] { GUI::Mcp::cad_sheet(doc, command, params); }) == "invalid_argument");
     }
     CHECK(doc.features.size() == features);
+}
+
+TEST_CASE("design_print_check reports bed contact and overhangs of a body, changing nothing", "[Mcp][CAD]")
+{
+    // A tee: a 10 x 10 x 10 stem under a 30 x 30 x 5 cap.
+    CadDocument doc;
+    doc.add_extrude(doc.add_sketch(SketchShape::Rectangle, SketchPlane::XY(), 10, 10, 0, "Sketch"), 10.0, false, BooleanMode::New, "Extrude");
+    SketchPlane top = SketchPlane::XY();
+    top.origin      = Vec3d(0, 0, 10);
+    doc.add_extrude(doc.add_sketch(SketchShape::Rectangle, top, 30, 30, 0, "Sketch"), 5.0, false, BooleanMode::Add, "Extrude");
+    REQUIRE(doc.recompute());
+    const size_t depth = doc.undo_depth();
+
+    const json r = GUI::Mcp::cad_print_check(doc, json::object());
+    INFO(r.dump());
+    CHECK_THAT(r.at("height_mm").get<double>(), WithinAbs(15.0, 1e-3));
+    CHECK_THAT(r.at("footprint_mm").at(0).get<double>(), WithinAbs(30.0, 1e-3));
+    CHECK_THAT(r.at("footprint_mm").at(1).get<double>(), WithinAbs(30.0, 1e-3));
+    CHECK_THAT(r.at("bed_contact_mm2").get<double>(), WithinAbs(100.0, 0.01));
+    CHECK_THAT(r.at("overhang_mm2").get<double>(), WithinAbs(800.0, 0.01));
+    CHECK_THAT(r.at("overhang_pct").get<double>(), WithinAbs(28.5714, 0.001));
+    CHECK(r.at("overhang_angle") == 45.0);
+    CHECK(r.at("solids") == 1);
+    CHECK(r.at("warnings").empty());
+    REQUIRE(r.at("overhang_levels").size() == 1);
+    CHECK_THAT(r["overhang_levels"][0].at("z").get<double>(), WithinAbs(10.0, 1e-3));
+    CHECK_THAT(r["overhang_levels"][0].at("area_mm2").get<double>(), WithinAbs(800.0, 0.01));
+    CHECK_THAT(r["overhang_levels"][0].at("min").at(0).get<double>(), WithinAbs(-15.0, 1e-3));
+    CHECK_THAT(r["overhang_levels"][0].at("max").at(1).get<double>(), WithinAbs(15.0, 1e-3));
+
+    const json flipped = GUI::Mcp::cad_print_check(doc, {{"rotate", {180, 0, 0}}});
+    CHECK_THAT(flipped.at("bed_contact_mm2").get<double>(), WithinAbs(900.0, 0.01));
+    CHECK_THAT(flipped.at("overhang_mm2").get<double>(), WithinAbs(0.0, 0.01));
+    CHECK(flipped.at("overhang_levels").empty());
+
+    // A trapezoid prism whose sides lean 50 degrees from vertical.
+    CadDocument slant;
+    slant.add_extrude(slant.add_sketch_entities({line(-5, 0, 5, 0), line(5, 0, 16.917536, 10), line(16.917536, 10, -16.917536, 10),
+                                                 line(-16.917536, 10, -5, 0)},
+                                                SketchPlane::XZ(), "Sketch"),
+                      20.0, false, BooleanMode::New, "Extrude");
+    REQUIRE(slant.recompute());
+    const json s = GUI::Mcp::cad_print_check(slant, json::object());
+    INFO(s.dump());
+    CHECK_THAT(s.at("bed_contact_mm2").get<double>(), WithinAbs(200.0, 0.01));
+    CHECK_THAT(s.at("overhang_mm2").get<double>(), WithinAbs(622.29, 0.01));
+    CHECK_THAT(s.at("overhang_pct").get<double>(), WithinAbs(32.12, 0.01));
+    CHECK_THAT(GUI::Mcp::cad_print_check(slant, {{"overhang_angle", 60}}).at("overhang_mm2").get<double>(), WithinAbs(0.0, 0.01));
+
+    for (const json& bad : {json{{"overhang_angle", 90}}, json{{"overhang_angle", 0}}, json{{"body", 7}}, json{{"body", -1}},
+                            json{{"rotate", {1, 2}}}}) {
+        INFO(bad.dump());
+        CHECK(failure_code([&] { GUI::Mcp::cad_print_check(doc, bad); }) == "invalid_argument");
+    }
+    CHECK_THAT(failure([&] { GUI::Mcp::cad_print_check(doc, {{"body", 7}}); }), ContainsSubstring("no body 7"));
+    CHECK(doc.undo_depth() == depth);
+    CHECK_THAT(doc.body_mass_properties(0).volume, WithinAbs(5500.0, 1e-3));
 }

@@ -1686,6 +1686,20 @@ static const DesignTool kDesignTools[] = {
      "s\":[{\"tool\":\"solid_extrude\",\"args\":{\"distance\":10,\"height\":20,\"width\":30}},{\"tool\":\"body_describ"
      "e\",\"args\":{\"at_extreme\":\"-y\",\"body\":0}},{\"tool\":\"body_place\",\"args\":{\"body\":0,\"face\":0,\"generati"
      "on\":{\"from_call\":1,\"key\":\"generation\"}}}]}],\"ids\":true}", nullptr, nullptr, "Bodies", false, nullptr},
+    {"design_print_check", L_CONTEXT("Print check", "Design"), -1, nullptr, nullptr, nullptr, 0x00000000u, 0, 0, false, false, nullptr, nullptr, nullptr, false, CadAccess::Read, false,
+     "{\"summary\":\"How a body would print: height, footprint, bed contact, overhang area and the larges"
+     "t overhang levels.\",\"details\":\"Measured on the display mesh, with Z up; the model is not changed"
+     ". A face leaning more than overhang_angle from vertical overhangs; a flat face at the lowest z i"
+     "s bed contact instead. rotate tries an orientation first. overhang_levels lists up to six, large"
+     "st first, z above the lowest point and min/max in world x, y. Reply: body, height_mm, footprint_"
+     "mm, bed_contact_mm2, overhang_mm2, overhang_pct, overhang_angle, overhang_levels, solids, warnin"
+     "gs.\",\"params\":[{\"name\":\"body\",\"type\":\"integer\",\"default\":0,\"min\":0,\"description\":\"body index (de"
+     "sign_describe)\"},{\"name\":\"overhang_angle\",\"type\":\"number\",\"unit\":\"deg\",\"default\":45,\"exclusive_m"
+     "in\":0,\"max\":90,\"description\":\"from vertical, below 90\"},{\"name\":\"rotate\",\"type\":\"array\",\"default"
+     "\":null,\"description\":\"[rx, ry, rz] degrees, a trial turn about the body's centre, X then Y then "
+     "Z\"}],\"examples\":[{\"title\":\"A plate's bed contact and overhangs\",\"calls\":[{\"tool\":\"solid_extrude\""
+     ",\"args\":{\"distance\":5,\"height\":20,\"width\":20}},{\"tool\":\"design_print_check\",\"args\":{}}]}],\"ids\":"
+     "false}", nullptr, nullptr, "Inspect", false, nullptr},
     {"solid_sheet_base", L_CONTEXT("Base flange", "Design"), -1, nullptr, nullptr, nullptr, 0x00000000u, 0, 0, false, false, nullptr, nullptr, nullptr, false, CadAccess::Change, false,
      "{\"summary\":\"Make a base flange: a flat plate of the sheet thickness from a closed sketch, as a n"
      "ew body.\",\"details\":\"The plate grows from the sketch plane along its normal, or the other way wi"
@@ -1777,7 +1791,7 @@ static const DesignTool kDesignTools[] = {
      ",\"calls\":[{\"tool\":\"design_sheet_rule\",\"args\":{\"thickness\":1.5,\"bend_radius\":3,\"k_factor\":0.33}}]"
      "}],\"ids\":false}", nullptr, nullptr, "Document", false, nullptr},
 };
-static const int kDesignToolCount = 134;
+static const int kDesignToolCount = 135;
 
 }} // namespace Slic3r::GUI
 

@@ -384,6 +384,13 @@ nlohmann::json cad_body_describe(const CadDocument& doc, const nlohmann::json& p
 // faces, the gap between them. Throws std::runtime_error naming the ref that does not resolve.
 nlohmann::json cad_measure(const CadDocument& doc, const nlohmann::json& params);
 
+// design_print_check's reply for body params.body of `doc`: a read-only report of the body's mesh as a printable
+// part, its height and footprint, the area flat on the bed, the area of the down-facing faces that overhang by
+// more than params.overhang_angle (default 45) degrees from vertical and the levels that area gathers on;
+// params.rotate ([rx, ry, rz], degrees) turns a copy of the mesh about its bounding-box centre first. The
+// document is not changed. Throws std::runtime_error.
+nlohmann::json cad_print_check(const CadDocument& doc, const nlohmann::json& params);
+
 // Where a hole command drills: `plane` from params.plane (a face gives the Hole card's inward plane),
 // `target_body` the body (a face plane's own body, else params.body, else -1 for the kernel's last
 // body), and the reply's {body, x, y}: params.x and params.y, or params.at (a world point, or a
