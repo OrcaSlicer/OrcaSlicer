@@ -2030,7 +2030,7 @@ TEST_CASE("Sequential printing counts a raft toward whether an object is short",
     REQUIRE((2. + print.objects().front()->slicing_parameters().object_print_z_min > 2.5) == raft);
 
     CHECK(print.is_all_objects_are_short() == ! raft);
-    CHECK((std::get<0>(print.object_skirt_offset()) > 0.f) == ! raft);
+    CHECK(print.object_skirt_offset() > 0.f);
     const std::string error = print.validate().string;
     INFO(error);
     if (raft)
