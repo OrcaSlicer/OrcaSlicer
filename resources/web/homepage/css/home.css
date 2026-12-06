@@ -625,7 +625,7 @@ body.cloud-mode #LeftBoard
 .CaliGroupHeader
 {
 	padding: 4px 12px 4px 38px;
-	color: #737373;
+	color: var(--icon-color);
 	font-size: 12px;
 	font-weight: 700;
 	text-transform: uppercase;
@@ -687,7 +687,7 @@ body.cloud-mode #LeftBoard
 	padding: 0px 6px;
 	border: 1px solid var(--border-color);
 	border-radius: 8px;
-	color: #737373;
+	color: var(--icon-color);
 	font-size: 11px;
 	font-weight: 400;
 	line-height: 16px;
@@ -699,7 +699,7 @@ body.cloud-mode #LeftBoard
 {
 	display: flex;
 	margin-top: 2px;
-	color: #A8A8A8;
+	color: var(--fg-color-disabled);
 	line-height: 16px;
 }
 
@@ -728,7 +728,7 @@ body.cloud-mode #LeftBoard
 {
 	flex: none;
 	margin-right: 4px;
-	color: #A8A8A8;
+	color: var(--fg-color-disabled);
 	font-weight: 700;
 }
 
@@ -737,25 +737,17 @@ body.cloud-mode #LeftBoard
 	margin-top: 12px;
 	padding: 14px 12px 14px 38px;
 	border-top: 1px solid var(--border-color);
-	color: #009688; /*ORCA color*/
+	color: var(--main-color); /*ORCA color*/
 	cursor: pointer;
 }
 
 .CaliMenuFooter:hover
 {
-	color: #fff;
-	background-color: #009688; /*ORCA color*/
+	color: var(--button-fg-light);
+	background-color: var(--main-color); /*ORCA color*/
 	border-radius: 6px;
 }
 
-@media (prefers-color-scheme: dark)
-{
-	.CaliGroupHeader,
-	.CaliItemTag
-	{
-		color: #A8A8A8;
-	}
-}
 
 .Content-Title
 {
