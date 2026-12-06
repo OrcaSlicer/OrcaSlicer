@@ -9533,6 +9533,16 @@ TEST_CASE("A printer switch keeps a project's filaments and gives an empty one t
         config.set_printer_setting("Target Printer", PRESET_FILAMENT_NAME, filament_names[0]);
         for (size_t i = 1; i < c.remembered; ++i)
             config.set_printer_setting("Target Printer", "filament_0" + std::to_string(i), filament_names[i]);
+        // Purge volumes remembered for the printer's own filaments.
+        const auto join = [](size_t n, const char *value) {
+            std::string joined;
+            for (size_t i = 0; i < n; ++i)
+                joined += (i ? "|" : "") + std::string(value);
+            return joined;
+        };
+        config.set_printer_setting("Target Printer", "flush_volumes_matrix", join(c.remembered * c.remembered * c.nozzles, "999"));
+        config.set_printer_setting("Target Printer", "flush_volumes_vector", join(2 * c.remembered, "999"));
+        config.set_printer_setting("Target Printer", "flush_multiplier", join(c.nozzles, "1"));
 
         // The project: six filaments, the last a mix of the first two.
         const std::vector<std::string> project_filaments(filament_names.begin(), filament_names.begin() + 6);
@@ -9542,6 +9552,12 @@ TEST_CASE("A printer switch keeps a project's filaments and gives an empty one t
         bundle.project_config.option<ConfigOptionStrings>("filament_multi_colour", true)->values = project_colours;
         bundle.project_config.option<ConfigOptionBools>("filament_is_mixed", true)->values       = { 0, 0, 0, 0, 0, 1 };
         bundle.project_config.option<ConfigOptionStrings>("filament_mixed_components", true)->values = { "", "", "", "", "", "1,2" };
+        std::vector<double> project_matrix(6 * 6);
+        for (size_t i = 0; i < project_matrix.size(); ++i)
+            project_matrix[i] = i / 6 == i % 6 ? 0. : double(100 + i);
+        bundle.project_config.option<ConfigOptionFloats>("flush_volumes_matrix", true)->values = project_matrix;
+        bundle.project_config.option<ConfigOptionFloats>("flush_volumes_vector", true)->values = std::vector<double>(12, 70.);
+        bundle.project_config.option<ConfigOptionFloats>("flush_multiplier", true)->values     = { 1. };
 
         bundle.printers.select_preset_by_name("Target Printer", true);
         bundle.update_selections(config, keep_project_filaments);
@@ -9555,6 +9571,10 @@ TEST_CASE("A printer switch keeps a project's filaments and gives an empty one t
             CHECK(bundle.project_config.option<ConfigOptionBools>("filament_is_mixed")->values[5]);
             CHECK(bundle.project_config.option<ConfigOptionStrings>("filament_mixed_components")->values[5] == "1,2");
             CHECK(bundle.project_config.option<ConfigOptionInts>("filament_map")->values.size() == 6);
+            const auto &matrix = bundle.project_config.option<ConfigOptionFloats>("flush_volumes_matrix")->values;
+            REQUIRE(matrix.size() == 36 * c.nozzles);
+            CHECK(std::vector<double>(matrix.begin(), matrix.begin() + 36) == project_matrix);
+            CHECK(bundle.project_config.option<ConfigOptionFloats>("flush_volumes_vector")->values == std::vector<double>(12, 70.));
         } else {
             CHECK(bundle.filament_presets == std::vector<std::string>(filament_names.begin(), filament_names.begin() + c.remembered));
             CHECK(colours.size() == c.remembered);
