@@ -1,0 +1,103 @@
+{
+	"type": "filament",
+	"name": "Generic ABS @Rigid3D",
+	"inherits": "Generic ABS @System",
+	"from": "system",
+	"setting_id": "RcYSCMQAKUy4SJuq",
+	"instantiation": "true",
+	"filament_extruder_variant": [
+		"Direct Drive Standard"
+	],
+	"compatible_printers": [
+		"Rigid3D Zero2 0.4 nozzle",
+		"Rigid3D Zero3 0.4 nozzle",
+		"Rigid3D Mucit2 0.4 nozzle"
+	],
+	"filament_type": [
+		"ABS"
+	],
+	"filament_vendor": [
+		"Generic"
+	],
+	"filament_settings_id": [
+		"Generic ABS @Rigid3D"
+	],
+	"nozzle_temperature": [
+		"235"
+	],
+	"nozzle_temperature_initial_layer": [
+		"235"
+	],
+	"filament_density": [
+		"1.04"
+	],
+	"filament_diameter": [
+		"1.75"
+	],
+	"filament_cost": [
+		"0"
+	],
+	"filament_flow_ratio": [
+		"1"
+	],
+	"filament_max_volumetric_speed": [
+		"8"
+	],
+	"default_filament_colour": [
+		"#49B928"
+	],
+	"filament_soluble": [
+		"0"
+	],
+	"fan_min_speed": [
+		"0"
+	],
+	"fan_max_speed": [
+		"0"
+	],
+	"close_fan_the_first_x_layers": [
+		"3"
+	],
+	"fan_cooling_layer_time": [
+		"60"
+	],
+	"slow_down_layer_time": [
+		"10"
+	],
+	"slow_down_min_speed": [
+		"10"
+	],
+	"slow_down_for_layer_cooling": [
+		"1"
+	],
+	"filament_start_gcode": [
+		"; Filament gcode\n"
+	],
+	"filament_end_gcode": [
+		"; Filament-specific end gcode \n;END gcode for filament\n"
+	],
+	"hot_plate_temp": [
+		"100"
+	],
+	"hot_plate_temp_initial_layer": [
+		"100"
+	],
+	"cool_plate_temp": [
+		"100"
+	],
+	"cool_plate_temp_initial_layer": [
+		"100"
+	],
+	"textured_plate_temp": [
+		"100"
+	],
+	"textured_plate_temp_initial_layer": [
+		"100"
+	],
+	"eng_plate_temp": [
+		"100"
+	],
+	"eng_plate_temp_initial_layer": [
+		"100"
+	]
+}
