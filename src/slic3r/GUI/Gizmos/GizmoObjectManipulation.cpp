@@ -36,6 +36,7 @@
 #include <vector>
 #include <string_view>
 #include <array>
+#include <utility>
 #include "libslic3r/Color.hpp"
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/TriangleMesh.hpp"
