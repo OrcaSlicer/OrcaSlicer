@@ -6278,15 +6278,15 @@ void GCodeProcessor::process_G2_G3(const GCodeReader::GCodeLine& line, bool cloc
     if (travel_length < 0.001)
         return;
 
+    // The segment targets are positions of this processor, which include m_origin (G92). process_G1() reads its axes as
+    // G-code values and adds m_origin to the absolute ones, so take it off here.
     auto adjust_target = [this](const AxisCoords& target, const AxisCoords& prev_position) {
         AxisCoords ret = target;
-        if (m_global_positioning_type == EPositioningType::Relative) {
-            for (unsigned char a = X; a <= E; ++a) {
-                ret[a] -= prev_position[a];
-            }
+        for (unsigned char a = X; a <= E; ++a) {
+            const bool relative = m_global_positioning_type == EPositioningType::Relative ||
+                                  (a == E && m_e_local_positioning_type == EPositioningType::Relative);
+            ret[a] -= relative ? prev_position[a] : m_origin[a];
         }
-        else if (m_e_local_positioning_type == EPositioningType::Relative)
-            ret[E] -= prev_position[E];
 
         // if (m_use_volumetric_e)
         //     ret[E] *= area_filament_cross_section;
