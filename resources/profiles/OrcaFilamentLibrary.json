@@ -665,10 +665,6 @@
 			"sub_path": "filament/NOVTAU/NOVTAU PETG Metallic @base.json"
 		},
 		{
-			"name": "NOVTAU PETG Multi-Color @base",
-			"sub_path": "filament/NOVTAU/NOVTAU PETG Multi-Color @base.json"
-		},
-		{
 			"name": "NOVTAU PETG Sparkle @base",
 			"sub_path": "filament/NOVTAU/NOVTAU PETG Sparkle @base.json"
 		},
@@ -1057,10 +1053,6 @@
 			"sub_path": "filament/NOVTAU/NOVTAU PLA Basic @base.json"
 		},
 		{
-			"name": "NOVTAU PLA Basic Gradient @base",
-			"sub_path": "filament/NOVTAU/NOVTAU PLA Basic Gradient @base.json"
-		},
-		{
 			"name": "NOVTAU PLA Glow @base",
 			"sub_path": "filament/NOVTAU/NOVTAU PLA Glow @base.json"
 		},
@@ -1073,20 +1065,12 @@
 			"sub_path": "filament/NOVTAU/NOVTAU PLA Matte @base.json"
 		},
 		{
-			"name": "NOVTAU PLA Matte Multi-Color @base",
-			"sub_path": "filament/NOVTAU/NOVTAU PLA Matte Multi-Color @base.json"
-		},
-		{
 			"name": "NOVTAU PLA Pearl @base",
 			"sub_path": "filament/NOVTAU/NOVTAU PLA Pearl @base.json"
 		},
 		{
 			"name": "NOVTAU PLA Photochromic @base",
 			"sub_path": "filament/NOVTAU/NOVTAU PLA Photochromic @base.json"
-		},
-		{
-			"name": "NOVTAU PLA Silk Multi-Color @base",
-			"sub_path": "filament/NOVTAU/NOVTAU PLA Silk Multi-Color @base.json"
 		},
 		{
 			"name": "NOVTAU PLA Silk+ @base",
@@ -2573,10 +2557,6 @@
 			"sub_path": "filament/NOVTAU/NOVTAU PETG Metallic @System.json"
 		},
 		{
-			"name": "NOVTAU PETG Multi-Color @System",
-			"sub_path": "filament/NOVTAU/NOVTAU PETG Multi-Color @System.json"
-		},
-		{
 			"name": "NOVTAU PETG Sparkle @System",
 			"sub_path": "filament/NOVTAU/NOVTAU PETG Sparkle @System.json"
 		},
@@ -3757,10 +3737,6 @@
 			"sub_path": "filament/NOVTAU/NOVTAU PLA Basic @System.json"
 		},
 		{
-			"name": "NOVTAU PLA Basic Gradient @System",
-			"sub_path": "filament/NOVTAU/NOVTAU PLA Basic Gradient @System.json"
-		},
-		{
 			"name": "NOVTAU PLA Glow @System",
 			"sub_path": "filament/NOVTAU/NOVTAU PLA Glow @System.json"
 		},
@@ -3773,20 +3749,12 @@
 			"sub_path": "filament/NOVTAU/NOVTAU PLA Matte @System.json"
 		},
 		{
-			"name": "NOVTAU PLA Matte Multi-Color @System",
-			"sub_path": "filament/NOVTAU/NOVTAU PLA Matte Multi-Color @System.json"
-		},
-		{
 			"name": "NOVTAU PLA Pearl @System",
 			"sub_path": "filament/NOVTAU/NOVTAU PLA Pearl @System.json"
 		},
 		{
 			"name": "NOVTAU PLA Photochromic @System",
 			"sub_path": "filament/NOVTAU/NOVTAU PLA Photochromic @System.json"
-		},
-		{
-			"name": "NOVTAU PLA Silk Multi-Color @System",
-			"sub_path": "filament/NOVTAU/NOVTAU PLA Silk Multi-Color @System.json"
 		},
 		{
 			"name": "NOVTAU PLA Silk+ @System",

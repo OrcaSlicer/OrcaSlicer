@@ -17,12 +17,6 @@
 	"filament_density": [
 		"1.24"
 	],
-	"filament_flow_ratio": [
-		"0.98"
-	],
-	"filament_max_volumetric_speed": [
-		"12"
-	],
 	"nozzle_temperature": [
 		"220"
 	],
@@ -30,10 +24,10 @@
 		"220"
 	],
 	"nozzle_temperature_range_low": [
-		"190"
+		"210"
 	],
 	"nozzle_temperature_range_high": [
-		"240"
+		"230"
 	],
 	"hot_plate_temp": [
 		"55"
