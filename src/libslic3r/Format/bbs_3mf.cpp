@@ -484,6 +484,10 @@ static constexpr const char *FONT_WEIGHT_ATTR    = "weight";
 
 // Store / load of EmbossShape
 static constexpr const char *SHAPE_TAG = "slic3rpe:shape";
+// A part of a shadow lamp: ModelVolume::shadow_lamp in its one attribute. A version that does not know
+// the element passes it by.
+static constexpr const char *SHADOW_LAMP_TAG  = "orca:shadow_lamp";
+static constexpr const char *SHADOW_LAMP_ATTR = "design";
 static constexpr const char *SHAPE_SCALE_ATTR   = "scale";
 static constexpr const char *UNHEALED_ATTR = "unhealed";
 static constexpr const char *SVG_FILE_PATH_ATTR = "filepath";
@@ -981,6 +985,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 ModelVolumeType part_type;
                 std::optional<TextConfiguration> text_configuration;
                 std::optional<EmbossShape> shape_configuration;
+                std::string shadow_lamp;
                 VolumeMetadata(unsigned int first_triangle_id, unsigned int last_triangle_id, ModelVolumeType type = ModelVolumeType::MODEL_PART)
                     : first_triangle_id(first_triangle_id)
                     , last_triangle_id(last_triangle_id)
@@ -1383,6 +1388,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         bool _handle_end_metadata();
 
         bool _handle_start_text_configuration(const char** attributes, unsigned int num_attributes);
+        bool _handle_start_shadow_lamp(const char** attributes, unsigned int num_attributes);
         bool _handle_start_shape_configuration(const char **attributes, unsigned int num_attributes);
 
         bool _create_object_instance(std::string const & path, int object_id, const Transform3d& transform, const bool printable, unsigned int recur_counter);
@@ -3686,6 +3692,8 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             res = _handle_start_shape_configuration(attributes, num_attributes);
         else if (::strcmp(TEXT_TAG, name) == 0)
             res = _handle_start_text_configuration(attributes, num_attributes);
+        else if (::strcmp(SHADOW_LAMP_TAG, name) == 0)
+            res = _handle_start_shadow_lamp(attributes, num_attributes);
         else if (::strcmp(PLATE_TAG, name) == 0)
             res = _handle_start_config_plater(attributes, num_attributes);
         else if (::strcmp(INSTANCE_TAG, name) == 0)
@@ -4314,6 +4322,15 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         static std::optional<TextConfiguration> read(const char **attributes, unsigned int num_attributes);
         static EmbossShape read_old(const char **attributes, unsigned int num_attributes);
     };
+
+    bool _BBS_3MF_Importer::_handle_start_shadow_lamp(const char **attributes, unsigned int num_attributes)
+    {
+        IdToMetadataMap::iterator object = m_objects_metadata.find(m_curr_config.object_id);
+        // Outside a part it says nothing, and the rest of the file is read all the same.
+        if (object != m_objects_metadata.end() && !object->second.volumes.empty())
+            object->second.volumes.back().shadow_lamp = bbs_get_attribute_value_string(attributes, num_attributes, SHADOW_LAMP_ATTR);
+        return true;
+    }
 
     bool _BBS_3MF_Importer::_handle_start_text_configuration(const char **attributes, unsigned int num_attributes)
     {
@@ -5454,6 +5471,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 volume->emboss_shape = std::move(es);            
             if (auto &tc = volume_data->text_configuration; tc.has_value())
                 volume->text_configuration = std::move(tc);
+            volume->shadow_lamp = volume_data->shadow_lamp;
 
             // Apply the seam mode after all base-type metadata, regardless of XML key order.
             ModelVolumeType precise_seam_type = ModelVolumeType::INVALID;
@@ -8493,6 +8511,10 @@ bool _BBS_3MF_Exporter::_add_model_config_file_to_archive(mz_zip_archive& archiv
                             if (const std::optional<TextConfiguration> &tc = volume->text_configuration;
                                 tc.has_value())
                                 TextConfigurationSerialization::to_xml(stream, *tc);
+
+                            if (!volume->shadow_lamp.empty())
+                                stream << "      <" << SHADOW_LAMP_TAG << " " << SHADOW_LAMP_ATTR << "=\""
+                                       << xml_escape_double_quotes_attribute_value(volume->shadow_lamp) << "\"/>\n";
 
                             // stores mesh's statistics
                             const RepairedMeshErrors& stats = volume->mesh().stats().repaired_errors;
