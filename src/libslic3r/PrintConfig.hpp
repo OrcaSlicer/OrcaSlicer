@@ -1493,6 +1493,9 @@ PRINT_CONFIG_CLASS_DEFINE(
 
     ((ConfigOptionInts,  print_extruder_id))
     ((ConfigOptionStrings,  print_extruder_variant))
+    ((ConfigOptionFloatsNullable,       range_extruder_layer_height))
+    ((ConfigOptionBool,                 range_height_all_extruders))
+    ((ConfigOptionFloat,                range_base_layer_height))
     ((ConfigOptionInt,                  bottom_shell_layers))
     ((ConfigOptionFloat,                bottom_shell_thickness))
     ((ConfigOptionInt,                  bottom_color_penetration_layers))
@@ -2108,6 +2111,7 @@ PRINT_CONFIG_CLASS_DERIVED_DEFINE(
     // ORCA: explicit override for the part cooling fan speed on the first printed layer.
     ((ConfigOptionInts,               initial_layer_fan_speed))
     ((ConfigOptionFloats,               fan_max_speed))
+    ((ConfigOptionFloats,             extruder_layer_height))
     ((ConfigOptionFloats,             max_layer_height))
     ((ConfigOptionFloats,               fan_min_speed))
     ((ConfigOptionFloats,             min_layer_height))

@@ -1622,10 +1622,12 @@ TEST_CASE("a connect that stalls after start returned is abandoned at the setup 
 
     // Every connection from now on is accepted and its CONNECT never answered.
     broker.set_stall(Stall::Connack);
+    // The client arms the setup deadline before TCP connect. The broker only timestamps
+    // MQTT CONNECT after the WebSocket handshake, so its receipt is too late to start this clock.
+    const auto before_reconnect = std::chrono::steady_clock::now();
     broker.drop_client();
     REQUIRE(broker.wait_connects(3)); // the stalled attempt is given up and the next one made
-    const auto connects = broker.connects();
-    CHECK(connects[2].at - connects[1].at >= std::chrono::seconds(10));
+    CHECK(broker.connects()[2].at - before_reconnect >= std::chrono::seconds(10));
     CHECK(connection.is_running());
     CHECK_FALSE(connection.is_connected());
 }
