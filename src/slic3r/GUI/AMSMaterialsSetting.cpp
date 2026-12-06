@@ -1162,8 +1162,8 @@ static void _collect_filament_info(const wxString& shown_name,
                                    std::unordered_map<wxString, wxString>& query_filament_vendors,
                                    std::unordered_map<wxString, wxString>& query_filament_types)
 {
-    query_filament_vendors[shown_name] = filament.config.get_filament_vendor();
-    query_filament_types[shown_name] = filament.config.get_filament_type();
+    query_filament_vendors[shown_name] = from_u8(filament.config.get_filament_vendor());
+    query_filament_types[shown_name] = from_u8(filament.config.get_filament_type());
 }
 
 static const char* AMS_FAVORITE_FILAMENT_IDS_KEY = "ams_favorite_filament_ids";
@@ -1337,7 +1337,7 @@ void AMSMaterialsSetting::Popup(wxString filament, wxString sn, wxString temp_mi
                  DevPrinterConfigUtil::get_printer_display_name(obj->printer_type), nozzle_diameter_str, obj->is_support_user_preset)) {
             if (!filament_id_set.insert(filament_it->filament_id).second)
                 continue;
-            const std::string alias = preset_bundle->filaments.get_preset_alias(*filament_it, true);
+            const wxString alias = from_u8(preset_bundle->filaments.get_preset_alias(*filament_it, true));
             if (alias.empty())
                 continue;
 
@@ -1350,7 +1350,7 @@ void AMSMaterialsSetting::Popup(wxString filament, wxString sn, wxString temp_mi
             map_filament_items[alias]  = filament_infos;
 
             if (filament_it->filament_id == ams_filament_id) {
-                bambu_filament_name = from_u8(alias);
+                bambu_filament_name = alias;
 
 
                 // update if nozzle_temperature_range is found
@@ -1467,7 +1467,7 @@ void AMSMaterialsSetting::Popup(wxString filament, wxString sn, wxString temp_mi
 
             BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << " Update filament rank to " + std::to_string(sort_rank) + " for preset Name: "
                                     << match->name << " - Alias: " << match->alias;
-            selected_filament_ranks.insert_or_assign(match->alias, sort_rank);
+            selected_filament_ranks.insert_or_assign(from_u8(match->alias), sort_rank);
         }
         
         static const std::vector<wxString> sorted_vendors { "Generic" };
@@ -2136,12 +2136,15 @@ std::optional<ColorSelection> ColorPickerPopup::ColorItem::picker_selection(bool
         const wxColour& color = colors.front();
         return ColorRGBA(color.Red(), color.Green(), color.Blue(), color.Alpha());
     }
-    if (ctype != 0 || !ColorPickerOptions{allow_gradient, true, MAX_EDITABLE_COLORS}.supports_gradient(colors.size()))
-        return std::nullopt;
-    ColorGradient gradient;
-    for (const wxColour& color : colors)
-        gradient.emplace_back(color.Red(), color.Green(), color.Blue(), color.Alpha());
-    return gradient;
+    // ctype 0 is a gradient and 1 is co-extruded colors; both need firmware with manual multi-color support.
+    const ColorPickerOptions options{allow_gradient, true, MAX_EDITABLE_COLORS};
+    if ((ctype == 0 || ctype == 1) && options.supports_gradient(colors.size())) {
+        ColorMulti multi{{}, ctype == 0};
+        for (const wxColour& color : colors)
+            multi.colors.emplace_back(color.Red(), color.Green(), color.Blue(), color.Alpha());
+        return multi;
+    }
+    return std::nullopt;
 }
 
 ColorPickerPopup::ColorItem ColorPickerPopup::ColorItem::from_picker_selection(const ColorSelection& selection)
@@ -2156,9 +2159,10 @@ ColorPickerPopup::ColorItem ColorPickerPopup::ColorItem::from_picker_selection(c
     if (const auto* solid = std::get_if<ColorRGBA>(&selection)) {
         append(*solid);
     } else {
-        for (const ColorRGBA& color : std::get<ColorGradient>(selection))
+        const auto& multi = std::get<ColorMulti>(selection);
+        for (const ColorRGBA& color : multi.colors)
             append(color);
-        item.ctype = 0;
+        item.ctype = multi.gradient ? 0 : 1;
     }
     return item;
 }
