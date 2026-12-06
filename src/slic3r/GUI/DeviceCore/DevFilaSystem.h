@@ -146,6 +146,8 @@ public:
     static constexpr AmsType N3F = DevAmsType::N3F;
     static constexpr AmsType N3S = DevAmsType::N3S;
     static constexpr AmsType AMS_LITE_MIXED = DevAmsType::AMS_LITE_MIXED;
+    static constexpr AmsType ZMULTI_A = DevAmsType::ZMULTI_A;
+    static constexpr AmsType ZMULTI_B = DevAmsType::ZMULTI_B;
 
 public:
 
@@ -223,8 +225,13 @@ public:
     // AMS-Lite-mixed for N9 (A2L)
     bool  IsAmsLiteMixed() const { return m_ams_type == AMS_LITE_MIXED; }
 
+    // rack AMS (H3C AMS-3H / AMS-B)
+    bool  IsRackAms() const { return m_ams_type == ZMULTI_A || m_ams_type == ZMULTI_B; }
+
     // slots
     int   GetSlotCount() const;
+    // bit index of a slot in tray_exist/reading/read_done bits (Bambu Studio DevAms::GetTrayId), -1 if unknown
+    int   GetTrayId(int slot_id) const;
     DevAmsTray* GetTray(const std::string& tray_id) const;
     const std::map<std::string, DevAmsTray*>& GetTrays() const { return m_trays; }
 
@@ -352,6 +359,8 @@ public:
     // Map a linear tray index -> {ams_id, slot_id}. Includes the two virtual (external-spool) trays,
     // N3S single-slot units, and the A2L/N9 AMS-Lite-mixed layout (trays 24-27).
     std::map<int, DevAmsSlotId> GetTrayIndexMap();
+    // reverse of GetTrayIndexMap (as Bambu Studio): rack AMS slots give 28+slot / 37+slot; -1 when not found
+    int GetTrayIdByAmsSlotId(int ams_id, int slot_id);
 
     // extruder
     int  GetExtruderIdByAmsId(const std::string& ams_id) const;
