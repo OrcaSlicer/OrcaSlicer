@@ -1192,7 +1192,8 @@ void PrintConfigDef::init_common_params()
     def->tooltip  = L("Maximum printable height of this extruder which is limited by mechanism of printer.");
     def->sidetext = L("mm");	// millimeters, CIS languages need translation
     def->min      = 0;
-    def->max      = 1000;
+    // ORCA: printable_height's maximum, the printer-wide limit this one bounds per extruder.
+    def->max      = 214700;
     def->mode     = comAdvanced;
     def->set_default_value(new ConfigOptionFloatsNullable{0});
 
@@ -6409,8 +6410,9 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Retraction distance when cut");
     def->tooltip = L("Experimental feature: Retraction length before cutting off during filament change.");
     def->mode = comDevelop;
-    def->min = 10;
-    def->max = 18;
+    // ORCA: 0 is the "no long retraction" value GCode.cpp tests for.
+    def->min = 0;
+    def->max = 100;
     def->set_default_value(new ConfigOptionFloats {18});
 
     def = this->add("long_retractions_when_ec", coBools);
@@ -12697,6 +12699,65 @@ void update_static_print_config_from_dynamic(ConfigBase& config, const DynamicPr
         config.apply(dest_config, true);
 }
 
+std::map<std::string, std::string> validate_option_ranges(const ConfigBase &config)
+{
+    std::map<std::string, std::string> error_message;
+    for (const std::string &opt_key : config.keys()) {
+        const ConfigOption    *opt    = config.optptr(opt_key);
+        const ConfigOptionDef *optdef = print_config_def.get(opt_key);
+        if (opt == nullptr || optdef == nullptr)
+            continue;
+        bool out_of_range = false;
+        switch (opt->type()) {
+        case coFloat:
+        case coPercent:
+        case coFloatOrPercent:
+            out_of_range = !optdef->is_value_valid(static_cast<const ConfigOptionFloat*>(opt)->value);
+            break;
+        case coFloats:
+        case coPercents: {
+            // is_value_valid() accepts the NaN a nullable float vector stores for "not set".
+            const auto *vec = static_cast<const ConfigOptionVector<double>*>(opt);
+            for (size_t i = 0; i < vec->values.size(); ++ i)
+                if (!optdef->is_value_valid(vec->values[i])) {
+                    out_of_range = true;
+                    break;
+                }
+            break;
+        }
+        case coFloatsOrPercents: {
+            // A nullable FloatOrPercent vector's "not set" is a NaN value, which is_value_valid() accepts.
+            const auto *vec = static_cast<const ConfigOptionVector<FloatOrPercent>*>(opt);
+            for (size_t i = 0; i < vec->values.size(); ++ i)
+                if (!optdef->is_value_valid(vec->values[i].value)) {
+                    out_of_range = true;
+                    break;
+                }
+            break;
+        }
+        case coInt:
+            out_of_range = !optdef->is_value_valid(static_cast<const ConfigOptionInt*>(opt)->value);
+            break;
+        case coInts: {
+            // A nullable int vector stores INT_MAX for "not set", which is_value_valid() cannot tell
+            // from a real value.
+            const auto *vec = static_cast<const ConfigOptionVector<int>*>(opt);
+            for (size_t i = 0; i < vec->values.size(); ++ i)
+                if (!vec->is_nil(i) && !optdef->is_value_valid(vec->values[i])) {
+                    out_of_range = true;
+                    break;
+                }
+            break;
+        }
+        default:;
+        }
+        if (out_of_range)
+            // TRN %1% is the current value, %2% and %3% the lowest and highest allowed values.
+            error_message.emplace(opt_key, Slic3r::format(_u8L("%1% not in range [%2%, %3%]"), opt->serialize(), optdef->min, optdef->max));
+    }
+    return error_message;
+}
+
 //BBS: pass map to recording all invalid valies
 //FIXME localize this function.
 std::map<std::string, std::string> validate(const FullPrintConfig &cfg, bool under_cli)
@@ -12903,51 +12964,9 @@ std::map<std::string, std::string> validate(const FullPrintConfig &cfg, bool und
     }
 
     // Out of range validation of numeric values.
-    for (const std::string &opt_key : cfg.keys()) {
-        const ConfigOption      *opt    = cfg.optptr(opt_key);
-        assert(opt != nullptr);
-        const ConfigOptionDef   *optdef = print_config_def.get(opt_key);
-        assert(optdef != nullptr);
-        bool out_of_range = false;
-        switch (opt->type()) {
-        case coFloat:
-        case coPercent:
-        case coFloatOrPercent:
-        {
-            auto *fopt = static_cast<const ConfigOptionFloat*>(opt);
-            out_of_range = !optdef->is_value_valid(fopt->value);
-            break;
-        }
-        case coFloats:
-        case coPercents:
-            for (double v : static_cast<const ConfigOptionVector<double>*>(opt)->values)
-                if (!optdef->is_value_valid(v)) {
-                    out_of_range = true;
-                    break;
-                }
-            break;
-        case coInt:
-        {
-            auto *iopt = static_cast<const ConfigOptionInt*>(opt);
-            out_of_range = !optdef->is_value_valid(iopt->value);
-            break;
-        }
-        case coInts:
-            for (int v : static_cast<const ConfigOptionVector<int>*>(opt)->values)
-                if (!optdef->is_value_valid(v)) {
-                    out_of_range = true;
-                    break;
-                }
-            break;
-        default:;
-        }
-        if (out_of_range) {
-            if (error_message.find(opt_key) == error_message.end())
-                // TRN %1% is the current value, %2% and %3% the lowest and highest allowed values.
-                error_message.emplace(opt_key, Slic3r::format(_u8L("%1% not in range [%2%, %3%]"), opt->serialize(), optdef->min, optdef->max));
-            //return std::string("Value out of range: " + opt_key);
-        }
-    }
+    for (const auto &kv : validate_option_ranges(cfg))
+        if (error_message.find(kv.first) == error_message.end())
+            error_message.emplace(kv.first, kv.second);
 
     // Mixed-color (混色) parameter validation.
     {

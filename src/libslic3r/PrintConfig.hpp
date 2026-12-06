@@ -2246,6 +2246,10 @@ PRINT_CONFIG_CLASS_DERIVED_DEFINE0(
 // Validate the FullPrintConfig. Returns an empty string on success, otherwise an error message is returned.
 std::map<std::string, std::string> validate(const FullPrintConfig &config, bool under_cli = false);
 
+// ORCA: every numeric option in `config` whose value is outside the range its definition declares,
+// as opt_key -> message.
+std::map<std::string, std::string> validate_option_ranges(const ConfigBase &config);
+
 PRINT_CONFIG_CLASS_DEFINE(
     SLAPrintConfig,
     ((ConfigOptionString,     filename_format))
