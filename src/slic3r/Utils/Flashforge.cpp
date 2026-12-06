@@ -21,6 +21,7 @@
 #include <thread>
 #include <sstream>
 #include <fstream>
+#include <iterator>
 #include <set>
 #include <map>
 #include <boost/filesystem/path.hpp>
@@ -52,6 +53,8 @@
 #include "TCPConsole.hpp"
 #include "SerialMessage.hpp"
 #include "SerialMessageType.hpp"
+#include "FlashforgeDeviceServer.hpp"
+#include "FlashforgeGX.hpp"
 
 namespace fs = boost::filesystem;
 using json = nlohmann::json;
@@ -227,7 +230,7 @@ Flashforge::Flashforge(DynamicPrintConfig* config)
     , m_check_code()
     , m_console_port("8899")
     , m_gcFlavor(gcfMarlinLegacy)
-    , m_bufferSize(4096) // 4K buffer size
+    , m_bufferSize(4112) // Adventurer firmware expects 4112-byte M28 blocks
 {
     m_host          = safe_config_string(config, "print_host");
     m_serial_number = safe_config_string(config, "flashforge_serial_number");
@@ -240,6 +243,25 @@ Flashforge::Flashforge(DynamicPrintConfig* config)
 }
 
 const char* Flashforge::get_name() const { return "Flashforge"; }
+
+std::string Flashforge::get_print_host_webui(DynamicPrintConfig* config)
+{
+    if (config == nullptr)
+        return {};
+
+    // Explicit Device UI override (camera URL, external bridge, etc.) wins.
+    std::string override_url = config->opt_string("print_host_webui");
+    if (!override_url.empty())
+        return override_url;
+
+    const std::string host = config->opt_string("print_host");
+    if (host.empty())
+        return {};
+
+    // Prefer the built-in localhost device dashboard over bare http://print_host,
+    // which connection-refuses on stock Flashforge firmware (#6106).
+    return FlashforgeDeviceServer::instance().ensure_url_for_host(host, "8899");
+}
 
 bool Flashforge::discover_printers(std::vector<FlashforgeDiscoveredPrinter>& printers, wxString& msg, int timeout_ms, int idle_timeout_ms, int max_retries)
 {
@@ -439,61 +461,65 @@ bool Flashforge::upload(PrintHostUpload upload_data, ProgressFn progress_fn, Err
 
         res = connect(errormsg);
         const std::string fallback_extension = upload_data.source_path.extension().string().empty() ? ".gcode" : upload_data.source_path.extension().string();
-        const std::string upload_filename = sanitize_flashforge_filename(upload_data.upload_path.string(), fallback_extension);
+        std::string upload_filename = sanitize_flashforge_filename(upload_data.upload_path.string(), fallback_extension);
 
-        std::ifstream newfile;
-        newfile.open(upload_data.source_path.c_str(), std::ios::binary); // open a file to perform read operation using file object
-        std::string gcodeFile;
-        if (newfile.is_open()) {                                         // checking whether the file is open
+        std::ifstream newfile(upload_data.source_path.c_str(), std::ios::binary);
+        std::string   file_bytes;
+        if (newfile.is_open()) {
             BOOST_LOG_TRIVIAL(info) << boost::format("[Flashforge Serial] Reading file...");
             newfile.seekg(0, std::ios::end);
-            std::ifstream::pos_type pos = newfile.tellg();
-
-            std::vector<char> result(pos);
-
+            const std::ifstream::pos_type pos = newfile.tellg();
+            std::vector<char>             result(pos);
             newfile.seekg(0, std::ios::beg);
-            newfile.read(&result[0], pos);
-
-            gcodeFile = std::string(result.begin(), result.end()); // TODO: Find more efficient way of breaking ifstream
-
-            BOOST_LOG_TRIVIAL(info) << boost::format("[Flashforge Serial] Reading file...done size is %1%") % gcodeFile.size();
-
-            newfile.close(); // close the file object.
+            newfile.read(result.data(), pos);
+            file_bytes.assign(result.begin(), result.end());
+            newfile.close();
+            BOOST_LOG_TRIVIAL(info) << boost::format("[Flashforge Serial] Reading file...done size is %1%") % file_bytes.size();
         }
+
+        // Wrap plain G-code as .gx so firmware can track progress / show thumbnail (#6106 follow-up).
+        if (!is_flashforge_gx_payload(file_bytes) && !upload_data.use_3mf) {
+            auto gx = build_flashforge_gx(file_bytes);
+            if (!gx.empty()) {
+                file_bytes.assign(reinterpret_cast<const char *>(gx.data()), gx.size());
+                upload_filename = sanitize_flashforge_filename(flashforge_gx_upload_filename(upload_filename), ".gx");
+                BOOST_LOG_TRIVIAL(info) << boost::format("[Flashforge Serial] Converted upload to GX (%1% bytes, name=%2%)") %
+                    file_bytes.size() % upload_filename;
+            } else {
+                BOOST_LOG_TRIVIAL(warning) << "[Flashforge Serial] GX conversion failed; uploading raw G-code";
+            }
+        } else if (is_flashforge_gx_payload(file_bytes)) {
+            upload_filename = sanitize_flashforge_filename(flashforge_gx_upload_filename(upload_filename), ".gx");
+        }
+
+        // Pad to a multiple of 4112 — otherwise large .gx uploads land as Size:0 / "file format error".
+        if (!file_bytes.empty() && (file_bytes.size() % static_cast<size_t>(m_bufferSize)) != 0) {
+            file_bytes.append(static_cast<size_t>(m_bufferSize) - (file_bytes.size() % static_cast<size_t>(m_bufferSize)), '\0');
+        }
+
         Slic3r::Utils::SerialMessage fileuploadCommand =
-            {(boost::format("~M28 %1% 0:/user/%2%") % gcodeFile.size() % upload_filename).str(),
+            {(boost::format("~M28 %1% 0:/user/%2%") % file_bytes.size() % upload_filename).str(),
              Slic3r::Utils::Command};
         client.enqueue_cmd(fileuploadCommand);
 
-        //client.set_tcp_queue_delay(std::chrono::nanoseconds(10000));
-
-        for (int bytePos = 0; bytePos < gcodeFile.size(); bytePos += m_bufferSize) { // TODO: Find more efficient way of breaking ifstream
-
-            int bytePosEnd  = (gcodeFile.size() - bytePos > m_bufferSize - 1) ? m_bufferSize : gcodeFile.size();
-            Slic3r::Utils::SerialMessage dataCommand = {gcodeFile.substr(bytePos, bytePosEnd), Slic3r::Utils::Data}; // Break into smaller byte chunks
-
+        for (int bytePos = 0; bytePos < static_cast<int>(file_bytes.size()); bytePos += m_bufferSize) {
+            Slic3r::Utils::SerialMessage dataCommand = {file_bytes.substr(bytePos, m_bufferSize), Slic3r::Utils::Data};
             client.enqueue_cmd(dataCommand);
-
         }
 
         res = client.run_queue();
 
         if (res)
-            BOOST_LOG_TRIVIAL(info) << boost::format("[Flashforge Serial] Sent %1% ") % gcodeFile.size();
-
+            BOOST_LOG_TRIVIAL(info) << boost::format("[Flashforge Serial] Sent %1% ") % file_bytes.size();
 
         if (!res) {
             BOOST_LOG_TRIVIAL(info) << boost::format("[Flashforge Serial] error %1%") % client.error_message().c_str();
             errormsg = wxString::FromUTF8(client.error_message().c_str());
             error_fn(std::move(errormsg));
         } else {
-
             client.set_tcp_queue_delay(std::chrono::milliseconds(3000));
-
             BOOST_LOG_TRIVIAL(info) << boost::format("[Flashforge Serial] Sending file save command ");
-            
             client.enqueue_cmd(saveFileCommand);
-
             res = client.run_queue();
 
             if (upload_data.post_action == PrintHostPostUploadAction::StartPrint)
@@ -610,9 +636,43 @@ bool Flashforge::upload_local_api(PrintHostUpload upload_data, ProgressFn progre
     auto        url      = make_http_url("uploadGcode");
     const std::string fallback_extension = upload_data.source_path.extension().string().empty() ? (upload_data.use_3mf ? ".3mf" : ".gcode") : upload_data.source_path.extension().string();
     auto        filename = sanitize_flashforge_filename(upload_data.upload_path.string(), fallback_extension, true);
+
+    fs::path              upload_source = upload_data.source_path;
+    fs::path              temp_gx_path;
+    const auto            remove_temp = [&]() {
+        if (!temp_gx_path.empty()) {
+            boost::system::error_code ec;
+            fs::remove(temp_gx_path, ec);
+        }
+    };
+
+    if (!upload_data.use_3mf) {
+        try {
+            std::ifstream in(upload_data.source_path.string(), std::ios::binary);
+            std::string   bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            if (!is_flashforge_gx_payload(bytes)) {
+                auto gx = build_flashforge_gx(bytes);
+                if (!gx.empty()) {
+                    temp_gx_path = fs::temp_directory_path() / fs::unique_path("orcaslicer-ff-%%%%-%%%%-%%%%-%%%%.gx");
+                    std::ofstream out(temp_gx_path.string(), std::ios::binary);
+                    out.write(reinterpret_cast<const char *>(gx.data()), static_cast<std::streamsize>(gx.size()));
+                    out.close();
+                    upload_source = temp_gx_path;
+                    filename      = sanitize_flashforge_filename(flashforge_gx_upload_filename(filename), ".gx", true);
+                    BOOST_LOG_TRIVIAL(info) << boost::format("[Flashforge HTTP] Converted upload to GX (%1% bytes, name=%2%)") %
+                        gx.size() % filename;
+                }
+            } else {
+                filename = sanitize_flashforge_filename(flashforge_gx_upload_filename(filename), ".gx", true);
+            }
+        } catch (const std::exception &ex) {
+            BOOST_LOG_TRIVIAL(warning) << "[Flashforge HTTP] GX conversion skipped: " << ex.what();
+        }
+    }
+
     std::string file_size;
     try {
-        file_size = std::to_string(fs::file_size(upload_data.source_path));
+        file_size = std::to_string(fs::file_size(upload_source));
     } catch (...) {
         file_size = "0";
     }
@@ -629,7 +689,7 @@ bool Flashforge::upload_local_api(PrintHostUpload upload_data, ProgressFn progre
         .header("useMatlStation", use_material_station ? "true" : "false")
         .header("gcodeToolCnt", upload_data.extended_info["gcodeToolCnt"])
         .header("materialMappings", material_map_b64)
-        .form_add_file("gcodeFile", upload_data.source_path.string(), filename)
+        .form_add_file("gcodeFile", upload_source.string(), filename)
         .on_complete([&](std::string body, unsigned status) {
             wxString msg;
             if (!validate_local_api_response(body, msg)) {
@@ -652,6 +712,7 @@ bool Flashforge::upload_local_api(PrintHostUpload upload_data, ProgressFn progre
         })
         .perform_sync();
 
+    remove_temp();
     return res;
 }
 

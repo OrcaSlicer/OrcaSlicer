@@ -35,6 +35,9 @@ public:
     explicit Flashforge(DynamicPrintConfig *config);
     ~Flashforge() override = default;
 
+    // Device tab URL for printers without a stock web UI (see issue #6106).
+    static std::string get_print_host_webui(DynamicPrintConfig *config);
+
     const char *get_name() const override;
 
     bool                       test(wxString &curl_msg) const override;
