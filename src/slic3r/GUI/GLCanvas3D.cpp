@@ -7254,7 +7254,12 @@ void GLCanvas3D::render_thumbnail_internal(ThumbnailData& thumbnail_data, const 
             shader->set_uniform("projection_matrix", projection_matrix);
             const Matrix3d view_normal_matrix = view_matrix.matrix().block(0, 0, 3, 3) * model_matrix.matrix().block(0, 0, 3, 3).inverse().transpose();
             shader->set_uniform("view_normal_matrix", view_normal_matrix);
+            // ORCA simple_render() brightens the painted colors of a selected volume
+            // A thumbnail shows the filament colors, so the selection highlight must stay out of it
+            const bool is_selected = vol->selected;
+            vol->selected = false;
             vol->simple_render(shader,  model_objects, extruder_colors, ban_light);
+            vol->selected = is_selected;
             vol->is_active = is_active;
         }
         shader->stop_using();
@@ -12873,8 +12878,9 @@ void GLCanvas3D::_update_selection_from_hover()
     bool ctrl_pressed = wxGetKeyState(WXK_CONTROL);
 
     if (m_hover_volume_idxs.empty()) {
+        // As below for a rectangle that leaves nothing selected: close the gizmos and update the object list.
         if (!ctrl_pressed && (m_rectangle_selection.get_state() == GLSelectionRectangle::Select))
-            m_selection.remove_all();
+            deselect_all();
 
         return;
     }
