@@ -24,16 +24,16 @@
 		"8"
 	],
 	"nozzle_temperature": [
-		"222.5"
+		"222"
 	],
 	"nozzle_temperature_initial_layer": [
-		"222.5"
+		"222"
 	],
 	"nozzle_temperature_range_low": [
-		"190"
+		"210"
 	],
 	"nozzle_temperature_range_high": [
-		"240"
+		"235"
 	],
 	"hot_plate_temp": [
 		"55"
