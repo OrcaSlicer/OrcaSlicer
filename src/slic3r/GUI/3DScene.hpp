@@ -48,9 +48,6 @@ extern Slic3r::ColorRGBA              adjust_color_for_rendering(const Slic3r::C
 
 
 namespace Slic3r {
-namespace GUI {
-    class Size;
-}
 
 class SLAPrintObject;
 enum  SLAPrintObjectStep : unsigned int;
@@ -366,9 +363,6 @@ public:
 
     virtual void        render();
 
-    //BBS: add outline related logic and add virtual specifier
-    virtual void render_with_outline(const GUI::Size& cnv_size);
-
     //BBS: add simple render function for thumbnail
     void simple_render(GLShaderProgram* shader, ModelObjectPtrs& model_objects, std::vector<ColorRGBA>& extruder_colors, bool ban_light =false, bool ban_color_volume = false);
 
@@ -400,10 +394,11 @@ class GLWipeTowerVolume : public GLVolume {
 public:
     GLWipeTowerVolume(const std::vector<ColorRGBA>& colors);
     void render() override;
-    void render_with_outline(const GUI::Size& cnv_size) override { render(); }
 
     std::vector<GUI::GLModel> model_per_colors;
     bool                              IsTransparent();
+    const std::vector<ColorRGBA>&     colors() const { return m_colors; }
+    std::vector<ColorRGBA>&           colors() { return m_colors; }
 
 private:
     std::vector<ColorRGBA> m_colors;
@@ -437,6 +432,14 @@ public:
         std::array<float, 2> zs;
     };
 
+    // The G-code preview's solid model: the colours of a volume's faces that point up and down, and
+    // the world normal z past which a face counts as one
+    struct FlatFaces
+    {
+        std::array<std::optional<ColorRGBA>, 2> colors;
+        float                                   normal_z{ 0.985f };
+    };
+
 private:
     PrintVolume m_print_volume;
     PrintVolume m_render_volume;
@@ -452,6 +455,9 @@ private:
     std::array<double, 4> m_color_clip_plane;
     bool m_use_color_clip_plane{ false };
     std::array<ColorRGBA, 2> m_color_clip_plane_colors{ ColorRGBA::RED(), ColorRGBA::BLUE() };
+
+    // per volume, by index; a volume past the end, or an unset colour, keeps its own
+    std::vector<FlatFaces> m_flat_faces;
 
     struct Slope
     {
@@ -512,17 +518,17 @@ public:
 
     float get_selection_support_normal_z() const;
     // Render the volumes by OpenGL.
-    //BBS: add outline drawing logic
     void render(ERenderType                           type,
                 bool                                  disable_cullface,
                 const Transform3d &                   view_matrix,
                 const Transform3d&                    projection_matrix,
-                const GUI::Size&                      cnv_size,
                 std::function<bool(const GLVolume &)> filter_func   = std::function<bool(const GLVolume &)>(),
                 bool                                  partly_inside_enable =true,
                 // Per-extruder printable heights (extruder_printable_height); null / size<=1
                 // leaves the shader's extruder_printable_heights flag at 0.0 (single-extruder = inert).
-                std::vector<double> *                 printable_heights = nullptr
+                std::vector<double> *                 printable_heights = nullptr,
+                // Collects the selected volumes drawn, marked in the stencil for SelectionOutline.
+                std::vector<GLVolume*> *              outlined_volumes = nullptr
            ) const;
 
     // Clear the geometry
@@ -546,6 +552,7 @@ public:
         m_color_clip_plane[3] = offset;
     }
     void set_color_clip_plane_colors(const std::array<ColorRGBA, 2>& colors) { m_color_clip_plane_colors = colors; }
+    void set_flat_faces(std::vector<FlatFaces> flat_faces) { m_flat_faces = std::move(flat_faces); }
 
     bool is_slope_GlobalActive() const { return m_slope.isGlobalActive; }
     bool is_slope_active() const { return m_slope.active; }

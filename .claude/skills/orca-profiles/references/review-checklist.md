@@ -6,7 +6,7 @@ affected preset types. The table lists the gaps CI cannot see, so only a reviewe
 
 | Not checked by CI | Consequence |
 | --- | --- |
-| The `version` bump | The change never reaches an upgrading user; an absent `version` hides the vendor from the setup wizard |
+| A `version` bump of the wrong size, or one that only reaches a version a nightly or OTA test already shipped | `version_bump` checks only that the version is newer than the branch's base, so the change still never reaches a user whose installed version is higher |
 | A misspelled setting key | The setting silently has no effect |
 | A filename Windows cannot check out, or one that differs from its `sub_path` only in case | Works on the author's machine, breaks the bundle on another platform |
 | `bed_model` / `bed_texture` / `hotend_model` / cover pointing at a missing asset | A missing bed model renders a generic custom bed and a missing texture renders none, the hotend falls back to the generic model, the cover shows a placeholder |
@@ -16,6 +16,7 @@ affected preset types. The table lists the gaps CI cannot see, so only a reviewe
 | A dangling `compatible_printers` inside a base whose children all override it (or that has no instantiated children) | The reference check walks resolved selectable presets, so it reports a base's list only through a child that inherits it unchanged (a bad `inherits` in a base *is* caught) |
 | A base nothing inherits | Dead weight, usually the leftover of an unfinished nozzle addition |
 | A `renamed_from` whose old name is still a live preset | The redirect is inert while a live preset carries that name |
+| A renamed printer model, or one moved to another bundle, which changes its derived `model_id` ([rules](machine-profiles.md#model_id)) | Printers already added with the old id show as incompatible with the preset when sending, and OPCP printers that report it stop matching |
 | A preset differentiated only by colour, or an all-printer library preset without `@System` | Per-colour presets split one product across several ids and the selector fills with near-duplicates; CI stays green |
 | Plate temperatures for plates the printer has | The user's plate reads an unset or inherited temperature |
 | Per-extruder vector length on a multi-extruder printer | Silently padded (with the **first** value) or truncated |
@@ -29,10 +30,11 @@ For **every** bundle whose folder the diff touches, `resources/profiles/<Vendor>
 `version` incremented: last component, carrying `.99` into the third component. A library change means
 bumping `OrcaFilamentLibrary.json`.
 
-*Why:* nothing in CI checks it, and the app reinstalls a bundled profile set only when its version is
-newer than the installed one: without a bump the change reaches neither an upgrading user nor the
-author's own running app. Without any `version` the vendor vanishes from the setup wizard, and neither
-`check` nor the validator reports it.
+*Why:* the app reinstalls a bundled profile set only when its version is newer than the installed one:
+without a bump the change reaches neither an upgrading user nor the author's own running app. CI's
+`version_bump` fails a changed bundle whose version is not newer than the branch's base, or that has
+no `version` at all, but it cannot know what users have installed: a version a nightly or an OTA test
+already shipped, then reverted, has to be passed again, not merely incremented.
 
 ## 2. Was the index rebuilt, and does the diff contain only this change?
 
@@ -71,6 +73,10 @@ intended, and that a new id is not a rename in disguise.
 
 *Why:* a duplicate `filament_id` on one printer makes AMS spool matching a coin toss; a copied
 `setting_id` breaks preset identity. See [ids.md](ids.md).
+
+A `model_id` is derived from the bundle and model name, BBL excepted, and `check` holds every model
+to it. A renamed or moved model therefore gets a new id: confirm the rename is worth it, because
+printers added with the old id must be added again ([rules](machine-profiles.md#model_id)).
 
 ## 4. Does anything disappear for existing users?
 
@@ -261,8 +267,8 @@ hold ([shared bases](shared-bases.md)), and a filename that disagrees with the p
 A finding is **one defect**: its file (or quoted lines), what breaks at runtime or in CI, and the fix.
 Split independent defects into separate findings even when they live in one file: five id problems in
 one bullet get one fix and four survivors. Say which findings `check` or the validator reports and which
-only a reader catches: a missing version bump, a misspelled key and wrong temperatures pass CI, so a
-contributor who only reruns the tools fixes what CI flags and resubmits the rest.
+only a reader catches: a misspelled key and wrong temperatures pass CI, so a contributor who only
+reruns the tools fixes what CI flags and resubmits the rest.
 
 Severity discriminates only if it is earned:
 

@@ -5,11 +5,17 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 #include "libslic3r/libslic3r.h"
+#include "libslic3r/BeltTransform.hpp"
 #include "libslic3r/BoundingBox.hpp"
+#include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/Config.hpp"
+#include "libslic3r/Geometry.hpp"
+#include "libslic3r/ExtrusionEntity.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "libslic3r/Model.hpp"
+#include "libslic3r/Polygon.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/TriangleMesh.hpp"
 #include "libslic3r/Utils.hpp"
@@ -18,13 +24,20 @@
 #include "test_utils.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <fstream>
 #include <initializer_list>
+#include <ios>
+#include <iterator>
+#include <map>
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Point.hpp"
+#include <set>
 #include <sstream>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -54,6 +67,8 @@ TEST_CASE("Reserved keyword detection follows the printer kind it is given", "[G
         // nor one trailing a real command is a reserved use.
         {"tag text later in the comment", "; the TYPE:Prime tower marker", false, false},
         {"tag trailing a command", "G1 X10 ;TYPE:Prime tower", false, false},
+        // The processor takes an indented tag as a tag, so it is a reserved use too.
+        {"indented tag", "  ;TYPE:Prime tower", false, true},
     }));
 
     DYNAMIC_SECTION(test_case.name)
@@ -102,10 +117,11 @@ TEST_CASE("Reserved keyword detection reports every offending line", "[GCodeProc
 
 namespace {
 
-void process_gcode(const std::string &gcode, GCodeProcessorResult &result)
+void process_gcode(const std::string &gcode, GCodeProcessorResult &result, const DynamicPrintConfig &overrides = {})
 {
     FullPrintConfig config;
     config.gcode_flavor.value = gcfMarlinFirmware;
+    config.apply(overrides, true);
     // s_IsBBLPrinter selects the "; FEATURE: " role tags the G-code uses.
     const bool       was_bbl_printer = GCodeProcessor::s_IsBBLPrinter;
     const ScopeGuard restore_bbl_printer([was_bbl_printer] { GCodeProcessor::s_IsBBLPrinter = was_bbl_printer; });
@@ -138,7 +154,7 @@ void process_squares(int squares, GCodeProcessorResult &result, bool virtual_mov
 
 // Objects A and B on the first layer and A again on the second, with A's brim and support. The skirt and the
 // prime tower belong to neither.
-void process_two_objects(GCodeProcessorResult &result)
+void process_two_objects(GCodeProcessorResult &result, const DynamicPrintConfig &overrides = {})
 {
     std::ostringstream gcode;
     gcode << "M83\nG90\n"
@@ -151,7 +167,7 @@ void process_two_objects(GCodeProcessorResult &result)
           << "; FEATURE: Prime tower\nG1 X80 Y80 F12000\nG1 X90 Y80 E1 F3000\n"
           << "; CHANGE_LAYER\n; LAYER_HEIGHT: 0.2\nG1 Z0.4 F12000\n"
           << "; FEATURE: Outer wall\nG1 X10 Y10 F12000\nG1 X20 Y10 E1 F3000\n";
-    process_gcode(gcode.str(), result);
+    process_gcode(gcode.str(), result, overrides);
 }
 
 // Bead centers of process_two_objects(), half the 0.2 mm layer below the nozzle.
@@ -447,9 +463,58 @@ TEST_CASE("The plate's center of mass takes every extrusion of G-code without a 
     CHECK_THAT(second.x(), Catch::Matchers::WithinRel((304. / 3. + 100. + 2. * 700. / 3. + 2. * 9100. / 3.) / 6., 1e-6));
     CHECK_THAT(second.y(), Catch::Matchers::WithinRel((64. + 1900. / 3. + 2. * 100. + 2. * 2500.) / 6., 1e-6));
     CHECK_THAT(second.z(), Catch::Matchers::WithinRel((5. * 0.01 + 0.09) / 6., 1e-5));
+    // Each bead runs along one axis, so x y is the fixed coordinate times the middle of the other.
+    CHECK_THAT(total.cross.x() / total.mass,
+               Catch::Matchers::WithinRel((8. * 10. + 10. * 25. + 2. * 10. * 15. + 2. * 50. * 55.) / 6., 1e-6));
     // The beads' center lines, brim and support included, from the first layer's bottom to the second's top.
     CHECK_THAT((plate.box.min - Vec3d(8., 8., 0.)).norm(), Catch::Matchers::WithinAbs(0., 1e-5));
     CHECK_THAT((plate.box.max - Vec3d(60., 50., 0.4)).norm(), Catch::Matchers::WithinAbs(0., 1e-5));
+    CHECK_FALSE(plate.belt_box.defined);
+}
+
+TEST_CASE("A belt print's mass keeps its weight and takes its center, spread and box to the model's frame", "[GCodeProcessor]")
+{
+    DynamicPrintConfig belt;
+    belt.set_deserialize_strict({ { "belt_printer", 1 }, { "belt_slice_rotation", "x" }, { "belt_slice_rotation_angle", 45 } });
+    GCodeProcessorResult result;
+    process_two_objects(result, belt);
+    FullPrintConfig belt_config;
+    belt_config.apply(belt, true);
+    // The back-transform shears; the preview moves it as well, to lay the toolpaths on the model.
+    const Transform3d trafo = Geometry::translation_transform(Vec3d(5., -20., 3.)) *
+                              BeltTransformPipeline::build_gcode_back_transform(belt_config);
+    REQUIRE_FALSE(trafo.linear().isDiagonal());
+    const GCodeProcessorResult::ObjectMass &plate  = result.plate_mass;
+    GCodeProcessorResult::ObjectMass        mapped = plate;
+    mapped.transform(trafo);
+
+    const auto spread = [](const GCodeProcessorResult::ObjectMass::Sum &sum) {
+        const Vec3d center = center_of(sum);
+        return Matrix3d(sum.second_moments() / sum.mass - center * center.transpose());
+    };
+    REQUIRE(mapped.printed_up_to_layer.size() == plate.printed_up_to_layer.size());
+    for (size_t layer = 0; layer < plate.printed_up_to_layer.size(); ++layer) {
+        const GCodeProcessorResult::ObjectMass::Sum &before = plate.printed_up_to_layer[layer];
+        const GCodeProcessorResult::ObjectMass::Sum &after  = mapped.printed_up_to_layer[layer];
+        CHECK_THAT(after.mass, Catch::Matchers::WithinRel(before.mass, 1e-12));
+        CHECK_THAT(after.volume, Catch::Matchers::WithinRel(before.volume, 1e-12));
+        CHECK_THAT((center_of(after) - trafo * center_of(before)).norm(), Catch::Matchers::WithinAbs(0., 1e-9));
+        CHECK_THAT((spread(after) - trafo.linear() * spread(before) * trafo.linear().transpose()).norm(),
+                   Catch::Matchers::WithinAbs(0., 1e-6));
+    }
+
+    // The mapped ends of the beads' center lines at the bottom and the top of their layers: the brim, the support, A's and B's
+    // walls on the first layer and A's on the second.
+    BoundingBoxf3 beads;
+    for (const auto &[from, to, bottom] : { std::tuple(Vec2d(8., 8.), Vec2d(12., 8.), 0.), std::tuple(Vec2d(10., 20.), Vec2d(10., 30.), 0.),
+                                            std::tuple(Vec2d(10., 10.), Vec2d(20., 10.), 0.), std::tuple(Vec2d(50., 50.), Vec2d(60., 50.), 0.),
+                                            std::tuple(Vec2d(10., 10.), Vec2d(20., 10.), 0.2) })
+        for (const Vec2d &end : { from, to })
+            for (const double z : { bottom, bottom + 0.2 })
+                beads.merge(trafo * Vec3d(end.x(), end.y(), z));
+    REQUIRE(mapped.box.defined);
+    CHECK_THAT((mapped.box.min - beads.min).norm(), Catch::Matchers::WithinAbs(0., 1e-5));
+    CHECK_THAT((mapped.box.max - beads.max).norm(), Catch::Matchers::WithinAbs(0., 1e-5));
 }
 
 TEST_CASE("Each sliced cube's center of mass is its center, and the brim lowers the plate's printed one", "[GCodeProcessor]")
@@ -598,4 +663,621 @@ TEST_CASE("Each extrusion weighs its filament's density", "[GCodeProcessor]")
     const Vec3d light = center_of(masses[0]->total());
     const Vec3d dense = center_of(masses[1]->total());
     CHECK_THAT((plate - light).dot(dense - light) / (dense - light).squaredNorm(), Catch::Matchers::WithinAbs(0.75, 0.01));
+}
+
+TEST_CASE("Prime tower volume is credited to the filament that extruded it", "[GCodeProcessor][Regression]")
+{
+    // T0 prints a sparse tower stretch of 2 mm of filament with no tool change block around it, then a
+    // tool change block switches to T1, which purges 1 mm. Both filaments share one nozzle, or each
+    // has its own.
+    const bool own_nozzles = GENERATE(false, true);
+    FullPrintConfig config;
+    config.gcode_flavor.value       = gcfMarlinFirmware;
+    config.filament_diameter.values = { 1.75, 1.75 };
+    config.filament_map.values      = own_nozzles ? std::vector<int>{ 1, 2 } : std::vector<int>{ 1, 1 };
+    if (own_nozzles) {
+        config.nozzle_diameter.values = { 0.4, 0.4 };
+        config.nozzle_volume.values   = { 0., 0. };
+    }
+    const std::string tower       = "; FEATURE: " + ExtrusionEntity::role_to_string(erWipeTower) + "\n";
+    const std::string tower_start = ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_Start) + "\n";
+    const std::string tower_end   = ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_End) + "\n";
+    const std::string gcode = "M83\nG90\nT0\n; CHANGE_LAYER\nG1 X10 Y10 Z0.2 F12000\n" + tower +
+                              "G1 X20 Y10 E1\nG1 X20 Y20 E1\n" + tower_start + "T1\n" + tower + "G1 X30 Y20 E1\n" + tower_end;
+
+    // s_IsBBLPrinter selects the "; FEATURE: " tags this G-code uses.
+    const bool       was_bbl_printer = GCodeProcessor::s_IsBBLPrinter;
+    const ScopeGuard restore_bbl_printer([was_bbl_printer] { GCodeProcessor::s_IsBBLPrinter = was_bbl_printer; });
+    GCodeProcessor::s_IsBBLPrinter = true;
+    GCodeProcessor processor;
+    processor.reset();
+    processor.initialize("tower.gcode");
+    processor.initialize_result_moves();
+    processor.apply_config(config);
+    processor.process_buffer(gcode);
+    processor.finalize(false);
+
+    INFO("own nozzles " << own_nozzles);
+    const std::map<size_t, double> &volumes    = processor.result().print_statistics.wipe_tower_volumes_per_extruder;
+    const double                    mm3_per_mm = PI / 4. * 1.75 * 1.75;
+    REQUIRE(volumes.count(0) == 1);
+    REQUIRE(volumes.count(1) == 1);
+    CHECK_THAT(volumes.at(0), Catch::Matchers::WithinRel(2. * mm3_per_mm, 0.01));
+    CHECK_THAT(volumes.at(1), Catch::Matchers::WithinRel(1. * mm3_per_mm, 0.01));
+}
+
+namespace {
+
+const std::string OUTER_OVERHANG_TAG = "; OUTER_OVERHANG_WALL\n";
+
+// A closed square at X/Y 10..50, printed from where the nozzle stands.
+std::string square_moves() { return "G1 X10.1 Y10 E0.01 F3000\nG1 X50 Y10 E2\nG1 X50 Y50 E2\nG1 X10 Y50 E2\nG1 X10 Y10 E2\n"; }
+
+std::string layer_start() { return "M83\nG90\n; CHANGE_LAYER\nG1 X10 Y10 Z0.2 F12000\n"; }
+std::string feature(ExtrusionRole role) { return "; FEATURE: " + ExtrusionEntity::role_to_string(role) + "\n"; }
+
+// Closes the seam candidate with an inner-wall move.
+std::string inner_wall_end() { return feature(erPerimeter) + "G1 X12 Y12 E0.1\nG1 X30 Y12 E1\n"; }
+
+// Streams G-code through the processor as an export does and returns its moves.
+std::vector<GCodeProcessorResult::MoveVertex> process_stream(const std::string &gcode)
+{
+    FullPrintConfig config;
+    config.gcode_flavor.value = gcfMarlinFirmware;
+    // s_IsBBLPrinter selects the "; FEATURE: " tags these fixtures use.
+    const bool       was_bbl_printer = GCodeProcessor::s_IsBBLPrinter;
+    const ScopeGuard restore_bbl_printer([was_bbl_printer] { GCodeProcessor::s_IsBBLPrinter = was_bbl_printer; });
+    GCodeProcessor::s_IsBBLPrinter = true;
+    GCodeProcessor processor;
+    processor.reset();
+    processor.initialize("stream.gcode");
+    processor.initialize_result_moves();
+    processor.apply_config(config);
+    processor.process_buffer(gcode);
+    processor.finalize(false);
+    return std::move(processor.result().moves);
+}
+
+std::vector<GCodeProcessorResult::MoveVertex> seams_of(const std::vector<GCodeProcessorResult::MoveVertex> &moves)
+{
+    std::vector<GCodeProcessorResult::MoveVertex> seams;
+    std::copy_if(moves.begin(), moves.end(), std::back_inserter(seams),
+                 [](const GCodeProcessorResult::MoveVertex &move) { return move.type == EMoveType::Seam; });
+    return seams;
+}
+
+void check_same_seams(const std::vector<GCodeProcessorResult::MoveVertex> &actual, const std::vector<GCodeProcessorResult::MoveVertex> &expected,
+                      float tolerance)
+{
+    REQUIRE_FALSE(expected.empty());
+    REQUIRE(actual.size() == expected.size());
+    for (size_t i = 0; i < actual.size(); ++i) {
+        INFO("seam " << i);
+        CHECK(actual[i].gcode_id == expected[i].gcode_id);
+        CHECK_THAT(actual[i].position.x(), Catch::Matchers::WithinAbs(expected[i].position.x(), tolerance));
+        CHECK_THAT(actual[i].position.y(), Catch::Matchers::WithinAbs(expected[i].position.y(), tolerance));
+        CHECK_THAT(actual[i].position.z(), Catch::Matchers::WithinAbs(expected[i].position.z(), tolerance));
+        CHECK_THAT(actual[i].actual_feedrate, Catch::Matchers::WithinAbs(expected[i].actual_feedrate, 1e-4));
+    }
+}
+
+} // namespace
+
+TEST_CASE("A tagged overhang wall gets the seam an outer wall would get", "[GCodeProcessor][OverhangSeam]")
+{
+    // An "Outer wall" tag with no move leaves the seam detector active without a first vertex.
+    const bool outer_tag_first = GENERATE(false, true);
+    INFO("outer tag first " << outer_tag_first);
+    const auto wall = [&](ExtrusionRole role) {
+        return layer_start() + (outer_tag_first ? feature(erExternalPerimeter) : "") + feature(role) + OUTER_OVERHANG_TAG +
+               square_moves() + inner_wall_end();
+    };
+    const auto overhang = process_stream(wall(erOverhangPerimeter));
+    check_same_seams(seams_of(overhang), seams_of(process_stream(wall(erExternalPerimeter))), 1e-5f);
+    REQUIRE(seams_of(overhang).size() == 1);
+
+    // The wall keeps its real role.
+    CHECK(std::any_of(overhang.begin(), overhang.end(), [](const GCodeProcessorResult::MoveVertex &move) {
+        return move.type == EMoveType::Extrude && move.extrusion_role == erOverhangPerimeter;
+    }));
+}
+
+TEST_CASE("An overhang wall without the tag gets no seam", "[GCodeProcessor][OverhangSeam]")
+{
+    CHECK(seams_of(process_stream(layer_start() + feature(erOverhangPerimeter) + square_moves() + inner_wall_end())).empty());
+}
+
+TEST_CASE("The tag marks only the wall that follows it", "[GCodeProcessor][OverhangSeam]")
+{
+    const std::string travel = "G1 X80 Y80 F12000\nG1 X10 Y10 F12000\n";
+
+    SECTION("an overhang wall after a tagged one")
+    {
+        const std::string gcode = layer_start() + feature(erOverhangPerimeter) + OUTER_OVERHANG_TAG + square_moves() + travel + square_moves() + travel;
+        CHECK(seams_of(process_stream(gcode)).size() == 1);
+    }
+    SECTION("an overhang wall after a tagged wall that started as an outer wall")
+    {
+        const std::string gcode = layer_start() + feature(erExternalPerimeter) + OUTER_OVERHANG_TAG + square_moves() + travel +
+                                  feature(erOverhangPerimeter) + square_moves() + travel;
+        CHECK(seams_of(process_stream(gcode)).size() == 1);
+    }
+}
+
+TEST_CASE("The tag waits for the printing move while the previous candidate closes", "[GCodeProcessor][OverhangSeam]")
+{
+    // No travel between the walls; the unretract after the tag closes the first wall's candidate.
+    const std::string gcode = layer_start() + feature(erExternalPerimeter) + square_moves() + feature(erOverhangPerimeter) + OUTER_OVERHANG_TAG +
+                              "G1 F3000\nG1 E0.8 F1800\n" + square_moves() + inner_wall_end();
+    CHECK(seams_of(process_stream(gcode)).size() == 2);
+}
+
+TEST_CASE("A tagged wall with no move before it merges like an outer wall", "[GCodeProcessor][OverhangSeam]")
+{
+    // Two walls with no move between them: the detector keeps the first wall's candidate.
+    const auto two_walls = [](ExtrusionRole second) {
+        return layer_start() + feature(erExternalPerimeter) + square_moves() + feature(second) + OUTER_OVERHANG_TAG +
+               "G1 X30 Y10 E1\nG1 X30 Y30 E1\nG1 X10 Y30 E1\nG1 X10 Y10 E1\n" + inner_wall_end();
+    };
+    check_same_seams(seams_of(process_stream(two_walls(erOverhangPerimeter))), seams_of(process_stream(two_walls(erExternalPerimeter))), 1e-5f);
+}
+
+TEST_CASE("Exported overhang outer walls get the seams of outer walls", "[GCodeProcessor][OverhangSeam]")
+{
+    // One wall, so every wall is an outer wall. Replaying the same G-code with "Overhang wall"
+    // relabelled "Outer wall" gives the reference seams.
+    const std::string seam_slope = GENERATE("none", "all");
+    INFO("seam slope " << seam_slope);
+    Print print;
+    Model model;
+    Test::init_print({ Test::TestMesh::sphere_50mm }, print, model,
+                     { { "detect_overhang_wall", true }, { "layer_height", 0.4 }, { "initial_layer_print_height", 0.4 },
+                       { "wall_loops", 1 }, { "sparse_infill_density", "0%" }, { "top_shell_layers", 0 }, { "bottom_shell_layers", 0 },
+                       { "skirt_loops", 0 }, { "brim_type", "no_brim" }, { "seam_slope_type", seam_slope }, { "seam_gap", "10%" },
+                       { "z_offset", 0 } });
+    GCodeProcessorResult exported;
+    std::string          gcode = Test::gcode(print, &exported);
+    REQUIRE(gcode.find("OUTER_OVERHANG_WALL") != std::string::npos);
+
+    const std::string overhang = ExtrusionEntity::role_to_string(erOverhangPerimeter);
+    const std::string outer    = ExtrusionEntity::role_to_string(erExternalPerimeter);
+    for (size_t pos = gcode.find(overhang); pos != std::string::npos; pos = gcode.find(overhang, pos + outer.size()))
+        gcode.replace(pos, overhang.size(), outer);
+    ScopedTemporaryFile temp(".gcode");
+    // Preserve exported line endings: Windows text mode can split a CRLF at a reader buffer
+    // boundary and introduce an extra parsed line, invalidating the gcode_id comparison.
+    std::ofstream(temp.string(), std::ios::binary) << gcode;
+    GCodeProcessor processor;
+    processor.process_file(temp.string());
+
+    check_same_seams(seams_of(exported.moves), seams_of(processor.get_result().moves), 1e-4f);
+}
+
+TEST_CASE("Inner walls of an exported sphere are not tagged", "[GCodeProcessor][OverhangSeam]")
+{
+    // A single island per layer has one outer wall, so one seam at most per layer.
+    Print print;
+    Model model;
+    Test::init_print({ Test::TestMesh::sphere_50mm }, print, model,
+                     { { "detect_overhang_wall", true }, { "layer_height", 0.4 }, { "initial_layer_print_height", 0.4 },
+                       { "wall_loops", 2 }, { "sparse_infill_density", "0%" }, { "top_shell_layers", 0 }, { "bottom_shell_layers", 0 } });
+    GCodeProcessorResult result;
+    const std::string gcode = Test::gcode(print, &result);
+    REQUIRE(gcode.find("OUTER_OVERHANG_WALL") != std::string::npos);
+
+    std::set<int> layers;
+    const auto seams = seams_of(result.moves);
+    for (const GCodeProcessorResult::MoveVertex &seam : seams)
+        layers.insert(int(std::lround(seam.position.z() * 10.f)));
+    CHECK(layers.size() == seams.size());
+}
+
+TEST_CASE("A reset processor does not keep the previous G-code's pressure advance", "[GCodeProcessor][Regression]")
+{
+    FullPrintConfig config;
+    config.gcode_flavor.value = gcfMarlinFirmware;
+    GCodeProcessor processor;
+    // Streams G-code through the same processor, resetting it first as a reused one is.
+    const auto process = [&](const std::string &gcode) {
+        processor.reset();
+        processor.initialize("stream.gcode");
+        processor.initialize_result_moves();
+        processor.apply_config(config);
+        processor.process_buffer(gcode);
+        processor.finalize(false);
+        return processor.result().moves;
+    };
+    const auto is_extrusion = [](const GCodeProcessorResult::MoveVertex &move) { return move.type == EMoveType::Extrude; };
+    const std::string square = "M83\nG90\nG1 X10 Y10 Z0.2 F12000\nG1 X50 Y10 E2 F3000\nG1 X50 Y50 E2\nG1 X10 Y50 E2\nG1 X10 Y10 E2\n";
+
+    const std::vector<GCodeProcessorResult::MoveVertex> with_pa = process("M900 K0.05\n" + square);
+    REQUIRE(std::any_of(with_pa.begin(), with_pa.end(), is_extrusion));
+    for (const GCodeProcessorResult::MoveVertex &move : with_pa)
+        if (is_extrusion(move))
+            CHECK_THAT(move.pressure_advance, Catch::Matchers::WithinAbs(0.05, 1e-6));
+
+    const std::vector<GCodeProcessorResult::MoveVertex> without_pa = process(square);
+    REQUIRE(std::any_of(without_pa.begin(), without_pa.end(), is_extrusion));
+    for (const GCodeProcessorResult::MoveVertex &move : without_pa)
+        CHECK(move.pressure_advance == 0.0f);
+}
+
+namespace {
+
+// A printer with `nozzles` nozzles over a 200 mm square bed: nozzle `filament_1_nozzle` reaches only
+// `nozzle_area`, the others the whole bed. A 20 mm cube centered on `center` prints with filament 1,
+// mapped to that nozzle and printable on every nozzle.
+void slice_cube_in_nozzle_area(const Vec2ds &nozzle_area, const Vec2d &center, GCodeProcessorResult &result, int nozzles = 2,
+                               int filament_1_nozzle = 1)
+{
+    const auto per_nozzle = [nozzles](const std::string &value) {
+        std::string values = value;
+        for (int i = 1; i < nozzles; ++i)
+            values += "," + value;
+        return values;
+    };
+    std::string extruder_ids = "1";
+    for (int i = 2; i <= nozzles; ++i)
+        extruder_ids += "," + std::to_string(i);
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "nozzle_diameter",           per_nozzle("0.4") },
+        { "printer_extruder_id",       extruder_ids },
+        { "printer_extruder_variant",  per_nozzle("Direct Drive Standard") },
+        { "extruder_offset",           per_nozzle("0x0") },
+        { "printable_area",            "0x0,200x0,200x200,0x200" },
+        { "printable_height",          100 },
+        { "extruder_printable_height", per_nozzle("100") },
+        // One filament, so one purge volume per nozzle, as the GUI and the CLI size it.
+        { "flush_volumes_matrix",      per_nozzle("0") },
+        { "skirt_loops",               0 },
+        { "brim_type",                 "no_brim" },
+        { "layer_change_gcode",        "G92 E0\n" }, // validate() relative-E reset
+        { "filament_map_mode",         "Manual" },
+        { "filament_map",              filament_1_nozzle },
+        { "filament_printable",        -1 },
+    });
+    // Other per-nozzle printer options, at their defaults.
+    for (const char *key : { "extruder_type", "nozzle_volume_type", "min_layer_height", "max_layer_height", "extruder_max_nozzle_count" })
+        dynamic_cast<ConfigOptionVectorBase *>(config.option(key))->resize(nozzles);
+    const Vec2ds bed { Vec2d(0., 0.), Vec2d(200., 0.), Vec2d(200., 200.), Vec2d(0., 200.) };
+    std::vector<Vec2ds> areas(nozzles, bed);
+    areas[filament_1_nozzle - 1] = nozzle_area;
+    config.set_key_value("extruder_printable_area", new ConfigOptionPointsGroups(areas));
+
+    TriangleMesh mesh = Test::cube(20);
+    mesh.translate(float(center.x() - 10.), float(center.y() - 10.), 0.f);
+    Print print;
+    Model model;
+    Test::init_print(std::vector<TriangleMesh>{ std::move(mesh) }, print, model, config, nullptr, false);
+    REQUIRE_THAT(print.validate().string, Catch::Matchers::Equals(std::string()));
+    Test::gcode(print, &result);
+}
+
+// A nozzle's area inset from the bed on one side, on two adjacent sides (leaving an L-shaped
+// unprintable region), on three (a U) and on all four (a frame). Each contains the bed center and
+// has an X 150 edge; all but the first also have a Y 50 edge, meeting it in an inner corner.
+Vec2ds inset_nozzle_area(int sides)
+{
+    switch (sides) {
+    case 1: return { Vec2d(0., 0.), Vec2d(150., 0.), Vec2d(150., 200.), Vec2d(0., 200.) };
+    case 2: return { Vec2d(0., 50.), Vec2d(150., 50.), Vec2d(150., 200.), Vec2d(0., 200.) };
+    case 3: return { Vec2d(50., 50.), Vec2d(150., 50.), Vec2d(150., 200.), Vec2d(50., 200.) };
+    default: return { Vec2d(50., 50.), Vec2d(150., 50.), Vec2d(150., 150.), Vec2d(50., 150.) };
+    }
+}
+
+// Runs the post-slice area check alone on one object whose filament 1 extrudes through `path`, in bed
+// coordinates, on a plate whose origin is `plate_origin`. Filament 1 maps to `filament_1_nozzle`;
+// nozzle 1 reaches only `nozzle_1_area` of a 200 mm square bed and nozzle 2 all of it.
+void check_path_in_nozzle_area(const Vec2ds &nozzle_1_area, const Vec2ds &path, const Vec2d &plate_origin, GCodeProcessorResult &result,
+                               int filament_1_nozzle = 1)
+{
+    const Vec2ds bed { Vec2d(0., 0.), Vec2d(200., 0.), Vec2d(200., 200.), Vec2d(0., 200.) };
+    // Built as Print::get_extruder_unprintable_polygons() builds them.
+    const std::vector<Polygons> unprintable_areas { diff(Polygon::new_scale(bed), Polygon::new_scale(nozzle_1_area)), Polygons() };
+
+    GCodeProcessor processor;
+    processor.set_xy_offset(plate_origin.x(), plate_origin.y());
+    for (const Vec2d &point : path) {
+        GCodeProcessorResult::MoveVertex move;
+        move.type            = EMoveType::Extrude;
+        move.extrusion_role  = erExternalPerimeter;
+        move.extruder_id     = 0; // filament 1
+        move.object_label_id = 1;
+        // The processor stores moves with the plate origin added.
+        move.position = Vec3f(float(point.x() + plate_origin.x()), float(point.y() + plate_origin.y()), 0.2f);
+        move.print_z  = 0.2f;
+        processor.result().moves.emplace_back(move);
+    }
+    processor.check_multi_extruder_gcode_valid(2, bed, 100., {}, unprintable_areas, { 100., 100. }, { filament_1_nozzle }, { {}, {} });
+    result = std::move(processor.extract_result());
+}
+
+} // namespace
+
+TEST_CASE("A path inside its nozzle's printable area passes the area check however many sides the area is inset on", "[GCodeProcessor][Regression]")
+{
+    // A cube at the bed center, or at X 125-145, Y 55-75: 5 mm inside the X 150 and Y 50 edges, in the
+    // inner corner where they meet. The area inset on one side has no Y 50 edge, so no corner.
+    const auto [sides, in_corner] = GENERATE(table<int, bool>(
+        { { 1, false }, { 2, false }, { 2, true }, { 3, false }, { 3, true }, { 4, false }, { 4, true } }));
+    const Vec2d center = in_corner ? Vec2d(135., 65.) : Vec2d(100., 100.);
+    INFO("area inset on " << sides << " side(s), cube " << (in_corner ? "in the inner corner" : "at the bed center"));
+    GCodeProcessorResult result;
+    slice_cube_in_nozzle_area(inset_nozzle_area(sides), center, result);
+
+    CHECK((result.gcode_check_result.error_code & 1) == 0);
+    CHECK(result.gcode_check_result.print_area_error_infos.empty());
+    // Nor is nozzle 1 marked as unable to print filament 1.
+    REQUIRE_FALSE(result.limit_filament_maps.empty());
+    CHECK((result.limit_filament_maps[0] & 1) == 0);
+}
+
+TEST_CASE("A path leaving its nozzle's printable area fails the area check however many sides the area is inset on", "[GCodeProcessor][Regression]")
+{
+    const int sides = GENERATE(1, 2, 3, 4);
+    INFO("area inset on " << sides << " side(s)");
+    // X 165-185: on the bed, past the area's X 150 edge in every shape.
+    GCodeProcessorResult result;
+    slice_cube_in_nozzle_area(inset_nozzle_area(sides), Vec2d(175., 100.), result);
+
+    CHECK((result.gcode_check_result.error_code & 1) == 1);
+    REQUIRE(result.gcode_check_result.print_area_error_infos.count(0) == 1);
+    CHECK_FALSE(result.gcode_check_result.print_area_error_infos.at(0).empty());
+    REQUIRE_FALSE(result.limit_filament_maps.empty());
+    CHECK((result.limit_filament_maps[0] & 1) == 1);
+}
+
+TEST_CASE("A path flush against its nozzle's printable area edge fails the area check and one 0.1 mm inside it passes", "[GCodeProcessor][Regression]")
+{
+    // Nozzle 1 reaches X 0-150, Y 50-200, leaving an L-shaped unprintable region whose bounding box is
+    // the whole bed. The check tests path centerlines, not the width of the extruded line.
+    const Vec2ds nozzle_1_area = inset_nozzle_area(2);
+    const bool   x_edge        = GENERATE(true, false);
+    const bool   flush         = GENERATE(true, false);
+    // A 20 mm square with one side along the edge, or that side alone, whose bounding box has no area.
+    const bool line = GENERATE(false, true);
+    // A plate origin shifts the path but not the areas, and the check must undo the shift. Plates
+    // after the first sit at positive X and negative Y.
+    const bool  first_plate  = GENERATE(true, false);
+    const Vec2d plate_origin = first_plate ? Vec2d(0., 0.) : Vec2d(240., -240.);
+    INFO((line ? "line " : "square ") << (flush ? "flush against" : "0.1 mm inside") << " the " << (x_edge ? "X 150" : "Y 50")
+                                      << " edge, plate origin at " << plate_origin.x() << ", " << plate_origin.y());
+    const double gap    = flush ? 0. : 0.1;
+    const Vec2d  a      = x_edge ? Vec2d(150. - gap, 100.) : Vec2d(100., 50. + gap);
+    const Vec2d  b      = x_edge ? Vec2d(150. - gap, 120.) : Vec2d(120., 50. + gap);
+    const Vec2d  inward = x_edge ? Vec2d(-20., 0.) : Vec2d(0., 20.);
+    const Vec2ds path   = line ? Vec2ds{ a, b } : Vec2ds{ a, b, Vec2d(b + inward), Vec2d(a + inward) };
+
+    GCodeProcessorResult result;
+    check_path_in_nozzle_area(nozzle_1_area, path, plate_origin, result);
+
+    const int expected = flush ? 1 : 0;
+    CHECK((result.gcode_check_result.error_code & 1) == expected);
+    REQUIRE_FALSE(result.limit_filament_maps.empty());
+    CHECK((result.limit_filament_maps[0] & 1) == expected);
+}
+
+TEST_CASE("A filament mapped to no nozzle has no errors listed under a nozzle", "[GCodeProcessor][Regression]")
+{
+    // A filament map entry of 0 names no nozzle. This path, past the bed's X 200 edge, would otherwise
+    // be listed under nozzle index -1, which the error message uses to look up the nozzle's name.
+    const Vec2ds path { Vec2d(210., 100.), Vec2d(230., 100.), Vec2d(230., 120.), Vec2d(210., 120.) };
+    GCodeProcessorResult result;
+    check_path_in_nozzle_area(inset_nozzle_area(2), path, Vec2d(0., 0.), result, 0);
+
+    CHECK(result.gcode_check_result.print_area_error_infos.count(-1) == 0);
+}
+
+TEST_CASE("Nozzles up to the 64th are marked as unable to print a filament they can't", "[GCodeProcessor][Regression]")
+{
+    // 64 nozzles over a 200 mm square bed. Filament 1 maps to one of them and prints a 20 mm square
+    // at X 160-180, Y 100-120, Z 10, which that nozzle alone can't print.
+    const int nozzle = GENERATE(1, 31, 32, 63); // 0-based
+    // It can't reach the square, the square is above its printable height, or it can't print the filament's type.
+    const std::string limit = GENERATE(as<std::string>{}, "area", "height", "filament type");
+    CAPTURE(nozzle, limit);
+    const Vec2ds bed { Vec2d(0., 0.), Vec2d(200., 0.), Vec2d(200., 200.), Vec2d(0., 200.) };
+    std::vector<Polygons>      unprintable_areas(MAXIMUM_EXTRUDER_NUMBER);
+    std::vector<double>        printable_heights(MAXIMUM_EXTRUDER_NUMBER, 100.);
+    std::vector<std::set<int>> unprintable_filament_types(MAXIMUM_EXTRUDER_NUMBER);
+    int                        expected_error = 0;
+    if (limit == "area") {
+        const Vec2ds nozzle_area { Vec2d(0., 0.), Vec2d(150., 0.), Vec2d(150., 200.), Vec2d(0., 200.) };
+        unprintable_areas[nozzle] = diff(Polygon::new_scale(bed), Polygon::new_scale(nozzle_area));
+        expected_error            = 1;
+    } else if (limit == "height") {
+        printable_heights[nozzle] = 5.;
+        expected_error            = 1 << 1;
+    } else {
+        REQUIRE(limit == "filament type");
+        unprintable_filament_types[nozzle] = { 0 };
+    }
+
+    GCodeProcessor processor;
+    for (const Vec2d &point : { Vec2d(160., 100.), Vec2d(180., 100.), Vec2d(180., 120.), Vec2d(160., 120.) }) {
+        GCodeProcessorResult::MoveVertex move;
+        move.type            = EMoveType::Extrude;
+        move.extrusion_role  = erExternalPerimeter;
+        move.extruder_id     = 0; // filament 1
+        move.object_label_id = 1;
+        move.position        = Vec3f(float(point.x()), float(point.y()), 10.f);
+        move.print_z         = 10.f;
+        processor.result().moves.emplace_back(move);
+    }
+    processor.check_multi_extruder_gcode_valid(int(MAXIMUM_EXTRUDER_NUMBER), bed, 100., {}, unprintable_areas, printable_heights,
+                                               { nozzle + 1 }, unprintable_filament_types);
+    const GCodeProcessorResult &result = processor.result();
+
+    CHECK(result.gcode_check_result.error_code == expected_error);
+    REQUIRE(result.limit_filament_maps.size() == 1);
+    CHECK(result.limit_filament_maps[0] == uint64_t(1) << nozzle);
+}
+
+TEST_CASE("A cube on the 64th nozzle of a 64-nozzle printer slices, and fails the area check only outside that nozzle's area", "[GCodeProcessor][Regression]")
+{
+    // Filament 1 maps to nozzle 64, which reaches X 0-150. The cube sits at the bed center, or at X 165-185.
+    const int  nozzles = 64;
+    const bool outside = GENERATE(false, true);
+    INFO("cube " << (outside ? "outside" : "inside") << " nozzle 64's area");
+    GCodeProcessorResult result;
+    slice_cube_in_nozzle_area(inset_nozzle_area(1), outside ? Vec2d(175., 100.) : Vec2d(100., 100.), result, nozzles, nozzles);
+
+    const int expected = outside ? 1 : 0;
+    CHECK((result.gcode_check_result.error_code & 1) == expected);
+    CHECK(result.gcode_check_result.print_area_error_infos.count(nozzles - 1) == size_t(expected));
+    REQUIRE(result.limit_filament_maps.size() == 1);
+    CHECK(result.limit_filament_maps[0] == uint64_t(expected) << (nozzles - 1));
+}
+
+namespace {
+
+// Streams G-code through the processor for a Klipper printer and returns its moves.
+std::vector<GCodeProcessorResult::MoveVertex> process_klipper_stream(const std::string &gcode)
+{
+    FullPrintConfig config;
+    config.gcode_flavor.value = gcfKlipper;
+    GCodeProcessor processor;
+    processor.reset();
+    processor.initialize("klipper.gcode");
+    processor.initialize_result_moves();
+    processor.apply_config(config);
+    processor.process_buffer(gcode);
+    processor.finalize(false);
+    return std::move(processor.result().moves);
+}
+
+std::vector<GCodeProcessorResult::MoveVertex> extrusions_of(const std::vector<GCodeProcessorResult::MoveVertex> &moves)
+{
+    std::vector<GCodeProcessorResult::MoveVertex> extrusions;
+    std::copy_if(moves.begin(), moves.end(), std::back_inserter(extrusions),
+                 [](const GCodeProcessorResult::MoveVertex &move) { return move.type == EMoveType::Extrude; });
+    return extrusions;
+}
+
+struct VirtualFlushEstimate
+{
+    double time;
+    double flush;
+};
+
+// The estimate of G-code with a virtual flush whose lines are indented by `indent`, as in a custom G-code
+// {if} block, streamed through the processor as an export does or loaded from a .gcode file.
+VirtualFlushEstimate estimate_virtual_flush(const std::string &indent, bool load_from_file)
+{
+    const std::string gcode = "M83\nG90\nG1 X10 Y10 Z0.2 F3000\nG1 X20 Y10 E1 F1200\n" +
+                              indent + "; VFLUSH_START\n" +
+                              indent + ";VG1 E4 F200\n" +
+                              indent + "; VFLUSH_END\n" +
+                              "G1 X30 Y10 E1 F1200\n";
+    FullPrintConfig config;
+    config.gcode_flavor.value       = gcfMarlinFirmware;
+    config.filament_diameter.values = { 1.75 };
+    GCodeProcessor processor;
+    if (load_from_file) {
+        ScopedTemporaryFile temp(".gcode");
+        std::ofstream(temp.string()) << gcode;
+        processor.apply_config(config);
+        processor.process_file(temp.string());
+    } else {
+        processor.reset();
+        processor.initialize("stream.gcode");
+        processor.initialize_result_moves();
+        processor.apply_config(config);
+        processor.process_buffer(gcode);
+        processor.finalize(false);
+    }
+    double flush = 0.;
+    for (const auto &[filament, volume] : processor.get_result().print_statistics.flush_per_filament)
+        flush += volume;
+    return { processor.get_time(PrintEstimatedStatistics::ETimeMode::Normal), flush };
+}
+
+} // namespace
+
+TEST_CASE("Klipper RESTORE_GCODE_STATE undoes a G92 made after SAVE_GCODE_STATE", "[GCodeProcessor][Regression]")
+{
+    // GH #17428: start G-code raised Z, saved the state, set Z0 and restored it.
+    const std::string name = GENERATE(std::string(), std::string(" NAME=preview_test"));
+    INFO("state name '" << name << "'");
+    const auto extrusions = extrusions_of(process_klipper_stream("G90\nM83\nG1 Z12 F600\n"
+                                                                 "SAVE_GCODE_STATE" + name + "\n"
+                                                                 "G92 Z0\n"
+                                                                 "RESTORE_GCODE_STATE" + name + "\n"
+                                                                 "G1 X10 Y10 Z0.25 F3000\nG1 X30 Y10 E1\n"));
+    REQUIRE_FALSE(extrusions.empty());
+    CHECK_THAT(extrusions.back().position.z(), Catch::Matchers::WithinAbs(0.25, 1e-5));
+}
+
+TEST_CASE("Klipper RESTORE_GCODE_STATE restores only the state with its name", "[GCodeProcessor]")
+{
+    const auto extrusions = extrusions_of(process_klipper_stream("G90\nM83\nG1 Z12 F600\n"
+                                                                 "SAVE_GCODE_STATE NAME=a\n"
+                                                                 "G92 Z0\n"
+                                                                 "RESTORE_GCODE_STATE NAME=b\n"
+                                                                 "G1 X10 Y10 Z0.25 F3000\nG1 X30 Y10 E1\n"));
+    REQUIRE_FALSE(extrusions.empty());
+    // No state "b" was saved, so the G92 offset stays, as on the printer.
+    CHECK_THAT(extrusions.back().position.z(), Catch::Matchers::WithinAbs(12.25, 1e-5));
+}
+
+TEST_CASE("Klipper RESTORE_GCODE_STATE reads its name up to a trailing comment", "[GCodeProcessor]")
+{
+    const auto extrusions = extrusions_of(process_klipper_stream("G90\nM83\nG1 Z12 F600\n"
+                                                                 "SAVE_GCODE_STATE NAME=park\n"
+                                                                 "G92 Z0\n"
+                                                                 "RESTORE_GCODE_STATE NAME=park;back\n"
+                                                                 "G1 X10 Y10 Z0.25 F3000\nG1 X30 Y10 E1\n"));
+    REQUIRE_FALSE(extrusions.empty());
+    // State "park" is restored, so the G92 offset is gone.
+    CHECK_THAT(extrusions.back().position.z(), Catch::Matchers::WithinAbs(0.25, 1e-5));
+}
+
+TEST_CASE("Klipper RESTORE_GCODE_STATE MOVE=1 travels back to the saved position", "[GCodeProcessor]")
+{
+    // The state is saved at X20 Y20 Z1 with F3000 (50 mm/s). MOVE_SPEED is in mm/s.
+    const bool  with_move_speed = GENERATE(false, true);
+    const float travel_speed    = with_move_speed ? 80.f : 50.f;
+    CAPTURE(with_move_speed);
+    const auto moves = process_klipper_stream(std::string("G90\nM83\nG1 X20 Y20 Z1 F3000\n"
+                                                          "SAVE_GCODE_STATE NAME=park\n"
+                                                          "G1 X100 Y100 Z5 F6000\n"
+                                                          "RESTORE_GCODE_STATE NAME=park MOVE=1") +
+                                              (with_move_speed ? " MOVE_SPEED=80" : "") + "\nG91\nG1 X10 E1\n");
+    // The restore is the last travel. It ends at the saved position, so the extrusion is drawn from there.
+    const auto last_travel = std::find_if(moves.rbegin(), moves.rend(),
+                                          [](const GCodeProcessorResult::MoveVertex &move) { return move.type == EMoveType::Travel; });
+    REQUIRE(last_travel != moves.rend());
+    REQUIRE(last_travel != moves.rbegin());
+    const GCodeProcessorResult::MoveVertex &travel    = *last_travel;
+    const GCodeProcessorResult::MoveVertex &extrusion = moves.back();
+    // Every move after the restore's travel belongs to the extrusion.
+    CHECK(std::all_of(moves.rbegin(), last_travel,
+                      [](const GCodeProcessorResult::MoveVertex &move) { return move.type == EMoveType::Extrude; }));
+    CHECK_THAT(travel.position.x(), Catch::Matchers::WithinAbs(20., 1e-5));
+    CHECK_THAT(travel.position.y(), Catch::Matchers::WithinAbs(20., 1e-5));
+    CHECK_THAT(travel.position.z(), Catch::Matchers::WithinAbs(1., 1e-5));
+    CHECK_THAT(travel.feedrate, Catch::Matchers::WithinAbs(travel_speed, 1e-3));
+
+    // G91 after the restore: the relative move starts from X20 Y20 Z1, at the restored 50 mm/s.
+    CHECK(extrusion.type == EMoveType::Extrude);
+    CHECK_THAT(extrusion.position.x(), Catch::Matchers::WithinAbs(30., 1e-5));
+    CHECK_THAT(extrusion.position.y(), Catch::Matchers::WithinAbs(20., 1e-5));
+    CHECK_THAT(extrusion.position.z(), Catch::Matchers::WithinAbs(1., 1e-5));
+    CHECK_THAT(extrusion.feedrate, Catch::Matchers::WithinAbs(50., 1e-3));
+}
+
+TEST_CASE("Indented virtual commands and tags count in the estimate like unindented ones", "[GCodeProcessor][Regression]")
+{
+    const bool        load_from_file = GENERATE(false, true);
+    const std::string indent         = GENERATE(std::string("  "), std::string("\t"));
+    CAPTURE(load_from_file, indent.size());
+
+    const VirtualFlushEstimate flat     = estimate_virtual_flush("", load_from_file);
+    const VirtualFlushEstimate indented = estimate_virtual_flush(indent, load_from_file);
+    // The ";VG1 E4" inside the VFLUSH markers flushes 4 mm of the 1.75 mm filament.
+    CHECK_THAT(flat.flush, Catch::Matchers::WithinRel(PI * 0.875 * 0.875 * 4., 1e-4));
+    CHECK_THAT(indented.flush, Catch::Matchers::WithinRel(flat.flush, 1e-6));
+    CHECK_THAT(indented.time, Catch::Matchers::WithinRel(flat.time, 1e-6));
 }

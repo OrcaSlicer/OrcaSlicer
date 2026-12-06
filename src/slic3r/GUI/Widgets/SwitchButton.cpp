@@ -112,6 +112,14 @@ bool SwitchButton::SetBackgroundColour(const wxColour& colour)
     return false;
 }
 
+#ifdef __WXMSW__
+bool SwitchButton::MSWCommand(WXUINT param, WXWORD id)
+{
+    // See CheckBox::MSWCommand.
+    return param == BN_DBLCLK || wxBitmapToggleButton::MSWCommand(param, id);
+}
+#endif
+
 void SwitchButton::Rescale()
 {
 	if (labels[0].IsEmpty()) {
@@ -375,13 +383,13 @@ void ModeSwitchButton::doRender(wxDC& dc)
         }
     }
     else { // Developer mode
-        double scale = 1.00;
-#ifdef __WXOSX__
-        scale = Slic3r::GUI::mac_max_scaling_factor();
-        dc.SetFont(dc.GetFont().Scaled(scale));
-#elif defined(__WXMSW__)
-        scale = m_parent->GetDPIScaleFactor();
-        dc.SetFont(dc.GetFont().Scaled(scale));
+        // Only the MSW DC draws in physical pixels, so the font and its baseline offset follow the
+        // DPI scale there. macOS and GTK draw in logical units: scaling the font again by the Retina
+        // backing factor made "DEV" overflow the switch.
+        double y_offset = 0.0;
+#if defined(__WXMSW__)
+        y_offset = m_parent->GetDPIScaleFactor();
+        dc.SetFont(dc.GetFont().Scaled(y_offset));
 #endif
         wxString str = "DEV";
         int kerning = 3; // pixels between chars
@@ -396,11 +404,6 @@ void ModeSwitchButton::doRender(wxDC& dc)
 
         wxFontMetrics fm = dc.GetFontMetrics();
         int lineHeight   = fm.ascent + fm.descent + fm.internalLeading;
-
-        double y_offset = scale;
-#if   defined(__WXGTK__)
-        y_offset = 0;
-#endif
 
         wxCoord y = std::floor(v_center - lineHeight * 0.50 - y_offset);
 
@@ -610,19 +613,9 @@ void SwitchBoard::on_left_down(wxMouseEvent &evt)
     if (!is_enable) {
         return;
     }
-    int index = -1;
-    auto pos = ClientToScreen(evt.GetPosition());
-    auto rect = ClientToScreen(wxPoint(0, 0));
 
-    if (pos.x > 0 && pos.x < rect.x + GetSize().x / 2) {
-        switch_left = true;
-        switch_right = false;
-        index = 1;
-    } else {
-        switch_left  = false;
-        switch_right = true;
-        index = 0;
-    }
+    switch_left  = evt.GetPosition().x < GetSize().GetWidth() / 2;
+    switch_right = !switch_left;
 
     if (auto_disable_when_switch)
     {
@@ -631,7 +624,7 @@ void SwitchBoard::on_left_down(wxMouseEvent &evt)
     Refresh();
 
     wxCommandEvent event(wxCUSTOMEVT_SWITCH_POS);
-    event.SetInt(index);
+    event.SetInt(switch_left ? 1 : 0);
     wxPostEvent(this, event);
 }
 
@@ -839,6 +832,15 @@ void MultiSwitchButton::SetSelection(int index)
     send_selection_event();
     // The selected button may be scrolled out of sight, e.g. when the tab restores the active tool.
     scroll_option_into_view(btns[sel]);
+    Refresh();
+}
+
+void MultiSwitchButton::Unselect()
+{
+    if (sel < 0)
+        return;
+    sel = -1;
+    update_button_styles();
     Refresh();
 }
 

@@ -4,11 +4,16 @@
 
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/InstanceCheck.hpp"
+#include "slic3r/GUI/Mcp/LaunchRun.hpp"
+#ifdef __APPLE__
+#include "slic3r/GUI/DeepLinkHandlerMac.h"
+#endif
 #include "slic3r/GUI/format.hpp"
 #include "slic3r/GUI/MainFrame.hpp"
 #include "slic3r/GUI/I18N.hpp"
 
 // To show a message box if GUI initialization ends up with an exception thrown.
+#include <string>
 #include <vector>
 #include <utility>
 #include <wx/init.h>
@@ -51,7 +56,8 @@ int GUI_Run(GUI_InitParams &params)
         //if (gui->get_app_mode() != GUI::GUI_App::EAppMode::GCodeViewer) {
             // G-code viewer is currently not performing instance check, a new G-code viewer is started every time.
             bool gui_single_instance_setting = gui->app_config->get("app", "single_instance") == "true";
-            if (Slic3r::instance_check(params.argc, params.argv, gui_single_instance_setting)) {
+            // A command line's run reports its own exit code, so it keeps a window of its own.
+            if (Slic3r::instance_check(params.argc, params.argv, gui_single_instance_setting, !params.mcp.run_file.empty())) {
                 //TODO: do we have delete gui and other stuff?
                 return -1;
             }
@@ -60,17 +66,33 @@ int GUI_Run(GUI_InitParams &params)
 //      gui->autosave = m_config.opt_string("autosave");
         GUI::GUI_App::SetInstance(gui);
         gui->init_params = &params;
+#ifdef __APPLE__
+        register_mac_deep_link_handler();
+#endif
 
+        int result = 0;
+#ifdef _WIN32
+        // wxEntry(char**) decodes argv[0] with the ANSI code page, so a non-ASCII install path needs the UTF-16 overload.
+        std::wstring app_name = boost::nowide::widen(params.argv[0]);
+        int          argc     = 1;
+        wchar_t     *argv[]   = { app_name.data(), nullptr };
+        result = wxEntry(argc, argv);
+#else
         if (params.argc > 1) {
             // STUDIO-273 wxWidgets report error when opening some files with specific names
             // wxWidgets does not handle parameters, so intercept parameters here, only keep the app name
             int                 argc = 1;
             std::vector<char *> argv;
             argv.push_back(params.argv[0]);
-            return wxEntry(argc, argv.data());
+            result = wxEntry(argc, argv.data());
         } else {
-            return wxEntry(params.argc, params.argv);
+            result = wxEntry(params.argc, params.argv);
         }
+#endif
+        // A --run file reports its outcome as the process exit code.
+        if (const int run_code = Mcp::launch_exit_code(); run_code >= 0)
+            return run_code;
+        return result;
     } catch (const Slic3r::Exception &ex) {
         BOOST_LOG_TRIVIAL(error) << ex.what() << std::endl;
         wxMessageBox(boost::nowide::widen(ex.what()), _L("Orca Slicer GUI initialization failed"), wxICON_STOP);
