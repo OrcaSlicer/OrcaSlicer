@@ -10447,15 +10447,17 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
                     throw RuntimeError("GCode: very low z");
                 }
                 m_writer.extrude_to_xyz(gcode, Vec3d(dest2d.x(), dest2d.y(), z), e,
-                                        flow_description.empty() ? description : flow_description);
+                                        flow_description.empty() ? description : flow_description, path.is_force_no_extrusion());
             } else if (sloped == nullptr) {
                 // Normal extrusion
-                m_writer.extrude_to_xy(gcode, p.head<2>(), dE, flow_description.empty() ? description : flow_description);
+                m_writer.extrude_to_xy(gcode, p.head<2>(), dE, flow_description.empty() ? description : flow_description,
+                                       path.is_force_no_extrusion());
             } else {
                 // Sloped extrusion
                 const auto [z_ratio, e_ratio] = sloped->interpolate(path_length / total_length);
                 Vec3d dest3d(p(0), p(1), get_sloped_z(z_ratio));
-                m_writer.extrude_to_xyz(gcode, dest3d, dE * e_ratio, flow_description.empty() ? description : flow_description);
+                m_writer.extrude_to_xyz(gcode, dest3d, dE * e_ratio, flow_description.empty() ? description : flow_description,
+                                        path.is_force_no_extrusion());
             }
 
             // Inline farthest-point snapshot on the segmented emission path. Inert unless the
