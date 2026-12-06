@@ -50,6 +50,7 @@
 #include <wx/base64.h>
 #include <ctime>
 #include <boost/filesystem/operations.hpp>
+#include <boost/filesystem/path.hpp>
 #include "slic3r/GUI/calib_dlg.hpp"
 #include "slic3r/GUI/ParamsPanel.hpp"
 #include "slic3r/GUI/UnsavedChangesDialog.hpp"
@@ -1714,11 +1715,7 @@ void MainFrame::init_tabpanel() {
     });
     m_lazy_pages.push_back(m_printer_view_page);
     Bind(EVT_LOAD_PRINTER_URL, [this](LoadPrinterViewEvent &evt) {
-        //select_tab(MainFrame::tpMonitor);
-        m_printer_url     = evt.GetString();
-        m_printer_api_key = evt.GetAPIkey();
-        if (PrinterWebView* view = PrinterWebView::if_built())
-            view->load_url(m_printer_url, m_printer_api_key);
+        set_printer_url(evt.GetString(), evt.GetAPIkey());
     });
 
     m_multi_machine_page = new LazyPage<MultiMachinePage>(m_tabpanel, TAB_ID_MULTI_DEVICE, 40);
@@ -1762,19 +1759,8 @@ void MainFrame::show_device(bool should_use_native) {
 
     const bool use_printer_agents = wxGetApp().app_config->get_bool("use_printer_agents");
 
-    // The web Device page is the extra tab printer-agents mode shows alongside the native one.
-    // Printers that drive the native Bambu device tab have nothing to put in it, so they don't
-    // get it — otherwise a Bambu user sees two Device tabs, one of them permanently empty.
-    const bool want_web_device_tab = use_printer_agents && wxGetApp().preset_bundle != nullptr &&
-                                     !wxGetApp().preset_bundle->use_bbl_device_tab();
-
-    // Remove the extra page before switching to any layout that shouldn't have it.
-    if (!want_web_device_tab) {
-        if ((idx = m_tabpanel->FindPageByName(TAB_ID_MONITOR_WEB)) != wxNOT_FOUND) {
-            m_printer_view_page->Show(false);
-            m_tabpanel->RemovePage(idx);
-        }
-    }
+    if (MonitorPanel* monitor = MonitorPanel::if_built())
+        monitor->update_web_tab();
 
     if (use_printer_agents) {
         if (!m_monitor_page->in_book()) {
@@ -1791,9 +1777,7 @@ void MainFrame::show_device(bool should_use_native) {
             // TODO: change the bitmap
             if (!m_multi_machine_page->in_book()) {
                 m_multi_machine_page->Show(false);
-                // Past the web Device tab when it is already there, so enabling multi-machine
-                // later can't wedge this page between the two Device tabs.
-                m_tabpanel->InsertPage(m_tabpanel->PositionAfter({TAB_ID_MONITOR_WEB, TAB_ID_MONITOR}),
+                m_tabpanel->InsertPage(m_tabpanel->PositionAfter({TAB_ID_MONITOR}),
                                        TAB_ID_MULTI_DEVICE, m_multi_machine_page, _L("Multi-device"), "tab_multi_active");
             }
         }
@@ -1801,17 +1785,6 @@ void MainFrame::show_device(bool should_use_native) {
             m_calibration_page->Show(false);
             m_tabpanel->InsertPage(m_tabpanel->PositionAfter({TAB_ID_PROJECT}), TAB_ID_CALIBRATION, m_calibration_page,
                                    _L("Calibration"), "tab_calibration_active");
-        }
-
-        if (want_web_device_tab) {
-            if ((idx = m_tabpanel->FindPage(m_printer_view_page)) == wxNOT_FOUND) {
-                m_printer_view_page->Show(false);
-                // Immediately right of the native Device tab, not at the end of the tab bar.
-                m_tabpanel->InsertPage(m_tabpanel->PositionAfter({TAB_ID_MONITOR}), TAB_ID_MONITOR_WEB,
-                                       m_printer_view_page, _L("Device (Web)"), "tab_monitor_active");
-            } else {
-                m_tabpanel->SetPageText(idx, _L("Device (Web)"));
-            }
         }
 
 #ifdef _MSW_DARK_MODE
@@ -4905,16 +4878,45 @@ void MainFrame::load_printer_url(wxString url, wxString apikey)
 
 void MainFrame::load_printer_url()
 {
+    // Resolve on the GUI thread, after queued agent/machine changes. Do not queue a
+    // snapshot of the outgoing agent's URL for delivery after the switch.
+    if (m_printer_url_refresh_pending)
+        return;
+    m_printer_url_refresh_pending = true;
+    CallAfter([this] {
+        m_printer_url_refresh_pending = false;
+        if (!wxGetApp().is_closing())
+            refresh_printer_url();
+    });
+}
+
+void MainFrame::set_printer_url(wxString url, wxString apikey)
+{
+    m_printer_url = std::move(url);
+    m_printer_api_key = std::move(apikey);
+    if (PrinterWebView* view = PrinterWebView::if_built())
+        view->load_url(m_printer_url, m_printer_api_key);
+}
+
+void MainFrame::refresh_printer_url()
+{
+    const bool use_printer_agents = wxGetApp().app_config->get_bool("use_printer_agents");
+    if (MonitorPanel* monitor = MonitorPanel::if_built())
+        monitor->update_web_tab();
+    if (use_printer_agents)
+        return;
+
     PresetBundle &preset_bundle = *wxGetApp().preset_bundle;
-    if (preset_bundle.use_bbl_device_tab() && !wxGetApp().app_config->get_bool("use_printer_agents"))
+    if (preset_bundle.use_bbl_device_tab())
         return;
 
     auto     cfg = preset_bundle.printers.get_edited_preset().config;
     if (cfg.opt_string("print_host").empty()) {
         if (auto *device_manager = wxGetApp().getDeviceManager()) {
+            const std::string agent_id = device_manager->get_current_printer_agent_id();
             auto *machine = device_manager->get_selected_machine();
             if (!machine) {
-                auto machines = device_manager->get_my_machine_list(device_manager->get_current_printer_agent_id());
+                auto machines = device_manager->get_my_machine_list(agent_id);
                 if (machines.size() == 1)
                     machine = machines.begin()->second;
             }
@@ -4928,7 +4930,7 @@ void MainFrame::load_printer_url()
     if (cfg.has("printhost_apikey") && host_type != htSimplyPrint)
         apikey = cfg.opt_string("printhost_apikey");
     if (!url.empty()) {
-        load_printer_url(url, apikey);
+        set_printer_url(url, apikey);
     }
 }
 
