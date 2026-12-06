@@ -1167,6 +1167,7 @@ every argument, its default and its range are in the command's schema.
 | `sketch_offset` | An offset copy of lines, arcs and circles; one entity's copy is bound Parallel or Concentric to it | `distance`, `entities` |
 | `sketch_transform` | Move, rotate or scale entities | `type`: move, rotate, scale; `dx`, `dy`; `angle`; `scale`; `pivot`; `entities` |
 | `sketch_blend_curve` | A smooth curve joining the ends of two entities of a committed sketch | `sketch`, `ent_a`, `end_a`, `ent_b`, `end_b` |
+| `sketch_curve_3d` | A 3D polyline or spline through points in world coordinates, a path for `solid_sweep` | `points`, `smooth`, `closed` |
 | `sketch_toggle_construction` | Switch entities between construction and normal | `entities` |
 | `sketch_delete` | Delete entities | `entities` |
 | `sketch_repair` | Weld endpoints that nearly meet and constrain them coincident, so loops close | `tolerance`, `ignore_construction` |
@@ -1187,7 +1188,7 @@ every argument, its default and its range are in the command's schema.
 |---|---|---|
 | `solid_extrude` | Extrude a committed sketch, one of its loops, a face (push/pull) or a profile drawn in the call | `operation`: auto, new_body, join, cut, intersect; `end`: blind, symmetric, two_sided, through_all, up_to_face; `sketch`, `loop`, `face` or `profile`; `distance`, `taper` |
 | `solid_revolve` | Revolve a committed sketch or a profile drawn in the call about an axis | `operation`; `sketch`, `axis_entity` or `axis`; `angle`, `flip` |
-| `solid_sweep` | Sweep a committed sketch's closed profile along a sketch or a helix; along a helix the profile keeps a fixed angle to the helix axis, as a spring's or a thread's wire does | `operation`; `sketch`, `path` |
+| `solid_sweep` | Sweep a committed sketch's closed profile along a sketch, a 3D curve or a helix; along a helix the profile keeps a fixed angle to the helix axis, as a spring's or a thread's wire does | `operation`; `sketch`, `path` |
 | `solid_loft` | Loft through two or more committed sketches, in order | `operation`; `profiles`, `ruled` |
 | `solid_rib` | A thin wall grown from a sketch line and fused to a body | `sketch`, `entity`, `thickness`, `depth` |
 | `solid_hole` | Drill a hole on a plane or a face | `type`: simple, counterbore, countersink; `diameter` or `designation` (a standard clearance size, M6); `depth`, `through`; `x`, `y` or `at` |
@@ -1485,6 +1486,7 @@ opens that item's tool for a person, as a pick of the item does; any other call 
 | Command | Mode | Its items, and the call each makes |
 |---|---|---|
 | `sketch_create` | model | Sketch `{}` |
+| `sketch_curve_3d` | model | 3D Sketch `{}` |
 | `solid_extrude` | model | Extrude `{}` |
 | `solid_revolve` | model | Revolve `{}` |
 | `solid_sweep` | model | Sweep `{}` |

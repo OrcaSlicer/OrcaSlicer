@@ -2,7 +2,7 @@
  "commands": [
   {
    "completion": "immediate",
-   "description": "The commands the tool list does not show, each with what it does: the Design tab's (group Design, with the CAD feature on, each under its heading), the menu items that take no arguments (in their places' groups), and the operations plugins offer (group Plugins, `plugin.<plugin>.<name>`). The reply says how to read a command's manual and how to run one. `group` keeps one group's; one whose commands the tool list all shows gives none and a note. The Design tab's CAD commands (sketches, solid and surface features, bodies, measurements) follow by heading; `tool_list {group: \"Design\"}` says what each does and `tool_describe {tool}` gives one's manual. One whose schema has `silent` does what its menu item does when called with no arguments, unless `silent` is true. Document: `design_sheet_rule`, `design_describe`, `design_import_step`, `design_import_mesh`, `design_set_variable`, `design_commit_to_plate`, `design_new`, `design_export_step`, `design_select`, `design_confirm_tool`, `design_cancel_tool`. Sketch: `sketch_create`, `sketch_project`, `sketch_text`, `sketch_insert_svg`, `sketch_offset`, `sketch_trim`, `sketch_fillet`, `sketch_chamfer`, `sketch_mirror`, `sketch_dimension`, `sketch_constrain`, `sketch_toggle_construction`, `sketch_extend`, `sketch_delete`, `sketch_describe`, `sketch_validate`, `sketch_list_constraints`, `sketch_blend_curve`, `sketch_finish`, `sketch_cancel`, `sketch_edit`, `sketch_draw`, `sketch_select`, `sketch_repair`, `sketch_set_value`, `sketch_transform`, `sketch_pattern`, `sketch_delete_constraint`. Solid: `solid_extrude`, `solid_revolve`, `solid_sweep`, `solid_loft`, `solid_thicken`, `solid_rib`, `solid_boolean`, `solid_hole`, `solid_thread`, `solid_shell`, `solid_split`, `solid_fillet`, `solid_chamfer`, `solid_draft`, `solid_pattern`, `solid_mirror`, `solid_align`, `solid_delete_face`, `solid_sheet_base`, `solid_sheet_flange`, `solid_sheet_contour`, `solid_sheet_hem`, `solid_sheet_unfold`, `solid_sheet_refold`, `solid_list_align_types`. Surface: `surface_extrude`, `surface_revolve`, `surface_loft`, `surface_patch`, `surface_offset`. Construct: `construct_plane`, `construct_axis`, `construct_coordinate_system`, `construct_helix`. Inspect: `design_measure`, `body_mass_properties`, `design_print_check`, `design_interference`, `body_describe`, `body_section`, `body_compare`. Bodies: `body_transform`, `body_delete`, `body_set`, `body_place`. History: `feature_edit`, `feature_delete`, `feature_describe`, `feature_set_expression`, `feature_move`, `feature_suppress`, `feature_rename`. Menu items, which take no arguments and do what their item of the right-click menu does: `sketch_curve_3d`, `design_toggle_dimensions`, `design_rename_selected`, `design_zoom_to_selection`, `sketch_polygon_inscribed`, `sketch_polygon_circumscribed`, `sketch_constrain_selected`, `sketch_include`, `sketch_split`, `sketch_constrain_horizontal`, `sketch_constrain_vertical`, `sketch_constrain_parallel`, `sketch_constrain_perpendicular`, `sketch_constrain_coincident`, `sketch_constrain_equal_length`, `sketch_constrain_equal_radius`, `sketch_constrain_collinear`, `sketch_constrain_concentric`, `sketch_constrain_tangent`, `sketch_constrain_midpoint`, `sketch_constrain_symmetric`, `sketch_constrain_symmetric_about_y`, `sketch_constrain_symmetric_about_x`, `sketch_constrain_angle`, `sketch_constrain_radius`, `sketch_constrain_diameter`, `sketch_constrain_fix`, `sketch_constrain_distance_x`, `sketch_constrain_distance_y`, `sketch_dimension_names`, `sketch_grid_magnet`.",
+   "description": "The commands the tool list does not show, each with what it does: the Design tab's (group Design, with the CAD feature on, each under its heading), the menu items that take no arguments (in their places' groups), and the operations plugins offer (group Plugins, `plugin.<plugin>.<name>`). The reply says how to read a command's manual and how to run one. `group` keeps one group's; one whose commands the tool list all shows gives none and a note. The Design tab's CAD commands (sketches, solid and surface features, bodies, measurements) follow by heading; `tool_list {group: \"Design\"}` says what each does and `tool_describe {tool}` gives one's manual. One whose schema has `silent` does what its menu item does when called with no arguments, unless `silent` is true. Document: `design_sheet_rule`, `design_describe`, `design_import_step`, `design_import_mesh`, `design_set_variable`, `design_commit_to_plate`, `design_new`, `design_export_step`, `design_select`, `design_confirm_tool`, `design_cancel_tool`. Sketch: `sketch_create`, `sketch_curve_3d`, `sketch_project`, `sketch_text`, `sketch_insert_svg`, `sketch_offset`, `sketch_trim`, `sketch_fillet`, `sketch_chamfer`, `sketch_mirror`, `sketch_dimension`, `sketch_constrain`, `sketch_toggle_construction`, `sketch_extend`, `sketch_delete`, `sketch_describe`, `sketch_validate`, `sketch_list_constraints`, `sketch_blend_curve`, `sketch_finish`, `sketch_cancel`, `sketch_edit`, `sketch_draw`, `sketch_select`, `sketch_repair`, `sketch_set_value`, `sketch_transform`, `sketch_pattern`, `sketch_delete_constraint`. Solid: `solid_extrude`, `solid_revolve`, `solid_sweep`, `solid_loft`, `solid_thicken`, `solid_rib`, `solid_boolean`, `solid_hole`, `solid_thread`, `solid_shell`, `solid_split`, `solid_fillet`, `solid_chamfer`, `solid_draft`, `solid_pattern`, `solid_mirror`, `solid_align`, `solid_delete_face`, `solid_sheet_base`, `solid_sheet_flange`, `solid_sheet_contour`, `solid_sheet_hem`, `solid_sheet_unfold`, `solid_sheet_refold`, `solid_list_align_types`. Surface: `surface_extrude`, `surface_revolve`, `surface_loft`, `surface_patch`, `surface_offset`. Construct: `construct_plane`, `construct_axis`, `construct_coordinate_system`, `construct_helix`. Inspect: `design_measure`, `body_mass_properties`, `design_print_check`, `design_interference`, `body_describe`, `body_section`, `body_compare`. Bodies: `body_transform`, `body_delete`, `body_set`, `body_place`. History: `feature_edit`, `feature_delete`, `feature_describe`, `feature_set_expression`, `feature_move`, `feature_suppress`, `feature_rename`. Menu items, which take no arguments and do what their item of the right-click menu does: `design_toggle_dimensions`, `design_rename_selected`, `design_zoom_to_selection`, `sketch_polygon_inscribed`, `sketch_polygon_circumscribed`, `sketch_constrain_selected`, `sketch_include`, `sketch_split`, `sketch_constrain_horizontal`, `sketch_constrain_vertical`, `sketch_constrain_parallel`, `sketch_constrain_perpendicular`, `sketch_constrain_coincident`, `sketch_constrain_equal_length`, `sketch_constrain_equal_radius`, `sketch_constrain_collinear`, `sketch_constrain_concentric`, `sketch_constrain_tangent`, `sketch_constrain_midpoint`, `sketch_constrain_symmetric`, `sketch_constrain_symmetric_about_y`, `sketch_constrain_symmetric_about_x`, `sketch_constrain_angle`, `sketch_constrain_radius`, `sketch_constrain_diameter`, `sketch_constrain_fix`, `sketch_constrain_distance_x`, `sketch_constrain_distance_y`, `sketch_dimension_names`, `sketch_grid_magnet`.",
    "destructive": false,
    "group": "Tools and actions",
    "guard": "inspect",
@@ -9397,6 +9397,87 @@
   },
   {
    "completion": "immediate",
+   "description": "A 3D curve through points in space: a polyline or a spline, for solid_sweep to follow. Points are world coordinates, as body_describe and body_mass_properties report them; the modeling origin is not added. It makes no body. One undo step. Reply: feature_index, bodies.",
+   "destructive": false,
+   "examples": [
+    {
+     "calls": [
+      {
+       "args": {
+        "points": [
+         [
+          0,
+          0,
+          0
+         ],
+         [
+          0,
+          0,
+          30
+         ]
+        ]
+       },
+       "tool": "sketch_curve_3d"
+      }
+     ],
+     "title": "A straight path 30 mm up"
+    }
+   ],
+   "group": "Design",
+   "guard": "mutate",
+   "has_own_action": true,
+   "heading": "Sketch",
+   "icon": "design_sketch",
+   "idempotent": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "if": {
+     "minProperties": 1
+    },
+    "properties": {
+     "closed": {
+      "default": false,
+      "description": "join the last point to the first",
+      "type": "boolean"
+     },
+     "generation": {
+      "description": "The generation (design_describe, body_describe) the face and edge ids this call passes were read at. Ids expire when a feature rebuilds the model, and a stale id still names a real face or edge: with the generation, a call whose ids were read before the model changed is refused.",
+      "minimum": 0,
+      "type": "integer"
+     },
+     "points": {
+      "description": "two or more [x, y, z], mm, in order",
+      "type": "array"
+     },
+     "silent": {
+      "description": "true runs the tool with the other arguments and opens nothing. A call with no arguments does what the Design tab's menu item does, as a person's pick does. Called with no arguments, it runs only outside a sketch (sketch_finish or sketch_cancel ends one; while the tab constrains a sketch, its Confirm or Cancel button ends that).",
+      "enum": [
+       true
+      ],
+      "type": "boolean"
+     },
+     "smooth": {
+      "default": false,
+      "description": "a spline through the points, not straight segments",
+      "type": "boolean"
+     }
+    },
+    "then": {
+     "required": [
+      "points"
+     ]
+    },
+    "type": "object"
+   },
+   "key": "sketch_curve_3d",
+   "listed": false,
+   "open_world": false,
+   "operations": [],
+   "read_only": false,
+   "title": "3D Sketch"
+  },
+  {
+   "completion": "immediate",
    "description": "Project a body's edges onto a plane as a new sketch, or into the open sketch as construction entities. With no sketch open it adds a Project feature on plane, a sketch whose entities follow the body as it rebuilds; reply: scope \"feature\", project_index, bodies, error, frame. With a sketch open, a new one or one re-opened with sketch_edit, the edges are copied into it on its plane as construction entities, which new geometry can be constrained to and which do not follow the body; plane is refused there; reply: scope \"sketch\", first_index, added, entities (how many the sketch has). A rejected rebuild is reported in the reply: ok is false or error is not empty.",
    "destructive": false,
    "examples": [
@@ -13710,7 +13791,7 @@
       "type": "string"
      },
      "path": {
-      "description": "feature index of a sketch or a helix, other than the profile",
+      "description": "feature index of a sketch, a 3D curve (sketch_curve_3d) or a helix, other than the profile",
       "type": "integer"
      },
      "silent": {
@@ -20090,28 +20171,6 @@
    "operations": [],
    "read_only": false,
    "title": "Feature rename"
-  },
-  {
-   "completion": "immediate",
-   "description": "Click points in space; Tab cycles the working plane. Use it as a Sweep path. It takes no arguments and does what the Design tab's right-click menu item does, as a person's pick does: open a tool, start a sketch tool, act at once, or tell the person why it cannot. The reply's status is what the tab's status line shows then. It runs only outside a sketch (sketch_finish or sketch_cancel ends one; while the tab constrains a sketch, its Confirm or Cancel button ends that).",
-   "destructive": false,
-   "group": "Design",
-   "guard": "mutate",
-   "has_own_action": true,
-   "heading": "Menu items",
-   "icon": "design_sketch",
-   "idempotent": false,
-   "input_schema": {
-    "additionalProperties": false,
-    "properties": {},
-    "type": "object"
-   },
-   "key": "sketch_curve_3d",
-   "listed": false,
-   "open_world": false,
-   "operations": [],
-   "read_only": false,
-   "title": "3D Sketch"
   },
   {
    "completion": "immediate",

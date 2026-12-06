@@ -900,7 +900,7 @@ std::function<int(const std::string& name)> cad_sweep(CadDocument& doc, const js
     const int pi = pv.get<int>();
     check_feature_index(pi, doc);
     const CadFeatureType pt = doc.features[pi].type;
-    if (pt != CadFeatureType::Sketch && pt != CadFeatureType::Helix)
+    if (pt != CadFeatureType::Sketch && pt != CadFeatureType::Sketch3D && pt != CadFeatureType::Helix)
         throw std::runtime_error("path " + std::to_string(pi) + " (" + feature_type_name(pt) + ") is not a sketch or a helix");
     if (pi == si) throw std::runtime_error("the path cannot be the profile sketch itself");
     const BooleanMode mode = *operation_arg(params, "new_body", kSolidOperations);

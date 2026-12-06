@@ -271,21 +271,21 @@ static const DesignTool kDesignTools[] = {
      "nt are in its reply); along a helix the profile keeps its angle to the helix axis. Long sweeps t"
      "ake seconds and the reply may be a job. Reply: sweep_index, bodies, operation, body.\",\"params\":["
      "{\"name\":\"sketch\",\"type\":\"integer\",\"description\":\"the profile: a committed sketch's feature index"
-     "\"},{\"name\":\"path\",\"type\":\"integer\",\"description\":\"feature index of a sketch or a helix, other th"
-     "an the profile\"},{\"name\":\"operation\",\"type\":\"string\",\"default\":\"new_body\",\"enum\":[\"new_body\",\"jo"
-     "in\",\"cut\",\"intersect\"],\"description\":\"what the result does to the bodies: new_body makes a body "
-     "of its own, join fuses it into `body`, cut removes it from `body`, intersect keeps their overlap"
-     "\"},{\"name\":\"body\",\"type\":\"integer\",\"default\":-1,\"description\":\"the body a join, cut or intersect"
-     " works on; omit for the last body\"}],\"examples\":[{\"title\":\"A spring: a 2 mm circle across a heli"
-     "x's start, swept along it\",\"calls\":[{\"tool\":\"construct_helix\",\"args\":{\"height\":20,\"pitch\":5,\"rad"
-     "ius\":10}},{\"tool\":\"sketch_create\",\"args\":{\"plane\":\"XZ\"}},{\"tool\":\"sketch_draw\",\"args\":{\"entities"
-     "\":[{\"center\":[10,0],\"radius\":1,\"type\":\"circle_center\"}]}},{\"tool\":\"sketch_finish\",\"args\":{}},{\"t"
-     "ool\":\"solid_sweep\",\"args\":{\"path\":0,\"sketch\":1}}]},{\"title\":\"A 6 mm rod swept along a 40 mm line"
-     "\",\"calls\":[{\"tool\":\"sketch_create\",\"args\":{\"plane\":\"XY\"}},{\"tool\":\"sketch_draw\",\"args\":{\"entitie"
-     "s\":[{\"p0\":[0,0],\"p1\":[0,40],\"type\":\"line\"}]}},{\"tool\":\"sketch_finish\",\"args\":{}},{\"tool\":\"sketch"
-     "_create\",\"args\":{\"plane\":\"XZ\"}},{\"tool\":\"sketch_draw\",\"args\":{\"entities\":[{\"center\":[0,0],\"radiu"
-     "s\":3,\"type\":\"circle_center\"}]}},{\"tool\":\"sketch_finish\",\"args\":{}},{\"tool\":\"solid_sweep\",\"args\":"
-     "{\"path\":0,\"sketch\":1}}]}],\"ids\":false}", nullptr, nullptr, "Solid", false, nullptr},
+     "\"},{\"name\":\"path\",\"type\":\"integer\",\"description\":\"feature index of a sketch, a 3D curve (sketch_"
+     "curve_3d) or a helix, other than the profile\"},{\"name\":\"operation\",\"type\":\"string\",\"default\":\"ne"
+     "w_body\",\"enum\":[\"new_body\",\"join\",\"cut\",\"intersect\"],\"description\":\"what the result does to the "
+     "bodies: new_body makes a body of its own, join fuses it into `body`, cut removes it from `body`,"
+     " intersect keeps their overlap\"},{\"name\":\"body\",\"type\":\"integer\",\"default\":-1,\"description\":\"the"
+     " body a join, cut or intersect works on; omit for the last body\"}],\"examples\":[{\"title\":\"A sprin"
+     "g: a 2 mm circle across a helix's start, swept along it\",\"calls\":[{\"tool\":\"construct_helix\",\"arg"
+     "s\":{\"height\":20,\"pitch\":5,\"radius\":10}},{\"tool\":\"sketch_create\",\"args\":{\"plane\":\"XZ\"}},{\"tool\":\""
+     "sketch_draw\",\"args\":{\"entities\":[{\"center\":[10,0],\"radius\":1,\"type\":\"circle_center\"}]}},{\"tool\":"
+     "\"sketch_finish\",\"args\":{}},{\"tool\":\"solid_sweep\",\"args\":{\"path\":0,\"sketch\":1}}]},{\"title\":\"A 6 m"
+     "m rod swept along a 40 mm line\",\"calls\":[{\"tool\":\"sketch_create\",\"args\":{\"plane\":\"XY\"}},{\"tool\":"
+     "\"sketch_draw\",\"args\":{\"entities\":[{\"p0\":[0,0],\"p1\":[0,40],\"type\":\"line\"}]}},{\"tool\":\"sketch_fini"
+     "sh\",\"args\":{}},{\"tool\":\"sketch_create\",\"args\":{\"plane\":\"XZ\"}},{\"tool\":\"sketch_draw\",\"args\":{\"ent"
+     "ities\":[{\"center\":[0,0],\"radius\":3,\"type\":\"circle_center\"}]}},{\"tool\":\"sketch_finish\",\"args\":{}}"
+     ",{\"tool\":\"solid_sweep\",\"args\":{\"path\":0,\"sketch\":1}}]}],\"ids\":false}", nullptr, nullptr, "Solid", false, nullptr},
     {"solid_loft", L_CONTEXT("Loft", "Design"), 1, "Shift+L", "key:S+L", L("Create at least two profile sketches to loft"), 0x00004000u, 0, 2, false, false, nullptr, "design_loft", L("Loft (skin) between two or more profiles"), false, CadAccess::Change, false,
      "{\"summary\":\"Loft a solid through two or more committed sketches, in order, as the Loft card does"
      ".\",\"details\":\"Each sketch is on its own plane (sketch on datum planes). Lofts take seconds and t"
@@ -1686,6 +1686,15 @@ static const DesignTool kDesignTools[] = {
      "s\":[{\"tool\":\"solid_extrude\",\"args\":{\"distance\":10,\"height\":20,\"width\":30}},{\"tool\":\"body_describ"
      "e\",\"args\":{\"at_extreme\":\"-y\",\"body\":0}},{\"tool\":\"body_place\",\"args\":{\"body\":0,\"face\":0,\"generati"
      "on\":{\"from_call\":1,\"key\":\"generation\"}}}]}],\"ids\":true}", nullptr, nullptr, "Bodies", false, nullptr},
+    {"sketch_curve_3d", L_CONTEXT("3D Sketch", "Design"), -1, nullptr, nullptr, nullptr, 0x00000000u, 0, 0, false, false, nullptr, nullptr, nullptr, false, CadAccess::Change, false,
+     "{\"summary\":\"A 3D curve through points in space: a polyline or a spline, for solid_sweep to follo"
+     "w.\",\"details\":\"Points are world coordinates, as body_describe and body_mass_properties report th"
+     "em; the modeling origin is not added. It makes no body. One undo step. Reply: feature_index, bod"
+     "ies.\",\"params\":[{\"name\":\"points\",\"type\":\"array\",\"description\":\"two or more [x, y, z], mm, in ord"
+     "er\"},{\"name\":\"smooth\",\"type\":\"boolean\",\"default\":false,\"description\":\"a spline through the point"
+     "s, not straight segments\"},{\"name\":\"closed\",\"type\":\"boolean\",\"default\":false,\"description\":\"join"
+     " the last point to the first\"}],\"examples\":[{\"title\":\"A straight path 30 mm up\",\"calls\":[{\"tool\""
+     ":\"sketch_curve_3d\",\"args\":{\"points\":[[0,0,0],[0,0,30]]}}]}],\"ids\":false}", nullptr, nullptr, "Sketch", false, nullptr},
     {"design_print_check", L_CONTEXT("Print check", "Design"), -1, nullptr, nullptr, nullptr, 0x00000000u, 0, 0, false, false, nullptr, nullptr, nullptr, false, CadAccess::Read, false,
      "{\"summary\":\"How a body would print: height, footprint, bed contact, overhang area and the larges"
      "t overhang levels.\",\"details\":\"Measured on the display mesh, with Z up; the model is not changed"
@@ -1791,7 +1800,7 @@ static const DesignTool kDesignTools[] = {
      ",\"calls\":[{\"tool\":\"design_sheet_rule\",\"args\":{\"thickness\":1.5,\"bend_radius\":3,\"k_factor\":0.33}}]"
      "}],\"ids\":false}", nullptr, nullptr, "Document", false, nullptr},
 };
-static const int kDesignToolCount = 135;
+static const int kDesignToolCount = 136;
 
 }} // namespace Slic3r::GUI
 

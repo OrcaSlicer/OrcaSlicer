@@ -419,7 +419,7 @@
         "details": "Draw the profile across the path's start (a helix's start and tangent are in its reply); along a helix the profile keeps its angle to the helix axis. Long sweeps take seconds and the reply may be a job. Reply: sweep_index, bodies, operation, body.",
         "params": [
           {"name": "sketch", "type": "integer", "description": "the profile: a committed sketch's feature index"},
-          {"name": "path", "type": "integer", "description": "feature index of a sketch or a helix, other than the profile"},
+          {"name": "path", "type": "integer", "description": "feature index of a sketch, a 3D curve (sketch_curve_3d) or a helix, other than the profile"},
           {"name": "operation", "type": "string", "default": "new_body", "enum": ["new_body", "join", "cut", "intersect"], "description": "what the result does to the bodies: new_body makes a body of its own, join fuses it into `body`, cut removes it from `body`, intersect keeps their overlap"},
           {"name": "body", "type": "integer", "default": -1, "description": "the body a join, cut or intersect works on; omit for the last body"}
         ],
@@ -4981,6 +4981,64 @@
           }
         ],
         "ids": true
+      }
+    },
+    {
+      "id": "sketch_curve_3d",
+      "name": "3D Sketch",
+      "section": "Sketch",
+      "slot": null,
+      "action": null,
+      "gui": false,
+      "tool": {
+        "access": "change",
+        "ok_false": false,
+        "summary": "A 3D curve through points in space: a polyline or a spline, for solid_sweep to follow.",
+        "details": "Points are world coordinates, as body_describe and body_mass_properties report them; the modeling origin is not added. It makes no body. One undo step. Reply: feature_index, bodies.",
+        "params": [
+          {
+            "name": "points",
+            "type": "array",
+            "description": "two or more [x, y, z], mm, in order"
+          },
+          {
+            "name": "smooth",
+            "type": "boolean",
+            "default": false,
+            "description": "a spline through the points, not straight segments"
+          },
+          {
+            "name": "closed",
+            "type": "boolean",
+            "default": false,
+            "description": "join the last point to the first"
+          }
+        ],
+        "examples": [
+          {
+            "title": "A straight path 30 mm up",
+            "calls": [
+              {
+                "tool": "sketch_curve_3d",
+                "args": {
+                  "points": [
+                    [
+                      0,
+                      0,
+                      0
+                    ],
+                    [
+                      0,
+                      0,
+                      30
+                    ]
+                  ]
+                }
+              }
+            ]
+          }
+        ],
+        "ids": false
       }
     },
     {

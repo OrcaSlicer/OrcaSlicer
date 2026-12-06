@@ -3,6 +3,7 @@
     "test_additions_refusals": {"path": "test_additions_refusals.py"},
     "test_cad_commands": {"path": "test_cad_commands.py", "timeout_s": 1500},
     "test_cad_context_menu": {"path": "test_cad_context_menu.py"},
+    "test_cad_curve_sweep": {"path": "test_cad_curve_sweep.py"},
     "test_cad_failed_job": {"path": "test_cad_failed_job.py", "env": {"ORCA_MCP_REPLY_BUDGET_MS": "4000"}},
     "test_cad_print_check": {"path": "test_cad_print_check.py"},
     "test_cad_replays": {"path": "test_cad_replays.py"},

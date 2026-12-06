@@ -412,7 +412,7 @@ std::function<int(const std::string& name)> cad_datum_plane(CadDocument& doc, co
 // custom params.diameter and params.pitch; diameter, pitch and depth override it, and length
 // defaults to the face's. `resolved` receives what the call will build: designation (null when
 // custom), internal, diameter, pitch, depth, length, x, y and the frame.
-// sweep: committed sketch params.sketch along params.path, a sketch or a helix.
+// sweep: committed sketch params.sketch along params.path, a sketch (a 3D curve is one) or a helix.
 // loft: through the sketches params.profiles, in order, params.ruled.
 // split: body params.body with params.plane, moved params.offset along its normal and turned over
 // by params.flip (a Cut feature), or along the plane of params.face (of params.face_body); it keeps
@@ -451,5 +451,10 @@ std::function<int(const std::string& name)> cad_dressup(CadDocument& doc, const 
 // picked edges), solid_sheet_hem (a hem on one edge), solid_sheet_unfold and solid_sheet_refold. Like cad_dressup()
 // it checks every argument and returns the call that adds the feature, without rebuilding. Throws std::runtime_error.
 std::function<int(const std::string& name)> cad_sheet(CadDocument& doc, const std::string& command, const nlohmann::json& params);
+
+// sketch_curve_3d: a free 3D polyline or spline through params.points ([x, y, z] triples, used as given), a sweep
+// path. Like cad_sheet() it checks every argument and returns the call that adds the feature, without rebuilding.
+// Throws std::runtime_error.
+std::function<int(const std::string& name)> cad_curve_3d(CadDocument& doc, const nlohmann::json& params);
 
 }}} // namespace Slic3r::GUI::Mcp

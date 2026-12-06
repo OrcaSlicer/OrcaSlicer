@@ -1537,6 +1537,12 @@ json action_sketch_text(DesignPanel* panel, const json& params)
     return r;
 }
 
+json action_sketch_curve_3d(DesignPanel* panel, const json& params)
+{
+    const auto add = cad_curve_3d(panel->mcp_doc(), params);
+    return add_feature(panel, "feature_index", [&] { return add(panel->mcp_feature_name(_L("3D Sketch"))); });
+}
+
 } // namespace
 
 std::vector<int> sketch_target_indices(const json& params, const std::vector<int>& selection, int entity_count, bool all_if_empty)
@@ -1619,6 +1625,27 @@ json cad_sketch_project(const CadDocument& doc, DesignSketchTool& tool, const js
                 {"entities", int(tool.entities().size())}};
 }
 
+std::function<int(const std::string& name)> cad_curve_3d(CadDocument& doc, const nlohmann::json& params)
+{
+    const json given = param(params, "points");
+    if (!given.is_array()) throw std::runtime_error("points must be an array of [x, y, z]");
+    std::vector<Vec3d> pts;
+    for (const json& v : given) {
+        if (!v.is_array() || v.size() != 3 || !v[0].is_number() || !v[1].is_number() || !v[2].is_number())
+            throw std::runtime_error("points must be an array of [x, y, z]");
+        pts.push_back(Vec3d(v[0].get<double>(), v[1].get<double>(), v[2].get<double>()));
+    }
+    // A curve through one point, or through points closer than the kernel's tolerance, is no path.
+    int distinct = 0;
+    for (size_t i = 0; i < pts.size(); ++i)
+        if (i == 0 || (pts[i] - pts[i - 1]).norm() >= 1e-6) ++distinct;
+    if (distinct < 2) throw std::runtime_error("a 3D sketch needs at least two distinct points");
+    const auto flag = [](const json& v, bool def) { return v.is_null() ? def : v.get<bool>(); };
+    const bool smooth = flag(param(params, "smooth"), false);
+    const bool closed = flag(param(params, "closed"), false);
+    return [&doc, pts, smooth, closed](const std::string& name) { return doc.add_sketch3d(pts, smooth, closed, name); };
+}
+
 std::vector<SketchEntityConstraintDef> cad_constraint_defs(const json& params, const std::vector<SketchEntity>& ents,
                                                            const std::vector<int>& selection)
 {
@@ -1681,6 +1708,7 @@ void sketch_silent_forms(std::vector<SilentForm>& forms)
         {"sketch_text",                  action_sketch_text},
         {"sketch_insert_svg",            action_sketch_insert_svg},
         {"sketch_blend_curve",           action_sketch_blend_curve},
+        {"sketch_curve_3d",              action_sketch_curve_3d},
         {"sketch_create",                action_sketch_create},
         {"sketch_finish",                action_sketch_finish},
         {"sketch_cancel",                action_sketch_cancel},

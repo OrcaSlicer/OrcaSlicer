@@ -155,6 +155,7 @@ const char* feature_type_name(CadFeatureType t)
 {
     switch (t) {
         case CadFeatureType::Sketch:  return "Sketch";
+        case CadFeatureType::Sketch3D: return "Sketch3D";
         case CadFeatureType::Extrude: return "Extrude";
         case CadFeatureType::Fillet:  return "Fillet";
         case CadFeatureType::Chamfer: return "Chamfer";

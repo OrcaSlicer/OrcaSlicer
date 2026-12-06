@@ -316,7 +316,7 @@ off when an `app_state` or screenshot probe raises, or when the build is seen ne
 
 That every example `tool_describe {tool}` documents for the Design commands, which `tool_list {group: "Design"}` lists,
 and for `undo` and `redo`, still runs as written. Two checks hold the part to its inputs: `tool_list {group: "Design"}`
-lists 96 commands, and at least one example of `solid_extrude` ran. Each example runs on a fresh empty design, with `from_call` arguments filled from earlier results.
+lists 97 commands, and at least one example of `solid_extrude` ran. Each example runs on a fresh empty design, with `from_call` arguments filled from earlier results.
 
 Its start: before each example, what `start()` closes is closed as between parts (`checks.close_open()`), and
 `design_new` discards the rest. Two examples send bodies to the plate with `design_commit_to_plate`, which places them on
@@ -505,6 +505,25 @@ screenshots unchecked, slow_build has no time bound, and the examples only run.
 **Not checked:** `solids` above 1 and its warning; curved overhangs, whose area depends on the tessellation; levels beyond the sixth.
 
 **Strength:** Strong: planar fixtures, so every figure is a closed form.
+
+## `test_cad_curve_sweep`
+`test_cad_curve_sweep.py` · Python
+
+**Tests:** `sketch_curve_3d`, a free 3D polyline used as a sweep path.
+
+**Starts from:** `start(client)` on the Generic Klipper Printer, `reset_switches()`, `exact_numbers`, its own `project_new` and `design_new` per part; O is `modeling_origin`, (125, 125, 0). The curve's points are world coordinates: `modeling_origin` is not added.
+
+**Leaves:** `curve.3mf` in a temporary folder.
+
+**Decides by:** Exits 1 when any check fails. Volumes ± 1e-2.
+- straight: `sketch_curve_3d {points: [O, O + (0, 0, 30)]}`: one feature of the curve's type, no body, `undo_depth` 1. A sketch on XY with a circle of radius 2 at its (0, 0), `solid_sweep` along the curve: one body, volume 376.9911 (pi 4 30), bbox z 0 to 30, x and y O ± 2 within 0.01 (the display mesh).
+- undo: one `undo` (history design) takes the sweep away, a second the sketch, a third the curve; `redo` three times brings volume 376.9911 back.
+- file: save, `project_new`, open: the same feature types and volume 376.9911.
+- Refused on a new design, error code `invalid_argument`: one point; two equal points ("at least two distinct points"); points of two numbers ("[x, y, z]"). Each leaves no feature and `undo_depth` 0.
+
+**Not checked:** `smooth` and `closed` (no closed-form volume); a path with a corner.
+
+**Strength:** Partial: straight paths only.
 
 ## `test_cad_commands`
 `test_cad_commands.py` · Python

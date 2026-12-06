@@ -304,7 +304,7 @@ def run_example(client, example):
 
 def part_examples(c, client, out):
     listed = [item["name"] for item in client.call("tool_list", group="Design")["items"]]
-    c.check("examples: tool_list lists the 96 Design commands", len(listed) == 96, len(listed))
+    c.check("examples: tool_list lists the 97 Design commands", len(listed) == 97, len(listed))
     names = listed + HISTORY
     total = skipped = 0
     ran = set()

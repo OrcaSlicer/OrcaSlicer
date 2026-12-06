@@ -379,7 +379,7 @@ TEST_CASE("every block has a silent function and every silent function a block",
         CHECK(functions.insert(id).second);
         CHECK(run != nullptr);
     }
-    CHECK(blocks.size() == 91);
+    CHECK(blocks.size() == 92);
     CHECK(blocks == functions);
 }
 
@@ -1661,7 +1661,7 @@ TEST_CASE("the Design commands are the design's, under its headings", "[Mcp][CAD
          {"design_new", "design_describe", "design_import_step", "design_import_mesh", "design_export_step", "design_commit_to_plate", "design_set_variable",
           "design_select", "design_confirm_tool", "design_cancel_tool", "design_sheet_rule"}},
         {"Sketch",
-         {"sketch_create", "sketch_finish", "sketch_cancel", "sketch_describe", "sketch_validate", "sketch_select", "sketch_edit", "sketch_draw",
+         {"sketch_create", "sketch_curve_3d", "sketch_finish", "sketch_cancel", "sketch_describe", "sketch_validate", "sketch_select", "sketch_edit", "sketch_draw",
           "sketch_text", "sketch_insert_svg", "sketch_mirror", "sketch_pattern", "sketch_project", "sketch_dimension",
           "sketch_set_value", "sketch_fillet", "sketch_chamfer", "sketch_trim", "sketch_extend", "sketch_offset",
           "sketch_transform", "sketch_blend_curve", "sketch_toggle_construction", "sketch_delete", "sketch_repair",
@@ -1977,7 +1977,7 @@ TEST_CASE("every example passes its command's schema", "[Mcp][CAD]")
     // filament_install and filament_uninstall, Part 5c's preferences_set, Part 5d's plugin_list, plugin_enable,
     // plugin_reload and plugin_uninstall, the seven gizmo commands, and the six printing commands (print_start,
     // printer_test_host, printer_status, print_pause, print_resume and print_stop).
-    CHECK(described == 124);
+    CHECK(described == 125);
 }
 
 TEST_CASE("an example's argument goes by a name its command takes", "[Mcp][CAD]")
@@ -6449,4 +6449,35 @@ TEST_CASE("design_print_check reports bed contact and overhangs of a body, chang
     CHECK_THAT(failure([&] { GUI::Mcp::cad_print_check(doc, {{"body", 7}}); }), ContainsSubstring("no body 7"));
     CHECK(doc.undo_depth() == depth);
     CHECK_THAT(doc.body_mass_properties(0).volume, WithinAbs(5500.0, 1e-3));
+}
+
+TEST_CASE("sketch_curve_3d records a path in world coordinates and refuses a degenerate one", "[Mcp][CAD]")
+{
+    CadDocument doc;
+    doc.modeling_origin = Vec3d(125, 125, 0);
+    GUI::Mcp::cad_curve_3d(doc, {{"points", {{1, 2, 3}, {4, 5, 6}, {7, 8, 9}}}, {"smooth", true}})("3D Sketch");
+    REQUIRE(doc.features.size() == 1);
+    CHECK(doc.features[0].type == CadFeatureType::Sketch3D);
+    CHECK(doc.features[0].sk3_points.front().isApprox(Vec3d(1, 2, 3)));   // as given: no modeling origin added
+    CHECK(doc.features[0].sk3_points.back().isApprox(Vec3d(7, 8, 9)));
+    CHECK(doc.features[0].sk3_smooth);
+    CHECK_FALSE(doc.features[0].sk3_closed);
+
+    for (const json& bad : {json{{"points", {{0, 0, 0}}}}, json{{"points", {{1, 1, 1}, {1, 1, 1}}}}, json{{"points", {{0, 0}, {1, 1}}}},
+                            json{{"points", "line"}}, json::object()}) {
+        INFO(bad.dump());
+        CHECK(failure_code([&] { GUI::Mcp::cad_curve_3d(doc, bad); }) == "invalid_argument");
+    }
+    CHECK_THAT(failure([&] { GUI::Mcp::cad_curve_3d(doc, {{"points", {{1, 1, 1}, {1, 1, 1}}}}); }),
+               ContainsSubstring("at least two distinct points"));
+    CHECK(doc.features.size() == 1);
+
+    // What the curve is for: solid_sweep follows it.
+    CadDocument tube;
+    const int   path = GUI::Mcp::cad_curve_3d(tube, {{"points", {{0, 0, 0}, {0, 0, 30}}}})("3D Sketch");
+    const int   ring = tube.add_sketch_entities({circle(0, 0, 2)}, SketchPlane::XY(), "Sketch");
+    CHECK(failure([&] { GUI::Mcp::cad_sweep(tube, {{"sketch", ring}, {"path", path}})("Sweep"); }) == "");
+    REQUIRE(tube.recompute());
+    REQUIRE(tube.bodies.size() == 1);
+    CHECK_THAT(tube.body_mass_properties(0).volume, WithinAbs(376.9911, 1e-3));
 }

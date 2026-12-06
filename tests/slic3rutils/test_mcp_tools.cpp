@@ -879,7 +879,7 @@ TEST_CASE("tool_describe's manual follows every built-in command's schema at eve
         CHECK(manual.at("access").at("read_only") == c.read_only);
         CHECK(manual.at("listed") == c.listed);
     }
-    CHECK(ruled == 43);
+    CHECK(ruled == 44);
 
     // A rule's requirement comes out in words on the parameter it makes required.
     const json constrain = manual_of(catalog, "sketch_constrain");

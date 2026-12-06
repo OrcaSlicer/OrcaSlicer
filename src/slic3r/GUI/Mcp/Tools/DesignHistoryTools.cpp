@@ -1067,7 +1067,7 @@ void apply_model_refs(CadFeature& g, const json& refs, const RefReader& r)
         g.revolve_axis_entity = e;
     }
     if (given("sweep_path_ref")) {
-        g.sweep_path_ref = r.earlier("sweep_path_ref", refs["sweep_path_ref"], {T::Sketch, T::Helix}, "a Sketch or a Helix");
+        g.sweep_path_ref = r.earlier("sweep_path_ref", refs["sweep_path_ref"], {T::Sketch, T::Sketch3D, T::Helix}, "a Sketch or a Helix");
         if (g.sweep_path_ref == g.sketch_ref) throw std::runtime_error("sweep_path_ref cannot be the profile sketch itself");
     }
     if (given("loft_profile_refs")) {
