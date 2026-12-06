@@ -35,6 +35,8 @@
 #include "slic3r/GUI/GUI_Geometry.hpp"
 #include <vector>
 #include <string_view>
+#include <array>
+#include <utility>
 #include "libslic3r/Color.hpp"
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/TriangleMesh.hpp"
@@ -66,16 +68,20 @@ GizmoObjectManipulation::GizmoObjectManipulation(GLCanvas3D& glcanvas)
     const wxString shift                   = GUI::shortkey_shift_prefix();
     const wxString alt                     = GUI::shortkey_alt_prefix();
     const wxString ctrl                    = GUI::shortkey_ctrl_prefix();
+    // Clicking another object while a field is focused applies the field's value to that object.
+    const std::pair<wxString, wxString> copy_value = {_L("Click a field, then another object"), _L("Copy the value to that object")};
 
     m_shortcuts_move = {
         {alt + _L("Left mouse button"),     _L("Part selection")},
         {ctrl + _L("Left mouse button"),    _L("Select multiple objects")},
         {shift + _L("Left mouse button"),   _L("Fixed step drag")},
+        copy_value,
         {_L("Context Menu"),                _L("Toggle Auto-Drop")}
     };
 
     m_shortcuts_rotate = {
         {alt + _L("Left mouse button"),     _L("Part selection")},
+        copy_value,
         {_L("Context Menu"),                _L("Toggle Auto-Drop")}
     };
 
@@ -83,6 +89,7 @@ GizmoObjectManipulation::GizmoObjectManipulation(GLCanvas3D& glcanvas)
         {alt + _L("Left mouse button"),     _L("Part selection")},
         {shift + _L("Left mouse button"),   _L("Fixed step drag")},
         {ctrl + _L("Left mouse button"),    _L("Single sided scaling")},
+        copy_value,
         {_L("Context Menu"),                _L("Toggle Auto-Drop")}
     };
 }
@@ -665,6 +672,34 @@ static const char* label_scale_values[2][3] = {
 { "##size_x", "##size_y", "##size_z"}
 };
 
+void GizmoObjectManipulation::track_focused_field(unsigned int active_id, const char *const (&labels)[3])
+{
+    for (int i = 0; i < 3; ++i) {
+        if (active_id != ImGui::GetID(labels[i]))
+            continue;
+        m_focused_axis = i;
+        // The field's own text: once another object is selected, the bound value is that object's.
+        if (const ImGuiInputTextState *state = ImGui::GetInputTextState(active_id)) {
+            std::array<char, 64> text{};
+            ImTextStrToUtf8(text.data(), int(text.size()), state->TextW.Data, state->TextW.Data + state->CurLenW);
+            m_focused_text = text.data();
+        }
+    }
+}
+
+void GizmoObjectManipulation::end_edit_on_selection_change()
+{
+    // Clicking another object selects it without taking focus from the field being edited. The field has just
+    // written its text to the new selection's value, so ending the edit now applies that value to the clicked object.
+    const Selection::IndicesList &selected = m_glcanvas.get_selection().get_volume_idxs();
+    if (m_focused_axis < 0)
+        m_edit_selection.clear();
+    else if (m_edit_selection.empty())
+        m_edit_selection = selected;
+    else if (selected != m_edit_selection && !m_dirty)
+        ImGui::ClearActiveID();
+}
+
 bool GizmoObjectManipulation::reset_button(ImGuiWrapper *imgui_wrapper, bool enabled)
 {
     imgui_wrapper->disabled_begin(!enabled);
@@ -855,6 +890,7 @@ void GizmoObjectManipulation::do_render_move_window(ImGuiWrapper *imgui_wrapper,
 
     ImGui::AlignTextToFramePadding();
     unsigned int current_active_id = ImGui::GetActiveID();
+    m_focused_axis = -1;
 
     Selection &              selection = m_glcanvas.get_selection();
     std::vector<std::string> modes     = {_u8L("World"), _u8L("Object")};//_u8L("Part") // ORCA use shorter terms to make UI more compact
@@ -926,6 +962,8 @@ void GizmoObjectManipulation::do_render_move_window(ImGuiWrapper *imgui_wrapper,
         update(current_active_id, "position", original_position, m_buffered_position);
     }
     // the init position values are not zero, won't add reset button
+
+    track_focused_field(current_active_id, label_values[0]);
 
     // send focus to m_glcanvas
     bool focued_on_text = false;
@@ -1115,6 +1153,7 @@ void GizmoObjectManipulation::do_render_move_window(ImGuiWrapper *imgui_wrapper,
         m_glcanvas.reset_all_gizmos();
     }
 
+    end_edit_on_selection_change();
     m_last_active_item = current_active_id;
     last_move_input_window_width = ImGui::GetWindowWidth();
     ImGui::PopStyleVar();
@@ -1186,6 +1225,7 @@ void GizmoObjectManipulation::do_render_rotate_window(ImGuiWrapper *imgui_wrappe
 
     ImGui::AlignTextToFramePadding();
     unsigned int current_active_id = ImGui::GetActiveID();
+    m_focused_axis = -1;
     ImGui::PushItemWidth(caption_max);
     imgui_wrapper->text(_L("World")); // ORCA
     if (ImGui::IsItemHovered()) {
@@ -1244,6 +1284,8 @@ void GizmoObjectManipulation::do_render_rotate_window(ImGuiWrapper *imgui_wrappe
         imgui_wrapper->tooltip(_u8L("Reset current rotation to the value when open the rotation tool."), tooltip_size);
     }
 
+    track_focused_field(current_active_id, label_values[1]);
+
     // send focus to m_glcanvas
     bool focued_on_text = false;
     for (int j = 0; j < 3; j++) {
@@ -1295,6 +1337,8 @@ void GizmoObjectManipulation::do_render_rotate_window(ImGuiWrapper *imgui_wrappe
         float tooltip_size = imgui_wrapper->calc_text_size(_L("Reset current rotation to real zeros.")).x + 3 * space_size;
         imgui_wrapper->tooltip(_L("Reset current rotation to real zeros."), tooltip_size);
     }
+    track_focused_field(current_active_id, label_values[2]);
+
     // send focus to m_glcanvas
     bool absolute_focued_on_text = false;
     for (int j = 0; j < 3; j++) {
@@ -1322,6 +1366,7 @@ void GizmoObjectManipulation::do_render_rotate_window(ImGuiWrapper *imgui_wrappe
         m_glcanvas.reset_all_gizmos();
     }
 
+    end_edit_on_selection_change();
     m_last_active_item = current_active_id;
     last_rotate_input_window_width = ImGui::GetWindowWidth();
     ImGui::PopStyleVar();
@@ -1386,6 +1431,7 @@ void GizmoObjectManipulation::do_render_scale_input_window(ImGuiWrapper* imgui_w
     float end_text_size = imgui_wrapper->calc_text_size(this->m_new_unit_string).x;
     ImGui::AlignTextToFramePadding();
     unsigned int current_active_id = ImGui::GetActiveID();
+    m_focused_axis = -1;
 
     Vec3d scale = m_buffered_scale;
     Vec3d display_size = m_buffered_size;
@@ -1449,6 +1495,7 @@ void GizmoObjectManipulation::do_render_scale_input_window(ImGuiWrapper* imgui_w
     ImGui::BBLInputDouble(label_scale_values[0][2], &scale[2], 0.0f, 0.0f, "%.2f");
     ImGui::SameLine(caption_max + (++index_unit) *unit_size + (++index) * space_size);
     imgui_wrapper->text("%");
+    track_focused_field(current_active_id, label_scale_values[0]);
     if (scale.x() > 0 && scale.y() > 0 && scale.z() > 0) {
         m_buffered_scale = scale;
     }
@@ -1480,6 +1527,7 @@ void GizmoObjectManipulation::do_render_scale_input_window(ImGuiWrapper* imgui_w
     ImGui::BBLInputDouble(label_scale_values[1][2], &display_size[2], 0.0f, 0.0f, "%.2f");
     ImGui::SameLine(caption_max + (++index_unit) *unit_size + (++index) * space_size);
     imgui_wrapper->text(this->m_new_unit_string);
+    track_focused_field(current_active_id, label_scale_values[1]);
     for (int i = 0; i < display_size.size(); i++) {
         if (std::abs(display_size[i]) > MAX_NUM) {
             display_size[i] = MAX_NUM;
@@ -1573,6 +1621,7 @@ void GizmoObjectManipulation::do_render_scale_input_window(ImGuiWrapper* imgui_w
         m_glcanvas.reset_all_gizmos();
     }
 
+    end_edit_on_selection_change();
     m_last_active_item = current_active_id;
 
     last_scale_input_window_width = ImGui::GetWindowWidth();
