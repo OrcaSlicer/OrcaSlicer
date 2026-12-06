@@ -63,7 +63,7 @@
 #include "slic3r/plugin/PythonPluginInterface.hpp"
 #include "slic3r/plugin/host/PluginResourceTextures.hpp"
 
-#include "plugin_test_utils.hpp"
+#include "plugin_python_test_utils.hpp"
 
 using namespace Slic3r;
 namespace fs = boost::filesystem;
@@ -77,7 +77,7 @@ namespace {
 struct ScopedPluginManager
 {
     // Before initialize(): the interpreter creates {data_dir}/python/packages and {data_dir}/log.
-    ScopedDataDir python_data_dir{"texture-python"};
+    ScopedPluginDataDir python_data_dir{"texture-python"};
     bool          initialized = false;
 
     ScopedPluginManager() { initialized = PluginManager::instance().initialize(); }
@@ -510,7 +510,7 @@ TEST_CASE("A resource-texture pack's images appear in the listing and clear on d
     if (!plugin_system.initialized)
         SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
 
-    ScopedDataDir data_dir_guard("texture-listing");
+    ScopedPluginDataDir data_dir_guard("texture-listing");
 
     const std::string plugin_key = "Texture_Pack";
     const fs::path    plugin_dir =
@@ -580,7 +580,7 @@ TEST_CASE("Two distinctly named packs each list as one contiguous run",
     if (!plugin_system.initialized)
         SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
 
-    ScopedDataDir data_dir_guard("texture-contiguous");
+    ScopedPluginDataDir data_dir_guard("texture-contiguous");
 
     // Loaded out of name order, so it is the listing's pack-name sort that orders the runs.
     const std::string key_zeta  = "Pack_Zeta";
@@ -640,7 +640,7 @@ TEST_CASE("A second pack declaring a loaded capability name is refused",
     if (!plugin_system.initialized)
         SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
 
-    ScopedDataDir data_dir_guard("texture-capability-clash");
+    ScopedPluginDataDir data_dir_guard("texture-capability-clash");
 
     // Distinct package names, one capability name: the loader allows only the first.
     const std::string key_first  = "Clash_First";
@@ -692,7 +692,7 @@ TEST_CASE("A resource-texture pack with no images contributes no textures", "[Pl
     if (!plugin_system.initialized)
         SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
 
-    ScopedDataDir data_dir_guard("texture-empty");
+    ScopedPluginDataDir data_dir_guard("texture-empty");
 
     const std::string plugin_key = "Empty_Pack";
     const fs::path    plugin_dir =
@@ -719,7 +719,7 @@ TEST_CASE("A texture directory outside the plugin root contributes no textures",
     if (!plugin_system.initialized)
         SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
 
-    ScopedDataDir      data_dir_guard("texture-hostile");
+    ScopedPluginDataDir data_dir_guard("texture-hostile");
     ScopedResourcesDir resources_dir_guard("texture-hostile-res");
     write_text_file(fs::path(resources_dir_guard.dir) / "sentinel.png"); // would list if it were scanned
 
@@ -754,7 +754,7 @@ TEST_CASE("A raising get_texture_dir leaves the pack loaded with no textures", "
     if (!plugin_system.initialized)
         SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
 
-    ScopedDataDir data_dir_guard("texture-raising");
+    ScopedPluginDataDir data_dir_guard("texture-raising");
 
     const std::string plugin_key = "Raising_Pack";
     write_plugin(data_dir_guard, plugin_key,
@@ -832,7 +832,7 @@ TEST_CASE("Reinstalling a pack with different bytes at the same path changes the
     if (!plugin_system.initialized)
         SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
 
-    ScopedDataDir data_dir_guard("texture-reinstall");
+    ScopedPluginDataDir data_dir_guard("texture-reinstall");
 
     const std::string plugin_key = "Reinstall_Pack";
     const fs::path    plugin_dir =
@@ -921,7 +921,7 @@ TEST_CASE("A project keeps a pack texture after the pack is uninstalled",
     if (!plugin_system.initialized)
         SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
 
-    ScopedDataDir data_dir_guard("texture-3mf");
+    ScopedPluginDataDir data_dir_guard("texture-3mf");
 
     const std::string plugin_key = "Texture_Pack_3mf";
     const fs::path    plugin_dir =

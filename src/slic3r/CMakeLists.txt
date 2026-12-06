@@ -791,6 +791,7 @@ set(SLIC3R_GUI_SOURCES
     plugin/PythonPluginBridge.cpp
     plugin/PythonPluginBridge.hpp
     plugin/PythonPluginInterface.hpp
+    plugin/PluginExceptionBoundary.hpp
     plugin/PluginOperations.cpp
     plugin/PluginOperations.hpp
     plugin/PythonRunScope.cpp

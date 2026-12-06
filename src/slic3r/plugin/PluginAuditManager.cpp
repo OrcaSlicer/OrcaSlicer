@@ -777,7 +777,7 @@ thread_local std::string PluginAuditManager::m_current_plugin_key = "";
 thread_local std::string PluginAuditManager::m_current_capability_name = "";
 thread_local std::vector<AllowedRoot> PluginAuditManager::m_scoped_allowed_roots;
 thread_local std::vector<PluginAuditManager::RootFrame> PluginAuditManager::m_root_frames;
-thread_local int PluginAuditManager::m_releasing_frames = 0;
+thread_local int PluginAuditManager::m_non_interactive = 0;
 thread_local bool PluginAuditManager::m_audit_denial_pending = false;
 thread_local bool PluginAuditManager::m_has_last_violation = false;
 thread_local AuditViolation PluginAuditManager::m_last_violation;
@@ -802,9 +802,8 @@ ScopedPluginAuditContext::~ScopedPluginAuditContext()
     PluginAuditManager& mgr = PluginAuditManager::instance();
 
     // Let this scope's root frames go while it is still the current context, and as its own
-    // plugin: the trampoline's denial path clears the key before the scope ends, and a finalizer
-    // must never be judged as the outer plugin, or bypass the audit when there is none. A
-    // finalizer may record a new root frame, so repeat until none is held.
+    // plugin: a finalizer must never be judged as the outer plugin, or bypass the audit when
+    // there is none. A finalizer may record a new root frame, so repeat until none is held.
     if (!PluginAuditManager::m_root_frames.empty()) {
         assert(PyGILState_Check());
         mgr.set_current_plugin(m_plugin_key);
@@ -820,6 +819,22 @@ ScopedPluginAuditContext::~ScopedPluginAuditContext()
     mgr.set_current_capability(m_previous_capability);
     PluginAuditManager::m_scoped_allowed_roots = std::move(m_previous_scoped_roots);
     PluginAuditManager::m_root_frames          = std::move(m_previous_root_frames);
+}
+
+ScopedPluginAuditReporting::ScopedPluginAuditReporting()
+    : m_denial_pending(PluginAuditManager::m_audit_denial_pending)
+    , m_has_violation(PluginAuditManager::m_has_last_violation)
+    , m_violation(PluginAuditManager::m_last_violation)
+{
+    ++PluginAuditManager::m_non_interactive;
+}
+
+ScopedPluginAuditReporting::~ScopedPluginAuditReporting()
+{
+    --PluginAuditManager::m_non_interactive;
+    PluginAuditManager::m_audit_denial_pending = m_denial_pending;
+    PluginAuditManager::m_has_last_violation   = m_has_violation;
+    PluginAuditManager::m_last_violation       = std::move(m_violation);
 }
 
 // ---------------------------------------------------------------------------
@@ -3608,7 +3623,7 @@ int decide_audited_event(PluginAuditManager&             mgr,
 
         // Letting a root frame go runs finalizers where no dialog may open: what they do must
         // already be granted.
-        if (mgr.releasing_frames())
+        if (mgr.audit_non_interactive())
             return report_denied(mgr, event_name, {false, "recursive delete requires subtree permission"}, canonical_root);
 
         const bool root_scope = is_filesystem_root(root);
@@ -3666,9 +3681,8 @@ int decide_audited_event(PluginAuditManager&             mgr,
     if (unresolved.empty())
         return 0;
 
-    // Letting a root frame go runs finalizers inside a scope destructor or another event's hook,
-    // where no dialog may open: what they do must already be granted.
-    if (mgr.releasing_frames())
+    // Finalizers and exception formatting must not open dialogs: their operations need an existing grant.
+    if (mgr.audit_non_interactive())
         return report_denied(mgr, event_name, {false, "audit permission required"});
 
     if (!request_permission(category, plugin_key, plugin_name, event_name, by_event, unresolved, prompt_entries))
@@ -3712,7 +3726,7 @@ bool authorize_hardlink_source(PluginAuditManager& mgr, const std::string& event
     // Letting a root frame go runs finalizers where no dialog may open, and a script has no install
     // state to hold a grant: what they do must already be granted, so the source check fails closed
     // instead of prompting.
-    if (mgr.releasing_frames() || is_script_identity(mgr.current_plugin()))
+    if (mgr.audit_non_interactive() || is_script_identity(mgr.current_plugin()))
         return false;
 
     const std::string plugin_name = state.plugin_name.empty() ? mgr.current_plugin() : state.plugin_name;
@@ -4349,6 +4363,8 @@ bool PluginAuditManager::request_tools_permission(const std::string& plugin_key)
         return false;
     if (state.permissions.allows_tools())
         return true;
+    if (audit_non_interactive())
+        return false;
 
     // As decide_audited_event asks for an event no grant covers, and saves an inline or seam Yes; a
     // queued prompt's Yes is saved by the drain.
@@ -4444,7 +4460,7 @@ bool PluginAuditManager::delete_target_inside_approved_subtree(const std::vector
     return false;
 }
 
-bool PluginAuditManager::releasing_frames() const { return m_releasing_frames > 0; }
+bool PluginAuditManager::audit_non_interactive() const { return m_non_interactive > 0; }
 
 bool PluginAuditManager::is_stdlib_file(const std::string& filename)
 {
@@ -4494,10 +4510,10 @@ void PluginAuditManager::release_frames(std::vector<RootFrame>& frames)
 
     std::vector<RootFrame> released;
     released.swap(frames);
-    ++m_releasing_frames;
+    ++m_non_interactive;
     for (const RootFrame& record : released)
         Py_DECREF(record.frame);
-    --m_releasing_frames;
+    --m_non_interactive;
 
     m_audit_denial_pending = denial_pending;
     m_has_last_violation   = has_violation;
