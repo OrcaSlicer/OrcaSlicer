@@ -2905,6 +2905,10 @@ bool CadDocument::replace_feature(int index, const CadFeature& edited)
     if (f.type == CadFeatureType::Extrude)
         f.sketch_ref  = features[index].sketch_ref;
     features[index]   = f;
+    // The edited refs name bodies of the model as it is now. recompute() marks every feature to follow its bodies by identity,
+    // which would re-point them from the pre-edit record and undo a ref the person moved to another body: record afresh.
+    features[index].body_ref_ids.clear();
+    features[index].body_refs_pending = false;
 
     return commit_or_rollback(*this, snapshot);
 }
