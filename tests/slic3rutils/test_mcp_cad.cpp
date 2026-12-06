@@ -343,7 +343,7 @@ TEST_CASE("a renamed entry keeps its menu item", "[Mcp][CAD]")
 
 TEST_CASE("the Design table has a form for every row but its greyed align_to and pat_curve", "[Mcp][CAD]")
 {
-    REQUIRE(GUI::kDesignToolCount == 142);
+    REQUIRE(GUI::kDesignToolCount == 163);
     const std::set<std::string> greyed = {"align_to", "pat_curve"};
     for (int i = 0; i < GUI::kDesignToolCount; ++i) {
         const GUI::DesignTool& t = GUI::kDesignTools[i];
@@ -397,7 +397,7 @@ TEST_CASE("a row with no slot has no menu item", "[Mcp][CAD]")
         CHECK(t.action == nullptr);
         CHECK(t.doc != nullptr);
     }
-    CHECK(commands_only == 50);
+    CHECK(commands_only == 38);
 }
 
 TEST_CASE("the Design table names the row and the family submenu each verb sits in", "[Mcp][CAD]")
@@ -482,9 +482,10 @@ TEST_CASE("a folded item is no command, and its command opens it", "[Mcp][CAD]")
     }
     // The Color item, into body_set; the three value items, into sketch_set_value; Subtract and Intersect, into
     // boolean; Thicken Surface, into thicken; Circular pattern, into pattern; the two arrays, into sketch_pattern;
-    // Move, Rotate and Scale, into sketch_transform; the twenty-four drawing items, into sketch_draw.
-    CHECK(folded == 37);
-    CHECK(commands.size() == 8);
+    // Move, Rotate and Scale, into sketch_transform; the twenty-four drawing items, into sketch_draw; the fifteen Constrain-bar items
+    // into sketch_constrain and its five dimension items into sketch_dimension.
+    CHECK(folded == 57);
+    CHECK(commands.size() == 10);
 }
 
 TEST_CASE("a call opens a tool only with the arguments that choose it", "[Mcp][CAD]")
@@ -785,8 +786,8 @@ TEST_CASE("a Design tool opens only in the mode its menu item belongs to", "[Mcp
         }
         ++(t.sketch_mode ? sketch_items : model_items);
     }
-    CHECK(sketch_items == 46);
-    CHECK(model_items == 43);
+    CHECK(sketch_items == 70);
+    CHECK(model_items == 52);
     // Shell opens on the model whatever is picked, and never over an open sketch.
     CHECK_FALSE(GUI::Mcp::open_refusal(design_row("solid_shell"), false, int(GUI::OfferSel::None)).has_value());
     CHECK(GUI::Mcp::open_refusal(design_row("solid_shell"), true, int(GUI::OfferSel::SkNone)).has_value());
@@ -946,7 +947,7 @@ TEST_CASE("a folded item's action runs its command with the item's arguments", "
             ++actions;
         }
     }
-    CHECK(actions == 37);   // one per folded item
+    CHECK(actions == 57);   // one per folded item
 }
 
 TEST_CASE("the Action Replay window titles a step that calls a folded item's action as that item", "[Mcp][CAD][SpeedDial]")
@@ -1580,7 +1581,7 @@ TEST_CASE("a Design command with a person's form says which mode it runs in", "[
             CHECK_THAT(text, !ContainsSubstring("It runs only"));
         ++told;
     }
-    CHECK(told == 52);   // the commands whose entry has a handler
+    CHECK(told == 65);   // the commands whose entry has a handler
     CHECK_THAT(command_of(catalog, "sketch_polygon_inscribed").description, ContainsSubstring("It " + in_sketch));
     CHECK_THAT(command_of(catalog, "design_zoom_to_selection").description, ContainsSubstring("It " + outside));
     CHECK_THAT(property_of(command_of(catalog, "solid_shell"), "silent").value("description", std::string()),
@@ -1679,7 +1680,7 @@ TEST_CASE("the Design commands are the design's, under its headings", "[Mcp][CAD
           "feature_delete"}},
         {"Menu items",
          {"design_rename_selected", "design_zoom_to_selection", "sketch_polygon_inscribed", "sketch_polygon_circumscribed",
-          "sketch_constrain_selected"}},
+          "sketch_constrain_selected", "sketch_include"}},
     };
     std::map<std::string, std::set<std::string>> table;
     for (int i = 0; i < GUI::kDesignToolCount; ++i) {

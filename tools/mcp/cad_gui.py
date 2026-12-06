@@ -672,8 +672,9 @@ class CadGui:
             self.keys("n", target=CANVAS)
 
     def new_design(self):
-        """Clear the feature tree with the ribbon's New Design, confirming when it asks."""
-        self._answer(self.press(NEW_DESIGN), "New Design")
+        """Clear the feature tree with New Design, confirming when it asks. The ImGui ribbon has no widget of that label,
+        so the command runs it, as the ribbon's button does."""
+        self._answer(self.cad("design_new"), "New Design")
         features = self.cad("design_describe")["features"]
         if features:
             raise RuntimeError(f"New Design left {len(features)} feature(s)")

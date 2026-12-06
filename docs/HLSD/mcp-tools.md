@@ -1292,6 +1292,7 @@ These take no arguments and do what their right-click menu item does.
 | `sketch_polygon_inscribed` | Set the Polygon tool to fit inside its circle |
 | `sketch_polygon_circumscribed` | Set the Polygon tool to fit around its circle |
 | `sketch_constrain_selected` | Open Constrain mode on the selected committed sketch |
+| `sketch_include` | Include the model's edges that lie in the sketch plane as fixed reference lines |
 
 #### Outside the Design table
 
@@ -1573,13 +1574,13 @@ model and is refused while a sketch is open.
 
 - **A command with a menu item**: the item's slot, key, handler (`action`), accepts, mode, name, icon and
   hint, and the command's tool block, under the command's name. 47 commands.
-- **An argument-only command**: a tool block and no handler. 51 commands: 50 have no menu item, and
+- **An argument-only command**: a tool block and no handler. 39 commands: 38 have no menu item, and
   `design_measure`'s item, which has no handler, is shown disabled.
-- **A menu-only command**: a handler and no tool block. Five, under Menu items. It takes no argument at all,
+- **A menu-only command**: a handler and no tool block. Six, under Menu items. It takes no argument at all,
   `silent` included.
 - **A folded item**: a menu item that is no command. It keeps its id, which the menu, the keys, the toolbar,
   the Speed Dial actions and the GUI tests use, and names its command and the arguments that choose it:
-  `"fold": {"into": "sketch_draw", "args": {"type": "circle_center"}}`. 37 items, folded into eight commands.
+  `"fold": {"into": "sketch_draw", "args": {"type": "circle_center"}}`. 57 items, folded into ten commands: the fifteen Constrain-bar items into `sketch_constrain`, its five dimension items into `sketch_dimension`.
 - **A greyed item**: an item with neither, shown disabled. Two: Pattern on Curve (`pat_curve`), whose function
   is `solid_pattern {type: "curve"}`, and Align to (`align_to`), which is not built.
 

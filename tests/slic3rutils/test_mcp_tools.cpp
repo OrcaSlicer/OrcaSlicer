@@ -878,7 +878,7 @@ TEST_CASE("tool_describe's manual follows every built-in command's schema at eve
         CHECK(manual.at("access").at("read_only") == c.read_only);
         CHECK(manual.at("listed") == c.listed);
     }
-    CHECK(ruled == 38);
+    CHECK(ruled == 46);
 
     // A rule's requirement comes out in words on the parameter it makes required.
     const json constrain = manual_of(catalog, "sketch_constrain");
@@ -1240,7 +1240,7 @@ TEST_CASE("tool_list gives the menu items then the Design commands by heading, i
         if (!c.listed)
             expected.push_back(c.key);
     CHECK(names == expected);
-    REQUIRE(names.size() == 107);
+    REQUIRE(names.size() == 108);
     CHECK(std::set<std::string>(names.begin(), names.begin() + 4) ==
           std::set<std::string>{"window_save_screenshot", "script_toggle_panel", "settings_toggle_developer_mode", "view_toggle_activity_panel"});
     // Each Design command under its heading, heading by heading in the order tool_list's description indexes them.
@@ -1264,7 +1264,7 @@ TEST_CASE("tool_list gives the menu items then the Design commands by heading, i
         INFO(c->key);
         CHECK(item.at("does") == (c->description.size() <= 300 ? c->description : first_sentence(c->description)));
     }
-    CHECK(unlisted_commands(catalog, "design").at("items").size() == 102);
+    CHECK(unlisted_commands(catalog, "design").at("items").size() == 104);
     // The groups the refusal names: every place's and Design.
     try {
         unlisted_commands(catalog, "commands");

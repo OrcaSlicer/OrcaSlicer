@@ -861,7 +861,7 @@ DesignRun find_silent_form(const std::string& id)
     return nullptr;
 }
 
-// Why a menu-only entry (a btn: or fly: handler) is refused for a selection it does not accept.
+// Why a menu-only entry (a btn:, fly: or con: handler) is refused for a selection it does not accept.
 // TRN Refusal of a Design tab tool picked for a selection its right-click menu item is greyed for (Constrain
 // sketch with a face selected).
 const char* const kDoesNotApply = L("This tool does not apply to what is selected");
@@ -895,7 +895,7 @@ uint32_t reported_kinds(bool sketching)
 // The handler runs in place, so a modal dialog it opens holds the call, which the core reports as blocked by that
 // dialog.
 // It is refused, as open_refusal() says, in the mode the item does not belong to, where the right-click menu does not
-// offer it, and for a btn: or fly: handler a selection the menu greys the item for. The reply claims nothing about
+// offer it, and for a btn:, fly: or con: handler a selection the menu greys the item for. The reply claims nothing about
 // what the handler did, which may be to open a card, start a sketch tool, act at once or tell the person why it
 // cannot: it says what the tab shows after it, its busy reason (a card, a dialog or a sketch now open) and its
 // status line. Its `tool` is the command called. A call that is not a person's pick, made while a row of the Feature
@@ -1084,7 +1084,7 @@ std::optional<ToolFailure> open_refusal(const DesignTool& t, bool sketching, int
     const bool applies = (t.accepts & offer_bit(OfferSel(kind))) != 0;
     // Only an item that accepts a kind the tab can report in its mode is greyed for the others; one that accepts none
     // (Boolean's items take two bodies, Rib a sketch line) opens as its toolbar button does, whatever is selected.
-    const bool greyable = (handler.rfind("btn:", 0) == 0 || handler.rfind("fly:", 0) == 0) &&
+    const bool greyable = (handler.rfind("btn:", 0) == 0 || handler.rfind("fly:", 0) == 0 || handler.rfind("con:", 0) == 0) &&
                           (t.accepts & reported_kinds(t.sketch_mode)) != 0;
     if (applies || !greyable)
         return std::nullopt;
