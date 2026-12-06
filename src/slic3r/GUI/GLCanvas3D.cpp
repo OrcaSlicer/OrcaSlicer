@@ -13,6 +13,7 @@
 #include <utility>
 #include "libslic3r/Slicing.hpp"
 #include "slic3r/GUI/Gizmos/GLGizmosManager.hpp"
+#include "slic3r/GUI/Gizmos/GizmoObjectManipulation.hpp"
 #include <cstddef>
 #include <array>
 #include <cassert>
@@ -3404,6 +3405,9 @@ void GLCanvas3D::_render_frame(bool scene_dirty, bool only_init)
 	    if (tooltip.empty())
 	        tooltip = m_gizmos.get_tooltip();
 
+        if (tooltip.empty())
+            tooltip = transfer_value_tooltip();
+
 	    if (tooltip.empty())
 	        tooltip = m_main_toolbar.get_tooltip();
 
@@ -6546,6 +6550,26 @@ Vec2d GLCanvas3D::get_local_mouse_position() const
     // event.GetX(), event.GetY()) and is already scaled by the retina factor
     // in on_mouse(), so we can return it directly.
     return m_mouse.position;
+}
+
+std::string GLCanvas3D::transfer_value_tooltip()
+{
+    // A Move, Rotate or Scale field being edited keeps its text when another object is clicked, and Enter applies it
+    // to that object. Say so while such an object is hovered.
+    const GLGizmosManager::EType type = m_gizmos.get_current_type();
+    if (type != GLGizmosManager::Move && type != GLGizmosManager::Rotate && type != GLGizmosManager::Scale)
+        return {};
+    const GizmoObjectManipulation &manipulation = m_gizmos.get_object_manipulation();
+    const int axis = manipulation.get_focused_axis();
+    const int hover = get_first_hover_volume_idx();
+    if (axis < 0 || ImGui::GetActiveID() == 0 || hover < 0 || hover >= int(m_volumes.volumes.size()) || m_selection.contains_volume(hover))
+        return {};
+    const GLVolume *volume = m_volumes.volumes[hover];
+    if (volume->is_wipe_tower || volume->object_idx() < 0)
+        return {};
+    // TRN %1% is the edited field's axis and value, such as "Y = 100.00".
+    return format(_u8L("Click this object, then press Enter to copy %1% to it"),
+                  std::string(1, "XYZ"[axis]) + " = " + manipulation.get_focused_text());
 }
 
 void GLCanvas3D::set_tooltip(const std::string& tooltip)

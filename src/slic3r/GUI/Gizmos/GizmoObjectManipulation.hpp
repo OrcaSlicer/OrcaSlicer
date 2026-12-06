@@ -162,6 +162,11 @@ public:
     // When the Move gizmo opens or closes: no preview, and "Align selected" whenever the selection allows it.
     void                        reset_align_state();
 
+    // The axis (0, 1, 2) and shown text of the field being edited, for the hint shown when another object is
+    // hovered; the axis is -1 when no field is being edited.
+    int                         get_focused_axis() const { return m_focused_axis; }
+    const std::string          &get_focused_text() const { return m_focused_text; }
+
 private:
     void reset_settings_value();
     void update_settings_value(const Selection& selection);
@@ -182,6 +187,8 @@ private:
     void reset_position_value();
     void reset_rotation_value(bool reset_relative);
     void reset_scale_value();
+    // Records which of the three fields of a row is being edited, and its text.
+    void track_focused_field(unsigned int active_id, const char *const (&labels)[3]);
 
     GLCanvas3D& m_glcanvas;
     unsigned int m_last_active_item { 0 };
@@ -200,6 +207,9 @@ private:
     std::vector<std::pair<wxString, wxString>> m_shortcuts_rotate;
     // Contains all shortcuts in the format of {shortcut, description}, e.g. {alt + _L("Left mouse button"), _L("Part_selection")}
     std::vector<std::pair<wxString, wxString>> m_shortcuts_scale;
+
+    int                             m_focused_axis{-1};
+    std::string                     m_focused_text;
 
     Vec3d                           m_init_rotation;
     Transform3d                     m_init_rotation_scale_tran;
