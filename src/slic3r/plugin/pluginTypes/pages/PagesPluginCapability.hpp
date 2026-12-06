@@ -22,6 +22,8 @@ public:
     virtual std::string get_icon() { return {}; }
 
     void post_message(std::string message);
+    // Selects this capability's own tab in the main window, on the UI thread after the call returns.
+    void show_page();
     void set_message_sender(std::function<void(const std::string&)> sender);
     void clear_message_sender();
 

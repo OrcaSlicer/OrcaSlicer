@@ -416,6 +416,34 @@ TEST_CASE("Plugin host API exposes the UI module and guards it before Orca app i
     }
 }
 
+TEST_CASE("A plugin page can show its own tab and is guarded before Orca app initialization", "[PluginHost][Python]")
+{
+    ensure_python_initialized();
+    py::gil_scoped_acquire gil;
+    py::module_ orca = import_orca_module();
+    py::object  base = orca.attr("pages").attr("PagesPluginCapabilityBase");
+    REQUIRE(has_attr(base, "show_page"));
+    // A method of the capability itself, taking no page id: a plugin can only bring its own page forward.
+    CHECK_FALSE(has_attr(orca.attr("host").attr("ui"), "show_page"));
+
+    py::dict globals;
+    globals["orca"] = orca;
+    py::exec("class Page(orca.pages.PagesPluginCapabilityBase):\n"
+             "    def get_name(self):\n"
+             "        return 'Page'\n"
+             "    def get_ui(self):\n"
+             "        return '<p>page</p>'\n",
+             globals);
+    py::object page = globals["Page"]();
+    try {
+        page.attr("show_page")();
+        FAIL("show_page unexpectedly succeeded without a wx application");
+    } catch (const py::error_already_set& error) {
+        CHECK(error.matches(PyExc_RuntimeError));
+        CHECK(std::string(error.what()).find("OrcaSlicer application is not initialized") != std::string::npos);
+    }
+}
+
 TEST_CASE("Plugin pane names identify the plugin and title without layout delimiters", "[PluginHost]")
 {
     using Slic3r::GUI::plugin_pane_name;
