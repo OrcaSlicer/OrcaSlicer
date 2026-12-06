@@ -1584,6 +1584,11 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionFloat, ironing_speed))
     ((ConfigOptionFloat, ironing_angle))
     ((ConfigOptionBool, ironing_angle_fixed))
+    ((ConfigOptionBool, ironing_first_pass))
+    ((ConfigOptionPercent, ironing_first_pass_flow))
+    ((ConfigOptionFloat, ironing_first_pass_spacing))
+    ((ConfigOptionFloat, ironing_first_pass_speed))
+    ((ConfigOptionFloat, ironing_first_pass_angle))
     // Filament Ironing
     ((ConfigOptionPercentsNullable, filament_ironing_flow))
     ((ConfigOptionFloatsNullable, filament_ironing_spacing))
