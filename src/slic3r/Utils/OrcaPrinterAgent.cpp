@@ -5,6 +5,7 @@
 #include "NetworkAgentFactory.hpp"
 #include "OrcaCloudServiceAgent.hpp"
 #include "OrcaMqttConnection.hpp"
+#include "PayloadLogRedaction.hpp"
 #include "PrinterCommLogger.hpp"
 #include "PrinterSequenceIds.hpp"
 #include "bambu_networking.hpp"
@@ -766,7 +767,7 @@ void OrcaPrinterAgent::deliver_to_sink(const std::string& dev_id, const std::str
         q  = queue_on_main_fn;
     }
     BOOST_LOG_TRIVIAL(info) << "Orca diagnostic: delivering " << (local ? "local" : "cloud") << " report payload dev_id=" << dev_id
-                            << " payload=" << merged_payload
+                            << " payload=" << redact_diagnostic_text(merged_payload)
                             << " callback=" << (fn ? "set" : "null") << " queue_on_main=" << (q ? "set" : "null");
     if (!fn) {
         BOOST_LOG_TRIVIAL(warning) << "Orca diagnostic: dropping " << (local ? "local" : "cloud") << " message because on_message_fn is not set"
@@ -2117,9 +2118,8 @@ bool OrcaPrinterAgent::try_consume_files_reply(const std::string& dev_id, const 
     const auto result_it = files_it->find("result");
     const bool ok        = result_it != files_it->end() && result_it->is_string() && result_it->get<std::string>() == "success";
     if (!ok) {
-        const auto reason_it = files_it->find("reason");
         BOOST_LOG_TRIVIAL(warning) << "Orca diagnostic: files reply result=fail sequence_id=" << sequence_id
-                                   << " reason=" << (reason_it != files_it->end() && reason_it->is_string() ? reason_it->get<std::string>() : std::string());
+                                   << " dev_id=" << dev_id;
     }
     complete(ok ? BAMBU_NETWORK_SUCCESS : BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED, ok ? payload : std::string());
     return true;

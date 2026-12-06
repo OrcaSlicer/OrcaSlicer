@@ -2,6 +2,8 @@
 #include <nlohmann/json.hpp>
 #include "DeviceManager.hpp"
 #include "slic3r/Utils/OPCPCommands.hpp"
+#include "OPCPErrorCatalog.hpp"
+#include "slic3r/Utils/PayloadLogRedaction.hpp"
 #include "slic3r/Utils/PrinterSequenceIds.hpp"
 #include "HMS.hpp"
 #include "I18N.hpp"
@@ -12,6 +14,7 @@
 #include "slic3r/Utils/NetworkAgentFactory.hpp"
 
 #include "GUI_App.hpp"
+#include "format.hpp"
 #include "DeviceErrorDialog.hpp"
 #include "MainFrame.hpp"
 #include "Plater.hpp"
@@ -1564,14 +1567,14 @@ int MachineObject::command_pushing(std::string cmd)
     return -1;
 }
 
-int MachineObject::command_clean_print_error(std::string subtask_id, int print_error)
+int MachineObject::command_clean_print_error(std::string subtask_id, uint32_t print_error)
 {
     BOOST_LOG_TRIVIAL(info) << "command_clean_print_error, id = " << subtask_id;
     json j = OPCP::print::clean_print_error(MachineObject::m_sequence_id++, subtask_id, print_error);
     return this->publish_json(j);
 }
 
-int MachineObject::command_clean_print_error_uiop(int print_error)
+int MachineObject::command_clean_print_error_uiop(uint32_t print_error)
 {
     json j = OPCP::system::close_print_error_dialog(MachineObject::m_sequence_id++, print_error);
 
@@ -2986,10 +2989,131 @@ static bool device_reports_nozzle_flow_type(const json& device)
     return false;
 }
 
+// A bounded OPCP command reply is request-scoped: it may surface a failure, but it never
+// becomes persistent printer state. `require_reply_fields` makes non-print domains ignore
+// anything that is not clearly a reply, so status and event reports are never interpreted
+// as one. Each domain's existing handler keeps its own state handling.
+static void handle_opcp_command_reply(MachineObject* obj, const json& reply, bool require_reply_fields)
+{
+    if (!obj || obj->printer_agent_id != ORCA_PRINTER_AGENT_ID)
+        return;
+    if (!reply.is_object())
+        return;
+
+    const auto command_it = reply.find("command");
+    if (command_it == reply.end() || !command_it->is_string())
+        return;
+    const std::string command = command_it->get<std::string>();
+    if (command == "push_status")
+        return;
+
+    const auto sequence_it = reply.find("sequence_id");
+    if (sequence_it == reply.end() || !sequence_it->is_string())
+        return;
+    int sequence_id = 0;
+    try {
+        sequence_id = std::stoi(sequence_it->get<std::string>());
+    } catch (...) {
+        return;
+    }
+    if (!obj->is_studio_cmd(sequence_id))
+        return;
+
+    // Non-print namespaces also see legacy and out-of-protocol messages. Only a message
+    // carrying both reply markers is an OPCP reply.
+    if (require_reply_fields && (!reply.contains("result") || !reply.contains("errno")))
+        return;
+
+    // OPCP defines a reply `errno` as an unsigned 32-bit catalogue code,
+    // unlike the signed legacy vendor values.
+    auto read_uint32 = [](const json& value, uint32_t& out) {
+        if (value.is_number_unsigned()) {
+            const auto number = value.get<uint64_t>();
+            if (number > UINT32_MAX)
+                return false;
+            out = static_cast<uint32_t>(number);
+            return true;
+        }
+        if (value.is_number_integer()) {
+            const auto number = value.get<int64_t>();
+            if (number < 0 || number > static_cast<int64_t>(UINT32_MAX))
+                return false;
+            out = static_cast<uint32_t>(number);
+            return true;
+        }
+        return false;
+    };
+
+    const auto result_it   = reply.find("result");
+    const auto errno_it    = reply.find("errno");
+    uint32_t   reply_errno = 0;
+    bool       valid       = result_it != reply.end() && result_it->is_string() &&
+                             errno_it != reply.end() && read_uint32(*errno_it, reply_errno);
+    bool       success     = false;
+    if (valid) {
+        const std::string result = result_it->get<std::string>();
+        success                  = result == "success";
+        valid                    = success || result == "fail";
+        // OPCP requires `result` to agree with `errno`: success is 0, fail is nonzero.
+        if (valid && success != (reply_errno == 0))
+            valid = false;
+    }
+    if (valid) {
+        const auto running_it = reply.find("running");
+        if (running_it != reply.end()) {
+            if (!running_it->is_boolean())
+                valid = false;
+            else if (running_it->get<bool>() && !success)
+                valid = false; // running acknowledges accepted work, never a failure
+        }
+    }
+
+    if (!valid) {
+        BOOST_LOG_TRIVIAL(warning) << "OPCP command reply malformed: dev_id=" << obj->get_dev_id()
+                                   << ", command=" << command
+                                   << ", sequence_id=" << sequence_id;
+        GUI::wxGetApp().push_notification(obj, _L("Unknown error: malformed command reply"));
+        return;
+    }
+    if (success)
+        return; // A valid success needs no notification; `running: true` is not completion.
+
+    // A catalogued failure shows its message and full code; an uncatalogued one shows the
+    // generic text and code. An optional err_code is extra device-dialog detail, not a second
+    // outcome. Never show the raw reason and never make the reply persistent.
+    // The bundled catalogue is parsed once and kept for the process.
+    static const std::optional<Slic3r::OPCP::ErrorCatalog> catalog =
+        Slic3r::OPCP::ErrorCatalog::load_bundled();
+    const Slic3r::OPCP::ErrorCatalog* catalog_ptr = catalog ? &*catalog : nullptr;
+
+    auto code_text = [catalog_ptr](uint32_t code, bool generic_fallback) {
+        const wxString full_code = wxString::FromUTF8(MachineObject::get_error_code_str(code));
+        if (catalog_ptr) {
+            if (const auto message = catalog_ptr->dialog_message(code)) {
+                // TRN: A catalogued error message followed by its full code.
+                return GUI::format_wxstr(_L("%1% (code %2%)"), wxString::FromUTF8(*message), full_code);
+            }
+        }
+        return generic_fallback ? GUI::format_wxstr(_L("Unknown error: %1%"), full_code) : full_code;
+    };
+
+    wxString text = code_text(reply_errno, true);
+
+    const auto err_code_it = reply.find("err_code");
+    uint32_t   err_code    = 0;
+    if (err_code_it != reply.end() && read_uint32(*err_code_it, err_code) &&
+        err_code != 0 && err_code != reply_errno) {
+        // TRN: The request failure followed by optional device-error detail.
+        text = GUI::format_wxstr(_L("%1%\nDevice error: %2%"), text, code_text(err_code, false));
+    }
+
+    GUI::wxGetApp().push_notification(obj, text);
+}
+
 int MachineObject::parse_json(std::string tunnel, std::string payload, bool key_field_only)
 {
 #ifdef ORCA_NETWORK_DEBUG
-    BOOST_LOG_TRIVIAL(info) << "parse_json: payload = " << payload;
+    BOOST_LOG_TRIVIAL(info) << "parse_json: payload = " << redact_diagnostic_text(payload);
     flush_logs();
 #endif
 
@@ -3046,6 +3170,49 @@ int MachineObject::parse_json(std::string tunnel, std::string payload, bool key_
             if (m_active_state == NotActive) m_active_state = Active;
             if (j_pre["print"].contains("command")) {
                 if (j_pre["print"]["command"].get<std::string>() == "push_status") {
+                    // Inspect the original report before diff restoration: restoring an
+                    // omitted message from the previous fault would attach stale text.
+                    if (printer_agent_id == ORCA_PRINTER_AGENT_ID) {
+                        const auto& report = j_pre["print"];
+                        const auto error_it = report.find("print_error");
+                        bool valid_code = false;
+                        uint32_t reported_code = 0;
+                        if (error_it != report.end() && error_it->is_number_integer()) {
+                            if (error_it->is_number_unsigned()) {
+                                const auto value = error_it->get<uint64_t>();
+                                if (value <= UINT32_MAX) {
+                                    reported_code = static_cast<uint32_t>(value);
+                                    valid_code = true;
+                                }
+                            } else {
+                                const auto value = error_it->get<int64_t>();
+                                if (value >= 0 && static_cast<uint64_t>(value) <= UINT32_MAX) {
+                                    reported_code = static_cast<uint32_t>(value);
+                                    valid_code = true;
+                                }
+                            }
+                        }
+                        if (error_it != report.end()) {
+                            if (!valid_code && !m_opcp_error_malformed)
+                                GUI::wxGetApp().push_notification(this, _L("Unknown error: malformed printer error code."));
+                            m_opcp_error_malformed = !valid_code;
+                        }
+                        const auto message_it = report.find("message");
+                        const bool full_snapshot = !report.contains("msg") ||
+                            (report["msg"].is_number_integer() && report["msg"] == 0);
+                        if (valid_code && reported_code != print_error)
+                            m_opcp_error_message.clear();
+                        if (valid_code && reported_code == 0)
+                            m_opcp_error_message.clear();
+                        else if ((valid_code || error_it == report.end()) && message_it != report.end()) {
+                            if (message_it->is_string())
+                                m_opcp_error_message = message_it->get<std::string>();
+                            else
+                                m_opcp_error_message.clear();
+                        } else if (full_snapshot && message_it == report.end()) {
+                            m_opcp_error_message.clear();
+                        }
+                    }
                     if (j_pre["print"].contains("msg")) {
                         if (j_pre["print"]["msg"].get<int>() == 0) {           //all message
                             BOOST_LOG_TRIVIAL(trace) << "static: get push_all msg, dev_id=" << dev_id;
@@ -3181,12 +3348,12 @@ int MachineObject::parse_json(std::string tunnel, std::string payload, bool key_
             last_utc_time = last_update_time;
 
 #if !BBL_RELEASE_TO_PUBLIC
-        BOOST_LOG_TRIVIAL(info) << "parse_json: dev_id=" << dev_id << ", tunnel is=" << tunnel << ", merged playload=" << j.dump();
+        BOOST_LOG_TRIVIAL(info) << "parse_json: dev_id=" << dev_id << ", tunnel is=" << tunnel << ", merged playload=" << redact_diagnostic_text(j);
 #else
         if (Slic3r::get_logging_level() < level_string_to_boost("trace")) {
-            BOOST_LOG_TRIVIAL(info) << "parse_json: dev_id=" << dev_id << ", origin playload=" << j_pre.dump();
+            BOOST_LOG_TRIVIAL(info) << "parse_json: dev_id=" << dev_id << ", origin playload=" << redact_diagnostic_text(j_pre);
         } else {
-            BOOST_LOG_TRIVIAL(trace) << "parse_json: dev_id=" << dev_id << ", tunnel is=" << tunnel << ", merged playload=" << j.dump();
+            BOOST_LOG_TRIVIAL(trace) << "parse_json: dev_id=" << dev_id << ", tunnel is=" << tunnel << ", merged playload=" << redact_diagnostic_text(j);
         }
 #endif
 
@@ -3444,7 +3611,8 @@ int MachineObject::parse_json(std::string tunnel, std::string payload, bool key_
             if (jj.contains("command")) {
                 m_nozzle_mapping_ptr->ParseAutoNozzleMapping(jj);
 
-                if (jj["command"].get<std::string>() == "ams_change_filament") {
+                if (printer_agent_id != ORCA_PRINTER_AGENT_ID &&
+                    jj["command"].get<std::string>() == "ams_change_filament") {
                     if (jj.contains("errno")) {
                         if (jj["errno"].is_number()) {
                             if (jj.contains("soft_temp")) {
@@ -3466,7 +3634,8 @@ int MachineObject::parse_json(std::string tunnel, std::string payload, bool key_
                     }
                 }
 
-                if (jj["command"].get<std::string>() == "set_ctt") {
+                if (printer_agent_id != ORCA_PRINTER_AGENT_ID &&
+                    jj["command"].get<std::string>() == "set_ctt") {
                     if (m_agent && is_studio_cmd(sequence_id)) {
                         if (jj["errno"].is_number()) {
                             wxString text;
@@ -3490,7 +3659,10 @@ int MachineObject::parse_json(std::string tunnel, std::string payload, bool key_
 
                 if (!key_field_only)
                 {
-                    if (is_studio_cmd(sequence_id) && jj.contains("command") && jj.contains("err_code"))
+                    // OPCP replies report a request-scoped outcome through `errno`; the
+                    // dialog below is the Bambu device-error path and would duplicate it.
+                    if (printer_agent_id != ORCA_PRINTER_AGENT_ID &&
+                        is_studio_cmd(sequence_id) && jj.contains("command") && jj.contains("err_code"))
                     {
                         if (jj["err_code"].is_number())
                         {
@@ -3501,6 +3673,11 @@ int MachineObject::parse_json(std::string tunnel, std::string payload, bool key_
                         }
                     }
                 }
+
+                // Print replies share the bounded OPCP reply handler with the non-print
+                // domains below; the existing Bambu handlers above are untouched.
+                if (!key_field_only)
+                    handle_opcp_command_reply(this, jj, false);
 
                 if (jj["command"].get<std::string>() == "push_status") {
                     m_push_count++;
@@ -3535,12 +3712,25 @@ int MachineObject::parse_json(std::string tunnel, std::string payload, bool key_
                             mc_left_time = j["print"]["mc_remaining_time"].get<int>() * 60;
                     }
                     if (jj.contains("print_error")) {
-                        if (jj["print_error"].is_number())
-                            print_error = jj["print_error"].get<int>();
+                        const auto& jpe = jj["print_error"];
+                        const uint32_t previous_error = print_error;
+                        // OPCP print errors are unsigned 32-bit values; a non-integer or an
+                        // out-of-range value is malformed and leaves the last valid state intact.
+                        if (jpe.is_number_unsigned()) {
+                            const uint64_t value = jpe.get<uint64_t>();
+                            if (value <= UINT32_MAX)
+                                print_error = static_cast<uint32_t>(value);
+                        } else if (jpe.is_number_integer()) {
+                            const int64_t value = jpe.get<int64_t>();
+                            if (value >= 0 && value <= static_cast<int64_t>(UINT32_MAX))
+                                print_error = static_cast<uint32_t>(value);
+                        }
+                        if (print_error != previous_error)
+                            ++print_error_generation;
                     }
                     // Orca: keep the failure-snapshot id only while an error is active, so a stale
                     // id can't leak into a later unrelated error dialog once the failure clears.
-                    if (print_error <= 0) {
+                    if (print_error == 0) {
                         m_print_error_img_id.clear();
                     }
                     else if (jj.contains("err2") && jj["err2"].is_object()) {
@@ -4839,6 +5029,37 @@ int MachineObject::parse_json(std::string tunnel, std::string payload, bool key_
             }
             catch (...) {
                 ;
+            }
+        }
+
+        if (!key_field_only) {
+            // Non-print OPCP replies that reach parse_json. The domain handlers above keep
+            // their own state handling; this only surfaces a failed request or a malformed
+            // reply. A message is treated as a reply only when it carries both `result` and
+            // `errno`, so status and event reports are left untouched.
+            if (j.contains("system"))
+                handle_opcp_command_reply(this, j["system"], true);
+            if (j.contains("camera"))
+                handle_opcp_command_reply(this, j["camera"], true);
+            if (j.contains("xcam"))
+                handle_opcp_command_reply(this, j["xcam"], true);
+            if (j.contains("upgrade")) {
+                // The existing upgrade handler opens a device-error dialog for an err_code
+                // that fits its int interface; keep that presentation and avoid a duplicate
+                // notification. Other err_code values stay with the OPCP handler.
+                const bool device_dialog_handles = [&] {
+                    const auto err_code_it = j["upgrade"].find("err_code");
+                    if (err_code_it == j["upgrade"].end() || !err_code_it->is_number_integer())
+                        return false;
+                    if (err_code_it->is_number_unsigned()) {
+                        const auto value = err_code_it->get<uint64_t>();
+                        return value > 0 && value <= static_cast<uint64_t>(std::numeric_limits<int>::max());
+                    }
+                    const auto value = err_code_it->get<int64_t>();
+                    return value > 0 && value <= std::numeric_limits<int>::max();
+                }();
+                if (!device_dialog_handles)
+                    handle_opcp_command_reply(this, j["upgrade"], true);
             }
         }
 
@@ -6257,12 +6478,10 @@ wxString MachineObject::get_nozzle_replace_url() const
     return wxEmptyString;
 }
 
-std::string MachineObject::get_error_code_str(int error_code)
+std::string MachineObject::get_error_code_str(uint32_t error_code)
 {
-    if (error_code < 0) { return std::string();}
-
     char buf[32];
-    ::sprintf(buf, "%08X", error_code);
+    ::sprintf(buf, "%08X", static_cast<unsigned>(error_code));
     std::string print_error_str = std::string(buf);
     if (print_error_str.size() > 4) { print_error_str.insert(4, "-"); }
     return print_error_str;

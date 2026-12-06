@@ -2,6 +2,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -27,7 +28,7 @@ json pushing(int sequence_id, const std::string& command);
 namespace system {
 json get_access_code(int sequence_id);
 // Closes the print-error dialog for `print_error` on the printer's screen.
-json close_print_error_dialog(int sequence_id, int print_error);
+json close_print_error_dialog(int sequence_id, uint32_t print_error);
 json ledctrl(int sequence_id, const std::string& led_node, const std::string& led_mode, int on_time, int off_time, int loops, int interval);
 // `config`: 0 off, 1 warn, 2 pause the print.
 json set_door_stat(int sequence_id, int config);
@@ -41,7 +42,7 @@ json start(int sequence_id, const std::string& url, const std::string& module, c
 } // namespace upgrade
 
 namespace print {
-json clean_print_error(int sequence_id, const std::string& subtask_id, int print_error);
+json clean_print_error(int sequence_id, const std::string& subtask_id, uint32_t print_error);
 json skip_objects(int sequence_id, const std::vector<int>& object_ids);
 json stop(int sequence_id);
 json stop_job(int sequence_id, const std::string& job_id);

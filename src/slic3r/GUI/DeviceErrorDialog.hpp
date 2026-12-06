@@ -4,6 +4,7 @@
 #include <map>
 #include <unordered_set>
 #include <atomic>
+#include <cstdint>
 #include <memory>
 #include <wx/gdicmn.h>
 #include <vector>
@@ -17,6 +18,7 @@
 
 #include "GUI_Utils.hpp"
 #include "Widgets/StateColor.hpp"
+#include "OPCPErrorCatalog.hpp"
 #include <nlohmann/json.hpp>
 
 class wxBoxSizer;
@@ -34,6 +36,8 @@ namespace Slic3r {
 class MachineObject;//Previous definitions
 
 namespace GUI {
+
+const OPCP::ErrorCatalog* opcp_error_catalog();
 
 class DeviceErrorDialog : public DPIDialog
 {
@@ -93,14 +97,16 @@ public:
     ~DeviceErrorDialog();
 
 public:
-    wxString show_error_code(int error_code);
+    wxString show_error_code(uint32_t error_code);
+    wxString update_opcp_message(uint32_t error_code);
+    void prepare_for_destroy();
     void     set_action_json(const nlohmann::json &action_json) { m_action_json = action_json; }
 
 protected:
     void init_button_list();
     void init_button(ActionButton style, wxString buton_text);
 
-    wxString parse_error_level(int error_code);
+    wxString parse_error_level(uint32_t error_code);
     std::vector<int> convert_to_pseudo_buttons(std::string error_str);
 
     void update_contents(const wxString& title, const wxString& text, const wxString& error_code,const wxString& image_url, const std::vector<int>& btns);
@@ -117,7 +123,7 @@ protected:
 private:
     MachineObject* m_obj;
 
-    int m_error_code = 0;
+    uint32_t m_error_code = 0;
     std::unordered_set<Button*> m_used_button;
 
     wxWebRequest web_request;

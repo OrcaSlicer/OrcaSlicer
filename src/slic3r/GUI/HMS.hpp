@@ -10,6 +10,7 @@
 #include "slic3r/Utils/Http.hpp"
 #include "libslic3r/Thread.hpp"
 #include "nlohmann/json.hpp"
+#include <cstdint>
 #include <ctime>
 #include <mutex>
 #include <string>
@@ -50,10 +51,11 @@ public:
     wxString  query_hms_msg(const MachineObject* obj, const std::string& long_error_code);
     wxString  query_hms_msg(const std::string& dev_id, const std::string& long_error_code);
 
-    bool      is_internal_error(const MachineObject *obj, int print_error);
-    wxString  query_print_error_msg(const MachineObject* obj, int print_error);
+    bool      is_internal_error(const MachineObject *obj, uint32_t print_error);
+    wxString  query_print_error_msg(const MachineObject* obj, uint32_t print_error);
+    // The dev-id overload keeps a signed code: it serves legacy bind/job err_code values, not print_error.
     wxString  query_print_error_msg(const std::string& dev_id, int print_error);
-    wxString  query_print_image_action(const MachineObject* obj, int print_error, std::vector<int>& button_action);
+    wxString  query_print_image_action(const MachineObject* obj, uint32_t print_error, std::vector<int>& button_action);
 
     // query local images
     wxImage   query_image_from_local(const wxString& image_name);

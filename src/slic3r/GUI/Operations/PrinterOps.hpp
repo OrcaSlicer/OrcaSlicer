@@ -5,6 +5,7 @@
 #include "slic3r/GUI/MainFrame.hpp"
 
 #include <optional>
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -118,7 +119,7 @@ struct PrinterStatus
     int                      remaining_seconds = 0;
     int                      layer = 0, total_layers = 0;
     std::string              file; // the job's name (subtask_name)
-    int                      error_code = 0;
+    uint32_t                 error_code = 0;
     std::vector<Temperature> nozzles; // one per nozzle
     Temperature              bed, chamber;
 };
