@@ -437,6 +437,18 @@ static const Selection& get_selection()
     return plater()->get_current_canvas3D(true)->get_selection();
 }
 
+// Filling the bed arranges the object it copies, so it is not offered for an object whose position is locked.
+static bool can_fill_bed()
+{
+    return plater()->can_increase_instances() && !get_selection().is_position_locked();
+}
+
+// Mirroring and converting units change an object, so they are not offered for one whose position is locked.
+static bool can_transform_selection()
+{
+    return !get_selection().is_position_locked();
+}
+
 // Most context menus are built once, so the item's label gets the shortcut's current key each
 // time its menu opens, which keeps it right after the user rebinds the shortcut.
 static void show_shortcut_key(wxWindow* parent, wxMenuItem* item, Shortcut shortcut)
@@ -1037,7 +1049,7 @@ void MenuFactory::append_menu_item_fill_bed(wxMenu *menu)
 {
     append_menu_item(
         menu, wxID_ANY, _L("Fill bed with copies"), _L("Fill the remaining area of bed with copies of the selected object"),
-        [](wxCommandEvent &) { plater()->fill_bed_with_copies(); }, "", nullptr, []() { return plater()->can_increase_instances(); }, m_parent);
+        [](wxCommandEvent &) { plater()->fill_bed_with_copies(); }, "", nullptr, can_fill_bed, m_parent);
 }
 
 wxMenuItem* MenuFactory::append_menu_item_printable(wxMenu* menu)
@@ -1084,6 +1096,20 @@ wxMenuItem* MenuFactory::append_menu_item_auto_drop(wxMenu* menu)
     menu_item_auto_drop->GetId());
 
     return menu_item_auto_drop;
+}
+
+wxMenuItem* MenuFactory::append_menu_item_position_lock(wxMenu* menu)
+{
+    wxMenuItem* menu_item_position_lock = append_menu_check_item(
+        menu, wxID_ANY, _L("Lock position"), _L("Keeps the object where it is: it can't be moved, rotated or scaled until it is unlocked."),
+        [](wxCommandEvent&) { obj_list()->toggle_position_lock(); }, menu);
+
+    m_parent->Bind(wxEVT_UPDATE_UI, [](wxUpdateUIEvent& evt) {
+        evt.Check(wxGetApp().plater()->get_selection().get_position_locked());
+    },
+    menu_item_position_lock->GetId());
+
+    return menu_item_position_lock;
 }
 
 void MenuFactory::append_menu_item_rename(wxMenu* menu)
@@ -1371,7 +1397,7 @@ void MenuFactory::append_menu_items_convert_unit(wxMenu* menu)
             if (menu_id == wxNOT_FOUND)
                 append_menu_item(menu, wxID_ANY, item.second, item.second,
                     [item](wxCommandEvent&) { plater()->convert_unit(item.first); }, "", menu,
-                    []() { return true; }, m_parent);
+                    can_transform_selection, m_parent);
         }
         else if (menu_id != wxNOT_FOUND) {
             // Delete menu item
@@ -1403,11 +1429,11 @@ wxMenu* MenuFactory::append_menu_item_transform(wxMenu* menu, bool multi_selecti
         // Mirror
         append_menu_item(sub_menu, wxID_ANY, _L("Mirror") + ":", "", [](wxCommandEvent&){}, "", menu, [](){return false;}, m_parent);
         append_menu_item(sub_menu, wxID_ANY, _L("Along X Axis"), _L("Mirror along the X axis"),
-            [](wxCommandEvent&) { plater()->mirror(X); }, "menu_mirror_x", m_parent);
+            [](wxCommandEvent&) { plater()->mirror(X); }, "menu_mirror_x", m_parent, can_transform_selection, m_parent);
         append_menu_item(sub_menu, wxID_ANY, _L("Along Y Axis"), _L("Mirror along the Y axis"),
-            [](wxCommandEvent&) { plater()->mirror(Y); }, "menu_mirror_y", m_parent);
+            [](wxCommandEvent&) { plater()->mirror(Y); }, "menu_mirror_y", m_parent, can_transform_selection, m_parent);
         append_menu_item(sub_menu, wxID_ANY, _L("Along Z Axis"), _L("Mirror along the Z axis"),
-            [](wxCommandEvent&) { plater()->mirror(Z); }, "menu_mirror_z", m_parent);
+            [](wxCommandEvent&) { plater()->mirror(Z); }, "menu_mirror_z", m_parent, can_transform_selection, m_parent);
     }
 
     if(is_scalable){
@@ -1835,6 +1861,7 @@ void MenuFactory::create_extra_object_menu()
     // Set Printable
     wxMenuItem* menu_item_printable = append_menu_item_printable(&m_object_menu);
     wxMenuItem* menu_item_auto_drop = append_menu_item_auto_drop(&m_object_menu);
+    append_menu_item_position_lock(&m_object_menu);
     m_object_menu.AppendSeparator();
 
     append_menu_item_per_object_process(&m_object_menu);
@@ -2317,6 +2344,7 @@ wxMenu* MenuFactory::multi_selection_menu()
         append_menu_item_change_filament(menu);
         append_menu_item_set_printable(menu);
         append_menu_item_set_auto_drop(menu);
+        append_menu_item_set_position_lock(menu);
         menu->AppendSeparator();
 
         append_menu_item_per_object_process(menu);
@@ -2396,8 +2424,8 @@ void MenuFactory::append_menu_items_instance_manipulation(wxMenu* menu)
         [](wxCommandEvent&) { plater()->set_number_of_copies();    }, "", nullptr,
         []() { return plater()->can_increase_instances(); }, m_parent);
     append_menu_item(menu, wxID_ANY, _L("Fill bed with instances") + dots, _L("Fill the remaining area of bed with instances of the selected object"),
-        [](wxCommandEvent&) { plater()->fill_bed_with_instances();    }, "", nullptr, 
-        []() { return plater()->can_increase_instances(); }, m_parent);
+        [](wxCommandEvent&) { plater()->fill_bed_with_instances();    }, "", nullptr,
+        can_fill_bed, m_parent);
 }
 
 wxMenu* MenuFactory::transient(wxMenu* menu)
@@ -2795,6 +2823,16 @@ void MenuFactory::append_menu_item_set_auto_drop(wxMenu* menu)
             plater()->set_current_canvas_as_dirty();
         },
         menu_item_set_auto_drop->GetId());
+}
+
+void MenuFactory::append_menu_item_set_position_lock(wxMenu* menu)
+{
+    const bool locked = plater()->canvas3D()->get_selection().get_position_locked();
+
+    wxMenuItem* menu_item_set_position_lock = append_menu_check_item(
+        menu, wxID_ANY, _L("Lock position"), _L("Keeps the object where it is: it can't be moved, rotated or scaled until it is unlocked."),
+        [locked](wxCommandEvent&) { plater()->canvas3D()->get_selection().set_position_locked(!locked); }, menu);
+    m_parent->Bind(wxEVT_UPDATE_UI, [locked](wxUpdateUIEvent& evt) { evt.Check(locked); }, menu_item_set_position_lock->GetId());
 }
 
 void MenuFactory::append_menu_item_locked(wxMenu* menu, size_t pos)

@@ -1318,7 +1318,7 @@ std::string joined(const std::vector<std::string>& parts, const char* separator)
 }
 
 // The object list's columns by model column (ColumnNumber): it shows no header, so they are named here.
-const char* const kObjectListColumns[] = {"Name", "Height", "Printable", "Filament", "Support", "Color", "Sinking", "Editing"};
+const char* const kObjectListColumns[] = {"Name", "Height", "Printable", "Filament", "Support", "Color", "Sinking", "Lock", "Editing"};
 
 std::vector<wxDataViewColumn*> shown_columns(wxDataViewCtrl& ctrl)
 {
