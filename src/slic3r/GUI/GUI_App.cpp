@@ -3393,7 +3393,14 @@ bool GUI_App::on_init_inner()
     HMODULE hKernel32 = GetModuleHandleW(L"kernel32.dll");
     m_is_arm64 = false;
     if (hKernel32) {
-        auto fnIsWow64Process2 = (LPFN_ISWOW64PROCESS2)GetProcAddress(hKernel32, "IsWow64Process2");
+#if defined(__clang__)
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wcast-function-type-mismatch"
+#endif
+        auto fnIsWow64Process2 = reinterpret_cast<LPFN_ISWOW64PROCESS2>(GetProcAddress(hKernel32, "IsWow64Process2"));
+#if defined(__clang__)
+#pragma clang diagnostic pop
+#endif
         if (fnIsWow64Process2) {
             USHORT processMachine = 0;
             USHORT nativeMachine = 0;
@@ -5476,6 +5483,11 @@ void GUI_App::load_gcode(wxWindow* parent, wxString& input_file) const
 
 wxString GUI_App::transition_tridid(int trid_id) const
 {
+    if (trid_id >= AMS_3H_FIRST_TRAY && trid_id < AMS_3H_FIRST_TRAY + 2 * AMS_3H_SLOT_COUNT) {
+        const int offset = trid_id - AMS_3H_FIRST_TRAY;
+        return wxString::Format("%d-%d", offset / AMS_3H_SLOT_COUNT + 1, offset % AMS_3H_SLOT_COUNT + 1);
+    }
+
     if (trid_id == VIRTUAL_TRAY_MAIN_ID || trid_id == VIRTUAL_TRAY_DEPUTY_ID)
     {
         assert(0);
