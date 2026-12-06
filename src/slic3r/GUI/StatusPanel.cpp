@@ -15,6 +15,7 @@
 #include "bambu_networking.hpp"
 #include "slic3r/Utils/Http.hpp"
 #include "DeviceErrorDialog.hpp"
+#include "slic3r/Utils/NetworkAgentFactory.hpp"
 
 #include "RecenterDialog.hpp"
 #include "CalibUtils.hpp"
@@ -3153,7 +3154,7 @@ void StatusPanel::on_print_error_clean(wxCommandEvent &event)
     error_info_reset();
     skip_print_error = obj->print_error;
     char buf[32];
-    ::sprintf(buf, "%08X", skip_print_error);
+    ::sprintf(buf, "%08X", static_cast<unsigned>(skip_print_error));
     BOOST_LOG_TRIVIAL(info) << "skip_print_error: " << buf;
     before_error_code = obj->print_error;
 }
@@ -3369,24 +3370,73 @@ void StatusPanel::update_error_message()
 {
     if (!obj) return;
 
-    static int last_error = -1;
-
-    if (obj->print_error <= 0) {
+    const std::string device = obj->get_dev_id();
+    const bool opcp = obj->printer_agent_id == ORCA_PRINTER_AGENT_ID;
+    const bool switched = m_error_dialog_device != device;
+    if (switched) {
+        if (!m_error_dialog_device.empty())
+            m_error_dialog_was_visible[m_error_dialog_device] = m_print_error_dlg && m_print_error_dlg->IsShown();
+        if (m_print_error_dlg) {
+            m_print_error_dlg->prepare_for_destroy();
+            m_print_error_dlg->Destroy();
+        }
+        m_print_error_dlg = nullptr;
         error_info_reset();
-    } else if (obj->print_error != last_error) {
+        m_error_dialog_device = device;
+        m_error_dialog_message.clear();
+    }
+    uint32_t& last_error = m_last_print_errors[device];
+    uint64_t& last_generation = m_last_print_error_generations[device];
+    if (obj->print_error == 0) {
+        error_info_reset();
+        if (m_print_error_dlg) {
+            m_print_error_dlg->prepare_for_destroy();
+            m_print_error_dlg->Destroy();
+            m_print_error_dlg = nullptr;
+        }
+        m_error_dialog_message.clear();
+        m_error_dialog_was_visible.erase(device);
+        m_error_task_messages.erase(device);
+    } else if (obj->print_error != last_error || obj->print_error_generation != last_generation) {
         /* clear old dialog */
-        if (m_print_error_dlg) { delete m_print_error_dlg; }
+        if (m_print_error_dlg) {
+            m_print_error_dlg->prepare_for_destroy();
+            m_print_error_dlg->Destroy();
+        }
 
         /* show device error message*/
         m_print_error_dlg = new DeviceErrorDialog(obj, this);
         wxString error_msg = m_print_error_dlg->show_error_code(obj->print_error);
+        m_error_dialog_message = obj->m_opcp_error_message;
         BOOST_LOG_TRIVIAL(info) << "print error: device error code = "<< obj->print_error;
 
         /* show error message on task panel */
+        m_error_task_messages[device] = error_msg;
         if(!error_msg.IsEmpty()) { m_project_task_panel->show_error_msg(error_msg); }
+    } else if (switched) {
+        if (m_error_dialog_was_visible[device]) {
+            m_print_error_dlg = new DeviceErrorDialog(obj, this);
+            wxString error_msg = m_print_error_dlg->show_error_code(obj->print_error);
+            m_error_task_messages[device] = error_msg;
+        } else if (opcp) {
+            // Restore the current diagnostic text without reopening a dismissed dialog.
+            m_print_error_dlg = new DeviceErrorDialog(obj, this);
+            m_error_task_messages[device] = m_print_error_dlg->update_opcp_message(obj->print_error);
+        }
+        m_error_dialog_message = obj->m_opcp_error_message;
+        const wxString& error_msg = m_error_task_messages[device];
+        if (!error_msg.empty()) m_project_task_panel->show_error_msg(error_msg);
+    } else if (opcp && m_error_dialog_message != obj->m_opcp_error_message) {
+        m_error_dialog_message = obj->m_opcp_error_message;
+        if (m_print_error_dlg) {
+            wxString error_msg = m_print_error_dlg->update_opcp_message(obj->print_error);
+            m_error_task_messages[device] = error_msg;
+            m_project_task_panel->show_error_msg(error_msg);
+        }
     }
 
     last_error = obj->print_error;
+    last_generation = obj->print_error_generation;
 }
 
 void StatusPanel::show_printing_status(bool ctrl_area, bool temp_area)

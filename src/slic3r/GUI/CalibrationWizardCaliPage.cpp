@@ -218,7 +218,7 @@ void CalibrationCaliPage::update(MachineObject* obj)
 
         // A calibration can run before the Device tab is ever opened, and only its status
         // panel shows a print error.
-        if (obj->print_error > 0) {
+        if (obj->print_error != 0) {
             StatusPanel* status_panel = MonitorPanel::ensure()->get_status_panel();
             status_panel->obj = obj;
             status_panel->update_error_message();

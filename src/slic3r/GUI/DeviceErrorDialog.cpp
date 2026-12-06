@@ -20,6 +20,7 @@
 #include <vector>
 #include "slic3r/GUI/Monitor.hpp"
 #include "slic3r/Utils/NetworkAgent.hpp"
+#include "slic3r/Utils/NetworkAgentFactory.hpp"
 #include <wx/mstream.h>
 #include <wx/dcmemory.h>
 #include <wx/statbmp.h>
@@ -34,6 +35,12 @@
 namespace Slic3r {
 namespace GUI
 {
+
+const OPCP::ErrorCatalog* opcp_error_catalog()
+{
+    static const auto catalog = OPCP::ErrorCatalog::load_bundled();
+    return catalog ? &*catalog : nullptr;
+}
 
 static std::unordered_set<std::string> message_containing_retry{
     "0701-8004",
@@ -110,7 +117,11 @@ DeviceErrorDialog::DeviceErrorDialog(MachineObject* obj, wxWindow* parent, wxWin
 
     Bind(wxEVT_WEBREQUEST_STATE, &DeviceErrorDialog::on_webrequest_state, this);
     Bind(wxEVT_CLOSE_WINDOW, [this](wxCloseEvent &e){
-        if (m_obj) { m_obj->command_clean_print_error_uiop(m_obj->print_error); }
+        if (m_obj && m_obj->printer_agent_id == ORCA_PRINTER_AGENT_ID) {
+            Hide();
+            return;
+        }
+        if (m_obj) m_obj->command_clean_print_error_uiop(m_obj->print_error);
         e.Skip();
     });
 
@@ -135,6 +146,16 @@ DeviceErrorDialog::~DeviceErrorDialog()
         web_request.Cancel();
     }
     m_error_picture->SetBitmap(wxBitmap());
+}
+
+void DeviceErrorDialog::prepare_for_destroy()
+{
+    *m_alive = false;
+    ++m_request_seq;
+    m_request_cancelled.store(true);
+    clear_request_timer();
+    if (web_request.IsOk() && web_request.GetState() == wxWebRequest::State_Active)
+        web_request.Cancel();
 }
 
 void DeviceErrorDialog::on_webrequest_state(wxWebRequestEvent& evt)
@@ -358,7 +379,7 @@ void DeviceErrorDialog::on_dpi_changed(const wxRect& suggested_rect)
     Refresh();
 }
 
-wxString DeviceErrorDialog::parse_error_level(int error_code)
+wxString DeviceErrorDialog::parse_error_level(uint32_t error_code)
 {
     int level = (error_code & 0x0000F000) >> 12;
     switch (level) {
@@ -370,8 +391,16 @@ wxString DeviceErrorDialog::parse_error_level(int error_code)
 }
 
 static const std::unordered_set<std::string> s_jump_liveview_error_codes = { "0300-8003", "0300-8002", "0300-800A"};
-wxString DeviceErrorDialog::show_error_code(int error_code)
+wxString DeviceErrorDialog::show_error_code(uint32_t error_code)
 {
+    if (m_obj && m_obj->printer_agent_id == ORCA_PRINTER_AGENT_ID) {
+        m_error_code = error_code;
+        wxString message = update_opcp_message(error_code);
+        wxGetApp().UpdateDlgDarkUI(this);
+        Show();
+        Raise();
+        return message;
+    }
     if (m_error_code == error_code) { return wxEmptyString;}
     m_error_code = error_code;
     if (wxGetApp().get_hms_query()->is_internal_error(m_obj, error_code)) { return wxEmptyString;}
@@ -418,6 +447,24 @@ wxString DeviceErrorDialog::show_error_code(int error_code)
 #endif
 
     return error_msg;
+}
+
+wxString DeviceErrorDialog::update_opcp_message(uint32_t error_code)
+{
+    wxString message;
+    if (const auto* catalog = opcp_error_catalog()) {
+        if (auto text = catalog->dialog_message(error_code))
+            message = from_u8(*text);
+    }
+    if (message.empty())
+        message = _L("Unknown error.");
+    if (!m_obj->m_opcp_error_message.empty()) {
+        message += "\n";
+        message += from_u8(m_obj->m_opcp_error_message);
+    }
+    const wxString code = wxString::Format("%08X", static_cast<unsigned>(error_code));
+    update_contents(_L("Error"), message, code, wxEmptyString, {});
+    return message;
 }
 
 std::vector<int> DeviceErrorDialog::convert_to_pseudo_buttons(std::string error_str)
@@ -482,7 +529,11 @@ void DeviceErrorDialog::update_contents(const wxString& title, const wxString& t
     m_request_cancelled.store(false);
     ++m_request_seq; // invalidate any snapshot fetch still in flight for the previous error
     clear_request_timer();
-    if (get_fail_snapshot_from_cloud())
+    if (m_obj && m_obj->printer_agent_id == ORCA_PRINTER_AGENT_ID)
+    {
+        m_error_picture->Hide();
+    }
+    else if (get_fail_snapshot_from_cloud())
     {
         m_error_picture->SetBitmap(make_placeholder_image(_L("Loading ...")));
         m_request_timer->StartOnce(10000);
@@ -537,6 +588,7 @@ void DeviceErrorDialog::update_contents(const wxString& title, const wxString& t
 
         Layout();
         Fit();
+        m_scroll_area->FitInside();
     }
 };
 

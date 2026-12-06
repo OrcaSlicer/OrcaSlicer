@@ -480,6 +480,9 @@ public:
     int     mc_print_stage;
     int     mc_print_sub_stage;
     int     mc_print_error_code;
+    // Diagnostic text associated with the current OPCP print_error.
+    std::string m_opcp_error_message;
+    bool m_opcp_error_malformed = false;
     int     mc_print_line_number;
     int     mc_print_percent;       /* left print progess in percent */
     int     mc_left_time;           /* left time in seconds */
@@ -488,9 +491,10 @@ public:
     int     hw_switch_state;
     bool    is_system_printing();
 
-    int     print_error;
+    uint32_t print_error;
+    uint64_t print_error_generation = 0;
     std::string m_print_error_img_id;
-    static std::string get_error_code_str(int error_code);
+    static std::string get_error_code_str(uint32_t error_code);
     std::string get_print_error_str() const { return MachineObject::get_error_code_str(this->print_error); }
 
     std::unordered_set<GUI::DeviceErrorDialog*> m_command_error_code_dlgs;
@@ -781,8 +785,8 @@ public:
     int command_get_version(bool with_retry = true);
     int command_request_push_all(bool request_now = false);
     int command_pushing(std::string cmd);
-    int command_clean_print_error(std::string task_id, int print_error);
-    int command_clean_print_error_uiop(int print_error);
+    int command_clean_print_error(std::string task_id, uint32_t print_error);
+    int command_clean_print_error_uiop(uint32_t print_error);
     int command_set_printer_nozzle(std::string nozzle_type, float diameter);
     int command_set_printer_nozzle2(int id, std::string nozzle_type, float diameter);
     int command_get_access_code();

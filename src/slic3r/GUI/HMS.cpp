@@ -20,6 +20,7 @@
 #include <ostream>
 #include <wx/string.h>
 #include <vector>
+#include <cstdint>
 #include <cstdio>
 #include <wx/image.h>
 #include <mutex>
@@ -541,15 +542,15 @@ wxString HMSQuery::_query_error_image_action(const std::string& dev_id_type, con
 }
 
 
-bool HMSQuery::is_internal_error(const MachineObject *obj, int print_error)
+bool HMSQuery::is_internal_error(const MachineObject *obj, uint32_t print_error)
 {
     char buf[32];
-    ::sprintf(buf, "%08X", print_error);
+    ::sprintf(buf, "%08X", static_cast<unsigned>(print_error));
     std::string lang_code = HMSQuery::hms_language_code();
     return _is_internal_error(get_dev_id_type(obj), std::string(buf), lang_code);
 }
 
-wxString HMSQuery::query_print_error_msg(const MachineObject *obj, int print_error)
+wxString HMSQuery::query_print_error_msg(const MachineObject *obj, uint32_t print_error)
 {
     if (!obj)
     {
@@ -557,7 +558,7 @@ wxString HMSQuery::query_print_error_msg(const MachineObject *obj, int print_err
     }
 
     char buf[32];
-    ::sprintf(buf, "%08X", print_error);
+    ::sprintf(buf, "%08X", static_cast<unsigned>(print_error));
     std::string lang_code = HMSQuery::hms_language_code();
     return _query_error_msg(get_dev_id_type(obj), std::string(buf), lang_code);
 }
@@ -571,7 +572,7 @@ wxString HMSQuery::query_print_error_msg(const std::string& dev_id, int print_er
 }
 
 
-wxString HMSQuery::query_print_image_action(const MachineObject* obj, int print_error, std::vector<int>& button_action)
+wxString HMSQuery::query_print_image_action(const MachineObject* obj, uint32_t print_error, std::vector<int>& button_action)
 {
     if (!obj)
     {
@@ -579,7 +580,7 @@ wxString HMSQuery::query_print_image_action(const MachineObject* obj, int print_
     }
 
     char buf[32];
-    ::sprintf(buf, "%08X", print_error);
+    ::sprintf(buf, "%08X", static_cast<unsigned>(print_error));
     //The first three digits of SN number
     const auto result = _query_error_image_action(get_dev_id_type(obj),std::string(buf), button_action);
     if (should_disable_hms() && result.Contains("http")) {

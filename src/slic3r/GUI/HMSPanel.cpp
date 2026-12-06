@@ -1,5 +1,6 @@
 #include "HMS.hpp"
 #include "HMSPanel.hpp"
+#include "format.hpp"
 #include "slic3r/GUI/DeviceCore/DevHMS.h"
 #include <boost/log/trivial.hpp>
 #include <slic3r/GUI/Widgets/SideTools.hpp>
@@ -17,6 +18,9 @@
 #include "GUI_App.hpp"
 #include "MainFrame.hpp"
 #include "Monitor.hpp"
+#include "DeviceErrorDialog.hpp"
+#include "slic3r/Utils/NetworkAgentFactory.hpp"
+#include <utility>
 
 class wxWindow;
 
@@ -28,12 +32,13 @@ namespace GUI {
 
 wxDEFINE_EVENT(EVT_ALREADY_READ_HMS, wxCommandEvent);
 
-HMSNotifyItem::HMSNotifyItem(const std::string& dev_id, wxWindow *parent, DevHMSItem& item)
+HMSNotifyItem::HMSNotifyItem(const std::string& dev_id, wxWindow *parent, const DevHMSItem& item,
+                             const wxString& text, bool opcp, size_t index)
     : wxPanel(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxTAB_TRAVERSAL)
     , m_hms_item(item)
     , dev_id(dev_id)
     , long_error_code(item.get_long_error_code())
-    , m_url(get_hms_wiki_url(item.get_long_error_code()))
+    , m_url(opcp ? std::string() : get_hms_wiki_url(item.get_long_error_code()))
 {
     init_bitmaps();
 
@@ -50,11 +55,11 @@ HMSNotifyItem::HMSNotifyItem(const std::string& dev_id, wxWindow *parent, DevHMS
     m_bitmap_notify = new wxStaticBitmap(m_panel_hms, wxID_ANY, wxNullBitmap, wxDefaultPosition, wxDefaultSize, 0);
     m_bitmap_notify->SetBitmap(get_notify_bitmap());
 
-    m_hms_content = new wxStaticText(m_panel_hms, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, wxST_ELLIPSIZE_END);
+    m_hms_content = new wxStaticText(m_panel_hms, wxID_ANY, "", wxDefaultPosition, wxDefaultSize);
     m_hms_content->SetForegroundColour(*wxBLACK);
     m_hms_content->SetSize(HMS_NOTIFY_ITEM_TEXT_SIZE);
     m_hms_content->SetMinSize(HMS_NOTIFY_ITEM_TEXT_SIZE);
-    m_hms_content->SetLabelText(wxGetApp().get_hms_query()->query_hms_msg(dev_id, m_hms_item.get_long_error_code()));
+    m_hms_content->SetLabelText(text);
     m_hms_content->Wrap(HMS_NOTIFY_ITEM_TEXT_SIZE.GetX());
 
     m_bitmap_arrow = new wxStaticBitmap(m_panel_hms, wxID_ANY, wxNullBitmap, wxDefaultPosition, wxDefaultSize, 0);
@@ -104,10 +109,16 @@ HMSNotifyItem::HMSNotifyItem(const std::string& dev_id, wxWindow *parent, DevHMS
             SetCursor(wxCURSOR_ARROW);
         }
         });
-    m_panel_hms->Bind(wxEVT_LEFT_UP, [this](wxMouseEvent& e) {
+    m_panel_hms->Bind(wxEVT_LEFT_UP, [this, index](wxMouseEvent& e) {
+        wxCommandEvent evt(EVT_ALREADY_READ_HMS);
+        evt.SetInt(static_cast<int>(index));
+        if (MonitorPanel* monitor = MonitorPanel::if_built()) wxPostEvent(monitor, evt);
         if (!m_url.empty()) wxLaunchDefaultBrowser(m_url);
         });
-    m_hms_content->Bind(wxEVT_LEFT_UP, [this](wxMouseEvent& e) {
+    m_hms_content->Bind(wxEVT_LEFT_UP, [this, index](wxMouseEvent& e) {
+        wxCommandEvent evt(EVT_ALREADY_READ_HMS);
+        evt.SetInt(static_cast<int>(index));
+        if (MonitorPanel* monitor = MonitorPanel::if_built()) wxPostEvent(monitor, evt);
         if (!m_url.empty()) wxLaunchDefaultBrowser(m_url);
         });
 #else
@@ -131,9 +142,9 @@ HMSNotifyItem::HMSNotifyItem(const std::string& dev_id, wxWindow *parent, DevHMS
             SetCursor(wxCURSOR_ARROW);
         }
         });
-    m_hms_content->Bind(wxEVT_LEFT_UP, [this](wxMouseEvent& e) {
+    m_hms_content->Bind(wxEVT_LEFT_UP, [this, index](wxMouseEvent& e) {
             wxCommandEvent evt(EVT_ALREADY_READ_HMS);
-            evt.SetString(long_error_code);
+            evt.SetInt(static_cast<int>(index));
             if (MonitorPanel* monitor = MonitorPanel::if_built())
                 wxPostEvent(monitor, evt);
 
@@ -204,10 +215,24 @@ HMSPanel::~HMSPanel() {
     ;
 }
 
-void HMSPanel::append_hms_panel(const std::string& dev_id, DevHMSItem& item) {
-    wxString msg = wxGetApp().get_hms_query()->query_hms_msg(dev_id, item.get_long_error_code());
+void HMSPanel::append_hms_panel(const std::string& dev_id, const DevHMSItem& item, bool opcp, size_t index) {
+    wxString msg;
+    if (opcp) {
+        if (const auto* catalog = opcp_error_catalog()) {
+            if (auto text = catalog->hms_message(item.get_attr(), item.get_code()))
+                msg = from_u8(*text);
+        }
+        if (msg.empty())
+            msg = format_wxstr(_L("Unknown HMS error: %1%"), item.get_raw_error_code());
+    } else if (wxGetApp().get_hms_query()) {
+        msg = wxGetApp().get_hms_query()->query_hms_msg(dev_id, item.get_long_error_code());
+    }
+    if (!msg.empty() && !item.get_message().empty()) {
+        msg += "\n";
+        msg += from_u8(item.get_message());
+    }
     if (!msg.empty()) {
-        HMSNotifyItem *notify_item = new HMSNotifyItem(dev_id, m_scrolledWindow, item);
+        HMSNotifyItem *notify_item = new HMSNotifyItem(dev_id, m_scrolledWindow, item, msg, opcp, index);
         m_top_sizer->Add(notify_item, 0, wxALIGN_CENTER_HORIZONTAL);
     } else {
         // debug for hms display error info
@@ -223,6 +248,7 @@ void HMSPanel::delete_hms_panels() {
 void HMSPanel::clear_hms_tag()
 {
     temp_hms_list.clear();
+    malformed_hms = false;
 }
 
 void HMSPanel::update(MachineObject *obj)
@@ -230,39 +256,33 @@ void HMSPanel::update(MachineObject *obj)
     if (obj) {
         this->Freeze();
         delete_hms_panels();
-        wxString hms_text;
-        for (auto item : obj->GetHMS()->GetHMSItems()) {
-            if (wxGetApp().get_hms_query()) {
-
-                auto key = item.get_long_error_code();
-                auto iter = temp_hms_list.find(key);
-                if (iter == temp_hms_list.end()) {
-                    temp_hms_list[key] = item;
-                }
-
-                append_hms_panel(obj->get_dev_id(), item);
-            }
-        }
-
-        for (auto it = temp_hms_list.begin(); it != temp_hms_list.end(); ) {
-            auto key = it->second.get_long_error_code();
-            bool inr = false;
-            for (auto hms : obj->GetHMS()->GetHMSItems()) {
-                if (hms.get_long_error_code() == key) {
-                    inr = true;
+        const auto& current = obj->GetHMS()->GetHMSItems();
+        std::vector<bool> matched(temp_hms_list.size(), false);
+        std::vector<DevHMSItem> updated;
+        for (auto item : current) {
+            for (size_t i = 0; i < temp_hms_list.size(); ++i) {
+                const auto& old = temp_hms_list[i];
+                if (!matched[i] && old.get_attr() == item.get_attr() && old.get_code() == item.get_code() &&
+                    old.get_message() == item.get_message()) {
+                    matched[i] = true;
+                    if (old.has_read()) item.set_read();
                     break;
                 }
             }
-
-            if (!inr) {
-                it = temp_hms_list.erase(it);
-            }
-            else {
-                ++it;
-            }
+            updated.push_back(item);
+        }
+        temp_hms_list = std::move(updated);
+        malformed_hms = obj->GetHMS()->HasMalformedHMS();
+        const bool opcp = obj->printer_agent_id == ORCA_PRINTER_AGENT_ID;
+        for (size_t i = 0; i < temp_hms_list.size(); ++i)
+            append_hms_panel(obj->get_dev_id(), temp_hms_list[i], opcp, i);
+        if (malformed_hms) {
+            auto* warning = new wxStaticText(m_scrolledWindow, wxID_ANY, _L("Unknown HMS error: malformed data."));
+            m_top_sizer->Add(warning, 0, wxALL | wxALIGN_CENTER_HORIZONTAL, FromDIP(20));
         }
 
         Layout();
+        m_scrolledWindow->FitInside();
         this->Thaw();
     } else {
         delete_hms_panels();

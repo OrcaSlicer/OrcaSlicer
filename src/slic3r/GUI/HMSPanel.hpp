@@ -2,6 +2,7 @@
 #define slic3r_HMSPanel_hpp_
 
 #include <string>
+#include <vector>
 #include <wx/event.h>
 #include <wx/gdicmn.h>
 #include <map>
@@ -22,7 +23,7 @@ namespace GUI {
 
 class HMSNotifyItem : public wxPanel
 {
-    DevHMSItem &   m_hms_item;
+    DevHMSItem     m_hms_item;
     std::string m_url;
     std::string dev_id;
     std::string long_error_code;
@@ -42,7 +43,8 @@ class HMSNotifyItem : public wxPanel
     wxBitmap &    get_notify_bitmap();
 
 public:
-     HMSNotifyItem(const std::string& dev_id, wxWindow *parent, DevHMSItem& item);
+     HMSNotifyItem(const std::string& dev_id, wxWindow *parent, const DevHMSItem& item, const wxString& text,
+                   bool opcp, size_t index);
     ~HMSNotifyItem();
 
      void msw_rescale() {}
@@ -55,9 +57,9 @@ protected:
     wxScrolledWindow *m_scrolledWindow;
     wxBoxSizer *      m_top_sizer;
 
-    int last_status;
+    int last_status = -1;
 
-    void append_hms_panel(const std::string& dev_id, DevHMSItem &item);
+    void append_hms_panel(const std::string& dev_id, const DevHMSItem &item, bool opcp, size_t index);
     void delete_hms_panels();
 
 
@@ -76,7 +78,8 @@ public:
     void clear_hms_tag();
 
     MachineObject *obj { nullptr };
-    std::map<std::string, DevHMSItem>    temp_hms_list;
+    std::vector<DevHMSItem> temp_hms_list;
+    bool malformed_hms = false;
 };
 
 wxDECLARE_EVENT(EVT_ALREADY_READ_HMS, wxCommandEvent);
