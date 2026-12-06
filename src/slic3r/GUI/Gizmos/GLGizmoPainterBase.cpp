@@ -217,11 +217,16 @@ std::vector<Transform3d> GLGizmoPainterBase::mesh_trafo_matrices() const
 
 bool GLGizmoPainterBase::render_follows_cursor() const
 {
-    // The brush is drawn only where the cursor meets the model. update_raycast_cache() keeps the
-    // answer for render_cursor().
+    // The brush is drawn only where the cursor meets the model.
+    return is_on_model(m_parent.get_local_mouse_position());
+}
+
+bool GLGizmoPainterBase::is_on_model(const Vec2d& mouse_position) const
+{
+    // update_raycast_cache() keeps the answer for render_cursor().
     if (m_c->selection_info() == nullptr || m_c->selection_info()->model_object() == nullptr)
         return false;
-    update_raycast_cache(m_parent.get_local_mouse_position(), wxGetApp().plater()->get_camera(), mesh_trafo_matrices());
+    update_raycast_cache(mouse_position, wxGetApp().plater()->get_camera(), mesh_trafo_matrices());
     return m_rr.mesh_id != -1;
 }
 
@@ -1167,6 +1172,11 @@ bool GLGizmoPainterBase::on_mouse(const wxMouseEvent &mouse_event)
     Vec2i32 mouse_coord(mouse_event.GetX(), mouse_event.GetY());
     Vec2d mouse_pos = mouse_coord.cast<double>();
 
+    // The brush circle or sphere shows where a stroke lands, and the system cursor would cover it.
+    const bool brush_drawn = m_tool_type == ToolType::BRUSH && is_on_model(mouse_pos) &&
+        (m_cursor_type == TriangleSelector::CursorType::CIRCLE || m_cursor_type == TriangleSelector::CursorType::SPHERE);
+    m_parent.set_cursor(brush_drawn ? GLCanvas3D::Hidden : GLCanvas3D::Standard);
+
     if (mouse_event.Moving()) {
         // No button is down, yet a stroke is still open: its release went elsewhere, as a paint drag does not
         // capture the mouse. End the stroke as that release would have.
@@ -1339,6 +1349,7 @@ void GLGizmoPainterBase::on_set_state()
     }
     if (m_state == Off && m_old_state != Off) { // the gizmo was just turned Off
         m_parent.enable_picking(true);
+        m_parent.set_cursor(GLCanvas3D::Standard);
         // we are actually shutting down
         on_shutdown();
         m_old_mo_id = -1;
