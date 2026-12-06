@@ -27,6 +27,7 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/ClipperUtils.hpp"
+#include "libslic3r/ExtrusionEntity.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "libslic3r/GCodeReader.hpp"
 #include "libslic3r/GCode/ToolOrdering.hpp"
@@ -1595,4 +1596,38 @@ TEST_CASE("The travel to the Type 1 tower keeps the axis the filament change G-c
         const double off_line = std::abs(cross2(to_side, Vec2d(first - change.head))) / to_side.norm();
         CHECK(off_line < 1.);
     }
+}
+
+TEST_CASE("The prime tower's lines are sized for the nozzles that print it, not for an idle tool's", "[WipeTower][Regression]")
+{
+    const std::string tower_type = GENERATE("type1", "type2");
+    // Tools 1 and 2 carry 0.4 mm nozzles and print the two cubes; tool 3, idle, carries a 0.2 mm one.
+    DynamicPrintConfig config = tower_estimate_config("rectangle", 3);
+    config.set_deserialize_strict({ { "wipe_tower_type",           tower_type },
+                                    { "nozzle_diameter",           "0.4,0.4,0.2" },
+                                    { "printer_extruder_id",       "1,2,3" },
+                                    { "printer_extruder_variant",  "Direct Drive Standard,Direct Drive Standard,Direct Drive Standard" },
+                                    { "extruder_printable_height", "0,0,0" },
+                                    { "wipe_tower_x",              "120" },
+                                    { "wipe_tower_y",              "120" } });
+    size_flush_to_nozzles(config);
+    const std::vector<std::vector<ConfigBase::SetDeserializeItem>> overrides = { {}, { { "extruder", "2" } } };
+    Print print;
+    Model model;
+    init_print({ cube(20), cube(20) }, print, model, config, &overrides);
+    GCodeProcessorResult result;
+    Slic3r::Test::gcode(print, &result);
+
+    // Above the first layer, which the tower's brim and first-layer flow widen.
+    const double first_layer_z = print.config().initial_layer_print_height.value;
+    size_t lines_for_04 = 0, lines_for_02 = 0;
+    for (const GCodeProcessorResult::MoveVertex &move : result.moves) {
+        if (move.type != EMoveType::Extrude || move.extrusion_role != erWipeTower || move.position.z() < first_layer_z + EPSILON)
+            continue;
+        lines_for_04 += std::abs(move.width - 0.4f * 1.25f) < 0.02f;
+        lines_for_02 += std::abs(move.width - 0.2f * 1.25f) < 0.02f;
+    }
+    INFO("tower type " << tower_type);
+    CHECK(lines_for_04 > 0);
+    CHECK(lines_for_02 == 0);
 }
