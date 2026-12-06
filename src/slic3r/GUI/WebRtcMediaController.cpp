@@ -138,12 +138,16 @@ void WebRtcMediaController::teardown(bool notify)
     m_cond.notify_all();
     std::unique_ptr<ICameraSignalingChannel> signaling;
     std::shared_ptr<rtc::PeerConnection> peer_connection;
+    // Released outside m_mutex: a data channel's destructor takes its callback lock, which
+    // the channel's onOpen holds while it waits for m_mutex.
+    std::shared_ptr<rtc::DataChannel> data_channel;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         signaling = std::move(m_signaling);
         peer_connection = std::move(m_peer_connection);
-        m_data_channel.reset();
+        data_channel = std::move(m_data_channel);
     }
+    data_channel.reset();
     if (signaling)
         signaling->close();
     if (peer_connection)
@@ -173,7 +177,14 @@ wxSize WebRtcMediaController::GetVideoSize() const
 void WebRtcMediaController::bind_data_channel(const std::shared_ptr<rtc::DataChannel>& dc)
 {
     const std::string label = dc->label();
-    dc->onOpen([label] { BOOST_LOG_TRIVIAL(info) << "WebRTC: data channel '" << label << "' open"; });
+    dc->onOpen([this, label] {
+        BOOST_LOG_TRIVIAL(info) << "WebRTC: data channel '" << label << "' open";
+        // Media flows from here on, so losing the signaling socket must no longer
+        // end the stream; only the peer failing does.
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (m_alive.load() && m_signaling)
+            m_signaling->peer_connected();
+    });
     dc->onClosed([label] { BOOST_LOG_TRIVIAL(info) << "WebRTC: data channel '" << label << "' closed"; });
     dc->onError([label](std::string e) {
         BOOST_LOG_TRIVIAL(warning) << "WebRTC: data channel '" << label << "' error: " << e;
@@ -240,8 +251,12 @@ void WebRtcMediaController::on_ready(std::vector<CameraIceServer> servers)
     peer_connection->onDataChannel([this](std::shared_ptr<rtc::DataChannel> dc) {
         BOOST_LOG_TRIVIAL(info) << "WebRTC: remote opened data channel '" << dc->label() << "'";
         bind_data_channel(dc);
-        std::lock_guard<std::mutex> lock(m_mutex);
-        m_data_channel = std::move(dc);
+        // The one it replaces is released outside m_mutex, as in teardown().
+        std::shared_ptr<rtc::DataChannel> replaced;
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            replaced = std::exchange(m_data_channel, std::move(dc));
+        }
     });
 
     rtc::DataChannelInit init;
@@ -258,13 +273,15 @@ void WebRtcMediaController::on_ready(std::vector<CameraIceServer> servers)
     // no RTP video track or application-level framing is required.
 
     std::shared_ptr<rtc::PeerConnection> peer_for_description;
+    // The data channel this replaces is released outside m_mutex, as in teardown().
+    std::shared_ptr<rtc::DataChannel> replaced;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         if (!m_alive.load())
             return;
         m_peer_connection = std::move(peer_connection);
         peer_for_description = m_peer_connection;
-        m_data_channel = std::move(data_channel);
+        replaced = std::exchange(m_data_channel, std::move(data_channel));
     }
     if (peer_for_description)
         peer_for_description->setLocalDescription();
@@ -336,6 +353,8 @@ void WebRtcMediaController::on_unavailable(CameraUnavailableReason reason, std::
         code = Status::UNAVAILABLE_DISABLED;
     else if (reason == CameraUnavailableReason::Closed)
         code = Status::SIGNALING_CLOSED;
+    else if (reason == CameraUnavailableReason::SignInRefused)
+        code = Status::UNAVAILABLE_SIGN_IN_REFUSED;
     report({Status::Failed, code});
 }
 
