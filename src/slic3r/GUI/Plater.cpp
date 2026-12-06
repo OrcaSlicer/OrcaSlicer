@@ -23179,9 +23179,9 @@ void Plater::arrange()
     if (config.min_skirt_length != 0. &&
         config.skirt_type == SkirtType::stPerObject &&
         config.print_sequence == PrintSequence::ByObject) {
-        wxMessageBox(_u8L("Arrange is not available when printing by object with a per-object skirt and Skirt minimum extrusion length is not zero.\n"
-                          "Please set Skirt minimum extrusion length to zero or change the print sequence or skirt type to use Arrange."),
-                     _u8L("Arrange"),
+        wxMessageBox(_L("Arrange is not available when printing by object with a per-object skirt and Skirt minimum extrusion length is not zero.\n"
+                        "Please set Skirt minimum extrusion length to zero or change the print sequence or skirt type to use Arrange."),
+                     _L("Arrange"),
                      wxOK | wxICON_EXCLAMATION);
         return;
     }
