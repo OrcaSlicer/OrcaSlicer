@@ -4,7 +4,9 @@
 #include "libslic3r/TriangleMesh.hpp"
 #include "libslic3r/GCodeReader.hpp"
 #include "libslic3r/Config.hpp"
+#include "libslic3r/Model.hpp"
 #include "libslic3r/Print.hpp"
+#include "libslic3r/PrintBase.hpp"
 
 #include <algorithm>
 #include <cstdlib>
@@ -13,12 +15,16 @@
 #include "libslic3r/PrintConfig.hpp"
 #include <initializer_list>
 #include "libslic3r/Point.hpp"
+#include <cstddef>
 #include <fstream>
+#include <functional>
 #include <ios>
 #include <iterator>
 #include <set>
+#include <sstream>
 #include <string>
 
+#include <boost/algorithm/string/predicate.hpp>
 #include <boost/filesystem.hpp>
 #include <libslic3r/ModelArrange.hpp>
 #include <unordered_map>
@@ -499,6 +505,81 @@ std::vector<std::string> role_sequence(const std::string &gcode, const std::vect
             }
     });
     return seq;
+}
+
+void add_modifiers(ModelObject &object, const std::vector<ModifierBox> &modifiers)
+{
+    for (const ModifierBox &box : modifiers) {
+        TriangleMesh mesh = make_cube(box.x1 - box.x0, 30., box.z1 - box.z0);
+        mesh.translate(float(box.x0), -5.f, float(box.z0));
+        object.add_volume(std::move(mesh), ModelVolumeType::PARAMETER_MODIFIER, false)->config.apply(box.config);
+    }
+}
+
+void apply_parts_with_modifiers(Print &print, Model &model, const DynamicPrintConfig &config, const std::vector<DynamicPrintConfig> &part_configs,
+                                const std::vector<ModifierBox> &modifiers, const std::function<void(ModelObject&)> &edit)
+{
+    init_print({ make_cube(20., 20., 2.) }, print, model, config, nullptr, false);
+    ModelObject *object = model.objects.front();
+    for (size_t i = 0; i < part_configs.size(); ++ i) {
+        ModelVolume *part = object->volumes.front();
+        if (i > 0) {
+            TriangleMesh mesh = make_cube(20., 20., 2.);
+            mesh.translate(float(20. * double(i)), 0.f, 0.f);
+            part = object->add_volume(std::move(mesh), ModelVolumeType::MODEL_PART, false);
+        }
+        part->config.apply(part_configs[i]);
+    }
+    add_modifiers(*object, modifiers);
+    if (edit)
+        edit(*object);
+    print.apply(model, config);
+}
+
+Print &slice_parts_with_modifiers(Print &print, Model &model, const DynamicPrintConfig &config, const std::vector<DynamicPrintConfig> &part_configs,
+                                  const std::vector<ModifierBox> &modifiers, const std::function<void(ModelObject&)> &edit)
+{
+    apply_parts_with_modifiers(print, model, config, part_configs, modifiers, edit);
+    print.process();
+    return print;
+}
+
+std::string step_warnings(const Print &print, PrintObjectStep step)
+{
+    std::string text;
+    for (const auto &warning : print.objects().front()->step_state_with_warnings(step).warnings)
+        text += warning.message;
+    return text;
+}
+
+std::vector<int> taper_bases(const Print &print)
+{
+    const PrintObject &object = *print.objects().front();
+    std::vector<int>   out;
+    for (size_t i = 0; i < object.num_printing_regions(); ++ i)
+        if (const int base = object.printing_region(i).taper_key().wall_base; base >= 0)
+            out.emplace_back(base);
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+std::vector<std::string> gcode_commands(const std::string &gcode)
+{
+    std::vector<std::string> out;
+    std::istringstream       in(gcode);
+    std::string              line;
+    while (std::getline(in, line))
+        if (! line.empty() && (line.front() != ';' || boost::starts_with(line, ";TYPE:") || boost::starts_with(line, "; FEATURE:")))
+            out.push_back(line);
+    return out;
+}
+
+std::string first_difference(const std::vector<std::string> &a, const std::vector<std::string> &b)
+{
+    for (size_t i = 0; i < std::min(a.size(), b.size()); ++ i)
+        if (a[i] != b[i])
+            return "command " + std::to_string(i) + ": " + a[i] + " | " + b[i];
+    return a.size() == b.size() ? std::string() : "lengths " + std::to_string(a.size()) + " | " + std::to_string(b.size());
 }
 
 } } // namespace Slic3r::Test
