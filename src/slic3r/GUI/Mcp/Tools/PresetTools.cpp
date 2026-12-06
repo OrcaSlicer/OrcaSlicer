@@ -767,10 +767,12 @@ NozzlePicks nozzle_picks(std::vector<std::pair<std::string, std::string>>& value
             throw invalid_value(v->first, v->second);
         }
         if (v->first == "nozzle_diameter") {
-            const auto* variant = printer.option<ConfigOptionString>("printer_variant");
-            picks.variant       = nozzle_diameter_variant(scratch.option<ConfigOptionFloats>(v->first)->values,
-                                                          wxGetApp().preset_bundle->printers.diameters_of_selected_printer(),
-                                                          variant != nullptr ? variant->value : std::string());
+            // The variant the preset stands for in the sidebar, its unsaved changes included
+            // (PresetBundle::printer_preset_variant()): picking that one switches nothing there either.
+            PresetCollection& printers = wxGetApp().preset_bundle->printers;
+            picks.variant              = nozzle_diameter_variant(scratch.option<ConfigOptionFloats>(v->first)->values,
+                                                                 printers.diameters_of_selected_printer(),
+                                                                 PresetBundle::printer_preset_variant(printers.get_edited_preset()));
             v                   = picks.variant.empty() ? std::next(v) : values.erase(v);
             continue;
         }
@@ -780,7 +782,8 @@ NozzlePicks nozzle_picks(std::vector<std::pair<std::string, std::string>>& value
     }
     const Preset* target = nullptr;
     if (!picks.variant.empty()) {
-        target = wxGetApp().preset_bundle->get_similar_printer_preset({}, picks.variant);
+        // The preset the pick in the sidebar selects (Sidebar::pick_nozzle_variant()).
+        target = wxGetApp().preset_bundle->get_printer_preset_of_variant(picks.variant);
         if (target == nullptr)
             throw ToolFailure("The printer has no preset of the nozzle variant " + picks.variant);
         picks.preset = target->name;
