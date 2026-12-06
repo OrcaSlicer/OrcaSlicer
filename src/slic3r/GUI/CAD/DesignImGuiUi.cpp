@@ -436,11 +436,13 @@ void DesignRibbonOverlay::render(ImGuiWrapper& imgui, float scale, float inset_l
                     if (as_menu_item) {
                         if (tex) { ImGui::Image(tex, ImVec2(16.f * em, 16.f * em)); ImGui::SameLine(); }
                         clicked = ImGui::MenuItem(label.c_str());
+                        wxGetApp().imgui()->record_named_item(label);   // named for automation, as the wx button was
                     } else if (tex) {   // icon over a short label, the way FreeCAD / Onshape lay a toolbar out
                         const float isz = 32.f * em;
                         ImGui::BeginGroup();
                         ImGui::PushID(v.id);
                         clicked = ImGui::ImageButton(tex, ImVec2(isz, isz));
+                        wxGetApp().imgui()->record_named_item(label);   // an icon has no text: automation finds the button by this
                         ImGui::PopID();
                         const float bw  = isz + 2.f * ImGui::GetStyle().FramePadding.x;
                         const std::string txt = fit_label(label, bw + 34.f * em);
@@ -543,6 +545,7 @@ void DesignTopBar::render(ImGuiWrapper& imgui, float scale, float inset_left)
         const bool clicked = flat([&] {
             return tex ? ImGui::ImageButton(tex, ImVec2(isz, isz)) : ImGui::Button(fit_label(label, 6.f * isz).c_str(), ImVec2(0.f, btn_h));
         });
+        wxGetApp().imgui()->record_named_item(label);
         if (!usable) { ImGui::PopStyleVar(); ImGui::PopItemFlag(); }
         return clicked && usable;
     };
@@ -640,6 +643,7 @@ void DesignTopBar::render(ImGuiWrapper& imgui, float scale, float inset_left)
                         }
                         if (const ImTextureID tex = ribbon_icon_texture(*v)) { ImGui::Image(tex, ImVec2(16.f * em, 16.f * em)); ImGui::SameLine(); }
                         const bool clicked = ImGui::MenuItem(tr_verb(*v).c_str());
+                        wxGetApp().imgui()->record_named_item(tr_verb(*v));
                         if (!vok) { ImGui::PopStyleVar(); ImGui::PopItemFlag(); }
                         if (clicked && vok) {
                             if (save_last) save_last(g.name, v->id);

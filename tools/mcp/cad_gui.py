@@ -33,6 +33,8 @@ ATLAS = os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir, os.p
 
 # The 3D canvas by its window name, which every platform lists; only Windows gives it as its label too.
 CANVAS = {"name": "OrcaSceneCanvas"}
+# A wx button's label, where the same tool's ImGui item is named otherwise.
+IMGUI_NAMES = {"Fix point (anchor in place)": "Fix point"}
 NEW_DESIGN = "New Design — clear the feature tree"
 
 # The Design view's switches as a new data folder and a newly started app have them, under view_set's names: the
@@ -557,7 +559,32 @@ class CadGui:
         target = {"label": label}
         if within is not None:
             target["within"] = within
-        return self.client.call("widget_click", target=target)
+        try:
+            return self.client.call("widget_click", target=target)
+        except orca_mcp.McpError as e:
+            # The Design ribbon, top bar and sidebar are ImGui items, named by their own label, not wx widgets.
+            if within is not None or "Nothing matches" not in str(e):
+                raise
+        return self._click_imgui(IMGUI_NAMES.get(label, label))
+
+    def _click_imgui(self, name):
+        """Click the ImGui item named `name`. A ribbon group's other tools are in the list its arrow opens, which
+        names them only while it is open, so the arrows are opened one at a time until the item is there."""
+        try:
+            return self.client.call("widget_click", target={"imgui": name})
+        except orca_mcp.McpError as e:
+            if "No ImGui item matches" not in str(e):
+                raise
+        for arrow in [w for w in self.widgets() if w.kind == "imgui" and w.name == "dd" and w.rect]:
+            self.client.call("widget_click", target=arrow.ref)
+            self.settle()
+            try:
+                return self.client.call("widget_click", target={"imgui": name})
+            except orca_mcp.McpError as e:
+                if "No ImGui item matches" not in str(e):
+                    raise
+                self.keys("Escape", target=CANVAS)
+        raise RuntimeError(f"no ImGui item or ribbon list names {name!r}")
 
     def fill(self, target, value, submit=True):
         """Give the widget `target` names (a widget_list locator) `value` with widget_set_value,
@@ -577,6 +604,14 @@ class CadGui:
     def _answer(self, reply, title, button="yes"):
         """When `reply` is a call held by the dialog titled `title`, answer it and finish the call."""
         if reply.get("status") != "blocked_by_dialog":
+            if "clicked" in reply and "at" in reply:
+                # An ImGui button's click answers before the app has run it, so its dialog is not held by the
+                # call: wait for the dialog the click opens, and answer it when it is the one asked about.
+                shown = until(lambda: next((w for w in self.client.call("window_list").get("items", [])
+                                            if w.get("modal") and w.get("title") == title), None), timeout=3)
+                if shown is not None:
+                    self.client.call("dialog_answer", button=button, dialog={"title": title})
+                    self.settle()
             return reply
         self.client.call("dialog_answer", button=button, dialog={"title": title})
         return self.client.await_job(reply, timeout=60)
@@ -621,7 +656,7 @@ class CadGui:
         self.new_design()
         self._open_sketch()
         ws = self.widgets()
-        cancel = next((w for w in ws if w.kind == "button" and w.label == "Cancel" and w.rect), None)
+        cancel = next((w for w in ws if w.kind in ("button", "imgui") and w.label == "Cancel" and w.rect), None)   # an ImGui ribbon button is an imgui item
         if cancel is None:
             raise RuntimeError("the sketch ribbon shows no Cancel button")
         cx, _, cw, _ = self._canvas(ws).rect
@@ -674,10 +709,19 @@ class CadGui:
     def new_design(self):
         """Clear the feature tree with New Design, confirming when it asks. The ImGui ribbon has no widget of that label,
         so the command runs it, as the ribbon's button does."""
-        self._answer(self.cad("design_new"), "New Design")
+        self._answer(self.cad("design_new", discard_changes=True), "New Design")
         features = self.cad("design_describe")["features"]
         if features:
             raise RuntimeError(f"New Design left {len(features)} feature(s)")
+
+    def _drop_origin_reference(self):
+        """A person's sketch opens holding the origin as a construction point (entity 0), which the interface adds to
+        pick for Fix and Coincident. The tests index the entities they draw from 0, so it is deleted at once, as a
+        person could; what it adds to a sketch (the origin as a pick target) is not what they assert."""
+        sk = self.sketch()
+        ents = sk.get("entities", [])
+        if len(ents) == 1 and ents[0].get("type") == "point" and ents[0].get("construction"):
+            self.cad("sketch_delete", entities=[0])
 
     def _sketch_ok(self):
         return self._sketch_or_none() is not None
@@ -696,6 +740,7 @@ class CadGui:
             self.gesture(x=round(w / 2 + k * step), y=round(h / 2 + k * step))
             self.settle()
             if self._sketch_ok():
+                self._drop_origin_reference()
                 return
         raise RuntimeError("no sketch opened: no click along the XY plane's diagonal picked it")
 
@@ -727,7 +772,11 @@ class CadGui:
 
     def cancel(self):
         """Leave the open sketch with the ribbon's Cancel, discarding what it holds."""
-        self._answer(self.press("Cancel"), "Discard sketch")
+        # The ribbon's Cancel first drops the armed tool and then, pressed again, leaves the sketch.
+        for _ in range(3):
+            self._answer(self.press("Cancel"), "Discard sketch")
+            if until(lambda: self._sketch_or_none() is None, timeout=2):
+                return
         if not until(lambda: self._sketch_or_none() is None):
             raise RuntimeError("the sketch is still open after Cancel")
 
