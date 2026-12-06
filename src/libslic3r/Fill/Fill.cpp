@@ -3,6 +3,7 @@
 #include <regex>
 #include <cstdlib>
 #include <cmath>
+#include <cstdint>
 #include <iterator>
 #include <math.h>
 #include <set>
@@ -53,6 +54,21 @@ namespace Slic3r::FillAdaptive { struct Octree; }
 namespace Slic3r::FillLightning { class Generator; }
 
 namespace Slic3r {
+
+static void tag_wave_overhang_floor_recursive(ExtrusionEntity *ent, int8_t distance)
+{
+    if (!ent) return;
+    auto stamp = [distance](ExtrusionPath &p) {
+        p.wave_overhang_floor = true;
+        p.wave_overhang_floor_distance = distance;
+    };
+    if (auto *path = dynamic_cast<ExtrusionPath*>(ent))         stamp(*path);
+    else if (auto *loop = dynamic_cast<ExtrusionLoop*>(ent))    { for (ExtrusionPath &p : loop->paths) stamp(p); }
+    else if (auto *mp = dynamic_cast<ExtrusionMultiPath*>(ent)) { for (ExtrusionPath &p : mp->paths) stamp(p); }
+    else if (auto *coll = dynamic_cast<ExtrusionEntityCollection*>(ent))
+        for (ExtrusionEntity *child : coll->entities)
+            tag_wave_overhang_floor_recursive(child, distance);
+}
 
 // Calculate infill rotation angle (in radians) for a given layer from a rotation template.
 // Grammar subset handled (rotation only):
@@ -331,6 +347,8 @@ struct SurfaceFillParams
 
     // Orca: forced print order of surface fill loops/fragments for center-based patterns.
     SurfaceFillOrder fill_order = SurfaceFillOrder::Default;
+    bool wave_overhang_floor = false;
+    int8_t wave_overhang_floor_distance = 0;
 
 	bool operator<(const SurfaceFillParams &rhs) const {
 #define RETURN_COMPARE_NON_EQUAL(KEY) if (this->KEY < rhs.KEY) return true; if (this->KEY > rhs.KEY) return false;
@@ -376,6 +394,8 @@ struct SurfaceFillParams
         RETURN_COMPARE_NON_EQUAL(center_of_surface_pattern);
         RETURN_COMPARE_NON_EQUAL(separated_infills);
 		RETURN_COMPARE_NON_EQUAL_TYPED(unsigned, fill_order);
+		RETURN_COMPARE_NON_EQUAL_TYPED(unsigned, wave_overhang_floor);
+		RETURN_COMPARE_NON_EQUAL_TYPED(int, wave_overhang_floor_distance);
 
 		return false;
 	}
@@ -412,7 +432,9 @@ struct SurfaceFillParams
                 this->adaptive_infill_interior_density   == rhs.adaptive_infill_interior_density   &&
                 this->adaptive_infill_gradient  == rhs.adaptive_infill_gradient  &&
                 this->smooth_factor           == rhs.smooth_factor           &&
-                this->fill_order              == rhs.fill_order;
+                this->fill_order              == rhs.fill_order &&
+                this->wave_overhang_floor     == rhs.wave_overhang_floor &&
+                this->wave_overhang_floor_distance == rhs.wave_overhang_floor_distance;
 	}
 };
 
@@ -986,6 +1008,33 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
                     } else if (surface.is_solid_infill()) {
                         params.pattern = region_config.internal_solid_infill_pattern.value;
                         params.density = 100.f;
+                        if (region_config.wave_overhangs.value
+                            && region_config.wave_overhang_floor_use_hilbert.value
+                            && !layer.wave_overhang_shadow_polygons.empty()) {
+                            const int floor_layers = std::max(0, region_config.wave_overhang_floor_layers.value);
+                            const int hilbert_layers_cfg = std::max(0, region_config.wave_overhang_floor_hilbert_layers.value);
+                            const int hilbert_cap = hilbert_layers_cfg > 0 ? std::min(hilbert_layers_cfg, floor_layers) : floor_layers;
+                            if (hilbert_cap > 0) {
+                                int k = -1;
+                                const Layer *cur = &layer;
+                                for (int d = 1; d <= hilbert_cap; ++d) {
+                                    cur = cur->lower_layer;
+                                    if (!cur) break;
+                                    if (!cur->wave_overhang_floor_polygons.empty()) {
+                                        k = d;
+                                        break;
+                                    }
+                                }
+                                if (k >= 1 && k <= hilbert_cap) {
+                                    if (!intersection(to_polygons(surface), layer.wave_overhang_shadow_polygons).empty()) {
+                                        params.pattern = ipHilbertCurve;
+                                        params.density = float(std::clamp(region_config.wave_overhang_floor_hilbert_density.value, 1, 100));
+                                        params.wave_overhang_floor = true;
+                                        params.wave_overhang_floor_distance = static_cast<int8_t>(std::min(k, 127));
+                                    }
+                                }
+                            }
+                        }
                     } else {
                         if (region_config.top_surface_pattern == ipMonotonic || region_config.top_surface_pattern == ipMonotonicLine)
                             params.pattern = ipMonotonic;
@@ -1096,6 +1145,8 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
                 } else if (params.extrusion_role == erInternalBridgeInfill) {
                     params.role_speed = region_config.get_abs_value_at("internal_bridge_speed", role_extruder_id);
                     params.role_volumetric_flow = region_config.internal_bridge_volumetric_flow.get_at(role_extruder_id);
+                } else if (params.extrusion_role == erWaveBridgeInfill) {
+                    params.role_speed = region_config.wave_overhang_print_speed.value;
                 } else if (params.extrusion_role == erInternalInfill) {
                     params.role_speed = region_config.sparse_infill_speed.get_at(role_extruder_id);
                     params.role_volumetric_flow = region_config.sparse_infill_volumetric_flow.get_at(role_extruder_id);
@@ -1504,6 +1555,8 @@ void Layer::make_fills(const FillAdaptive::RegionOctrees* fill_octrees, FillLigh
         }
 		if (surface_fill.params.pattern == ipGrid)
 			params.can_reverse = false;
+		auto &dst_entities = m_regions[surface_fill.region_id]->fills.entities;
+		const size_t wave_floor_before = dst_entities.size();
 		for (ExPolygon& expoly : surface_fill.expolygons) {
 
             // Orca: Reuse the body box and octree used for bridge anchoring, resetting them for each surface.
@@ -1547,8 +1600,11 @@ void Layer::make_fills(const FillAdaptive::RegionOctrees* fill_octrees, FillLigh
             // make fill
 			f->fill_surface_extrusion(&surface_fill.surface,
 				params,
-				m_regions[surface_fill.region_id]->fills.entities);
+				dst_entities);
 		}
+		if (surface_fill.params.wave_overhang_floor)
+			for (size_t i = wave_floor_before; i < dst_entities.size(); ++i)
+				tag_wave_overhang_floor_recursive(dst_entities[i], surface_fill.params.wave_overhang_floor_distance);
     }
 
     // add thin fill regions
@@ -1728,7 +1784,8 @@ int Layer::choose_ironing_extruder(const PrintRegionConfig &cfg,
                 || (cfg.ironing_type == IroningType::TopmostOnly && is_topmost_layer)));
     if (!gate)
         return -1;
-    return cfg.top_surface_filament_id;
+    // "Default" (0) irons with the filament of the surface below.
+    return cfg.ironing_filament > 0 ? cfg.ironing_filament : cfg.top_surface_filament_id;
 }
 
 // Create ironing extrusions over top surfaces.
@@ -1807,20 +1864,17 @@ void Layer::make_ironing()
 			if (ironing_params.extruder != -1) {
 				//TODO just_infill is currently not used.
 				ironing_params.just_infill 	= false;
-				// ORCA: Get filament-specific overrides if configured, otherwise use process values
-				size_t extruder_idx = ironing_params.extruder - 1;
-				ironing_params.line_spacing = std::max(IRONING_SPACING_MIN, !config.filament_ironing_spacing.is_nil(extruder_idx)
-					? config.filament_ironing_spacing.get_at(extruder_idx)
-					: config.ironing_spacing.value);
-                ironing_params.inset = (!config.filament_ironing_inset.is_nil(extruder_idx)
-					? config.filament_ironing_inset.get_at(extruder_idx)
-					: config.ironing_inset);
-				ironing_params.height = default_layer_height * 0.01 * (!config.filament_ironing_flow.is_nil(extruder_idx)
-					? config.filament_ironing_flow.get_at(extruder_idx)
-					: config.ironing_flow);
-                ironing_params.speed = (!config.filament_ironing_speed.is_nil(extruder_idx)
-                    ? config.filament_ironing_speed.get_at(extruder_idx)
-                    : config.ironing_speed);
+				// ORCA: Get filament-specific overrides if configured, otherwise use process values.
+				// is_nil() indexes unchecked while get_at() clamps to the first value, so an index past the
+				// override vector has to be treated as "not set" - otherwise it reads filament 1's nil.
+				const size_t extruder_idx = ironing_params.extruder - 1;
+				auto filament_override = [extruder_idx](const auto &opt, double process_value) {
+					return extruder_idx < opt.values.size() && ! opt.is_nil(extruder_idx) ? opt.get_at(extruder_idx) : process_value;
+				};
+				ironing_params.line_spacing = std::max(IRONING_SPACING_MIN, filament_override(config.filament_ironing_spacing, config.ironing_spacing.value));
+                ironing_params.inset = filament_override(config.filament_ironing_inset, config.ironing_inset);
+				ironing_params.height = default_layer_height * 0.01 * filament_override(config.filament_ironing_flow, config.ironing_flow);
+                ironing_params.speed = filament_override(config.filament_ironing_speed, config.ironing_speed);
                 const bool top_layer_direction_set = config.top_layer_direction.value >= 0.;
                 const double top_layer_base_angle  = top_layer_direction_set ?
                     Geometry::deg2rad(config.top_layer_direction.value) :

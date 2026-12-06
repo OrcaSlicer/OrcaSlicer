@@ -681,6 +681,17 @@ Option ConfigOptionsGroup::get_option(const std::string& opt_key, int opt_index 
         std::cerr << "No " << opt_key << " in ConfigOptionsGroup config.\n";
     }
 
+    const ConfigOptionDef *def = m_config->def()->get(opt_key);
+    if (def == nullptr) {
+        static thread_local ConfigOptionDef missing_def;
+        missing_def = ConfigOptionDef();
+        missing_def.type = coNone;
+        missing_def.label = opt_key;
+        std::cerr << "Unknown option key in ConfigOptionsGroup: " << opt_key << "\n";
+        std::string opt_id = opt_index == -1 ? opt_key : opt_key + "#" + std::to_string(opt_index);
+        return Option(missing_def, opt_id);
+    }
+
     std::string opt_id = opt_index == -1 ? opt_key : opt_key + "#" + std::to_string(opt_index);
     std::pair<std::string, int> pair(opt_key, opt_index);
     m_opt_map.emplace(opt_id, pair);
@@ -688,7 +699,7 @@ Option ConfigOptionsGroup::get_option(const std::string& opt_key, int opt_index 
     if (m_use_custom_ctrl) // fill group and category values just for options from Settings Tab
         wxGetApp().sidebar().settings_index().add_key(opt_id, static_cast<Preset::Type>(this->config_type()), title, this->config_category(), this->icon);
 
-    return Option(*m_config->def()->get(opt_key), opt_id);
+    return Option(*def, opt_id);
 }
 
 void ConfigOptionsGroup::on_change_OG(const t_config_option_key& opt_id, const boost::any& value)
@@ -888,6 +899,14 @@ void ConfigOptionsGroup::reload_config()
         // index in the vector option, zero for scalars
         int opt_index                 = kvp.second.second;
         const ConfigOptionDef& option = m_options.at(opt_id).opt;
+        if (!m_config->has(opt_key)) {
+            const ConfigOptionDef *def = m_config->def()->get(opt_key);
+            if (def != nullptr && def->default_value.get() != nullptr) {
+                auto &cfg = const_cast<DynamicPrintConfig &>(*m_config);
+                cfg.set_key_value(opt_key, def->default_value->clone());
+            } else
+                continue;
+        }
         this->set_value(opt_id, config_value(opt_key, opt_index, option.gui_flags == "serialized"));
     }
 }
@@ -1079,6 +1098,11 @@ boost::any ConfigOptionsGroup::get_config_value(const DynamicPrintConfig& config
     boost::any ret;
     wxString text_value        = wxString("");
     const ConfigOptionDef* opt = config.def()->get(opt_key);
+    if (opt == nullptr)
+        return ret;
+    const ConfigOption *config_opt = config.option(opt_key);
+    if (config_opt == nullptr)
+        return ret;
 
     if (opt->nullable) {
         switch (opt->type) {
@@ -1118,7 +1142,7 @@ boost::any ConfigOptionsGroup::get_config_value(const DynamicPrintConfig& config
 
     switch (opt->type) {
     case coFloatOrPercent: {
-        const auto& value = *config.option<ConfigOptionFloatOrPercent>(opt_key);
+        const auto& value = *static_cast<const ConfigOptionFloatOrPercent *>(config_opt);
 
         text_value = double_to_string(value.value);
         if (value.percent)
@@ -1236,6 +1260,11 @@ boost::any ConfigOptionsGroup::get_config_value2(const DynamicPrintConfig& confi
 
     boost::any ret;
     const ConfigOptionDef* opt = config.def()->get(opt_key);
+    if (opt == nullptr)
+        return ret;
+    const ConfigOption *config_opt = config.option(opt_key);
+    if (config_opt == nullptr)
+        return ret;
 
     if (opt->nullable) {
         switch (opt->type) {
@@ -1271,7 +1300,7 @@ boost::any ConfigOptionsGroup::get_config_value2(const DynamicPrintConfig& confi
 
     switch (opt->type) {
     case coFloatOrPercent: {
-        const auto& value = *config.option<ConfigOptionFloatOrPercent>(opt_key);
+        const auto& value = *static_cast<const ConfigOptionFloatOrPercent *>(config_opt);
 
         wxString text_value = double_to_string(value.value);
         if (value.percent)

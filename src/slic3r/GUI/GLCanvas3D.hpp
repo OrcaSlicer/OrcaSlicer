@@ -1532,6 +1532,8 @@ public:
         BoundingBoxf m_bb;
         // BBS: add partplate logic
         int m_plate_idx = -1;
+        // Independent prime towers: group id stored in independent_wipe_tower_x/y at this index (-1 = shared tower).
+        int m_independent_group = -1;
         friend class GLCanvas3D;
 
     public:

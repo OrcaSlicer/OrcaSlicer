@@ -690,6 +690,24 @@ enum PrimeVolumeMode {
     pvmFast
 };
 
+// Orca: wave-overhang ring spacing mode.
+enum WaveOverhangSpacingMode {
+    wosmUniform,
+    wosmProgressive
+};
+
+// Orca: wave-overhang inter-ring seam direction mode.
+enum WaveOverhangSeamMode {
+    woseAlternating,
+    woseAligned,
+    woseRandom
+};
+
+enum class WaveOverhangPattern : int {
+    Monotonic,
+    ZigZag,
+    Smart
+};
 extern std::string get_extruder_variant_string(ExtruderType extruder_type, NozzleVolumeType nozzle_volume_type);
 
 // The variant index a value is taken from: in a variant list paired with its 1-based extruder or
@@ -864,6 +882,9 @@ CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(PowerLossRecoveryMode)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(ArcFittingMode)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SurfaceFillOrder)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(InfillStrategy)
+CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(WaveOverhangSpacingMode)
+CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(WaveOverhangSeamMode)
+CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(WaveOverhangPattern)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(AdaptiveInfillMode)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(AdaptiveInfillGradient)
 
@@ -1372,6 +1393,9 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionFloat,               support_interface_spacing))
     ((ConfigOptionFloatsNullable,      support_interface_speed))
     ((ConfigOptionFloatsOrPercentsNullable, support_interface_volumetric_flow))
+    // Orca fork: clamp the speed of object extrusions printed over (or near) support interface layers.
+    ((ConfigOptionFloatOrPercent,      slow_down_over_support_interface))
+    ((ConfigOptionFloat,               slow_down_over_support_interface_distance))
     ((ConfigOptionEnum<SupportMaterialPattern>, support_base_pattern))
     ((ConfigOptionEnum<SupportMaterialInterfacePattern>, support_interface_pattern))
     // Spacing between support material lines (the hatching distance).
@@ -1405,6 +1429,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionEnum<InfillPattern>, support_ironing_pattern))
     ((ConfigOptionPercent,             support_ironing_flow))
     ((ConfigOptionFloat,               support_ironing_spacing))
+    ((ConfigOptionInt,                 support_ironing_filament))
     ((ConfigOptionFloat,               xy_hole_compensation))
     ((ConfigOptionFloat,               xy_contour_compensation))
     ((ConfigOptionBool,                flush_into_objects))
@@ -1577,6 +1602,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     // Ironing options
     ((ConfigOptionEnum<IroningType>, ironing_type))
     ((ConfigOptionEnum<InfillPattern>, ironing_pattern))
+    ((ConfigOptionInt, ironing_filament))
     ((ConfigOptionPercent, ironing_flow))
     ((ConfigOptionFloat, ironing_spacing))
     ((ConfigOptionFloat, ironing_inset))
@@ -1654,6 +1680,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     // Orca
     ((ConfigOptionBool,                 make_overhang_printable))
     ((ConfigOptionBool,                 extra_perimeters_on_overhangs))
+    // Orca: Wave Overhangs
     ((ConfigOptionBoolsNullable,        slowdown_for_curled_perimeters))
     ((ConfigOptionBool,                 hole_to_polyhole))
     ((ConfigOptionFloatOrPercent,       hole_to_polyhole_threshold))
@@ -1696,6 +1723,45 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionBool, zaa_dont_alternate_fill_direction))
     ((ConfigOptionFloat, zaa_min_z))
     ((ConfigOptionFloat, zaa_minimize_perimeter_height))
+    // Orca: Wave Overhangs (dennisklappe, full port)
+    ((ConfigOptionBool,                 wave_overhangs))
+    ((ConfigOptionBool,                 wave_overhangs_instead_of_bridges))
+    ((ConfigOptionInt,                  wave_overhang_outer_perimeters))
+    ((ConfigOptionFloat,                wave_overhang_perimeter_overlap))
+    ((ConfigOptionFloat,                wave_overhang_minimum_width))
+    ((ConfigOptionEnum<WaveOverhangPattern>, wave_overhang_pattern))
+    ((ConfigOptionFloat,                wave_overhang_line_spacing))
+    ((ConfigOptionFloat,                wave_overhang_flow_mm3_per_mm))
+    ((ConfigOptionFloat,                wave_overhang_print_speed))
+    ((ConfigOptionFloat,                wave_overhang_perimeter_speed))
+    ((ConfigOptionFloat,                wave_overhang_travel_speed))
+    ((ConfigOptionInt,                  wave_overhang_fan_speed))
+    ((ConfigOptionInt,                  wave_overhang_aux_fan_speed))
+    ((ConfigOptionInt,                  wave_overhang_floor_layers))
+    ((ConfigOptionBool,                 wave_overhang_floor_use_hilbert))
+    ((ConfigOptionInt,                  wave_overhang_floor_hilbert_layers))
+    ((ConfigOptionInt,                  wave_overhang_floor_hilbert_density))
+    ((ConfigOptionFloat,                wave_overhang_floor_print_speed))
+    ((ConfigOptionFloat,                wave_overhang_floor_perimeter_speed))
+    ((ConfigOptionInt,                  wave_overhang_floor_speed_ramp))
+    ((ConfigOptionInt,                  wave_overhang_floor_fan_speed))
+    ((ConfigOptionInt,                  wave_overhang_floor_aux_fan_speed))
+    ((ConfigOptionInt,                  wave_overhang_nozzle_temp))
+    ((ConfigOptionFloat,                wave_overhang_min_wave_time))
+    ((ConfigOptionFloat,                wave_overhang_min_layer_time))
+    ((ConfigOptionFloat,                wave_overhang_min_angle))
+    ((ConfigOptionEnum<WaveOverhangSpacingMode>, wave_overhang_spacing_mode))
+    ((ConfigOptionEnum<WaveOverhangSeamMode>,    wave_overhang_seam_mode))
+    ((ConfigOptionBool,                 wave_overhang_debug_gcode))
+    ((ConfigOptionFloat,                wave_overhang_min_length))
+    ((ConfigOptionInt,                  wave_overhang_max_iterations))
+    ((ConfigOptionFloat,                wave_overhang_min_new_area))
+    ((ConfigOptionBool,                 wave_overhang_corner_taper_enable))
+    ((ConfigOptionFloat,                wave_overhang_line_spacing_corner))
+    ((ConfigOptionFloat,                wave_overhang_corner_taper_distance))
+    ((ConfigOptionFloat,                wave_overhang_corner_angle_threshold))
+    ((ConfigOptionFloat,                wave_overhang_end_retract_length))
+    ((ConfigOptionBool,                 support_remaining_areas_after_wave_overhangs))
     )
 
 PRINT_CONFIG_CLASS_DEFINE(
@@ -1889,6 +1955,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionString,              toolchange_cyclic_order))
     ((ConfigOptionBool,                toolchange_cyclic_first_layer))
     ((ConfigOptionBool,                wipe_tower_no_sparse_layers))
+    ((ConfigOptionBool,                wipe_tower_use_first_layer_height))
     ((ConfigOptionBool,                wipe_tower_sparse_layers_combination))
     ((ConfigOptionString,              change_filament_gcode))
     ((ConfigOptionString,              change_extrusion_role_gcode))
@@ -2151,13 +2218,23 @@ PRINT_CONFIG_CLASS_DERIVED_DEFINE(
     ((ConfigOptionBool,               enable_mixed_color_sublayer))
     ((ConfigOptionBool,               enable_prime_tower))
     ((ConfigOptionBool,               prime_tower_enable_framework))
+    ((ConfigOptionBool,               prime_tower_multimaterial))
+    ((ConfigOptionBool,               prime_tower_independent))
+    ((ConfigOptionBool,               prime_tower_group_by_material))
+    ((ConfigOptionBool,               prime_tower_independent_full_height))
+    ((ConfigOptionInts,               prime_tower_share_matrix))
     // BBS: change wipe_tower_x and wipe_tower_y data type to floats to add partplate logic
     ((ConfigOptionFloats,             wipe_tower_x))
     ((ConfigOptionFloats,             wipe_tower_y))
+    ((ConfigOptionFloatsNullable,     independent_wipe_tower_x))
+    ((ConfigOptionFloatsNullable,     independent_wipe_tower_y))
     ((ConfigOptionFloat,              prime_tower_width))
     ((ConfigOptionFloat,              wipe_tower_per_color_wipe))
     ((ConfigOptionFloat,              wipe_tower_rotation_angle))
     ((ConfigOptionFloat,              prime_tower_brim_width))
+    ((ConfigOptionFloat,              prime_tower_brim_object_gap))
+    ((ConfigOptionFloat,              prime_tower_brim_flow_ratio))
+    ((ConfigOptionBool,               prime_tower_purge_into_brim))
     ((ConfigOptionPercent,            prime_tower_infill_gap))
     ((ConfigOptionBool,               prime_tower_skip_points))
     ((ConfigOptionBool,               prime_tower_flat_ironing))
@@ -2172,6 +2249,7 @@ PRINT_CONFIG_CLASS_DERIVED_DEFINE(
     ((ConfigOptionFloat,              wipe_tower_cone_angle))
     ((ConfigOptionPercent,            wipe_tower_extra_spacing))
     ((ConfigOptionFloat,              wipe_tower_max_purge_speed))
+    ((ConfigOptionFloat,              prime_tower_acceleration))
     ((ConfigOptionEnum<WipeTowerWallType>,    wipe_tower_wall_type))
     ((ConfigOptionFloat,              wipe_tower_extra_rib_length))
     ((ConfigOptionFloat,              wipe_tower_rib_width))

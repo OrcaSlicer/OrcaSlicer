@@ -1271,6 +1271,22 @@ void TreeSupport::detect_overhangs(bool check_support_necessity/* = false*/)
             m_object->remove_bridges_from_contacts(lower_layer, layer, extrusion_width_scaled, &layer->loverhangs, max_bridge_length, break_bridge);
         }
 
+        if (!layer->wave_overhang_covered_polygons.empty()) {
+            bool wave_support_gate = false;
+            for (size_t ri = 0; ri < m_object->num_printing_regions(); ++ri) {
+                const PrintRegionConfig &rc = m_object->printing_region(ri).config();
+                if (rc.wave_overhangs.value && rc.support_remaining_areas_after_wave_overhangs.value) {
+                    wave_support_gate = true;
+                    break;
+                }
+            }
+            if (wave_support_gate) {
+                layer->loverhangs = diff_ex(layer->loverhangs, layer->wave_overhang_covered_polygons);
+                layer->cantilevers = diff_ex(layer->cantilevers, layer->wave_overhang_covered_polygons);
+                sharp_tail_overhangs = diff_ex(sharp_tail_overhangs, layer->wave_overhang_covered_polygons);
+            }
+        }
+
 		int nDetected = layer->loverhangs.size();
         // enforcers now follow same logic as normal support. See STUDIO-3692
         if (layer_nr < enforcers.size() && lower_layer) {
@@ -1595,7 +1611,8 @@ void TreeSupport::generate_toolpaths()
         // wall of first layer raft
         if (layer_nr == 0) {
             Flow flow = Flow(support_extrusion_width, ts_layer->height, nozzle_diameter);
-            extrusion_entities_append_loops(ts_layer->support_fills.entities, to_polygons(raft_areas1), erSupportMaterial,
+            Polygons raft_loops = to_polygons(raft_areas1);
+            extrusion_entities_append_loops(ts_layer->support_fills.entities, std::move(raft_loops), erSupportMaterial,
                         float(flow.mm3_per_mm()), float(flow.width()), float(flow.height()));
             raft_areas1 = offset_ex(raft_areas1, -flow.scaled_spacing() / 2.);
         }
@@ -1707,8 +1724,7 @@ void TreeSupport::generate_toolpaths()
                             Flow flow = m_raft_layers == 0 ? m_object->print()->brim_flow() : support_flow;
                             ExtrusionRole brim_role = (area_group.type == SupportLayer::RoofType && !area_group.interface_as_base) ?
                                 erSupportMaterialInterface : erSupportMaterial;
-                            make_perimeter_and_inner_brim(ts_layer->support_fills.entities, poly, wall_count, flow,
-                                                          brim_role);
+                            make_perimeter_and_inner_brim(ts_layer->support_fills.entities, poly, wall_count, flow, brim_role);
                             polys = offset_ex(poly, -flow.scaled_spacing());
                         } else if (area_group.type == SupportLayer::Roof1stLayer) {
                             polys = offset_ex(poly, 0.5*support_flow.scaled_width());

@@ -124,7 +124,7 @@ std::map<std::string, std::vector<SimpleSettingData>>  SettingsFactory::OBJECT_C
                     {"support_bottom_z_distance", "",22},{"support_top_z_distance", "",23},{"support_base_pattern", "",24},{"support_base_pattern_spacing", "",25},
                     {"support_interface_top_layers", "",26},{"support_interface_bottom_layers", "",27},{"support_interface_spacing", "",28},{"support_bottom_interface_spacing", "",29},
                     {"support_object_xy_distance", "",30}, {"bridge_no_support", "",31},{"max_bridge_length", "",32},{"support_critical_regions_only", "",33},{"support_remove_small_overhang","",34},
-                    {"support_object_first_layer_gap","",35}
+                    {"support_object_first_layer_gap","",35},{"support_ironing","",36},{"support_ironing_filament","",37}
                     }},
     { L("Speed"), {{"support_speed", "",12}, {"support_interface_speed", "",13},
                    {"support_volumetric_flow", "",12}, {"support_interface_volumetric_flow", "",13}
@@ -135,6 +135,7 @@ std::map<std::string, std::vector<SimpleSettingData>> SettingsFactory::PART_CATE
     {{L("Quality"),
       {{"ironing_type", "", 8},
        {"ironing_flow", "", 9},
+       {"ironing_filament", "", 9},
        {"ironing_spacing", "", 10},
        {"ironing_inset", "", 11},
        {"bridge_flow", "", 11},
@@ -144,7 +145,10 @@ std::map<std::string, std::vector<SimpleSettingData>> SettingsFactory::PART_CATE
        {"zaa_enabled", "", 1},
        {"zaa_minimize_perimeter_height", "", 2},
        {"zaa_dont_alternate_fill_direction", "", 3},
-       {"zaa_min_z", "", 4}}},
+       {"zaa_min_z", "", 4},
+       {"wave_overhangs", "", 1},
+       {"wave_overhang_pattern", "", 2},
+       {"wave_overhang_floor_layers", "", 3}}},
      {L("Strength"),
       {{"wall_loops", "", 1},
        {"top_shell_layers", L("Top solid layers"), 1},
@@ -206,12 +210,13 @@ std::map<std::string, std::vector<SimpleSettingData>> SettingsFactory::PART_CATE
        {"overhang_2_4_speed", "", 8},
        {"overhang_3_4_speed", "", 9},
        {"overhang_4_4_speed", "", 10},
-       {"bridge_speed", "", 11},
-       {"bridge_volumetric_flow", "", 11},
-       {"gap_infill_speed", "", 12},
-       {"gap_infill_volumetric_flow", "", 12},
-       {"internal_bridge_speed", "", 13},
-       {"internal_bridge_volumetric_flow", "", 13}}}};
+       {"wave_overhang_print_speed", "", 11},
+       {"bridge_speed", "", 12},
+       {"bridge_volumetric_flow", "", 12},
+       {"gap_infill_speed", "", 13},
+       {"gap_infill_volumetric_flow", "", 13},
+       {"internal_bridge_speed", "", 14},
+       {"internal_bridge_volumetric_flow", "", 14}}}};
 
 std::vector<std::string> SettingsFactory::get_options(const bool is_part)
 {
