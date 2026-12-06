@@ -635,6 +635,7 @@ private:
 
     std::vector<int> m_columns_width;
     wxSize           m_last_size;
+    wxSize           m_last_client_size;
 };
 
 
