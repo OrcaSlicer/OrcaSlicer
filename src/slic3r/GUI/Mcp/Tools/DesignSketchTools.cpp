@@ -1144,6 +1144,31 @@ json sketch_trim_or_extend(DesignSketchTool& t, const json& params, bool extend)
     return r;
 }
 
+// sketch_split: a Split click at `at`. The line or arc nearest it is cut in two there; the first piece keeps its index and the
+// second is appended.
+json sketch_split(DesignSketchTool& t, const json& params)
+{
+    const Vec2d  at  = point_arg(params, "at");
+    const double tol = params.contains("tolerance") ? number_arg(params, "tolerance") : 0.05;
+    if (!(tol > 0.0)) throw std::runtime_error("tolerance must be > 0");
+    check_sketch_idle(t);
+    const auto where  = json::array({at.x(), at.y()}).dump();
+    int        picked = -1, second = -1;
+    if (!t.split_scripted(at, tol, picked, second)) {
+        const auto& ents = t.entities();
+        if (picked < 0)
+            throw std::runtime_error("no sketch entity within " + json(tol).dump() + " mm of " + where + "; tolerance widens the search");
+        using ET = SketchEntity::Type;
+        if (ents[picked].type != ET::Line && ents[picked].type != ET::Arc)
+            throw std::runtime_error("split works on lines and arcs; " + entity_label(ents, picked) + " is neither");
+        throw std::runtime_error("split: " + where + " is at an end of " + entity_label(ents, picked) + ", where there is nothing to cut");
+    }
+    json r{{"ok", true}, {"entity", picked}, {"second", second},
+           {"geometry", json::array({sketch_entity_to(t.entities()[picked], picked), sketch_entity_to(t.entities()[second], second)})}};
+    r.update(solve_state(t));
+    return r;
+}
+
 // sketch_transform: the Move, Rotate and Scale tools' Confirm, by params.type. sketch_pattern
 // (pattern): the Linear and Polar array tools' Confirm, type linear or circular.
 json sketch_transform(DesignSketchTool& t, const json& params, bool pattern)
@@ -1469,6 +1494,26 @@ json action_sketch_name_dimension(DesignPanel* panel, const json& params)
     return json{{"sketch", params.at("sketch")}, {"index", params.at("index")}, {"name", params.at("name")}};
 }
 
+// sketch_show_dimension_names: the open sketch's dimensions labelled by name or expression, or by value. A view setting.
+json action_sketch_show_dimension_names(DesignPanel* panel, const json& params)
+{
+    DesignCanvas* vp = panel->mcp_viewport();
+    if (vp == nullptr) throw no_design_view();
+    DesignSketchTool& t = vp->mcp_sketch_tool();
+    const bool show    = cad_flag_arg(params, "show", "sketch_show_dimension_names", true);
+    const bool changed = show != t.show_dim_names();
+    t.set_show_dim_names(show);
+    vp->request_repaint();
+    return json{{"ok", true}, {"shown", show}, {"changed", changed}, {"labelled", t.dim_label_count()}};
+}
+
+json action_sketch_set_grid_snap(DesignPanel* panel, const json& params)
+{
+    DesignCanvas* vp = panel->mcp_viewport();
+    if (vp == nullptr) throw no_design_view();
+    return cad_grid_snap(vp->mcp_sketch_tool(), params);
+}
+
 // ---- Text and SVG art ---------------------------------------------------------------------------
 
 // The `position` param: [x, y] in the plane, where the text's or the art's centre goes; the origin when left out.
@@ -1599,6 +1644,7 @@ json cad_sketch_call(DesignSketchTool& tool, const std::string& name, const json
     if (name == "sketch_chamfer")           return sketch_corner(tool, p, true);
     if (name == "sketch_trim")              return sketch_trim_or_extend(tool, p, false);
     if (name == "sketch_extend")            return sketch_trim_or_extend(tool, p, true);
+    if (name == "sketch_split")             return sketch_split(tool, p);
     if (name == "sketch_offset")            return sketch_offset(tool, p);
     if (name == "sketch_mirror")            return sketch_mirror(tool, p);
     if (name == "sketch_transform")         return sketch_transform(tool, p, false);
@@ -1656,6 +1702,23 @@ std::function<int(const std::string& name)> cad_curve_3d(CadDocument& doc, const
     const bool smooth = flag(param(params, "smooth"), false);
     const bool closed = flag(param(params, "closed"), false);
     return [&doc, pts, smooth, closed](const std::string& name) { return doc.add_sketch3d(pts, smooth, closed, name); };
+}
+
+// sketch_set_grid_snap: the sketch tool's snap to grid, set. The argument checks are the call's own, so a refused call leaves
+// the setting as it was; `step` left out keeps the step the tool has.
+nlohmann::json cad_grid_snap(DesignSketchTool& t, const json& params)
+{
+    const json enabled = param(params, "enabled");
+    if (!enabled.is_boolean()) throw std::runtime_error("sketch_set_grid_snap needs 'enabled', true or false");
+    double step = t.grid_step();
+    if (params.contains("step")) {
+        const json v = param(params, "step");
+        if (!v.is_number() || !(v.get<double>() > 0.0) || !std::isfinite(v.get<double>())) throw std::runtime_error("step must be a number > 0 (mm)");
+        step = v.get<double>();
+    }
+    const bool changed = enabled.get<bool>() != t.grid_snap() || step != t.grid_step();
+    t.set_grid_snap(enabled.get<bool>(), step);
+    return json{{"ok", true}, {"grid_snap", t.grid_snap()}, {"step", t.grid_step()}, {"changed", changed}};
 }
 
 std::function<void()> cad_name_dimension(CadDocument& doc, const nlohmann::json& params)
@@ -1767,6 +1830,8 @@ void sketch_silent_forms(std::vector<SilentForm>& forms)
         {"sketch_validate",              action_sketch_validate},
         {"sketch_list_constraints",      action_sketch_list_constraints},
         {"sketch_name_dimension",        action_sketch_name_dimension},
+        {"sketch_set_grid_snap",         action_sketch_set_grid_snap},
+        {"sketch_show_dimension_names",  action_sketch_show_dimension_names},
         {"sketch_project",               action_sketch_project},
         {"sketch_text",                  action_sketch_text},
         {"sketch_insert_svg",            action_sketch_insert_svg},
@@ -1788,6 +1853,7 @@ void sketch_silent_forms(std::vector<SilentForm>& forms)
         {"sketch_chamfer",               [](DesignPanel* p, const json& a) { return on_open_sketch(p, "sketch_chamfer", a); }},
         {"sketch_trim",                  [](DesignPanel* p, const json& a) { return on_open_sketch(p, "sketch_trim", a); }},
         {"sketch_extend",                [](DesignPanel* p, const json& a) { return on_open_sketch(p, "sketch_extend", a); }},
+        {"sketch_split",                 [](DesignPanel* p, const json& a) { return on_open_sketch(p, "sketch_split", a); }},
         {"sketch_transform",             [](DesignPanel* p, const json& a) { return on_open_sketch(p, "sketch_transform", a); }},
         {"sketch_pattern",               [](DesignPanel* p, const json& a) { return on_open_sketch(p, "sketch_pattern", a); }},
         {"sketch_constrain",             [](DesignPanel* p, const json& a) { return on_open_sketch(p, "sketch_constrain", a); }},

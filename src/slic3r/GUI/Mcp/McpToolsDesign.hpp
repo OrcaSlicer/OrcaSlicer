@@ -304,7 +304,7 @@ std::vector<int> cad_commit_to_plate_replace(const nlohmann::json& replace, cons
 nlohmann::json cad_sketch_describe(const CadDocument& doc, const DesignSketchTool& tool, int sketch);
 
 // The Design commands that work on the open sketch alone, run on `tool`'s session: sketch_draw,
-// sketch_fillet, sketch_chamfer, sketch_trim, sketch_extend, sketch_offset, sketch_mirror,
+// sketch_fillet, sketch_chamfer, sketch_trim, sketch_extend, sketch_split, sketch_offset, sketch_mirror,
 // sketch_transform, sketch_pattern, sketch_constrain, sketch_dimension, sketch_list_constraints (the
 // open sketch's), sketch_delete_constraint and sketch_insert_svg (an SVG file's outlines, scaled and moved, as Insert
 // SVG adds them to a sketch). Each runs the sketch tool's own step for the button or gesture it
@@ -312,6 +312,10 @@ nlohmann::json cad_sketch_describe(const CadDocument& doc, const DesignSketchToo
 // the reason, leaving the sketch as it was; sketch_draw, whose tools can still refuse an item while
 // drawing it, puts the sketch back as it was before the call when one does. Needs no Design panel.
 nlohmann::json cad_sketch_call(DesignSketchTool& tool, const std::string& name, const nlohmann::json& params);
+
+// sketch_set_grid_snap on `tool`: params.enabled (boolean) and, left out to keep the step the tool has, params.step (a
+// number > 0, mm). Reply {ok, grid_snap, step, changed}. Throws std::runtime_error for anything else, changing nothing.
+nlohmann::json cad_grid_snap(DesignSketchTool& tool, const nlohmann::json& params);
 
 // sketch_project with a sketch open: the edges of body params.source_body of `doc` (-1, the default, the last body)
 // that a Project feature takes, params.edges, else those of params.face, else all of them, projected onto the open
@@ -390,6 +394,10 @@ nlohmann::json cad_measure(const CadDocument& doc, const nlohmann::json& params)
 // params.rotate ([rx, ry, rz], degrees) turns a copy of the mesh about its bounding-box centre first. The
 // document is not changed. Throws std::runtime_error.
 nlohmann::json cad_print_check(const CadDocument& doc, const nlohmann::json& params);
+
+// A boolean argument of a command: params[name] when given (anything but true or false is refused with
+// std::runtime_error), else `fallback`. The view commands (design_show_dimensions, sketch_show_dimension_names) take one.
+bool cad_flag_arg(const nlohmann::json& params, const char* name, const char* command, bool fallback);
 
 // Where a hole command drills: `plane` from params.plane (a face gives the Hole card's inward plane),
 // `target_body` the body (a face plane's own body, else params.body, else -1 for the kernel's last

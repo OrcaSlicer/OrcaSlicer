@@ -316,7 +316,7 @@ off when an `app_state` or screenshot probe raises, or when the build is seen ne
 
 That every example `tool_describe {tool}` documents for the Design commands, which `tool_list {group: "Design"}` lists,
 and for `undo` and `redo`, still runs as written. Two checks hold the part to its inputs: `tool_list {group: "Design"}`
-lists 99 commands, and at least one example of `solid_extrude` ran. Each example runs on a fresh empty design, with `from_call` arguments filled from earlier results.
+lists 103 commands, and at least one example of `solid_extrude` ran. Each example runs on a fresh empty design, with `from_call` arguments filled from earlier results.
 
 Its start: before each example, what `start()` closes is closed as between parts (`checks.close_open()`), and
 `design_new` discards the rest. Two examples send bodies to the plate with `design_commit_to_plate`, which places them on
@@ -564,6 +564,60 @@ screenshots unchecked, slow_build has no time bound, and the examples only run.
 **Not checked:** a feature added while rolled back.
 
 **Strength:** Strong.
+
+## `test_cad_sketch_split`
+`test_cad_sketch_split.py` · Python
+
+**Tests:** `sketch_split`, a Split click in the open sketch: a line and an arc cut in two, the halves joined, a refused pick leaving the sketch as it was.
+
+**Starts from:** `start(client)` on the Generic Klipper Printer, `reset_switches()`, `exact_numbers`, `project_new`, `design_new`, `sketch_create` on XY; a line from (-10, 0) to (10, 0) held horizontal with `sketch_constrain`, and an arc about (0, 30), radius 5, from 0 to 180 degrees.
+
+**Leaves:** nothing.
+
+**Decides by:** Exits 1 when any check fails. Points to 1e-6.
+- `at: [4, 0]`: reply `entity` 0, `second` 2, two geometries; `sketch_describe` lists 3 entities, entity 0 from (-10, 0) to (4, 0) and entity 2 from (4, 0) to (10, 0); `sketch_list_constraints` holds one coincident between them and a horizontal on each.
+- `at: [0, 35]` on the arc: `entity` 1, the first half ends at (0, 35) and the second starts there.
+- Refused, error code `invalid_argument` unless noted, entities and constraints as before: a point away from every entity ("no sketch entity within"), `at` on an end of the line ("at an end of"), `tolerance: 0`, `at` that is not [x, y]; with no sketch open (asked first), `precondition`.
+
+**Not checked:** a split of a spline or an ellipse (refused as "split works on lines and arcs", only by the C++ test); constraints other than coincident and horizontal following a piece (C++ test).
+
+**Strength:** Strong for the geometry.
+
+## `test_cad_grid_snap`
+`test_cad_grid_snap.py` · Python
+
+**Tests:** `sketch_set_grid_snap`: with the snap on, a click that lands off the grid is placed on it; with it off, as clicked.
+
+**Starts from:** `start(client)` on the Generic Klipper Printer, `reset_switches()`, `exact_numbers`, `project_new`, `design_new`, then a sketch on XY with the Line tool armed (as test_cad_sketching's `enter_sketch("l")`).
+
+**Leaves:** nothing.
+
+**Decides by:** Exits 1 when any check fails. Points to 1e-6.
+- `enabled: true, step: 5`: reply `grid_snap` true, `step` 5, `changed` true; again the same call: `changed` false. `enabled: false` without `step`: `step` still 5, `grid_snap` false.
+- Snap on at step 5: a line clicked from the canvas point nearest (12.2, 7.9) to (31.1, 18.6) (canvas pixels as `click_mm` gives them) reads back from `sketch_describe` with ends (10, 10) and (30, 20). Snap off: a second line clicked at the same two points reads back with ends within 0.5 of the clicks and not on the grid.
+- Refused with `invalid_argument`: no `enabled`, `enabled: "yes"`, `step: 0`, `step: -1`; the snap and step as before.
+
+**Not checked:** Shift bypassing the snap (the held key is not sent by the UI tools); a snap to an endpoint beating the grid.
+
+**Strength:** Strong for the placement; the clicks go through the real canvas.
+
+## `test_cad_dimension_views`
+`test_cad_dimension_views.py` · Python
+
+**Tests:** `design_show_dimensions`, the body's dimensions drawn over the viewport, and `sketch_show_dimension_names`, a sketch's dimensions labelled by name.
+
+**Starts from:** `start(client)` on the Generic Klipper Printer, `reset_switches()`, `exact_numbers`, `project_new`, `design_new`; the plate the rollback entry builds without its hole (20 x 20 on XY, extruded 10), then a second part for the names: a sketch with a line from (0, 0) to (10, 0), `sketch_dimension` distance 10 on it, committed.
+
+**Leaves:** nothing.
+
+**Decides by:** Exits 1 when any check fails.
+- `design_show_dimensions {show: true}` with the plate: `shown` true, `changed` true, `quotes` at least 3 (the overall X, Y and Z sizes); the Design view's screenshot differs from the one taken before, and `{show: false}` brings the view back to the first screenshot's pixels. A repeat of `{show: true}`: `changed` false. `undo_depth` of `design_describe` unchanged by all of it.
+- With no body (`design_new`): `{show: true}` is refused, code `precondition`; `{show: false}` succeeds with `quotes` 0. `{show: 1}` is refused, `invalid_argument`.
+- `sketch_name_dimension` names the committed sketch's dimension "width"; `sketch_edit` opens it; `sketch_show_dimension_names {show: true}`: `shown` true, `labelled` 1, and the sketch view's screenshot differs from the one with `{show: false}` (`labelled` 1 still, `changed` true).
+
+**Not checked:** which text the label shows (read from pixels only as "differs"); an expression-bound dimension (the C++ test sets labels directly); the click on a quote to edit its feature (not part of this command).
+
+**Strength:** Weak for the drawing (a screenshot differs, nothing reads the text); strong for the replies and the undo depth.
 
 ## `test_cad_commands`
 `test_cad_commands.py` · Python

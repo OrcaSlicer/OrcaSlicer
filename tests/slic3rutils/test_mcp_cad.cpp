@@ -343,7 +343,7 @@ TEST_CASE("a renamed entry keeps its menu item", "[Mcp][CAD]")
 
 TEST_CASE("the Design table has a form for every row but its greyed align_to and pat_curve", "[Mcp][CAD]")
 {
-    REQUIRE(GUI::kDesignToolCount == 127);
+    REQUIRE(GUI::kDesignToolCount == 142);
     const std::set<std::string> greyed = {"align_to", "pat_curve"};
     for (int i = 0; i < GUI::kDesignToolCount; ++i) {
         const GUI::DesignTool& t = GUI::kDesignTools[i];
@@ -379,7 +379,7 @@ TEST_CASE("every block has a silent function and every silent function a block",
         CHECK(functions.insert(id).second);
         CHECK(run != nullptr);
     }
-    CHECK(blocks.size() == 94);
+    CHECK(blocks.size() == 98);
     CHECK(blocks == functions);
 }
 
@@ -397,7 +397,7 @@ TEST_CASE("a row with no slot has no menu item", "[Mcp][CAD]")
         CHECK(t.action == nullptr);
         CHECK(t.doc != nullptr);
     }
-    CHECK(commands_only == 38);
+    CHECK(commands_only == 50);
 }
 
 TEST_CASE("the Design table names the row and the family submenu each verb sits in", "[Mcp][CAD]")
@@ -1185,8 +1185,8 @@ TEST_CASE("a CAD param whose default is null takes null, which its function read
         }
     // The params with a null default that admit null, sketch_draw's twenty-seven fields of its shapes, sketch_mirror's
     // axis, sketch_project's and sketch_insert_svg's plane, sketch_text's height, design_select's eight and body_place's
-    // move, rotate and face among them.
-    CHECK(admitting == 86);
+    // move, rotate and face, and sketch_set_grid_snap's step, among them.
+    CHECK(admitting == 87);
 }
 
 TEST_CASE("a CAD command takes the names its function also reads", "[Mcp][CAD]")
@@ -1665,14 +1665,14 @@ TEST_CASE("the Design commands are the design's, under its headings", "[Mcp][CAD
           "sketch_text", "sketch_insert_svg", "sketch_mirror", "sketch_pattern", "sketch_project", "sketch_dimension",
           "sketch_set_value", "sketch_fillet", "sketch_chamfer", "sketch_trim", "sketch_extend", "sketch_offset",
           "sketch_transform", "sketch_blend_curve", "sketch_toggle_construction", "sketch_delete", "sketch_repair",
-          "sketch_constrain", "sketch_list_constraints", "sketch_delete_constraint", "sketch_name_dimension"}},
+          "sketch_constrain", "sketch_list_constraints", "sketch_delete_constraint", "sketch_name_dimension", "sketch_split", "sketch_set_grid_snap", "sketch_show_dimension_names"}},
         {"Solid",
          {"solid_extrude", "solid_revolve", "solid_sweep", "solid_loft", "solid_rib", "solid_hole", "solid_thread", "solid_thicken", "solid_pattern", "solid_mirror", "solid_fillet", "solid_chamfer",
           "solid_shell", "solid_draft", "solid_delete_face", "solid_boolean", "solid_split", "solid_align", "solid_list_align_types",
           "solid_sheet_base", "solid_sheet_flange", "solid_sheet_contour", "solid_sheet_hem", "solid_sheet_unfold", "solid_sheet_refold"}},
         {"Surface", {"surface_extrude", "surface_revolve", "surface_loft", "surface_patch", "surface_offset"}},
         {"Construct", {"construct_plane", "construct_axis", "construct_coordinate_system", "construct_helix"}},
-        {"Inspect", {"design_measure", "design_interference", "body_describe", "body_mass_properties", "design_print_check", "body_section", "body_compare"}},
+        {"Inspect", {"design_measure", "design_interference", "body_describe", "body_mass_properties", "design_print_check", "design_show_dimensions", "body_section", "body_compare"}},
         {"Bodies", {"body_transform", "body_set", "body_delete", "body_place"}},
         {"History",
          {"feature_describe", "feature_edit", "feature_set_expression", "feature_suppress", "feature_rollback", "feature_move", "feature_rename",
@@ -1977,7 +1977,7 @@ TEST_CASE("every example passes its command's schema", "[Mcp][CAD]")
     // filament_install and filament_uninstall, Part 5c's preferences_set, Part 5d's plugin_list, plugin_enable,
     // plugin_reload and plugin_uninstall, the seven gizmo commands, and the six printing commands (print_start,
     // printer_test_host, printer_status, print_pause, print_resume and print_stop).
-    CHECK(described == 127);
+    CHECK(described == 131);
 }
 
 TEST_CASE("an example's argument goes by a name its command takes", "[Mcp][CAD]")
@@ -6588,4 +6588,121 @@ TEST_CASE("feature_rollback moves the history bar as one undo step", "[Mcp][CAD]
         CHECK(failure_code([&] { GUI::Mcp::cad_rollback_index(doc, bad); }) == "invalid_argument");
     }
     CHECK_THAT(failure([&] { GUI::Mcp::cad_rollback_index(doc, {{"index", 3}}); }), ContainsSubstring("index out of range"));
+}
+
+TEST_CASE("sketch_split cuts a line or an arc in two where it is clicked", "[Mcp][CAD]")
+{
+    using T = SketchConstraintType;
+    GUI::DesignSketchTool tool;
+    begin_sketch(tool);
+    sketch(tool, "sketch_draw", {{"entities",
+                                 {{{"type", "line"}, {"p0", {-10, 0}}, {"p1", {10, 0}}},
+                                  {{"type", "arc_center"}, {"center", {0, 30}}, {"radius", 5}, {"start_angle_deg", 0}, {"end_angle_deg", 180}},
+                                  {{"type", "circle_center"}, {"center", {40, 0}}, {"radius", 3}}}}});
+    const auto& ents = tool.entities();
+    sketch(tool, "sketch_constrain", {{"type", "horizontal"}, {"entities", {0}}});
+    const size_t entities = ents.size();
+    int horizontal_before = 0;   // the drawn line may already hold the relation inference gave it
+    for (const auto& c : tool.constraints())
+        if (c.type == T::Horizontal && c.ea == 0) ++horizontal_before;
+    REQUIRE(horizontal_before >= 1);
+
+    json r = sketch(tool, "sketch_split", {{"at", {4, 0}}});
+    CHECK(r.at("entity") == 0);
+    CHECK(r.at("second") == int(entities));
+    CHECK(ents.size() == entities + 1);
+    CHECK(r.at("geometry").size() == 2);
+    CHECK((ents[0].p0 - Vec2d(-10, 0)).norm() < 1e-6);
+    CHECK((ents[0].p1 - Vec2d(4, 0)).norm() < 1e-6);
+    CHECK((ents[entities].p0 - Vec2d(4, 0)).norm() < 1e-6);
+    CHECK((ents[entities].p1 - Vec2d(10, 0)).norm() < 1e-6);
+    // The halves share the cut, and each keeps the line's own direction.
+    int coincident = 0, horizontal = 0;
+    for (const auto& c : tool.constraints()) {
+        if (c.type == T::Coincident && c.ea == 0 && c.eb == int(entities)) ++coincident;
+        if (c.type == T::Horizontal && (c.ea == 0 || c.ea == int(entities))) ++horizontal;
+    }
+    CHECK(coincident == 1);
+    CHECK(horizontal == 2 * horizontal_before);
+
+    // An arc is cut at the point of it nearest the pick, and the halves stay one curve.
+    r = sketch(tool, "sketch_split", {{"at", {0, 35}}});
+    CHECK(r.at("entity") == 1);
+    CHECK((ents[1].p1 - Vec2d(0, 35)).norm() < 1e-6);
+    CHECK((ents[size_t(r.at("second").get<int>())].p0 - Vec2d(0, 35)).norm() < 1e-6);
+
+    const std::vector<SketchEntity> before = ents;
+    const size_t                    cons   = tool.constraints().size();
+    auto refused = [&](const json& params) { return failure([&] { sketch(tool, "sketch_split", params); }); };
+    CHECK_THAT(refused({{"at", {100, 100}}}), ContainsSubstring("no sketch entity within 0.05 mm"));
+    CHECK_THAT(refused({{"at", {43, 0}}}), ContainsSubstring("split works on lines and arcs; circle 2"));
+    CHECK_THAT(refused({{"at", {-10, 0}}}), ContainsSubstring("at an end of line 0"));
+    CHECK_THAT(refused({{"at", {1, 0}}, {"tolerance", 0}}), ContainsSubstring("tolerance must be > 0"));
+    CHECK_THAT(refused({{"at", 1}}), ContainsSubstring("at must be [x, y]"));
+    CHECK(ents.size() == before.size());
+    CHECK(tool.constraints().size() == cons);
+    for (size_t i = 0; i < before.size(); ++i) CHECK((ents[i].p0 == before[i].p0 && ents[i].p1 == before[i].p1));
+}
+
+TEST_CASE("sketch_set_grid_snap sets the snap and its step, and refuses what it cannot take", "[Mcp][CAD]")
+{
+    GUI::DesignSketchTool tool;
+    CHECK_FALSE(tool.grid_snap());
+    CHECK(tool.grid_step() == 1.0);
+
+    json r = GUI::Mcp::cad_grid_snap(tool, {{"enabled", true}, {"step", 2.5}});
+    CHECK(r.at("grid_snap") == true);
+    CHECK(r.at("step") == 2.5);
+    CHECK(r.at("changed") == true);
+    CHECK(tool.grid_snap());
+    CHECK(tool.grid_step() == 2.5);
+
+    r = GUI::Mcp::cad_grid_snap(tool, {{"enabled", true}});   // the step it has
+    CHECK(r.at("changed") == false);
+    CHECK(r.at("step") == 2.5);
+    r = GUI::Mcp::cad_grid_snap(tool, {{"enabled", false}});
+    CHECK(r.at("changed") == true);
+    CHECK_FALSE(tool.grid_snap());
+    CHECK(tool.grid_step() == 2.5);
+
+    for (const json& bad : {json{{"enabled", "yes"}}, json::object()}) {
+        INFO(bad.dump());
+        CHECK_THAT(failure([&] { GUI::Mcp::cad_grid_snap(tool, bad); }), ContainsSubstring("sketch_set_grid_snap needs 'enabled'"));
+    }
+    for (const json& bad : {json{{"enabled", true}, {"step", 0}}, json{{"enabled", true}, {"step", -1}}, json{{"enabled", true}, {"step", "2"}}}) {
+        INFO(bad.dump());
+        CHECK_THAT(failure([&] { GUI::Mcp::cad_grid_snap(tool, bad); }), ContainsSubstring("step must be a number > 0"));
+    }
+    CHECK_FALSE(tool.grid_snap());
+    CHECK(tool.grid_step() == 2.5);
+}
+
+TEST_CASE("a dimension shows its name or expression instead of its value while names are shown", "[Mcp][CAD]")
+{
+    GUI::DesignSketchTool tool;
+    begin_sketch(tool);
+    sketch(tool, "sketch_draw", {{"entities",
+                                 {{{"type", "line"}, {"p0", {0, 0}}, {"p1", {10, 0}}}, {{"type", "line"}, {"p0", {0, 5}}, {"p1", {8, 5}}}}}});
+    const size_t base = tool.constraints().size();
+    sketch(tool, "sketch_dimension", {{"type", "distance"}, {"refs", {{{"entity", 0}, {"role", "p0"}}, {{"entity", 0}, {"role", "p1"}}}}, {"value", 10}});
+    sketch(tool, "sketch_dimension", {{"type", "distance"}, {"refs", {{{"entity", 1}, {"role", "p0"}}, {{"entity", 1}, {"role", "p1"}}}}, {"value", 8}});
+    const int first = int(base), second = int(base) + 1;
+    tool.set_dim_labels({{first, {"width", 10.0}}, {second, {"2*gap", 8.0}}});
+
+    CHECK(tool.dim_label_count() == 2);
+    CHECK(tool.dim_label_for(first).empty());   // names are off: the value shows
+    tool.set_show_dim_names(true);
+    CHECK(tool.dim_label_for(first) == "width");
+    CHECK(tool.dim_label_for(second) == "2*gap");
+    CHECK(tool.dim_label_for(second + 5).empty());
+
+    // A label follows its constraint when an earlier one is erased, and goes with its own.
+    REQUIRE(tool.remove_constraint(first));
+    CHECK(tool.dim_label_for(first) == "2*gap");
+    CHECK(tool.dim_label_count() == 1);
+
+    CHECK(GUI::Mcp::cad_flag_arg(json::object(), "show", "x", true));
+    CHECK_FALSE(GUI::Mcp::cad_flag_arg({{"show", false}}, "show", "x", true));
+    CHECK_THAT(failure([&] { GUI::Mcp::cad_flag_arg({{"show", 1}}, "show", "sketch_show_dimension_names", true); }),
+               ContainsSubstring("sketch_show_dimension_names: show must be true or false"));
 }

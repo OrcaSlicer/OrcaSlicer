@@ -1164,6 +1164,7 @@ every argument, its default and its range are in the command's schema.
 | `sketch_chamfer` | Bevel the corner of two lines | `entities`, `distance` |
 | `sketch_trim` | Trim the entity nearest a point, as a Trim click there does | `at`, `tolerance` |
 | `sketch_extend` | Extend the line or arc nearest a point to the next entity | `at`, `tolerance` |
+| `sketch_split` | Cut the line or arc nearest a point in two there | `at`, `tolerance` |
 | `sketch_offset` | An offset copy of lines, arcs and circles; one entity's copy is bound Parallel or Concentric to it | `distance`, `entities` |
 | `sketch_transform` | Move, rotate or scale entities | `type`: move, rotate, scale; `dx`, `dy`; `angle`; `scale`; `pivot`; `entities` |
 | `sketch_blend_curve` | A smooth curve joining the ends of two entities of a committed sketch | `sketch`, `ent_a`, `end_a`, `ent_b`, `end_b` |
@@ -1179,6 +1180,8 @@ every argument, its default and its range are in the command's schema.
 | `sketch_constrain` | Add a geometric constraint | `type`: fix, coincident, horizontal, vertical, lock_x, lock_y, equal_length, parallel, perpendicular, concentric, tangent, midpoint, symmetric, point_on_line, point_on_object, equal_radius, collinear, symmetric_about_y, symmetric_about_x, equal; `entities` or `refs`; `value` for lock_x, lock_y and point_on_line |
 | `sketch_list_constraints` | A sketch's constraints and dimensions, by index, with their references and values | `sketch`, left out for the open one |
 | `sketch_name_dimension` | Name a committed sketch's dimension, so `feature_set_expression` binds it as `dim:<name>` | `sketch`, `index`, `name` |
+| `sketch_set_grid_snap` | Turn the snap to grid of a sketch's clicks on or off, and set its step | `enabled`, `step` |
+| `sketch_show_dimension_names` | Label a sketch's dimensions by their name or expression, or by their value | `show` |
 | `sketch_delete_constraint` | Delete one constraint or dimension; those after it move down one index | `index` |
 
 #### Solid
@@ -1245,6 +1248,7 @@ every argument, its default and its range are in the command's schema.
 | `design_interference` | The solid bodies that overlap, with the overlapping volume | `min_volume` |
 | `body_describe` | A body's faces and edges, with ids, kinds and geometry, filtered and paged; its vertices on request | `body`; filters by kind, direction, extreme and convexity; `adjacency`; `vertices`; `before`: a feature, for the body as it stood just before it |
 | `body_mass_properties` | Volume, surface area, centre of mass, inertia | `body` |
+| `design_show_dimensions` | Draw the dimensions of the selected body over the viewport, or hide them | `show` |
 | `design_print_check` | Whether a body prints as it stands: bed contact, overhang area and levels, with an optional trial turn | `body`, `overhang_angle`, `rotate` |
 | `body_section` | The cross-section of a body at a base plane through the world origin, as contours | `body`, `plane`, `offset` |
 | `body_compare` | Compare a body with another body or a STEP file: volume, bounding box, centroid, surface deviation | `body`, `reference` |
@@ -1559,11 +1563,11 @@ model and is refused while a sketch is open.
 
 ### The Design table's entries
 
-`tool_atlas.json` has 127 entries. Each is one of these:
+`tool_atlas.json` has 142 entries. Each is one of these:
 
 - **A command with a menu item**: the item's slot, key, handler (`action`), accepts, mode, name, icon and
   hint, and the command's tool block, under the command's name. 47 commands.
-- **An argument-only command**: a tool block and no handler. 36 commands: 35 have no menu item, and
+- **An argument-only command**: a tool block and no handler. 51 commands: 50 have no menu item, and
   `design_measure`'s item, which has no handler, is shown disabled.
 - **A menu-only command**: a handler and no tool block. Five, under Menu items. It takes no argument at all,
   `silent` included.

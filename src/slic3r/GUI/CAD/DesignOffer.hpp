@@ -1823,8 +1823,53 @@ static const DesignTool kDesignTools[] = {
      "nd forward again\",\"calls\":[{\"tool\":\"solid_extrude\",\"args\":{\"distance\":5,\"height\":20,\"width\":20}}"
      ",{\"tool\":\"feature_rollback\",\"args\":{\"index\":0}},{\"tool\":\"feature_rollback\",\"args\":{\"index\":-1}}]"
      "}],\"ids\":false}", nullptr, nullptr, "History", false, nullptr},
+    {"sketch_split", L_CONTEXT("Sketch split", "Design"), -1, nullptr, nullptr, nullptr, 0x00000000u, 0, 0, false, false, nullptr, nullptr, nullptr, false, CadAccess::Sketch, false,
+     "{\"summary\":\"Cut the open sketch's line or arc nearest `at` in two there, as a Split click does.\""
+     ",\"details\":\"The first piece keeps the entity's index and the second is appended (reply: second)."
+     " The pieces share the cut as one coincident point and stay one curve (parallel for a line, conce"
+     "ntric for an arc); constraints that hold of a piece follow it, and a length or an equal length o"
+     "f the whole is dropped. A pick at an end of the entity, or on a circle or another type, is refus"
+     "ed. Reply: entity, second, geometry (both pieces), entities, dof.\",\"params\":[{\"name\":\"at\",\"type\""
+     ":\"array\",\"description\":\"[x, y] in the sketch plane, mm: where to cut; the point of the entity ne"
+     "arest it is the cut\"},{\"name\":\"tolerance\",\"type\":\"number\",\"unit\":\"mm\",\"default\":0.05,\"exclusive_"
+     "min\":0,\"description\":\"how far from `at` the entity may be\"}],\"examples\":[{\"title\":\"A line cut in"
+     " two at x = 4\",\"calls\":[{\"tool\":\"sketch_create\",\"args\":{\"plane\":\"XY\"}},{\"tool\":\"sketch_draw\",\"ar"
+     "gs\":{\"entities\":[{\"p0\":[-10,0],\"p1\":[10,0],\"type\":\"line\"}]}},{\"tool\":\"sketch_split\",\"args\":{\"at\""
+     ":[4,0]}}]}],\"ids\":false}", nullptr, nullptr, "Sketch", false, nullptr},
+    {"sketch_set_grid_snap", L_CONTEXT("Sketch grid snap", "Design"), -1, nullptr, nullptr, nullptr, 0x00000000u, 0, 0, false, false, nullptr, nullptr, nullptr, false, CadAccess::Read, false,
+     "{\"summary\":\"Turn the sketch's snap to grid on or off, and set its step.\",\"details\":\"With it on, "
+     "a point a click picks in a sketch lands on the nearest multiple of `step` in the sketch plane, u"
+     "nless it snapped to an endpoint, a centre or an axis, or Shift is held. It changes no document a"
+     "nd no history, and it stays as set across sketches; sketch_draw and the other commands take exac"
+     "t numbers and are never snapped. `step` left out keeps the step the tool has (1 mm to start with"
+     "). Reply: grid_snap, step, changed.\",\"params\":[{\"name\":\"enabled\",\"type\":\"boolean\",\"description\":"
+     "\"snap to the grid or not\"},{\"name\":\"step\",\"type\":\"number\",\"default\":null,\"unit\":\"mm\",\"exclusive_"
+     "min\":0,\"description\":\"the grid's step; left out, the step it has\"}],\"examples\":[{\"title\":\"The gr"
+     "id on at 2 mm, then off\",\"calls\":[{\"tool\":\"sketch_set_grid_snap\",\"args\":{\"enabled\":true,\"step\":2"
+     "}},{\"tool\":\"sketch_set_grid_snap\",\"args\":{\"enabled\":false}}]}],\"ids\":false}", nullptr, nullptr, "Sketch", false, nullptr},
+    {"sketch_show_dimension_names", L_CONTEXT("Sketch dimension names", "Design"), -1, nullptr, nullptr, nullptr, 0x00000000u, 0, 0, false, false, nullptr, nullptr, nullptr, false, CadAccess::Read, false,
+     "{\"summary\":\"Label the open sketch's dimensions by their name or expression, or by their value.\","
+     "\"details\":\"A dimension of a sketch opened for editing that was named with sketch_name_dimension,"
+     " or is bound to an expression (feature_set_expression), shows that name, else that expression, i"
+     "n place of its number while this is on; the others keep their value, as does one whose value was"
+     " retyped since. It changes no document and no history, and it stays as set across sketches. `sho"
+     "w` left out is true. Reply: shown, changed, labelled (the dimensions of the open sketch that hav"
+     "e a label).\",\"params\":[{\"name\":\"show\",\"type\":\"boolean\",\"default\":true,\"description\":\"show names "
+     "and expressions, or values\"}],\"examples\":[{\"title\":\"Names on, then off\",\"calls\":[{\"tool\":\"sketch"
+     "_show_dimension_names\",\"args\":{\"show\":true}},{\"tool\":\"sketch_show_dimension_names\",\"args\":{\"show"
+     "\":false}}]}],\"ids\":false}", nullptr, nullptr, "Sketch", false, nullptr},
+    {"design_show_dimensions", L_CONTEXT("Show dimensions", "Design"), -1, nullptr, nullptr, nullptr, 0x00000000u, 0, 0, false, false, nullptr, nullptr, nullptr, false, CadAccess::Read, false,
+     "{\"summary\":\"Draw the dimensions of the selected body, or of every body, over the viewport, or hi"
+     "de them.\",\"details\":\"The overall size and the diameter of every hole and shaft and the radius of"
+     " every fillet and round, read off the shape as a drawing office puts them on a part, for an impo"
+     "rted body as well. It changes no document and no history. Showing them where the design has no b"
+     "ody is refused (precondition). `show` left out is true. Reply: shown, changed, quotes (how many "
+     "are drawn).\",\"params\":[{\"name\":\"show\",\"type\":\"boolean\",\"default\":true,\"description\":\"draw the di"
+     "mensions, or hide them\"}],\"examples\":[{\"title\":\"A plate dimensioned, then not\",\"calls\":[{\"tool\":"
+     "\"solid_extrude\",\"args\":{\"distance\":5,\"height\":20,\"width\":20}},{\"tool\":\"design_show_dimensions\",\""
+     "args\":{\"show\":true}},{\"tool\":\"design_show_dimensions\",\"args\":{\"show\":false}}]}],\"ids\":false}", nullptr, nullptr, "Inspect", false, nullptr},
 };
-static const int kDesignToolCount = 138;
+static const int kDesignToolCount = 142;
 
 }} // namespace Slic3r::GUI
 

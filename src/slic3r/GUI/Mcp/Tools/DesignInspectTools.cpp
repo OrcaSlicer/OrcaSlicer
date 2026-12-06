@@ -30,6 +30,7 @@
 
 #include "slic3r/GUI/I18N.hpp"
 #include "slic3r/GUI/CAD/DesignPanel.hpp"
+#include "slic3r/GUI/CAD/DesignCanvas.hpp"
 
 #include "libslic3r/CAD/CadDocument.hpp"
 #include "libslic3r/CAD/GeometryEngine.hpp"
@@ -115,6 +116,18 @@ json body_describe(DesignPanel* panel, const json& params) { return cad_body_des
 json measure(DesignPanel* panel, const json& params) { return cad_measure(panel->mcp_doc(), params); }
 
 json print_check(DesignPanel* panel, const json& params) { return cad_print_check(panel->mcp_doc(), params); }
+
+// design_show_dimensions: the viewport's dimension overlay shown or hidden. A view setting, not a step of the history.
+json show_dimensions(DesignPanel* panel, const json& params)
+{
+    const bool show = cad_flag_arg(params, "show", "design_show_dimensions", true);
+    DesignCanvas* vp = panel->mcp_viewport();
+    const bool was = vp != nullptr && vp->quotes_on();
+    std::string why;
+    int         quotes = 0;
+    if (!panel->mcp_show_dimensions(show, why, &quotes)) throw CadPrecondition(why);
+    return json{{"ok", true}, {"shown", show}, {"changed", show != was}, {"quotes", quotes}};
+}
 
 json body_mass_properties(DesignPanel* panel, const json& params)
 {
@@ -647,12 +660,21 @@ json cad_print_check(const CadDocument& doc, const json& params)
                 {"warnings", solids > 1 ? json::array({"the body is " + std::to_string(solids) + " disconnected solids"}) : json::array()}};
 }
 
+bool cad_flag_arg(const json& params, const char* name, const char* command, bool fallback)
+{
+    const json v = param(params, name);
+    if (v.is_null()) return fallback;
+    if (!v.is_boolean()) throw std::runtime_error(std::string(command) + ": " + name + " must be true or false");
+    return v.get<bool>();
+}
+
 void inspect_silent_forms(std::vector<SilentForm>& forms)
 {
     forms.insert(forms.end(), {
         {"body_describe",                body_describe},
         {"design_measure",               measure},
         {"design_print_check",           print_check},
+        {"design_show_dimensions",       show_dimensions},
         {"body_mass_properties",         body_mass_properties},
         {"body_section",                 body_section},
         {"body_compare",                 body_compare},

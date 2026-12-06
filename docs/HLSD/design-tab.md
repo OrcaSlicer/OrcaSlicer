@@ -468,6 +468,14 @@ the automation calls without selecting anything. A tree edit the kernel refuses 
 kernel, and `CadDocument::abandon_checkpoint()` drops the checkpoint and restores the redo branch it cleared, so
 no undo step is left. `design_select` selects through `mcp_select()` what a click would select.
 
+Four commands set or act on what a person does with the sketch tool and the viewport, and add no feature:
+`sketch_split` is the Split click (`DesignSketchTool::split_scripted()`: the nearest line or arc is cut in two, the first
+piece keeps the index, the halves are joined and keep the line's own direction, a length between its ends is dropped);
+`sketch_set_grid_snap` turns the grid snap of the sketch's clicks on or off and sets its step, which scripted drawing
+never uses; `sketch_show_dimension_names` shows a dimension's name, or the expression bound to it, in place of its value,
+on the sketch being edited; `design_show_dimensions` draws the overall dimensions of the selected body over the
+viewport (`DesignQuotes`). The last three are view settings: no undo step, no change to the document.
+
 A body's placement, where Commit to Plate and Export STEP send it, is view state the panel keeps per body
 (`m_body_xform`), keyed by the transient `uid` of the feature that made the body (`CadFeature::uid`), so that it
 follows the body when the bodies are renumbered. The Move / Rotate card and Place on Face (`place_on_face()`) set
