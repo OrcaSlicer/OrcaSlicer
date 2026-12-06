@@ -14,6 +14,8 @@
 #include <queue>
 #include <unordered_set>
 #include <utility>
+#include <random>
+#include <limits>
 
 #include "../ClipperUtils.hpp"
 #include "../Geometry.hpp"
@@ -54,201 +56,623 @@ namespace Slic3r::FillLightning { class Generator; }
 
 namespace Slic3r {
 
-// Calculate infill rotation angle (in radians) for a given layer from a rotation template.
-// Grammar subset handled (rotation only):
-//   [±]α[*Z or !][joint][-][N|B|T][length][* or !]
-//   [±]α*                    sets an initial angle only (no layer processed)
-// Where:
-// - α: angle in degrees. Without a sign it's absolute; with +/− it's relative. α% means a percentage of 360°.
-// - Runtime: *Z repeats the instruction Z times; bare * is a no-op used for initialization; ! runs once globally and then stops.
-// - Solid signs (D,S,O,M,R) are not processed here; if present they are treated as invalid/non-rotation characters.
-// - Joint signs (shape of the turn across a range):
-//     / linear;
-//     N,n vertical sinus (n = lazy/half amplitude);
-//     Z,z horizontal sinus (z = lazy/half amplitude);
-//     $ arcsin; L quarter circle H→V; l quarter circle V→H;
-//     U,u squared; Q,q cubic; ~ random; ^ pseudorandom; | middle step; # vertical step at end.
-// - Counting / range length:
-//     After the joint (or after α) a count determines duration of the turn:
-//       N = layer count, B = bottom_shell_layers, T = top_shell_layers.
-//     Prefix '-' flips the joint (swap initial/final orientation).
-// - Length modifiers convert the count to a Z range instead of a pure layer count:
-//     mm, cm, m, ' (feet), " (inches), # (standard height of N layers), % (percent of model height).
-//
-// Behavior:
-// - The template string is tokenized by commas/whitespace and evaluated cyclically with one or more "ranges" per token.
-// - Absolute α resets the accumulated angle at the start of its range; relative α accumulates.
-// - *Z and ! control repetition and one-time execution of tokens across layers.
-// - If the template contains no metalanguage symbols, it is treated as a simple comma-separated list of angles repeated by modulo.
-// - Returns angle in radians for the requested layer_id. 0° aligns with +X; fillers may internally rotate as needed.
-double calculate_infill_rotation_angle(const PrintObject* object,
-                                       size_t             layer_id,
-                                       const double&      fixed_infill_angle,
-                                       const std::string& template_string)
+inline bool is_absolute(char* cs) 
 {
-    if (template_string.empty()) {
-        return Geometry::deg2rad(fixed_infill_angle);
-    }
+    return cs[0] == '_' || ((cs[0] >= '0' && cs[0] <= '9') && !(cs[0] == '+' || cs[0] == '-'));
+};
+
+inline Vec2d rotate_point_CW(double cx, double cy, double angle, Vec2d p)
+{ 
+    const double cs = cos(angle);
+    const double sn = sin(angle);
+    const double x  = p.x() - cx;
+    const double y  = p.y() - cy;
+    return Vec2d(cs * x - sn * y + cx, sn * x + cs * y + cy);
+};
+
+inline Vec2d rotate_point_CW(double angle, Vec2d p)
+{ 
+    const double cs = cos(angle);
+    const double sn = sin(angle);
+    return Vec2d(cs * p.x() - sn * p.y(), sn * p.x() + cs * p.y());
+};
+
+inline double get_layer_z(const PrintObject* object, int layer_id)
+{
+    layer_id      = std::max(layer_id, 0);
+    int m_layer   = object->layers().size() - 1;
+    int idx       = std::min(layer_id, m_layer);
+    int sdx       = std::max(layer_id - m_layer, 0);
+    return object->get_layer(idx)->bottom_z() + sdx * object->config().layer_height.value;
+};
+
+// Calculate infill rotation angle (in radians) for a given layer from a rotation template.
+// Check the link for more info: https://www.orcaslicer.com/wiki/print_settings/strength/strength_settings_infill_rotation_template_metalanguage
+// Attention: all incoming and outgoing direction values in radians!
+InfillParams calculate_infill_position_rad(const PrintObject* object,
+                                           size_t layer_id,
+                                           const double& fixed_infill_angle, // if template is used then it parameter must recieve model's direction
+                                           const std::string& template_string,
+                                           const double& fixed_infill_density,
+                                           const int& fixed_multiline,
+                                           double line_width) // Get initial value from options
+{
+    InfillParams params{fixed_infill_angle, Vec2d(0, 0), fixed_infill_density, fixed_multiline};
+    if (template_string.empty())
+        return params;
     // Convert the id to an index. Layer::id() counts the raft layers, object->layers() does not.
     const size_t first_object_layer_id = object->get_layer(0)->id();
-    layer_id = layer_id > first_object_layer_id ? layer_id - first_object_layer_id : 0;
-    double             angle = 0.0;
-    ConfigOptionFloats rotate_angles;
-    const std::string  search_string = "/NnZz$LlUuQq~^|#";
-    if (regex_search(template_string, std::regex("[+\\-%*@\'\"cm" + search_string + "]"))) { // template metalanguage of rotating infill
-        std::regex                 del("[\\s,]+");
-        std::sregex_token_iterator it(template_string.begin(), template_string.end(), del, -1);
-        std::vector<std::string>   tk;
+    layer_id                           = layer_id > first_object_layer_id ? layer_id - first_object_layer_id : 0;
+
+    // Built once: layers and objects are filled in parallel, and building a std::regex writes to a cache of the
+    // shared locale, which is a data race.
+    static const std::string search_string   = "\\/^~NnZz$LlUuQq#COoM|";
+    static const std::string coord_string    = "XxYy";
+    static const std::string density_string  = "Dd";
+    static const std::string angle_string    = "A+-_0123456789.";
+    static const std::string replace12       = "$1$2"; 
+    static const std::regex  del("[\\s,]+");
+    static const std::regex  hex("(^|\\D)0+([xX])");
+    static const std::regex  metalang_sign("[+\\-%AXYxyDd_*:=<>BT@&\'\"cm\\" + search_string + "]");
+    static const std::regex  semicolon(";");
+
+    std::string template_string2 = std::regex_replace(template_string, semicolon, std::string()); // remove the easy-reading separators
+    if (regex_search(template_string2, metalang_sign)) { // template metalanguage of rotating infill
+        // Check for the "0X" character combination, which may be interpreted incorrectly by the strtod() function.
+        // Replace it with "X". The cases like "10X" not replaced.
+        template_string2 = std::regex_replace(template_string2, hex, replace12);
+        std::sregex_token_iterator it(template_string2.begin(), template_string2.end(), del, -1);
+        std::vector<std::string> tk;                    // metacommands array
         std::sregex_token_iterator end;
         while (it != end) {
             tk.push_back(*it++);
         }
-        int    t            = 0;
-        int    repeats      = 0;
-        double angle_add    = 0;
-        double angle_steps  = 1;
-        double angle_start  = 0;
-        double limit_fill_z = object->get_layer(0)->bottom_z();
-        double start_fill_z = limit_fill_z;
+        
+        int t{0};                                       // metacommand index
+        size_t const tk_size{tk.size()};
+        
+        int    repeats         = 0;                     // metacommand repeats counter
+        bool   cyclic_repeats  = false;
+        int    divider_steps   = 0;                     // the number of steps of the divisor
+        
+        double angle_start     = 0.;                    // the initial position of the angle for the current range
+        double angle_add       = 0.;                    // additive for the angle step
+
+        Vec2d  shift_add       = Vec2d(0., 0.);         // the initial position of the shift for the current range
+        Vec2d  shift_dir       = Vec2d(0., 0.);         // the initial position of the directional shift for the current range
+        Vec2d  shift_start     = Vec2d(0., 0.);         // additive for the shift step
+        
+        double density_start   = (fixed_infill_density / 100.) / fixed_multiline; // the initial position of the density in internal scale 0...1 without multiline factor
+        double density_add     = 0.;                    // additive for the density step
+        int    density_form    = 0;                     // flag for restoring the normal density representation when miltiline changing
+        
+        double multiline_start = fixed_multiline;       // the initial position of the miltiline for the current range
+        double multiline_back  = multiline_start;
+        double multiline_last  = fixed_multiline;  
+        double multiline_add   = 0.;                    // additive for the miltiline step
+        double multiline_param = 0.;
+        int    multiline_round = 0;
+
         // The raft height, or 0 without a raft.
         const double print_z_offset = object->slicing_parameters().object_print_z_min;
-        bool   _noop        = false;
-        auto              fill_form = std::string::npos;
-        bool              _absolute = false;
-        bool              _negative = false;
-        std::vector<bool> stop(tk.size(), false);
+        double start_fill_z = object->get_layer(0)->bottom_z();
+        double limit_fill_z = start_fill_z;
+        double fill_z       = 0.;
+        size_t fill_form    = std::string::npos;
+        bool is_negative    = false;
+        
+        // Vector of stop marks. "1" is the one-time running command, "2" is the dumb command
+        // If the all values entire vector is unequal to 0, then stop the parsing from repeating.
+        std::vector<int> stop(tk_size, 0);
+
+        line_width = line_width ? line_width : object->config().line_width;
+
+        auto update_values = [&](bool has_repeats) {
+            angle_start     += angle_add;
+            shift_start     += rotate_point_CW(fixed_infill_angle, shift_add) + rotate_point_CW(fixed_infill_angle + angle_start, shift_dir);
+            density_start   += density_add;
+            multiline_start += multiline_add;
+            if (density_form != 1)
+                multiline_last += multiline_add;
+
+            if (!has_repeats) {
+                angle_add     = 0.;
+                shift_add     = Vec2d(0., 0.);
+                shift_dir     = Vec2d(0., 0.);
+                density_add   = 0.;
+                multiline_add = 0.;
+            }
+        };
+
+        auto update_multiline = [&](int multiline_round, double multiline_value) {
+            return (!multiline_round) ? std::max(round(multiline_value), 1.) : ((multiline_round > 0) ? std::max(ceil(multiline_value), 1.) : std::max(floor(multiline_value), 1.));
+        };
 
         for (int i = 0; i <= layer_id; i++) {
-            double fill_z = object->get_layer(i)->bottom_z();
-
-            // slice_z is measured from the bottom of the model, limit_fill_z from the build plate.
-            if (limit_fill_z < object->get_layer(i)->slice_z + print_z_offset) {
-                if (repeats) { // if repeats >0 then restore parameters for new iteration
-                    limit_fill_z += limit_fill_z - start_fill_z;
-                    start_fill_z = fill_z;
-                    repeats--;
+            fill_z = object->get_layer(i)->print_z;
+            if (limit_fill_z <= object->get_layer(i)->bottom_z() + EPSILON) {
+                if (repeats-- > 0) { // if repeats >0 then restore parameters for new iteration
+                    if (cyclic_repeats)
+                        update_values(true);
+                    if (divider_steps) {
+                        start_fill_z = limit_fill_z;
+                        limit_fill_z = get_layer_z(object, i + divider_steps);
+                    } else {
+                        double next_fill_z = limit_fill_z - start_fill_z;
+                        start_fill_z       = limit_fill_z;
+                        limit_fill_z      += next_fill_z;
+                    }
                 } else {
-                    start_fill_z = fill_z;
-                    limit_fill_z = object->get_layer(i)->print_z;
-                    // Solid handling removed: this function only computes rotation.
+                    start_fill_z = limit_fill_z;
                     fill_form    = std::string::npos;
+                    
+                    bool more_loop = false; // dumb metacommand flag
                     do {
-                        if (!stop[t]) {
-                            _noop     = false;
-                            _absolute = false;
-                            _negative = false;
-                            angle_start += angle_add;
-                            angle_add   = 0;
-                            angle_steps = 1;
-                            repeats     = 1;
-                            if (tk[t].find('!') != std::string::npos) // this is an one-time instruction
-                                stop[t] = true;
+                        if (t >= tk_size)   // reset index
+                            t = 0;
 
-                            char* cs = &tk[t][0];
+                        char* cs = &tk[t][0]; // current metacommand
+                        update_values(false);
 
-                            if ((cs[0] >= '0' && cs[0] <= '9') && !(cs[0] == '+' || cs[0] == '-')) // absolute/relative
-                                _absolute = true;
+                        if (stop[t] < 2) {    // validate only non-dumb commands
+                            is_negative   = false;
 
-                            angle_add = strtod(cs, &cs); // read angle parameter
+                            density_form = 0;
 
-                            if (cs[0] == '%') { // percentage of angles
-                                angle_add *= 3.6;
-                                cs = &cs[1];
-                            }
+                            Vec2d shift_abs(0., 0.);        // absolute XY-position accumulator
+                            Vec2d shift_abs2(0., 0.);       // absolute XY-position accumulator for infill vector
+                            Vec2d shift_rel(0., 0.);        // relative shift accumulator
+                            Vec2d shift_rel2(0., 0.);       // relative shift accumulator for infill vector
+                            bool has_abs_shift = false;     // has set of absolute XY-position
 
-                            int tit = tk[t].find('*');
-                            if (tit != std::string::npos) // overall angle_cycles
-                                repeats = strtol(&tk[t][tit + 1], &cs, 0);
+                            for (;;) {
+                                bool is_abs_shift = false;
+                                char zone_mark = cs[0];
+                                double shift_value(0.);
+                                double multiline_value = 0.;
+                                bool is_abs_multiline  = true;
+                                char multiline_form;
 
-                            if (repeats) {                                // run if overall cycles greater than 0
-                                // Solid signs (D,S,O,M,R) are not handled here; if present they behave as invalid characters.
+                                if (coord_string.find(zone_mark) != std::string::npos) { // [XxYy-zone]
+                                    cs++;
 
-                                if (cs[0] == 'B') {
-                                    angle_steps = object->print()->default_region_config().bottom_shell_layers.value;
-                                } else if (cs[0] == 'T') {
-                                    angle_steps = object->print()->default_region_config().top_shell_layers.value;
-                                } else {
-                                    fill_form = search_string.find(cs[0]);
-                                    if (fill_form != std::string::npos)
-                                        cs = &cs[1];
+                                    int y_sign = 0.;
+                                    if (cs[0] == 'Y' || cs[0] == 'y') { // get diagonal
+                                        cs++;
+                                        y_sign = 1.;
+                                    } else if ((cs[0] == '_' || cs[0] == '-') && (cs[1] == 'Y' || cs[1] == 'y')) { // get diagonal
+                                        cs += 2;
+                                        y_sign = -1.;
+                                    }
 
-                                    _negative   = (cs[0] == '-'); // negative parameter
-                                    angle_steps = abs(strtod(cs, &cs));
+                                    is_abs_shift = is_absolute(cs);
+                                    if (is_abs_shift) // absolute/relative
+                                        has_abs_shift = true;
 
-                                    if (angle_steps && cs[0] != '\0' && cs[0] != '!') {
-                                        if (cs[0] == '%') // value in the percents of fill_z
-                                            limit_fill_z = angle_steps * object->height() * 1e-8;
-                                        else if (cs[0] == '#') // value in the feet
-                                            limit_fill_z = angle_steps * object->config().layer_height;
-                                        else if (cs[0] == '\'') // value in the feet
-                                            limit_fill_z = angle_steps * 12 * 25.4;
-                                        else if (cs[0] == '\"') // value in the inches
-                                            limit_fill_z = angle_steps * 25.4;
-                                        else if (cs[0] == 'c') // value in centimeters
-                                            limit_fill_z = angle_steps * 10.;
-                                        else if (cs[0] == 'm') {
-                                            if (cs[1] == 'm') { // value in the millimeters
-                                                limit_fill_z = angle_steps * 1.;
-                                            } else{
-                                                limit_fill_z = angle_steps * 1000.;
+                                    if (cs[0] == '_') { // get value
+                                        cs++;
+                                        shift_value = -strtod(cs, &cs);
+                                    } else
+                                        shift_value = strtod(cs, &cs);
+
+                                    if (cs[0] == ':') { // fractional
+                                        if (shift_value == 0.)
+                                            shift_value = 1.;
+                                        cs++;
+                                        double shift_frac = strtod(cs, &cs);
+                                        if (shift_frac == 0.)
+                                            shift_frac = 1.;
+                                        shift_value /= shift_frac;
+                                    }
+
+                                    if (cs[0] == '&') { // value in numerical width of standard lines
+                                        shift_value *= line_width;
+                                        cs++;
+                                    } else if (cs[0] == '@') { // value in number of standard lines counted with infill density
+                                        shift_value *= line_width / density_start - line_width * (1 - 1 / multiline_start);
+                                        cs++;
+                                    } else if (cs[0] == '%') { // value in the percents of model height
+                                        shift_value *= (object->height() - print_z_offset) * 1e-8;
+                                        cs++;
+                                    } else if (cs[0] == '\'') { // value in the feet
+                                        shift_value *= 12 * 25.4;
+                                        cs++;
+                                    } else if (cs[0] == '\"') { // value in the inches
+                                        shift_value *= 25.4;
+                                        cs++;
+                                    } else if (cs[0] == 'c') { // value in centimeters
+                                        shift_value *= 10.;
+                                        cs++;
+                                        if (cs[0] == 'm')
+                                            cs++;
+                                    } else if (cs[0] == 'm') {
+                                        if (cs[1] == 'm') // value in the millimeters == 2x 'm' (mm). Just skip.
+                                            cs++;
+                                        else // value in the meters == 1x 'm' (m) 
+                                            shift_value *= 1000.;
+                                    }
+
+                                    if (zone_mark == 'X') { // get X shift
+                                        if (is_abs_shift) {
+                                            shift_abs[0] += shift_value;
+                                            if (y_sign)
+                                                shift_abs[1] += shift_value * y_sign;
+                                        } else {
+                                            shift_rel[0] += shift_value;
+                                            if (y_sign)
+                                                shift_rel[1] += shift_value * y_sign;
+                                        }
+                                    } else if (zone_mark == 'x') { // get relative X shift
+                                        if (is_abs_shift) {
+                                            shift_abs2[0] += shift_value;
+                                            if (y_sign)
+                                                shift_abs2[1] += shift_value * y_sign;
+                                        } else {
+                                            shift_rel2[0] += shift_value;
+                                            if (y_sign)
+                                                shift_rel2[1] += shift_value * y_sign;
+                                        }
+                                    } else if (zone_mark == 'Y') { // get Y shift
+                                        if (is_abs_shift)
+                                            shift_abs[1] += shift_value;
+                                        else
+                                            shift_rel[1] += shift_value;
+                                    } else if (zone_mark == 'y') { // get relative Y shift
+                                        if (is_abs_shift)
+                                            shift_abs2[1] += shift_value;
+                                        else
+                                            shift_rel2[1] += shift_value;
+                                    }
+                                
+                                } else if (density_string.find(cs[0]) != std::string::npos) { // [D-zone] 
+                                    cs++;
+                                    bool is_abs_density = is_absolute(cs);  // absolute/relative
+                                    char* end;
+                                    double density_value(strtod(cs, &end)); // read density parameter
+                                    bool density_empty = (end == cs);
+                                    cs = end;
+
+                                    if ((!density_value || density_empty) && (cs[0] == '+' || cs[0] == '-')) // remove single sign 
+                                        cs++;
+                                    
+                                    if (cs[0] == '%') { // percentage of density
+                                        cs++;
+                                        density_value *= .01;
+                                    } 
+
+                                    if (cs[0] == '<') { // floor rounding
+                                        cs++;
+                                        multiline_round = -1;
+                                    } else if (cs[0] == '>') { // ceil rounding
+                                        cs++;
+                                        multiline_round = 1;
+                                    }
+
+                                    bool multiline_empty = true;
+                                    multiline_form = cs[0];
+
+                                    if (multiline_form == ':' || multiline_form == '=') {
+                                        cs++;
+
+                                        multiline_value  = density_value; // that is multiline value
+                                        multiline_empty  = density_empty;
+                                        is_abs_multiline = is_abs_density;
+                                      
+                                        // reinput density value
+                                        is_abs_density   = is_absolute(cs); // absolute/relative
+                                        density_value    = strtod(cs, &end);
+                                        density_empty    = (end == cs);
+                                        cs = end;
+
+                                        
+                                        if ((!density_value || density_empty) && (cs[0] == '+' || cs[0] == '-')) // remove single sign
+                                            cs++;
+                                        if (cs[0] == '%') { // percentage of density
+                                            cs++;
+                                            density_value *= .01;
+                                        }
+                                    }
+
+                                    if (!density_empty) { // if density is set
+                                        if (is_abs_density) {
+                                            if (zone_mark == 'D') {
+                                                if (multiline_form == ':' || multiline_form == '=')
+                                                    density_start = density_value / (multiline_start ? update_multiline(multiline_round, multiline_start) : std::numeric_limits<double>::min());
+                                                else
+                                                    density_start = density_value / multiline_start;
+                                            }
+                                            else // zone_mark == 'd'
+                                                density_start = density_value;
+                                        } else {
+                                            if (zone_mark == 'D') {
+                                                if (multiline_form == ':' || multiline_form == '=')
+                                                    density_start += density_value / (multiline_start ? update_multiline(multiline_round, multiline_start) : std::numeric_limits<double>::min());
+                                                else
+                                                    density_start += density_value / multiline_start;
+                                            }
+                                            else // zone_mark == 'd'
+                                                density_add += density_value;
+                                        }
+                                    } 
+                                    
+                                    if (!multiline_empty) { // only multiline is set
+                                        if (is_abs_multiline) {    // if absolute
+                                            if (multiline_value != multiline_back) {
+                                                if (zone_mark == 'D') {
+                                                    density_start *= multiline_back / (multiline_value ? multiline_value : std::numeric_limits<double>::min());
+                                                    multiline_back = multiline_value;
+                                                } else
+                                                    multiline_start = update_multiline(multiline_round, multiline_value);
+                                                multiline_start = multiline_value;
+                                            }
+                                        } else { // if relative
+                                             multiline_add += multiline_value;
+                                             if (multiline_form == ':') { // has discrete form
+                                                if (zone_mark == 'd') {
+                                                    density_form = 0;
+                                                } else {
+                                                    density_form = 2;
+                                                }
+                                            } else if (multiline_form == '=') { // has linear form
+                                                if (zone_mark == 'd') {
+                                                    density_form = 1;
+                                                } else {
+                                                    density_form = 3;
+                                                }
                                             }
                                         }
-                                        limit_fill_z += fill_z;
-                                        angle_steps = 0; // limit_fill_z has already count
+                                    } 
+                      
+                                } else if (angle_string.find(cs[0]) != std::string::npos) { // [A-zone] 
+                                    if (cs[0] == 'A') // Angle mark (Optional)
+                                        cs++;
+                                    
+                                    double angle_value(0);
+                                    bool is_abs_angle = is_absolute(cs); // absolute/relative
+
+                                    if (cs[0] == '_') { // negative shift
+                                        cs++;
+                                        angle_value = -strtod(cs, &cs); // read negative absolute angle parameter
+                                    } else
+                                        angle_value = strtod(cs, &cs);  // read absolute angle parameter
+
+                                    if (!angle_value && (cs[0] == '+' || cs[0] == '-')) // remove single sign
+                                        cs++;
+                                    bool is_fractional = cs[0] == ':';
+                                    if (is_fractional) { // fractional
+                                        if (angle_value == 0.)
+                                            angle_value = 1.;
+                                        cs++;
+                                        double angle_frac = strtod(cs, &cs);
+                                        if (angle_frac == 0.)
+                                            angle_frac = 1.;
+                                        angle_value *= 180 / angle_frac;
+                                    } 
+
+                                    if (cs[0] == '%') { // percentage of full circle
+                                        angle_value *= is_fractional ? 2. : 3.6;
+                                        cs++;
                                     }
-                                }
-                                if (angle_steps) { // if limit_fill_z does not setting by lenght method. Get count the layer id above model height
-                                    if (fill_form == std::string::npos && !_absolute)
-                                        angle_add *= (int) angle_steps;
-                                    int idx      = i + std::max(angle_steps - 1, 0.);
-                                    int sdx      = std::max(0, idx - (int) object->layers().size());
-                                    idx          = std::min(idx, (int) object->layers().size() - 1);
-                                    limit_fill_z = object->get_layer(idx)->print_z + sdx * object->config().layer_height;
-                                }
-                                repeats = std::max(repeats - 1, 0);
-                            } else
-                                _noop = true; // set the dumb cycle
-                            if (_absolute) {  // is absolute
-                                angle_start = angle_add;
-                                angle_add   = 0;
+                                    angle_value = Geometry::deg2rad(angle_value);
+                                    if (is_abs_angle)
+                                        angle_start = angle_value;
+                                    else
+                                        angle_add += angle_value;
+                                } else
+                                    break;
                             }
+
+                            // [XY-zone] final processing
+                            if (has_abs_shift)  // the absolute value has changed
+                                shift_start = shift_abs + rotate_point_CW(angle_start, shift_abs2);
+
+                            shift_add += shift_rel;
+                            shift_dir += rotate_point_CW(angle_start, shift_rel2);
+
+                            repeats       = 1;
+                            divider_steps = 0.;
+
+                            if (cs[0] == '*') { // [R-zone] overall cycles - pre [Z-zone]
+                                cs++;
+                                repeats = strtol(cs, &cs, 0);
+                            }
+
+                            double height_value(0.);
+                            cyclic_repeats = false;
+
+                            if (cs[0] == 'B') {
+                                repeats = object->print()->default_region_config().bottom_shell_layers.value;
+                                cyclic_repeats = true;
+                                cs++;
+                            } else if (cs[0] == 'T') {
+                                repeats = object->print()->default_region_config().top_shell_layers.value;
+                                cyclic_repeats = true;
+                                cs++;
+                            } else {
+                                fill_form = search_string.find(cs[0]);
+                                if (fill_form != std::string::npos)
+                                    cs++;
+                                is_negative = (cs[0] == '-'); // negative parameter
+                                height_value = abs(strtod(cs, &cs));
+                                if (cs[0] == ':') { // fractional
+                                    if (height_value == 0.)
+                                        height_value = 1.;
+                                    cs++;
+                                    double height_frac = strtod(cs, &cs);
+                                    if (height_frac == 0.)
+                                        height_frac = 1.;
+                                    height_value /= height_frac;
+                                }
+                                if (cs[0] != '\0' && cs[0] != '!') {
+                                    if (!height_value) {
+                                        if (cs[0] == 'B') {
+                                            cs++; 
+                                            if (cs[0] == '#') {
+                                                limit_fill_z = std::max(limit_fill_z, start_fill_z + std::max(object->print()->default_region_config().bottom_shell_layers.value, 0) * object->config().layer_height);
+                                                cs++;
+                                            } else if (cs[0] == '-') {
+                                                limit_fill_z = std::max(limit_fill_z,  get_layer_z(object, object->print()->default_region_config().bottom_shell_layers.value));
+                                                cs++;
+                                            } else
+                                                limit_fill_z = get_layer_z(object, i + object->print()->default_region_config().bottom_shell_layers.value);
+
+                                        } else if (cs[0] == 'T') {
+                                            cs++; 
+                                            if (cs[0] == '#') {
+                                                limit_fill_z = std::max(limit_fill_z, start_fill_z + std::max(object->print()->default_region_config().top_shell_layers.value, 0) * object->config().layer_height);
+                                                cs++;
+                                            } else if (cs[0] == '-') {
+                                                limit_fill_z = std::max(limit_fill_z,  get_layer_z(object, object->layers().size() + 1 - object->print()->default_region_config().top_shell_layers.value));
+                                                cs++;
+                                            } else if (cs[0] == '_') {
+                                                limit_fill_z = std::max(limit_fill_z,  get_layer_z(object, object->layers().size() - object->print()->default_region_config().top_shell_layers.value));
+                                                cs++;
+                                            } else
+                                                limit_fill_z = get_layer_z(object, i + object->print()->default_region_config().top_shell_layers.value);
+                                        } else
+                                            divider_steps = std::max(round(height_value), 1.); //  divider_steps > 0 : count by layers
+                                    } else {
+                                        if (cs[0] == '%') { // value in the percents of fill_z
+                                            limit_fill_z = start_fill_z + height_value * (object->height() - print_z_offset) * 1e-8;
+                                            cs++;
+                                        } else if (cs[0] == '#') { // value in the feet
+                                            limit_fill_z = start_fill_z + height_value * object->config().layer_height;
+                                            cs++;
+                                        } else if (cs[0] == '\'') { // value in the feet
+                                            limit_fill_z = start_fill_z + height_value * 12 * 25.4;
+                                            cs++;
+                                        } else if (cs[0] == '\"') { // value in the inches
+                                            limit_fill_z = start_fill_z + height_value * 25.4;
+                                            cs++;
+                                        } else if (cs[0] == '&') { // value in numerical width of standard lines
+                                            limit_fill_z = start_fill_z + height_value * line_width;
+                                            cs++;
+                                        } else if (cs[0] == '@') { // value in number of standard lines counted with infill density
+                                            limit_fill_z = start_fill_z + height_value * line_width / density_start - line_width * (1 - 1 / multiline_start);
+                                            cs++;
+                                        } else if (cs[0] == 'c') { // value in centimeters
+                                            limit_fill_z = start_fill_z + height_value * 10.;
+                                            cs++;
+                                            if (cs[0] == 'm') // finish centimeters
+                                                cs++;
+                                        } else if (cs[0] == 'm') {
+                                            cs++;
+                                            if (cs[0] == 'm') { // value in the millimeters
+                                                limit_fill_z = start_fill_z + height_value * 1.;
+                                                cs++;
+                                            } else {
+                                                limit_fill_z = start_fill_z + height_value * 1000.;
+                                            }
+                                        } else 
+                                            divider_steps = std::max(round(height_value), 1.); //  divider_steps > 0 : count by layers
+                                    } 
+                                } else
+                                    divider_steps = std::max(round(height_value), 1.);
+                            }
+
+                            if (cs[0] == '*') { // [R-zone] overall cycles - post [Z-zone]
+                                cs++;
+                                repeats = strtol(cs, &cs, 0);
+                            }
+
+                            // Calculate the altitude when specifying the exact number of layers.
+                            if (divider_steps)
+                                limit_fill_z = get_layer_z(object, i + divider_steps);
+
+                            if (!repeats) {                  // if overall cycles = 0
+                                stop[t]      = 1;            // set stop mark on the dumb command
+                                limit_fill_z = start_fill_z; // disable guard range
+                            } else
+                                repeats--; // reduce one step because it step has already been completed
                         }
-                        if (++t >= tk.size())
-                            t = 0;
-                    } while (std::all_of(stop.begin(), stop.end(), [](bool v) { return v; }) ?
-                                 false :
-                                 (t ? _noop : false) || stop[t]); // if this is a dumb instruction which never reaprated twice
+                        more_loop = stop[t];
+                        if (tk[t].find('!') != std::string::npos) // [R-zone] one-time running command
+                            stop[t] = 2;
+                        t++;
+                    } while (((t < tk_size) || std::any_of(stop.begin(), stop.end(), [](int v) { return v == 0; })) && more_loop); // if this is a set of dumb or one-time running instruction which never reaprated twice
                 }
             }
-            double top_z    = object->get_layer(i)->print_z;
-            double negvalue = (_negative ? limit_fill_z - top_z : top_z - start_fill_z) / (limit_fill_z - start_fill_z);
-
-            switch (fill_form) {
-            case 0: break;                                                  // /-joint, linear
-            case 1: negvalue -= sin(negvalue * PI * 2.) / (PI * 2.); break; // N-joint, sinus, vertical start
-            case 2: negvalue -= sin(negvalue * PI * 2.) / (PI * 4.); break; // n-joint, sinus, vertical start, lazy
-            case 3: negvalue += sin(negvalue * PI * 2.) / (PI * 2.); break; // Z-joint, sinus, horizontal start
-            case 4: negvalue += sin(negvalue * PI * 2.) / (PI * 4.); break; // z-joint, sinus, horizontal start, lazy
-            case 5: negvalue = asin(negvalue * 2. - 1.) / PI + 0.5; break;  // $-joint, arcsin
-            case 6: negvalue = sin(negvalue * PI / 2.); break;              // L-joint, quarter of circle, horizontal start
-            case 7: negvalue = 1. - cos(negvalue * PI / 2.); break;         // l-joint, quarter of circle, vertical start
-            case 8: negvalue = 1. - pow(1. - negvalue, 2); break;           // U-joint, squared, x2
-            case 9: negvalue = pow(1 - negvalue, 2); break;                 // u-joint, squared, x2 inverse
-            case 10: negvalue = 1. - pow(1. - negvalue, 3); break;          // Q-joint, cubic, x3
-            case 11: negvalue = pow(1. - negvalue, 3); break;               // q-joint, cubic, x3 inverse
-            case 12: negvalue = (double) rand() / RAND_MAX; break;          // ~-joint, random, fill the whole angle
-            case 13: negvalue += (double) rand() / RAND_MAX - 0.5; break;   // ^-joint, pseudorandom, disperse at middle line
-            case 14: negvalue = 0.5; break;                                 // |-joint, like #-joint but placed at middle angle
-            case 15: negvalue = _negative ? 0. : 1.; break;                 // #-joint, vertical at the end angle
-            }
-            angle = Geometry::deg2rad(angle_start + angle_add * negvalue);
         }
+        
+        double negvalue = std::min(std::max((is_negative ? (limit_fill_z - fill_z) : (fill_z - start_fill_z)) / (limit_fill_z - start_fill_z), 0.), 1.);
+        switch (fill_form) {
+        case 0:  break;                                                                        // \-joint, linear, negative proportional for density
+        case 1:  break;                                                                        // /-joint, linear
+        case 2:  {                                                                             // ^-joint, pseudorandom, disperse at middle line
+            std::mt19937_64 rng(layer_id);
+            negvalue += double(rng()) / double(std::mt19937_64::max()) - .5; break;}
+        case 3:  {                                                                             // ~-joint, random, fill the whole range
+            std::mt19937_64 rng(layer_id);
+            negvalue  = double(rng()) / double(std::mt19937_64::max()); break;}
+        case 4:  negvalue -= sin(negvalue * PI * 2.) / (PI * 2.); break;                       // N-joint, sinus, vertical start
+        case 5:  negvalue -= sin(negvalue * PI * 2.) / (PI * 4.); break;                       // n-joint, sinus, vertical start, lazy
+        case 6:  negvalue += sin(negvalue * PI * 2.) / (PI * 2.); break;                       // Z-joint, sinus, horizontal start
+        case 7:  negvalue += sin(negvalue * PI * 2.) / (PI * 4.); break;                       // z-joint, sinus, horizontal start, lazy
+        case 8:  negvalue  = asin(negvalue * 2. - 1.) / PI + .5; break;                        // $-joint, arcsin
+        case 9:  negvalue  = sin(negvalue * M_PI_2); break;                                    // L-joint, quarter of circle, horizontal start
+        case 10: negvalue  = 1. - cos(negvalue * M_PI_2); break;                               // l-joint, quarter of circle, vertical start
+        case 11: negvalue  = 1. - pow(1. - negvalue, 2); break;                                // U-joint, squared, x2
+        case 12: negvalue  = pow(1 - negvalue, 2); break;                                      // u-joint, squared, x2 inverse
+        case 13: negvalue  = 1. - pow(1. - negvalue, 3); break;                                // Q-joint, cubic, x3
+        case 14: negvalue  = pow(1. - negvalue, 3); break;                                     // q-joint, cubic, x3 inverse
+        case 15: negvalue  = is_negative ? 0. : 1.; break;                                     // #-joint, vertical at the end of range
+        case 16: negvalue  = is_negative ? 1 - sqrt(1 - pow(negvalue * 2 - 1, 2)) : 
+                                           sqrt(1 - pow(negvalue * 2 - 1, 2)); break;          // C-joint, half of circle
+        case 17: negvalue  = (is_negative ? -.5 : .5) * cos(negvalue * PI * 2.) + .5; break;   // O-joint, vertical cosine wave
+        case 18: negvalue  = .5 * sin(negvalue * PI * 2.) + .5; break;                         // O-joint, vertical sine wave
+        case 19:                                                                               // M-joint, joint at middle line
+        case 20: negvalue  = 0.5; break;                                                       // |-joint, copy of M-joint (is used for compatibility)
+        default: negvalue  = 1.;
+        }
+
+        params.angle = angle_start + angle_add * negvalue;
+        params.shift = (shift_start + (rotate_point_CW(fixed_infill_angle, shift_add) + rotate_point_CW(fixed_infill_angle + params.angle, shift_dir)) * negvalue) / SCALING_FACTOR;
+     
+        if (!fill_form) {
+            double density_opp   = density_start + density_add;
+            double density_denom = density_opp - density_add * negvalue;
+            params.density       = (fabs(density_denom) > std::numeric_limits<double>::min()) ? (density_start * density_opp) / density_denom : std::numeric_limits<double>::max();
+        } else 
+            params.density = density_start + density_add * negvalue;
+
+        // Adapt density if changed multiline number at next command
+        double multiline_current = multiline_start + multiline_add * negvalue;
+        multiline_param          = update_multiline(multiline_round, multiline_current);
+
+        if (density_form == 1) {
+            params.density /= multiline_current;
+            multiline_param = round(multiline_last);
+        } else if (density_form == 2) 
+            params.density /= std::max(multiline_param, 1.);
+        else if (density_form == 3)
+            params.density /= multiline_current;
+
+        // Make sure that the resulting density is within the range of EPSILON to 100%.
+        // Values outside this range will be produced within these limits.
+        params.density   = std::min(std::max(params.density * multiline_param * 100., EPSILON), 100.);
+        params.multiline = std::max(round(multiline_param), 1.);
     } else {
-        rotate_angles.deserialize(template_string);
+        ConfigOptionFloats rotate_angles;
+        // use multichar separators
+        std::string str = template_string;
+        std::replace(str.begin(), str.end(), ' ', ',');
+        auto last = std::unique(str.begin(), str.end(), [](char a, char b) { return a == ',' && b == ','; });
+        str.erase(last, str.end());
+        rotate_angles.deserialize(str);
         auto rotate_angle_idx = layer_id % rotate_angles.size();
-        angle                 = Geometry::deg2rad(rotate_angles.values[rotate_angle_idx]);
+        params.angle          = Geometry::deg2rad(rotate_angles.values[rotate_angle_idx]);
     }
-    return angle;
+    params.angle += fixed_infill_angle;
+    return params;
+};
+
+// Attention: all incoming direction value in degrees!
+double calculate_infill_rotation_angle(const PrintObject* object,
+                                       size_t layer_id,
+                                       const double& fixed_infill_angle,
+                                       const std::string& template_string)
+{
+    return calculate_infill_position_rad(object, layer_id, Geometry::deg2rad(fixed_infill_angle), template_string).angle;
 }
 
 struct SurfaceFillParams
@@ -257,6 +681,10 @@ struct SurfaceFillParams
     unsigned int 	extruder = 0;
 	// Infill pattern, adjusted for the density etc.
     InfillPattern  	pattern = InfillPattern(0);
+    
+    // Orca: special value for the pattern generator.
+    // In particular, for the Hilbert curve, can specify the classic mode or choose a centered Hilbert Spiral with its order.
+    int pattern_mode{0}; 
 
     // FillBase
     // in unscaled coordinates
@@ -265,8 +693,10 @@ struct SurfaceFillParams
     coordf_t    	overlap = 0.;
     // Angle as provided by the region config, in radians.
     float       	angle = 0.f;
+    // Shift of the infill center.
+    Point           shift = Point(0., 0.);
     // Orca: fixed_angle
-    bool        fixed_angle = false;
+    bool            fixed_angle = false;
     // Is bridging used for this fill? Bridging parameters may be used even if this->flow.bridge() is not set.
     bool 			bridge;
     // Non-negative for a bridge.
@@ -342,9 +772,12 @@ struct SurfaceFillParams
 
 		RETURN_COMPARE_NON_EQUAL(extruder);
 		RETURN_COMPARE_NON_EQUAL_TYPED(unsigned, pattern);
+        RETURN_COMPARE_NON_EQUAL(pattern_mode);
 		RETURN_COMPARE_NON_EQUAL(spacing);
 		RETURN_COMPARE_NON_EQUAL(overlap);
 		RETURN_COMPARE_NON_EQUAL(angle);
+        RETURN_COMPARE_NON_EQUAL(shift.x());
+        RETURN_COMPARE_NON_EQUAL(shift.y());
 		RETURN_COMPARE_NON_EQUAL(fixed_angle);
 		RETURN_COMPARE_NON_EQUAL(density);
 		RETURN_COMPARE_NON_EQUAL(multiline);
@@ -383,9 +816,11 @@ struct SurfaceFillParams
 	bool operator==(const SurfaceFillParams &rhs) const {
 		return  this->extruder 			      == rhs.extruder                &&
 				this->pattern 			      == rhs.pattern                 &&
+                this->pattern_mode 			  == rhs.pattern_mode            &&
 				this->spacing 			      == rhs.spacing                 &&
 				this->overlap 			      == rhs.overlap                 &&
 				this->angle   			      == rhs.angle                   &&
+                this->shift   			      == rhs.shift                   &&
 				this->fixed_angle             == rhs.fixed_angle             &&
 				this->bridge                  == rhs.bridge                  &&
 				this->bridge_angle            == rhs.bridge_angle            &&
@@ -1048,10 +1483,29 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
                 // Stored on SurfaceFillParams; copied to FillParams during conversion.
                 params.gyroid_optimized = (params.pattern == ipGyroid) && region_config.gyroid_optimized && !adaptive_infill_mode;
 
+                // ORCA: Align infill angle to model
+                float align_offset = 0.f;
+                if (region_config.align_infill_direction_to_model) {
+                    auto m       = layer.object()->trafo().matrix();
+                    align_offset = atan2((float) m(1, 0), (float) m(0, 0));
+                }
+
+                params.pattern_mode = 0;
+                params.shift        = Point(0, 0);
                 if (params.extrusion_role == erInternalInfill) {
-                    params.angle = calculate_infill_rotation_angle(layer.object(), layer.id(), region_config.infill_direction.value,
-                                                                   region_config.sparse_infill_rotate_template.value);
                     params.fixed_angle = !region_config.sparse_infill_rotate_template.value.empty();
+                    if (params.fixed_angle && params.pattern == ipHilbertCurve)
+                        params.pattern_mode = 3;
+                    InfillParams complex(calculate_infill_position_rad(layer.object(), layer.id(),
+                                                                        align_offset + (params.fixed_angle ?
+                                                                            0. : Geometry::deg2rad(region_config.infill_direction.value)),
+                                                                        region_config.sparse_infill_rotate_template.value,
+                                                                        params.density, params.multiline,
+                                                                        region_config.sparse_infill_line_width.value));
+                    params.angle       = complex.angle;
+                    params.shift       = complex.shift.cast<coord_t>();
+                    params.density     = complex.density;
+                    params.multiline   = complex.multiline;
 
                     // Orca: the smoothing factor only applies to the sparse infill patterns that
                     // implement it. The fills clamp and validate the value themselves.
@@ -1061,23 +1515,24 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
                     const bool top_layer_direction_set    = surface.is_top() && region_config.top_layer_direction.value >= 0.;
                     const bool bottom_layer_direction_set = surface.is_bottom() && region_config.bottom_layer_direction.value >= 0.;
                     if (top_layer_direction_set || bottom_layer_direction_set) {
-                        params.angle = Geometry::deg2rad(top_layer_direction_set ? region_config.top_layer_direction.value : region_config.bottom_layer_direction.value);
+                        params.angle       = align_offset + Geometry::deg2rad(top_layer_direction_set ?
+                                                                                  region_config.top_layer_direction.value :
+                                                                                  region_config.bottom_layer_direction.value);
                         params.fixed_angle = true;
                     } else {
-                        params.angle = calculate_infill_rotation_angle(layer.object(), layer.id(), region_config.solid_infill_direction.value,
-                                                                       region_config.solid_infill_rotate_template.value);
                         params.fixed_angle = !region_config.solid_infill_rotate_template.value.empty();
+                        if (params.fixed_angle && params.pattern == ipHilbertCurve)
+                            params.pattern_mode = 3;
+                        InfillParams complex(calculate_infill_position_rad(layer.object(), layer.id(),
+                                                                            align_offset + (params.fixed_angle ?
+                                                                                0. : Geometry::deg2rad(region_config.solid_infill_direction.value)),
+                                                                            region_config.solid_infill_rotate_template.value, 100., 1,
+                                                                            region_config.internal_solid_infill_line_width.value));
+                        params.angle = complex.angle;
+                        params.shift = complex.shift.cast<coord_t>();
                     }
                 }
                 params.bridge_angle = float(surface.bridge_angle);
-
-                // ORCA: Align infill angle to model
-                float align_offset = 0.f;
-                if (region_config.align_infill_direction_to_model) {
-                    auto m = layer.object()->trafo().matrix();
-                    align_offset = atan2((float)m(1, 0), (float)m(0, 0));
-                    params.angle += align_offset;
-                }
 
                 // Calculate the actual flow we'll be using for this infill.
 		        params.bridge = is_bridge || Fill::use_bridge_flow(params.pattern);
@@ -1271,9 +1726,11 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
 	            params.density 		 = 100.f;
 		        params.extrusion_role = erSolidInfill;
 		        const PrintRegionConfig &region_config = layerm.region().config();
-                params.angle = calculate_infill_rotation_angle(layer.object(), layer.id(), region_config.solid_infill_direction.value,
-                                                               region_config.solid_infill_rotate_template.value);
+
                 params.fixed_angle = !region_config.solid_infill_rotate_template.value.empty();
+                params.angle = calculate_infill_rotation_angle(layer.object(), layer.id(),
+                                                               params.fixed_angle ? 0. : region_config.solid_infill_direction.value,
+                                                               region_config.solid_infill_rotate_template.value);
 
                 // calculate the actual flow we'll be using for this infill
 				params.flow = layerm.flow(frSolidInfill);
@@ -1334,11 +1791,13 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
 static int infill_body(const Layer &layer, const SurfaceFill &fill, const ExPolygon &expoly)
 {
     const auto &params = fill.params;
-    const bool per_model = (params.extrusion_role == erTopSolidInfill || params.extrusion_role == erBottomSurface) &&
-                           params.center_of_surface_pattern == CenterOfSurfacePattern::Each_Model &&
-                           (params.pattern == ipArchimedeanChords || params.pattern == ipOctagramSpiral);
+    const bool is_top_bottom = (params.extrusion_role == erTopSolidInfill || params.extrusion_role == erBottomSurface);
+    const bool per_model     = is_top_bottom && params.center_of_surface_pattern == CenterOfSurfacePattern::Each_Model &&
+                               (params.pattern == ipArchimedeanChords || params.pattern == ipOctagramSpiral);
+    const bool per_type      = params.separated_infills || (params.pattern == ipHilbertCurve && !params.pattern_mode);
+
     int body = -1;
-    if (per_model || params.separated_infills || is_octree_infill_pattern(params.pattern)) {
+    if (per_model || per_type || is_octree_infill_pattern(params.pattern)) {
         const BoundingBox box          = get_extents(expoly);
         double            best_overlap = 0.;
         for (size_t i = 0; i < layer.lslices.size() && i < layer.lslices_separated_component_ids.size(); ++i) {
@@ -1408,7 +1867,9 @@ void Layer::make_fills(const FillAdaptive::RegionOctrees* fill_octrees, FillLigh
         }
         f->z 		= this->print_z;
         f->angle 	= surface_fill.params.angle;
+        f->shift    = surface_fill.params.shift;
         f->fixed_angle = surface_fill.params.fixed_angle;
+        f->separated_infills = surface_fill.params.separated_infills;
         const FillAdaptive::Octrees *octrees = fill_octrees ? fill_octrees->region(surface_fill.region_id) : nullptr;
         f->adaptive_infill_field   = this->object()->adaptive_infill_field(surface_fill.params.adaptive_infill_mode);
         f->print_config        = &this->object()->print()->config();
@@ -1474,6 +1935,7 @@ void Layer::make_fills(const FillAdaptive::RegionOctrees* fill_octrees, FillLigh
         auto &region_config = layerm->region().config();
         params.config               = &region_config;
         params.pattern              = surface_fill.params.pattern;
+        params.pattern_mode         = surface_fill.params.pattern_mode;
         params.fill_order           = surface_fill.params.fill_order;
 
         // Orca: Checking the filling of a centered surface by drawing for each model parts
@@ -1481,6 +1943,7 @@ void Layer::make_fills(const FillAdaptive::RegionOctrees* fill_octrees, FillLigh
         if (is_top_or_bottom) {
             params.center_of_surface_pattern = surface_fill.params.center_of_surface_pattern; // Orca: center of surface pattern
         }
+     
         if( surface_fill.params.pattern == ipLockedZag ) {
 			params.locked_zag = true;
             params.infill_lock_depth = surface_fill.params.infill_lock_depth;
@@ -1642,6 +2105,7 @@ Polylines Layer::generate_sparse_infill_polylines_for_anchoring(const FillAdapti
         }
         f->z        = this->print_z;
         f->angle    = surface_fill.params.angle;
+        f->shift    = surface_fill.params.shift;
         f->fixed_angle = surface_fill.params.fixed_angle;
         const FillAdaptive::Octrees *octrees = fill_octrees ? fill_octrees->region(surface_fill.region_id) : nullptr;
         f->adaptive_infill_field   = this->object()->adaptive_infill_field(surface_fill.params.adaptive_infill_mode);
@@ -1693,7 +2157,8 @@ Polylines Layer::generate_sparse_infill_polylines_for_anchoring(const FillAdapti
         // Without the sparse extrusion role, the filler uses each surface's bounds
         // instead of the object's bounds, so bridge anchors shift away from printed infill.
         params.extrusion_role            = surface_fill.params.extrusion_role;
-
+        params.pattern                   = surface_fill.params.pattern;
+        params.pattern_mode              = surface_fill.params.pattern_mode;
         for (ExPolygon &expoly : surface_fill.expolygons) {
             // Orca: Match the per-body box and octree of make_fills() before generating physical anchors.
             const int body = infill_body(*this, surface_fill, expoly);
@@ -1822,16 +2287,18 @@ void Layer::make_ironing()
                     ? config.filament_ironing_speed.get_at(extruder_idx)
                     : config.ironing_speed);
                 const bool top_layer_direction_set = config.top_layer_direction.value >= 0.;
+                ironing_params.fixed_angle = config.ironing_angle_fixed || top_layer_direction_set || !config.solid_infill_rotate_template.value.empty();
                 const double top_layer_base_angle  = top_layer_direction_set ?
                     Geometry::deg2rad(config.top_layer_direction.value) :
-                    calculate_infill_rotation_angle(this->object(), this->id(), config.solid_infill_direction.value, config.solid_infill_rotate_template.value);
+                    calculate_infill_rotation_angle(this->object(), this->id(), 
+                                                    ironing_params.fixed_angle ? 0. : config.solid_infill_direction.value, 
+                                                    config.solid_infill_rotate_template.value);
                 double ironing_angle = (config.ironing_angle_fixed ? 0. : top_layer_base_angle) + config.ironing_angle * M_PI / 180.;
                 if (config.align_infill_direction_to_model) {
                     auto m = this->object()->trafo().matrix();
                     ironing_angle += atan2((double)m(1, 0), (double)m(0, 0));
                 }
                 ironing_params.angle      = ironing_angle;
-                ironing_params.fixed_angle = config.ironing_angle_fixed || top_layer_direction_set || !config.solid_infill_rotate_template.value.empty();
 				ironing_params.pattern      = config.ironing_pattern;
 				ironing_params.layerm 		= layerm;
 				by_extruder.emplace_back(ironing_params);
