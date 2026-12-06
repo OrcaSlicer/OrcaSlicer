@@ -22,7 +22,8 @@ gui = None  # the CadGui main() starts
 
 
 def points():
-    return [x["p"] for x in gui.sketch()["entities"] if x["type"] == "point"]
+    # not the origin reference a person's sketch holds, a construction point at (0, 0)
+    return [x["p"] for x in gui.sketch()["entities"] if x["type"] == "point" and not x.get("construction")]
 
 
 def rung_snap():
@@ -56,7 +57,8 @@ def rung_refused():
     before = gui.cad("sketch_set_grid_snap", enabled=True, step=2)
     test = checks.Checks()
     for name, args, words in [
-            ("no enabled", {}, "needs 'enabled'"),
+            # silent: a call with no argument at all opens the menu item, which is the sketch's, not an argument check
+            ("no enabled", {"silent": True}, "needs 'enabled'"),
             ("enabled given as text", {"enabled": "yes"}, "needs 'enabled'"),
             ("a step of 0", {"enabled": True, "step": 0}, "step"),
             ("a negative step", {"enabled": True, "step": -1}, "step")]:
