@@ -339,6 +339,7 @@ public:
 
     void                copy();
     void                paste();
+    void                paste_in_place();
     void                cut();
     //BBS
     void                clone();

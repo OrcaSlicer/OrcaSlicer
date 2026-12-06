@@ -1795,6 +1795,11 @@ void ObjectList::paste()
     wxPostEvent((wxEvtHandler*)wxGetApp().plater()->canvas3D()->get_wxglcanvas(), SimpleEvent(EVT_GLTOOLBAR_PASTE));
 }
 
+void ObjectList::paste_in_place()
+{
+    wxPostEvent((wxEvtHandler*)wxGetApp().plater()->canvas3D()->get_wxglcanvas(), SimpleEvent(EVT_GLTOOLBAR_PASTE_IN_PLACE));
+}
+
 void ObjectList::cut()
 {
     wxPostEvent((wxEvtHandler*)wxGetApp().plater()->canvas3D()->get_wxglcanvas(), SimpleEvent(EVT_GLTOOLBAR_CUT));
@@ -1913,6 +1918,7 @@ bool ObjectList::dispatch_shortcut(Shortcut shortcut)
     case Shortcut::SelectAll:       select_item_all_children(); break;
     case Shortcut::Copy:            copy(); break;
     case Shortcut::Paste:           paste(); break;
+    case Shortcut::PasteInPlace:    paste_in_place(); break;
     case Shortcut::Cut:             cut(); break;
     case Shortcut::Undo:            undo(); break;
     case Shortcut::Redo:            redo(); break;
@@ -2869,11 +2875,30 @@ void ObjectList::load_mesh_object(const std::vector<std::pair<const TriangleMesh
     // BBS: backup
     Slic3r::save_object_mesh(*new_object);
 
-    // BBS: find an empty cell to put the copied object
-    auto start_point = wxGetApp().plater()->build_volume().bed_center();
-    auto empty_cell  = wxGetApp().plater()->canvas3D()->get_nearest_empty_cell({start_point(0), start_point(1)});
+    if (center) {
+        Plater *plater = wxGetApp().plater();
+        PartPlate *plate = plater->get_partplate_list().get_curr_plate();
+        const Vec2d plate_center = plate != nullptr
+            ? to_2d(plate->get_build_volume().center())
+            : plater->build_volume().bed_center();
+        ModelInstance *instance = new_object->instances[0];
+        const BoundingBoxf3 bbox = new_object->instance_convex_hull_bounding_box(instance);
+        const Vec2d point_offset = bbox.defined ? to_2d(instance->get_offset() - bbox.center()) : Vec2d::Zero();
 
-    new_object->instances[0]->set_offset(center ? to_3d(Vec2d(empty_cell(0), empty_cell(1)), -new_object->origin_translation.z()) : bb.center());
+        Vec2d target_xy = plate_center;
+        if (GLCanvas3D *canvas = plater->canvas3D(); canvas != nullptr && bbox.defined) {
+            const float spacing = canvas->get_placement_spacing();
+            const Vec2f object_size(static_cast<float>(bbox.size()(0)),
+                                    static_cast<float>(bbox.size()(1)));
+            const Vec2f start_2d(static_cast<float>(plate_center.x()), static_cast<float>(plate_center.y()));
+            const Vec2f empty_cell = canvas->get_nearest_empty_cell(start_2d, object_size, spacing, {instance}).value_or(start_2d);
+            target_xy = Vec2d(empty_cell.x(), empty_cell.y());
+        }
+
+        instance->set_offset(to_3d(target_xy + point_offset, -new_object->origin_translation.z()));
+    } else {
+        new_object->instances[0]->set_offset(bb.center());
+    }
 
     new_object->ensure_on_bed();
 

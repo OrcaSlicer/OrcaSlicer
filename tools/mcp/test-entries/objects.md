@@ -330,34 +330,37 @@ every step the objects are base@0 · single@0, base at +(100, 100) (but in step 
 **Scenario: the number of instances**
 
 a and b are 20 mm cubes at `corner(0) + (60, 60, 0)` and `corner(0) + (180, 60, 0)`; b has a modifier, added with
-`part_add {object: 1, type: "modifier", shape: "cube", size: [5, 5, 5]}`. An instance a call adds goes 12.5 mm
-(0.05 of the bed's 250 mm) further along x and y than the object's last instance. The plate is `"" 2 *` after
-every step but these: `"" 3 *` after 18 and 20, and `"" 5 *` after 21.
+`part_add {object: 1, type: "modifier", shape: "cube", size: [5, 5, 5]}`. The app places each instance a call adds in
+an empty cell on the object's plate, its square inside the plate and apart from every other square there, while
+instance 0 of a stays at +(60, 60) and instance 0 of b at +(180, 60); each added instance keeps the place the call gave
+it until a later step removes or separates it. The plate is `"" 2 *` after every step but these: `"" 3 *` after 18 and
+20, `"" 5 *` after 21, `"" 5` · `"" 0 *` after 22, and `"" 2 *` after 23.
 
 | # | Step | Objects after | Also checked |
 |---|---|---|---|
 | 1 | a and b | a@0 · b@0 | a at +(60, 60), b at +(180, 60) |
 | 2 | `object_select {none: true}`, then `object_set_instances {count: 3}` | as after 1 | refused, `nothing_selected` |
-| 3 | `object_set_instances {object: 0, count: 3}` | a@0×3 · b@0 | the reply's `object` 0, `instances` 3 and `objects` naming a; a at +(60, 60), +(72.5, 72.5), +(85, 85); `selection()` objects `[0]` |
+| 3 | `object_set_instances {object: 0, count: 3}` | a@0×3 · b@0 | the reply's `object` 0, `instances` 3 and `objects` naming a; a's instance 0 at +(60, 60), every square on plate 0 apart from every other and inside plate 0; `selection()` objects `[0]` |
 | 4 | `undo` | as after 1 | the count was one undo step |
-| 5 | `object_set_instances {object: 0, count: " 2 "}` | a@0×2 · b@0 | a count written as text is read as the number; a at +(60, 60), +(72.5, 72.5) |
-| 6 | `object_set_instances {object: 0, delta: 1}` | a@0×3 · b@0 | a's third at +(85, 85) |
-| 7 | `object_set_instances {object: 0, delta: -1}` | a@0×2 · b@0 | the last instance goes |
+| 5 | `object_set_instances {object: 0, count: " 2 "}` | a@0×2 · b@0 | a count written as text is read as the number; a's instance 0 at +(60, 60), every square on plate 0 apart and inside plate 0 |
+| 6 | `object_set_instances {object: 0, delta: 1}` | a@0×3 · b@0 | a's first two instances where step 5 left them, every square on plate 0 apart and inside plate 0 |
+| 7 | `object_set_instances {object: 0, delta: -1}` | a@0×2 · b@0 | the last instance goes; a's two instances as after 5 |
 | 8 | `object_set_instances {object: 0, count: 1}` | as after 1 | a at +(60, 60) |
 | 9 | `object_set_instances {object: 0, count: c}` for c 0, −2, 1001, 2.5 and `"three"` | as after 1 after each | each refused: 0 and −2 by the schema, saying `count must be >= 1`; 1001 as `bad_instance_count`; 2.5 and `"three"` by the schema, saying `count must be of type integer` |
 | 10 | `object_select {objects: [0, 1]}`, then `object_set_instances {count: 2}` | as after 1 | refused, `one_object_only` |
-| 11 | `object_set_instances {object: 0, count: 2}`, then `object_select {instances: [[0, 1]]}` | a@0×2 · b@0 | the reply's `objects` `[0]` and `instances` `[[0, 1]]`, and `selection()` the same |
+| 11 | `object_set_instances {object: 0, count: 2}`, then `object_select {instances: [[0, 1]]}` | a@0×2 · b@0 | the reply's `objects` `[0]` and `instances` `[[0, 1]]`, and `selection()` the same; every square on plate 0 apart and inside plate 0 |
 | 12 | `object_select {objects: [0]}` | as after 11 | the reply's `instances` `[[0, 0], [0, 1]]`: the selection names the instances it is in |
-| 13 | `object_select {instances: [[0, 1]]}`, then `object_set_instances {count: 4}` | a@0×4 · b@0 | the selected instance stands for its object: a at +(60, 60), +(72.5, 72.5), +(85, 85), +(97.5, 97.5) |
-| 14 | `object_select {parts: [[1, 1]]}`, then `object_set_instances {count: 2}` | a@0×4 · b@0×2 | the selected part stands for its object: b at +(180, 60), +(192.5, 72.5) |
+| 13 | `object_select {instances: [[0, 1]]}`, then `object_set_instances {count: 4}` | a@0×4 · b@0 | the selected instance stands for its object: a's instance 0 at +(60, 60), every square on plate 0 apart and inside plate 0 |
+| 14 | `object_select {parts: [[1, 1]]}`, then `object_set_instances {count: 2}` | a@0×4 · b@0×2 | the selected part stands for its object: b's instance 0 at +(180, 60), every square on plate 0 apart and inside plate 0 |
 | 15 | `object_set_printable {instances: [[1, 0]], printable: false}`, then `object_set_instances {object: 1, count: 3}` | as after 14 | refused, `unprintable_instance`; b's instances `printable` false, true |
 | 16 | `object_set_instances {object: 1, count: 1}` | a@0×4 · b@0 | fewer instances need no printable rule; b's instance at +(180, 60), `printable` false |
 | 17 | `object_set_printable {objects: [1], printable: true}`, `object_select {objects: [1]}`, then the Set Number of Instances action (`action_run` of `obj_set_instances`), its dialog answered Cancel | as after 16 | the call replies `blocked_by_dialog`, the dialog open titled `Copies of the selected object`; after Cancel, `app_wait {for: "job"}` on its job is met and gives `object` 1 and `instances` 1; b `printable` true |
-| 18 | `object_set_instances {object: 1, count: 2}`, then `object_separate_instances {object: 1}` | a@0×4 · b@0 · b@0 | the reply's `objects` names b at 1 and 2; object 2 at +(192.5, 72.5) with parts of `type` part and modifier: each instance's object keeps the parts |
+| 18 | `object_set_instances {object: 1, count: 2}`, then `object_separate_instances {object: 1}` | a@0×4 · b@0 · b@0 | the reply's `objects` names b at 1 and 2; object 2 where b's second instance stood, every square on plate 0 apart and inside plate 0, with parts of `type` part and modifier: each instance's object keeps the parts |
 | 19 | `undo` | a@0×4 · b@0×2 | Set as Individual Objects was one undo step |
-| 20 | `object_separate_instances {instances: [[0, 3]]}` | a@0×3 · b@0×2 · a@0 | the reply's `objects` names a at 2; object 2 at +(97.5, 97.5), where the instance stood |
-| 21 | `object_select {objects: [0]}`, then `object_separate_instances {}` | a@0 · b@0×2 · a@0 · a@0 · a@0 | the reply's `objects` names a at 0, 3 and 4; a at +(60, 60), object 3 at +(85, 85), object 4 at +(72.5, 72.5): each instance but the first becomes an object, the last instance first |
-| 22 | `project_new`, a 20 mm cube named cut, cut in two with a connector through the Cut gizmo (as `test_menu_items_refusals` cuts it), then `object_set_instances {object: 0, count: 2}` | cut@0 · cut@0 | refused, `cut_object`; each half one instance; `plates()` `"" 2 *` |
+| 20 | `object_separate_instances {instances: [[0, 3]]}` | a@0×3 · b@0×2 · a@0 | the reply's `objects` names a at 2; object 2 where a's fourth instance stood |
+| 21 | `object_select {objects: [0]}`, then `object_separate_instances {}` | a@0 · b@0×2 · a@0 · a@0 · a@0 | the reply's `objects` names a at 0, 3 and 4; a at +(60, 60), object 3 where a's third instance stood, object 4 where its second stood: each instance but the first becomes an object, the last instance first |
+| 22 | `plate_add`, then `object_set_instances {object: 0, count: 2}` | a@0×2 · b@0×2 · a@0 · a@0 · a@0 | `plates()` `"" 5` · `"" 0 *`: an object on another plate than the current one gets its new instance on its own plate, every square on plate 0 apart and inside plate 0 |
+| 23 | `project_new`, a 20 mm cube named cut, cut in two with a connector through the Cut gizmo (as `test_menu_items_refusals` cuts it), then `object_set_instances {object: 0, count: 2}` | cut@0 · cut@0 | refused, `cut_object`; each half one instance; `plates()` `"" 2 *` |
 
 **Scenario: placing objects**
 
@@ -427,13 +430,15 @@ the number of objects.
 | 5 | `undo` | cube@0 | object 0 at +(60, 60): the copies were one undo step |
 | 6 | `view_set {camera: "iso"}`, `view_set {camera: "fit_objects"}`, `object_select {objects: [0]}`, `app_wait {for: "idle"}`, then a right click on object 0's top (`mouse_gesture`) picking `Clone`, and the dialog answered OK | cube@0 · cube@0 | the gesture's reply `ran` `Clone`; the waits are met; the dialog that opens is titled `Clone`; afterwards no dialog is open, and the two squares are apart and inside plate 0 |
 | 7 | `object_set_instances {object: 0, count: 2}`, `object_select {instances: [[0, 1]]}`, then `object_clone {arrange: false}` | cube@0×2 · cube@0 · cube@0 | the reply's `copied.instances` `[{object: 0, instance: 1}]` and no `copied.objects`, `objects` naming cube at 2, `object_count` 3: a selected instance is copied as a new object of one instance |
+| 8 | `object_set_auto_drop {objects: [2], auto_drop: false}`, `object_transform {object: 2, translate: [0, 0, 15]}`, then `object_clone {objects: [2], arrange: false}` | cube@0×2 · cube@0 · cube@0 · cube@0 | objects 2 and 3 `auto_drop` false and `bbox.min` z 15, every square on plate 0 apart and inside plate 0: copying and pasting an object with Auto Drop off keeps its `auto_drop` and its height |
 
 **Scenario: leaving instances out of the print**
 
 a is a 10 mm cube at `corner(0) + (60, 60, 0)` with three instances (`object_set_instances {object: 0, count: 3}`),
-at +(60, 60), +(72.5, 72.5) and +(85, 85); b a 15 mm cube at `corner(0) + (180, 60, 0)`. A slice is
-`plate_slice {plates: 0}`, which must reply `outcome` `ok`, then `project_export {format: "gcode", path}` into `W`.
-After every step the objects are a@0×3 · b@0 at those places, and `plates()` is `"" 2 *`.
+instance 0 at +(60, 60) and the two the app places inside plate 0 and apart from every other square; b a 15 mm cube at
+`corner(0) + (180, 60, 0)`. A slice is `plate_slice {plates: 0}`, which must reply `outcome` `ok`, then
+`project_export {format: "gcode", path}` into `W`. After every step the objects are a@0×3 · b@0 at the places step 1
+leaves them, and `plates()` is `"" 2 *`.
 
 | # | Step | `printable` after | Also checked |
 |---|---|---|---|
@@ -632,7 +637,7 @@ unscaled and not mirrored, and a plate's settings as in a plate's own settings.
 
 | # | Step | Plates after | Objects after | Also checked |
 |---|---|---|---|---|
-| 1 | `plate_add`; kept at `plate: 0`, `position: corner(0) + (60, 60, 0)`; `object_set_instances {object: 0, count: 2}`; `object_transform {object: 0, instance: 0, rotate: [0, 0, 30], mode: "absolute"}`; `object_transform {object: 0, instance: 1, scale: 1.5}`; `object_select {instances: [[0, 1]]}`, then `object_mirror {axis: "x"}`; `object_set_printable {instances: [[0, 1]], printable: false}` | `"" 1 *` · `"" 0` | kept@0×2 | instance 0 at +(60, 60), `mirrored` true, turned 30 degrees: `bbox.size` `[27.32, 27.32, 20]` to 0.01; instance 1 at +(72.5, 72.5), `scale` `[1.5, 1.5, 1.5]`, `mirrored` true, `printable` false: Mirror of the selected instance mirrors the object's other instance with it. From here instance 0's `rotation_deg` is not compared (see Not checked) |
+| 1 | `plate_add`; kept at `plate: 0`, `position: corner(0) + (60, 60, 0)`; `object_set_instances {object: 0, count: 2}`; `object_transform {object: 0, instance: 0, rotate: [0, 0, 30], mode: "absolute"}`; `object_transform {object: 0, instance: 1, scale: 1.5}`; `object_select {instances: [[0, 1]]}`, then `object_mirror {axis: "x"}`; `object_set_printable {instances: [[0, 1]], printable: false}` | `"" 1 *` · `"" 0` | kept@0×2 | before the transforms, kept's two squares lie inside plate 0 and apart; afterwards instance 0 at +(60, 60), `mirrored` true, turned 30 degrees: `bbox.size` `[27.32, 27.32, 20]` to 0.01; instance 1 at the place `object_set_instances` gave it, `scale` `[1.5, 1.5, 1.5]`, `mirrored` true, `printable` false: Mirror of the selected instance mirrors the object's other instance with it. From here instance 0's `rotation_deg` is not compared (see Not checked) |
 | 2 | lifted at `plate: 1`, `position: corner(1) + (60, 60, 0)`; `object_set_auto_drop {objects: [1], auto_drop: false}`; `object_transform {object: 1, translate: [0, 0, 15]}` | `"" 1` · `"" 1 *` | kept@0×2 · lifted@1 | lifted at +(60, 60), `auto_drop` false, `bbox.min` z 15 |
 | 3 | base at `plate: 0`, `position: corner(0) + (180, 60, 0)`; `part_add {object: 2, type: "negative", shape: "cylinder", size: [6, 3], position: corner(0) + (180, 60, 1.5)}`; `part_add {object: 2, type: "modifier", shape: "cube", size: [10, 10, 10], position: corner(0) + (180, 60, 5)}`; `part_add {object: 2, type: "precise_seam", shape: "cube", size: [2, 2, 2], position: corner(0) + (195, 60, 5)}`; `object_rename {object: 2, part: 2, name: "infill zone"}`; `part_change_type {parts: [[2, 3]], type: "precise_seam", subtype: "left"}`; other at `plate: 0`, `position: corner(0) + (180, 180, 0)`; `object_order {plate: 0, order: [0, 3, 2]}` | `"" 3 *` · `"" 1` | kept@0×2 · lifted@1 · other@0 · base@0 | base at +(180, 60), other at +(180, 180); other's part named other, of type part, at +(180, 180, 10); base's parts named `base`, `Generic-Cylinder`, `infill zone` and `Generic-Cube`, of the types part, negative, modifier and precise_seam, at +(180, 60, 5), +(180, 60, 1.5), +(180, 60, 5) and +(195, 60, 5); the seam's `subtype` `left`. lifted, on plate 1, keeps its place in the list |
 | 4 | `settings_set {type: "printer", values: {support_multi_bed_types: "1"}}`, `project_set_settings {values: {curr_bed_type: "Cool Plate"}}`, `plate_rename {plate: 0, name: "Left"}`, `plate_set_settings {plate: 1, values: {curr_bed_type: "Textured PEI Plate"}}`, then `plate_lock {plate: 1, locked: true}` | `"Left" 3` · `"" 1 * L` | as after 3 | every value as after 3; plate 0's settings the project's, plate 1's `Textured PEI Plate`, overrides `[curr_bed_type]` |
@@ -682,7 +687,7 @@ unscaled and not mirrored, and a plate's settings as in a plate's own settings.
   one it prints as a copy of its own (`; printing object <name> id:<n> copy <c>`, one per `PrintInstance`), so a's
   three instances would print as 3 copies with none left out; 2 copies of a, with b's 1, show the one left out without
   a slice of the three printable beside it.
-- The names of a cut's halves (instances, step 22): a cut by a plane names both halves after the object
+- The names of a cut's halves (instances, step 23): a cut by a plane names both halves after the object
   (`Cut::perform_with_plane()`, the app's own code); only a cut along a contour or with a groove adds `_A` and `_B`.
 - The names a split gives (splitting, steps 2, 3 and 7). Split to Objects of an object of one part names the pieces
   after the object with `_1` and `_2` in the order it adds them (`ModelObject::split()`); Split to Parts names the

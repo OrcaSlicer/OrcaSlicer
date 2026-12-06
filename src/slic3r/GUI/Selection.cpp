@@ -128,6 +128,17 @@ Selection::Clipboard::Clipboard()
 void Selection::Clipboard::reset()
 {
     m_model->clear_objects();
+    m_fallback_count     = 0;
+    m_fallback_plate_idx = -1;
+}
+
+int Selection::Clipboard::next_fallback_step(int plate_idx)
+{
+    if (m_fallback_plate_idx != plate_idx) {
+        m_fallback_plate_idx = plate_idx;
+        m_fallback_count     = 0;
+    }
+    return ++m_fallback_count;
 }
 
 bool Selection::Clipboard::is_empty() const
@@ -545,7 +556,10 @@ bool Selection::clone(int numbers, const std::function<bool(int done)>& pasted)
     wxGetApp().plater()->take_snapshot(std::string("Selection-clone"));
     copy_to_clipboard();
     for (int i = 0; i < numbers; i++) {
-        paste_from_clipboard();
+        if (m_clipboard.get_mode() == Instance && m_mode == Instance)
+            paste_objects_from_clipboard(PasteObjectMode::Clone);
+        else
+            paste_from_clipboard();
         if (pasted && !pasted(i + 1))
             return false;
     }
@@ -2165,6 +2179,8 @@ void Selection::copy_to_clipboard()
         dst_object->brim_points          = src_object->brim_points;
         dst_object->layer_config_ranges  = src_object->layer_config_ranges;     // #ys_FIXME_experiment
         dst_object->layer_height_profile.assign(src_object->layer_height_profile);
+        dst_object->printable            = src_object->printable;
+        dst_object->auto_drop            = src_object->auto_drop;
         dst_object->origin_translation   = src_object->origin_translation;
 
         for (int i : object.second) {
@@ -2190,7 +2206,7 @@ void Selection::copy_to_clipboard()
     m_clipboard.set_mode(m_mode);
 }
 
-void Selection::paste_from_clipboard()
+void Selection::paste_from_clipboard(bool paste_in_place)
 {
     if (!m_valid || m_clipboard.is_empty())
         return;
@@ -2207,7 +2223,7 @@ void Selection::paste_from_clipboard()
     case Instance:
     {
         if (m_mode == Instance)
-            paste_objects_from_clipboard();
+            paste_objects_from_clipboard(paste_in_place ? PasteObjectMode::InPlace : PasteObjectMode::Normal);
 
         break;
     }
@@ -3322,7 +3338,7 @@ void Selection::paste_volumes_from_clipboard()
 #endif /* _DEBUG */
 }
 
-void Selection::paste_objects_from_clipboard()
+void Selection::paste_objects_from_clipboard(PasteObjectMode mode)
 {
 #ifdef _DEBUG
     check_model_ids_validity(*m_model);
@@ -3330,52 +3346,93 @@ void Selection::paste_objects_from_clipboard()
 
     std::vector<size_t> object_idxs;
     const ModelObjectPtrs& src_objects = m_clipboard.get_objects();
-    PartPlate *            plate       = wxGetApp().plater()->get_partplate_list().get_curr_plate();
+    if (src_objects.empty())
+        return;
 
-    //BBS: if multiple objects are selected, move them as a whole after copy
-    Vec2d shift_all = {0, 0};
-    Vec2f empty_cell_all = {0, 0};
-    if (src_objects.size() > 1) {
-        BoundingBoxf3 bbox_all;
-        for (const ModelObject *src_object : src_objects) {
-            BoundingBoxf3 bbox = src_object->instance_convex_hull_bounding_box(size_t(0));
-            bbox_all.merge(bbox);
+    PartPlateList& plates = wxGetApp().plater()->get_partplate_list();
+    PartPlate* curr_plate = plates.get_curr_plate();
+
+    std::vector<BoundingBoxf> footprints;
+    BoundingBoxf3 bbox_all;
+    for (const ModelObject *src_object : src_objects) {
+        for (size_t inst_idx = 0; inst_idx < src_object->instances.size(); ++inst_idx) {
+            const BoundingBoxf3 bb = src_object->instance_convex_hull_bounding_box(inst_idx);
+            if (!bb.defined)
+                continue;
+            bbox_all.merge(bb);
+
+            if (mode != PasteObjectMode::InPlace)
+                footprints.emplace_back(Vec2d(bb.min.x(), bb.min.y()), Vec2d(bb.max.x(), bb.max.y()));
         }
-        auto bsize = bbox_all.size();
-        if (bsize.x() < bsize.y())
-            shift_all = {bbox_all.size().x(), 0};
-        else
-            shift_all = {0, bbox_all.size().y()};
+    }
+    if (!bbox_all.defined)
+        return;
+
+    // Determine the start_point
+    const bool in_current    = curr_plate != nullptr && curr_plate->intersects(bbox_all);
+    const int  src_plate_idx = in_current ? plates.get_curr_plate_index() : plates.find_instance(bbox_all);
+    PartPlate* src_plate     = src_plate_idx >= 0 ? plates.get_plate(src_plate_idx) : nullptr;
+
+    Vec3d start_point       = bbox_all.center();
+    PartPlate* target_plate = curr_plate;
+    int target_plate_idx    = plates.get_curr_plate_index();
+
+    if (mode == PasteObjectMode::Clone) {
+        // clone in same plate as source
+        target_plate     = src_plate;
+        target_plate_idx = src_plate_idx;
+    } else if (!in_current) {
+        if (src_plate != nullptr && curr_plate != nullptr)
+            start_point = bbox_all.center() - src_plate->get_origin() + curr_plate->get_origin();
+        else if (mode == PasteObjectMode::Normal && curr_plate != nullptr)
+            start_point = curr_plate->get_build_volume().center();
     }
 
-    for (size_t i=0;i<src_objects.size();i++)
-    {
-        const ModelObject *src_object = src_objects[i];
-        ModelObject* dst_object = m_model->add_object(*src_object);
-
-        // BBS: find an empty cell to put the copied object
-        BoundingBoxf3 bbox = src_object->instance_convex_hull_bounding_box(size_t(0));
-
-        Vec3d displacement;
-        bool  in_current  = plate->intersects(bbox);
-        auto  start_point = in_current ? bbox.center() : plate->get_build_volume().center();
-        auto  start_offset = in_current ? src_object->instances.front()->get_offset() : plate->get_build_volume().center();
-        if (shift_all(0) != 0 || shift_all(1) != 0) {
-            // BBS: if multiple objects are selected, move them as a whole after copy
-            if (i == 0) empty_cell_all = wxGetApp().plater()->canvas3D()->get_nearest_empty_cell({start_point(0), start_point(1)}, {bbox.size()(0)+1,bbox.size()(1)+1});
-            const Vec3d instance_shift = src_object->instances.front()->get_offset() - src_objects[0]->instances.front()->get_offset();
-            displacement        = {shift_all.x() + empty_cell_all.x() + instance_shift.x(), shift_all.y() + empty_cell_all.y() + instance_shift.y(), start_offset(2)};
-        } else {
-            // BBS: if only one object is copied, find an empty cell to put it
-            auto point_offset = start_offset - start_point;
-            auto empty_cell   = wxGetApp().plater()->canvas3D()->get_nearest_empty_cell({start_point(0), start_point(1)}, {bbox.size()(0)+1, bbox.size()(1)+1});
-            displacement      = {empty_cell.x() + point_offset.x(), empty_cell.y() + point_offset.y(), start_offset(2)};
+    Vec3d delta = Vec3d::Zero();
+    if (mode == PasteObjectMode::InPlace || m_model->objects.empty()) {
+        // Paste at the same relative position as on the source plate
+        delta = Vec3d(start_point.x() - bbox_all.center().x(),
+                      start_point.y() - bbox_all.center().y(),
+                      0.0);
+    } else {
+        // Determine placement values relative to bbox_all.center()
+        GLCanvas3D* canvas = wxGetApp().plater()->canvas3D();
+        const float spacing = canvas->get_placement_spacing();
+        const Vec2f object_size(bbox_all.size()(0), bbox_all.size()(1));
+        const Vec2d center_2d(bbox_all.center().x(), bbox_all.center().y());
+        for (BoundingBoxf &fp : footprints) {
+            fp.min -= center_2d;
+            fp.max -= center_2d;
         }
 
-        for (ModelInstance* inst : dst_object->instances) {
-            inst->set_offset(displacement);
+        const Vec2f start_2d(start_point.x(), start_point.y());
+        Vec2f target_2d = start_2d;
 
-            //BBS init asssmble transformation
+        if (target_plate == nullptr) {
+            const std::vector<Vec2f> cells = canvas->get_empty_cells_around(start_2d, object_size, spacing, 1, {}, footprints);
+            if (!cells.empty())
+                target_2d = cells.front();
+        } else if (const std::optional<Vec2f> empty_cell = canvas->get_nearest_empty_cell(start_2d, object_size, spacing, {}, footprints, target_plate)) {
+            target_2d = *empty_cell;
+        } else {
+            const int step_idx = m_clipboard.next_fallback_step(target_plate_idx);
+            const float offset = static_cast<float>(canvas->get_size_proportional_to_max_bed_size(0.1)) * step_idx;
+            target_2d = start_2d + Vec2f(offset, offset);
+        }
+
+        delta = Vec3d(target_2d.x() - bbox_all.center().x(),
+                      target_2d.y() - bbox_all.center().y(),
+                      0.0);
+    }
+
+    // Execute the paste operation for each object 
+    for (const ModelObject *src_object : src_objects) {
+        ModelObject *dst_object = m_model->add_object(*src_object);
+
+        for (ModelInstance *inst : dst_object->instances) {
+            inst->set_offset(inst->get_offset() + delta);
+
+            // init assemble transformation
             Geometry::Transformation t = inst->get_transformation();
             inst->set_assemble_transformation(t);
         }
