@@ -4713,7 +4713,12 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
                     } else {
                         file.write(this->retract());
                     }
-                    file.write(m_writer.travel_to_z(m_max_layer_z + m_writer.config.z_hop.get_at(get_filament_config_index((int)initial_extruder_id))));
+                    double travel_z = m_max_layer_z + m_writer.config.z_hop.get_at(get_filament_config_index((int)initial_extruder_id));
+                    // Travel no lower than the change filament G-code left the nozzle, so purge on it doesn't hit the finished objects.
+                    if (prime_extruder)
+                        travel_z = std::max(travel_z, m_writer.get_position().z());
+                    // The change filament G-code can leave the nozzle at a different Z than the writer parsed from it, so write the Z after a filament change.
+                    file.write(m_writer.travel_to_z(travel_z, "", prime_extruder));
                     file.write(this->travel_to(Point(0, 0), erNone, "move to origin position for next object"));
                     m_enable_cooling_markers = true;
                     // Disable motion planner when traveling to first object point.
