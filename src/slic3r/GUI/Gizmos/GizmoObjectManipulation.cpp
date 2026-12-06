@@ -686,6 +686,19 @@ void GizmoObjectManipulation::track_focused_field(unsigned int active_id, const 
     }
 }
 
+void GizmoObjectManipulation::end_edit_on_selection_change()
+{
+    // Clicking another object selects it without taking focus from the field being edited. The field has just
+    // written its text to the new selection's value, so ending the edit now applies that value to the clicked object.
+    const Selection::IndicesList &selected = m_glcanvas.get_selection().get_volume_idxs();
+    if (m_focused_axis < 0)
+        m_edit_selection.clear();
+    else if (m_edit_selection.empty())
+        m_edit_selection = selected;
+    else if (selected != m_edit_selection && !m_dirty)
+        ImGui::ClearActiveID();
+}
+
 bool GizmoObjectManipulation::reset_button(ImGuiWrapper *imgui_wrapper, bool enabled)
 {
     imgui_wrapper->disabled_begin(!enabled);
@@ -1139,6 +1152,7 @@ void GizmoObjectManipulation::do_render_move_window(ImGuiWrapper *imgui_wrapper,
         m_glcanvas.reset_all_gizmos();
     }
 
+    end_edit_on_selection_change();
     m_last_active_item = current_active_id;
     last_move_input_window_width = ImGui::GetWindowWidth();
     ImGui::PopStyleVar();
@@ -1351,6 +1365,7 @@ void GizmoObjectManipulation::do_render_rotate_window(ImGuiWrapper *imgui_wrappe
         m_glcanvas.reset_all_gizmos();
     }
 
+    end_edit_on_selection_change();
     m_last_active_item = current_active_id;
     last_rotate_input_window_width = ImGui::GetWindowWidth();
     ImGui::PopStyleVar();
@@ -1605,6 +1620,7 @@ void GizmoObjectManipulation::do_render_scale_input_window(ImGuiWrapper* imgui_w
         m_glcanvas.reset_all_gizmos();
     }
 
+    end_edit_on_selection_change();
     m_last_active_item = current_active_id;
 
     last_scale_input_window_width = ImGui::GetWindowWidth();
