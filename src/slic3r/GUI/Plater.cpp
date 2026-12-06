@@ -22137,6 +22137,17 @@ void Plater::send_gcode_legacy(int plate_idx, Export3mfProgressFn proFn)
         upload_job.upload_data.group       = pDlg->group();
         upload_job.upload_data.storage     = pDlg->storage();
         upload_job.upload_data.extended_info = pDlg->extendedInfo();
+        // The Elegoo send dialog lists the printers of the network: send to the one it chose.
+        if (host_type == htElegooLink) {
+            const auto chosen = upload_job.upload_data.extended_info.find("printerHost");
+            if (chosen != upload_job.upload_data.extended_info.end() && !chosen->second.empty() &&
+                chosen->second != Http::get_host_from_url(physical_printer_config->opt_string("print_host"))) {
+                DynamicPrintConfig chosen_config = *physical_printer_config;
+                const bool         with_scheme   = boost::starts_with(physical_printer_config->opt_string("print_host"), "http");
+                chosen_config.set_key_value("print_host", new ConfigOptionString((with_scheme ? "http://" : "") + chosen->second));
+                upload_job.printhost.reset(PrintHost::get_print_host(&chosen_config));
+            }
+        }
         // Orca: gcode inside a .gcode.3mf is index-coded (Metadata/plate_<N>.gcode) and a bundle may
         // carry several of them, so the upload must name which plate to print via a 1-based plateindex.
         // Even a single-plate bundle needs it, since its gcode entry is still indexed. The host upload

@@ -34,6 +34,18 @@ public:
     bool has_auto_discovery() const override { return false; }
     bool can_test() const override { return true; }
     PrintHostPostUploadActions get_post_upload_actions() const override;
+
+    // The SDCP command that starts a print. slot_map_json, when not empty, is the JSON array of
+    // {"t", "canvas_id", "tray_id"} telling which CANVAS tray feeds each filament. mainboard_id, when not
+    // empty, is the identifier the printer gave for itself, which ElegooSlicer puts in the command.
+    static std::string build_start_print_request(const std::string& timeLapse,
+                                                 const std::string& heatedBedLeveling,
+                                                 const std::string& bedType,
+                                                 const std::string& filename,
+                                                 const std::string& uuid_string,
+                                                 const std::string& timestamp,
+                                                 const std::string& slot_map_json = {},
+                                                 const std::string& mainboard_id = {});
 protected:
 #ifdef WIN32
     virtual bool upload_inner_with_resolved_ip(PrintHostUpload upload_data, ProgressFn prorgess_fn, ErrorFn error_fn, InfoFn info_fn, const boost::asio::ip::address& resolved_addr) const override;
@@ -51,7 +63,8 @@ private:
                std::string       timeLapse,
                std::string       heatedBedLeveling,
                std::string       bedType,
-               const std::string filename, ErrorFn error_fn) const;
+               const std::string filename, ErrorFn error_fn,
+               const std::string& slot_map_json = {}) const;
     bool checkResult(WebSocketClient&  client,
                ErrorFn           error_fn) const;
 
