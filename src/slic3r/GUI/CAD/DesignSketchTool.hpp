@@ -1486,7 +1486,8 @@ private:
     void       restore_snap(const SketchSnap& s);
     std::string snap_fingerprint() const;
     void commit_undo_point();
-    void reset_undo() { m_undo_hist.clear(); m_sketch_redo.clear(); m_undo_cur_valid = false; m_mouse_down = false; }
+    bool m_undo_field_open{false};   // a value field was open at the last undo point (see commit_undo_point)
+    void reset_undo() { m_undo_hist.clear(); m_sketch_redo.clear(); m_undo_cur_valid = false; m_mouse_down = false; m_undo_field_open = false; }
     int    m_skipped_last{0};       // constraints the last solve could not apply (reported on change)
     double m_chain_dup_tol{1e-9};   // plane units ~3 px at the last chain click (double-click repeat)
     int                   m_open_feature{-1};      // index of the Feature being built, or -1
