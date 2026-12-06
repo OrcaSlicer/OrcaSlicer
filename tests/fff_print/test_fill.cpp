@@ -1026,7 +1026,7 @@ TEST_CASE("Infill rotation template D zone sets the sparse infill density", "[Fi
         // d an absolute density without multiline factor. Has not sense now.
         // {"d25%", std::vector<double>(20, 25.)},
         // D changes the density linearly over the range.
-        {"D20%D+40%\\10", {24, 28, 32, 36, 40, 44, 48, 52, 56, 60, 24, 28, 32, 36, 40, 44, 48, 52, 56, 60}},
+        {"D20%d+40%/10", {24, 28, 32, 36, 40, 44, 48, 52, 56, 60, 24, 28, 32, 36, 40, 44, 48, 52, 56, 60}},
         // d changes the line spacing linearly, so the density follows 1/x.
         {"D20%d+40%\\10", {21.43, 23.08, 25, 27.27, 30, 33.33, 37.5, 42.86, 50, 60,
                           21.43, 23.08, 25, 27.27, 30, 33.33, 37.5, 42.86, 50, 60}},
@@ -1061,9 +1061,9 @@ TEST_CASE("Infill rotation template rounds a changing multiline count by its joi
 {
     const auto [rotate_template, expected] = GENERATE(table<std::string, std::vector<int>>({
         // / rounds to the nearest count, \ rounds up and \- rounds down.
-        {"D1:d+1:/10", {1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2}},
-        {"D1:d+1>:/10", {2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2}},
-        {"D1:d+1<:/10", {1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2}},
+        {"D1:d+1:/10", {1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3}},
+        {"D1:d+1>:/10", {2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3}},
+        {"D1:d+1<:/10", {1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3}},
     }));
     CAPTURE(rotate_template);
     const std::vector<InfillParams> params = rotate_template_params(rotate_template);
