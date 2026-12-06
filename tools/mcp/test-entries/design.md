@@ -548,6 +548,26 @@ screenshots unchecked, slow_build has no time bound, and the examples only run.
 
 **Strength:** Strong: the binding is shown to drive geometry, by volume.
 
+## `test_cad_edit_in_place`
+`test_cad_edit_in_place.py` · Python
+
+**Tests:** `feature_edit` on a dimension of a sketch drawn from entities (`dim:<index>`, `dim:<name>`), the `recomputed`, `restored`, `body_changes` and `warnings` of the replies of `feature_edit`, `feature_set_expression` and `design_set_variable`, the `recreate` warning of the create commands, and the `discard_changes` of `feature_delete` and `design_new` for a delete that wipes the design.
+
+**Starts from:** `start(client)` on the Generic Klipper Printer, `reset_switches()`, `exact_numbers`, `project_new`, `design_new`; features 0 sketch (a 40 x 20 rectangle at (0, 0) on XY), 1 extrude 10, 2 sketch (a circle at (20, 10) with a diameter dimension of 6), 3 `solid_extrude` as a cut of 10, 4 `solid_fillet` of radius 2 on the four upright corner edges. Volume V(D) = 8000 - 10 pi D^2 / 4 - 40 * 2^2 * (1 - pi / 4), the closed form.
+
+**Leaves:** the last design unsaved.
+
+**Decides by:** Exits 1 when any check fails. Volumes to 1e-6 of their value.
+- `design_describe` lists `editable: ["dim:I"]` on feature 2 and none on feature 0.
+- `feature_describe {feature: 2}`: `editable` is `["dim:I"]`, I the diameter's index in `sketch_list_constraints`; its param is 6. `feature_edit {feature: 2, fields: {"dim:I": 8}}`: `changed` `{"dim:I": [6, 8]}`, `recomputed` and `restored` at least 1, one `body_changes` item for body 0 with volume [V(6), V(8)]; still five features, `undo_depth` up 1, volume V(8); one `undo` gives V(6). After `sketch_name_dimension` "hole_d", `fields {"dim:hole_d": 10}` gives V(10).
+- Refused with error code `invalid_argument`, features, `undo_depth` and volume as before: a diameter of 0 ("must be between"), `dim:9` ("is not an editable field"), `dim:0` on the plate's sketch ("no field feature_edit can change"), the diameter bound to the variable `hole_d` ("driven by the expression 'hole_d'"). Then `design_set_variable {name: "hole_d", expr: "8"}` replies `body_changes` with volume [V(6), V(8)] and `recomputed` at least 1; volume V(8).
+- `solid_hole` at (10, 10) of diameter 5 and again of 8 on XY: the second reply has one warning, code `recreate`, `of_feature` the first hole, `use` naming `feature_edit`; the first has none. A hole at (30, 10): no warning. All three holes exist (a warning refuses nothing). A circle sketch about (20, 10) finished: one warning naming feature 2; one about (5, 5): none.
+- On a new design with a sketch and two extrudes of it: `feature_delete {feature: 0}` is refused ("to change a value use feature_edit", and says discard_changes), as is `design_new` without `discard_changes` ("use feature_edit"), each leaving the features, `undo_depth` and volume as they were. `feature_delete` of the last extrude: `removed` 1. With `discard_changes: true` the sketch goes with its extrude: `removed` 2.
+
+**Not checked:** a warning that a face or edge reference may point elsewhere (the kernel raises it only when a reference cannot be followed; the C++ test gives `cad_edit_effect` one); an angle or radius dimension edited in place; a refusal by `feature_delete` of a design of two features.
+
+**Strength:** Strong for the edit (closed form); the recreate warning is a hint and its false positives are only probed with a hole and a circle sketch elsewhere.
+
 ## `test_cad_sketch_split`
 `test_cad_sketch_split.py` · Python
 
