@@ -138,8 +138,16 @@ void SendJob::process(Ctl &ctl)
 
     // In check mode (InputIpAddressDialog / lan-mode send) verify the connection with a dummy
     // "verify_job" upload and fire the caller's success/fail callback; when not continuing, stop
-    // here. Cloud sends skip this.
-    if (m_is_check_mode) {
+    // here. Cloud sends skip this. Agents that upload over HTTP validate the credentials on the
+    // real transfer, so the probe would only leave a stray file on the printer.
+    if (m_is_check_mode && !agent->requires_upload_check()) {
+        if (!m_check_and_continue) {
+            if (m_enter_ip_address_fun_success)
+                m_enter_ip_address_fun_success();
+            m_job_finished = true;
+            return;
+        }
+    } else if (m_is_check_mode) {
         PrintParams verify_params;
         verify_params.dev_ip           = m_dev_ip;
         verify_params.username         = agent->default_lan_username();
