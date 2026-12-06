@@ -7,6 +7,7 @@
 #include "OrcaMqttConnection.hpp"
 #include "PrinterCommLogger.hpp"
 #include "PrinterSequenceIds.hpp"
+#include "SeMmLaneMapping.hpp"
 #include "bambu_networking.hpp"
 
 #include <boost/algorithm/string.hpp>
@@ -42,6 +43,7 @@
 #include <cmath>
 #include <limits>
 #include <mutex>
+#include <optional>
 #include <random>
 #include <set>
 #include <sstream>
@@ -62,6 +64,14 @@ namespace {
 
 namespace fs = boost::filesystem;
 
+enum class ToolTopologyKind {
+    unknown,
+    single,
+    idex,
+    toolchanger,
+    multi_tool,
+};
+
 struct OrcaDeviceCapabilities
 {
     bool fms = false;
@@ -71,7 +81,27 @@ struct OrcaDeviceCapabilities
     // printer that did answer means "advertises nothing", which is not the same as "we
     // have not asked yet", and the two take different fallbacks.
     bool manifest_seen = false;
+    bool tool_mapping = false;
     std::set<std::string> supported_commands;
+
+    // Parsed from capabilities.topology. Both are absent when the connector did
+    // not report a topology, which stays unknown rather than defaulting to one
+    // extruder: a wrong "single" would let a toolchanger take the lane path.
+    ToolTopologyKind topology = ToolTopologyKind::unknown;
+    std::set<int>    tool_ids;
+
+    bool has_toolchanger_topology() const
+    {
+        return topology == ToolTopologyKind::idex || topology == ToolTopologyKind::toolchanger ||
+               topology == ToolTopologyKind::multi_tool || tool_ids.size() > 1;
+    }
+
+    // Positively established one-tool topology. An unknown kind, a missing
+    // tools list, or more than one reported tool all fail this test.
+    bool is_one_tool_topology() const
+    {
+        return topology == ToolTopologyKind::single && tool_ids.size() == 1;
+    }
 };
 
 std::mutex g_capabilities_mutex;
@@ -280,6 +310,60 @@ bool probe_orcasonar_device_xml(const std::string& location, std::string& device
 {
     std::string body;
     return fetch_orcasonar_body(location, body) && parse_orcasonar_device_xml(body, device_id, device_name, model_id);
+}
+
+// Classify ams_mapping2 before it is serialized. `none` is an absent field, a
+// JSON null, an empty array or a {255,255}-only array. `valid` has at least one
+// slot entry and every entry is a well-formed 0..255 pair. `malformed` must be
+// refused: build_filament_mapping would drop a bad entry and start the print
+// with the map partly applied.
+enum class AmsMappingState { none, valid, malformed };
+
+AmsMappingState ams_mapping_state(const std::string& ams_mapping2)
+{
+    if (ams_mapping2.empty())
+        return AmsMappingState::none;
+
+    const nlohmann::json parsed = nlohmann::json::parse(ams_mapping2, nullptr, false);
+    if (parsed.is_discarded())
+        return AmsMappingState::malformed;
+    if (parsed.is_null())
+        return AmsMappingState::none; // legacy null is an unmapped alias
+    if (!parsed.is_array())
+        return AmsMappingState::malformed;
+
+    auto read_slot = [](const nlohmann::json& value) -> std::optional<int> {
+        if (!value.is_number_integer())
+            return std::nullopt;
+        if (value.is_number_unsigned()) {
+            const auto number = value.get<std::uint64_t>();
+            if (number > 255)
+                return std::nullopt;
+            return static_cast<int>(number);
+        }
+        const auto number = value.get<std::int64_t>();
+        if (number < 0 || number > 255)
+            return std::nullopt;
+        return static_cast<int>(number);
+    };
+
+    bool any = false;
+    for (const auto& entry : parsed) {
+        if (!entry.is_object())
+            return AmsMappingState::malformed;
+        const auto ams_it  = entry.find("ams_id");
+        const auto slot_it = entry.find("slot_id");
+        if (ams_it == entry.end() || slot_it == entry.end())
+            return AmsMappingState::malformed;
+        const std::optional<int> ams_id  = read_slot(*ams_it);
+        const std::optional<int> slot_id = read_slot(*slot_it);
+        if (!ams_id || !slot_id)
+            return AmsMappingState::malformed;
+        if (*ams_id == 255 && *slot_id == 255)
+            continue; // unmatched/unused sentinel: no request
+        any = true;
+    }
+    return any ? AmsMappingState::valid : AmsMappingState::none;
 }
 } // namespace
 
@@ -671,6 +755,57 @@ std::string OrcaPrinterAgent::merge_capabilities(const std::string& dev_id, cons
         // and GUI capability queries. A fresh reply replaces stale support.
         OrcaDeviceCapabilities device_capabilities;
         device_capabilities.manifest_seen = true;
+
+        // Topology decides whether a lane-based selection may ever be treated as
+        // a tool map. Read motion.kind and the real tools[].id list; do not fall
+        // back to an extruder count, whose default of one is not evidence.
+        if (caps_it != info_it->end() && caps_it->is_object()) {
+            const auto topology_it = caps_it->find("topology");
+            if (topology_it != caps_it->end() && topology_it->is_object()) {
+                const auto motion_it = topology_it->find("motion");
+                if (motion_it != topology_it->end() && motion_it->is_object()) {
+                    const auto kind_it = motion_it->find("kind");
+                    if (kind_it != motion_it->end() && kind_it->is_string()) {
+                        const std::string kind = kind_it->get<std::string>();
+                        if (kind == "single")
+                            device_capabilities.topology = ToolTopologyKind::single;
+                        else if (kind == "idex")
+                            device_capabilities.topology = ToolTopologyKind::idex;
+                        else if (kind == "toolchanger")
+                            device_capabilities.topology = ToolTopologyKind::toolchanger;
+                        else if (kind == "multi_tool")
+                            device_capabilities.topology = ToolTopologyKind::multi_tool;
+                    }
+                }
+
+                const auto tools_it = topology_it->find("tools");
+                if (tools_it != topology_it->end() && tools_it->is_array()) {
+                    auto parse_tool_number = [](const std::string& id) {
+                        if (id.size() < 2 || id.front() != 'T')
+                            return -1;
+                        int number = 0;
+                        for (std::size_t i = 1; i < id.size(); ++i) {
+                            if (std::isdigit(static_cast<unsigned char>(id[i])) == 0)
+                                return -1;
+                            number = number * 10 + (id[i] - '0');
+                            if (number > 255)
+                                return -1;
+                        }
+                        return number;
+                    };
+                    for (const auto& tool : *tools_it) {
+                        if (!tool.is_object())
+                            continue;
+                        const auto id_it = tool.find("id");
+                        if (id_it == tool.end() || !id_it->is_string())
+                            continue;
+                        const int number = parse_tool_number(id_it->get<std::string>());
+                        if (number >= 0)
+                            device_capabilities.tool_ids.insert(number);
+                    }
+                }
+            }
+        }
         auto parse_features = [&device_capabilities](const nlohmann::json& features) {
             if (!features.is_object())
                 return;
@@ -682,6 +817,7 @@ std::string OrcaPrinterAgent::merge_capabilities(const std::string& dev_id, cons
             read_bool("fms", device_capabilities.fms);
             read_bool("filament_slots", device_capabilities.filament_slots);
             read_bool("filament_mapping", device_capabilities.filament_mapping);
+            read_bool("tool_mapping", device_capabilities.tool_mapping);
         };
         auto parse_commands = [&device_capabilities](const nlohmann::json& commands) {
             if (!commands.is_array())
@@ -854,9 +990,24 @@ bool OrcaPrinterAgent::supports_feature(const std::string& dev_id, const std::st
         return capabilities.filament_slots;
     if (feature == "filament_mapping")
         return capabilities.filament_mapping;
+    if (feature == "tool_mapping")
+        return capabilities.tool_mapping;
+    // Topology queries, not connector-advertised feature flags. The GUI uses
+    // these to choose the toolchanger (tool dropdown) or SEMM (AMS mapping)
+    // presentation; unknown topology matches neither.
+    if (feature == "toolchanger_topology")
+        return capabilities.has_toolchanger_topology();
+    if (feature == "single_tool_topology")
+        return capabilities.is_one_tool_topology();
     if (feature == "printer_files")
         return true;
     return false;
+}
+
+std::vector<int> OrcaPrinterAgent::printer_tool_ids(const std::string& dev_id) const
+{
+    const OrcaDeviceCapabilities capabilities = capabilities_for(dev_id);
+    return std::vector<int>(capabilities.tool_ids.begin(), capabilities.tool_ids.end());
 }
 
 int OrcaPrinterAgent::prepare_outgoing_request(const std::string& dev_id, const std::string& payload,
@@ -1708,6 +1859,12 @@ AgentInfo OrcaPrinterAgent::get_agent_info_static()
 // Simply uploads the file to the printer via HTTP (cloud) then sends a HTTP request to start print. In the future, this might be a MQTT command to start print instead of HTTP.
 int OrcaPrinterAgent::start_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn)
 {
+    return start_print(std::move(params), PrintToolMapping{}, std::move(update_fn), std::move(cancel_fn), std::move(wait_fn));
+}
+
+int OrcaPrinterAgent::start_print(PrintParams params, const PrintToolMapping& tool_mapping,
+                                  OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn)
+{
     (void) wait_fn;
 
     if (update_fn)
@@ -1744,7 +1901,7 @@ int OrcaPrinterAgent::start_print(PrintParams params, OnUpdateStatusFn update_fn
     if (update_fn)
         update_fn(PrintingStageSending, 0, "Starting print...");
 
-    result = start_sdcard_print(params, update_fn, cancel_fn);
+    result = start_sdcard_print(params, tool_mapping, update_fn, cancel_fn);
 
     if (result != BAMBU_NETWORK_SUCCESS)
         return result;
@@ -1765,6 +1922,21 @@ int OrcaPrinterAgent::start_local_print_with_record(PrintParams /*params*/,
     // of treating a print that was never sent as successful.
     BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: start_local_print_with_record is unimplemented; deferring to start_print";
     return BAMBU_NETWORK_ERR_FTP_UPLOAD_FAILED;
+}
+
+int OrcaPrinterAgent::start_local_print_with_record(PrintParams params, const PrintToolMapping& tool_mapping,
+                                                    OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn)
+{
+    // There is no mapped FTP/record path on OrcaSonar. Refuse a mapped call
+    // immediately instead of delegating to the unmapped overload, whose failure
+    // says nothing about the map. PrintJob's negative-result fallback then calls
+    // start_print() with the same map.
+    if (!tool_mapping.empty()) {
+        BOOST_LOG_TRIVIAL(warning)
+            << "OrcaPrinterAgent: start_local_print_with_record has no mapped path; deferring mapped call to start_print";
+        return ORCA_NETWORK_ERR_CAP_NOT_AVAILABLE;
+    }
+    return start_local_print_with_record(std::move(params), std::move(update_fn), std::move(cancel_fn), std::move(wait_fn));
 }
 
 // Upload one G-code file to the printer's `gcodes` root over OrcaSonar's native
@@ -2342,6 +2514,12 @@ int OrcaPrinterAgent::get_printer_file_metadata(const std::string& dev_id, const
 // Upload the sliced G-code, then start it: the LAN "print now" path.
 int OrcaPrinterAgent::start_local_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn)
 {
+    return start_local_print(std::move(params), PrintToolMapping{}, std::move(update_fn), std::move(cancel_fn));
+}
+
+int OrcaPrinterAgent::start_local_print(PrintParams params, const PrintToolMapping& tool_mapping,
+                                        OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn)
+{
     if (cancel_fn && cancel_fn())
         return BAMBU_NETWORK_ERR_CANCELED;
 
@@ -2352,7 +2530,7 @@ int OrcaPrinterAgent::start_local_print(PrintParams params, OnUpdateStatusFn upd
     if (cancel_fn && cancel_fn())
         return BAMBU_NETWORK_ERR_CANCELED;
 
-    return start_sdcard_print(params, update_fn, cancel_fn);
+    return start_sdcard_print(params, tool_mapping, update_fn, cancel_fn);
 }
 
 // Serialize PrintParams::ams_mapping2 (the dialog's mapping_v1_json, one entry per logical
@@ -2382,22 +2560,89 @@ nlohmann::json OrcaPrinterAgent::build_filament_mapping(const std::string& ams_m
         if (!ams_id_it->is_number_integer() || !slot_id_it->is_number_integer())
             continue;
 
-        const int ams_id  = ams_id_it->get<int>();
-        const int slot_id = slot_id_it->get<int>();
-        if (ams_id == 255 && slot_id == 255)
+        // Read without narrowing: a value outside int cannot name a slot, and
+        // get<int>() would throw. ams_mapping_state rejects such an entry, so
+        // start_sdcard_print never sends this lenient partial result.
+        auto read_slot = [](const nlohmann::json& value) -> std::optional<int> {
+            if (value.is_number_unsigned()) {
+                const auto number = value.get<std::uint64_t>();
+                if (number > 255)
+                    return std::nullopt;
+                return static_cast<int>(number);
+            }
+            const auto number = value.get<std::int64_t>();
+            if (number < 0 || number > 255)
+                return std::nullopt;
+            return static_cast<int>(number);
+        };
+        const std::optional<int> ams_id  = read_slot(*ams_id_it);
+        const std::optional<int> slot_id = read_slot(*slot_id_it);
+        if (!ams_id || !slot_id)
+            continue;
+        if (*ams_id == 255 && *slot_id == 255)
             continue;
 
-        mapping.push_back({{"filament_index", static_cast<int>(i)}, {"ams_id", ams_id}, {"slot_id", slot_id}});
+        mapping.push_back({{"filament_index", static_cast<int>(i)}, {"ams_id", *ams_id}, {"slot_id", *slot_id}});
     }
     return mapping;
 }
 
-// Pure builder for the print.gcode_file payload: the base command plus, only
-// when non-empty, the filament_mapping array. An empty mapping leaves the
-// payload byte-identical to today's unmapped command.
+// Serialize an explicit per-job tool map. A source tool is the number in the
+// print's T<n> command; only the caller (the print dialog) can know it, so it is
+// never inferred from ams_mapping2: an AMS slot is not a printer tool. A map
+// that cannot be represented exactly is refused, never partly sent.
+OrcaPrinterAgent::ToolMappingResult OrcaPrinterAgent::build_tool_mapping(const PrintToolMapping& requested)
+{
+    ToolMappingResult result;
+
+    auto fail = [&result](std::string reason) {
+        result.ok    = false;
+        result.error = std::move(reason);
+        result.mapping.clear();
+        return result;
+    };
+
+    std::set<int> sources;
+    for (const auto& [source, target] : requested) {
+        if (source < 0 || source > 255)
+            return fail("source_tool is outside 0..255");
+        if (target < 0 || target > 255)
+            return fail("target_tool is outside 0..255");
+        if (!sources.insert(source).second)
+            return fail("source_tool is duplicated");
+        result.mapping.push_back({{"source_tool", source}, {"target_tool", target}});
+    }
+    return result;
+}
+
+// Legacy SEMM lane translation. The user's confirmed assumption is that an AMS
+// slot n on a positively one-tool printer is the printer command T<n>, so the
+// logical T<i> at array position i maps to that slot id. Ambiguous selections
+// (external spool, more than one box, malformed entries) fail closed.
+OrcaPrinterAgent::ToolMappingResult OrcaPrinterAgent::build_tool_mapping_from_ams_mapping(const std::string& ams_mapping2)
+{
+    ToolMappingResult result;
+
+    const SeMmLaneMapping lane_mapping = parse_se_mm_lane_mapping(ams_mapping2);
+    if (!lane_mapping.ok) {
+        result.ok    = false;
+        result.error = lane_mapping.error;
+        return result;
+    }
+
+    for (const auto& [source, target] : lane_mapping.mapping)
+        result.mapping.push_back({{"source_tool", source}, {"target_tool", target}});
+    return result;
+}
+
+// Pure builder for the print.gcode_file payload: the base command plus each
+// non-empty map independently. Callers refuse a request that engages both
+// contracts; an empty map is omitted so an unmapped print is byte-identical to
+// today's command.
 nlohmann::json OrcaPrinterAgent::build_gcode_file_payload(const std::string& sequence_id,
                                                           const std::string& target,
-                                                          const nlohmann::json& filament_mapping)
+                                                          const nlohmann::json& filament_mapping,
+                                                          const nlohmann::json& tool_mapping)
 {
     nlohmann::json j;
     j["print"]["command"]     = "gcode_file";
@@ -2405,6 +2650,8 @@ nlohmann::json OrcaPrinterAgent::build_gcode_file_payload(const std::string& seq
     j["print"]["param"]       = target;
     if (filament_mapping.is_array() && !filament_mapping.empty())
         j["print"]["filament_mapping"] = filament_mapping;
+    if (tool_mapping.is_array() && !tool_mapping.empty())
+        j["print"]["tool_mapping"] = tool_mapping;
     return j;
 }
 
@@ -2413,6 +2660,12 @@ nlohmann::json OrcaPrinterAgent::build_gcode_file_payload(const std::string& seq
 // and lifecycle progress arrive asynchronously as print.push_status on the
 // report topic, which the GUI already consumes.
 int OrcaPrinterAgent::start_sdcard_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn)
+{
+    return start_sdcard_print(std::move(params), PrintToolMapping{}, std::move(update_fn), std::move(cancel_fn));
+}
+
+int OrcaPrinterAgent::start_sdcard_print(PrintParams params, const PrintToolMapping& requested_tool_mapping,
+                                         OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn)
 {
     if (params.dev_id.empty()) {
         BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: start_sdcard_print rejected missing dev_id";
@@ -2428,20 +2681,109 @@ int OrcaPrinterAgent::start_sdcard_print(PrintParams params, OnUpdateStatusFn up
     if (!target.empty() && target.front() == '/')
         target.erase(target.begin());
 
-    // Per-print mapping. A mapped print is refused when the connector did not
-    // advertise filament_mapping: the GUI send gates make this visible first, and
-    // this is the defensive gate for callers that bypass them (calibration,
-    // plugin). Never start a mapped print with the map silently dropped.
-    const nlohmann::json filament_mapping = build_filament_mapping(params.ams_mapping2);
-    if (!filament_mapping.empty()) {
-        if (!supports_feature(params.dev_id, "filament_mapping")) {
-            BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: refusing mapped print, connector does not advertise filament_mapping";
+    // Per-print mapping. The two contracts are independent for a toolchanger:
+    // tool_mapping maps a logical T<n> to an existing printer T<m>, and
+    // filament_mapping maps a logical filament to an AMS slot. A toolchanger
+    // never derives one from the other. A positively established one-tool
+    // (SEMM) topology may encode a lane selection as tool_mapping, using the
+    // confirmed assumption that AMS slot n is printer command T<n>. A mapped
+    // print is refused when its contract is not advertised or the map cannot be
+    // validated exactly. The GUI send gates make the common refusal visible
+    // first; this is the defensive gate for callers that bypass them
+    // (calibration, plugin). Never start a mapped print with the map silently
+    // dropped.
+    //
+    // The Cloud relay forwards print.gcode_file verbatim, so it uses the same
+    // fields as LAN. project_file_tool_mapping covers the separate
+    // print.project_file Cloud path and is deliberately not accepted here.
+    const OrcaDeviceCapabilities capabilities = capabilities_for(params.dev_id);
+    const bool supports_tool_mapping     = capabilities.tool_mapping;
+    const bool supports_filament_mapping = capabilities.filament_mapping;
+
+    ToolMappingResult tool_result;
+    if (!requested_tool_mapping.empty()) {
+        tool_result = build_tool_mapping(requested_tool_mapping);
+        if (!tool_result.ok) {
+            BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: refusing print, invalid tool_mapping: " << tool_result.error;
             return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
         }
-        BOOST_LOG_TRIVIAL(info) << "OrcaPrinterAgent: start_sdcard_print emitting filament_mapping entries=" << filament_mapping.size();
+        if (!supports_tool_mapping) {
+            BOOST_LOG_TRIVIAL(warning)
+                << "OrcaPrinterAgent: refusing mapped print, connector does not advertise tool_mapping";
+            return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+        }
+        // A toolchanger reports its real tools, so a target outside that list is
+        // known to be unavailable. SEMM lane targets are not limited to the
+        // topology's extruder list; the connector validates those.
+        if (capabilities.has_toolchanger_topology() && !capabilities.tool_ids.empty()) {
+            for (const auto& entry : tool_result.mapping) {
+                const int target_tool = entry.value("target_tool", -1);
+                if (capabilities.tool_ids.count(target_tool) == 0) {
+                    BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: refusing tool_mapping target_tool=" << target_tool
+                                               << " not in reported topology";
+                    return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+                }
+            }
+        }
     }
 
-    nlohmann::json j = build_gcode_file_payload(next_command_sequence_id(), target, filament_mapping);
+    const AmsMappingState ams_state = ams_mapping_state(params.ams_mapping2);
+    if (ams_state == AmsMappingState::malformed) {
+        BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: refusing print, ams_mapping2 is malformed and cannot be sent whole";
+        return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+    }
+
+    // SEMM lane fallback. Only a positively one-tool topology, only when
+    // tool_mapping is advertised, and only when the caller supplied no separate
+    // explicit map. The translator itself refuses external-spool and multi-box
+    // selections.
+    bool tool_map_from_lanes = false;
+    if (ams_state == AmsMappingState::valid && tool_result.mapping.empty() &&
+        capabilities.is_one_tool_topology() && supports_tool_mapping) {
+        tool_result = build_tool_mapping_from_ams_mapping(params.ams_mapping2);
+        if (!tool_result.ok) {
+            BOOST_LOG_TRIVIAL(warning)
+                << "OrcaPrinterAgent: refusing SEMM lane mapping, cannot translate exactly: " << tool_result.error;
+            return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+        }
+        if (tool_result.mapping.empty()) {
+            BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: refusing SEMM lane mapping, no sendable entry";
+            return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+        }
+        tool_map_from_lanes = true;
+    }
+
+    nlohmann::json filament_mapping;
+    if (ams_state == AmsMappingState::valid && !tool_map_from_lanes) {
+        filament_mapping = build_filament_mapping(params.ams_mapping2);
+        if (filament_mapping.empty()) {
+            BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: refusing print, ams_mapping2 produced no sendable entry";
+            return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+        }
+    }
+    if (!filament_mapping.empty() && !supports_filament_mapping) {
+        BOOST_LOG_TRIVIAL(warning)
+            << "OrcaPrinterAgent: refusing mapped print, connector does not advertise filament_mapping";
+        return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+    }
+
+    // Both maps describe different requests and their composition is not
+    // defined by the protocol. Sending both would let the printer apply one and
+    // drop the other, so refuse instead of choosing.
+    if (!tool_result.mapping.empty() && !filament_mapping.empty()) {
+        BOOST_LOG_TRIVIAL(warning)
+            << "OrcaPrinterAgent: refusing print, both tool_mapping and filament_mapping are engaged";
+        return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+    }
+
+    if (!tool_result.mapping.empty())
+        BOOST_LOG_TRIVIAL(info) << "OrcaPrinterAgent: start_sdcard_print emitting tool_mapping entries="
+                                << tool_result.mapping.size();
+    if (!filament_mapping.empty())
+        BOOST_LOG_TRIVIAL(info) << "OrcaPrinterAgent: start_sdcard_print emitting filament_mapping entries="
+                                << filament_mapping.size();
+
+    nlohmann::json j = build_gcode_file_payload(next_command_sequence_id(), target, filament_mapping, tool_result.mapping);
 
     if (update_fn)
         update_fn(PrintingStageSending, 0, "Starting print...");

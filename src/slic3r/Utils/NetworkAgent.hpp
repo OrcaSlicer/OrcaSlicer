@@ -176,6 +176,7 @@ public:
     bool owns_agent(const std::string& expected_agent_id) const;
     bool supports_command(const std::string& expected_agent_id, const std::string& dev_id, const std::string& command) const;
     bool supports_feature(const std::string& expected_agent_id, const std::string& dev_id, const std::string& feature) const;
+    std::vector<int> printer_tool_ids(const std::string& expected_agent_id, const std::string& dev_id) const;
     bool uses_filament_mapping(const std::string& expected_agent_id) const;
     int command_ams_refresh_rfid(std::string dev_id, int ams_id, int slot_id, int sequence_id, bool lan_mode);
     int command_ams_calibrate(std::string dev_id, int ams_id, int sequence_id, bool lan_mode);
@@ -206,10 +207,18 @@ public:
     int add_subscribe(std::vector<std::string> dev_list);
     int del_subscribe(std::vector<std::string> dev_list);
     int start_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn);
+    int start_print(PrintParams params, const PrintToolMapping& tool_mapping,
+                    OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn);
     int start_local_print_with_record(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn);
+    int start_local_print_with_record(PrintParams params, const PrintToolMapping& tool_mapping,
+                                      OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn);
     int start_send_gcode_to_sdcard(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn);
     int start_local_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn);
+    int start_local_print(PrintParams params, const PrintToolMapping& tool_mapping,
+                          OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn);
     int start_sdcard_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn);
+    int start_sdcard_print(PrintParams params, const PrintToolMapping& tool_mapping,
+                           OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn);
     FilamentSyncMode get_filament_sync_mode() const;
     bool fetch_filament_info(std::string dev_id, FilamentSyncMode sync_mode = FilamentSyncMode::pull);
     CameraStreamMode get_camera_stream_mode() const;

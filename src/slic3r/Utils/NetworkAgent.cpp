@@ -921,6 +921,13 @@ bool NetworkAgent::supports_feature(const std::string& expected_agent_id, const 
     return m_printer_agent->supports_feature(dev_id, feature);
 }
 
+std::vector<int> NetworkAgent::printer_tool_ids(const std::string& expected_agent_id, const std::string& dev_id) const
+{
+    if (!owns_agent(expected_agent_id))
+        return {};
+    return m_printer_agent->printer_tool_ids(dev_id);
+}
+
 bool NetworkAgent::uses_filament_mapping(const std::string& expected_agent_id) const
 {
     if (!owns_agent(expected_agent_id))
@@ -1139,14 +1146,32 @@ int NetworkAgent::del_subscribe(std::vector<std::string> dev_list)
 int NetworkAgent::start_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn)
 {
     if (m_printer_agent)
-        return m_printer_agent->start_print(params, update_fn, cancel_fn, wait_fn);
+        return m_printer_agent->start_print(std::move(params), std::move(update_fn), std::move(cancel_fn), std::move(wait_fn));
+    return -1;
+}
+
+int NetworkAgent::start_print(PrintParams params, const PrintToolMapping& tool_mapping,
+                              OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn)
+{
+    if (m_printer_agent)
+        return m_printer_agent->start_print(std::move(params), tool_mapping,
+                                            std::move(update_fn), std::move(cancel_fn), std::move(wait_fn));
     return -1;
 }
 
 int NetworkAgent::start_local_print_with_record(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn)
 {
     if (m_printer_agent)
-        return m_printer_agent->start_local_print_with_record(params, update_fn, cancel_fn, wait_fn);
+        return m_printer_agent->start_local_print_with_record(std::move(params), std::move(update_fn), std::move(cancel_fn), std::move(wait_fn));
+    return -1;
+}
+
+int NetworkAgent::start_local_print_with_record(PrintParams params, const PrintToolMapping& tool_mapping,
+                                                OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn)
+{
+    if (m_printer_agent)
+        return m_printer_agent->start_local_print_with_record(std::move(params), tool_mapping,
+                                                              std::move(update_fn), std::move(cancel_fn), std::move(wait_fn));
     return -1;
 }
 
@@ -1160,14 +1185,32 @@ int NetworkAgent::start_send_gcode_to_sdcard(PrintParams params, OnUpdateStatusF
 int NetworkAgent::start_local_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn)
 {
     if (m_printer_agent)
-        return m_printer_agent->start_local_print(params, update_fn, cancel_fn);
+        return m_printer_agent->start_local_print(std::move(params), std::move(update_fn), std::move(cancel_fn));
+    return -1;
+}
+
+int NetworkAgent::start_local_print(PrintParams params, const PrintToolMapping& tool_mapping,
+                                    OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn)
+{
+    if (m_printer_agent)
+        return m_printer_agent->start_local_print(std::move(params), tool_mapping,
+                                                  std::move(update_fn), std::move(cancel_fn));
     return -1;
 }
 
 int NetworkAgent::start_sdcard_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn)
 {
     if (m_printer_agent)
-        return m_printer_agent->start_sdcard_print(params, update_fn, cancel_fn);
+        return m_printer_agent->start_sdcard_print(std::move(params), std::move(update_fn), std::move(cancel_fn));
+    return -1;
+}
+
+int NetworkAgent::start_sdcard_print(PrintParams params, const PrintToolMapping& tool_mapping,
+                                     OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn)
+{
+    if (m_printer_agent)
+        return m_printer_agent->start_sdcard_print(std::move(params), tool_mapping,
+                                                   std::move(update_fn), std::move(cancel_fn));
     return -1;
 }
 

@@ -5,6 +5,8 @@
 #include <boost/filesystem/operations.hpp>
 #include <functional>
 #include <string>
+#include <utility>
+#include <vector>
 #include <wx/string.h>
 #include <exception>
 #include <cstddef>
@@ -72,6 +74,14 @@ public:
     std::string task_ams_mapping2;
     std::string task_ams_mapping_info;
     std::string task_nozzles_info;
+
+    // Per-job logical G-code T<n> -> existing printer T<m> map. A non-empty
+    // vector means a tool map was selected for this print; an empty vector means
+    // none was. The first element is the source tool number in the G-code (the
+    // filament ID), the second the printer tool to invoke. Callers must include
+    // every used source, identity entries included; the agent refuses a map it
+    // cannot validate and never drops a non-empty one.
+    std::vector<std::pair<int, int>> task_tool_mapping;
     std::string connection_type;
     std::string m_print_type;
     std::string m_dst_path;

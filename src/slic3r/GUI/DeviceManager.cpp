@@ -1846,6 +1846,13 @@ bool MachineObject::printer_supports_feature(const char* feature) const
     return feature && m_agent && m_agent->supports_feature(printer_agent_id, get_dev_id(), feature);
 }
 
+std::vector<int> MachineObject::printer_tool_ids() const
+{
+    if (!m_agent)
+        return {};
+    return m_agent->printer_tool_ids(printer_agent_id, get_dev_id());
+}
+
 bool MachineObject::supports_extrusion_cali() const
 {
     // Devices with no agent id predate the agent split and keep the Bambu path.
