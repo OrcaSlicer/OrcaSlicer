@@ -1,0 +1,60 @@
+{
+	"type": "filament",
+	"name": "Anycubic PLA High Speed @Anycubic Kobra 4 0.4 nozzle",
+	"inherits": "fdm_filament_anycubic_kobra_4_pla",
+	"from": "system",
+	"setting_id": "VPxnBHqzEMUS9G5k",
+	"filament_id": "OFjVOWfJ",
+	"instantiation": "true",
+	"compatible_printers": [
+		"Anycubic Kobra 4 0.4 nozzle"
+	],
+	"filament_flow_ratio": [
+		"0.95"
+	],
+	"filament_max_volumetric_speed": [
+		"18"
+	],
+	"adaptive_pressure_advance_model": [
+		"0,0,0\n0,0,0"
+	],
+	"complete_print_exhaust_fan_speed": [
+		"80"
+	],
+	"during_print_exhaust_fan_speed": [
+		"60"
+	],
+	"fan_cooling_layer_time": [
+		"100"
+	],
+	"fan_min_speed": [
+		"60"
+	],
+	"filament_deretraction_speed": [
+		"30"
+	],
+	"filament_retract_before_wipe": [
+		"100%"
+	],
+	"filament_retraction_length": [
+		"0.8"
+	],
+	"filament_retraction_minimum_travel": [
+		"1"
+	],
+	"filament_wipe_distance": [
+		"2"
+	],
+	"nozzle_temperature": [
+		"220"
+	],
+	"nozzle_temperature_range_high": [
+		"230"
+	],
+	"pressure_advance": [
+		"0.03"
+	],
+	"slow_down_layer_time": [
+		"4"
+	]
+}

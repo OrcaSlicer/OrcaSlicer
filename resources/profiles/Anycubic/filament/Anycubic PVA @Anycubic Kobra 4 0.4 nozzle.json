@@ -1,0 +1,36 @@
+{
+	"type": "filament",
+	"name": "Anycubic PVA @Anycubic Kobra 4 0.4 nozzle",
+	"inherits": "fdm_filament_anycubic_kobra_4_pva",
+	"from": "system",
+	"setting_id": "JtswoRsrXumFRdXJ",
+	"filament_id": "OFTkj6DR",
+	"instantiation": "true",
+	"compatible_printers": [
+		"Anycubic Kobra 4 0.4 nozzle"
+	],
+	"adaptive_pressure_advance_model": [
+		"0,0,0\n0,0,0"
+	],
+	"complete_print_exhaust_fan_speed": [
+		"80"
+	],
+	"during_print_exhaust_fan_speed": [
+		"60"
+	],
+	"fan_max_speed": [
+		"90"
+	],
+	"fan_min_speed": [
+		"60"
+	],
+	"filament_retraction_length": [
+		"0.8"
+	],
+	"filament_wipe_distance": [
+		"2"
+	],
+	"internal_bridge_fan_speed": [
+		"-1"
+	]
+}
