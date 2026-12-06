@@ -67,9 +67,10 @@ static wxString wait_sending_finish         = _L("Print task sending times out."
 //static wxString desc_wait_sending_finish    = _L("The printer timed out while receiving a print job. Please check if the network is functioning properly and send the print again.");
 //static wxString desc_wait_sending_finish    = _L("The printer timed out while receiving a print job. Please check if the network is functioning properly.");
 
-PrintJob::PrintJob(std::string dev_id)
-: m_plater{wxGetApp().plater()},
-    m_dev_id(dev_id),
+PrintJob::PrintJob(std::string dev_id, bool imported_gcode)
+    : m_dev_id(dev_id),
+    m_imported_gcode(imported_gcode),
+    m_plater{wxGetApp().plater()},
     m_is_calibration_task(false)
 {
     m_print_job_completed_id = m_plater->get_print_finished_event();
@@ -200,7 +201,7 @@ void PrintJob::process(Ctl &ctl)
         }
 
         /* check gcode is valid */
-        if (!plate->is_valid_gcode_file() && m_print_type == "from_normal") {
+        if (!m_imported_gcode && !plate->is_valid_gcode_file() && m_print_type == "from_normal") {
             ctl.update_status(curr_percent, check_gcode_failed_str);
             return;
         }

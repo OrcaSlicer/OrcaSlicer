@@ -2685,6 +2685,9 @@ bool MainFrame::get_enable_print_status()
 
 bool MainFrame::print_action_enabled(PrintSelectType action)
 {
+    if (m_plater->only_gcode_mode())
+        return (action == ePrintPlate || action == eSendToPrinter) && m_plater->can_send_imported_gcode();
+
     bool enable = true;
 
     PartPlateList &part_plate_list = m_plater->get_partplate_list();

@@ -544,6 +544,8 @@ public:
     bool load_files(const wxArrayString& filenames);
 
     const wxString& get_last_loaded_gcode() const { return m_last_loaded_gcode; }
+    bool can_send_imported_gcode() const;
+    bool can_send_imported_gcode_to(const MachineObject& printer) const;
 
     void update(bool conside_update_flag = false, bool force_background_processing_update = false);
     //BBS
@@ -701,7 +703,7 @@ public:
     //void export_amf();
     //BBS add extra param for exporting 3mf silence
     // BBS: backup
-    int export_3mf(const boost::filesystem::path& output_path = boost::filesystem::path(), SaveStrategy strategy = SaveStrategy::Default, int export_plate_idx = -1, Export3mfProgressFn proFn = nullptr);
+    int export_3mf(const boost::filesystem::path& output_path = boost::filesystem::path(), SaveStrategy strategy = SaveStrategy::Default, int export_plate_idx = -1, Export3mfProgressFn proFn = nullptr, bool include_imported_gcode = false);
 
     //BBS
 
@@ -1314,6 +1316,7 @@ private:
     wxString m_tracking_popup_menu_error_message;
 
     wxString m_last_loaded_gcode;
+    bool m_imported_gcode_ready { false };
     //BBS: add only gcode mode
     bool m_only_gcode { false };//just for .gcode file not for .gcode.3mf
     // Set by load_gcode() for the file it previews, so it means nothing once m_only_gcode is cleared.
