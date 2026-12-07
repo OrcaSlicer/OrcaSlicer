@@ -569,6 +569,8 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
             || opt_key == "filament_map_mode"
             || opt_key == "filament_map"
             || opt_key == "filament_nozzle_map"
+            || opt_key == "filament_diameter_map"
+            || opt_key == "multi_nozzle_diameter_mode"
             || opt_key == "filament_volume_map"
             || opt_key == "filament_adhesiveness_category"
             || opt_key == "filament_tower_interface_pre_extrusion_dist"
@@ -2204,6 +2206,15 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
     if (extruders.empty())
         return { L("No extrusions under current settings.") };
 
+    if (multi_nozzle_diameter_mode_enabled(m_full_print_config)) {
+        if (const std::string error = validate_multi_nozzle_selections(m_full_print_config, extruders); !error.empty())
+            return {error};
+        // Orca's flow widths, support generators and wipe tower differ from BS. Until all
+        // of those paths resolve per-filament diameters, reject instead of slicing at the
+        // canonical preset's diameter. The process/export guards cover callers skipping validate().
+        return {L("Multi-diameter slicing is not available yet. Switch to Single-diameter mode to slice this project.")};
+    }
+
     // Orca: validate the dedicated filament path before grouping can fall back to
     // a different nozzle. Other printers keep their existing diameter behaviour.
     // Variant availability is metadata in the full config, not the static slicing config.
@@ -3548,6 +3559,9 @@ std::map<ObjectID, unsigned int> getObjectExtruderMap(const Print& print) {
 // Slicing process, running at a background thread.
 void Print::process(long long *time_cost_with_cache, bool use_cache)
 {
+    if (multi_nozzle_diameter_mode_enabled(m_full_print_config))
+        throw SlicingError(this->validate().string);
+
     long long start_time = 0, end_time = 0;
     if (time_cost_with_cache)
         *time_cost_with_cache = 0;
@@ -4288,6 +4302,9 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
 // It is up to the caller to show an error message.
 std::string Print::export_gcode(const std::string& path_template, GCodeProcessorResult* result, ThumbnailsGeneratorCallback thumbnail_cb)
 {
+    if (multi_nozzle_diameter_mode_enabled(m_full_print_config))
+        throw SlicingError(this->validate().string);
+
     // output everything to a G-code file
     // The following call may die if the filename_format template substitution fails.
     std::string path = this->output_filepath(path_template);

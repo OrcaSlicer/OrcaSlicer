@@ -2833,6 +2833,17 @@ size_t get_extruder_index(const GCodeConfig& config, unsigned int filament_id);
 
 double nozzle_diameter_for_filament(const PrintConfig& config, int filament_id, bool is_bbl_printer);
 
+// Project-only switch. Missing keys in older projects mean single diameter.
+bool multi_nozzle_diameter_mode_enabled(const ConfigOptionResolver &config);
+bool supports_multi_nozzle_diameter_mode(const ConfigBase &config);
+inline constexpr const char *canonical_multi_nozzle_printer_variant() { return "0.4"; }
+std::string process_nozzle_diameter_mode_tag(const ConfigBase &config);
+std::string printer_nozzle_diameter_mode_tag(const ConfigBase &config);
+
+// Checks explicit selections against installed, healthy slots, including the TPU285 path.
+// Returns an untranslated message, or empty when the selections are valid. Inert when off.
+std::string validate_multi_nozzle_selections(const ConfigBase &config, const std::vector<unsigned int> &filaments);
+
 // physical_extruder_map has one entry per LOGICAL extruder -- the index space of
 // nozzle_diameter -- with each value a physical extruder index. It is NOT derivable from
 // printer_extruder_id, which is indexed by variant slot (one entry per extruder+variant pair):

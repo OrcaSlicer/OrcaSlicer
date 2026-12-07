@@ -1,4 +1,5 @@
 #include "PresetComboBoxes.hpp"
+#include "I18N.hpp"
 
 #include <climits>
 #include <boost/log/trivial.hpp>
@@ -491,8 +492,31 @@ wxString PresetComboBox::get_preset_item_name(unsigned int index)
     return GetString(index);
 }
 
+static wxString multi_diameter_process_label(const PresetBundle *bundle, Preset::Type type, const Preset &preset)
+{
+    if (!bundle || type != Preset::TYPE_PRINT || !preset.is_system ||
+        !multi_nozzle_diameter_mode_enabled(bundle->project_config))
+        return {};
+    const auto &printer = bundle->printers.get_edited_preset();
+    const auto *base = bundle->printers.get_preset_base(printer);
+    if (!base || !supports_multi_nozzle_diameter_mode(base->config) ||
+        base->config.opt_string("printer_variant") != canonical_multi_nozzle_printer_variant())
+        return {};
+    const auto *compatible = preset.config.option<ConfigOptionStrings>("compatible_printers");
+    if (!compatible || std::find(compatible->values.begin(), compatible->values.end(), base->name) == compatible->values.end())
+        return {};
+    const auto at = preset.name.find('@');
+    if (at == std::string::npos) return {};
+    std::string quality = preset.name.substr(0, at);
+    boost::algorithm::trim(quality);
+    // TRN %1% is a process preset's layer height and quality, e.g. "0.20mm Standard".
+    return quality.empty() ? wxString() : format_wxstr(_L("Multi-diameter %1%"), from_u8(quality));
+}
+
 wxString PresetComboBox::get_preset_name(const Preset & preset)
 {
+    if (const wxString label = multi_diameter_process_label(m_preset_bundle, m_type, preset); !label.empty())
+        return label;
     return from_u8(preset.name/* + suffix(preset)*/);
 }
 
@@ -1228,6 +1252,8 @@ void PlaterPresetComboBox::show_edit_menu()
 
 wxString PlaterPresetComboBox::get_preset_name(const Preset& preset)
 {
+    if (const wxString label = multi_diameter_process_label(m_preset_bundle, m_type, preset); !label.empty())
+        return label;
     return from_u8(preset.label(false));
 }
 
@@ -1778,6 +1804,8 @@ void TabPresetComboBox::OnSelect(wxCommandEvent &evt)
 
 wxString TabPresetComboBox::get_preset_name(const Preset& preset)
 {
+    if (const wxString label = multi_diameter_process_label(m_preset_bundle, m_type, preset); !label.empty())
+        return label;
     if (preset.is_from_bundle())
         return from_u8(preset.label(false));
     else
@@ -1940,7 +1968,8 @@ void TabPresetComboBox::update()
     {
         set_label_marker(Append(_L("System presets"), wxNullBitmap, DD_ITEM_STYLE_SPLIT_ITEM));
         for (std::map<wxString, std::pair<wxBitmap*, bool>>::iterator it = system_presets.begin(); it != system_presets.end(); ++it) {
-            int item_id = Append(it->first, *it->second.first);
+            const bool multi_process = m_type == Preset::TYPE_PRINT && multi_nozzle_diameter_mode_enabled(m_preset_bundle->project_config);
+            int item_id = Append(multi_process ? from_u8(preset_aliases[it->first]) : it->first, *it->second.first);
             SetItemAlias(item_id, it->first);
             SetItemTooltip(item_id, preset_descriptions[it->first]);
             bool is_enabled = it->second.second;

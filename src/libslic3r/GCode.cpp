@@ -2863,6 +2863,9 @@ static void set_mass_locator(GCodeProcessor &processor, const Print &print)
 
 void GCode::do_export(Print* print, const char* path, GCodeProcessorResult* result, ThumbnailsGeneratorCallback thumbnail_cb)
 {
+    if (multi_nozzle_diameter_mode_enabled(print->full_print_config()))
+        throw SlicingError(print->validate().string);
+
     PROFILE_CLEAR();
 
     // BBS
@@ -8445,6 +8448,11 @@ void GCode::append_full_config(const Print &print, std::string &str)
     };
     std::ostringstream ss;
     for (const std::string& key : cfg.keys()) {
+        // Keep single-diameter G-code byte-identical, including its serialized config block.
+        if (!multi_nozzle_diameter_mode_enabled(cfg) &&
+            (key == "multi_nozzle_diameter_mode" || key == "filament_diameter_map" ||
+             key == "process_nozzle_diameter_mode" || key == "printer_nozzle_diameter_mode"))
+            continue;
         if (!is_banned(key) && !cfg.option(key)->is_nil() && !is_empty_plugin_list(key)) {
             if (key == "wipe_tower_x" || key == "wipe_tower_y") {
                 ss << std::fixed << std::setprecision(3) << "; " << key << " = " << dynamic_cast<const ConfigOptionFloats*>(cfg.option(key))->get_at(print.get_plate_index()) << "\n";

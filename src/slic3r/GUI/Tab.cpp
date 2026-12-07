@@ -8400,6 +8400,10 @@ bool Tab::save_preset(std::string name /*= ""*/, bool detach, bool save_to_proje
     }
 
     // Save the preset into Slic3r::data_dir / presets / section_name / preset_name.json
+    if (m_type == Preset::TYPE_PRINT)
+        m_preset_bundle->stamp_process_nozzle_diameter_mode();
+    else if (m_type == Preset::TYPE_PRINTER)
+        m_preset_bundle->stamp_printer_nozzle_diameter_mode();
     m_presets->save_current_preset(name, detach, save_to_project, nullptr);
 
     //BBS create new settings

@@ -1,4 +1,6 @@
 #include "PrintConfig.hpp"
+#include "NozzleInventory.hpp"
+#include <exception>
 #include "CommonDefs.hpp"
 #include "Point.hpp"
 #include "Polygon.hpp"
@@ -978,6 +980,75 @@ NozzleVolumeType convert_to_nvt_type(const std::string &variant_str) {
     }
 
     return nvtHybrid;
+}
+
+bool multi_nozzle_diameter_mode_enabled(const ConfigOptionResolver &config)
+{
+    const auto *mode = config.option<ConfigOptionBool>("multi_nozzle_diameter_mode");
+    return mode != nullptr && mode->value;
+}
+
+bool supports_multi_nozzle_diameter_mode(const ConfigBase &config)
+{
+    const auto *model = config.option<ConfigOptionString>("printer_model");
+    // BS's multi_nozzle_rules.json offers this single-extruder mode on the P3C.
+    // H3C and dual-extruder modes require separate engine and GUI handling.
+    return model != nullptr && model->value == "Bambu Lab P3C" && is_single_extruder_rack(config);
+}
+
+std::string process_nozzle_diameter_mode_tag(const ConfigBase &config)
+{
+    const auto *tag = config.option<ConfigOptionString>("process_nozzle_diameter_mode");
+    return tag != nullptr ? tag->value : std::string();
+}
+
+std::string printer_nozzle_diameter_mode_tag(const ConfigBase &config)
+{
+    const auto *tag = config.option<ConfigOptionString>("printer_nozzle_diameter_mode");
+    return tag != nullptr ? tag->value : std::string();
+}
+
+std::string validate_multi_nozzle_selections(const ConfigBase &config, const std::vector<unsigned int> &filaments)
+{
+    if (!multi_nozzle_diameter_mode_enabled(config))
+        return {};
+    if (!supports_multi_nozzle_diameter_mode(config))
+        return L("Multi-diameter mode is only supported on the Bambu Lab P3C.");
+    const auto *selected = config.option<ConfigOptionStrings>("filament_diameter_map");
+    const auto *volumes = config.option<ConfigOptionInts>("filament_volume_map");
+    const auto *diameters = config.option<ConfigOptionFloats>("extruder_nozzle_diameter");
+    const auto *types = config.option<ConfigOptionEnumsGeneric>("extruder_nozzle_volume_type");
+    const auto *statuses = config.option<ConfigOptionInts>("extruder_nozzle_status");
+    const auto *filament_diameters = config.option<ConfigOptionFloats>("filament_diameter");
+    for (unsigned int filament : filaments) {
+        if (!selected || filament >= selected->size() || !volumes || filament >= volumes->size())
+            return L("Select an installed nozzle diameter and flow for every filament in multi-diameter mode.");
+        double diameter = 0.;
+        try {
+            size_t end = 0;
+            diameter = string_to_double_decimal_point(selected->values[filament], &end);
+            if (end != selected->values[filament].size() || !std::isfinite(diameter)) diameter = 0.;
+        } catch (const std::exception &) { diameter = 0.; }
+        if (diameter <= 0.)
+            return L("Select an installed nozzle diameter and flow for every filament in multi-diameter mode.");
+        const auto volume = NozzleVolumeType(volumes->values[filament]);
+        if (filament_diameters && filament < filament_diameters->size() &&
+            ((filament_diameters->get_at(filament) > 2.5) != (volume == nvtTPU285)))
+            return L("The selected nozzle cannot print this filament diameter.");
+        bool installed = false;
+        if (diameters && types && diameters->size() == types->size() &&
+            (!statuses || statuses->size() == diameters->size())) {
+            for (size_t i = 0; i < diameters->size(); ++i)
+                if (std::abs(diameters->values[i] - diameter) < EPSILON && types->values[i] == volume &&
+                    (!statuses || statuses->values[i] == int(NozzleSlotStatus::Normal))) {
+                    installed = true;
+                    break;
+                }
+        }
+        if (!installed)
+            return L("A selected filament nozzle diameter and flow is not installed or is unavailable. Check the nozzle rack.");
+    }
+    return {};
 }
 
 bool is_nozzle_printable_for_filament(NozzleVolumeType machine_nvt, const std::vector<std::string> &filament_variants, bool variants_are_complete)
@@ -3407,6 +3478,12 @@ void PrintConfigDef::init_fff_params()
     // slicing (all non-sequential modes) and read back to the plate config; a user input only
     // in fully-manual mode (fmmNozzleManual). Dumped in the g-code header for diagnostics.
     // Internal use only, no translation.
+    def = this->add("filament_diameter_map", coStrings);
+    def->set_default_value(new ConfigOptionStrings {});
+
+    def = this->add("multi_nozzle_diameter_mode", coBool);
+    def->set_default_value(new ConfigOptionBool(false));
+
     def = this->add("filament_nozzle_map", coInts);
     def->mode = comDevelop;
     def->set_default_value(new ConfigOptionInts{1});
@@ -6337,10 +6414,18 @@ void PrintConfigDef::init_fff_params()
     def->set_default_value(new ConfigOptionString());
     def->cli = ConfigOptionDef::nocli;
 
+    def = this->add("process_nozzle_diameter_mode", coString);
+    def->set_default_value(new ConfigOptionString(""));
+    def->cli = ConfigOptionDef::nocli;
+
     def = this->add("print_settings_id", coString);
     def->set_default_value(new ConfigOptionString());
     //BBS: open this option to command line
     //def->cli = ConfigOptionDef::nocli;
+
+    def = this->add("printer_nozzle_diameter_mode", coString);
+    def->set_default_value(new ConfigOptionString(""));
+    def->cli = ConfigOptionDef::nocli;
 
     def = this->add("printer_settings_id", coString);
     def->set_default_value(new ConfigOptionString());

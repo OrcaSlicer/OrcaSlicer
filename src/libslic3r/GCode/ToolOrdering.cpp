@@ -1666,6 +1666,9 @@ static FilamentGroupContext build_filament_group_context(
     // or legacy config can leave any of these arrays short, and get_at clamps.
     const std::vector<FilamentUsageType> usage_types = get_filament_usage_types(*print);
     const bool supports_tpu285 = get_extruder_supported_nozzle_volume_types(print->full_print_config(), 0).count(nvtTPU285) > 0;
+    if (multi_nozzle_diameter_mode_enabled(print->full_print_config()))
+        if (const auto *selected = print->full_print_config().option<ConfigOptionStrings>("filament_diameter_map"))
+            context.model_info.selected_nozzle_diameters = selected->values;
     context.model_info.filament_info.reserve(filament_nums);
     for (size_t idx = 0; idx < filament_nums; ++idx) {
         FilamentGroupUtils::FilamentInfo info;

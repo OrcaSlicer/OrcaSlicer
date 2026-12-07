@@ -1547,6 +1547,15 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
     //BBS: add plate index
     t_config_option_keys print_diff       = print_config_diffs(m_config, new_full_config, filament_overrides, this->m_plate_index, filament_maps,
                                                                 dynamic_slot_indices.empty() ? nullptr : &dynamic_slot_indices);
+    // These are project-only, so the static PrintConfig diff cannot see a mode change.
+    if (multi_nozzle_diameter_mode_enabled(m_full_print_config) != multi_nozzle_diameter_mode_enabled(new_full_config))
+        print_diff.emplace_back("multi_nozzle_diameter_mode");
+    if (multi_nozzle_diameter_mode_enabled(new_full_config)) {
+        const auto *before = m_full_print_config.option<ConfigOptionStrings>("filament_diameter_map");
+        const auto *after = new_full_config.option<ConfigOptionStrings>("filament_diameter_map");
+        if ((before == nullptr) != (after == nullptr) || (before && after && before->values != after->values))
+            print_diff.emplace_back("filament_diameter_map");
+    }
     // Orca: filament_map_2 is engine-derived state, never a user input: the rebuild below
     // recomputes it from filament_map/filament_volume_map/the variant slots on every apply
     // (all of which are diffed and invalidation-listed on their own), and the grouping

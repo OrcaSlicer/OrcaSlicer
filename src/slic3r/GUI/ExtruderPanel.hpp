@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <cstddef>
 #include <functional>
 #include <vector>
 #include <wx/scrolwin.h>
@@ -15,6 +16,7 @@
 #include "libslic3r/PrintConfig.hpp"
 #include "Widgets/Button.hpp"
 #include "Widgets/Label.hpp"
+#include "Widgets/PopupWindow.hpp"
 
 class wxStaticText;
 class wxBoxSizer;
@@ -26,6 +28,14 @@ namespace Slic3r::GUI {
 
 class NozzleSlotTile; // one labelled nozzle slot: icon + diameter + flow; defined in ExtruderPanel.cpp
 class SlimScrollbar;
+
+// Orca's popup widgets host the P3C selector; the available pairs are resolved by PresetBundle.
+class FilamentNozzlePopup : public PopupWindow
+{
+public:
+    explicit FilamentNozzlePopup(wxWindow *parent);
+    void tryPopup(size_t filament_index, wxWindow *anchor, std::function<void()> on_pick);
+};
 
 // Single-/multi-diameter mode pill geometry, from the design. Shared because DiameterButtonPanel
 // sizes the widget to its widest item while the nozzle card that hosts it both straddles its own top

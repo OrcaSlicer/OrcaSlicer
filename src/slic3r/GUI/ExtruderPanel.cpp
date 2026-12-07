@@ -20,9 +20,13 @@
 
 #include "I18N.hpp"
 #include "GUI_App.hpp"
+#include "GUI.hpp"
 #include "ExtruderHelpers.hpp"
 #include "ExtruderPanelGroup.hpp"
 #include "DeviceCore/DevNozzleSystem.h" // DevNozzle, for the short volume type names
+#include "libslic3r/Config.hpp"
+#include "libslic3r/PrintConfig.hpp"
+#include "Widgets/Button.hpp"
 #include "libslic3r/PresetBundle.hpp" // project_config, for reading multi-diameter mode
 #include "wxExtensions.hpp"
 #include "Widgets/Label.hpp"
@@ -33,6 +37,61 @@
 #include <wx/image.h>
 
 namespace Slic3r::GUI {
+
+FilamentNozzlePopup::FilamentNozzlePopup(wxWindow *parent)
+    : PopupWindow(parent, wxBORDER_SIMPLE | wxPU_CONTAINS_CONTROLS)
+{
+    SetBackgroundColour(StateColor::darkModeColorFor(*wxWHITE));
+#ifdef __WXMSW__
+    BindUnfocusEvent();
+#endif
+}
+
+void FilamentNozzlePopup::tryPopup(size_t filament_index, wxWindow *anchor, std::function<void()> on_pick)
+{
+    if (CloseOnToggle()) return;
+    if (!anchor->IsShownOnScreen()) return;
+    if (GetSizer()) GetSizer()->Clear(true);
+    auto *sizer = new wxBoxSizer(wxVERTICAL);
+    auto &bundle = *wxGetApp().preset_bundle;
+    const auto options = bundle.filament_nozzle_options(filament_index);
+    const auto &config = bundle.printers.get_edited_preset().config;
+    const auto types = get_extruder_supported_nozzle_volume_types(config, 0);
+    const auto *selected = bundle.project_config.option<ConfigOptionStrings>("filament_diameter_map");
+    const auto *volumes = bundle.project_config.option<ConfigOptionInts>("filament_volume_map");
+    for (const auto &diameter : bundle.printers.diameters_of_selected_printer()) {
+        auto *row = new wxBoxSizer(wxHORIZONTAL);
+        for (NozzleVolumeType type : types) {
+            if (type == nvtHybrid || !rack_nozzle_variant_exists(diameter, type)) continue;
+            const bool usable = std::any_of(options.begin(), options.end(), [&](const PresetBundle::FilamentNozzleOption &option) {
+                return option.diameter == diameter && option.volume_type == type;
+            });
+            const bool current = selected && filament_index < selected->size() && selected->values[filament_index] == diameter &&
+                                 volumes && filament_index < volumes->size() && volumes->values[filament_index] == type;
+            auto *button = new Button(this, from_u8(diameter + " " + nozzle_volume_short_string(type)));
+            button->SetStyle(current ? ButtonStyle::Confirm : ButtonStyle::Regular, ButtonType::Compact);
+            button->Enable(usable);
+            if (!usable)
+                button->SetToolTip(_L("This nozzle is not installed or cannot print the selected filament."));
+            button->Bind(wxEVT_BUTTON, [this, filament_index, diameter, type, on_pick](wxCommandEvent &event) {
+                event.Skip();
+                Dismiss();
+                // Preset changes and sidebar rebuilding must run after the button handler returns.
+                GetParent()->CallAfter([filament_index, diameter, type, on_pick] {
+                    if (wxGetApp().preset_bundle->set_filament_nozzle(filament_index, diameter, type))
+                        on_pick();
+                });
+            });
+            row->Add(button, 0, wxALL, FromDIP(4));
+        }
+        if (!row->IsEmpty()) sizer->Add(row, 0, wxEXPAND);
+        else delete row;
+    }
+    SetSizerAndFit(sizer);
+    wxGetApp().UpdateDarkUIWin(this);
+    Position(anchor->ClientToScreen(wxPoint(0, 0)), wxSize(0, anchor->GetSize().y));
+    Popup();
+}
 
 static const wxColour SelectedBgColor      = wxColour("#009688");
 static const wxColour SelectedBorderColor  = SelectedBgColor;
@@ -71,7 +130,8 @@ void DiameterButtonPanel::CreateLayout()
     // mirrored here. The project config is the source of truth, so re-read it on every rebuild
     // rather than trusting a local value that a preset change may have invalidated.
     if (m_show_multi_diameter_mode) {
-        m_multi_diameter_mode_enabled = false;
+        const auto *bundle = wxGetApp().preset_bundle;
+        m_multi_diameter_mode_enabled = bundle && multi_nozzle_diameter_mode_enabled(bundle->project_config);
         if (m_multi_diameter_mode_combo)
             m_multi_diameter_mode_combo->SetSelection(m_multi_diameter_mode_enabled ? 1 : 0);
     }
@@ -894,7 +954,8 @@ void NozzleRackPanel::rebuild_tiles()
     const int count  = std::min(static_cast<int>(m_extruders.size()), MAX_EXTRUDERS);
     m_extruder_count = std::max(count, 1);
 
-    const bool multi_diameter = false;
+    const auto *bundle = wxGetApp().preset_bundle;
+    const bool multi_diameter = bundle && multi_nozzle_diameter_mode_enabled(bundle->project_config);
     for (int extruder = 0; extruder < count; ++extruder)
         add_extruder_tiles(extruder, multi_diameter);
 

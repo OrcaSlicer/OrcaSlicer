@@ -1,4 +1,6 @@
 #include "Plater.hpp"
+#include "ExtruderPanel.hpp"
+#include "Widgets/NozzleChipButton.hpp"
 #include "LazyPage.hpp"
 #include "../Utils/NetworkAgent.hpp"
 #include "IPrinterAgent.hpp"
@@ -937,6 +939,9 @@ struct Sidebar::priv
     DiameterButtonPanel *diameter_btns = nullptr;
     void update_rack_panel();
     void open_rack_settings();
+    void update_nozzle_chips();
+    std::vector<NozzleChipButton *> nozzle_chips;
+    FilamentNozzlePopup *filament_nozzle_popup = nullptr;
 
 
     int  FromDIP(int n) { return plater->FromDIP(n); }
@@ -1195,8 +1200,32 @@ void Sidebar::priv::update_rack_panel()
     std::vector<wxString> choices;
     for (const auto &diameter : bundle.printers.diameters_of_selected_printer()) choices.push_back(from_u8(diameter));
     diameter_btns->RefreshLayout(choices);
+    diameter_btns->ShowModeSelector(supports_multi_nozzle_diameter_mode(bundle.printers.get_edited_preset().config));
+    diameter_btns->SetMultiDiameterMode(multi_nozzle_diameter_mode_enabled(bundle.project_config));
     diameter_btns->SetSelectedDiameter(from_u8(bundle.printers.get_edited_preset().config.opt_string("printer_variant")));
     nozzle_card->UpdateNozzles({nozzle_configs_of(bundle.nozzle_inventory.slots(0))}, diameter_btns->GetSelectedDiameter());
+}
+
+void Sidebar::priv::update_nozzle_chips()
+{
+    const auto &bundle = *wxGetApp().preset_bundle;
+    const bool show = multi_nozzle_diameter_mode_enabled(bundle.project_config) &&
+                      supports_multi_nozzle_diameter_mode(bundle.printers.get_edited_preset().config);
+    const auto *selected = bundle.project_config.option<ConfigOptionStrings>("filament_diameter_map");
+    const auto *volumes = bundle.project_config.option<ConfigOptionInts>("filament_volume_map");
+    for (size_t i = 0; i < nozzle_chips.size(); ++i) {
+        NozzleChipButton *chip = nozzle_chips[i];
+        chip->Show(show);
+        if (show) {
+            const std::string diameter = selected && i < selected->size() ? selected->values[i] : "";
+            const NozzleVolumeType type = volumes && i < volumes->size() ? NozzleVolumeType(volumes->values[i]) : nvtStandard;
+            chip->SetChipTexts(diameter.empty() ? _L("Select nozzle") : from_u8(diameter),
+                               diameter.empty() ? wxString() : from_u8(nozzle_volume_short_string(type)), type == nvtTPU285);
+            chip->Enable(!bundle.filament_nozzle_options(i).empty());
+            chip->GetContainingSizer()->Layout();
+        }
+    }
+    if (m_panel_filament_content) m_panel_filament_content->Layout();
 }
 
 void Sidebar::priv::open_rack_settings()
@@ -1207,7 +1236,8 @@ void Sidebar::priv::open_rack_settings()
     if (dialog.ShowModal() != wxID_OK) return;
     bundle.nozzle_inventory.user_set_slots(0, nozzle_slots_of(dialog.GetExtruderConfigs(0)));
     const auto diameter = usable_nozzle_diameter(diameter_btns->GetSelectedDiameter(), nozzle_configs_of(bundle.nozzle_inventory.slots(0)));
-    if (diameter != diameter_btns->GetSelectedDiameter()) switch_diameter_to(diameter);
+    if (!multi_nozzle_diameter_mode_enabled(bundle.project_config) && diameter != diameter_btns->GetSelectedDiameter())
+        switch_diameter_to(diameter);
     update_rack_panel();
     plater->on_config_change(bundle.full_config());
     plater->update();
@@ -3324,10 +3354,42 @@ Sidebar::Sidebar(Plater *parent)
         p->nozzle_card->AttachDiameterPanel(p->diameter_btns);
         p->diameter_btns->AttachModePill(p->nozzle_card->GetModePill());
         p->diameter_btns->SetMultiDiameterModeCallback([this](bool enabled) {
-            p->diameter_btns->SetMultiDiameterMode(false);
-            if (enabled) CallAfter([this] {
-                InfoDialog dialog(this, _L("Nozzle"), _L("Multi-diameter mode is not available in this build yet."));
-                dialog.ShowModal();
+            CallAfter([this, enabled] {
+                auto &bundle = *wxGetApp().preset_bundle;
+                const std::string fallback = bundle.printers.get_edited_preset().config.opt_string("printer_variant");
+                // Let the existing preset-switch UI handle unsaved edits before pinning the project.
+                if (enabled) {
+                    const Preset *canonical = nullptr;
+                    for (const Preset &printer : bundle.printers)
+                        if (printer.is_system && supports_multi_nozzle_diameter_mode(printer.config) &&
+                            printer.config.opt_string("printer_variant") == canonical_multi_nozzle_printer_variant()) {
+                            canonical = &printer;
+                            break;
+                        }
+                    if (!canonical || (canonical->name != bundle.printers.get_selected_preset_name() &&
+                        !wxGetApp().get_tab(Preset::TYPE_PRINTER)->select_preset(canonical->name))) {
+                        p->update_rack_panel();
+                        return;
+                    }
+                }
+                if (!bundle.set_multi_nozzle_diameter_mode(enabled)) {
+                    p->update_rack_panel();
+                    show_error(this, _L("Multi-diameter mode requires the canonical P3C printer and a compatible process preset. Save your preset edits before switching modes."));
+                    return;
+                }
+                if (enabled) bundle.seed_filament_nozzles_for_multi_diameter(fallback);
+                bundle.update_compatible(PresetSelectCompatibleType::Never, PresetSelectCompatibleType::Never);
+                wxGetApp().get_tab(Preset::TYPE_PRINTER)->load_current_preset();
+                wxGetApp().get_tab(Preset::TYPE_PRINT)->load_current_preset();
+                update_all_preset_comboboxes();
+                p->combo_print->update();
+                p->update_rack_panel();
+                p->update_nozzle_chips();
+                p->plater->on_config_change(bundle.full_config());
+                p->plater->update();
+                p->plater->update_project_dirty_from_presets();
+                p->m_panel_printer_content->Layout();
+                p->scrolled->FitInside();
             });
         });
         p->diameter_btns->SetNozzleQueryCallback([](const wxString &diameter) {
@@ -3843,6 +3905,24 @@ void Sidebar::init_filament_combo(PlaterPresetComboBox **combo, const int filame
     combo_and_btn_sizer->Add((*combo)->clr_picker, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(SidebarProps::ElementSpacing()) - FromDIP(2)); // ElementSpacing - 2 (from combo box))
     combo_and_btn_sizer->Add(*combo, 1, wxALL | wxEXPAND, FromDIP(2))->SetMinSize({-1, 30 * wxGetApp().em_unit() / 10}); // ORCA ensure height matches with PlaterPresetComboBox
 
+    auto *nozzle_chip = new NozzleChipButton(p->m_panel_filament_content);
+    nozzle_chip->SetToolTip(_L("Select the nozzle diameter and flow for this filament."));
+    nozzle_chip->Hide();
+    p->nozzle_chips.push_back(nozzle_chip);
+    combo_and_btn_sizer->Add(nozzle_chip, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(2));
+    nozzle_chip->Bind(wxEVT_BUTTON, [this, nozzle_chip, filament_idx](wxCommandEvent &event) {
+        event.Skip();
+        if (!p->filament_nozzle_popup)
+            p->filament_nozzle_popup = new FilamentNozzlePopup(p->m_panel_filament_content);
+        p->filament_nozzle_popup->tryPopup(filament_idx, nozzle_chip, [this] {
+            update_all_preset_comboboxes();
+            p->update_nozzle_chips();
+            p->plater->on_config_change(wxGetApp().preset_bundle->full_config());
+            p->plater->update();
+            p->plater->update_project_dirty_from_presets();
+        });
+    });
+
     /* BBS hide del_btn
     ScalableButton* del_btn = new ScalableButton(p->m_panel_filament_content, wxID_ANY, "delete_filament");
     del_btn->Bind(wxEVT_BUTTON, [this](wxCommandEvent& e){
@@ -3908,6 +3988,8 @@ void Sidebar::remove_unused_filament_combos(const size_t current_extruder_count)
         sizer_filaments->Remove(last / 2);
         (*p->combos_filament[last]).Destroy();
         p->combos_filament.pop_back();
+        p->nozzle_chips.back()->Destroy();
+        p->nozzle_chips.pop_back();
     }
     // BBS:  filament double columns
     auto sizer_filaments0 = this->p->sizer_filaments->GetItem((size_t)0)->GetSizer();
@@ -4047,12 +4129,14 @@ void Sidebar::update_all_preset_comboboxes(bool update_filament_combos)
         update_printer_thumbnail();
     }
 
+    p->update_nozzle_chips();
     p_mainframe->show_device(use_native_device_tab);
     p_mainframe->m_tabpanel->SetSelection(p_mainframe->m_tabpanel->GetSelection());
 }
 
 void Sidebar::update_presets(Preset::Type preset_type)
 {
+    p->update_nozzle_chips();
     PresetBundle &preset_bundle = *wxGetApp().preset_bundle;
     const auto print_tech = preset_bundle.printers.get_edited_preset().printer_technology();
 
@@ -6158,6 +6242,7 @@ void Sidebar::add_custom_filament(wxColour new_col, const std::string& preset_na
         rotate_ints("filament_map");
         rotate_ints("filament_nozzle_map");
         rotate_ints("filament_volume_map");
+        rotate_strings("filament_diameter_map");
         rotate_bools("filament_is_mixed");
         rotate_strings("filament_mixed_components");
         rotate_strings("filament_mixed_sublayer_ratios");
@@ -16854,6 +16939,7 @@ int Plater::new_project(Ops::Prompts prompts, bool silent, const wxString& proje
 
     // Only once the question has let the current project go: Cancel keeps them, and Save writes them to its file.
     wxGetApp().preset_bundle->nozzle_inventory.close_project();
+    wxGetApp().preset_bundle->set_multi_nozzle_diameter_mode(false);
     model().calib_pa_pattern.reset(nullptr);
     model().plates_custom_gcodes.clear();
 
