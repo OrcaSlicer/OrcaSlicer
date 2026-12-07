@@ -67,7 +67,7 @@ json profile_constraint_json(const SketchConstraintDef& c, int index)
 // and edge ids, read in the model before it but for a datum's), which feature_edit's refs re-points
 // (cad_apply_feature_refs()); `expr` the bindings.
 // feature_describe shows it and feature_edit checks against it, so the two cannot disagree.
-json feature_card(const CadFeature& f)
+json feature_card(const CadFeature& f, const Vec3d& origin)
 {
     json params = json::object(), ranges = json::object(), refs = json::object(), editable = json::array();
     auto show = [&](const char* k, json v) { params[k] = std::move(v); };
@@ -375,6 +375,14 @@ json feature_card(const CadFeature& f)
         show("sm_ref", f.sm_ref);
         ref("target_body", f.target_body);
         break;
+    case T::Sketch3D: {
+        json points = json::array();   // as construct_curve_3d takes them: from the modeling origin
+        for (const Vec3d& p : f.sk3_points) points.push_back({p.x() - origin.x(), p.y() - origin.y(), p.z() - origin.z()});
+        edit("sk3_points", std::move(points));
+        edit("sk3_smooth", f.sk3_smooth);
+        edit("sk3_closed", f.sk3_closed);
+        break;
+    }
     case T::Import:
         break;
     }
@@ -386,7 +394,7 @@ json feature_card(const CadFeature& f)
 
 // Writes one editable field that is not a bindable number: a card's check box, choice or vector.
 // Throws for a value of the wrong type or one the card does not offer.
-void set_card_choice(CadFeature& f, const std::string& k, const json& v)
+void set_card_choice(CadFeature& f, const std::string& k, const json& v, const Vec3d& origin)
 {
     auto flag = [&](bool& field) {
         if (!v.is_boolean()) throw std::runtime_error(k + " must be true or false");
@@ -406,6 +414,12 @@ void set_card_choice(CadFeature& f, const std::string& k, const json& v)
             throw std::runtime_error(k + " must be between -100000 and 100000 on each axis");
         field = p;
     };
+    if (k == "sk3_smooth")           return flag(f.sk3_smooth);
+    if (k == "sk3_closed")           return flag(f.sk3_closed);
+    if (k == "sk3_points") {
+        f.sk3_points = curve_points(v, origin);
+        return;
+    }
     if (k == "flip")                 return flag(f.flip);
     if (k == "hole_through")         return flag(f.hole_through);
     if (k == "thread_internal")      return flag(f.thread_internal);
@@ -548,7 +562,7 @@ json action_feature_edit(DesignPanel* panel, const json& params)
             styled = true;
             fields.erase(k);
         }
-    if (!fields.empty()) cad_apply_feature_fields(edited, fields);
+    if (!fields.empty()) cad_apply_feature_fields(edited, fields, doc.modeling_origin);
     if (was.is_text() && (styled || fields.contains("text_string") || fields.contains("text_height") || fields.contains("text_font"))) {
         // A text_font that is the stored value keeps the feature's font; any other names a face.
         const std::string face = fields.contains("text_font") && edited.text_font != was.text_font ? edited.text_font : std::string();
@@ -724,7 +738,7 @@ json cad_feature_json(const CadDocument& doc, int index)
 {
     check_feature_index(index, doc);
     const CadFeature& f = doc.features[index];
-    json j = feature_card(f);
+    json j = feature_card(f, doc.modeling_origin);
     j["index"]      = index;
     j["type"]       = feature_type_name(f.type);
     j["name"]       = f.name;
@@ -811,11 +825,11 @@ json cad_feature_changes(const json& was, const json& now)
     return changed;
 }
 
-void cad_apply_feature_fields(CadFeature& f, const json& fields)
+void cad_apply_feature_fields(CadFeature& f, const json& fields, const Vec3d& origin)
 {
     if (!fields.is_object() || fields.empty())
         throw std::runtime_error("fields must name the fields to change, as {\"distance\": 15}");
-    const json  card     = feature_card(f);
+    const json  card     = feature_card(f, origin);
     const json& editable = card["editable"];
     const json& ranges   = card["ranges"];
     const std::string type = feature_type_name(f.type);
@@ -843,7 +857,7 @@ void cad_apply_feature_fields(CadFeature& f, const json& fields)
                                          "remove the binding with feature_set_expression {field: '" + bound + "', expr: ''}");
         const auto range = ranges.find(key);
         if (range == ranges.end()) {
-            set_card_choice(edited, key, v);
+            set_card_choice(edited, key, v, origin);
             continue;
         }
         if (!v.is_number()) throw std::runtime_error(key + " must be a number");

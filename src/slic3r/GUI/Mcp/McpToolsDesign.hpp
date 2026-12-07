@@ -269,7 +269,8 @@ nlohmann::json cad_feature_changes(const nlohmann::json& was, const nlohmann::js
 // std::runtime_error, leaving `f` as it was, for a field its card does not edit, a field bound to
 // an expression, a value of the wrong type, or one outside the card's range. A Text feature's
 // text_string, text_height and text_font are only written here; feature_edit outlines the text again.
-void cad_apply_feature_fields(CadFeature& f, const nlohmann::json& fields);
+// A 3D curve's points are written from `modeling_origin`.
+void cad_apply_feature_fields(CadFeature& f, const nlohmann::json& fields, const Vec3d& modeling_origin = Vec3d::Zero());
 
 // The model as it stood just before features[feature]: the history before it (CadDocument::history_before())
 // rebuilt, as a card that edits a feature lists the bodies there (DesignPanel::populate_body_choices()).
@@ -464,6 +465,9 @@ std::function<int(const std::string& name)> cad_sheet(CadDocument& doc, const st
 // path. Like cad_sheet() it checks every argument and returns the call that adds the feature, without rebuilding.
 // Throws std::runtime_error.
 std::function<int(const std::string& name)> cad_curve_3d(CadDocument& doc, const nlohmann::json& params);
+// The [[x, y, z], ...] of construct_curve_3d and of a 3D curve's card, written from `origin`, as world points.
+// Throws std::runtime_error for anything but two or more distinct points.
+std::vector<Vec3d> curve_points(const nlohmann::json& given, const Vec3d& origin);
 
 // sketch_name_dimension {sketch, index, name}: names one of a committed sketch's dimensions, an entry of its
 // entity_constraints, so that feature_set_expression can drive it as "dim:<name>"; `name` "" takes the name off

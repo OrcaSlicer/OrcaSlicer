@@ -1683,21 +1683,26 @@ json cad_sketch_project(const CadDocument& doc, DesignSketchTool& tool, const js
                 {"entities", int(tool.entities().size())}};
 }
 
-std::function<int(const std::string& name)> cad_curve_3d(CadDocument& doc, const nlohmann::json& params)
+std::vector<Vec3d> curve_points(const nlohmann::json& given, const Vec3d& origin)
 {
-    const json given = param(params, "points");
     if (!given.is_array()) throw std::runtime_error("points must be an array of [x, y, z]");
     std::vector<Vec3d> pts;
     for (const json& v : given) {
         if (!v.is_array() || v.size() != 3 || !v[0].is_number() || !v[1].is_number() || !v[2].is_number())
             throw std::runtime_error("points must be an array of [x, y, z]");
-        pts.push_back(Vec3d(v[0].get<double>(), v[1].get<double>(), v[2].get<double>()) + doc.modeling_origin);
+        pts.push_back(Vec3d(v[0].get<double>(), v[1].get<double>(), v[2].get<double>()) + origin);
     }
     // A curve through one point, or through points closer than the kernel's tolerance, is no path.
     int distinct = 0;
     for (size_t i = 0; i < pts.size(); ++i)
         if (i == 0 || (pts[i] - pts[i - 1]).norm() >= 1e-6) ++distinct;
-    if (distinct < 2) throw std::runtime_error("a 3D sketch needs at least two distinct points");
+    if (distinct < 2) throw std::runtime_error("a 3D curve needs at least two distinct points");
+    return pts;
+}
+
+std::function<int(const std::string& name)> cad_curve_3d(CadDocument& doc, const nlohmann::json& params)
+{
+    const std::vector<Vec3d> pts = curve_points(param(params, "points"), doc.modeling_origin);
     const auto flag = [](const json& v, bool def) { return v.is_null() ? def : v.get<bool>(); };
     const bool smooth = flag(param(params, "smooth"), false);
     const bool closed = flag(param(params, "closed"), false);
