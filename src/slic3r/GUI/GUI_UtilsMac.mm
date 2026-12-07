@@ -4,6 +4,7 @@
 #import <wx/osx/cocoa/dataview.h>
 #import <wx/textctrl.h>
 #import "GUI_Utils.hpp"
+#include <wx/dialog.h>
 #include "libslic3r/Color.hpp"
 #include <dispatch/dispatch.h>
 #include <functional>
@@ -12,6 +13,21 @@
 
 namespace Slic3r {
 namespace GUI {
+
+void mac_attach_dialog_to_parent(wxWindow* win) {
+    // Cmd+Tab back orders the full-screen main frame front, burying the dialog behind it.
+    // A child window always stays above its parent, so attach dialogs to their parent while shown.
+    if (!wxDynamicCast(win, wxDialog)) return;
+    win->Bind(wxEVT_SHOW, [win](wxShowEvent& e) {
+        e.Skip();
+        wxWindow* top = wxGetTopLevelParent(win->GetParent());
+        NSWindow* child  = (NSWindow*) win->MacGetTopLevelWindowRef();
+        NSWindow* parent = top ? (NSWindow*) top->MacGetTopLevelWindowRef() : nil;
+        if (!child || !parent || child == parent) return;
+        if (e.IsShown()) [parent addChildWindow:child ordered:NSWindowAbove];
+        else if (child.parentWindow == parent) [parent removeChildWindow:child];
+    });
+}
 
 void dataview_remove_insets(wxDataViewCtrl* dv) {
     NSScrollView* scrollview = (NSScrollView*) ((wxCocoaDataViewControl*)dv->GetDataViewPeer())->GetWXWidget();

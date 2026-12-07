@@ -136,6 +136,11 @@ void update_dark_ui(wxWindow* window);
 
 extern std::deque<wxDialog*> dialogStack;
 
+#ifdef __WXOSX__
+// Keep dialogs above their parent frame when the app is re-activated via Cmd+Tab.
+void mac_attach_dialog_to_parent(wxWindow* win);
+#endif
+
 template<class P> class DPIAware : public P, public wxInspector::wxInspectable
 {
 public:
@@ -146,6 +151,9 @@ public:
         int dpi = get_dpi_for_window(this);
         m_scale_factor = (float)dpi / (float)DPI_DEFAULT;
         m_prev_scale_factor = m_scale_factor;
+#ifdef __WXOSX__
+        mac_attach_dialog_to_parent(this);
+#endif
 		m_normal_font = get_default_font_for_dpi(this, dpi);
 
         /* Because of default window font is a primary display font,
