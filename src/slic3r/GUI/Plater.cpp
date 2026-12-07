@@ -186,6 +186,7 @@
 #include "libslic3r/SLAPrint.hpp"
 #include "libslic3r/Utils.hpp"
 #include "libslic3r/PresetBundle.hpp"
+#include "libslic3r/NozzleInventory.hpp"
 #include "libslic3r/IMEXHelpers.hpp"
 #include "libslic3r/PublishSettings.hpp"
 #include "libslic3r/TriangleMesh.hpp"
@@ -256,6 +257,10 @@
 #include "NotificationManager.hpp"
 #include "PresetComboBoxes.hpp"
 #include "MsgDialog.hpp"
+#include "ExtruderPanelGroup.hpp"
+#include "ExtruderHelpers.hpp"
+#include "Widgets/NozzleSettingsCardDialog.hpp"
+#include "Widgets/NozzleDetailPopup.hpp"
 #include "Widgets/MultiNozzleSync.hpp"           // NozzleOption, tryPopUpMultiNozzleDialog, setExtruderNozzleCount
 #include "DeviceCore/DevNozzleSystem.h"          // DevNozzle, GetExtNozzles / GetRackNozzles
 #include "ProjectDirtyStateManager.hpp"
@@ -927,6 +932,12 @@ struct Sidebar::priv
     ExtruderGroup *left_extruder = nullptr;
     ExtruderGroup *right_extruder = nullptr;
     ExtruderGroup *single_extruder = nullptr;
+    NozzleRackPanelGroup *nozzle_card = nullptr;
+    NozzleDetailPopup *nozzle_detail_popup = nullptr;
+    DiameterButtonPanel *diameter_btns = nullptr;
+    void update_rack_panel();
+    void open_rack_settings();
+
 
     int  FromDIP(int n) { return plater->FromDIP(n); }
     void layout_printer(bool isBBL, bool isDual);
@@ -1110,6 +1121,7 @@ void Sidebar::priv::layout_printer(bool isBBL, bool isDual)
         wxBoxSizer * extruder_sizer = new wxBoxSizer(wxVERTICAL);
         extruder_sizer->Add(extruder_dual_sizer  , 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(SidebarProps::ContentMargin()));
         extruder_sizer->Add(extruder_single_sizer, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(SidebarProps::ContentMargin()));
+        extruder_sizer->Add(nozzle_card, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(SidebarProps::ContentMargin()));
 
         vsizer_printer->Add(extruder_sizer, 1, wxEXPAND | wxTOP, FromDIP(2));
 
@@ -1156,6 +1168,14 @@ void Sidebar::priv::layout_printer(bool isBBL, bool isDual)
         single_extruder->SetNozzleRowCount(1);
     }
 
+    const bool rack = is_single_extruder_rack(cfg);
+    nozzle_card->Show(rack);
+    if (rack) {
+        panel_nozzle_dia->Hide();
+        extruder_single_sizer->Show(false);
+        update_rack_panel();
+    }
+
     // ORCA ensure printer section is visible after changing printer from printer selection dialog
     // this will inform user on printer change when printer section is collapsed
     if (m_panel_printer_content){
@@ -1165,6 +1185,35 @@ void Sidebar::priv::layout_printer(bool isBBL, bool isDual)
             m_panel_printer_content->Show();
         }
     }
+}
+
+void Sidebar::priv::update_rack_panel()
+{
+    auto &bundle = *wxGetApp().preset_bundle;
+    bundle.nozzle_inventory.select_printer(bundle.printers);
+    if (!bundle.nozzle_inventory.active()) return;
+    std::vector<wxString> choices;
+    for (const auto &diameter : bundle.printers.diameters_of_selected_printer()) choices.push_back(from_u8(diameter));
+    diameter_btns->RefreshLayout(choices);
+    diameter_btns->SetSelectedDiameter(from_u8(bundle.printers.get_edited_preset().config.opt_string("printer_variant")));
+    nozzle_card->UpdateNozzles({nozzle_configs_of(bundle.nozzle_inventory.slots(0))}, diameter_btns->GetSelectedDiameter());
+}
+
+void Sidebar::priv::open_rack_settings()
+{
+    auto &bundle = *wxGetApp().preset_bundle;
+    if (!bundle.nozzle_inventory.active()) return;
+    NozzleSettingsCardDialog dialog(plater, diameter_btns->GetSelectedDiameter(), nozzle_configs_of(bundle.nozzle_inventory.slots(0)));
+    if (dialog.ShowModal() != wxID_OK) return;
+    bundle.nozzle_inventory.user_set_slots(0, nozzle_slots_of(dialog.GetExtruderConfigs(0)));
+    const auto diameter = usable_nozzle_diameter(diameter_btns->GetSelectedDiameter(), nozzle_configs_of(bundle.nozzle_inventory.slots(0)));
+    if (diameter != diameter_btns->GetSelectedDiameter()) switch_diameter_to(diameter);
+    update_rack_panel();
+    plater->on_config_change(bundle.full_config());
+    plater->update();
+    plater->update_project_dirty_from_presets();
+    m_panel_printer_content->Layout();
+    scrolled->Layout();
 }
 
 void Sidebar::priv::flush_printer_sync(bool restart)
@@ -2440,16 +2489,25 @@ bool Sidebar::priv::sync_extruder_list(bool &only_external_material, bool is_man
     bool support_multi_nozzle = extruder_max_nozzle_count != nullptr &&
                                 std::any_of(extruder_max_nozzle_count->values.begin(), extruder_max_nozzle_count->values.end(),
                                             [](int val) { return val > 1 && val != ConfigOptionIntsNullable::nil_value(); });
-    auto nozzle_option = get_nozzle_options(obj, extruder_nums, support_multi_nozzle, is_manual);
-    if (!nozzle_option && support_multi_nozzle)
+    const bool single_rack = is_single_extruder_rack(cur_preset.config);
+    if (single_rack) {
+        preset_bundle->nozzle_inventory.select_printer(preset_bundle->printers);
+        preset_bundle->nozzle_inventory.sync_machine(cur_preset.config.opt_string("printer_model"),
+            {collect_rack_slots(obj, extruder_max_nozzle_count->values[0])});
+    }
+    auto nozzle_option = single_rack ? std::optional<NozzleOption>{} : get_nozzle_options(obj, extruder_nums, support_multi_nozzle, is_manual);
+    if (!nozzle_option && support_multi_nozzle && !single_rack)
         return false;
 
+    const wxString rack_diameter = single_rack
+        ? usable_nozzle_diameter(from_u8(cur_preset.config.opt_string("printer_variant")), nozzle_configs_of(preset_bundle->nozzle_inventory.slots(0)))
+        : wxString{};
     std::vector<float> nozzle_diameters;
     nozzle_diameters.resize(extruder_nums);
     std::vector<NozzleVolumeType> target_types(extruder_nums, NozzleVolumeType::nvtStandard);
     for (size_t index = 0; index < extruder_nums; ++index) {
         int extruder_id = extruder_map[index];
-        nozzle_diameters[extruder_id] = nozzle_option ? string_to_double_decimal_point(nozzle_option->diameter) : obj->GetExtderSystem()->GetNozzleDiameter(index);
+        nozzle_diameters[extruder_id] = single_rack ? string_to_double_decimal_point(into_u8(rack_diameter)) : nozzle_option ? string_to_double_decimal_point(nozzle_option->diameter) : obj->GetExtderSystem()->GetNozzleDiameter(index);
         NozzleVolumeType target_type = NozzleVolumeType::nvtStandard;
         std::optional<NozzleVolumeType> select_type;
         if (nozzle_option && nozzle_option->extruder_nozzle_stats.count(index)) {
@@ -2533,7 +2591,7 @@ bool Sidebar::priv::sync_extruder_list(bool &only_external_material, bool is_man
     // set nozzle volume type after switching prset, so this value can override the old value stored in conf
     auto printer_tab = dynamic_cast<TabPrinter *>(wxGetApp().get_tab(Preset::TYPE_PRINTER));
     for (size_t idx = 0; idx < target_types.size(); ++idx) {
-        printer_tab->set_extruder_volume_type(idx, target_types[idx]);
+        printer_tab->set_extruder_volume_type(idx, single_rack ? preset_bundle->nozzle_inventory.volume_type(0) : target_types[idx]);
     }
 
     if (extruder_nums > 1) {
@@ -2552,6 +2610,11 @@ bool Sidebar::priv::sync_extruder_list(bool &only_external_material, bool is_man
     if (auto *has_switcher = project_config.opt<ConfigOptionBool>("has_filament_switcher"))
         has_switcher->value = is_fila_switch_ready();
 
+    if (single_rack) {
+        preset_bundle->nozzle_inventory.refresh_mirror();
+        update_rack_panel();
+        plater->on_config_change(preset_bundle->full_config());
+    }
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << __LINE__ << " finish sync_extruder_list";
     return true;
 }
@@ -3255,6 +3318,30 @@ Sidebar::Sidebar(Plater *parent)
         p->left_extruder->SetOnHoverClick([]() { GUI::manuallySetNozzleCount(0); });
         p->right_extruder->SetOnHoverClick([]() { GUI::manuallySetNozzleCount(1); });
         p->single_extruder->SetEditEnabled(false);
+        p->nozzle_card = new NozzleRackPanelGroup(p->m_panel_printer_content);
+        p->diameter_btns = new DiameterButtonPanel(p->m_panel_printer_content, {}, false,
+                                                  DiameterButtonPanel::PrinterContext, true);
+        p->nozzle_card->AttachDiameterPanel(p->diameter_btns);
+        p->diameter_btns->AttachModePill(p->nozzle_card->GetModePill());
+        p->diameter_btns->SetMultiDiameterModeCallback([this](bool enabled) {
+            p->diameter_btns->SetMultiDiameterMode(false);
+            if (enabled) CallAfter([this] {
+                InfoDialog dialog(this, _L("Nozzle"), _L("Multi-diameter mode is not available in this build yet."));
+                dialog.ShowModal();
+            });
+        });
+        p->diameter_btns->SetNozzleQueryCallback([](const wxString &diameter) {
+            return wxGetApp().preset_bundle->nozzle_inventory.count(0, std::nullopt, into_u8(diameter)) > 0;
+        });
+        p->diameter_btns->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) {
+            p->is_switching_diameter = true;
+            p->switch_diameter_to(p->diameter_btns->GetSelectedDiameter());
+            p->is_switching_diameter = false;
+            p->update_rack_panel();
+        });
+        p->nozzle_card->SetOnClick([this] { p->open_rack_settings(); });
+        p->nozzle_detail_popup = new NozzleDetailPopup(p->m_panel_printer_content);
+
         // Orca: keep the floating switcher icon aligned with the left extruder's AMS row when the
         // extruder card is resized (the overlay is absolutely positioned, not managed by a sizer).
         p->left_extruder->Bind(wxEVT_SIZE, [this](wxSizeEvent &evt) {
@@ -5525,6 +5612,7 @@ void Sidebar::update_filaments_counter(bool force_layout)
 
 void Sidebar::msw_rescale()
 {
+    if (p->nozzle_card) p->nozzle_card->Rescale();
     SetMinSize(wxSize(39 * wxGetApp().em_unit(), -1));
     p->m_panel_printer_title->GetSizer()->SetMinSize(-1, 3 * wxGetApp().em_unit());
     p->m_panel_filament_title->GetSizer()
@@ -5630,6 +5718,7 @@ void Sidebar::msw_rescale()
 
 void Sidebar::sys_color_changed()
 {
+    if (p->nozzle_card) { wxGetApp().UpdateDarkUIWin(p->nozzle_card); p->nozzle_card->Rescale(); }
     wxWindowUpdateLocker noUpdates(this);
 
 #if 0
@@ -16764,6 +16853,7 @@ int Plater::new_project(Ops::Prompts prompts, bool silent, const wxString& proje
         return wxID_CANCEL;
 
     // Only once the question has let the current project go: Cancel keeps them, and Save writes them to its file.
+    wxGetApp().preset_bundle->nozzle_inventory.close_project();
     model().calib_pa_pattern.reset(nullptr);
     model().plates_custom_gcodes.clear();
 

@@ -800,6 +800,7 @@ PresetBundle& PresetBundle::operator=(const PresetBundle &rhs)
 
     filament_presets    = rhs.filament_presets;
     project_config      = rhs.project_config;
+    nozzle_inventory    = rhs.nozzle_inventory;
     vendors             = rhs.vendors;
     obsolete_presets    = rhs.obsolete_presets;
     m_errors    = rhs.m_errors;
@@ -4052,6 +4053,7 @@ void PresetBundle::update_selections(AppConfig &config)
 // This is done on application start up or after updates are applied.
 void PresetBundle::load_selections(AppConfig &config, const PresetPreferences& preferred_selection/* = PresetPreferences()*/)
 {
+    nozzle_inventory.set_history(&config);
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(": enter, preferred printer_model_id %1%")%preferred_selection.printer_model_id;
 	// Update visibility of presets based on application vendor / model / variant configuration.
 	this->load_installed_printers(config);
@@ -4255,6 +4257,7 @@ void PresetBundle::load_selections(AppConfig &config, const PresetPreferences& p
     if (!initial_physical_printer_name.empty())
         physical_printers.select_printer(initial_physical_printer_name);
 
+    nozzle_inventory.select_printer(printers);
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(": finished, preferred printer_model_id %1%")%preferred_selection.printer_model_id;
 }
 
@@ -5428,6 +5431,8 @@ bool PresetBundle::is_the_only_edited_filament(unsigned int filament_index)
 
 void PresetBundle::reset_default_nozzle_volume_type()
 {
+    nozzle_inventory.select_printer(printers);
+    if (nozzle_inventory.active()) return;
     Preset& current_printer = this->printers.get_edited_preset();
     this->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type")->values = current_printer.config.option<ConfigOptionEnumsGeneric>("default_nozzle_volume_type")->values;
 }
@@ -5575,6 +5580,7 @@ DynamicPrintConfig PresetBundle::full_fff_config(bool apply_extruder, std::optio
 	out.apply(this->filaments.default_preset().config);
 	out.apply(this->printers.get_edited_preset().config);
     out.apply(this->project_config);
+    this->nozzle_inventory.export_to(out);
 
     // BBS
     // Before the presets load, filament_presets is empty; that bundle has one filament, the edited preset.
@@ -6012,6 +6018,7 @@ std::optional<PresetBundle::Selection> PresetBundle::selection() const
         return std::nullopt;
     selection.filament_presets    = this->filament_presets;
     selection.project_config      = this->project_config;
+    selection.nozzle_inventory    = this->nozzle_inventory.snapshot();
     selection.extruder_ams_counts = this->extruder_ams_counts;
     return selection;
 }
@@ -6038,6 +6045,7 @@ void PresetBundle::restore_selection(const Selection &selection)
     this->filament_presets    = selection.filament_presets;
     this->project_config      = selection.project_config;
     this->extruder_ams_counts = selection.extruder_ams_counts;
+    this->nozzle_inventory.restore(selection.nozzle_inventory);
 }
 
 
@@ -6490,6 +6498,7 @@ void PresetBundle::load_config_file_config(const std::string &name_or_path, bool
         // Load the project config values. In published mode only the plate/bed geometry keys
         // cross over (the receiver must not inherit the author's filament/purge data).
         this->project_config.apply_only(config, is_published ? s_project_options_published : s_project_options);
+        if (!is_published) nozzle_inventory.open_project(printers, config);
         // Older projects inherit one-element mixed defaults, regardless of their filament count.
         if (!is_published)
             resize_mixed_filament_metadata(this->project_config, num_filaments, num_filaments);
@@ -8780,6 +8789,7 @@ void PresetBundle::normalize_compatible_presets()
 
 void PresetBundle::update_compatible(PresetSelectCompatibleType select_other_print_if_incompatible, PresetSelectCompatibleType select_other_filament_if_incompatible)
 {
+    nozzle_inventory.select_printer(printers);
     const Preset					&printer_preset					    = this->printers.get_edited_preset();
 	const PresetWithVendorProfile    printer_preset_with_vendor_profile = this->printers.get_preset_with_vendor_profile(printer_preset);
 

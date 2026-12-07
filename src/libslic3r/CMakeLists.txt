@@ -437,6 +437,8 @@ set(lisbslic3r_sources
     PrintBase.hpp
     MaterialType.cpp
     MaterialType.hpp
+    NozzleInventory.cpp
+    NozzleInventory.hpp
     PrintConfig.cpp
     PrintConfig.hpp
     Print.cpp

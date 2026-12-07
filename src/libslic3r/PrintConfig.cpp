@@ -6643,23 +6643,15 @@ void PrintConfigDef::init_fff_params()
     def->tooltip = "Physical nozzle counts per extruder, keyed by nozzle volume type.";
     def->set_default_value(new ConfigOptionStrings { });
 
-    // Multi-nozzle: number of physical nozzles per extruder. Forward-compat-only registration
-    // with no slicing consumer: the nozzle-assignment engine derives its per-extruder physical nozzle
-    // inventory from the richer `extruder_nozzle_stats` key, not from this scalar count, so nothing in
-    // src/ reads it. Kept registered so an H2C project/config that carries the key loads without an
-    // unknown-option substitution warning. Default {1} == today's single-nozzle-per-extruder assumption,
-    // so absent/default is a no-op for every shipping printer. Internal use only, no translation.
+    // Installed nozzles per extruder. The rack inventory also exports flat diameter/type/slot
+    // arrays for project persistence; the engine continues to consume extruder_nozzle_stats.
     def = this->add("extruder_nozzle_count", coInts);
     def->label = "extruder nozzle count";
     def->tooltip = "extruder nozzle count";
     def->mode = comDevelop;
     def->set_default_value(new ConfigOptionInts{1});
 
-    // Per-nozzle volume type. Forward-compat-only registration with no slicing consumer — nothing in
-    // src/ reads it; the engine resolves per-nozzle volume types from `extruder_nozzle_stats` tokens
-    // instead. Kept registered so a project/config carrying it loads without an unknown-option
-    // substitution warning. Registers the physical types only (no Hybrid).
-    // Internal use only, no translation.
+    // Physical nozzle types (no Hybrid); parallel to the rack's flat diameter/slot arrays.
     def = this->add("extruder_nozzle_volume_type", coEnums);
     def->label = "Extruder nozzle volume type";
     def->tooltip = "Nozzle volume type per physical nozzle of an extruder.";
@@ -6678,6 +6670,14 @@ void PrintConfigDef::init_fff_params()
     def->enum_labels.push_back("Extra High Flow");
     def->mode = comDevelop;
     def->set_default_value(new ConfigOptionEnumsGeneric{ NozzleVolumeType::nvtStandard });
+
+    // Rack inventory project data; installed entries retain their physical slot and health.
+    def = this->add("extruder_nozzle_diameter", coFloats);
+    def->set_default_value(new ConfigOptionFloats{});
+    def = this->add("extruder_nozzle_slot", coInts);
+    def->set_default_value(new ConfigOptionInts{});
+    def = this->add("extruder_nozzle_status", coInts);
+    def->set_default_value(new ConfigOptionInts{});
 
     def = this->add("enable_filament_dynamic_map", coBool);
     def->label = L("Enable filament dynamic map");

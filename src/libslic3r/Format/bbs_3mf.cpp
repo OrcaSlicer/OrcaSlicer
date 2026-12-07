@@ -2832,6 +2832,17 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             }
             BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(", load project config file successfully from %1%\n") %dest_file;
 
+            // ConfigOptionFloats reads an empty JSON array as {0}. An empty rack has no
+            // flat nozzle entries; keep its diameter array parallel to the empty slot/type arrays.
+            const auto *nozzle_counts = config.option<ConfigOptionInts>("extruder_nozzle_count");
+            const auto *nozzle_slots = config.option<ConfigOptionInts>("extruder_nozzle_slot");
+            const auto *nozzle_types = config.option<ConfigOptionEnumsGeneric>("extruder_nozzle_volume_type");
+            auto *nozzle_diameters = config.option<ConfigOptionFloats>("extruder_nozzle_diameter");
+            if (nozzle_counts && nozzle_counts->values == std::vector<int>{0} &&
+                nozzle_slots && nozzle_slots->values.empty() && nozzle_types && nozzle_types->values.empty() &&
+                nozzle_diameters && nozzle_diameters->values == std::vector<double>{0.})
+                nozzle_diameters->values.clear();
+
             // Heal any gradient-curve slots corrupted by the legacy "|" separator collision
             // (see FilamentMixer::sanitize_mixed_gradient_curve_array). The 3MF JSON itself
             // is safe (";" + C-style escape), but older projects saved through the buggy

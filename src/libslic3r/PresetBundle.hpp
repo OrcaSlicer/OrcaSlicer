@@ -3,6 +3,7 @@
 
 #include "Config.hpp"
 #include "Preset.hpp"
+#include "NozzleInventory.hpp"
 #include "PresetCacheFormat.hpp"
 #include "AppConfig.hpp"
 #include "PrintConfig.hpp"
@@ -422,6 +423,7 @@ public:
         Collection                      prints, filaments, printers;
         std::vector<std::string>        filament_presets;
         DynamicPrintConfig              project_config;
+        NozzleInventory::Snapshot        nozzle_inventory;
         std::vector<std::map<int, int>> extruder_ams_counts;
     };
     // Nothing while project-embedded presets exist: a restore drops them, which would lose a loaded project's presets.
@@ -532,6 +534,7 @@ public:
     // they are being serialized / deserialized from / to the .amf, .3mf, .config, .gcode,
     // and they are being used by slicing core.
     DynamicPrintConfig          project_config;
+    NozzleInventory             nozzle_inventory{project_config};
 
     // There will be an entry for each system profile loaded,
     // and the system profiles will point to the VendorProfile instances owned by PresetBundle::vendors.
