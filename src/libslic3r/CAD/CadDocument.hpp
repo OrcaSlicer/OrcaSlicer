@@ -1046,10 +1046,10 @@ public:
     // v6: no wire-format change — the bytes are v5's, and both are read by the same framed path.
     // The stamp advances only to put a project-container change on the record; the 3MF backends
     // own that story. v4 still opens through the pre-framing flat path.
-    // History rollback (the feature tree's draggable bar). Session-only, never serialized:
-    // features AFTER this index are not replayed, so the model shows the state at that point in
-    // the history while every feature stays in the recipe. -1 = no rollback. Any mutation
-    // (checkpoint()) and undo/redo return to the end, so a new feature never lands mid-history.
+    // History rollback (the feature tree's draggable bar), saved with the recipe: features AFTER this
+    // index are not replayed, so the model shows the state at that point in the history while every
+    // feature stays in the recipe. -1 = no rollback. A mutation (checkpoint()) returns to the end,
+    // except that a feature added then goes in at the bar; a refused one leaves the bar where it was.
     int rollback_index{-1};
     // New features go in at the rollback bar, not at the end: with the history rolled back to feature k, a feature added now
     // becomes k + 1 and the bar moves down onto it (what lies below stays unbuilt). `last_added` is where the last one landed.
@@ -1235,6 +1235,7 @@ private:
         std::vector<CadFeature>            features;
         std::map<std::string, std::string> variables;
         std::optional<int>                 bar{};   // a set_rollback() step's: where the history bar stood
+        int                                stood{-1};   // the bar when checkpoint() took this, for a refusal to put back
     };
     std::vector<Snapshot> m_undo;
     std::vector<Snapshot> m_redo;

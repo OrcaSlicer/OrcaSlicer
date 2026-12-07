@@ -11977,3 +11977,37 @@ TEST_CASE("sheet metal: a rule value bound to an expression keeps the rule's ran
         CHECK_CONTAINS(doc.error, field);
     }
 }
+
+TEST_CASE("a refused call leaves the history bar where it stood", "[CadDocument][history]")
+{
+    CadDocument doc;
+    review_box(doc, 0, 20);
+    REQUIRE(doc.recompute());
+    const int fillet = doc.add_fillet(1.0, 0, "Fillet");
+    review_box(doc, 100, 10);
+    REQUIRE(doc.recompute());
+    REQUIRE(doc.set_rollback(fillet));
+    REQUIRE(doc.recompute());
+    REQUIRE(doc.bodies.size() == 1);
+
+    // an add the kernel refuses, taken back with rollback()
+    doc.checkpoint();
+    doc.add_fillet(1000.0, 1, "TooBig");
+    CHECK_FALSE(doc.recompute());
+    REQUIRE(doc.rollback());
+    CHECK(doc.rollback_index == fillet);
+    CHECK(doc.bodies.size() == 1);
+
+    // an edit the kernel refuses, whose step is dropped with abandon_checkpoint()
+    doc.rollback_index = fillet;
+    REQUIRE(doc.recompute());
+    doc.checkpoint();
+    CadFeature edited = doc.features[fillet];
+    edited.dressup_size = 1000.0;
+    CHECK_FALSE(doc.replace_feature(fillet, edited));
+    const std::string why = doc.error;
+    doc.abandon_checkpoint();
+    CHECK(doc.rollback_index == fillet);
+    CHECK(doc.bodies.size() == 1);
+    CHECK(doc.error == why);
+}
