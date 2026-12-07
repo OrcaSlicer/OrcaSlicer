@@ -188,8 +188,25 @@ bool try_pop_up_before_slice(bool is_slice_all, Plater* plater_ref, PartPlate* p
         return true;
     }
 
-    if (!force_pop_up && applied_mode != fmmManual)
+    // As Bambu Studio (try_pop_up_before_slice): Convenience Mode needs a synced printer, without one the slice
+    // falls back to Filament-Saving Mode, and that fallback is written to the plate before slicing. Slice all puts
+    // the one auto mode on every plate.
+    if (rack && applied_mode == fmmAutoForMatch && !plater_ref->get_machine_sync_status())
+        applied_mode = fmmAutoForFlush;
+    if (!force_pop_up && applied_mode != fmmManual) {
+        if (rack && is_auto_filament_map_mode(applied_mode)) {
+            std::vector<PartPlate *> plates = is_slice_all ? plater_ref->get_partplate_list().get_plate_list() :
+                                                             std::vector<PartPlate *>{partplate_ref};
+            // A plate grouped by hand keeps its grouping.
+            for (PartPlate *plate : plates)
+                if (plate != nullptr) {
+                    const FilamentMapMode plate_mode = plate->get_real_filament_map_mode(preset->project_config);
+                    if (is_auto_filament_map_mode(plate_mode) && plate_mode != applied_mode)
+                        plate->set_filament_map_mode(applied_mode);
+                }
+        }
         return true;
+    }
 
     std::vector<int> filament_lists;
     if (is_slice_all) {

@@ -570,11 +570,21 @@ wxString PresetComboBox::get_preset_name(const Preset & preset)
     return from_u8(preset.name/* + suffix(preset)*/);
 }
 
+std::string PresetComboBox::preset_name_for_selection(int selection) const
+{
+    if (const auto it = m_item_preset_names.find(selection); it != m_item_preset_names.end())
+        return it->second;
+    return selection >= 0 && selection < int(GetCount()) ? into_u8(GetString(selection)) : std::string();
+}
+
 void PresetComboBox::update(std::string select_preset_name)
 {
     Freeze();
     Clear();
     invalidate_selection();
+    m_item_preset_names.clear();
+    // Display label -> preset name, for the items appended from the sorted maps below.
+    std::map<wxString, std::string> preset_names;
 
     const std::deque<Preset>& presets = m_collection->get_presets();
 
@@ -604,11 +614,12 @@ void PresetComboBox::update(std::string select_preset_name)
         wxBitmap* bmp = get_bmp(preset);
         assert(bmp);
 
+        preset_names.emplace(get_preset_name(preset), preset.name);
         if (!is_enabled)
             incomp_presets.emplace(get_preset_name(preset), bmp);
         else if (preset.is_default || preset.is_system)
         {
-            Append(get_preset_name(preset), *bmp);
+            m_item_preset_names.emplace(Append(get_preset_name(preset), *bmp), preset.name);
             validate_selection(preset.name == select_preset_name);
         }
         else
@@ -625,6 +636,8 @@ void PresetComboBox::update(std::string select_preset_name)
         set_label_marker(Append(_L("User presets"), wxNullBitmap, DD_ITEM_STYLE_SPLIT_ITEM));
         for (std::map<wxString, std::pair<wxBitmap*, bool>>::iterator it = nonsys_presets.begin(); it != nonsys_presets.end(); ++it) {
             int item_id = Append(it->first, *it->second.first);
+            if (const auto name = preset_names.find(it->first); name != preset_names.end())
+                m_item_preset_names.emplace(item_id, name->second);
             bool is_enabled = it->second.second;
             if (!is_enabled)
                 set_label_marker(item_id, LABEL_ITEM_DISABLED);
@@ -635,7 +648,10 @@ void PresetComboBox::update(std::string select_preset_name)
     {
         set_label_marker(Append(_L("Incompatible presets"), wxNullBitmap, DD_ITEM_STYLE_SPLIT_ITEM));
         for (std::map<wxString, wxBitmap*>::iterator it = incomp_presets.begin(); it != incomp_presets.end(); ++it) {
-            set_label_marker(Append(it->first, *it->second), LABEL_ITEM_DISABLED);
+            const int item_id = Append(it->first, *it->second);
+            if (const auto name = preset_names.find(it->first); name != preset_names.end())
+                m_item_preset_names.emplace(item_id, name->second);
+            set_label_marker(item_id, LABEL_ITEM_DISABLED);
         }
     }
 
@@ -651,7 +667,7 @@ void PresetComboBox::show_all(bool show_all)
 
 void PresetComboBox::update()
 {
-    this->update(into_u8(this->GetString(this->GetSelection())));
+    this->update(preset_name_for_selection(this->GetSelection()));
 }
 
 void PresetComboBox::update_from_bundle()

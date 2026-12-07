@@ -82,7 +82,17 @@ void show_filament_nozzle_menu(wxWindow *anchor, size_t filament_index, std::fun
             });
             const bool checked = pickable && diameter == current_diameter && type == current_volume;
             const int id = wxWindow::NewControlId();
-            wxMenuItem *item = flows->Append(id, _L(def->enum_labels[j]), wxEmptyString, checked ? wxITEM_CHECK : wxITEM_NORMAL);
+            // A greyed row says why, as Bambu Studio's picker does in its tooltip (a native menu shows no tooltip
+            // on macOS, so the reason goes into the label): the nozzle is not on the rack, or it cannot print the
+            // filament of this slot.
+            wxString label = _L(def->enum_labels[j]);
+            if (!pickable) {
+                const bool installed = std::any_of(bundle.nozzle_inventory.slots(0).begin(), bundle.nozzle_inventory.slots(0).end(),
+                    [&](const NozzleSlot &slot) { return !slot.empty() && slot.diameter == diameter && slot.volume_type == type; });
+                label += " (" + (installed ? _L("The filament in this slot cannot print with this nozzle") :
+                                             _L("To pick this, change the nozzle settings first")) + ")";
+            }
+            wxMenuItem *item = flows->Append(id, label, wxEmptyString, checked ? wxITEM_CHECK : wxITEM_NORMAL);
             if (checked) item->Check(true);
             item->Enable(pickable);
             if (pickable) picks[id] = {diameter, type};

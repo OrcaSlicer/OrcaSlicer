@@ -178,6 +178,8 @@ enum class NotificationType
     BBLFilamentNozzleDiameterMismatch,
     BBLFilamentNozzleNotInstalled,
     BBLFilamentNozzleNoPreset,
+    // Multi-diameter mode: filament changes set on the layer slider of the sliced plate are ignored.
+    BBLInactiveFilamentChange,
 	BBLPluginUpdateAvailable,
 	BBLPreviewOnlyMode,
     BBLPrinterConfigUpdateAvailable,

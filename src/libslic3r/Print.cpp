@@ -2234,7 +2234,10 @@ StringObjectException Print::validate_wipe_tower_layering() const
 
     // Multi-diameter mode, as Bambu Studio 2.9.2 (Print::validate, allow_commensurate_custom_layering): the prime
     // tower merges the layers of the objects only when every layer height is a whole multiple of the smallest one.
-    if (has_custom_layering && multi_nozzle_diameter_mode_enabled(m_full_print_config)) {
+    // Every object is sliced on the fine grid of the plate then, so their layers need not be the same, and the
+    // check of identical layers below is skipped as Bambu Studio does.
+    const bool commensurate_layering = has_custom_layering && multi_nozzle_diameter_mode_enabled(m_full_print_config);
+    if (commensurate_layering) {
         double base_layer_height = std::numeric_limits<double>::max();
         for (size_t idx_object = 0; idx_object < m_objects.size(); ++idx_object) {
             const std::vector<coordf_t> &profile = layer_height_profile(idx_object);
@@ -2251,7 +2254,7 @@ StringObjectException Print::validate_wipe_tower_layering() const
     }
 
     // BBS: remove obsolete logics and _L()
-    if (has_custom_layering) {
+    if (has_custom_layering && ! commensurate_layering) {
         std::vector<std::vector<coordf_t>> layer_z_series;
         layer_z_series.assign(m_objects.size(), std::vector<coordf_t>());
 

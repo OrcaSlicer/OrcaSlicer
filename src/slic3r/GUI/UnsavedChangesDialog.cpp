@@ -2143,7 +2143,8 @@ static PresetCollection* get_preset_collection(Preset::Type type, PresetBundle* 
 //------------------------------------------
 static std::string get_selection(PresetComboBox* preset_combo)
 {
-    return into_u8(preset_combo->GetString(preset_combo->GetSelection()));
+    // The preset name, not the label: in multi-diameter mode a printer or process shows another label.
+    return preset_combo->preset_name_for_selection(preset_combo->GetSelection());
 }
 
 void DiffPresetDialog::create_presets_sizer()

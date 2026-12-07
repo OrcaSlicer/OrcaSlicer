@@ -231,9 +231,14 @@ FilamentMapMultiNozzlePanel::FilamentMapMultiNozzlePanel(wxWindow               
     top_sizer->Add(description, 0, wxALIGN_LEFT | wxLEFT, FromDIP(15));
     top_sizer->AddSpacer(FromDIP(8));
 
+    // As Bambu Studio (FilamentMapPanel): the title counts the nozzles of the rack, extruder_max_nozzle_count.
     int total = 0;
-    for (const NozzleSlot &slot : bundle.nozzle_inventory.slots(0))
-        total += slot.empty() ? 0 : 1;
+    if (const auto *count = bundle.printers.get_edited_preset().config.option<ConfigOptionInts>("extruder_max_nozzle_count");
+        count != nullptr && !count->values.empty() && count->values.front() > 0)
+        total = count->values.front();
+    else
+        for (const NozzleSlot &slot : bundle.nozzle_inventory.slots(0))
+            total += slot.empty() ? 0 : 1;
     auto *title = new Label(this, wxString::Format(_L("Nozzle (%d)"), total));
     title->SetFont(Label::Head_13);
     top_sizer->Add(title, 0, wxALIGN_LEFT | wxLEFT, FromDIP(15));

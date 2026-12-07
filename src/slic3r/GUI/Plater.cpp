@@ -1465,7 +1465,13 @@ void Sidebar::priv::update_incompatible_nozzle_notifications()
              });
              return false;
          });
-    sync(NotificationType::BBLFilamentNozzleNoPreset, no_preset_text, notified_nozzle_no_preset_text, "", {});
+    // As Bambu Studio, the card links to creating a filament preset (Orca's Create Filament dialog).
+    sync(NotificationType::BBLFilamentNozzleNoPreset, no_preset_text, notified_nozzle_no_preset_text, _u8L("Add a new preset"),
+         [](wxEvtHandler *) {
+             if (wxGetApp().plater_ != nullptr)
+                 wxQueueEvent(wxGetApp().plater(), new SimpleEvent(EVT_CREATE_FILAMENT));
+             return false;
+         });
 }
 
 void Sidebar::priv::seed_unset_filament_nozzles()
@@ -8474,6 +8480,7 @@ struct Plater::priv
     void on_action_split_volumes(SimpleEvent&);
     void on_action_layersediting(SimpleEvent&);
     void on_create_filament(SimpleEvent &);
+    void update_inactive_filament_change_warning();
     void on_modify_filament(SimpleEvent &);
     void on_add_filament(SimpleEvent &);
     void on_delete_filament(SimpleEvent &);
@@ -14715,6 +14722,8 @@ void Plater::priv::on_process_completed(SlicingProcessCompletedEvent &evt)
                                  (evt.export_failed() && printer_technology == ptFFF && this->background_process.finished());
         this->background_process.get_current_plate()->update_slice_result_valid_state(slice_valid);
     }
+    if (evt.success() && !evt.cancelled() && this->printer_technology == ptFFF)
+        update_inactive_filament_change_warning();
 
     //BBS: update the action button according to the current plate's status
     bool ready_to_slice = !this->partplate_list.get_curr_plate()->is_slice_result_valid();
@@ -16493,6 +16502,28 @@ void Plater::priv::on_action_layersediting(SimpleEvent&)
     }
     view3D->enable_layers_editing(!view3D->is_layers_editing_enabled());
     notification_manager->set_move_from_overlay(view3D->is_layers_editing_enabled());
+}
+
+// As Bambu Studio: filament changes set on the layer slider take no effect in multi-diameter mode, say so once the
+// plate carrying them is sliced.
+void Plater::priv::update_inactive_filament_change_warning()
+{
+    notification_manager->close_notification_of_type(NotificationType::BBLInactiveFilamentChange);
+
+    PartPlate *sliced_plate = background_process.get_current_plate();
+    if (sliced_plate == nullptr || sliced_plate != partplate_list.get_curr_plate())
+        return;
+    if (CustomGCode::tool_changes_active(wxGetApp().preset_bundle->project_config))
+        return;
+    const auto plate_custom_gcodes = model.plates_custom_gcodes.find(sliced_plate->get_index());
+    if (plate_custom_gcodes == model.plates_custom_gcodes.end())
+        return;
+    const auto &gcodes = plate_custom_gcodes->second.gcodes;
+    if (std::none_of(gcodes.begin(), gcodes.end(), [](const CustomGCode::Item &item) { return item.type == CustomGCode::ToolChange; }))
+        return;
+    notification_manager->push_notification(NotificationType::BBLInactiveFilamentChange,
+        NotificationManager::NotificationLevel::WarningNotificationLevel,
+        _u8L("Filament changes on this plate do not take effect in multi-diameter mode. They take effect again after switching to single-diameter mode."));
 }
 
 void Plater::priv::on_create_filament(SimpleEvent &)

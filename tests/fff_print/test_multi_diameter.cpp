@@ -2815,3 +2815,48 @@ TEST_CASE("Multi diameter comparison harness", "[.MultiDiameterHarness]")
     REQUIRE_FALSE(gcode.empty());
     save_gcode(out_env ? out_env : "multi_diameter_harness.gcode", gcode);
 }
+
+TEST_CASE("A multi diameter prime tower takes objects with different variable layer heights of whole multiples, as Bambu Studio does", "[MultiDiameter][VariableLayerHeight][WipeTower]")
+{
+    // Bambu Studio 2.9.2 (Print::validate, allow_commensurate_custom_layering): in multi-diameter mode the objects
+    // need not share their layers under a prime tower, every layer height has to be a whole multiple of the smallest.
+    const std::vector<std::string> rack{"0.6", "0.6", "0.4", "0.4", "0.4", "0.4", "0.4"};
+    const DynamicPrintConfig config = reference_config({{"wipe_tower_x", "15"}, {"wipe_tower_y", "100"}}, {"0.4", "0.6"}, true, false, rack);
+    Print print;
+    Model model;
+    two_objects(print, model, config);
+    // Only the first object has a profile: 0.2 mm below 10 mm, 0.12 mm above, which is no multiple of 0.2.
+    model.objects.front()->layer_height_profile.set({0., 0.2, 10., 0.2, 10., 0.12, 20., 0.12});
+    print.apply(model, config);
+    CHECK(print.validate().string == "The prime tower is only supported if all objects have the same variable layer height.");
+    // 0.1 mm above 10 mm: the objects have different layers above 10 mm, all on the fine grid of the plate.
+    model.objects.front()->layer_height_profile.set({0., 0.2, 10., 0.2, 10., 0.1, 20., 0.1});
+    print.apply(model, config);
+    const StringObjectException error = print.validate();
+    CAPTURE(error.string);
+    REQUIRE(error.string.empty());
+    std::string gcode;
+    REQUIRE_NOTHROW(gcode = Test::gcode(print));
+    // The first object is laid in thinner grid steps above 10 mm than the second.
+    auto steps_above = [](const PrintObject *object) {
+        std::set<int> heights;
+        for (const Layer *layer : object->layers())
+            if (layer->print_z > 10.5 && layer != object->layers().back())
+                heights.insert(int(std::lround(layer->height * 1000.)));
+        return heights;
+    };
+    CHECK(steps_above(print.objects().front()) == std::set<int>{50});
+    CHECK(steps_above(print.objects().back()) == std::set<int>{100});
+    // Every bead is laid with the flow of its own nozzle, width and height, and both nozzles purge on the tower.
+    const PrintedJob job = read_job(print, gcode);
+    for (const char *feature : {"Outer wall", "Inner wall", "Sparse infill"}) {
+        REQUIRE(job.features.count(feature) == 1);
+        for (const auto &[key, sum] : job.features.at(feature)) {
+            const auto &[z, tool, width, height] = key;
+            CAPTURE(feature, z, tool, width, height);
+            CHECK_THAT(sum.second / sum.first, Catch::Matchers::WithinRel(bead_e_per_mm(print, tool, width, height), 0.01));
+        }
+    }
+    CHECK(job.tower.count(0) == 1);
+    CHECK(job.tower.count(1) == 1);
+}

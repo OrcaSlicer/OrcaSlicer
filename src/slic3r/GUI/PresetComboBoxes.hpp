@@ -55,6 +55,8 @@ int row_for_preset(const std::vector<PresetRow>& rows, const std::string& name);
 class PresetComboBox : public ::ComboBox // BBS
 {
     bool m_show_all { false };
+    // Item index -> Preset::name, filled by update(). See preset_name_for_selection().
+    std::map<int, std::string> m_item_preset_names;
 public:
     PresetComboBox(wxWindow* parent, Preset::Type preset_type, const wxSize& size = wxDefaultSize, PresetBundle* preset_bundle = nullptr);
     ~PresetComboBox();
@@ -115,6 +117,9 @@ public:
     void update(std::string select_preset);
     // select preset which is selected in PreseBundle
     void update_from_bundle();
+    // As Bambu Studio: the preset name of an item. In multi-diameter mode an item can show a label that is not the
+    // preset's name ("Bambu Lab P3C Multiple nozzle"), so a selection is read back through this, not GetString().
+    std::string preset_name_for_selection(int selection) const;
 
     // BBS: printer
     void add_connected_printers(std::string selected, bool alias_name = false);

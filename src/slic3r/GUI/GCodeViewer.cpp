@@ -1618,7 +1618,7 @@ void GCodeViewer::load_as_gcode(const GCodeProcessorResult& gcode_result, const 
                 mass.transform(belt_inv);
     }
     libvgcode::GCodeInputData data = libvgcode::convert(gcode_result, str_tool_colors, str_color_print_colors, m_viewer,
-        apply_belt ? &belt_inv : nullptr);
+        apply_belt ? &belt_inv : nullptr, print.uses_multiple_nozzle_diameters());
     // ORCA Tilt the marker to the layer normal of the designed belt view
     Vec3d nozzle_axis = Vec3d::UnitZ();
     if (apply_belt)
