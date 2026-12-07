@@ -535,8 +535,9 @@ json action_sheet_rule(DesignPanel* panel, const json& params)
 
 // Edit > Undo / Redo with the Design tab shown: the Design history, or inside a sketch session the
 // sketch's own, which takes off or puts back the last drawn shape. The project's history is undo's
-// with history "project".
-json undo_redo(DesignPanel* panel, bool redo)
+// with history "project". Only the Design history's undos in a row are guarded (cad_guarded_undo()): a sketch session
+// can be cancelled whole.
+json undo_redo(DesignPanel* panel, bool redo, bool discard_changes)
 {
     DesignCanvas* vp     = panel->mcp_viewport();
     const bool    sketch = vp != nullptr && vp->is_sketching();
@@ -545,7 +546,11 @@ json undo_redo(DesignPanel* panel, bool redo)
         throw CadPrecondition(redo ? "Nothing to redo in the Design history (history \"project\" redoes the project's)"
                                       : "Nothing to undo in the Design history (history \"project\" undoes the project's)");
     }
-    panel->menu_undo_redo(redo);
+    static CadUndoRun row;
+    if (redo || sketch)
+        panel->menu_undo_redo(redo);
+    else
+        cad_guarded_undo(panel->mcp_doc(), row, discard_changes, [panel] { panel->menu_undo_redo(false); });
     if (sketch) return json{{"scope", "sketch"}, {"entities", vp->mcp_sketch_tool().entities().size()}};
     const CadDocument& doc = panel->mcp_doc();
     return json{{"scope", "design"},
@@ -1177,10 +1182,10 @@ json run_design_tool(const std::string& id, const json& args)
     return run_guarded([&] { return run(panel, args); });
 }
 
-json design_undo_redo(bool redo)
+json design_undo_redo(bool redo, bool discard_changes)
 {
     DesignPanel* panel = design_gate(CadAccess::Sketch, json::object());
-    return run_guarded([&] { return undo_redo(panel, redo); });
+    return run_guarded([&] { return undo_redo(panel, redo, discard_changes); });
 }
 
 json design_input_schema(const json& block)

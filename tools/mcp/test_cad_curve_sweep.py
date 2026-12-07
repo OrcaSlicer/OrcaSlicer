@@ -38,9 +38,9 @@ def at(origin, point):
     return [p - o for p, o in zip(point, origin)]
 
 
-def undo(client):
+def undo(client, **args):
     """One step back in the design history."""
-    return client.call_command("undo", history="design")
+    return client.call_command("undo", history="design", **args)
 
 
 def redo(client):
@@ -160,7 +160,7 @@ def scenario_undo(client, test):
     test.equal("the second undo takes the sketch away", len(after["types"]), 1)
     test.equal("the second undo leaves one step to undo", after["undo_depth"], 1)
 
-    undo(client)
+    undo(client, discard_changes=True)  # the third in a row
     after = state(client)
     test.equal("the third undo takes the curve away", after["types"], [])
     test.equal("the third undo leaves nothing to undo", after["undo_depth"], 0)

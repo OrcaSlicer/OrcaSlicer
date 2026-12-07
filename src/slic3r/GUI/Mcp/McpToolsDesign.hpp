@@ -236,7 +236,7 @@ nlohmann::json run_design_tool(const std::string& id, const nlohmann::json& args
 // sketch session the sketch's own, which takes off or puts back the last drawn shape. Returns its scope,
 // "sketch" with the sketch's entities, or "design" and the undo and redo depth, features, bodies and
 // generation. Fails (precondition) when there is nothing to take back or put back. UI thread only.
-nlohmann::json design_undo_redo(bool redo);
+nlohmann::json design_undo_redo(bool redo, bool discard_changes);
 
 // app_state's cad_note: how a person turns the CAD feature on, in the editor while the Design commands
 // cannot run, because `catalog` holds none of them (the feature was off at startup) or the feature is off
@@ -503,6 +503,19 @@ nlohmann::json cad_edit_effect(const CadDocument& doc, const std::vector<CadBody
 // it needs discard_changes, as design_new does. Throws std::runtime_error with the rule: to change a value use
 // feature_edit.
 void cad_check_delete(const CadDocument& doc, int feature, bool discard_changes);
+
+// undo's guard over the Design history: an agent's third undo in a row, whatever it would take back, needs
+// discard_changes, so that a client does not take a design back step by step to build it again. `run` holds the row
+// between calls. A new change starts it again, and so does anything else that moves the history: a redo, the user's own
+// undo, a new or opened design. Runs `undo`, which takes the step, or throws std::runtime_error with the rule and
+// leaves the design as it is. With nothing to undo it refuses nothing.
+struct CadUndoRun
+{
+    std::uint64_t checkpoints{0};
+    std::size_t   depth{0};
+    int           steps{0};
+};
+void cad_guarded_undo(const CadDocument& doc, CadUndoRun& run, bool discard_changes, const std::function<void()>& undo);
 
 // The warning for a create command whose new feature `feature` repeats one the design has: a `warnings` array of
 // {code: "recreate", of_feature, use}, empty when it repeats none. Two features repeat each other when they are of one

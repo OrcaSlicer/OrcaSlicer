@@ -894,6 +894,23 @@ json cad_edit_effect(const CadDocument& doc, const std::vector<CadBodyStat>& bef
     return out;
 }
 
+void cad_guarded_undo(const CadDocument& doc, CadUndoRun& run, bool discard_changes, const std::function<void()>& undo)
+{
+    // A change since the row's last step takes a checkpoint, and anything else that moves the history changes its depth.
+    if (doc.checkpoint_count != run.checkpoints || doc.undo_depth() != run.depth)
+        run = {doc.checkpoint_count, doc.undo_depth(), 0};
+    if (run.steps >= 2 && doc.can_undo() && !discard_changes) {
+        const std::string steps = std::to_string(run.steps);
+        throw std::runtime_error("undo refused: " + steps + " undos in a row have already run. Do not take the design back to build it "
+                                 "again: to change a value use feature_edit (design_set_variable for a field a variable drives), to add "
+                                 "something add its feature to the design as it is. redo " + steps + " times brings back what these took. "
+                                 "Only when the user wants more steps undone, pass discard_changes: true to undo");
+    }
+    undo();
+    run.depth = doc.undo_depth();
+    ++run.steps;
+}
+
 void cad_check_delete(const CadDocument& doc, int feature, bool discard_changes)
 {
     check_feature_index(feature, doc);
