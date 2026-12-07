@@ -903,6 +903,7 @@ set(SLIC3R_GUI_SOURCES
     Utils/FlashAir.cpp
     Utils/FlashAir.hpp
     Utils/Flashforge.cpp
+    Utils/FlashforgeGX.cpp
     Utils/Flashforge.hpp
     Utils/FontConfigHelp.cpp
     Utils/FontConfigHelp.hpp
