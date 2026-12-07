@@ -113,8 +113,8 @@ relative to this skill. Commands run from the repository root.
    handle or a slicing pointer can become invalid after a reload, a preset switch or the end of the
    call. Re-resolve them; do not cache them across calls.
 10. **Write only where you are allowed to.** Use `orca.host.plugin.storage()` for your own files.
-    Files next to the installed plugin are inside the app data directory and shared with every
-    other plugin. Everything else needs a grant.
+    Files next to the installed plugin are inside the app data directory, which every plugin can
+    reach. Everything else needs a grant.
 11. **Return `orca.ExecutionResult`.** A raised exception is logged with its full traceback and
     reported as an error; `FatalError` from a slicing hook stops the slice.
 12. **HTML surfaces talk JSON through `window.orca` only.** Pages, windows, dock panels and config

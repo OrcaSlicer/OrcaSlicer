@@ -67,7 +67,7 @@ The same session is available in the Run Script panel (File › Run Script), whi
 
 When changing the plugin runtime, add or update a Catch2 test in `tests/slic3rutils/` (suite
 `slic3rutils`, see `tests/AGENTS.md`). Existing files: `test_plugin_lifecycle.cpp`,
-`test_plugin_install.cpp`, `test_plugin_audit.cpp`, `test_plugin_permissions_validation.cpp`,
+`test_plugin_install.cpp`, `test_plugin_audit.cpp`, `test_plugin_permission_validation.cpp`,
 `test_plugin_host_api.cpp`, `test_plugin_operations.cpp`, `test_plugin_wheel_install.cpp`,
 `test_plugin_printer_agent.cpp`, `test_plugin_resource_texture.cpp`,
 `test_plugin_printer_asset.cpp`, `test_plugin_cloud_metadata.cpp`, `test_plugin_update.cpp`,
