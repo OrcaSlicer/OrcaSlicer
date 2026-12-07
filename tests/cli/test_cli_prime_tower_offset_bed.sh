@@ -42,20 +42,23 @@ run() {
     [ "$rc" = 0 ] || { echo "FAIL: $(basename "$out"): orca-slicer exited $rc"; tail -n 40 "$out/log"; exit 1; }
 }
 
-# Two cubes of different filaments behind and right of the bed's centre, so the plate needs a tower.
+# Two plates, each with two cubes of different filaments behind and right of the bed's centre, so each needs a
+# tower. Plate 1 sits at the scene's origin; plate 2 does not, so it also checks that the plate's offset is
+# taken out of the bed's corner.
 "$PY" - "$WORK/cube.stl" "$WORK/assemble.json" <<'EOF'
 import json, sys
 
 stl, out = sys.argv[1], sys.argv[2]
 objects = [{"path": stl, "count": 1, "filaments": [filament], "pos_x": [x], "pos_y": [30.0]}
            for filament, x in ((1, 30.0), (2, 60.0))]
-json.dump({"plates": [{"plate_name": "p1", "need_arrange": False, "objects": objects}]}, open(out, "w"))
+plates = [{"plate_name": "p%d" % plate, "need_arrange": False, "objects": objects} for plate in (1, 2)]
+json.dump({"plates": plates}, open(out, "w"))
 EOF
 run project --load-settings "$PROFILES/machine/Flashforge Adventurer 5M 0.4 Nozzle.json;$PROFILES/process/0.20mm Standard @Flashforge AD5M 0.4 Nozzle.json" \
     --load-filaments "$PROFILES/filament/Generic PLA @Flashforge.json;$PROFILES/filament/Generic PLA @Flashforge.json" \
     --load-assemble-list "$WORK/assemble.json" --export-3mf project.3mf
 
-# The tower at (-90, -90) is inside the bed's front left quarter.
+# Both towers at (-90, -90), inside the bed's front left quarter.
 "$PY" - "$WORK/project/project.3mf" "$WORK/tower.3mf" <<'EOF'
 import json, sys, zipfile
 
@@ -66,18 +69,19 @@ with zipfile.ZipFile(src) as zin, zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED
         if item.filename == "Metadata/project_settings.config":
             config = json.loads(data)
             config["enable_prime_tower"] = "1"
-            config["wipe_tower_x"] = ["-90"]
-            config["wipe_tower_y"] = ["-90"]
+            config["wipe_tower_x"] = ["-90", "-90"]
+            config["wipe_tower_y"] = ["-90", "-90"]
             data = json.dumps(config, indent=4).encode()
         zout.writestr(item, data)
 EOF
-run slice --slice 1 "$WORK/tower.3mf"
+run slice --slice 0 "$WORK/tower.3mf"
 
-GCODE="$WORK/slice/plate_1.gcode"
-[ -s "$GCODE" ] || fail "no G-code for plate 1"
+for plate in 1 2; do
+    GCODE="$WORK/slice/plate_$plate.gcode"
+    [ -s "$GCODE" ] || fail "no G-code for plate $plate"
 
-# Every prime tower extrusion is in the front left quarter, where the tower was saved.
-"$PY" - "$GCODE" <<'EOF' || exit 1
+    # Every prime tower extrusion is in the front left quarter, where the tower was saved.
+    "$PY" - "$GCODE" "$plate" <<'EOF' || exit 1
 import re, sys
 
 role, pos, points = None, {"X": 0.0, "Y": 0.0}, []
@@ -95,11 +99,14 @@ for line in open(sys.argv[1]):
     if role == "Prime tower" and moves and words.get("E", 0) > 0:
         points.append((pos["X"], pos["Y"]))
 
+plate = sys.argv[2]
 if not points:
-    sys.exit("FAIL: no prime tower extrusions in the G-code")
+    sys.exit("FAIL: plate %s: no prime tower extrusions in the G-code" % plate)
 max_x, max_y = max(p[0] for p in points), max(p[1] for p in points)
 if max_x >= 0 or max_y >= 0:
-    sys.exit("FAIL: the prime tower reaches (%g, %g), outside the front left quarter it was saved in" % (max_x, max_y))
+    sys.exit("FAIL: plate %s: the prime tower reaches (%g, %g), outside the front left quarter it was saved in"
+             % (plate, max_x, max_y))
 EOF
+done
 
-echo "PASS: a prime tower saved on the front left of a centred bed is printed there"
+echo "PASS: a prime tower saved on the front left of a centred bed is printed there, on the first plate and the second"
