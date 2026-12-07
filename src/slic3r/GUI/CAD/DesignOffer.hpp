@@ -1837,7 +1837,7 @@ static const DesignTool kDesignTools[] = {
      " two at x = 4\",\"calls\":[{\"tool\":\"sketch_create\",\"args\":{\"plane\":\"XY\"}},{\"tool\":\"sketch_draw\",\"ar"
      "gs\":{\"entities\":[{\"p0\":[-10,0],\"p1\":[10,0],\"type\":\"line\"}]}},{\"tool\":\"sketch_split\",\"args\":{\"at\""
      ":[4,0]}}]}],\"ids\":false}", nullptr, nullptr, "Sketch", false, nullptr},
-    {"sketch_set_grid_snap", L_CONTEXT("Sketch grid snap", "Design"), -1, nullptr, nullptr, nullptr, 0x00000000u, 0, 0, false, false, nullptr, nullptr, nullptr, false, CadAccess::Read, false,
+    {"sketch_set_grid_snap", L_CONTEXT("Sketch grid snap", "Design"), -1, nullptr, nullptr, nullptr, 0x00000000u, 0, 0, false, false, nullptr, nullptr, nullptr, false, CadAccess::Sketch, false,
      "{\"summary\":\"Turn the sketch's snap to grid on or off, and set its step.\",\"details\":\"With it on, "
      "a point a click picks in a sketch lands on the nearest multiple of `step` in the sketch plane, u"
      "nless it snapped to an endpoint, a centre or an axis, or Shift is held. It changes no document a"
@@ -1848,7 +1848,7 @@ static const DesignTool kDesignTools[] = {
      "min\":0,\"description\":\"the grid's step; left out, the step it has\"}],\"examples\":[{\"title\":\"The gr"
      "id on at 2 mm, then off\",\"calls\":[{\"tool\":\"sketch_set_grid_snap\",\"args\":{\"enabled\":true,\"step\":2"
      "}},{\"tool\":\"sketch_set_grid_snap\",\"args\":{\"enabled\":false}}]}],\"ids\":false}", nullptr, nullptr, "Sketch", false, nullptr},
-    {"sketch_show_dimension_names", L_CONTEXT("Sketch dimension names", "Design"), -1, nullptr, nullptr, nullptr, 0x00000000u, 0, 0, false, false, nullptr, nullptr, nullptr, false, CadAccess::Read, false,
+    {"sketch_show_dimension_names", L_CONTEXT("Sketch dimension names", "Design"), -1, nullptr, nullptr, nullptr, 0x00000000u, 0, 0, false, false, nullptr, nullptr, nullptr, false, CadAccess::Sketch, false,
      "{\"summary\":\"Label the open sketch's dimensions by their name or expression, or by their value.\","
      "\"details\":\"A dimension of a sketch opened for editing that was named with sketch_name_dimension,"
      " or is bound to an expression (feature_set_expression), shows that name, else that expression, i"
@@ -1859,7 +1859,7 @@ static const DesignTool kDesignTools[] = {
      "and expressions, or values\"}],\"examples\":[{\"title\":\"Names on, then off\",\"calls\":[{\"tool\":\"sketch"
      "_show_dimension_names\",\"args\":{\"show\":true}},{\"tool\":\"sketch_show_dimension_names\",\"args\":{\"show"
      "\":false}}]}],\"ids\":false}", nullptr, nullptr, "Sketch", false, nullptr},
-    {"design_show_dimensions", L_CONTEXT("Show dimensions", "Design"), -1, nullptr, nullptr, nullptr, 0x00000000u, 0, 0, false, false, nullptr, nullptr, nullptr, false, CadAccess::Read, false,
+    {"design_show_dimensions", L_CONTEXT("Show dimensions", "Design"), -1, nullptr, nullptr, nullptr, 0x00000000u, 0, 0, false, false, nullptr, nullptr, nullptr, false, CadAccess::Ui, false,
      "{\"summary\":\"Draw the dimensions of the selected body, or of every body, over the viewport, or hi"
      "de them.\",\"details\":\"The overall size and the diameter of every hole and shaft and the radius of"
      " every fillet and round, read off the shape as a drawing office puts them on a part, for an impo"

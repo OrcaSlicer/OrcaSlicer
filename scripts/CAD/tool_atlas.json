@@ -5542,7 +5542,7 @@
       "action": null,
       "gui": false,
       "tool": {
-        "access": "read",
+        "access": "sketch",
         "ok_false": false,
         "summary": "Turn the sketch's snap to grid on or off, and set its step.",
         "details": "With it on, a point a click picks in a sketch lands on the nearest multiple of `step` in the sketch plane, unless it snapped to an endpoint, a centre or an axis, or Shift is held. It changes no document and no history, and it stays as set across sketches; sketch_draw and the other commands take exact numbers and are never snapped. `step` left out keeps the step the tool has (1 mm to start with). Reply: grid_snap, step, changed.",
@@ -5592,7 +5592,7 @@
       "action": null,
       "gui": false,
       "tool": {
-        "access": "read",
+        "access": "sketch",
         "ok_false": false,
         "summary": "Label the open sketch's dimensions by their name or expression, or by their value.",
         "details": "A dimension of a sketch opened for editing that was named with sketch_name_dimension, or is bound to an expression (feature_set_expression), shows that name, else that expression, in place of its number while this is on; the others keep their value, as does one whose value was retyped since. It changes no document and no history, and it stays as set across sketches. `show` left out is true. Reply: shown, changed, labelled (the dimensions of the open sketch that have a label).",
@@ -5634,7 +5634,7 @@
       "action": null,
       "gui": false,
       "tool": {
-        "access": "read",
+        "access": "ui",
         "ok_false": false,
         "summary": "Draw the dimensions of the selected body, or of every body, over the viewport, or hide them.",
         "details": "The overall size and the diameter of every hole and shaft and the radius of every fillet and round, read off the shape as a drawing office puts them on a part, for an imported body as well. It changes no document and no history. Showing them where the design has no body is refused (precondition). `show` left out is true. Reply: shown, changed, quotes (how many are drawn).",

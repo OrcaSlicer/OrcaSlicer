@@ -6809,3 +6809,12 @@ TEST_CASE("the print check reads the body where it is placed", "[Mcp][CAD]")
     CHECK_THAT(r.at("height_mm").get<double>(), WithinAbs(20.0, 1e-3));
     CHECK_THAT(r.at("bed_contact_mm2").get<double>(), WithinAbs(200.0, 0.01));
 }
+
+TEST_CASE("the commands that change what the app shows are not read-only", "[Mcp][CAD]")
+{
+    const GUI::CommandCatalog catalog = cad_catalog();
+    for (const char* name : {"sketch_set_grid_snap", "sketch_show_dimension_names", "design_show_dimensions"}) {
+        INFO(name);
+        CHECK_FALSE(command_of(catalog, name).read_only);
+    }
+}
