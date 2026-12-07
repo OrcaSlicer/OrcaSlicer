@@ -2078,22 +2078,31 @@ bool MainFrame::save_project_as(const wxString& filename)
     return ret;
 }
 
-void MainFrame::publish_project()
+std::string MainFrame::publish_project(const Slic3r::PublishedSelection* selection, const std::string* path, std::string* error)
 {
     if (m_plater == nullptr)
-        return;
-    // Seed the dialog from the session selection (a remembered state or a freshly loaded
-    // published 3MF); a null pointer means "fresh", keeping the dirty defaults.
-    std::vector<std::string> pending_keys;
-    std::vector<Slic3r::PublishedMaterialEntry> pending_material;
-    bool pending_legacy_process = false;
-    const bool has_prior = m_plater->get_pending_published(pending_keys, pending_material, pending_legacy_process);
-    PublishSettingsDialog dlg(this, has_prior ? &pending_keys : nullptr, has_prior ? &pending_material : nullptr,
-                              pending_legacy_process);
-    if (dlg.ShowModal() != wxID_OK)
-        return;
-    m_plater->set_pending_published(dlg.GetPublishedKeys(), dlg.GetPublishedMaterialKeys());
-    m_plater->export_published_3mf(dlg.GetPublishedKeys(), dlg.GetPublishedMaterialKeys());
+        return {};
+    Slic3r::PublishedSelection chosen;
+    if (selection == nullptr) {
+        // Seed the dialog from the session selection (a remembered state or a freshly loaded
+        // published 3MF); a null pointer means "fresh", keeping the dirty defaults.
+        std::vector<std::string> pending_keys;
+        std::vector<Slic3r::PublishedMaterialEntry> pending_material;
+        bool pending_legacy_process = false;
+        const bool has_prior = m_plater->get_pending_published(pending_keys, pending_material, pending_legacy_process);
+        PublishSettingsDialog dlg(this, has_prior ? &pending_keys : nullptr, has_prior ? &pending_material : nullptr,
+                                  pending_legacy_process);
+        if (dlg.ShowModal() != wxID_OK)
+            return {};
+        chosen.keys      = dlg.GetPublishedKeys();
+        chosen.materials = dlg.GetPublishedMaterialKeys();
+        m_plater->set_pending_published(chosen.keys, chosen.materials);
+    } else {
+        chosen = *selection;
+    }
+    if (path != nullptr)
+        return m_plater->export_published_3mf_to(*path, chosen, error) == 0 ? *path : std::string();
+    return m_plater->export_published_3mf(chosen, error);
 }
 
 bool MainFrame::can_upload() const
