@@ -325,6 +325,7 @@ public:
     MeshErrorsInfo      get_mesh_errors_info(const int obj_idx, const int vol_idx = -1, wxString* sidebar_info = nullptr, int* non_manifold_edges = nullptr) const;
     MeshErrorsInfo      get_mesh_errors_info(wxString* sidebar_info = nullptr, int* non_manifold_edges = nullptr);
     void                set_tooltip_for_item(const wxPoint& pt);
+    wxString            get_tooltip_for_item(const wxPoint& pt, const wxDataViewItem& item, const wxDataViewColumn* col) const;
 
     void                selection_changed();
     void                show_context_menu(const bool evt_context_menu);
