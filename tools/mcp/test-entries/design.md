@@ -541,7 +541,7 @@ screenshots unchecked, slow_build has no time bound, and the examples only run.
 - `name: ""` removes the name: the item has no `name`, volume stays 1250.
 - file: name it "width" again, save, `project_new`, open: name "width", volume 1250.
 - Refused with error code `invalid_argument`, each leaving the name "width", volume 1250 and `undo_depth` as before: `name: "12"` ("cannot be only digits"), `name: "a b"` ("letters, digits and _"), `index: 99` ("no dimension 99"), an index of a constraint of the rectangle that is not a dimension, if it lists one ("is not a dimension"), a second dimension of 10 on its second line named "width" ("already on dimension"). `feature_set_expression` with `field: "dim:nope"` is refused ("no dimension named 'nope'").
-- edit: the part with both distances, the second named `height` and bound to `h` = 12 (volume 1200); `sketch_edit`, `sketch_split {at: [7, 10]}` (the top line where it was drawn), `sketch_finish`: volume 1200, and the one named dimension is `height`, bound to `h`, value 12.
+- edit: the part with both distances, the second named `height` and bound to `h` = 12 (volume 1200); `sketch_edit`, `sketch_split` 0.35 of the way along the top line `sketch_describe` reports, `sketch_finish`: volume 1200, and the one named dimension is `height`, bound to `h`, value 12.
 - warnings: a new design with an offset plane at 20, the rectangle sketched on it: `design_describe` has no `feature_warnings`; after `feature_suppress` of the plane it lists the sketch, with a reason naming the datum plane.
 
 **Not checked:** angle, radius and diameter dimensions; naming a dimension of the open sketch (committed sketches only).

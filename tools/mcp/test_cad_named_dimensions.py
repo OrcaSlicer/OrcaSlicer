@@ -262,7 +262,10 @@ def scenario_edit(client, test):
     test.near("h of 12 puts the volume at 1200", state(client)["volume"], 1200, VOL_T)
 
     cad(client, "sketch_edit", sketch=sketch)
-    cad(client, "sketch_split", at=[7, 10])   # the line is where it was drawn
+    # the top line, wherever the open sketch's solve left it
+    top = max((e for e in cad(client, "sketch_describe")["entities"] if abs(e["p0"][1] - e["p1"][1]) < 1e-6),
+              key=lambda e: e["p0"][1])
+    cad(client, "sketch_split", at=[top["p0"][k] + 0.35 * (top["p1"][k] - top["p0"][k]) for k in (0, 1)])
     cad(client, "sketch_finish")
     test.near("the split leaves the volume at 1200", state(client)["volume"], 1200, VOL_T)
     named = [item for _, item in listed(client, sketch) if item.get("name")]

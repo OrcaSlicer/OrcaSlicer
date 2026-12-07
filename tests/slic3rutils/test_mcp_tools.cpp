@@ -1265,7 +1265,7 @@ TEST_CASE("tool_list gives the menu items then the Design commands by heading, i
         INFO(c->key);
         CHECK(item.at("does") == (c->description.size() <= 300 ? c->description : first_sentence(c->description)));
     }
-    CHECK(unlisted_commands(catalog, "design").at("items").size() == 103);
+    CHECK(unlisted_commands(catalog, "design").at("items").size() == 102);
     // The groups the refusal names: every place's and Design.
     try {
         unlisted_commands(catalog, "commands");
