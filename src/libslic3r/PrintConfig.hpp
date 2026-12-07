@@ -2885,6 +2885,8 @@ double layer_grid_nozzle_diameter(const ConfigBase &config);
 int layer_grid_subdivision(const ConfigBase &config);
 float nozzle_diameter_for_filament(const ConfigBase &config, unsigned int filament_id);
 float nozzle_diameter_for_filament(const PrintConfig &config, unsigned int filament_id);
+// First layer line width of multi-diameter mode on such a printer, authored for the 0.4 nozzle of the process preset.
+inline constexpr double multi_nozzle_initial_layer_line_width = 0.42;
 bool uses_multi_nozzle_initial_layer_line_width(const ConfigBase &printer_config, bool multi_nozzle_diameter_mode);
 
 // Checks explicit selections against installed, healthy slots, including the TPU285 path.

@@ -22,6 +22,7 @@
 
 #include <array>
 #include <cmath>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -130,8 +131,9 @@ DynamicPrintConfig reference_config(std::initializer_list<ConfigBase::SetDeseria
         std::vector<int>(2, 1), std::vector<int>(2, nvtStandard));
     config.option<ConfigOptionStrings>("filament_ids", true)->values.assign(2, filament->filament_id);
     config.option<ConfigOptionStrings>("filament_colour", true)->values = {"#FFFFFF", "#000000"};
-    // Every filament keeps a hotend of its own, so nothing is flushed between them.
-    config.option<ConfigOptionFloats>("flush_volumes_matrix", true)->values.assign(4, 100.);
+    // The flush matrix of the Bambu Studio CLI runs. Every filament keeps a hotend of its own: a swap to a hotend
+    // flushes by the filament it holds, which is the same one, so nothing is flushed between them.
+    config.option<ConfigOptionFloats>("flush_volumes_matrix", true)->values = {0., 100., 100., 0.};
     config.set_deserialize_strict(overrides);
     return config;
 }
@@ -198,7 +200,9 @@ TEST_CASE("P3C multi diameter parts extrude with their mapped nozzles and planne
             fields >> active >> hotend >> nozzle_id;
             REQUIRE(active >= 0);
             REQUIRE(active < 2);
-            CHECK(hotend == hotend_of_filament[active]);
+            // As Bambu Studio 2.9.2: the nozzle id names the rack slot, the hotend index stays -1 without a
+            // dynamic nozzle map.
+            CHECK(hotend == -1);
             CHECK(nozzle_id == hotend_of_filament[active]);
             if (emitted.empty() || emitted.back() != unsigned(active))
                 emitted.push_back(unsigned(active));
@@ -207,7 +211,8 @@ TEST_CASE("P3C multi diameter parts extrude with their mapped nozzles and planne
             float hotend = -1;
             REQUIRE(line.has_value('H', hotend));
             REQUIRE(active >= 0);
-            CHECK_THAT(double(hotend), Catch::Matchers::WithinAbs(double(hotend_of_filament[active]), 1e-6));
+            // Bambu Studio 2.9.2 writes "M620.6 I<filament> H-1 W1" in multi-diameter mode.
+            CHECK_THAT(double(hotend), Catch::Matchers::WithinAbs(-1., 1e-6));
             ++hotend_commands;
         }
         if (comment.find(" FEATURE: ") == 0) {
@@ -414,7 +419,7 @@ TEST_CASE("The 0.2 nozzle prints the pinned base grid with its own line widths",
     REQUIRE(error.string.empty());
     const std::string gcode = Test::gcode(print);
     // The 0.2 nozzle sits in rack slot 6.
-    CHECK(gcode.find("; MD_TOOL 0 6 6") != std::string::npos);
+    CHECK(gcode.find("; MD_TOOL 0 -1 6") != std::string::npos);
     const PrintObject *object = print.objects().front();
     // 0.42 authored for the 0.4 preset is 0.21 on the 0.2 nozzle.
     CHECK_THAT(double(object->printing_region(0).flow(*object, frExternalPerimeter, 0.1, false).width()), Catch::Matchers::WithinAbs(0.21, 1e-6));
@@ -549,8 +554,8 @@ TEST_CASE("Painted multi diameter regions print in the bands of their own nozzle
     CAPTURE(error.string);
     REQUIRE(error.string.empty());
     const std::string gcode = Test::gcode(print);
-    CHECK(gcode.find("; MD_TOOL 0 0 0") != std::string::npos);
-    CHECK(gcode.find("; MD_TOOL 1 2 2") != std::string::npos);
+    CHECK(gcode.find("; MD_TOOL 0 -1 0") != std::string::npos);
+    CHECK(gcode.find("; MD_TOOL 1 -1 2") != std::string::npos);
     int bands = 0;
     for (const Layer *layer : print.objects().front()->layers())
         for (const LayerRegion *region : layer->regions())
@@ -715,6 +720,63 @@ TEST_CASE("The multi diameter reference job slices like Bambu Studio", "[MultiDi
     CAPTURE(job.filament_grams[0], job.filament_grams[1]);
     CHECK_THAT(job.filament_grams[0], Catch::Matchers::WithinRel(6.94, 0.03));
     CHECK_THAT(job.filament_grams[1], Catch::Matchers::WithinRel(9.66, 0.03));
+}
+
+// Rack printers time a layer as Bambu Studio 2.9.2 does: the prime tower and the travels of the hotend swap that
+// starts the layer count towards the minimum layer time of the filament. Every layer of one nozzle starts like that.
+TEST_CASE("Multi diameter layers count the prime tower towards the minimum layer time", "[MultiDiameter][Cooling]")
+{
+    const DynamicPrintConfig config = reference_config();
+    Print print;
+    Model model;
+    two_objects(print, model, config);
+    REQUIRE(print.validate().string.empty());
+    const std::string gcode = Test::gcode(print);
+
+    // Per layer change: time of the extrusions at their feed rates, and the tools extruding the objects.
+    struct LayerTime { double extruding = 0.; std::set<int> object_tools; bool tower = false; };
+    std::vector<LayerTime> layers;
+    int         tool = -1;
+    std::string feature;
+    GCodeReader reader;
+    reader.apply_config(print.config());
+    reader.parse_buffer(gcode, [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        const std::string comment(line.comment());
+        const std::string cmd(line.cmd());
+        if (comment == " CHANGE_LAYER")
+            layers.emplace_back();
+        else if (comment.find(" FEATURE: ") == 0)
+            feature = comment.substr(10);
+        if (cmd.size() > 1 && cmd.size() < 4 && cmd.front() == 'T' && std::isdigit(cmd[1]))
+            tool = std::stoi(cmd.substr(1));
+        if (layers.empty() || feature == "Custom" || ! line.cmd_is("G1") || ! line.has_e() || line.e() <= 0. || line.dist_XY(self) < 1e-3)
+            return;
+        layers.back().extruding += line.dist_XY(self) / (line.new_F(self) / 60.);
+        if (feature == "Prime tower")
+            layers.back().tower = true;
+        else
+            layers.back().object_tools.insert(tool);
+    });
+
+    // The sparse layers of the cubes between 4 and 16 mm: 20 grid layers each in a period of 0.6 mm, two printed by the
+    // 0.4 nozzle alone, one by the 0.6 nozzle alone and one by both.
+    REQUIRE(layers.size() == 200);
+    int checked[2] = {0, 0};
+    for (size_t idx = 40; idx < 160; ++idx) {
+        const LayerTime &layer = layers[idx];
+        if (layer.object_tools.size() != 1 || ! layer.tower)
+            continue;
+        const int    filament = *layer.object_tools.begin();
+        const double minimum  = print.config().slow_down_layer_time.get_at(filament);
+        CAPTURE(idx, filament, layer.extruding);
+        // Bambu Studio 2.9.2 extrudes for 3.41 s of the 4 s on the 0.4 nozzle and 4.92 s of the 6 s on the 0.6
+        // nozzle, the rest are travels. Timing the cube without its tower stretched the cube alone to 4 s and 8 s.
+        CHECK(layer.extruding < minimum);
+        CHECK(layer.extruding > 0.75 * minimum);
+        ++checked[filament];
+    }
+    CHECK(checked[0] == 40);
+    CHECK(checked[1] == 20);
 }
 
 TEST_CASE("Multi diameter grid layers are layer changes as in Bambu Studio", "[MultiDiameter]")
@@ -1039,9 +1101,10 @@ TEST_CASE("Multi diameter normal supports are laid in the slabs of the nozzle pr
     const std::string style = GENERATE(std::string("default"), std::string("snug"));
     const std::string type  = GENERATE(std::string("normal(auto)"), std::string("normal(manual)"));
     CAPTURE(tower, style, type);
-    // Bambu Studio's P3C process lays the first layer 0.42 mm wide.
+    // Bambu Studio's P3C process lays the first layer 0.42 mm wide in multi-diameter mode: the print replaces the
+    // 0.5 mm of the preset, also for the supports.
     const DynamicPrintConfig config = reference_config({{"enable_support", "1"}, {"support_type", type},
-        {"support_style", style}, {"enable_prime_tower", tower ? "1" : "0"}, {"initial_layer_line_width", "0.42"}});
+        {"support_style", style}, {"enable_prime_tower", tower ? "1" : "0"}});
     Print print;
     Model model;
     two_overhangs(print, model, config, type == "normal(manual)");
@@ -1099,6 +1162,49 @@ TEST_CASE("Multi diameter normal supports are laid in the slabs of the nozzle pr
     }
 }
 
+// Bambu Studio 2.9.2 prints everything on the bed but the bottom surface at initial_layer_speed: its P3C G-code lays
+// the first support layer at F3000 (50 mm/s), in single-diameter and in multi-diameter mode. Orca's other printers
+// print the supports of the first layer at initial_layer_infill_speed (105 mm/s on the P3C presets).
+TEST_CASE("Rack printers lay the first layer of supports at the first layer speed", "[MultiDiameter][Support]")
+{
+    const bool multi = GENERATE(false, true);
+    CAPTURE(multi);
+    DynamicPrintConfig config = multi ? reference_config({{"enable_prime_tower", "0"}}) : p3c_config({"0.6"}, false);
+    config.set_deserialize_strict({{"enable_support", "1"}, {"support_type", "normal(auto)"}});
+    Print print;
+    Model model;
+    print.is_BBL_printer() = true;
+    Test::init_print({t_shape()}, print, model, config);
+    print.set_status_silent();
+    REQUIRE(print.validate().string.empty());
+    const std::string gcode = Test::gcode(print);
+
+    const double first_layer_speed = print.config().initial_layer_speed.get_at(0);
+    REQUIRE(first_layer_speed < print.config().initial_layer_infill_speed.get_at(0));
+    REQUIRE(first_layer_speed < print.objects().front()->config().support_speed.get_at(0));
+    std::string feature;
+    int         on_bed = 0, above = 0;
+    GCodeReader reader;
+    reader.apply_config(print.config());
+    reader.parse_buffer(gcode, [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        const std::string comment(line.comment());
+        if (comment.find(" FEATURE: ") == 0)
+            feature = comment.substr(10);
+        if (feature != "Support" || ! line.cmd_is("G1") || ! line.has_e() || line.e() <= 0. || line.dist_XY(self) < 1.)
+            return;
+        // The first support layer ends at the first layer height, or below it on the layer grid of multi-diameter mode.
+        if (self.z() < print.config().initial_layer_print_height.value + EPSILON) {
+            CHECK_THAT(line.new_F(self) / 60., Catch::Matchers::WithinAbs(first_layer_speed, 0.5));
+            ++on_bed;
+        } else {
+            if (line.new_F(self) / 60. > first_layer_speed + 0.5)
+                ++above;
+        }
+    });
+    CHECK(on_bed > 0);
+    CHECK(above > 0);
+}
+
 TEST_CASE("Multi diameter organic tree supports are laid in the slabs of the nozzle printing them", "[MultiDiameter][Support]")
 {
     const bool        tower = GENERATE(true, false);
@@ -1107,7 +1213,7 @@ TEST_CASE("Multi diameter organic tree supports are laid in the slabs of the noz
     const std::string style = GENERATE(std::string("default"), std::string("organic"));
     CAPTURE(tower, type, style);
     const DynamicPrintConfig config = reference_config({{"enable_support", "1"}, {"support_type", type}, {"support_style", style},
-        {"enable_prime_tower", tower ? "1" : "0"}, {"initial_layer_line_width", "0.42"}});
+        {"enable_prime_tower", tower ? "1" : "0"}});
     Print print;
     Model model;
     two_overhangs(print, model, config, type == "tree(manual)");
@@ -1150,7 +1256,7 @@ TEST_CASE("Multi diameter supports follow a chosen support filament", "[MultiDia
     const bool base_on_06 = GENERATE(true, false);
     CAPTURE(base_on_06);
     const DynamicPrintConfig config = reference_config({{"enable_support", "1"}, {"support_type", "normal(auto)"},
-        {"support_filament", base_on_06 ? "2" : "1"}, {"support_interface_filament", "2"}, {"initial_layer_line_width", "0.42"},
+        {"support_filament", base_on_06 ? "2" : "1"}, {"support_interface_filament", "2"},
         {"wipe_tower_x", "150"}, {"wipe_tower_y", "150"}});
     Print print;
     Model model;
@@ -1344,4 +1450,48 @@ TEST_CASE("The multi diameter side scrape follows a prime tower without sparse l
         CHECK(tower_top < 6.5);
     else
         CHECK(tower_top > 11.5);
+}
+
+// Hidden: slices the reference plate with overrides from the environment and writes the G-code, for comparisons
+// with the Bambu Studio CLI. MD_OVERRIDES="key=value;key=value", MD_MODEL=cubes|overhangs, MD_OUT=file under build/.
+TEST_CASE("Multi diameter comparison harness", "[.MultiDiameterHarness]")
+{
+    const char *overrides_env = std::getenv("MD_OVERRIDES");
+    const char *model_env     = std::getenv("MD_MODEL");
+    const char *out_env       = std::getenv("MD_OUT");
+    DynamicPrintConfig config = reference_config();
+    std::string overrides = overrides_env ? overrides_env : "";
+    for (size_t begin = 0; begin < overrides.size();) {
+        const size_t end = std::min(overrides.find(';', begin), overrides.size());
+        const std::string item = overrides.substr(begin, end - begin);
+        if (const size_t eq = item.find('='); eq != std::string::npos)
+            config.set_deserialize_strict(item.substr(0, eq), item.substr(eq + 1));
+        begin = end + 1;
+    }
+    Print print;
+    Model model;
+    if (model_env && std::string(model_env) == "overhangs")
+        two_overhangs(print, model, config);
+    else
+        two_objects(print, model, config);
+    // MD_PLACE="x,y;x,y": bed centres of the objects, to lay the plate out as the Bambu Studio CLI arranged it.
+    if (const char *place_env = std::getenv("MD_PLACE")) {
+        std::istringstream places(place_env);
+        std::string        place;
+        for (size_t idx = 0; std::getline(places, place, ';') && idx < model.objects.size(); ++idx) {
+            const size_t comma = place.find(',');
+            REQUIRE(comma != std::string::npos);
+            ModelInstance    *instance = model.objects[idx]->instances.front();
+            const BoundingBoxf3 box    = model.objects[idx]->instance_bounding_box(0);
+            instance->set_offset(instance->get_offset() +
+                Vec3d(std::stod(place.substr(0, comma)) - box.center().x(), std::stod(place.substr(comma + 1)) - box.center().y(), 0.));
+        }
+        print.apply(model, config);
+    }
+    const StringObjectException error = print.validate();
+    CAPTURE(error.string);
+    REQUIRE(error.string.empty());
+    const std::string gcode = Test::gcode(print);
+    REQUIRE_FALSE(gcode.empty());
+    save_gcode(out_env ? out_env : "multi_diameter_harness.gcode", gcode);
 }

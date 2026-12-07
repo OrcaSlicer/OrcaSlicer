@@ -4732,7 +4732,7 @@ void PrintConfigDef::init_fff_params()
     def->min = 0;
     def->max = 1000;
     def->max_literal = 10;
-    def->mode = comDevelop;
+    def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloatOrPercent(0., false));
 
     // Ported from Bambu Studio 2.9.2. Read for rack printers (handle_hotend_as_extruder) only.
@@ -4743,7 +4743,7 @@ void PrintConfigDef::init_fff_params()
                      "Lower values reduce ringing on sharp corners. Zero means to use the acceleration of the outer wall.");
     def->sidetext = L(u8"mm/s²");
     def->min = 0;
-    def->mode = comDevelop;
+    def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloats{0.});
 
     def = this->add("initial_layer_print_height", coFloat);

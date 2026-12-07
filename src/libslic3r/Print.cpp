@@ -3443,7 +3443,7 @@ double Print::skirt_first_layer_height() const
 static Flow multi_diameter_first_layer_flow(const Print &print, ConfigOptionFloatOrPercent width, float nozzle_diameter, float height)
 {
     if (uses_multi_nozzle_initial_layer_line_width(print.full_print_config(), true))
-        width = ConfigOptionFloatOrPercent(0.42, false);
+        width = ConfigOptionFloatOrPercent(multi_nozzle_initial_layer_line_width, false);
     // A band taller than the nozzle can print would end up with a negative spacing.
     if (nozzle_diameter > 0.f)
         height = std::min(height, float(adaptive_layer_height_range(nozzle_diameter).max_height));

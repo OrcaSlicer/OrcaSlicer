@@ -227,18 +227,19 @@ static bool is_multi_nozzle_printer(const FullPrintConfig &config)
 }
 
 // current_hotend / next_hotend value. On a BBL printer: the real nozzle id only while the print uses a
-// dynamic nozzle map (a filament moves between nozzles across layers) or multi-diameter mode (every
-// filament is mapped to a rack slot the firmware has to pick), else -1. Bambu firmware reads an
+// dynamic nozzle map (a filament moves between nozzles across layers), else -1. Multi-diameter mode is no
+// exception: Bambu Studio 2.9.2 writes "M620.6 I<filament> H-1" for it and names the nozzle by its diameter
+// (M620.10 H) and its id (the *_nozzle_id placeholders). Bambu firmware reads an
 // explicit hotend index as a request for the Filament Track Switch and rejects the job on a printer
 // without one. group_result may be null on slicing paths that don't populate it, which resolves to -1.
 // Any other printer has no firmware hotend selection and gets the filament's extruder index, whatever
 // its nozzle map, so existing custom G-code keeps its values.
 static int hotend_id_for_gcode_placeholder(const std::shared_ptr<MultiNozzleUtils::LayeredNozzleGroupResult> &group_result,
-                                           bool is_bbl_printer, int filament_id, int extruder_id, int layer_id = -1, bool multi_diameter = false)
+                                           bool is_bbl_printer, int filament_id, int extruder_id, int layer_id = -1)
 {
     if (!is_bbl_printer)
         return extruder_id;
-    if (group_result && (multi_diameter || group_result->is_support_dynamic_nozzle_map()) && filament_id >= 0)
+    if (group_result && group_result->is_support_dynamic_nozzle_map() && filament_id >= 0)
         return group_result->get_nozzle_id(filament_id, layer_id);
     return -1;
 }
@@ -291,11 +292,11 @@ static int nozzle_id_for_gcode_placeholder(const std::shared_ptr<MultiNozzleUtil
 // as hotend_id_for_gcode_placeholder above; they differ from the layer-based helper only on the dynamic
 // path for a filament first used after layer 0.
 static int first_hotend_id_for_gcode_placeholder(const std::shared_ptr<MultiNozzleUtils::LayeredNozzleGroupResult> &group_result,
-                                                 bool is_bbl_printer, int filament_id, int extruder_id, bool multi_diameter = false)
+                                                 bool is_bbl_printer, int filament_id, int extruder_id)
 {
     if (!is_bbl_printer)
         return extruder_id;
-    if (group_result && (multi_diameter || group_result->is_support_dynamic_nozzle_map()) && filament_id >= 0) {
+    if (group_result && group_result->is_support_dynamic_nozzle_map() && filament_id >= 0) {
         auto nozzle = group_result->get_first_nozzle_for_filament(filament_id);
         if (nozzle)
             return nozzle->group_id;
@@ -1348,9 +1349,9 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
             config.set_key_value("next_extruder", new ConfigOptionInt(new_filament_id));
             const bool is_bbl_printer = gcodegen.m_print->is_BBL_printer();
             config.set_key_value("current_hotend", new ConfigOptionInt(
-                hotend_id_for_gcode_placeholder(group_result, is_bbl_printer, old_filament_id, old_extruder_id, m_layer_idx, gcodegen.config().multi_nozzle_diameter_mode.value)));
+                hotend_id_for_gcode_placeholder(group_result, is_bbl_printer, old_filament_id, old_extruder_id, m_layer_idx)));
             config.set_key_value("next_hotend", new ConfigOptionInt(
-                hotend_id_for_gcode_placeholder(group_result, is_bbl_printer, new_filament_id, (int) gcodegen.get_extruder_id(new_filament_id), m_layer_idx, gcodegen.config().multi_nozzle_diameter_mode.value)));
+                hotend_id_for_gcode_placeholder(group_result, is_bbl_printer, new_filament_id, (int) gcodegen.get_extruder_id(new_filament_id), m_layer_idx)));
             config.set_key_value("current_nozzle_id", new ConfigOptionInt(old_nozzle_id));
             config.set_key_value("next_nozzle_id", new ConfigOptionInt(next_nozzle_id));
             config.set_key_value("current_filament_id", new ConfigOptionInt(old_filament_id));
@@ -1665,7 +1666,7 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
         gcodegen.placeholder_parser().set("current_nozzle_id",
             nozzle_id_for_gcode_placeholder(group_result, new_filament_id, new_extruder_id, m_layer_idx));
         gcodegen.placeholder_parser().set("current_hotend",
-            hotend_id_for_gcode_placeholder(group_result, gcodegen.m_print->is_BBL_printer(), new_filament_id, new_extruder_id, m_layer_idx, gcodegen.config().multi_nozzle_diameter_mode.value));
+            hotend_id_for_gcode_placeholder(group_result, gcodegen.m_print->is_BBL_printer(), new_filament_id, new_extruder_id, m_layer_idx));
         {
             size_t fi = gcodegen.get_filament_config_index(new_filament_id);
             gcodegen.placeholder_parser().set("retraction_distance_when_cut", gcodegen.m_config.retraction_distances_when_cut.get_at(fi));
@@ -3965,7 +3966,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     first_non_support_hotends.reserve(first_non_support_filaments.size());
     for (int filament_id : first_non_support_filaments)
         first_non_support_hotends.push_back(filament_id < 0 ? -1 :
-            first_hotend_id_for_gcode_placeholder(group_result, is_bbl_printers, filament_id, (int) get_extruder_id(filament_id), m_config.multi_nozzle_diameter_mode.value));
+            first_hotend_id_for_gcode_placeholder(group_result, is_bbl_printers, filament_id, (int) get_extruder_id(filament_id)));
 
     this->placeholder_parser().set("first_non_support_tools", new ConfigOptionInts(first_non_support_filaments));
     this->placeholder_parser().set("first_non_support_filaments", new ConfigOptionInts(first_non_support_filaments));
@@ -3974,10 +3975,10 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     this->placeholder_parser().set("initial_no_support_extruder", initial_non_support_extruder_id);
     this->placeholder_parser().set("initial_no_support_hotend",
         first_hotend_id_for_gcode_placeholder(group_result, is_bbl_printers, (int) initial_non_support_extruder_id,
-                                              (int) get_extruder_id(initial_non_support_extruder_id), m_config.multi_nozzle_diameter_mode.value));
+                                              (int) get_extruder_id(initial_non_support_extruder_id)));
     this->placeholder_parser().set("current_extruder", initial_extruder_id);
     this->placeholder_parser().set("current_hotend",
-        first_hotend_id_for_gcode_placeholder(group_result, is_bbl_printers, (int) initial_extruder_id, extruder_id, m_config.multi_nozzle_diameter_mode.value));
+        first_hotend_id_for_gcode_placeholder(group_result, is_bbl_printers, (int) initial_extruder_id, extruder_id));
     this->placeholder_parser().set("current_filament_id", (int) initial_extruder_id);
     this->placeholder_parser().set("current_extruder_id", extruder_id);
     this->placeholder_parser().set("current_nozzle_id",
@@ -10154,7 +10155,10 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
         //BBS: for solid infill of first layer, speed can be higher as long as
         //wall lines have be attached
         if (path.role() != erBottomSurface) {
-            const bool use_first_layer_speed = is_perimeter(path.role()) || path.role() == erBrim;
+            // Rack printers follow Bambu Studio 2.9.2: everything laid on the bed but the bottom surface prints at
+            // the first layer speed, also the supports, the skirt and a sparse infill without a bottom shell.
+            const bool use_first_layer_speed = is_perimeter(path.role()) || path.role() == erBrim ||
+                                               (path_on_first_layer && m_config.handle_hotend_as_extruder.value);
             speed = use_first_layer_speed ? FEATURE_SPEED(initial_layer, _mm3_per_mm) :
                                             FEATURE_SPEED(initial_layer_infill, _mm3_per_mm);
         }
@@ -11608,7 +11612,7 @@ std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bo
             nozzle_id_for_gcode_placeholder(m_print->get_layered_nozzle_group_result(), (int) new_filament_id, new_extruder_id, m_layer_index));
         this->placeholder_parser().set("current_hotend",
             hotend_id_for_gcode_placeholder(m_print->get_layered_nozzle_group_result(), m_print->is_BBL_printer(), (int) new_filament_id,
-                                            new_extruder_id, m_layer_index, m_config.multi_nozzle_diameter_mode.value));
+                                            new_extruder_id, m_layer_index));
         {
             size_t fi = get_filament_config_index(new_filament_id);
             this->placeholder_parser().set("retraction_distance_when_ec", m_config.retraction_distances_when_ec.get_at(fi));
@@ -11852,9 +11856,9 @@ std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bo
     dyn_config.set_key_value("previous_extruder", new ConfigOptionInt(old_filament_id));
     dyn_config.set_key_value("next_extruder", new ConfigOptionInt((int)new_filament_id));
     dyn_config.set_key_value("current_hotend", new ConfigOptionInt(
-        hotend_id_for_gcode_placeholder(group_result, m_print->is_BBL_printer(), old_filament_id, old_extruder_id, m_layer_index, m_config.multi_nozzle_diameter_mode.value)));
+        hotend_id_for_gcode_placeholder(group_result, m_print->is_BBL_printer(), old_filament_id, old_extruder_id, m_layer_index)));
     dyn_config.set_key_value("next_hotend", new ConfigOptionInt(
-        hotend_id_for_gcode_placeholder(group_result, m_print->is_BBL_printer(), (int) new_filament_id, new_extruder_id, m_layer_index, m_config.multi_nozzle_diameter_mode.value)));
+        hotend_id_for_gcode_placeholder(group_result, m_print->is_BBL_printer(), (int) new_filament_id, new_extruder_id, m_layer_index)));
     dyn_config.set_key_value("current_nozzle_id", new ConfigOptionInt(old_nozzle_id));
     dyn_config.set_key_value("next_nozzle_id", new ConfigOptionInt(next_nozzle_id));
     dyn_config.set_key_value("current_filament_id", new ConfigOptionInt(old_filament_id));
@@ -12041,7 +12045,7 @@ std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bo
 
     this->placeholder_parser().set("current_extruder", new_filament_id);
     this->placeholder_parser().set("current_hotend",
-        hotend_id_for_gcode_placeholder(group_result, m_print->is_BBL_printer(), (int) new_filament_id, new_extruder_id, m_layer_index, m_config.multi_nozzle_diameter_mode.value));
+        hotend_id_for_gcode_placeholder(group_result, m_print->is_BBL_printer(), (int) new_filament_id, new_extruder_id, m_layer_index));
     // Orca: keep the global current-tool identity coherent for later contexts (see append_tcr).
     this->placeholder_parser().set("current_filament_id", (int) new_filament_id);
     this->placeholder_parser().set("current_extruder_id", new_extruder_id);

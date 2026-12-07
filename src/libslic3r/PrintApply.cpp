@@ -1431,6 +1431,14 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ", has_scarf_joint_seam:" << has_scarf_joint_seam;
     }
 
+    // Multi-diameter mode of a rack printer, as Bambu Studio (PresetBundle::update_multi_nozzle_process_values()):
+    // the process holds the 0.42 mm first layer line width in place of the wide one authored for single-diameter
+    // prints, which the nozzle ratio would carry far too wide on the large nozzles. Set here, in the config every
+    // reader takes its first layer width from, so that supports, rafts, brim, skirt and the model all follow it.
+    if (uses_multi_nozzle_initial_layer_line_width(new_full_config, multi_nozzle_diameter_mode_enabled(new_full_config)))
+        for (const char *key : {"initial_layer_line_width", "initial_layer_infill_line_width"})
+            new_full_config.set_key_value(key, new ConfigOptionFloatOrPercent(multi_nozzle_initial_layer_line_width, false));
+
     // A plate's filament maps can be longer than the filament list after a printer switch removes filaments.
     if (const auto* diameter_opt = new_full_config.option<ConfigOptionFloats>("filament_diameter"); diameter_opt && !diameter_opt->values.empty())
         for (const char* key : {"filament_map", "filament_volume_map", "filament_nozzle_map"})
