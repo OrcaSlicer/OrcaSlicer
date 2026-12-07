@@ -3683,16 +3683,18 @@ void GLCanvas3D::_render_scene(const Camera& camera, const Size& cnv_size)
             _render_platelist(camera.get_view_matrix(), camera.get_projection_matrix(), !camera.is_looking_downward(), only_current, true, hover_id);
             m_frame_profiler.mark("plates");
             const auto& layers_range = m_gcode_viewer.get_layers_z_range();
-            const std::vector<double> layer_zs = m_gcode_viewer.get_layers_zs();
             // The shells of the layers not shown, under the path traced toolpaths, which cover them
             // as they cover them in the rasterized preview.
             std::function<void()> draw_shells;
-            if (!layer_zs.empty() && layers_range[1] + 1 < layer_zs.size())
-                draw_shells = [this, min_z = float(layer_zs[layers_range[1]])]() {
-                    m_gcode_viewer.m_shells.volumes.set_z_range(min_z, 1e6f);
-                    m_gcode_viewer.render_shells();
-                    m_gcode_viewer.m_shells.volumes.set_z_range(-1e6f, 1e6f);
-                };
+            if (layers_range[1] + 1 < m_gcode_viewer.get_layers_count()) {
+                const std::vector<double> layer_zs = m_gcode_viewer.get_layers_zs();
+                if (!layer_zs.empty() && layers_range[1] + 1 < layer_zs.size())
+                    draw_shells = [this, min_z = float(layer_zs[layers_range[1]])]() {
+                        m_gcode_viewer.m_shells.volumes.set_z_range(min_z, 1e6f);
+                        m_gcode_viewer.render_shells();
+                        m_gcode_viewer.m_shells.volumes.set_z_range(-1e6f, 1e6f);
+                    };
+            }
             if (m_path_tracer->render(camera, cnv_size, draw_shells)) {
                 // The toolhead marker stands at the current move while the moves are scrubbed.
                 if (m_gcode_viewer.get_gcode_view_visible_range().back() != m_gcode_viewer.get_gcode_view_full_range().back()) {
@@ -4922,7 +4924,31 @@ void GLCanvas3D::on_idle(wxIdleEvent& evt)
             schedule_extra_frame(static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(m_preview_interaction_until - now).count()) + 1);
     }
 
-    if (!m_dirty && !m_overlay_dirty)
+    if (m_pathtrace_frame_requested && !m_dirty && !m_overlay_dirty && !m_preview_settle_pending &&
+        !m_extra_frame_requested && !m_in_render && !m_reload_delayed && m_path_tracer != nullptr && m_path_tracer->can_step_without_present()) {
+        if (m_canvas != nullptr && m_enable_render && _is_shown_on_screen() && _set_current() && is_initialized()) {
+            m_pathtrace_frame_requested = false;
+            PathTraceRenderer::StepResult step_res = PathTraceRenderer::StepResult::NeedFullRender;
+            Camera& camera = wxGetApp().plater()->get_camera();
+            if (!camera.requires_zoom_to_bed) {
+                m_in_render = true;
+                ++s_frames_in_progress;
+                Slic3r::ScopeGuard in_render_guard([this]() { m_in_render = false; --s_frames_in_progress; });
+                const Size& cnv_size = get_canvas_size();
+                camera.set_viewport(0, 0, std::max(10u, (unsigned int)cnv_size.get_width()), std::max(10u, (unsigned int)cnv_size.get_height()));
+                step_res = m_path_tracer->step_progressive(camera, cnv_size);
+            }
+            if (step_res == PathTraceRenderer::StepResult::AccumulatedNoResolve) {
+                if (m_pathtrace_frame_requested)
+                    evt.RequestMore();
+                return;
+            }
+            // Resolved or invalidated state requires a full composite and present.
+            m_dirty = true;
+        }
+    }
+
+    if (!m_dirty && !m_overlay_dirty && !m_pathtrace_frame_requested)
         return;
 
 #if ENABLE_ENHANCED_IMGUI_SLIDER_FLOAT
@@ -4948,9 +4974,10 @@ void GLCanvas3D::on_idle(wxIdleEvent& evt)
     }
 
     // Read and cleared before the render; a request made during it is left for the next frame.
-    const bool scene_dirty = m_dirty;
+    const bool scene_dirty = m_dirty || m_pathtrace_frame_requested;
     m_dirty = false;
     m_overlay_dirty = false;
+    m_pathtrace_frame_requested = false;
     _refresh_if_shown_on_screen(scene_dirty);
 
     if (m_extra_frame_requested || mouse3d_controller_applied) {
@@ -4958,7 +4985,7 @@ void GLCanvas3D::on_idle(wxIdleEvent& evt)
         m_extra_frame_requested = false;
     }
 
-    if (m_dirty)
+    if (m_dirty || m_pathtrace_frame_requested)
         evt.RequestMore();
 #if ENABLE_ENHANCED_IMGUI_SLIDER_FLOAT
     else if (imgui_requires_extra_frame || wxGetApp().imgui()->requires_extra_frame()) {
@@ -5560,6 +5587,12 @@ void GLCanvas3D::schedule_extra_frame(int milliseconds)
             m_render_timer.StartOnce(milliseconds);
         }
     }
+}
+
+void GLCanvas3D::request_pathtrace_frame()
+{
+    m_pathtrace_frame_requested = true;
+    wxWakeUpIdle();
 }
 
 #ifndef NDEBUG

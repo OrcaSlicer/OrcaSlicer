@@ -133,16 +133,17 @@ std::pair<bool, std::string> GLShadersManager::init()
         // ORCA: the path tracer's programs take the driver seconds to build where it has not cached them. They
         // are built in its own threads where it can, so that the app starts without waiting for them, see
         // PathTraceRenderer::poll_shaders().
-        const auto start_shader = [this, &error](const std::string& name, const GLShaderProgram::ShaderFilenames& filenames) {
+        const auto start_shader = [this, &error](const std::string& name, const GLShaderProgram::ShaderFilenames& filenames, std::initializer_list<std::string_view> defines = {}) {
             m_shaders.push_back(std::make_unique<GLShaderProgram>());
-            if (!m_shaders.back()->start_init_from_files(name, filenames)) {
+            if (!m_shaders.back()->start_init_from_files(name, filenames, defines)) {
                 error += name + "\n";
                 m_shaders.pop_back();
             }
         };
         GLShaderProgram::ShaderFilenames compute_shader{};
         compute_shader[static_cast<size_t>(GLShaderProgram::EShaderType::Compute)] = "430/pathtrace.comp";
-        start_shader("pathtrace_compute", compute_shader);
+        start_shader("pathtrace_compute_prepare", compute_shader, { std::string_view("PT_PREPARE") });
+        start_shader("pathtrace_compute_preview", compute_shader, { std::string_view("PT_PREVIEW") });
         compute_shader[static_cast<size_t>(GLShaderProgram::EShaderType::Compute)] = "430/pathtrace_denoise.comp";
         start_shader("pathtrace_denoise", compute_shader);
     }

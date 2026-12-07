@@ -45,6 +45,11 @@ uniform float strength;
 uniform float luminance_sigma;
 
 const float CLASS_OPAQUE = 2.0 / 3.0;
+// Sharpness of the normal edge stop, as a power of the cosine between two normals: with few samples
+// it is soft, and it hardens to its full sharpness by NORMAL_STOP_SAMPLES, see main().
+const float NORMAL_POWER_FEW = 16.0;
+const float NORMAL_POWER = 32.0;
+const float NORMAL_STOP_SAMPLES = 16.0;
 
 float luminance(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 
@@ -56,11 +61,17 @@ vec3 demodulation(vec4 albedo_class)
     return is_opaque_class(albedo_class.a) ? max(albedo_class.rgb, vec3(0.03)) : vec3(1.0);
 }
 
-// Average radiance and coverage, and the bed term averaged over the samples that reached the bed.
-vec4 resolve(ivec2 p, out vec3 bed)
+float variance_from_sums(vec4 acc, float raw_n, float moment_r)
 {
-    vec4 acc = texelFetch(accumulation_tex, p, 0);
-    vec4 bed_acc = texelFetch(bed_accumulation_tex, p, 0);
+    float n = max(raw_n, 1.0);
+    float mean = luminance(acc.rgb) / n;
+    float second = moment_r / n;
+    return max(second - mean * mean, 0.0) / n;
+}
+
+// Average radiance and coverage, and the bed term averaged over the samples that reached the bed.
+vec4 resolve_acc(vec4 acc, vec4 bed_acc, out vec3 bed)
+{
     float n = max(bed_acc.a, 1.0);
     // Samples weigh in the bed term by how much of the bed they let through.
     float through = bed_acc.a - acc.a;
@@ -68,23 +79,28 @@ vec4 resolve(ivec2 p, out vec3 bed)
     return acc / n;
 }
 
+vec4 resolve(ivec2 p, out vec3 bed)
+{
+    return resolve_acc(texelFetch(accumulation_tex, p, 0), texelFetch(bed_accumulation_tex, p, 0), bed);
+}
+
 // Variance of the average luminance of a pixel, from the sums of its samples' luminance and squares.
 float mean_variance(ivec2 p)
 {
-    float n = max(texelFetch(bed_accumulation_tex, p, 0).a, 1.0);
-    float mean = luminance(texelFetch(accumulation_tex, p, 0).rgb) / n;
-    float second = texelFetch(moment_tex, p, 0).r / n;
-    return max(second - mean * mean, 0.0) / n;
+    return variance_from_sums(texelFetch(accumulation_tex, p, 0), texelFetch(bed_accumulation_tex, p, 0).a,
+                              texelFetch(moment_tex, p, 0).r);
 }
 
 // Demodulated radiance and coverage of a pixel, its bed term, and the variance of its luminance.
 vec4 load_color(ivec2 p, vec4 albedo_class, out vec3 bed, out float variance)
 {
     if (first_pass) {
-        vec4 c = resolve(p, bed);
+        vec4 acc = texelFetch(accumulation_tex, p, 0);
+        vec4 bed_acc = texelFetch(bed_accumulation_tex, p, 0);
+        vec4 c = resolve_acc(acc, bed_acc, bed);
         vec3 demod = demodulation(albedo_class);
         float scale = luminance(demod);
-        variance = use_variance ? mean_variance(p) / (scale * scale) : 0.0;
+        variance = use_variance ? variance_from_sums(acc, bed_acc.a, texelFetch(moment_tex, p, 0).r) / (scale * scale) : 0.0;
         return vec4(c.rgb / demod, c.a);
     }
     vec4 b = texelFetch(bed_in_tex, p, 0);
@@ -129,6 +145,20 @@ void main()
     vec3 bed_p;
     float variance_p;
     vec4 color_p = load_color(p, alb_p, bed_p, variance_p);
+    // Pure background pixels (no object or bed hit in any sample) carry zero radiance, zero
+    // coverage and unit bed transmittance, so the 3x3 variance and 5x5 a-trous passes leave
+    // them unchanged. Partial-coverage silhouette pixels fail this test and keep full filtering.
+    if (alb_p.a < 0.002 && color_p.a < 1e-5 && max(color_p.r, max(color_p.g, color_p.b)) < 1e-5 &&
+        all(lessThan(abs(bed_p - vec3(1.0)), vec3(1e-4)))) {
+        if (!final_pass) {
+            imageStore(color_out_image, p, vec4(0.0));
+            imageStore(bed_out_image, p, vec4(1.0, 1.0, 1.0, 0.0));
+        } else {
+            imageStore(display_image, p, vec4(0.0));
+            imageStore(bed_display_image, p, vec4(0.5, 0.5, 0.5, 1.0));
+        }
+        return;
+    }
     if (first_pass && use_variance && step_size > 0) {
         // A single pixel's variance estimate is itself noisy: take that of its 3x3 neighborhood.
         float scale = luminance(demodulation(alb_p));
@@ -159,6 +189,12 @@ void main()
         float bed_weight = 0.0;
         float variance_sum = 0.0;
         float color_sigma = use_variance ? 4.0 * sqrt(variance_p) + 1e-4 : luminance_sigma;
+        // The layers of a print in Preview are a few pixels high, and the normals of their beads turn
+        // across each: a sharp normal stop keeps a pixel from its neighbors above and below, and with few
+        // samples their noise stays. Slightly softer from sample 1 onward, it avoids a sudden jump at
+        // sample 2 while keeping curved highlights clean; the layers reach full sharpness at 16 samples.
+        float samples_p = texelFetch(bed_accumulation_tex, p, 0).a;
+        float normal_power = mix(NORMAL_POWER_FEW, NORMAL_POWER, clamp((samples_p - 1.0) / (NORMAL_STOP_SAMPLES - 1.0), 0.0, 1.0));
         bool is_bg = alb_p.a < 0.17;
         float n_p_len2 = dot(nd_p.xyz, nd_p.xyz);
         vec3 n_p = n_p_len2 > 1e-6 ? nd_p.xyz * inversesqrt(n_p_len2) : vec3(0.0);
@@ -180,7 +216,7 @@ void main()
                 if (!is_bg && n_p_len2 > 1e-6) {
                     float n_q_len2 = dot(nd_q.xyz, nd_q.xyz);
                     vec3 n_q = n_q_len2 > 1e-6 ? nd_q.xyz * inversesqrt(n_q_len2) : n_p;
-                    w *= pow(max(0.0, dot(n_p, n_q)), 32.0);
+                    w *= pow(max(0.0, dot(n_p, n_q)), normal_power);
                 }
                 w *= exp(-abs(nd_p.w - nd_q.w) / depth_scale);
                 vec3 d_alb = alb_p.rgb - alb_q.rgb;

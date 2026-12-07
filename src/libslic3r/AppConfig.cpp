@@ -357,6 +357,8 @@ void AppConfig::set_defaults()
         set(SETTING_OPENGL_PATHTRACE_QUALITY, "medium");
     if (get(SETTING_OPENGL_PATHTRACE_FILAMENT_LAYERS).empty())
         set_bool(SETTING_OPENGL_PATHTRACE_FILAMENT_LAYERS, false);
+    if (get(SETTING_OPENGL_PATHTRACE_RESOLUTION).empty())
+        set(SETTING_OPENGL_PATHTRACE_RESOLUTION, "100");
 
     // Replaces the on/off setting, whose shadows turned with the camera.
     if (get(SETTING_OPENGL_REALISTIC_SHADOWS).empty())

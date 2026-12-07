@@ -459,11 +459,13 @@ wxBoxSizer *PreferencesDialog::create_item_combobox(wxString title, wxString too
 
     auto [sizer, combobox] = create_item_combobox_base(title, tooltip, param, vlist, current_index);
 
-    // ORCA: the path tracer quality is only meaningful while path tracing is the shading model
-    if (param == SETTING_OPENGL_PATHTRACE_QUALITY) {
+    // ORCA: the path tracer quality and resolution are only meaningful while path tracing is the shading model
+    if (param == SETTING_OPENGL_PATHTRACE_QUALITY)
         m_pathtrace_quality_combobox = combobox;
+    if (param == SETTING_OPENGL_PATHTRACE_RESOLUTION)
+        m_pathtrace_resolution_combobox = combobox;
+    if (param == SETTING_OPENGL_PATHTRACE_QUALITY || param == SETTING_OPENGL_PATHTRACE_RESOLUTION)
         combobox->Enable(app_config->get(SETTING_OPENGL_SHADING_MODEL) == "pathtrace");
-    }
 
     //// save config
     combobox->GetDropDown().Bind(wxEVT_COMBOBOX, [this, param, config_name_index, onchange](wxCommandEvent& e) {
@@ -471,6 +473,7 @@ wxBoxSizer *PreferencesDialog::create_item_combobox(wxString title, wxString too
         if (param == SETTING_OPENGL_SHADING_MODEL) {
             const bool pathtrace = config_name_index[e.GetSelection()] == "pathtrace";
             if (m_pathtrace_quality_combobox) m_pathtrace_quality_combobox->Enable(pathtrace);
+            if (m_pathtrace_resolution_combobox) m_pathtrace_resolution_combobox->Enable(pathtrace);
             if (m_pathtrace_filament_layers_checkbox) m_pathtrace_filament_layers_checkbox->Enable(pathtrace);
         }
         if (onchange != nullptr) onchange(config_name_index[e.GetSelection()]);

@@ -397,3 +397,120 @@ TEST_CASE("Path tracer bead intersection agrees with the distance to the bead", 
     }
     REQUIRE(hits > 100);
 }
+
+namespace {
+
+void verify_bvh_invariants(const PathTraceGpuScene& scene, size_t expected_prims)
+{
+    REQUIRE(scene.triangles.size() == expected_prims);
+    REQUIRE(scene.original_indices.size() == expected_prims);
+    REQUIRE(!scene.nodes.empty());
+
+    std::vector<uint8_t> seen_prims(expected_prims, 0);
+    for (uint32_t orig : scene.original_indices) {
+        REQUIRE(size_t(orig) < expected_prims);
+        REQUIRE(seen_prims[orig] == 0);
+        seen_prims[orig] = 1;
+    }
+
+    std::vector<uint8_t> seen_nodes(scene.nodes.size(), 0);
+    std::vector<uint32_t> stack{0};
+    size_t leaf_prim_sum = 0;
+    size_t visited_nodes = 0;
+    while (!stack.empty()) {
+        const uint32_t idx = stack.back();
+        stack.pop_back();
+        REQUIRE(size_t(idx) < scene.nodes.size());
+        REQUIRE(seen_nodes[idx] == 0);
+        seen_nodes[idx] = 1;
+        ++visited_nodes;
+
+        const PathTraceGpuNode& node = scene.nodes[idx];
+        for (int a = 0; a < 3; ++a)
+            REQUIRE(node.bounds_min[a] <= node.bounds_max[a]);
+
+        if (node.is_leaf()) {
+            REQUIRE(node.left_or_first >= 0);
+            REQUIRE(size_t(node.left_or_first) + size_t(node.count()) <= expected_prims);
+            leaf_prim_sum += size_t(node.count());
+        } else {
+            REQUIRE(node.left_or_first >= 0);
+            const size_t left = size_t(node.left_or_first);
+            REQUIRE((left & 1u) == 0u);
+            REQUIRE(left + 1 < scene.nodes.size());
+            const PathTraceGpuNode& lc = scene.nodes[left];
+            const PathTraceGpuNode& rc = scene.nodes[left + 1];
+            for (int a = 0; a < 3; ++a) {
+                REQUIRE(lc.bounds_min[a] >= node.bounds_min[a] - 1e-4f);
+                REQUIRE(lc.bounds_max[a] <= node.bounds_max[a] + 1e-4f);
+                REQUIRE(rc.bounds_min[a] >= node.bounds_min[a] - 1e-4f);
+                REQUIRE(rc.bounds_max[a] <= node.bounds_max[a] + 1e-4f);
+            }
+            stack.push_back(uint32_t(left));
+            stack.push_back(uint32_t(left + 1));
+        }
+    }
+    REQUIRE(visited_nodes == (scene.nodes.size() > 1 ? scene.nodes.size() - 1 : 1));
+    REQUIRE(leaf_prim_sum == expected_prims);
+}
+
+} // namespace
+
+TEST_CASE("Path tracer parallel BVH build preserves invariants across large triangle and bead scenes", "[PathTracer]")
+{
+    uint32_t state = 987654321u;
+    const auto uniform = [&state]() {
+        state = state * 1664525u + 1013904223u;
+        return float(state >> 8) / 16777216.0f;
+    };
+
+    SECTION("Large triangle mesh (> parallel bin and partition thresholds)")
+    {
+        constexpr size_t n = 100000;
+        std::vector<PathTraceTriangle> triangles;
+        triangles.reserve(n);
+        for (size_t i = 0; i < n; ++i) {
+            PathTraceTriangle tri;
+            const Vec3f base{uniform() * 200.0f, uniform() * 200.0f, uniform() * 50.0f};
+            tri.a = base;
+            tri.b = base + Vec3f{0.5f + uniform() * 0.5f, 0.1f, 0.0f};
+            tri.c = base + Vec3f{0.1f, 0.5f + uniform() * 0.5f, 0.2f};
+            tri.smooth = (i % 3) != 0;
+            tri.vertex_normals = {uint32_t(i & 0xFFFFu), uint32_t((i + 1) & 0xFFFFu), uint32_t((i + 2) & 0xFFFFu)};
+            triangles.push_back(tri);
+        }
+
+        const PathTraceGpuScene scene = build_path_trace_gpu_scene(triangles, nullptr, true);
+        verify_bvh_invariants(scene, n);
+        REQUIRE(scene.normals.size() == n);
+        for (size_t i = 0; i < n; ++i) {
+            const PathTraceTriangle& src = triangles[scene.original_indices[i]];
+            REQUIRE(scene.normals[i][0] == src.vertex_normals[0]);
+            REQUIRE(scene.normals[i][3] == (src.smooth ? 1u : 0u));
+        }
+
+        std::atomic<bool> cancel_token{true};
+        const PathTraceGpuScene cancelled = build_path_trace_gpu_scene(triangles, &cancel_token, true);
+        REQUIRE(cancelled.nodes.empty());
+        REQUIRE(cancelled.triangles.empty());
+    }
+
+    SECTION("Large bead set (> parallel bin and partition thresholds)")
+    {
+        constexpr size_t n = 80000;
+        std::vector<PathTraceBead> beads;
+        beads.reserve(n);
+        for (size_t i = 0; i < n; ++i) {
+            PathTraceBead bead;
+            bead.p0 = Vec3f{uniform() * 220.0f, uniform() * 220.0f, uniform() * 40.0f};
+            bead.p1 = bead.p0 + Vec3f{uniform() * 2.0f - 1.0f, uniform() * 2.0f - 1.0f, 0.05f * uniform()};
+            bead.width = 0.42f;
+            bead.height = 0.20f;
+            beads.push_back(bead);
+        }
+
+        const PathTraceGpuScene scene = build_path_trace_gpu_scene(beads);
+        verify_bvh_invariants(scene, n);
+        REQUIRE(scene.normals.empty());
+    }
+}

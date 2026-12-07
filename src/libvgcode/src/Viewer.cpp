@@ -9,6 +9,7 @@
 #include <utility>
 #include "../include/Types.hpp"
 #include <cstddef>
+#include <memory>
 #include <vector>
 #include <cstdint>
 
@@ -334,6 +335,11 @@ float Viewer::get_layer_z(size_t layer_id) const
     return m_impl->get_layer_z(layer_id);
 }
 
+Interval Viewer::get_layer_vertex_range(size_t layer_id) const
+{
+    return m_impl->get_layer_vertex_range(layer_id);
+}
+
 std::vector<float> Viewer::get_layers_zs() const
 {
     return m_impl->get_layers_zs();
@@ -377,6 +383,16 @@ size_t Viewer::get_current_vertex_id() const
 const PathVertex& Viewer::get_vertex_at(size_t id) const
 {
     return m_impl->get_vertex_at(id);
+}
+
+std::shared_ptr<const std::vector<PathVertex>> Viewer::get_vertices_snapshot() const
+{
+    return m_impl->get_vertices_snapshot();
+}
+
+std::shared_ptr<const std::vector<ColorWithAlpha>> Viewer::get_colors_snapshot()
+{
+    return m_impl->get_colors_snapshot();
 }
 
 float Viewer::get_estimated_time() const

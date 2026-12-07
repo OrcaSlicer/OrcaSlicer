@@ -473,6 +473,13 @@ std::vector<Preference> build_table()
                                              {L("Configures the quality and performance of the GPU path tracer.")});
     pathtrace_quality.own_row = true;
     pathtrace_quality.shown   = &PathTraceRenderer::is_available;
+    Preference& pathtrace_resolution = t.choice(
+        SETTING_OPENGL_PATHTRACE_RESOLUTION, L("Path tracer resolution"),
+        {{"100", "100%"}, {"auto", L("Auto")}, {"75", "75%"}, {"50", "50%"}},
+        {L("Path traces the image at a lower resolution and scales it up, so that each sample takes less time on a slower "
+           "graphics card.\n"
+           "Full resolution is the default; Auto lowers it only as far as needed for the image to finish in a few seconds.")});
+    pathtrace_resolution.shown = &PathTraceRenderer::is_available;
     Preference& filament_layers = t.checkbox(
         SETTING_OPENGL_PATHTRACE_FILAMENT_LAYERS, L("Light through filament layers"),
         {L("Shows in Preview what lies behind thin layers of opaque filament, so that stacked colors blend as in a"
@@ -843,7 +850,7 @@ void apply_preference(const std::string& key)
             canvas->get_gcode_viewer().set_translucent_filaments(config.get_bool(key));
             redraw_preview(*canvas);
         }
-    } else if (key == SETTING_OPENGL_SHADING_MODEL || key == SETTING_OPENGL_PATHTRACE_QUALITY) {
+    } else if (key == SETTING_OPENGL_SHADING_MODEL || key == SETTING_OPENGL_PATHTRACE_QUALITY || key == SETTING_OPENGL_PATHTRACE_RESOLUTION) {
         // ORCA: a shading model other than Gouraud turns realistic view on, and both apply to the open canvas at once
         if (key == SETTING_OPENGL_SHADING_MODEL && config.get(key) != "gouraud")
             config.set_bool(SETTING_OPENGL_REALISTIC_MODE, true);

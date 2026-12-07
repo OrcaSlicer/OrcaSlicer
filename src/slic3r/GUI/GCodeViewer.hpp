@@ -30,6 +30,7 @@
 #include <optional>
 #include <cstdint>
 #include <float.h>
+#include <memory>
 #include <set>
 #include "slic3r/GUI/MeshUtils.hpp"
 #include <string>
@@ -533,6 +534,8 @@ public:
     const libvgcode::Interval& get_gcode_view_visible_range() const { return m_viewer.get_view_visible_range(); }
     bool is_top_layer_only_view_range() const { return m_viewer.is_top_layer_only_view_range(); }
     const libvgcode::PathVertex& get_gcode_vertex_at(size_t id) const { return m_viewer.get_vertex_at(id); }
+    std::shared_ptr<const std::vector<libvgcode::PathVertex>> get_gcode_vertices_snapshot() const { return m_viewer.get_vertices_snapshot(); }
+    std::shared_ptr<const std::vector<libvgcode::ColorWithAlpha>> get_gcode_colors_snapshot() { return m_viewer.get_colors_snapshot(); }
 
     bool is_contained_in_bed() const { return m_contained_in_bed; }
     //BBS: add only gcode mode

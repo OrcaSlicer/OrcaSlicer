@@ -158,9 +158,10 @@ void append_path_trace_triangles(std::vector<PathTraceTriangle>& triangles,
                                  bool smooth_normals = true);
 
 // Without with_normals the scene has no shading normals, which saves their memory when nothing reads them.
-PathTraceGpuScene build_path_trace_gpu_scene(const std::vector<PathTraceTriangle>& triangles, const std::atomic<bool>* cancel_token = nullptr, bool with_normals = true);
+// Without with_shadings the caller populates its material palette directly without a per-primitive shading array.
+PathTraceGpuScene build_path_trace_gpu_scene(const std::vector<PathTraceTriangle>& triangles, const std::atomic<bool>* cancel_token = nullptr, bool with_normals = true, bool with_shadings = true);
 // The BVH of beads, packed as PathTraceGpuTriangle; normals stay empty.
-PathTraceGpuScene build_path_trace_gpu_scene(const std::vector<PathTraceBead>& beads, const std::atomic<bool>* cancel_token = nullptr);
+PathTraceGpuScene build_path_trace_gpu_scene(const std::vector<PathTraceBead>& beads, const std::atomic<bool>* cancel_token = nullptr, bool with_shadings = true);
 
 // Camera of a path traced frame.
 struct PathTraceCamera

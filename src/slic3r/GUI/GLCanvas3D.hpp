@@ -850,6 +850,7 @@ private:
     // when true renders an extra frame by not resetting m_dirty to false
     // see request_extra_frame()
     bool m_extra_frame_requested;
+    bool m_pathtrace_frame_requested{ false };
     bool m_event_handlers_bound{ false };
 
     GLVolumeCollection m_volumes;
@@ -1554,6 +1555,7 @@ public:
     bool is_user_interacting() const;
 
     void schedule_extra_frame(int milliseconds);
+    void request_pathtrace_frame();
 
     // The scene benchmark draws every frame itself, without picking or the FPS and timings overlays.
     void set_benchmarking(bool benchmarking) { m_benchmarking = benchmarking; }

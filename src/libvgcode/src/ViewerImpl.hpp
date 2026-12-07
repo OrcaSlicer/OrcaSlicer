@@ -13,6 +13,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <array>
 #if VGCODE_ENABLE_COG_AND_TOOL_MARKERS
 #include "CogMarker.hpp"
@@ -148,6 +149,7 @@ public:
 
     size_t get_layers_count() const { return m_layers.count(); }
     float get_layer_z(size_t layer_id) const { return m_layers.get_layer_z(layer_id); }
+    Interval get_layer_vertex_range(size_t layer_id) const { return m_layers.get_layer_vertex_range(layer_id); }
     std::vector<float> get_layers_zs() const { return m_layers.get_zs(); }
 
     size_t get_layer_id_at(float z) const { return m_layers.get_layer_id_at(z); }
@@ -184,11 +186,17 @@ public:
     const Interval& get_view_visible_range() const { return m_view_range.get_visible(); }
     void set_view_visible_range(Interval::value_type min, Interval::value_type max);
 
-    size_t get_vertices_count() const { return m_vertices.size(); }
+    size_t get_vertices_count() const { return m_vertices->size(); }
     const PathVertex& get_current_vertex() const { return get_vertex_at(get_current_vertex_id()); }
     size_t get_current_vertex_id() const { return static_cast<size_t>(m_view_range.get_visible()[1]); }
     const PathVertex& get_vertex_at(size_t id) const {
-        return (id < m_vertices.size()) ? m_vertices[id] : PathVertex::DUMMY_PATH_VERTEX;
+        return (id < m_vertices->size()) ? (*m_vertices)[id] : PathVertex::DUMMY_PATH_VERTEX;
+    }
+    std::shared_ptr<const std::vector<PathVertex>> get_vertices_snapshot() const { return m_vertices; }
+    std::shared_ptr<const std::vector<ColorWithAlpha>> get_colors_snapshot() {
+        if (m_settings.update_colors)
+            update_colors();
+        return m_vertices_colors;
     }
     float get_estimated_time() const { return m_total_time[static_cast<size_t>(m_settings.time_mode)]; }
     float get_estimated_time_at(size_t id) const;
@@ -349,10 +357,10 @@ private:
     //
     // cpu buffer to store vertices
     //
-    std::vector<PathVertex> m_vertices;
+    std::shared_ptr<std::vector<PathVertex>> m_vertices{ std::make_shared<std::vector<PathVertex>>() };
 
     // Cache for the colors to reduce the need to recalculate colors of all the vertices.
-    std::vector<ColorWithAlpha> m_vertices_colors;
+    std::shared_ptr<std::vector<ColorWithAlpha>> m_vertices_colors{ std::make_shared<std::vector<ColorWithAlpha>>() };
     // ORCA: the enabled segments list the translucent ones last, see update_enabled_entities().
     bool m_has_translucent_colors{ false };
     size_t m_enabled_translucent_segments_count{ 0 };

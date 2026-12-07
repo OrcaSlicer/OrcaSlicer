@@ -10,6 +10,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -356,6 +357,11 @@ public:
     //
     float get_layer_z(size_t layer_id) const;
     //
+    // Return the inclusive [first, last] vertex id range of the layer with the given id,
+    // or { 0, 0 } if the id is out of bounds.
+    //
+    Interval get_layer_vertex_range(size_t layer_id) const;
+    //
     // Return the list of zs of the detected layers.
     //
     std::vector<float> get_layers_zs() const;
@@ -391,6 +397,11 @@ public:
     // Return the vertex at the given index
     //
     const PathVertex& get_vertex_at(size_t id) const;
+    //
+    // Return immutable snapshots of the loaded vertices and resolved vertex colors.
+    //
+    std::shared_ptr<const std::vector<PathVertex>> get_vertices_snapshot() const;
+    std::shared_ptr<const std::vector<ColorWithAlpha>> get_colors_snapshot();
     //
     // Return the total estimated time, in seconds, using the current time mode.
     //
