@@ -144,6 +144,11 @@ public:
     void next_layer() { ++ m_layer_idx; m_tool_change_idx = 0; m_layer_joined = false; }
     // The next object layer joined the current tower layer, so its purges print down at that layer's z.
     void join_layer() { m_layer_joined = true; }
+    // Multi-diameter mode: the tower printed nothing at this layer, it is part of a slab printed above.
+    bool layer_without_tower() const {
+        return m_print_config->multi_nozzle_diameter_mode.value && m_layer_idx >= 0 &&
+               m_layer_idx < (int) m_tool_changes.size() && m_tool_changes[m_layer_idx].empty();
+    }
     std::string tool_change(GCode &gcodegen, int extruder_id, bool finish_layer);
     bool is_empty_wipe_tower_gcode(GCode &gcodegen, int extruder_id, bool finish_layer);
     std::string finalize(GCode &gcodegen);

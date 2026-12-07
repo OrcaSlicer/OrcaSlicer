@@ -112,6 +112,10 @@ public:
 
         std::vector<Vec2f> wipe_path;
         bool is_extruder_change{true};
+        // Set by the multi-diameter tower only (Bambu Studio's nozzle change without ramming): the idle hotend
+        // cools during a travel, or its heater is only switched off and the nozzle does not visit the tower.
+        bool zero_flush_idle_cooling{false};
+        bool heater_off_only{false};
     };
 
 	struct ToolChangeResult
@@ -159,6 +163,14 @@ public:
         // But if finish_layer_tcr is before tool_change_tcr, we have to travel to the wipe tower before
         // executing the gcode finish_layer_tcr.
         bool is_finish_first = false;
+
+        // Set by the multi-diameter tower only (Bambu Studio's side scrape): the tool change scrapes the nozzle
+        // along the tower side wall and its G-code carries the [wipe_tower_deretract_gcode],
+        // [wipe_tower_scrape_z_top] and [wipe_tower_scrape_z_low] placeholders.
+        bool  side_scrape = false;
+        float side_scrape_z_low = 0.f;                 // lowest scrape Z in the planned layer frame
+        float side_scrape_depth = 0.f;                 // requested descent below the tower top
+        float side_scrape_min_height_above_base = 0.f; // keep this far above the tower's first layer
 
         bool               is_contact = false;
         NozzleChangeResult nozzle_change_result;

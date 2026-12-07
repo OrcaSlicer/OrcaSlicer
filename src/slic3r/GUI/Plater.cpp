@@ -3382,7 +3382,8 @@ Sidebar::Sidebar(Plater *parent)
                 wxGetApp().get_tab(Preset::TYPE_PRINTER)->load_current_preset();
                 wxGetApp().get_tab(Preset::TYPE_PRINT)->load_current_preset();
                 update_all_preset_comboboxes();
-                p->combo_print->update();
+                // Orca: the process combo lives in the print tab, not the sidebar (combo_print is unused).
+                wxGetApp().get_tab(Preset::TYPE_PRINT)->update_tab_ui();
                 p->update_rack_panel();
                 p->update_nozzle_chips();
                 p->plater->on_config_change(bundle.full_config());

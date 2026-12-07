@@ -1507,6 +1507,8 @@ private:
 
     void                _make_skirt();
     void                _make_wipe_tower();
+    // Multi-diameter mode: the tower that plans its Z ladder and line widths per nozzle diameter.
+    void                _make_multi_diameter_wipe_tower(unsigned int number_of_extruders);
     // Belt mode: route filament-change purging into the belt purge prism
     // (flush-into-objects) without generating a classic wipe tower.
     void                _plan_belt_purge();
