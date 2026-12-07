@@ -752,14 +752,19 @@ void DropDown::autoPosition()
             if (use_content_width && count <= 15) size.x += 6;
             size.y = available_height;
             wxWindow::SetSize(size);
-            if (selection >= 0) {
-                if (offset.y + rowSize.y * (selection + 1) > size.y)
-                    offset.y = size.y - rowSize.y * (selection + 1);
-                else if (offset.y + rowSize.y * selection < 0)
-                    offset.y = -rowSize.y * selection;
+            // Scroll by the visible row: grouped items fold into one row, so the item index can pass the last row.
+            const int row = selectedItem();
+            if (row >= 0) {
+                if (offset.y + rowSize.y * (row + 1) > size.y)
+                    offset.y = size.y - rowSize.y * (row + 1);
+                else if (offset.y + rowSize.y * row < 0)
+                    offset.y = -rowSize.y * row;
             }
         }
     }
+    // Keep at least the last page of rows in view, whatever offset an earlier popup left.
+    const int min_offset = std::min(0, GetSize().y - rowSize.y * int(count));
+    offset.y = std::clamp(offset.y, min_offset, 0);
 }
 
 void DropDown::mouseDown(wxMouseEvent& event)
