@@ -106,6 +106,8 @@ public:
     // Machine Selection
     std::string get_user_selected_machine() override;
     int set_user_selected_machine(std::string dev_id) override;
+    // Uses the connected printer's host, scheme and port, if configured.
+    std::string get_printer_web_url(const std::string& dev_id) const override;
 
     // Print Job Operations
     int start_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
@@ -153,6 +155,7 @@ protected:
     {
         std::string dev_id;
         std::string dev_ip;
+        std::string port;
         std::string api_key;
         std::string base_url;
         // Derived from the selected Orca preset, not from the printer. It may be used for internal
@@ -287,6 +290,7 @@ protected:
     // Queue work that may use agent state. The command worker is joined during
     // destruction, so queued commands cannot outlive the agent.
     void enqueue_command(std::function<void()> fn);
+    // Also read by the const get_printer_web_url().
     mutable std::recursive_mutex connect_mutex;
 
 private:

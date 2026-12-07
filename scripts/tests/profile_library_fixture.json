@@ -67,6 +67,34 @@
           "nightly",
           "release"
         ]
+      },
+      {
+        "expect": {
+          "file": "nightly",
+          "name": "Generic PLA",
+          "nozzle_temp_max": 240,
+          "nozzle_temp_min": 190,
+          "type": "PLA",
+          "vendor": "Generic"
+        },
+        "id": "OFgenPLA",
+        "order": [
+          "nightly",
+          "release"
+        ]
+      },
+      {
+        "expect": {
+          "file": "release",
+          "name": "Generic PLA",
+          "type": "PLA",
+          "vendor": "Generic"
+        },
+        "id": "OFgenPLA",
+        "order": [
+          "release",
+          "nightly"
+        ]
       }
     ],
     "fits": [
@@ -1209,6 +1237,8 @@
         },
         "OFgenPLA": {
           "name": "Generic PLA",
+          "nozzle_temp_max": 240,
+          "nozzle_temp_min": 190,
           "type": "PLA",
           "vendor": "Generic"
         },
@@ -1321,7 +1351,7 @@
           "OrcaFilamentLibrary": "02.04.00.26"
         },
         "commit": "e827b74ab7000000000000000000000000000000",
-        "data_hash": "sha256:70cd97b271a03dbf123894c578090815694c6b4ac4843f0f006ae43c6eabd0c6",
+        "data_hash": "sha256:495e38588a88ba5537745ef6307e22e212429c15125a224f322323f098045d3d",
         "orca_version": "2.6.0-dev"
       },
       "version": "2.6.0_202612041506"

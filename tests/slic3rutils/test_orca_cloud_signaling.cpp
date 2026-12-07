@@ -38,6 +38,7 @@
 #include <mutex>
 #include <optional>
 #include <set>
+#include <slic3r/Utils/ICloudServiceAgent.hpp>
 #include <string>
 #include <thread>
 #include <utility>

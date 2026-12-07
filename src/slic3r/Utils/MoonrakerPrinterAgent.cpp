@@ -800,6 +800,21 @@ int MoonrakerPrinterAgent::set_user_selected_machine(std::string dev_id)
     return BAMBU_NETWORK_SUCCESS;
 }
 
+std::string MoonrakerPrinterAgent::get_printer_web_url(const std::string& dev_id) const
+{
+    std::lock_guard<std::recursive_mutex> lock(connect_mutex);
+    if (device_info.dev_id.empty() || dev_id != device_info.dev_id || device_info.dev_ip.empty())
+        return {};
+
+    // IPv6 literals need brackets; a host that already has them is left alone.
+    std::string host = device_info.dev_ip;
+    if (host.front() != '[' && host.find(':') != std::string::npos)
+        host = "[" + host + "]";
+
+    return (device_info.use_ssl ? "https://" : "http://") + host +
+           (device_info.port.empty() ? "" : ":" + device_info.port);
+}
+
 int MoonrakerPrinterAgent::start_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn)
 {
     // Moonraker has no cloud print path; report honestly instead of a false success
@@ -2385,6 +2400,7 @@ bool MoonrakerPrinterAgent::init_device_info(const PrinterConnectionParams& para
     }
 
     device_info.dev_ip     = params.host;
+    device_info.port       = params.port;
     device_info.api_key    = params.password;
     device_info.use_ssl    = params.use_ssl;
     device_info.base_url   = normalize_base_url(params.use_ssl, params.host, params.port);

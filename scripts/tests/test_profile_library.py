@@ -26,13 +26,13 @@ COMMIT = "0123456789abcdef0123456789abcdef01234567"
 
 def raw_export():
     """Two models: M1 with a nozzle-limited product, M2 with two presets on one nozzle that accept
-    different products and that both leave out one generic."""
+    different products and that both leave out one generic. One product has a nozzle range."""
     return {
         "bundles": {"V": "1.0.0.0", "OrcaFilamentLibrary": "2.0.0.0"},
         "filaments": {
             "OFgenAAA": {"vendor": "Generic", "name": "Generic PLA", "type": "PLA"},
             "OFgenBBB": {"vendor": "Generic", "name": "Generic PETG", "type": "PETG"},
-            "OFvnd111": {"vendor": "V", "name": "V PLA", "type": "PLA"},
+            "OFvnd111": {"vendor": "V", "name": "V PLA", "type": "PLA", "nozzle_temp_min": 190, "nozzle_temp_max": 230},
             "OFvnd222": {"vendor": "V", "name": "V PETG", "type": "PETG"},
             "OFvndCCC": {"vendor": "V", "name": "V PLA-CF", "type": "PLA-CF"},
         },
@@ -89,6 +89,12 @@ class FoldTest(unittest.TestCase):
         self.assertEqual(doc["source"]["commit"], COMMIT)
         self.assertEqual(doc["universal_filaments"], ["OFgenAAA", "OFgenBBB"])
         self.assertNotIn("tag", fold()["source"])
+
+    def test_products_are_copied_as_the_export_gives_them(self):
+        filaments = fold()["filaments"]
+        self.assertEqual(filaments, raw_export()["filaments"])
+        self.assertEqual((filaments["OFvnd111"]["nozzle_temp_min"], filaments["OFvnd111"]["nozzle_temp_max"]), (190, 230))
+        self.assertNotIn("nozzle_temp_min", filaments["OFvnd222"])
 
     def test_a_release_file_needs_a_tag_and_nightly_takes_none(self):
         with self.assertRaises(pl.LibraryError):
@@ -273,6 +279,21 @@ class FixtureTest(unittest.TestCase):
     def test_filament_lookups(self):
         for case in self.fixture["cases"]["filament"]:
             self.assertEqual(pl.lookup_filament(self.libs, case["order"], case["id"]), case["expect"], case)
+
+    def test_a_range_a_reader_cannot_use_is_left_out(self):
+        identity = {"vendor": "V", "name": "V PLA", "type": "PLA"}
+        unusable = ({"nozzle_temp_min": 190}, {"nozzle_temp_max": 240},
+                    {"nozzle_temp_min": 0, "nozzle_temp_max": 240}, {"nozzle_temp_min": 250, "nozzle_temp_max": 240},
+                    {"nozzle_temp_min": "190", "nozzle_temp_max": 240}, {"nozzle_temp_min": 190.0, "nozzle_temp_max": 240},
+                    {"nozzle_temp_min": True, "nozzle_temp_max": 240})
+        for ends in unusable:
+            doc = copy.deepcopy(self.fixture["libraries"]["nightly"])
+            doc["filaments"]["OFgenPLA"] = {**identity, **ends}
+            got = pl.lookup_filament({"nightly": pl.Library(doc)}, ["nightly"], "OFgenPLA")
+            self.assertEqual(got, {"file": "nightly", **identity}, ends)
+        doc["filaments"]["OFgenPLA"] = {**identity, "nozzle_temp_min": 240, "nozzle_temp_max": 240}
+        self.assertEqual(pl.lookup_filament({"nightly": pl.Library(doc)}, ["nightly"], "OFgenPLA"),
+                         {"file": "nightly", **identity, "nozzle_temp_min": 240, "nozzle_temp_max": 240})
 
     def test_model_lookups(self):
         for case in self.fixture["cases"]["model"]:

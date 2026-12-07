@@ -2,14 +2,21 @@
 
 #include "Http.hpp"
 
+#include <boost/asio/io_context.hpp>
 #include <boost/asio/ip/address.hpp>
+#include <boost/asio/ssl/context.hpp>
 #include <boost/asio/ssl/host_name_verification.hpp>
 #include <boost/asio/ssl/verify_mode.hpp>
 
+#include <memory>
+#include <boost/beast/ssl/ssl_stream.hpp>
+#include <boost/beast/core/tcp_stream.hpp>
+#include <boost/beast/core/error.hpp>
 #include <openssl/ssl.h>
 #include <openssl/tls1.h>
 
 #include <stdexcept>
+#include <utility>
 
 namespace Slic3r {
 

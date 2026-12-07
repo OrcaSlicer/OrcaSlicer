@@ -45,6 +45,7 @@
 #include <cstdio>
 #include <exception>
 #include <slic3r/GUI/DeviceManager.hpp>
+#include <slic3r/GUI/WebRtcMediaController.hpp>
 #include <string>
 #include "slic3r/GUI/wxMediaCtrl3.h"
 #include <wx/gdicmn.h>

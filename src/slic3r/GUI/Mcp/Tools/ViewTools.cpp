@@ -798,8 +798,7 @@ void register_view_tools(CommandCatalog& catalog)
         "four switches; with a camera field, `camera_state` as `app_state.camera` gives it, and adjusted: [\"zoom\"] when "
         "the zoom was held to its limits. A Speed Dial view action runs the same code, so its camera actions turn the "
         "Design tab's camera too.",
-        object_schema({{"tab", prop("string", "Main window tab: " + tab_words + ", or another page's id (`monitor_web`, the "
-                                              "web Device page where the app shows one, or a plugin's page).")},
+        object_schema({{"tab", prop("string", "Main window tab: " + tab_words + ", or another page's id (a plugin's page).")},
                        {"canvas", enum_prop({"3d", "preview", "assemble"}, "3D view: Prepare's, the preview, or the assemble view "
                                                                            "(own gizmos; needs an object; leave it with 3d, as its "
                                                                            "Return button does).")},
