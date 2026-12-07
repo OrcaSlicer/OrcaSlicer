@@ -2248,9 +2248,12 @@ void DiffPresetDialog::create_buttons()
     m_buttons   = new wxBoxSizer(wxHORIZONTAL);
 
     auto show_in_bottom_info = [this](const wxString& ext_line, wxEvent* e = nullptr) {
-        m_bottom_info_line->SetLabel(ext_line);
-        m_bottom_info_line->Show(true);
-        Layout();
+        // ORCA call layout only when necessary because wxEVT_UPDATE_UI fires continuously
+        if(!m_bottom_info_line->IsShown() || ext_line != m_bottom_info_line->GetLabel()){
+            m_bottom_info_line->SetLabel(ext_line);
+            m_bottom_info_line->Show(true);
+            Layout();
+        }
         if (e) e->Skip();
     };
 
