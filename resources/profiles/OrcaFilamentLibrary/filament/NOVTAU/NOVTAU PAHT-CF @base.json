@@ -11,17 +11,8 @@
 	"filament_type": [
 		"PA-CF"
 	],
-	"filament_diameter": [
-		"1.75"
-	],
 	"filament_density": [
 		"1.04"
-	],
-	"filament_flow_ratio": [
-		"1"
-	],
-	"filament_max_volumetric_speed": [
-		"8"
 	],
 	"nozzle_temperature": [
 		"275"
