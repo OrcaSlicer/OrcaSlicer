@@ -204,5 +204,8 @@
 	],
 	"compatible_printers": [
 		"Bambu Lab P3C 0.8 nozzle"
+	],
+	"impact_strength_z": [
+		"88.5"
 	]
 }

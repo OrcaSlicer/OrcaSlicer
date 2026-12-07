@@ -87,5 +87,17 @@
 		"0",
 		"0",
 		"0"
+	],
+	"precise_outer_wall": "0",
+	"internal_solid_infill_pattern": "rectilinear",
+	"seam_gap": "15%",
+	"seam_slope_conditional": "1",
+	"seam_slope_inner_walls": "1",
+	"min_width_top_surface": "100%",
+	"gap_fill_target": "topbottom",
+	"internal_bridge_speed": [
+		"100%",
+		"100%",
+		"100%"
 	]
 }
