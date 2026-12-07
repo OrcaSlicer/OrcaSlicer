@@ -12148,3 +12148,30 @@ TEST_CASE("a datum plane on a face stays on it across a rollback and back", "[Ca
         CHECK(doc.features[pl].plane_face == face);
     }
 }
+
+TEST_CASE("clear() drops what the replay kept, and the rigid log does not grow", "[CadDocument][replay]")
+{
+    CadDocument doc;
+    review_box(doc, 0, 10);
+    doc.add_fillet(1.0, 0, "Fillet");
+    doc.add_transform(0, Vec3d(0, 0, 5), Vec3d(0, 0, 1), Vec3d(0, 0, 0), 0.0, false, "Move");
+    REQUIRE(doc.recompute());
+    const std::vector<CadFeature> features = doc.features;
+    doc.incremental = false;
+    REQUIRE(doc.recompute());
+    const size_t held = doc.retained_replay_states();
+    for (int i = 0; i < 3; ++i) REQUIRE(doc.recompute());
+    CHECK(doc.retained_replay_states() == held);
+    doc.incremental = true;
+
+    doc.clear();
+    CHECK(doc.retained_replay_states() == 0);
+    doc.features = features;
+    REQUIRE(doc.recompute());
+    CHECK(doc.replay_stats.restored == 0);
+
+    REQUIRE(doc.set_rollback(1));
+    doc.clear();
+    CHECK(doc.rollback_index == -1);
+    CHECK(doc.feature_warnings.empty());
+}

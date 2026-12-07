@@ -1001,6 +1001,8 @@ public:
                            Vec3d y{0,1,0}; std::string error; };
     std::vector<DatumCoordSys> resolve_datum_coordsys() const;
     void clear();
+    // How many built states the replay keeps between rebuilds (cache entries, per-feature records and logs).
+    size_t retained_replay_states() const;
     bool recompute();   // replay features -> body + display_mesh; false on error
 
     // CadRecipe serialization contract:

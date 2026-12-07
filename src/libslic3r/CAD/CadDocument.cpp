@@ -2462,6 +2462,15 @@ void CadDocument::clear()
     mate_conflicts.clear();
     bodies_before.clear();
     ++topo_generation;       // every face/edge id handed out before this is stale now
+    // What the replay kept of the old features: built shapes and their triangulations.
+    m_replay_cache.reset();
+    m_seen_by_feature.clear();
+    m_whole_bodies.clear();
+    m_pre_states.clear();
+    m_rigid_log.clear();
+    rollback_index = m_bar = -1;
+    error_feature = last_added = -1;
+    feature_warnings.clear();
     // A cleared document is a fresh start with no history.
     m_undo.clear();
     m_redo.clear();
@@ -5391,6 +5400,12 @@ void CadDocument::carry_dimensions(const CadFeature& was, CadFeature& now)
     now.expr      = std::move(expr);
 }
 
+size_t CadDocument::retained_replay_states() const
+{
+    return (m_replay_cache ? m_replay_cache->map.size() : 0) + m_seen_by_feature.size() + m_whole_bodies.size() + m_pre_states.size()
+         + m_rigid_log.size();
+}
+
 bool CadDocument::recompute()
 {
     // Where a rebuild spends its time beyond the features themselves: logged when it took 20 ms or more.
@@ -5430,6 +5445,7 @@ bool CadDocument::recompute()
     for (size_t i = 0; i < features.size() && (rollback_index < 0 || int(i) <= rollback_index); ++i)
         if (features[i].enabled && produces_body(features[i].type)) { any_solid_feature = true; break; }
     error_feature = -1;
+    m_rigid_log.clear();   // refilled by the features replayed below
     // An edit upstream may change how many bodies a feature makes (a deeper cut splits a body, a join that now fails adds one), which
     // moves every body index after it: have each feature follow the bodies it named by identity, as after a move or a delete.
     for (CadFeature& f : features)
