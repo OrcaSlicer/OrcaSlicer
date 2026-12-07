@@ -103,6 +103,8 @@ if (SLIC3R_CAD)
     target_sources(${_TEST_NAME}_tests PRIVATE test_design_sketch_tool.cpp)
     # The Design tab's commands.
     target_sources(${_TEST_NAME}_tests PRIVATE test_mcp_cad.cpp)
+    # The Design tab's Assistant.
+    target_sources(${_TEST_NAME}_tests PRIVATE test_llm_assistant.cpp)
 endif ()
 
 if (MSVC)
