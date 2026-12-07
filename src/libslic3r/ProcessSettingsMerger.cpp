@@ -23,7 +23,8 @@ bool same_option(const DynamicPrintConfig &source, const DynamicPrintConfig &tar
     return left == right || (left && right && *left == *right);
 }
 
-OptionKeys transferable_differences(const DynamicPrintConfig &source, const DynamicPrintConfig &reference, bool no_transfer_variant)
+OptionKeys transferable_differences(const DynamicPrintConfig &source, const DynamicPrintConfig &reference, bool no_transfer_variant,
+                                    bool *omitted_nozzle_options = nullptr)
 {
     const bool skip_variants = no_transfer_variant ||
         !same_option(source, reference, "print_extruder_variant") || !same_option(source, reference, "print_extruder_id");
@@ -37,11 +38,15 @@ OptionKeys transferable_differences(const DynamicPrintConfig &source, const Dyna
             return true;
         if (hash == std::string::npos)
             return false;
-        if (skip_variants && print_options_with_variant.count(name) != 0)
-            return true;
         // A transfer can replace an existing entry, but must never add a nozzle to the target.
         const auto *target_vector = dynamic_cast<const ConfigOptionVectorBase *>(reference.option(name));
-        return target_vector == nullptr || std::stoul(key.substr(hash + 1)) >= target_vector->size();
+        const bool missing_entry = target_vector == nullptr || std::stoul(key.substr(hash + 1)) >= target_vector->size();
+        if ((skip_variants || missing_entry) && print_options_with_variant.count(name) != 0) {
+            if (omitted_nozzle_options)
+                *omitted_nozzle_options = true;
+            return true;
+        }
+        return missing_entry;
     }), keys.end());
     return ProcessSettingsMerger::normalize_keys(std::move(keys));
 }
@@ -94,16 +99,17 @@ ProcessSettingsMerger::TransferableSettings ProcessSettingsMerger::transferable_
     bool no_transfer_variant)
 {
     TransferableSettings settings;
-    settings.unsaved_options = transferable_differences(edited_settings, saved_settings, no_transfer_variant);
+    settings.unsaved_options = transferable_differences(edited_settings, saved_settings, no_transfer_variant, &settings.omitted_nozzle_options);
 
     const DynamicPrintConfig *reference = target_settings ? target_settings : parent_settings;
     if (reference) {
-        const OptionKeys saved = transferable_differences(saved_settings, *reference, no_transfer_variant);
+        const OptionKeys saved = transferable_differences(saved_settings, *reference, no_transfer_variant, &settings.omitted_nozzle_options);
         std::set_difference(saved.begin(), saved.end(), settings.unsaved_options.begin(), settings.unsaved_options.end(),
                             std::back_inserter(settings.system_default_options));
     }
     if (target_settings)
-        settings.unsaved_options = intersection(settings.unsaved_options, transferable_differences(edited_settings, *target_settings, no_transfer_variant));
+        settings.unsaved_options = intersection(settings.unsaved_options, transferable_differences(edited_settings, *target_settings, no_transfer_variant,
+                                                                                                   &settings.omitted_nozzle_options));
     return settings;
 }
 

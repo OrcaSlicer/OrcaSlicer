@@ -17,6 +17,7 @@ public:
     {
         OptionKeys unsaved_options;
         OptionKeys system_default_options;
+        bool omitted_nozzle_options { false };
 
         bool empty() const { return unsaved_options.empty() && system_default_options.empty(); }
     };

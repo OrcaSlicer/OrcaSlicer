@@ -2454,6 +2454,10 @@ void DiffPresetDialog::create_info_lines()
 
     m_bottom_info_line = new wxStaticText(this, wxID_ANY, "");
     m_bottom_info_line->SetFont(font);
+    m_nozzle_transfer_warning = new wxStaticText(this, wxID_ANY,
+        _L("Switching to a printer with different extruder types or numbers will discard or reset changes to extruder or multi-nozzle-related parameters."));
+    m_nozzle_transfer_warning->Wrap(65 * em_unit());
+    m_nozzle_transfer_warning->Hide();
 }
 
 void DiffPresetDialog::create_tree()
@@ -2581,6 +2585,7 @@ void DiffPresetDialog::complete_dialog_creation()
     topSizer->Add(m_show_all_presets,   0, wxEXPAND | wxALL, border);
     topSizer->Add(m_tree,               1, wxEXPAND | wxALL, border);
     topSizer->Add(m_bottom_info_line,   0, wxEXPAND | wxALL, 2 * border);
+    topSizer->Add(m_nozzle_transfer_warning, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 2 * border);
     topSizer->Add(m_edit_sizer,         0, wxEXPAND);
 
     this->SetMinSize(wxSize(80 * em_unit(), 30 * em_unit()));
@@ -2660,6 +2665,7 @@ void DiffPresetDialog::update_bundles_from_app()
 void DiffPresetDialog::show(Preset::Type type /* = Preset::TYPE_INVALID*/)
 {
     m_process_transfer_mode = false;
+    m_nozzle_transfer_warning->Hide();
     m_save_process_btn->Hide();
     m_transfer_details_sizer->ShowItems(false);
     this->SetTitle(_L("Compare presets"));
@@ -2894,6 +2900,7 @@ void DiffPresetDialog::update_transfer_tree()
     m_tree->Clear();
     wxString bottom_info = "";
     bool show_tree = false;
+    bool show_nozzle_warning = false;
 
     const Preset *target_preset = nullptr;
     if (find_preset_combo(Preset::TYPE_PRINT) != nullptr) {
@@ -2925,6 +2932,7 @@ void DiffPresetDialog::update_transfer_tree()
             *edited_config,
             parent_config,
             &target_preset->config, m_no_transfer_variant);
+        show_nozzle_warning = transferable.omitted_nozzle_options;
 
         const std::map<wxString, std::string>& category_icon_map = wxGetApp().get_tab(Preset::TYPE_PRINT)->get_category_icon_map();
         auto get_category_icon = [&category_icon_map](const wxString& key) {
@@ -3039,13 +3047,14 @@ void DiffPresetDialog::update_transfer_tree()
     }
 
     bool tree_was_shown = m_tree->IsShown();
+    const bool warning_changed = m_nozzle_transfer_warning->Show(show_nozzle_warning);
     m_tree->Show(show_tree);
     m_edit_sizer->Show(true);
     m_use_for_transfer->Show(false);
     m_buttons->Show(true);
     update_bottom_info(bottom_info);
 
-    if (tree_was_shown == m_tree->IsShown())
+    if (tree_was_shown == m_tree->IsShown() && !warning_changed)
         Layout();
     else {
         Fit();

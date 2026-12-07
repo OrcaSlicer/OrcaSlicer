@@ -220,6 +220,7 @@ TEST_CASE("Process transfer keeps the target profile identity and printer compat
     const ProcessSettingsMerger::OptionKeys printable = {"layer_height"};
     const auto saved = ProcessSettingsMerger::transferable_settings(source, source, nullptr, &target);
     REQUIRE(saved.system_default_options == printable);
+    REQUIRE_FALSE(saved.omitted_nozzle_options);
     const auto edited = ProcessSettingsMerger::transferable_settings(target, source, nullptr, &target);
     REQUIRE(edited.unsaved_options == printable);
 
@@ -245,21 +246,44 @@ TEST_CASE("Process transfer keeps per-nozzle speeds on the corresponding extrude
     const ProcessSettingsMerger::OptionKeys second = {"outer_wall_speed#1"};
     REQUIRE(available.system_default_options == first);
     REQUIRE(available.unsaved_options == second);
+    REQUIRE_FALSE(available.omitted_nozzle_options);
     const auto selected = ProcessSettingsMerger::default_selection(available);
     const auto merged = ProcessSettingsMerger::merge_settings(saved, edited, target, selected);
     const std::vector<double> expected = {100., 140.};
     REQUIRE(merged.opt<ConfigOptionFloats>("outer_wall_speed")->values == expected);
 
     SECTION("the printer switch disallows nozzle-specific changes") {
-        REQUIRE(ProcessSettingsMerger::transferable_settings(saved, edited, nullptr, &target, true).empty());
+        const auto filtered = ProcessSettingsMerger::transferable_settings(saved, edited, nullptr, &target, true);
+        REQUIRE(filtered.empty());
+        REQUIRE(filtered.omitted_nozzle_options);
+        REQUIRE(ProcessSettingsMerger::transferable_settings(saved, saved, nullptr, &target, true).omitted_nozzle_options);
+        REQUIRE_FALSE(ProcessSettingsMerger::transferable_settings(target, target, nullptr, &target, true).omitted_nozzle_options);
         REQUIRE(ProcessSettingsMerger::merge_settings(saved, edited, target, selected, true).diff(target).empty());
     }
     SECTION("a four-entry target keeps its speeds and nozzle mapping") {
         target.opt<ConfigOptionFloats>("outer_wall_speed")->values = {50., 60., 70., 80.};
         target.opt<ConfigOptionStrings>("print_extruder_variant")->values = {"standard", "high flow", "standard", "high flow"};
         target.opt<ConfigOptionInts>("print_extruder_id")->values = {1, 1, 2, 2};
-        REQUIRE(ProcessSettingsMerger::transferable_settings(saved, edited, nullptr, &target).empty());
+        const auto filtered = ProcessSettingsMerger::transferable_settings(saved, edited, nullptr, &target);
+        REQUIRE(filtered.empty());
+        REQUIRE(filtered.omitted_nozzle_options);
         REQUIRE(ProcessSettingsMerger::merge_settings(saved, edited, target, selected).diff(target).empty());
+    }
+    SECTION("an excluded speed edit is reported alongside a transferable layer height") {
+        target.set_key_value("layer_height", new ConfigOptionFloat(0.20));
+        saved = target;
+        edited = saved;
+        edited.opt_float("layer_height") = 0.26;
+        edited.opt<ConfigOptionFloats>("outer_wall_speed")->values[0] = 140.;
+        const auto filtered = ProcessSettingsMerger::transferable_settings(saved, edited, nullptr, &target, true);
+        REQUIRE(filtered.unsaved_options == ProcessSettingsMerger::OptionKeys{"layer_height"});
+        REQUIRE(filtered.omitted_nozzle_options);
+    }
+    SECTION("the target lacks an entry for the edited speed") {
+        target.opt<ConfigOptionFloats>("outer_wall_speed")->values = {120.};
+        const auto filtered = ProcessSettingsMerger::transferable_settings(saved, edited, nullptr, &target);
+        REQUIRE(filtered.empty());
+        REQUIRE(filtered.omitted_nozzle_options);
     }
 }
 

@@ -470,6 +470,7 @@ class DiffPresetDialog : public DPIDialog, public LazyInstance<DiffPresetDialog>
     wxBoxSizer*             m_transfer_details_sizer { nullptr };
     wxStaticText*           m_top_info_line     { nullptr };
     wxStaticText*           m_bottom_info_line  { nullptr };
+    wxStaticText*           m_nozzle_transfer_warning { nullptr };
     wxStaticText*           m_transfer_project_file { nullptr };
     wxStaticText*           m_transfer_unsaved_legend { nullptr };
     LabeledCheckBox*        m_show_all_presets  { nullptr };
