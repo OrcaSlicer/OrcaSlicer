@@ -6,6 +6,8 @@
 #include <utility>
 #include "libslic3r/Polyline.hpp"
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/Polygon.hpp"
+#include "libslic3r/libslic3r.h"
 
 namespace Slic3r { class Point; }
 
@@ -49,6 +51,11 @@ protected:
 private:
     ThickPolylines cut_at_holes(ThickPolylines &&loops, const ExPolygon &region, SurfaceFillOrder fill_order) const;
 };
+
+// Orca: closed loops round a surface with one hole, outermost first, or none (docs/HLSD/concentric-ring-fill.md).
+ThickPolylines blended_ring_loops(const ExPolygon &expolygon, coord_t spacing, double resolution);
+// Orca: a sparse ring's contour, hole and the loops evenly spaced about distance apart between them, or none.
+Polygons blended_ring_offsets(const ExPolygon &region, coord_t distance, double resolution);
 
 } // namespace Slic3r
 
