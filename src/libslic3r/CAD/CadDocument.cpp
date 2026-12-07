@@ -5022,10 +5022,21 @@ void CadDocument::route_feature(std::vector<CadBody>& bodies, const CadFeature& 
         } else {
             // the folded sheet is rebuilt from the state the Unfold started from, so a cached replay needs no side data
             // (m_pre_states also holds the last recompute, which is what a card's preview works from)
-            if (f.sm_ref < 0 || f.sm_ref >= int(m_pre_states.size()) || t >= int(m_pre_states[size_t(f.sm_ref)].size()))
+            if (f.sm_ref < 0 || f.sm_ref >= int(m_pre_states.size()) || f.sm_ref >= int(features.size())
+                || features[size_t(f.sm_ref)].type != CadFeatureType::SmUnfold)
                 throw std::runtime_error(_u8L("refold: the unfold it folds back is not available"));
-            const auto un = SheetMetal::unfold(m_pre_states[size_t(f.sm_ref)][size_t(t)].shape, rule);
-            bodies[size_t(t)].shape = SheetMetal::refold(*un, bodies[size_t(t)].shape);
+            const CadFeature& unfold = features[size_t(f.sm_ref)];
+            if (!unfold.enabled)
+                throw std::runtime_error(_u8L("refold: the unfold it folds back is suppressed"));
+            const std::vector<CadBody>& before = m_pre_states[size_t(f.sm_ref)];
+            const int flat = pick_body(unfold.target_body, int(before.size()));   // the body the unfold flattened
+            const int now  = flat < 0 ? -1 : find_body(bodies, body_id_of(before, flat));
+            if (now < 0)
+                throw std::runtime_error(_u8L("refold: the body its unfold flattened is gone"));
+            if (f.target_body >= 0 && f.target_body != now)
+                throw std::runtime_error(_u8L("refold folds back the body its unfold flattened, not another one"));
+            const auto un = SheetMetal::unfold(before[size_t(flat)].shape, rule);
+            bodies[size_t(now)].shape = SheetMetal::refold(*un, bodies[size_t(now)].shape);
         }
         return;
     }

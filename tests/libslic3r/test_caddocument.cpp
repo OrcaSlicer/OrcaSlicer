@@ -12034,3 +12034,36 @@ TEST_CASE("editing a hidden feature keeps its pending re-point", "[CadDocument][
     CHECK(review_vol(doc, 0) < 20.0 * 20.0 * 10.0 - 1.0);                // B is filleted
     CHECK_THAT(review_vol(doc, 1), WithinRel(30.0 * 30.0 * 10.0, 1e-9));  // C is not
 }
+
+TEST_CASE("sheet metal: refold folds the body its unfold flattened, and needs that unfold", "[CadDocument][sheet]")
+{
+    using Catch::Matchers::WithinRel;
+    CadDocument doc;
+    doc.add_sm_base(doc.add_sketch(SketchShape::Rectangle, SketchPlane::XY(), 100, 60, 0, "A"), false, "BaseA");
+    REQUIRE(doc.recompute());
+    doc.add_sm_edge_flange({review_edge(doc.bodies[0].shape, Vec3d(0, -30, 2.5))}, 20.0, 90.0, false, "FlangeA");
+    SketchPlane far = SketchPlane::XY();
+    far.origin      = Vec3d(300, 0, 0);
+    doc.add_sm_base(doc.add_sketch(SketchShape::Rectangle, far, 120, 60, 0, "B"), false, "BaseB");
+    REQUIRE(doc.recompute());
+    doc.add_sm_edge_flange({review_edge(doc.bodies[1].shape, Vec3d(300, -30, 2.5))}, 20.0, 90.0, false, "FlangeB");
+    REQUIRE(doc.recompute());
+    const double va = review_vol(doc, 0), vb = review_vol(doc, 1);
+
+    const int un                 = doc.add_sm_unfold("Unfold");
+    doc.features[un].target_body = 0;
+    REQUIRE(doc.recompute());
+    const int re = doc.add_sm_refold(un, "Refold");
+    REQUIRE(doc.recompute());
+    CHECK_THAT(review_vol(doc, 0), WithinRel(va, 1e-3));
+    CHECK_THAT(review_vol(doc, 1), WithinRel(vb, 1e-6));
+
+    CHECK_FALSE(doc.set_feature_enabled(un, false));
+    CHECK_CONTAINS(doc.error, "unfold");
+    CHECK(doc.features[un].enabled);
+
+    // a refold told to work on another body than the one that was flattened is refused
+    CadFeature edited  = doc.features[re];
+    edited.target_body = 1;
+    CHECK_FALSE(doc.replace_feature(re, edited));
+}
