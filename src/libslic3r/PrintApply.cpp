@@ -1,3 +1,4 @@
+#include <numeric>
 #include "ClipperUtils.hpp"
 #include "IMEXHelpers.hpp"
 #include "Geometry.hpp"
@@ -1354,6 +1355,14 @@ void Print::update_shrinkage_compensation(size_t num_extruders, std::vector<int>
         set_compensation(extruders.front());
 }
 
+// Bambu Studio: two filament_nozzle_map values put the same filaments in the AMS group of a rack printer.
+static bool same_ams_grouping(const std::vector<int> &old_map, const std::vector<int> &new_map, int ams_idx)
+{
+    return old_map.size() == new_map.size() &&
+           std::equal(old_map.begin(), old_map.end(), new_map.begin(),
+                      [ams_idx](int old_nozzle, int new_nozzle) { return (old_nozzle == ams_idx) == (new_nozzle == ams_idx); });
+}
+
 Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_config, bool extruder_applied)
 {
 #ifdef _DEBUG
@@ -1430,6 +1439,14 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ", has_scarf_joint_seam:" << has_scarf_joint_seam;
     }
 
+    // Multi-diameter mode of a rack printer, as Bambu Studio (PresetBundle::update_multi_nozzle_process_values()):
+    // the process holds the 0.42 mm first layer line width in place of the wide one authored for single-diameter
+    // prints, which the nozzle ratio would carry far too wide on the large nozzles. Set here, in the config every
+    // reader takes its first layer width from, so that supports, rafts, brim, skirt and the model all follow it.
+    if (uses_multi_nozzle_initial_layer_line_width(new_full_config, multi_nozzle_diameter_mode_enabled(new_full_config)))
+        for (const char *key : {"initial_layer_line_width", "initial_layer_infill_line_width"})
+            new_full_config.set_key_value(key, new ConfigOptionFloatOrPercent(multi_nozzle_initial_layer_line_width, false));
+
     // A plate's filament maps can be longer than the filament list after a printer switch removes filaments.
     if (const auto* diameter_opt = new_full_config.option<ConfigOptionFloats>("filament_diameter"); diameter_opt && !diameter_opt->values.empty())
         for (const char* key : {"filament_map", "filament_volume_map", "filament_nozzle_map"})
@@ -1475,6 +1492,18 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
         }
         else
             print_variant_index.resize(1, 0);
+
+        if (multi_nozzle_diameter_mode_enabled(new_full_config)) {
+            // A config already projected to one variant per filament still needs row ownership.
+            // construct_full_config(..., true) may leave the single-row default self index.
+            const auto *variants = new_full_config.option<ConfigOptionStrings>("filament_extruder_variant");
+            const auto *filaments = new_full_config.option<ConfigOptionFloats>("filament_diameter");
+            auto *self_index = new_full_config.option<ConfigOptionInts>("filament_self_index", true);
+            if (variants && filaments && variants->size() == filaments->size() && self_index->size() != variants->size()) {
+                self_index->values.resize(variants->size());
+                std::iota(self_index->values.begin(), self_index->values.end(), 1);
+            }
+        }
 
         m_ori_full_print_config = new_full_config;
 
@@ -1547,6 +1576,15 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
     //BBS: add plate index
     t_config_option_keys print_diff       = print_config_diffs(m_config, new_full_config, filament_overrides, this->m_plate_index, filament_maps,
                                                                 dynamic_slot_indices.empty() ? nullptr : &dynamic_slot_indices);
+    // These are project-only, so the static PrintConfig diff cannot see a mode change.
+    if (multi_nozzle_diameter_mode_enabled(m_full_print_config) != multi_nozzle_diameter_mode_enabled(new_full_config))
+        print_diff.emplace_back("multi_nozzle_diameter_mode");
+    if (multi_nozzle_diameter_mode_enabled(new_full_config)) {
+        const auto *before = m_full_print_config.option<ConfigOptionStrings>("filament_diameter_map");
+        const auto *after = new_full_config.option<ConfigOptionStrings>("filament_diameter_map");
+        if ((before == nullptr) != (after == nullptr) || (before && after && before->values != after->values))
+            print_diff.emplace_back("filament_diameter_map");
+    }
     // Orca: filament_map_2 is engine-derived state, never a user input: the rebuild below
     // recomputes it from filament_map/filament_volume_map/the variant slots on every apply
     // (all of which are diffed and invalidation-listed on their own), and the grouping
@@ -1573,7 +1611,9 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
                 old_opt->set(new_opt);
                 m_config.filament_map = *new_opt;
             }
-            if (print_diff_set.find("filament_volume_map") != print_diff_set.end()) {
+            // In multi-diameter mode the volume map is the user's nozzle of each filament, as Bambu Studio.
+            if (print_diff_set.find("filament_volume_map") != print_diff_set.end() &&
+                !multi_nozzle_diameter_mode_enabled(new_full_config)) {
                 print_diff_set.erase("filament_volume_map");
                 full_config_diff.erase(std::remove(full_config_diff.begin(), full_config_diff.end(), "filament_volume_map"), full_config_diff.end());
                 ConfigOptionInts* old_opt = m_full_print_config.option<ConfigOptionInts>("filament_volume_map", true);
@@ -1591,11 +1631,29 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
             }
         }
         else {
-            print_diff_set.erase("extruder_ams_count");
+            // Bambu Studio: a rack printer with an AMS connected keeps the AMS group of the manual grouping in
+            // filament_nozzle_map, so a connected or removed AMS and a filament moved to the other group regroup it.
+            const auto *hotend_as_extruder = new_full_config.option<ConfigOptionBool>("handle_hotend_as_extruder");
+            const bool rack_printer   = hotend_as_extruder != nullptr && hotend_as_extruder->value;
+            const int  ams_nozzle_idx = rack_printer ? get_effective_ams_nozzle_idx(new_full_config) : -1;
+            if (!rack_printer)
+                print_diff_set.erase("extruder_ams_count");
             if (map_mode == fmmManual) {
-                // filament_nozzle_map is an engine output, not a GUI input, in manual mode
-                print_diff_set.erase("filament_nozzle_map");
-                full_config_diff.erase(std::remove(full_config_diff.begin(), full_config_diff.end(), "filament_nozzle_map"), full_config_diff.end());
+                if (ams_nozzle_idx >= 0 && print_diff_set.find("filament_nozzle_map") != print_diff_set.end()) {
+                    ConfigOptionInts *old_opt = m_full_print_config.option<ConfigOptionInts>("filament_nozzle_map", true);
+                    ConfigOptionInts *new_opt = new_full_config.option<ConfigOptionInts>("filament_nozzle_map", true);
+                    // Same groups: the engine wrote the fixed filaments back with their own nozzles.
+                    if (same_ams_grouping(m_config.filament_nozzle_map.values, new_opt->values, ams_nozzle_idx)) {
+                        print_diff_set.erase("filament_nozzle_map");
+                        full_config_diff.erase(std::remove(full_config_diff.begin(), full_config_diff.end(), "filament_nozzle_map"), full_config_diff.end());
+                        old_opt->set(new_opt);
+                        m_config.filament_nozzle_map = *new_opt;
+                    }
+                } else {
+                    // filament_nozzle_map is an engine output, not a GUI input, in manual mode
+                    print_diff_set.erase("filament_nozzle_map");
+                    full_config_diff.erase(std::remove(full_config_diff.begin(), full_config_diff.end(), "filament_nozzle_map"), full_config_diff.end());
+                }
             }
             std::vector<int> old_filament_map = m_config.filament_map.values;
             std::vector<int> new_filament_map = new_full_config.option<ConfigOptionInts>("filament_map", true)->values;
@@ -2331,6 +2389,17 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
         update_filament_self_index_cache();
     }
 
+    // Multi-diameter mode, as Bambu Studio: a plate printing with one nozzle diameter only is sliced at that
+    // nozzle's band height instead of on the fine grid. Whether it does follows the filaments in use (paint, parts,
+    // support), so it is resolved on every apply; a change puts every object on a different layer stack.
+    if (const double single_nozzle = this->resolve_single_diameter_layering_nozzle();
+        std::abs(single_nozzle - m_single_diameter_layering_nozzle) > EPSILON) {
+        // Invalidating first stops the background slicing, which reads the value.
+        for (PrintObject *object : m_objects)
+            update_apply_status(object->invalidate_all_steps());
+        update_apply_status(this->invalidate_all_steps());
+        m_single_diameter_layering_nozzle = single_nozzle;
+    }
     // Update SlicingParameters for each object where the SlicingParameters is not valid.
     // If it is not valid, then it is ensured that PrintObject.m_slicing_params is not in use
     // (posSlicing and posSupportMaterial was invalidated).

@@ -585,7 +585,8 @@ std::vector<PerExtruderAdjustments> CoolingBuffer::parse_layer_gcode(const std::
             if (! layer_had_extrusion && boost::contains(sline, ";_EXTRUDE_SET_SPEED")) {
                 layer_had_extrusion = true;
                 // Rack printers follow Bambu Studio 2.9.2, which times the whole layer: the prime tower and the travels
-                // of a hotend swap at the start of a layer count towards its minimum layer time.
+                // of a hotend swap at the start of a layer count towards its minimum layer time. In multi-diameter
+                // mode every layer of a nozzle starts with such a swap.
                 if (changed_filament && ! m_config.handle_hotend_as_extruder.value) {
                     m_timed_from  = line.line_start;
                     m_timer_setup = this->timer_setup(current_extruder, current_pos);

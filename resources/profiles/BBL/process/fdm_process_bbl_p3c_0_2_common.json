@@ -3,6 +3,7 @@
 	"name": "fdm_process_bbl_p3c_0_2_common",
 	"from": "system",
 	"instantiation": "false",
+	"prime_tower_acceleration": "0",
 	"include": [
 		"fdm_process_bbl_p3c_common"
 	],

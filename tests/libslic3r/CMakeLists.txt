@@ -31,6 +31,7 @@ add_executable(${_TEST_NAME}_tests
     test_clipper_utils.cpp
     test_cut_connectors.cpp
     test_cut.cpp
+    test_multi_diameter.cpp
     test_config.cpp
     test_config_variant_expansion.cpp
     test_locales_utils.cpp
@@ -71,6 +72,7 @@ add_executable(${_TEST_NAME}_tests
     test_mutable_polygon.cpp
     test_mutable_priority_queue.cpp
     test_minimum_spanning_tree.cpp
+    test_nozzle_inventory.cpp
     test_nozzle_volume_type.cpp
     test_obj.cpp
     test_painted_modifier.cpp
