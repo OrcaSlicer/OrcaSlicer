@@ -56,6 +56,10 @@ class OG_CustomCtrl :public wxPanel
     wxSize  m_bmp_blinking_sz;
 
     ScalableBitmap m_bmp_multi_extruder; // ORCA multi extruder icon drawn on left margin for variant options
+    // Favorite settings: the star drawn on the left margin of a row that can be starred, filled when
+    // the row is starred, outlined while a row that is not starred is hovered.
+    ScalableBitmap m_bmp_star;
+    ScalableBitmap m_bmp_star_outline;
 
     int     m_max_win_width{0};
 
@@ -69,6 +73,7 @@ class OG_CustomCtrl :public wxPanel
         bool draw_mode_bitmap       { true };
         bool is_visible             { true };
         bool is_focused             { false };
+        bool is_hovered             { false }; // the mouse is anywhere over the row, which shows its star
 
         CtrlLine(   wxCoord         height,
                     OG_CustomCtrl*  ctrl,
@@ -96,6 +101,8 @@ class OG_CustomCtrl :public wxPanel
         std::vector<wxRect> rects_undo_to_sys_icon;
         std::vector<wxRect> rects_edit_icon;
         wxRect              rect_label;
+        wxRect              rect_line; // the whole row, to tell which row is hovered
+        wxRect              rect_star; // empty when no star is drawn
     };
 
     std::vector<CtrlLine> ctrl_lines;

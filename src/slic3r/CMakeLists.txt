@@ -265,6 +265,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/ExtraRenderers.hpp
     GUI/ExtrusionCalibration.cpp
     GUI/ExtrusionCalibration.hpp
+    GUI/FavoriteSettings.cpp
+    GUI/FavoriteSettings.hpp
     GUI/Field.cpp
     GUI/Field.hpp
     GUI/FileArchiveDialog.cpp
