@@ -2346,7 +2346,8 @@ void DiffPresetDialog::complete_dialog_creation()
     topSizer->Add(m_bottom_info_line,   0, wxEXPAND | wxLEFT | wxTOP | wxRIGHT, DIFF_DIALOG_FRAME_MARGIN);
     topSizer->Add(m_edit_sizer,         0, wxEXPAND);
 
-    this->SetMinSize(wxSize(DIFF_DIALOG_COMBO_WIDTH * 2 * em_unit() + DIFF_DIALOG_FRAME_MARGIN * 2 + DIFF_DIALOG_EQUAL_BTN_WIDTH, -1));
+    int em = em_unit();
+    this->SetMinSize(wxSize(DIFF_DIALOG_COMBO_WIDTH * 2 * em + DIFF_DIALOG_FRAME_MARGIN * 2 + DIFF_DIALOG_EQUAL_BTN_WIDTH, 20 * em));
     this->SetSizer(topSizer);
     topSizer->SetSizeHints(this);
     wxGetApp().UpdateDlgDarkUI(this);
@@ -2607,7 +2608,7 @@ void DiffPresetDialog::on_dpi_changed(const wxRect&)
 {
     int em = em_unit();
 
-    this->SetMinSize(wxSize(DIFF_DIALOG_COMBO_WIDTH * 2 * em + DIFF_DIALOG_FRAME_MARGIN * 2 + DIFF_DIALOG_EQUAL_BTN_WIDTH, -1));
+    this->SetMinSize(wxSize(DIFF_DIALOG_COMBO_WIDTH * 2 * em + DIFF_DIALOG_FRAME_MARGIN * 2 + DIFF_DIALOG_EQUAL_BTN_WIDTH, 20 * em));
 
     for (auto preset_combos : m_preset_combos) {
         preset_combos.presets_left->msw_rescale();
