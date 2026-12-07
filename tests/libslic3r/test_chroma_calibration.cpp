@@ -86,7 +86,9 @@ std::vector<uint8_t> photograph(const ChromaCalibrationSetup &setup, const std::
     REQUIRE(chroma_homography_invert(to_photo, to_wedge));
 
     std::mt19937                     rng(seed);
-    std::normal_distribution<double> noise(0., camera.noise_codes);
+    // A unit normal scaled by hand: normal_distribution requires a positive deviation, and a camera
+    // without noise has none.
+    std::normal_distribution<double> noise(0., 1.);
     std::uniform_real_distribution<double> uniform(0., 1.);
 
     const ColorRGB       white = setup.white_color;
@@ -106,7 +108,7 @@ std::vector<uint8_t> photograph(const ChromaCalibrationSetup &setup, const std::
                 lin = { srgb_to_linear(white.r()), srgb_to_linear(white.g()), srgb_to_linear(white.b()) };
             }
             for (size_t c = 0; c < 3; ++c) {
-                const double code = glint ? 255. : 255. * linear_to_srgb(lin[c] * camera.gain[c]) + noise(rng);
+                const double code = glint ? 255. : 255. * linear_to_srgb(lin[c] * camera.gain[c]) + camera.noise_codes * noise(rng);
                 rgb[(size_t(y) * size_t(PHOTO_W) + size_t(x)) * 3 + c] = uint8_t(std::clamp(std::lround(code), 0L, 255L));
             }
         }
