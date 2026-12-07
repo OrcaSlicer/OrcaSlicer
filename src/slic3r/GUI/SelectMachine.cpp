@@ -3608,6 +3608,19 @@ void SelectMachineDialog::on_send_print()
     assert(obj_->get_dev_id() == m_printer_last_select);
     if (obj_ == nullptr) { return; }
 
+    auto* network_agent = wxGetApp().getAgent();
+    const auto printer_agent = network_agent ? network_agent->get_printer_agent() : nullptr;
+    const bool supports_directories = m_print_type == PrintFromType::FROM_NORMAL && printer_agent && printer_agent->supports_upload_directories();
+    std::string upload_name = m_current_project_name.utf8_string();
+    std::string upload_directory;
+    if (m_print_type == PrintFromType::FROM_NORMAL && !split_upload_path(upload_name, upload_directory,
+            supports_directories && obj_->is_lan_mode_printer())) {
+        MessageDialog dialog(this, _L("Invalid upload path. Use a relative directory and a file name."), "", wxICON_WARNING | wxOK);
+        dialog.ShowModal();
+        Enable_Send_Button(true);
+        return;
+    }
+
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ", print_job: for send task, current printer id =  " << m_printer_last_select << std::endl;
     show_status(PrintDialogStatus::PrintStatusSending);
 
@@ -3676,7 +3689,7 @@ void SelectMachineDialog::on_send_print()
 
     m_print_job = std::make_shared<PrintJob>(m_printer_last_select);
     m_print_job->m_dev_ip = obj_->get_dev_ip();
-    m_print_job->m_ftp_folder = obj_->get_ftp_folder();
+    m_print_job->m_ftp_folder = supports_directories && obj_->is_lan_mode_printer() ? upload_directory : obj_->get_ftp_folder();
     m_print_job->m_access_code = obj_->get_access_code();
 #if !BBL_RELEASE_TO_PUBLIC
     m_print_job->m_local_use_ssl_for_ftp = wxGetApp().app_config->get("enable_ssl_for_ftp") == "true" ? true : false;
@@ -3691,7 +3704,7 @@ void SelectMachineDialog::on_send_print()
     if (m_print_type == PrintFromType::FROM_NORMAL) {
         BOOST_LOG_TRIVIAL(info) << "print_job: m_print_type = from_normal";
         m_print_job->m_print_type = "from_normal";
-        m_print_job->set_project_name(m_current_project_name.utf8_string());
+        m_print_job->set_project_name(upload_name);
     }
     else if(m_print_type == PrintFromType::FROM_SDCARD_VIEW){
         BOOST_LOG_TRIVIAL(info) << "print_job: m_print_type = from_sdcard_view";
@@ -4140,11 +4153,15 @@ void SelectMachineDialog::on_rename_enter()
             temp += t;
         }
     }
-    new_file_name         = temp;
+    if (new_file_name.find('/') == wxString::npos)
+        new_file_name = temp;
     auto     m_valid_type = Valid;
     wxString info_line;
 
-    const char* unusable_symbols = "<>[]:/\\|?*\"";
+    auto* agent = wxGetApp().getAgent();
+    const auto printer_agent = agent ? agent->get_printer_agent() : nullptr;
+    const bool supports_directories = m_print_type == PrintFromType::FROM_NORMAL && printer_agent && printer_agent->supports_upload_directories();
+    const char* unusable_symbols = supports_directories ? "<>[]:\\|?*\"" : "<>[]:/\\|?*\"";
 
     const std::string unusable_suffix = PresetCollection::get_suffix_modified(); //"(modified)";
     for (size_t i = 0; i < std::strlen(unusable_symbols); i++) {
@@ -4153,6 +4170,13 @@ void SelectMachineDialog::on_rename_enter()
             m_valid_type = NoValid;
             break;
         }
+    }
+
+    std::string name = new_file_name.utf8_string();
+    std::string directory;
+    if (m_valid_type == Valid && !split_upload_path(name, directory, supports_directories)) {
+        info_line = _L("Invalid upload path. Use a relative directory and a file name.");
+        m_valid_type = NoValid;
     }
 
     if (m_valid_type == Valid && new_file_name.find(unusable_suffix) != std::string::npos) {

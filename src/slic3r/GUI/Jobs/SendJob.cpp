@@ -217,6 +217,7 @@ void SendJob::process(Ctl &ctl)
 
     params.dev_id               = m_dev_id;
     params.project_name         = m_project_name + ".gcode.3mf";
+    params.ftp_folder           = m_ftp_folder;
     params.preset_name          = wxGetApp().preset_bundle->prints.get_selected_preset_name();
 
     if (wxGetApp().plater()->using_exported_file())

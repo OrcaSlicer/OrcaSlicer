@@ -487,7 +487,9 @@ int MoonrakerPrinterAgent::start_send_gcode_to_sdcard(PrintParams      params,
     }
 
     // Upload only, don't start print
-    if (!upload_gcode(file.path(), file.upload_name(params.project_name), device_info.base_url, device_info.api_key, update_fn, cancel_fn)) {
+    const std::string directory = supports_upload_directories() ? params.ftp_folder : std::string{};
+    if (!upload_gcode(file.path(), file.upload_name(params.project_name), directory,
+                      device_info.base_url, device_info.api_key, update_fn, cancel_fn)) {
         return BAMBU_NETWORK_ERR_PRINT_SG_UPLOAD_FTP_FAILED;
     }
 
@@ -525,11 +527,12 @@ int MoonrakerPrinterAgent::start_local_print(PrintParams params, OnUpdateStatusF
     }
 
     const std::string upload_filename = file.upload_name(params.project_name);
+    const std::string directory = supports_upload_directories() ? params.ftp_folder : std::string{};
 
     // Upload file
     if (update_fn)
         update_fn(PrintingStageUpload, 0, _u8L("Uploading G-code..."));
-    if (!upload_gcode(file.path(), upload_filename, device_info.base_url, device_info.api_key, update_fn, cancel_fn)) {
+    if (!upload_gcode(file.path(), upload_filename, directory, device_info.base_url, device_info.api_key, update_fn, cancel_fn)) {
         return BAMBU_NETWORK_ERR_PRINT_LP_UPLOAD_FTP_FAILED;
     }
 
@@ -540,7 +543,8 @@ int MoonrakerPrinterAgent::start_local_print(PrintParams params, OnUpdateStatusF
 
     if (update_fn)
         update_fn(PrintingStageSending, 0, _u8L("Starting print..."));
-    if (!print_uploaded_file(params, upload_filename)) {
+    const std::string remote_path = directory.empty() ? upload_filename : directory + '/' + upload_filename;
+    if (!print_uploaded_file(params, remote_path)) {
         return BAMBU_NETWORK_ERR_PRINT_LP_PUBLISH_MSG_FAILED;
     }
 
@@ -2387,6 +2391,7 @@ void MoonrakerPrinterAgent::dispatch_message(const std::string& dev_id, const st
 
 bool MoonrakerPrinterAgent::upload_gcode(const std::string& local_path,
                                          const std::string& filename,
+                                         const std::string& directory,
                                          const std::string& base_url,
                                          const std::string& api_key,
                                          OnUpdateStatusFn   update_fn,
@@ -2408,6 +2413,11 @@ bool MoonrakerPrinterAgent::upload_gcode(const std::string& local_path,
         return false;
     }
 
+    if (!valid_upload_directory(directory)) {
+        BOOST_LOG_TRIVIAL(error) << "MoonrakerPrinterAgent: Invalid upload directory";
+        return false;
+    }
+
     // Sanitize filename to prevent path traversal attacks
     std::string safe_filename = sanitize_filename(filename);
 
@@ -2419,14 +2429,24 @@ bool MoonrakerPrinterAgent::upload_gcode(const std::string& local_path,
     if (!api_key.empty()) {
         http.header("X-Api-Key", api_key);
     }
+    if (!directory.empty())
+        http.form_add("path", directory);
     http.form_add("root", "gcodes") // Upload to gcodes directory
         .form_add("print", "false") // Don't auto-start print
         .form_add_file("file", source_path.string(), safe_filename)
         .timeout_connect(5)
         .timeout_max(300) // 5 minutes for large files
         .on_complete([&](std::string body, unsigned status) {
-            (void) body;
             (void) status;
+            // Do not start a possibly older file in the requested directory if the server ignored it.
+            if (!directory.empty()) {
+                const auto response = nlohmann::json::parse(body, nullptr, false);
+                if (!response.contains("item") || !response["item"].contains("path") ||
+                    response["item"]["path"] != directory + '/' + safe_filename) {
+                    http_error = "Server did not confirm the requested upload path";
+                    result = false;
+                }
+            }
         })
         .on_error([&](std::string body, std::string err, unsigned status) {
             BOOST_LOG_TRIVIAL(error) << "MoonrakerPrinterAgent: Upload error: " << err << " HTTP " << status;

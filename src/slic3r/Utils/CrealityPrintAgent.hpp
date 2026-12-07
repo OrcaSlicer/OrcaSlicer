@@ -41,6 +41,8 @@ public:
 
     static AgentInfo get_agent_info_static();
     AgentInfo        get_agent_info() override { return get_agent_info_static(); }
+    // Creality's upload protocol does not support Moonraker's directory field on all models.
+    bool supports_upload_directories() const override { return false; }
 
     bool fetch_filament_info(std::string dev_id, FilamentSyncMode sync_mode = FilamentSyncMode::pull) override;
 
