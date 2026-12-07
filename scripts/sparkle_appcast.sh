@@ -170,9 +170,11 @@ item_count() {
 }
 
 # --maximum-versions 0 keeps every version in the feed; --maximum-deltas 0
-# disables deltas, which this feed does not publish.
+# disables deltas, which this feed does not publish. --embed-release-notes puts
+# the notes found beside an archive into the item itself, so the feed stays one
+# file and Sparkle never fetches a second URL.
 args=(--ed-key-file "$key_file" --download-url-prefix "$url_prefix"
-      --maximum-versions 0 --maximum-deltas 0 -o "$output")
+      --maximum-versions 0 --maximum-deltas 0 --embed-release-notes -o "$output")
 [[ -z $channel ]] || args+=(--channel "$channel")
 
 items_before=$(item_count "$output")

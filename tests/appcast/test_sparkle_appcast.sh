@@ -126,6 +126,12 @@ make_dmg OrcaSlicer_B 20260102000000 "$feed_url" "$public_key"
 cp "$work/OrcaSlicer_A.dmg" "$work/older/"
 cp "$work/OrcaSlicer_A.dmg" "$work/OrcaSlicer_B.dmg" "$work/newer/"
 
+# generate_appcast reads the notes of an archive from a file named after it:
+# OrcaSlicer_B.dmg takes OrcaSlicer_B.html. A fragment without DOCTYPE or body
+# tags is embedded in the item, which is what Sparkle shows in its window.
+notes_marker="appcast-notes-marker"
+printf '<p>%s</p>\n' "$notes_marker" >"$work/newer/OrcaSlicer_B.html"
+
 feed="$work/appcast.xml"
 if "$BASH" "$generator" "$work/newer" "$download_prefix" "$feed" "$private_key" >"$work/gen.log" 2>&1; then
     pass "the generator writes a feed"
@@ -153,6 +159,14 @@ if grep -q "url=\"$download_prefix/OrcaSlicer_B.dmg\"" "$feed"; then
     pass "the enclosure joins the prefix and the image name"
 else
     fail "no enclosure at $download_prefix/OrcaSlicer_B.dmg"
+fi
+
+# The changelog is the reason the notes file is written beside the DMG: an item
+# without it leaves Sparkle's window empty.
+if grep -q "$notes_marker" "$feed"; then
+    pass "the notes beside the image are in the item"
+else
+    fail "no item carries the release notes of OrcaSlicer_B.html"
 fi
 
 # --channel tags a new entry, which is how Pre-Release finds its builds in the

@@ -89,6 +89,25 @@ jobs:
             --pattern "$ASSET" --dir dmgs
           find dmgs -maxdepth 1 -name '*.dmg' -print
 
+      # Sparkle shows the notes generate_appcast finds beside an archive, named
+      # after it: OrcaSlicer_Mac_universal_x.dmg reads OrcaSlicer_Mac_universal_x.html.
+      # The release body is rendered by GitHub, which gives the same markdown to
+      # HTML conversion the Windows update dialog applies to the same text.
+      - name: Write the release notes beside the DMG
+        run: |
+          set -euo pipefail
+          dmg=$(find dmgs -maxdepth 1 -name '*.dmg' -print -quit)
+          [ -n "$dmg" ] || { echo "::error::No DMG was downloaded for $RELEASE_TAG."; exit 1; }
+          notes="${dmg%.dmg}.html"
+          body=$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json body --jq '.body')
+          if [ -z "$body" ]; then
+            echo "::error::Release $RELEASE_TAG has no notes to show in the updater."
+            exit 1
+          fi
+          gh api --method POST /markdown -f text="$body" -f mode=gfm > "$notes"
+          [ -s "$notes" ] || { echo "::error::Could not render the release notes of $RELEASE_TAG."; exit 1; }
+          echo "Wrote $notes"
+
       # generate_appcast reads the existing feed from the output path, so the
       # live feed is downloaded there. That is what makes the feed gain
       # entries instead of replacing them. A missing feed is expected before the

@@ -319,7 +319,9 @@ helper.
 What OrcaSlicer still owes Sparkle is the appcast: it is generated in CI from the
 release's DMG, signed with the EdDSA key, and uploaded to the updater worker's
 Cloudflare KV (`APPCAST_KV`), which serves it at
-`https://check-version.orcaslicer.com/appcast.xml`. A release that
+`https://check-version.orcaslicer.com/appcast.xml`. The release body is written
+beside the DMG, named after it, and the generator embeds it as the item's notes, so
+Sparkle's window shows the changelog. A release that
 skipped that step ships a build that never sees an update, which is the one failure
 mode this design adds and the one the publish workflow must not miss.
 
