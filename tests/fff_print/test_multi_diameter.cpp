@@ -513,10 +513,13 @@ TEST_CASE("Multi diameter bands fill the whole part once", "[MultiDiameter]")
         const double volume = extruded[filament] * filament_area / print.config().filament_flow_ratio.get_at(filament);
         // A solid cube: a band left out or extruded twice is 2 % (0.4 nozzle) to 3 % (0.6 nozzle) of the part,
         // which leaves this window either way.
-        // Measured 0.981 to 0.991 of the cube: the rounded corners of the walls are not filled.
+        // Measured 0.997 (0.6 nozzle) to 1.005 (0.4 nozzle) of the cube. With the Bambu Studio preset values
+        // (precise_outer_wall off, 15 % top/bottom infill overlap) the solid infill overlaps the walls, so a solid
+        // layer holds slightly more than its geometric volume. Bambu Studio 2.9.2 does the same: its solid
+        // layers of this part extrude 0.6 % more than these (5.89 mm against 5.855 mm of filament a layer).
         const double ratio = volume / (size * size * size);
-        CHECK(ratio > 0.975);
-        CHECK(ratio < 1.);
+        CHECK(ratio > 0.99);
+        CHECK(ratio < 1.015);
         // The last extrusion of each part is laid at the top of the part.
         CHECK_THAT(top_z[filament], Catch::Matchers::WithinAbs(size, 0.1 + 1e-6));
     }

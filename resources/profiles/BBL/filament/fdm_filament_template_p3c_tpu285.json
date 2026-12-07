@@ -141,5 +141,8 @@
 	],
 	"filament_end_gcode": [
 		"; filament end gcode \n"
+	],
+	"min_temperature_when_ec": [
+		"0"
 	]
 }

@@ -1767,7 +1767,10 @@ static FilamentGroupContext build_filament_group_context(
 
     context.speed_info.group_with_time     = cfg_bool(print_config, "group_algo_with_time", false);
     context.speed_info.filament_change_time = print_config.machine_load_filament_time + print_config.machine_unload_filament_time;
-    context.speed_info.extruder_change_time = cfg_float(print_config, "machine_switch_extruder_time", 0.0);
+    // "machine_switch_extruder_time" is renamed to "machine_tool_change_time" on load, so the old name always read 0.
+    // Rack printers get the time of a hotend swap, as Bambu Studio; other printers keep the 0 they always had.
+    context.speed_info.extruder_change_time = print_config.handle_hotend_as_extruder.value ?
+        float(print_config.machine_tool_change_time.value) : cfg_float(print_config, "machine_switch_extruder_time", 0.0);
     {
         double load_time   = print_config.machine_load_filament_time;
         double unload_time = print_config.machine_unload_filament_time;

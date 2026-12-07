@@ -202,5 +202,9 @@
 	],
 	"compatible_printers": [
 		"Bambu Lab P3C 0.4 nozzle"
+	],
+	"filament_long_retractions_when_cut": [
+		"0",
+		"0"
 	]
 }

@@ -89,5 +89,6 @@
 	"compatible_printers": [
 		"Bambu Lab P3C 0.6 nozzle"
 	],
-	"enable_arc_fitting": "disabled"
+	"enable_arc_fitting": "disabled",
+	"top_bottom_infill_wall_overlap": "15%"
 }
