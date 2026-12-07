@@ -35,6 +35,11 @@ ATLAS = os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir, os.p
 CANVAS = {"name": "OrcaSceneCanvas"}
 # A wx button's label, where the same tool's ImGui item is named otherwise.
 IMGUI_NAMES = {"Fix point (anchor in place)": "Fix point", "Commit to Plate — send the solid to Prepare": "Commit to Plate"}
+# Commands of PR A that the interface gave a menu item (the Design table's entry): a call to one with no arguments opens its
+# card now, where it ran the command, and was refused for what it lacks, when it had none.
+HAD_NO_MENU_ITEM = {"sketch_split", "sketch_curve_3d", "design_sheet_rule", "design_show_dimensions",
+                    "sketch_show_dimension_names", "sketch_set_grid_snap", "solid_sheet_base", "solid_sheet_flange",
+                    "solid_sheet_contour", "solid_sheet_hem", "solid_sheet_unfold", "solid_sheet_refold"}
 NEW_DESIGN = "New Design — clear the feature tree"
 
 # The Design view's switches as a new data folder and a newly started app have them, under view_set's names: the
@@ -294,6 +299,25 @@ def _rect_dist(q, rect):
     return math.hypot(max(x - q[0], 0.0, q[0] - (x + w)), max(y - q[1], 0.0, q[1] - (y + h)))
 
 
+def _bare_call_stays_a_command():
+    """What a test written for PR A means by calling one of HAD_NO_MENU_ITEM with no arguments is the command, which silent
+    asks for: it is then the command's own argument check that answers, as before the entry had a menu item. Every test
+    that drives the Design tab through this module (and calls through tool_call) gets it."""
+    ask = orca_mcp.OrcaMcp.call
+    if getattr(ask, "bare_call_stays_a_command", False):
+        return
+
+    def call(self, tool, /, _timeout=None, **args):
+        if tool == "tool_call" and args.get("tool") in HAD_NO_MENU_ITEM and not args.get("args"):
+            args = {**args, "args": {"silent": True}}
+        return ask(self, tool, _timeout=_timeout, **args)
+    call.bare_call_stays_a_command = True
+    orca_mcp.OrcaMcp.call = call
+
+
+_bare_call_stays_a_command()
+
+
 class CadGui:
     """The Design tab of the app `client` (an orca_mcp.OrcaMcp) talks to, driven through its UI.
 
@@ -305,12 +329,30 @@ class CadGui:
         # The checks compute with the design's numbers (a sketch's corners square to 1e-9), so they read them whole.
         client.exact_numbers = True
         self.client = client
+        self._ask_imgui_rows()
         self.failures = 0
         self.safe = None   # (x0, x1, y0, y1) mm: the plane region the calibration probes covered
         self._H = None     # plane -> canvas pixel
         self._size = None  # (w, h) of the canvas _H maps onto
         self.gl_per_px = 1.0  # the canvas's GL pixels per click pixel, from reset_view()'s camera_state
         self._maps = {}  # _view_key() -> (_H, safe) fitted on that view
+
+    def _ask_imgui_rows(self):
+        """The Feature tree is ImGui rows, where a test's widget_click names a wx list row ({"row": name}, with a right
+        click's popup_item or an icon's "column"): the call that finds no such list goes to the ImGui row of that name,
+        or to its icon of that tooltip, so the tests ask as they always did."""
+        ask = self.client.call
+
+        def call(tool, /, _timeout=None, **args):
+            try:
+                return ask(tool, _timeout=_timeout, **args)
+            except orca_mcp.McpError as e:
+                target = args.get("target")
+                if tool != "widget_click" or "No shown list" not in str(e) or not isinstance(target, dict) or "row" not in target:
+                    raise
+            name = f"{target['row']} / {target['column']}" if "column" in target else target["row"]
+            return self._imgui_click(name, **{k: v for k, v in args.items() if k != "target"})
+        self.client.call = call
 
     # ------------------------------------------------------------ results
 
@@ -491,7 +533,15 @@ class CadGui:
 
     def value_field(self):
         """The Design canvas's open value field, or None."""
-        ws = self.widgets()
+        field = self._value_field_in(self.widgets())
+        if field is not None:
+            return field
+        # A sketch of hundreds of entities has a sidebar row, with its icons, for each, so widgets() leaves the ImGui items
+        # out to fit. The canvas lists its own windows first: the field's is among the first nodes, so read those.
+        _, texts = self.client.call_with_text("widget_list", max_nodes=80, include_web=False, include_menus=False)
+        return self._value_field_in(parse_widgets(texts[0] if texts else ""))
+
+    def _value_field_in(self, ws):
         canvas = ws.index(self._canvas(ws))
 
         def inside(i):

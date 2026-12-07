@@ -786,6 +786,34 @@ bool DesignSketchTool::redo_last_entity()
     return true;
 }
 
+// Whether the state `s` is the sketch less the entities (and what refers to them) that the step undone added: the same
+// entity types, the same constraints, feature groups and quotes up to what the added ones brought.
+bool DesignSketchTool::only_appended_since(const SketchSnap& s) const
+{
+    const size_t n = s.entities.size();
+    if (n >= m_entities.size() || s.constraints.size() > m_constraints.size() || s.features.size() > m_features.size() ||
+        s.dimensions.size() > m_dimensions.size() || s.dim_exprs != m_dim_exprs)
+        return false;
+    for (size_t i = 0; i < n; ++i)
+        if (s.entities[i].type != m_entities[i].type || s.entities[i].construction != m_entities[i].construction) return false;
+    const auto same = [](const SketchEntityConstraintDef& a, const SketchEntityConstraintDef& b) {
+        return a.type == b.type && a.ea == b.ea && a.eb == b.eb && a.ec == b.ec && a.ra == b.ra && a.rb == b.rb && a.rc == b.rc &&
+               a.value == b.value;
+    };
+    for (size_t i = 0; i < s.constraints.size(); ++i)
+        if (!same(s.constraints[i], m_constraints[i])) return false;
+    for (size_t i = 0; i < s.features.size(); ++i)
+        if (s.features[i].kind != m_features[i].kind || s.features[i].begin != m_features[i].begin || s.features[i].end != m_features[i].end) return false;
+    // What the step added all belongs to the entities it added: a constraint or quote on the survivors alone would stay.
+    for (size_t i = s.constraints.size(); i < m_constraints.size(); ++i) {
+        const SketchEntityConstraintDef& c = m_constraints[i];
+        if (c.ea < int(n) && c.eb < int(n) && c.ec < int(n)) return false;
+    }
+    for (size_t i = s.dimensions.size(); i < m_dimensions.size(); ++i)
+        if (m_dimensions[i].ea < int(n) && m_dimensions[i].eb < int(n)) return false;
+    return true;
+}
+
 bool DesignSketchTool::undo_last_entity()
 {
     if (!m_active) return false;
@@ -794,6 +822,18 @@ bool DesignSketchTool::undo_last_entity()
     SketchSnap s = std::move(m_undo_hist.back());
     m_undo_hist.pop_back();
     SketchSnap redo = std::move(m_undo_cur);
+    if (only_appended_since(s)) {
+        // The step only drew: take what it drew away as Delete does and solve what is left, so the survivors stay where
+        // the solves while drawing put them, instead of going back to where they were before the last shape pulled on them.
+        m_selection.clear();
+        for (size_t i = s.entities.size(); i < m_entities.size(); ++i) m_selection.push_back(int(i));
+        delete_selected();
+        if (on_constraints_changed) on_constraints_changed();
+        m_sketch_redo.push_back(std::move(redo));
+        m_undo_cur = capture_snap();
+        m_undo_fp  = snap_fingerprint();
+        return true;
+    }
     restore_snap(s);
     m_sketch_redo.push_back(std::move(redo));
     m_undo_cur = std::move(s);
@@ -3363,17 +3403,6 @@ Vec2d DesignSketchTool::snap_dir(const Vec2d& anchor, const Vec2d& raw, bool& lo
     const double r = d.norm();
     if (r < 1e-9) return raw;
 
-    // Parallel / perpendicular to a line already in the sketch wins over the fixed-angle table: the relation is
-    // the point of drawing near it, and infer_relations then pins it as a constraint on commit.
-    // Measured on the cursor BEFORE the grid rounded it: a coarse grid would otherwise push the direction out of range.
-    const DirectionGuide g = infer_direction_guide(m_entities, anchor, m_grid_snap ? m_pre_grid : raw, 4.0 * M_PI / 180.0);
-    if (g.kind != DirectionGuide::Kind::None) {
-        locked = true;
-        m_guide_ent = g.entity;
-        m_guide_kind = g.kind == DirectionGuide::Kind::Parallel ? 1 : 2;
-        return anchor + (m_grid_snap ? (m_pre_grid - anchor).norm() : r) * g.dir;
-    }
-
     const double tol_deg = 5.0;                 // inference half-window
     double ang = std::atan2(d.y(), d.x()) * 180.0 / M_PI;  // (-180,180]
     if (ang < 0.0) ang += 360.0;                            // [0,360)
@@ -3389,6 +3418,20 @@ Vec2d DesignSketchTool::snap_dir(const Vec2d& anchor, const Vec2d& raw, bool& lo
             if (diff < best_diff) { best_diff = diff; best_cand = cand; }
         }
     }
+    const bool on_axis = best_diff <= tol_deg && std::fmod(best_cand, 90.0) == 0.0;
+
+    // Parallel / perpendicular to a line already in the sketch wins over the 30 / 45 / 60 degree table: the relation is
+    // the point of drawing near it, and infer_relations then pins it as a constraint on commit. It does not win over
+    // horizontal or vertical: a line drawn near an axis is held on it, not made parallel to a slanted line far away.
+    // Measured on the cursor BEFORE the grid rounded it: a coarse grid would otherwise push the direction out of range.
+    const DirectionGuide g = on_axis ? DirectionGuide{} : infer_direction_guide(m_entities, anchor, m_grid_snap ? m_pre_grid : raw, 4.0 * M_PI / 180.0);
+    if (g.kind != DirectionGuide::Kind::None) {
+        locked = true;
+        m_guide_ent = g.entity;
+        m_guide_kind = g.kind == DirectionGuide::Kind::Parallel ? 1 : 2;
+        return anchor + (m_grid_snap ? (m_pre_grid - anchor).norm() : r) * g.dir;
+    }
+
     if (best_diff > tol_deg) return raw;
 
     locked = true;
@@ -14057,32 +14100,11 @@ bool DesignSketchTool::on_mouse_impl(wxMouseEvent& evt, GLCanvas3D& canvas)
     // a circle -> Diameter, an arc -> Radius, a point then a line -> DistanceToLine.
     // Each resolved pick places a driving quote and pops the value card.
     if (m_mode == Mode::Dimension) {
-        if (m_dim_draft_on) {                      // a Distance / Length waiting for its place: the cursor orients it, a click sets it down
+        if (m_dim_draft_on) {                      // a Distance waiting for its place: the cursor orients it, a click sets it down
             Vec2d cur;
             screen_to_plane(canvas, evt, cur);
             if (evt.LeftDown()) {
                 const DimAnnot a = m_dim_draft;
-                // A Length draft whose placing click lands ON a different, non-parallel line is
-                // the second pick of an ANGLE between the two lines: open the angle card on them.
-                if (a.kind == DimType::Length && a.ea >= 0 && a.ea < int(m_entities.size())) {
-                    const Linef3 rr = canvas.mouse_ray(Point(evt.GetX() + 8, evt.GetY()));
-                    const Vec2d  pr = m_plane.project(rr.a, rr.vector());
-                    const double ptol = std::max(1e-3, (pr - cur).norm());
-                    const int ob = hit_test(cur, ptol);
-                    if (ob >= 0 && ob != a.ea && m_entities[ob].type == SketchEntity::Type::Line) {
-                        const Vec2d da = m_entities[a.ea].p1 - m_entities[a.ea].p0;
-                        const Vec2d db = m_entities[ob].p1 - m_entities[ob].p0;
-                        const double na = da.norm(), nb = db.norm();
-                        if (na > 1e-9 && nb > 1e-9 && std::abs(da.x() * db.y() - da.y() * db.x()) / (na * nb) > 1e-6) {
-                            m_dim_draft_on = false;
-                            m_dim_has0 = false;
-                            m_selection = { a.ea, ob };
-                            if (on_selection_changed) on_selection_changed(int(m_selection.size()));
-                            open_selection_dimension_editor();
-                            return true;
-                        }
-                    }
-                }
                 m_dim_draft_on = false;
                 place_dimension(a);
                 return true;
@@ -14126,7 +14148,7 @@ bool DesignSketchTool::on_mouse_impl(wxMouseEvent& evt, GLCanvas3D& canvas)
                 } else if (he >= 0) {                  // whole-entity dimension
                     DimAnnot a; a.ea = he;
                     const SketchEntity::Type t = m_entities[he].type;
-                    if (t == SketchEntity::Type::Line)        { a.kind = DimType::Length;   begin_dim_draft(a, p); }
+                    if (t == SketchEntity::Type::Line)        { a.kind = DimType::Length;   begin_dim_draft(a, p); m_dim_draft_on = false; place_dimension(m_dim_draft); }   // placed where it was clicked, its value field open
                     else if (t == SketchEntity::Type::Circle) { a.kind = DimType::Diameter; place_dimension(a); }
                     else if (t == SketchEntity::Type::Arc)    { a.kind = DimType::Radius;   place_dimension(a); }
                     else
