@@ -29,6 +29,9 @@
 	"nozzle_temperature_range_high": [
 		"280"
 	],
+	"required_nozzle_HRC": [
+		"40"
+	],
 	"hot_plate_temp": [
 		"100"
 	],
