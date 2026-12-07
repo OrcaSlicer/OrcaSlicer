@@ -423,6 +423,22 @@ TEST_CASE("Filament slots are independent of the printer's extruder count", "[Pr
     }
 }
 
+// Mixed filament slots sit after the physical ones, and their preset is whatever was last when the mix was made.
+TEST_CASE("A new filament slot copies the last physical filament, not a mixed one", "[Preset][Bundle][Regression]")
+{
+    PresetBundle bundle;
+    add_inmemory_preset(bundle.filaments, "PLA A");
+    add_inmemory_preset(bundle.filaments, "PLA B");
+    bundle.filament_presets = {"PLA A", "PLA B", "PLA A"};
+    bundle.project_config.option<ConfigOptionStrings>("filament_colour")->values = {"#FF0000", "#00FF00", "#808000"};
+    bundle.project_config.option<ConfigOptionBools>("filament_is_mixed", true)->values = {false, false, true};
+
+    bundle.set_num_filaments(4);
+
+    REQUIRE(bundle.filament_presets.size() == 4);
+    CHECK(bundle.filament_presets[3] == "PLA B");
+}
+
 TEST_CASE("A preset bundle builds its full config before its presets load", "[Preset][Bundle][Regression]")
 {
     PresetBundle bundle;
