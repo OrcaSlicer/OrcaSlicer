@@ -11916,3 +11916,64 @@ TEST_CASE("a surface loft skins two 3D sketches: a cylinder rim extended along i
     REQUIRE(doc.bodies.size() == 1);
     CHECK_THAT(GeometryEngine::mass_properties(doc.bodies[0].shape).surface_area, Catch::Matchers::WithinRel(2.0 * M_PI * 10.0 * 5.0, 0.01));
 }
+
+// ---- review of #18196 -------------------------------------------------------------------------------------------
+namespace {
+// A w x w x 10 box of its own, centred at (x, 0). Returns the extrude's index.
+int review_box(CadDocument& doc, double x, double w)
+{
+    SketchPlane p = SketchPlane::XY();
+    p.origin      = Vec3d(x, 0, 0);
+    return doc.add_extrude(doc.add_sketch(SketchShape::Rectangle, p, w, w, 0, "S"), 10.0, false, BooleanMode::New, "Box");
+}
+double review_vol(const CadDocument& doc, int body) { return doc.body_mass_properties(body).volume; }
+Vec3d review_mid(const TopoDS_Shape& s, int edge)
+{
+    BRepAdaptor_Curve c(GeometryEngine::edge_by_index(s, edge));
+    const gp_Pnt      m = c.Value(0.5 * (c.FirstParameter() + c.LastParameter()));
+    return Vec3d(m.X(), m.Y(), m.Z());
+}
+int review_edge(const TopoDS_Shape& s, const Vec3d& p)
+{
+    int    best = -1;
+    double bd   = 1e9;
+    for (int i = 0; !GeometryEngine::edge_by_index(s, i).IsNull(); ++i)
+        if (const double d = (review_mid(s, i) - p).norm(); d < bd) { bd = d; best = i; }
+    return best;
+}
+}
+
+
+TEST_CASE("sheet metal: a suppressed rule no longer applies", "[CadDocument][sheet]")
+{
+    using Catch::Matchers::WithinRel;
+    CadDocument doc;
+    const int rule = doc.add_sm_rule(1.0, -1.0, 0.44, 0.01, "Rule");
+    const int sk   = doc.add_sketch(SketchShape::Rectangle, SketchPlane::XY(), 100, 60, 0, "Base");
+    doc.add_sm_base(sk, false, "BaseFlange");
+    REQUIRE(doc.recompute());
+    REQUIRE(doc.set_feature_enabled(rule, false));
+    CHECK_THAT(review_vol(doc, 0), WithinRel(100.0 * 60.0 * 2.5, 1e-6));
+    // and a sheet feature added while the rule is suppressed takes the default too
+    const int sk2 = doc.add_sketch(SketchShape::Rectangle, SketchPlane::XY(), 10, 10, 0, "B2");
+    const int b2  = doc.add_sm_base(sk2, false, "Base2");
+    CHECK(doc.features[b2].sm_thickness == 2.5);
+    REQUIRE(doc.set_feature_enabled(rule, true));
+    CHECK_THAT(review_vol(doc, 0), WithinRel(100.0 * 60.0 * 1.0, 1e-6));
+}
+
+TEST_CASE("sheet metal: a rule value bound to an expression keeps the rule's range", "[CadDocument][sheet]")
+{
+    const std::vector<std::pair<std::string, std::string>> bad = {
+        {"sm_k", "-3"}, {"sm_k", "2"}, {"sm_thickness", "0"}, {"sm_thickness", "2000"}, {"sm_radius", "0"}, {"sm_gap", "-1"}};
+    for (const auto& [field, expr] : bad) {
+        INFO(field << " = " << expr);
+        CadDocument doc;
+        const int rule = doc.add_sm_rule(1.0, -1.0, 0.44, 0.01, "Rule");
+        doc.add_sm_base(doc.add_sketch(SketchShape::Rectangle, SketchPlane::XY(), 100, 60, 0, "Base"), false, "BaseFlange");
+        REQUIRE(doc.recompute());
+        doc.features[rule].expr[field] = expr;
+        CHECK_FALSE(doc.recompute());
+        CHECK_CONTAINS(doc.error, field);
+    }
+}

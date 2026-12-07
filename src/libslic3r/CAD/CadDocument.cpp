@@ -1152,11 +1152,28 @@ static SheetMetal::Rule sheet_rule_of(const CadFeature& f)
     return r;
 }
 
+// The ranges design_sheet_rule takes, checked again here because a value bound to an expression arrives unchecked.
+static void check_sheet_rule(const CadFeature& f)
+{
+    const auto within = [&](const char* field, double v, double lo, double hi) {
+        if (!(v >= lo && v <= hi))
+            throw std::runtime_error(format(_u8L("\"%1%\": %2% must be between %3% and %4%"), f.name, field, lo, hi));
+    };
+    within("sm_thickness", f.sm_thickness, 0.001, 1000);
+    within("sm_k", f.sm_k, 0, 1);
+    within("sm_gap", f.sm_gap, 0, 100);
+    // Left unbound, a radius of 0 or less means "equal to the thickness"; an expression has to give a real radius.
+    if (f.expr.count("sm_radius") || f.sm_radius > 0) within("sm_radius", f.sm_radius, 0.001, 1000);
+}
+
 void CadDocument::bind_sheet_rules()
 {
     CadFeature rule;   // defaults = the "Steel (mm)" rule
     for (CadFeature& f : features) {
-        if (f.type == CadFeatureType::SmRule) { rule = f; continue; }
+        if (f.type == CadFeatureType::SmRule) {
+            if (f.enabled) { check_sheet_rule(f); rule = f; }
+            continue;
+        }
         if (!is_sheet_feature(f.type)) continue;
         f.sm_thickness = rule.sm_thickness; f.sm_radius = rule.sm_radius; f.sm_k = rule.sm_k; f.sm_gap = rule.sm_gap;
     }
@@ -1165,7 +1182,7 @@ void CadDocument::bind_sheet_rules()
 static void sheet_defaults(const std::vector<CadFeature>& features, CadFeature& f)
 {
     for (size_t i = features.size(); i-- > 0;)
-        if (features[i].type == CadFeatureType::SmRule) {
+        if (features[i].type == CadFeatureType::SmRule && features[i].enabled) {
             f.sm_thickness = features[i].sm_thickness; f.sm_radius = features[i].sm_radius;
             f.sm_k = features[i].sm_k; f.sm_gap = features[i].sm_gap;
             return;
