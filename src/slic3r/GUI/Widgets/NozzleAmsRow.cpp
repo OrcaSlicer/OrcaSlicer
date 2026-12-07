@@ -64,6 +64,12 @@ bool NozzleAmsRow::set_editable(bool editable)
     m_editable = editable;
     return refresh();
 }
+bool NozzleAmsRow::set_feedable(bool feedable)
+{
+    if (m_feedable == feedable) return false;
+    m_feedable = feedable;
+    return refresh();
+}
 bool NozzleAmsRow::refresh()
 {
     auto &bundle = *wxGetApp().preset_bundle;
@@ -88,10 +94,14 @@ bool NozzleAmsRow::refresh()
             AMSinfo info{};
             info.ams_type = single ? AMSModel::N3S_AMS : AMSModel::GENERIC_AMS;
             info.cans.resize(single ? 1 : 4);
-            if (i < int(live.size())) info = live[i];
+            // A unit that cannot feed shows greyed trays instead of the printer's.
+            if (!m_feedable)
+                for (Caninfo &can : info.cans) can.material_colour = AMS_CONTROL_DISABLE_COLOUR;
+            else if (i < int(live.size())) info = live[i];
             auto *preview = new AMSPreview(m_units, wxID_ANY, info, info.ams_type);
             preview->SetBackgroundColour(GetBackgroundColour());
             preview->Open();
+            preview->Enable(m_feedable);
             if (m_editable) preview->Bind(wxEVT_CONTEXT_MENU, [this, single](wxContextMenuEvent &) {
                 CallAfter([this, single] {
                     wxMenu menu;

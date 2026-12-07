@@ -316,6 +316,17 @@ void Tab::create_preset_tab()
                         m_presets_choice->GetString(selection).ToUTF8().data());
                     preset_name = m_preset_bundle->get_preset_name_by_alias(m_type, selected_label);
                 }
+                // Studio: a single-diameter variant picked in multi-diameter mode switches the mode. Deferred,
+                // the switch rebuilds this very combo.
+                if (m_type == Preset::TYPE_PRINTER && wxGetApp().plater() != nullptr &&
+                    multi_nozzle_diameter_mode_enabled(m_preset_bundle->project_config)) {
+                    wxGetApp().CallAfter([this, preset_name]() {
+                        if (wxGetApp().plater() == nullptr) return;
+                        if (!wxGetApp().plater()->sidebar().select_printer_across_multi_nozzle_mode(preset_name))
+                            select_preset(preset_name);
+                    });
+                    return;
+                }
                 select_preset(preset_name);
             }
         });

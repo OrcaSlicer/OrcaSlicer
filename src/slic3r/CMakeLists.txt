@@ -412,6 +412,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/FilamentMapPanel.hpp
     GUI/FilamentMapDialog.cpp
     GUI/FilamentMapDialog.hpp
+    GUI/MultiNozzleTpuTipsDialog.cpp
+    GUI/MultiNozzleTpuTipsDialog.hpp
     GUI/IconManager.cpp
     GUI/IconManager.hpp
     GUI/IMEXFilamentPickerPopover.cpp

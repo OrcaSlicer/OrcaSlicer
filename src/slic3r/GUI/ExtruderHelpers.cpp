@@ -53,6 +53,21 @@ ExtruderSlots nozzle_slots_of(const std::vector<NozzleConfig> &configs)
     }
     return slots;
 }
+bool project_filaments_use_nozzle(const NozzleConfig &nozzle)
+{
+    const PresetBundle *bundle = wxGetApp().preset_bundle;
+    if (bundle == nullptr || !multi_nozzle_diameter_mode_enabled(bundle->project_config)) return false;
+    const auto *diameters = bundle->project_config.option<ConfigOptionStrings>("filament_diameter_map");
+    const auto *volumes   = bundle->project_config.option<ConfigOptionInts>("filament_volume_map");
+    if (diameters == nullptr) return false;
+    const std::string wanted = into_u8(nozzle.diameter);
+    for (size_t i = 0; i < diameters->values.size(); ++i) {
+        if (bundle->is_mixed_filament(i) || diameters->values[i] != wanted) continue;
+        const NozzleVolumeType volume = volumes && i < volumes->values.size() ? NozzleVolumeType(volumes->values[i]) : nvtStandard;
+        if (volume == nozzle.volume) return true;
+    }
+    return false;
+}
 wxString usable_nozzle_diameter(const wxString &wanted, const std::vector<NozzleConfig> &configs)
 {
     const auto has = [&](const wxString &diameter) {

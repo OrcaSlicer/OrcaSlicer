@@ -187,3 +187,76 @@ TEST_CASE("Multi diameter layer bands follow the Bambu Studio ladder", "[MultiDi
     CHECK_THAT(range.min_height, Catch::Matchers::WithinAbs(0.12, 1e-6));
     CHECK_THAT(range.max_height, Catch::Matchers::WithinAbs(0.42, 1e-6));
 }
+
+namespace {
+// Saves `source` as a project 3mf and opens it into `target`, as opening a project in the GUI does.
+void reopen_project(PresetBundle &source, PresetBundle &target)
+{
+    DynamicPrintConfig config = source.full_config();
+    Model model;
+    ScopedTemporaryDir backup("orca-multi-diameter-reopen");
+    ScopedTemporaryFile file(".3mf");
+    model.set_backup_path(backup.string());
+    model.add_object("cube", "", make_cube(10, 10, 10))->add_instance();
+    const std::string path = file.string();
+    StoreParams params;
+    params.path = path.c_str();
+    params.model = &model;
+    params.config = &config;
+    params.strategy = SaveStrategy::Zip64 | SaveStrategy::Silence;
+    REQUIRE(store_bbs_3mf(params));
+    DynamicPrintConfig loaded;
+    Model loaded_model;
+    loaded_model.set_backup_path(backup.string());
+    PlateDataPtrs plates;
+    std::vector<Preset *> presets;
+    bool bambu = false, orca = false;
+    Semver version;
+    ConfigSubstitutionContext substitutions{ForwardCompatibilitySubstitutionRule::Enable};
+    REQUIRE(load_bbs_3mf(path.c_str(), &loaded, &substitutions, &loaded_model, &plates, &presets,
+        &bambu, &orca, &version, nullptr, LoadStrategy::LoadModel | LoadStrategy::LoadConfig));
+    target.load_config_model(path, std::move(loaded));
+    for (auto *plate : plates) delete plate;
+    for (auto *preset : presets) delete preset;
+}
+}
+
+TEST_CASE("A multi diameter project reopens in the mode with its per filament nozzles", "[MultiDiameter][3mf]")
+{
+    PresetBundle source;
+    load_p3c(source);
+    REQUIRE(source.set_multi_nozzle_diameter_mode(true));
+    REQUIRE(source.set_filament_nozzle(0, "0.6", nvtStandard));
+    REQUIRE(source.set_filament_nozzle(1, "0.4", nvtStandard));
+    const std::vector<int> volumes = source.project_config.option<ConfigOptionInts>("filament_volume_map")->values;
+
+    // The session it is opened in was left in single-diameter mode on another diameter.
+    PresetBundle restored;
+    load_p3c(restored);
+    REQUIRE_FALSE(multi_nozzle_diameter_mode_enabled(restored.project_config));
+    reopen_project(source, restored);
+
+    CHECK(multi_nozzle_diameter_mode_enabled(restored.project_config));
+    CHECK(restored.project_config.option<ConfigOptionStrings>("filament_diameter_map")->values == std::vector<std::string>{"0.6", "0.4"});
+    CHECK(restored.project_config.option<ConfigOptionInts>("filament_volume_map")->values == volumes);
+    CHECK(restored.printers.get_edited_preset().config.opt_string("printer_variant") == canonical_multi_nozzle_printer_variant());
+}
+
+TEST_CASE("A single diameter project reopens single over a multi diameter session", "[MultiDiameter][3mf]")
+{
+    PresetBundle source;
+    load_p3c(source);
+    REQUIRE_FALSE(multi_nozzle_diameter_mode_enabled(source.project_config));
+
+    PresetBundle restored;
+    load_p3c(restored);
+    REQUIRE(restored.set_multi_nozzle_diameter_mode(true));
+    REQUIRE(restored.set_filament_nozzle(0, "0.4", nvtStandard));
+    REQUIRE(restored.set_filament_nozzle(1, "0.6", nvtStandard));
+    reopen_project(source, restored);
+
+    CHECK_FALSE(multi_nozzle_diameter_mode_enabled(restored.project_config));
+    for (const std::string &diameter : restored.project_config.option<ConfigOptionStrings>("filament_diameter_map", true)->values)
+        CHECK(diameter.empty());
+    CHECK(restored.printers.get_edited_preset().config.opt_string("printer_variant") == "0.6");
+}

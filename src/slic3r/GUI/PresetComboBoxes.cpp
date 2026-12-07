@@ -513,9 +513,59 @@ static wxString multi_diameter_process_label(const PresetBundle *bundle, Preset:
     return quality.empty() ? wxString() : format_wxstr(_L("Multi-diameter %1%"), from_u8(quality));
 }
 
+// Whether `preset` is a system printer of a machine that offers multi-diameter mode, and whether it is the
+// canonical (0.4) variant the mode slices against.
+static bool multi_diameter_printer_variant(const Preset &preset, bool &canonical)
+{
+    if (!preset.is_system || !supports_multi_nozzle_diameter_mode(preset.config))
+        return false;
+    canonical = preset.config.opt_string("printer_variant") == canonical_multi_nozzle_printer_variant();
+    return true;
+}
+
+// Studio (multi_nozzle_printer_preset_name): in multi-diameter mode the canonical system printer is shown
+// as "Bambu Lab P3C Multiple nozzle" instead of "Bambu Lab P3C 0.4 nozzle". Display only; a name that does
+// not end in "<number> nozzle" keeps its real name.
+static wxString multi_diameter_printer_label(const PresetBundle *bundle, Preset::Type type, const Preset &preset)
+{
+    bool canonical = false;
+    if (!bundle || type != Preset::TYPE_PRINTER || !multi_nozzle_diameter_mode_enabled(bundle->project_config) ||
+        !multi_diameter_printer_variant(preset, canonical) || !canonical)
+        return {};
+    const std::string &name   = preset.name;
+    const std::string  suffix = " nozzle";
+    if (name.size() <= suffix.size() || !boost::algorithm::ends_with(name, suffix))
+        return {};
+    const size_t suffix_pos   = name.size() - suffix.size();
+    const size_t diameter_pos = name.rfind(' ', suffix_pos - 1);
+    if (diameter_pos == std::string::npos)
+        return {};
+    const std::string diameter = name.substr(diameter_pos + 1, suffix_pos - diameter_pos - 1);
+    if (diameter.empty() || diameter.find_first_not_of("0123456789.") != std::string::npos)
+        return {};
+    // TRN %1% is a printer name, e.g. "Bambu Lab P3C".
+    return format_wxstr(_L("%1% Multiple nozzle"), from_u8(name.substr(0, diameter_pos)));
+}
+
+// Studio (hidden_by_multi_nozzle_diameter_mode): the mode anchors the project on the canonical variant, so
+// the sibling system diameters of that machine are left out of the plain preset lists while it is on.
+static bool hidden_by_multi_diameter_mode(const PresetBundle *bundle, Preset::Type type, const Preset &preset)
+{
+    bool canonical = false;
+    return bundle && type == Preset::TYPE_PRINTER && multi_nozzle_diameter_mode_enabled(bundle->project_config) &&
+           multi_diameter_printer_variant(preset, canonical) && !canonical;
+}
+
+static wxString multi_diameter_label(const PresetBundle *bundle, Preset::Type type, const Preset &preset)
+{
+    if (const wxString label = multi_diameter_printer_label(bundle, type, preset); !label.empty())
+        return label;
+    return multi_diameter_process_label(bundle, type, preset);
+}
+
 wxString PresetComboBox::get_preset_name(const Preset & preset)
 {
-    if (const wxString label = multi_diameter_process_label(m_preset_bundle, m_type, preset); !label.empty())
+    if (const wxString label = multi_diameter_label(m_preset_bundle, m_type, preset); !label.empty())
         return label;
     return from_u8(preset.name/* + suffix(preset)*/);
 }
@@ -539,6 +589,11 @@ void PresetComboBox::update(std::string select_preset_name)
     {
         const Preset& preset = presets[i];
         if (!m_show_all && (!preset.is_visible || !preset.is_compatible))
+            continue;
+
+        // The collection's own selection and the preset this call is asked to select stay listed.
+        if (i != m_collection->get_selected_idx() && preset.name != select_preset_name &&
+            hidden_by_multi_diameter_mode(m_preset_bundle, m_type, preset))
             continue;
 
         // marker used for disable incompatible printer models for the selected physical printer
@@ -1252,7 +1307,7 @@ void PlaterPresetComboBox::show_edit_menu()
 
 wxString PlaterPresetComboBox::get_preset_name(const Preset& preset)
 {
-    if (const wxString label = multi_diameter_process_label(m_preset_bundle, m_type, preset); !label.empty())
+    if (const wxString label = multi_diameter_label(m_preset_bundle, m_type, preset); !label.empty())
         return label;
     return from_u8(preset.label(false));
 }
@@ -1804,6 +1859,9 @@ void TabPresetComboBox::OnSelect(wxCommandEvent &evt)
 
 wxString TabPresetComboBox::get_preset_name(const Preset& preset)
 {
+    // Studio: the "modified" mark is put back by hand, the rewritten printer name does not go through Preset::label().
+    if (const wxString label = multi_diameter_printer_label(m_preset_bundle, m_type, preset); !label.empty())
+        return preset.is_dirty ? from_u8(Preset::suffix_modified()) + label : label;
     if (const wxString label = multi_diameter_process_label(m_preset_bundle, m_type, preset); !label.empty())
         return label;
     if (preset.is_from_bundle())

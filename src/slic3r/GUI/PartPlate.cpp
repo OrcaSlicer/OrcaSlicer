@@ -95,6 +95,7 @@
 #include "2DBed.hpp"
 #include "3DBed.hpp"
 #include "PartPlate.hpp"
+#include "FilamentMapPanel.hpp"
 #include "Camera.hpp"
 #include "GUI_Colors.hpp"
 #include "GUI_ObjectList.hpp"
@@ -2600,7 +2601,8 @@ void PartPlate::render_icons(bool bottom, bool only_name, int hover_id)
 
             PresetBundle* preset = wxGetApp().preset_bundle;
             bool dual_bbl = (preset->is_bbl_vendor() && preset->get_printer_extruder_count() == 2);
-            if (dual_bbl) {
+            // A hotend rack (P3C) shows the icon while it has something to group, as Bambu Studio does.
+            if (dual_bbl || rack_filament_grouping_shown()) {
                 if (hover_id == PLATE_FILAMENT_MAP_ID){
                     render_icon_texture(m_plate_filament_map_icon.model, m_partplate_list->m_plate_set_filament_map_hovered_texture);
                     set_hover_tooltip(_u8L("Filament grouping"));
@@ -2995,7 +2997,8 @@ void PartPlate::register_raycasters_for_picking(GLCanvas3D &canvas)
     // Only register filament map button for H2D (dual-extruder Bambu Lab) printers
     PresetBundle* preset = wxGetApp().preset_bundle;
     bool dual_bbl = (preset && preset->is_bbl_vendor() && preset->get_printer_extruder_count() == 2);
-    if (dual_bbl)
+    // A hotend rack keeps the button registered; it is drawn, and opens the dialog, only while grouping applies.
+    if (dual_bbl || edited_printer_is_rack())
         register_model_for_picking(canvas, m_plate_filament_map_icon, picking_id_component(PLATE_FILAMENT_MAP_ID));
 
     // Register IDEX/IQEX mode icon only when IDEX/IQEX is active and geometry is initialized.
@@ -5260,8 +5263,9 @@ bool PartPlate::set_shape(const Pointfs& shape, const Pointfs& exclude_areas, co
 			bool dual_bbl = false;
 			PresetBundle* preset = wxGetApp().preset_bundle;
 			dual_bbl = (preset->is_bbl_vendor() && preset->get_printer_extruder_count() == 2);
-			calc_vertex_for_icons(dual_bbl ? 5 : 6, m_plate_filament_map_icon);
-			calc_vertex_for_icons(dual_bbl ? 6 : 5, m_move_front_icon);
+			const bool map_icon = dual_bbl || edited_printer_is_rack();
+			calc_vertex_for_icons(map_icon ? 5 : 6, m_plate_filament_map_icon);
+			calc_vertex_for_icons(map_icon ? 6 : 5, m_move_front_icon);
 			{
 				auto* is_imex_opt = preset->printers.get_edited_preset().config.option<ConfigOptionBool>("is_imex");
 				if (is_imex_opt && is_imex_opt->value) {

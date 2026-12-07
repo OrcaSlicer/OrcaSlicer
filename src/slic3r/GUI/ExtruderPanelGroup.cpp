@@ -7,6 +7,7 @@
 #include "Widgets/ComboBox.hpp"
 #include "Widgets/NozzleAmsRow.hpp"
 #include "Widgets/StateColor.hpp"
+#include "libslic3r/PresetBundle.hpp"
 #include <memory>
 #include <utility>
 #include <wx/dcbuffer.h>
@@ -126,6 +127,24 @@ void NozzleRackPanelGroup::ShowDiameterPanel(bool show)
 void NozzleRackPanelGroup::UpdateNozzles(const std::vector<std::vector<NozzleConfig>> &extruders, const wxString &diameter)
 {
     m_panel->UpdateNozzles(extruders, diameter);
+    // Studio (ams_feedable): the AMS feeds the nozzle in rack slot 1 only, so it is usable while that slot
+    // holds a nozzle that prints now: any diameter in the multi-diameter mode, else the selected one.
+    bool feedable = true;
+    if (extruders.size() == 1) {
+        const auto &slots = extruders.front();
+        const auto *ams   = wxGetApp().preset_bundle->printers.get_edited_preset().config.option<ConfigOptionInts>("ams_nozzle_idx");
+        const int   idx   = ams && !ams->values.empty() ? ams->values.front() : 0;
+        if (idx < 0 || idx >= int(slots.size()) || slots[idx].is_empty())
+            feedable = false;
+        else
+            feedable = multi_nozzle_diameter_mode_enabled(wxGetApp().preset_bundle->project_config) || slots[idx].diameter == diameter;
+    }
+    m_ams->set_feedable(feedable);
+    m_ams->refresh();
+    Layout();
+}
+void NozzleRackPanelGroup::RefreshAms()
+{
     m_ams->refresh();
     Layout();
 }

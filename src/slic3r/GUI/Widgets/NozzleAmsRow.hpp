@@ -13,6 +13,9 @@ public:
     enum class Style { Band, Inline };
     NozzleAmsRow(wxWindow *parent, int extruder, const wxString &label, Style style, std::function<void()> changed);
     bool set_editable(bool editable);
+    // Studio: a rack printer's AMS feeds only the nozzle in its AMS slot; while that slot is empty or of another
+    // diameter than the one printed, the units are drawn greyed and show no live trays.
+    bool set_feedable(bool feedable);
     bool refresh();
     void restore();
     void Rescale();
@@ -22,6 +25,7 @@ private:
     void show_add_menu();
     int m_extruder;
     bool m_editable = true;
+    bool m_feedable = true;
     Style m_style;
     std::pair<int, int> m_snapshot;
     std::function<void()> m_changed;

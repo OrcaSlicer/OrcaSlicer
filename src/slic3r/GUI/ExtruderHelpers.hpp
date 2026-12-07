@@ -22,6 +22,9 @@ struct NozzleConfig {
         : diameter(d), volume(v), status(s) {}
     bool is_empty() const { return diameter.empty(); }
 };
+// Whether a filament of the project is set to this nozzle in the multi-diameter mode (Studio:
+// project_filaments_use_nozzle). Always false outside that mode, where filaments name no nozzle.
+bool project_filaments_use_nozzle(const NozzleConfig &nozzle);
 enum class MachineSlot { Blank, Hotend, Unknown };
 enum class SlotFace { Hotend, Empty, Unknown };
 struct MachineNozzleBaseline {

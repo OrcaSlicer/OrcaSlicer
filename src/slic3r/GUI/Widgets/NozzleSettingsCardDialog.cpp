@@ -21,6 +21,7 @@
 #include "slic3r/GUI/GUI.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/I18N.hpp"
+#include "slic3r/GUI/MsgDialog.hpp"
 #include "slic3r/GUI/ExtruderHelpers.hpp"
 #include "slic3r/GUI/wxExtensions.hpp"
 #include "slic3r/GUI/Widgets/Button.hpp"
@@ -154,6 +155,8 @@ public:
     wxString     GetDiameter() const; // parsed value ("" when Empty)
     void RefreshState(); // re-derive the synced badge after an edit
     void Rescale();
+    // Asked before a pick replaces the slot's nozzle; returning false abandons the pick.
+    void SetConfirmChange(std::function<bool(const NozzleConfig &)> cb) { m_confirm_change = std::move(cb); }
 
 private:
     void build_header(wxSizer *v, int number);
@@ -171,6 +174,7 @@ private:
     MachineSlot                      m_machine_slot{MachineSlot::Blank};
     std::vector<std::string>         m_diameters;
     ChangedFn                        m_on_changed;
+    std::function<bool(const NozzleConfig &)> m_confirm_change;
 
     NozzleStatus                     m_status{NozzleStatus::nsUnknown};
     std::vector<std::pair<int, int>> m_ams_slots;   // preserved and passed back through GetConfig
@@ -303,7 +307,9 @@ void NozzleCard::refresh_values()
 void NozzleCard::apply_pick(const wxString &diameter, NozzleVolumeType volume)
 {
     if (m_diameter == diameter && m_volume == volume && m_status == NozzleStatus::nsNormal) return;
+    // Ask before the value moves, not when the dialog is confirmed (Studio): declining abandons this one pick.
     const NozzleConfig from = GetConfig();
+    if (m_confirm_change && !m_confirm_change(from)) return;
 
     m_diameter = diameter;
     m_volume   = volume;
@@ -330,11 +336,12 @@ void NozzleCard::show_edit_menu()
     }
     picks.emplace_back(wxEmptyString, nvtStandard);
     menu.AppendCheckItem(int(picks.size()), _L("Empty"))->Check(m_diameter.empty());
-    menu.Bind(wxEVT_MENU, [this, &picks](wxCommandEvent &event) {
-        const auto pick = picks.at(event.GetId() - 1);
-        apply_pick(pick.first, pick.second);
-    });
+    // Applied once the menu is gone: the pick may ask for confirmation in a dialog of its own.
+    int picked = -1;
+    menu.Bind(wxEVT_MENU, [&picked](wxCommandEvent &event) { picked = event.GetId() - 1; });
     PopupMenu(&menu);
+    if (picked >= 0 && picked < int(picks.size()))
+        apply_pick(picks[picked].first, picks[picked].second);
 }
 
 wxString NozzleCard::GetDiameter() const { return m_diameter; }
@@ -598,6 +605,7 @@ void NozzleSettingsCardDialog::build_card_grid(wxBoxSizer *main_sizer, const std
         const auto          kind        = i < (int) shown.size() ? shown[i] : MachineSlot::Blank;
         auto               *card        = new NozzleCard(rack, i + 1, 0, seeds[i], machine_cfg, kind, diameters, on_changed);
 
+        card->SetConfirmChange([this](const NozzleConfig &from) { return confirm_nozzle_change(from); });
         m_cards.push_back(card);
         rack->add_card(card);
     }
@@ -613,6 +621,27 @@ void NozzleSettingsCardDialog::build_button_bar(wxBoxSizer *main_sizer)
     m_confirm_btn->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { EndModal(wxID_OK); });
     m_cancel_btn->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { EndModal(wxID_CANCEL); });
     main_sizer->Add(buttons, 0, wxEXPAND | wxALL, FromDIP(20));
+}
+
+bool NozzleSettingsCardDialog::confirm_nozzle_change(const NozzleConfig &from)
+{
+    // An empty slot carries nothing for a filament to be pointing at.
+    if (from.diameter.IsEmpty()) return true;
+    // Another nozzle of the same kind stays after this edit, so the filaments keep a home.
+    int same_kind = 0;
+    for (const NozzleCard *card : m_cards) {
+        const NozzleConfig cfg = card->GetConfig();
+        if (cfg.diameter == from.diameter && cfg.volume == from.volume) ++same_kind;
+    }
+    if (same_kind > 1 || !project_filaments_use_nozzle(from)) return true;
+
+    const wxString nozzle_name = from.diameter + " " + flow_label(from.volume);
+    MessageDialog confirm(this,
+        wxString::Format(_L("Some project filaments are using the %s nozzle. Changing it will move them to 0.4 Standard. Change it anyway?"), nozzle_name),
+        _L("Nozzle Settings"), wxYES | wxNO);
+    confirm.SetButtonLabel(wxID_YES, _L("Confirm"));
+    confirm.SetButtonLabel(wxID_NO, _L("Cancel"));
+    return confirm.ShowModal() == wxID_YES;
 }
 
 void NozzleSettingsCardDialog::update_state()

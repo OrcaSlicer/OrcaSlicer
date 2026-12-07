@@ -73,6 +73,15 @@ private:
     std::vector<Label *>   button_labels;
     std::vector<Label *>   button_desps;
     std::vector<Label *>   detail_infos;
+    // Rows of the three modes, so a rack printer can hide Custom Mode when it has nothing to customize.
+    std::vector<wxSizer *>     button_sizers;
+    std::vector<wxSizer *>     label_sizers;
+    std::vector<wxSizerItem *> mode_spacers;
+    wxWindow                  *m_video_btn{nullptr};
+    // What the popup currently shows: a single-extruder hotend rack (Bambu Studio's wording) and its Custom row.
+    bool m_rack{false};
+    bool m_rack_no_ams{false};
+    bool m_show_manual{true};
 
     wxBitmap checked_bmp;
     wxBitmap unchecked_bmp;

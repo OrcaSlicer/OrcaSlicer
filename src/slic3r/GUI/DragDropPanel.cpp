@@ -355,7 +355,7 @@ void DragDropPanel::NotifyDragDropCompleted()
     wxWindow *parent = GetParent();
     while (parent) {
         auto name = parent->GetName();
-        if (name == wxT("FilamentMapManualPanel")) {
+        if (name == wxT("FilamentMapManualPanel") || name == wxT("FilamentMapMultiNozzlePanel")) {
             parent->GetEventHandler()->ProcessEvent(event);
             break;
         }

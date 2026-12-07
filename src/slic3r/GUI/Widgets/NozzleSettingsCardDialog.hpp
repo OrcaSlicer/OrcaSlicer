@@ -39,6 +39,8 @@ private:
     void build_ams_row(wxBoxSizer *main_sizer);
     void build_button_bar(wxBoxSizer *main_sizer);
     void update_state();
+    // Studio: changing the last nozzle of a kind that project filaments are set to asks first.
+    bool confirm_nozzle_change(const NozzleConfig &from);
 
     wxString m_selected_diameter; ///< the diameter the plate slices at, as the caller passed it in
 

@@ -79,7 +79,12 @@ private:
     void update_panel_status(PageType page);
 
  private:
-    FilamentMapManualPanel* m_manual_map_panel;
+    // The Custom page: the dual-nozzle panel, or the rack panel (also kept typed in m_rack_map_panel); none on a
+    // rack with nothing to customize.
+    wxPanel* m_manual_map_panel{nullptr};
+    FilamentMapMultiNozzlePanel* m_rack_map_panel{nullptr};
+    bool m_rack{false};
+    bool m_show_manual{true};
     FilamentMapAutoPanel* m_auto_map_panel;
     FilamentMapDefaultPanel* m_default_map_panel;
 
@@ -87,7 +92,7 @@ private:
     CapsuleButton* m_manual_btn;
     CapsuleButton* m_default_btn;
 
-    Button* m_ok_btn;
+    Button* m_ok_btn{nullptr};
     Button* m_cancel_btn;
     CheckBox* m_checkbox;
     SmartFilamentPanel* m_smart_filament{nullptr};

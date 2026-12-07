@@ -129,7 +129,9 @@ bool try_pop_up_before_slice(bool is_slice_all, Plater* plater_ref, PartPlate* p
 {
     auto full_config = wxGetApp().preset_bundle->full_config();
     const auto nozzle_diameters = full_config.option<ConfigOptionFloats>("nozzle_diameter");
-    if (nozzle_diameters->size() <= 1)
+    // A single-extruder hotend rack (Bambu Lab P3C) groups filaments by nozzle flow type, as in Bambu Studio.
+    const bool rack = is_rack_printer(full_config);
+    if (nozzle_diameters->size() <= 1 && !rack)
         return true;
 
     // The filament-grouping dialog is specifically designed for BBL dual-nozzle printers
@@ -137,10 +139,33 @@ bool try_pop_up_before_slice(bool is_slice_all, Plater* plater_ref, PartPlate* p
     // For toolchangers (≥3 tools) and all non-BBL printers the dialog is irrelevant and
     // confusing; skip it entirely so slicing proceeds without interruption. (#12390)
     PresetBundle* preset = wxGetApp().preset_bundle;
-    if (!preset || !preset->is_bbl_vendor() || nozzle_diameters->size() != 2)
+    if (!preset || !preset->is_bbl_vendor() || (nozzle_diameters->size() != 2 && !rack))
+        return true;
+    if (partplate_ref == nullptr)
         return true;
 
     bool sync_plate = true;
+
+    if (rack && should_skip_filament_grouping(full_config)) {
+        // Studio: with nothing to group, a custom grouping left from another nozzle setup would still be
+        // sliced; put such plates back on automatic grouping. The multi-diameter mode keeps its mode, the
+        // per-filament nozzle choice is stored with it.
+        if (!multi_nozzle_diameter_mode_enabled(full_config)) {
+            auto reset_mode = [&](PartPlate *plate) {
+                if (plate == nullptr)
+                    return;
+                const FilamentMapMode plate_mode = plate->get_real_filament_map_mode(preset->project_config);
+                if (plate_mode == fmmManual || plate_mode == fmmNozzleManual)
+                    plate->set_filament_map_mode(fmmAutoForFlush);
+            };
+            if (is_slice_all)
+                for (PartPlate *plate : plater_ref->get_partplate_list().get_plate_list())
+                    reset_mode(plate);
+            else
+                reset_mode(partplate_ref);
+        }
+        return true;
+    }
 
     std::vector<std::string> filament_colors = full_config.option<ConfigOptionStrings>("filament_colour")->values;
     std::vector<std::string> filament_types = full_config.option<ConfigOptionStrings>("filament_type")->values;
@@ -149,6 +174,19 @@ bool try_pop_up_before_slice(bool is_slice_all, Plater* plater_ref, PartPlate* p
     std::vector<int> applied_volume_maps = get_applied_volume_map(full_config, plater_ref, partplate_ref, sync_plate);
     applied_maps.resize(filament_colors.size(), 1);
     applied_volume_maps.resize(filament_colors.size(), 0);
+
+    if (rack && applied_mode == fmmNozzleManual)
+        applied_mode = fmmManual;
+    // A rack without a second nozzle flow type has no Custom page; a custom grouping left on the plate falls
+    // back to automatic grouping instead of asking on every slice.
+    if (rack && applied_mode == fmmManual && !force_pop_up && !can_customize_filament_grouping(full_config)) {
+        std::vector<PartPlate *> plates = is_slice_all ? plater_ref->get_partplate_list().get_plate_list() :
+                                                         std::vector<PartPlate *>{partplate_ref};
+        for (PartPlate *plate : plates)
+            if (plate != nullptr && plate->get_real_filament_map_mode(preset->project_config) >= fmmManual)
+                plate->set_filament_map_mode(fmmAutoForFlush);
+        return true;
+    }
 
     if (!force_pop_up && applied_mode != fmmManual)
         return true;
@@ -246,7 +284,11 @@ FilamentMapDialog::FilamentMapDialog(wxWindow                       *parent,
     const bool only_saving_mode     = m_fila_switch_ready;
     const bool auto_match_available = machine_synced && !m_fila_switch_ready;
 
-    if (mode < fmmManual)
+    const auto full_config = wxGetApp().preset_bundle->full_config();
+    m_rack        = is_rack_printer(full_config);
+    m_show_manual = can_customize_filament_grouping(full_config);
+
+    if (mode < fmmManual || (m_rack && !m_show_manual && (mode == fmmManual || mode == fmmNozzleManual)))
         m_page_type = PageType::ptAuto;
     else if (mode == fmmManual || mode == fmmNozzleManual)
         // Orca: there is no dedicated nozzle-manual page, so treat an fmmNozzleManual plate as a manual variant and show the Custom page instead of misfiling it as "Same as Global".
@@ -260,7 +302,7 @@ FilamentMapDialog::FilamentMapDialog(wxWindow                       *parent,
     wxBoxSizer *mode_sizer = new wxBoxSizer(wxHORIZONTAL);
 
     m_auto_btn   = new CapsuleButton(this, PageType::ptAuto, only_saving_mode ? _L("File Saving") : _L("Auto"), false);
-    m_manual_btn = new CapsuleButton(this, PageType::ptManual, _L("Custom"), false);
+    m_manual_btn = !m_rack || m_show_manual ? new CapsuleButton(this, PageType::ptManual, _L("Custom"), false) : nullptr;
     if (show_default)
         m_default_btn = new CapsuleButton(this, PageType::ptDefault, _L("Same as Global"), true);
     else
@@ -269,7 +311,7 @@ FilamentMapDialog::FilamentMapDialog(wxWindow                       *parent,
     const int button_padding = FromDIP(2);
     mode_sizer->AddStretchSpacer();
     mode_sizer->Add(m_auto_btn, 1, wxALIGN_CENTER | wxLEFT | wxRIGHT, button_padding);
-    mode_sizer->Add(m_manual_btn, 1, wxALIGN_CENTER | wxLEFT | wxRIGHT, button_padding);
+    if (m_manual_btn) mode_sizer->Add(m_manual_btn, 1, wxALIGN_CENTER | wxLEFT | wxRIGHT, button_padding);
     if (show_default) mode_sizer->Add(m_default_btn, 1, wxALIGN_CENTER | wxLEFT | wxRIGHT, button_padding);
     mode_sizer->AddStretchSpacer();
 
@@ -284,10 +326,22 @@ FilamentMapDialog::FilamentMapDialog(wxWindow                       *parent,
         mode == fmmAutoForMatch && !auto_match_available ? fmmAutoForFlush :
         mode;
 
-    m_manual_map_panel                = new FilamentMapManualPanel(this, m_filament_color, m_filament_type, filaments, filament_map, filament_volume_map);
+    if (m_rack) {
+        // Studio: FilamentMapMultiNozzlePanel, titled "Set filament placement"; no Custom page when the rack
+        // has nothing to customize.
+        if (m_show_manual) {
+            m_rack_map_panel   = new FilamentMapMultiNozzlePanel(this, m_filament_color, m_filament_type, filaments, filament_map, filament_volume_map);
+            m_manual_map_panel = m_rack_map_panel;
+            SetTitle(_L("Set filament placement"));
+        }
+    } else
+        m_manual_map_panel = new FilamentMapManualPanel(this, m_filament_color, m_filament_type, filaments, filament_map, filament_volume_map);
     // A manual grouping can point filaments at a nozzle volume the extruder does not physically
     // carry; the panel's validation timer reports that here so OK is gated on a printable map.
-    m_manual_map_panel->Bind(wxEVT_INVALID_MANUAL_MAP, [this](wxCommandEvent &event) {
+    if (m_manual_map_panel) m_manual_map_panel->Bind(wxEVT_INVALID_MANUAL_MAP, [this](wxCommandEvent &event) {
+        // The panel can validate before the footer exists.
+        if (m_ok_btn == nullptr)
+            return;
         if (m_page_type != PageType::ptManual) {
             if (!m_ok_btn->IsEnabled()) { m_ok_btn->Enable(); }
             return;
@@ -304,7 +358,7 @@ FilamentMapDialog::FilamentMapDialog(wxWindow                       *parent,
     else
         m_default_map_panel = nullptr;
 
-    panel_sizer->Add(m_manual_map_panel, 0, wxEXPAND);
+    if (m_manual_map_panel) panel_sizer->Add(m_manual_map_panel, 0, wxEXPAND);
     panel_sizer->Add(m_auto_map_panel, 0, wxEXPAND);
     if (show_default) panel_sizer->Add(m_default_map_panel, 0, wxEXPAND);
     main_sizer->Add(panel_sizer, 0, wxEXPAND);
@@ -362,7 +416,7 @@ FilamentMapDialog::FilamentMapDialog(wxWindow                       *parent,
     });
 
     m_auto_btn->Bind(wxEVT_BUTTON, &FilamentMapDialog::on_switch_mode, this);
-    m_manual_btn->Bind(wxEVT_BUTTON, &FilamentMapDialog::on_switch_mode, this);
+    if (m_manual_btn) m_manual_btn->Bind(wxEVT_BUTTON, &FilamentMapDialog::on_switch_mode, this);
     if (show_default) m_default_btn->Bind(wxEVT_BUTTON, &FilamentMapDialog::on_switch_mode, this);
 
     SetSizer(main_sizer);
@@ -410,9 +464,14 @@ void FilamentMapDialog::on_checkbox(wxCommandEvent &event)
 
 void FilamentMapDialog::on_ok(wxCommandEvent &event)
 {
-    if (m_page_type == PageType::ptManual) {
-        m_filament_map        = m_manual_map_panel->GetFilamentMaps();
-        m_filament_volume_map = m_manual_map_panel->GetFilamentVolumeMaps();
+    if (m_page_type == PageType::ptManual && m_rack_map_panel) {
+        m_filament_map        = m_rack_map_panel->GetFilamentMaps();
+        m_filament_volume_map = m_rack_map_panel->GetFilamentVolumeMaps();
+    } else if (m_page_type == PageType::ptManual) {
+        if (auto *manual = dynamic_cast<FilamentMapManualPanel *>(m_manual_map_panel)) {
+            m_filament_map        = manual->GetFilamentMaps();
+            m_filament_volume_map = manual->GetFilamentVolumeMaps();
+        }
     }
 
     EndModal(wxID_OK);
@@ -441,7 +500,7 @@ void FilamentMapDialog::update_panel_status(PageType page)
             m_default_map_panel->Show();
         }
     }
-    if (page == PageType::ptManual) {
+    if (page == PageType::ptManual && m_manual_btn && m_manual_map_panel) {
         m_manual_btn->Select(true);
         m_manual_map_panel->Show();
     }

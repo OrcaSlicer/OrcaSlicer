@@ -16,6 +16,8 @@ public:
     void SetOnClick(std::function<void()> callback);
     void AttachDiameterPanel(DiameterButtonPanel *panel);
     void ShowDiameterPanel(bool show);
+    // Redraws the AMS units from the count registry, e.g. after the settings dialog reverted its edits.
+    void RefreshAms();
     void UpdateNozzles(const std::vector<std::vector<NozzleConfig>> &extruders, const wxString &diameter);
     void Rescale();
     bool Layout() override;
