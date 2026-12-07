@@ -782,7 +782,7 @@ void TreeSupport::detect_overhangs(bool check_support_necessity/* = false*/)
 
     // for small overhang removal
     struct OverhangCluster {
-        std::map<int, const ExPolygon*> layer_overhangs;
+        std::map<int, ExPolygons> layer_overhangs;
         ExPolygons merged_poly;
         BoundingBox merged_bbox;
         int min_layer = 1e7;
@@ -795,7 +795,11 @@ void TreeSupport::detect_overhangs(bool check_support_necessity/* = false*/)
             push_back(expoly, layer_nr);
         }
         void push_back(const ExPolygon* expoly, int layer_nr) {
-            layer_overhangs.emplace(layer_nr, expoly);
+            auto it = layer_overhangs.find(layer_nr);
+            if (it == layer_overhangs.end())
+                layer_overhangs.emplace(layer_nr, ExPolygons{*expoly});
+            else
+                layer_overhangs[layer_nr].emplace_back(*expoly);
             auto dilate1 = offset_ex(*expoly, offset);
             if (!dilate1.empty())
                 merged_poly = union_ex(merged_poly, dilate1);
@@ -810,14 +814,14 @@ void TreeSupport::detect_overhangs(bool check_support_necessity/* = false*/)
             if (layer_nr < 1) return false;
             auto it = layer_overhangs.find(layer_nr - 1);
             if (it == layer_overhangs.end()) return false;
-            const ExPolygon* overhang = it->second;
+            const ExPolygons &overhangs = it->second;
 
             this->offset = offset;
             auto dilate1 = offset_ex(region, offset);
             BoundingBox bbox = get_extents(dilate1);
             if (!merged_bbox.overlap(bbox))
                 return false;
-            return overlaps({ *overhang }, dilate1);
+            return overlaps(overhangs, dilate1);
         }
         // it's basically the combination of push_back and intersects, but saves an offset_ex
         bool push_back_if_intersects(const ExPolygon& region, int layer_nr, coordf_t offset) {
@@ -828,7 +832,7 @@ void TreeSupport::detect_overhangs(bool check_support_necessity/* = false*/)
                 if (layer_nr < 1) break;
                 auto it = layer_overhangs.find(layer_nr - 1);
                 if (it == layer_overhangs.end()) break;
-                const ExPolygon* overhang = it->second;
+                const ExPolygons &overhangs = it->second;
 
                 this->offset = offset;
                 dilate1 = offset_ex(region, offset);
@@ -836,10 +840,14 @@ void TreeSupport::detect_overhangs(bool check_support_necessity/* = false*/)
                 bbox = get_extents(dilate1);
                 if (!merged_bbox.overlap(bbox))
                     break;
-                is_intersect = overlaps({ *overhang }, dilate1);
+                is_intersect = overlaps(overhangs, dilate1);
             } while (0);
             if (is_intersect) {
-                layer_overhangs.emplace(layer_nr, &region);
+                auto it = layer_overhangs.find(layer_nr);
+                if (it == layer_overhangs.end())
+                    layer_overhangs.emplace(layer_nr, ExPolygons{region});
+                else
+                    layer_overhangs[layer_nr].emplace_back(region);
                 merged_poly = union_ex(merged_poly, dilate1);
                 min_layer = std::min(min_layer, layer_nr);
                 max_layer = std::max(max_layer, layer_nr);
@@ -1209,9 +1217,9 @@ void TreeSupport::detect_overhangs(bool check_support_necessity/* = false*/)
         if (cluster.is_small_overhang) continue;
         // collect overhangs that's not small overhangs
         for (auto it = cluster.layer_overhangs.begin(); it != cluster.layer_overhangs.end(); it++) {
-            int  layer_nr   = it->first;
-            auto p_overhang = it->second;
-            m_object->get_layer(layer_nr)->loverhangs.emplace_back(*p_overhang);
+            Layer *layer = m_object->get_layer(it->first);
+            for (const ExPolygon &overhang : it->second)
+                layer->loverhangs.emplace_back(overhang);
         }
     }
 
@@ -1329,7 +1337,8 @@ void TreeSupport::create_tree_support_layers()
     if (m_raft_layers > 0) { //create raft layers
         coordf_t raft_print_z = 0.f;
         coordf_t raft_slice_z = 0.f;
-        {
+        // A one layer raft is only its interface layer.
+        if (m_slicing_params.base_raft_layers > 0) {
             // Do not add the raft contact layer, 1st layer should use first_print_layer_height
             coordf_t height = m_slicing_params.first_print_layer_height;
             raft_print_z += height;
@@ -1565,13 +1574,13 @@ void TreeSupport::generate_toolpaths()
             raft_areas.push_back(expoly);
     }
 
+    // Orca: these styles size every raft layer by the first layer expansion, see ConfigManipulation.
     raft_areas = offset_ex(raft_areas, scale_(object_config.raft_first_layer_expansion));
 
     size_t layer_nr = 0;
     for (; layer_nr < m_slicing_params.base_raft_layers; layer_nr++) {
         SupportLayer *ts_layer = m_object->get_support_layer(layer_nr);
-        coordf_t expand_offset = (layer_nr == 0 ? m_object_config->raft_first_layer_expansion.value : 0.);
-        auto raft_areas1 = offset_ex(raft_areas, scale_(expand_offset));
+        ExPolygons    raft_areas1 = raft_areas;
 
         Flow support_flow = Flow(support_extrusion_width, ts_layer->height, nozzle_diameter);
         Fill* filler_raft = Fill::new_from_type(ipRectilinear);
@@ -2574,7 +2583,7 @@ void TreeSupport::draw_circles()
                         } else
                             expanded_base_areas.emplace_back(expoly);
                     }
-                    ts_layer->base_areas = std::move(expanded_base_areas);
+                    ts_layer->base_areas = intersection_ex(expanded_base_areas, m_machine_border);
                 }
 
                 // Orca: Final tree base polygons may be too close above model surfaces.
@@ -3424,6 +3433,13 @@ void TreeSupport::drop_nodes()
                 if (pass2_out.invalidate)
                     nodes_vec[node_idx].second->valid = false;
             }
+        }
+
+        // Layer 0 is never dropped from, so its nodes are not checked at the top of the loop.
+        if (layer_nr_next == 0 && support_on_buildplate_only) {
+            for (SupportNode *node : contact_nodes[layer_nr_next])
+                if (!node->to_buildplate)
+                    unsupported_branch_leaves.push_front({ layer_nr_next, node });
         }
 
 #ifdef SUPPORT_TREE_DEBUG_TO_SVG

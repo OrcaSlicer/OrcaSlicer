@@ -436,8 +436,8 @@ public:
     // Brim filament for this object's belt brim, returned in the 1-based domain of
     // PrintRegion::outer_wall_filament_id and the raw values pushed into
     // LayerTools::extruders in ToolOrdering::collect_extruders (ToolOrdering reindexes
-    // the whole list to 0-based afterwards).  Lowest positive outer_wall_filament_id
-    // over the printing regions, 1 if none is explicitly set.
+    // the whole list to 0-based afterwards).  brim_filament_id when set, else the lowest
+    // positive outer_wall_filament_id over the printing regions, 1 if none is explicitly set.
     unsigned int                 belt_brim_filament() const;
     const std::vector<ExtrusionEntityCollection>& belt_brim_by_layer()       const { return m_belt_brim_by_layer; }
     const std::vector<BeltBrimBand>&              belt_brim_prologue()       const { return m_belt_brim_prologue; }
@@ -498,6 +498,8 @@ public:
     // The slicing parameters are dependent on various configuration values
     // (layer height, first layer height, raft settings, print nozzle diameter etc).
     const SlicingParameters&    slicing_parameters() const { return m_slicing_params; }
+    // Orca: whether precise Z height shapes the layers of this object; see Print::precise_z_height_overridden().
+    bool                        precise_z_height() const;
     // Orca: XYZ shrinkage compensation has introduced the const Vec3d &object_shrinkage_compensation parameter to the function below
     static SlicingParameters    slicing_parameters(const DynamicPrintConfig &full_config, const ModelObject &model_object, float object_max_z, const Vec3d &object_shrinkage_compensation, std::vector<int> variant_index = std::vector<int>());
 
@@ -1200,6 +1202,18 @@ public:
     StringObjectException       validate_wipe_tower_layering() const;
     // Belt purge prism (belt-mode replacement for the wipe tower).
     bool                        has_belt_purge_tower() const;
+    // Orca: precise Z height fits the last layers of each object to its own height. With a prime tower
+    // and variable layer height on objects of different heights, that puts the last layers of a lower
+    // object between the layers of the others. The tower can still print them, each joined to the tower
+    // layer below (ToolOrdering::fill_wipe_tower_partitions()), but a joined layer holds the purges of
+    // both, which makes the tower deeper. So precise Z height is left out of the whole print instead:
+    // the objects stay on the same layers, and the last layer of a lower object ends where the shared
+    // layers do, a fraction of a layer off its own top.
+    // It keys on has_wipe_tower(), which reads the config, so it also applies when the tower turns out
+    // not to be needed after slicing, such as support in another filament that no object needs. Keying
+    // it on wipe_tower_certain_before_slicing() would keep precise Z there, but a plate whose support
+    // does need the tower would then be refused after slicing.
+    bool                        precise_z_height_overridden() const { return m_precise_z_height_overridden; }
     const WipeTowerData&        wipe_tower_data(size_t filaments_cnt = 0) const;
     const ToolOrdering& 		tool_ordering() const { return m_tool_ordering; }
 
@@ -1422,7 +1436,7 @@ public:
     // Returns scaling for each axis representing shrinkage compensations in each axis.
     Vec3d shrinkage_compensation() const { return m_shrinkage_compensation; }
 
-    std::tuple<float, float> object_skirt_offset(double margin_height = 0) const;
+    float object_skirt_offset(const Polygon* hull = nullptr, const PrintObjectConfig* objconfig = nullptr) const;
 
 protected:
     struct FilamentIndexKey
@@ -1517,6 +1531,7 @@ private:
     }
 
     static void append_model_object_extruders(const ModelObject &mo, std::vector<unsigned int> &extruders);
+    static bool append_painted_everywhere_extruders(const PrintObjectConfig &config, const ModelObject &mo, std::vector<unsigned int> &extruders);
     static bool append_support_extruders(const PrintObjectConfig &config, unsigned int num_extruders, std::vector<unsigned int> &extruders);
     void        append_tool_change_extruders(std::vector<unsigned int> &extruders) const;
     void        append_wipe_tower_extruder(std::vector<unsigned int> &extruders) const;
@@ -1587,6 +1602,7 @@ private:
     // Estimated print time, filament consumed.
     PrintStatistics                         m_print_statistics;
     bool                                    m_support_used {false};
+    bool                                    m_precise_z_height_overridden {false};
     StatisticsByExtruderCount               m_statistics_by_extruder_count;
 
     std::vector<unsigned int> m_slice_used_filaments;
@@ -1618,6 +1634,7 @@ private:
     // Allow PrintObject to access m_mutex and m_cancel_callback.
     friend class PrintObject;
 
+    int object_skirt_loops(const Polygon* hull) const;
 public:
     //BBS: this was a print config and now seems to be useless so we move it to here
     // ORCA: parameter below is now back to being a user option (min_skirt_length)

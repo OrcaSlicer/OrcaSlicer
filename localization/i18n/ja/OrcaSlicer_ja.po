@@ -15808,13 +15808,13 @@ msgstr "「%3%」の %1% モディファイア「%2%」(合計%4%個) は外周�
 
 # AI Translated
 #, boost-format
-msgid "modifier \"%1%\" of \"%2%\" had no effect on the seam (it might not reach the centerline of the printed perimeter)"
-msgstr "「%2%」のモディファイア「%1%」は継ぎ目に影響しませんでした (印刷される外周の中心線に届いていない可能性があります)"
+msgid "modifier \"%1%\" of \"%2%\" had no effect on the seam"
+msgstr "「%2%」のモディファイア「%1%」は継ぎ目に影響しませんでした"
 
 # AI Translated
 #, boost-format
-msgid "modifier \"%1%\" of \"%2%\" (%3% in total) had no effect on the seam (it might not reach the centerline of the printed perimeter)"
-msgstr "「%2%」のモディファイア「%1%」(合計%3%個) は継ぎ目に影響しませんでした (印刷される外周の中心線に届いていない可能性があります)"
+msgid "modifier \"%1%\" of \"%2%\" (%3% in total) had no effect on the seam"
+msgstr "「%2%」のモディファイア「%1%」(合計%3%個) は継ぎ目に影響しませんでした"
 
 # AI Translated
 msgid "Seam placement may differ from expected."
@@ -16091,9 +16091,8 @@ msgid "Invalid recommended nozzle temperature range. The lower bound must be low
 msgstr "推奨ノズル温度範囲が無効です。下限は上限より低くする必要があります。"
 
 # AI Translated
-# Needs human review: The section title "Slicing" shares its msgid with the status "Slicing" (スライス中); this quotes it as スライス.
-msgid "If you still want to print, you can enable the option in Preferences / Control / Slicing / Remove mixed temperature restriction."
-msgstr "それでも印刷する場合は、「設定 / コントロール / スライス / 混合温度制限を解除」のオプションを有効にできます。"
+msgid "If you still want to print, you can enable the option in Preferences / Behaviour / Prepare / Remove mixed temperature restriction."
+msgstr "それでも印刷する場合は、「設定 / 動作 / 準備 / 混合温度制限を解除」のオプションを有効にできます。"
 
 msgid "No extrusions under current settings."
 msgstr "現在の設定では造形しません。"

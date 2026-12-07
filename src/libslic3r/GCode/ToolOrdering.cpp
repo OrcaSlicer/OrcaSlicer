@@ -957,6 +957,11 @@ void ToolOrdering::collect_extruders(const PrintObject &object, const std::vecto
     sort_remove_duplicates(firstLayerExtruders);
     const_cast<PrintObject&>(object).object_first_layer_wall_extruders = firstLayerExtruders;
 
+    // A chosen brim filament prints the plate brim on the object's first layer.
+    if (object.config().brim_filament_id.value > 0 && object.has_brim() && !object.print()->config().belt_printer.value &&
+        !object.layers().empty())
+        this->tools_for_layer(object.layers().front()->print_z).extruders.push_back(object.config().brim_filament_id.value);
+
     // Collect the support extruders.
     for (auto support_layer : object.support_layers()) {
         LayerTools   &layer_tools   = this->tools_for_layer(support_layer->print_z);
@@ -1504,8 +1509,7 @@ static std::vector<MultiNozzleUtils::NozzleInfo> build_default_nozzle_list(const
 
 // Best-effort readers for the multi-nozzle dev config keys. These are registered in the ConfigDef
 // but not (yet) static PrintConfig members, so the slicing PrintConfig reads them as inert defaults,
-// which keeps the auto grouping path bit-exact (all these degrade to the flush-only, non-switcher
-// case).
+// which keeps the auto grouping path bit-exact (all these degrade to the flush-only case).
 static bool cfg_bool(const ConfigBase& c, const char* key, bool def)
 {
     if (auto* o = c.option<ConfigOptionBool>(key)) return o->value;
@@ -1571,14 +1575,36 @@ static std::vector<MultiNozzleUtils::NozzleGroupInfo> build_nozzle_groups(const 
     return nozzle_groups;
 }
 
+static std::vector<FilamentUsageType> get_filament_usage_types(const Print& print)
+{
+    // Grouping sees the physical filaments of a mixed slot, never the slot.
+    const auto& is_mixed  = print.config().filament_is_mixed.values;
+    const auto& comp_strs = print.config().filament_mixed_components.values;
+    std::set<int> model_filaments, support_filaments;
+    for (const PrintObject* obj : print.objects()) {
+        for (unsigned int f : expand_mixed_filaments(obj->object_extruders(), is_mixed, comp_strs))
+            model_filaments.insert((int)f);
+        for (int f : expand_mixed_filament_ids({obj->config().support_filament.value, obj->config().support_interface_filament.value},
+                                               print.config()))
+            support_filaments.insert(f - 1);
+    }
+
+    std::vector<FilamentUsageType> usage_types;
+    for (int idx = 0; idx < (int)print.config().filament_colour.values.size(); ++idx) {
+        const bool is_model   = model_filaments.count(idx) > 0;
+        const bool is_support = support_filaments.count(idx) > 0;
+        usage_types.push_back(is_model && is_support ? FilamentUsageType::Hybrid
+                              : is_support             ? FilamentUsageType::SupportOnly
+                                                       : FilamentUsageType::ModelOnly);
+    }
+    return usage_types;
+}
+
 // Build the nozzle-centric FilamentGroupContext.
-// Orca deviations, all inert for the shipping fleet:
-//   * no print->get_filament_usage_type() → FilamentInfo::usage_type stays ModelOnly (the default);
+// Orca deviations:
 //   * no print->get_filament_print_time() → speed_info.filament_print_time empty (TimeEvaluator → 0);
 //   * the fmmAutoForQuality and Bowden-PA-calibration limit blocks are omitted (Orca has no
 //     fmmAutoForQuality mode and no Calib_Params::has_bowden_extruder).
-// prefer_non_model_filament (Bowden extruders) is all-false for the Direct-Drive BBL fleet, so the
-// support-preference reward path stays dormant.
 static FilamentGroupContext build_filament_group_context(
     const Print*                                     print,
     const std::vector<std::vector<unsigned int>>&    layer_filaments,
@@ -1608,8 +1634,9 @@ static FilamentGroupContext build_filament_group_context(
     auto extruder_ams_counts = get_extruder_ams_count(print_config.extruder_ams_count.values);
     std::vector<int> group_size = calc_max_group_size(extruder_ams_counts, ignore_ext_filament);
 
+    // The GUI sets has_filament_switcher in the project config, which the static PrintConfig lacks.
+    const bool has_filament_switcher = cfg_bool(print->full_print_config(), "has_filament_switcher", false);
     // When a filament switcher is connected, disable the AMS capacity limit for grouping.
-    const bool has_filament_switcher = cfg_bool(print_config, "has_filament_switcher", false);
     if (has_filament_switcher) {
         int total_filaments = (int)filament_nums;
         for (auto& s : group_size)
@@ -1637,12 +1664,14 @@ static FilamentGroupContext build_filament_group_context(
 
     // Consumers index filament_info by filament id, so it must span the filament count: a partial
     // or legacy config can leave any of these arrays short, and get_at clamps.
+    const std::vector<FilamentUsageType> usage_types = get_filament_usage_types(*print);
     context.model_info.filament_info.reserve(filament_nums);
     for (size_t idx = 0; idx < filament_nums; ++idx) {
         FilamentGroupUtils::FilamentInfo info;
         info.color      = print_config.filament_colour.get_at(idx);
         info.type       = print_config.filament_type.get_at(idx);
         info.is_support = print_config.filament_is_support.get_at(idx);
+        info.usage_type = usage_types[idx];
         context.model_info.filament_info.emplace_back(std::move(info));
     }
 
@@ -1776,7 +1805,16 @@ static std::vector<int> apply_master_extruder_preference(const FilamentGroupCont
         if (e == master) group_master.insert(f);
         else if (e == other) group_other.insert(f);
     }
+    // Never swaps a support-only filament off a Bowden extruder.
+    auto holds_preferred_support = [&ctx](int extruder_id, const std::set<int>& group) {
+        const auto& prefers_support = ctx.machine_info.prefer_non_model_filament;
+        return extruder_id < (int)prefers_support.size() && prefers_support[extruder_id] &&
+               std::any_of(group.begin(), group.end(), [&ctx](int f) {
+                   return ctx.model_info.filament_info[f].usage_type == FilamentUsageType::SupportOnly;
+               });
+    };
     if (group_other.size() > group_master.size() &&
+        !holds_preferred_support(master, group_master) && !holds_preferred_support(other, group_other) &&
         can_swap_extruder_groups(other, group_other, master, group_master, ctx)) {
         const auto& master_nozzles = extruder_nozzle_list.at(master);
         const auto& other_nozzles  = extruder_nozzle_list.at(other);
