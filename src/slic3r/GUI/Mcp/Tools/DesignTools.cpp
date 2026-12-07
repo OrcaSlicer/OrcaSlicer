@@ -391,7 +391,7 @@ json describe_design(DesignPanel* panel)
             conflicts.push_back(json{{"feature", feature}, {"reason", reason}});
         out["align_conflicts"] = std::move(conflicts);
     }
-    // The features that lost a face, edge or plane they were built on, and what each did instead.
+    // The features that rebuilt but not as they say (a lost face, edge or plane, a join that did not touch), and why.
     if (!doc.feature_warnings.empty()) {
         json warnings = json::array();
         for (const auto& [feature, reason] : doc.feature_warnings)

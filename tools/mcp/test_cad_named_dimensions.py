@@ -275,17 +275,17 @@ def scenario_edit(client, test):
 
 
 def scenario_warnings(client, test):
-    """A sketch on a datum plane that is then suppressed: design_describe says the sketch lost it."""
+    """A join that touches nothing keeps its shape as a body of its own, and design_describe says so."""
     design_start(client)
-    cad(client, "construct_plane", type="offset", base="XY", offset=20)
-    cad(client, "sketch_create", plane={"datum": 0})
-    rectangle(client)
+    cad(client, "solid_extrude", width=20, height=20, distance=10)
+    test.equal("nothing to report yet", "feature_warnings" in cad(client, "design_describe"), False)
+    cad(client, "sketch_create", plane="XY")
+    cad(client, "sketch_draw", type="rectangle_2_point", p0=[30, 30], p1=[40, 40])
     sketch = cad(client, "sketch_finish")["sketch_index"]
-    test.equal("nothing is lost yet", "feature_warnings" in cad(client, "design_describe"), False)
-    cad(client, "feature_suppress", feature=0, suppressed=True)
+    added = cad(client, "solid_extrude", sketch=sketch, distance=10, operation="join")
     got = cad(client, "design_describe").get("feature_warnings", [])
-    test.equal("the sketch is reported", [w["feature"] for w in got], [sketch])
-    test.equal("with the reason", ["datum plane" in w["reason"] for w in got], [True])
+    test.equal("the join is reported", [w["feature"] for w in got], [added["feature_index"]])
+    test.equal("with a reason", [bool(w["reason"]) for w in got], [True])
 
 
 def main():
@@ -298,7 +298,7 @@ def main():
     test.scenario("the distance of 20 named width", lambda: scenario_name(client, test))
     test.scenario("the dimension bound to w and then to 25", lambda: scenario_binding(client, test))
     test.scenario("the name and binding through a split", lambda: scenario_edit(client, test))
-    test.scenario("a lost datum plane is reported", lambda: scenario_warnings(client, test))
+    test.scenario("a join that touches nothing is reported", lambda: scenario_warnings(client, test))
     test.scenario("the name removed and the geometry left", lambda: scenario_unnamed(client, test))
     test.scenario("the part read back out of dims.3mf", lambda: scenario_file(client, test))
     test.scenario("the named dimension's refusals", lambda: scenario_refused(client, test))

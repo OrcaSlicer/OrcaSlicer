@@ -1138,11 +1138,12 @@ static const DesignTool kDesignTools[] = {
      "uilt for: its kind, the selection_kind a tool's opening reply gives, and its id (none, face_plan"
      "ar, body_solid, sk_line and the like). picked_plane is the reference plane picked in the view (X"
      "Y, XZ, YZ), which the next Sketch opens on, and feature_row the selected row of the Feature list"
-     ", a feature index; each is null when there is none. feature_warnings, present when a feature los"
-     "t a face, edge or plane it was built on, lists {feature, reason}.\",\"params\":[],\"examples\":[{\"tit"
-     "le\":\"An empty design\",\"calls\":[{\"tool\":\"design_describe\",\"args\":{}}]},{\"title\":\"A plate's two fe"
-     "atures and its body\",\"calls\":[{\"tool\":\"solid_extrude\",\"args\":{\"distance\":5,\"height\":20,\"width\":2"
-     "0}},{\"tool\":\"design_describe\",\"args\":{}}]}],\"ids\":false}", nullptr, nullptr, "Document", false, nullptr},
+     ", a feature index; each is null when there is none. feature_warnings, present when a feature reb"
+     "uilt but not as it says (it lost a face, edge or plane it was built on, or a join did not touch)"
+     ", lists {feature, reason}.\",\"params\":[],\"examples\":[{\"title\":\"An empty design\",\"calls\":[{\"tool\":"
+     "\"design_describe\",\"args\":{}}]},{\"title\":\"A plate's two features and its body\",\"calls\":[{\"tool\":\""
+     "solid_extrude\",\"args\":{\"distance\":5,\"height\":20,\"width\":20}},{\"tool\":\"design_describe\",\"args\":{}"
+     "}]}],\"ids\":false}", nullptr, nullptr, "Document", false, nullptr},
     {"feature_describe", L_CONTEXT("Feature describe", "Design"), -1, nullptr, nullptr, nullptr, 0x00000000u, 0, 0, false, false, nullptr, nullptr, nullptr, false, CadAccess::Read, false,
      "{\"summary\":\"One feature as its card shows it: params, the editable ones with their ranges, expr,"
      " refs, used_by and bodies_made.\",\"details\":\"expr holds its bindings, and refs the feature and bo"
