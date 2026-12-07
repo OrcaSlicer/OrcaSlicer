@@ -289,7 +289,9 @@ namespace {
 // for, its kind (an OfferSel) and its id in the atlas, which the entries' accepts name.
 json selection_json(const DesignPanel& panel)
 {
-    const int kind = panel.mcp_offer_selection_kind();
+    // A picked reference plane is reported as picked_plane, not as a selection (the menu names it, hence its own kind).
+    int kind = panel.mcp_offer_selection_kind();
+    if (kind == int(OfferSel::DatumPlane) && panel.mcp_picked_plane() >= 0) kind = int(OfferSel::None);
     return json{{"kind", kind}, {"id", kDesignSelectionIds[kind]}};
 }
 

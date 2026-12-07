@@ -152,6 +152,8 @@ public:
     // so a stray click/move can't draw under the floating field. Reuses m_awaiting_length
     // (Line's existing freeze flag) as the single "inline editor open" gate.
     void set_inline_busy(bool b) { m_awaiting_length = b; }
+    // The direction a line drawn from `anchor` toward `raw` takes (the snaps' answer, as the next click would give it).
+    Vec2d snapped_direction(const Vec2d& anchor, const Vec2d& raw) const { bool locked = false; return snap_dir(anchor, raw, locked); }
     bool inline_busy() const { return m_awaiting_length; }   // true while a value field is open
     // Does the live session hold anything a cancel would throw away? Escape must not silently
     // destroy drawn geometry; the panel asks this before treating Escape as "discard sketch".
@@ -1476,6 +1478,7 @@ private:
         std::map<int, std::pair<std::string, double>> dim_exprs;
         std::map<int, std::string> dim_names;
     };
+    bool only_appended_since(const SketchSnap& s) const;
     std::vector<SketchSnap> m_undo_hist;      // states to go back to, oldest first
     std::vector<SketchSnap> m_sketch_redo;    // states undone, newest last; cleared by any new edit
     SketchSnap              m_undo_cur;       // the last committed state

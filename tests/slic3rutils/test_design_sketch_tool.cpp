@@ -12,6 +12,7 @@
     #include <CommCtrl.h>
 #endif
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/generators/catch_generators_range.hpp>
@@ -937,4 +938,19 @@ TEST_CASE("A value typed after a drawn line joins the line's undo step", "[Desig
     CHECK(tool.has_entities());
     REQUIRE(tool.undo_last_entity());    // the earlier line
     CHECK_FALSE(tool.has_entities());
+}
+
+// Behaviour decision: a line drawn near an axis is held on the axis, even when another line of the sketch lies within the
+// parallel guide's window of it (a slanted line drawn earlier, anywhere in the sketch, must not take the new line off horizontal).
+TEST_CASE("A line drawn near horizontal stays horizontal beside a slanted line", "[DesignSketchTool]")
+{
+    DesignSketchTool tool;
+    tool.begin(SketchPlane::XY(), DesignSketchTool::Mode::Select);
+    tool.add_entities_scripted({ line_of({ 100., 100. }, { 140., 106. }) });   // 8.5 degrees
+    // 4.8 degrees: inside the axis snap's 5 and the guide's 4 degrees around the slanted line
+    const Vec2d snapped = tool.snapped_direction({ 0., 0. }, { 43.3, 3.64 });
+    CHECK(snapped.y() == Catch::Approx(0.).margin(1e-9));
+    // away from the axes the guide still takes the direction: 20 degrees from the slanted line's 8.5 is out of its window, 10 is in
+    const Vec2d beside = tool.snapped_direction({ 0., 0. }, { 40., 11.6 });   // 16.2 degrees: not within 4 of 8.5, nothing to snap to
+    CHECK(beside.y() == Catch::Approx(11.6).margin(1e-9));
 }

@@ -83,9 +83,9 @@ def unchanged(test, label, before, after):
 
 
 def sheet(client, test, label, tool, undo_before, **args):
-    """A sheet command as a person's: with no other argument it takes silent, since with none it opens its card.
+    """A sheet command as called with its arguments, or none: each has no menu item, so it never opens a card.
     Checks that undo_depth rose by exactly 1, a command that succeeding taking one undo step, and gives its reply."""
-    reply = cad(client, tool, silent=True) if not args else cad(client, tool, **args)
+    reply = cad(client, tool, **args)
     test.equal(f"{label}: undo_depth rose by exactly 1",
                cad(client, "design_describe")["undo_depth"], undo_before + 1)
     return reply
@@ -383,7 +383,7 @@ def scenario_unfold(client, test):
     base(client, test, "the refused unfold's base", origin, 100, 60)
     before = state(client)
     test.refused("the unfold of a body with no bends is refused",
-                 lambda: cad(client, "solid_sheet_unfold", silent=True), words="the body has no bends")
+                 lambda: cad(client, "solid_sheet_unfold"), words="the body has no bends")
     unchanged(test, "the refused unfold", before, state(client))
 
 
