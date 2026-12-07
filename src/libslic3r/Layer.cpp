@@ -776,7 +776,9 @@ void Layer::simplify_support_path(ExtrusionPath * path)
 {
     const auto &print_config = this->object()->print()->config();
     const bool spiral_mode = print_config.spiral_mode;
-    const bool enable_arc_fitting = print_config.enable_arc_fitting.value == ArcFittingMode::Enabled;
+    // Rack printers (Bambu Studio 2.9.2): supports are always fitted with arcs, whatever enable_arc_fitting says,
+    // so the circles of a branch are not laid as coarse polygons that resonate and topple.
+    const bool enable_arc_fitting = print_config.enable_arc_fitting.value == ArcFittingMode::Enabled || print_config.handle_hotend_as_extruder.value;
     const auto scaled_resolution = scaled<double>(print_config.resolution.value);
 
     if (enable_arc_fitting &&
@@ -791,7 +793,9 @@ void Layer::simplify_support_multi_path(ExtrusionMultiPath* multipath)
 {
     const auto &print_config = this->object()->print()->config();
     const bool spiral_mode = print_config.spiral_mode;
-    const bool enable_arc_fitting = print_config.enable_arc_fitting.value == ArcFittingMode::Enabled;
+    // Rack printers (Bambu Studio 2.9.2): supports are always fitted with arcs, whatever enable_arc_fitting says,
+    // so the circles of a branch are not laid as coarse polygons that resonate and topple.
+    const bool enable_arc_fitting = print_config.enable_arc_fitting.value == ArcFittingMode::Enabled || print_config.handle_hotend_as_extruder.value;
     const auto scaled_resolution = scaled<double>(print_config.resolution.value);
 
     for (size_t i = 0; i < multipath->paths.size(); ++i) {
@@ -808,7 +812,9 @@ void Layer::simplify_support_loop(ExtrusionLoop* loop)
 {
     const auto &print_config = this->object()->print()->config();
     const bool spiral_mode = print_config.spiral_mode;
-    const bool enable_arc_fitting = print_config.enable_arc_fitting.value == ArcFittingMode::Enabled;
+    // Rack printers (Bambu Studio 2.9.2): supports are always fitted with arcs, whatever enable_arc_fitting says,
+    // so the circles of a branch are not laid as coarse polygons that resonate and topple.
+    const bool enable_arc_fitting = print_config.enable_arc_fitting.value == ArcFittingMode::Enabled || print_config.handle_hotend_as_extruder.value;
     const auto scaled_resolution = scaled<double>(print_config.resolution.value);
 
     for (size_t i = 0; i < loop->paths.size(); ++i) {

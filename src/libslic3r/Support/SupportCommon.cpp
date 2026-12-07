@@ -23,8 +23,12 @@
 #include <utility>
 #include <vector>
 #include <unordered_map>
+#include <map>
+#include <optional>
 
 #include "SupportCommon.hpp"
+#include "AdaptiveLayerMerge.hpp"
+#include "SupportMergePlan.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Polygon.hpp"
 #include "libslic3r/Slicing.hpp"
@@ -215,13 +219,19 @@ std::pair<SupportGeneratorLayersPtr, SupportGeneratorLayersPtr> generate_interfa
         // Contacts printed separately consume one requested interface layer. Organic
         // bottom contacts are projection seeds and are not printed separately.
         const bool organic_tree = support_params.support_style == smsTreeOrganic;
+        // Rack printers, as Bambu Studio 2.9.2: the organic tree keeps the full count, which turns the tree tips
+        // right below the roof stack into one more, partial interface layer.
         const size_t num_top_interface_layers         = support_params.has_top_contacts ?
-                                                        support_params.num_top_interface_layers - 1 : 0;
+                                                        support_params.num_top_interface_layers - (support_params.rack_printer && organic_tree ? 0 : 1) : 0;
         const size_t num_bottom_interface_layers      = support_params.has_bottom_contacts ?
                                                         support_params.num_bottom_interface_layers - (organic_tree ? 0 : 1) : 0;
-        const size_t num_top_base_interface_layers    = std::min(support_params.num_top_base_interface_layers,    num_top_interface_layers);
+        // Rack printers, as Bambu Studio 2.9.2: below grid and snug supports the base interface ("Support
+        // transition") layers are printed in addition to the interface layers.
+        const bool   bs_normal_interfaces             = support_params.rack_printer && ! is_tree(config.support_type);
+        const size_t num_top_base_interface_layers    = bs_normal_interfaces ? support_params.num_top_base_interface_layers :
+                                                        std::min(support_params.num_top_base_interface_layers,    num_top_interface_layers);
         const size_t num_bottom_base_interface_layers = std::min(support_params.num_bottom_base_interface_layers, num_bottom_interface_layers);
-        const size_t num_top_interface_layers_only    = num_top_interface_layers    - num_top_base_interface_layers;
+        const size_t num_top_interface_layers_only    = bs_normal_interfaces ? num_top_interface_layers : num_top_interface_layers - num_top_base_interface_layers;
         const size_t num_bottom_interface_layers_only = num_bottom_interface_layers - num_bottom_base_interface_layers;
 
         interface_layers.assign(intermediate_layers.size(), nullptr);
@@ -283,7 +293,7 @@ std::pair<SupportGeneratorLayersPtr, SupportGeneratorLayersPtr> generate_interfa
         tbb::parallel_for(tbb::blocked_range<int>(0, int(intermediate_layers.size())),
             [&bottom_contacts, &top_contacts, &top_interface_layers, &top_base_interface_layers, &intermediate_layers, &insert_layer,
              num_top_interface_layers, num_bottom_interface_layers, num_top_base_interface_layers, num_bottom_base_interface_layers,
-             num_top_interface_layers_only, num_bottom_interface_layers_only,
+             num_top_interface_layers_only, num_bottom_interface_layers_only, bs_normal_interfaces, &support_params,
              snug_supports, &interface_layers, &base_interface_layers](const tbb::blocked_range<int>& range) {
                 // Gather the top / bottom contact layers intersecting with num_interface_layers resp. num_interface_layers_only intermediate layers above / below
                 // this intermediate layer.
@@ -302,7 +312,32 @@ std::pair<SupportGeneratorLayersPtr, SupportGeneratorLayersPtr> generate_interfa
                     Polygons polygons_top_contact_projected_base;
                     Polygons polygons_bottom_contact_projected_interface;
                     Polygons polygons_bottom_contact_projected_base;
-                    if (num_top_interface_layers > 0) {
+                    if (bs_normal_interfaces) {
+                        if (support_params.num_top_interface_layers > 0) {
+                            // Bambu Studio 2.9.2 generate_interface_layers(), supports other than tree: the contact
+                            // layer is one of the interface layers, the base interface layers follow below them.
+                            const int num_interface = int(support_params.num_top_interface_layers);
+                            const int num_base      = int(num_top_base_interface_layers);
+                            idx_top_contact_first = idx_higher_or_equal(top_contacts, idx_top_contact_first, [&intermediate_layer](const SupportGeneratorLayer *layer){ return layer->print_z >= intermediate_layer.print_z; });
+                            for (int idx_top_contact = idx_top_contact_first; idx_top_contact < int(top_contacts.size()); ++ idx_top_contact) {
+                                const SupportGeneratorLayer &top_contact_layer = *top_contacts[idx_top_contact];
+                                const Polygons              &src = snug_supports ? *top_contact_layer.overhang_polygons : top_contact_layer.polygons;
+                                if (is_approx(top_contact_layer.bottom_z, intermediate_layers[num_intermediate - 1]->print_z)) {
+                                    if (idx_intermediate_layer > num_intermediate - num_interface)
+                                        polygons_append(polygons_top_contact_projected_interface, src);
+                                    else if (idx_intermediate_layer > num_intermediate - num_interface - num_base)
+                                        polygons_append(polygons_top_contact_projected_base, src);
+                                } else {
+                                    if (top_contact_layer.print_z - EPSILON <
+                                        intermediate_layers[std::min(idx_intermediate_layer + num_interface - 1, num_intermediate - 1)]->print_z)
+                                        polygons_append(polygons_top_contact_projected_interface, src);
+                                    else if (top_contact_layer.print_z - EPSILON <
+                                        intermediate_layers[std::min(idx_intermediate_layer + num_interface - 1 + num_base, num_intermediate - 1)]->print_z)
+                                        polygons_append(polygons_top_contact_projected_base, src);
+                                }
+                            }
+                        }
+                    } else if (num_top_interface_layers > 0) {
                         // Top Z coordinate of a slab, over which we are collecting the top / bottom contact surfaces
                         coordf_t top_z              = intermediate_layers[std::min(num_intermediate - 1, idx_intermediate_layer + int(num_top_interface_layers) - 1)]->print_z;
                         coordf_t top_interface_z     = std::numeric_limits<coordf_t>::max();
@@ -453,7 +488,8 @@ SupportGeneratorLayersPtr generate_raft_base(
     // it).  The belt brim takes the adhesion role instead.
     const bool  belt_floor_active        = std::abs(slicing_params.belt_floor_shear_factor) > EPSILON;
     const float inflate_factor_1st_layer = belt_floor_active ? 0.f :
-        std::max(0.f, float(scale_(object.config().raft_first_layer_expansion)) - inflate_factor_fine);
+        // A negative expansion is the automatic one of Bambu Studio: 2 mm.
+        std::max(0.f, float(scale_(object.config().raft_first_layer_expansion.value < 0. ? 2. : object.config().raft_first_layer_expansion.value)) - inflate_factor_fine);
     SupportGeneratorLayer       *contacts         = top_contacts         .empty() ? nullptr : top_contacts         .front();
     SupportGeneratorLayer       *interfaces       = interface_layers     .empty() ? nullptr : interface_layers     .front();
     SupportGeneratorLayer       *base_interfaces  = base_interface_layers.empty() ? nullptr : base_interface_layers.front();
@@ -509,8 +545,8 @@ SupportGeneratorLayersPtr generate_raft_base(
         {
             SupportGeneratorLayer &new_layer = layer_storage.allocate(slicing_params.base_raft_layers > 0 ? SupporLayerType::RaftBase : SupporLayerType::RaftInterface);
             raft_layers.push_back(&new_layer);
-            new_layer.print_z = slicing_params.first_print_layer_height;
-            new_layer.height  = slicing_params.first_print_layer_height;
+            new_layer.print_z = slicing_params.raft_first_layer_height;
+            new_layer.height  = slicing_params.raft_first_layer_height;
             new_layer.bottom_z = 0.;
             first_layer = union_(std::move(first_layer), base);
             new_layer.polygons = inflate_factor_1st_layer > 0 ? expand(first_layer, inflate_factor_1st_layer) : first_layer;
@@ -714,6 +750,8 @@ void tree_supports_generate_paths(
     for (ExPolygon& expoly : closing_ex(polygons, float(SCALED_EPSILON), float(SCALED_EPSILON + 0.5 * flow.scaled_width()))) {
         std::unique_ptr<ExtrusionEntityCollection> eec;
         ExPolygons                                 regions_to_draw_inner_wall{expoly};
+        // Rack printers (Bambu Studio 2.9.2): a double walled branch gets no seam anchor.
+        bool                                       single_wall = true;
         if (support_params.tree_branch_diameter_double_wall_area_scaled > 0)
             if (double area = expoly.area(); area > support_params.tree_branch_diameter_double_wall_area_scaled) {
                 BOOST_LOG_TRIVIAL(debug)<< "TreeSupports: double wall area: " << area<< " > " << support_params.tree_branch_diameter_double_wall_area_scaled;
@@ -724,6 +762,7 @@ void tree_supports_generate_paths(
                 ExPolygons level2 = offset2_ex({expoly}, -1.5 * flow.scaled_width(), 0.5 * flow.scaled_width());
                 if (level2.size() > 0) {
                     regions_to_draw_inner_wall = level2;
+                    single_wall = false;
                     extrusion_entities_append_paths(eec->entities, draw_perimeters(expoly, clip_length), ExtrusionRole::erSupportMaterial, flow.mm3_per_mm(), flow.width(), flow.height(),
                             // Disable reversal of the path, always start with the anchor, always print CCW.
                             false);
@@ -786,7 +825,33 @@ void tree_supports_generate_paths(
                             }
                         }
                     }
-                if (d2min < sqr(flow.scaled_width() * 3.)) {
+                if (support_params.rack_printer) {
+                    if (d2min < sqr(flow.scaled_width() * 3.) && single_wall) {
+                        // Bambu Studio 2.9.2: the anchor is at most a twelfth of the loop long. It walks the CW contour
+                        // backwards, so once pl is reversed it lies ahead of the seam in the CCW print direction.
+                        pl.points.emplace_back(closest_point.cast<coord_t>());
+                        const ClipperZUtils::ZPath &path             = *closest_contour;
+                        const int                   num_points       = int(path.size());
+                        double                      remaining_length = std::min(anchor_length - (seam_pt - closest_point).norm(), pl.length() / 12.);
+                        // Walk at most once around the contour, stopping where it leaves the source loop.
+                        Vec2d p = closest_point;
+                        for (int j = closest_point_idx, step = 0; remaining_length > 0 && step < num_points;
+                             ++ step, j = prev_idx_modulo(j, num_points)) {
+                            const Vec2d  pj(path[j].x(), path[j].y());
+                            const double l = (pj - p).norm();
+                            if (remaining_length <= l) {
+                                pl.points.emplace_back((p + (pj - p) * (remaining_length / l)).cast<coord_t>());
+                                break;
+                            }
+                            if (l > EPSILON)
+                                pl.points.emplace_back(path[j].x(), path[j].y());
+                            remaining_length -= l;
+                            if (path[j].z() != idx_loop)
+                                break;
+                            p = pj;
+                        }
+                    }
+                } else if (d2min < sqr(flow.scaled_width() * 3.)) {
                     // Try to cut an anchor from the closest_contour.
                     // Both closest_contour and pl are CW oriented.
                     pl.points.emplace_back(closest_point.cast<coord_t>());
@@ -835,7 +900,10 @@ void tree_supports_generate_paths(
         }
         if (eec) {
             if (!eec->empty()) {
-                std::reverse(eec->entities.begin(), eec->entities.end());
+                // Loops were appended external first. Print the internal loop first, except in multi-diameter
+                // mode, which keeps the external loop first as Bambu Studio does.
+                if (! support_params.multi_nozzle_diameter_mode)
+                    std::reverse(eec->entities.begin(), eec->entities.end());
                 dst.emplace_back(eec.release());
             }
         }
@@ -1464,6 +1532,736 @@ static constexpr const std::initializer_list<SupporLayerType> support_types_inte
     SupporLayerType::RaftInterface, SupporLayerType::BottomContact, SupporLayerType::BottomInterface, SupporLayerType::TopContact, SupporLayerType::TopInterface
 };
 
+// Multi-diameter mode (Bambu Studio): the mergeable layer arrays, in the order merge_support_layers_multi_diameter() indexes them.
+enum SupportMergeArray { smaBottomContact = 0, smaTopContact, smaIntermediate, smaInterface, smaBaseInterface, smaCount };
+// Everything but the sparse base faces the object and follows the interface rule.
+static constexpr const bool support_merge_array_is_interface[smaCount] { true, true, false, true, true };
+
+namespace {
+
+// One print_z carrying support areas, together with the layer of every array that shares that print_z.
+// Ordering the levels by print_z reproduces the support layer ids generate_support_layers() will hand out,
+// because it installs exactly one support layer per non-empty print_z.
+struct SupportMergeLevel
+{
+    coordf_t print_z { 0. };
+    // Below the raft contact / the first object layer, where the adhesion geometry must not be touched.
+    bool     frozen { false };
+    // A raft-only level has no entry in arrays[], but still installs a support layer.
+    bool     has_raft { false };
+    // Index into the corresponding array, or -1.
+    int      layer_idx[smaCount] { -1, -1, -1, -1, -1 };
+};
+
+} // namespace
+
+Polygons merged_band_footprint(const Layer &layer, size_t layer_idx)
+{
+    Polygons band;
+    for (const LayerRegion *layerm : layer.regions())
+        for (const AdaptiveMergePatch &patch : layerm->adaptive_merge_patches)
+            if (patch.bottom_idx <= layer_idx && layer_idx <= patch.top_idx)
+                polygons_append(band, to_polygons(patch.area()));
+    return band;
+}
+
+void merge_support_layers_multi_diameter(
+    const PrintObject                               &object,
+    const SupportParameters                         &support_params,
+    const SlicingParameters                         &slicing_params,
+    const SupportGeneratorLayersPtr                 &raft_layers,
+    SupportGeneratorLayersPtr                       &bottom_contacts,
+    SupportGeneratorLayersPtr                       &top_contacts,
+    SupportGeneratorLayersPtr                       &intermediate_layers,
+    SupportGeneratorLayersPtr                       &interface_layers,
+    SupportGeneratorLayersPtr                       &base_interface_layers,
+    std::map<coordf_t, SupportMergePlan::Candidate> &planned_filaments,
+    std::map<coordf_t, SupportMergePlan::Candidate> &planned_interface_filaments,
+    std::map<coordf_t, coordf_t>                     &planned_base_heights,
+    std::map<coordf_t, coordf_t>                     &planned_interface_heights,
+    const std::vector<coordf_t>                     *per_layer_area_print_z,
+    std::vector<ExPolygons>                         *cooldown_areas,
+    std::vector<ExPolygons>                         *lightning_infill_areas,
+    coordf_t                                         top_gap)
+{
+    const SupportMergePlan plan = make_support_merge_plan(object);
+    if (top_gap < 0.)
+        top_gap = slicing_params.gap_support_object;
+
+    SupportGeneratorLayersPtr *arrays[smaCount] {
+        &bottom_contacts, &top_contacts, &intermediate_layers, &interface_layers, &base_interface_layers };
+
+    // Folding areas together leaves holes in the arrays, and generate_support_layers() cannot cope with those.
+    auto compact_arrays = [&arrays]() {
+        for (int array_id = 0; array_id < smaCount; ++ array_id) {
+            SupportGeneratorLayersPtr &layers = *arrays[array_id];
+            layers.erase(std::remove(layers.begin(), layers.end(), nullptr), layers.end());
+        }
+    };
+
+    // Keep raft and bridging-contact geometry fixed, but let a support first layer join the first band.
+    // Its merged extrusion still reaches the bed (or the raft) and retains the first-layer footprint.
+    const coordf_t z_frozen_max = slicing_params.raft_contact_top_z + EPSILON;
+
+    // Collect the print_z levels that carry support areas. The raft is only listed so the level indices match
+    // the support layer ids; its layers are never merged.
+    std::vector<SupportMergeLevel> levels;
+    // print_z -> index into levels. Several hits resolve to the level created first.
+    std::multimap<coordf_t, size_t> level_index;
+    auto level_at = [&levels, &level_index](coordf_t print_z) -> SupportMergeLevel & {
+        size_t found = std::numeric_limits<size_t>::max();
+        for (auto it = level_index.upper_bound(print_z - EPSILON); it != level_index.end() && it->first < print_z + EPSILON; ++ it)
+            if (std::abs(it->first - print_z) < EPSILON)
+                found = std::min(found, it->second);
+        if (found == std::numeric_limits<size_t>::max()) {
+            found = levels.size();
+            levels.emplace_back();
+            levels.back().print_z = print_z;
+            level_index.emplace(print_z, found);
+        }
+        return levels[found];
+    };
+
+    for (const SupportGeneratorLayer *layer : raft_layers)
+        if (layer != nullptr && ! layer->polygons.empty()) {
+            SupportMergeLevel &level = level_at(layer->print_z);
+            level.frozen   = true;
+            level.has_raft = true;
+        }
+
+    for (int array_id = 0; array_id < smaCount; ++ array_id)
+        for (int i = 0; i < int(arrays[array_id]->size()); ++ i) {
+            SupportGeneratorLayer *layer = (*arrays[array_id])[i];
+            if (layer == nullptr || layer->polygons.empty())
+                continue;
+            SupportMergeLevel &level = level_at(layer->print_z);
+            // A bridging layer hangs at a fixed gap above the object, so print_z - height is where its
+            // extrusion starts rather than where the layer starts. Growing it would close that gap.
+            level.frozen |= layer->print_z < z_frozen_max || layer->bridging;
+            if (level.layer_idx[array_id] >= 0) {
+                if (! plan.enabled)
+                    continue;
+                SupportGeneratorLayer *kept = (*arrays[array_id])[level.layer_idx[array_id]];
+                // generate_interface_layers() reuses the organic top interface layer object as the layer it
+                // writes into (SupportGeneratorLayer &layer_new = top_interface_layer ? *top_interface_layer
+                // : ...), so interface_layers and top_interface_layers end up holding the same pointer and
+                // std::merge() lists it twice. Merging a layer into itself ends in rhs.reset() and wipes its
+                // polygons, which is the whole interface stack. Drop the duplicate slot instead.
+                if (kept == layer) {
+                    (*arrays[array_id])[i] = nullptr;
+                    continue;
+                }
+                // Downstream the arrays are looked up by print_z, so two areas of the same kind at the same
+                // height cannot be told apart. Fold them together right away.
+                kept->merge(std::move(*layer));
+                (*arrays[array_id])[i] = nullptr;
+                continue;
+            }
+            level.layer_idx[array_id] = i;
+        }
+
+    std::sort(levels.begin(), levels.end(),
+        [](const SupportMergeLevel &lhs, const SupportMergeLevel &rhs) { return lhs.print_z < rhs.print_z; });
+    if (! plan.enabled)
+        for (SupportMergeLevel &level : levels)
+            level.frozen = true;
+
+    const coord_t gap_xy_scaled = scaled<coord_t>(support_params.gap_xy);
+
+    auto layer_of = [&arrays](const SupportMergeLevel &level, int array_id) -> SupportGeneratorLayer * {
+        const int idx = level.layer_idx[array_id];
+        return idx < 0 ? nullptr : (*arrays[array_id])[idx];
+    };
+
+    // The object slices grown by the XY gap, per object layer. Every slab asks for the same layers again.
+    const ConstLayerPtrsAdaptor object_layers = object.layers();
+    std::vector<std::optional<Polygons>> object_keep_out_cache(object_layers.size());
+    auto object_keep_out = [&object_layers, &object_keep_out_cache, gap_xy_scaled](size_t object_layer_idx) -> const Polygons & {
+        std::optional<Polygons> &keep_out = object_keep_out_cache[object_layer_idx];
+        if (! keep_out)
+            keep_out = offset(object_layers[object_layer_idx]->lslices, float(gap_xy_scaled));
+        return *keep_out;
+    };
+    std::vector<std::optional<Polygons>> band_keep_out_cache(object_layers.size());
+    auto band_keep_out = [&object_layers, &band_keep_out_cache, gap_xy_scaled](size_t object_layer_idx) -> const Polygons & {
+        std::optional<Polygons> &keep_out = band_keep_out_cache[object_layer_idx];
+        if (! keep_out) {
+            const Polygons band = merged_band_footprint(*object_layers[object_layer_idx], object_layer_idx);
+            keep_out = band.empty() ? Polygons() : offset(union_(band), float(gap_xy_scaled));
+        }
+        return *keep_out;
+    };
+    auto first_object_layer_above = [&object_layers](coordf_t z) {
+        return size_t(std::lower_bound(object_layers.begin(), object_layers.end(), z + EPSILON,
+            [](const Layer *layer, coordf_t print_z) { return layer->print_z < print_z; }) - object_layers.begin());
+    };
+
+    // A support area is only kept clear of the object at its own level. A slab is a single extrusion over
+    // its whole Z span, so it covers the XY the object occupies further down as well - a shape widening
+    // towards the bed is the canonical case - and has to be cut back to the same clearance there.
+    auto object_clearance = [&object_layers, &object_keep_out, &first_object_layer_above](coordf_t bottom_z, coordf_t top_z) {
+        Polygons trimming;
+        for (size_t idx = first_object_layer_above(bottom_z); idx < object_layers.size(); ++ idx) {
+            const Layer *object_layer = object_layers[idx];
+            if (object_layer->print_z - object_layer->height > top_z - EPSILON)
+                break;
+            polygons_append(trimming, object_keep_out(idx));
+        }
+        return trimming.empty() ? Polygons() : union_(trimming);
+    };
+    // The XY of the object starting within the top gap above top_z. An area lifted to top_z from below was
+    // placed against an object surface higher up; where that surface starts in here, lifting it eats into
+    // the gap, down to none when the lift equals the gap. object_clearance() only covers what starts lower.
+    auto top_gap_zone = [&object_layers, &object_keep_out, &band_keep_out, &first_object_layer_above, top_gap](coordf_t top_z) {
+        Polygons zone;
+        if (top_gap <= EPSILON)
+            return zone;
+        for (size_t idx = first_object_layer_above(top_z); idx < object_layers.size(); ++ idx) {
+            const Layer   *object_layer   = object_layers[idx];
+            const coordf_t layer_bottom_z = object_layer->print_z - object_layer->height;
+            if (layer_bottom_z > top_z + top_gap - EPSILON)
+                break;
+            if (layer_bottom_z < top_z - EPSILON)
+                continue;
+            polygons_append(zone, object_keep_out(idx));
+            polygons_append(zone, band_keep_out(idx));
+        }
+        return zone.empty() ? Polygons() : union_(zone);
+    };
+
+    // Resolve the top contact stack from the model downwards. A thin level stays untouched when that does not
+    // strand an unprintable contact directly below it. Otherwise adjacent contacts and, if necessary, sparse
+    // base are folded into a continuous slab printable by the largest available interface nozzle.
+    // Base-interface is a support-transition region printed with the support-body extruder, not with the
+    // contact extruder. Keep it out of contact slabs so nozzle planning and extrusion roles stay consistent.
+    static constexpr int top_interface_arrays[] { smaTopContact, smaInterface };
+    auto first_top_interface = [&layer_of](const SupportMergeLevel &level) -> SupportGeneratorLayer * {
+        for (int array_id : top_interface_arrays)
+            if (SupportGeneratorLayer *layer = layer_of(level, array_id); layer != nullptr && ! layer->polygons.empty())
+                return layer;
+        return nullptr;
+    };
+    auto interface_height_range = [&layer_of](const SupportMergeLevel &level) {
+        std::pair<coordf_t, coordf_t> range {
+            std::numeric_limits<coordf_t>::max(), 0. };
+        for (int array_id : top_interface_arrays)
+            if (const SupportGeneratorLayer *layer = layer_of(level, array_id);
+                layer != nullptr && ! layer->polygons.empty()) {
+                range.first  = std::min(range.first, layer->height);
+                range.second = std::max(range.second, layer->height);
+            }
+        return range;
+    };
+    auto candidate_fits_bottom_contact =
+        [&layer_of](const SupportMergeLevel &level,
+                    const SupportMergePlan::Candidate &candidate) {
+        const SupportGeneratorLayer *bottom_contact =
+            layer_of(level, smaBottomContact);
+        return bottom_contact == nullptr || bottom_contact->polygons.empty() ||
+               candidate.window.contains(bottom_contact->height);
+    };
+    auto level_bottom_z = [&layer_of](const SupportMergeLevel &level) {
+        coordf_t bottom_z = level.print_z;
+        bool found = false;
+        for (int array_id : top_interface_arrays)
+            if (const SupportGeneratorLayer *layer = layer_of(level, array_id);
+                layer != nullptr && ! layer->polygons.empty()) {
+                bottom_z = std::min(bottom_z, layer->print_z - layer->height);
+                found = true;
+            }
+        if (const SupportGeneratorLayer *base = layer_of(level, smaIntermediate);
+            base != nullptr && ! base->polygons.empty()) {
+            bottom_z = std::min(bottom_z, base->print_z - base->height);
+            found = true;
+        }
+        return found ? bottom_z : level.print_z;
+    };
+    // Keep interface candidate validation in one place. Interface and sparse base may use different layer
+    // ladders; their overlap is resolved spatially while the sparse base slabs are built below.
+    auto interface_candidate = [&plan, &candidate_fits_bottom_contact](
+                                   const SupportMergeLevel &level, coordf_t top_z, coordf_t height) {
+        SupportMergePlan::Candidate candidate = plan.finest_interface_for_slab(top_z, height);
+        if (candidate.valid() && ! candidate_fits_bottom_contact(level, candidate))
+            candidate = {};
+        return candidate;
+    };
+    std::vector<Polygons> interface_borrowed_areas(levels.size());
+
+    // Returns false when the slab was left alone, in which case the areas keep their own levels.
+    const bool  drop_branch_rims = support_params.rack_printer && support_params.support_style == smsTreeOrganic;
+    const float branch_rim_width = float(support_params.support_material_flow.scaled_width());
+    auto merge_interface_slab =
+        [&levels, &arrays, &layer_of, &first_top_interface, &level_bottom_z, &object_clearance, &top_gap_zone,
+         &interface_borrowed_areas, &planned_interface_filaments,
+         &planned_interface_heights, drop_branch_rims, branch_rim_width](int owner_idx, int bottom_idx,
+                                     const SupportMergePlan::Candidate &candidate) {
+        SupportGeneratorLayer *interface_top = first_top_interface(levels[owner_idx]);
+        if (interface_top == nullptr)
+            return false;
+
+        const coordf_t top_z       = levels[owner_idx].print_z;
+        const coordf_t bottom_z    = level_bottom_z(levels[bottom_idx]);
+        const coordf_t slab_height = top_z - bottom_z;
+        // What a lower level holds under an object surface starting within the gap above top_z stays at its
+        // own level: lifted, it would print into that gap.
+        const Polygons gap_zone = top_gap_zone(top_z);
+        // Refuse a slab the object leaves no room for at all rather than merge the areas away: printing
+        // them at their own level is unprintably thin, but dropping them removes the support entirely.
+        const Polygons clearance = object_clearance(bottom_z, top_z);
+        if (! clearance.empty()) {
+            Polygons slab;
+            for (int i = owner_idx; i >= bottom_idx; -- i)
+                for (int array_id : top_interface_arrays)
+                    if (const SupportGeneratorLayer *source = layer_of(levels[i], array_id); source != nullptr)
+                        polygons_append(slab, i < owner_idx && ! gap_zone.empty() ? diff(source->polygons, gap_zone) : source->polygons);
+            if (diff(union_(slab), clearance).empty())
+                return false;
+        }
+
+        std::vector<std::pair<int, int>> kept_sources;
+        for (int i = owner_idx; i >= bottom_idx; -- i)
+            for (int array_id : top_interface_arrays) {
+                SupportGeneratorLayer *source = layer_of(levels[i], array_id);
+                if (source == nullptr || source == interface_top)
+                    continue;
+                if (i < owner_idx && ! gap_zone.empty()) {
+                    if (Polygons kept = intersection(source->polygons, gap_zone); ! kept.empty()) {
+                        interface_top->polygons = union_(interface_top->polygons, diff(source->polygons, gap_zone));
+                        source->polygons = std::move(kept);
+                        kept_sources.emplace_back(i, array_id);
+                        continue;
+                    }
+                }
+                interface_top->merge(std::move(*source));
+                (*arrays[array_id])[levels[i].layer_idx[array_id]] = nullptr;
+                levels[i].layer_idx[array_id] = -1;
+            }
+
+        interface_top->print_z  = top_z;
+        interface_top->height   = slab_height;
+        interface_top->bottom_z = bottom_z;
+        if (! clearance.empty())
+            interface_top->polygons = diff(interface_top->polygons, clearance);
+
+        const Polygons borrowed_area = union_(interface_top->polygons);
+        // The slab now spans the levels its kept areas stay on, so they must not overlap it.
+        for (const auto &[i, array_id] : kept_sources) {
+            SupportGeneratorLayer *source = layer_of(levels[i], array_id);
+            source->polygons = diff(source->polygons, borrowed_area);
+            if (source->polygons.empty()) {
+                (*arrays[array_id])[levels[i].layer_idx[array_id]] = nullptr;
+                levels[i].layer_idx[array_id] = -1;
+            }
+        }
+        for (int i = bottom_idx; i <= owner_idx; ++ i) {
+            polygons_append(interface_borrowed_areas[size_t(i)], borrowed_area);
+            if (SupportGeneratorLayer *base = layer_of(levels[i], smaIntermediate);
+                base != nullptr && ! base->polygons.empty())
+                base->polygons = diff(base->polygons, borrowed_area);
+
+            auto filament_it = planned_interface_filaments.lower_bound(
+                levels[i].print_z - EPSILON);
+            if (filament_it != planned_interface_filaments.end() &&
+                filament_it->first <= levels[i].print_z + EPSILON)
+                planned_interface_filaments.erase(filament_it);
+            auto height_it = planned_interface_heights.lower_bound(
+                levels[i].print_z - EPSILON);
+            if (height_it != planned_interface_heights.end() &&
+                height_it->first <= levels[i].print_z + EPSILON)
+                planned_interface_heights.erase(height_it);
+        }
+
+        // Bambu Studio 2.9.2 parity: the partial top interface layer of a rack printer's organic tree leaves the rim
+        // of the branch tip beside it. Below the top of the slab nothing is printed over that rim any more, and it
+        // cannot join a slab of its own, so it is dropped rather than printed at the height of an object layer.
+        if (drop_branch_rims)
+            for (int i = owner_idx - 1; i >= bottom_idx; -- i)
+                if (SupportGeneratorLayer *base = layer_of(levels[i], smaIntermediate); base != nullptr && ! base->polygons.empty()) {
+                    Polygons above;
+                    for (int array_id = 0; array_id < smaCount; ++ array_id)
+                        if (const SupportGeneratorLayer *layer = layer_of(levels[i + 1], array_id); layer != nullptr && layer != interface_top)
+                            polygons_append(above, layer->polygons);
+                    base->polygons = above.empty() ? Polygons() : intersection(base->polygons, expand(union_(above), branch_rim_width));
+                }
+
+        planned_interface_filaments[top_z] = candidate;
+        planned_interface_heights[top_z]   = slab_height;
+        return true;
+    };
+
+    for (int top = int(levels.size()) - 1; top >= 0; -- top) {
+        SupportGeneratorLayer *interface_top = first_top_interface(levels[top]);
+        if (interface_top == nullptr || levels[top].frozen)
+            continue;
+
+        const coordf_t top_z = levels[top].print_z;
+        const std::pair<coordf_t, coordf_t> height_range = interface_height_range(levels[top]);
+        SupportMergePlan::Candidate candidate =
+            interface_candidate(levels[top], top_z, height_range.first);
+        if (candidate.valid() && ! candidate.window.contains(height_range.second))
+            candidate = {};
+        if (candidate.valid()) {
+            planned_interface_filaments[top_z] = candidate;
+            continue;
+        }
+
+        int      bottom      = top;
+        coordf_t bottom_z    = level_bottom_z(levels[top]);
+        coordf_t slab_height = top_z - bottom_z;
+        candidate = interface_candidate(levels[top], top_z, slab_height);
+        while (! candidate.valid() && bottom > 0) {
+            const SupportMergeLevel &below = levels[bottom - 1];
+            if (below.frozen || below.print_z < bottom_z - EPSILON)
+                break;
+            const bool has_interface = first_top_interface(below) != nullptr;
+            const SupportGeneratorLayer *base = layer_of(below, smaIntermediate);
+            if (! has_interface && (base == nullptr || base->polygons.empty()))
+                break;
+            // Stop once the slab outgrows the tallest band any interface nozzle ends here with, instead of
+            // walking the whole stack down for a slab that can no longer match.
+            const coordf_t grown_height = top_z - level_bottom_z(levels[bottom - 1]);
+            if (grown_height > plan.max_interface_height(top_z, grown_height) + EPSILON)
+                break;
+            -- bottom;
+            bottom_z    = level_bottom_z(levels[bottom]);
+            slab_height = top_z - bottom_z;
+            candidate   = interface_candidate(levels[top], top_z, slab_height);
+        }
+        if (candidate.valid() && merge_interface_slab(top, bottom, candidate)) {
+            // Resume at the highest level still holding an area kept out of the top gap, so it gets planned
+            // at its own height or merged with what lies below it.
+            int resume = bottom;
+            for (int i = top - 1; i >= bottom; -- i)
+                if (first_top_interface(levels[i]) != nullptr) {
+                    resume = i + 1;
+                    break;
+                }
+            top = resume;
+            continue;
+        }
+
+        // A printable upper contact may still absorb this thin level. This closes a gap such as a printable
+        // 0.2 mm layer above an unprintable 0.1 mm layer by turning both into one continuous 0.3 mm slab.
+        int upper = top + 1;
+        while (upper < int(levels.size()) && first_top_interface(levels[upper]) == nullptr)
+            ++ upper;
+        if (upper < int(levels.size()) && ! levels[upper].frozen) {
+            const SupportGeneratorLayer *upper_interface = first_top_interface(levels[upper]);
+            const coordf_t upper_bottom_z =
+                upper_interface->print_z - upper_interface->height;
+            if (upper_bottom_z <= top_z + EPSILON) {
+                const coordf_t combined_height =
+                    levels[upper].print_z - level_bottom_z(levels[top]);
+                candidate = interface_candidate(
+                    levels[upper], levels[upper].print_z, combined_height);
+                if (candidate.valid())
+                    merge_interface_slab(upper, top, candidate);
+            }
+        }
+    }
+
+    // Only the sparse base is merged. An interface area is extruded straight against the object, so it keeps
+    // its own print_z and its own height and is cut out of the slab growing past it. Base and interface can
+    // differ in height at the same print_z because generate_support_toolpaths() builds their flows from the
+    // height of their own SupportGeneratorLayer, not from the height of the installed SupportLayer.
+    //
+    // slab_top_of_level[i] is the level that swallowed level i's base, so the per support layer areas of a
+    // level the merge emptied can follow it.
+    std::vector<int> slab_top_of_level(levels.size());
+    for (size_t i = 0; i < levels.size(); ++ i)
+        slab_top_of_level[i] = int(i);
+
+    for (int top = int(levels.size()) - 1; top >= 0; -- top) {
+        SupportGeneratorLayer *base_top = layer_of(levels[top], smaIntermediate);
+        if (base_top == nullptr || base_top->polygons.empty() || levels[top].frozen)
+            continue;
+
+        const coordf_t              slab_top_z  = levels[top].print_z;
+        int                         bottom      = top;
+        coordf_t                    slab_height = base_top->height;
+        SupportMergePlan::Candidate pinned      = plan.coarsest_for_slab(slab_top_z, slab_height);
+        int                         probe       = top;
+        coordf_t                    probe_height = slab_height;
+
+        // Probe down to the next fixed-grid boundary. Intermediate heights may be unprintable by every
+        // candidate (for example 0.2 and 0.3 on a 0.8 / 0.1 ladder) but still lead to its 0.4 band.
+        while (probe > 0 && ! levels[probe - 1].frozen) {
+            const SupportGeneratorLayer *base_below = layer_of(levels[probe - 1], smaIntermediate);
+            if (base_below == nullptr || base_below->polygons.empty())
+                break;
+            // levels only holds the heights that carry support areas, so the level below may sit under a Z
+            // gap. The slab is a single extrusion and would hang over that void, so it stops here instead.
+            if (base_below->print_z < slab_top_z - probe_height - EPSILON)
+                break;
+            const coordf_t height = slab_top_z - (base_below->print_z - base_below->height);
+            if (height > plan.max_height_for_slab(slab_top_z, height) + EPSILON)
+                break;
+            const SupportMergePlan::Candidate candidate = plan.coarsest_for_slab(slab_top_z, height);
+            -- probe;
+            probe_height = height;
+            if (candidate.valid()) {
+                bottom      = probe;
+                slab_height = height;
+                pinned      = candidate;
+            }
+        }
+
+        if (bottom < top) {
+            const bool includes_bed = level_bottom_z(levels[bottom]) <= EPSILON;
+            const SupportGeneratorLayer *representative =
+                layer_of(levels[includes_bed ? bottom : top], smaIntermediate);
+            assert(representative != nullptr);
+            // A merged extrusion cannot follow every fine-layer contour through Z. Keep the band face used
+            // by the model ladder instead: top for an ordinary band, bottom for the first bed-adhesion band.
+            // Unioning all contours creates a swept wedge when a tree branch moves laterally between layers.
+            Polygons representative_polygons = representative->polygons;
+
+            // Interface extrusions may be thinner than this sparse-base slab while sharing its print_z.
+            // Removing their footprint from the complete slab would open a column down to slab_bottom_z.
+            // Keep the original fine base layers in that footprint instead, and merge only the remainder.
+            Polygons interface_columns;
+            for (int i = bottom; i <= top; ++ i)
+                for (int array_id = 0; array_id < smaCount; ++ array_id)
+                    if (support_merge_array_is_interface[array_id])
+                        if (const SupportGeneratorLayer *layer = layer_of(levels[i], array_id);
+                            layer != nullptr && ! layer->polygons.empty())
+                            polygons_append(interface_columns, layer->polygons);
+            interface_columns  = union_(interface_columns);
+            if (! interface_columns.empty())
+                representative_polygons = diff(representative_polygons, interface_columns);
+
+            for (int i = top - 1; i >= bottom; -- i) {
+                const int idx = levels[i].layer_idx[smaIntermediate];
+                SupportGeneratorLayer *base = (*arrays[smaIntermediate])[idx];
+                Polygons landing_columns;
+                for (int j = bottom; j <= top; ++ j)
+                    for (int array_id = 0; array_id < smaCount; ++ array_id)
+                        if (support_merge_array_is_interface[array_id])
+                            if (const SupportGeneratorLayer *layer = layer_of(levels[j], array_id);
+                                layer != nullptr && ! layer->polygons.empty() &&
+                                layer->print_z - layer->height >= base->print_z - EPSILON)
+                                polygons_append(landing_columns, layer->polygons);
+                Polygons preserved = landing_columns.empty() ?
+                    Polygons() : intersection(base->polygons, union_(landing_columns));
+                if (preserved.empty()) {
+                    (*arrays[smaIntermediate])[idx]      = nullptr;
+                    levels[i].layer_idx[smaIntermediate] = -1;
+                    slab_top_of_level[i]                 = top;
+                } else {
+                    base->polygons = std::move(preserved);
+                }
+            }
+            base_top->polygons = std::move(representative_polygons);
+            // Levels holding a bridging layer are frozen, so a slab never grows over one of them.
+            assert(! base_top->bridging);
+            base_top->print_z  = slab_top_z;
+            base_top->height   = slab_height;
+            base_top->bottom_z = slab_top_z - slab_height;
+
+            // The merged part of the base fills the whole slab. The transition columns were already removed
+            // above, while the object still has to be kept clear over the complete slab height.
+            Polygons trimming = object_clearance(base_top->bottom_z, slab_top_z);
+            if (! trimming.empty() && ! base_top->polygons.empty())
+                base_top->polygons = diff(base_top->polygons, union_(trimming));
+            if (! base_top->polygons.empty())
+                planned_base_heights[slab_top_z] = slab_height;
+        }
+
+        // Pin the slab to its filament only once it got thicker than the object layers: a slab of base height
+        // can be extruded by any nozzle, and leaving it alone lets the exporter minimize tool changes.
+        if (pinned.valid() && slab_height > plan.base_height_at(slab_top_z) + EPSILON)
+            planned_filaments[slab_top_z] = pinned;
+
+        // The for loop's decrement then moves below the slab.
+        top = bottom;
+    }
+
+    // A merged base slab is one extrusion, so cutting an interface column out of it drops the support under
+    // that column over the slab's whole Z span. Grow the interface down to where support actually resumes
+    // rather than leave it hanging above the void the cut created.
+    static constexpr int rescued_arrays[] { smaTopContact, smaInterface, smaBaseInterface };
+    for (int i = int(levels.size()) - 1; i >= 0; -- i) {
+        if (levels[i].frozen)
+            continue;
+        for (int rescued_id : rescued_arrays) {
+            SupportGeneratorLayer *interface_top = layer_of(levels[i], rescued_id);
+            if (interface_top == nullptr || interface_top->polygons.empty())
+                continue;
+
+            // A support transition area is extruded with the support body filament, not with the contact
+            // filament, so its reach and its nozzle come from the base plan.
+            const bool     with_base_filament = rescued_id == smaBaseInterface;
+            const coordf_t bottom_z = interface_top->print_z - interface_top->height;
+            // No filament could extrude a taller slab, so nothing below that reach can be a landing.
+            const coordf_t max_reach = with_base_filament ?
+                plan.max_height_for_slab(interface_top->print_z, interface_top->height) :
+                plan.max_interface_height(interface_top->print_z, interface_top->height);
+            if (max_reach <= interface_top->height + EPSILON)
+                continue;
+
+            // Land on the highest support surface the column reaches, so the grown slab never runs into
+            // material another column of the same interface still rests on.
+            coordf_t landing_z = 0.;
+            bool     landed    = false;
+            bool     blocked   = false;
+            for (int j = i - 1; j >= 0 && ! blocked; -- j) {
+                if (interface_top->print_z - levels[j].print_z > max_reach + EPSILON)
+                    break;
+                for (int array_id = 0; array_id < smaCount; ++ array_id) {
+                    const SupportGeneratorLayer *below = layer_of(levels[j], array_id);
+                    if (below == nullptr || below->polygons.empty())
+                        continue;
+                    if (intersection(below->polygons, interface_top->polygons).empty())
+                        continue;
+                    if (below->print_z > bottom_z + EPSILON) {
+                        // Support already reaches into the range the slab would grow through.
+                        blocked = true;
+                        break;
+                    }
+                    landing_z = std::max(landing_z, below->print_z);
+                    landed    = true;
+                }
+            }
+            if (blocked || ! landed || landing_z > bottom_z - EPSILON)
+                continue;
+
+            // The base slab merge keeps its distance to the object, and so must an interface growing down.
+            bool hits_object = false;
+            for (size_t idx = first_object_layer_above(landing_z); idx < object_layers.size() && ! hits_object; ++ idx) {
+                const Layer *object_layer = object_layers[idx];
+                if (object_layer->print_z - object_layer->height > bottom_z - EPSILON)
+                    break;
+                hits_object = ! intersection(object_keep_out(idx), interface_top->polygons).empty();
+            }
+            if (hits_object)
+                continue;
+
+            const coordf_t              height = interface_top->print_z - landing_z;
+            SupportMergePlan::Candidate candidate;
+            if (with_base_filament) {
+                // When the base slab merge already pinned this height, that is the filament which will
+                // extrude the transition area. Otherwise pick one, which also pins the sparse base of this
+                // level and therefore has to be able to print it at its own height.
+                auto pin = planned_filaments.lower_bound(interface_top->print_z - EPSILON);
+                if (pin != planned_filaments.end() && pin->first <= interface_top->print_z + EPSILON) {
+                    if (pin->second.window.contains(height))
+                        candidate = pin->second;
+                } else {
+                    candidate = plan.coarsest_for_slab(interface_top->print_z, height);
+                    if (candidate.valid())
+                        if (const SupportGeneratorLayer *base = layer_of(levels[i], smaIntermediate);
+                            base != nullptr && ! base->polygons.empty() && ! candidate.window.contains(base->height))
+                            candidate = {};
+                }
+            } else {
+                candidate = plan.finest_interface_for_slab(interface_top->print_z, height);
+                if (candidate.valid() && ! candidate_fits_bottom_contact(levels[i], candidate))
+                    candidate = {};
+            }
+            if (! candidate.valid()) {
+                BOOST_LOG_TRIVIAL(warning)
+                    << "Support interface at z=" << interface_top->print_z << " stays "
+                    << (bottom_z - landing_z) << "mm above the support below it: no filament can extrude a "
+                    << height << "mm slab there";
+                continue;
+            }
+            interface_top->height   = height;
+            interface_top->bottom_z = landing_z;
+            if (with_base_filament) {
+                planned_filaments[interface_top->print_z] = candidate;
+                continue;
+            }
+            planned_interface_filaments[interface_top->print_z] = candidate;
+            coordf_t &planned_height = planned_interface_heights[interface_top->print_z];
+            planned_height = std::max(planned_height, height);
+        }
+    }
+
+    // Rebuild the areas generate_support_toolpaths() indexes by support layer id: a level the merge left
+    // without any area no longer gets a support layer, so everything below it shifts down by one.
+    auto level_has_areas = [&layer_of](const SupportMergeLevel &level) {
+        if (level.has_raft)
+            return true;
+        for (int array_id = 0; array_id < smaCount; ++ array_id)
+            if (const SupportGeneratorLayer *layer = layer_of(level, array_id); layer != nullptr && ! layer->polygons.empty())
+                return true;
+        return false;
+    };
+    std::vector<int> support_layer_id_of_level(levels.size(), -1);
+    int              num_support_layers = 0;
+    for (size_t i = 0; i < levels.size(); ++ i)
+        if (level_has_areas(levels[i]))
+            support_layer_id_of_level[i] = num_support_layers ++;
+    // A level the merge emptied hands its areas over to the slab that swallowed its base.
+    for (size_t i = 0; i < levels.size(); ++ i)
+        if (support_layer_id_of_level[i] < 0)
+            support_layer_id_of_level[i] = support_layer_id_of_level[size_t(slab_top_of_level[i])];
+
+    auto remap_per_layer_areas = [&levels, &slab_top_of_level, &support_layer_id_of_level,
+                                  &interface_borrowed_areas, num_support_layers,
+                                  per_layer_area_print_z](std::vector<ExPolygons> *areas) {
+        if (areas == nullptr || areas->empty())
+            return;
+        std::vector<ExPolygons> merged(static_cast<size_t>(num_support_layers));
+        for (size_t i = 0; i < areas->size(); ++ i) {
+            if ((*areas)[i].empty())
+                continue;
+            size_t source_level = i;
+            if (per_layer_area_print_z != nullptr) {
+                if (i >= per_layer_area_print_z->size())
+                    continue;
+                const coordf_t print_z = (*per_layer_area_print_z)[i];
+                auto level_it = std::lower_bound(levels.begin(), levels.end(), print_z - EPSILON,
+                    [](const SupportMergeLevel &level, coordf_t z) { return level.print_z < z; });
+                if (level_it == levels.end() || level_it->print_z > print_z + EPSILON)
+                    continue;
+                source_level = size_t(level_it - levels.begin());
+            }
+            if (source_level >= slab_top_of_level.size())
+                continue;
+            ExPolygons remaining = interface_borrowed_areas[source_level].empty() ?
+                std::move((*areas)[i]) :
+                diff_ex((*areas)[i], union_(interface_borrowed_areas[source_level]));
+            if (remaining.empty())
+                continue;
+            const size_t target_level = size_t(slab_top_of_level[source_level]);
+            if (target_level >= support_layer_id_of_level.size())
+                continue;
+            if (const int id = support_layer_id_of_level[target_level]; id >= 0)
+                append(merged[size_t(id)], std::move(remaining));
+        }
+        for (ExPolygons &expolygons : merged)
+            if (expolygons.size() > 1)
+                expolygons = union_ex(expolygons);
+        *areas = std::move(merged);
+    };
+    remap_per_layer_areas(cooldown_areas);
+    remap_per_layer_areas(lightning_infill_areas);
+
+    compact_arrays();
+}
+
+void apply_support_merge_result(PrintObject &object, const SupportMergeResult &result)
+{
+    for (SupportLayer *support_layer : object.support_layers()) {
+        const coordf_t z = support_layer->print_z;
+        if (auto it = result.planned_filaments.lower_bound(z - EPSILON); it != result.planned_filaments.end() && it->first <= z + EPSILON) {
+            support_layer->planned_filament_id     = it->second.filament_id;
+            support_layer->planned_nozzle_diameter = it->second.nozzle_diameter;
+        }
+        if (auto it = result.planned_interface_filaments.lower_bound(z - EPSILON);
+            it != result.planned_interface_filaments.end() && it->first <= z + EPSILON) {
+            support_layer->planned_interface_filament_id     = it->second.filament_id;
+            support_layer->planned_interface_nozzle_diameter = it->second.nozzle_diameter;
+        }
+        if (auto it = result.planned_base_heights.lower_bound(z - EPSILON); it != result.planned_base_heights.end() && it->first <= z + EPSILON)
+            support_layer->base_slab_height = it->second;
+        if (auto it = result.planned_interface_heights.lower_bound(z - EPSILON);
+            it != result.planned_interface_heights.end() && it->first <= z + EPSILON)
+            support_layer->interface_slab_height = it->second;
+    }
+}
+
 SupportGeneratorLayersPtr generate_support_layers(
     PrintObject                         &object,
     const SupportGeneratorLayersPtr     &raft_layers,
@@ -1604,12 +2402,12 @@ void generate_support_toolpaths(
                     //FIXME misusing contact_polygons for support columns.
                     ((raft_layer.contact_polygons == nullptr) ? Polygons() : *raft_layer.contact_polygons);
                 // Trees may cut through the raft layers down to a print bed.
-                Flow flow(float(support_params.support_material_flow.width()), float(raft_layer.height), support_params.support_material_flow.nozzle_diameter());
+                Flow flow(float(support_params.raft_base_flow.width()), float(raft_layer.height), support_params.raft_base_flow.nozzle_diameter());
                 assert(!raft_layer.bridging);
                 if (! to_infill_polygons.empty()) {
                     Fill *filler = filler_support.get();
                     filler->angle = support_params.raft_angle_base;
-                    filler->spacing = support_params.support_material_flow.spacing();
+                    filler->spacing = support_params.raft_base_flow.spacing();
                     filler->link_max_length = coord_t(scale_(filler->spacing * link_max_length_factor / support_params.support_density));
                     fill_expolygons_with_sheath_generate_paths(
                         // Destination
@@ -1638,7 +2436,9 @@ void generate_support_toolpaths(
                 filler->angle = support_params.raft_interface_angle(support_layer.interface_id());
                 // We don't use $base_flow->spacing because we need a constant spacing
                 // value that guarantees that all layers are correctly aligned.
-                filler->spacing = support_params.support_material_flow.spacing();
+                // A multi-diameter raft interface pinned to its own nozzle follows its own lines instead.
+                filler->spacing = std::abs(slicing_params.raft_interface_nozzle_diameter - slicing_params.raft_nozzle_diameter) > EPSILON ?
+                    support_params.raft_interface_flow.spacing() : support_params.raft_base_flow.spacing();
                 assert(! raft_layer.bridging);
                 flow          = Flow(float(support_params.raft_interface_flow.width()), float(raft_layer.height), support_params.raft_interface_flow.nozzle_diameter());
                 density       = float(support_params.raft_interface_density);
@@ -1777,7 +2577,15 @@ void generate_support_toolpaths(
                     layer_cache.polys_to_iron = top_contact_layer.polygons_to_extrude();
                 }
 
-                loop_interface_processor.generate(top_contact_layer, support_params.support_material_interface_flow);
+                if (support_layer.planned_interface_nozzle_diameter > EPSILON && ! top_contact_layer.empty()) {
+                    // Multi-diameter mode: the contact loops follow the nozzle the merge plan pinned the interface to.
+                    const Flow contact_loop_flow = support_params.support_material_interface_flow_for_nozzle(
+                        support_layer.planned_interface_nozzle_diameter, float(top_contact_layer.layer->height));
+                    LoopInterfaceProcessor planned_loop_processor(1.5 * contact_loop_flow.scaled_width());
+                    planned_loop_processor.n_contact_loops = loop_interface_processor.n_contact_loops;
+                    planned_loop_processor.generate(top_contact_layer, contact_loop_flow);
+                } else
+                    loop_interface_processor.generate(top_contact_layer, support_params.support_material_interface_flow);
                 // If no loops are allowed, we treat the contact layer exactly as a generic interface layer.
                 // Merge interface_layer into top_contact_layer, as the top_contact_layer is not synchronized and therefore it will be used
                 // to trim other layers.
@@ -1860,8 +2668,18 @@ void generate_support_toolpaths(
                     //FIXME Bottom interfaces are extruded with the briding flow. Some bridging layers have its height slightly reduced, therefore
                     // the bridging flow does not quite apply. Reduce the flow to area of an ellipse? (A = pi * a * b)
                     auto *filler = raft_contact ? filler_raft_contact : filler_interface.get();
+                    // Multi-diameter mode (Bambu Studio): a contact or interface slab the merge plan pinned to a
+                    // filament is extruded with the line width of that filament's nozzle.
+                    const bool planned_interface = ! raft_contact && support_layer.planned_interface_nozzle_diameter > EPSILON;
+                    const Flow planned_interface_flow = ! planned_interface ? Flow() : interface_as_base ?
+                        support_params.support_material_flow_for_nozzle(
+                            support_layer.planned_interface_nozzle_diameter, float(layer_ex.layer->height)) :
+                        support_params.support_material_interface_flow_for_nozzle(
+                            support_layer.planned_interface_nozzle_diameter, float(layer_ex.layer->height));
                     auto interface_flow = layer_ex.layer->bridging ?
-                        Flow::bridging_flow(layer_ex.layer->height, support_params.support_material_bottom_interface_flow.nozzle_diameter()) :
+                        Flow::bridging_flow(layer_ex.layer->height, planned_interface ? support_layer.planned_interface_nozzle_diameter :
+                            support_params.support_material_bottom_interface_flow.nozzle_diameter()) :
+                        planned_interface ? planned_interface_flow :
                         (raft_contact ? &support_params.raft_interface_flow :
                          interface_as_base ? &support_params.support_material_flow : &support_params.support_material_interface_flow)
                             ->with_height(float(layer_ex.layer->height));
@@ -1878,6 +2696,13 @@ void generate_support_toolpaths(
                         bottom_interface ? support_params.bottom_interface_density : support_params.top_interface_density;
                     filler->spacing = raft_contact ? support_params.raft_interface_flow.spacing() :
                         interface_as_base ? support_params.support_material_flow.spacing() : support_params.support_material_interface_flow.spacing();
+                    if (planned_interface) {
+                        filler->spacing = planned_interface_flow.spacing();
+                        if (! interface_as_base)
+                            density = std::min(1., planned_interface_flow.spacing() / (planned_interface_flow.spacing() +
+                                (bottom_interface ? config.support_bottom_interface_spacing.value :
+                                 support_params.ironing ? 0. : config.support_interface_spacing.value)));
+                    }
                     filler->link_max_length = coord_t(scale_(filler->spacing * link_max_length_factor / density));
                     fill_expolygons_generate_paths(
                         // Destination
@@ -1902,10 +2727,21 @@ void generate_support_toolpaths(
                 //FIXME Bottom interfaces are extruded with the briding flow. Some bridging layers have its height slightly reduced, therefore
                 // the bridging flow does not quite apply. Reduce the flow to area of an ellipse? (A = pi * a * b)
                 assert(! base_interface_layer.layer->bridging);
-                Flow interface_flow = support_params.support_material_flow.with_height(float(base_interface_layer.layer->height));
+                // Multi-diameter mode: the transition area is extruded by the filament pinned to the support base.
+                const bool planned_base = support_layer.planned_nozzle_diameter > EPSILON;
+                Flow interface_flow = planned_base ?
+                    support_params.support_material_flow_for_nozzle(support_layer.planned_nozzle_diameter, float(base_interface_layer.layer->height)) :
+                    support_params.support_material_flow.with_height(float(base_interface_layer.layer->height));
+                // Rack printers, as Bambu Studio 2.9.2: spaced by the support base flow, labelled "Support transition".
+                const bool bs_transition = support_params.rack_printer;
                 filler->angle   = support_interface_angle;
-                filler->spacing = support_params.support_material_interface_flow.spacing();
-                filler->link_max_length = coord_t(scale_(filler->spacing * link_max_length_factor / base_interface_density));
+                filler->spacing = planned_base || bs_transition ? interface_flow.spacing() : support_params.support_material_interface_flow.spacing();
+                const coordf_t layer_base_interface_density = ! (planned_base || bs_transition) ? base_interface_density :
+                    std::min(1., interface_flow.spacing() / (interface_flow.spacing() +
+                        (top_interfaces_enabled || ! bottom_interfaces_enabled ?
+                            (support_params.ironing ? 0. : config.support_interface_spacing.value) :
+                            config.support_bottom_interface_spacing.value)));
+                filler->link_max_length = coord_t(scale_(filler->spacing * link_max_length_factor / layer_base_interface_density));
                 fill_expolygons_generate_paths(
                     // Destination
                     base_interface_layer.extrusions,
@@ -1913,9 +2749,9 @@ void generate_support_toolpaths(
                     // Regions to fill
                     union_safety_offset_ex(base_interface_layer.polygons_to_extrude()),
                     // Filler and its parameters
-                    filler, float(base_interface_density),
+                    filler, float(layer_base_interface_density),
                     // Extrusion parameters
-                    ExtrusionRole::erSupportMaterial, interface_flow);
+                    bs_transition ? ExtrusionRole::erSupportTransition : ExtrusionRole::erSupportMaterial, interface_flow);
             }
 
             // Base support or flange.
@@ -1925,8 +2761,14 @@ void generate_support_toolpaths(
                 // We don't use $base_flow->spacing because we need a constant spacing
                 // value that guarantees that all layers are correctly aligned.
                 assert(! base_layer.layer->bridging);
-                auto flow = support_params.support_material_flow.with_height(float(base_layer.layer->height));
-                filler->spacing = support_params.support_material_flow.spacing();
+                // Multi-diameter mode (Bambu Studio): a merged slab is extruded by the filament the support merge plan
+                // reserved for it, so its line width follows that nozzle instead of the support_filament default.
+                const bool planned_base = support_layer.planned_nozzle_diameter > EPSILON;
+                const Flow base_flow_src = planned_base ?
+                    support_params.support_material_flow_for_nozzle(support_layer.planned_nozzle_diameter, float(support_params.support_material_flow.height())) :
+                    support_params.support_material_flow;
+                auto flow = base_flow_src.with_height(float(base_layer.layer->height));
+                filler->spacing = base_flow_src.spacing();
                 filler->link_max_length = coord_t(scale_(filler->spacing * link_max_length_factor / support_params.support_density));
                 float density = float(support_params.support_density);
                 bool  sheath  = support_params.with_sheath;
@@ -1945,6 +2787,13 @@ void generate_support_toolpaths(
                     filler->angle = Geometry::deg2rad(float(config.support_angle.value + 90.));
                     density = float(config.raft_first_layer_density.value * 0.01);
                     flow = support_params.first_layer_flow;
+                    // Multi-diameter mode: a merged base flange keeps the first layer pattern and width, while its
+                    // flow height spans the complete slab down to the bed.
+                    if (planned_base)
+                        flow = support_params.support_material_first_layer_flow_for_nozzle(
+                            support_layer.planned_nozzle_diameter, float(base_layer.layer->height));
+                    else if (support_params.multi_nozzle_diameter_mode)
+                        flow = support_params.first_layer_flow.with_height(float(base_layer.layer->height));
                     // use the proper spacing for first layer as we don't need to align
                     // its pattern to the other layers
                     //FIXME When paralellizing, each thread shall have its own copy of the fillers.
@@ -1954,7 +2803,13 @@ void generate_support_toolpaths(
                     no_sort = true;
                 } else if (support_params.support_style == SupportMaterialStyle::smsTreeOrganic &&
                            (config.support_base_pattern == smpNone || config.support_base_pattern == smpDefault)) {
-                    tree_supports_generate_paths(base_layer.extrusions, base_layer.polygons_to_extrude(), flow, support_params);
+                    if (support_params.rack_printer && support_layer.print_z > 100.0) {
+                        // Bambu Studio 2.9.2: tall trees are double walled to make them stronger.
+                        SupportParameters support_params2 = support_params;
+                        support_params2.tree_branch_diameter_double_wall_area_scaled = 0.1;
+                        tree_supports_generate_paths(base_layer.extrusions, base_layer.polygons_to_extrude(), flow, support_params2);
+                    } else
+                        tree_supports_generate_paths(base_layer.extrusions, base_layer.polygons_to_extrude(), flow, support_params);
                     done = true;
                 }
                 if (! done)
@@ -2021,7 +2876,7 @@ void generate_support_toolpaths(
 
     // Now modulate the support layer height in parallel.
     tbb::parallel_for(tbb::blocked_range<size_t>(n_raft_layers, support_layers.size()),
-        [&support_layers, &layer_caches, &support_params, &bbox_object]
+        [&support_layers, &layer_caches, &support_params, &bbox_object, &config]
             (const tbb::blocked_range<size_t>& range) {
         for (size_t support_layer_id = range.begin(); support_layer_id < range.end(); ++ support_layer_id) {
             SupportLayer &support_layer = *support_layers[support_layer_id];
@@ -2063,7 +2918,17 @@ void generate_support_toolpaths(
                     // Filler and its parameters
                     f.get(), 1.f,
                     // Extrusion parameters
-                    ExtrusionRole::erIroning, support_params.ironing_flow);
+                    ExtrusionRole::erIroning,
+                    // Multi-diameter mode: iron with the nozzle the interface below was pinned to.
+                    support_layer.planned_interface_nozzle_diameter > EPSILON ?
+                        [&]() {
+                            const coordf_t interface_height = support_layer.interface_slab_height > EPSILON ?
+                                support_layer.interface_slab_height : support_layer.height;
+                            const Flow interface_flow = support_params.support_material_interface_flow_for_nozzle(
+                                support_layer.planned_interface_nozzle_diameter, float(interface_height));
+                            return interface_flow.with_height(float(interface_flow.height() * 0.01 * config.support_ironing_flow.value));
+                        }() :
+                        support_params.ironing_flow);
             }
         }
     });

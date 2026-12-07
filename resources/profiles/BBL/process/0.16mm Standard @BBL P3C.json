@@ -10,6 +10,7 @@
 		"fdm_process_bbl_p3c_common"
 	],
 	"prime_tower_width": "60",
+	"raft_first_layer_expansion": "-1",
 	"bridge_line_width": "0",
 	"description": "Standard profile for 0.16mm layer height, prioritizing speed.",
 	"bridge_speed": [
@@ -97,5 +98,7 @@
 	],
 	"enable_arc_fitting": "disabled",
 	"top_bottom_infill_wall_overlap": "15%",
-	"initial_layer_infill_line_width": "0.6"
+	"initial_layer_infill_line_width": "0.6",
+	"tree_support_branch_angle_organic": "45",
+	"tree_support_branch_distance_organic": "5"
 }

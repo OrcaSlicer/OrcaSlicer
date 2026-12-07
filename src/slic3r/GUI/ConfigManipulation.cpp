@@ -1011,6 +1011,12 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
         toggle_line("initial_layer_infill_line_width", rack_printer, -1, rack_reason);
         toggle_line("travel_short_distance_acceleration", rack_printer, variant_index, rack_reason);
         toggle_field("travel_short_distance_acceleration", have_default_acceleration, variant_index, _L("Set default acceleration above zero to edit acceleration for individual extrusion roles."));
+        // Bambu Studio 2.9.2 shows the floating vertical shell options when narrow internal solid infill is detected.
+        const bool detect_narrow_solid = config->opt_bool("detect_narrow_internal_solid_infill");
+        toggle_line("detect_floating_vertical_shell", rack_printer && detect_narrow_solid, -1,
+                    rack_printer ? _L("Enable detecting narrow internal solid infill to use this setting.") : rack_reason);
+        toggle_line("vertical_shell_speed", rack_printer && detect_narrow_solid, variant_index,
+                    rack_printer ? _L("Enable detecting narrow internal solid infill to use this setting.") : rack_reason);
     }
 
     bool machine_supports_junction_deviation = false;

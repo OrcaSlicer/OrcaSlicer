@@ -21,6 +21,7 @@
 #include "libslic3r/libslic3r.h"
 #include "libslic3r/Support/TreeSupportCommon.hpp"
 #include "libslic3r/Support/SupportParameters.hpp"
+#include "libslic3r/SupportMergePlan.hpp"
 #include "tbb/concurrent_unordered_map.h"
 #include "Flow.hpp"
 #include "PrintConfig.hpp"
@@ -441,6 +442,16 @@ private:
     SlicingParameters        m_slicing_params;
     // Various precomputed support parameters to be shared with external functions.
     SupportParameters   m_support_params;
+    // Multi-diameter mode (Bambu Studio): the slabs every nozzle of the object can extrude. The support layers
+    // are planned on this partition instead of the object layers, see plan_layer_heights().
+    SupportMergePlan    m_support_merge_plan;
+    // Per entry of TreeSupportData::layer_heights: the filament and nozzle that support layer is planned for,
+    // invalid for a layer that follows no slab and keeps the default support flow.
+    std::vector<SupportMergePlan::Candidate> m_planned_layers;
+    // Fills z_heights (print_z -> height) with the support layers of multi-diameter mode.
+    void plan_layer_heights_multi_diameter(std::map<coordf_t, coordf_t> &z_heights);
+    // Object layers a support layer spans, as [first, last].
+    std::pair<size_t, size_t> object_layers_in_span(coordf_t bottom_z, coordf_t top_z) const;
     size_t          m_raft_layers = 0;  // number of raft layers, including raft base, raft interface, raft gap
     size_t          m_highest_overhang_layer = 0;
     std::vector<std::vector<MinimumSpanningTree>> m_spanning_trees;

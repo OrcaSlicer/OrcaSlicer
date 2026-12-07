@@ -515,6 +515,12 @@ public:
     bool                        has_support()           const { return has_support(m_config); }
     bool                        has_raft()              const { return has_raft(m_config); }
     bool                        has_support_material()  const { return has_support_material(m_config); }
+    // Studio multi-diameter: the top gap is the user's project value, so the support generators keep
+    // support_top_z_distance instead of following the nozzle printing the overhang. Always false otherwise.
+    bool                        support_top_z_fixed()   const { return m_support_top_z_fixed; }
+    // Multi-diameter mode: the filament (1 based) that extrudes the dense transition layer under the support interface
+    // of this support layer, when that is the interface filament and not the filament of the support base. 0 otherwise.
+    int                         support_transition_filament(const SupportLayer &support_layer) const;
     // Checks if the model object is painted using the multi-material painting gizmo.
     bool                        is_mm_painted()         const { return this->model_object()->is_mm_painted(); }
     // Checks if the model object is painted using the fuzzy skin painting gizmo.
@@ -694,6 +700,8 @@ private:
     PrintObjectRegions                     *m_shared_regions { nullptr };
 
     SlicingParameters                       m_slicing_params;
+    // See support_top_z_fixed(). Set by Print::apply() only.
+    bool                                    m_support_top_z_fixed { false };
     LayerPtrs                               m_layers;
     LayerPtrs                               m_belt_truncated_layers;
     // Fills removed by belt_drop_unclaimed_fills(), owned by this vector until

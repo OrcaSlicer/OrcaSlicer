@@ -36,6 +36,7 @@
 #include "FillRectilinear.hpp"
 #include "FillLightning.hpp"
 #include "FillConcentricInternal.hpp"
+#include "FillFloatingConcentric.hpp"
 #include "FillTpmsD.hpp"
 #include "FillTpmsFK.hpp"
 #include "FillConcentric.hpp"
@@ -928,6 +929,17 @@ void split_solid_surface(size_t layer_id, const SurfaceFill &fill, ExPolygons &n
 #endif
 }
 
+// Multi-diameter mode: a solid infill merged over several base layers starts below layer.lower_layer. The layer
+// it rests on is the one whose Z range (print_z - height, print_z] contains the bottom of the solid infill.
+static const Layer *layer_under_fill(const Layer &layer, const Surface &surface)
+{
+	const double fill_bottom = layer.print_z - (surface.thickness > 0. ? surface.thickness : layer.height);
+	const Layer *lower       = layer.lower_layer;
+	while (lower != nullptr && lower->print_z - lower->height > fill_bottom - EPSILON)
+		lower = lower->lower_layer;
+	return lower;
+}
+
 std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_param)
 {
 	std::vector<SurfaceFill> surface_fills;
@@ -1327,6 +1339,86 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
 		}
     }
 
+	// Rack printers follow Bambu Studio 2.9.2: an internal solid infill area that vanishes when shrunk by 3 mm is
+	// narrow and filled concentrically; a narrow area that lies over the sparse infill of the layer it rests on
+	// is a "floating vertical shell" with its own filler, role and speeds.
+	if (layer.object()->config().detect_narrow_internal_solid_infill && layer.object()->print()->config().handle_hotend_as_extruder.value) {
+		const bool   multi_nozzle_diameter = multi_nozzle_diameter_mode_enabled(layer.object()->print()->full_print_config());
+		ExPolygons   lower_internal_areas;
+		bool         lower_collected = false;
+		// The layer lower_internal_areas was collected from; solid infills of different thickness rest on different layers.
+		const Layer *lower_internal_layer = nullptr;
+		const size_t surface_fills_size = surface_fills.size();
+		for (size_t i = 0; i < surface_fills_size; i++) {
+			if (surface_fills[i].surface.surface_type != stInternalSolid)
+				continue;
+			const Layer *lower = multi_nozzle_diameter ? layer_under_fill(layer, surface_fills[i].surface) : layer.lower_layer;
+			if (! lower_collected || lower != lower_internal_layer) {
+				lower_collected      = true;
+				lower_internal_layer = lower;
+				lower_internal_areas.clear();
+				if (lower)
+					for (const LayerRegion *lower_layerm : lower->regions())
+						for (const Surface &surface : lower_layerm->fill_surfaces.surfaces)
+							if (surface.surface_type == stInternal || surface.surface_type == stInternalVoid)
+								lower_internal_areas.push_back(surface.expolygon);
+			}
+
+			const size_t        expolygons_size = surface_fills[i].expolygons.size();
+			std::vector<size_t> narrow_expoly_idx;
+			std::vector<size_t> narrow_floating_expoly_idx;
+			for (size_t j = 0; j < expolygons_size; j++) {
+				const ExPolygon &expoly = surface_fills[i].expolygons[j];
+				if (! offset_ex(expoly, -float(scale_(3.))).empty())
+					continue;
+				const BoundingBox bbox              = get_extents(expoly);
+				const Polygons    clipped_internals = ClipperUtils::clip_clipper_polygons_with_subject_bbox(lower_internal_areas, bbox.inflated(scale_(2)));
+				if (! clipped_internals.empty() && bbox.overlap(get_extents(clipped_internals)) &&
+				    ! intersection_ex(offset_ex(expoly, float(SCALED_EPSILON)), clipped_internals).empty())
+					narrow_floating_expoly_idx.emplace_back(j);
+				else
+					narrow_expoly_idx.emplace_back(j);
+			}
+
+			if (narrow_expoly_idx.empty() && narrow_floating_expoly_idx.empty())
+				continue;
+			if (narrow_floating_expoly_idx.size() == expolygons_size) {
+				surface_fills[i].params.pattern        = ipFloatingConcentric;
+				surface_fills[i].params.extrusion_role = erFloatingVerticalShell;
+				surface_fills[i].surface.surface_type  = stFloatingVerticalShell;
+			} else if (narrow_expoly_idx.size() == expolygons_size) {
+				surface_fills[i].params.pattern = ipConcentricInternal;
+			} else {
+				// Some expolygons are narrow: move them to fills of their own.
+				auto split_off = [&surface_fills, i](const std::vector<size_t> &idxs, InfillPattern pattern, bool floating) {
+					if (idxs.empty())
+						return;
+					SurfaceFillParams split_params = surface_fills[i].params;
+					split_params.pattern = pattern;
+					if (floating)
+						split_params.extrusion_role = erFloatingVerticalShell;
+					surface_fills.emplace_back(split_params);
+					SurfaceFill &src = surface_fills[i];
+					SurfaceFill &dst = surface_fills.back();
+					dst.region_id             = src.region_id;
+					dst.surface.surface_type  = floating ? stFloatingVerticalShell : src.surface.surface_type;
+					dst.surface.thickness     = src.surface.thickness;
+					dst.region_id_group       = src.region_id_group;
+					dst.no_overlap_expolygons = src.no_overlap_expolygons;
+					for (size_t idx : idxs)
+						dst.expolygons.emplace_back(std::move(src.expolygons[idx]));
+				};
+				split_off(narrow_expoly_idx, ipConcentricInternal, false);
+				split_off(narrow_floating_expoly_idx, ipFloatingConcentric, true);
+
+				std::vector<size_t> to_be_delete = narrow_floating_expoly_idx;
+				to_be_delete.insert(to_be_delete.end(), narrow_expoly_idx.begin(), narrow_expoly_idx.end());
+				std::sort(to_be_delete.begin(), to_be_delete.end());
+				for (int j = int(to_be_delete.size()) - 1; j >= 0; j--)
+					surface_fills[i].expolygons.erase(surface_fills[i].expolygons.begin() + to_be_delete[j]);
+			}
+		}
+	} else
 	// BBS: detect narrow internal solid infill area and use ipConcentricInternal pattern instead
 	if (layer.object()->config().detect_narrow_internal_solid_infill) {
 		size_t surface_fills_size = surface_fills.size();
@@ -1463,6 +1555,44 @@ void Layer::make_fills(const FillAdaptive::RegionOctrees* fill_octrees, FillLigh
             fill_concentric->print_object_config = &this->object()->config();
         } else if (surface_fill.params.pattern == ipLightning)
             dynamic_cast<FillLightning::Filler*>(f.get())->generator = lightning_generator;
+        else if (surface_fill.params.pattern == ipFloatingConcentric) {
+            // Rack printers, as Bambu Studio 2.9.2: tell the filler where the layer below is sparse infill and
+            // where its infill lines run, so it can find the stretches that hang in the air.
+            FillFloatingConcentric *fill_floating = dynamic_cast<FillFloatingConcentric *>(f.get());
+            assert(fill_floating != nullptr);
+            ExPolygons   lower_unsupport_expolys;
+            Polygons     lower_sparse_polys;
+            const Layer *lower = multi_nozzle_diameter_mode_enabled(this->object()->print()->full_print_config()) ?
+                layer_under_fill(*this, surface_fill.surface) : this->lower_layer;
+            if (lower) {
+                for (const LayerRegion *lower_layerm : lower->regions()) {
+                    ExPolygons sexpolys;
+                    for (const Surface &surface : lower_layerm->fill_surfaces.surfaces)
+                        if (surface.surface_type == stInternal || surface.surface_type == stInternalVoid)
+                            sexpolys.push_back(surface.expolygon);
+                    sexpolys = union_ex(sexpolys);
+                    if (! sexpolys.empty())
+                        lower_unsupport_expolys = union_ex(lower_unsupport_expolys, sexpolys);
+                }
+                lower_unsupport_expolys = offset_ex(lower_unsupport_expolys, -float(SCALED_EPSILON));
+                LockRegionParam temp_skin_inner_param;
+                bool detect_lower_sparse_lines = true;
+                for (const SurfaceFill &fill : group_fills(*lower, temp_skin_inner_param))
+                    if (fill.params.pattern == ipAdaptiveCubic || fill.params.pattern == ipLightning || fill.params.pattern == ipSupportCubic) {
+                        detect_lower_sparse_lines = false;
+                        break;
+                    }
+                if (detect_lower_sparse_lines && ! lower->regions().empty()) {
+                    float internal_infill_width = 0;
+                    for (const LayerRegion *lower_layerm : lower->regions())
+                        internal_infill_width += lower_layerm->flow(frInfill).scaled_width();
+                    internal_infill_width /= float(lower->regions().size());
+                    lower_sparse_polys = union_(offset(lower->generate_sparse_infill_polylines_for_anchoring(nullptr, nullptr), internal_infill_width / 2));
+                }
+            }
+            fill_floating->lower_sparse_polys          = std::move(lower_sparse_polys);
+            fill_floating->lower_layer_unsupport_areas = std::move(lower_unsupport_expolys);
+        }
         // calculate flow spacing for infill pattern generation
         bool using_internal_flow = ! surface_fill.surface.is_solid() && ! surface_fill.params.bridge;
         double link_max_length = 0.;
@@ -1493,7 +1623,7 @@ void Layer::make_fills(const FillAdaptive::RegionOctrees* fill_octrees, FillLigh
 		params.anchor_length_max = surface_fill.params.anchor_length_max;
 		params.resolution        = resolution;
         params.use_arachne       = surface_fill.params.pattern == ipConcentric || surface_fill.params.pattern == ipSpiralInset ||
-                                   surface_fill.params.pattern == ipConcentricInternal;
+                                   surface_fill.params.pattern == ipConcentricInternal || surface_fill.params.pattern == ipFloatingConcentric;
         params.layer_height      = layerm->layer()->height;
         params.lateral_lattice_angle_1   = surface_fill.params.lateral_lattice_angle_1;
         params.lateral_lattice_angle_2   = surface_fill.params.lateral_lattice_angle_2;
@@ -1541,7 +1671,7 @@ void Layer::make_fills(const FillAdaptive::RegionOctrees* fill_octrees, FillLigh
         } else if (surface_fill.params.pattern == ip3DHoneycomb) {
             params.infill_complete_top = surface_fill.params.infill_complete_top;
         }
-		if (surface_fill.params.pattern == ipGrid)
+		if (surface_fill.params.pattern == ipGrid || surface_fill.params.pattern == ipFloatingConcentric)
 			params.can_reverse = false;
 		for (ExPolygon& expoly : surface_fill.expolygons) {
 
@@ -1645,6 +1775,7 @@ Polylines Layer::generate_sparse_infill_polylines_for_anchoring(const FillAdapti
         case ipCount: continue; break;
         case ipSupportBase: continue; break;
         case ipConcentricInternal: continue; break;
+        case ipFloatingConcentric: continue; break;
         case ipLightning:
 		case ipAdaptiveCubic:
         case ipSupportCubic:

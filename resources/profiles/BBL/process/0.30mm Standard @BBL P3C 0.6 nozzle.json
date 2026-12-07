@@ -10,6 +10,7 @@
 		"fdm_process_bbl_p3c_common"
 	],
 	"prime_tower_width": "60",
+	"raft_first_layer_expansion": "-1",
 	"bridge_line_width": "0",
 	"description": "It has a big layer height, and results in apparent layer lines and ordinary printing quality and printing time.",
 	"bridge_speed": [
@@ -93,5 +94,7 @@
 		"Bambu Lab P3C 0.6 nozzle"
 	],
 	"enable_arc_fitting": "disabled",
-	"top_bottom_infill_wall_overlap": "15%"
+	"top_bottom_infill_wall_overlap": "15%",
+	"tree_support_branch_angle_organic": "45",
+	"tree_support_branch_distance_organic": "5"
 }

@@ -32,6 +32,7 @@
 #include <filesystem>
 #include <fstream>
 #include <initializer_list>
+#include <libslic3r/BoundingBox.hpp>
 #include <libslic3r/PrintBase.hpp>
 #include <libslic3r/GCode/ToolOrdering.hpp>
 #include <libslic3r/TriangleMesh.hpp>
@@ -50,6 +51,16 @@
 using namespace Slic3r;
 
 namespace {
+
+// The coordinate scaling factor is a global: a test that slices on another grid puts it back.
+struct ScalingFactorScope
+{
+    explicit ScalingFactorScope(double factor) : saved(SCALING_FACTOR) { SCALING_FACTOR = factor; }
+    ~ScalingFactorScope() { SCALING_FACTOR = saved; }
+    ScalingFactorScope(const ScalingFactorScope &) = delete;
+    ScalingFactorScope &operator=(const ScalingFactorScope &) = delete;
+    const double saved;
+};
 
 // Full config of a P3C plate. The rack holds a gap and an unhealthy nozzle, so a hotend index that was
 // renumbered instead of read from the rack slot shows up in the tests.
@@ -1237,6 +1248,685 @@ static TriangleMesh t_shape()
     return TriangleMesh(std::move(its));
 }
 
+// Two T shapes as two objects, the first printed by filament 1 (0.4 nozzle) and the second by filament 2 (0.6 nozzle).
+// They are moved apart, so that the support flanges on the bed do not meet.
+// With enforcers a support enforcer as large as the object marks the overhangs for the manual support types.
+static void two_overhangs(Print &print, Model &model, const DynamicPrintConfig &config, bool enforcers = false,
+                          std::vector<TriangleMesh> meshes = {})
+{
+    print.is_BBL_printer() = true;
+    if (meshes.empty())
+        meshes = {t_shape(), t_shape()};
+    Test::init_print(std::move(meshes), print, model, config);
+    model.objects.back()->config.set("extruder", 2);
+    if (enforcers)
+        for (ModelObject *object : model.objects) {
+            ModelVolume *enforcer = object->add_volume(make_cube(30., 20., 14.), ModelVolumeType::SUPPORT_ENFORCER);
+            enforcer->set_offset(object->volumes.front()->get_offset());
+        }
+    // On the bed, as the organic tree clips its supports to it.
+    for (ModelObject *object : model.objects) {
+        ModelInstance *instance = object->instances.front();
+        instance->set_offset(instance->get_offset() + Vec3d(100., object == model.objects.back() ? 80. : 120., 0.));
+    }
+    print.apply(model, config);
+    print.set_status_silent();
+}
+
+// Extruded filament length of all support features, and the heights carrying a support interface.
+struct PrintedSupport
+{
+    double        filament = 0.;
+    std::set<int> interface_z;
+    int           top_z = 0;
+};
+
+static PrintedSupport printed_support(const PrintedJob &job)
+{
+    PrintedSupport out;
+    for (const char *feature : {"Support", "Support interface", "Support transition"})
+        if (auto it = job.features.find(feature); it != job.features.end())
+            for (const auto &[key, sum] : it->second) {
+                out.filament += sum.second;
+                out.top_z = std::max(out.top_z, std::get<0>(key));
+                if (std::string(feature) == "Support interface")
+                    out.interface_z.insert(std::get<0>(key));
+            }
+    return out;
+}
+
+// Where two G-codes part, for the message of a failed comparison: how many lines differ, and the
+// first few of them with the layer and feature they sit in.
+static std::string first_differences(const std::string &left, const std::string &right, size_t shown = 8)
+{
+    std::istringstream in_left(left), in_right(right);
+    std::string        line_left, line_right, section, out;
+    size_t             differing = 0;
+    for (size_t line = 1;; ++line) {
+        const bool has_left = bool(std::getline(in_left, line_left)), has_right = bool(std::getline(in_right, line_right));
+        if (!has_left && !has_right)
+            break;
+        if (has_left != has_right || line_left != line_right) {
+            if (++differing <= shown)
+                out += "\n  line " + std::to_string(line) + " after [" + section + "]: \"" + (has_left ? line_left : "<end>") + "\" and \"" +
+                       (has_right ? line_right : "<end>") + "\"";
+        }
+        if (line_left.find("; Z_HEIGHT") == 0)
+            section = line_left;
+        else if (line_left.find("; FEATURE") == 0)
+            section = section.substr(0, section.find(" /")) + " / " + line_left;
+    }
+    return differing == 0 ? std::string() : std::to_string(differing) + " lines differ:" + out;
+}
+
+TEST_CASE("Multi diameter support gaps set on the project replace the per nozzle gaps", "[MultiDiameter][Support]")
+{
+    const std::string type = GENERATE(std::string("normal(auto)"), std::string("tree(auto)"));
+    CAPTURE(type);
+    auto slice = [](const DynamicPrintConfig &config, Print &print, Model &model) {
+        two_overhangs(print, model, config);
+        const StringObjectException error = print.validate();
+        CAPTURE(error.string);
+        REQUIRE(error.string.empty());
+        return Test::gcode(print);
+    };
+    const DynamicPrintConfig auto_config = reference_config({{"enable_support", "1"}, {"support_type", type}});
+    // Bambu Studio: -1 is auto, the default of a project.
+    REQUIRE(project_support_z_distance(auto_config, "support_top_z_distance") < 0.);
+    REQUIRE(project_support_z_distance(auto_config, "support_bottom_z_distance") < 0.);
+    Print auto_print;
+    Model auto_model;
+    const std::string auto_gcode = slice(auto_config, auto_print, auto_model);
+    for (const PrintObject *object : auto_print.objects()) {
+        CHECK_FALSE(object->support_top_z_fixed());
+        CHECK_THAT(object->config().support_top_z_distance.value, Catch::Matchers::WithinAbs(0.2, 1e-6));
+    }
+
+    DynamicPrintConfig user_config = auto_config;
+    user_config.set_deserialize_strict({{"project_support_top_z_distance", "0.3"}, {"project_support_bottom_z_distance", "0.25"}});
+    Print user_print;
+    Model user_model;
+    const std::string user_gcode = slice(user_config, user_print, user_model);
+    for (const PrintObject *object : user_print.objects()) {
+        // The user's gap, whatever nozzle prints the support, and the support generators keep it.
+        CHECK(object->support_top_z_fixed());
+        CHECK_THAT(object->config().support_top_z_distance.value, Catch::Matchers::WithinAbs(0.3, 1e-6));
+        CHECK_THAT(object->config().support_bottom_z_distance.value, Catch::Matchers::WithinAbs(0.25, 1e-6));
+        CHECK_THAT(object->slicing_parameters().gap_support_object, Catch::Matchers::WithinAbs(0.3, 1e-6));
+    }
+    // The moves, not the config block, which lists the project gaps.
+    auto moves = [](const std::string &gcode) {
+        const size_t begin = gcode.find("; CONFIG_BLOCK_START"), end = gcode.find("; CONFIG_BLOCK_END");
+        return comparable_gcode(begin == std::string::npos || end == std::string::npos ? gcode : gcode.substr(0, begin) + gcode.substr(end));
+    };
+    const bool user_gap_changes_gcode = moves(user_gcode) != moves(auto_gcode);
+    CHECK(user_gap_changes_gcode);
+
+    // Back to auto on the same print slices like a fresh auto print.
+    user_print.apply(user_model, auto_config);
+    REQUIRE(user_print.validate().string.empty());
+    const std::string back_gcode = Test::gcode(user_print);
+    for (const PrintObject *object : user_print.objects())
+        CHECK_FALSE(object->support_top_z_fixed());
+    const bool back_to_auto = comparable_gcode(back_gcode) == comparable_gcode(auto_gcode);
+    {
+        INFO(first_differences(comparable_gcode(back_gcode), comparable_gcode(auto_gcode)));
+        CHECK(back_to_auto);
+    }
+
+    // Single-diameter mode keeps the gaps of the preset: the project gaps are ignored and the G-code is unchanged.
+    DynamicPrintConfig single_config = reference_config({{"enable_support", "1"}, {"support_type", type}}, {"0.4", "0.4"}, false);
+    Print single_print;
+    Model single_model;
+    const std::string single_gcode = slice(single_config, single_print, single_model);
+    single_config.set_deserialize_strict({{"project_support_top_z_distance", "0.3"}, {"project_support_bottom_z_distance", "0.25"}});
+    Print single_user_print;
+    Model single_user_model;
+    const std::string single_user_gcode = slice(single_config, single_user_print, single_user_model);
+    for (const PrintObject *object : single_user_print.objects())
+        CHECK_FALSE(object->support_top_z_fixed());
+    const bool single_unchanged = comparable_gcode(single_user_gcode) == comparable_gcode(single_gcode);
+    CHECK(single_unchanged);
+}
+
+TEST_CASE("Multi diameter normal supports are laid in the slabs of the nozzle printing them", "[MultiDiameter][Support]")
+{
+    const bool        tower = GENERATE(true, false);
+    const std::string style = GENERATE(std::string("default"), std::string("snug"));
+    const std::string type  = GENERATE(std::string("normal(auto)"), std::string("normal(manual)"));
+    CAPTURE(tower, style, type);
+    // Bambu Studio's P3C process lays the first layer 0.42 mm wide in multi-diameter mode: the print replaces the
+    // 0.5 mm of the preset, also for the supports.
+    const DynamicPrintConfig config = reference_config({{"enable_support", "1"}, {"support_type", type},
+        {"support_style", style}, {"enable_prime_tower", tower ? "1" : "0"}});
+    Print print;
+    Model model;
+    two_overhangs(print, model, config, type == "normal(manual)");
+    const StringObjectException error = print.validate();
+    CAPTURE(error.string);
+    REQUIRE(error.string.empty());
+    const std::string gcode = Test::gcode(print);
+    if (type == "normal(auto)")
+        save_gcode("multi_diameter_support_normal_" + style + (tower ? "_tower" : "") + ".gcode", gcode);
+    const PrintedJob job = read_job(print, gcode);
+    REQUIRE(job.features.count("Support") == 1);
+    REQUIRE(job.features.count("Support interface") == 1);
+
+    // The gaps follow multi_nozzle_rules.json: 0.2 mm under the overhang, which starts at 10 mm.
+    for (const PrintObject *object : print.objects()) {
+        CHECK_THAT(object->config().support_top_z_distance.value, Catch::Matchers::WithinAbs(0.2, 1e-6));
+        CHECK_THAT(object->slicing_parameters().gap_support_object, Catch::Matchers::WithinAbs(0.2, 1e-6));
+    }
+    const PrintedSupport support = printed_support(job);
+    CHECK(support.top_z == 9800);
+    CAPTURE(support.filament);
+    if (tower) {
+        // With a prime tower the supports are synchronized with the 0.1 mm grid, which neither nozzle prints
+        // well. As Bambu Studio 2.9.2 the support base is merged into the slabs of the nozzle of its object:
+        // 0.42 x 0.2 mm on the 0.4 nozzle, 0.63 x 0.3 mm on the 0.6 nozzle, the first one down to the bed.
+        for (const auto &[key, sum] : job.features.at("Support")) {
+            const auto &[z, tool, width, height] = key;
+            CAPTURE(z, tool, width, height);
+            CHECK_THAT(width, Catch::Matchers::WithinAbs(tool == 0 ? 0.42 : 0.63, 1e-3));
+            // The dense transition layer below the interface layers stays one grid layer thin, and so does the base
+            // beside it and below it, up to the last full slab.
+            if (tool == 0 && z > 9300 && z <= 9600 && std::abs(height - 0.1) < 1e-3)
+                continue;
+            CHECK_THAT(height, Catch::Matchers::WithinAbs(tool == 0 ? 0.2 : 0.3, 1e-3));
+            CHECK(z % (tool == 0 ? 200 : 300) == 0);
+            CHECK_THAT(sum.second / sum.first, Catch::Matchers::WithinRel(bead_e_per_mm(print, tool, width, height), 0.01));
+        }
+        // Two interface layers under each overhang as in Bambu Studio: at 9.7 and 9.8 mm for the 0.6 object,
+        // merged into one 0.2 mm slab at 9.8 mm for the 0.4 object.
+        CHECK(support.interface_z == std::set<int>{9700, 9800});
+        std::set<double> interface_heights;
+        for (const auto &[key, sum] : job.features.at("Support interface"))
+            interface_heights.insert(std::get<3>(key));
+        CHECK(interface_heights == std::set<double>{0.1, 0.2});
+        // Bambu Studio 2.9.2 lays 1122.48 mm of filament into the supports of this plate, 804.05 mm with snug ones.
+        CHECK_THAT(support.filament, Catch::Matchers::WithinRel(style == "default" ? 1122.48 : 804.05, 0.003));
+        // The dense layer of the support base flow below the interface layers, 0.1 mm thin at 9.6 mm.
+        REQUIRE(job.features.count("Support transition") == 1);
+        for (const auto &[key, sum] : job.features.at("Support transition")) {
+            CHECK(std::get<0>(key) == 9600);
+            CHECK(std::get<1>(key) == 0);
+            CHECK_THAT(std::get<2>(key), Catch::Matchers::WithinAbs(0.42, 1e-3));
+            CHECK_THAT(std::get<3>(key), Catch::Matchers::WithinAbs(0.1, 1e-3));
+        }
+    } else {
+        // Without a tower the support layers are independent of the object ones: 0.139 mm layers that both
+        // nozzles print, as in Bambu Studio.
+        for (const auto &[key, sum] : job.features.at("Support")) {
+            const auto &[z, tool, width, height] = key;
+            CAPTURE(z, tool, width, height);
+            CHECK_THAT(width, Catch::Matchers::WithinAbs(0.42, 1e-3));
+            CHECK((z == 100 || std::abs(height - 0.139) < 1e-3));
+        }
+        CHECK(support.interface_z == std::set<int>{9661, 9800});
+        // Bambu Studio 2.9.2: 968.23 mm, 722.8 mm with snug supports.
+        CHECK_THAT(support.filament, Catch::Matchers::WithinRel(style == "default" ? 968.23 : 722.8, 0.03));
+    }
+}
+
+// Bambu Studio 2.9.2 prints everything on the bed but the bottom surface at initial_layer_speed: its P3C G-code lays
+// the first support layer at F3000 (50 mm/s), in single-diameter and in multi-diameter mode. Orca's other printers
+// print the supports of the first layer at initial_layer_infill_speed (105 mm/s on the P3C presets).
+TEST_CASE("Rack printers lay the first layer of supports at the first layer speed", "[MultiDiameter][Support]")
+{
+    const bool multi = GENERATE(false, true);
+    CAPTURE(multi);
+    DynamicPrintConfig config = multi ? reference_config({{"enable_prime_tower", "0"}}) : p3c_config({"0.6"}, false);
+    config.set_deserialize_strict({{"enable_support", "1"}, {"support_type", "normal(auto)"}});
+    Print print;
+    Model model;
+    print.is_BBL_printer() = true;
+    Test::init_print({t_shape()}, print, model, config);
+    print.set_status_silent();
+    REQUIRE(print.validate().string.empty());
+    const std::string gcode = Test::gcode(print);
+
+    const double first_layer_speed = print.config().initial_layer_speed.get_at(0);
+    REQUIRE(first_layer_speed < print.config().initial_layer_infill_speed.get_at(0));
+    REQUIRE(first_layer_speed < print.objects().front()->config().support_speed.get_at(0));
+    std::string feature;
+    int         on_bed = 0, above = 0;
+    GCodeReader reader;
+    reader.apply_config(print.config());
+    reader.parse_buffer(gcode, [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        const std::string comment(line.comment());
+        if (comment.find(" FEATURE: ") == 0)
+            feature = comment.substr(10);
+        if (feature != "Support" || ! line.cmd_is("G1") || ! line.has_e() || line.e() <= 0. || line.dist_XY(self) < 1.)
+            return;
+        // The first support layer ends at the first layer height, or below it on the layer grid of multi-diameter mode.
+        if (self.z() < print.config().initial_layer_print_height.value + EPSILON) {
+            CHECK_THAT(line.new_F(self) / 60., Catch::Matchers::WithinAbs(first_layer_speed, 0.5));
+            ++on_bed;
+        } else {
+            if (line.new_F(self) / 60. > first_layer_speed + 0.5)
+                ++above;
+        }
+    });
+    CHECK(on_bed > 0);
+    CHECK(above > 0);
+}
+
+TEST_CASE("Multi diameter organic tree supports are laid in the slabs of the nozzle printing them", "[MultiDiameter][Support]")
+{
+    const bool        tower = GENERATE(true, false);
+    const std::string type  = GENERATE(std::string("tree(auto)"), std::string("tree(manual)"));
+    // Chosen: the default tree style of the mode is tree hybrid, as in Bambu Studio.
+    const std::string style = "organic";
+    CAPTURE(tower, type, style);
+    const DynamicPrintConfig config = reference_config({{"enable_support", "1"}, {"support_type", type}, {"support_style", style},
+        {"enable_prime_tower", tower ? "1" : "0"}});
+    Print print;
+    Model model;
+    two_overhangs(print, model, config, type == "tree(manual)");
+    const StringObjectException error = print.validate();
+    CAPTURE(error.string);
+    REQUIRE(error.string.empty());
+    const std::string gcode = Test::gcode(print);
+    if (type == "tree(auto)")
+        save_gcode(std::string("multi_diameter_support_organic") + (tower ? "_tower" : "") + ".gcode", gcode);
+    const PrintedJob job = read_job(print, gcode);
+    REQUIRE(job.features.count("Support") == 1);
+    REQUIRE(job.features.count("Support interface") == 1);
+
+    // The organic tree grows on the object layers, the 0.1 mm grid here, with or without a prime tower. As in
+    // Bambu Studio 2.9.2 the branches are merged into the slabs of the nozzle of their object: 0.42 x 0.2 mm on
+    // the 0.4 nozzle and 0.63 x 0.3 mm on the 0.6 nozzle.
+    for (const auto &[key, sum] : job.features.at("Support")) {
+        const auto &[z, tool, width, height] = key;
+        CAPTURE(z, tool, width, height);
+        CHECK_THAT(width, Catch::Matchers::WithinAbs(tool == 0 ? 0.42 : 0.63, 1e-3));
+        CHECK_THAT(height, Catch::Matchers::WithinAbs(tool == 0 ? 0.2 : 0.3, 1e-3));
+        CHECK(z % (tool == 0 ? 200 : 300) == 0);
+        CHECK_THAT(sum.second / sum.first, Catch::Matchers::WithinRel(bead_e_per_mm(print, tool, width, height), 0.01));
+    }
+    // 0.2 mm under the overhang at 10 mm, as Bambu Studio.
+    const PrintedSupport support = printed_support(job);
+    CHECK(support.top_z == 9800);
+    // As in Bambu Studio 2.9.2 the branch tips under the interface are a partial interface layer of their own,
+    // merged into the slab of their nozzle that ends at 9.6 mm.
+    CHECK(support.interface_z == std::set<int>{9600, 9700, 9800});
+    // A rack printer grows the organic tree of Bambu Studio 2.9.2, with its overhang detection, its roof line
+    // direction and its limited reach when merging branches: 736 mm of filament, where Bambu Studio lays
+    // 726 mm into its organic trees and 1108 mm into the hybrid trees it defaults to on this plate.
+    // An enforcer grows more branches.
+    CAPTURE(support.filament);
+    if (type == "tree(auto)")
+        CHECK_THAT(support.filament, Catch::Matchers::WithinRel(726., 0.03));
+}
+
+// Bambu Studio 2.9.2 grows the organic trees of the P3C differently from this slicer's other printers: the trunks do
+// not flare out towards the bed but stand on a foot sliced into their first layers, the branch tips under the
+// interface are a partial interface layer of their own, and a single wall is anchored by a twelfth of its length.
+TEST_CASE("Rack printers grow the organic tree supports of Bambu Studio", "[MultiDiameter][Support][Rack]")
+{
+    const bool rack = GENERATE(true, false);
+    CAPTURE(rack);
+    DynamicPrintConfig config = p3c_config({"0.6"}, false);
+    config.set_deserialize_strict({{"enable_support", "1"}, {"support_type", "tree(auto)"}, {"support_style", "organic"},
+        {"handle_hotend_as_extruder", rack ? "1" : "0"}});
+    Print print;
+    Model model;
+    print.is_BBL_printer() = true;
+    Test::init_print({t_shape()}, print, model, config);
+    print.set_status_silent();
+    REQUIRE(print.validate().string.empty());
+    const PrintedJob     job     = read_job(print, Test::gcode(print));
+    const PrintedSupport support = printed_support(job);
+    REQUIRE(job.features.count("Support") == 1);
+
+    // Filament of the tree per layer.
+    std::map<int, double> base;
+    for (const auto &[key, sum] : job.features.at("Support"))
+        base[std::get<0>(key)] += sum.second;
+    REQUIRE(base.count(300) == 1);
+    REQUIRE(base.count(600) == 1);
+    REQUIRE(base.count(3000) == 1);
+    CAPTURE(base[300], base[600], base[3000], support.filament);
+    CHECK(support.top_z == 9600);
+    if (rack) {
+        // The trunks are as thin above the bed as 3 mm up, and stand on a foot in the first layer.
+        // (Branches merge on the way down only within the reach of Bambu Studio, so a few more trunks start.)
+        CHECK(base[600] < 2. * base[3000]);
+        CHECK(base[300] > 5. * base[600]);
+        // Two interface layers. As in Bambu Studio 2.9.2 the branch tips below them are plain support at this
+        // layer height, see the test of the tip layer below.
+        CHECK(support.interface_z == std::set<int>{9300, 9600});
+        // On the T model of the parity runs Bambu Studio 2.9.2 lays 306.9 mm (0.4 nozzle, 0.2 mm) where this tree
+        // takes 308.8 mm, and 361.2 mm (0.6 nozzle, 0.3 mm) where this tree takes 364.9 mm. Before the merge reach
+        // of Bambu Studio was ported this tree took 88.3 mm here and 291.1 mm on the T model.
+        CHECK_THAT(support.filament, Catch::Matchers::WithinRel(96.06, 0.03));
+    } else {
+        // This slicer's own tree flares out towards the bed and takes a third more filament.
+        CHECK(base[600] > 2. * base[3000]);
+        CHECK(support.interface_z == std::set<int>{9300, 9600});
+        CHECK_THAT(support.filament, Catch::Matchers::WithinRel(118.01, 0.03));
+    }
+}
+
+TEST_CASE("Rack printers print the tips of an organic tree as interface only where Bambu Studio does", "[MultiDiameter][Support][Rack]")
+{
+    // Measured on Bambu Studio 2.9.2 with the T model: the layer of branch tips right below the two interface layers
+    // is a partial interface layer with the default 0.8 mm tip diameter at 0.05, 0.08, 0.1 and 0.2 mm layers, and
+    // plain support at 0.12, 0.16, 0.24, 0.28 and 0.3 mm layers and with tip diameters of 0.4, 0.6, 1, 1.2 and 1.6 mm.
+    struct Case { const char *layer_height; const char *tip_diameter; size_t interface_layers; };
+    const Case test = GENERATE(
+        Case{"0.2",  "0.8", 3},
+        Case{"0.1",  "0.8", 3},
+        Case{"0.16", "0.8", 2},
+        Case{"0.12", "0.8", 2},
+        Case{"0.2",  "1",   2},
+        Case{"0.2",  "1.2", 2});
+    CAPTURE(test.layer_height, test.tip_diameter);
+    DynamicPrintConfig config = p3c_config({"0.4"}, false);
+    config.set_deserialize_strict({{"enable_support", "1"}, {"support_type", "tree(auto)"}, {"support_style", "organic"},
+        {"layer_height", test.layer_height}, {"tree_support_tip_diameter", test.tip_diameter}});
+    Print print;
+    Model model;
+    print.is_BBL_printer() = true;
+    Test::init_print({t_shape()}, print, model, config);
+    print.set_status_silent();
+    REQUIRE(print.validate().string.empty());
+    const PrintedSupport support = printed_support(read_job(print, Test::gcode(print)));
+    // The two interface layers, and the tips where they are one more.
+    CHECK(support.interface_z.size() == test.interface_layers);
+    REQUIRE(! support.interface_z.empty());
+    CHECK(*support.interface_z.rbegin() == support.top_z);
+}
+
+TEST_CASE("A hotend rack printer is sliced on the coordinate grid of Bambu Studio", "[MultiDiameter][Support][Rack][Grid]")
+{
+    // The factor of a rack printer is the 1e-5 of Bambu Studio whatever the current one is; other printers keep theirs.
+    DynamicPrintConfig rack_printer = reference_config({}, {"0.4"}, false);
+    REQUIRE(rack_printer.opt_bool("handle_hotend_as_extruder"));
+    DynamicPrintConfig other_printer = rack_printer;
+    other_printer.set_deserialize_strict({{"handle_hotend_as_extruder", "0"}});
+    for (const double current : {SCALING_FACTOR_INTERNAL, SCALING_FACTOR_INTERNAL_LARGE_PRINTER}) {
+        CHECK(printer_scaling_factor(rack_printer, current) == SCALING_FACTOR_INTERNAL_LARGE_PRINTER);
+        CHECK(printer_scaling_factor(other_printer, current) == current);
+    }
+    CHECK(printer_scaling_factor(DynamicPrintConfig(), SCALING_FACTOR_INTERNAL) == SCALING_FACTOR_INTERNAL);
+
+    // Support filament of Bambu Studio 2.9.2 under the T shape on a P3C with Bambu PLA Basic, in mm. The trees take
+    // discrete decisions (branch merges, wall counts) that fall differently on the 1 nm grid: there the strong tree
+    // takes 351.0 mm at 0.12 mm layers and 357.0 mm at 0.1 mm, the organic tree 310.3 mm at 0.16 mm and 368.9 mm
+    // with the 0.6 nozzle.
+    struct Case { std::string nozzle; std::string layer_height; std::string style; double bambu_studio; double tolerance; };
+    const Case test_case = GENERATE(
+        Case{"0.4", "0.12", "tree_strong", 337.93, 0.003},
+        Case{"0.4", "0.1",  "tree_strong", 374.76, 0.003},
+        Case{"0.4", "0.2",  "tree_strong", 333.59, 0.003},
+        Case{"0.4", "0.2",  "organic",     306.92, 0.005},
+        Case{"0.4", "0.16", "organic",     317.34, 0.005},
+        Case{"0.6", "0.3",  "organic",     361.19, 0.005});
+    CAPTURE(test_case.nozzle, test_case.layer_height, test_case.style);
+    // The 0.4 nozzle with its 0.20mm Standard process, the 0.6 nozzle with its 0.30mm Standard one.
+    DynamicPrintConfig config = test_case.nozzle == "0.4" ? reference_config({}, {"0.4"}, false) : p3c_config({"0.6"}, false);
+    config.set_deserialize_strict({{"enable_support", "1"}, {"support_type", "tree(auto)"}, {"support_style", test_case.style},
+        {"layer_height", test_case.layer_height}});
+    const double before = SCALING_FACTOR;
+    {
+        const ScalingFactorScope scaling_factor(printer_scaling_factor(config, SCALING_FACTOR));
+        REQUIRE(SCALING_FACTOR == SCALING_FACTOR_INTERNAL_LARGE_PRINTER);
+        Print print;
+        Model model;
+        print.is_BBL_printer() = true;
+        Test::init_print({t_shape()}, print, model, config);
+        ModelInstance *instance = model.objects.front()->instances.front();
+        instance->set_offset(instance->get_offset() + Vec3d(100., 100., 0.));
+        print.apply(model, config);
+        print.set_status_silent();
+        const StringObjectException error = print.validate();
+        CAPTURE(error.string);
+        REQUIRE(error.string.empty());
+        const PrintedJob job = read_job(print, Test::gcode(print));
+        CHECK_THAT(printed_support(job).filament, Catch::Matchers::WithinRel(test_case.bambu_studio, test_case.tolerance));
+        // The object itself does not depend on the grid: 14 mm of T shape.
+        CHECK(job.features.count("Outer wall") == 1);
+    }
+    CHECK(SCALING_FACTOR == before);
+}
+
+TEST_CASE("Multi diameter tree slim, strong and hybrid supports are laid in the slabs of the nozzle printing them", "[MultiDiameter][Support]")
+{
+    // Tree hybrid is the default tree style of the mode, as in Bambu Studio.
+    struct Case { std::string style; bool tower; std::string type; };
+    const Case test_case = GENERATE(Case{"default", true, "tree(auto)"}, Case{"default", false, "tree(auto)"},
+        Case{"default", true, "tree(manual)"}, Case{"tree_hybrid", true, "tree(auto)"}, Case{"tree_slim", true, "tree(auto)"},
+        Case{"tree_strong", true, "tree(auto)"});
+    const std::string &style = test_case.style;
+    const bool         tower = test_case.tower;
+    const std::string &type  = test_case.type;
+    CAPTURE(style, tower, type);
+    const DynamicPrintConfig config = reference_config({{"enable_support", "1"}, {"support_type", type}, {"support_style", style},
+        {"support_interface_top_layers", "2"}, {"enable_prime_tower", tower ? "1" : "0"}, {"wipe_tower_x", "178"}, {"wipe_tower_y", "15"}});
+    Print print;
+    Model model;
+    two_overhangs(print, model, config, type == "tree(manual)");
+    const StringObjectException error = print.validate();
+    CAPTURE(error.string);
+    REQUIRE(error.string.empty());
+    const std::string gcode = Test::gcode(print);
+    if (type == "tree(auto)" && tower)
+        save_gcode("multi_diameter_support_" + (style == "default" ? std::string("tree_default") : style) + ".gcode", gcode);
+    const PrintedJob job = read_job(print, gcode);
+    REQUIRE(job.features.count("Support") == 1);
+    REQUIRE(job.features.count("Support interface") == 1);
+    REQUIRE(job.features.count("Support transition") == 1);
+
+    // The support layers follow the slabs of the nozzle of their object, as in Bambu Studio 2.9.2: 0.42 x 0.2 mm on
+    // the 0.4 nozzle and 0.63 x 0.3 mm on the 0.6 nozzle, the base and the two dense layers under the interface alike.
+    std::map<int, std::set<int>> transition_z;
+    for (const char *feature : {"Support", "Support transition"})
+        for (const auto &[key, sum] : job.features.at(feature)) {
+            const auto &[z, tool, width, height] = key;
+            CAPTURE(feature, z, tool, width, height);
+            // Without a prime tower the supports are not synchronized with the object layers, as in Bambu Studio.
+            if (tower) {
+                CHECK_THAT(width, Catch::Matchers::WithinAbs(tool == 0 ? 0.42 : 0.63, 1e-3));
+                CHECK_THAT(height, Catch::Matchers::WithinAbs(tool == 0 ? 0.2 : 0.3, 1e-3));
+                CHECK(z % (tool == 0 ? 200 : 300) == 0);
+            }
+            CHECK_THAT(sum.second / sum.first, Catch::Matchers::WithinRel(bead_e_per_mm(print, tool, width, height), 0.01));
+            if (std::string(feature) == "Support transition")
+                transition_z[tool].insert(z);
+        }
+    // The transition layers are extruded for the nozzle of the interface above them. Bambu Studio 2.9.2 hands the
+    // one at 9.0 mm of the object on the 0.6 nozzle to the 0.4 nozzle; here the 0.6 nozzle prints it.
+    if (tower) {
+        CHECK(transition_z[0] == std::set<int>{9200, 9400});
+        CHECK(transition_z[1] == std::set<int>{9000, 9300});
+    }
+
+    // The object on the 0.4 nozzle starts its overhang at 10 mm and the one on the 0.6 nozzle with the band from
+    // 9.9 mm on. Each support ends 0.2 mm below, with two interface layers: 9.8 and 9.6 mm on the 0.4 nozzle, and on
+    // the 0.6 nozzle the slab up to 9.6 mm and the 0.1 mm left up to 9.7 mm, which that nozzle lays at the default
+    // line width as in Bambu Studio.
+    std::map<int, std::map<int, std::pair<double, double>>> interface_layers;
+    for (const auto &[key, sum] : job.features.at("Support interface")) {
+        const auto &[z, tool, width, height] = key;
+        interface_layers[tool][z] = {width, height};
+        CAPTURE(z, tool, width, height);
+        CHECK_THAT(sum.second / sum.first, Catch::Matchers::WithinRel(bead_e_per_mm(print, tool, width, height), 0.01));
+    }
+    if (tower) {
+        REQUIRE(interface_layers[0].size() == 2);
+        REQUIRE(interface_layers[1].size() == 2);
+        for (int z : {9600, 9800}) {
+            REQUIRE(interface_layers[0].count(z) == 1);
+            CHECK_THAT(interface_layers[0][z].first, Catch::Matchers::WithinAbs(0.42, 1e-3));
+            CHECK_THAT(interface_layers[0][z].second, Catch::Matchers::WithinAbs(0.2, 1e-3));
+        }
+        REQUIRE(interface_layers[1].count(9600) == 1);
+        CHECK_THAT(interface_layers[1][9600].first, Catch::Matchers::WithinAbs(0.63, 1e-3));
+        CHECK_THAT(interface_layers[1][9600].second, Catch::Matchers::WithinAbs(0.3, 1e-3));
+        if (type == "tree(manual)") {
+            // The enforcer marks the overhang on the layer at 10 mm, which the generator of Bambu Studio supports up to
+            // 9.8 mm with 0.2 mm of interface from the 0.6 nozzle.
+            REQUIRE(interface_layers[1].count(9800) == 1);
+            CHECK_THAT(interface_layers[1][9800].first, Catch::Matchers::WithinAbs(0.63, 1e-3));
+            CHECK_THAT(interface_layers[1][9800].second, Catch::Matchers::WithinAbs(0.2, 1e-3));
+        } else {
+            REQUIRE(interface_layers[1].count(9700) == 1);
+            CHECK_THAT(interface_layers[1][9700].first, Catch::Matchers::WithinAbs(0.42, 1e-3));
+            CHECK_THAT(interface_layers[1][9700].second, Catch::Matchers::WithinAbs(0.1, 1e-3));
+        }
+    }
+
+    // The trees are the ones of Bambu Studio 2.9.2, which lays 1107.7 mm of filament into its hybrid trees on this
+    // plate, 704.1 mm into the slim and 739.6 mm into the strong ones, and 1087.0 mm into the hybrid ones without a
+    // prime tower. The strong trees end up 3 % lighter here: their branches drift apart on other near ties of the
+    // node distances, which this slicer resolves on a ten times finer coordinate grid.
+    const PrintedSupport support = printed_support(job);
+    CAPTURE(support.filament);
+    if (type == "tree(auto)") {
+        const double expected = style == "tree_slim" ? 704.1 : style == "tree_strong" ? 739.6 : tower ? 1107.7 : 1087.0;
+        CHECK_THAT(support.filament, Catch::Matchers::WithinRel(expected, style == "tree_strong" ? 0.05 : 0.01));
+    }
+}
+
+// Support extrusions of a G-code: the arcs among them.
+static int support_arcs(const std::string &gcode)
+{
+    std::istringstream in(gcode);
+    bool               in_support = false;
+    int                arcs       = 0;
+    for (std::string line; std::getline(in, line);) {
+        if (line.rfind("; FEATURE: ", 0) == 0)
+            in_support = line.rfind("; FEATURE: Support", 0) == 0;
+        else if (in_support && (line.rfind("G2 ", 0) == 0 || line.rfind("G3 ", 0) == 0))
+            ++arcs;
+    }
+    return arcs;
+}
+
+TEST_CASE("Rack printers build tree slim, strong and hybrid supports as Bambu Studio", "[MultiDiameter][Support][TreeBS]")
+{
+    // Support filament of Bambu Studio 2.9.2 under the T shape on a P3C with a 0.4 nozzle and Bambu PLA Basic, in mm.
+    struct Case { std::string style; double bambu_studio; double tolerance; };
+    const Case test_case = GENERATE(Case{"tree_hybrid", 495.67, 0.003}, Case{"tree_strong", 333.58, 0.003}, Case{"tree_slim", 348.18, 0.02});
+    CAPTURE(test_case.style);
+    const DynamicPrintConfig config = reference_config({{"enable_support", "1"}, {"support_type", "tree(auto)"},
+        {"support_style", test_case.style}}, {"0.4"}, false);
+    REQUIRE(config.opt_bool("handle_hotend_as_extruder"));
+    Print print;
+    Model model;
+    print.is_BBL_printer() = true;
+    Test::init_print({t_shape()}, print, model, config);
+    ModelInstance *instance = model.objects.front()->instances.front();
+    instance->set_offset(instance->get_offset() + Vec3d(100., 100., 0.));
+    print.apply(model, config);
+    print.set_status_silent();
+    const StringObjectException error = print.validate();
+    CAPTURE(error.string);
+    REQUIRE(error.string.empty());
+    const std::string gcode = Test::gcode(print);
+    const PrintedJob  job   = read_job(print, gcode);
+    REQUIRE(job.features.count("Support") == 1);
+    REQUIRE(job.features.count("Support interface") == 1);
+    REQUIRE(job.features.count("Support transition") == 1);
+    for (const char *feature : {"Support", "Support transition", "Support interface"})
+        for (const auto &[key, sum] : job.features.at(feature)) {
+            const auto &[z, tool, width, height] = key;
+            CAPTURE(feature, z, tool, width, height);
+            CHECK_THAT(sum.second / sum.first, Catch::Matchers::WithinRel(bead_e_per_mm(print, tool, width, height), 0.01));
+        }
+    // The same contacts and branches as Bambu Studio: 36 contacts under the two overhangs, which only come out when
+    // close contacts are merged on the coordinate grid of Bambu Studio.
+    const PrintedSupport support = printed_support(job);
+    CHECK_THAT(support.filament, Catch::Matchers::WithinRel(test_case.bambu_studio, test_case.tolerance));
+    CHECK(support.top_z == 9800);
+    // Bambu Studio fits arcs to its supports, whether arc fitting is enabled or not.
+    REQUIRE(config.option("enable_arc_fitting")->serialize() == "disabled");
+    CHECK(support_arcs(gcode) > 0);
+    CHECK(gcode.find("\nG2 ") != std::string::npos);
+}
+
+TEST_CASE("Rack printers build grid and snug supports as Bambu Studio", "[MultiDiameter][Support][NormalBS]")
+{
+    // Support filament of Bambu Studio 2.9.2 under the T shape on a P3C with a 0.4 nozzle and Bambu PLA Basic, in mm:
+    // the whole support, the dense "Support transition" layer below the interface and the two interface layers.
+    struct Case { std::string style; double bambu_studio; double transition; double interface; };
+    const Case test_case = GENERATE(Case{"default", 496.62, 29.78, 53.42}, Case{"snug", 371.45, 19.49, 37.99});
+    const bool rack = GENERATE(true, false);
+    CAPTURE(test_case.style, rack);
+    const DynamicPrintConfig config = reference_config({{"enable_support", "1"}, {"support_type", "normal(auto)"},
+        {"support_style", test_case.style}, {"handle_hotend_as_extruder", rack ? "1" : "0"}}, {"0.4"}, false);
+    Print print;
+    Model model;
+    print.is_BBL_printer() = true;
+    Test::init_print({t_shape()}, print, model, config);
+    ModelInstance *instance = model.objects.front()->instances.front();
+    instance->set_offset(instance->get_offset() + Vec3d(100., 100., 0.));
+    print.apply(model, config);
+    print.set_status_silent();
+    const StringObjectException error = print.validate();
+    CAPTURE(error.string);
+    REQUIRE(error.string.empty());
+    const PrintedJob job = read_job(print, Test::gcode(print));
+    REQUIRE(job.features.count("Support") == 1);
+    REQUIRE(job.features.count("Support interface") == 1);
+    if (! rack) {
+        // Other printers keep the sparse base right below the interface layers.
+        CHECK(job.features.count("Support transition") == 0);
+        return;
+    }
+    REQUIRE(job.features.count("Support transition") == 1);
+    auto feature_sum = [&job](const char *feature) {
+        std::map<int, double> by_z;
+        for (const auto &[key, sum] : job.features.at(feature))
+            by_z[std::get<0>(key)] += sum.second;
+        return by_z;
+    };
+    const std::map<int, double> transition = feature_sum("Support transition");
+    const std::map<int, double> interface  = feature_sum("Support interface");
+    // One transition layer of the support base flow, right below the two interface layers.
+    REQUIRE(transition.size() == 1);
+    REQUIRE(interface.size() == 2);
+    CHECK(transition.begin()->first < interface.begin()->first);
+    CHECK(feature_sum("Support").rbegin()->first < transition.begin()->first);
+    CHECK_THAT(transition.begin()->second, Catch::Matchers::WithinRel(test_case.transition, 0.01));
+    CHECK_THAT(interface.begin()->second + interface.rbegin()->second, Catch::Matchers::WithinRel(test_case.interface, 0.01));
+    CHECK_THAT(printed_support(job).filament, Catch::Matchers::WithinRel(test_case.bambu_studio, 0.003));
+}
+
+TEST_CASE("Rack printers keep an automatic support base off the support interface filament", "[MultiDiameter][Support][NormalBS]")
+{
+    // The supported object prints with the interface filament and there is no prime tower: Bambu Studio 2.9.2 still
+    // hands the support base and its transition layer to the other filament of the plate, other printers print them
+    // with the active one.
+    const bool rack = GENERATE(true, false);
+    CAPTURE(rack);
+    DynamicPrintConfig config = reference_config({{"enable_support", "1"}, {"support_type", "normal(auto)"},
+        {"support_interface_filament", "2"}, {"enable_prime_tower", "0"},
+        {"handle_hotend_as_extruder", rack ? "1" : "0"}}, {"0.4", "0.4"}, false);
+    Print print;
+    Model model;
+    // A 2 mm plate of filament 1 beside the T shape of filament 2: above it the layers only hold filament 2.
+    two_overhangs(print, model, config, false, {make_cube(10., 10., 2.), t_shape()});
+    const StringObjectException error = print.validate();
+    CAPTURE(error.string);
+    REQUIRE(error.string.empty());
+    const PrintedJob job = read_job(print, Test::gcode(print));
+    auto tools = [&job](const char *feature) {
+        std::set<int> out;
+        if (auto it = job.features.find(feature); it != job.features.end())
+            for (const auto &[key, sum] : it->second)
+                out.insert(std::get<1>(key));
+        return out;
+    };
+    CHECK(tools("Support interface") == std::set<int>{1});
+    if (rack) {
+        CHECK(tools("Support") == std::set<int>{0});
+        CHECK(tools("Support transition") == std::set<int>{0});
+    } else
+        CHECK(tools("Support").count(1) == 1);
+}
+
 TEST_CASE("A multi diameter plate on one nozzle diameter prints with spiral vase enabled", "[MultiDiameter][SingleDiameterLayering]")
 {
     // Wall filament of Bambu Studio 2.9.2 for a 20 mm cube, in mm. In multi-diameter mode it lays an inner and an
@@ -1482,6 +2172,84 @@ TEST_CASE("A multi diameter prime tower takes layers thinner than the nozzles pr
     CHECK(job.tool_changes > 200);
 }
 
+TEST_CASE("Rack printers default to the hybrid tree with variable layer heights or a zero top Z gap", "[MultiDiameter][Support][TreeBS]")
+{
+    // Bambu Studio 2.9.2 resolves the default tree style to the organic tree only with constant layer heights and a
+    // top Z gap. The hybrid tree lays a "Support transition" layer below its interface, the organic one does not.
+    const std::string variant = GENERATE(std::string("plain"), std::string("profile"), std::string("zero gap"));
+    const bool rack = GENERATE(true, false);
+    CAPTURE(variant, rack);
+    DynamicPrintConfig config = reference_config({{"enable_support", "1"}, {"support_type", "tree(auto)"},
+        {"handle_hotend_as_extruder", rack ? "1" : "0"}}, {"0.4"}, false);
+    if (variant == "zero gap")
+        config.set_deserialize_strict("support_top_z_distance", "0");
+    Print print;
+    Model model;
+    print.is_BBL_printer() = true;
+    Test::init_print({t_shape()}, print, model, config);
+    ModelInstance *instance = model.objects.front()->instances.front();
+    instance->set_offset(instance->get_offset() + Vec3d(100., 100., 0.));
+    if (variant == "profile")
+        model.objects.front()->layer_height_profile.set({0., 0.2, 6., 0.2, 6., 0.12, 14., 0.12});
+    print.apply(model, config);
+    print.set_status_silent();
+    const StringObjectException error = print.validate();
+    CAPTURE(error.string);
+    if (! rack && variant == "profile") {
+        // Other printers keep the organic tree as the default, which does not take variable layer heights.
+        CHECK(error.string == "Variable layer height is not supported with Organic supports.");
+        return;
+    }
+    REQUIRE(error.string.empty());
+    const PrintedJob job = read_job(print, Test::gcode(print));
+    REQUIRE(job.features.count("Support") == 1);
+    CHECK((job.features.count("Support transition") == 1) == (rack && variant != "plain"));
+}
+
+TEST_CASE("Rack printers size the first raft layer as Bambu Studio", "[MultiDiameter][Support][Raft]")
+{
+    // The P3C process presets carry the automatic first layer expansion of Bambu Studio 2.9.2, -1. Its tree hybrid,
+    // slim and strong supports draw the first raft layer in by 1 mm then; its other supports expand it by 2 mm.
+    auto slice = [](const std::string &type, const std::string &style, const char *expansion) {
+        DynamicPrintConfig config = reference_config({{"enable_support", "1"}, {"support_type", type}, {"support_style", style},
+            {"raft_layers", "3"}}, {"0.4"}, false);
+        if (expansion)
+            config.set_deserialize_strict("raft_first_layer_expansion", expansion);
+        if (! expansion)
+            CHECK_THAT(config.opt_float("raft_first_layer_expansion"), Catch::Matchers::WithinAbs(-1., 1e-9));
+        Print print;
+        Model model;
+        print.is_BBL_printer() = true;
+        Test::init_print({t_shape()}, print, model, config);
+        ModelInstance *instance = model.objects.front()->instances.front();
+        instance->set_offset(instance->get_offset() + Vec3d(100., 100., 0.));
+        print.apply(model, config);
+        print.set_status_silent();
+        REQUIRE(print.validate().string.empty());
+        const PrintedJob job = read_job(print, Test::gcode(print));
+        REQUIRE(job.features.count("Support") == 1);
+        // Filament of the first layer and of the whole support.
+        double first_layer = 0.;
+        for (const auto &[key, sum] : job.features.at("Support"))
+            if (std::get<0>(key) == 200)
+                first_layer += sum.second;
+        return std::make_pair(first_layer, printed_support(job).filament);
+    };
+    // Bambu Studio 2.9.2 on the T shape with a three layer raft under a hybrid tree: 65.65 mm in the first layer,
+    // 675.02 mm in all.
+    const auto [hybrid_first, hybrid_all] = slice("tree(auto)", "tree_hybrid", nullptr);
+    CHECK_THAT(hybrid_first, Catch::Matchers::WithinRel(65.65, 0.01));
+    CHECK_THAT(hybrid_all, Catch::Matchers::WithinRel(675.02, 0.005));
+    // A chosen expansion widens the first layer instead.
+    CHECK(slice("tree(auto)", "tree_hybrid", "2").first > 1.3 * hybrid_first);
+    // Grid supports: automatic is 2 mm.
+    const auto [grid_first, grid_all] = slice("normal(auto)", "default", nullptr);
+    const auto [grid_first_2, grid_all_2] = slice("normal(auto)", "default", "2");
+    CHECK_THAT(grid_first, Catch::Matchers::WithinRel(grid_first_2, 1e-6));
+    CHECK_THAT(grid_all, Catch::Matchers::WithinRel(grid_all_2, 1e-6));
+    CHECK(slice("normal(auto)", "default", "0").first < 0.95 * grid_first);
+}
+
 TEST_CASE("Rack printers extrude bridges and overhang walls as Bambu Studio", "[MultiDiameter][Bridge]")
 {
     // Bambu Studio 2.9.2 has neither a bridge line width nor a bridge density. An overhang wall is extruded with the
@@ -1518,6 +2286,50 @@ TEST_CASE("Rack printers extrude bridges and overhang walls as Bambu Studio", "[
     REQUIRE(bridge_length > 500.);
     CHECK_THAT(bridge_e / bridge_length, Catch::Matchers::WithinRel(0.0316, 0.005));
     CHECK_THAT(bridge_e, Catch::Matchers::WithinRel(30.41, 0.03));
+}
+
+TEST_CASE("Multi diameter tree slim, strong and hybrid supports print a support interface filament of another nozzle", "[MultiDiameter][Support][TreeBS]")
+{
+    const std::string style = GENERATE(std::string("default"), std::string("tree_slim"), std::string("tree_strong"));
+    // Filament 2 is on the 0.6 nozzle. The base is laid by the filaments of the objects, or by the chosen filament 1.
+    const std::string base  = GENERATE(std::string("0"), std::string("1"));
+    CAPTURE(style, base);
+    const DynamicPrintConfig config = reference_config({{"enable_support", "1"}, {"support_type", "tree(auto)"}, {"support_style", style},
+        {"support_filament", base}, {"support_interface_filament", "2"}, {"wipe_tower_x", "178"}, {"wipe_tower_y", "15"}});
+    Print print;
+    Model model;
+    two_overhangs(print, model, config);
+    const StringObjectException error = print.validate();
+    CAPTURE(error.string);
+    REQUIRE(error.string.empty());
+    const std::string gcode = Test::gcode(print);
+    const PrintedJob  job   = read_job(print, gcode);
+    REQUIRE(job.features.count("Support") == 1);
+    REQUIRE(job.features.count("Support interface") == 1);
+    REQUIRE(job.features.count("Support transition") == 1);
+    // The interface and the dense transition layer under it are generated for the 0.6 nozzle of the interface
+    // filament, and that nozzle prints them. Bambu Studio 2.9.2 leaves the transition to the filament of the base.
+    for (const char *feature : {"Support interface", "Support transition"})
+        for (const auto &[key, sum] : job.features.at(feature)) {
+            const auto &[z, tool, width, height] = key;
+            CAPTURE(feature, z, tool, width, height);
+            CHECK(tool == 1);
+            CHECK_THAT(width, Catch::Matchers::WithinAbs(0.63, 1e-3));
+            CHECK_THAT(sum.second / sum.first, Catch::Matchers::WithinRel(bead_e_per_mm(print, tool, width, height), 0.01));
+        }
+    for (const auto &[key, sum] : job.features.at("Support")) {
+        const auto &[z, tool, width, height] = key;
+        CAPTURE(z, tool, width, height);
+        CHECK_THAT(width, Catch::Matchers::WithinAbs(tool == 0 ? 0.42 : 0.63, 1e-3));
+        if (base == "1")
+            CHECK(tool == 0);
+        CHECK_THAT(sum.second / sum.first, Catch::Matchers::WithinRel(bead_e_per_mm(print, tool, width, height), 0.01));
+    }
+    const PrintedSupport support = printed_support(job);
+    CHECK(support.top_z == 9800);
+    // Bambu Studio 2.9.2: 1103.0 mm of support for the hybrid, 694.4 mm for the slim trees with the base left open.
+    if (base == "0" && style != "tree_strong")
+        CHECK_THAT(support.filament, Catch::Matchers::WithinRel(style == "default" ? 1103.0 : 694.4, 0.01));
 }
 
 // GCode::smooth_speed_discontinuity_area() of Bambu Studio 2.9.2 (smooth_coefficient 4 on the P3C): a wall next to an
@@ -1623,6 +2435,153 @@ TEST_CASE("Rack printers ramp the wall speed next to an overhang wall as Bambu S
         CHECK(ramped == 0);
 }
 
+// ToolOrdering::execute_filament_ordering() of Bambu Studio 2.9.2 orders the filaments of a rack printer nozzle by
+// nozzle (reorder_filaments_for_multi_nozzle_extruder). With the interface on filament 2 the interface layer at
+// 9.8 mm prints before the object layer of filament 1 there, because filament 2 is already loaded: one swap on that
+// layer and one on the next, where ordering by flush volume alone took two swaps on one layer and made the whole
+// prime tower deeper. On the T models of the parity runs: 2136.96 / 2908.23 mm of filament, Bambu Studio
+// 2136.88 / 2908.31 mm (before: 2189.38 / 3035.70 mm), and the same tool order on all 96 layers.
+TEST_CASE("Rack printers keep the loaded filament first on a layer as Bambu Studio does", "[MultiDiameter][Support][Rack]")
+{
+    const DynamicPrintConfig config = reference_config({{"enable_support", "1"}, {"support_type", "normal(auto)"},
+        {"support_interface_filament", "2"}, {"wipe_tower_x", "178"}, {"wipe_tower_y", "15"}});
+    Print print;
+    Model model;
+    two_overhangs(print, model, config);
+    const StringObjectException error = print.validate();
+    CAPTURE(error.string);
+    REQUIRE(error.string.empty());
+    const std::string gcode = Test::gcode(print);
+    const PrintedJob  job   = read_job(print, gcode);
+    REQUIRE(job.features.count("Support interface") == 1);
+
+    unsigned int last            = (unsigned int) -1;
+    int          layers_with_two = 0;
+    int          interface_first = 0;
+    for (const LayerTools &layer : print.get_tool_ordering()) {
+        if (layer.extruders.empty())
+            continue;
+        CAPTURE(layer.print_z, last, layer.extruders);
+        // No layer drops the loaded filament only to take it up again.
+        if (last != (unsigned int) -1 && std::find(layer.extruders.begin(), layer.extruders.end(), last) != layer.extruders.end())
+            CHECK(layer.extruders.front() == last);
+        if (layer.extruders.size() == 2) {
+            ++ layers_with_two;
+            if (layer.extruders.front() == 1)
+                ++ interface_first;
+        }
+        last = layer.extruders.back();
+    }
+    CHECK(layers_with_two > 10);
+    // The interface layer of filament 2 that shares its layer with the object of filament 1.
+    CHECK(interface_first >= 1);
+}
+
+TEST_CASE("Multi diameter tree hybrid supports follow a chosen support filament", "[MultiDiameter][Support]")
+{
+    // Filament 2 prints on the 0.6 nozzle.
+    const bool base_on_06 = GENERATE(true, false);
+    CAPTURE(base_on_06);
+    const DynamicPrintConfig config = reference_config({{"enable_support", "1"}, {"support_type", "tree(auto)"},
+        {"support_filament", base_on_06 ? "2" : "1"}, {"wipe_tower_x", "178"}, {"wipe_tower_y", "15"}});
+    Print print;
+    Model model;
+    two_overhangs(print, model, config);
+    const StringObjectException error = print.validate();
+    CAPTURE(error.string);
+    REQUIRE(error.string.empty());
+    const std::string gcode = Test::gcode(print);
+    const PrintedJob job = read_job(print, gcode);
+    REQUIRE(job.features.count("Support") == 1);
+    REQUIRE(job.features.count("Support interface") == 1);
+    // All of the support is laid by the chosen filament in the slabs of its nozzle, also under the object of the
+    // other nozzle. Only a support top cuts a slab short.
+    for (const char *feature : {"Support", "Support transition", "Support interface"})
+        for (const auto &[key, sum] : job.features.at(feature)) {
+            const auto &[z, tool, width, height] = key;
+            CAPTURE(feature, z, tool, width, height);
+            // As in Bambu Studio 2.9.2 the 0.1 mm of interface left over the last slab of the object on the 0.6 nozzle
+            // is laid by the filament of that object, the interface filament being left open.
+            if (! (std::string(feature) == "Support interface" && z == 9700 && ! base_on_06))
+                CHECK(tool == (base_on_06 ? 1 : 0));
+            if (std::string(feature) != "Support interface") {
+                CHECK_THAT(width, Catch::Matchers::WithinAbs(base_on_06 ? 0.63 : 0.42, 1e-3));
+                CHECK_THAT(height, Catch::Matchers::WithinAbs(base_on_06 ? 0.3 : 0.2, 1e-3));
+            }
+            CHECK_THAT(sum.second / sum.first, Catch::Matchers::WithinRel(bead_e_per_mm(print, tool, width, height), 0.01));
+        }
+    // 0.2 mm under each overhang: 9.8 mm under the object on the 0.4 nozzle, 9.7 mm under the band of the 0.6 nozzle.
+    const PrintedSupport support = printed_support(job);
+    CHECK(support.top_z == 9800);
+    CHECK(support.interface_z.count(9700) == 1);
+}
+
+TEST_CASE("Multi diameter supports follow a chosen support filament", "[MultiDiameter][Support]")
+{
+    // Filament 2 prints on the 0.6 nozzle.
+    const bool base_on_06 = GENERATE(true, false);
+    CAPTURE(base_on_06);
+    const DynamicPrintConfig config = reference_config({{"enable_support", "1"}, {"support_type", "normal(auto)"},
+        {"support_filament", base_on_06 ? "2" : "1"}, {"support_interface_filament", "2"},
+        {"wipe_tower_x", "150"}, {"wipe_tower_y", "150"}});
+    Print print;
+    Model model;
+    two_overhangs(print, model, config);
+    const StringObjectException error = print.validate();
+    CAPTURE(error.string);
+    REQUIRE(error.string.empty());
+    const std::string gcode = Test::gcode(print);
+    save_gcode(std::string("multi_diameter_support_filament_") + (base_on_06 ? "22" : "12") + ".gcode", gcode);
+    const PrintedJob job = read_job(print, gcode);
+    REQUIRE(job.features.count("Support") == 1);
+    REQUIRE(job.features.count("Support interface") == 1);
+
+    // The base is merged into the slabs of the nozzle of its filament, also under the object of the other nozzle.
+    for (const auto &[key, sum] : job.features.at("Support")) {
+        const auto &[z, tool, width, height] = key;
+        CAPTURE(z, tool, width, height);
+        CHECK(tool == (base_on_06 ? 1 : 0));
+        CHECK_THAT(width, Catch::Matchers::WithinAbs(base_on_06 ? 0.63 : 0.42, 1e-3));
+        // The dense layer under an interface of another filament stays one grid layer thin.
+        CHECK((std::abs(height - (base_on_06 ? 0.3 : 0.2)) < 1e-3 || (z > 9300 && z <= 9700 && std::abs(height - 0.1) < 1e-3)));
+    }
+    // As in Bambu Studio the interface keeps the 0.1 mm grid layers under the 0.2 mm gap, 0.63 mm wide on the
+    // 0.6 nozzle. That is thinner than the nozzle lays well, so it is slowed down from 80 mm/s to 80 * 0.1 / 0.3.
+    for (const auto &[key, sum] : job.features.at("Support interface")) {
+        const auto &[z, tool, width, height] = key;
+        CAPTURE(z, tool, width, height);
+        CHECK(tool == 1);
+        CHECK_THAT(width, Catch::Matchers::WithinAbs(0.63, 1e-3));
+        CHECK_THAT(height, Catch::Matchers::WithinAbs(0.1, 1e-3));
+    }
+    double      interface_speed = 0.;
+    std::string feature;
+    GCodeReader reader;
+    reader.apply_config(print.config());
+    reader.parse_buffer(gcode, [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        const std::string comment(line.comment());
+        if (comment.find(" FEATURE: ") == 0)
+            feature = comment.substr(10);
+        if (feature == "Support interface" && line.cmd_is("G1") && line.has_e() && line.e() > 0. && line.dist_XY(self) > 1e-3)
+            interface_speed = std::max(interface_speed, double(line.new_F(self)));
+    });
+    CHECK_THAT(interface_speed, Catch::Matchers::WithinAbs(1600., 1.));
+
+    const PrintedSupport support = printed_support(job);
+    CHECK(support.top_z == 9800);
+    CAPTURE(support.filament);
+    if (base_on_06) {
+        CHECK(support.interface_z == std::set<int>{9700, 9800});
+        // Bambu Studio 2.9.2: 1297.77 mm.
+        CHECK_THAT(support.filament, Catch::Matchers::WithinRel(1297.77, 0.03));
+    } else {
+        // As Bambu Studio 2.9.2 an interface of another filament keeps both interface layers and gets two dense
+        // layers of the base filament below them: 1006.49 mm.
+        CHECK(support.interface_z == std::set<int>{9700, 9800});
+        CHECK_THAT(support.filament, Catch::Matchers::WithinRel(1006.49, 0.003));
+    }
+}
+
 TEST_CASE("Multi diameter infill of another nozzle than the walls is laid in the bands of its own nozzle", "[MultiDiameter][Infill]")
 {
     // sparse: the sparse infill of every object by filament 2 (0.6 nozzle). solid: the solid infill and the
@@ -1675,6 +2634,190 @@ TEST_CASE("Multi diameter infill of another nozzle than the walls is laid in the
             CHECK(std::get<0>(key) == 200);
         CHECK_THAT(job.filament_grams[0], Catch::Matchers::WithinAbs(7.63, 0.08));
         CHECK_THAT(job.filament_grams[1], Catch::Matchers::WithinAbs(8.84, 0.09));
+    }
+}
+
+TEST_CASE("A multi diameter raft is laid by one filament of its object at the heights of its nozzle", "[MultiDiameter][Raft]")
+{
+    const int raft_layers = GENERATE(1, 3, 5);
+    CAPTURE(raft_layers);
+    const DynamicPrintConfig config = reference_config({{"raft_layers", std::to_string(raft_layers)}, {"enable_prime_tower", "0"}});
+    Print print;
+    Model model;
+    two_objects(print, model, config);
+    const StringObjectException error = print.validate();
+    CAPTURE(error.string);
+    REQUIRE(error.string.empty());
+
+    // As Bambu Studio 2.9.2: the raft of an object is printed by the filament of the object. Its first layer
+    // scales the 0.2 mm of the preset with the nozzle, the layers above are 3/4 of the nozzle diameter high,
+    // within what the nozzle lays (0.28 mm for the 0.4 nozzle, 0.42 mm for the 0.6 nozzle).
+    for (size_t idx = 0; idx < 2; ++idx) {
+        const SlicingParameters &params = print.objects()[idx]->slicing_parameters();
+        const double first = idx == 0 ? 0.2 : 0.3;
+        const double upper = idx == 0 ? 0.28 : 0.42;
+        CAPTURE(idx);
+        CHECK(params.raft_filament_id == int(idx) + 1);
+        CHECK(params.raft_interface_filament_id == int(idx) + 1);
+        CHECK_THAT(params.raft_nozzle_diameter, Catch::Matchers::WithinAbs(idx == 0 ? 0.4 : 0.6, 1e-6));
+        CHECK_THAT(params.raft_first_layer_height, Catch::Matchers::WithinAbs(first, 1e-6));
+        CHECK_THAT(params.raft_contact_top_z, Catch::Matchers::WithinAbs(first + (raft_layers - 1) * upper, 1e-6));
+        // 0.1 mm of raft_contact_distance under the object.
+        CHECK_THAT(params.object_print_z_min, Catch::Matchers::WithinAbs(first + (raft_layers - 1) * upper + 0.1, 1e-6));
+    }
+
+    const std::string gcode = Test::gcode(print);
+    const PrintedJob job = read_job(print, gcode);
+    std::map<int, std::set<int>> raft_z;
+    for (const char *feature : {"Support", "Support interface"})
+        if (auto it = job.features.find(feature); it != job.features.end())
+            for (const auto &[key, sum] : it->second) {
+                const auto &[z, tool, width, height] = key;
+                CAPTURE(feature, z, tool, width, height);
+                const int first = tool == 0 ? 200 : 300;
+                const int upper = tool == 0 ? 280 : 420;
+                // Each raft is printed by the nozzle of its object only, at the width of that nozzle.
+                CHECK_THAT(width, Catch::Matchers::WithinAbs(tool == 0 ? 0.42 : 0.63, 1e-3));
+                CHECK_THAT(height, Catch::Matchers::WithinAbs((z == first ? first : upper) / 1000., 1e-3));
+                CHECK((z - first) % upper == 0);
+                raft_z[tool].insert(z);
+            }
+    CHECK(raft_z[0].size() == size_t(raft_layers));
+    CHECK(raft_z[1].size() == size_t(raft_layers));
+    // The objects start over their rafts, in the bands of their nozzles.
+    for (const auto &[key, sum] : job.features.at("Outer wall")) {
+        const auto &[z, tool, width, height] = key;
+        const int object_bottom = (tool == 0 ? 200 + (raft_layers - 1) * 280 : 300 + (raft_layers - 1) * 420) + 100;
+        CAPTURE(z, tool, width, height);
+        CHECK(z > object_bottom);
+        // The last band ends with the 20 mm of the cube.
+        CHECK(((z - object_bottom) % (tool == 0 ? 200 : 300) == 0 || z == object_bottom + 20000));
+    }
+}
+
+TEST_CASE("Rack printers bridge the raft gap with the bottom of the object and keep its walls at their speed", "[MultiDiameter][Raft]")
+{
+    const bool multi = GENERATE(false, true);
+    CAPTURE(multi);
+    DynamicPrintConfig config = multi ? reference_config({{"enable_prime_tower", "0"}}) : p3c_config({"0.4"}, false);
+    config.set_deserialize_strict("raft_layers", "3");
+    Print print;
+    Model model;
+    print.is_BBL_printer() = true;
+    Test::init_print({Test::cube(40.)}, print, model, config);
+    print.set_status_silent();
+    REQUIRE(print.validate().string.empty());
+    const std::string gcode = Test::gcode(print);
+
+    // As Bambu Studio 2.9.2: over the 0.1 mm gap above the raft the bottom surface is laid at the bridge speed,
+    // the walls are not slowed down to the first layer speed.
+    const PrintObject &object = *print.objects().front();
+    const double bridge_speed      = object.printing_region(0).config().bridge_speed.get_at(0);
+    const double first_layer_speed = print.config().initial_layer_speed.get_at(0);
+    REQUIRE(bridge_speed < print.config().initial_layer_infill_speed.get_at(0));
+    REQUIRE(object.slicing_parameters().gap_raft_object > 0.);
+    std::string feature;
+    double      object_bottom_z = 0.;
+    int         bottom = 0, fast_walls = 0;
+    GCodeReader reader;
+    reader.apply_config(print.config());
+    reader.parse_buffer(gcode, [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        const std::string comment(line.comment());
+        if (comment.find(" FEATURE: ") == 0)
+            feature = comment.substr(10);
+        if (! line.cmd_is("G1") || ! line.has_e() || line.e() <= 0. || line.dist_XY(self) < 1.)
+            return;
+        if (feature == "Bottom surface") {
+            object_bottom_z = self.z();
+            CHECK_THAT(line.new_F(self) / 60., Catch::Matchers::WithinAbs(bridge_speed, 0.5));
+            ++bottom;
+        } else if (feature == "Outer wall" && (object_bottom_z == 0. || std::abs(self.z() - object_bottom_z) < EPSILON) &&
+                   line.new_F(self) / 60. > first_layer_speed + 0.5)
+            ++fast_walls;
+    });
+    CHECK(bottom > 0);
+    CHECK(object_bottom_z > object.slicing_parameters().object_print_z_min);
+    CHECK(fast_walls > 0);
+}
+
+TEST_CASE("Multi diameter rafts of different filaments are refused under a prime tower", "[MultiDiameter][Raft]")
+{
+    // As Bambu Studio 2.9.2: the rafts of the two nozzles end at different heights, which the prime tower
+    // cannot follow. With one chosen support filament the rafts are alike and the tower is accepted.
+    const bool chosen = GENERATE(false, true);
+    const DynamicPrintConfig config = reference_config({{"raft_layers", "3"}, {"enable_prime_tower", "1"},
+        {"support_filament", chosen ? "1" : "0"}});
+    Print print;
+    Model model;
+    two_objects(print, model, config);
+    const StringObjectException error = print.validate();
+    CAPTURE(chosen, error.string);
+    if (chosen) {
+        CHECK(error.string.empty());
+        for (const PrintObject *object : print.objects())
+            CHECK(object->slicing_parameters().raft_filament_id == 0);
+    } else
+        CHECK(error.string == "A prime tower requires that all objects are sliced with the same layer height.");
+}
+
+TEST_CASE("Multi diameter objects printed one by one keep the brim and skirt of their nozzle", "[MultiDiameter][Skirt][Brim]")
+{
+    const std::string variant = GENERATE(std::string("skirt"), std::string("draft shield"), std::string("skirt per object"));
+    CAPTURE(variant);
+    DynamicPrintConfig config = reference_config({{"print_sequence", "by object"}, {"enable_prime_tower", "0"},
+        {"brim_type", "outer_only"}, {"brim_width", "3"}, {"skirt_loops", "2"}, {"skirt_height", "3"}});
+    if (variant == "draft shield") config.set_deserialize_strict("draft_shield", "enabled");
+    if (variant == "skirt per object") config.set_deserialize_strict("skirt_type", "perobject");
+    Print print;
+    Model model;
+    two_objects(print, model, config);
+    // Far apart, so that the print head clears the finished cube.
+    for (ModelObject *object : model.objects) {
+        ModelInstance *instance = object->instances.front();
+        const bool     first    = object == model.objects.front();
+        instance->set_offset(Vec3d(first ? 40. : 210., first ? 210. : 40., instance->get_offset().z()));
+    }
+    print.apply(model, config);
+    const StringObjectException error = print.validate();
+    CAPTURE(error.string);
+    REQUIRE(error.string.empty());
+    const std::string gcode = Test::gcode(print);
+    const PrintedJob  job   = read_job(print, gcode);
+
+    // Each cube lays its brim with its own nozzle at the top of its bed band.
+    REQUIRE(job.features.count("Brim") == 1);
+    REQUIRE(job.features.at("Brim").size() == 2);
+    for (const auto &[key, sum] : job.features.at("Brim")) {
+        const auto &[z, tool, width, height] = key;
+        CAPTURE(z, tool, width, height);
+        CHECK(z == (tool == 0 ? 200 : 300));
+        CHECK_THAT(width, Catch::Matchers::WithinAbs(tool == 0 ? 0.42 : 0.63, 1e-3));
+        CHECK_THAT(height, Catch::Matchers::WithinAbs(tool == 0 ? 0.2 : 0.3, 1e-3));
+    }
+    // A skirt layer is as tall as the band of the nozzle laying it and as wide as that nozzle prints. The shared
+    // skirt and the draft shield go down with the first cube, a skirt per object with each cube.
+    REQUIRE(job.features.count("Skirt") == 1);
+    std::map<int, std::set<int>> skirt_z;
+    for (const auto &[key, sum] : job.features.at("Skirt")) {
+        const auto &[z, tool, width, height] = key;
+        CAPTURE(z, tool, width, height);
+        CHECK_THAT(width, Catch::Matchers::WithinAbs(tool == 0 ? 0.42 : 0.63, 1e-3));
+        CHECK_THAT(height, Catch::Matchers::WithinAbs(tool == 0 ? 0.2 : 0.3, 1e-3));
+        CHECK_THAT(sum.second / sum.first, Catch::Matchers::WithinRel(bead_e_per_mm(print, tool, width, height), 0.01));
+        skirt_z[tool].insert(z);
+    }
+    if (variant == "skirt per object") {
+        CHECK(skirt_z[0] == std::set<int>{200, 400, 600});
+        CHECK(skirt_z[1] == std::set<int>{300, 600, 900});
+    } else {
+        CHECK(skirt_z.count(1) == 0);
+        if (variant == "skirt")
+            CHECK(skirt_z[0] == std::set<int>{200, 400, 600});
+        else {
+            // The draft shield is as tall as the cubes.
+            CHECK(skirt_z[0].size() == 100);
+            CHECK(*skirt_z[0].rbegin() == 20000);
+        }
     }
 }
 
@@ -1751,6 +2894,94 @@ TEST_CASE("The multi diameter side scrape follows a prime tower without sparse l
         CHECK(tower_top < 6.5);
     else
         CHECK(tower_top > 11.5);
+}
+
+// Hidden: slices the reference plate with overrides from the environment and writes the G-code, for comparisons
+// with the Bambu Studio CLI. MD_OVERRIDES="key=value;key=value", MD_MODEL=cubes|overhangs, MD_OUT=file under build/.
+TEST_CASE("Multi diameter comparison harness", "[.MultiDiameterHarness]")
+{
+    const char *overrides_env = std::getenv("MD_OVERRIDES");
+    const char *model_env     = std::getenv("MD_MODEL");
+    const char *out_env       = std::getenv("MD_OUT");
+    // MD_DMAP="0.6,0.6": the nozzle diameter of every filament, each with the filament preset of that nozzle.
+    std::vector<std::string> diameter_map{"0.4", "0.6"};
+    if (const char *map_env = std::getenv("MD_DMAP")) {
+        diameter_map.clear();
+        std::istringstream diameters(map_env);
+        for (std::string diameter; std::getline(diameters, diameter, ',');)
+            diameter_map.push_back(diameter);
+    }
+    // MD_RACK="0.6,0.6,0.4,0.4,0.4,0.4,0.4": the nozzle diameter of every rack slot.
+    std::vector<std::string> rack;
+    if (const char *rack_env = std::getenv("MD_RACK")) {
+        std::istringstream diameters(rack_env);
+        for (std::string diameter; std::getline(diameters, diameter, ',');)
+            rack.push_back(diameter);
+    }
+    DynamicPrintConfig config = reference_config({}, diameter_map, true, std::getenv("MD_DMAP") != nullptr, rack);
+    std::string overrides = overrides_env ? overrides_env : "";
+    for (size_t begin = 0; begin < overrides.size();) {
+        const size_t end = std::min(overrides.find(';', begin), overrides.size());
+        const std::string item = overrides.substr(begin, end - begin);
+        if (const size_t eq = item.find('='); eq != std::string::npos)
+            config.set_deserialize_strict(item.substr(0, eq), item.substr(eq + 1));
+        begin = end + 1;
+    }
+    // As the CLI: a rack printer is sliced on the coordinate grid of Bambu Studio.
+    const ScalingFactorScope scaling_factor(printer_scaling_factor(config, SCALING_FACTOR));
+    Print print;
+    Model model;
+    // MD_STL="a.stl;b.stl": the two objects, instead of the built-in T shapes.
+    if (const char *stl_env = std::getenv("MD_STL")) {
+        std::vector<TriangleMesh> meshes;
+        std::istringstream paths(stl_env);
+        for (std::string path; std::getline(paths, path, ';');) {
+            meshes.emplace_back();
+            REQUIRE(meshes.back().ReadSTLFile(path.c_str()));
+        }
+        two_overhangs(print, model, config, false, std::move(meshes));
+    } else if (model_env && std::string(model_env) == "overhangs")
+        two_overhangs(print, model, config);
+    else
+        two_objects(print, model, config);
+    // MD_EXTRUDERS="1,1": the filament of every object. MD_PROFILE="0,0.2,10,0.2,10,0.1,20,0.1": the layer height
+    // profile of every object.
+    if (const char *extruders_env = std::getenv("MD_EXTRUDERS")) {
+        std::istringstream extruders(extruders_env);
+        std::string        extruder;
+        for (size_t idx = 0; std::getline(extruders, extruder, ',') && idx < model.objects.size(); ++idx)
+            model.objects[idx]->config.set("extruder", std::stoi(extruder));
+        print.apply(model, config);
+    }
+    if (const char *profile_env = std::getenv("MD_PROFILE")) {
+        std::vector<coordf_t> profile;
+        std::istringstream    values(profile_env);
+        for (std::string value; std::getline(values, value, ',');)
+            profile.push_back(std::stod(value));
+        for (ModelObject *object : model.objects)
+            object->layer_height_profile.set(profile);
+        print.apply(model, config);
+    }
+    // MD_PLACE="x,y;x,y": bed centres of the objects, to lay the plate out as the Bambu Studio CLI arranged it.
+    if (const char *place_env = std::getenv("MD_PLACE")) {
+        std::istringstream places(place_env);
+        std::string        place;
+        for (size_t idx = 0; std::getline(places, place, ';') && idx < model.objects.size(); ++idx) {
+            const size_t comma = place.find(',');
+            REQUIRE(comma != std::string::npos);
+            ModelInstance    *instance = model.objects[idx]->instances.front();
+            const BoundingBoxf3 box    = model.objects[idx]->instance_bounding_box(0);
+            instance->set_offset(instance->get_offset() +
+                Vec3d(std::stod(place.substr(0, comma)) - box.center().x(), std::stod(place.substr(comma + 1)) - box.center().y(), 0.));
+        }
+        print.apply(model, config);
+    }
+    const StringObjectException error = print.validate();
+    CAPTURE(error.string);
+    REQUIRE(error.string.empty());
+    const std::string gcode = Test::gcode(print);
+    REQUIRE_FALSE(gcode.empty());
+    save_gcode(out_env ? out_env : "multi_diameter_harness.gcode", gcode);
 }
 
 TEST_CASE("A multi diameter prime tower takes objects with different variable layer heights of whole multiples, as Bambu Studio does", "[MultiDiameter][VariableLayerHeight][WipeTower]")

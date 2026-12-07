@@ -167,6 +167,8 @@ set(lisbslic3r_sources
     Fill/FillSpiralInset.hpp
     Fill/FillConcentricInternal.cpp
     Fill/FillConcentricInternal.hpp
+    Fill/FillFloatingConcentric.cpp
+    Fill/FillFloatingConcentric.hpp
     Fill/FillCornerSmoothing.cpp
     Fill/FillCornerSmoothing.hpp
     Fill/Fill.cpp
@@ -212,6 +214,8 @@ set(lisbslic3r_sources
     TextureToColor/ColorUtils.cpp
     AdaptiveLayerMerge.cpp
     AdaptiveLayerMerge.hpp
+    SupportMergePlan.cpp
+    SupportMergePlan.hpp
     Flow.cpp
     Flow.hpp
     FlushVolCalc.cpp
@@ -524,6 +528,10 @@ set(lisbslic3r_sources
     Support/TreeSupportCommon.hpp
     Support/TreeSupport.cpp
     Support/TreeSupport.hpp
+    Support/TreeSupportBS.cpp
+    Support/TreeSupportBS.hpp
+    Support/TreeSupportBSCompat.hpp
+    Support/SupportParametersBS.hpp
     SurfaceCollection.cpp
     SurfaceCollection.hpp
     Surface.cpp

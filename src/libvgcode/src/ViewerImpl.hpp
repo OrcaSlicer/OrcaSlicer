@@ -170,7 +170,7 @@ public:
         EGCodeExtrusionRole::WipeTower, EGCodeExtrusionRole::Custom,
         // ORCA
         EGCodeExtrusionRole::BottomSurface, EGCodeExtrusionRole::InternalBridgeInfill, EGCodeExtrusionRole::Brim,
-        EGCodeExtrusionRole::SupportTransition, EGCodeExtrusionRole::Mixed
+        EGCodeExtrusionRole::SupportTransition, EGCodeExtrusionRole::Mixed, EGCodeExtrusionRole::FloatingVerticalShell
     }) const;
 
     bool is_option_visible(EOptionType type) const;

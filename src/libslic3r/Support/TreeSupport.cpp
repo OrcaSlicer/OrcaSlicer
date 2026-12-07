@@ -13,6 +13,8 @@
 #include <iterator>
 #include <math.h>
 
+#include "SupportMergePlan.hpp"
+#include "AdaptiveLayerMerge.hpp"
 #include "libslic3r/Point.hpp"
 #include "libslic3r/Polygon.hpp"
 #include "libslic3r/Surface.hpp"
@@ -1340,7 +1342,9 @@ void TreeSupport::create_tree_support_layers()
         // A one layer raft is only its interface layer.
         if (m_slicing_params.base_raft_layers > 0) {
             // Do not add the raft contact layer, 1st layer should use first_print_layer_height
-            coordf_t height = m_slicing_params.first_print_layer_height;
+            // Multi-diameter mode: an automatic raft is sized for its own nozzle, see SlicingParameters.
+            coordf_t height = m_slicing_params.raft_filament_id > 0 ? m_slicing_params.raft_first_layer_height :
+                                                                      m_slicing_params.first_print_layer_height;
             raft_print_z += height;
             raft_slice_z = raft_print_z - height / 2;
             m_object->add_tree_support_layer(layer_id++, height, raft_print_z, raft_slice_z);
@@ -1575,14 +1579,21 @@ void TreeSupport::generate_toolpaths()
     }
 
     // Orca: these styles size every raft layer by the first layer expansion, see ConfigManipulation.
-    raft_areas = offset_ex(raft_areas, scale_(object_config.raft_first_layer_expansion));
+    // A negative expansion is the automatic one of Bambu Studio: 2 mm.
+    raft_areas = offset_ex(raft_areas, scale_(object_config.raft_first_layer_expansion.value < 0. ? 2. : object_config.raft_first_layer_expansion.value));
+
+    // Multi-diameter mode: an automatic raft is sized for its own nozzles, see SupportParameters.
+    const bool auto_raft = m_slicing_params.raft_filament_id > 0;
+    auto raft_flow = [&](const Flow &auto_raft_flow, coordf_t height) {
+        return auto_raft ? auto_raft_flow.with_height(float(height)) : Flow(support_extrusion_width, height, nozzle_diameter);
+    };
 
     size_t layer_nr = 0;
     for (; layer_nr < m_slicing_params.base_raft_layers; layer_nr++) {
         SupportLayer *ts_layer = m_object->get_support_layer(layer_nr);
         ExPolygons    raft_areas1 = raft_areas;
 
-        Flow support_flow = Flow(support_extrusion_width, ts_layer->height, nozzle_diameter);
+        Flow support_flow = raft_flow(m_support_params.raft_base_flow, ts_layer->height);
         Fill* filler_raft = Fill::new_from_type(ipRectilinear);
         filler_raft->angle = layer_nr == 0 ? PI/2 : 0;
         filler_raft->spacing = support_flow.spacing();
@@ -1594,7 +1605,7 @@ void TreeSupport::generate_toolpaths()
 
         // wall of first layer raft
         if (layer_nr == 0) {
-            Flow flow = Flow(support_extrusion_width, ts_layer->height, nozzle_diameter);
+            Flow flow = support_flow;
             extrusion_entities_append_loops(ts_layer->support_fills.entities, to_polygons(raft_areas1), erSupportMaterial,
                         float(flow.mm3_per_mm()), float(flow.width()), float(flow.height()));
             raft_areas1 = offset_ex(raft_areas1, -flow.scaled_spacing() / 2.);
@@ -1624,19 +1635,21 @@ void TreeSupport::generate_toolpaths()
     {
         SupportLayer *ts_layer = m_object->get_support_layer(layer_nr);
 
-        Flow support_flow(support_extrusion_width, ts_layer->height, nozzle_diameter);
+        Flow support_flow   = raft_flow(m_support_params.raft_base_flow, ts_layer->height);
+        Flow interface_flow = raft_flow(m_support_params.raft_interface_flow, ts_layer->height);
         Fill* filler_interface = Fill::new_from_type(ipRectilinear);
         filler_interface->angle = M_PI_2;  // interface should be perpendicular to base
-        filler_interface->spacing = support_flow.spacing();
+        filler_interface->spacing = interface_flow.spacing();
 
         FillParams fill_params;
         fill_params.density = interface_density;
         fill_params.dont_adjust = true;
 
         fill_expolygons_generate_paths(ts_layer->support_fills.entities, raft_interface_areas,
-            filler_interface, fill_params, erSupportMaterialInterface, support_flow);
+            filler_interface, fill_params, erSupportMaterialInterface, interface_flow);
 
         fill_params.density = object_config.raft_first_layer_density * 0.01;
+        filler_interface->spacing = support_flow.spacing();
         fill_expolygons_generate_paths(ts_layer->support_fills.entities, raft_base_areas,
             filler_interface, fill_params, erSupportMaterial, support_flow);
     }
@@ -1644,7 +1657,7 @@ void TreeSupport::generate_toolpaths()
     // layers between raft and object
     for (; layer_nr < m_raft_layers; layer_nr++) {
         SupportLayer *ts_layer = m_object->get_support_layer(layer_nr);
-        Flow support_flow(support_extrusion_width, ts_layer->height, nozzle_diameter);
+        Flow support_flow = raft_flow(m_support_params.raft_base_flow, ts_layer->height);
         Fill* filler_raft = Fill::new_from_type(ipRectilinear);
         filler_raft->angle = M_PI_2;
         filler_raft->spacing = support_flow.spacing();
@@ -1682,6 +1695,12 @@ void TreeSupport::generate_toolpaths()
                 SupportLayer* ts_layer = m_object->get_support_layer(layer_id);
                 Flow support_flow(support_extrusion_width, ts_layer->height, nozzle_diameter);
                 Flow interface_flow = support_material_interface_flow(m_object, ts_layer->height); // update flow using real support layer height
+                // Multi-diameter mode: the lines of the nozzle the layer was planned for.
+                const bool planned_layer = ts_layer->planned_nozzle_diameter > EPSILON;
+                if (planned_layer) {
+                    support_flow   = m_support_params.support_material_flow_for_nozzle(ts_layer->planned_nozzle_diameter, float(ts_layer->height));
+                    interface_flow = m_support_params.support_material_interface_flow_for_nozzle(ts_layer->planned_interface_nozzle_diameter, float(ts_layer->height));
+                }
                 coordf_t support_spacing         = object_config.support_base_pattern_spacing.value + support_flow.spacing();
                 coordf_t support_density         = std::min(1., support_flow.spacing() / support_spacing);
                 ts_layer->support_fills.no_sort = false;
@@ -1732,6 +1751,11 @@ void TreeSupport::generate_toolpaths()
                                                             m_object_config->support_interface_pattern == smipRectilinear);
                         Flow interface_base_flow = interface_as_base ? support_flow : interface_flow;
                         ExtrusionRole interface_role = interface_as_base ? erSupportMaterial : erSupportMaterialInterface;
+                        if (area_group.transition) {
+                            // Laid by the filament of the base, at the lines of the interface.
+                            interface_base_flow = interface_flow;
+                            interface_role      = erSupportTransition;
+                        }
                         // generate a perimeter first to support interface better
                         ExtrusionEntityCollection* temp_support_fills = new ExtrusionEntityCollection();
                         make_perimeter_and_infill(temp_support_fills->entities, poly, 1, interface_base_flow, interface_role,
@@ -1778,6 +1802,10 @@ void TreeSupport::generate_toolpaths()
                         // base_areas
                         bool support_base_on_bed = (layer_id == 0 && m_raft_layers == 0 && !belt_floor_active);
                         Flow flow = support_base_on_bed ? m_support_params.first_layer_flow : support_flow;
+                        if (support_base_on_bed && planned_layer)
+                            flow = m_support_params.support_material_first_layer_flow_for_nozzle(ts_layer->planned_nozzle_diameter, float(ts_layer->height));
+                        else if (support_base_on_bed && m_support_merge_plan.enabled)
+                            flow = m_support_params.first_layer_flow.with_height(float(ts_layer->height));
                         bool need_infill = with_infill;
                         if(m_object_config->support_base_pattern==smpDefault)
                             need_infill &= area_group.need_infill;
@@ -1916,6 +1944,9 @@ void TreeSupport::generate()
     m_object->print()->set_status(55, _u8L("Generating support"));
     detect_overhangs();
     profiler.stage_finish(STAGE_DETECT_OVERHANGS);
+
+    m_support_merge_plan = make_support_merge_plan(*m_object);
+    m_planned_layers.clear();
 
     create_tree_support_layers();
     m_ts_data = m_object->alloc_tree_support_preview_cache();
@@ -2239,6 +2270,19 @@ void TreeSupport::draw_circles()
                 if (ts_layer->height < EPSILON) {
                     continue;
                 }
+                // Multi-diameter mode: the filament and nozzle this layer was planned for, and the object layers
+                // its extrusion passes.
+                std::pair<size_t, size_t> span_layers { obj_layer_nr, obj_layer_nr };
+                if (layer_nr < m_planned_layers.size()) {
+                    const SupportMergePlan::Candidate &planned = m_planned_layers[layer_nr];
+                    if (planned.valid()) {
+                        ts_layer->planned_filament_id               = planned.filament_id;
+                        ts_layer->planned_nozzle_diameter           = planned.nozzle_diameter;
+                        ts_layer->planned_interface_filament_id     = planned.filament_id;
+                        ts_layer->planned_interface_nozzle_diameter = planned.nozzle_diameter;
+                    }
+                    span_layers = this->object_layers_in_span(ts_layer->print_z - ts_layer->height, ts_layer->print_z);
+                }
 
                 ExPolygons& base_areas = ts_layer->base_areas;
                 ExPolygons& roof_areas = ts_layer->roof_areas;
@@ -2250,6 +2294,11 @@ void TreeSupport::draw_circles()
                 coordf_t         max_layers_above_roof = 0;
                 coordf_t         max_layers_above_roof1 = 0;
                 size_t           first_base_roof_area = 0;
+                // Multi-diameter mode, as Bambu Studio: the two layers under the interface are laid as dense as the
+                // interface by the support base, so the interface does not span the sparse base.
+                ExPolygons       transition_areas;
+                size_t           first_transition_area = size_t(-1);
+                const bool       with_transition = m_support_merge_plan.enabled && top_interface_layers > 0 && !belt_floor_active;
                 bool             floor_interface_as_base = false;
                 bool has_circle_node = false;
                 ExPolygons extra_wall_areas;
@@ -2261,6 +2310,12 @@ void TreeSupport::draw_circles()
                         collision = offset_ex(m_ts_data->m_layer_outlines[obj_layer_nr],
                                               sharp_tail ? scale_(top_z_distance) :
                                                            scale_((obj_layer_nr == 0) ? config.support_object_first_layer_gap : m_ts_data->m_xy_distance));
+                        // A slab is one extrusion, it has to clear the object over all of its height.
+                        for (size_t layer_id = span_layers.first; layer_id <= span_layers.second && layer_id < m_ts_data->m_layer_outlines.size(); ++ layer_id)
+                            if (layer_id != obj_layer_nr)
+                                collision = union_ex(collision, offset_ex(m_ts_data->m_layer_outlines[layer_id],
+                                    sharp_tail ? scale_(top_z_distance) :
+                                                 scale_((layer_id == 0) ? config.support_object_first_layer_gap : m_ts_data->m_xy_distance)));
                         // the top layers may be too close to interface with adaptive layer heights and very small overhang angle
                         if (top_z_distance > EPSILON) {
                             float accum_height = 0;
@@ -2349,6 +2404,10 @@ void TreeSupport::draw_circles()
                         // Do not merge when buildplate_only is on, because some underneath nodes may have been deleted.
                         merge_overhang = top_interface_layers > 0 && node.support_roof_layers_below > 0 && !on_buildplate_only && !node.is_sharp_tail;
                     }
+                    const bool transition_node = with_transition && obj_layer_nr > 0 && node.distance_to_top >= 0 && !node.is_sharp_tail &&
+                        (node.support_roof_layers_below == 0 || node.support_roof_layers_below == -1);
+                    if (transition_node && node.type != ePolygon && !on_buildplate_only)
+                        merge_overhang = true;
 
                     // Use the Pythagorean theorem to compare movement magnitude (dx² + dy²) without a square root.
                     if (node.is_processed && node.movement.cast<double>().squaredNorm() > max_move_sq) {
@@ -2371,6 +2430,11 @@ void TreeSupport::draw_circles()
                     {
                         dst = node.support_roof_layers_below <= top_base_interface_layers ? &roof_base_areas : &roof_areas;
                         max_layers_above_roof = std::max(max_layers_above_roof, node.dist_mm_to_top);
+                    }
+                    else if (transition_node)
+                    {
+                        dst = &transition_areas;
+                        max_layers_above_roof1 = std::max(max_layers_above_roof1, node.dist_mm_to_top);
                     }
                     else
                     {
@@ -2401,6 +2465,15 @@ void TreeSupport::draw_circles()
                 // roof_1st_layer and roof_areas may intersect, so need to subtract roof_areas from roof_1st_layer
                 roof_1st_layer = diff_ex(roof_1st_layer, ClipperUtils::clip_clipper_polygons_with_subject_bbox(roof_areas,get_extents(roof_1st_layer)));
                 roof_1st_layer = intersection_ex(roof_1st_layer, m_machine_border);
+                if (!transition_areas.empty()) {
+                    transition_areas = diff_clipped(closing_ex(transition_areas, line_width_scaled), get_collision(false));
+                    ExPolygons above = roof_areas;
+                    append(above, roof_1st_layer);
+                    transition_areas = diff_ex(transition_areas, ClipperUtils::clip_clipper_polygons_with_subject_bbox(above, get_extents(transition_areas)));
+                    transition_areas = intersection_ex(transition_areas, m_machine_border);
+                    first_transition_area = roof_1st_layer.size();
+                    append(roof_1st_layer, std::move(transition_areas));
+                }
 
                 ExPolygons roofs; append(roofs, roof_1st_layer); append(roofs, roof_areas);append(roofs, roof_gap_areas);
                 const BoundingBox base_bbox = get_extents(base_areas);
@@ -2615,10 +2688,12 @@ void TreeSupport::draw_circles()
                     area_groups.emplace_back(&expoly, SupportLayer::FloorType, 10000);
                     area_groups.back().interface_as_base = floor_interface_as_base;
                 }
-                for (auto &expoly : ts_layer->roof_1st_layer) {
+                for (size_t roof_idx = 0; roof_idx < ts_layer->roof_1st_layer.size(); ++roof_idx) {
+                    auto &expoly = ts_layer->roof_1st_layer[roof_idx];
                     //if (area(expoly) < SQ(scale_(1))) continue;
                     area_groups.emplace_back(&expoly, SupportLayer::Roof1stLayer, max_layers_above_roof1);
                     area_groups.back().interface_as_base = top_base_interface_layers > 0;
+                    area_groups.back().transition = roof_idx >= first_transition_area;
                 }
 
                 for (auto &area_group : area_groups) {
@@ -3561,11 +3636,112 @@ void TreeSupport::smooth_nodes()
     }
 }
 
+std::pair<size_t, size_t> TreeSupport::object_layers_in_span(coordf_t bottom_z, coordf_t top_z) const
+{
+    const size_t count = m_object->layer_count();
+    size_t first = 0;
+    while (first + 1 < count && m_object->get_layer(int(first))->print_z <= bottom_z + EPSILON)
+        ++ first;
+    size_t last = first;
+    while (last + 1 < count && m_object->get_layer(int(last))->print_z < top_z - EPSILON)
+        ++ last;
+    return { first, last };
+}
+
+// Multi-diameter mode (Bambu Studio): a coarse nozzle prints several object layers as one slab, so the support
+// layers follow the slabs of the merge plan instead of the object layers. As with independent support layer
+// heights, every support top (the object bottom less the top Z gap) and the gap below it are layers of their own,
+// which may cut a slab short there.
+void TreeSupport::plan_layer_heights_multi_diameter(std::map<coordf_t, coordf_t> &z_heights)
+{
+    const SupportMergePlan &plan = m_support_merge_plan;
+    // Tops of the slab grid. Object layers outside of any slab stay on their own.
+    std::vector<coordf_t> grid_tops;
+    for (size_t idx = 0; idx < plan.layer_print_z.size(); ++ idx) {
+        const SupportMergePlan::Slab *slab = plan.slab_for_layer(idx);
+        if (slab == nullptr || idx == slab->top_idx)
+            grid_tops.emplace_back(plan.layer_print_z[idx]);
+    }
+    if (grid_tops.empty())
+        return;
+    const coordf_t first_top    = grid_tops.front();
+    const coordf_t first_bottom = m_object->get_layer(0)->print_z - m_object->get_layer(0)->height;
+    const coordf_t min_height   = std::max(m_slicing_params.min_layer_height, 0.04);
+
+    // The support tops with their gaps, as plan_layer_heights() collects them.
+    std::map<coordf_t, coordf_t> bounds;
+    std::vector<std::pair<coordf_t, coordf_t>> gaps;
+    for (size_t layer_nr = 1; layer_nr < contact_nodes.size(); ++ layer_nr)
+        if (! contact_nodes[layer_nr].empty()) {
+            const coordf_t print_z = contact_nodes[layer_nr].front()->print_z;
+            const coordf_t height  = contact_nodes[layer_nr].front()->height;
+            if (print_z <= first_top + EPSILON)
+                continue;
+            const coordf_t bottom = std::max(first_top, print_z - height);
+            bounds.insert({ print_z, height });
+            bounds.insert({ bottom, 0. });
+            if (print_z - bottom > EPSILON)
+                gaps.emplace_back(bottom, print_z);
+        }
+
+    std::vector<coordf_t> cuts;
+    cuts.reserve(grid_tops.size() + bounds.size() + 1);
+    for (const auto &bound : bounds)
+        cuts.emplace_back(bound.first);
+    std::sort(cuts.begin(), cuts.end());
+    const size_t num_bounds = cuts.size();
+    for (const coordf_t top : grid_tops) {
+        // Not inside a gap, and not closer to a support top or bottom than a layer can be.
+        if (std::any_of(gaps.begin(), gaps.end(), [top](const std::pair<coordf_t, coordf_t> &gap) {
+                return top > gap.first + EPSILON && top < gap.second - EPSILON; }))
+            continue;
+        auto next = std::lower_bound(cuts.begin(), cuts.begin() + num_bounds, top - min_height + EPSILON);
+        if (next != cuts.begin() + num_bounds && *next < top + min_height - EPSILON)
+            continue;
+        cuts.emplace_back(top);
+    }
+    cuts.emplace_back(first_top);
+    std::sort(cuts.begin(), cuts.end());
+    cuts.erase(std::unique(cuts.begin(), cuts.end(), [](coordf_t a, coordf_t b) { return std::abs(a - b) < EPSILON; }), cuts.end());
+
+    coordf_t bottom = first_bottom;
+    for (const coordf_t top : cuts) {
+        if (top < first_top - EPSILON)
+            continue;
+        z_heights[top] = top - bottom;
+        bottom = top;
+    }
+}
+
 std::vector<LayerHeightData> TreeSupport::plan_layer_heights()
 {
     std::vector<LayerHeightData> layer_heights;
     std::map<coordf_t, coordf_t> z_heights; // print_z:height
-    if (!m_support_params.independent_layer_height) {
+    if (m_support_merge_plan.enabled) {
+        plan_layer_heights_multi_diameter(z_heights);
+        std::vector<float> obj_layer_zs;
+        obj_layer_zs.reserve(m_object->layer_count());
+        for (const Layer *l : m_object->layers()) obj_layer_zs.emplace_back((float) l->print_z);
+        size_t obj_layer_nr = 0;
+        layer_heights.reserve(z_heights.size());
+        m_planned_layers.reserve(z_heights.size());
+        for (const auto &[print_z, height] : z_heights) {
+            while (obj_layer_nr + 1 < obj_layer_zs.size() && obj_layer_zs[obj_layer_nr] < print_z - height / 2) obj_layer_nr++;
+            layer_heights.emplace_back(print_z, height, obj_layer_nr);
+            // A support layer that is a whole slab is extruded by the nozzle of that slab. A piece of a slab cut
+            // by a support top follows it while that nozzle can lay its height, anything else keeps the default
+            // support flow and the filament picked at export.
+            SupportMergePlan::Candidate planned;
+            const auto [first, last] = object_layers_in_span(print_z - height, print_z);
+            const SupportMergePlan::Slab *slab = m_support_merge_plan.slab_for_layer(last);
+            if (slab != nullptr && slab == m_support_merge_plan.slab_for_layer(first) && slab->filament_id > 0 &&
+                adaptive_layer_height_range(slab->nozzle_diameter).contains(height)) {
+                planned.filament_id     = slab->filament_id;
+                planned.nozzle_diameter = slab->nozzle_diameter;
+            }
+            m_planned_layers.emplace_back(planned);
+        }
+    } else if (!m_support_params.independent_layer_height) {
         layer_heights.resize(m_object->layer_count());
         for (int layer_nr = 0; layer_nr < m_object->layer_count(); layer_nr++) {
             z_heights[m_object->get_layer(layer_nr)->print_z] = m_object->get_layer(layer_nr)->height;
@@ -3783,6 +3959,18 @@ void TreeSupport::generate_contact_points()
 
             std::unordered_set<Point, PointHash> already_inserted;
             auto                                 bottom_z = m_object->get_layer(layer_nr)->bottom_z();
+            // Multi-diameter mode: the band printing an overhang is one extrusion that starts at the band bottom,
+            // which may lie below this layer. The support ends its top Z gap below that. All contacts of a layer
+            // share one support top.
+            if (m_support_merge_plan.enabled && !layer->loverhangs.empty()) {
+                size_t bottom_idx = layer_nr;
+                for (const LayerRegion *layerm : layer->regions())
+                    for (const AdaptiveMergePatch &patch : layerm->adaptive_merge_patches)
+                        if (patch.bottom_idx < bottom_idx && layer_nr <= patch.top_idx && overlaps(patch.area(), layer->loverhangs))
+                            bottom_idx = patch.bottom_idx;
+                if (bottom_idx < layer_nr)
+                    bottom_z = m_object->get_layer(int(bottom_idx))->bottom_z();
+            }
             bool                                 added = false; // Did we add a point this way?
             bool                                 is_sharp_tail = false;
 

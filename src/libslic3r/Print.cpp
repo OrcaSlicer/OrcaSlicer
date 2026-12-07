@@ -59,6 +59,7 @@
 #include "IMEXZones.hpp"
 #include "AdaptiveLayerMerge.hpp"
 #include "Print.hpp"
+#include "Support/SupportParameters.hpp"
 #include "BoundingBox.hpp"
 #include "Brim.hpp"
 #include "ClipperUtils.hpp"
@@ -646,6 +647,7 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
         } else if (opt_key == "filament_soluble"
                 || opt_key == "filament_is_support"
                 || opt_key == "filament_printable"
+                || opt_key == "impact_strength_z"
                 || opt_key == "filament_change_length"
                 || opt_key == "independent_support_layer_height") {
             steps.emplace_back(psWipeTower);
@@ -2388,8 +2390,6 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
             return step >= 0.04 - EPSILON && step <= 0.14 + EPSILON;
         };
         for (const PrintObject *object : m_objects) {
-            if (object->has_support_material() || object->config().raft_layers.value > 0)
-                return {L("Multi-diameter mode does not support supports or rafts yet.")};
             // The brim is printed by the filament whose band rests on the bed, at the height of that band.
             if (object->has_brim() && object->config().brim_filament_id.value > 0)
                 return {L("Multi-diameter mode does not support a chosen brim filament yet.")};
@@ -2967,8 +2967,10 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
     for (size_t print_object_idx = 0; print_object_idx < m_objects.size(); ++ print_object_idx)
         if (const PrintObject &print_object = *m_objects[print_object_idx];
             print_object.has_support_material() && is_tree(print_object.config().support_type.value) && (print_object.config().support_style.value == smsTreeOrganic || 
-                // Orca: use organic as default
-                print_object.config().support_style.value == smsDefault) &&
+                // Orca: use organic as default. Multi-diameter mode takes tree hybrid, and so do rack printers
+                // for variable layer heights, as Bambu Studio 2.9.2.
+                (print_object.config().support_style.value == smsDefault && !this->uses_multiple_nozzle_diameters() &&
+                 !m_config.handle_hotend_as_extruder.value)) &&
             print_object.model_object()->has_custom_layering()) {
             if (const std::vector<coordf_t> &layers = layer_height_profile(print_object_idx); ! layers.empty())
                 if (! check_object_layers_fixed(print_object.slicing_parameters(), layers))
@@ -3119,8 +3121,8 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
                 // https://github.com/prusa3d/PrusaSlicer/commit/96b3ae85013ac363cd1c3e98ec6b7938aeacf46d
                 if (is_tree(object->config().support_type.value)) {
                     if (object->config().support_style == smsTreeOrganic ||
-                        // Orca: use organic as default
-                        object->config().support_style == smsDefault) {
+                        // Orca: use organic as default. Multi-diameter mode takes tree hybrid.
+                        (object->config().support_style == smsDefault && !this->uses_multiple_nozzle_diameters())) {
 
                         // Orca: check the support wall count and the base pattern
                         if (object->config().tree_support_wall_count > 1 &&

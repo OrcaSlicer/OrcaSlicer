@@ -2664,6 +2664,27 @@ void PrintConfigDef::init_fff_params()
     def->nullable = true;
     def->set_default_value(new ConfigOptionFloatsOrPercentsNullable{FloatOrPercent(150, true)});
 
+    // Ported from Bambu Studio 2.9.2. Read for rack printers (handle_hotend_as_extruder) only.
+    def = this->add("vertical_shell_speed", coFloatsOrPercents);
+    def->label = L("Vertical shell speed");
+    def->category = L("Speed");
+    def->tooltip = L("Speed of the narrow internal solid infill that lies over sparse infill (floating vertical shell). "
+                     "If expressed as a percentage, it is calculated based on the internal solid infill speed.");
+    def->sidetext = L("mm/s or %");
+    def->ratio_over = "internal_solid_infill_speed";
+    def->min = 0;
+    def->mode = comAdvanced;
+    def->nullable = true;
+    def->set_default_value(new ConfigOptionFloatsOrPercentsNullable{FloatOrPercent(80, true)});
+
+    // Ported from Bambu Studio 2.9.2. Read for rack printers (handle_hotend_as_extruder) only.
+    def = this->add("detect_floating_vertical_shell", coBool);
+    def->label = L("Detect floating vertical shells");
+    def->category = L("Strength");
+    def->tooltip = L("Detect the parts of narrow internal solid infill that hang over sparse infill and print them at bridge speed.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(true));
+
     def = this->add("brim_width", coFloat);
     def->label = L("Brim width");
     def->category = L("Support");
@@ -6962,7 +6983,9 @@ void PrintConfigDef::init_fff_params()
     def->category = L("Support");
     def->tooltip = L("This expands the first raft or support layer to improve bed adhesion.");
     def->sidetext = L("mm");	// millimeters, CIS languages need translation
-    def->min = 0;
+    // -1 is the automatic expansion of Bambu Studio, which the process presets of the rack printers carry: 2 mm, and
+    // a first raft layer drawn in by 1 mm under its tree hybrid, slim and strong supports.
+    def->min = -1;
     def->mode = comAdvanced;
     //BBS: change from 3.0 to 2.0
     def->set_default_value(new ConfigOptionFloat(2.0));
@@ -9278,6 +9301,13 @@ void PrintConfigDef::init_fff_params()
     def->mode    = comAdvanced;
     def->set_default_value(new ConfigOptionBools{false});
 
+    // Read by the classic tree supports of rack printers, as in Bambu Studio: with an automatic wall count a
+    // branch thicker than this diameter (mm) gets a second wall.
+    def        = this->add("impact_strength_z", coFloats);
+    def->label = L("Impact Strength Z");
+    def->mode  = comDevelop;
+    def->set_default_value(new ConfigOptionFloats{0});
+
     def           = this->add("prime_tower_tail_speed_factor", coPercent);
     def->label    = L("Tail speed factor");
     def->tooltip  = L("Scale the printing speed of the last section printed each time before the toolhead leaves the prime tower (the length is set by the tail slowdown volume) relative to the tower printing speed. That trailing section may be the outer wall, a tool-change wipe or infill, whichever comes last. Lower values slow it down to soften the flow change when moving back to the model. Does not affect the first layer.");
@@ -11180,6 +11210,7 @@ std::set<std::string> print_options_with_variant = {
     "slowdown_for_curled_perimeters",
     "bridge_speed",
     "internal_bridge_speed",
+    "vertical_shell_speed",
     "gap_infill_speed",
     "support_speed",
     "support_interface_speed",

@@ -24,8 +24,10 @@
 #include "SLA/IndexedMesh.hpp"
 #include "Support/SupportMaterial.hpp"
 #include "Support/SupportCommon.hpp"
+#include "Support/SupportParameters.hpp"
 #include "Support/SupportSpotsGenerator.hpp"
 #include "Support/TreeSupport.hpp"
+#include "Support/TreeSupportBS.hpp"
 #include "Surface.hpp"
 #include "Slicing.hpp"
 #include "Tesselate.hpp"
@@ -1798,7 +1800,8 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "infill_overhang_angle"
             || opt_key == "sparse_infill_strategy"
             // Orca: regions differing in it no longer share a sparse infill fill.
-            || opt_key == "sparse_infill_flow_ratio") {
+            || opt_key == "sparse_infill_flow_ratio"
+            || opt_key == "detect_floating_vertical_shell") {
             steps.emplace_back(posInfill);
         } else if (opt_key == "sparse_infill_pattern"
                    || opt_key == "adaptive_infill_mode"
@@ -1914,6 +1917,7 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "overhang_4_4_speed"
             || opt_key == "bridge_speed"
             || opt_key == "internal_bridge_speed"
+            || opt_key == "vertical_shell_speed"
             || opt_key == "support_interface_volumetric_flow"
             || opt_key == "bridge_volumetric_flow"
             || opt_key == "internal_bridge_volumetric_flow"
@@ -4702,6 +4706,54 @@ double PrintObject::print_z_max() const
     return this->print()->config().belt_printer.value ? m_max_z : scale_(m_slicing_params.object_print_z_max);
 }
 
+// Multi-diameter mode, as Bambu Studio: the filament of an automatic raft is chosen among the filaments of the
+// parts standing on the bed, anything but TPU first, the larger nozzle next. 0 leaves the raft alone, as with
+// a chosen support filament.
+static int automatic_raft_filament(const PrintObject &object)
+{
+    const PrintObjectConfig &config       = object.config();
+    const PrintConfig       &print_config = object.print()->config();
+    if (config.raft_layers.value <= 0 || config.support_filament.value != 0 ||
+        ! multi_nozzle_diameter_mode_enabled(object.print()->full_print_config()))
+        return 0;
+
+    const ModelObject *model_object = object.model_object();
+    if (model_object == nullptr || model_object->instances.empty())
+        return 0;
+    // Parts reaching down to the bottom of the object, within the first grid step.
+    const Transform3d  inst_matrix = model_object->instances.front()->get_transformation().get_matrix_no_offset();
+    const double       bottom_z    = model_object->raw_bounding_box().min.z();
+    const double       first_step  = print_config.initial_layer_print_height.value /
+                                     double(std::max(1, layer_grid_subdivision(object.print()->full_print_config())));
+    std::vector<int> filaments;
+    for (const ModelVolume *volume : model_object->volumes) {
+        if (! volume->is_model_part())
+            continue;
+        if (volume->mesh().transformed_bounding_box(inst_matrix * volume->get_matrix()).min.z() > bottom_z + first_step + EPSILON)
+            continue;
+        append(filaments, volume->get_extruders());
+    }
+    sort_remove_duplicates(filaments);
+
+    int    best        = 0;
+    bool   best_is_tpu = true;
+    double best_nozzle = 0.;
+    for (int filament_id : filaments) {
+        if (filament_id <= 0 || size_t(filament_id) > print_config.filament_type.values.size() ||
+            print_config.filament_soluble.get_at(filament_id - 1) || print_config.filament_is_support.get_at(filament_id - 1))
+            continue;
+        const std::string &type   = print_config.filament_type.values[filament_id - 1];
+        const bool         tpu    = type == "TPU" || type == "TPU-AMS";
+        const double       nozzle = nozzle_diameter_for_filament(print_config, (unsigned int) filament_id);
+        if (best == 0 || (best_is_tpu && ! tpu) || (best_is_tpu == tpu && nozzle > best_nozzle + EPSILON)) {
+            best        = filament_id;
+            best_is_tpu = tpu;
+            best_nozzle = nozzle;
+        }
+    }
+    return best;
+}
+
 void PrintObject::update_slicing_parameters()
 {
     if (!m_slicing_params.valid) {
@@ -4750,7 +4802,7 @@ SlicingParameters PrintObject::compute_slicing_parameters(double single_diameter
                   m_config.layer_height.value / double(std::max(1, layer_grid_subdivision(full_config)))));
           m_slicing_params = SlicingParameters::create_from_config(pcfg, m_config, object_height,
                                                                    this->object_extruders(), shrinkage_compensation,
-                                                                   0,
+                                                                   automatic_raft_filament(*this),
                                                                    primary_nozzle_diameter(full_config),
                                                                    multiplier, single_diameter_layering_nozzle);
           // Populate belt floor parameters into slicing params for support clipping.
@@ -6827,9 +6879,49 @@ void PrintObject::combine_infill()
     }
 }
 
+int PrintObject::support_transition_filament(const SupportLayer &support_layer) const
+{
+    const Print &print = *this->print();
+    if (! print.uses_multiple_nozzle_diameters())
+        return 0;
+    // Only the tree hybrid, slim and strong supports size the transition for the interface nozzle. Grid, snug and
+    // organic supports extrude it with the flow of the support base, so it stays with the base filament.
+    if (! is_tree(m_config.support_type.value) ||
+        resolved_support_style(m_config.support_style.value, m_config.support_type.value, true) == smsTreeOrganic)
+        return 0;
+    const PrintConfig &print_config = print.config();
+    auto nozzle_differs = [&print_config](int filament_a, int filament_b) {
+        return std::abs(nozzle_diameter_for_filament(print_config, unsigned(filament_a)) -
+                        nozzle_diameter_for_filament(print_config, unsigned(filament_b))) > EPSILON;
+    };
+    const int base_filament      = m_config.support_filament.value;
+    const int interface_filament = m_config.support_interface_filament.value;
+    if (interface_filament > 0) {
+        if (base_filament > 0)
+            return nozzle_differs(base_filament, interface_filament) ? interface_filament : 0;
+        // Any filament of the layer may get the base then.
+        return interface_filament;
+    }
+    const int planned = support_layer.planned_interface_filament_id;
+    if (planned <= 0)
+        return 0;
+    if (base_filament > 0)
+        return nozzle_differs(base_filament, planned) ? planned : 0;
+    if (support_layer.planned_filament_id > 0)
+        return nozzle_differs(support_layer.planned_filament_id, planned) ? planned : 0;
+    return planned;
+}
+
 void PrintObject::_generate_support_material()
 {
-    if (is_tree(m_config.support_type.value)) {
+    if (is_tree(m_config.support_type.value) && this->print()->config().handle_hotend_as_extruder.value &&
+        resolved_support_style(m_config.support_style.value, m_config.support_type.value,
+                               default_tree_style_is_hybrid(*this)) != smsTreeOrganic) {
+        // Rack printers (Bambu Lab P3C): the tree hybrid, slim and strong supports of Bambu Studio 2.9.2.
+        BS::TreeSupport tree_support(*this, m_slicing_params);
+        tree_support.throw_on_cancel = [this]() { this->throw_if_canceled(); };
+        tree_support.generate();
+    } else if (is_tree(m_config.support_type.value)) {
         TreeSupport tree_support(*this, m_slicing_params);
         tree_support.throw_on_cancel = [this]() { this->throw_if_canceled(); };
         tree_support.generate();
@@ -6878,15 +6970,32 @@ void PrintObject::_generate_support_material()
     // draw_circles() before area_groups and toolpaths are built.
     if (is_tree(m_config.support_type.value) && std::abs(m_belt_global_z_offset) > EPSILON) {
         // Resolve effective support style (same logic as SupportParameters).
-        auto style = m_config.support_style.value;
-        if (style == smsDefault)
-            style = smsTreeOrganic;
+        const SupportMaterialStyle style = resolved_support_style(m_config.support_style.value, m_config.support_type.value,
+                                                                  default_tree_style_is_hybrid(*this));
         if (style == smsTreeOrganic) {
             for (SupportLayer *sl : m_support_layers)
                 sl->print_z += m_belt_global_z_offset;
         }
     }
 
+    // Multi-diameter mode, as Bambu Studio: the raft layers are printed by the filament the raft was sized for,
+    // not by whichever filament the "don't care" support would pick up.
+    if (m_slicing_params.raft_filament_id > 0) {
+        const SupportMaterialStyle style = resolved_support_style(m_config.support_style.value, m_config.support_type.value,
+                                                                  default_tree_style_is_hybrid(*this));
+        const bool classic_tree = is_tree(m_config.support_type.value) &&
+            (style == smsTreeSlim || style == smsTreeStrong || style == smsTreeHybrid);
+        for (size_t layer_id = 0; layer_id < this->support_layer_count(); ++ layer_id) {
+            SupportLayer *layer = this->get_support_layer(int(layer_id));
+            if (layer_id >= m_slicing_params.raft_layers() &&
+                (! classic_tree || layer->print_z > m_slicing_params.object_print_z_min + EPSILON))
+                break;
+            layer->planned_filament_id               = m_slicing_params.raft_filament_id;
+            layer->planned_nozzle_diameter           = m_slicing_params.raft_nozzle_diameter;
+            layer->planned_interface_filament_id     = m_slicing_params.raft_interface_filament_id;
+            layer->planned_interface_nozzle_diameter = m_slicing_params.raft_interface_nozzle_diameter;
+        }
+    }
 }
 
 // BBS

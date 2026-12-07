@@ -94,6 +94,13 @@ struct SlicingParameters
     // First layer height of the print, this may be used for the first layer of the raft
     // or for the first layer of the print.
     coordf_t    first_print_layer_height { 0 };
+    // Multi-diameter mode (Bambu Studio): an automatic raft is pinned to one filament and sized for its nozzle.
+    // 0 keeps the raft on the "don't care" filament and the first print layer height.
+    coordf_t    raft_first_layer_height { 0 };
+    int         raft_filament_id { 0 };
+    coordf_t    raft_nozzle_diameter { 0 };
+    int         raft_interface_filament_id { 0 };
+    coordf_t    raft_interface_nozzle_diameter { 0 };
 
     // Thickness of the first layer. This is either the first print layer thickness if printed without a raft,
     // or a bridging flow thickness if printed over a non-soluble raft,
@@ -157,6 +164,7 @@ inline bool equal_layering(const SlicingParameters &sp1, const SlicingParameters
             // Orca: min/max_layer_height only bound a variable layer height, whose profiles Print::validate() compares separately.
 //            sp1.max_suport_layer_height             == sp2.max_suport_layer_height              &&
             sp1.first_print_layer_height            == sp2.first_print_layer_height             &&
+            sp1.raft_first_layer_height             == sp2.raft_first_layer_height              &&
             sp1.first_object_layer_height           == sp2.first_object_layer_height            &&
             sp1.first_object_layer_bridging         == sp2.first_object_layer_bridging          &&
             // BBS: following  are not required for equal layer height.

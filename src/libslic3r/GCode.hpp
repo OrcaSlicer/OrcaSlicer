@@ -623,12 +623,16 @@ protected:
     // Extruding multiple objects with soluble / non-soluble / combined supports
     // on a multi-material printer, trying to minimize tool switches.
     // Following structures sort extrusions by the extruder ID, by an order of objects and object islands.
+    // Set from ObjectByExtruder::support_transition_with_interface for extrude_support().
+    bool m_support_transition_with_interface { false };
     struct ObjectByExtruder
     {
         ObjectByExtruder() : support(nullptr), support_extrusion_role(erNone) {}
         const ExtrusionEntityCollection  *support;
         // erSupportMaterial / erSupportMaterialInterface / erSupportTransition or erMixed.
         ExtrusionRole                     support_extrusion_role;
+        // Multi-diameter mode: the transition layer is extruded with the support interface, not with the base.
+        bool                              support_transition_with_interface { false };
 
         struct Island
         {

@@ -148,6 +148,12 @@ private:
     bool        m_bridge { false };
 };
 
+// Nozzle a support filament prints with. Multi-diameter mode: an automatic support filament (0) of a plate printing
+// with one nozzle diameter prints with that nozzle.
+extern float support_nozzle_diameter(const PrintObject *object, int filament_id);
+// Multi-diameter mode: the line width the support generators filter overhangs and thin areas with, authored for
+// the preset nozzle and scaled to the nozzle of the support filament (as Bambu Studio).
+extern double multi_diameter_support_detection_width(const PrintObject *object);
 extern Flow support_material_flow(const PrintObject* object, float layer_height = 0.f);
 extern Flow support_transition_flow(const PrintObject *object); //BBS
 extern Flow support_material_1st_layer_flow(const PrintObject *object, float layer_height = 0.f);

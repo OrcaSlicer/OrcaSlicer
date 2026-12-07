@@ -167,6 +167,11 @@ static unsigned int region_filament(const ExtrusionEntityCollection &extrusions,
         config.inner_wall_filament_id.value : config.outer_wall_filament_id.value;
 }
 
+unsigned int LayerTools::filament_slot_by_role(const ExtrusionEntityCollection &extrusions, const PrintRegionConfig &config)
+{
+    return region_filament(extrusions, config);
+}
+
 // Returns a zero based extruder this eec should be printed with, according to PrintRegion config or extruder_override if overriden.
 unsigned int LayerTools::extruder(const ExtrusionEntityCollection &extrusions, const PrintRegion &region) const
 {
@@ -1011,16 +1016,45 @@ void ToolOrdering::collect_extruders(const PrintObject &object, const std::vecto
         ExtrusionRole role          = support_layer->support_fills.role();
         bool          has_support   = false;
         bool          has_interface = false;
+        // Multi-diameter mode: the transition layer goes with the interface filament (see GCode::process_layer).
+        const bool    transition_with_interface = object.support_transition_filament(*support_layer) > 0;
         for (const ExtrusionEntity *ee : support_layer->support_fills.entities) {
             ExtrusionRole er = ee->role();
-            if (er == erSupportMaterial || er == erSupportTransition) has_support = true;
-            if (er == erSupportMaterialInterface) has_interface = true;
+            if (transition_with_interface) {
+                if (er == erSupportMaterial || er == erMixed) has_support = true;
+                if (er != erSupportMaterial) has_interface = true;
+            } else {
+                if (er == erSupportMaterial || er == erSupportTransition) has_support = true;
+                if (er == erSupportMaterialInterface) has_interface = true;
+            }
             if (has_support && has_interface) break;
         }
         unsigned int extruder_support   = object.config().support_filament.value;
         unsigned int extruder_interface = object.config().support_interface_filament.value;
+        // Multi-diameter mode (Bambu Studio): a support slab thicker than the object layers can only be extruded
+        // by the filament it was planned for. Report it as a fixed filament instead of the "don't care"
+        // placeholder, otherwise the tool change and the prime tower would not be planned for it.
+        if (extruder_support == 0 && support_layer->planned_filament_id > 0)
+            extruder_support = (unsigned int) support_layer->planned_filament_id;
+        if (extruder_interface == 0 && support_layer->planned_interface_filament_id > 0)
+            extruder_interface = (unsigned int) support_layer->planned_interface_filament_id;
         if (has_support) {
-            if (extruder_support > 0 || !has_interface || extruder_interface == 0 || layer_tools.has_object)
+            // Rack printers, as Bambu Studio 2.9.2: an automatic support base only stays "don't care" when the layer
+            // already holds a filament it may reuse. Otherwise it is given a filament other than the interface one,
+            // also on the layers where the object itself prints with the interface filament.
+            auto has_reusable_layer_extruder = [&]() -> bool {
+                const bool interface_not_for_body = object.config().support_interface_not_for_body && extruder_interface > 0;
+                for (unsigned int extruder_id : layer_tools.extruders) {
+                    if (extruder_id == 0) continue;
+                    if (interface_not_for_body && extruder_id == extruder_interface) continue;
+                    if (object.print()->config().filament_soluble.get_at(extruder_id - 1)) continue;
+                    return true;
+                }
+                return false;
+            };
+            const bool keep_dontcare = object.print()->config().handle_hotend_as_extruder.value ?
+                has_reusable_layer_extruder() : (!has_interface || layer_tools.has_object);
+            if (extruder_support > 0 || extruder_interface == 0 || keep_dontcare)
                 layer_tools.extruders.push_back(extruder_support);
             else {
                 auto all_extruders     = object.print()->extruders();
@@ -3875,6 +3909,16 @@ float WipingExtrusions::mark_wiping_extrusions(const Print& print, unsigned int 
 
                     bool support_overriddable = object_config.support_filament == 0;
                     bool support_intf_overriddable = object_config.support_interface_filament == 0;
+                    // Multi-diameter mode: a support slab pinned to the filament it was planned for must not be
+                    // flushed into by another one, nor an unpinned layer by a nozzle that cannot lay its height.
+                    if (print.uses_multiple_nozzle_diameters()) {
+                        const AdaptiveLayerHeightRange window =
+                            adaptive_layer_height_range(nozzle_diameter_for_filament(print.config(), new_extruder + 1));
+                        support_overriddable &= this_support_layer->planned_filament_id == 0 &&
+                            window.contains(this_support_layer->base_slab_height > EPSILON ? this_support_layer->base_slab_height : this_support_layer->height);
+                        support_intf_overriddable &= this_support_layer->planned_interface_filament_id == 0 &&
+                            window.contains(this_support_layer->interface_slab_height > EPSILON ? this_support_layer->interface_slab_height : this_support_layer->height);
+                    }
                     if (!support_overriddable && !support_intf_overriddable)
                         break;
 

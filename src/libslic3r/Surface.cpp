@@ -47,6 +47,7 @@ const char* surface_type_to_color_name(const SurfaceType surface_type)
         case stInternalBridge:  return "rgb(0,255,255)";
         case stInternalVoid:    return "rgb(128,128,128)";
         case stPerimeter:       return "rgb(128,0,0)"; // maroon
+        case stFloatingVerticalShell: return "rgb(255,128,255)";
         default:                return "rgb(64,64,64)";
     };
 }

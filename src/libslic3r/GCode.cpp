@@ -2594,7 +2594,9 @@ std::vector<GCode::LayerToPrint> GCode::collect_layers_to_print(const PrintObjec
                 extra_gap = std::max(extra_gap, object.config().raft_contact_distance.value);
             }
             double maximal_print_z = (last_extrusion_layer ? last_extrusion_layer->print_z() : 0.)
-                + layer_to_print.layer()->height
+                + (multi_diameter ? std::max(layer_to_print.object_layer ? layer_to_print.object_layer->effective_print_height() : 0.,
+                                             layer_to_print.support_layer ? layer_to_print.support_layer->effective_print_height() : 0.) :
+                                    layer_to_print.layer()->height)
                 + std::max(0., extra_gap);
             // Negative support_contact_z is not taken into account, it can result in false positives in cases
 
@@ -3639,6 +3641,10 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
                         touches_bed(int(region->region().extruder(role)), layer->print_z);
                     }
                 }
+            // A support slab resting on the bed is a bed-contact band as well.
+            for (const SupportLayer *support_layer : object->support_layers())
+                if (support_layer->has_extrusions() && support_layer->print_z - support_layer->effective_print_height() <= EPSILON)
+                    m_multi_diameter_first_band_z = std::max(m_multi_diameter_first_band_z, support_layer->print_z);
         }
     m_timelapse_pos_picker.init(&print,m_writer.get_xy_offset().cast<coord_t>());
     {
@@ -6767,7 +6773,7 @@ void GCode::compute_farthest_point(const std::vector<LayerToPrint> &layers, int 
         return role == erExternalPerimeter;
     };
     auto is_fallback_role = [](ExtrusionRole role) -> bool {
-        return role == erInternalInfill || role == erSolidInfill || role == erTopSolidInfill;
+        return role == erInternalInfill || role == erSolidInfill || role == erFloatingVerticalShell || role == erTopSolidInfill;
     };
     auto is_candidate_support_role = [](ExtrusionRole role) -> bool {
         return role == erSupportMaterial || role == erSupportMaterialInterface || role == erSupportTransition;
@@ -7477,6 +7483,18 @@ LayerResult GCode::process_layer(
                 ExtrusionRole   role               = support_layer.support_fills.role();
                 bool            has_support        = role == erMixed || role == erSupportMaterial || role == erSupportTransition;
                 bool            has_interface      = role == erMixed || role == erSupportMaterialInterface;
+                // Multi-diameter mode: the dense transition under the interface is generated for the nozzle of the
+                // interface filament. Bambu Studio 2.9.2 always hands it to the filament of the support base, which may
+                // sit on another nozzle; print it with the interface filament then.
+                const bool      transition_with_interface = object.support_transition_filament(support_layer) > 0;
+                if (transition_with_interface) {
+                    has_support = has_interface = false;
+                    for (const ExtrusionEntity *ee : support_layer.support_fills.entities) {
+                        const ExtrusionRole er = ee->role();
+                        if (er == erSupportMaterial || er == erMixed) has_support = true;
+                        if (er != erSupportMaterial) has_interface = true;
+                    }
+                }
                 // Extruder ID of the support base. -1 if "don't care".
                 unsigned int    support_extruder   = object.config().support_filament.value - 1;
                 // Shall the support be printed with the active extruder, preferably with non-soluble, to avoid tool changes?
@@ -7485,6 +7503,27 @@ LayerResult GCode::process_layer(
                 unsigned int    interface_extruder = object.config().support_interface_filament.value - 1;
                 // Shall the support interface be printed with the active extruder, preferably with non-soluble, to avoid tool changes?
                 bool            interface_dontcare = object.config().support_interface_filament.value == 0;
+
+                // Multi-diameter mode (Bambu Studio): this support layer was merged into a slab thicker than the
+                // object layers. Honour the filament the support merge plan reserved for it instead of the active one.
+                if (support_dontcare && support_layer.planned_filament_id > 0) {
+                    support_extruder = (unsigned int) (support_layer.planned_filament_id - 1);
+                    support_dontcare = false;
+                }
+                if (interface_dontcare && support_layer.planned_interface_filament_id > 0) {
+                    interface_extruder = (unsigned int) (support_layer.planned_interface_filament_id - 1);
+                    interface_dontcare = false;
+                }
+                // The printable layer height window of a filament's nozzle. Only used to correct a "don't care"
+                // choice that cannot extrude this support layer height at all, and only when a filament of this
+                // layer can, so the pick never gets worse than it was.
+                const bool     multi_diameter_support  = print.uses_multiple_nozzle_diameters();
+                const coordf_t support_slab_height     = support_layer.base_slab_height > EPSILON ? support_layer.base_slab_height : support_layer.height;
+                const coordf_t interface_slab_height   = support_layer.interface_slab_height > EPSILON ? support_layer.interface_slab_height : support_layer.height;
+                auto nozzle_can_print_height = [&print](unsigned int extruder_id, coordf_t height) {
+                    const double nozzle = nozzle_diameter_for_filament(print.config(), extruder_id + 1);
+                    return nozzle <= EPSILON || adaptive_layer_height_range(nozzle).contains(height);
+                };
 
                 // BBS: apply wiping overridden extruders
                 WipingExtrusions& wiping_extrusions = const_cast<LayerTools&>(layer_tools).wiping_extrusions();
@@ -7518,6 +7557,15 @@ LayerResult GCode::process_layer(
                         dontcare_extruder = extruder_id;
                         break;
                     }
+                    if (multi_diameter_support && ! nozzle_can_print_height(dontcare_extruder, support_slab_height))
+                        for (unsigned int extruder_id : layer_tools.extruders) {
+                            if (print.config().filament_soluble.get_at(extruder_id) || extruder_id == interface_extruder)
+                                continue;
+                            if (nozzle_can_print_height(extruder_id, support_slab_height)) {
+                                dontcare_extruder = extruder_id;
+                                break;
+                            }
+                        }
                 #if 0
                     //BBS: not found a suitable extruder in current layer ,dontcare_extruider==first_extruder_id==interface_extruder
                     if (dontcare_extruder == interface_extruder && (object.config().support_interface_not_for_body && object.config().support_interface_filament.value!=0)) {
@@ -7552,6 +7600,19 @@ LayerResult GCode::process_layer(
                                 break;
                             }
                     }
+                    if (multi_diameter_support) {
+                        // The active filament's nozzle cannot extrude this support layer height.
+                        auto can_print_layer = [&](unsigned int extruder_id) {
+                            return (! support_dontcare || nozzle_can_print_height(extruder_id, support_slab_height)) &&
+                                   (! interface_dontcare || nozzle_can_print_height(extruder_id, interface_slab_height));
+                        };
+                        if (! can_print_layer(dontcare_extruder))
+                            for (unsigned int extruder_id : layer_tools.extruders)
+                                if (can_print_layer(extruder_id) && ! print.config().filament_soluble.get_at(extruder_id)) {
+                                    dontcare_extruder = extruder_id;
+                                    break;
+                                }
+                    }
                     if (support_dontcare)
                         support_extruder = dontcare_extruder;
                     if (interface_dontcare)
@@ -7574,10 +7635,12 @@ LayerResult GCode::process_layer(
                 ObjectByExtruder &obj = object_by_extruder(by_extruder, has_support ? support_extruder : interface_extruder, &layer_to_print - layers.data(), layers.size());
                 obj.support = &support_layer.support_fills;
                 obj.support_extrusion_role = single_extruder ? erMixed : erSupportMaterial;
+                obj.support_transition_with_interface = transition_with_interface;
                 if (! single_extruder && has_interface) {
                     ObjectByExtruder &obj_interface = object_by_extruder(by_extruder, interface_extruder, &layer_to_print - layers.data(), layers.size());
                     obj_interface.support = &support_layer.support_fills;
                     obj_interface.support_extrusion_role = erSupportMaterialInterface;
+                    obj_interface.support_transition_with_interface = transition_with_interface;
                 }
             }
         }
@@ -8192,6 +8255,7 @@ LayerResult GCode::process_layer(
                     ExtrusionRole support_extrusion_role = instance_to_print.object_by_extruder.support_extrusion_role;
                     bool is_overridden = support_extrusion_role == erSupportMaterialInterface ? support_intf_overridden : support_overridden;
                     if (is_overridden == (print_wipe_extrusions != 0)) {
+                        m_support_transition_with_interface = instance_to_print.object_by_extruder.support_transition_with_interface;
                         gcode += this->extrude_support(
                             // support_extrusion_role is erSupportMaterial, erSupportTransition, erSupportMaterialInterface or erMixed for all extrusion paths.
                             *instance_to_print.object_by_extruder.support, support_extrusion_role);
@@ -8591,6 +8655,7 @@ LayerResult GCode::process_layer(
                         m_need_change_layer_lift_z = true;
                     }
                     ExtrusionRole support_role = instance_to_print.object_by_extruder.support_extrusion_role;
+                    m_support_transition_with_interface = instance_to_print.object_by_extruder.support_transition_with_interface;
                     gcode += this->extrude_support(*instance_to_print.object_by_extruder.support, support_role);
                     // Make sure ironing is the last (Orca names this role erIroning, not erSupportIroning).
                     if (support_role == erMixed || support_role == erSupportMaterialInterface)
@@ -8900,7 +8965,8 @@ void GCode::append_full_config(const Print &print, std::string &str)
             (key == "prime_tower_tail_speed_factor" || key == "prime_tower_tail_slowdown_volume" ||
              key == "prime_tower_acceleration" || key.rfind("prime_tower_side_scrape", 0) == 0 ||
              key == "filament_idle_travel_cooling_enabled" || key == "initial_layer_infill_line_width" || key == "min_temperature_when_ec" ||
-             key == "travel_short_distance_acceleration" || key == "sync_auxiliary_fan_to_second_fan"))
+             key == "travel_short_distance_acceleration" || key == "sync_auxiliary_fan_to_second_fan" || key == "impact_strength_z" ||
+             key == "vertical_shell_speed" || key == "detect_floating_vertical_shell"))
             continue;
         if (!is_banned(key) && !cfg.option(key)->is_nil() && !is_empty_plugin_list(key)) {
             if (key == "wipe_tower_x" || key == "wipe_tower_y") {
@@ -9742,7 +9808,11 @@ std::string GCode::extrude_support(const ExtrusionEntityCollection &support_fill
         extrusions.reserve(support_fills.entities.size());
         for (const ExtrusionEntity* ee : support_fills.entities) {
             const auto role = ee->role();
-            if ((role == support_extrusion_role) || (support_extrusion_role == erMixed && role != erIroning)) {
+            if ((role == support_extrusion_role) || (support_extrusion_role == erMixed && role != erIroning) ||
+                // Bambu Studio (filter_by_extrusion_role): the transition layer belongs to the support base,
+                // unless it was generated for the nozzle of another interface filament.
+                (role == erSupportTransition && m_config.handle_hotend_as_extruder.value &&
+                 support_extrusion_role == (m_support_transition_with_interface ? erSupportMaterialInterface : erSupportMaterial))) {
                 extrusions.emplace_back(ee);
             }
         }
@@ -9965,7 +10035,7 @@ double GCode::extrusion_mm3_per_mm(const ExtrusionPath &path, bool on_first_laye
             _mm3_per_mm *= m_config.overhang_flow_ratio;
         } else if (path.role() == erInternalInfill) {
             _mm3_per_mm *= m_config.sparse_infill_flow_ratio;
-        } else if (path.role() == erSolidInfill) {
+        } else if (path.role() == erSolidInfill || path.role() == erFloatingVerticalShell) {
             _mm3_per_mm *= m_config.internal_solid_infill_flow_ratio;
         } else if (path.role() == erGapFill) {
             _mm3_per_mm *= m_config.gap_fill_flow_ratio;
@@ -10209,7 +10279,7 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
             m_config.bridge_acceleration.get_at(nozzle).get_abs_value(m_config.outer_wall_acceleration.get_at(nozzle)) : 0.;
         const double sparse_infill_acceleration = role == erInternalInfill ?
             m_config.sparse_infill_acceleration.get_at(nozzle).get_abs_value(m_config.default_acceleration.get_at(nozzle)) : 0.;
-        const double internal_solid_infill_acceleration = role == erSolidInfill ?
+        const double internal_solid_infill_acceleration = role == erSolidInfill || role == erFloatingVerticalShell ?
             m_config.internal_solid_infill_acceleration.get_at(nozzle).get_abs_value(m_config.default_acceleration.get_at(nozzle)) : 0.;
         double acceleration;
         if (path_on_first_layer && m_config.initial_layer_acceleration.get_at(nozzle) > 0) {
@@ -10319,6 +10389,12 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
             speed = FEATURE_SPEED(sparse_infill, _mm3_per_mm);
         } else if (path.role() == erSolidInfill) {
             speed = FEATURE_SPEED(internal_solid_infill, _mm3_per_mm);
+        } else if (path.role() == erFloatingVerticalShell) {
+            // Rack printers, as Bambu Studio 2.9.2: the stretches of a floating vertical shell that hang over sparse
+            // infill are laid at the bridge speed, the supported ones at the vertical shell speed.
+            speed = path.floating_vertical_shell ?
+                FEATURE_SPEED(bridge, _mm3_per_mm) :
+                m_config.vertical_shell_speed.get_at(nozzle).get_abs_value(NOZZLE_CONFIG(internal_solid_infill_speed));
         } else if (path.role() == erTopSolidInfill) {
             speed = FEATURE_SPEED(top_surface, _mm3_per_mm);
         } else if (path.role() == erIroning) {
@@ -10581,6 +10657,18 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
         }
     }
 
+    // Multi-diameter (Bambu Studio): a support layer thinner than the nozzle lays well is slowed down by its
+    // height over the default layer height of the nozzle, not below 10 mm/s.
+    if (is_support(path.role()) && m_print != nullptr && m_print->uses_multiple_nozzle_diameters()) {
+        const double nozzle = nozzle_diameter_for_filament(m_print->config(), m_writer.filament()->id() + 1);
+        if (path.height < adaptive_layer_height_range(nozzle).min_height - EPSILON) {
+            const double base_speed = path.role() == erSupportMaterial          ? NOZZLE_CONFIG(support_speed) :
+                                      path.role() == erSupportMaterialInterface ? NOZZLE_CONFIG(support_interface_speed) :
+                                                                                  NOZZLE_CONFIG(bridge_speed);
+            speed = std::min(speed, std::max(10., base_speed * path.height / (0.5 * nozzle)));
+        }
+    }
+
     double F = speed * 60;  // convert mm/sec to mm/min
     
     // Orca: Dynamic PA
@@ -10737,6 +10825,10 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
         comment = ";_EXTRUDE_SET_SPEED";
         if (is_external_perimeter(path.role()))
             comment += ";_EXTERNAL_PERIMETER";
+        // As Bambu Studio 2.9.2 ("; Slow Down Start/End"): the hanging stretches of a floating vertical shell keep
+        // their bridge speed, the layer cooling does not slow them down.
+        if (path.role() == erFloatingVerticalShell && path.floating_vertical_shell)
+            comment.clear();
     }
 
     // Change fan speed based on current extrusion role
@@ -10862,7 +10954,10 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
             }
             // BBS: use G1 if not enable arc fitting or has no arc fitting result or in spiral_mode mode or we are doing sloped extrusion
             // Attention: G2 and G3 is not supported in spiral_mode mode
-            if (m_config.enable_arc_fitting.value == ArcFittingMode::Disabled || path.polyline.fitting_result.empty() || m_config.spiral_mode || m_spiral_vase_layer || sloped != nullptr || path.z_contoured || this->should_disable_arc_fitting()) {
+            if ((m_config.enable_arc_fitting.value == ArcFittingMode::Disabled &&
+                 // Rack printers (Bambu Studio 2.9.2): support paths are always written with their arcs.
+                 !(m_config.handle_hotend_as_extruder.value && is_support(path.role()))) ||
+                path.polyline.fitting_result.empty() || m_config.spiral_mode || m_spiral_vase_layer || sloped != nullptr || path.z_contoured || this->should_disable_arc_fitting()) {
                 double path_length = 0.;
                 double total_length = sloped == nullptr ? 0. : path.polyline.length() * SCALING_FACTOR;
                 double saved_z      = m_writer.get_position().z();
@@ -11151,7 +11246,8 @@ std::string GCode::extrusion_role_to_string_for_parser(const ExtrusionRole & rol
         case erExternalPerimeter: return "ExternalPerimeter";
         case erOverhangPerimeter: return "OverhangPerimeter";
         case erInternalInfill: return "InternalInfill";
-        case erSolidInfill: return "SolidInfill";
+        case erSolidInfill:
+        case erFloatingVerticalShell: return "SolidInfill";
         case erTopSolidInfill: return "TopSolidInfill";
         case erBottomSurface: return "BottomSurface";
         case erBridgeInfill:
