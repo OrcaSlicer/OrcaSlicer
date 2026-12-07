@@ -2,7 +2,7 @@
  "commands": [
   {
    "completion": "immediate",
-   "description": "The commands the tool list does not show, each with what it does: the Design tab's (group Design, with the CAD feature on, each under its heading), the menu items that take no arguments (in their places' groups), and the operations plugins offer (group Plugins, `plugin.<plugin>.<name>`). The reply says how to read a command's manual and how to run one. `group` keeps one group's; one whose commands the tool list all shows gives none and a note. The Design tab's CAD commands (sketches, solid and surface features, bodies, measurements) follow by heading; `tool_list {group: \"Design\"}` says what each does and `tool_describe {tool}` gives one's manual. One whose schema has `silent` does what its menu item does when called with no arguments, unless `silent` is true. Document: `design_describe`, `design_import_step`, `design_import_mesh`, `design_set_variable`, `design_commit_to_plate`, `design_new`, `design_export_step`, `design_select`, `design_confirm_tool`, `design_cancel_tool`, `design_sheet_rule`. Sketch: `sketch_create`, `sketch_project`, `sketch_text`, `sketch_insert_svg`, `sketch_offset`, `sketch_trim`, `sketch_fillet`, `sketch_chamfer`, `sketch_mirror`, `sketch_dimension`, `sketch_constrain`, `sketch_toggle_construction`, `sketch_extend`, `sketch_delete`, `sketch_describe`, `sketch_validate`, `sketch_list_constraints`, `sketch_blend_curve`, `sketch_finish`, `sketch_cancel`, `sketch_edit`, `sketch_draw`, `sketch_select`, `sketch_repair`, `sketch_set_value`, `sketch_transform`, `sketch_pattern`, `sketch_delete_constraint`, `construct_curve_3d`, `sketch_name_dimension`, `sketch_split`, `sketch_set_grid_snap`, `sketch_show_dimension_names`. Solid: `solid_extrude`, `solid_revolve`, `solid_sweep`, `solid_loft`, `solid_thicken`, `solid_rib`, `solid_boolean`, `solid_hole`, `solid_thread`, `solid_shell`, `solid_split`, `solid_fillet`, `solid_chamfer`, `solid_draft`, `solid_pattern`, `solid_mirror`, `solid_align`, `solid_delete_face`, `solid_list_align_types`, `solid_sheet_base`, `solid_sheet_flange`, `solid_sheet_contour`, `solid_sheet_hem`, `solid_sheet_unfold`, `solid_sheet_refold`. Surface: `surface_extrude`, `surface_revolve`, `surface_loft`, `surface_patch`, `surface_offset`. Construct: `construct_plane`, `construct_axis`, `construct_coordinate_system`, `construct_helix`. Inspect: `design_measure`, `body_mass_properties`, `design_interference`, `body_describe`, `body_section`, `body_compare`, `body_print_check`, `design_show_dimensions`. Bodies: `body_transform`, `body_delete`, `body_set`, `body_place`. History: `feature_edit`, `feature_delete`, `feature_describe`, `feature_set_expression`, `feature_move`, `feature_suppress`, `feature_rename`, `feature_rollback`. Menu items, which take no arguments and do what their item of the right-click menu does: `design_rename_selected`, `design_zoom_to_selection`, `sketch_polygon_inscribed`, `sketch_polygon_circumscribed`, `sketch_constrain_selected`.",
+   "description": "The commands the tool list does not show, each with what it does: the Design tab's (group Design, with the CAD feature on, each under its heading), the menu items that take no arguments (in their places' groups), and the operations plugins offer (group Plugins, `plugin.<plugin>.<name>`). The reply says how to read a command's manual and how to run one. `group` keeps one group's; one whose commands the tool list all shows gives none and a note. The Design tab's CAD commands (sketches, solid and surface features, bodies, measurements) follow by heading; `tool_list {group: \"Design\"}` says what each does and `tool_describe {tool}` gives one's manual. One whose schema has `silent` does what its menu item does when called with no arguments, unless `silent` is true. Document: `design_describe`, `design_import_step`, `design_import_mesh`, `design_set_variable`, `design_commit_to_plate`, `design_new`, `design_export_step`, `design_select`, `design_confirm_tool`, `design_cancel_tool`, `design_sheet_rule`. Sketch: `sketch_create`, `sketch_project`, `sketch_text`, `sketch_insert_svg`, `sketch_offset`, `sketch_trim`, `sketch_fillet`, `sketch_chamfer`, `sketch_mirror`, `sketch_dimension`, `sketch_constrain`, `sketch_toggle_construction`, `sketch_extend`, `sketch_delete`, `sketch_describe`, `sketch_validate`, `sketch_list_constraints`, `sketch_blend_curve`, `sketch_finish`, `sketch_cancel`, `sketch_edit`, `sketch_draw`, `sketch_select`, `sketch_repair`, `sketch_set_value`, `sketch_transform`, `sketch_pattern`, `sketch_delete_constraint`, `sketch_name_dimension`, `sketch_split`, `sketch_set_grid_snap`, `sketch_show_dimension_names`. Solid: `solid_extrude`, `solid_revolve`, `solid_sweep`, `solid_loft`, `solid_thicken`, `solid_rib`, `solid_boolean`, `solid_hole`, `solid_thread`, `solid_shell`, `solid_split`, `solid_fillet`, `solid_chamfer`, `solid_draft`, `solid_pattern`, `solid_mirror`, `solid_align`, `solid_delete_face`, `solid_list_align_types`, `solid_sheet_base`, `solid_sheet_flange`, `solid_sheet_contour`, `solid_sheet_hem`, `solid_sheet_unfold`, `solid_sheet_refold`. Surface: `surface_extrude`, `surface_revolve`, `surface_loft`, `surface_patch`, `surface_offset`. Construct: `construct_plane`, `construct_axis`, `construct_coordinate_system`, `construct_helix`, `construct_curve_3d`. Inspect: `design_measure`, `body_mass_properties`, `design_interference`, `body_describe`, `body_section`, `body_compare`, `body_print_check`, `design_show_dimensions`. Bodies: `body_transform`, `body_delete`, `body_set`, `body_place`. History: `feature_edit`, `feature_delete`, `feature_describe`, `feature_set_expression`, `feature_move`, `feature_suppress`, `feature_rename`. Menu items, which take no arguments and do what their item of the right-click menu does: `design_rename_selected`, `design_zoom_to_selection`, `sketch_polygon_inscribed`, `sketch_polygon_circumscribed`, `sketch_constrain_selected`.",
    "destructive": false,
    "group": "Tools and actions",
    "guard": "inspect",
@@ -8412,7 +8412,7 @@
   },
   {
    "completion": "immediate",
-   "description": "The Design document: features, variables with their values, bodies, undo_depth / redo_depth and generation. A feature's bound lists the fields an expression drives; a body gives bbox, where the model has it, source_feature, visible, color, moved, and placement: where the body stands for Commit to Plate and Export STEP (body_place, the Move gizmo, Place on Face), null where the model has it, else three rows of four numbers, the rotation and the translation in mm, in the world frame. commit_mode is the Commit button's mode, assembly or bodies, which design_commit_to_plate uses when given none. selection is what the right-click menu would be built for: its kind, the selection_kind a tool's opening reply gives, and its id (none, face_planar, body_solid, sk_line and the like). picked_plane is the reference plane picked in the view (XY, XZ, YZ), which the next Sketch opens on, and feature_row the selected row of the Feature list, a feature index; each is null when there is none. rollback_index is where the history bar stands (feature_rollback): the last feature built, or -1 for the whole history.",
+   "description": "The Design document: features, variables with their values, bodies, undo_depth / redo_depth and generation. A feature's bound lists the fields an expression drives; a body gives bbox, where the model has it, source_feature, visible, color, moved, and placement: where the body stands for Commit to Plate and Export STEP (body_place, the Move gizmo, Place on Face), null where the model has it, else three rows of four numbers, the rotation and the translation in mm, in the world frame. commit_mode is the Commit button's mode, assembly or bodies, which design_commit_to_plate uses when given none. selection is what the right-click menu would be built for: its kind, the selection_kind a tool's opening reply gives, and its id (none, face_planar, body_solid, sk_line and the like). picked_plane is the reference plane picked in the view (XY, XZ, YZ), which the next Sketch opens on, and feature_row the selected row of the Feature list, a feature index; each is null when there is none. feature_warnings, present when a feature lost a face, edge or plane it was built on, lists {feature, reason}.",
    "destructive": false,
    "examples": [
     {
@@ -13123,74 +13123,6 @@
   },
   {
    "completion": "immediate",
-   "description": "A 3D curve through points in space: a polyline or a spline, for solid_sweep to follow. Points are world coordinates, as body_describe and body_mass_properties report them; the modeling origin is not added. It makes no body. One undo step. Reply: feature_index, bodies.",
-   "destructive": false,
-   "examples": [
-    {
-     "calls": [
-      {
-       "args": {
-        "points": [
-         [
-          0,
-          0,
-          0
-         ],
-         [
-          0,
-          0,
-          30
-         ]
-        ]
-       },
-       "tool": "construct_curve_3d"
-      }
-     ],
-     "title": "A straight path 30 mm up"
-    }
-   ],
-   "group": "Design",
-   "guard": "mutate",
-   "has_own_action": false,
-   "heading": "Sketch",
-   "idempotent": false,
-   "input_schema": {
-    "additionalProperties": false,
-    "properties": {
-     "closed": {
-      "default": false,
-      "description": "join the last point to the first",
-      "type": "boolean"
-     },
-     "generation": {
-      "description": "The generation (design_describe, body_describe) the face and edge ids this call passes were read at. Ids expire when a feature rebuilds the model, and a stale id still names a real face or edge: with the generation, a call whose ids were read before the model changed is refused.",
-      "minimum": 0,
-      "type": "integer"
-     },
-     "points": {
-      "description": "two or more [x, y, z], mm, in order",
-      "type": "array"
-     },
-     "smooth": {
-      "default": false,
-      "description": "a spline through the points, not straight segments",
-      "type": "boolean"
-     }
-    },
-    "required": [
-     "points"
-    ],
-    "type": "object"
-   },
-   "key": "construct_curve_3d",
-   "listed": false,
-   "open_world": false,
-   "operations": [],
-   "read_only": false,
-   "title": "3D Sketch"
-  },
-  {
-   "completion": "immediate",
    "description": "Name a committed sketch's dimension, so feature_set_expression can bind it as dim:<name>. index is the constraint's, from sketch_list_constraints {sketch}, which then reports the name and any bound expr. A name is letters, digits and _, not only digits, and unique on the sketch; \"\" removes it. One undo step. Reply: sketch, index, name.",
    "destructive": false,
    "examples": [
@@ -13398,7 +13330,7 @@
    "guard": "mutate",
    "has_own_action": false,
    "heading": "Sketch",
-   "idempotent": true,
+   "idempotent": false,
    "input_schema": {
     "additionalProperties": false,
     "properties": {
@@ -13430,7 +13362,7 @@
    "listed": false,
    "open_world": false,
    "operations": [],
-   "read_only": true,
+   "read_only": false,
    "title": "Sketch grid snap"
   },
   {
@@ -13460,7 +13392,7 @@
    "guard": "mutate",
    "has_own_action": false,
    "heading": "Sketch",
-   "idempotent": true,
+   "idempotent": false,
    "input_schema": {
     "additionalProperties": false,
     "properties": {
@@ -13481,7 +13413,7 @@
    "listed": false,
    "open_world": false,
    "operations": [],
-   "read_only": true,
+   "read_only": false,
    "title": "Sketch dimension names"
   },
   {
@@ -18456,6 +18388,74 @@
   },
   {
    "completion": "immediate",
+   "description": "A 3D curve through points in space: a polyline or a spline, for solid_sweep to follow. Points are relative to the modeling origin (design_describe), as every coordinate of a command is, so a replay builds the same part on another printer. It makes no body. One undo step. Reply: feature_index, bodies.",
+   "destructive": false,
+   "examples": [
+    {
+     "calls": [
+      {
+       "args": {
+        "points": [
+         [
+          0,
+          0,
+          0
+         ],
+         [
+          0,
+          0,
+          30
+         ]
+        ]
+       },
+       "tool": "construct_curve_3d"
+      }
+     ],
+     "title": "A straight path 30 mm up"
+    }
+   ],
+   "group": "Design",
+   "guard": "mutate",
+   "has_own_action": false,
+   "heading": "Construct",
+   "idempotent": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+     "closed": {
+      "default": false,
+      "description": "join the last point to the first",
+      "type": "boolean"
+     },
+     "generation": {
+      "description": "The generation (design_describe, body_describe) the face and edge ids this call passes were read at. Ids expire when a feature rebuilds the model, and a stale id still names a real face or edge: with the generation, a call whose ids were read before the model changed is refused.",
+      "minimum": 0,
+      "type": "integer"
+     },
+     "points": {
+      "description": "two or more [x, y, z], mm, in order",
+      "type": "array"
+     },
+     "smooth": {
+      "default": false,
+      "description": "a spline through the points, not straight segments",
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "points"
+    ],
+    "type": "object"
+   },
+   "key": "construct_curve_3d",
+   "listed": false,
+   "open_world": false,
+   "operations": [],
+   "read_only": false,
+   "title": "3D Curve"
+  },
+  {
+   "completion": "immediate",
    "description": "Measure two refs, on one body or two: distance, closest points, angle and the gap between parallel faces. distance is between their representative points (a face's centroid, an edge's middle, an axis's middle); min_distance comes with closest_a and closest_b; angle_deg when both have a direction; parallel_gap across two parallel planar faces.",
    "destructive": false,
    "examples": [
@@ -19148,7 +19148,7 @@
   },
   {
    "completion": "immediate",
-   "description": "How a body would print: height, footprint, bed contact, overhang area and the largest overhang levels. Measured on the display mesh, with Z up; the model is not changed. A face leaning more than overhang_angle from vertical overhangs; a flat face at the lowest z is bed contact instead. rotate tries an orientation first. overhang_levels lists up to six, largest first, z above the lowest point and min/max in world x, y. Reply: body, height_mm, footprint_mm, bed_contact_mm2, overhang_mm2, overhang_pct, overhang_angle, overhang_levels, solids, warnings.",
+   "description": "How a body would print: height, footprint, bed contact, overhang area and the largest overhang levels. Measured on the display mesh where the body is placed (body_place), with Z up; the model is not changed. A face leaning more than overhang_angle from vertical overhangs; a flat face at the lowest z is bed contact instead. rotate tries an orientation first. overhang_levels lists up to six, largest first, z above the lowest point and min/max in world x, y. Reply: body, height_mm, footprint_mm, bed_contact_mm2, overhang_mm2, overhang_pct, overhang_angle, overhang_levels, solids, warnings.",
    "destructive": false,
    "examples": [
     {
@@ -19190,7 +19190,7 @@
      },
      "overhang_angle": {
       "default": 45,
-      "description": "from vertical, below 90 (deg)",
+      "description": "from vertical (deg)",
       "exclusiveMinimum": 0,
       "maximum": 90,
       "type": "number"
@@ -19248,7 +19248,7 @@
    "guard": "mutate",
    "has_own_action": false,
    "heading": "Inspect",
-   "idempotent": true,
+   "idempotent": false,
    "input_schema": {
     "additionalProperties": false,
     "properties": {
@@ -19269,7 +19269,7 @@
    "listed": false,
    "open_world": false,
    "operations": [],
-   "read_only": true,
+   "read_only": false,
    "title": "Show dimensions"
   },
   {
@@ -20431,68 +20431,6 @@
    "operations": [],
    "read_only": false,
    "title": "Feature rename"
-  },
-  {
-   "completion": "immediate",
-   "description": "Move the history bar: features after it stay listed but are not built, as dragging the bar in the Feature tree. index keeps features 0 to index; -1, or the last feature's index, builds the whole history. design_describe reports it as rollback_index. One undo step, none when the bar is already there; undo puts the bar back. Reply: rollback_index, changed, bodies.",
-   "destructive": false,
-   "examples": [
-    {
-     "calls": [
-      {
-       "args": {
-        "distance": 5,
-        "height": 20,
-        "width": 20
-       },
-       "tool": "solid_extrude"
-      },
-      {
-       "args": {
-        "index": 0
-       },
-       "tool": "feature_rollback"
-      },
-      {
-       "args": {
-        "index": -1
-       },
-       "tool": "feature_rollback"
-      }
-     ],
-     "title": "A plate rolled back to its sketch-less start and forward again"
-    }
-   ],
-   "group": "Design",
-   "guard": "mutate",
-   "has_own_action": false,
-   "heading": "History",
-   "idempotent": false,
-   "input_schema": {
-    "additionalProperties": false,
-    "properties": {
-     "generation": {
-      "description": "The generation (design_describe, body_describe) the face and edge ids this call passes were read at. Ids expire when a feature rebuilds the model, and a stale id still names a real face or edge: with the generation, a call whose ids were read before the model changed is refused.",
-      "minimum": 0,
-      "type": "integer"
-     },
-     "index": {
-      "description": "the last feature built (design_describe), or -1",
-      "minimum": -1,
-      "type": "integer"
-     }
-    },
-    "required": [
-     "index"
-    ],
-    "type": "object"
-   },
-   "key": "feature_rollback",
-   "listed": false,
-   "open_world": false,
-   "operations": [],
-   "read_only": false,
-   "title": "Feature rollback"
   },
   {
    "completion": "immediate",
