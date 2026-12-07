@@ -33,7 +33,7 @@ namespace ribbon_detail {
 struct Place { const char* verb; int tab; const char* group; };
 // tab: 0 Solid, 1 Surface, 3 Tools (2 = Sketch is derived from the sketch-mode verbs).
 static const Place kPlace[] = {
-    {"sketch_create", 0, L("Sketch")},  {"sketch_curve_3d", 0, L("Sketch")},
+    {"sketch_create", 0, L("Sketch")},  {"construct_curve_3d", 0, L("Sketch")},
     {"solid_extrude", 0, L("Add material")}, {"solid_revolve", 0, L("Add material")}, {"solid_sweep", 0, L("Add material")}, {"solid_loft", 0, L("Add material")},
     {"solid_rib", 0, L("Rib / Thicken")}, {"solid_thicken", 0, L("Rib / Thicken")},
     {"solid_boolean", 0, L("Combine")}, {"bool_subtract", 0, L("Combine")}, {"bool_intersect", 0, L("Combine")},

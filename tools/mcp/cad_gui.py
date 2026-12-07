@@ -37,7 +37,7 @@ CANVAS = {"name": "OrcaSceneCanvas"}
 IMGUI_NAMES = {"Fix point (anchor in place)": "Fix point", "Commit to Plate — send the solid to Prepare": "Commit to Plate"}
 # Commands of PR A that the interface gave a menu item (the Design table's entry): a call to one with no arguments opens its
 # card now, where it ran the command, and was refused for what it lacks, when it had none.
-HAD_NO_MENU_ITEM = {"sketch_split", "sketch_curve_3d", "design_sheet_rule", "design_show_dimensions",
+HAD_NO_MENU_ITEM = {"sketch_split", "construct_curve_3d", "design_sheet_rule", "design_show_dimensions",
                     "sketch_show_dimension_names", "sketch_set_grid_snap", "solid_sheet_base", "solid_sheet_flange",
                     "solid_sheet_contour", "solid_sheet_hem", "solid_sheet_unfold", "solid_sheet_refold"}
 NEW_DESIGN = "New Design — clear the feature tree"
