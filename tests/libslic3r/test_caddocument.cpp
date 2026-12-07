@@ -12093,3 +12093,58 @@ TEST_CASE("face and edge ids are followed on the body a feature is re-pointed to
         CHECK_THAT(review_vol(doc, 1), WithinRel(c, 1e-9));
     }
 }
+
+TEST_CASE("a feature past the rollback bar still follows its edge after an insert at the bar", "[CadDocument][naming]")
+{
+    using Catch::Matchers::WithinRel;
+    const Vec3d corner(5, 5, 5);   // the vertical edge the chamfer takes
+    for (const Vec3d& at : {Vec3d(-5, -5, 5), Vec3d(5, -5, 5), Vec3d(-5, 5, 5), Vec3d(-5, 0, 0), Vec3d(0, -5, 0), Vec3d(-5, 0, 10), Vec3d(0, -5, 10)}) {
+        INFO("fillet at " << at.x() << " " << at.y() << " " << at.z());
+        // built in order: chamfer, then the fillet on that edge
+        CadDocument ref;
+        review_box(ref, 0, 10);
+        REQUIRE(ref.recompute());
+        ref.add_chamfer(3.0, review_edge(ref.bodies[0].shape, corner), "Chamfer");
+        REQUIRE(ref.recompute());
+        ref.add_fillet(2.0, review_edge(ref.bodies[0].shape, at), "Fillet");
+        REQUIRE(ref.recompute());
+
+        CadDocument doc;
+        const int box = review_box(doc, 0, 10);
+        REQUIRE(doc.recompute());
+        const int on_corner = review_edge(doc.bodies[0].shape, corner);
+        doc.add_fillet(2.0, review_edge(doc.bodies[0].shape, at), "Fillet");
+        REQUIRE(doc.recompute());
+        REQUIRE(doc.set_rollback(box));
+        REQUIRE(doc.recompute());
+        doc.checkpoint();
+        doc.add_chamfer(3.0, on_corner, "Chamfer");
+        REQUIRE(doc.recompute());
+        REQUIRE(doc.set_rollback(int(doc.features.size()) - 1));
+        REQUIRE(doc.recompute());
+        CHECK_THAT(review_vol(doc, 0), WithinRel(review_vol(ref, 0), 1e-6));
+    }
+}
+
+TEST_CASE("a datum plane on a face stays on it across a rollback and back", "[CadDocument][naming]")
+{
+    // Six faces before the fillet, seven after: each face of the finished body in turn, then roll back and forward.
+    for (int face = 0; face < 7; ++face) {
+        INFO("plane on face " << face);
+        CadDocument doc;
+        const int box = review_box(doc, 0, 10);
+        doc.add_fillet(2.0, 0, "Fillet");
+        REQUIRE(doc.recompute());
+        if (BRepAdaptor_Surface(GeometryEngine::face_by_index(doc.bodies[0].shape, face)).GetType() != GeomAbs_Plane) continue;
+        const int pl                     = doc.add_plane(0, 0, 0, 0, "On face");
+        doc.features[pl].plane_type      = PlaneType::Coincident;
+        doc.features[pl].plane_face_body = 0;
+        doc.features[pl].plane_face      = face;
+        REQUIRE(doc.recompute());
+        REQUIRE(doc.set_rollback(box));
+        REQUIRE(doc.recompute());
+        REQUIRE(doc.set_rollback(int(doc.features.size()) - 1));
+        REQUIRE(doc.recompute());
+        CHECK(doc.features[pl].plane_face == face);
+    }
+}

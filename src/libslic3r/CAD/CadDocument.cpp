@@ -2758,6 +2758,22 @@ int CadDocument::paste_features(const std::vector<std::pair<int, CadFeature>>& i
     return first;
 }
 
+static uint64_t fnv_chain(uint64_t h, const void* data, size_t n)
+{
+    const unsigned char* p = static_cast<const unsigned char*>(data);
+    for (size_t i = 0; i < n; ++i) { h ^= p[i]; h *= 1099511628211ull; }
+    return h;
+}
+
+// A feature's own bytes, under which m_seen_by_feature records what it saw.
+static uint64_t feature_key(const CadFeature& f)
+{
+    std::ostringstream o;
+    { cereal::BinaryOutputArchive a(o); cad_save_feature(a, f); }
+    const std::string s = o.str();
+    return fnv_chain(1469598103934665603ull, s.data(), s.size());
+}
+
 int CadDocument::append_feature(const CadFeature& f0)
 {
     CadFeature f = f0;
@@ -2771,10 +2787,17 @@ int CadDocument::append_feature(const CadFeature& f0)
             pos = bar + 1;
             // Later features keep their body and datum-plane references by identity, as in a move: the new feature may add
             // a body or a plane ahead of them, which would otherwise shift every index they hold by one.
+            std::vector<uint64_t> keys;
+            for (int i = pos; i < int(features.size()); ++i) keys.push_back(feature_key(features[size_t(i)]));
             stage_history_change(features, [&](int i) { return i >= pos ? i + 1 : i; }, [&](int i) { return features[size_t(i)].enabled; },
                                  f.type == CadFeatureType::Plane && f.enabled ? pos : -1);
             for (CadFeature& g : features)
                 for_each_feature_ref(g, [&](int& ref) { if (ref >= pos) ++ref; });
+            for (int i = pos; i < int(features.size()); ++i)
+                if (auto node = m_seen_by_feature.extract(keys[size_t(i - pos)])) {
+                    node.key() = feature_key(features[size_t(i)]);
+                    m_seen_by_feature.insert(std::move(node));
+                }
             if (error_feature >= pos) ++error_feature;
             features.insert(features.begin() + pos, f);
             rollback_index = pos;
@@ -5308,12 +5331,6 @@ struct CadDocument::ReplayCache {
     }
 };
 
-static uint64_t fnv_chain(uint64_t h, const void* data, size_t n)
-{
-    const unsigned char* p = static_cast<const unsigned char*>(data);
-    for (size_t i = 0; i < n; ++i) { h ^= p[i]; h *= 1099511628211ull; }
-    return h;
-}
 
 // Features that never touch the body list: replayed every time (cheap) but not worth a cache entry.
 static bool replay_is_trivial(const CadFeature& f)
@@ -5431,9 +5448,7 @@ bool CadDocument::recompute()
         std::map<uint64_t, std::vector<CadBody>> seen_now;
         auto own_hash = [&prof](const CadFeature& f) {
             const auto th = Prof::clock::now();
-            std::ostringstream o; { cereal::BinaryOutputArchive a(o); cad_save_feature(a, f); }
-            const std::string s = o.str();
-            const uint64_t h = fnv_chain(1469598103934665603ull, s.data(), s.size());
+            const uint64_t h = feature_key(f);
             prof.hash_ms += Prof::since(th);
             return h;
         };
@@ -5604,7 +5619,11 @@ bool CadDocument::recompute()
             m_replay_cache->put(fp, std::move(e));
             note();
         }
-        if (incremental) m_seen_by_feature = std::move(seen_now);
+        if (incremental) {
+            // Rolled back, the features past the bar were not replayed: they keep what they saw, to follow it later.
+            if (rollback_index >= 0) seen_now.merge(m_seen_by_feature);
+            m_seen_by_feature = std::move(seen_now);
+        }
         prof.loop_ms = Prof::since(t_loop);
     } catch (const std::exception& e) {
         error_feature = int(replaying);
@@ -5657,16 +5676,17 @@ bool CadDocument::recompute()
     }
     // Datum planes, axes and coordinate systems name faces and edges of the FINISHED body list: follow them from the list
     // the last rebuild made to this one, before the old one is gone.
-    if (remap_refs && rollback_index < 0 && !bodies.empty()) {
+    if (remap_refs && rollback_index < 0 && !m_whole_bodies.empty()) {
         for (int fi = 0; fi < int(features.size()); ++fi) {
             CadFeature& f = features[fi];
             if (!f.enabled || (f.type != CadFeatureType::Plane && f.type != CadFeatureType::Axis && f.type != CadFeatureType::CoordSys)) continue;
-            const int lost = remap_feature_refs(f, bodies, built, -1);
+            const int lost = remap_feature_refs(f, m_whole_bodies, built, -1);
             if (lost > 0)
                 feature_warnings.emplace_back(fi, _u8L("Some face/edge references could not be followed through the edit and may point elsewhere"));
         }
     }
     bodies = std::move(built);
+    if (rollback_index < 0) m_whole_bodies = bodies;
     // Datum references index the FINISHED body list; settle them against it, and close every
     // pending re-point now that both kinds have been through settle_body_refs.
     try {
