@@ -3045,6 +3045,7 @@ void DesignSketchTool::cancel_dimension_value()
 // label whichever constraint slid into the slot. A constraint that went away takes its label with it.
 void DesignSketchTool::remap_dim_labels(const std::vector<int>& remap)
 {
+    remap_dim_exprs(remap);   // the formulas and names given to dimensions are keyed the same way
     if (m_dim_labels.empty()) return;
     std::map<int, std::pair<std::string, double>> moved;
     for (auto& [k, label] : m_dim_labels)
