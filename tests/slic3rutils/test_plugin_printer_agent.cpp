@@ -6,11 +6,15 @@
 #include <slic3r/plugin/PythonPluginBridge.hpp>
 #include <slic3r/plugin/PythonPluginInterface.hpp>
 #include <slic3r/Utils/IPrinterAgent.hpp>
+#include <slic3r/GUI/Jobs/PrinterAgentHandoffJob.hpp>
 
 #include <pybind11/embed.h>
 #include <pybind11/pybind11.h>
 
+#include <atomic>
 #include <chrono>
+#include <functional>
+#include <future>
 #include <memory>
 #include <string>
 #include <thread>
@@ -260,4 +264,101 @@ TEST_CASE("A printer agent's disconnect_printer still answers while the app clos
         result = agent->disconnect_printer();
     }
     CHECK(result == 5);
+}
+
+namespace {
+
+struct HandoffCtl : GUI::Job::Ctl
+{
+    std::atomic<bool> canceled{false};
+
+    void update_status(int, const std::string&) override {}
+    bool was_canceled() const override { return canceled; }
+    void clear_percent() override {}
+    void show_error_info(const std::string&, int, const std::string&, const std::string&) override {}
+    std::future<void> call_on_main_thread(std::function<void()> fn) override
+    {
+        fn();
+        std::promise<void> done;
+        done.set_value();
+        return done.get_future();
+    }
+};
+
+constexpr std::chrono::milliseconds TEST_CANCEL_GRACE{200};
+
+int run_print_handoff(const Agent&                              agent,
+                      HandoffCtl&                               ctl,
+                      const std::shared_ptr<std::atomic<bool>>& call_running = std::make_shared<std::atomic<bool>>(true))
+{
+    GUI::PrinterAgentHandoffJob job(GUI::PrinterAgentHandoffJob::Action::print, PrintParams{}, agent.agent, call_running,
+                                    TEST_CANCEL_GRACE);
+    py::gil_scoped_release nogil;
+    job.process(ctl);
+    return job.result();
+}
+
+} // namespace
+
+TEST_CASE("A print handoff returns what the agent returns", "[PluginPrinterAgent][Python]")
+{
+    ScopedPluginManager plugin_system;
+    if (!plugin_system.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+    py::gil_scoped_acquire gil;
+
+    HandoffCtl ctl;
+    SECTION("submitted") {
+        auto agent = make_agent("    def start_local_print(self, params, update_fn, cancel_fn): return 0\n");
+        CHECK(run_print_handoff(agent, ctl) == 0);
+    }
+    SECTION("closed by the user") {
+        auto agent = make_agent("    def start_local_print(self, params, update_fn, cancel_fn): return -18\n");
+        CHECK(run_print_handoff(agent, ctl) == BAMBU_NETWORK_ERR_CANCELED);
+    }
+    SECTION("raised") {
+        auto agent = make_agent("    def start_local_print(self, params, update_fn, cancel_fn): raise RuntimeError('boom')\n");
+        CHECK(run_print_handoff(agent, ctl) == -1);
+    }
+    SECTION("canceled by the host") {
+        auto agent = make_agent("    def start_local_print(self, params, update_fn, cancel_fn):\n"
+                                "        while not cancel_fn(): __import__('time').sleep(0.01)\n"
+                                "        return -18\n");
+        ctl.canceled = true;
+        CHECK(run_print_handoff(agent, ctl) == BAMBU_NETWORK_ERR_CANCELED);
+    }
+}
+
+TEST_CASE("A canceled print handoff is not waited for past its grace period", "[PluginPrinterAgent][Python]")
+{
+    ScopedPluginManager plugin_system;
+    if (!plugin_system.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+    py::gil_scoped_acquire gil;
+
+    auto agent = make_agent("    release = __import__('threading').Event()\n"
+                            "    def start_local_print(self, params, update_fn, cancel_fn):\n"
+                            "        type(self).release.wait()\n"
+                            "        return 0\n");
+    REQUIRE(agent.agent);
+    const auto capability = std::dynamic_pointer_cast<PluginCapabilityInterface>(agent.agent);
+    REQUIRE(capability);
+
+    HandoffCtl ctl;
+    ctl.canceled            = true;
+    const auto call_running = std::make_shared<std::atomic<bool>>(true);
+    const auto start        = std::chrono::steady_clock::now();
+    CHECK(run_print_handoff(agent, ctl, call_running) == BAMBU_NETWORK_ERR_CANCELED);
+    CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds(2));
+    // The agent has not returned, so a second handoff must not start yet.
+    CHECK(call_running->load());
+
+    agent.instance.attr("release").attr("set")();
+    {
+        py::gil_scoped_release nogil;
+        for (int i = 0; i < 500 && (capability->ref_count() > 0 || call_running->load()); ++i)
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    CHECK(capability->ref_count() == 0);
+    CHECK_FALSE(call_running->load());
 }

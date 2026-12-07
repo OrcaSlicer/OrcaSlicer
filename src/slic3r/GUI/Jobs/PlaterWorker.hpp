@@ -141,8 +141,9 @@ public:
         , m_plater{plater}
         // Ensure that messages from the worker thread to the UI thread are
         // processed continuously.
-        , on_idle_evt(plater, wxEVT_IDLE, [this](wxIdleEvent&) { process_events(); })
-        , on_paint_evt(plater, wxEVT_PAINT, [this](wxPaintEvent&) { process_events(); })
+        // Skip() lets every other worker bound to the same window see the event too.
+        , on_idle_evt(plater, wxEVT_IDLE, [this](wxIdleEvent& evt) { process_events(); evt.Skip(); })
+        , on_paint_evt(plater, wxEVT_PAINT, [this](wxPaintEvent& evt) { process_events(); evt.Skip(); })
     {
     }
 

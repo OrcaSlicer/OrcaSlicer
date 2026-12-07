@@ -213,12 +213,32 @@ An agent returns `DialogMode::takeover` (Python: `orca.printer_agent.DialogMode.
 shows its own window, for example to pick a printer on a print-farm server. Print plate and Print all
 then skip `SelectMachineDialog` when `print_dialog_mode()` is takeover, and Send and Send all skip
 `SendToPrinterDialog` when `send_dialog_mode()` is takeover. The plater exports the plate `.gcode.3mf` the same way the dialogs do and queues
-`PrinterAgentHandoffJob` on the plater worker, which calls `start_local_print` (Print) or
+`PrinterAgentHandoffJob`, which calls `start_local_print` (Print) or
 `start_send_gcode_to_sdcard` (Send) once, with `connection_type` `"lan"`, a 1-based `plate_index`
 (0 for all plates), the selected machine's `dev_id` if there is one, and no AMS mapping. There is no
 LAN pre-flight, storage check, or switch to the Device tab, because the agent owns those decisions.
-Progress reported through `update_fn` drives the plater's progress notification, and its cancel
-button reaches the agent through `cancel_fn`.
+While the call runs, the plater shows a notification with a Cancel link that reaches the agent
+through `cancel_fn`. The agent shows its own progress, so OrcaSlicer ignores `update_fn`.
+
+The takeover call blocks until the agent's window is done, and its return value is the outcome:
+
+| Outcome                               | Agent                                                     | OrcaSlicer            |
+|---------------------------------------|-----------------------------------------------------------|-----------------------|
+| The user submits the job              | Returns `0`                                               | Nothing more          |
+| The user cancels or closes the window | Returns `BAMBU_NETWORK_ERR_CANCELED` (-18)                | Nothing more          |
+| `cancel_fn()` returns true            | Closes its window, returns `BAMBU_NETWORK_ERR_CANCELED`   | Nothing more          |
+| The agent fails                       | Returns another negative code, or raises                  | Shows an error dialog |
+
+OrcaSlicer does not trust the agent to keep this contract:
+
+- The job runs on its own worker, not the plater worker, so an agent that never returns does not
+  block arrange, undo, or slicing.
+- Only one takeover call runs at a time, until the agent returns. Print or Send while one runs
+  shows a message and does nothing.
+- After the user cancels, the agent has `PrinterAgentHandoffJob::CANCEL_GRACE` (5 s) to return.
+  After that the job ends as canceled and logs a warning. The agent's call keeps running on a
+  detached thread, because OrcaSlicer cannot stop a Python call safely. Until that call returns,
+  a new takeover is refused, so an agent that never returns blocks takeovers until a restart.
 
 ## Camera playback boundary
 

@@ -7478,6 +7478,8 @@ struct Plater::priv
     // UIThreadWorker can be used as a replacement for BoostThreadWorker if
     // no additional worker threads are desired (useful for debugging or profiling)
     PlaterWorker<BoostThreadWorker> m_worker;
+    // Printer agent takeovers wait on the agent's own window, so they must not hold up m_worker.
+    PlaterWorker<BoostThreadWorker> m_agent_handoff_worker;
     // Built on the first import, never prebuilt.
     Lazy<SLAImportDialog>           m_sla_import_dlg{ "sla_import_dialog", -1, [this] { return new SLAImportDialog{ q }; } };
 
@@ -7872,6 +7874,7 @@ struct Plater::priv
     void open_machine_select_dialog(int plate_idx, PrintFromType print_type = PrintFromType::FROM_NORMAL);
     // False when the live printer agent leaves printer selection to Orca's dialogs.
     bool hand_off_to_printer_agent(int plate_idx, PrinterAgentHandoffJob::Action action);
+    void show_agent_handoff_notification();
     void on_action_print_all(SimpleEvent&);
     void on_action_export_gcode(SimpleEvent&);
     void on_action_send_gcode(SimpleEvent&);
@@ -8089,6 +8092,7 @@ Plater::priv::priv(Plater *q, MainFrame *main_frame)
     , sidebar(new Sidebar(q))
     , notification_manager(std::make_unique<NotificationManager>(q))
     , m_worker{q, std::make_unique<NotificationProgressIndicator>(notification_manager.get()), "ui_worker"}
+    , m_agent_handoff_worker{q, nullptr, "agent_handoff_worker"}
     , m_job_prepare_state(Job::JobPrepareState::PREPARE_STATE_DEFAULT)
     , delayed_scene_refresh(false)
     , collapse_toolbar(GLToolbar::Normal, "Collapse")
@@ -14513,6 +14517,12 @@ bool Plater::priv::hand_off_to_printer_agent(int plate_idx, PrinterAgentHandoffJ
     if (mode != DialogMode::takeover)
         return false;
 
+    // The worker is busy until the last job's finalize has run, which can be after the agent returns.
+    if (*PrinterAgentHandoffJob::app_call_running() || !m_agent_handoff_worker.is_idle()) {
+        show_info(q, _L("A print job is already in progress."));
+        return true;
+    }
+
     PartPlate* plate = partplate_list.get_curr_plate();
     const bool use_exported_file = q->using_exported_file();
     if (!use_exported_file && (!plate->is_valid_gcode_file() || q->send_gcode(plate_idx) < 0)) {
@@ -14541,8 +14551,22 @@ bool Plater::priv::hand_off_to_printer_agent(int plate_idx, PrinterAgentHandoffJ
     params.task_bed_leveling = true;
     params.task_layer_inspect = true;
 
-    queue_job(m_worker, std::make_unique<PrinterAgentHandoffJob>(action, std::move(params)));
+    const auto& call_running = PrinterAgentHandoffJob::app_call_running();
+    *call_running            = true;
+    queue_job(m_agent_handoff_worker,
+              std::make_unique<PrinterAgentHandoffJob>(action, std::move(params), agent->get_printer_agent(), call_running));
+    show_agent_handoff_notification();
     return true;
+}
+
+void Plater::priv::show_agent_handoff_notification()
+{
+    notification_manager->push_notification(NotificationType::PrinterAgentHandoff, NotificationManager::NotificationLevel::WarningNotificationLevel,
+                                            _u8L("Waiting for the printer agent to finish the print job."), _u8L("Cancel"),
+                                            [this](wxEvtHandler*) {
+                                                m_agent_handoff_worker.cancel();
+                                                return true;
+                                            });
 }
 
 void Plater::priv::on_action_send_to_multi_machine(SimpleEvent&)
@@ -16874,6 +16898,9 @@ int Plater::new_project(Ops::Prompts prompts, bool silent, const wxString& proje
     up_to_date(true, true);
     // clear_all() above also removed the missing-plugin notices; show them again for the current presets.
     refresh_missing_plugin_notifications();
+    // It also removed the Cancel link of a printer agent takeover that still runs.
+    if (!p->m_agent_handoff_worker.is_idle())
+        p->show_agent_handoff_notification();
     return wxID_YES;
 }
 

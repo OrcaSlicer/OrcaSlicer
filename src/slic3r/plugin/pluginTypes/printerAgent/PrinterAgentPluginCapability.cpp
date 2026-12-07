@@ -47,7 +47,11 @@ void PrinterAgentPluginCapability::RegisterBindings(pybind11::module_& module)
                           "PrinterAgentBase.print_dialog_mode() and PrinterAgentBase.send_dialog_mode().")
         .value("Orca", DialogMode::orca, "OrcaSlicer's printer selection dialog.")
         .value("Takeover", DialogMode::takeover,
-               "The agent's own window. OrcaSlicer skips its dialog and hands over the sliced plate.")
+               "The agent's own window. OrcaSlicer skips its dialog and hands over the sliced plate. The\n"
+               "handoff call must not return until the window is done. Return 0 when the user submits the job,\n"
+               "BAMBU_NETWORK_ERR_CANCELED (-18) when the user cancels or closes the window, and another\n"
+               "negative code or raise on failure. When cancel_fn() returns True, close the window and return\n"
+               "-18 within 5 seconds; after that OrcaSlicer stops waiting and ignores update_fn.")
         .export_values();
 
     py::class_<AgentInfo>(printer_agent_module, "AgentInfo",
