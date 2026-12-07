@@ -30,9 +30,8 @@ on:
      - 'scripts/flatpak/**'
      - 'scripts/msix/**'
      - 'scripts/sign_windows.ps1'
-     - 'scripts/sparkle_appcast.sh'
+     - 'scripts/release_metadata.sh'
      - 'scripts/check_macos_bundle.sh'
-     - ".github/workflows/publish_appcast.yml"
      - 'tests/**'
 
   pull_request:
@@ -62,9 +61,8 @@ on:
      - 'scripts/test_prune_cached_presets.ps1'
      - 'scripts/msix/**'
      - 'scripts/sign_windows.ps1'
-     - 'scripts/sparkle_appcast.sh'
+     - 'scripts/release_metadata.sh'
      - 'scripts/check_macos_bundle.sh'
-     - ".github/workflows/publish_appcast.yml"
      - 'tests/**'
 
 

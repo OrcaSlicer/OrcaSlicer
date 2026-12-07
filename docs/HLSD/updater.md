@@ -316,14 +316,17 @@ It also draws the update window, keeps Skip, and schedules its own checks.
 Nothing on macOS goes through the handoff, the cache, the locks, the records or the
 helper.
 
-What OrcaSlicer still owes Sparkle is the appcast: it is generated in CI from the
-release's DMG, signed with the EdDSA key, and uploaded to the updater worker's
-Cloudflare KV (`APPCAST_KV`), which serves it at
-`https://check-version.orcaslicer.com/appcast.xml`. The release body is written
-beside the DMG, named after it, and the generator embeds it as the item's notes, so
-Sparkle's window shows the changelog. A release that
-skipped that step ships a build that never sees an update, which is the one failure
-mode this design adds and the one the publish workflow must not miss.
+What OrcaSlicer still owes Sparkle is the signed metadata. When a release is
+published, a macOS job mounts the DMG, reads its `CFBundleVersion`, signs the
+DMG's bytes with the EdDSA key, and uploads `release-metadata.json` to the
+release. The updater worker (`orcaslicer_updater`) reads that file and builds
+`appcast.xml` in its Cloudflare KV store (`APPCAST_KV`), served at
+`https://check-version.orcaslicer.com/appcast.xml`. The worker takes the download
+URL, the short version and the prerelease channel from the release itself, and
+links the release page as the item's notes. A release that
+skipped that step ships a build that never sees an update, and the worker's hourly
+rebuild means the feed is up to an hour behind a release. Those are the failure modes
+this design adds, and the publish workflow must not miss the metadata upload.
 
 ## Trust
 
@@ -380,8 +383,8 @@ cache holds, which is what makes a local rebuild cheap.
 - The ACE is applied through a junction or a substituted drive when `$INSTDIR` is one,
   because icacls follows the link.
 - `DisplayVersion` in Apps & features lags: only an elevated run writes HKLM.
-- On macOS the update is whatever Sparkle does; a release that fails to regenerate the
-  appcast is a release nobody is offered.
+- On macOS the update is whatever Sparkle does; a release whose metadata was never
+  uploaded is a release nobody is offered.
 - The macOS floor is the deployment target the build was configured with, not a number in
   this file: the bundle's `LSMinimumSystemVersion` follows `CMAKE_OSX_DEPLOYMENT_TARGET`,
   and CI builds with 10.15. Sparkle is pinned to 2.9.6 for that reason alone — 2.10 raised
@@ -412,7 +415,7 @@ cache holds, which is what makes a local rebuild cheap.
 | the Windows elevation decision | `src/slic3r/UpdateHelper/InstallDecision.hpp` |
 | macOS updater | `src/slic3r/GUI/MacUpdater.{hpp,mm}` |
 | Windows installer | `packaging/windows/orca-slicer.nsi` |
-| macOS appcast | `scripts/sparkle_appcast.sh`, `.github/workflows/publish_release.yml` |
+| macOS update metadata | `scripts/release_metadata.sh`, `.github/workflows/publish_release.yml` |
 
 ## What CI checks
 
@@ -429,11 +432,10 @@ unit-tested without the release credentials:
   `InstallLocation`, then uninstalls it and asserts nothing is left. An entry added in the
   wrong registry view shows up as a second OrcaSlicer in the installed-apps list, and
   nothing else on that machine would say so.
-- `tests/appcast/` runs `scripts/sparkle_appcast.sh` over throwaway images with a
-  throwaway signing key and reads the feed back: one item per image, the enclosure URL,
-  `sparkle:version`, the `prerelease` channel tag, and a refusal when an image carries no
-  feed keys.
 
 What none of them covers is the install itself: Sparkle's verification and bundle swap,
 and Authenticode on Windows, need the release certificate and the appcast key on a
-job that a pull request can change.
+job that a pull request can change. `scripts/release_metadata.sh` is in the same
+position: it mounts a real DMG and signs with the real key, so it runs only on a
+published release, and a bad run is visible as a missing `release-metadata.json`
+asset on the release.
