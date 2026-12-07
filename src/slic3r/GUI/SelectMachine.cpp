@@ -3657,7 +3657,21 @@ void SelectMachineDialog::on_send_print()
     std::string ams_mapping_array2;
     std::string ams_mapping_info;
 
-    get_ams_mapping_result(ams_mapping_array,ams_mapping_array2, ams_mapping_info);
+    const bool valid_mapping = get_ams_mapping_result(ams_mapping_array,ams_mapping_array2, ams_mapping_info);
+
+    auto* network_agent = wxGetApp().getAgent();
+    auto printer_agent = network_agent ? network_agent->get_printer_agent() : nullptr;
+    if (printer_agent && printer_agent->get_agent_info().id == SNAPMAKER_PRINTER_AGENT_ID) {
+        // Prepare bindings already seeded the dialog. Send its final choices for every used row,
+        // including automatic color matches and manual overrides on previously unbound rows.
+        const auto mapping = SnapmakerProtocol::device_mapping_from_trays(ams_mapping_array);
+        if (!valid_mapping || !mapping) {
+            prepare_mode();
+            show_status(PrintDialogStatus::PrintStatusAmsMappingInvalid);
+            return;
+        }
+        ams_mapping_array = *mapping;
+    }
 
     if (m_print_type == PrintFromType::FROM_NORMAL) {
         result = m_plater->send_gcode(m_print_plate_idx, [this](int export_stage, int current, int total, bool& cancel) {
@@ -3739,22 +3753,6 @@ void SelectMachineDialog::on_send_print()
     }
 
     m_print_job->task_ams_mapping      = ams_mapping_array;
-    auto* network_agent = wxGetApp().getAgent();
-    auto printer_agent = network_agent ? network_agent->get_printer_agent() : nullptr;
-    if (printer_agent && printer_agent->get_agent_info().id == SNAPMAKER_PRINTER_AGENT_ID) {
-        m_print_job->task_ams_mapping.clear();
-        if (m_print_type == FROM_NORMAL) {
-            auto mapping_config = wxGetApp().preset_bundle->project_config;
-            auto* device_map = mapping_config.option<ConfigOptionInts>("filament_device_map", true);
-            // Honor a subsequent change to a bound row in the Print dialog as well.
-            for (const auto& filament : m_ams_mapping_result) {
-                if (filament.id >= 0 && size_t(filament.id) < device_map->values.size() && device_map->values[filament.id] > 0 &&
-                    filament.get_ams_id() == 0 && filament.get_slot_id() >= 0 && filament.get_slot_id() < 4)
-                    device_map->values[filament.id] = filament.get_slot_id() + 1;
-            }
-            m_print_job->task_ams_mapping = SnapmakerProtocol::filament_mapping(mapping_config);
-        }
-    }
     m_print_job->task_ams_mapping2     = ams_mapping_array2;
     m_print_job->task_ams_mapping_info = ams_mapping_info;
     // Print-dispatch nozzle mapping (H2C hotend rack): attach ONLY when a mapping result exists.

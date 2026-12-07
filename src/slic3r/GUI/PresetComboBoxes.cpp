@@ -1679,6 +1679,9 @@ void PlaterPresetComboBox::sync_colour_config(const std::vector<std::string> &cl
     cfg_new.set_key_value("filament_multi_colour", multi_colour_opt);
     cfg_new.set_key_value("filament_colour", colour_opt);
     cfg_new.set_key_value("filament_colour_type", colour_type_opt);
+    auto* device_map = cfg_new.option<ConfigOptionInts>("filament_device_map");
+    if (device_map && m_filament_idx >= 0 && size_t(m_filament_idx) < device_map->values.size())
+        device_map->values[m_filament_idx] = 0;
     cfg->apply(cfg_new);
 
     wxGetApp().plater()->update_project_dirty_from_presets();

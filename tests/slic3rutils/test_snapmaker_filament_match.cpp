@@ -1,6 +1,9 @@
 #include <algorithm>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_message.hpp>
+#include <nlohmann/json.hpp>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -353,4 +356,47 @@ TEST_CASE("Invalid U1 mappings cannot generate a print start command", "[Snapmak
         CHECK(SnapmakerProtocol::start_script("part.gcode", mapping).empty());
     }
     CHECK(SnapmakerProtocol::start_script("part\"\nG28", "[0,3]").empty());
+}
+
+TEST_CASE("The final Print-dialog choices map every U1 color without Prepare bindings", "[Snapmaker][ToolMapping][Regression]")
+{
+    // Black, red and white are project filaments 1..3, loaded in physical heads 3, 4 and 2.
+    // The remaining project filaments do not print; their holes must not compact the indices.
+    const auto mapping = SnapmakerProtocol::device_mapping_from_trays("[2,3,1,-1,-1]");
+    REQUIRE(mapping.has_value());
+    CHECK(*mapping == "[3,4,2,0,0]");
+    CHECK(SnapmakerProtocol::start_script("frame.gcode", *mapping) ==
+          "SDCARD_PRINT_FILE_WITH_PARAMETERS FILENAME=\"frame.gcode\" MAP_TABLE=\"[[0,2],[1,3],[2,1],[3,3]]\"");
+}
+
+TEST_CASE("U1 dialog mappings preserve the first head and sparse logical filament indices", "[Snapmaker][ToolMapping]")
+{
+    const auto mapping = SnapmakerProtocol::device_mapping_from_trays("[0,-1,-1,-1,-1,3]");
+    REQUIRE(mapping.has_value());
+    CHECK(*mapping == "[1,0,0,0,0,4]");
+    CHECK(SnapmakerProtocol::start_script("frame.gcode", *mapping) ==
+          "SDCARD_PRINT_FILE_WITH_PARAMETERS FILENAME=\"frame.gcode\" MAP_TABLE=\"[[0,0],[1,1],[2,2],[3,3],[5,3]]\"");
+    CHECK(SnapmakerProtocol::device_mapping_from_trays("[3,2,1,0]") == std::optional<std::string>{"[4,3,2,1]"});
+}
+
+TEST_CASE("Invalid U1 dialog mappings cannot silently fall back to filament order", "[Snapmaker][ToolMapping]")
+{
+    const std::string mapping = GENERATE(as<std::string>{}, "", "[]", "[-1,-1]", "[4]", "[-2,0]", "[0,1.5]", "[true]",
+                                         "[\"2\"]", "{}", "[0,", "[18446744073709551615]", "[0,18446744073709551615]");
+    CAPTURE(mapping);
+    CHECK_FALSE(SnapmakerProtocol::device_mapping_from_trays(mapping).has_value());
+}
+
+TEST_CASE("U1 dialog mappings respect the firmware's logical filament limit", "[Snapmaker][ToolMapping]")
+{
+    auto choices = nlohmann::json::array();
+    for (int i = 0; i < 31; ++i)
+        choices.push_back(-1);
+    choices.push_back(2);
+    const auto mapping = SnapmakerProtocol::device_mapping_from_trays(choices.dump());
+    REQUIRE(mapping.has_value());
+    CHECK(SnapmakerProtocol::start_script("frame.gcode", *mapping) ==
+          "SDCARD_PRINT_FILE_WITH_PARAMETERS FILENAME=\"frame.gcode\" MAP_TABLE=\"[[0,0],[1,1],[2,2],[3,3],[31,2]]\"");
+    choices.push_back(0);
+    CHECK_FALSE(SnapmakerProtocol::device_mapping_from_trays(choices.dump()).has_value());
 }

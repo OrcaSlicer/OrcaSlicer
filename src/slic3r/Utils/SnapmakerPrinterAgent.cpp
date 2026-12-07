@@ -19,6 +19,7 @@
 #include <utility>
 #include <algorithm>
 #include <cctype>
+#include <optional>
 
 namespace Slic3r {
 
@@ -28,6 +29,26 @@ std::string SnapmakerProtocol::filament_mapping(const DynamicPrintConfig& config
     if (!map || std::none_of(map->values.begin(), map->values.end(), [](int tool) { return tool != 0; }))
         return {};
     return nlohmann::json(map->values).dump();
+}
+
+std::optional<std::string> SnapmakerProtocol::device_mapping_from_trays(const std::string& tray_mapping)
+{
+    auto mapping = nlohmann::json::parse(tray_mapping, nullptr, false);
+    if (!mapping.is_array() || mapping.empty() || mapping.size() > 32)
+        return std::nullopt;
+    bool has_assignment = false;
+    for (auto& tray : mapping) {
+        if (tray.is_number_unsigned() && tray.get<nlohmann::json::number_unsigned_t>() > 3)
+            return std::nullopt;
+        if (!tray.is_number_integer() || tray < -1 || tray > 3)
+            return std::nullopt;
+        const int slot = tray.get<int>();
+        has_assignment |= slot >= 0;
+        tray = slot + 1;
+    }
+    if (!has_assignment)
+        return std::nullopt;
+    return mapping.dump();
 }
 
 std::string SnapmakerProtocol::start_script(const std::string& filename, const std::string& mapping)
