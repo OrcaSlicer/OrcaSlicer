@@ -1491,7 +1491,6 @@ opens that item's tool for a person, as a pick of the item does; any other call 
 | Command | Mode | Its items, and the call each makes |
 |---|---|---|
 | `sketch_create` | model | Sketch `{}` |
-| `construct_curve_3d` | model | 3D Sketch `{}` |
 | `solid_extrude` | model | Extrude `{}` |
 | `solid_revolve` | model | Revolve `{}` |
 | `solid_sweep` | model | Sweep `{}` |
@@ -1507,13 +1506,6 @@ opens that item's tool for a person, as a pick of the item does; any other call 
 | `solid_thread` | model | Thread `{}` |
 | `solid_shell` | model | Shell `{}` |
 | `solid_split` | model | Cut `{}` |
-| `solid_sheet_base` | model | Base flange `{}` |
-| `solid_sheet_flange` | model | Edge flange `{}` |
-| `solid_sheet_contour` | model | Contour flange `{}` |
-| `solid_sheet_hem` | model | Hem `{}` |
-| `solid_sheet_unfold` | model | Unfold `{}` |
-| `solid_sheet_refold` | model | Refold `{}` |
-| `design_sheet_rule` | model | Sheet rule `{}` |
 | `solid_fillet` | model | Fillet `{}` |
 | `solid_chamfer` | model | Chamfer `{}` |
 | `solid_draft` | model | Draft `{}` |
