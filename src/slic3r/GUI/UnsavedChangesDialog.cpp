@@ -48,6 +48,7 @@
 #include <wx/variant.h>
 #include <wx/window.h>
 #include <wx/toplevel.h>
+#include <wx/setup.h>
 #include <wx/statline.h>
 #include <wx/tglbtn.h>
 #include <wx/types.h>
@@ -863,7 +864,7 @@ static std::string none{"none"};
 
 #define THUMB_COLOR wxColor(196, 196, 196)
 #define GREY900 wxColour(38, 46, 48)
-#define GREY800 wxColour(54, 54, 54)
+#define GREY800 wxColour(54, 54, 54) // #363636
 #define GREY700 wxColour(107,107,107)
 #define GREY400 wxColour(206,206,206)
 #define GREY300 wxColour(238,238,238)
