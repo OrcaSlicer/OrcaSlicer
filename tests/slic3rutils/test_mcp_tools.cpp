@@ -337,14 +337,13 @@ TEST_CASE("an action that collects a value takes exactly that argument", "[Mcp][
 TEST_CASE("Go to tab takes the Device tab as device and any other page by its id", "[Mcp][SpeedDial]")
 {
     // The main window's pages as the Speed Dial's tab picker lists them, a plugin's among them.
-    const std::vector<std::string> pages{"home", "design", "prepare", "preview", "monitor", "monitor_web", "multi_device", "project",
+    const std::vector<std::string> pages{"home", "design", "prepare", "preview", "monitor", "multi_device", "project",
                                          "calibration", "a_plugin_page"};
     CHECK(view_tab_page("device", pages) == std::optional<std::string>("monitor"));
     CHECK(view_tab_page("preview", pages) == std::optional<std::string>("preview"));
     // The Device tab's page is reached by its word alone.
     CHECK_FALSE(view_tab_page("monitor", pages).has_value());
     // A page no word names, by its id.
-    CHECK(view_tab_page("monitor_web", pages) == std::optional<std::string>("monitor_web"));
     CHECK(view_tab_page("a_plugin_page", pages) == std::optional<std::string>("a_plugin_page"));
     // An id no page has, and a word whose page the window does not show.
     CHECK_FALSE(view_tab_page("no_such_page", pages).has_value());
@@ -1418,14 +1417,14 @@ TEST_CASE("window_set's reply lists the fields the window changed, with a note o
     CHECK(reply["adjusted"] == json::array({"state"}));
     CHECK(note(reply) == "the window manager did not apply the request within 5 s");
 
-    // A Wayland compositor that refused to activate a minimized window: the note says so and how the person
-    // brings it back, not that the window manager was slow.
+    // A Wayland compositor, or GNOME Shell on X11, that refused to activate a minimized window: the note says
+    // so and how the person brings it back, not that the window manager was slow.
     WindowSettling refused;
     refused.activation = true;
     reply              = {{"size", {800, 600}}, {"state", "minimized"}};
     add_window_notes({{"state", "normal"}}, refused, reply);
     CHECK(reply["adjusted"] == json::array({"state"}));
-    CHECK(note(reply).find("the compositor did not bring the window back") != std::string::npos);
+    CHECK(note(reply).find("the window system did not bring the window back") != std::string::npos);
     CHECK(note(reply).find("taskbar") != std::string::npos);
     CHECK(note(reply).find("window manager") == std::string::npos);
 
