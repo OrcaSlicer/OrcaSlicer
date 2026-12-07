@@ -56,7 +56,7 @@ const kindNames = {
 };
 
 const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
-const tiles = [...html.matchAll(/OnSelectCalibrationTest\((\d+)\)[\s\S]{0,400}?CaliItemName"><span data-i18n="([^"]+)"/g)]
+const tiles = [...html.matchAll(/OnSelectCalibrationTest\((\d+)\)[\s\S]{0,400}?CalibrationItemName"><span data-i18n="([^"]+)"/g)]
   .map(match => ({ kind: Number(match[1]), name: match[2] }));
 
 assert.strictEqual(tiles.length, 9, "every CalibKind has one tile");
