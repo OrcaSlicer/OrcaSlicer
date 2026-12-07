@@ -1377,6 +1377,14 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloatOrPercent(0., false));
 
+    def = this->add("prefer_partial_wall_detours", coBool);
+    def->label = L("Prefer partial detours inside walls");
+    def->category = L("Quality");
+    def->tooltip = L("When a full detour within one object exceeds the maximum travel detour length, "
+                     "try a shorter detour that reduces the distance traveled outside the object.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(false));
+
     // BBS
     def = this->add("supertack_plate_temp", coInts);
     def->label = L("Other layers");

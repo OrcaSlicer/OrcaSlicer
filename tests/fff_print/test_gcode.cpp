@@ -5,6 +5,7 @@
 #include <catch2/catch_tostring.hpp>
 #include <boost/filesystem/operations.hpp>
 #include "libslic3r/BoundingBox.hpp"
+#include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/Config.hpp"
 #include "libslic3r/calib.hpp"
 #include "libslic3r/ExtrusionEntity.hpp"
@@ -12,6 +13,8 @@
 #include "libslic3r/GCodeReader.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/ModelArrange.hpp"
+#include "libslic3r/Polygon.hpp"
+#include "libslic3r/Polyline.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Preset.hpp"
@@ -46,6 +49,63 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 using namespace Slic3r;
+
+TEST_CASE("Partial wall detours reduce travel across a hole", "[GCode][TravelRouting]")
+{
+    // The stock fixture has a central 10 mm square hole before scaling.
+    TriangleMesh ring = Test::mesh(Test::TestMesh::cube_with_hole);
+    ring.scale(Vec3f(2.f, 1.8f, 0.2f));
+    ring.translate(70.f, 70.f, 0.f);
+    const Polygons hole{Polygon({Point::new_scale(80, 79), Point::new_scale(100, 79),
+                                 Point::new_scale(100, 97), Point::new_scale(80, 97)})};
+
+    auto config = Test::multifilament_config(1, {
+        {"layer_height", "0.2"},
+        {"initial_layer_print_height", "0.2"},
+        {"bottom_shell_layers", "3"},
+        {"top_shell_layers", "5"},
+        {"wall_loops", "2"},
+        {"sparse_infill_density", "15%"},
+        {"sparse_infill_pattern", "grid"},
+        {"seam_position", "aligned"},
+        {"skirt_loops", "0"},
+        {"brim_type", "no_brim"},
+        {"z_hop", "0"},
+        {"enable_arc_fitting", "disabled"},
+        {"machine_start_gcode", ""},
+        {"machine_end_gcode", ""},
+        {"reduce_crossing_wall", "1"},
+    });
+
+    const auto travel_across_hole = [&](const std::string &limit, bool partial) {
+        config.set_deserialize_strict({{"max_travel_detour_distance", limit}});
+        config.set_deserialize_strict({{"prefer_partial_wall_detours", partial ? "1" : "0"}});
+        Print print;
+        Model model;
+        Test::init_print(std::vector<TriangleMesh>{ring}, print, model, config, nullptr, false);
+        const std::string gcode = Test::gcode(print);
+
+        double distance = 0.;
+        GCodeReader reader;
+        reader.parse_buffer(gcode, [&](GCodeReader &position, const GCodeReader::GCodeLine &line) {
+            if (!line.cmd_is("G1") || !line.travel() || line.dist_XY(position) < EPSILON ||
+                position.z() < 0.2f || position.z() > 2.0f)
+                return;
+            const Polyline move{Point::new_scale(position.x(), position.y()),
+                                Point::new_scale(line.new_X(position), line.new_Y(position))};
+            distance += total_length(intersection_pl(move, hole));
+        });
+        return unscale_(distance);
+    };
+
+    const std::string limit = GENERATE("8", "30%");
+    CAPTURE(limit);
+    const double direct = travel_across_hole(limit, false);
+    REQUIRE(direct > 1.);
+    CHECK(travel_across_hole(limit, true) < direct - 1.);
+    CHECK_THAT(travel_across_hole("0", true),
+               Catch::Matchers::WithinAbs(travel_across_hole("0", false), 1e-9));
+}
 
 TEST_CASE("Kobra 2 layer-change templates do not emit numeric commands", "[GCode][Kobra2][Regression]")
 {
