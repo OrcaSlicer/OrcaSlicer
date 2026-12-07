@@ -10,6 +10,7 @@
     "test_cad_named_dimensions": {"path": "test_cad_named_dimensions.py"},
     "test_cad_print_check": {"path": "test_cad_print_check.py"},
     "test_cad_replays": {"path": "test_cad_replays.py"},
+    "test_cad_rollback": {"path": "test_cad_rollback.py"},
     "test_cad_sheet_metal": {"path": "test_cad_sheet_metal.py"},
     "test_cad_sketch_split": {"path": "test_cad_sketch_split.py"},
     "test_cad_sketching": {"path": "test_cad_sketching.py", "launch": "fresh", "timeout_s": 1500, "why": "its first check is the Design tab's first showing, which only a newly started app has"},

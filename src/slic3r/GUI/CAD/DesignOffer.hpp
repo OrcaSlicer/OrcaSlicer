@@ -1138,12 +1138,13 @@ static const DesignTool kDesignTools[] = {
      "uilt for: its kind, the selection_kind a tool's opening reply gives, and its id (none, face_plan"
      "ar, body_solid, sk_line and the like). picked_plane is the reference plane picked in the view (X"
      "Y, XZ, YZ), which the next Sketch opens on, and feature_row the selected row of the Feature list"
-     ", a feature index; each is null when there is none. feature_warnings, present when a feature reb"
-     "uilt but not as it says (it lost a face, edge or plane it was built on, or a join did not touch)"
-     ", lists {feature, reason}.\",\"params\":[],\"examples\":[{\"title\":\"An empty design\",\"calls\":[{\"tool\":"
-     "\"design_describe\",\"args\":{}}]},{\"title\":\"A plate's two features and its body\",\"calls\":[{\"tool\":\""
-     "solid_extrude\",\"args\":{\"distance\":5,\"height\":20,\"width\":20}},{\"tool\":\"design_describe\",\"args\":{}"
-     "}]}],\"ids\":false}", nullptr, nullptr, "Document", false, nullptr},
+     ", a feature index; each is null when there is none. rollback_index is where the history bar stan"
+     "ds (feature_rollback): the last feature built, or -1 for the whole history. feature_warnings, pr"
+     "esent when a feature rebuilt but not as it says (it lost a face, edge or plane it was built on, "
+     "or a join did not touch), lists {feature, reason}.\",\"params\":[],\"examples\":[{\"title\":\"An empty d"
+     "esign\",\"calls\":[{\"tool\":\"design_describe\",\"args\":{}}]},{\"title\":\"A plate's two features and its "
+     "body\",\"calls\":[{\"tool\":\"solid_extrude\",\"args\":{\"distance\":5,\"height\":20,\"width\":20}},{\"tool\":\"de"
+     "sign_describe\",\"args\":{}}]}],\"ids\":false}", nullptr, nullptr, "Document", false, nullptr},
     {"feature_describe", L_CONTEXT("Feature describe", "Design"), -1, nullptr, nullptr, nullptr, 0x00000000u, 0, 0, false, false, nullptr, nullptr, nullptr, false, CadAccess::Read, false,
      "{\"summary\":\"One feature as its card shows it: params, the editable ones with their ranges, expr,"
      " refs, used_by and bodies_made.\",\"details\":\"expr holds its bindings, and refs the feature and bo"
@@ -1815,6 +1816,16 @@ static const DesignTool kDesignTools[] = {
      "ce\",\"refs\":[{\"entity\":0,\"role\":\"p0\"},{\"entity\":0,\"role\":\"p1\"}],\"value\":20}},{\"tool\":\"sketch_fini"
      "sh\",\"args\":{}},{\"tool\":\"sketch_name_dimension\",\"args\":{\"sketch\":0,\"index\":1,\"name\":\"width\"}}]}],"
      "\"ids\":false}", nullptr, nullptr, "Sketch", false, nullptr},
+    {"feature_rollback", L_CONTEXT("Feature rollback", "Design"), -1, nullptr, nullptr, nullptr, 0x00000000u, 0, 0, false, false, nullptr, nullptr, nullptr, false, CadAccess::Change, false,
+     "{\"summary\":\"Move the history bar: features after it stay listed but are not built, as dragging t"
+     "he bar in the Feature tree.\",\"details\":\"Features 0 to feature are built; -1, or the last feature"
+     ", is the whole history. design_describe reports it as rollback_index. One undo step, none when t"
+     "he bar is already there; undo puts the bar back. Reply: rollback_index, changed, bodies.\",\"param"
+     "s\":[{\"name\":\"feature\",\"type\":\"integer\",\"min\":-1,\"description\":\"the last feature built (design_de"
+     "scribe), or -1\"}],\"examples\":[{\"title\":\"A plate rolled back to its sketch-less start and forward"
+     " again\",\"calls\":[{\"tool\":\"solid_extrude\",\"args\":{\"distance\":5,\"height\":20,\"width\":20}},{\"tool\":\""
+     "feature_rollback\",\"args\":{\"feature\":0}},{\"tool\":\"feature_rollback\",\"args\":{\"feature\":-1}}]}],\"id"
+     "s\":false}", nullptr, nullptr, "History", false, nullptr},
     {"sketch_split", L_CONTEXT("Sketch split", "Design"), -1, nullptr, nullptr, nullptr, 0x00000000u, 0, 0, false, false, nullptr, nullptr, nullptr, false, CadAccess::Sketch, false,
      "{\"summary\":\"Cut the open sketch's line or arc nearest `at` in two there, as a Split click does.\""
      ",\"details\":\"The first piece keeps the entity's index and the second is appended (reply: second)."
@@ -1861,7 +1872,7 @@ static const DesignTool kDesignTools[] = {
      "\"solid_extrude\",\"args\":{\"distance\":5,\"height\":20,\"width\":20}},{\"tool\":\"design_show_dimensions\",\""
      "args\":{\"show\":true}},{\"tool\":\"design_show_dimensions\",\"args\":{\"show\":false}}]}],\"ids\":false}", nullptr, nullptr, "Inspect", false, nullptr},
 };
-static const int kDesignToolCount = 141;
+static const int kDesignToolCount = 142;
 
 }} // namespace Slic3r::GUI
 
