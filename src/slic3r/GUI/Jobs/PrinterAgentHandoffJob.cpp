@@ -13,8 +13,10 @@
 #include <boost/log/trivial.hpp>
 
 #include <atomic>
+#include <chrono>
 #include <exception>
 #include <future>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
@@ -36,6 +38,13 @@ PrinterAgentHandoffJob::PrinterAgentHandoffJob(Action                           
     , m_call_running(std::move(call_running))
     , m_cancel_grace(cancel_grace)
 {}
+
+// Not in finalize(): cancel_all() drops a queued job without finalizing it.
+PrinterAgentHandoffJob::~PrinterAgentHandoffJob()
+{
+    if (!m_call_started)
+        *m_call_running = false;
+}
 
 const std::shared_ptr<std::atomic<bool>>& PrinterAgentHandoffJob::app_call_running()
 {
@@ -89,8 +98,6 @@ void PrinterAgentHandoffJob::process(Ctl& ctl)
 
 void PrinterAgentHandoffJob::finalize(bool canceled, std::exception_ptr& eptr)
 {
-    if (!m_call_started)
-        *m_call_running = false;
     if (Plater* plater = wxGetApp().plater())
         plater->get_notification_manager()->close_notification_of_type(NotificationType::PrinterAgentHandoff);
 

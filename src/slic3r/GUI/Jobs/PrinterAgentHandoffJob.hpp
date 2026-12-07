@@ -30,6 +30,7 @@ public:
                            std::shared_ptr<IPrinterAgent>     agent,
                            std::shared_ptr<std::atomic<bool>> call_running,
                            std::chrono::milliseconds          cancel_grace = CANCEL_GRACE);
+    ~PrinterAgentHandoffJob() override;
 
     // One flag for the whole app, so a new plater after a GUI rebuild still sees a call that runs.
     static const std::shared_ptr<std::atomic<bool>>& app_call_running();

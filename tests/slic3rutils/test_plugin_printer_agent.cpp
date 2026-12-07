@@ -6,6 +6,7 @@
 #include <slic3r/plugin/PythonPluginBridge.hpp>
 #include <slic3r/plugin/PythonPluginInterface.hpp>
 #include <slic3r/Utils/IPrinterAgent.hpp>
+#include <slic3r/GUI/Jobs/Job.hpp>
 #include <slic3r/GUI/Jobs/PrinterAgentHandoffJob.hpp>
 
 #include <pybind11/embed.h>
@@ -327,6 +328,16 @@ TEST_CASE("A print handoff returns what the agent returns", "[PluginPrinterAgent
         ctl.canceled = true;
         CHECK(run_print_handoff(agent, ctl) == BAMBU_NETWORK_ERR_CANCELED);
     }
+}
+
+TEST_CASE("A print handoff that never runs does not block the next one", "[PluginPrinterAgent]")
+{
+    const auto call_running = std::make_shared<std::atomic<bool>>(true);
+    {
+        // As when cancel_all() drops the queued job: no process(), no finalize().
+        GUI::PrinterAgentHandoffJob job(GUI::PrinterAgentHandoffJob::Action::print, PrintParams{}, nullptr, call_running);
+    }
+    CHECK_FALSE(call_running->load());
 }
 
 TEST_CASE("A canceled print handoff is not waited for past its grace period", "[PluginPrinterAgent][Python]")
